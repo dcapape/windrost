@@ -1,5 +1,5 @@
-//! Átomos: números que representan un texto. Los globales de Windows son de todos los
-//! programas; aquí cada uno tiene los suyos, y solo valen dentro de él.
+//! Atoms: numbers that represent a text. The global ones in Windows belong to all programs; here
+//! each one has its own, and they are only valid inside it.
 
 use crate::text::{copy_text, wide};
 use crate::{SetLastError, error, fail};
@@ -13,8 +13,8 @@ const LONGEST: usize = 255;
 
 struct Atom {
     name: Vec<u16>,
-    /// Cuántas veces se ha pedido, menos las que se ha borrado. Con cero, el hueco está
-    /// libre.
+    /// How many times it has been requested, minus the times it has been deleted. With zero, the
+    /// slot is free.
     uses: u32,
 }
 
@@ -25,7 +25,7 @@ fn lower(name: &[u16]) -> String {
     text.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// Lo que se da en vez de un texto: el propio número, o `#` y el número.
+/// What is given instead of a text: the number itself, or `#` and the number.
 unsafe fn number(name: *const u16) -> Option<u16> {
     if name.addr() <= LAST {
         return Some(name.addr() as u16);
@@ -42,7 +42,7 @@ fn position(atoms: &[Atom], name: &[u16]) -> Option<usize> {
         .position(|atom| atom.uses > 0 && lower(&atom.name) == name)
 }
 
-/// `None` si no puede ser el nombre de uno, con el error ya anotado.
+/// `None` if it cannot be the name of one, with the error already recorded.
 unsafe fn valid_name<'a>(name: *const u16) -> Option<&'a [u16]> {
     let name = unsafe { wide(name) };
     let error = match name.len() {
@@ -99,7 +99,7 @@ pub unsafe extern "system" fn GlobalFindAtomW(name: *const u16) -> u16 {
     }
 }
 
-/// Siempre da cero: si no existe, solo se sabe por el error.
+/// Always gives zero: if it does not exist, only the error tells.
 #[unsafe(no_mangle)]
 pub extern "system" fn GlobalDeleteAtom(atom: u16) -> u16 {
     let Some(at) = (atom as usize).checked_sub(FIRST) else {
@@ -128,6 +128,6 @@ pub unsafe extern "system" fn GlobalGetAtomNameW(atom: u16, target: *mut u16, si
         },
     };
     name.truncate(size as usize - 1);
-    // SAFETY: con lo cortado cabe, y el sitio lo garantiza quien llama.
+    // SAFETY: once cut it fits, and the caller guarantees the space.
     unsafe { copy_text(&name, target, size as u32) }
 }

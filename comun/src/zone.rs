@@ -1,11 +1,11 @@
-//! Zonas horarias como las de Windows: cuánto se separan de la hora universal y cuándo
-//! empieza y acaba el horario de verano.
+//! Time zones like those of Windows: how far they are from universal time and when daylight saving
+//! time starts and ends.
 //!
-//! Los minutos de una zona (`bias`) son los que hay que sumar a la hora local para tener
-//! la universal: al este de Greenwich son negativos.
+//! The minutes of a zone (`bias`) are those that must be added to local time to get universal time:
+//! east of Greenwich they are negative.
 //!
-//! La lista de zonas está en un archivo de texto que `cargo xtask` saca del Windows en el
-//! que se prepara mi-os (ver `Entry`).
+//! The list of zones is in a text file that `cargo xtask` extracts from the Windows where mi-os is
+//! prepared (see `Entry`).
 
 use crate::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
 
@@ -26,7 +26,7 @@ pub struct SystemTime {
     pub milliseconds: u16,
 }
 
-/// El 1 de enero de 1601 fue lunes; el domingo es el cero.
+/// 1 January 1601 was a Monday; Sunday is zero.
 pub fn week_day(units: i64) -> u16 {
     (units.div_euclid(UNITS_PER_DAY) + 1).rem_euclid(7) as u16
 }
@@ -46,8 +46,8 @@ impl SystemTime {
         }
     }
 
-    /// `None` si no es una fecha entre los años 1601 y 30827. El día de la semana no
-    /// se mira.
+    /// `None` if it is not a date between the years 1601 and 30827. The day of the week is not
+    /// looked at.
     pub fn to_units(self) -> Option<i64> {
         let date = Date {
             year: self.year as i64,
@@ -58,7 +58,7 @@ impl SystemTime {
             second: self.second as i64,
         };
         let units = date.to_units();
-        // Una fecha que no existe, como el 30 de febrero, sale convertida en otra.
+        // A date that does not exist, such as 30 February, comes out converted into another one.
         let valid = (1601..=30827).contains(&date.year)
             && (1..=12).contains(&date.month)
             && self.milliseconds < 1000
@@ -67,9 +67,9 @@ impl SystemTime {
     }
 }
 
-/// Lo que dice Windows del cambio de hora. Sin mes, no hay cambio. Con el año a cero se
-/// repite todos los años: `day` es entonces cuál de los días de la semana `day_of_week`
-/// del mes, y el quinto es el último.
+/// What Windows says about the time change. Without a month, there is no change. With the year set
+/// to zero it repeats every year: `day` is then which of the `day_of_week` days of the month it is,
+/// and the fifth is the last one.
 fn is_valid(change: &SystemTime) -> bool {
     if change.year != 0 {
         return change.to_units().is_some();
@@ -82,7 +82,7 @@ fn is_valid(change: &SystemTime) -> bool {
         && change.milliseconds < 1000
 }
 
-/// Cuándo es un cambio en ese año, si es que lo hay.
+/// When a change happens in that year, if there is one.
 fn moment(change: &SystemTime, year: i64) -> Option<i64> {
     if change.year != 0 {
         return change.to_units().filter(|_| change.year as i64 == year);
@@ -113,33 +113,33 @@ fn moment(change: &SystemTime, year: i64) -> Option<i64> {
     Some(day + seconds * UNITS_PER_SECOND + change.milliseconds as i64 * UNITS_PER_MS)
 }
 
-/// Las diferencias y los cambios de hora de una zona, sin sus nombres.
+/// The offsets and time changes of a zone, without its names.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Rule {
-    /// En minutos.
+    /// In minutes.
     pub bias: i32,
-    /// Cuándo empieza el horario de invierno, en hora de verano.
+    /// When standard time starts, in daylight saving time.
     pub standard: SystemTime,
-    /// Lo que se añade a `bias` en invierno, casi siempre cero.
+    /// What is added to `bias` in winter, almost always zero.
     pub standard_bias: i32,
-    /// Cuándo empieza el horario de verano, en hora de invierno.
+    /// When daylight saving time starts, in standard time.
     pub daylight: SystemTime,
     pub daylight_bias: i32,
 }
 
-/// Una zona mal descrita.
+/// A badly described zone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Invalid;
 
 impl Rule {
-    /// ¿Hay horario de verano?
+    /// Is there daylight saving time?
     pub fn has_daylight(&self) -> bool {
         self.standard.month != 0 && self.daylight.month != 0
     }
 
-    /// Minutos de diferencia con la hora universal en verano o en invierno.
+    /// Minutes of difference from universal time in summer or in winter.
     pub fn bias_in(&self, daylight: bool) -> i64 {
-        // Windows no mira los otros dos si no hay cambios de hora.
+        // Windows does not look at the other two if there are no time changes.
         let extra = match (self.has_daylight(), daylight) {
             (false, _) => 0,
             (true, false) => self.standard_bias,
@@ -148,8 +148,8 @@ impl Rule {
         self.bias as i64 + extra as i64
     }
 
-    /// Cuándo empiezan en ese año el horario de verano y el de invierno. Cada uno, en la
-    /// hora local que marcan los relojes justo antes del cambio.
+    /// When daylight saving time and standard time start in that year. Each one, in the local time
+    /// that clocks show just before the change.
     pub fn changes(&self, year: i64) -> Result<Option<(i64, i64)>, Invalid> {
         if !self.has_daylight() {
             return Ok(None);
@@ -160,10 +160,10 @@ impl Rule {
         Ok(moment(&self.daylight, year).zip(moment(&self.standard, year)))
     }
 
-    /// Si es verano en un momento de la hora universal.
+    /// Whether it is summer time at a moment in universal time.
     pub fn is_daylight(&self, universal: i64) -> Result<bool, Invalid> {
         let (summer, winter) = (self.bias_in(true), self.bias_in(false));
-        // El año que cuenta es el que marcan los relojes.
+        // The year that counts is the one the clocks show.
         let year = Date::from_units(universal - winter * UNITS_PER_MINUTE).year;
         let changes = self.changes(year)?;
         Ok(changes.is_some_and(|(start, end)| {
@@ -178,8 +178,8 @@ impl Rule {
         Ok(universal - self.bias_in(daylight) * UNITS_PER_MINUTE)
     }
 
-    /// La hora que se repite al acabar el verano se toma como de verano, y la que se
-    /// salta al empezar, también.
+    /// The hour that repeats when summer time ends is taken as summer time, and so is the one
+    /// skipped when it starts.
     pub fn to_universal(&self, local: i64) -> Result<i64, Invalid> {
         let changes = self.changes(Date::from_units(local).year)?;
         let daylight = changes.is_some_and(|(start, end)| between(local, start, end));
@@ -187,7 +187,8 @@ impl Rule {
     }
 }
 
-/// Si es verano en un momento del año. En el sur, el verano empieza después de acabar.
+/// Whether it is summer time at a moment of the year. In the south, summer time starts after it
+/// ends.
 pub fn between(time: i64, start: i64, end: i64) -> bool {
     if start < end {
         (start..end).contains(&time)
@@ -214,9 +215,9 @@ pub struct ZoneInformation {
 #[derive(Clone, Copy)]
 pub struct DynamicZone {
     pub zone: ZoneInformation,
-    /// Nombre de la zona en la lista.
+    /// Name of the zone in the list.
     pub key: [u16; 128],
-    /// No mirar cómo era en otros años.
+    /// Do not look at how it was in other years.
     pub fixed: u8,
 }
 
@@ -263,7 +264,7 @@ const NO_CHANGE: SystemTime = SystemTime {
     milliseconds: 0,
 };
 
-/// Copia un texto con su nulo. Lo que no cabe se pierde.
+/// Copies a text with its null. What does not fit is lost.
 fn put_name(target: &mut [u16], text: impl Iterator<Item = u16>) {
     let last = target.len() - 1;
     target.fill(0);
@@ -272,33 +273,33 @@ fn put_name(target: &mut [u16], text: impl Iterator<Item = u16>) {
     }
 }
 
-/// Hasta el nulo, si lo hay.
+/// Up to the null, if there is one.
 pub fn until_null(text: &[u16]) -> &[u16] {
     let end = text.iter().position(|&unit| unit == 0);
     &text[..end.unwrap_or(text.len())]
 }
 
-/// Dónde se instala la lista de zonas.
+/// Where the list of zones is installed.
 pub const FILE: &str = r"C:\Windows\System32\zonas.txt";
 
-/// Una zona de la lista, que son varias líneas con los campos separados por tabuladores:
+/// A zone in the list, which is several lines with the fields separated by tabs:
 ///
 /// ```text
 /// Eastern Standard Time ⇥ (UTC-05:00) Hora del este ⇥ 300 0 11 0 1 2 0 0 0 0 0 3 0 2 2 0 0 0 -60
-/// ⇥ 0 ⇥ 300 0 10 0 5 2 …       desde cuándo valía una regla que ya no es la de ahora
+/// ⇥ 0 ⇥ 300 0 10 0 5 2 …       since when a rule that is no longer the current one applied
 /// ⇥ 2007 ⇥ 300 0 11 0 1 2 …
 /// ```
 ///
-/// Los números de una regla son los de `Rule`, en el mismo orden. La primera zona es la
-/// del equipo en el que se preparó mi-os, y las demás van por orden alfabético.
+/// The numbers of a rule are those of `Rule`, in the same order. The first zone is that of the
+/// machine where mi-os was prepared, and the rest are in alphabetical order.
 #[derive(Clone, Copy)]
 pub struct Entry<'a> {
-    /// El nombre con el que la conocen los programas.
+    /// The name by which programs know it.
     pub key: &'a str,
-    /// Como la describe Windows, en el idioma del equipo que preparó mi-os.
+    /// As Windows describes it, in the language of the machine that prepared mi-os.
     pub display: &'a str,
     pub rule: Rule,
-    /// Las líneas de otros años.
+    /// The lines of other years.
     years: &'a str,
 }
 
@@ -327,7 +328,7 @@ fn parse_rule(text: &str) -> Option<Rule> {
     })
 }
 
-/// Las zonas de la lista, en su orden.
+/// The zones in the list, in their order.
 pub fn entries(text: &str) -> impl Iterator<Item = Entry<'_>> {
     let mut rest = text;
     core::iter::from_fn(move || {
@@ -335,7 +336,7 @@ pub fn entries(text: &str) -> impl Iterator<Item = Entry<'_>> {
         let mut fields = first.split('\t');
         let (key, display) = (fields.next()?, fields.next()?);
         let rule = parse_rule(fields.next()?)?;
-        // Las suyas son las que empiezan por un tabulador.
+        // Its own are the ones that start with a tab.
         let size: usize = after
             .split_inclusive('\n')
             .take_while(|line| line.starts_with('\t'))
@@ -353,7 +354,7 @@ pub fn entries(text: &str) -> impl Iterator<Item = Entry<'_>> {
 }
 
 impl Entry<'_> {
-    /// Las reglas de otros años y desde cuál valía cada una, en orden.
+    /// The rules of other years and the year from which each one applied, in order.
     fn past(&self) -> impl DoubleEndedIterator<Item = (u16, Rule)> {
         self.years.lines().filter_map(|line| {
             let (year, rule) = line.strip_prefix('\t')?.split_once('\t')?;
@@ -361,12 +362,12 @@ impl Entry<'_> {
         })
     }
 
-    /// Si tiene reglas distintas según el año.
+    /// Whether it has different rules depending on the year.
     pub fn changes_with_years(&self) -> bool {
         !self.years.is_empty()
     }
 
-    /// Primer y último año con una regla propia. Antes y después valen las suyas.
+    /// First and last year with a rule of its own. Before and after, theirs apply.
     pub fn years(&self) -> Option<(u16, u16)> {
         Some((self.past().next()?.0, self.past().next_back()?.0))
     }
@@ -377,8 +378,8 @@ impl Entry<'_> {
         found.map_or(self.rule, |(_, rule)| rule)
     }
 
-    /// Lo que cuenta Windows de una zona, con la regla que se le dé. Los nombres son los
-    /// ingleses, como el resto de los textos de mi-os, y salen del de la zona.
+    /// What Windows tells about a zone, with the rule it is given. The names are the English ones,
+    /// like the rest of the texts of mi-os, and come from that of the zone.
     pub fn describe(&self, rule: &Rule) -> DynamicZone {
         let mut zone = ZoneInformation::EMPTY;
         zone.set_rule(rule);

@@ -1,4 +1,4 @@
-//! Lo que un programa dice de un menú entero, y no de uno de sus elementos.
+//! What a program says about a whole menu, and not about one of its items.
 
 use crate::menu::IsMenu;
 use crate::native::{error, set_error};
@@ -19,19 +19,19 @@ pub struct MenuInfo {
     data: u64,
 }
 
-/// Qué campos valen.
+/// Which fields are valid.
 mod field {
     pub const HEIGHT: u32 = 0x1;
     pub const BACKGROUND: u32 = 0x2;
     pub const HELP: u32 = 0x4;
     pub const DATA: u32 = 0x8;
     pub const STYLE: u32 = 0x10;
-    /// También en los menús que cuelgan de él.
+    /// Also in the menus that hang from it.
     pub const TO_SUBMENUS: u32 = 0x8000_0000;
 }
 
 impl MenuInfo {
-    /// Para dar o pedir solo el número de la ayuda.
+    /// To give or request only the help number.
     pub fn with_help(help: u32) -> Self {
         Self {
             mask: field::HELP,
@@ -55,7 +55,7 @@ const EMPTY: MenuInfo = MenuInfo {
     data: 0,
 };
 
-/// Solo están los menús de los que se ha dicho algo.
+/// Only the menus about which something has been said are here.
 static KNOWN: Lock<BTreeMap<u64, MenuInfo>> = Lock::new(BTreeMap::new());
 
 fn copy(from: &MenuInfo, to: &mut MenuInfo, mask: u32) {
@@ -76,7 +76,7 @@ fn copy(from: &MenuInfo, to: &mut MenuInfo, mask: u32) {
     }
 }
 
-/// El pincel del fondo, que es del programa.
+/// The background brush, which belongs to the program.
 pub fn background(menu: u64) -> Option<u64> {
     let known = KNOWN.lock();
     known
@@ -85,13 +85,13 @@ pub fn background(menu: u64) -> Option<u64> {
         .filter(|&b| b != 0)
 }
 
-/// El menú ya no existe, y su número puede volver a usarse.
+/// The menu no longer exists, and its number can be used again.
 pub fn forget(menu: u64) {
     KNOWN.lock().remove(&menu);
 }
 
 fn is_valid(menu: u64, info: *const MenuInfo) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let has_size = !info.is_null() && unsafe { (*info).size } == EMPTY.size;
     let error = match () {
         () if !has_size => error::INVALID_PARAMETER,
@@ -107,7 +107,7 @@ pub unsafe extern "system" fn SetMenuInfo(menu: u64, info: *const MenuInfo) -> B
     if !is_valid(menu, info) {
         return FALSE;
     }
-    // SAFETY: se acaba de comprobar.
+    // SAFETY: it has just been checked.
     let info = unsafe { &*info };
     copy(info, KNOWN.lock().entry(menu).or_insert(EMPTY), info.mask);
     if info.mask & field::TO_SUBMENUS != 0 {
@@ -124,7 +124,7 @@ pub unsafe extern "system" fn GetMenuInfo(menu: u64, info: *mut MenuInfo) -> Boo
         return FALSE;
     }
     let known = KNOWN.lock().get(&menu).copied().unwrap_or(EMPTY);
-    // SAFETY: se acaba de comprobar.
+    // SAFETY: it has just been checked.
     let info = unsafe { &mut *info };
     copy(&known, info, info.mask);
     TRUE

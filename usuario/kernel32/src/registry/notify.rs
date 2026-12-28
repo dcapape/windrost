@@ -1,11 +1,12 @@
 //! `RegNotifyChangeKeyValue`.
 //!
-//! Cada punto del diario (ver `store.rs`) tiene un suceso con nombre, que activa quien
-//! escribe el siguiente bloque, sea del proceso que sea. Quien quiere enterarse de los
-//! cambios de una clave guarda una suma de su contenido, espera a ese suceso y vuelve a
-//! calcularla: si es otra, avisa; si no, espera al siguiente. Lo hace un hilo por aviso.
+//! Each point of the journal (see `store.rs`) has a named event, which is set by whoever writes the
+//! next block, whatever process it is from. Whoever wants to know about the changes of a key keeps
+//! a checksum of its contents, waits for that event and calculates it again: if it is different, it
+//! notifies; if not, it waits for the next one. One thread per notification does this.
 //!
-//! Escribir lo mismo que había no cuenta como un cambio, y en Windows tampoco.
+//! Writing the same thing that was there does not count as a change, and in Windows it does not
+//! either.
 
 use super::store::{SUM_START, Store, sum, with};
 use super::tree::{Id, Tree};
@@ -25,35 +26,35 @@ use core::sync::atomic::{AtomicBool, Ordering};
 const NAMES: u32 = 1;
 /// Valores creados, cambiados o borrados.
 const VALUES: u32 = 4;
-/// Con las de atributos y permisos, que aquí no cambian nunca, y la que dice que el aviso
-/// no depende del hilo que lo pide: aquí nunca depende.
+/// With those of attributes and permissions, which never change here, and the one saying that the
+/// notification does not depend on the thread that requests it: here it never does.
 pub const KNOWN: u32 = 0x1000_000F;
 
-/// Un aviso pedido y todavía no dado.
+/// A notification requested and not yet given.
 pub struct Watch {
     places: Vec<Id>,
     subtree: bool,
     filter: u32,
-    /// El contenido de la clave al pedirlo.
+    /// The contents of the key when it was requested.
     before: u64,
-    /// El suceso, con el número que le da el programa y una copia propia.
+    /// The event, with the number the program gives it and a copy of our own.
     asked: u64,
     event: Handle,
-    /// Se activa para que el hilo deje de esperar.
+    /// It is set so that the thread stops waiting.
     stop: Handle,
-    /// Si al dejar de esperar no hay que activar el suceso.
+    /// Whether the event must not be set when the wait stops.
     replaced: AtomicBool,
 }
 
 fn new_event() -> Result<Handle> {
-    // SAFETY: sin nombre ni permisos.
+    // SAFETY: without a name or permissions.
     match unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) } {
         0 => Err(GetLastError()),
         event => Ok(Handle(event)),
     }
 }
 
-/// Suma de lo que se vigila de una clave.
+/// Checksum of what is watched of a key.
 fn content(tree: &Tree, id: Id, subtree: bool, filter: u32, start: u64) -> u64 {
     let Some(key) = tree.get(id) else {
         return start;
@@ -84,7 +85,7 @@ impl Watch {
         content_of(tree, &self.places, self.subtree, self.filter)
     }
 
-    /// Suceso por el que seguir esperando, o `None` si la clave ya ha cambiado.
+    /// Event on which to keep waiting, or `None` if the key has already changed.
     fn pending(&self, store: &Store) -> Result<Option<Handle>> {
         let exists = self.places.iter().any(|&id| store.tree.get(id).is_some());
         if !exists || self.content(&store.tree) != self.before {
@@ -93,19 +94,20 @@ impl Watch {
         store.next_change().map(Some)
     }
 
-    /// Espera hasta que haya que avisar.
+    /// Waits until it has to notify.
     fn wait(&self) {
-        // Si algo falla se avisa: el programa mirará la clave y verá qué pasa.
+        // If something fails it notifies: the program will look at the key and see what is going
+        // on.
         while let Ok(Some(change)) = with(|store| self.pending(store)) {
             let objects = [change.0, self.stop.0];
-            // SAFETY: son dos sucesos de aquí.
+            // SAFETY: they are two events from here.
             if unsafe { WaitForMultipleObjects(2, objects.as_ptr(), FALSE, INFINITE) } != 0 {
                 return;
             }
         }
     }
 
-    /// Cerrar la clave también activa el suceso.
+    /// Closing the key also sets the event.
     pub fn key_closed(&self) {
         SetEvent(self.stop.0);
     }
@@ -118,10 +120,10 @@ fn content_of(tree: &Tree, places: &[Id], subtree: bool, filter: u32) -> u64 {
 }
 
 extern "system" fn run(watch: *const Watch) -> u32 {
-    // SAFETY: es la referencia que `start` ha dejado para este hilo.
+    // SAFETY: it is the reference that `start` has left for this thread.
     let watch = unsafe { Arc::from_raw(watch) };
     watch.wait();
-    // Antes de avisar: el programa puede pedir otro en cuanto se active el suceso.
+    // Before notifying: the program may request another one as soon as the event is set.
     for open in HANDLES.lock().open.values_mut() {
         open.watches.retain(|other| !Arc::ptr_eq(other, &watch));
     }
@@ -131,7 +133,7 @@ extern "system" fn run(watch: *const Watch) -> u32 {
     0
 }
 
-/// Vigila una clave: con otro hilo, que activará `event`, o con este si es cero.
+/// Watches a key: with another thread, which will set `event`, or with this one if it is zero.
 pub fn start(key: u64, subtree: bool, filter: u32, event: u64) -> Result {
     let copy = if event == 0 {
         new_event()?
@@ -139,7 +141,7 @@ pub fn start(key: u64, subtree: bool, filter: u32, event: u64) -> Result {
         const SAME_ACCESS: u32 = 2;
         let mut copy = 0;
         let own = CURRENT_PROCESS;
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         let ok = unsafe { DuplicateHandle(own, event, own, &mut copy, 0, FALSE, SAME_ACCESS) };
         if ok == FALSE {
             return Err(crate::error::INVALID_HANDLE);
@@ -162,11 +164,12 @@ pub fn start(key: u64, subtree: bool, filter: u32, event: u64) -> Result {
         };
         let mut handles = HANDLES.lock();
         let Some(open) = handles.open.get_mut(&key) else {
-            // Una predefinida: no se puede cerrar.
+            // A predefined one: it cannot be closed.
             return Ok(Arc::new(watch));
         };
-        // Hay programas que lo vuelven a pedir sin que el anterior haya avisado. El nuevo
-        // ocupa su lugar, y parte de lo que había entonces para no perder ningún cambio.
+        // There are programs that request it again without the previous one having notified. The
+        // new one takes its place, and starts from what there was then so as not to miss any
+        // change.
         let old = open.watches.iter().position(|other| {
             event != 0 && other.asked == event && (other.subtree, other.filter) == (subtree, filter)
         });
@@ -188,13 +191,13 @@ pub fn start(key: u64, subtree: bool, filter: u32, event: u64) -> Result {
         return Ok(());
     }
     let argument = Arc::into_raw(watch);
-    // SAFETY: el hilo recibe la referencia que se acaba de soltar.
+    // SAFETY: the thread receives the reference that has just been released.
     let thread = unsafe {
         let start = run as *const () as u64;
         CreateThread(ptr::null(), 0, start, argument as u64, 0, ptr::null_mut())
     };
     if thread == 0 {
-        // SAFETY: el hilo no ha llegado a existir.
+        // SAFETY: the thread never came to exist.
         drop(unsafe { Arc::from_raw(argument) });
         return Err(crate::error::NOT_ENOUGH_MEMORY);
     }

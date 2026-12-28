@@ -1,4 +1,4 @@
-//! Familias de letras, colecciones y letras con su tamaño.
+//! Font families, collections and fonts with their size.
 
 use crate::faces::{self, File};
 use crate::gdi::{self, LogicalFont};
@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 #[derive(Clone)]
 pub struct Family {
-    /// El nombre que ha pedido el programa, aunque se dibuje con otra.
+    /// The name the program has asked for, even if it is drawn with another.
     name: String,
     fonts: Vec<&'static faces::Font>,
 }
@@ -25,8 +25,8 @@ pub const STRIKEOUT: i32 = 8;
 const NORMAL_WEIGHT: u32 = 400;
 const BOLD_WEIGHT: u32 = 700;
 
-/// Las de Windows que mi-os no tiene, y con cuál se dibujan. Las demás son como no estar: los
-/// programas prueban con otra.
+/// The Windows ones that mi-os does not have, and which one they are drawn with. The rest count as
+/// missing: programs try another.
 const PROPORTIONAL: [&str; 17] = [
     "Arial",
     "Calibri",
@@ -58,7 +58,7 @@ const SANS: &str = "Segoe UI";
 const MONO: &str = "Courier New";
 
 impl Family {
-    /// Una de las de un archivo o de las del sistema.
+    /// One of those of a file or of the system ones.
     fn among(fonts: &[&'static faces::Font], name: &str) -> Option<Self> {
         let fonts = faces::matching(fonts, name, NORMAL_WEIGHT, false);
         let name = fonts.first()?.family.clone();
@@ -79,7 +79,7 @@ impl Family {
         })
     }
 
-    /// La que pone GDI cuando la pedida no está.
+    /// The one GDI uses when the requested one is missing.
     fn nearest(name: &str, is_fixed: bool) -> Option<Self> {
         let other = if is_fixed { MONO } else { SANS };
         Self::system(name).or_else(|| Self::system(other))
@@ -103,7 +103,7 @@ impl Family {
 pub struct Font {
     family: Family,
     pub face: &'static faces::Font,
-    /// Se finge, porque el archivo no la trae.
+    /// It is faked, because the file does not provide it.
     pub is_bold: bool,
     size: f32,
     pub style: i32,
@@ -112,7 +112,7 @@ pub struct Font {
 
 impl Font {
     fn new(family: &Family, size: f32, style: i32, unit: i32) -> Result<Self> {
-        /// `UnitDisplay` no vale para letras.
+        /// `UnitDisplay` is not valid for fonts.
         const DISPLAY: i32 = 1;
         if size <= 0.0 || unit == DISPLAY || !(0..=6).contains(&unit) {
             return Err(Failure::InvalidParameter);
@@ -147,13 +147,13 @@ impl Font {
         ] {
             style |= if is_on { flag } else { 0 };
         }
-        /// Lo que mide la letra si no se dice.
+        /// The font size if none is given.
         const USUAL: f32 = 12.0;
         let height = font.height as f32;
         let size = match font.height {
             0 => USUAL,
             ..0 => -height,
-            // Es lo que mide la línea, sin separación.
+            // It is what the line measures, without the gap.
             _ => {
                 let face = family.face(style).ok_or(Failure::FontFamilyNotFound)?;
                 let (ascent, descent, _) = face.line();
@@ -163,12 +163,12 @@ impl Font {
         Self::new(&family, size, style, 0)
     }
 
-    /// Lo que mide en píxeles.
+    /// What it measures in pixels.
     pub fn pixels(&self, density: f32) -> f32 {
         self.size * pixels(self.unit, density)
     }
 
-    /// De una línea a la siguiente, por cada píxel que mide la letra.
+    /// From one line to the next, for each pixel of font size.
     pub fn spacing(&self) -> f32 {
         spacing(self.face) as f32 / self.face.units()
     }
@@ -201,17 +201,17 @@ fn spacing(face: &faces::Font) -> u16 {
     ascent + descent + gap.max(0) as u16
 }
 
-/// `LOGFONTA`: como la otra, con el nombre en bytes.
+/// `LOGFONTA`: like the other one, with the name in bytes.
 #[repr(C)]
 pub struct AnsiFont {
     start: [u8; 28],
     name: [u8; 32],
 }
 
-/// Los números de las dos van delante y en el mismo orden.
+/// The numbers of both go first and in the same order.
 const NUMBERS: usize = 28;
 
-/// Las letras que ha cargado un programa, o las del sistema.
+/// The fonts loaded by a program, or the system ones.
 pub struct Collection(Vec<&'static faces::Font>);
 
 unsafe fn measure(
@@ -231,7 +231,7 @@ unsafe fn generic(name: &str, target: *mut *mut Family) -> Result {
     unsafe { give(target, family) }
 }
 
-/// Los puntos por pulgada de un dibujo, o los de la pantalla si no lo hay.
+/// The dots per inch of a drawing, or those of the screen if there is none.
 unsafe fn density(graphics: *const Graphics) -> f32 {
     unsafe { graphics.as_ref() }.map_or(96.0, |graphics| graphics.density)
 }
@@ -271,7 +271,7 @@ api! {
         discard(family)?;
     }
 
-    /// El nombre cabe siempre en los 32 que reserva el programa.
+    /// The name always fits in the 32 that the program reserves.
     fn GdipGetFamilyName(family: *mut Family, target: *mut u16, _language: u16) {
         const ROOM: usize = 32;
         let units: Vec<u16> = at(family)?.name.encode_utf16().take(ROOM - 1).chain([0]).collect();
@@ -326,7 +326,8 @@ api! {
         put(target, faces::families(&at(collection)?.0).len() as i32)?;
     }
 
-    /// Las familias que se dan son de la colección: el programa las copia, y no las borra.
+    /// The families given belong to the collection: the program copies them, and does not delete
+    /// them.
     fn GdipGetFontCollectionFamilyList(
         collection: *mut Collection, room: i32, target: *mut *mut Family, found: *mut i32,
     ) {
@@ -406,7 +407,7 @@ api! {
     fn GdipGetLogFontA(font: *mut Font, graphics: *mut Graphics, target: *mut AnsiFont) {
         let font = at(font)?.logical(at(graphics)?.density);
         let start = (&raw const font).cast::<[u8; NUMBERS]>().read();
-        // Fuera de los 127 primeros, el nombre no se puede escribir así.
+        // Outside the first 127, the name cannot be written this way.
         let name = font.name.map(|unit| if unit < 128 { unit as u8 } else { b'?' });
         put(target, AnsiFont { start, name })?;
     }

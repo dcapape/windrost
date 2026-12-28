@@ -1,5 +1,5 @@
-//! Las letras de los archivos de `C:\Windows\Fonts`. Las que no están en ninguno
-//! se dibujan ampliando las de la consola (`comun::font`).
+//! The fonts from the files in `C:\Windows\Fonts`. Letters that are in none of them are drawn by
+//! enlarging the console ones (`comun::font`).
 
 use crate::matrix::Spot;
 use crate::path::Path;
@@ -11,30 +11,30 @@ use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use ttf_parser::{Face as Parsed, GlyphId};
 
-/// Un archivo, con las medidas que `fontdue` no da, en unidades de la fuente.
+/// A file, with the measurements that `fontdue` does not give, in font units.
 #[derive(Clone, Copy)]
 pub struct Face {
     file: &'static str,
-    /// Unidades del tamaño de la letra.
+    /// Units of the font size.
     pub units: i32,
-    /// Lo que sube y baja una línea desde la base de las letras.
+    /// How far a line goes above and below the baseline of the letters.
     pub ascent: i32,
     pub descent: i32,
     pub average: i32,
     pub widest: i32,
 }
 
-/// Unidades del tamaño de la letra en todas ellas.
+/// Units of the font size in all of them.
 pub const UNITS: i32 = 2048;
-/// Los de ancho fijo van detrás, y cada negrita detrás de su normal. La de iconos es
-/// solo una.
+/// The fixed-width ones go after, and each bold one after its regular one. The icon font is just
+/// one.
 const FIXED: usize = 2;
 const BOLD: usize = 1;
 const ICONS: usize = 4;
-/// Los signos (★, ✓, ⚙…), que solo se usan para lo que no tienen las demás.
+/// The symbols (★, ✓, ⚙…), which are only used for what the others do not have.
 const SYMBOLS: [usize; 2] = [5, 6];
 const COUNT: usize = 7;
-/// La hacen el gestor y `xtask`: ver `usuario/gestor/src/icons.rs`.
+/// It is made by `gestor` and `xtask`: see `usuario/gestor/src/icons.rs`.
 const ICONS_FILE: &str = "iconos.ttf";
 
 static FACES: [Face; COUNT] = [
@@ -77,29 +77,29 @@ impl Face {
         }
     }
 
-    /// Van en líneas de otra letra, así que sus medidas no se usan.
+    /// They go in lines of another font, so their measurements are not used.
     const fn symbols(file: &'static str) -> Self {
         Self::selawik(file, 0, 0)
     }
 }
 
-/// Una fuente que ha traído el programa.
+/// A font brought by the program.
 struct Added {
     face: Face,
     file: &'static File,
-    /// En minúsculas.
+    /// In lowercase.
     name: Vec<u16>,
     bold: bool,
     italic: bool,
-    /// Con qué se quita: el mismo para todas las de un archivo.
+    /// What it is removed with: the same for all those of a file.
     owner: usize,
-    /// Quitada: ya no se elige, pero los textos que la usan siguen valiendo.
+    /// Removed: it is no longer chosen, but the texts that use it are still valid.
     removed: bool,
 }
 
 static ADDED: Lock<Vec<Added>> = Lock::new(Vec::new());
 
-/// Las fuentes de un archivo ya en memoria. Devuelve cuántas son.
+/// The fonts of a file already in memory. Returns how many there are.
 pub fn install(data: Vec<u8>, owner: usize) -> usize {
     let data: &'static [u8] = Vec::leak(data);
     let mut added = 0;
@@ -111,12 +111,12 @@ pub fn install(data: Vec<u8>, owner: usize) -> usize {
         let Some(name) = name_of(parsed, ttf_parser::name_id::FAMILY) else {
             continue;
         };
-        // Las medidas con las que Windows coloca las líneas.
+        // The measurements Windows places lines with.
         let table = parsed.tables().os2;
         let (ascent, descent) = match table {
             Some(table) => (
                 table.windows_ascender() as i32,
-                // `ttf-parser` la da hacia abajo.
+                // `ttf-parser` gives it downwards.
                 -(table.windows_descender() as i32),
             ),
             None => (parsed.ascender() as i32, -(parsed.descender() as i32)),
@@ -149,7 +149,7 @@ pub fn install(data: Vec<u8>, owner: usize) -> usize {
     added
 }
 
-/// Uno de los nombres que lleva una fuente.
+/// One of the names a font carries.
 pub fn name_of(face: &Parsed, which: u16) -> Option<Vec<u16>> {
     let names = face
         .names()
@@ -162,7 +162,7 @@ pub fn name_of(face: &Parsed, which: u16) -> Option<Vec<u16>> {
         let text = units
             .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
             .collect();
-        // Mejor el inglés de Estados Unidos.
+        // Preferably the United States English one.
         if name.language_id == 0x409 {
             return Some(text);
         }
@@ -171,7 +171,7 @@ pub fn name_of(face: &Parsed, which: u16) -> Option<Vec<u16>> {
     best
 }
 
-/// Quita las de un archivo. Devuelve cuántas eran.
+/// Removes those of a file. Returns how many there were.
 pub fn uninstall(owner: usize) -> usize {
     let mut added = ADDED.lock();
     let theirs = added
@@ -180,13 +180,13 @@ pub fn uninstall(owner: usize) -> usize {
     theirs.map(|added| added.removed = true).count()
 }
 
-/// Un identificador nuevo para `install`.
+/// A new identifier for `install`.
 pub fn new_owner() -> usize {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     NEXT.fetch_add(1, Relaxed)
 }
 
-/// Las que ha traído el programa: su nombre, si es negrita y si es cursiva.
+/// The ones brought by the program: their name, whether they are bold and whether they are italic.
 pub fn installed() -> Vec<(Vec<u16>, bool, bool)> {
     let added = ADDED.lock();
     let valid = added.iter().filter(|added| !added.removed);
@@ -198,7 +198,7 @@ pub fn installed() -> Vec<(Vec<u16>, bool, bool)> {
         .collect()
 }
 
-/// Un archivo de letras.
+/// A font file.
 pub struct File {
     pub data: &'static [u8],
     font: fontdue::Font,
@@ -209,7 +209,7 @@ impl File {
     fn parse(data: &'static [u8], index: u32) -> Option<&'static Self> {
         let settings = fontdue::FontSettings {
             collection_index: index,
-            // Solo sirven para juntar varias letras en una.
+            // They only serve to join several letters into one.
             load_substitutions: false,
             ..Default::default()
         };
@@ -219,27 +219,27 @@ impl File {
     }
 }
 
-/// Lo que se dibuja: una letra, o el número de su dibujo en la fuente.
+/// What is drawn: a letter, or the number of its glyph in the font.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Glyph {
     Letter(char),
     Index(u16),
 }
 
-/// Una letra dibujada, colocada respecto a la pluma y a la base de la línea.
+/// A drawn letter, placed relative to the pen and to the baseline.
 pub struct Shape {
     pub left: i32,
     pub top: i32,
     pub width: i32,
     pub height: i32,
-    /// Cuánto tapa cada píxel, de 0 a 255.
+    /// How much of each pixel it covers, from 0 to 255.
     pub pixels: Vec<u8>,
 }
 
-/// Lo que se corre una cursiva por cada píxel de altura, en partes de 256: unos doce grados.
+/// How far an italic shifts per pixel of height, in 256ths: about twelve degrees.
 const SLOPE: i32 = 54;
 
-/// Recoge el contorno de una letra.
+/// Collects the outline of a letter.
 struct Outline {
     path: Path,
     scale: f64,
@@ -270,7 +270,7 @@ impl ttf_parser::OutlineBuilder for Outline {
         let from = self.last;
         let middle = self.place(x1, y1);
         let to = self.place(x, y);
-        // La misma curva, de tercer grado.
+        // The same curve, as a cubic.
         let towards = |end: Spot| {
             (
                 end.0 + (middle.0 - end.0) * 2.0 / 3.0,
@@ -291,8 +291,8 @@ impl ttf_parser::OutlineBuilder for Outline {
 }
 
 impl Shape {
-    /// Inclinada: no hay letras cursivas, así que cada fila se corre según lo alta que está.
-    /// El sitio que ocupa en la línea es el mismo.
+    /// Slanted: there are no italic fonts, so each row is shifted according to how high it is. The
+    /// space it takes up in the line is the same.
     pub fn slanted(self) -> Self {
         if self.width == 0 || self.height == 0 {
             return self;
@@ -304,7 +304,7 @@ impl Shape {
         let mut pixels = alloc::vec![0; (width * self.height) as usize];
         for row in 0..self.height {
             let whole = shift(row).div_euclid(256) - first;
-            // Entre dos píxeles, se reparte.
+            // Between two pixels, it is shared out.
             let part = shift(row).rem_euclid(256) as u32;
             for column in 0..self.width {
                 let covered = self.pixels[(row * self.width + column) as usize] as u32;
@@ -322,30 +322,30 @@ impl Shape {
     }
 }
 
-/// Una de las fuentes, menos las de signos, a un tamaño.
+/// One of the fonts, except the symbol ones, at a given size.
 #[derive(Clone, Copy)]
 pub struct Sized {
-    /// Las propias y, detrás, las del programa.
+    /// Our own and, after them, those of the program.
     index: usize,
     face: Face,
     bold: bool,
-    /// El tamaño de la letra en píxeles.
+    /// The font size in pixels.
     pub size: i32,
 }
 
 impl Sized {
-    /// Con `height` negativa, el tamaño de la letra; positiva, el de la línea.
+    /// With a negative `height`, the size of the font; positive, that of the line.
     pub fn new(fixed: bool, bold: bool, height: i32) -> Self {
         Self::of(fixed as usize * FIXED + bold as usize * BOLD, height)
     }
 
-    /// La de iconos.
+    /// The icon one.
     pub fn icons(height: i32) -> Self {
         Self::of(ICONS, height)
     }
 
-    /// La que ha traído el programa con ese nombre, en minúsculas. También dice si ya es
-    /// cursiva.
+    /// The one brought by the program with that name, in lowercase. It also says whether it is
+    /// already italic.
     pub fn added(name: &[u16], bold: bool, italic: bool, height: i32) -> Option<(Self, bool)> {
         let added = ADDED.lock();
         let named = added.iter().enumerate();
@@ -386,7 +386,7 @@ impl Sized {
         &self.face
     }
 
-    /// El archivo del que salen.
+    /// The file they come from.
     pub fn file(&self) -> Option<&'static File> {
         load(self.index)
     }
@@ -402,7 +402,7 @@ impl Sized {
         self.bold
     }
 
-    /// De unidades de la fuente a píxeles.
+    /// From font units to pixels.
     pub fn scaled(&self, units: i32) -> i32 {
         let whole = self.face.units as i64;
         (units as i64 * self.size as i64 + whole / 2).div_euclid(whole) as i32
@@ -418,7 +418,7 @@ impl Sized {
         self.height() - below as i32
     }
 
-    /// Dónde está una letra o, si no la hay, la que más se le parece.
+    /// Where a letter is or, if it is missing, the one most like it.
     fn find(&self, glyph: Glyph) -> Option<(&'static File, u16)> {
         let c = match glyph {
             Glyph::Letter(c) => c,
@@ -427,8 +427,7 @@ impl Sized {
                 return (index < file.parsed.number_of_glyphs()).then_some((file, index));
             }
         };
-        // Los recuadros y bloques tienen que tocarse con los de al lado: esos los
-        // dibuja `comun::font`.
+        // Boxes and blocks have to touch their neighbors: those are drawn by `comun::font`.
         if matches!(c, '\u{2500}'..='\u{259F}') {
             return None;
         }
@@ -437,7 +436,7 @@ impl Sized {
             .or_else(|| find_symbol(c))
     }
 
-    /// En la fuente o, si no la tiene, en la de ancho fijo.
+    /// In the font or, if it does not have it, in the fixed-width one.
     fn find_exact(&self, c: char) -> Option<(&'static File, u16)> {
         let others = match self.index {
             ICONS => [FIXED, FIXED],
@@ -447,7 +446,7 @@ impl Sized {
         find_in(core::iter::once(self.index).chain(others), c)
     }
 
-    /// El número del dibujo de una letra en su propia fuente.
+    /// The glyph number of a letter in its own font.
     pub fn glyph_of(&self, c: char) -> Option<u16> {
         match self.file()?.font.lookup_glyph_index(c) {
             0 => None,
@@ -455,12 +454,12 @@ impl Sized {
         }
     }
 
-    /// El contorno de una letra, en píxeles desde la pluma y con el eje vertical hacia abajo.
+    /// The outline of a letter, in pixels from the pen and with the vertical axis pointing down.
     pub fn outline(&self, glyph: Glyph, slanted: bool) -> Path {
         let mut path = Outline {
             path: Path::default(),
             scale: self.size as f64 / self.face.units as f64,
-            // Lo mismo que `Shape::slanted`.
+            // The same as `Shape::slanted`.
             slant: if slanted { SLOPE as f64 / 256.0 } else { 0.0 },
             last: (0.0, 0.0),
         };
@@ -469,7 +468,7 @@ impl Sized {
             file.parsed.outline_glyph(GlyphId(index), &mut path);
             return path.path;
         }
-        // De las de la consola: un cuadro por cada punto.
+        // One of the console ones: a square for each dot.
         let Glyph::Letter(c) = glyph else {
             return path.path;
         };
@@ -504,7 +503,7 @@ impl Sized {
         }
     }
 
-    /// Lo que avanza, sin redondear.
+    /// The advance, unrounded.
     pub fn exact_advance(&self, glyph: Glyph) -> f32 {
         match self.find(glyph) {
             Some((file, index)) => {
@@ -516,7 +515,7 @@ impl Sized {
         }
     }
 
-    /// El rectángulo que ocupa el dibujo: izquierda, arriba, ancho y alto, desde la pluma.
+    /// The rectangle the drawing takes up: left, top, width and height, from the pen.
     pub fn cell(&self, glyph: Glyph) -> [i32; 4] {
         match self.find(glyph) {
             Some((file, index)) => {
@@ -529,7 +528,7 @@ impl Sized {
     }
 
     pub fn shape(&self, letter: Glyph) -> Shape {
-        /// Más grandes, se dibujan por su contorno.
+        /// Larger ones are drawn by their outline.
         const LARGEST: i32 = 2000;
         if let Some((file, index)) = self.find(letter) {
             let size = self.size.min(LARGEST) as f32;
@@ -556,7 +555,7 @@ impl Sized {
         let mut pixels = Vec::with_capacity((width * height) as usize);
         for y in 0..height {
             for x in 0..width {
-                // Mira cuatro puntos de cada píxel.
+                // Looks at four points of each pixel.
                 let covered = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(right, down)| {
                     let column = (x * 2 + right) * 8 / (width * 2);
                     let row = (y * 2 + down) * 8 / (height * 2);
@@ -585,8 +584,8 @@ fn find_in(faces: impl IntoIterator<Item = usize>, c: char) -> Option<(&'static 
     })
 }
 
-/// Solo se buscan los que son signos: cargar sus archivos ocupa memoria, y no tienen letras
-/// de otros alfabetos.
+/// Only those that are symbols are looked up: loading their files takes memory, and they have no
+/// letters from other alphabets.
 fn find_symbol(c: char) -> Option<(&'static File, u16)> {
     match c {
         '\u{2000}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FBFF}' => find_in(SYMBOLS, c),
@@ -594,9 +593,9 @@ fn find_symbol(c: char) -> Option<(&'static File, u16)> {
     }
 }
 
-/// Signos que se dibujan con otro de las letras de siempre, que ya están cargadas.
+/// Symbols that are drawn with another one from the usual fonts, which are already loaded.
 fn similar(c: char) -> Option<char> {
-    /// De los anchos, que se usan con las letras chinas, a los de siempre.
+    /// From the wide ones, used with Chinese characters, to the usual ones.
     const WIDE: u32 = 0xFEE0;
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - WIDE),
@@ -606,7 +605,7 @@ fn similar(c: char) -> Option<char> {
     }
 }
 
-/// Lo que se sabe de cada archivo.
+/// What is known about each file.
 #[derive(Clone, Copy)]
 enum State {
     Pending,
@@ -614,7 +613,7 @@ enum State {
     Ready(&'static File),
 }
 
-/// Se lee la primera vez que un programa la necesita, y ya no se suelta.
+/// It is read the first time a program needs it, and is never released.
 fn load(face: usize) -> Option<&'static File> {
     if face >= COUNT {
         return Some(ADDED.lock().get(face - COUNT)?.file);
@@ -651,7 +650,7 @@ unsafe extern "system" {
 }
 
 fn read(name: &str) -> Option<Vec<u8>> {
-    // El gestor puede haber puesto una versión más nueva de la de iconos.
+    // `gestor` may have put a newer version of the icon one.
     let newer = (name == ICONS_FILE).then(|| read_from("C:\\Apps\\bin\\", name));
     newer
         .flatten()
@@ -663,12 +662,12 @@ fn read_from(folder: &str, name: &str) -> Option<Vec<u8>> {
     read_path(&path)
 }
 
-/// Un archivo entero. La ruta acaba en cero.
+/// A whole file. The path ends in a zero.
 pub fn read_path(path: &[u16]) -> Option<Vec<u8>> {
     const GENERIC_READ: u32 = 0x8000_0000;
     const SHARE_READ: u32 = 1;
     const OPEN_EXISTING: u32 = 3;
-    // SAFETY: la ruta acaba en cero y `data` tiene el tamaño que se pide leer.
+    // SAFETY: the path ends in a zero and `data` has the size requested to be read.
     unsafe {
         let file = CreateFileW(
             path.as_ptr(),

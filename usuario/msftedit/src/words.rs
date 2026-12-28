@@ -1,9 +1,9 @@
-//! Palabras y búsquedas.
+//! Words and searches.
 
 use crate::document::END;
 use crate::layout::upper;
 
-/// `EM_FINDWORDBREAK`: de qué clase es una letra. En la mitad baja va el tipo.
+/// `EM_FINDWORDBREAK`: which class a character is. The type goes in the low half.
 pub mod class {
     pub const LETTER: u8 = 0;
     pub const SIGN: u8 = 1;
@@ -11,7 +11,7 @@ pub mod class {
     pub const FIXED_SPACE: u8 = 0x12;
     pub const TAB: u8 = 0x13;
     pub const END: u8 = 0x14;
-    /// Un guion, por el que se puede partir la línea.
+    /// A hyphen, at which the line can be split.
     pub const HYPHEN: u8 = 0x41;
 
     pub const IS_WHITE: u8 = 0x10;
@@ -38,13 +38,13 @@ pub fn is_white(unit: u16) -> bool {
 }
 
 fn is_like(one: u16, other: u16) -> bool {
-    // Cada salto va por su cuenta.
+    // Each break stands on its own.
     let kind = |unit| classify(unit) & class::KIND;
     kind(one) == kind(other) && kind(one) != class::END & class::KIND
         || is_white(one) && is_white(other)
 }
 
-/// Las letras del mismo tipo que hay alrededor de una.
+/// The characters of the same type around one.
 pub fn around(text: &[u16], at: usize) -> (usize, usize) {
     let Some(&unit) = text.get(at) else {
         return (at, at);
@@ -56,7 +56,7 @@ pub fn around(text: &[u16], at: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// El principio de la palabra que hay antes de un sitio.
+/// The start of the word before a position.
 pub fn left(text: &[u16], at: usize) -> usize {
     let spaces = text[..at].iter().rev();
     let last = at - spaces.take_while(|&&unit| is_white(unit)).count();
@@ -66,7 +66,7 @@ pub fn left(text: &[u16], at: usize) -> usize {
     }
 }
 
-/// El principio de la palabra que hay después de un sitio.
+/// The start of the word after a position.
 pub fn right(text: &[u16], at: usize) -> usize {
     let end = around(text, at).1;
     let spaces = text[end..].iter();
@@ -84,15 +84,15 @@ fn fold(unit: u16) -> u16 {
     }
 }
 
-/// Opciones de `EM_FINDTEXT`.
+/// Options of `EM_FINDTEXT`.
 pub mod search {
     pub const DOWN: u64 = 1;
     pub const WHOLE_WORD: u64 = 2;
     pub const MATCH_CASE: u64 = 4;
 }
 
-/// Busca entre dos sitios, hacia abajo si el segundo es mayor. Un final de -1 es el del
-/// texto.
+/// Searches between two positions, downwards if the second is greater. An end of -1 is that of the
+/// text.
 pub fn find(text: &[u16], wanted: &[u16], options: u64, first: i32, last: i32) -> Option<usize> {
     let length = text.len() - 1;
     let is_down = options & search::DOWN != 0;

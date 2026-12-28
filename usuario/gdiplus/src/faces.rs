@@ -1,4 +1,4 @@
-//! Las letras que hay: las de `C:\Windows\Fonts` y las que trae el programa.
+//! The fonts there are: those in `C:\Windows\Fonts` and those the program brings.
 
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -7,8 +7,8 @@ use comun::user::Lock;
 use core::ptr;
 use ttf_parser::{Face, GlyphId, PlatformId, name_id};
 
-/// Un archivo de letras en memoria. No se sueltan nunca: los del sistema son seis, y un
-/// programa añade los suyos una vez.
+/// A font file in memory. They are never released: the system ones are six, and a program adds its
+/// own once.
 pub struct File {
     data: &'static [u8],
 }
@@ -21,12 +21,12 @@ impl File {
     }
 }
 
-/// Un estilo de una familia de letras.
+/// A style of a font family.
 pub struct Font {
     pub face: Face<'static>,
     pub family: String,
     pub weight: u32,
-    /// Inclinada en el archivo o, si no la hay, fingida.
+    /// Slanted in the file or, if there is none, simulated.
     pub is_italic: bool,
     pub is_simulated: bool,
 }
@@ -38,7 +38,8 @@ pub struct Family {
 }
 
 impl Font {
-    /// La normal de cada letra, y otra inclinada si el archivo no lo está ya.
+    /// The regular version of each font, and another slanted one if the file is not already
+    /// slanted.
     fn both(file: &'static File, index: u32, family: Option<&str>) -> Vec<&'static Self> {
         let Ok(face) = Face::parse(file.data, index) else {
             return Vec::new();
@@ -63,7 +64,7 @@ impl Font {
         }
     }
 
-    /// Todas las de un archivo del programa.
+    /// All those of a file of the program.
     pub fn all(file: &'static File) -> Vec<&'static Self> {
         let count = ttf_parser::fonts_in_collection(file.data).unwrap_or(1);
         (0..count)
@@ -71,7 +72,7 @@ impl Font {
             .collect()
     }
 
-    /// El número de su dibujo de una letra, o 0 si no la tiene.
+    /// The number of its glyph for a character, or 0 if it does not have it.
     pub fn glyph(&self, c: u32) -> u16 {
         let glyph = char::from_u32(c).and_then(|c| self.face.glyph_index(c));
         glyph.map_or(0, |glyph| glyph.0)
@@ -85,7 +86,7 @@ impl Font {
         self.face.glyph_hor_advance(GlyphId(glyph)).unwrap_or(0)
     }
 
-    /// Lo que sube y baja una línea, y lo que se separa de la siguiente.
+    /// How far a line rises and descends, and how far apart it is from the next one.
     pub fn line(&self) -> (u16, u16, i16) {
         let face = &self.face;
         let positive = |value: i16| value.unsigned_abs();
@@ -105,7 +106,7 @@ impl Font {
         }
         let ascent = positive(os2.windows_ascender());
         let descent = positive(os2.windows_descender());
-        // La separación cuenta solo lo que no cabe ya en la línea.
+        // The gap counts only what does not already fit in the line.
         let header = face.tables().hhea;
         let whole = header.ascender as i32 - header.descender as i32 + header.line_gap as i32;
         let gap = (whole - ascent as i32 - descent as i32).max(0);
@@ -113,7 +114,7 @@ impl Font {
     }
 }
 
-/// El nombre de la familia que lleva escrito el archivo.
+/// The family name written in the file.
 fn name(face: &Face) -> Option<String> {
     let find = |id: u16| {
         face.names()
@@ -129,7 +130,7 @@ fn name(face: &Face) -> Option<String> {
     find(name_id::TYPOGRAPHIC_FAMILY).or_else(|| find(name_id::FAMILY))
 }
 
-/// Las junta por el nombre de su familia, en el orden en que llegan.
+/// Groups them by family name, in the order they arrive.
 pub fn families(fonts: &[&'static Font]) -> Vec<Family> {
     let mut families: Vec<Family> = Vec::new();
     for &font in fonts {
@@ -144,7 +145,7 @@ pub fn families(fonts: &[&'static Font]) -> Vec<Family> {
     families
 }
 
-/// De esas letras, las de una familia, con la más parecida a lo pedido delante.
+/// Out of those fonts, the ones of a family, with the closest to what was requested first.
 pub fn matching(
     fonts: &[&'static Font],
     family: &str,
@@ -160,10 +161,10 @@ pub fn matching(
     found
 }
 
-/// Las de `C:\Windows\Fonts`, que se leen la primera vez que hacen falta.
+/// Those in `C:\Windows\Fonts`, which are read the first time they are needed.
 pub fn system() -> &'static [&'static Font] {
-    /// Cada letra, menos la última, tiene dos nombres: el de siempre en Windows, que es el que piden los
-    /// programas, y el del archivo con el que se dibuja.
+    /// Each font, except the last one, has two names: the usual one in Windows, which is the one
+    /// programs ask for, and that of the file it is drawn with.
     const FAMILIES: [(&[&str], &[&str]); 4] = [
         (&["Segoe UI", "Selawik"], &["selawk.ttf", "selawkb.ttf"]),
         (
@@ -222,7 +223,7 @@ fn open(name: &str) -> Option<Vec<u8>> {
     const OPEN_EXISTING: u32 = 3;
     let path = ["C:\\Windows\\Fonts\\", name, "\0"].concat();
     let path: Vec<u16> = path.encode_utf16().collect();
-    // SAFETY: la ruta acaba en cero y `data` tiene el tamaño que se pide leer.
+    // SAFETY: the path ends in a zero and `data` has the size requested to be read.
     unsafe {
         let file = CreateFileW(
             path.as_ptr(),

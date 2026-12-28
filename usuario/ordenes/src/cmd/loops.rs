@@ -1,4 +1,4 @@
-//! Las clases de `for`.
+//! The kinds of `for`.
 
 use crate::expand::unquoted;
 use crate::parse::{Loop, Node, words};
@@ -7,15 +7,15 @@ use ordenes::words::{children, expand, full, has_wildcards, matches, split};
 use std::fs;
 use std::path::Path;
 
-/// Las opciones de `for /f`.
+/// The options of `for /f`.
 struct Format {
-    /// Las líneas que empiezan por esta letra no cuentan.
+    /// Lines that start with this letter do not count.
     comment: Option<char>,
     skip: usize,
     delimiters: String,
-    /// Qué palabras se quieren, desde la 1.
+    /// Which words are wanted, starting at 1.
     tokens: Vec<usize>,
-    /// Todo lo que queda tras la última, en otra letra.
+    /// Everything left after the last one, in another letter.
     rest: bool,
     back_quotes: bool,
 }
@@ -33,7 +33,7 @@ impl Format {
         let mut text = unquoted(text).trim_start();
         while !text.is_empty() {
             let lower = text.to_ascii_lowercase();
-            // `eol` y `delims` pueden ser un espacio; `delims`, varias letras si va al final.
+            // `eol` and `delims` can be a space; `delims`, several letters if it goes at the end.
             let (next, used) = if lower.starts_with("usebackq") {
                 format.back_quotes = true;
                 ("", 8)
@@ -43,7 +43,7 @@ impl Format {
             } else if lower.starts_with("delims=") {
                 let value = &text[7..];
                 let end = value.find(' ').map_or(value.len(), |end| {
-                    // Un espacio solo cuenta como separador si es lo último.
+                    // A space only counts as a separator if it is the last thing.
                     if end + 1 == value.len() {
                         value.len()
                     } else {
@@ -80,7 +80,7 @@ impl Format {
         self.tokens.dedup();
     }
 
-    /// Lo que va en cada letra, o nada si la línea no cuenta.
+    /// What goes in each letter, or nothing if the line does not count.
     fn split(&self, line: &str) -> Option<Vec<String>> {
         let is_delimiter = |c: char| self.delimiters.contains(c);
         let mut left = line.trim_start_matches(is_delimiter);
@@ -109,7 +109,7 @@ impl Format {
     }
 }
 
-/// Los archivos o las carpetas que encajan, con la carpeta tal como se ha escrito.
+/// The files or folders that match, with the folder just as it was written.
 fn matching(path: &str, folders: bool) -> Vec<String> {
     let (folder, pattern) = split(path);
     if !folders {
@@ -127,7 +127,7 @@ fn matching(path: &str, folders: bool) -> Vec<String> {
         .collect()
 }
 
-/// Una carpeta y todas las de dentro.
+/// A folder and all those inside it.
 fn tree(folder: String, all: &mut Vec<String>) {
     let mut inner = Vec::new();
     for entry in children(&folder).unwrap_or_default() {
@@ -203,7 +203,7 @@ impl Shell {
         code
     }
 
-    /// `for /f`. Si no hay ninguna línea que valga, falla.
+    /// `for /f`. If there is no valid line, it fails.
     fn repeat_lines(&mut self, options: &str, variable: char, set: &str, body: &Node) -> i32 {
         let format = Format::parse(options);
         let set = set.trim();

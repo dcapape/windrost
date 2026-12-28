@@ -1,4 +1,4 @@
-//! `EM_STREAMIN` y `EM_STREAMOUT`: leer y guardar por partes, con una función del programa.
+//! `EM_STREAMIN` and `EM_STREAMOUT`: reading and saving in parts, with a function of the program's.
 
 use crate::clipboard::{first_line, with_feeds};
 use crate::document::{Document, END, Kind};
@@ -19,7 +19,7 @@ pub struct Stream {
 mod kind {
     pub const TEXT: u32 = 0x1;
     pub const RTF: u32 = 0x2;
-    /// RTF sin objetos, y texto con ellos descritos.
+    /// RTF without objects, and text with them described.
     pub const RTF_NO_OBJECTS: u32 = 0x3;
     pub const TEXTIZED: u32 = 0x4;
     pub const UNICODE: u32 = 0x10;
@@ -27,12 +27,12 @@ mod kind {
     pub const SELECTION: u32 = 0x8000;
 }
 
-/// La página en la que va el texto. `None` si no se dice.
+/// The code page the text is in. `None` if it is not given.
 fn page_of(how: u32) -> Option<u32> {
     (how & kind::CODE_PAGE != 0).then_some(how >> 16)
 }
 
-/// Lee lo que dé el programa. Devuelve cuánto ha leído.
+/// Reads what the program gives. Returns how much it has read.
 pub unsafe fn load(window: u64, how: u32, stream: *mut Stream) -> u64 {
     const STEP: usize = 4096;
     let mut data = Vec::new();
@@ -59,7 +59,7 @@ pub unsafe fn load(window: u64, how: u32, stream: *mut Stream) -> u64 {
     let is_chosen = how & kind::SELECTION != 0;
     if matches!(how & 0xF, kind::RTF | kind::RTF_NO_OBJECTS) {
         let (count, error) = rich.load_rtf(&data, is_chosen);
-        // SAFETY: es el del programa.
+        // SAFETY: it is the program's.
         unsafe {
             if (*stream).error == 0 {
                 (*stream).error = error;
@@ -79,14 +79,14 @@ pub unsafe fn load(window: u64, how: u32, stream: *mut Stream) -> u64 {
     data.len() as u64
 }
 
-/// Guarda el texto. Devuelve cuánto ha escrito.
+/// Saves the text. Returns how much it has written.
 pub unsafe fn save(window: u64, how: u32, stream: *mut Stream) -> u64 {
     const STEP: usize = 4096;
     let Some(rich) = rich(window) else { return 0 };
     let end = rich.document.text().len();
     let is_rtf = matches!(how & 0xF, kind::RTF | kind::RTF_NO_OBJECTS);
     let (from, to) = match how & kind::SELECTION {
-        // El texto no lleva el último salto, y el RTF sí.
+        // The text does not include the last break, and the RTF does.
         0 => (0, if is_rtf { end } else { end - 1 }),
         _ => rich.range(),
     };
@@ -112,7 +112,7 @@ pub unsafe fn save(window: u64, how: u32, stream: *mut Stream) -> u64 {
             let mut left = part;
             while !left.is_empty() {
                 let mut done = 0;
-                // El programa no lo cambia, aunque no lo prometa.
+                // The program does not change it, although it does not promise so.
                 let source = left.as_ptr().cast_mut();
                 let error = callback(cookie, source, left.len() as i32, &mut done);
                 if error != 0 || done <= 0 {
@@ -128,7 +128,7 @@ pub unsafe fn save(window: u64, how: u32, stream: *mut Stream) -> u64 {
 }
 
 impl Rich {
-    /// Pone un texto sin formato en lo elegido o en todo.
+    /// Puts an unformatted text in the selection or in everything.
     pub fn put_text(&mut self, text: &[u16], is_chosen: bool, keep: bool) {
         match is_chosen {
             true => {
@@ -141,7 +141,8 @@ impl Rich {
         }
     }
 
-    /// Pone un RTF en lo elegido o en todo. Devuelve cuántas letras tiene, y un error.
+    /// Puts an RTF in the selection or in everything. Returns how many characters it has, and an
+    /// error.
     pub fn load_rtf(&mut self, data: &[u8], is_chosen: bool) -> (u64, u32) {
         const NOT_RTF: u32 = 0xFFFF_FFF0;
         const CUT_SHORT: u32 = 0x8007_0026;
@@ -158,12 +159,12 @@ impl Rich {
         }
         let count = piece.text.len();
         if self.is_plain {
-            // Sin formato, solo cuenta lo que dice.
+            // Without formatting, only what it says counts.
             self.put_text(&piece.text, is_chosen, true);
         } else if is_chosen {
             self.replace_piece(Kind::Other, piece, true);
         } else {
-            // El último final de párrafo ya lo pone el control.
+            // The last paragraph end is already put in by the control.
             if piece.text.last() == Some(&END) {
                 piece.text.pop();
                 piece.paragraphs.pop();

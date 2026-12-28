@@ -1,9 +1,9 @@
-//! El símbolo de un mensaje: un círculo o un triángulo con un signo. Lo comparten
-//! `MessageBox` y el `TaskDialog` de `comctl32`.
+//! The symbol of a message: a circle or a triangle with a sign. It is shared by `MessageBox` and
+//! the `TaskDialog` of `comctl32`.
 
 pub const SIZE: i32 = 32;
 
-/// Los números son los de `MessageBox`.
+/// The numbers are those of `MessageBox`.
 pub const WRONG: u32 = 0x10;
 pub const QUESTION: u32 = 0x20;
 pub const WARNING: u32 = 0x30;
@@ -13,13 +13,13 @@ pub struct Symbol {
     pub color: u32,
     pub sign: u16,
     pub sign_color: u32,
-    /// Lo que baja el signo.
+    /// How far down the sign is.
     pub sign_top: i32,
-    /// La mitad de lo que ocupa cada fila, desde el centro.
+    /// Half of what each row takes up, from the center.
     pub halves: [i32; SIZE as usize],
 }
 
-/// Lo que no se conoce es una nota.
+/// Anything unknown is a note.
 pub fn symbol(kind: u32) -> Symbol {
     let (color, sign) = match kind {
         WRONG => (0x23_11E8, b'x'),
@@ -37,7 +37,7 @@ pub fn symbol(kind: u32) -> Symbol {
             let row = row as i32;
             match is_triangle {
                 true => row / 2,
-                // Del círculo, la mitad de la cuerda de esa fila.
+                // Of the circle, half the chord of that row.
                 false => {
                     let from_middle = 2 * row - (SIZE - 1);
                     ((SIZE * SIZE - from_middle * from_middle).max(0) as u32).isqrt() as i32 / 2

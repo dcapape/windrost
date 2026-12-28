@@ -1,5 +1,5 @@
-//! Las letras de colores: sus paletas, las capas en que se parten y los dibujos que llevan
-//! dentro del archivo.
+//! Color letters: their palettes, the layers they are split into and the drawings they carry inside
+//! the file.
 
 use super::*;
 use crate::made::{Made, collection_of, glyphs};
@@ -11,7 +11,7 @@ struct Layer {
     description: *const Description,
     origin: [f32; 2],
     color: [f32; 4],
-    /// Hasta donde acaba `DWRITE_COLOR_GLYPH_RUN`.
+    /// Up to where `DWRITE_COLOR_GLYPH_RUN` ends.
     palette: [u16; 4],
     format: u32,
     measuring: u32,
@@ -19,7 +19,7 @@ struct Layer {
 
 const TEXT: &str = "HagHl";
 
-/// Un PNG de un solo color, sin comprimir.
+/// A PNG of a single color, uncompressed.
 fn picture(width: u32, height: u32) -> Vec<u8> {
     let mut raw = Vec::new();
     for _ in 0..height {
@@ -49,7 +49,7 @@ fn picture(width: u32, height: u32) -> Vec<u8> {
     file
 }
 
-/// Un `gzip` que lo lleva tal cual, sin comprimir.
+/// A `gzip` that carries it as is, uncompressed.
 fn packed_of(data: &[u8]) -> Vec<u8> {
     let mut file = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255, 1];
     let length = data.len() as u16;
@@ -69,7 +69,7 @@ fn sum_of(data: &[u8]) -> u32 {
     })
 }
 
-/// Las fuentes: con capas, con dibujos SVG, con imágenes de las dos clases, y sin nada.
+/// The fonts: with layers, with SVG drawings, with images of both kinds, and with nothing.
 unsafe fn fonts(factory: Object, folder: &str) -> Vec<(&'static str, Object)> {
     unsafe {
         let path = format!("{folder}\\Cousine-Regular.ttf");
@@ -308,7 +308,7 @@ unsafe fn each(layers: Object, is_whole: bool) {
     unsafe {
         let mut layer: *const Layer = ptr::null();
         let status = call!(layers, 4, *mut *const Layer: &mut layer => i32);
-        // Qué tramo da aún no importa.
+        // Which run it gives does not matter yet.
         println!("    antes de empezar: {status:#x}");
         loop {
             let mut has_more = 7i32;
@@ -348,7 +348,7 @@ struct Image {
 unsafe fn images(face: Object) {
     unsafe {
         let own = glyphs(face, "HgA");
-        // Windows 11 añade una clase más para sus interfaces nuevas.
+        // Windows 11 adds one more kind for its new interfaces.
         println!(
             "  clases de toda la fuente {:#x}",
             call!(face, 50, => u32) & 0xFF

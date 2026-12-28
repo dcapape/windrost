@@ -1,6 +1,6 @@
-//! `wininet.dll`: bajar cosas de Internet, como lo hacía Internet Explorer. HTTP y HTTPS
-//! son de verdad; el cifrado lo pone `secur32.dll`. No hay FTP, ni páginas guardadas en el
-//! disco, ni servidores intermedios.
+//! `wininet.dll`: downloading things from the Internet, as Internet Explorer did. HTTP and HTTPS
+//! are real; the encryption is provided by `secur32.dll`. There is no FTP, no pages stored on the
+//! disk and no proxies.
 
 mod absent;
 mod channel;
@@ -16,7 +16,7 @@ mod requests;
 use handles::Thing;
 pub use requests::{HttpQueryInfoW, InternetOpenUrlW, InternetOpenW, InternetReadFile};
 
-/// Los errores propios (`ERROR_INTERNET_*` y `ERROR_HTTP_*`).
+/// Its own errors (`ERROR_INTERNET_*` and `ERROR_HTTP_*`).
 pub mod error {
     pub const FILE_NOT_FOUND: u32 = 2;
     pub const NOT_ENOUGH_MEMORY: u32 = 8;
@@ -49,15 +49,15 @@ unsafe extern "system" {
     fn SetLastError(error: u32);
 }
 
-/// Como avisan todas.
+/// The way they all report errors.
 fn finish(result: Result) -> i32 {
-    // SAFETY: solo cambia el error del hilo.
+    // SAFETY: it only changes the thread's error.
     unsafe { SetLastError(result.err().unwrap_or(0)) };
     result.is_ok() as i32
 }
 
 fn finish_handle(result: Result<u64>) -> u64 {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { SetLastError(result.err().unwrap_or(0)) };
     result.unwrap_or(0)
 }
@@ -67,7 +67,7 @@ pub extern "system" fn InternetCloseHandle(handle: u64) -> i32 {
     finish(handles::close(handle))
 }
 
-/// Pide los datos que ha dado el programa con cada cosa, para avisarle.
+/// Asks for the data that the program has given with each thing, to notify it.
 fn find(handle: u64) -> Result<alloc::sync::Arc<Thing>> {
     handles::find(handle)
 }

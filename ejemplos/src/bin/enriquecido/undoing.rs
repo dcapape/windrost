@@ -1,8 +1,8 @@
-//! Deshacer y rehacer.
+//! Undo and redo.
 
 use crate::*;
 
-/// El nombre solo cuenta si hay algo.
+/// The name only counts if there is something.
 fn state(rich: &Rich, name: &str) {
     let named = |can, name| match rich.send(can, 0, 0) {
         0 => "nada".into(),

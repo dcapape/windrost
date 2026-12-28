@@ -1,15 +1,15 @@
-//! Letras hechas a mano a partir de una de las de mi-os, para lo que ninguna de ellas lleva:
-//! caracteres de Asia, medidas y dibujos para escribir de arriba abajo, y colores.
+//! Fonts made by hand from one of those of mi-os, for what none of them has: Asian characters,
+//! metrics and drawings for writing from top to bottom, and colors.
 
 use super::*;
 
-/// Una fuente, tabla por tabla.
+/// A font, table by table.
 pub struct Made {
     version: [u8; 4],
     tables: Vec<([u8; 4], Vec<u8>)>,
 }
 
-/// Con qué letra de las que hay se dibuja cada uno de los nuevos.
+/// Which of the existing letters each of the new ones is drawn with.
 const NEW: [(char, char); 10] = [
     ('…', '_'),
     ('\u{3001}', ','),
@@ -27,7 +27,7 @@ fn words(list: &[u16]) -> Vec<u8> {
     list.iter().flat_map(|word| word.to_be_bytes()).collect()
 }
 
-/// El número de la letra de cada carácter.
+/// The number of the letter of each character.
 pub unsafe fn glyphs(face: Object, text: &str) -> Vec<u16> {
     let characters: Vec<u32> = text.chars().map(u32::from).collect();
     let mut glyphs = vec![0u16; characters.len()];
@@ -83,7 +83,7 @@ impl Made {
         u16::from_be_bytes([table[4], table[5]])
     }
 
-    /// `face` es la letra de la que sale, que dice qué caracteres tiene.
+    /// `face` is the font it comes from, which says which characters it has.
     pub unsafe fn add_characters(&mut self, face: Object) {
         let known: String = ('\u{20}'..'\u{600}').collect();
         let own = unsafe { glyphs(face, &known) };
@@ -95,7 +95,7 @@ impl Made {
         self.set_characters(all);
     }
 
-    /// Pone esos caracteres con esas letras, y ninguno más.
+    /// Sets those characters with those letters, and no others.
     pub fn set_characters(&mut self, mut all: Vec<(u32, u16)>) {
         all.sort_unstable();
         let mut table = words(&[0, 1, 3, 10, 0, 12, 12, 0]);
@@ -111,7 +111,7 @@ impl Made {
         self.put(b"cmap", table);
     }
 
-    /// Lo que mide cada letra a lo alto: `(cuál, avance, espacio de arriba)`, y las demás.
+    /// What each letter measures vertically: `(which, advance, space above)`, and the others.
     pub fn add_heights(&mut self, special: &[(u16, u16, i16)], other: (u16, i16)) {
         let count = self.count();
         let mut table = Vec::new();
@@ -128,7 +128,7 @@ impl Made {
         self.put(b"vhea", header);
     }
 
-    /// Los dibujos que se cambian al escribir de arriba abajo, por orden.
+    /// The drawings that are replaced when writing from top to bottom, in order.
     pub fn add_upright(&mut self, pairs: &[(u16, u16)]) {
         let scripts: [&[u8; 4]; 5] = [b"DFLT", b"hani", b"hira", b"kana", b"latn"];
         let mut list = words(&[scripts.len() as u16]);
@@ -153,14 +153,14 @@ impl Made {
         table.extend(features);
         table.extend(lookups);
         self.put(b"GSUB", table);
-        // Con las clases de la otra fuente, Windows no cambia ninguno.
+        // With the classes of the other font, Windows does not replace any.
         self.tables.retain(|(name, _)| name != b"GDEF");
     }
 
-    /// Las capas de cada letra de colores, por orden, y las paletas, en rojo, verde, azul y
-    /// lo que tapa.
+    /// The layers of each color letter, in order, and the palettes, in red, green, blue and
+    /// opacity.
     pub fn add_colors(&mut self, letters: &[(u16, &[(u16, u16)])], palettes: &[&[[u8; 4]]]) {
-        // Van por orden, que se buscan partiendo la lista por la mitad.
+        // They go in order, since they are looked up by binary search.
         let mut letters = letters.to_vec();
         letters.sort();
         let count = letters.len() as u16;
@@ -202,7 +202,7 @@ impl Made {
         self.put(b"SVG ", table);
     }
 
-    /// Imágenes de una letra en la tabla `sbix`, una por tamaño.
+    /// Images of a letter in the `sbix` table, one per size.
     pub fn add_pictures(&mut self, glyph: u16, pictures: &[(u16, Vec<u8>)]) {
         let mut table = words(&[1, 1, 0, pictures.len() as u16]);
         let count = self.count() as usize;
@@ -230,7 +230,7 @@ impl Made {
         self.put(b"sbix", table);
     }
 
-    /// Y en las tablas `CBLC` y `CBDT`.
+    /// And in the `CBLC` and `CBDT` tables.
     pub fn add_bitmaps(&mut self, glyph: u16, pictures: &[(u16, Vec<u8>)]) {
         let mut data = words(&[3, 0]);
         let mut places = words(&[3, 0, 0, pictures.len() as u16]);
@@ -246,7 +246,7 @@ impl Made {
             places.extend(words(&[glyph, glyph]));
             places.extend([*size as u8, *size as u8, 32, 1]);
             arrays.extend(words(&[glyph, glyph, 0, 8]));
-            // Una imagen de la clase 17: pequeñas medidas y un PNG.
+            // An image of kind 17: small metrics and a PNG.
             arrays.extend(words(&[1, 17]));
             let length = 9 + picture.len() as u32;
             for value in [data.len() as u32, 0, length] {
@@ -300,7 +300,7 @@ impl Made {
     }
 }
 
-/// Una colección con esos archivos.
+/// A collection with those files.
 pub unsafe fn collection_of(factory: Object, files: &[Vec<u8>]) -> Object {
     unsafe {
         let loader = make!(factory, 44);

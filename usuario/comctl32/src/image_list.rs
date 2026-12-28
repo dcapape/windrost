@@ -1,5 +1,5 @@
-//! `IImageList`: una lista de imágenes como objeto. El número de cada lista es también la
-//! dirección de su objeto, como en Windows, y quien lo tiene lo usa de las dos formas.
+//! `IImageList`: a list of images as an object. The number of each list is also the address of its
+//! object, as in Windows, and whoever has it uses it both ways.
 
 use crate::Bool;
 use crate::drag::*;
@@ -16,14 +16,14 @@ const S_FALSE: i32 = 1;
 const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 
-/// Lo que hay en la dirección de una lista.
+/// What there is at the address of a list.
 #[repr(C)]
 struct Face {
     table: *const (),
     references: AtomicU32,
 }
 
-/// Una dirección nueva para una lista, con una referencia.
+/// A new address for a list, with one reference.
 pub fn new_handle() -> u64 {
     Box::into_raw(Box::new(Face {
         table: (&raw const TABLE).cast(),
@@ -42,7 +42,7 @@ unsafe extern "system" fn add_reference(this: u64) -> u32 {
         + 1
 }
 
-/// Suelta una referencia a una lista que existe. Con la última desaparecen sus imágenes.
+/// Releases a reference to a list that exists. With the last one, its images disappear.
 pub unsafe extern "system" fn release(this: u64) -> u32 {
     let face = this as *mut Face;
     let left = unsafe { &*face }.references.fetch_sub(1, AcqRel) - 1;
@@ -57,7 +57,7 @@ fn result(done: Bool) -> i32 {
     if done != 0 { S_OK } else { E_FAIL }
 }
 
-/// Deja un número, que es -1 si ha fallado.
+/// Leaves a number, which is -1 if it has failed.
 unsafe fn give(target: *mut i32, number: i32) -> i32 {
     unsafe {
         if !target.is_null() {
@@ -87,7 +87,7 @@ unsafe extern "system" fn add_masked(this: u64, image: u64, color: u32, at: *mut
     unsafe { give(at, ImageList_AddMasked(this, image, color)) }
 }
 
-/// Lo que se dibuja es de esta lista, diga lo que diga la estructura.
+/// What is drawn is from this list, whatever the structure says.
 unsafe extern "system" fn draw_one(this: u64, asked: *const Drawing) -> i32 {
     match asked.is_null() {
         true => E_INVALIDARG,
@@ -113,7 +113,7 @@ extern "system" fn copy(this: u64, to: i32, source: u64, from: i32, flags: u32) 
     result(ImageList_Copy(this, to, source, from, flags))
 }
 
-/// Da una lista nueva con la interfaz que se pida.
+/// Gives a new list with the requested interface.
 unsafe fn hand_over(list: u64, id: *const u8, target: *mut u64) -> i32 {
     if list == 0 {
         unsafe { *target = 0 };
@@ -226,7 +226,7 @@ unsafe extern "system" fn drag_image(
     }
 }
 
-/// `ILIF_ALPHA`: las imágenes llevan su opacidad.
+/// `ILIF_ALPHA`: the images carry their opacity.
 unsafe extern "system" fn image_flags(this: u64, at: i32, target: *mut u32) -> i32 {
     const ALPHA: u32 = 1;
     if !(0..ImageList_GetImageCount(this)).contains(&at) {
@@ -293,8 +293,8 @@ pub unsafe extern "system" fn HIMAGELIST_QueryInterface(
     unsafe { query_interface(list, id, target) }
 }
 
-/// Una lista vacía, que en Windows se prepara con `IImageList2`. Aquí es de iconos pequeños,
-/// y el tamaño se cambia con `SetIconSize`.
+/// An empty list, which in Windows is prepared with `IImageList2`. Here it is of small icons, and
+/// the size is changed with `SetIconSize`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageList_CoCreateInstance(
     class: *const u8,

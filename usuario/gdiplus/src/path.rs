@@ -1,4 +1,4 @@
-//! Trazados: figuras hechas de rectas y curvas.
+//! Paths: figures made of straight lines and curves.
 
 use crate::brush::Pen;
 use crate::matrix::{Matrix, or_same};
@@ -14,10 +14,10 @@ const CURVE: u8 = 3;
 const KIND: u8 = 7;
 const CLOSE: u8 = 0x80;
 
-/// `FillModeWinding`: lo rodeado dos veces en el mismo sentido también está dentro.
+/// `FillModeWinding`: what is surrounded twice in the same direction is inside too.
 pub const WINDING: i32 = 1;
 
-/// Lo que se puede apartar una curva de las rectas con las que se dibuja, en píxeles.
+/// How far a curve can stray from the straight lines it is drawn with, in pixels.
 const FLATNESS: f32 = 0.1;
 
 #[derive(Clone, Default)]
@@ -25,17 +25,17 @@ pub struct Path {
     points: Vec<Point>,
     kinds: Vec<u8>,
     pub mode: i32,
-    /// Lo siguiente empieza otra figura.
+    /// What comes next starts another figure.
     is_apart: bool,
 }
 
-/// Una figura hecha solo de rectas.
+/// A figure made only of straight lines.
 pub struct Figure {
     pub points: Vec<Point>,
     pub is_closed: bool,
 }
 
-/// Punto de una curva de Bézier.
+/// Point of a Bézier curve.
 fn on_curve([a, b, c, d]: [Point; 4], t: f32) -> Point {
     let u = 1.0 - t;
     let mix = |a: f32, b: f32, c: f32, d: f32| {
@@ -44,7 +44,7 @@ fn on_curve([a, b, c, d]: [Point; 4], t: f32) -> Point {
     Point::new(mix(a.x, b.x, c.x, d.x), mix(a.y, b.y, c.y, d.y))
 }
 
-/// En cuántas rectas hay que partirla para que no se note.
+/// How many straight lines it has to be split into so that it is not noticeable.
 fn parts(points: [Point; 4], flatness: f32) -> usize {
     let [a, b, c, d] = points;
     let away = |a: Point, b: Point, c: Point| {
@@ -69,7 +69,7 @@ impl Path {
         self.kinds.push(kind);
     }
 
-    /// Lleva la pluma a un punto: con una recta, si la figura ya estaba empezada.
+    /// Takes the pen to a point: with a straight line, if the figure was already started.
     fn reach(&mut self, point: Point) {
         if self.is_apart {
             self.push(point, START);
@@ -83,7 +83,7 @@ impl Path {
         &self.points
     }
 
-    /// Lo que venga después es otra figura.
+    /// What comes afterwards is another figure.
     pub fn start(&mut self) {
         self.is_apart = true;
     }
@@ -124,17 +124,17 @@ impl Path {
         }
     }
 
-    /// Parte de la elipse que cabe en un rectángulo, en grados y como las agujas del reloj.
+    /// Part of the ellipse that fits in a rectangle, in degrees and clockwise.
     pub fn arc(&mut self, rect: Rect, start: f32, sweep: f32) {
         let sweep = sweep.clamp(-360.0, 360.0);
         let (wide, high) = (rect.width / 2.0, rect.height / 2.0);
         let middle = Point::new(rect.x + wide, rect.y + high);
-        // El ángulo se mide en la elipse, no en el círculo del que sale.
+        // The angle is measured on the ellipse, not on the circle it comes from.
         let real = |degrees: f32| {
             const TURN: f32 = core::f32::consts::TAU;
             let angle = degrees.to_radians();
             let real = libm::atan2f(wide * libm::sinf(angle), high * libm::cosf(angle));
-            // Los dos caen en el mismo cuarto de vuelta.
+            // Both fall in the same quarter turn.
             real + libm::roundf((angle - real) / TURN) * TURN
         };
         let (from, to) = (real(start), real(start + sweep));
@@ -168,7 +168,7 @@ impl Path {
         }
     }
 
-    /// Cada figura, con las curvas partidas en rectas.
+    /// Each figure, with the curves split into straight lines.
     pub fn flatten(&self, matrix: &Matrix, flatness: f32) -> Vec<Figure> {
         let mut figures: Vec<Figure> = Vec::new();
         let mut index = 0;
@@ -203,7 +203,7 @@ impl Path {
         figures
     }
 
-    /// Los polígonos que se rellenan, ya en píxeles.
+    /// The polygons to be filled, already in pixels.
     pub fn polygons(&self, matrix: &Matrix) -> Vec<Vec<Point>> {
         let figures = self.flatten(matrix, FLATNESS);
         figures.into_iter().map(|figure| figure.points).collect()
@@ -214,7 +214,7 @@ impl Path {
         Rect::around(figures.into_iter().flat_map(|figure| figure.points))
     }
 
-    /// El trazado para la biblioteca que engorda las líneas.
+    /// The path for the library that thickens lines.
     pub fn build(&self) -> Option<tiny_skia_path::Path> {
         let mut builder = tiny_skia_path::PathBuilder::new();
         let mut index = 0;
@@ -250,8 +250,8 @@ impl Path {
     }
 }
 
-/// El contorno de lo que tapan varias figuras juntas, sin las líneas de dentro. Solo si
-/// todos los lados son horizontales o verticales, como en el texto elegido de un documento.
+/// The outline of what several figures cover together, without the lines inside. Only if all the
+/// sides are horizontal or vertical, as in the selected text of a document.
 fn outline(figures: &[Vec<Point>], mode: i32) -> Option<Vec<Vec<Point>>> {
     let edges = || {
         figures.iter().flat_map(|points| {
@@ -270,7 +270,7 @@ fn outline(figures: &[Vec<Point>], mode: i32) -> Option<Vec<Vec<Point>>> {
     };
     let (xs, ys) = (sorted(|p| p.x), sorted(|p| p.y));
     let (columns, rows) = (xs.len().max(1) - 1, ys.len().max(1) - 1);
-    // Qué casillas de la cuadrícula que forman están dentro.
+    // Which cells of the grid they form are inside.
     let mut inside = alloc::vec![false; columns * rows];
     for row in 0..rows {
         let middle = (ys[row] + ys[row + 1]) / 2.0;
@@ -286,10 +286,10 @@ fn outline(figures: &[Vec<Point>], mode: i32) -> Option<Vec<Vec<Point>>> {
         }
     }
     let is_inside = |column: usize, row: usize| {
-        // Las de fuera por la izquierda o por arriba dan la vuelta y son enormes.
+        // Those outside on the left or at the top wrap around and are huge.
         column < columns && row < rows && inside[row * columns + column]
     };
-    // Los lados entre una casilla de dentro y otra de fuera, con lo de dentro a la derecha.
+    // The sides between a cell inside and another outside, with the inside on the right.
     let mut sides: Vec<[(usize, usize); 2]> = Vec::new();
     for row in 0..rows {
         for column in 0..columns {
@@ -323,7 +323,7 @@ fn outline(figures: &[Vec<Point>], mode: i32) -> Option<Vec<Vec<Point>>> {
             around.push(end);
             end = sides.swap_remove(next)[1];
         }
-        // Sin las esquinas que quedan en medio de un lado.
+        // Without the corners left in the middle of a side.
         let count = around.len();
         let corners = (0..count).filter(|&at| {
             let (before, here) = (around[(at + count - 1) % count], around[at]);
@@ -339,7 +339,7 @@ fn outline(figures: &[Vec<Point>], mode: i32) -> Option<Vec<Vec<Point>>> {
     Some(result)
 }
 
-/// Un punto de la lista de un programa.
+/// A point of the list of a program.
 unsafe fn points(data: *const Point, count: i32) -> Result<Vec<Point>> {
     Ok(unsafe { list(data, count) }?.to_vec())
 }
@@ -466,7 +466,7 @@ api! {
         *path = Path::from_figures(figures.into_iter(), path.mode);
     }
 
-    /// Deja solo el contorno. Con lados inclinados se queda como estaba.
+    /// Leaves only the outline. With slanted sides it stays as it was.
     fn GdipWindingModeOutline(path: *mut Path, matrix: *const Matrix, flatness: f32) {
         let path = at(path)?;
         let matrix = or_same(matrix);

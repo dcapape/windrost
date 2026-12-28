@@ -1,9 +1,9 @@
-//! Dibujo de los controles, plano como en Windows 10.
+//! Drawing of the controls, flat as in Windows 10.
 
 use crate::base::{client, send};
 use crate::native::*;
 
-/// Colores, con el azul en los bits altos.
+/// Colors, with blue in the high bits.
 pub mod theme {
     pub const ACCENT: u32 = 0xD7_7800;
     pub const WINDOW: u32 = 0xFF_FFFF;
@@ -11,30 +11,30 @@ pub mod theme {
     pub const TEXT: u32 = 0x00_0000;
     pub const TEXT_DISABLED: u32 = 0x6D_6D6D;
     pub const TEXT_FAINT: u32 = 0xA0_A0A0;
-    /// Elegido sin el teclado, y bajo el ratón.
+    /// Selected without the keyboard, and under the mouse.
     pub const SELECTED_AWAY: u32 = 0xD9_D9D9;
     pub const HOT: u32 = 0xFB_F1E5;
     pub const HOT_BORDER: u32 = 0xF0_B400;
     pub const PRESSED: u32 = 0xF7_E4CC;
-    /// Rayas que separan.
+    /// Separator lines.
     pub const LINE: u32 = 0xE5_E5E5;
     pub const EDGE: u32 = 0xD9_D9D9;
     pub const BORDER: u32 = 0xAC_ACAC;
     pub const BUTTON: u32 = 0xE1_E1E1;
     pub const BUTTON_BORDER: u32 = 0xAD_ADAD;
     pub const MARK: u32 = 0x33_3333;
-    /// El que hace de transparente en los dibujos antiguos.
+    /// The one that acts as transparent in old drawings.
     pub const GRAY: u32 = 0xC0_C0C0;
     pub const ARROW: u32 = 0x60_6060;
     pub const TIP_TEXT: u32 = 0x57_5757;
     pub const TIP_BORDER: u32 = 0x76_7676;
 }
 
-/// Sin color: `CLR_NONE` y `CLR_DEFAULT`.
+/// No color: `CLR_NONE` and `CLR_DEFAULT`.
 pub const NO_COLOR: u32 = 0xFFFF_FFFF;
 pub const DEFAULT_COLOR: u32 = 0xFF00_0000;
 
-/// Opciones de `DrawText`.
+/// Options of `DrawText`.
 pub mod format {
     pub const CENTER: u32 = 0x1;
     pub const RIGHT: u32 = 0x2;
@@ -44,9 +44,9 @@ pub mod format {
     pub const MEASURE: u32 = 0x400;
     pub const NO_PREFIX: u32 = 0x800;
     pub const END_ELLIPSIS: u32 = 0x8000;
-    /// Sin subrayar la letra que va detrás de `&`.
+    /// Without underlining the letter that follows `&`.
     pub const HIDE_PREFIX: u32 = 0x10_0000;
-    /// Una línea centrada en alto, con puntos si no cabe.
+    /// A vertically centered line, with an ellipsis if it does not fit.
     pub const LINE: u32 = ONE_LINE | MIDDLE | NO_PREFIX | END_ELLIPSIS;
 }
 
@@ -54,7 +54,7 @@ pub fn fill(context: u64, area: &Rect, color: u32) {
     if area.is_empty() {
         return;
     }
-    // SAFETY: el pincel se crea y se borra aquí.
+    // SAFETY: the brush is created and deleted here.
     unsafe {
         let brush = CreateSolidBrush(color);
         FillRect(context, area, brush);
@@ -62,7 +62,7 @@ pub fn fill(context: u64, area: &Rect, color: u32) {
     }
 }
 
-/// Borde de un píxel.
+/// One-pixel border.
 pub fn frame(context: u64, area: &Rect, color: u32) {
     for edge in [
         Rect::new(area.left, area.top, area.right, area.top + 1),
@@ -75,7 +75,7 @@ pub fn frame(context: u64, area: &Rect, color: u32) {
 }
 
 pub fn focus(context: u64, area: &Rect) {
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe {
         let old = SetTextColor(context, theme::TEXT);
         DrawFocusRect(context, area);
@@ -85,7 +85,7 @@ pub fn focus(context: u64, area: &Rect) {
 
 pub fn text(context: u64, text: &[u16], area: &Rect, options: u32, color: u32) {
     let mut area = *area;
-    // SAFETY: la longitud es la del texto.
+    // SAFETY: the length is that of the text.
     unsafe {
         SetTextColor(context, color);
         DrawTextW(
@@ -100,12 +100,12 @@ pub fn text(context: u64, text: &[u16], area: &Rect, options: u32, color: u32) {
 
 pub fn measure(context: u64, text: &[u16]) -> Point {
     let mut size = Point::default();
-    // SAFETY: la longitud es la del texto.
+    // SAFETY: the length is that of the text.
     unsafe { GetTextExtentPoint32W(context, text.as_ptr(), text.len() as i32, &mut size) };
     size
 }
 
-/// Sin los `&` que subrayan una letra.
+/// Without the `&` that underline a letter.
 pub fn without_prefix(text: &[u16]) -> alloc::vec::Vec<u16> {
     const MARK: u16 = b'&' as u16;
     let mut clean = alloc::vec::Vec::with_capacity(text.len());
@@ -119,7 +119,7 @@ pub fn without_prefix(text: &[u16]) -> alloc::vec::Vec<u16> {
     clean
 }
 
-/// La letra subrayada, en minúscula.
+/// The underlined letter, in lowercase.
 pub fn prefix_of(text: &[u16]) -> Option<u16> {
     const MARK: u16 = b'&' as u16;
     let mut units = text.iter();
@@ -132,18 +132,18 @@ pub fn prefix_of(text: &[u16]) -> Option<u16> {
     found.and_then(|unit| crate::base::lower(&[unit]).first().copied())
 }
 
-/// La letra de un control, o la normal si no le han dado ninguna.
+/// The font of a control, or the normal one if it has not been given any.
 pub fn font_or_default(font: u64) -> u64 {
     match font {
-        // SAFETY: solo da un objeto que siempre existe.
+        // SAFETY: it only gives an object that always exists.
         0 => unsafe { GetStockObject(DEFAULT_GUI_FONT) },
         font => font,
     }
 }
 
-/// Mide con una letra, sin ninguna ventana.
+/// Measures with a font, without any window.
 pub fn measuring<T>(font: u64, action: impl FnOnce(u64) -> T) -> T {
-    // SAFETY: el contexto se devuelve aquí.
+    // SAFETY: the context is given back here.
     unsafe {
         let context = GetDC(0);
         let old = SelectObject(context, font_or_default(font));
@@ -158,22 +158,22 @@ pub fn line_height(font: u64) -> i32 {
     measuring(font, |context| measure(context, &[b'X' as u16]).y)
 }
 
-/// Ancho medio de las letras.
+/// Average width of the letters.
 pub fn average_width(font: u64) -> i32 {
     let mut metrics = TextMetrics::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     measuring(font, |context| unsafe {
         GetTextMetricsW(context, &mut metrics)
     });
     metrics.average
 }
 
-/// Dibuja un control dentro de `WM_PAINT`, o en el contexto que traiga el mensaje.
+/// Draws a control within `WM_PAINT`, or in the context that the message brings.
 pub fn paint(window: u64, given: u64, font: u64, draw: impl FnOnce(u64, &Rect, &Rect)) {
     const TRANSPARENT: i32 = 1;
     let area = client(window);
     let mut paint = Paint::default();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let context = match given {
             0 => BeginPaint(window, &mut paint),
@@ -191,9 +191,9 @@ pub fn paint(window: u64, given: u64, font: u64, draw: impl FnOnce(u64, &Rect, &
     }
 }
 
-/// Dibuja sin salirse de un sitio.
+/// Draws without going outside a place.
 pub fn clipped(context: u64, area: &Rect, action: impl FnOnce()) {
-    // SAFETY: lo guardado se recupera aquí.
+    // SAFETY: what is saved is restored here.
     unsafe {
         let saved = SaveDC(context);
         IntersectClipRect(context, area.left, area.top, area.right, area.bottom);
@@ -202,11 +202,11 @@ pub fn clipped(context: u64, area: &Rect, action: impl FnOnce()) {
     }
 }
 
-/// El fondo que pone la ventana que contiene al control.
+/// The background set by the window that contains the control.
 pub fn parent_back(window: u64, context: u64, area: &Rect) {
     let parent = crate::base::parent_of(window);
     let brush = send(parent, wm::CONTROL_COLOR_STATIC, context, window);
-    // SAFETY: un pincel que no vale no dibuja nada.
+    // SAFETY: an invalid brush draws nothing.
     unsafe {
         let brush = if brush == 0 {
             GetSysColorBrush(15)
@@ -225,14 +225,14 @@ pub enum Direction {
     Down,
 }
 
-/// Flecha fina en ángulo, en medio de un sitio. `reach` es lo que mide medio lado.
+/// Thin angled arrow, in the middle of a place. `reach` is what half a side measures.
 pub fn chevron(context: u64, area: &Rect, direction: Direction, reach: i32, color: u32) {
     let (x, y) = (
         (area.left + area.right - 1) / 2,
         (area.top + area.bottom - 1) / 2,
     );
     for at in -reach..=reach {
-        // Lo que se aparta de la punta, a lo largo de la flecha.
+        // How far it is from the tip, along the arrow.
         let back = at.abs() - reach / 2;
         let point = match direction {
             Direction::Up => Rect::sized(x + at, y + back - 1, 1, 2),
@@ -244,7 +244,7 @@ pub fn chevron(context: u64, area: &Rect, direction: Direction, reach: i32, colo
     }
 }
 
-/// Casilla, vacía, marcada o a medias.
+/// Checkbox, empty, checked or halfway.
 pub fn check_box(context: u64, area: &Rect, checked: bool, hot: bool) {
     fill(context, area, theme::WINDOW);
     let color = if hot { theme::ACCENT } else { theme::MARK };
@@ -254,7 +254,7 @@ pub fn check_box(context: u64, area: &Rect, checked: bool, hot: bool) {
     }
     let size = area.width().min(area.height());
     for at in 0..size - 4 {
-        // Baja un tercio y luego sube.
+        // Goes down a third and then up.
         let turn = (size - 4) / 3;
         let y = match at < turn {
             true => size / 2 + at,
@@ -265,7 +265,7 @@ pub fn check_box(context: u64, area: &Rect, checked: bool, hot: bool) {
     }
 }
 
-/// `NMCUSTOMDRAW`: deja que el programa intervenga en cada paso del dibujo.
+/// `NMCUSTOMDRAW`: lets the program intervene at each step of the drawing.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Custom {
@@ -278,7 +278,7 @@ pub struct Custom {
     pub data: u64,
 }
 
-/// Pasos del dibujo.
+/// Steps of the drawing.
 pub mod stage {
     pub const BEFORE: u32 = 1;
     pub const AFTER: u32 = 2;
@@ -286,14 +286,14 @@ pub mod stage {
     pub const SUBITEM: u32 = 0x2_0000;
 }
 
-/// Lo que contesta el programa a cada paso.
+/// What the program answers to each step.
 pub mod answer {
     pub const SKIP: u64 = 4;
     pub const AFTER: u64 = 0x10;
     pub const EACH_ITEM: u64 = 0x20;
 }
 
-/// Estado de lo que se dibuja.
+/// State of what is being drawn.
 pub mod item_state {
     pub const SELECTED: u32 = 1;
     pub const DISABLED: u32 = 4;
@@ -302,7 +302,7 @@ pub mod item_state {
     pub const HOT: u32 = 0x40;
 }
 
-/// Pregunta en un paso. `T` empieza por un `Custom`.
+/// Asks at a step. `T` starts with a `Custom`.
 pub fn ask<T>(window: u64, data: &mut T) -> u64 {
     crate::base::notify_with(window, crate::base::nm::CUSTOM_DRAW, data)
 }

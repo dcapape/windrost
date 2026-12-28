@@ -1,5 +1,4 @@
-//! Cómo se pasa el lápiz por una figura: los remates, las esquinas y los trazos
-//! (`ID2D1StrokeStyle1`).
+//! How the pen goes over a figure: the caps, the corners and the dashes (`ID2D1StrokeStyle1`).
 
 use crate::object::{Object, Table, query};
 use crate::owned::Owned;
@@ -15,7 +14,7 @@ const ROUND: u32 = 2;
 
 const CUSTOM: u32 = 5;
 
-/// `D2D1_STROKE_STYLE_PROPERTIES1`. La de antes no tiene lo último.
+/// `D2D1_STROKE_STYLE_PROPERTIES1`. The old one does not have the last part.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Properties {
@@ -26,19 +25,19 @@ pub struct Properties {
     miter: f32,
     pattern: u32,
     offset: f32,
-    /// Si el ancho sigue a la transformación (0), no la sigue (1) o es siempre de un
-    /// píxel (2).
+    /// Whether the width follows the transformation (0), does not follow it (1) or is always one
+    /// pixel (2).
     pub scaling: u32,
 }
 
 #[derive(Clone)]
 pub struct Style {
     pub properties: Properties,
-    /// Tramos pintados y huecos, en anchos del lápiz.
+    /// Painted stretches and gaps, in pen widths.
     dashes: Vec<f32>,
 }
 
-/// El de quien no da ninguno.
+/// The one for those who give none.
 pub const PLAIN: Style = Style {
     properties: Properties {
         start: FLAT,
@@ -53,7 +52,8 @@ pub const PLAIN: Style = Style {
     dashes: Vec::new(),
 };
 
-/// El contorno de lo que pinta, para rellenarlo entero. `scale` es cuánto se va a agrandar.
+/// The outline of what it paints, for filling it whole. `scale` is how much it is going to be
+/// enlarged.
 pub fn outline(shape: &Shape, width: f32, style: &Style, scale: f32) -> Option<Path> {
     let properties = &style.properties;
     let caps = (properties.start, properties.end);
@@ -83,7 +83,7 @@ pub fn outline(shape: &Shape, width: f32, style: &Style, scale: f32) -> Option<P
             return stroker.stroke(&path, &pen, scale);
         }
     }
-    // Los remates distintos y los trazos se hacen aparte, cada uno con su línea.
+    // Different caps and dashes are done separately, each with its line.
     let mut all = PathBuilder::new();
     for line in Shape::from_path(&path).flat(0.1 / scale.max(0.01)) {
         let mut points = line.points;
@@ -135,15 +135,15 @@ pub fn outline(shape: &Shape, width: f32, style: &Style, scale: f32) -> Option<P
     all.finish()
 }
 
-/// Los tramos pintados de una línea. Cada uno tiene al menos dos puntos: los de un tramo
-/// sin largo son casi el mismo, y dicen hacia dónde iba.
+/// The painted stretches of a line. Each has at least two points: those of a stretch without length
+/// are almost the same one, and say which way it was going.
 fn dashed(points: &[Spot], dashes: &[f32], offset: f32, width: f32) -> Vec<Vec<Spot>> {
     const MOST: usize = 20_000;
     let lengths: Vec<f64> = dashes
         .iter()
         .map(|dash| (dash * width).max(0.0) as f64)
         .collect();
-    // Con una cantidad impar, la segunda vuelta cambia lo pintado por lo hueco.
+    // With an odd count, the second round swaps painted for gap.
     let cycle = lengths.iter().sum::<f64>() * if lengths.len() % 2 == 1 { 2.0 } else { 1.0 };
     if cycle <= 1e-6 {
         return alloc::vec![points.to_vec()];
@@ -153,7 +153,7 @@ fn dashed(points: &[Spot], dashes: &[f32], offset: f32, width: f32) -> Vec<Vec<S
         skipped += cycle;
     }
     let mut index = 0;
-    // Sin nada que saltar, vale el primero aunque sea un punto sin largo.
+    // With nothing to skip, the first one is valid even if it is a point without length.
     while skipped > 0.0 && skipped >= lengths[index % lengths.len()] {
         skipped -= lengths[index % lengths.len()];
         index += 1;
@@ -195,7 +195,7 @@ fn dashed(points: &[Spot], dashes: &[f32], offset: f32, width: f32) -> Vec<Vec<S
     parts
 }
 
-/// El remate de una línea que llega a `at` desde `from`.
+/// The cap of a line that reaches `at` from `from`.
 fn cap(all: &mut PathBuilder, kind: u32, from: Spot, at: Spot, width: f32) {
     let length = libm::hypot(at.0 - from.0, at.1 - from.1);
     if kind == FLAT || length == 0.0 {
@@ -206,7 +206,7 @@ fn cap(all: &mut PathBuilder, kind: u32, from: Spot, at: Spot, width: f32) {
         (at.0 - from.0) / length * half,
         (at.1 - from.1) / length * half,
     );
-    // Entra un pelo en la línea, para que no quede una raya entre los dos.
+    // It goes a hair into the line, so that no streak is left between the two.
     let back = 0.01;
     let place = |along: f64, across: f64| {
         (
@@ -244,7 +244,7 @@ fn cap(all: &mut PathBuilder, kind: u32, from: Spot, at: Spot, width: f32) {
     all.close();
 }
 
-// --- El objeto ---
+// --- The object ---
 
 pub struct Data {
     factory: Owned,
@@ -270,12 +270,12 @@ static TABLE: Table<14> = Table([
     scaling as *const (),
 ]);
 
-/// El de un objeto, o el corriente si es nulo.
+/// That of an object, or the ordinary one if it is null.
 pub unsafe fn of<'a>(style: u64) -> &'a Style {
     static USUAL: Style = PLAIN;
     match style {
         0 => &USUAL,
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         _ => unsafe { &StrokeStyle::at(style).data.style },
     }
 }
@@ -289,10 +289,10 @@ pub unsafe fn create(
 ) -> i32 {
     let own: Vec<f32> = match count {
         0 => Vec::new(),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         _ => unsafe { core::slice::from_raw_parts(dashes, count as usize) }.to_vec(),
     };
-    // Los tramos solo valen si se dice que son propios.
+    // The dashes are only valid if they are stated to be custom.
     let is_custom = properties.pattern == CUSTOM;
     let is_bad = own.iter().any(|dash| !dash.is_finite());
     if is_custom != (count != 0)
@@ -312,7 +312,7 @@ pub unsafe fn create(
     };
     let style = Style { properties, dashes };
     let made = StrokeStyle::create(&TABLE, Data { factory, style });
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = made };
     S_OK
 }

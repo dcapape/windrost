@@ -1,9 +1,9 @@
-//! `explorer.exe`: la ventana con la que se abre una carpeta. Lo que hay en ella lo enseña el
-//! `ExplorerBrowser` de `shell32`, que también lleva la cuenta de por dónde se ha pasado; aquí
-//! solo están la barra de la ruta y los botones.
+//! `explorer.exe`: the window a folder is opened with. Its contents are shown by the
+//! `ExplorerBrowser` of `shell32`, which also keeps track of where it has been; only the path bar
+//! and the buttons are here.
 //!
-//! Se le pide como al de Windows: `explorer C:\carpeta`, o `explorer /select,C:\archivo` para
-//! que se vea elegido. Sin nada, enseña «Este equipo».
+//! It is asked like the Windows one: `explorer C:\carpeta`, or `explorer /select,C:\archivo` to
+//! have it shown selected. With nothing, it shows "Este equipo".
 
 #![windows_subsystem = "windows"]
 
@@ -37,13 +37,13 @@ struct App {
     address: u64,
     /// `IExplorerBrowser`.
     browser: u64,
-    /// Lo que hay que elegir cuando se vea la carpeta.
+    /// What has to be selected when the folder is shown.
     chosen: RefCell<Vec<String>>,
-    /// Cuántas carpetas se pueden desandar, y cuántas volver a andar.
+    /// How many folders can be gone back through, and how many forward again.
     before: Cell<u32>,
     after: Cell<u32>,
     has_arrived: Cell<bool>,
-    /// Cómo se ha ido a la que se está abriendo.
+    /// How the one being opened was reached.
     going: Cell<u32>,
 }
 
@@ -57,25 +57,25 @@ fn app() -> Option<&'static App> {
 
 type Browse = unsafe extern "system" fn(u64, u64, u32) -> i32;
 
-/// Una ruta como lista de identificadores, que hay que soltar.
+/// A path as a list of identifiers, which has to be freed.
 fn list_of(path: &str) -> Option<(u64, bool)> {
     const FOLDER: u32 = 0x2000_0000;
     let (path, mut list, mut attributes) = (wide(path), 0, FOLDER);
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     let status =
         unsafe { SHParseDisplayName(path.as_ptr(), 0, &mut list, FOLDER, &mut attributes) };
     (status == 0 && list != 0).then_some((list, attributes & FOLDER != 0))
 }
 
 impl App {
-    /// Va a otra carpeta. La lista puede faltar si se vuelve o se sube.
+    /// Goes to another folder. The list may be missing when going back or up.
     fn browse(&self, list: u64, how: u32) -> bool {
         self.going.set(how);
-        // SAFETY: es el `BrowseToIDList` del explorador.
+        // SAFETY: it is the `BrowseToIDList` of the browser.
         unsafe { method::<Browse>(self.browser, 13)(self.browser, list, how) >= 0 }
     }
 
-    /// Lo que se ha escrito en la barra, o lo que se pide al abrir.
+    /// What has been typed in the bar, or what is requested on opening.
     fn go_to(&self, path: &str) -> bool {
         const NORMAL: i32 = 1;
         let path = path.trim().trim_matches('"');
@@ -84,7 +84,7 @@ impl App {
                 "No se encuentra «{path}».\r\nComprueba que esté bien escrito."
             ));
             const WARNING: u32 = 0x30;
-            // SAFETY: los textos acaban en nulo.
+            // SAFETY: the texts end in a null.
             unsafe {
                 MessageBoxW(
                     self.window,
@@ -97,12 +97,12 @@ impl App {
         };
         let done = match is_folder {
             true => self.browse(list, 0),
-            // SAFETY: el texto acaba en nulo.
+            // SAFETY: the text ends in a null.
             false => unsafe {
                 ShellExecuteW(self.window, 0, wide(path).as_ptr(), 0, 0, NORMAL) > 32
             },
         };
-        // SAFETY: es la que se acaba de dar.
+        // SAFETY: it is the one that has just been given.
         unsafe { CoTaskMemFree(list) };
         done
     }
@@ -119,7 +119,7 @@ impl App {
     fn place(&self) {
         type Place = unsafe extern "system" fn(u64, u64, *const Rect) -> i32;
         let mut area = Rect::default();
-        // SAFETY: son las ventanas y el explorador de aquí.
+        // SAFETY: they are the windows and the browser from here.
         unsafe {
             GetClientRect(self.window, &mut area);
             let mut x = GAP;
@@ -134,13 +134,13 @@ impl App {
         }
     }
 
-    /// Ya se ve otra carpeta.
+    /// Another folder is now shown.
     fn arrived(&self, list: u64) {
         const SHOWN: u32 = 0;
         const WHOLE: u32 = 0x8004_C000;
         let name = |form: u32| {
             let mut name = std::ptr::null_mut();
-            // SAFETY: la lista es la que da el explorador, y el nombre se suelta.
+            // SAFETY: the list is the one the browser gives, and the name is freed.
             unsafe {
                 SHGetNameFromIDList(list, form, &mut name);
                 let own = text(name);
@@ -152,13 +152,13 @@ impl App {
         let (before, after) = match self.going.replace(0) {
             go::BACK => (before.saturating_sub(1), after + 1),
             go::FORWARD => (before + 1, after.saturating_sub(1)),
-            // La primera no tiene ninguna detrás.
+            // The first one has none behind it.
             _ if before == 0 && after == 0 && !self.has_arrived.replace(true) => (0, 0),
             _ => (before + 1, 0),
         };
         self.before.set(before);
         self.after.set(after);
-        // SAFETY: los textos acaban en nulo.
+        // SAFETY: the texts end in a null.
         unsafe {
             SetWindowTextW(self.window, wide(&name(SHOWN)).as_ptr());
             SetWindowTextW(self.address, wide(&name(WHOLE)).as_ptr());
@@ -167,7 +167,7 @@ impl App {
         }
     }
 
-    /// Elige lo que se ha pedido. Hace falta que la vista tenga ya sus cosas.
+    /// Selects what was requested. The view must already have its items.
     fn choose(&self) {
         type View = unsafe extern "system" fn(u64, *const Id, *mut u64) -> i32;
         type Select = unsafe extern "system" fn(u64, u64, u32) -> i32;
@@ -178,7 +178,7 @@ impl App {
         const FOCUS: u32 = 0x10;
         let chosen = self.chosen.take();
         let mut view = 0;
-        // SAFETY: son funciones de los objetos del explorador, con sus tipos.
+        // SAFETY: they are functions of the browser's objects, with their types.
         unsafe {
             if chosen.is_empty()
                 || method::<View>(self.browser, 17)(self.browser, &VIEW, &mut view) != 0
@@ -199,10 +199,10 @@ impl App {
     }
 }
 
-// --- Los avisos del explorador (`IExplorerBrowserEvents`) ---
+// --- The browser's notifications (`IExplorerBrowserEvents`) ---
 
 unsafe extern "system" fn events_query(this: u64, _id: u64, target: *mut u64) -> i32 {
-    // SAFETY: solo se le piden los avisos, y dura siempre.
+    // SAFETY: it is only asked for the notifications, and it lasts forever.
     unsafe { *target = this };
     0
 }
@@ -240,7 +240,7 @@ fn events() -> u64 {
     &raw const *object as u64
 }
 
-// --- La ventana ---
+// --- The window ---
 
 unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: u64) -> u64 {
     const DESTROY: u32 = 2;
@@ -263,7 +263,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: 
             }
             DESTROY => {
                 type Destroy = unsafe extern "system" fn(u64) -> i32;
-                // SAFETY: es el explorador de aquí, que ya no se usa más.
+                // SAFETY: it is the browser from here, which is not used any more.
                 unsafe {
                     method::<Destroy>(app.browser, 4)(app.browser);
                     PostQuitMessage(0);
@@ -273,17 +273,17 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: 
             _ => {}
         }
     }
-    // SAFETY: son los datos de este mensaje.
+    // SAFETY: they are the data of this message.
     unsafe { DefWindowProcW(window, message, wide, long) }
 }
 
 const INPUT: Id = id(0x68284FAA_6A48_11D0_8C78_00C04FD918B4);
 type Query = unsafe extern "system" fn(u64, *const Id, *mut u64) -> i32;
 
-/// Hace algo con el `IInputObject` del explorador.
+/// Does something with the `IInputObject` of the browser.
 fn with_input(app: &App, action: impl FnOnce(u64) -> bool) -> bool {
     let mut input = 0;
-    // SAFETY: es el explorador de aquí, y se suelta lo que da.
+    // SAFETY: it is the browser from here, and what it gives is released.
     unsafe {
         if method::<Query>(app.browser, 0)(app.browser, &INPUT, &mut input) != 0 {
             return false;
@@ -296,13 +296,13 @@ fn with_input(app: &App, action: impl FnOnce(u64) -> bool) -> bool {
 
 fn give_focus(app: &App) {
     type Activate = unsafe extern "system" fn(u64, i32, u64) -> i32;
-    // SAFETY: es el `UIActivateIO` de lo que se acaba de pedir.
+    // SAFETY: it is the `UIActivateIO` of what has just been requested.
     with_input(app, |input| unsafe {
         method::<Activate>(input, 3)(input, 1, 0) == 0
     });
 }
 
-/// Las teclas de la ventana: las de moverse y las de la barra de la ruta.
+/// The keys of the window: the navigation ones and those of the path bar.
 fn takes(app: &App, message: &Message) -> bool {
     const KEY: u32 = 0x100;
     const KEY_WITH_ALT: u32 = 0x104;
@@ -313,20 +313,20 @@ fn takes(app: &App, message: &Message) -> bool {
     const RIGHT: u64 = 0x27;
     const D: u64 = 0x44;
     const SELECT_TEXT: u32 = 0xB1;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let in_address = unsafe { GetFocus() } == app.address;
     match (message.message, message.wide) {
         (KEY_WITH_ALT, LEFT) => app.command(BACK),
         (KEY_WITH_ALT, RIGHT) => app.command(FORWARD),
         (KEY_WITH_ALT, ABOVE) => app.command(UP),
-        // SAFETY: es la caja de aquí.
+        // SAFETY: it is the box from here.
         (KEY_WITH_ALT, D) => unsafe {
             SetFocus(app.address);
             SendMessageW(app.address, SELECT_TEXT, 0, u64::MAX);
         },
         (KEY, ENTER) if in_address => {
             let mut path = [0; 1024];
-            // SAFETY: se dice cuánto cabe.
+            // SAFETY: the available room is stated.
             let path = unsafe {
                 GetWindowTextW(app.address, path.as_mut_ptr(), path.len() as i32);
                 text(path.as_ptr())
@@ -338,7 +338,7 @@ fn takes(app: &App, message: &Message) -> bool {
         (KEY, ESCAPE) if in_address => give_focus(app),
         (KEY..=KEY_WITH_ALT, _) if !in_address => {
             type Translate = unsafe extern "system" fn(u64, *const Message) -> i32;
-            // SAFETY: es el `TranslateAcceleratorIO` de lo que se acaba de pedir.
+            // SAFETY: it is the `TranslateAcceleratorIO` of what has just been requested.
             return with_input(app, |input| unsafe {
                 method::<Translate>(input, 5)(input, message) == 0
             });
@@ -348,11 +348,11 @@ fn takes(app: &App, message: &Message) -> bool {
     true
 }
 
-/// La letra con la que se escriben los títulos de los iconos.
+/// The font the icon titles are written with.
 fn font() -> u64 {
     const ICON_FONT: u32 = 0x1F;
     let mut font = [0u8; 92];
-    // SAFETY: caben los 92 bytes de `LOGFONTW`.
+    // SAFETY: the 92 bytes of `LOGFONTW` fit.
     unsafe {
         SystemParametersInfoW(ICON_FONT, 92, font.as_mut_ptr(), 0);
         CreateFontIndirectW(font.as_ptr())
@@ -377,7 +377,7 @@ fn open(request: &Request) -> bool {
     type Begin = unsafe extern "system" fn(u64, u64, *const Rect, *const [u32; 2]) -> i32;
     type Advise = unsafe extern "system" fn(u64, u64, *mut u32) -> i32;
     let class = wide(CLASS);
-    // SAFETY: los textos acaban en nulo y las estructuras duran toda la llamada.
+    // SAFETY: the texts end in a null and the structures last for the whole call.
     unsafe {
         OleInitialize(0);
         let icon = folder_icon();
@@ -453,19 +453,19 @@ fn folder_icon() -> u64 {
     };
     let name = wide("carpeta");
     let (name, size) = (name.as_ptr() as u64, size_of::<FileInfo>() as u32);
-    // SAFETY: el texto acaba en nulo y se dice cuánto mide la estructura.
+    // SAFETY: the text ends in a null and the size of the structure is given.
     unsafe { SHGetFileInfoW(name, FOLDER, &mut info, size, ICON_WITHOUT_LOOKING) };
     info.icon
 }
 
 fn main() {
-    // SAFETY: la línea dura lo que el programa.
+    // SAFETY: the line lasts as long as the program.
     let request = line::parse(&unsafe { text(GetCommandLineW()) });
     if !open(&request) {
         std::process::exit(1);
     }
     let mut message = Message::default();
-    // SAFETY: el mensaje es de aquí.
+    // SAFETY: the message is from here.
     unsafe {
         while GetMessageW(&mut message, 0, 0, 0) > 0 {
             if app().is_some_and(|app| takes(app, &message)) {

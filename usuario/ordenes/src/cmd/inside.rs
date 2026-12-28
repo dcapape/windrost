@@ -1,5 +1,5 @@
-//! Las órdenes que hace el propio `cmd`: las que cambian algo suyo, como `cd` o `set`, y las
-//! que comparte con `ordenes.exe`.
+//! The commands that `cmd` runs itself: those that change something of its own, such as `cd` or
+//! `set`, and those it shares with `ordenes.exe`.
 
 use crate::batch::Batch;
 use crate::expand::{current_folder, date, time, unquoted};
@@ -14,7 +14,7 @@ use std::{env, ptr};
 const BAD_SYNTAX: &str = "La sintaxis del comando no es correcta.";
 const NO_PATH: &str = "El sistema no puede encontrar la ruta especificada.";
 
-/// Las que hace la biblioteca común.
+/// The ones the common library runs.
 const SHARED: [&str; 14] = [
     "cls", "copy", "del", "dir", "erase", "md", "mkdir", "move", "rd", "ren", "rename", "rmdir",
     "type", "ver",
@@ -60,7 +60,7 @@ struct ScreenInfo {
     largest: [u16; 2],
 }
 
-/// `WIN32_FIND_DATAW`: de todo esto solo interesa el nombre.
+/// `WIN32_FIND_DATAW`: out of all this, only the name matters.
 #[repr(C)]
 struct FindData {
     before: [u32; 11],
@@ -72,8 +72,8 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Separa el nombre de una orden interior de lo que lleva detrás, que puede ir pegado:
-/// `cd..`, `echo.`, `dir/b`.
+/// Separates the name of an internal command from what follows it, which may be attached: `cd..`,
+/// `echo.`, `dir/b`.
 pub fn split(text: &str) -> Option<(&'static str, &str)> {
     let end = text.find(|c: char| !c.is_ascii_alphabetic());
     let (name, rest) = text.split_at(end.unwrap_or(text.len()));
@@ -82,14 +82,14 @@ pub fn split(text: &str) -> Option<(&'static str, &str)> {
     match rest.chars().next() {
         None => {}
         Some(c) if is_separator(c) || "/\\:([]+".contains(c) => {}
-        // `ver.exe` es un programa, y `cd..`, no.
+        // `ver.exe` is a program, and `cd..` is not.
         Some('.') if name == "echo" || launch::find(split_name(text).0).is_none() => {}
         _ => return None,
     }
     Some((name, rest))
 }
 
-/// Las palabras tras una orden. Cada `/` empieza otra: `/s/q` son dos opciones.
+/// The words after a command. Each `/` starts another: `/s/q` is two options.
 fn arguments(text: &str) -> Vec<String> {
     let mut list = Vec::new();
     for word in parse::words(text) {
@@ -115,7 +115,7 @@ fn arguments(text: &str) -> Vec<String> {
     list
 }
 
-/// Lo que se enseña antes de cada orden, según `PROMPT`.
+/// What is shown before each command, according to `PROMPT`.
 pub fn prompt() -> String {
     let format = match variable("PROMPT") {
         format if format.is_empty() => "$P$G".to_owned(),
@@ -152,7 +152,7 @@ pub fn prompt() -> String {
     text
 }
 
-/// Una ruta con las mayúsculas que tienen de verdad sus carpetas.
+/// A path with the case its folders really have.
 pub fn real_case(path: &str) -> String {
     let (mut result, rest) = match path.get(..3) {
         Some(root) if root.ends_with(":\\") => (root.to_uppercase(), &path[3..]),
@@ -167,7 +167,7 @@ pub fn real_case(path: &str) -> String {
             name: [0; 260],
             short_name: [0; 14],
         };
-        // SAFETY: los punteros son válidos durante la llamada, y la búsqueda se cierra.
+        // SAFETY: the pointers are valid during the call, and the search is closed.
         let found = unsafe {
             let search = FindFirstFileW(wide(&format!("{result}{part}")).as_ptr(), &mut data);
             search != -1 && FindClose(search) != 0
@@ -181,14 +181,14 @@ pub fn real_case(path: &str) -> String {
     result
 }
 
-/// Cambia de carpeta. Con `drive`, también si está en otro disco.
+/// Changes folder. With `drive`, also if it is on another disk.
 fn enter(path: &str, drive: bool) -> Result<(), &'static str> {
     let path = path.replace('/', "\\");
     let current = current_folder();
     let other = path.get(1..2) == Some(":")
         && !path[..1].eq_ignore_ascii_case(current.get(..1).unwrap_or_default());
     if other && !drive {
-        // Windows recuerda una carpeta por disco; aquí solo hay una, que no cambia.
+        // Windows remembers a folder per disk; here there is only one, which does not change.
         return match Path::new(&path).is_dir() {
             true => Ok(()),
             false => Err(NO_PATH),
@@ -219,17 +219,17 @@ pub fn change_drive(drive: &str) -> i32 {
     }
 }
 
-/// El atributo de una consola, si lo es.
+/// The attribute of a console, if it is one.
 fn screen() -> Option<(usize, ScreenInfo)> {
     let mut info = ScreenInfo::default();
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe {
         let console = launch::standard(1) as usize;
         (GetConsoleScreenBufferInfo(console, &mut info) != 0).then_some((console, info))
     }
 }
 
-/// `color 0a`: fondo y letra de toda la pantalla.
+/// `color 0a`: background and text of the whole screen.
 fn color(text: &str) -> i32 {
     let text = text.trim();
     let value = match text {
@@ -243,7 +243,7 @@ fn color(text: &str) -> i32 {
     };
     let count = info.size[0] as u32 * info.size[1] as u32;
     let mut done = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe {
         SetConsoleTextAttribute(console, value);
         FillConsoleOutputAttribute(console, value, count, 0, &mut done);
@@ -251,11 +251,11 @@ fn color(text: &str) -> i32 {
     0
 }
 
-/// Espera a que se pulse una tecla.
+/// Waits for a key to be pressed.
 fn pause() {
     put("Presione una tecla para continuar . . . ");
     let mut mode = 0;
-    // SAFETY: los punteros son válidos durante las llamadas, y la consola queda como estaba.
+    // SAFETY: the pointers are valid during the calls, and the console is left as it was.
     unsafe {
         let console = launch::standard(0) as usize;
         if GetConsoleMode(console, &mut mode) != 0 {
@@ -270,7 +270,7 @@ fn pause() {
     say!("");
 }
 
-/// Un interruptor: `on`, `off` o nada, que es preguntar.
+/// A switch: `on`, `off` or nothing, which is asking.
 fn switch(text: &str) -> Option<bool> {
     match text.trim().to_ascii_lowercase().as_str() {
         "on" => Some(true),
@@ -280,8 +280,8 @@ fn switch(text: &str) -> Option<bool> {
 }
 
 impl Shell {
-    /// Hace una orden interior. Devuelve si ha ido bien, que no siempre es lo que queda en
-    /// `ERRORLEVEL`: muchas no lo tocan.
+    /// Runs an internal command. Returns whether it went well, which is not always what is left in
+    /// `ERRORLEVEL`: many do not touch it.
     pub fn inside(&mut self, name: &str, rest: &str) -> i32 {
         if SHARED.contains(&name) {
             let code = report(ordenes::run(name, &arguments(rest))) as i32;
@@ -290,7 +290,7 @@ impl Shell {
             }
             return code;
         }
-        // El primer separador no cuenta.
+        // The first separator does not count.
         let text = rest.strip_prefix(is_separator).unwrap_or(rest);
         let trimmed = text.trim();
         match name {
@@ -310,7 +310,7 @@ impl Shell {
             "start" => return self.start(text),
             "path" => match trimmed {
                 "" => say!("PATH={}", variable("PATH")),
-                // SAFETY: este programa solo tiene un hilo, igual que en los demás casos.
+                // SAFETY: this program has only one thread, as in the other cases.
                 ";" => unsafe { env::remove_var("PATH") },
                 _ => unsafe { env::set_var("PATH", trimmed) },
             },
@@ -319,7 +319,7 @@ impl Shell {
                 _ => unsafe { env::set_var("PROMPT", text) },
             },
             "title" => {
-                // SAFETY: el texto acaba en nulo.
+                // SAFETY: the text ends in a null.
                 unsafe { SetConsoleTitleW(wide(text).as_ptr()) };
             }
             "color" => match color(text) {
@@ -365,7 +365,7 @@ impl Shell {
                     self.set(0);
                 }
             }
-            // `rem` y `break` no hacen nada.
+            // `rem` and `break` do nothing.
             _ => {}
         }
         if matches!(name, "path" | "prompt") {
@@ -375,7 +375,7 @@ impl Shell {
     }
 
     fn say(&mut self, rest: &str) {
-        // `echo.` y parecidos escriben una línea vacía.
+        // `echo.` and the like write an empty line.
         let text = rest.strip_prefix(|c: char| is_separator(c) || "./\\:([]+".contains(c));
         let text = text.unwrap_or(rest);
         let is_plain = rest.is_empty() || rest.starts_with([' ', '\t']);
@@ -389,7 +389,7 @@ impl Shell {
         }
     }
 
-    /// En un `.cmd`, las órdenes que cambian variables borran el error de la anterior.
+    /// In a `.cmd`, the commands that change variables clear the error of the previous one.
     fn clear_error(&mut self) {
         if self.values.batches.last().is_some_and(Batch::is_cmd) {
             self.set(0);
@@ -400,7 +400,7 @@ impl Shell {
         let option = text.get(..2).filter(|text| text.eq_ignore_ascii_case("/b"));
         let text = text[option.map_or(0, str::len)..].trim();
         if option.is_some() && !self.values.batches.is_empty() {
-            // Sin número, `ERRORLEVEL` se queda como está.
+            // Without a number, `ERRORLEVEL` stays as it is.
             let code = match text {
                 "" => 0,
                 _ => self.set(leading_number(text)),
@@ -452,7 +452,7 @@ impl Shell {
             Some("/p") => return self.ask_variable(text[2..].trim_start()),
             _ => {}
         }
-        // Con comillas delante, vale lo que hay hasta las últimas.
+        // With quotes in front, what counts is everything up to the last ones.
         let text = match text.strip_prefix('"') {
             Some(inside) => inside.rsplit_once('"').map_or(inside, |(inside, _)| inside),
             None => text,
@@ -464,7 +464,7 @@ impl Shell {
             complain(BAD_SYNTAX);
             return self.set(1);
         }
-        // SAFETY: este programa solo tiene un hilo.
+        // SAFETY: this program has only one thread.
         unsafe {
             match value {
                 "" => env::remove_var(name),
@@ -475,7 +475,7 @@ impl Shell {
         0
     }
 
-    /// Enseña las variables que empiezan así.
+    /// Shows the variables that start like that.
     fn show_variables(&mut self, start: &str) -> i32 {
         let start = start.to_uppercase();
         let variables = env::vars_os().map(|(name, value)| {
@@ -503,7 +503,7 @@ impl Shell {
         }
         match arithmetic::calculate(text) {
             Ok(result) => {
-                // En un archivo por lotes no se enseña.
+                // In a batch file it is not shown.
                 if self.values.batches.is_empty() {
                     put(&result.to_string());
                 }
@@ -528,12 +528,12 @@ impl Shell {
         let Some(answer) = answer.filter(|_| !name.is_empty()) else {
             return self.set(1);
         };
-        // SAFETY: este programa solo tiene un hilo.
+        // SAFETY: this program has only one thread.
         unsafe { env::set_var(name, answer) };
         0
     }
 
-    /// Hace una orden cambiando otra vez sus variables. No admite varias a la vez.
+    /// Runs a command, replacing its variables once more. Does not accept several at a time.
     fn call(&mut self, rest: &str) -> i32 {
         if rest.is_empty() {
             return self.set(1);
@@ -541,7 +541,7 @@ impl Shell {
         if rest.trim().is_empty() {
             return self.set(0);
         }
-        // Los `^` se quitan otra vez, así que Windows los dobla antes, también entre comillas.
+        // The `^` are removed once more, so Windows doubles them first, also between quotes.
         let text = match self.values.percent(rest) {
             Ok(text) => text.replace('^', "^^"),
             Err(problem) => {
@@ -550,7 +550,7 @@ impl Shell {
             }
         };
         match parse::parse(&text) {
-            // Las redirecciones que salgan ahora no cuentan.
+            // Redirections that appear now do not count.
             Ok(Node::Simple(text, _)) => match text.trim_start_matches(is_separator) {
                 label if label.starts_with(':') => self.call_label(label),
                 _ => self.simple(&text, true),
@@ -567,15 +567,14 @@ impl Shell {
         }
     }
 
-    /// Abre algo sin esperarlo, salvo con `/wait`.
+    /// Opens something without waiting for it, except with `/wait`.
     fn start(&mut self, text: &str) -> i32 {
         let mut rest = text.trim_start();
         let (mut waits, mut has_title) = (false, false);
         let mut folder = None;
         loop {
             rest = rest.trim_start_matches(is_separator);
-            // Lo primero entre comillas, delante o detrás de las opciones, es el título de la
-            // ventana.
+            // The first thing in quotes, before or after the options, is the title of the window.
             if !has_title && let Some(inside) = rest.strip_prefix('"') {
                 rest = inside.split_once('"').map_or("", |(_, rest)| rest);
                 has_title = true;
@@ -590,7 +589,7 @@ impl Shell {
             let option = option.to_ascii_lowercase();
             match option.as_str() {
                 "w" | "wait" => waits = true,
-                // Estas llevan un valor detrás, y `/d` puede llevarlo pegado.
+                // These take a value after them, and `/d` may have it attached.
                 "d" | "node" | "affinity" | "machine" => {
                     rest = rest.trim_start_matches(is_separator);
                     let (value, after) = split_name(rest);
@@ -605,7 +604,7 @@ impl Shell {
         let child = match split(rest) {
             _ if rest.is_empty() => self.another("", "", None),
             Some(_) => self.another("/k ", rest, None),
-            // Aquí no hay otra ventana donde quedarse al acabar un archivo por lotes.
+            // Here there is no other window to stay in when a batch file ends.
             None => self.open(rest, folder.as_deref()),
         };
         match child {
@@ -617,7 +616,7 @@ impl Shell {
             Ok(_) => 0,
             Err(error) => {
                 complain(&error.text);
-                // El número de «no se encuentra» es otro que al abrirlo sin `start`.
+                // The number for "not found" is different from when it is opened without `start`.
                 self.set(if error.level == 9009 {
                     9059
                 } else {
@@ -629,7 +628,7 @@ impl Shell {
     }
 }
 
-/// Lo que hay entre comillas, si empieza por ellas.
+/// What is between quotes, if it starts with them.
 fn unquoted_start(text: &str) -> &str {
     match text.strip_prefix('"') {
         Some(inside) => inside.rsplit_once('"').map_or(inside, |(inside, _)| inside),
@@ -637,7 +636,7 @@ fn unquoted_start(text: &str) -> &str {
     }
 }
 
-/// El número con el que empieza un texto, o cero.
+/// The number a text starts with, or zero.
 fn leading_number(text: &str) -> i32 {
     let (sign, digits) = match text.strip_prefix('-') {
         Some(digits) => (-1, digits),

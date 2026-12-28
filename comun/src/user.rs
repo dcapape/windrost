@@ -1,4 +1,4 @@
-//! Lo que necesitan todas las DLL y los programas sin biblioteca de C.
+//! What all the DLLs and the programs without a C library need.
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
@@ -14,14 +14,14 @@ unsafe extern "system" {
     fn RtlFreeHeap(heap: u64, flags: u32, block: *mut u8) -> u8;
 }
 
-/// Cerrojo entre los hilos de un proceso.
+/// Lock between the threads of a process.
 pub struct Lock<T> {
     raw: UnsafeCell<u64>,
     value: UnsafeCell<T>,
 }
 
-// SAFETY: el cerrojo garantiza acceso exclusivo, y los punteros que se guarden
-// dentro son de todo el proceso.
+// SAFETY: the lock guarantees exclusive access, and any pointers stored inside belong to the whole
+// process.
 unsafe impl<T> Sync for Lock<T> {}
 
 impl<T> Lock<T> {
@@ -33,7 +33,7 @@ impl<T> Lock<T> {
     }
 
     pub fn lock(&self) -> Guard<'_, T> {
-        // SAFETY: es un `SRWLOCK` inicializado.
+        // SAFETY: it is an initialized `SRWLOCK`.
         unsafe { RtlAcquireSRWLockExclusive(self.raw.get()) };
         Guard(self)
     }
@@ -50,38 +50,38 @@ pub struct Guard<'a, T>(&'a Lock<T>);
 impl<T> Deref for Guard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &*self.0.value.get() }
     }
 }
 
 impl<T> DerefMut for Guard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &mut *self.0.value.get() }
     }
 }
 
 impl<T> Drop for Guard<'_, T> {
     fn drop(&mut self) {
-        // SAFETY: lo tiene este hilo.
+        // SAFETY: this thread holds it.
         unsafe { RtlReleaseSRWLockExclusive(self.0.raw.get()) };
     }
 }
 
-/// El montón del proceso como asignador de Rust.
+/// The process heap as Rust's allocator.
 pub struct ProcessHeap;
 
 pub fn process_heap() -> u64 {
-    // SAFETY: `ntdll` rellena el campo antes de cargar ninguna DLL.
+    // SAFETY: `ntdll` fills in the field before loading any DLL.
     unsafe { (*RtlGetCurrentPeb()).process_heap }
 }
 
-/// Alineación de los bloques del montón.
+/// Alignment of the heap blocks.
 const HEAP_ALIGNMENT: usize = 16;
 
-// SAFETY: `ntdll` devuelve bloques disjuntos, alineados a 16 bytes. Para más
-// alineación se pide de sobra y la dirección original se guarda justo delante.
+// SAFETY: `ntdll` returns disjoint blocks, aligned to 16 bytes. For larger alignment, extra is
+// requested and the original address is stored just before.
 unsafe impl GlobalAlloc for ProcessHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.align() <= HEAP_ALIGNMENT {
@@ -92,7 +92,7 @@ unsafe impl GlobalAlloc for ProcessHeap {
             if block.is_null() {
                 return block;
             }
-            // Siempre queda sitio: el bloque ya venía alineado a 16.
+            // There is always room: the block was already aligned to 16.
             let aligned = block.add(layout.align() - block.addr() % layout.align());
             aligned.cast::<*mut u8>().sub(1).write(block);
             aligned
@@ -124,17 +124,17 @@ unsafe impl GlobalAlloc for ProcessHeap {
     }
 }
 
-/// Todo lo que pide Rust a una DLL sin su biblioteca estándar.
+/// Everything Rust asks of a DLL without its standard library.
 #[macro_export]
 macro_rules! runtime {
     () => {
         #[global_allocator]
         static ALLOCATOR: $crate::user::ProcessHeap = $crate::user::ProcessHeap;
 
-        // `alloc` viene compilada para poder desenrollar la pila y menciona estos
-        // símbolos, aunque aquí un pánico termina el proceso. En ensamblador no
-        // aparecen entre las funciones exportadas. Si una excepción de un programa
-        // cruza una de esas funciones, la primera hace que siga buscando.
+        // `alloc` comes compiled to be able to unwind the stack and mentions these symbols,
+        // although here a panic terminates the process. In assembly they do not appear among the
+        // exported functions. If a program's exception crosses one of those functions, the first
+        // one makes the search continue.
         core::arch::global_asm!(
             ".globl rust_eh_personality",
             ".globl _Unwind_Resume",
@@ -147,15 +147,14 @@ macro_rules! runtime {
 
         #[panic_handler]
         fn panic(_: &core::panic::PanicInfo) -> ! {
-            // SAFETY: es la forma de Windows de terminar en el acto (`__fastfail`).
+            // SAFETY: it is the Windows way of terminating on the spot (`__fastfail`).
             unsafe { core::arch::asm!("int 0x29", in("ecx") 7, options(noreturn)) }
         }
     };
 }
 
-/// Exporta funciones con el número fijo que tienen en Windows, por el que las buscan
-/// muchos programas. `no_mangle` no permite elegirlo, así que se exporta un salto a
-/// cada una.
+/// Exports functions with the fixed number they have on Windows, by which many programs look them
+/// up. `no_mangle` does not allow choosing it, so a jump to each one is exported.
 #[macro_export]
 macro_rules! numbered {
     ($($name:ident: $function:path = $number:literal;)*) => { $(
@@ -171,9 +170,9 @@ macro_rules! numbered {
     )* };
 }
 
-/// A las funciones sin número fijo, el enlazador les da los que siguen al más alto de los
-/// fijos. Aquí se le pone uno por encima de los de Windows: si no, quien busque por su número
-/// una función que no está se encontraría con otra.
+/// The linker gives functions without a fixed number the ones that follow the highest of the fixed
+/// ones. Here it is given one above those of Windows: otherwise, whoever looks up by number a
+/// function that does not exist would find another one.
 #[macro_export]
 macro_rules! numbers_above {
     ($number:literal) => {

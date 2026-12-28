@@ -1,4 +1,4 @@
-//! Los identificadores conocidos: cómo se llaman y qué son.
+//! The known identifiers: what they are called and what they are.
 
 use crate::memory::{self, Name};
 use crate::{Blob, Bool};
@@ -14,7 +14,7 @@ pub struct Info {
     id: *const u8,
     name: *const u16,
     group: u32,
-    /// Un número de algoritmo, o una longitud mínima.
+    /// An algorithm number, or a minimum length.
     algorithm: u32,
     extra: Blob,
     modern_name: *const u16,
@@ -23,7 +23,7 @@ pub struct Info {
 
 const _: () = assert!(size_of::<Info>() == 64);
 
-// SAFETY: los punteros señalan a textos que no se sueltan nunca.
+// SAFETY: the pointers point to texts that are never freed.
 unsafe impl Send for Info {}
 unsafe impl Sync for Info {}
 
@@ -38,8 +38,7 @@ const RSA_SIGN: u32 = 0x2400;
 const RSA_EXCHANGE: u32 = 0xA400;
 const CURVE_SIGN: u32 = 0x2203;
 
-/// Identificador, nombre, grupo, algoritmo, el de la clave si es una firma, y sus nombres
-/// modernos.
+/// Identifier, name, group, algorithm, that of the key if it is a signature, and its modern names.
 type Row = (
     &'static str,
     &'static str,
@@ -311,12 +310,12 @@ const ROWS: [Row; 50] = [
     ),
 ];
 
-/// La tabla con los textos como los quieren los programas. Se hace una vez.
+/// The table with the texts the way programs want them. It is built once.
 fn table() -> &'static [Info] {
     static MADE: AtomicPtr<Vec<Info>> = AtomicPtr::new(ptr::null_mut());
     let made = MADE.load(Acquire);
     if !made.is_null() {
-        // SAFETY: una vez puesta, no se suelta.
+        // SAFETY: once set, it is not freed.
         return unsafe { &*made };
     }
     let narrow =
@@ -345,9 +344,9 @@ fn table() -> &'static [Info] {
         });
     let new = Box::into_raw(Box::new(rows.collect()));
     match MADE.compare_exchange(ptr::null_mut(), new, AcqRel, Acquire) {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         Ok(_) => unsafe { &*new },
-        // Otro hilo se ha adelantado.
+        // Another thread got there first.
         Err(other) => unsafe {
             drop(Box::from_raw(new));
             &*other
@@ -360,7 +359,7 @@ fn units(text: &str) -> impl Iterator<Item = u16> {
 }
 
 unsafe fn wide<'a>(text: *const u16) -> &'a [u16] {
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let length = (0..).take_while(|&at| *text.add(at) != 0).count();
         core::slice::from_raw_parts(text, length)
@@ -378,14 +377,14 @@ pub unsafe extern "system" fn CryptFindOIDInfo(
     const BY_ALGORITHM: u32 = 3;
     const BY_SIGNATURE: u32 = 4;
     const BY_MODERN_NAME: u32 = 5;
-    /// Algunas opciones van en la mitad de arriba.
+    /// Some options go in the upper half.
     const GROUP: u32 = 0xFFFF;
     if key.is_null() {
         return ptr::null();
     }
     let rows = ROWS.iter().zip(table());
     let mut rows = rows.filter(|(row, _)| group & GROUP == 0 || row.2 == group & GROUP);
-    // SAFETY: quien llama da lo que pide cada clase de búsqueda.
+    // SAFETY: the caller gives what each kind of search asks for.
     let found = rows.find(|((id, name, _, algorithm, signer, modern, _), _)| unsafe {
         match kind & 0xFF {
             BY_ID => match memory::name(key) {
@@ -423,7 +422,7 @@ pub unsafe extern "system" fn CryptEnumOIDInfo(
         .iter()
         .filter(|info| group == 0 || info.group == group);
     for info in wanted {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         if unsafe { callback(info, argument) } == 0 {
             return 0;
         }
@@ -431,10 +430,10 @@ pub unsafe extern "system" fn CryptEnumOIDInfo(
     1
 }
 
-/// Cero si no se conoce.
+/// Zero if it is not known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertOIDToAlgId(id: *const u8) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let found = CryptFindOIDInfo(1, id, 0).as_ref();
         found.map_or(0, |info| match info.group {
@@ -446,15 +445,15 @@ pub unsafe extern "system" fn CertOIDToAlgId(id: *const u8) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertAlgIdToOID(algorithm: u32) -> *const u8 {
-    // SAFETY: el número dura lo que la llamada.
+    // SAFETY: the number lasts as long as the call.
     unsafe {
         let found = CryptFindOIDInfo(3, (&raw const algorithm).cast(), 0).as_ref();
         found.map_or(ptr::null(), |info| info.id)
     }
 }
 
-/// ¿Es fuerte el resumen con el que firmaría esta clave? Todos los que se usan aquí para
-/// firmar lo son: de SHA-256 en adelante.
+/// Is the hash this key would sign with strong? All the ones used here for signing are: SHA-256 and
+/// up.
 #[unsafe(no_mangle)]
 pub extern "system" fn CertIsStrongHashToSign(
     _rules: u64,
@@ -465,7 +464,7 @@ pub extern "system" fn CertIsStrongHashToSign(
     if hash.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let is = |name: &&str| unsafe {
         let mut at = 0;
         name.bytes().chain([0]).all(|byte| {

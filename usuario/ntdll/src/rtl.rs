@@ -32,13 +32,13 @@ pub unsafe extern "system" fn RtlFreeUnicodeString(string: *mut UnicodeString) {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlGetLastWin32Error() -> u32 {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { (*teb()).last_error }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlSetLastWin32Error(error: u32) {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { (*teb()).last_error = error };
 }
 
@@ -46,17 +46,17 @@ fn last_status() -> *mut Status {
     teb().wrapping_byte_add(Teb::LAST_STATUS).cast()
 }
 
-/// El último `NTSTATUS` que se convirtió en un error de Win32.
+/// The last `NTSTATUS` that was converted to a Win32 error.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlGetLastNtStatus() -> Status {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { *last_status() }
 }
 
-/// Error de Win32 equivalente a un `NTSTATUS`, que queda anotado.
+/// Win32 error equivalent to an `NTSTATUS`, which is recorded.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { *last_status() = status };
     match status {
         Status::SUCCESS => 0,
@@ -124,11 +124,11 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::REPARSE_POINT_NOT_RESOLVED => 1921,
         Status::NOT_A_REPARSE_POINT => 4390,
         Status::REPARSE_DATA_INVALID => 4392,
-        _ => 317, // ERROR_MR_MID_NOT_FOUND, el de Windows para lo desconocido
+        _ => 317, // ERROR_MR_MID_NOT_FOUND, the Windows one for the unknown
     }
 }
 
-/// `RTL_OSVERSIONINFOW`: la misma versión que declara `kernel32`.
+/// `RTL_OSVERSIONINFOW`: the same version `kernel32` declares.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetVersion(target: *mut u32) -> Status {
     unsafe {

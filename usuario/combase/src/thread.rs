@@ -1,6 +1,6 @@
-//! Lo que un programa apunta en cada hilo: quién quiere enterarse de que se inicia o se
-//! acaba COM (`IInitializeSpy`) y quién atiende las llamadas mientras espera
-//! (`IMessageFilter`). También las cuentas de un servidor de objetos.
+//! What a program registers in each thread: who wants to know that COM is initialized or
+//! uninitialized (`IInitializeSpy`) and who handles the calls while it waits (`IMessageFilter`).
+//! Also the counts of an object server.
 
 use crate::object::{add_reference, interface, method, release};
 use crate::{ALONE, E_INVALIDARG, S_OK, state};
@@ -16,18 +16,18 @@ unsafe extern "system" {
 }
 
 fn this_thread() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetCurrentThreadId() }
 }
 
 // --- `IInitializeSpy` ---
 
-/// El número con el que se quita, que lleva el hilo en la mitad alta, y el objeto.
+/// The number used to remove it, which holds the thread in the high half, and the object.
 static SPIES: Lock<Vec<(u64, u64)>> = Lock::new(Vec::new());
-/// Para no mirar la lista cada vez: lo normal es que esté vacía.
+/// So as not to look at the list every time: it is normally empty.
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
-/// Los de este hilo, del último al primero, con una referencia mientras se usan.
+/// Those of this thread, from last to first, with a reference while they are used.
 fn spies() -> Vec<u64> {
     if COUNT.load(Relaxed) == 0 {
         return Vec::new();
@@ -37,7 +37,7 @@ fn spies() -> Vec<u64> {
     let own = spies.iter().rev().filter(|spy| spy.0 >> 32 == thread);
     let own: Vec<u64> = own.map(|spy| spy.1).collect();
     for spy in &own {
-        // SAFETY: siguen apuntados, así que viven.
+        // SAFETY: they are still registered, so they are alive.
         unsafe { add_reference(*spy) };
     }
     own
@@ -47,15 +47,15 @@ type Start = unsafe extern "system" fn(u64, u32, u32) -> i32;
 type Started = unsafe extern "system" fn(u64, i32, u32, u32) -> i32;
 type End = unsafe extern "system" fn(u64, u32) -> i32;
 
-/// Cuántas veces ha iniciado COM este hilo.
+/// How many times this thread has initialized COM.
 fn times() -> u32 {
     (state() / crate::ONCE) as u32
 }
 
-/// Inicia COM, avisando antes y después. Pueden cambiar la respuesta.
+/// Initializes COM, notifying before and after. They can change the answer.
 pub fn start(mode: u32, start: impl FnOnce() -> i32) -> i32 {
     let spies = spies();
-    // SAFETY: son objetos del programa, que cumplen esa interfaz.
+    // SAFETY: they are objects of the program, which implement that interface.
     unsafe {
         for &spy in &spies {
             method::<Start>(spy, 3)(spy, mode, times());
@@ -71,7 +71,7 @@ pub fn start(mode: u32, start: impl FnOnce() -> i32) -> i32 {
 
 pub fn end(end: impl FnOnce()) {
     let spies = spies();
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         for &spy in &spies {
             method::<End>(spy, 5)(spy, times());
@@ -92,7 +92,7 @@ pub unsafe extern "system" fn CoRegisterInitializeSpy(spy: u64, cookie: *mut u64
         return E_INVALIDARG;
     }
     let mut own = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let status = ask(spy, interface(SPY), &mut own);
         if status < 0 {
@@ -106,7 +106,7 @@ pub unsafe extern "system" fn CoRegisterInitializeSpy(spy: u64, cookie: *mut u64
     S_OK
 }
 
-/// Solo desde el mismo hilo.
+/// Only from the same thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoRevokeInitializeSpy(cookie: u64) -> i32 {
     let mut spies = SPIES.lock();
@@ -116,14 +116,14 @@ pub extern "system" fn CoRevokeInitializeSpy(cookie: u64) -> i32 {
     };
     let (_, spy) = spies.remove(at);
     COUNT.fetch_sub(1, Relaxed);
-    // Puede llamar al programa.
+    // It may call the program.
     drop(spies);
-    // SAFETY: es la referencia que se guardó.
+    // SAFETY: it is the reference that was stored.
     unsafe { release(spy) };
     S_OK
 }
 
-/// `QueryInterface` con el identificador como número.
+/// `QueryInterface` with the identifier as a number.
 pub unsafe fn ask(object: u64, id: u128, target: &mut u64) -> i32 {
     type Query = unsafe extern "system" fn(u64, *const crate::Guid, *mut u64) -> i32;
     let id = crate::Guid::from(id);
@@ -134,7 +134,7 @@ pub unsafe fn ask(object: u64, id: u128, target: &mut u64) -> i32 {
 
 static FILTERS: Lock<Vec<(u32, u64)>> = Lock::new(Vec::new());
 
-/// Se guarda y se devuelve, pero nadie lo llama: no hay llamadas de otros programas.
+/// It is stored and returned, but nobody calls it: there are no calls from other programs.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoRegisterMessageFilter(new: u64, old: *mut u64) -> i32 {
     const CO_E_NOT_SUPPORTED: i32 = 0x8000_4021_u32 as i32;
@@ -149,7 +149,7 @@ pub unsafe extern "system" fn CoRegisterMessageFilter(new: u64, old: *mut u64) -
         filters.push((thread, new));
     }
     drop(filters);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if new != 0 {
             add_reference(new);
@@ -162,7 +162,7 @@ pub unsafe extern "system" fn CoRegisterMessageFilter(new: u64, old: *mut u64) -
     S_OK
 }
 
-/// Un hilo que acaba. Sus objetos ya no se pueden llamar: solo se olvidan.
+/// A thread that ends. Its objects can no longer be called: they are just forgotten.
 pub fn finish() {
     let thread = this_thread();
     if COUNT.load(Relaxed) != 0 {
@@ -193,7 +193,7 @@ pub extern "system" fn CoReleaseServerProcess() -> u32 {
     before.map_or(0, |before| before - 1)
 }
 
-/// Las clases se dan siempre en cuanto se ponen.
+/// Classes are always given as soon as they are set.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoResumeClassObjects() -> i32 {
     S_OK
@@ -204,13 +204,13 @@ pub extern "system" fn CoSuspendClassObjects() -> i32 {
     S_OK
 }
 
-/// Mantiene vivo un objeto aunque nadie más lo use, o deja de hacerlo.
+/// Keeps an object alive even if nobody else uses it, or stops doing so.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoLockObjectExternal(object: u64, keep: i32, _last: i32) -> i32 {
     if object == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match keep {
             0 => release(object),
@@ -220,7 +220,7 @@ pub unsafe extern "system" fn CoLockObjectExternal(object: u64, keep: i32, _last
     S_OK
 }
 
-/// Ningún otro programa tiene objetos de este.
+/// No other program has objects of this one.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoDisconnectObject(_object: u64, _reserved: u32) -> i32 {
     S_OK
@@ -231,7 +231,7 @@ pub extern "system" fn CoIsHandlerConnected(_object: u64) -> i32 {
     1
 }
 
-/// Fuera de una llamada de otro programa no hay a quién imitar.
+/// Outside a call from another program there is nobody to impersonate.
 const RPC_E_CALL_COMPLETE: i32 = 0x8001_0117_u32 as i32;
 
 #[unsafe(no_mangle)]
@@ -244,10 +244,10 @@ pub extern "system" fn CoRevertToSelf() -> i32 {
     RPC_E_CALL_COMPLETE
 }
 
-/// Un número distinto en cada programa.
+/// A different number in each program.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoGetCurrentProcess() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetCurrentProcessId() }
 }
 

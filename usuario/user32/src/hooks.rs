@@ -1,7 +1,7 @@
-//! Ganchos (`SetWindowsHookEx`): funciones del programa que ven los mensajes de un hilo
-//! suyo antes que las ventanas. Para todos los programas a la vez solo hay los que ven el
-//! teclado y el ratón antes que nadie (`WH_KEYBOARD_LL` y `WH_MOUSE_LL`): a esos les pregunta
-//! el núcleo, en el hilo que los ha puesto.
+//! Hooks (`SetWindowsHookEx`): functions of the program that see the messages of one of its threads
+//! before the windows do. For all programs at once there are only the ones that see the keyboard
+//! and the mouse before anyone else (`WH_KEYBOARD_LL` and `WH_MOUSE_LL`): the kernel asks those, in
+//! the thread that installed them.
 
 use crate::native::{
     LOW_KEY, LOW_MOUSE, Message, Point, error, operation, request, set_error, thread_id,
@@ -12,25 +12,26 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// Qué ve cada uno.
+/// What each one sees.
 mod kind {
-    /// Lo que pasa por el bucle de un cuadro, un menú o una barra.
+    /// What goes through the loop of a dialog box, a menu or a bar.
     pub const FILTER: i32 = -1;
-    /// Lo mismo, y antes. Es de todos los programas, pero aquí solo del que lo pone.
+    /// The same, and earlier. It is for all programs, but here only for the one that installs it.
     pub const SYSTEM_FILTER: i32 = 6;
     pub const KEYBOARD: i32 = 2;
     pub const GET_MESSAGE: i32 = 3;
-    /// Lo que se manda a las ventanas, antes de que lo atiendan.
+    /// What is sent to windows, before they handle it.
     pub const SENT: i32 = 4;
     pub const MOUSE: i32 = 7;
-    /// Lo mismo que `SENT`, con lo que han contestado.
+    /// The same as `SENT`, with what they have answered.
     pub const ANSWERED: i32 = 12;
-    /// El teclado y el ratón de todos los programas.
+    /// The keyboard and the mouse of all programs.
     pub const LOW_KEYBOARD: i32 = 13;
     pub const LOW_MOUSE: i32 = 14;
 }
 
-/// Lo primero que recibe la función: si el mensaje se quita de la cola o solo se mira.
+/// The first thing the function receives: whether the message is removed from the queue or only
+/// peeked at.
 const ACTION: i32 = 0;
 const NO_REMOVE: i32 = 3;
 
@@ -45,9 +46,9 @@ struct Hook {
 }
 
 struct Hooks {
-    /// Los últimos en ponerse, al final: son los primeros en enterarse.
+    /// The last ones set, at the end: they are the first to find out.
     all: Vec<Hook>,
-    /// Los que están corriendo en cada hilo, unos dentro de otros.
+    /// Those running in each thread, nested in one another.
     running: BTreeMap<u32, Vec<Hook>>,
     next: u64,
 }
@@ -58,7 +59,7 @@ static HOOKS: Lock<Hooks> = Lock::new(Hooks {
     next: 0x1_0001,
 });
 
-/// Cuántos hay puestos: casi siempre ninguno, y así no se busca en cada mensaje.
+/// How many are installed: almost always none, which avoids a search on every message.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 #[unsafe(no_mangle)]
@@ -69,7 +70,7 @@ pub extern "system" fn SetWindowsHookExW(
     thread: u32,
 ) -> u64 {
     let own = thread_id();
-    // Los de todo el sistema son del hilo que los pone.
+    // The system-wide ones belong to the thread that installs them.
     let (is_known, thread) = match kind {
         kind::KEYBOARD | kind::GET_MESSAGE | kind::SENT | kind::MOUSE | kind::ANSWERED => {
             (thread != 0, thread)
@@ -104,7 +105,7 @@ pub extern "system" fn SetWindowsHookExW(
     handle
 }
 
-/// Le dice al núcleo si este hilo tiene algún gancho de los de todo el sistema.
+/// Tells the kernel whether this thread has any system-wide hook.
 fn tell_kernel(kind: i32, on: bool) {
     let low = match kind {
         kind::LOW_KEYBOARD => LOW_KEY,
@@ -145,8 +146,8 @@ pub extern "system" fn UnhookWindowsHookEx(handle: u64) -> Bool {
     FALSE
 }
 
-/// Pasa el aviso al que se puso antes que el que está corriendo. Como en Windows, no
-/// importa qué gancho se diga.
+/// Passes the notification to the one installed before the one that is running. As in Windows, it
+/// does not matter which hook is given.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CallNextHookEx(_: u64, code: i32, wparam: u64, lparam: u64) -> u64 {
     let current = {
@@ -155,13 +156,13 @@ pub unsafe extern "system" fn CallNextHookEx(_: u64, code: i32, wparam: u64, lpa
         running.and_then(|running| running.last().copied())
     };
     match current {
-        // SAFETY: los datos son los que ha recibido quien llama.
+        // SAFETY: the data is what the caller has received.
         Some(hook) => unsafe { call(hook.kind, hook.handle, code, wparam, lparam) },
         None => 0,
     }
 }
 
-/// Llama al último gancho de este hilo que se pusiera antes que `before`.
+/// Calls the last hook of this thread installed before `before`.
 unsafe fn call(kind: i32, before: u64, code: i32, wparam: u64, lparam: u64) -> u64 {
     if COUNT.load(Relaxed) == 0 {
         return 0;
@@ -169,7 +170,7 @@ unsafe fn call(kind: i32, before: u64, code: i32, wparam: u64, lparam: u64) -> u
     let thread = thread_id();
     let hook = {
         let mut hooks = HOOKS.lock();
-        // Los números van en aumento, así que vale aunque `before` ya no esté.
+        // The numbers are increasing, so this works even if `before` is no longer there.
         let mine =
             |hook: &&Hook| (hook.kind, hook.thread) == (kind, thread) && hook.handle < before;
         let Some(hook) = hooks.all.iter().rev().find(mine).copied() else {
@@ -178,7 +179,7 @@ unsafe fn call(kind: i32, before: u64, code: i32, wparam: u64, lparam: u64) -> u
         hooks.running.entry(thread).or_default().push(hook);
         hook
     };
-    // SAFETY: es una función del programa con lo que espera. No se tiene ningún cerrojo.
+    // SAFETY: it is a function of the program with what it expects. No lock is held.
     let result = unsafe { (hook.procedure)(code, wparam, lparam) };
     let mut hooks = HOOKS.lock();
     if let Some(running) = hooks.running.get_mut(&thread) {
@@ -190,19 +191,19 @@ unsafe fn call(kind: i32, before: u64, code: i32, wparam: u64, lparam: u64) -> u
     result
 }
 
-/// Enseña un mensaje a los dos que filtran. Si alguno contesta que sí, no hay que atenderlo.
+/// Shows a message to the two that filter. If either answers yes, it must not be handled.
 ///
 /// # Safety
 ///
-/// `message` tiene que ser un mensaje que se pueda cambiar.
+/// `message` must be a message that can be modified.
 pub unsafe fn filter(message: *mut Message, code: i32) -> bool {
     [kind::SYSTEM_FILTER, kind::FILTER]
         .into_iter()
-        // SAFETY: es lo que esperan.
+        // SAFETY: it is what they expect.
         .any(|kind| unsafe { call(kind, u64::MAX, code, 0, message as u64) } != 0)
 }
 
-/// Quita el que tenga esa función.
+/// Removes the one that has that function.
 #[unsafe(no_mangle)]
 pub extern "system" fn UnhookWindowsHook(kind: i32, procedure: Option<Procedure>) -> Bool {
     let handle = {
@@ -236,12 +237,12 @@ struct LowMouse {
     extra: u64,
 }
 
-/// Contesta al núcleo, que enseña una tecla o algo del ratón antes de dárselo a nadie. Si no
-/// es cero, no lo recibe ninguna ventana.
+/// Answers the kernel, which shows a key or some mouse input before giving it to anyone. If it is
+/// not zero, no window receives it.
 pub fn low(message: &Message) -> u64 {
     let (wparam, lparam, time) = (message.wparam, message.lparam, message.time);
     let kind = wparam as u32 as u64;
-    // SAFETY: cada gancho recibe lo que le corresponde, y vive hasta que vuelve.
+    // SAFETY: each hook receives what corresponds to it, and it lives until the hook returns.
     unsafe {
         if message.message == LOW_KEY {
             let data = LowKey {
@@ -284,7 +285,7 @@ struct Mouse {
     data: u32,
 }
 
-/// Enseña a los ganchos un mensaje del teclado o del ratón. Devuelve si lo descartan.
+/// Shows the hooks a keyboard or mouse message. Returns whether they discard it.
 pub fn discards(message: &Message, is_mouse: bool, keep: bool) -> bool {
     const FIRST_OUTSIDE: u32 = 0xA0;
     const LAST_OUTSIDE: u32 = 0xAD;
@@ -293,7 +294,7 @@ pub fn discards(message: &Message, is_mouse: bool, keep: bool) -> bool {
     const CLIENT: u32 = 1;
     let code = if keep { NO_REMOVE } else { ACTION };
     let newest = u64::MAX;
-    // SAFETY: cada gancho recibe lo que le corresponde, y vive hasta que vuelve.
+    // SAFETY: each hook receives what corresponds to it, and it lives until the hook returns.
     unsafe {
         if is_mouse {
             let is_outside = (FIRST_OUTSIDE..=LAST_OUTSIDE).contains(&message.message);
@@ -321,14 +322,14 @@ pub fn discards(message: &Message, is_mouse: bool, keep: bool) -> bool {
     }
 }
 
-/// Enseña a los ganchos lo que va a recibir el programa, que pueden cambiarlo.
+/// Shows the hooks what the program is about to receive, and they can change it.
 pub fn retrieved(message: &mut Message, keep: bool) {
     let message = &raw mut *message as u64;
-    // SAFETY: el mensaje vive hasta que vuelve.
+    // SAFETY: the message lives until it returns.
     unsafe { call(kind::GET_MESSAGE, u64::MAX, ACTION, !keep as u64, message) };
 }
 
-/// `CWPRETSTRUCT`. Sin lo primero es `CWPSTRUCT`.
+/// `CWPRETSTRUCT`. Without the first field it is `CWPSTRUCT`.
 #[repr(C)]
 struct Sent {
     result: u64,
@@ -338,9 +339,9 @@ struct Sent {
     window: u64,
 }
 
-/// Enseña a los ganchos un mensaje mandado a una ventana, antes y después de que lo
-/// atienda con `deliver`. No pueden cambiarlo. Windows no hace lo que dice su documentación:
-/// avisa de los que vienen de otro hilo, no de los propios.
+/// Shows the hooks a message sent to a window, before and after it is handled with `deliver`. They
+/// cannot change it. Windows does not do what its documentation says: it reports the ones that come
+/// from another thread, not its own.
 pub fn sent(
     window: u64,
     (message, wparam, lparam): (u32, u64, u64),
@@ -357,7 +358,7 @@ pub fn sent(
         message,
         window,
     };
-    // SAFETY: los datos viven hasta que vuelve cada gancho.
+    // SAFETY: the data lives until each hook returns.
     unsafe {
         let before = &raw const data.lparam as u64;
         call(kind::SENT, u64::MAX, ACTION, is_foreign as u64, before);

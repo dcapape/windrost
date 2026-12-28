@@ -1,4 +1,4 @@
-//! Empezar y acabar, y la memoria de los objetos de C++.
+//! Starting and finishing, and the memory of the C++ objects.
 
 use crate::{Failure, api, put};
 use comun::user::ProcessHeap;
@@ -11,7 +11,7 @@ type Unhook = unsafe extern "system" fn(u64);
 pub struct Input {
     version: u32,
     debug: u64,
-    /// El programa se encarga de lo que haría el hilo de GDI+.
+    /// The program takes care of what the GDI+ thread would do.
     is_without_thread: i32,
     is_without_codecs: i32,
 }
@@ -22,7 +22,7 @@ pub struct Output {
     unhook: Unhook,
 }
 
-/// Aquí no hay nada que preparar ni hilo que arrancar: basta con un número que no sea cero.
+/// There is nothing to prepare here and no thread to start: any nonzero number is enough.
 const TOKEN: u64 = 1;
 
 unsafe extern "system" fn hook(token: *mut u64) -> i32 {
@@ -33,7 +33,7 @@ unsafe extern "system" fn unhook(_token: u64) {}
 
 api! {
     fn GdiplusStartup(token: *mut u64, input: *const Input, output: *mut Output) {
-        /// `UnsupportedGdiplusVersion` solo se da por encima de la última.
+        /// `UnsupportedGdiplusVersion` is only given above the last one.
         const LAST: u32 = 3;
         let input = input.as_ref().ok_or(Failure::InvalidParameter)?;
         if !(1..=LAST).contains(&input.version) {
@@ -56,7 +56,7 @@ pub extern "system" fn GdiplusNotificationUnhook(_token: u64) {}
 #[unsafe(no_mangle)]
 pub extern "system" fn GdiplusShutdown(_token: u64) {}
 
-/// Delante de cada bloque va lo que ocupa.
+/// Each block is preceded by its size.
 const HEADER: usize = 16;
 
 #[unsafe(no_mangle)]

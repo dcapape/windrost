@@ -1,5 +1,5 @@
-//! Reparto de excepciones: primero los manejadores vectorizados, después los de
-//! cada función de la pila y, si nadie la atiende, el filtro final del programa.
+//! Exception dispatch: first the vectored handlers, then those of each function on the stack and,
+//! if nobody handles it, the program's final filter.
 
 use crate::sync::Lock;
 use crate::syscalls::{NtContinue, NtRaiseException};
@@ -21,9 +21,9 @@ const UNWIND: Status = Status(0xC000_0027);
 const LONG_JUMP: Status = Status(0x8000_0026);
 const UNWIND_CONSOLIDATE: Status = Status(0x8000_0029);
 
-/// Respuesta de un manejador de función.
+/// Answer of a function handler.
 const CONTINUE_EXECUTION: i32 = 0;
-// Respuestas de un filtro y de un manejador vectorizado.
+// Answers of a filter and of a vectored handler.
 const FILTER_CONTINUE_EXECUTION: i32 = -1;
 const FILTER_EXECUTE_HANDLER: i32 = 1;
 
@@ -72,13 +72,13 @@ fn remove(list: &Lock<Vec<Vectored>>, id: u64) -> u32 {
     (handlers.len() < before) as u32
 }
 
-/// Devuelve el filtro anterior.
+/// Returns the previous filter.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlSetUnhandledExceptionFilter(filter: u64) -> u64 {
     UNHANDLED.swap(filter, Ordering::Relaxed)
 }
 
-/// Los que se enteran cuando alguien decide que el programa siga.
+/// Those that are told when someone decides that the program continues.
 static CONTINUE: Lock<Vec<Vectored>> = Lock::new(Vec::new());
 
 #[unsafe(no_mangle)]
@@ -99,13 +99,13 @@ fn vectored(list: &Lock<Vec<Vectored>>, pointers: &ExceptionPointers) -> bool {
 }
 
 fn stack_contains(address: u64) -> bool {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     let teb = unsafe { &*teb() };
     (teb.stack_limit..teb.stack_base).contains(&address)
 }
 
-/// Un paso del recorrido de la pila: el manejador de la función en la que está
-/// `context`, que queda como estaba en quien la llamó.
+/// One step of the stack walk: the handler of the function `context` is in, which is left as it was
+/// in its caller.
 struct Step {
     dispatcher: Dispatcher,
     frame: u64,
@@ -117,7 +117,7 @@ unsafe fn step(context: &mut Context, handler_type: u8) -> Option<Step> {
     unsafe {
         let function = RtlLookupFunctionEntry(pc, &mut base, 0);
         if function.is_null() {
-            // Función sin tabla: no toca la pila ni guarda registros.
+            // Function without a table: it does not touch the stack or save registers.
             let rsp = &mut context.registers[Context::RSP];
             if !stack_contains(*rsp) {
                 return None;
@@ -159,8 +159,8 @@ unsafe fn step(context: &mut Context, handler_type: u8) -> Option<Step> {
     }
 }
 
-/// Busca quién atienda una excepción. Solo vuelve si nadie la quiere; `true`
-/// significa que hay que continuar donde diga `context`.
+/// Looks for someone to handle an exception. It only returns if nobody wants it; `true` means that
+/// execution must continue where `context` says.
 unsafe fn dispatch(record: *mut ExceptionRecord, context: *mut Context) -> bool {
     let pointers = ExceptionPointers { record, context };
     let goes_on = vectored(&VECTORED, &pointers) || unsafe { search(&pointers) };
@@ -170,7 +170,7 @@ unsafe fn dispatch(record: *mut ExceptionRecord, context: *mut Context) -> bool 
     goes_on
 }
 
-/// Lo mismo, solo en las funciones de la pila y en el filtro final.
+/// The same, only in the functions on the stack and in the final filter.
 unsafe fn search(pointers: &ExceptionPointers) -> bool {
     let ExceptionPointers { record, context } = *pointers;
     let mut walk = unsafe { *context };
@@ -182,7 +182,7 @@ unsafe fn search(pointers: &ExceptionPointers) -> bool {
             continue;
         }
         found.dispatcher.context = &mut walk;
-        // SAFETY: es el manejador que declara la función, que tiene esta forma.
+        // SAFETY: it is the handler declared by the function, which has this form.
         let answer = unsafe {
             let handler: Handler = core::mem::transmute(found.dispatcher.handler);
             handler(record, found.frame, context, &mut found.dispatcher)
@@ -196,7 +196,7 @@ unsafe fn search(pointers: &ExceptionPointers) -> bool {
     if filter == 0 {
         return false;
     }
-    // SAFETY: lo registró el programa con esta forma.
+    // SAFETY: the program registered it with this form.
     let filter: Filter = unsafe { core::mem::transmute(filter) };
     match unsafe { filter(pointers) } {
         FILTER_CONTINUE_EXECUTION => true,
@@ -205,7 +205,7 @@ unsafe fn search(pointers: &ExceptionPointers) -> bool {
     }
 }
 
-/// Pasa `context` a quien llamó a su función. `false` si ya no queda nadie.
+/// Moves `context` to the caller of its function. `false` if nobody is left.
 pub unsafe fn unwind_one(context: &mut Context) -> bool {
     const NO_HANDLER: u8 = 0;
     let is_inside = context.rip != 0 && stack_contains(context.registers[Context::RSP]);
@@ -225,10 +225,9 @@ unsafe extern "system" fn dispatch_and_continue(
     unreachable!()
 }
 
-// Aquí entra el núcleo. La pila tiene, por este orden, 32 bytes del convenio, el
-// `CONTEXT`, el `EXCEPTION_RECORD` y un marco como el de una interrupción. Las
-// directivas `.seh` lo describen para que el desenrollado pueda cruzarlo.
-// `consolidate` usa la misma disposición.
+// The kernel enters here. The stack has, in this order, 32 bytes of the calling convention, the
+// `CONTEXT`, the `EXCEPTION_RECORD` and a frame like that of an interrupt. The `.seh` directives
+// describe it so that unwinding can cross it. `consolidate` uses the same layout.
 macro_rules! context_frame {
     ($name:literal, $body:literal) => {
         concat!(
@@ -278,12 +277,12 @@ global_asm!(
         "KiUserExceptionDispatcher",
         "nop\nlea rcx, [rsp + 0x4F0]\nlea rdx, [rsp + 0x20]\ncall {dispatch}"
     ),
-    // Llama a la función de la consolidación y continúa donde ella diga.
+    // Calls the consolidation function and continues where it says.
     context_frame!(
         "consolidate_frames",
         "nop\nlea rcx, [rsp + 0x4F0]\ncall qword ptr [rcx + 0x20]\nmov [rsp + 0x118], rax\nlea rcx, [rsp + 0x20]\nxor edx, edx\ncall NtContinue"
     ),
-    // rcx: marco preparado con esa disposición.
+    // rcx: frame prepared with that layout.
     ".globl enter_consolidation",
     "enter_consolidation:",
     "mov rsp, rcx",
@@ -295,14 +294,14 @@ unsafe extern "C" {
     fn enter_consolidation(frame: *mut ExceptionFrame) -> !;
 }
 
-// Obliga al enlazador a exportar el punto de entrada, que está en ensamblador.
+// Forces the linker to export the entry point, which is in assembly.
 global_asm!(
     ".section .drectve,\"yn\"",
     ".ascii \" -export:KiUserExceptionDispatcher\"",
     ".text"
 );
 
-/// Guarda los registros de quien llama.
+/// Saves the caller's registers.
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlCaptureContext(context: *mut Context) {
@@ -339,9 +338,8 @@ pub unsafe extern "system" fn RtlCaptureContext(context: *mut Context) {
     )
 }
 
-// Las dos funciones siguientes guardan los registros de quien las llama y pasan a
-// su versión en Rust, con el `CONTEXT` en su propio marco: así el recorrido de la
-// pila empieza fuera de `ntdll`.
+// The next two functions save their caller's registers and move on to their Rust version, with the
+// `CONTEXT` in their own frame: that way the stack walk starts outside `ntdll`.
 global_asm!(
     ".text",
     ".globl RtlRaiseException",
@@ -427,8 +425,8 @@ pub unsafe extern "system" fn RtlRaiseStatus(status: Status) -> ! {
     unsafe { RtlRaiseException(&mut record) }
 }
 
-/// Desmonta la pila hasta `target_frame`, dejando que cada función limpie lo suyo,
-/// y continúa en `target_ip` con `value` como resultado.
+/// Unwinds the stack up to `target_frame`, letting each function clean up its own, and continues at
+/// `target_ip` with `value` as the result.
 unsafe extern "system" fn unwind(
     target_frame: u64,
     target_ip: u64,
@@ -451,7 +449,7 @@ unsafe extern "system" fn unwind(
     if target_frame == 0 {
         record.flags |= EXIT_UNWIND;
     }
-    // Los manejadores pueden cambiar los registros con los que se continuará.
+    // Handlers can change the registers execution will continue with.
     let current = if workspace.is_null() {
         start
     } else {
@@ -463,7 +461,7 @@ unsafe extern "system" fn unwind(
     loop {
         let mut next = *current;
         if !stack_contains(next.registers[Context::RSP]) || next.rip == 0 {
-            // No se ha encontrado el destino.
+            // The target was not found.
             if target_frame == 0 {
                 unsafe { NtContinue(current, 0) };
             }
@@ -481,7 +479,7 @@ unsafe extern "system" fn unwind(
             found.dispatcher.target_ip = target_ip;
             current.registers[0] = value;
             found.dispatcher.context = current;
-            // SAFETY: es el manejador que declara la función.
+            // SAFETY: it is the handler declared by the function.
             unsafe {
                 let handler: Handler = core::mem::transmute(found.dispatcher.handler);
                 handler(record, found.frame, current, &mut found.dispatcher);
@@ -521,7 +519,7 @@ pub unsafe extern "system" fn RtlUnwind(
     }
 }
 
-/// `_JUMP_BUFFER`, el `jmp_buf` de la biblioteca de C.
+/// `_JUMP_BUFFER`, the `jmp_buf` of the C library.
 #[repr(C)]
 struct JumpBuffer {
     frame: u64,
@@ -538,8 +536,8 @@ struct JumpBuffer {
     vector: [[u8; 16]; 10],
 }
 
-/// Continúa con otros registros. Si llega la excepción de un `longjmp` o la de un
-/// `catch` de C++, aplica antes lo que lleva.
+/// Continues with other registers. If it gets the exception of a `longjmp` or that of a C++
+/// `catch`, it first applies what it carries.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlRestoreContext(
     context: *mut Context,
@@ -577,7 +575,7 @@ pub unsafe extern "system" fn RtlRestoreContext(
     unreachable!()
 }
 
-/// Tabla de los bloques `__try` de una función.
+/// Table of the `__try` blocks of a function.
 #[repr(C)]
 struct Scope {
     begin: u32,
@@ -586,7 +584,7 @@ struct Scope {
     target: u32,
 }
 
-/// Manejador de las funciones de C con `__try`.
+/// Handler of C functions with `__try`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn __C_specific_handler(
     record: *mut ExceptionRecord,
@@ -609,13 +607,13 @@ pub unsafe extern "system" fn __C_specific_handler(
         }
         if flags & (UNWINDING | EXIT_UNWIND) == 0 {
             if scope.target == 0 {
-                continue; // es un `__finally`
+                continue; // it is a `__finally`
             }
             let answer = if scope.handler == ALWAYS {
                 FILTER_EXECUTE_HANDLER
             } else {
                 let pointers = ExceptionPointers { record, context };
-                // SAFETY: es la expresión de un `__except`, que tiene esta forma.
+                // SAFETY: it is the expression of an `__except`, which has this form.
                 unsafe {
                     let filter: unsafe extern "system" fn(*const ExceptionPointers, u64) -> i32 =
                         core::mem::transmute(base + scope.handler as u64);
@@ -638,16 +636,16 @@ pub unsafe extern "system" fn __C_specific_handler(
                 };
             }
         } else if scope.target == 0 {
-            // Si al repetirlo se vuelve a pasar por aquí, se sigue por el siguiente.
+            // If repeating it passes through here again, it continues with the next one.
             dispatcher.scope_index = index + 1;
-            // SAFETY: es un bloque `__finally`, que tiene esta forma.
+            // SAFETY: it is a `__finally` block, which has this form.
             unsafe {
                 let finally: unsafe extern "system" fn(u8, u64) =
                     core::mem::transmute(base + scope.handler as u64);
                 finally(1, frame);
             }
         } else if flags & TARGET_UNWIND != 0 {
-            // El destino está dentro de este bloque: los de fuera no se tocan.
+            // The target is inside this block: the outer ones are not touched.
             let target = (dispatcher.target_ip - base) as u32;
             if scope.target == target || (scope.begin..scope.end).contains(&target) {
                 break;

@@ -1,6 +1,6 @@
-//! Controles y diálogos. Con `comparar`, escribe cómo contestan y qué avisos mandan,
-//! para compararlo con Windows sin que se vea nada en la pantalla. Sin nada, abre un
-//! diálogo con todos los controles y cuenta lo que hace el usuario con él.
+//! Controls and dialogs. With `compare`, it writes how they answer and what notifications they
+//! send, to compare them with Windows without anything being seen on screen. With nothing, it opens
+//! a dialog with all the controls and accounts for what the user does with it.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -236,7 +236,7 @@ fn high(value: u64) -> i32 {
 }
 
 fn error() -> u32 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetLastError() }
 }
 
@@ -244,7 +244,7 @@ thread_local! {
     static LOGGING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Escribe los avisos de los controles que contiene.
+/// Writes the notifications of the controls it contains.
 unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64) -> u64 {
     if LOGGING.get() {
         match message {
@@ -257,7 +257,7 @@ unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64)
                 );
             }
             COMMAND => println!("    aviso {:#x} de {}", w >> 16 & 0xFFFF, w & 0xFFFF),
-            // SAFETY: son los datos que manda Windows.
+            // SAFETY: it is the data that Windows sends.
             _ => {
                 if let Some(answer) = unsafe { owner_drawn(message, l) } {
                     return answer;
@@ -265,13 +265,13 @@ unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64)
             }
         }
     }
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
 fn register(name: &str, procedure: Procedure, background: Handle) {
     let name = wide(name);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         RegisterClassW(&Class {
             style: 3,
@@ -302,7 +302,7 @@ fn create_with(
     id: u64,
 ) -> Handle {
     let (class, title) = (wide(class), wide(title));
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         let instance = GetModuleHandleW(null());
         let (class, title) = (class.as_ptr(), title.as_ptr());
@@ -325,9 +325,9 @@ fn create_with(
 
 fn main() {
     register("madre", listener, 16);
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
-        if std::env::args().nth(1).as_deref() == Some("comparar") {
+        if std::env::args().nth(1).as_deref() == Some("compare") {
             scroll_bars();
             scroll_control();
             dialogs();
@@ -342,7 +342,7 @@ fn main() {
     }
 }
 
-// Barras de desplazamiento.
+// Scroll bars.
 
 const RANGE: u32 = 1;
 const PAGE: u32 = 2;
@@ -379,7 +379,7 @@ unsafe fn show_bar(window: Handle, bar: i32) {
     }
 }
 
-/// Cómo está cada parte de una barra.
+/// How each part of a bar is.
 unsafe fn bar_states(window: Handle, object: i32) {
     let mut info = ScrollBarInfo {
         size: size_of::<ScrollBarInfo>() as u32,
@@ -571,15 +571,15 @@ unsafe fn scroll_control() {
     }
 }
 
-// Diálogos.
+// Dialogs.
 
-/// Una plantilla en memoria, normal o ampliada (`DLGTEMPLATEEX`).
+/// An in-memory template, normal or extended (`DLGTEMPLATEEX`).
 struct Template {
     units: Vec<u16>,
     extended: bool,
 }
 
-/// Clases que en las plantillas van con un número.
+/// Classes that go as a number in templates.
 const BUTTON: u16 = 0x80;
 const STATIC: u16 = 0x82;
 
@@ -600,7 +600,7 @@ impl Template {
         }
         new.units.push(count);
         new.units.extend(place.map(|number| number as u16));
-        new.units.extend([0, 0]); // ni menú ni clase
+        new.units.extend([0, 0]); // neither menu nor class
         new.units.extend(wide(title));
         new.units.push(9);
         if extended {
@@ -634,10 +634,10 @@ impl Template {
         }
         self.units.extend([0xFFFF, class]);
         self.units.extend(wide(title));
-        self.units.push(0); // sin datos
+        self.units.push(0); // no data
     }
 
-    /// Alineada a cuatro bytes, como piden las funciones.
+    /// Aligned to four bytes, as the functions require.
     fn data(&self) -> Vec<u32> {
         let pairs = self.units.chunks(2);
         pairs
@@ -652,7 +652,7 @@ const CAPTION: u32 = 0x00C8_0000;
 const TAB: u32 = 0x0001_0000;
 const GROUP: u32 = 0x0002_0000;
 
-/// Un diálogo con dos grupos de botones redondos, casillas y dos botones.
+/// A dialog with two groups of radio buttons, check boxes and two buttons.
 fn sample(extended: bool, style: u32) -> Template {
     let mut new = Template::new(extended, style, [-900, -900, 200, 120], "Diálogo", 10);
     new.control(STATIC, "&Nombre:", 0, [7, 9, 40, 8], 100);
@@ -674,17 +674,17 @@ fn sample(extended: bool, style: u32) -> Template {
     new
 }
 
-/// Los recursos del programa: un diálogo con número y también con nombre. Suele
-/// hacerlos un compilador aparte; aquí van a mano.
+/// The program's resources: a dialog with a number and also with a name. They are usually made by a
+/// separate compiler; here they are written by hand.
 mod resources {
     std::arch::global_asm!(
         ".section .rsrc$01, \"dr\"",
         ".balign 4",
-        "0:", // tipos: solo RT_DIALOG
+        "0:", // types: only RT_DIALOG
         ".long 0, 0, 0",
         ".short 0, 1",
         ".long 5, 0x80000000 + (1f - 0b)",
-        "1:", // nombres: PRUEBA y el 100, los dos para el mismo
+        "1:", // names: PRUEBA and 100, both for the same one
         ".long 0, 0, 0",
         ".short 1, 1",
         ".long 0x80000000 + (4f - 0b), 0x80000000 + (2f - 0b)",
@@ -726,7 +726,7 @@ mod resources {
 }
 
 thread_local! {
-    /// Lo que contesta la función del diálogo a los mensajes que no conoce.
+    /// What the dialog function replies to messages it does not know.
     static ANSWER: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -759,7 +759,7 @@ unsafe extern "system" fn dialog_procedure(window: Handle, message: u32, w: u64,
     }
 }
 
-/// Manda una tecla como las que recoge el bucle de mensajes.
+/// Sends a key like those that the message loop picks up.
 unsafe fn press(dialog: Handle, message: u32, key: u64) {
     unsafe {
         let focus = GetFocus();
@@ -1054,7 +1054,7 @@ unsafe fn dialogs() {
 
 // Listas.
 
-/// Los mensajes de los controles que dibuja el programa.
+/// The messages of the controls drawn by the program.
 unsafe fn owner_drawn(message: u32, l: u64) -> Option<u64> {
     #[repr(C)]
     struct Measure {
@@ -1095,7 +1095,7 @@ unsafe fn owner_drawn(message: u32, l: u64) -> Option<u64> {
                     data,
                     ..
                 } = *measure;
-                // Con textos, Windows da aquí la dirección del texto.
+                // With texts, Windows gives the address of the text here.
                 let data = if data < 1000 { data } else { 0 };
                 println!("    medir {kind} {control} {} {data}", item as i32);
                 measure.height = 20 + item % 3 * 5;
@@ -1119,7 +1119,7 @@ unsafe fn owner_drawn(message: u32, l: u64) -> Option<u64> {
     }
 }
 
-/// Crea un control con la letra de los diálogos.
+/// Creates a control with the dialog font.
 unsafe fn create_in(parent: Handle, class: &str, style: u32, area: [i32; 4], id: u64) -> Handle {
     unsafe {
         let window = create(class, "", style | CHILD | VISIBLE, area, parent, id);
@@ -1128,14 +1128,14 @@ unsafe fn create_in(parent: Handle, class: &str, style: u32, area: [i32; 4], id:
     }
 }
 
-/// Segoe UI de 9 puntos, que mide lo mismo en Windows y en mi-os.
+/// 9-point Segoe UI, which measures the same on Windows and on mi-os.
 fn font() -> Handle {
     thread_local! {
         static FONT: Cell<Handle> = const { Cell::new(0) };
     }
     if FONT.get() == 0 {
         let name = wide("Segoe UI");
-        // SAFETY: el nombre es válido durante la llamada.
+        // SAFETY: the name is valid during the call.
         FONT.set(unsafe { CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, name.as_ptr()) });
     }
     FONT.get()
@@ -1150,7 +1150,7 @@ unsafe fn send_text(window: Handle, message: u32, w: i64, text: &str) -> i32 {
     unsafe { SendMessageW(window, message, w as u64, text.as_ptr() as u64) as i32 }
 }
 
-/// Texto de un elemento de una lista: `get` lo da y `length` dice lo que mide.
+/// Text of a list item: `get` gives it and `length` says how long it is.
 unsafe fn item_text(window: Handle, get: u32, length: u32, at: i64) -> String {
     unsafe {
         let size = send(window, length, at, 0);
@@ -1163,7 +1163,7 @@ unsafe fn item_text(window: Handle, get: u32, length: u32, at: i64) -> String {
     }
 }
 
-/// Todo lo que se puede preguntar de una lista.
+/// Everything that can be asked of a list.
 unsafe fn list_state(list: Handle) {
     unsafe {
         let count = send(list, 0x18B, 0, 0);
@@ -1185,7 +1185,7 @@ unsafe fn list_state(list: Handle) {
     }
 }
 
-/// Solo lo que cambia al moverse por ella.
+/// Only what changes when moving through it.
 unsafe fn list_place(list: Handle, what: &str) {
     unsafe {
         let mut chosen = [0i32; 20];
@@ -1570,7 +1570,7 @@ unsafe fn combo_state(combo: Handle) {
     }
 }
 
-/// Rectángulo de una ventana visto desde otra.
+/// Rectangle of a window as seen from another.
 unsafe fn place_in(window: Handle, base: Handle) -> Rect {
     let mut area = Rect::default();
     unsafe {
@@ -1734,13 +1734,13 @@ unsafe fn combos() {
     }
 }
 
-// Cuadros de texto.
+// Text boxes.
 
 const MULTILINE: u32 = 0x4;
 const AUTO_VERTICAL: u32 = 0x40;
 const AUTO_HORIZONTAL: u32 = 0x80;
 
-/// Texto y selección de un cuadro.
+/// Text and selection of a box.
 unsafe fn edit_state(edit: Handle) {
     unsafe {
         let mut text = [0u16; 200];
@@ -1756,7 +1756,7 @@ unsafe fn edit_state(edit: Handle) {
     }
 }
 
-/// Hace algo con un cuadro y dice cómo queda.
+/// Does something with a box and says how it ends up.
 unsafe fn edit_do(edit: Handle, what: &str, message: u32, w: i64, l: i64) {
     unsafe {
         println!("{what}: {}", send(edit, message, w, l));
@@ -1794,7 +1794,7 @@ unsafe fn combos_with_text(parent: Handle) {
                 send(combo, 0x87, 0, 0),
                 GetWindowLongPtrW(edit, -12)
             );
-            // Lo elegido, el texto, si está abierta y la selección del texto.
+            // The chosen item, the text, whether it is open and the text selection.
             let show = |what: &str| {
                 let mut text = [0u16; 40];
                 let count = GetWindowTextW(combo, text.as_mut_ptr(), 40);
@@ -2114,7 +2114,7 @@ unsafe fn edits() {
         let edit = create_in(parent, "Edit", AUTO_HORIZONTAL, [10, 10, 200, 23], 13);
         LOGGING.set(false);
         for (first, last, text) in [
-            // En medio, Windows vuelve al principio y aquí se queda en su sitio.
+            // In the middle, Windows goes back to the beginning and here it stays in place.
             (0, 0, "123"),
             (3, 3, "12\u{8}"),
             (3, 3, "12\u{8}\u{8}\u{8}"),
@@ -2153,18 +2153,18 @@ unsafe fn edits() {
     }
 }
 
-// Clases del programa con el nombre de un control.
+// Classes of the program with the name of a control.
 
 unsafe extern "system" fn own_procedure(window: Handle, message: u32, w: u64, l: u64) -> u64 {
     match message {
         0x87 => 1234, // WM_GETDLGCODE
-        // SAFETY: son los datos que manda Windows.
+        // SAFETY: it is the data that Windows sends.
         _ => unsafe { DefWindowProcW(window, message, w, l) },
     }
 }
 
-/// El texto de un cuadro visto como el bloque de memoria en el que está, que es como lo
-/// cambian los editores para no copiarlo.
+/// The text of a box seen as the memory block it is in, which is how editors change it to avoid
+/// copying it.
 unsafe fn edit_blocks() {
     const GET_BLOCK: u32 = 0xBD;
     const SET_BLOCK: u32 = 0xBC;
@@ -2287,7 +2287,7 @@ unsafe fn own_classes() {
     }
 }
 
-// Un diálogo con todos los controles, para verlos juntos.
+// A dialog with all the controls, to see them together.
 
 const EDIT: u16 = 0x81;
 const LIST: u16 = 0x83;
@@ -2305,7 +2305,7 @@ const COLORS: [(&str, u32); 6] = [
 
 fn full_dialog() -> Template {
     const OWN: u32 = BORDER | TAB;
-    // Con marco de diálogo, menú del sistema y en medio de la pantalla.
+    // With a dialog frame, a system menu and in the middle of the screen.
     let style = 0x8000_0000 | CAPTION | 0x8_0000 | 0x880;
     let place = [0, 0, 300, 196];
     let mut new = Template::new(true, style, place, "Todos los controles", 26);
@@ -2370,7 +2370,7 @@ struct DrawItem {
     data: u64,
 }
 
-/// Un color y su nombre.
+/// A color and its name.
 unsafe fn draw_color(draw: &DrawItem) {
     let Some(&(name, color)) = COLORS.get(draw.item as usize) else {
         return;
@@ -2474,9 +2474,9 @@ unsafe fn everything() -> i64 {
     unsafe { DialogBoxIndirectParamW(0, template, 0, Some(full_procedure), 0) }
 }
 
-// Lo que se ve.
+// What is seen.
 
-/// Mueve una barra según lo que pide y cuenta dónde queda.
+/// Moves a bar according to what it asks and tells where it ends up.
 unsafe fn scroll(window: Handle, bar: i32, w: u64) {
     unsafe {
         let mut info = scroll_info(ALL, [0; 4]);

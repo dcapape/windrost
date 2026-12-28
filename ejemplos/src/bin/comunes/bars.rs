@@ -1,12 +1,12 @@
-//! Barras de progreso, de estado y de herramientas, flechas y deslizadores.
+//! Progress bars, status bars and toolbars, up-down arrows and sliders.
 
 use crate::*;
 
 pub unsafe fn describe(code: i32, l: u64) -> String {
-    // SAFETY: es la estructura de cada aviso.
+    // SAFETY: it is the structure of each notification.
     unsafe {
         match code {
-            // TBN_BEGINDRAG, TBN_ENDDRAG y TBN_DROPDOWN.
+            // TBN_BEGINDRAG, TBN_ENDDRAG and TBN_DROPDOWN.
             -701 | -702 | -710 => format!(" botón {}", field::<i32>(l, 24)),
             -713 => format!(" {:?}", field::<[i32; 3]>(l, 24)),
             -722 => format!(" {:?}", field::<[i32; 2]>(l, 24)),
@@ -24,7 +24,7 @@ pub fn compare() {
     arrows(parent);
     slider(parent);
     bands(parent);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(parent) };
 }
 
@@ -58,7 +58,7 @@ fn progress(parent: Handle) {
     ] {
         bar.ask(name, message, w, l);
     }
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(bar.0) };
 }
 
@@ -118,7 +118,7 @@ fn status(parent: Handle) {
     bar.send(0x408, 40, 0);
     bar.send(5, 0, 0);
     println!("  {:?} {:?}", bar.place(), rect(0));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe {
         MoveWindow(parent, -4000, -3000, 300, 200, 0);
         bar.send(5, 0, 0);
@@ -218,7 +218,7 @@ fn button_rects(bar: &Control) -> Vec<Rect> {
         .collect()
 }
 
-/// Los dibujos que se añaden uno a uno, y qué pasa si falta alguno.
+/// The images that are added one by one, and what happens if one is missing.
 fn bitmaps(parent: Handle) {
     const ADD_BITMAP: u32 = 0x413;
     const SET_BITMAP_SIZE: u32 = 0x420;
@@ -230,7 +230,7 @@ fn bitmaps(parent: Handle) {
         let added = [0u64, bitmap];
         let first = bar.send(ADD_BITMAP, count, added.as_ptr() as u64);
         let images = bar.send(IMAGES, 0, 0) as Handle;
-        // SAFETY: es la lista de la barra, o cero.
+        // SAFETY: it is the bar's list, or zero.
         let total = unsafe { images::ImageList_GetImageCount(images) };
         println!("  {first} de {total}");
     };
@@ -336,7 +336,7 @@ fn toolbar(parent: Handle) {
     bar.ask("quitar", tb::DELETE, 50, 0);
     println!("  {}", bar.with(tb::INSERT, 1, &mut button(1, 300, 0, "")));
     println!("  {:?}", button_rects(&bar));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(bar.0) };
 
     println!("con textos");
@@ -402,7 +402,7 @@ fn toolbar(parent: Handle) {
         info.text = text.as_ptr() as u64;
         println!("  {}", bar.with(tb::SET_INFO, 100, &mut info));
         println!("  {:?}", button_rects(&bar));
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { DestroyWindow(bar.0) };
     }
     println!("con flechas y textos a medias");
@@ -422,7 +422,7 @@ fn toolbar(parent: Handle) {
         bar.with(tb::ADD, 6, &mut buttons);
         bar.send(tb::AUTO_SIZE, 0, 0);
         println!("  {:?}", button_rects(&bar));
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { DestroyWindow(bar.0) };
     }
     quiet(&[]);
@@ -463,7 +463,7 @@ fn arrows(parent: Handle) {
             arrows.send(0x468, 0, 0)
         );
     }
-    // SAFETY: el texto es válido durante la llamada.
+    // SAFETY: the text is valid during the call.
     unsafe { SetWindowTextW(edit.0, wide("13").as_ptr()) };
     println!("  {:#x}", arrows.send(0x468, 0, 0));
     println!(
@@ -471,10 +471,10 @@ fn arrows(parent: Handle) {
         arrows.send(0x46F, 0, 100_000),
         arrows.send(0x471, 0, 70_000)
     );
-    // El separador depende del idioma.
+    // The separator depends on the language.
     let written = title(edit.0).replace([',', '.'], "·");
     println!("  «{written}» {}", arrows.send(0x472, 0, 0));
-    // SAFETY: son ventanas de aquí.
+    // SAFETY: they are windows from here.
     unsafe {
         DestroyWindow(arrows.0);
         DestroyWindow(edit.0);
@@ -520,7 +520,7 @@ fn slider(parent: Handle) {
             bar.key(name, code);
             println!("  {}", bar.send(0x400, 0, 0));
         }
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { DestroyWindow(bar.0) };
     }
 }
@@ -582,6 +582,6 @@ fn bands(parent: Handle) {
     bar.ask("quitar", 0x402, 0, 0);
     bar.ask("cuántas", 0x40C, 0, 0);
     quiet(&[]);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(bar.0) };
 }

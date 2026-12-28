@@ -1,7 +1,7 @@
-//! Prueba de las zonas horarias. Sin argumentos, hace lo mismo en Windows y en mi-os: las
-//! fechas y las zonas son fijas, y de la zona de cada equipo solo mira que todo cuadre.
+//! Time zone test. With no arguments, it does the same on Windows and on mi-os: the dates and zones
+//! are fixed, and of each machine's zone it only checks that everything adds up.
 //!
-//! Con `reinicio`, solo en mi-os, cambia la zona y comprueba que se conserva al reiniciar.
+//! With `reboot`, only on mi-os, it changes the zone and checks that it is kept on reboot.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::process::Command;
@@ -91,7 +91,7 @@ unsafe extern "system" {
 const UNITS_PER_MINUTE: i64 = 600_000_000;
 
 fn error() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetLastError() }
 }
 
@@ -102,13 +102,13 @@ fn time(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> Time {
         day,
         hour,
         minute,
-        // Windows no lo mira.
+        // Windows does not look at it.
         day_of_week: 9,
         ..Time::default()
     }
 }
 
-/// Un cambio de hora: mes, qué domingo y hora.
+/// A time change: month, which Sunday and time.
 fn sunday(month: u16, day: u16, hour: u16) -> Time {
     Time {
         month,
@@ -134,7 +134,7 @@ fn text(time: &Time) -> String {
 
 fn units(time: &Time) -> i64 {
     let mut units = 0;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     assert_eq!(unsafe { SystemTimeToFileTime(time, &mut units) }, 1);
     units
 }
@@ -154,7 +154,7 @@ fn read_key(zone: &DynamicZone) -> String {
 
 fn convert(action: Convert, zone: &Zone, source: &Time) -> String {
     let mut target = Time::default();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     match unsafe { action(zone, source, &mut target) } {
         0 => format!("error {}", error()),
         _ => text(&target),
@@ -218,7 +218,7 @@ fn conversions() {
         both(&sydney, time(2026, month, day, hour, 30));
     }
 
-    // Terranova cambiaba a las 00:01, y tiene media hora de más.
+    // Newfoundland changed at 00:01, and has an extra half hour.
     let newfoundland = Zone {
         bias: 210,
         standard: Time {
@@ -246,7 +246,7 @@ fn conversions() {
         both(&newfoundland, time(2010, month, day, 0, minute));
     }
 
-    // Con fechas concretas solo cambia ese año.
+    // With specific dates, only that year changes.
     let once = Zone {
         standard: time(2026, 9, 10, 3, 0),
         daylight: time(2026, 5, 4, 2, 0),
@@ -273,7 +273,7 @@ fn conversions() {
     both(&extra, time(2026, 1, 1, 12, 0));
     both(&extra, time(2026, 3, 29, 0, 50));
     both(&extra, summer);
-    // Sin cambios de hora no se mira `StandardBias`.
+    // Without time changes, `StandardBias` is not looked at.
     let without = Zone {
         standard: Time::default(),
         daylight: Time::default(),
@@ -310,9 +310,9 @@ fn rule(zone: &Zone) -> String {
     format!("{bias}; {standard} {extra}; {daylight} {summer}")
 }
 
-/// La lista de zonas y cómo han ido cambiando.
+/// The list of zones and how they have changed over time.
 fn list() {
-    // SAFETY: son enteros, y los punteros son válidos en cada llamada.
+    // SAFETY: they are integers, and the pointers are valid in each call.
     unsafe {
         let mut zone: DynamicZone = mem::zeroed();
         let mut zones = Vec::new();
@@ -328,7 +328,7 @@ fn list() {
         }
         let find = |name: &str| zones.iter().find(|zone| read_key(zone) == name).copied();
         let ex = |name: &CStr| -> ConvertDynamic {
-            // Rust no las tiene en su biblioteca de importación.
+            // Rust does not have them in its import library.
             let module = LoadLibraryA(c"kernel32.dll".as_ptr());
             mem::transmute(GetProcAddress(module, name.as_ptr()))
         };
@@ -364,14 +364,14 @@ fn list() {
     }
 }
 
-/// Lo que dice el registro de la zona elegida.
+/// What the registry says about the chosen zone.
 fn stored(name: &str) -> i32 {
     const LOCAL_MACHINE: u64 = 0x8000_0002;
     const ONLY_DWORD: u32 = 0x10;
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
     let path = wide(r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation");
     let (name, mut value, mut size) = (wide(name), 0, 4);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let code = unsafe {
         let (path, name) = (path.as_ptr(), name.as_ptr());
         RegGetValueW(
@@ -389,7 +389,7 @@ fn stored(name: &str) -> i32 {
 }
 
 fn current() -> (u32, DynamicZone) {
-    // SAFETY: son enteros, y el puntero es válido durante la llamada.
+    // SAFETY: they are integers, and the pointer is valid during the call.
     unsafe {
         let mut zone: DynamicZone = mem::zeroed();
         let state = GetDynamicTimeZoneInformation(&mut zone);
@@ -397,23 +397,23 @@ fn current() -> (u32, DynamicZone) {
     }
 }
 
-/// Minutos que hay que sumar ahora a la hora local para tener la universal.
+/// Minutes that must now be added to local time to get universal time.
 fn offset() -> i64 {
     let (mut universal, mut local) = (Time::default(), Time::default());
-    // SAFETY: los punteros son válidos en cada llamada.
+    // SAFETY: the pointers are valid in each call.
     unsafe {
         GetSystemTime(&mut universal);
         GetLocalTime(&mut local);
     }
     let difference = units(&universal) - units(&local);
-    // Entre las dos llamadas pasa un momento.
+    // A moment passes between the two calls.
     (difference + UNITS_PER_MINUTE / 2).div_euclid(UNITS_PER_MINUTE)
 }
 
-/// La zona de este equipo no se escribe: solo si todos dicen lo mismo de ella.
+/// This machine's zone is not written: only whether they all say the same about it.
 fn own() {
     let (state, zone) = current();
-    // SAFETY: los punteros son válidos en cada llamada.
+    // SAFETY: the pointers are valid in each call.
     unsafe {
         let mut old = Zone::default();
         let same = GetTimeZoneInformation(&mut old) == state;
@@ -437,7 +437,7 @@ fn own() {
         let done = TzSpecificLocalTimeToSystemTime(null(), &converted, &mut back);
         println!("de vuelta: {done} {}", back == now);
 
-        // Con archivos se usa siempre la diferencia de ahora.
+        // With files, the current difference is always used.
         for month in [1, 7] {
             let source = units(&time(2026, month, 5, 12, 0));
             let (mut local, mut back) = (0, 0);
@@ -455,7 +455,7 @@ fn own() {
     }
 }
 
-// --- La biblioteca de C ---
+// --- The C library ---
 
 /// `struct tm`.
 #[repr(C)]
@@ -501,12 +501,12 @@ impl Broken {
     }
 }
 
-/// Una de las dos bibliotecas, cargada por su nombre.
+/// One of the two libraries, loaded by name.
 struct Library(*mut c_void);
 
 impl Library {
     fn new(name: &CStr) -> Self {
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         let module = unsafe { LoadLibraryA(name.as_ptr()) };
         assert!(!module.is_null());
         Self(module)
@@ -514,14 +514,14 @@ impl Library {
 
     fn address(&self, name: &str) -> *mut c_void {
         let name = CString::new(name).unwrap();
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         let address = unsafe { GetProcAddress(self.0, name.as_ptr()) };
         assert!(!address.is_null(), "falta {name:?}");
         address
     }
 
     fn convert(&self, name: &str, time: i64) -> Option<Broken> {
-        // SAFETY: es el tipo de estas funciones, y el resultado dura hasta la siguiente.
+        // SAFETY: it is the type of these functions, and the result lasts until the next one.
         unsafe {
             let function: extern "C" fn(*const i64) -> *const Broken =
                 mem::transmute(self.address(name));
@@ -530,7 +530,7 @@ impl Library {
     }
 
     fn make(&self, name: &str, mut date: Broken) -> (i64, Broken) {
-        // SAFETY: es el tipo de estas funciones.
+        // SAFETY: it is the type of these functions.
         let function: extern "C" fn(*mut Broken) -> i64 =
             unsafe { mem::transmute(self.address(name)) };
         (function(&mut date), date)
@@ -538,7 +538,7 @@ impl Library {
 
     fn format(&self, pattern: &CStr, date: &Broken) -> String {
         let mut buffer = [0_u8; 200];
-        // SAFETY: es el tipo de `strftime`.
+        // SAFETY: it is the type of `strftime`.
         let count = unsafe {
             let function: extern "C" fn(*mut u8, usize, *const c_char, *const Broken) -> usize =
                 mem::transmute(self.address("strftime"));
@@ -549,7 +549,7 @@ impl Library {
 
     fn set_zone(&self, zone: &str) {
         let text = CString::new(format!("TZ={zone}")).unwrap();
-        // SAFETY: son los tipos de estas funciones.
+        // SAFETY: they are the types of these functions.
         unsafe {
             let put: extern "C" fn(*const c_char) -> i32 = mem::transmute(self.address("_putenv"));
             assert_eq!(put(text.as_ptr()), 0);
@@ -558,9 +558,9 @@ impl Library {
         }
     }
 
-    /// Las variables que describen la zona, y sus nombres.
+    /// The variables that describe the zone, and their names.
     fn zone(&self, modern: bool) -> (i32, bool, i32, [String; 2]) {
-        // SAFETY: son datos y funciones de la biblioteca, con sus tipos.
+        // SAFETY: they are data and functions of the library, with their types.
         unsafe {
             if modern {
                 let get = |name: &str| {
@@ -598,8 +598,8 @@ fn c_library(name: &CStr, modern: bool) {
     let library = Library::new(name);
     println!("{name:?}");
     if modern {
-        // En mi-os las dos son la misma, que con esto se comporta como la nueva.
-        // SAFETY: es el tipo de esta función.
+        // On mi-os both are the same one, which with this behaves like the new one. SAFETY: it is
+        // the type of this function.
         unsafe {
             let start: extern "C" fn(i32) -> i32 =
                 mem::transmute(library.address("_configure_narrow_argv"));
@@ -630,7 +630,7 @@ fn c_library(name: &CStr, modern: bool) {
         println!("  «{zone}»: {:?}", library.zone(modern));
     }
 
-    // Con `TZ`, los cambios de hora son los de Estados Unidos.
+    // With `TZ`, the time changes are those of the United States.
     for time in [
         -43_201,
         -43_200,
@@ -684,7 +684,7 @@ fn c_library(name: &CStr, modern: bool) {
     let (time, fixed) = library.make("_mktime64", Broken::new(1969, 12, 31, 12, -1));
     println!("  demasiado pronto: {time} {}", fixed.text());
 
-    // Sin la variable, la de Windows.
+    // Without the variable, the Windows one.
     library.set_zone("");
     let zone = current().1.zone;
     let (seconds, daylight, bias, _) = library.zone(modern);
@@ -698,11 +698,11 @@ fn c_library(name: &CStr, modern: bool) {
     let agree = (0..4 * 365).all(|day| {
         let moment = 1_700_000_000 + day * 86_400;
         let date = library.convert("_localtime64", moment).unwrap();
-        // De los años con reglas propias la biblioteca no sabe nada.
+        // The library knows nothing about years with their own rules.
         let mut local = Time::default();
         let units = (moment + 11_644_473_600) * 10_000_000;
         let source = from_units(units);
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         unsafe { SystemTimeToTzSpecificLocalTime(&zone, &source, &mut local) };
         (date.month + 1, date.day, date.hour, date.minute)
             == (
@@ -721,12 +721,12 @@ fn from_units(units: i64) -> Time {
         fn FileTimeToSystemTime(source: *const i64, target: *mut Time) -> i32;
     }
     let mut time = Time::default();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { FileTimeToSystemTime(&units, &mut time) };
     time
 }
 
-// --- Solo en mi-os ---
+// --- Only on mi-os ---
 
 fn tzutil(arguments: &[&str]) -> String {
     let output = Command::new("tzutil").args(arguments).output().unwrap();
@@ -758,7 +758,7 @@ fn reboot_test() {
         println!("orden: {}", tzutil(&["/g"]) == format!("0 {first}|"));
         let library = Library::new(c"msvcrt.dll");
         library.convert("_localtime64", 0);
-        // Con el programa ya en marcha.
+        // With the program already running.
         println!("elegir: {}", tzutil(&["/s", "Tokyo Standard Time"]) + "|");
         describe("Tokio");
         println!("ahora: {}", offset());
@@ -781,30 +781,30 @@ fn reboot_test() {
         describe("universal");
         println!("elegir: {}", tzutil(&["/s", "india standard time"]));
         fs::write(MARK, "").unwrap();
-        // SAFETY: no recibe punteros. Si sale bien, no vuelve.
+        // SAFETY: it takes no pointers. If it goes well, it does not return.
         unsafe { ExitWindowsEx(REBOOT, 0) };
     } else {
         describe("tras reiniciar");
         println!("ahora: {}", offset());
         println!("[ok] zona");
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { ExitWindowsEx(POWER_OFF, 0) };
     }
 }
 
 fn run_self() -> String {
     let this = env::current_exe().unwrap();
-    let output = Command::new(this).arg("hora").output().unwrap();
+    let output = Command::new(this).arg("time").output().unwrap();
     String::from_utf8_lossy(&output.stdout).trim().into()
 }
 
 fn main() {
     match env::args().nth(1).as_deref() {
-        // Reinicia: en Windows no debe hacer nada.
-        Some("reinicio") if fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() => {
+        // Restarts: on Windows it must do nothing.
+        Some("reboot") if fs::exists(r"C:\Windows\System32\zonas.txt").unwrap() => {
             reboot_test();
         }
-        Some("hora") => println!("{}", offset()),
+        Some("time") => println!("{}", offset()),
         Some(_) => std::process::exit(2),
         None => {
             conversions();

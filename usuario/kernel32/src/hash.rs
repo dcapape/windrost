@@ -1,6 +1,6 @@
-//! Resúmenes de la biblioteca de cifrado antigua de `advapi32` (`CryptCreateHash` y las
-//! demás): MD5, SHA-1 y SHA-2, con las bibliotecas de RustCrypto. Sin claves: `HMAC` no
-//! está, y se contesta que no se conoce.
+//! Hashes of the old encryption library of `advapi32` (`CryptCreateHash` and the rest): MD5, SHA-1
+//! and SHA-2, with the RustCrypto libraries. Without keys: `HMAC` is not here, and the answer is
+//! that it is unknown.
 
 use crate::{Bool, TRUE, error, fail};
 use alloc::boxed::Box;
@@ -22,12 +22,12 @@ enum Kind {
     Sha512(Sha512),
 }
 
-/// Lo que hay detrás de un `HCRYPTHASH`.
+/// What is behind an `HCRYPTHASH`.
 #[derive(Clone)]
 struct Hash {
     algorithm: u32,
     kind: Kind,
-    /// El resultado, desde que se pide: a partir de ahí no admite más datos.
+    /// The result, once requested: from then on it accepts no more data.
     result: Option<Vec<u8>>,
 }
 
@@ -108,7 +108,8 @@ pub unsafe extern "system" fn CryptHashData(
     if hash == 0 || data.is_null() && size != 0 {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: es de `CryptCreateHash`, y un programa no lo usa desde dos hilos a la vez.
+    // SAFETY: it comes from `CryptCreateHash`, and a program does not use it from two threads at
+    // once.
     let hash = unsafe { &mut *(hash as *mut Hash) };
     if hash.result.is_some() {
         return fail(BAD_HASH_STATE);
@@ -134,7 +135,7 @@ pub unsafe extern "system" fn CryptGetHashParam(
     if hash == 0 || size.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     let hash = unsafe { &mut *(hash as *mut Hash) };
     let needed = match parameter {
         VALUE => hash.kind.size(),
@@ -157,7 +158,7 @@ pub unsafe extern "system" fn CryptGetHashParam(
     TRUE
 }
 
-/// Solo se puede poner el resultado, para firmar uno hecho en otro sitio.
+/// Only the result can be set, to sign one made elsewhere.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptSetHashParam(
     hash: u64,
@@ -172,7 +173,7 @@ pub unsafe extern "system" fn CryptSetHashParam(
     if parameter != VALUE {
         return fail(BAD_PARAMETER_KIND);
     }
-    // SAFETY: igual que arriba, y los datos ocupan lo que ese resumen.
+    // SAFETY: as above, and the data is as long as that hash.
     unsafe {
         let hash = &mut *(hash as *mut Hash);
         let size = hash.kind.size() as usize;
@@ -186,12 +187,12 @@ pub unsafe extern "system" fn CryptDestroyHash(hash: u64) -> Bool {
     if hash == 0 {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: es de `CryptCreateHash`, y no se vuelve a usar.
+    // SAFETY: it comes from `CryptCreateHash`, and is not used again.
     drop(unsafe { Box::from_raw(hash as *mut Hash) });
     TRUE
 }
 
-/// Otro igual, que sigue por su cuenta.
+/// Another one just like it, which continues on its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptDuplicateHash(
     hash: u64,
@@ -202,7 +203,7 @@ pub unsafe extern "system" fn CryptDuplicateHash(
     if hash == 0 || result.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: es de `CryptCreateHash`.
+    // SAFETY: it comes from `CryptCreateHash`.
     unsafe {
         let copy = (*(hash as *const Hash)).clone();
         *result = Box::into_raw(Box::new(copy)) as u64;

@@ -1,5 +1,5 @@
-//! `ordenes.exe`: hace la orden que dice su primer argumento. En `C:\Windows\System32` hay una
-//! copia de `lanzador.exe` por cada nombre, que se lo pone.
+//! `ordenes.exe`: runs the command given by its first argument. In `C:\Windows\System32` there is a
+//! copy of `lanzador.exe` for each name, which supplies it.
 
 use std::env;
 use std::process::ExitCode;

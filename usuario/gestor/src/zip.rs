@@ -1,4 +1,4 @@
-//! Lector de archivos ZIP, sin cifrado ni ZIP64.
+//! Reader of ZIP files, without encryption or ZIP64.
 
 use crate::Result;
 use alloc::boxed::Box;
@@ -11,11 +11,11 @@ const END: &[u8] = b"PK\x05\x06";
 const END_SIZE: usize = 22;
 const ENTRY: &[u8] = b"PK\x01\x02";
 const LOCAL: &[u8] = b"PK\x03\x04";
-/// Lo que se descomprime de cada vez. Debe ser una potencia de dos de 32 KiB o más.
+/// How much is decompressed at a time. It must be a power of two of 32 KiB or more.
 const WINDOW: usize = 1 << 20;
 
 pub struct Entry {
-    /// Ruta relativa, ya comprobada, con `\`.
+    /// Relative path, already checked, with `\`.
     pub path: String,
     pub is_folder: bool,
     pub size: usize,
@@ -40,7 +40,7 @@ fn part(data: &[u8], at: usize, size: usize) -> Result<&[u8]> {
     Ok(data.get(at..end).ok_or("el ZIP está cortado")?)
 }
 
-/// Una ruta que se saliera de la carpeta podría sustituir archivos del sistema.
+/// A path that escaped from the folder could replace system files.
 pub fn safe_path(name: &str) -> Option<String> {
     let path = name.replace('/', "\\");
     let path = path.trim_end_matches('\\');
@@ -53,7 +53,7 @@ pub fn safe_path(name: &str) -> Option<String> {
 }
 
 pub fn entries(data: &[u8]) -> Result<Vec<Entry>> {
-    // El índice está al final, detrás de un comentario de longitud variable.
+    // The index is at the end, followed by a comment of variable length.
     let last = data.len().checked_sub(END_SIZE).ok_or("no es un ZIP")?;
     let first = last.saturating_sub(u16::MAX as usize);
     let end = (first..=last)
@@ -90,8 +90,7 @@ pub fn entries(data: &[u8]) -> Result<Vec<Entry>> {
 }
 
 impl Entry {
-    /// Descomprime el archivo y lo va entregando a trozos: entero podría no caber en
-    /// la memoria.
+    /// Decompresses the file and hands it over in chunks: it might not fit in memory whole.
     pub fn extract(&self, data: &[u8], mut write: impl FnMut(&[u8]) -> Result) -> Result {
         const STORED: u16 = 0;
         const DEFLATED: u16 = 8;
@@ -125,8 +124,8 @@ impl Entry {
     }
 }
 
-/// Descomprime unos datos y los va entregando a trozos. Dice cuántos ha usado, o nada si están
-/// dañados.
+/// Decompresses some data and hands it over in chunks. Tells how many bytes it has used, or nothing
+/// if they are damaged.
 pub fn inflate(packed: &[u8], mut deliver: impl FnMut(&[u8]) -> Result) -> Result<Option<usize>> {
     let mut state = Box::new(DecompressorOxide::new());
     let mut window = crate::reserve(WINDOW)?;
@@ -136,7 +135,7 @@ pub fn inflate(packed: &[u8], mut deliver: impl FnMut(&[u8]) -> Result) -> Resul
         let (status, read, written) = decompress(&mut state, &packed[used..], &mut window, at, 0);
         used += read;
         deliver(&window[at..at + written])?;
-        // La ventana es circular: lo siguiente puede repetir lo ya escrito.
+        // The window is circular: what comes next may repeat what is already written.
         at = (at + written) % WINDOW;
         match status {
             TINFLStatus::Done => return Ok(Some(used)),
@@ -146,7 +145,7 @@ pub fn inflate(packed: &[u8], mut deliver: impl FnMut(&[u8]) -> Result) -> Resul
     }
 }
 
-/// Añade unos datos a la suma, que empieza en `!0` y al final se invierte.
+/// Adds some data to the checksum, which starts at `!0` and is inverted at the end.
 pub fn crc32(sum: u32, data: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
         let mut table = [0; 256];

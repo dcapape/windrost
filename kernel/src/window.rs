@@ -1,7 +1,7 @@
-//! Ventanas: dónde están, qué se ve, y los mensajes que recibe cada hilo.
+//! Windows: where they are, what is visible, and the messages each thread receives.
 //!
-//! El núcleo no llama a los programas. Deja los mensajes en la cola del hilo dueño
-//! de la ventana, y `user32` los recoge y llama a su función.
+//! The kernel does not call programs. It leaves the messages in the queue of the thread that owns
+//! the window, and `user32` collects them and calls its function.
 
 use crate::console::Shared;
 use crate::desktop::{self, Canvas, Pointer};
@@ -25,11 +25,11 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-/// Como en Windows: a partir de aquí se rechazan los mensajes.
+/// As in Windows: from here on, messages are rejected.
 const MAX_POSTED: usize = 10_000;
 const MAX_WINDOWS: usize = 4096;
 const MAX_SIZE: i32 = 8192;
-/// Milisegundos de cada tic.
+/// Milliseconds in each tick.
 const TICK_MS: u64 = 1000 / scheduler::TICKS_PER_SECOND;
 
 mod key {
@@ -43,16 +43,16 @@ mod key {
     pub const SPACE: u16 = 0x20;
     pub const F4: u16 = 0x73;
     pub const F10: u16 = 0x79;
-    /// Las de cada lado: izquierda y, sumando uno, derecha.
+    /// The ones for each side: left and, adding one, right.
     pub const LEFT_SHIFT: usize = 0xA0;
     pub const LEFT_CONTROL: usize = 0xA2;
     pub const LEFT_MENU: usize = 0xA4;
 }
 
-/// Avisa a un hilo de que tiene algo en su cola.
+/// Notifies a thread that it has something in its queue.
 pub struct Signal {
     ready: AtomicBool,
-    /// Tic en el que el hilo ha mirado su cola por última vez.
+    /// Tick at which the thread last looked at its queue.
     seen: AtomicU64,
 }
 
@@ -65,7 +65,7 @@ impl Signal {
         self.ready.load(Relaxed)
     }
 
-    /// El hilo acaba de atender su cola o de esperar por ella.
+    /// The thread has just handled its queue or waited for it.
     pub fn touch(&self) {
         self.seen.store(scheduler::ticks(), Relaxed);
     }
@@ -82,31 +82,31 @@ struct Window {
     process: u64,
     parent: u32,
     owner: u32,
-    /// De arriba abajo.
+    /// From top to bottom.
     children: Vec<u32>,
-    /// Respecto a la zona de dibujo de la madre.
+    /// Relative to the parent's client area.
     frame: Rect,
-    /// Respecto a la esquina de la ventana.
+    /// Relative to the window's corner.
     client: Rect,
     style: u32,
     ex_style: u32,
     class: Vec<u16>,
     title: Vec<u16>,
-    /// Lo que se ve de la ventana. Mide lo que `size`.
+    /// What is visible of the window. It measures the same as `size`.
     pixels: Vec<u32>,
     size: (i32, i32),
-    /// El programa aún no ha dibujado nada. Si tampoco tiene hijas, no se ve.
+    /// The program has not drawn anything yet. If it has no children either, it is not shown.
     blank: bool,
-    /// La consola que se ve en su zona de dibujo.
+    /// The console shown in its client area.
     console: Option<Shared>,
     layer: Layer,
     margin: i32,
-    /// Si tiene forma, lo que se ve de ella, respecto a la esquina de la ventana.
+    /// If it has a shape, what is visible of it, relative to the window's corner.
     region: Option<Vec<Rect>>,
-    /// Respecto a la zona de dibujo.
+    /// Relative to the client area.
     update: Rect,
     erase: bool,
-    /// Quiere un `WM_PAINT` aunque no le falte nada por dibujar.
+    /// Wants a `WM_PAINT` even if it has nothing left to draw.
     repaint: bool,
 }
 
@@ -117,13 +117,13 @@ struct Layer {
     key: u32,
 }
 
-/// Un atajo para todo el sistema.
+/// A system-wide hotkey.
 struct HotKey {
     thread: u64,
-    /// Cero si es para el hilo.
+    /// Zero if it is for the thread.
     window: u32,
     id: u32,
-    /// Las teclas que lo acompañan.
+    /// The keys that go with it.
     with: u32,
     key: u16,
 }
@@ -143,18 +143,18 @@ struct Sent {
     reply: u64,
 }
 
-/// Un hilo que ve el teclado o el ratón de todos antes que nadie.
+/// A thread that sees everyone's keyboard or mouse before anybody else.
 struct LowHook {
     /// `LOW_KEY` o `LOW_MOUSE`.
     kind: u32,
     thread: u64,
-    /// Lo último que se le ha preguntado, si no ha contestado a tiempo.
+    /// The last thing it was asked, if it did not answer in time.
     late: Option<u64>,
 }
 
 struct Reply {
     signal: Arc<Signal>,
-    /// Quién debe contestar.
+    /// Who must answer.
     thread: u64,
     result: Option<Result<u64>>,
 }
@@ -164,16 +164,16 @@ struct Queue {
     sent: VecDeque<Sent>,
     system: VecDeque<Message>,
     posted: VecDeque<Message>,
-    /// Del teclado y el ratón, con su carácter.
+    /// From the keyboard and the mouse, with their character.
     input: VecDeque<(Message, u16)>,
-    /// Caracteres de las últimas teclas entregadas.
+    /// Characters of the last keys delivered.
     characters: VecDeque<(u64, u16)>,
     timers: Vec<Timer>,
     quit: Option<u64>,
     keys: [u8; 256],
     focus: u32,
     active: u32,
-    /// Ventana a la que avisar cuando se vaya el ratón.
+    /// Window to notify when the mouse leaves.
     tracked: u32,
 }
 
@@ -202,34 +202,34 @@ impl Queue {
 struct Desktop {
     canvas: Canvas,
     slots: Vec<(u16, Option<Box<Window>>)>,
-    /// Ventanas principales, de arriba abajo. Las fijadas van delante.
+    /// Main windows, from top to bottom. The topmost ones go first.
     top: Vec<u32>,
     queues: BTreeMap<u64, Queue>,
     replies: BTreeMap<u64, Reply>,
     next_reply: u64,
-    /// Ventana principal que recibe el teclado. Cero es la consola.
+    /// Main window that receives the keyboard. Zero is the console.
     foreground: u32,
-    /// La consola tapa las ventanas, porque se ha cambiado a ella con Alt+Tab.
+    /// The console covers the windows, because it was switched to with Alt+Tab.
     console_on_top: bool,
     capture: u32,
-    /// Última ventana en la que ha estado el ratón.
+    /// Last window the mouse was in.
     hovered: u32,
     pointer: (i32, i32),
     shape: Pointer,
-    /// Por qué paso va, si se mueve, y el tic en el que pasa al siguiente.
+    /// Which step it is at, if it is animated, and the tick at which it moves to the next.
     step: usize,
     next_step: u64,
     keys: [u8; 256],
-    /// Orden de las ventanas al empezar a pulsar Alt+Tab, y por cuál va.
+    /// Order of the windows when Alt+Tab started being pressed, and which one it is at.
     switching: Option<(Vec<u32>, usize)>,
     clipboard: Vec<(u32, Vec<u8>)>,
     clipboard_changes: u32,
-    /// La ventana a la que se le cuentan los cambios.
+    /// The window that is told about the changes.
     clipboard_viewer: u32,
-    /// Los últimos en ponerse, al final: son los primeros en enterarse.
+    /// The last ones set, at the end: they are the first to find out.
     low_hooks: Vec<LowHook>,
     hot_keys: Vec<HotKey>,
-    /// Lo que dejan libre las barras, y el proceso que lo ha dicho.
+    /// What the bars leave free, and the process that said so.
     work: Option<(Rect, u64)>,
 }
 
@@ -258,13 +258,13 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     work: None,
 });
 
-/// Hay algún gancho de los que ven la entrada de todos.
+/// There is some hook of those that see everyone's input.
 static HOOKED: AtomicBool = AtomicBool::new(false);
 
-/// Hay algún atajo, que vale también sin ventanas.
+/// There is some hotkey, which also works without windows.
 static HAS_HOT_KEYS: AtomicBool = AtomicBool::new(false);
 
-/// Hay alguna ventana: si no, las teclas van derechas a la consola.
+/// There is some window: if not, the keys go straight to the console.
 static IN_USE: AtomicBool = AtomicBool::new(false);
 
 pub fn init(canvas: Canvas) {
@@ -299,7 +299,7 @@ impl Desktop {
             .ok_or(Status::INVALID_HANDLE)
     }
 
-    /// Una ventana que el hilo puede cambiar: la tiene que haber creado su proceso.
+    /// A window the thread can change: its process must have created it.
     fn owned(&mut self, thread: &UserThread, handle: u32) -> Result<&mut Window> {
         let window = self.window_mut(handle)?;
         match window.process == thread.process.id {
@@ -317,7 +317,7 @@ impl Desktop {
         self.queues.get_mut(&thread)
     }
 
-    /// Esquina de la zona de dibujo de una ventana en la pantalla.
+    /// Corner of a window's client area on the screen.
     fn client_origin(&self, handle: u32) -> (i32, i32) {
         match self.find(handle) {
             Some(window) => {
@@ -331,7 +331,7 @@ impl Desktop {
         }
     }
 
-    /// Dónde está en la pantalla.
+    /// Where it is on the screen.
     fn frame(&self, window: &Window) -> Rect {
         let (x, y) = match window.parent {
             0 => (0, 0),
@@ -345,7 +345,7 @@ impl Desktop {
         window.client.offset(frame.left, frame.top)
     }
 
-    /// Lo que se ve de ella si nada la tapa: lo que cabe en las que la contienen.
+    /// What is visible of it if nothing covers it: what fits in the ones that contain it.
     fn visible_area(&self, window: &Window) -> Rect {
         if !self.is_visible(window) {
             return Rect::default();
@@ -398,7 +398,7 @@ impl Desktop {
         }
     }
 
-    /// Coloca una ventana entre sus hermanas.
+    /// Places a window among its siblings.
     fn insert(&mut self, handle: u32, after: u64) {
         let Some(window) = self.find(handle) else {
             return;
@@ -418,7 +418,7 @@ impl Desktop {
             _ => 0,
         };
         let count = siblings.len();
-        // Las fijadas quedan siempre por encima de las demás.
+        // The topmost ones always stay above the others.
         let allowed = if topmost { 0..=pinned } else { pinned..=count };
         let at = match after {
             Placement::TOP | Placement::TOPMOST | Placement::NOT_TOPMOST => 0,
@@ -432,7 +432,7 @@ impl Desktop {
         self.siblings(parent).insert(at, handle);
     }
 
-    /// Si un punto de la pantalla cae en la ventana, sin lo que recorta su forma.
+    /// Whether a point of the screen falls in the window, without what its shape cuts out.
     fn is_over(&self, window: &Window, x: i32, y: i32) -> bool {
         let frame = self.frame(window);
         let region = window.region.as_ref();
@@ -443,7 +443,7 @@ impl Desktop {
             })
     }
 
-    /// La ventana más interior que hay en un punto de la pantalla.
+    /// The innermost window at a point of the screen.
     fn at(&self, x: i32, y: i32) -> u32 {
         if self.console_on_top {
             return 0;
@@ -506,7 +506,7 @@ impl Desktop {
         }
     }
 
-    /// Dibuja lo que cae en `area` de una ventana y de sus hijas.
+    /// Draws what falls in `area` of a window and its children.
     fn draw_part(&self, canvas: &mut Canvas, window: &Window, frame: Rect, area: &Rect) {
         let (width, height) = window.size;
         let shown = frame
@@ -580,7 +580,7 @@ impl Desktop {
         }
     }
 
-    /// Manda un aviso al `user32` del hilo de una ventana.
+    /// Sends a notification to the `user32` of a window's thread.
     fn notify(&mut self, window: u32, notice: u32, other: u32) {
         let message = self.message(window, notice, other as u64, 0);
         if let Some(queue) = self.queue_of(window) {
@@ -589,8 +589,7 @@ impl Desktop {
         }
     }
 
-    /// Cambia la ventana en primer plano. El hilo `by` ya se ocupa de avisar a las
-    /// suyas.
+    /// Changes the foreground window. The thread `by` already takes care of notifying its own.
     fn set_foreground(&mut self, handle: u32, by: u64) -> u32 {
         let old = core::mem::replace(&mut self.foreground, handle);
         if self.console_on_top {
@@ -606,7 +605,7 @@ impl Desktop {
         old
     }
 
-    /// Lleva al frente una ventana sin que lo haya pedido su hilo.
+    /// Brings a window to the front without its thread having asked for it.
     fn switch_to(&mut self, handle: u32) {
         if handle == self.foreground && !self.console_on_top {
             return;
@@ -675,7 +674,7 @@ impl Desktop {
             }
         }
         if self.foreground == handle {
-            // Las minimizadas se quedan como están.
+            // The minimized ones stay as they are.
             let is_open = |&w: &u32| {
                 let window = self.find(w).filter(|_| self.can_activate(w));
                 window.is_some_and(|window| window.style & style::MINIMIZED == 0)
@@ -701,7 +700,7 @@ impl Desktop {
         }
     }
 
-    /// Manda una entrada del teclado o el ratón a una ventana.
+    /// Sends keyboard or mouse input to a window.
     fn push_input(&mut self, message: Message, character: u16) {
         let Some(queue) = self.queue_of(message.window as u32) else {
             return;
@@ -721,15 +720,14 @@ impl Desktop {
     fn set_key(&mut self, key: usize, down: bool) {
         let state = &mut self.keys[key & 0xFF];
         *state = match down {
-            // El bit de abajo cambia con cada pulsación nueva.
+            // The low bit changes with each new press.
             true if *state & 0x80 == 0 => 0x80 | (*state ^ 1),
             true => *state,
             false => *state & 1,
         };
     }
 
-    /// Reparte una tecla. Devuelve la consola que la tiene que recibir, si no era para una
-    /// ventana.
+    /// Dispatches a key. Returns the console that must receive it, if it was not for a window.
     fn key(&mut self, record: &InputRecord) -> Option<Shared> {
         let down = record.down != 0;
         let was_down = self.keys[record.key as usize & 0xFF] & 0x80 != 0;
@@ -744,7 +742,7 @@ impl Desktop {
         if let Some(side) = side {
             self.set_key(side, down);
         }
-        // Windows lo cuenta como Control izquierdo y Alt derecho, al pulsar y al soltar.
+        // Windows reports it as left Control and right Alt, on press and on release.
         let is_alt_gr = record.key == key::MENU && right;
         if is_alt_gr {
             for key in [key::CONTROL as usize, key::LEFT_CONTROL] {
@@ -768,8 +766,8 @@ impl Desktop {
         let Some(window) = self.find(self.foreground) else {
             return Some(Shared::MAIN);
         };
-        // Una consola lo recibe casi todo: quedan para su ventana cerrarla, su menú, y copiar y
-        // pegar, que son las de siempre con Mayúsculas.
+        // A console receives almost everything: what is left for its window is closing it, its
+        // menu, and copying and pasting, which are the usual ones with Shift.
         let shift = record.state & SHIFT != 0;
         let is_for_window = alt && !control && matches!(record.key, key::F4 | key::SPACE)
             || control && shift && matches!(record.key, COPY | PASTE);
@@ -790,14 +788,14 @@ impl Desktop {
                 0,
             );
         }
-        // Sin foco, las teclas llegan como del sistema a la ventana activa.
+        // Without focus, the keys reach the active window as system keys.
         let system =
             (alt || record.key == key::MENU) && !control || record.key == key::F10 || focus == 0;
         let (scan, character) = (record.scan, record.character);
         let state = (down, was_down);
         self.push_key(target, record.key, scan, right, system, state, character);
         if alt && system {
-            // El bit que dice que Alt está pulsada.
+            // The bit that says that Alt is pressed.
             if let Some(queue) = self.queue_of(target)
                 && let Some((message, _)) = queue.input.back_mut()
             {
@@ -807,7 +805,7 @@ impl Desktop {
         None
     }
 
-    /// Si es un atajo de un programa, le avisa.
+    /// If it is a program's hotkey, notifies it.
     fn is_hot_key(&mut self, key: u16, was_down: bool) -> bool {
         const KEYS: [(usize, u32); 5] = [
             (key::MENU as usize, with_key::ALT),
@@ -864,8 +862,7 @@ impl Desktop {
         self.push_input(message, character);
     }
 
-    /// Alt+Tab: la siguiente de las ventanas según estaban al empezar. La última es
-    /// la consola.
+    /// Alt+Tab: the next of the windows as they were at the start. The last one is the console.
     fn switch_window(&mut self) {
         let (order, at) = self.switching.take().unwrap_or_else(|| {
             let mut order: Vec<u32> = self.top.clone();
@@ -882,7 +879,7 @@ impl Desktop {
         self.switching = Some((order, at));
     }
 
-    /// Mueve el puntero y avisa a quien haya debajo.
+    /// Moves the pointer and notifies whoever is under it.
     fn move_pointer(&mut self, x: i32, y: i32) {
         let x = x.clamp(0, self.canvas.width - 1);
         let y = y.clamp(0, self.canvas.height - 1);
@@ -896,7 +893,7 @@ impl Desktop {
         self.point();
     }
 
-    /// Avisa a la ventana que hay bajo el puntero, que puede ser otra que antes.
+    /// Notifies the window under the pointer, which may be a different one than before.
     fn point(&mut self) {
         let (x, y) = self.pointer;
         let under = self.at(x, y);
@@ -937,7 +934,7 @@ impl Desktop {
         }
     }
 
-    /// Cuándo hay que cambiar la imagen del puntero.
+    /// When the pointer's image has to be changed.
     fn end_of_step(&self) -> u64 {
         let time = self.shape.time(self.step);
         time.map_or(u64::MAX, |ms| {
@@ -945,7 +942,7 @@ impl Desktop {
         })
     }
 
-    /// Pasa a la siguiente imagen, si ya le toca.
+    /// Moves to the next image, if it is already due.
     fn move_shape(&mut self, now: u64) {
         if self.next_step <= now {
             self.step += 1;
@@ -977,8 +974,8 @@ impl Desktop {
     }
 
     fn wheel(&mut self, delta: i32) {
-        // Va a la ventana con el foco, como en Windows sin la opción de desplazar
-        // las inactivas; aquí se prefiere la que está debajo.
+        // Goes to the window with the focus, as in Windows without the option to scroll inactive
+        // ones; here the one under the pointer is preferred.
         let (x, y) = self.pointer;
         let target = match self.capture {
             0 => self.at(x, y),
@@ -991,7 +988,7 @@ impl Desktop {
         }
     }
 
-    /// Lo siguiente que le toca a un hilo, según el orden de Windows.
+    /// The next thing due for a thread, following the order of Windows.
     fn next(
         &mut self,
         thread: u64,
@@ -1025,7 +1022,7 @@ impl Desktop {
         }
         let any = first == 0 && last == 0;
         let in_range = |kind: u32| any || (first..=last).contains(&kind);
-        // De esta ventana o de las que contiene.
+        // From this window or from the ones it contains.
         let wanted: Vec<u32> = match window {
             0 | THREAD_ONLY => Vec::new(),
             window => {
@@ -1067,7 +1064,7 @@ impl Desktop {
             return retrieved(message, Retrieved::POSTED);
         }
         let is_mouse = |kind| (message::MOUSE_FIRST..=message::MOUSE_LAST).contains(&kind);
-        // Un mensaje del ratón puede acabar siendo de los del marco.
+        // A mouse message may end up being one of the frame's.
         let mouse_in_range = any
             || first <= message::MOUSE_LAST && message::MOUSE_FIRST <= last
             || first <= message::NC_MOUSE_LAST && message::NC_MOUSE_FIRST <= last;
@@ -1107,7 +1104,7 @@ impl Desktop {
             if let Some(timer) = timers.find(|t| t.due && is_for(t.window as u64)) {
                 timer.due = keep;
                 let timer = *timer;
-                // Mientras estaba por recoger no contaba para la alarma.
+                // While it was waiting to be collected it did not count for the alarm.
                 if !keep {
                     self.schedule();
                 }
@@ -1118,7 +1115,7 @@ impl Desktop {
         None
     }
 
-    /// Una ventana del hilo con algo por dibujar: antes las de fuera.
+    /// A window of the thread with something to draw: the outer ones first.
     fn unpainted(&self, thread: u64, is_for: &dyn Fn(u64) -> bool) -> Option<u32> {
         let mut list: VecDeque<u32> = self.top.iter().copied().collect();
         while let Some(handle) = list.pop_front() {
@@ -1137,7 +1134,7 @@ impl Desktop {
         None
     }
 
-    /// Pone la siguiente alarma, según los temporizadores que haya.
+    /// Sets the next alarm, according to the timers there are.
     fn schedule(&self) {
         let timers = self.queues.values().flat_map(|queue| &queue.timers);
         let next = timers.filter(|timer| !timer.due).map(|timer| timer.next);
@@ -1145,17 +1142,17 @@ impl Desktop {
     }
 }
 
-/// ¿Son de la misma tecla estos dos `lParam`, aunque uno sea una repetición?
+/// Are these two `lParam` from the same key, even if one is a repeat?
 fn same_key(one: u64, other: u64) -> bool {
     const REPEAT: u64 = 1 << 30;
     (one ^ other) & !REPEAT == 0
 }
 
 impl Queue {
-    /// Lleva al estado del teclado del hilo la entrada que recibe.
+    /// Carries the input the thread receives over to its keyboard state.
     fn deliver(&mut self, message: &Message, character: u16) {
         const REMEMBERED: usize = 32;
-        /// Antes van los botones del ratón.
+        /// The mouse buttons go before.
         const FIRST_KEY: usize = 0x08;
         let (key, down) = match message.message {
             message::KEY_DOWN | message::SYSTEM_KEY_DOWN => (message.wparam as usize, true),
@@ -1187,7 +1184,7 @@ impl Queue {
             };
         }
         if down && key >= FIRST_KEY {
-            // La de antes que nadie pidió, como la de un atajo, ya no vale.
+            // The previous one that nobody asked for, like that of a hotkey, is no longer valid.
             self.characters
                 .retain(|&(other, _)| !same_key(other, message.lparam));
         }
@@ -1200,8 +1197,8 @@ impl Queue {
     }
 }
 
-/// Atiende una tecla. Devuelve la consola que la tiene que recibir, si no era para una
-/// ventana. `by` es el hilo que la finge, o cero.
+/// Handles a key. Returns the console that must receive it, if it was not for a window. `by` is the
+/// thread that fakes it, or zero.
 pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
     if !IN_USE.load(Relaxed) && !HAS_HOT_KEYS.load(Relaxed) {
         return Some(Shared::MAIN);
@@ -1212,7 +1209,7 @@ pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
     DESKTOP.lock().key(record)
 }
 
-/// Enseña una tecla a los ganchos. Devuelve si alguno se la queda.
+/// Shows a key to the hooks. Returns whether any of them keeps it.
 fn ask_about_key(record: &InputRecord, by: u64) -> bool {
     const EXTENDED: u64 = 0x01;
     const PRETENDED: u64 = 0x10;
@@ -1249,10 +1246,10 @@ fn ask_about_key(record: &InputRecord, by: u64) -> bool {
     ask(LOW_KEY, wparam, flags << 32 | record.scan as u64, by, true)
 }
 
-/// Pregunta a los ganchos, del último que se puso al primero, sin contar el de `by`, que
-/// está esperando. Devuelve si alguno se lo queda. Solo la llama el hilo de la entrada.
+/// Asks the hooks, from the last one set to the first, not counting that of `by`, which is waiting.
+/// Returns whether any of them keeps it. Only the input thread calls it.
 fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, wait: bool) -> bool {
-    /// Quien tarda más se queda sin opinar: si no, nadie podría usar el teclado.
+    /// Whoever takes longer loses its say: otherwise, nobody could use the keyboard.
     const PATIENCE_MS: u64 = 300;
     static ANSWERED: Mutex<Option<Arc<Signal>>> = Mutex::new(None);
     let signal = ANSWERED
@@ -1291,7 +1288,7 @@ fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, wait: bool) -> bool {
             let message = desktop.message(0, kind, wparam, lparam);
             signal.ready.store(false, Relaxed);
             let queue = desktop.queue(thread);
-            // Un movimiento que nadie ha mirado aún se queda en el último.
+            // A movement that nobody has looked at yet is reduced to the last one.
             match queue.sent.back_mut() {
                 Some(last) if !wait && last.reply == 0 && last.message.message == kind => {
                     last.message = message;
@@ -1331,7 +1328,7 @@ fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, wait: bool) -> bool {
     }
 }
 
-/// Pone o quita el gancho de un hilo.
+/// Sets or removes a thread's hook.
 pub fn set_low_hook(thread: &UserThread, kind: u32, on: bool) -> Result {
     if !matches!(kind, LOW_KEY | LOW_MOUSE) {
         return Err(Status::INVALID_PARAMETER);
@@ -1351,7 +1348,7 @@ pub fn set_low_hook(thread: &UserThread, kind: u32, on: bool) -> Result {
     Ok(())
 }
 
-/// Lo que dejan libre las barras. Al cambiarlo vale hasta que termine el proceso.
+/// What the bars leave free. Once changed, it is valid until the process ends.
 pub fn work_area(thread: &UserThread, new: Option<Rect>) -> Rect {
     let mut desktop = DESKTOP.lock();
     let screen = desktop.canvas.bounds();
@@ -1363,7 +1360,7 @@ pub fn work_area(thread: &UserThread, new: Option<Rect>) -> Rect {
     desktop.work.map_or(screen, |(area, _)| area)
 }
 
-/// Enseña una consola en una ventana.
+/// Shows a console in a window.
 pub fn show_console(thread: &UserThread, handle: u32, console: &Shared) -> Result {
     let mut desktop = DESKTOP.lock();
     let window = desktop.owned(thread, handle)?;
@@ -1373,7 +1370,7 @@ pub fn show_console(thread: &UserThread, handle: u32, console: &Shared) -> Resul
     Ok(())
 }
 
-/// Ha cambiado una zona de la consola de una ventana.
+/// An area of a window's console has changed.
 pub fn console_changed(handle: u32, area: &Rect) {
     let desktop = DESKTOP.lock();
     if let Some(window) = desktop.find(handle) {
@@ -1386,18 +1383,18 @@ pub fn console_changed(handle: u32, area: &Rect) {
 const COPY: u16 = b'C' as u16;
 const PASTE: u16 = b'V' as u16;
 
-/// Lo que mide una vuelta de la rueda en los mensajes.
+/// What one notch of the wheel measures in the messages.
 const NOTCH: i32 = 120;
 
-/// La tecla de cada botón y sus mensajes.
+/// The key of each button and its messages.
 const BUTTONS: [(usize, u32, u32); 3] = [
     (key::LEFT_BUTTON, message::LEFT_DOWN, message::LEFT_UP),
     (key::RIGHT_BUTTON, message::RIGHT_DOWN, message::RIGHT_UP),
     (key::MIDDLE_BUTTON, message::MIDDLE_DOWN, message::MIDDLE_UP),
 ];
 
-/// Movimiento del ratón, botones pulsados (1 izquierdo, 2 derecho, 4 central) y
-/// vueltas de la rueda hacia delante.
+/// Movement of the mouse, pressed buttons (1 left, 2 right, 4 middle) and forward notches of the
+/// wheel.
 pub fn mouse(dx: i32, dy: i32, buttons: u8, wheel: i32) {
     static PRESSED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
     let changed = PRESSED.swap(buttons, Relaxed) ^ buttons;
@@ -1437,8 +1434,8 @@ fn turn_wheel(delta: i32, by: u64) {
     }
 }
 
-/// Enseña a los ganchos algo del ratón. Devuelve si alguno se lo queda. De los movimientos
-/// solo se enteran: esperar por cada uno frenaría el puntero.
+/// Shows the hooks something from the mouse. Returns whether any of them keeps it. They are only
+/// informed of movements: waiting for each one would slow the pointer down.
 fn ask_about_mouse(message: u32, wheel: i32, by: u64) -> bool {
     if !HOOKED.load(Relaxed) {
         return false;
@@ -1450,12 +1447,12 @@ fn ask_about_mouse(message: u32, wheel: i32, by: u64) -> bool {
     ask(LOW_MOUSE, wparam, lparam, by, wait)
 }
 
-/// Lo que pide un programa con `mouse_event`. Los botones cambian en el orden de sus
-/// opciones, que van de dos en dos: pulsar y soltar.
+/// What a program asks for with `mouse_event`. The buttons change in the order of its options,
+/// which come in pairs: press and release.
 pub fn pretend_mouse(by: u64, flags: u32, (x, y): (i32, i32), wheel: i32) {
     const MOVE: u32 = 1;
     const WHEEL: u32 = 0x800;
-    /// La pantalla mide entonces 65536 por cada lado.
+    /// The screen then measures 65536 on each side.
     const ABSOLUTE: u32 = 0x8000;
     if !IN_USE.load(Relaxed) {
         return;
@@ -1494,7 +1491,7 @@ pub fn compose(areas: &[Rect]) {
     areas.iter().for_each(|area| desktop.compose(area));
 }
 
-/// Marca los temporizadores que han vencido.
+/// Marks the timers that have expired.
 pub fn ring() {
     let mut desktop = DESKTOP.lock();
     let now = scheduler::ticks();
@@ -1515,7 +1512,7 @@ pub fn ring() {
     desktop.schedule();
 }
 
-/// Destruye lo que tuviera un hilo que termina.
+/// Destroys whatever a thread that ends had.
 pub fn thread_ended(thread: &UserThread) {
     let mut desktop = DESKTOP.lock();
     desktop.remove_hot_keys(|hot_key| hot_key.thread == thread.id);
@@ -1535,7 +1532,7 @@ pub fn thread_ended(thread: &UserThread) {
     {
         desktop.work = None;
     }
-    // Quien esperaba una respuesta suya ya no la tendrá.
+    // Whoever was waiting for an answer from it will no longer get one.
     for reply in desktop.replies.values_mut() {
         if reply.thread == thread.id && reply.result.is_none() {
             reply.result = Some(Err(Status::INVALID_HANDLE));
@@ -1545,7 +1542,7 @@ pub fn thread_ended(thread: &UserThread) {
     desktop.schedule();
 }
 
-/// Datos de una ventana nueva, ya copiados del programa.
+/// Data of a new window, already copied from the program.
 pub struct Creation {
     pub class: Vec<u16>,
     pub title: Vec<u16>,
@@ -1580,7 +1577,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         Some(at) => at + 1,
         None if desktop.slots.len() >= MAX_WINDOWS => return Err(Status::NO_MEMORY),
         None => {
-            // El primero no se usa: así ningún identificador es cero.
+            // The first one is not used: that way no handle is zero.
             desktop.slots.push((1, None));
             if desktop.slots.len() == 1 {
                 desktop.slots.push((1, None));
@@ -1618,7 +1615,7 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         erase: true,
         repaint: false,
     }));
-    // Una hija nueva queda debajo de sus hermanas; una principal, encima.
+    // A new child goes below its siblings; a main window, above.
     let place = if new.parent == 0 {
         Placement::TOP
     } else {
@@ -1671,7 +1668,7 @@ pub fn set_style(thread: &UserThread, handle: u32, style: u32, ex_style: u32) ->
 }
 
 impl Desktop {
-    /// Avisa al dueño si hay algo por dibujar.
+    /// Notifies the owner if there is something to draw.
     fn wake_painter(&mut self, handle: u32) {
         if let Some(queue) = self.queue_of(handle) {
             queue.signal.set();
@@ -1701,7 +1698,7 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
         let window = desktop.owned(thread, handle)?;
         (window.frame, window.client) = (placement.frame, placement.client);
         if size != window.size {
-            // Lo ya dibujado se conserva en su esquina.
+            // What is already drawn is kept in its corner.
             let mut pixels = alloc::vec![0; (size.0 * size.1) as usize];
             let common = size.0.min(window.size.0) as usize;
             if common > 0 {
@@ -1721,7 +1718,7 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
             _ => {}
         }
         desktop.insert(handle, placement.after);
-        // Las que le pertenecen se quedan por encima.
+        // The ones that belong to it stay above.
         let owned = desktop.top.iter().rev().copied();
         let owned = owned.filter(|&w| desktop.find(w).is_some_and(|w| w.owner == handle));
         let owned: Vec<u32> = owned.collect();
@@ -1733,7 +1730,7 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
         }
     }
     desktop.redraw(handle);
-    // Puede que ahora haya otra ventana bajo el puntero.
+    // There may now be another window under the pointer.
     if IN_USE.load(Relaxed) && desktop.capture == 0 {
         let (x, y) = desktop.pointer;
         if desktop.at(x, y) != desktop.hovered {
@@ -1743,8 +1740,8 @@ pub fn place(thread: &UserThread, handle: u32, placement: &Placement) -> Result 
     Ok(())
 }
 
-/// Copia en la ventana píxeles de la memoria del programa. `by_itself` es que solo son el marco o
-/// el fondo, que se dibujan sin que el programa haga nada.
+/// Copies pixels from the program's memory into the window. `by_itself` means that they are only
+/// the frame or the background, which are drawn without the program doing anything.
 pub fn present(
     thread: &UserThread,
     handle: u32,
@@ -1768,14 +1765,14 @@ pub fn present(
         let to = (row * window.size.0 + changed.left) as usize;
         let line = &mut window.pixels[to..to + changed.width() as usize];
         let from = pixels + (row as u64 * width as u64 + changed.left as u64) * 4;
-        // SAFETY: cualquier combinación de bytes es un píxel válido.
+        // SAFETY: any combination of bytes is a valid pixel.
         space.read(from, unsafe {
             core::slice::from_raw_parts_mut(line.as_mut_ptr().cast(), line.len() * 4)
         })?;
     }
     drop(space);
-    // Los programas que quitan la barra del título suelen dibujar con la tarjeta gráfica y poner
-    // el fondo negro: en Windows no se ven hasta su primera imagen.
+    // Programs that remove the title bar usually draw with the graphics card and set a black
+    // background: in Windows they are not shown until their first image.
     let whole = Rect::new(0, 0, window.size.0, window.size.1);
     let own_title = window.client.top == 0 && window.client != whole;
     if window.blank && !(by_itself && own_title) {
@@ -1790,7 +1787,7 @@ pub fn present(
     Ok(())
 }
 
-/// Apunta que falta por dibujar una zona, o toda.
+/// Records that an area, or everything, is left to draw.
 pub fn invalidate(handle: u32, area: Option<Rect>, erase: bool) -> Result {
     let mut desktop = DESKTOP.lock();
     let window = desktop.window_mut(handle)?;
@@ -1802,7 +1799,7 @@ pub fn invalidate(handle: u32, area: Option<Rect>, erase: bool) -> Result {
     Ok(())
 }
 
-/// Pide un `WM_PAINT` sin que falte nada por dibujar.
+/// Requests a `WM_PAINT` without anything being left to draw.
 pub fn repaint(handle: u32) -> Result {
     let mut desktop = DESKTOP.lock();
     desktop.window_mut(handle)?.repaint = true;
@@ -1810,8 +1807,8 @@ pub fn repaint(handle: u32) -> Result {
     Ok(())
 }
 
-/// Lo contrario de `invalidate`. De una zona que no cubra lo pendiente no se quita nada, salvo que
-/// quede un rectángulo.
+/// The opposite of `invalidate`. With an area that does not cover what is pending, nothing is
+/// removed, unless a rectangle is left.
 pub fn validate(handle: u32, area: Option<Rect>) -> Result {
     let mut desktop = DESKTOP.lock();
     let window = desktop.window_mut(handle)?;
@@ -1875,7 +1872,7 @@ pub fn get_message(
             signal.ready.store(false, Relaxed);
             signal.touch();
             if let Some(found) = desktop.next(thread.id, window, range, flags) {
-                // Puede quedar algo más: quien espere por la cola debe mirarla.
+                // There may be something else left: whoever waits for the queue must look at it.
                 signal.ready.store(true, Relaxed);
                 return Ok(found);
             }
@@ -1918,7 +1915,7 @@ pub fn quit(thread: &UserThread, code: u64) {
     queue.signal.set();
 }
 
-/// Manda un mensaje a la ventana de otro hilo. La respuesta se recoge aparte.
+/// Sends a message to another thread's window. The answer is collected separately.
 pub fn send(thread: &UserThread, handle: u32, kind: u32, wparam: u64, lparam: u64) -> Result<u64> {
     let mut desktop = DESKTOP.lock();
     let target = desktop.window(handle)?.thread;
@@ -1938,8 +1935,8 @@ pub fn send(thread: &UserThread, handle: u32, kind: u32, wparam: u64, lparam: u6
     Ok(id)
 }
 
-/// Espera una respuesta. Mientras, devuelve lo que otros le manden a este hilo, que
-/// debe atenderlo y volver a llamar.
+/// Waits for an answer. Meanwhile, it returns what others send to this thread, which must handle it
+/// and call again.
 pub fn await_reply(thread: &UserThread, id: u64, until: Option<u64>) -> Result<Retrieved> {
     loop {
         let signal = {
@@ -2035,7 +2032,7 @@ pub fn set_focus(thread: &UserThread, handle: u32) -> Result {
     Ok(())
 }
 
-/// Pone una ventana principal en primer plano y devuelve la que lo estaba.
+/// Brings a main window to the foreground and returns the one that was there.
 pub fn set_foreground(thread: &UserThread, handle: u32) -> Result<u32> {
     let mut desktop = DESKTOP.lock();
     let owner = match handle {
@@ -2095,7 +2092,7 @@ pub fn set_cursor(shape: u32) {
     DESKTOP.lock().set_shape(shape);
 }
 
-/// Lo más grande que puede ser un puntero dibujado por un programa.
+/// The largest a pointer drawn by a program can be.
 pub const LARGEST_CURSOR: i32 = 256;
 
 pub fn set_cursor_image(pixels: Vec<u32>, size: (i32, i32), hot: (i32, i32), steps: Vec<[u32; 2]>) {
@@ -2108,7 +2105,7 @@ pub fn set_cursor_image(pixels: Vec<u32>, size: (i32, i32), hot: (i32, i32), ste
     });
 }
 
-/// Un atajo para todo el sistema. Dos programas no pueden tener el mismo.
+/// A system-wide hotkey. Two programs cannot have the same one.
 pub fn add_hot_key(thread: &UserThread, window: u32, id: u32, with: u32, key: u16) -> Result {
     let mut desktop = DESKTOP.lock();
     let mut owner = thread.id;
@@ -2164,8 +2161,8 @@ pub fn from_point(x: i32, y: i32) -> u32 {
     DESKTOP.lock().at(x, y)
 }
 
-/// Si el programa de una ventana ha dejado de atenderla: lleva un rato sin mirar sus
-/// mensajes y tampoco los está esperando.
+/// Whether a window's program has stopped attending to it: it has gone a while without looking at
+/// its messages and is not waiting for them either.
 pub fn is_hung(handle: u32) -> Result<bool> {
     const PATIENCE: u64 = 5 * scheduler::TICKS_PER_SECOND;
     let (thread, signal) = {
@@ -2174,7 +2171,7 @@ pub fn is_hung(handle: u32) -> Result<bool> {
         (thread, desktop.queue(thread).signal.clone())
     };
     let late = scheduler::ticks().saturating_sub(signal.seen.load(Relaxed)) >= PATIENCE;
-    // Uno al que se ha mandado parar no va a atender nada, aunque estuviera esperando.
+    // One that has been told to stop is not going to attend to anything, even if it was waiting.
     let attends = || {
         let suspended = scheduler::find(thread).is_some_and(|thread| thread.is_suspended());
         !suspended && scheduler::is_waiting(thread, signal.key())
@@ -2202,7 +2199,7 @@ pub fn track(thread: &UserThread, handle: u32, on: bool) -> Result {
     let queue = desktop.queue(thread.id);
     queue.tracked = if on && hovered { handle } else { 0 };
     if on && !hovered {
-        // Ya se había ido.
+        // It had already left.
         queue.posted.push_back(left);
         queue.signal.set();
     }
@@ -2218,13 +2215,13 @@ pub fn set_layer(thread: &UserThread, handle: u32, alpha: u32, key: u32, flags: 
         alpha: if has_alpha { alpha.min(255) } else { 255 },
         key: key & 0xFF_FFFF,
     };
-    // Estas llevan lo dibujado en la misma llamada.
+    // These carry what is drawn in the same call.
     window.blank &= flags & operation::LAYER_PIXELS == 0;
     desktop.redraw(handle);
     Ok(())
 }
 
-/// Recorta la ventana. Sin forma, se ve entera.
+/// Clips the window. Without a shape, it is shown whole.
 pub fn set_region(thread: &UserThread, handle: u32, region: Option<Vec<Rect>>) -> Result {
     let mut desktop = DESKTOP.lock();
     desktop.owned(thread, handle)?.region = region;
@@ -2273,7 +2270,7 @@ pub fn clipboard(format: u32) -> Option<Vec<u8>> {
     found.map(|(_, data)| data.clone())
 }
 
-/// La ventana que ve los cambios, tras poner otra si se da. Cero es ninguna.
+/// The window that sees the changes, after setting another if one is given. Zero is none.
 pub fn clipboard_viewer(new: Option<u32>) -> Result<u32> {
     let mut desktop = DESKTOP.lock();
     let old = desktop.clipboard_viewer;
@@ -2292,7 +2289,7 @@ pub fn clipboard_formats() -> (Vec<u32>, u32) {
     (formats.collect(), desktop.clipboard_changes)
 }
 
-/// Qué clases de mensajes tiene un hilo, con los valores de `GetQueueStatus`.
+/// What kinds of messages a thread has, with the values of `GetQueueStatus`.
 pub fn queue_status(thread: &UserThread) -> u32 {
     const KEY: u32 = 0x01;
     const MOUSE_MOVE: u32 = 0x02;

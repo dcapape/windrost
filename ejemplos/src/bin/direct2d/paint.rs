@@ -1,4 +1,4 @@
-//! Dibuja en la memoria y dice el color de unos cuantos píxeles, lejos de los bordes.
+//! Draws in memory and says the color of a few pixels, far from the edges.
 
 use crate::com::*;
 use crate::shapes::{self, Stroke};
@@ -54,7 +54,7 @@ const IGNORED: u32 = 3;
 const WIDTH: i32 = 200;
 const HEIGHT: i32 = 160;
 
-/// Una imagen de GDI y un sitio de Direct2D que dibuja en ella.
+/// A GDI image and a Direct2D target that draws on it.
 pub struct Page {
     context: u64,
     bitmap: u64,
@@ -105,7 +105,7 @@ impl Page {
         }
     }
 
-    /// Dibuja algo sobre un fondo blanco y dice unos píxeles.
+    /// Draws something over a white background and says some pixels.
     pub fn draw(&self, name: &str, spots: &[(i32, i32)], paint: impl FnOnce(Object)) {
         unsafe {
             call!(self.target, 48 => ());
@@ -131,7 +131,7 @@ impl Drop for Page {
     }
 }
 
-/// El color de un píxel, de 16 en 16: los programas redondean cada uno a su manera.
+/// The color of a pixel, in steps of 16: each program rounds in its own way.
 fn rough(pixel: u32) -> String {
     let parts = pixel.to_be_bytes();
     let [_, red, green, blue] = parts.map(|part| (part as u32 + 8) / 16);
@@ -159,7 +159,7 @@ pub fn stops(target: Object, stops: &[Stop], gamma: u32, extend: u32) -> Object 
     unsafe { make!(target, 9, *const Stop: stops.as_ptr(), u32: count, u32: gamma, u32: extend) }
 }
 
-/// Un cuadro de 4×4 con cada cuarto de un color.
+/// A 4×4 square with each quarter in one color.
 fn quarters(target: Object, alpha: u32) -> Object {
     let mut pixels = [0_u32; 16];
     for (at, pixel) in pixels.iter_mut().enumerate() {
@@ -242,7 +242,7 @@ fn fills(factory: Object, page: &Page) {
             release(style);
         },
     );
-    // Girado 45 grados alrededor del centro, y con el doble de puntos por pulgada.
+    // Rotated 45 degrees around the center, and with twice the dots per inch.
     let spots = [(100, 80), (100, 50), (75, 55), (70, 80), (125, 105)];
     page.draw("girado", &spots, |target| unsafe {
         use std::f32::consts::FRAC_1_SQRT_2 as HALF;
@@ -283,7 +283,7 @@ fn fills(factory: Object, page: &Page) {
         unsafe { call!(target, 23, u64: star, u64: red, u64: 0 => ()) };
         release(red);
     });
-    // Una malla de triángulos.
+    // A triangle mesh.
     page.draw("malla", &spots, |target| unsafe {
         let mesh = make!(target, 14);
         let sink = make!(mesh, 4);
@@ -371,7 +371,7 @@ fn bitmaps(page: &Page) {
             release(bitmap);
         },
     );
-    // Con los dos lados iguales y con los dos distintos.
+    // With both sides equal and with both different.
     let spots = [
         (5, 5),
         (15, 5),
@@ -465,7 +465,7 @@ fn clips(factory: Object, page: &Page) {
             let (red, blue) = (solid(target, RED), solid(target, BLUE));
             call!(target, 40, *const Layer: &given, u64: layer => ());
             fill_rect(target, whole, red);
-            // Encima de lo mismo: la capa va entera, y no se ve lo de debajo.
+            // On top of the same thing: the layer goes whole, and what is underneath is not seen.
             fill_rect(target, [80.0, 60.0, 120.0, 100.0], blue);
             call!(target, 41 => ());
             for object in [red, blue, layer, faded, stops] {
@@ -476,7 +476,7 @@ fn clips(factory: Object, page: &Page) {
     release(round);
 }
 
-/// Dibujar en una imagen y usarla después.
+/// Draw on an image and use it afterwards.
 fn within(factory: Object, page: &Page) {
     let spots = [(30, 30), (70, 70), (110, 110), (190, 150)];
     page.draw("dibujo aparte", &spots, |target| unsafe {
@@ -500,7 +500,7 @@ fn within(factory: Object, page: &Page) {
             release(object);
         }
     });
-    // Lo opaco de una imagen, con el color de un pincel.
+    // The opaque part of an image, with the color of a brush.
     page.draw(
         "máscara",
         &[(30, 30), (90, 30), (30, 90), (90, 90)],
@@ -514,7 +514,7 @@ fn within(factory: Object, page: &Page) {
             release(red);
         },
     );
-    // Una figura con la opacidad de otro pincel: el suyo tiene que ser de imagen.
+    // A shape with the opacity of another brush: its own has to be an image one.
     let round = shapes::ellipse(factory, [60.0, 60.0, 55.0, 55.0]);
     page.draw(
         "con otro pincel",
@@ -535,7 +535,8 @@ fn within(factory: Object, page: &Page) {
     release(round);
 }
 
-/// Las letras no son iguales en los dos sistemas: se mira si hay tinta donde toca.
+/// The letters are not the same on both systems: it checks whether there is ink where there should
+/// be.
 fn letters(page: &Page) {
     let letters = crate::com::letters();
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
@@ -577,7 +578,7 @@ fn letters(page: &Page) {
     release(letters);
 }
 
-/// Lo que se guarda y los errores, que salen al acabar.
+/// What is saved and the errors, which come out at the end.
 fn states(factory: Object, page: &Page) {
     let target = page.target;
     unsafe {
@@ -645,7 +646,7 @@ fn states(factory: Object, page: &Page) {
     }
 }
 
-/// Sobre lo que ya había dibujado GDI.
+/// Over what GDI had already drawn.
 fn over(factory: Object) {
     let page = Page::new(factory, IGNORED, 0);
     unsafe {
@@ -662,7 +663,7 @@ fn over(factory: Object) {
     }
 }
 
-/// GDI sobre lo que ha dibujado Direct2D.
+/// GDI over what Direct2D has drawn.
 fn with_gdi(factory: Object) {
     const FOR_GDI: u32 = 2;
     let page = Page::new(factory, IGNORED, FOR_GDI);

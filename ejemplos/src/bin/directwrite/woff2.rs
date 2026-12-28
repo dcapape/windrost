@@ -1,13 +1,13 @@
-//! Las fuentes WOFF2: se hacen aquí mismo, con las tablas de una de las de mi-os.
+//! WOFF2 fonts: they are made right here, with the tables of one of those of mi-os.
 
 use super::*;
 use crate::made::{Made, collection_of, glyphs};
 
-/// Las tablas de una letra, comprimidas de verdad con Brotli. Se hacen con
-/// `directwrite.exe woff2-crudo` y, con el archivo que sale, cualquier compresor.
+/// The tables of a font, truly compressed with Brotli. They are made with `directwrite.exe
+/// woff2-raw` and, with the file that comes out, any compressor.
 const PACKED: &[u8] = include_bytes!("selawik.br");
 
-/// Los nombres que se dicen con un número, hasta el último que hace falta.
+/// The names that are given by a number, up to the last one needed.
 const KNOWN: &str = "cmapheadhheahmtxmaxpnameOS/2postcvt fpgmglyflocaprepCFF VORGEBDTEBLCgasphdmxkern\
     LTSHPCLTVDMXvheavmtxBASEGDEFGPOSGSUB";
 
@@ -36,7 +36,7 @@ fn small(value: u16) -> Vec<u8> {
     }
 }
 
-/// Lo que se mueve hasta un punto: cómo es, y lo demás.
+/// What it moves to reach a point: what kind it is, and the rest.
 fn point(dx: i32, dy: i32, is_on: bool) -> (u8, Vec<u8>) {
     let on = if is_on { 0 } else { 128 };
     let (x, y) = (dx.abs(), dy.abs());
@@ -62,7 +62,7 @@ fn point(dx: i32, dy: i32, is_on: bool) -> (u8, Vec<u8>) {
     (on + kind as u8, bytes.collect())
 }
 
-/// La tabla de los contornos, con cada cosa por su lado.
+/// The outline table, with each thing kept apart.
 fn outlines(font: &Made, boxes_kept: bool) -> Vec<u8> {
     let (shapes, places) = (font.get(b"glyf"), font.get(b"loca"));
     let is_long = font.get(b"head")[51] == 1;
@@ -172,7 +172,7 @@ fn outlines(font: &Made, boxes_kept: bool) -> Vec<u8> {
     table
 }
 
-/// Lo que avanza cada letra, sin lo que se separa por la izquierda.
+/// How far each letter advances, without its left side bearing.
 fn widths(font: &Made) -> Vec<u8> {
     let header = font.get(b"hhea");
     let count = u16::from_be_bytes([header[34], header[35]]) as usize;
@@ -183,13 +183,13 @@ fn widths(font: &Made) -> Vec<u8> {
     table
 }
 
-/// Un Brotli que lo lleva todo tal cual.
+/// A Brotli that carries everything as is.
 fn stored(data: &[u8]) -> Vec<u8> {
     let mut packed = Vec::new();
-    // La ventana ocupa un bit, y con ella empieza el primer trozo.
+    // The window takes one bit, and with it the first piece starts.
     let mut shift = 1;
     for part in data.chunks(1 << 16) {
-        // No es el último, cuatro partes de longitud, y sin comprimir.
+        // It is not the last one, four parts of length, and uncompressed.
         let header = ((part.len() as u32 - 1) << 3 | 1 << 19) << shift;
         packed.extend(&header.to_le_bytes()[..(20 + shift as usize).div_ceil(8)]);
         packed.extend(part);
@@ -201,20 +201,20 @@ fn stored(data: &[u8]) -> Vec<u8> {
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
-    /// Todas las tablas como son.
+    /// All the tables as they are.
     Same,
-    /// Con los contornos y los avances cambiados.
+    /// With the outlines and the advances transformed.
     Changed,
-    /// Igual, y con las cajas de algunas letras.
+    /// The same, and with the boxes of some letters.
     Boxed,
 }
 
-/// El archivo, y lo que lleva comprimido.
+/// The file, and what it carries compressed.
 fn pack(font: &Made, how: How, given: Option<&[u8]>) -> (Vec<u8>, Vec<u8>) {
     let (mut directory, mut stream) = (Vec::new(), Vec::new());
     let mut plain = 12;
     let others = font.tables().filter(|(name, _)| *name != b"loca");
-    // `loca` va siempre detrás de `glyf`.
+    // `loca` always goes right after `glyf`.
     let ordered = others.flat_map(|(name, data)| match name {
         b"glyf" => vec![(name, data), (b"loca", font.get(b"loca"))],
         _ => vec![(name, data)],
@@ -270,7 +270,7 @@ fn hash(data: &[u8]) -> u32 {
     })
 }
 
-/// Lo que da el sistema al desenvolverlo.
+/// What the system gives when unpacking it.
 unsafe fn unpacked(factory: Object, packed: &[u8]) -> Option<Vec<u8>> {
     unsafe {
         let mut stream: Object = ptr::null_mut();
@@ -340,7 +340,7 @@ fn font(folder: &str) -> Made {
     font
 }
 
-/// Lo que hay que comprimir para `PACKED`.
+/// What has to be compressed for `PACKED`.
 pub fn raw(folder: &str, target: &str) {
     let (_, stream) = pack(&font(folder), How::Changed, None);
     fs::write(target, stream).expect("no se puede escribir");
@@ -386,7 +386,7 @@ pub unsafe fn run(factory: Object, folder: &str) {
     }
 }
 
-/// Una letra comprimida, para servirla.
+/// A compressed font, to serve it.
 pub fn packed(folder: &str) -> Vec<u8> {
     pack(&font(folder), How::Changed, Some(PACKED)).0
 }

@@ -1,5 +1,5 @@
-//! Lo que se usa de las demás DLL y no usan los controles de `comctl32`, de donde viene
-//! `native.rs`.
+//! What is used from the other DLLs and is not used by the controls of `comctl32`, where
+//! `native.rs` comes from.
 
 #[link(name = "user32")]
 unsafe extern "system" {

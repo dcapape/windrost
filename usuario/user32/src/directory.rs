@@ -1,5 +1,5 @@
-//! Listas con los archivos de una carpeta: `LB_DIR`, `CB_DIR` y las funciones `DlgDir*`.
-//! Las carpetas van entre corchetes y las unidades, como `[-c-]`.
+//! Lists with the files of a folder: `LB_DIR`, `CB_DIR` and the `DlgDir*` functions. Folders go in
+//! brackets and drives, like `[-c-]`.
 
 use crate::Bool;
 use crate::message::send;
@@ -29,19 +29,19 @@ struct Found {
     short_name: [u16; 14],
 }
 
-/// Lo que se quiere en la lista. Los cinco primeros son atributos de los archivos.
+/// What is wanted in the list. The first five are file attributes.
 mod kind {
     pub const HIDDEN: u32 = 0x2;
     pub const SYSTEM: u32 = 0x4;
     pub const DIRECTORY: u32 = 0x10;
     pub const ATTRIBUTES: u32 = 0x37;
     pub const DRIVES: u32 = 0x4000;
-    /// Solo lo que se pide, y no también los archivos corrientes.
+    /// Only what is requested, and not ordinary files as well.
     pub const EXCLUSIVE: u32 = 0x8000;
 }
 
-/// Los mensajes de una lista y de un desplegable: añadir, vaciar, cuál está elegido, cómo
-/// se llama y cuánto mide.
+/// The messages of a list and of a combo box: adding, emptying, which one is selected, its name and
+/// its length.
 #[derive(Clone, Copy)]
 struct Messages {
     add: u32,
@@ -77,10 +77,10 @@ fn terminated(text: &[u16]) -> Vec<u16> {
     text.iter().copied().chain([0]).collect()
 }
 
-/// Recorre lo que cumple un patrón: atributos y nombre.
+/// Goes through what matches a pattern: attributes and name.
 fn each(pattern: &[u16], mut action: impl FnMut(u32, &[u16])) {
     let pattern = terminated(pattern);
-    // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+    // SAFETY: the text ends in a null and `found` has the size of the structure.
     unsafe {
         let mut found = core::mem::zeroed::<Found>();
         let search = FindFirstFileW(pattern.as_ptr(), &mut found);
@@ -98,7 +98,7 @@ fn each(pattern: &[u16], mut action: impl FnMut(u32, &[u16])) {
     }
 }
 
-/// Añade los de un patrón. Contesta cuál ha sido el último, o -1.
+/// Adds those of a pattern. Answers which one was the last, or -1.
 fn fill(window: u64, messages: Messages, pattern: &[u16], wanted: u32) -> u64 {
     let mut last = ERROR;
     let mut add = |text: &[u16]| {
@@ -111,7 +111,7 @@ fn fill(window: u64, messages: Messages, pattern: &[u16], wanted: u32) -> u64 {
     };
     each(pattern, |attributes, name| {
         let is_folder = attributes & kind::DIRECTORY != 0;
-        // De los que no son corrientes, solo los que se piden.
+        // Of those that are not ordinary, only the requested ones.
         const SPECIAL: u32 = kind::HIDDEN | kind::SYSTEM | kind::DIRECTORY;
         let is_allowed = attributes & SPECIAL & !wanted == 0;
         let is_asked = match wanted & kind::EXCLUSIVE {
@@ -127,7 +127,7 @@ fn fill(window: u64, messages: Messages, pattern: &[u16], wanted: u32) -> u64 {
         }
     });
     if wanted & kind::DRIVES != 0 {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let drives = unsafe { GetLogicalDrives() };
         for at in (0..26).filter(|at| drives >> at & 1 != 0) {
             let dash = b'-' as u16;
@@ -137,14 +137,14 @@ fn fill(window: u64, messages: Messages, pattern: &[u16], wanted: u32) -> u64 {
     last
 }
 
-/// `LB_DIR` y `CB_DIR`.
+/// `LB_DIR` and `CB_DIR`.
 pub unsafe fn list(window: u64, is_combo: bool, wanted: u64, pattern: u64) -> u64 {
     let pattern = unsafe { units(pattern as *const u16) };
     let messages = if is_combo { COMBO } else { LIST };
     fill(window, messages, pattern, wanted as u32)
 }
 
-/// `LB_ADDFILE`: el nombre de un archivo que existe.
+/// `LB_ADDFILE`: the name of a file that exists.
 pub unsafe fn add_file(window: u64, path: u64) -> u64 {
     let mut name = None;
     each(unsafe { units(path as *const u16) }, |_, found| {
@@ -155,7 +155,7 @@ pub unsafe fn add_file(window: u64, path: u64) -> u64 {
     })
 }
 
-/// Llena una lista de un diálogo. Devuelve lo que queda del patrón, sin la carpeta.
+/// Fills a list of a dialog. Returns what is left of the pattern, without the folder.
 fn show(
     dialog: u64,
     messages: Messages,
@@ -173,9 +173,9 @@ fn show(
     let split = given.iter().rposition(is_separator);
     let start = split.map_or(0, |at| at + 1);
     let (mut folder, mut pattern) = (given[..start].to_vec(), given[start..].to_vec());
-    // Sin comodines puede ser una carpeta entera.
+    // Without wildcards it may be a whole folder.
     if !pattern.is_empty() && !has_wildcards(&pattern) {
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         if unsafe { SetCurrentDirectoryW(terminated(given).as_ptr()) } != 0 {
             (folder, pattern) = (Vec::new(), all.clone());
         }
@@ -183,13 +183,13 @@ fn show(
     if pattern.is_empty() {
         pattern = all.clone();
     }
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     if !folder.is_empty() && unsafe { SetCurrentDirectoryW(terminated(&folder).as_ptr()) } == 0 {
         return None;
     }
     if label != 0 {
         let mut now = [0u16; MOST];
-        // SAFETY: se dice cuánto cabe, y queda con su nulo.
+        // SAFETY: the available room is given, and it ends up with its null.
         unsafe {
             GetCurrentDirectoryW(MOST as u32, now.as_mut_ptr());
             SetWindowTextW(GetDlgItem(dialog, label), now.as_ptr());
@@ -199,7 +199,7 @@ fn show(
     if window != 0 && id != 0 {
         send(window, SET_REDRAW, 0, 0);
         send(window, messages.reset, 0, 0);
-        // El patrón es para los archivos: las carpetas salen todas.
+        // The pattern is for the files: all folders are listed.
         const APART: u32 = kind::DIRECTORY | kind::DRIVES;
         if wanted & kind::EXCLUSIVE == 0 || wanted & kind::ATTRIBUTES & !kind::DIRECTORY != 0 {
             fill(window, messages, &pattern, wanted & !APART);
@@ -212,7 +212,7 @@ fn show(
     Some(pattern)
 }
 
-/// Lo elegido, sin corchetes, y si es una carpeta o una unidad.
+/// The selection, without brackets, and whether it is a folder or a drive.
 fn chosen(dialog: u64, messages: Messages, id: i32) -> Option<(Vec<u16>, bool)> {
     let window = GetDlgItem(dialog, id);
     let at = send(window, messages.current, 0, 0);
@@ -231,7 +231,7 @@ fn chosen(dialog: u64, messages: Messages, id: i32) -> Option<(Vec<u16>, bool)> 
         Some([DASH, drive, DASH]) => ([*drive, COLON].to_vec(), true),
         Some(folder) => ([folder, &[BACKSLASH]].concat(), true),
         None => {
-            // Uno sin extensión lleva un punto, para no confundirlo con una carpeta.
+            // One without an extension gets a dot, so as not to confuse it with a folder.
             if !text.contains(&(b'.' as u16)) {
                 text.push(b'.' as u16);
             }
@@ -251,7 +251,7 @@ unsafe fn list_wide(
     let Some(rest) = show(dialog, messages, &given, ids[0], ids[1], wanted) else {
         return 0;
     };
-    // Solo se escribe si cabe donde estaba lo otro.
+    // It is only written if it fits where the other one was.
     if !path.is_null() && rest.len() <= given.len() {
         let rest = terminated(&rest);
         unsafe { path.copy_from(rest.as_ptr(), rest.len()) };
@@ -267,7 +267,7 @@ unsafe fn list_narrow(
     wanted: u32,
 ) -> Bool {
     let mut given = unsafe { wide(path) };
-    given.pop(); // el nulo
+    given.pop(); // the null
     let Some(rest) = show(dialog, messages, &given, ids[0], ids[1], wanted) else {
         return 0;
     };

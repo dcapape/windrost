@@ -1,10 +1,10 @@
-//! Enlaces: los que se encuentran solos en el texto, y a qué dirección llevan.
+//! Links: those found automatically in the text, and which address they lead to.
 
 use crate::document::{Document, LINE, TAB};
 use crate::format::effect;
 use alloc::vec::Vec;
 
-/// Con estas palabras empieza una dirección.
+/// An address starts with these words.
 const SCHEMES: [&str; 14] = [
     "http://",
     "https://",
@@ -21,7 +21,7 @@ const SCHEMES: [&str; 14] = [
     "sip:",
     "outlook:",
 ];
-/// Y con estas, sin decir de qué tipo es.
+/// And with these, without saying what type it is.
 const PLAIN: [&str; 3] = ["www.", "ftp.", "\\\\"];
 
 fn starts_with(text: &[u16], word: &str) -> bool {
@@ -38,7 +38,7 @@ fn is_letter(unit: u16) -> bool {
     char::from_u32(unit as u32).is_none_or(char::is_alphanumeric)
 }
 
-/// Los trozos de un párrafo que son direcciones.
+/// The pieces of a paragraph that are addresses.
 pub fn find(text: &[u16]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -53,7 +53,7 @@ pub fn find(text: &[u16]) -> Vec<(usize, usize)> {
         };
         let is_quoted = at > 0 && text[at - 1] == b'<' as u16;
         let end = at + length(rest, is_quoted);
-        // Tiene que quedar algo detrás de la palabra.
+        // Something has to remain after the word.
         match end > at + word.len() {
             true => {
                 found.push((at, end));
@@ -65,7 +65,7 @@ pub fn find(text: &[u16]) -> Vec<(usize, usize)> {
     found
 }
 
-/// Cuánto mide una dirección que empieza un texto.
+/// How long an address that starts a text is.
 fn length(text: &[u16], is_quoted: bool) -> usize {
     let is_end = |&unit: &u16| match unit {
         0x20 | 0xA0 => !is_quoted,
@@ -74,10 +74,10 @@ fn length(text: &[u16], is_quoted: bool) -> usize {
     };
     let mut end = text.iter().position(is_end).unwrap_or(text.len());
     if is_quoted && text.get(end) != Some(&(b'>' as u16)) {
-        // No se cierra: vale hasta el espacio.
+        // It is not closed: it is valid up to the space.
         return length(&text[..end], false);
     }
-    // Lo del final que es de la frase y no de la dirección.
+    // What at the end belongs to the sentence and not to the address.
     while end > 0 {
         let last = text[end - 1];
         let count = |sign: char| {
@@ -103,7 +103,7 @@ pub fn mark_all(document: &mut Document) {
     mark(document, 0, count);
 }
 
-/// Marca los enlaces de unos párrafos.
+/// Marks the links of some paragraphs.
 pub fn mark(document: &mut Document, first: usize, count: usize) {
     for index in first..first + count {
         let (start, end) = (
@@ -137,7 +137,7 @@ fn set(document: &mut Document, from: usize, to: usize, on: bool) {
     }
 }
 
-/// El enlace que hay en un sitio, y dónde está escrita su dirección.
+/// The link at a position, and where its address is written.
 pub fn address_at(document: &Document, at: usize) -> Option<(usize, usize)> {
     const QUOTE: u16 = b'"' as u16;
     let letter = document.letter(at);
@@ -159,7 +159,7 @@ pub fn address_at(document: &Document, at: usize) -> Option<(usize, usize)> {
         }
         return Some((start, end));
     }
-    // Lo que se ve va detrás de la orden, que está oculta y lleva la dirección.
+    // What is visible goes after the command, which is hidden and carries the address.
     while start > 0 && is_same(start) && !document.is_hidden(start) {
         start -= 1;
     }

@@ -1,6 +1,7 @@
-//! Lo que piden al arrancar los programas de ventanas de ahora: trabajos a una hora, avisos
-//! del equipo, pasar objetos de un hilo a otro y contar los que usan el hilo principal. En
-//! Windows escribe lo mismo. No abre ventanas ni toca más archivos que los de su carpeta.
+//! What today's windowed programs ask for at startup: jobs at a given time, notifications from the
+//! machine, passing objects from one thread to another and counting those that use the main thread.
+//! On Windows it writes the same. It opens no windows and touches no files other than those in its
+//! folder.
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -101,7 +102,7 @@ unsafe extern "system" {
     fn GetDpiForMonitor(monitor: u64, kind: i32, across: *mut u32, down: *mut u32) -> i32;
 }
 
-// Solo para que haga falta la DLL al arrancar, como a los programas que ponen vídeos.
+// Only so that the DLL is needed at startup, as with programs that play videos.
 #[link(name = "mfplat", kind = "raw-dylib")]
 unsafe extern "system" {
     fn MFShutdown() -> i32;
@@ -149,7 +150,7 @@ unsafe extern "system" {
     fn SHSetThreadRef(object: u64) -> i32;
 }
 
-/// `REASON_CONTEXT` con un texto.
+/// `REASON_CONTEXT` with a text.
 #[repr(C)]
 struct Reason {
     version: u32,
@@ -169,7 +170,7 @@ struct Format {
     medium: u32,
 }
 
-/// Los identificadores, tal y como están en memoria.
+/// The identifiers, just as they are in memory.
 const fn ole(number: u32) -> u128 {
     number as u128 | 0x4600_0000_0000_00C0 << 64
 }
@@ -192,7 +193,7 @@ fn check(what: &str, is_right: bool) {
     println!("{what}: {}", if is_right { "bien" } else { "MAL" });
 }
 
-/// Función número `index` de un objeto COM.
+/// Function number `index` of a COM object.
 unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     unsafe { std::mem::transmute_copy(&*(*(object as *const *const u64)).add(index)) }
 }
@@ -215,7 +216,7 @@ unsafe extern "system" fn count(_: *mut c_void, context: *mut c_void, work: *mut
     LAST.store(context as u64 ^ work as u64, SeqCst);
 }
 
-/// Se cierra a sí mismo, como hace quien solo quiere que le llamen una vez.
+/// It closes itself, as done by those who only want to be called once.
 unsafe extern "system" fn once(_: *mut c_void, context: *mut c_void, timer: *mut c_void) {
     unsafe {
         CloseThreadpoolTimer(timer);
@@ -224,7 +225,7 @@ unsafe extern "system" fn once(_: *mut c_void, context: *mut c_void, timer: *mut
     }
 }
 
-/// Espera a que se cumpla algo, con un máximo de diez segundos.
+/// Waits for something to become true, for ten seconds at most.
 fn wait_for(is_done: impl Fn() -> bool) -> bool {
     let start = Instant::now();
     while !is_done() {
@@ -242,7 +243,7 @@ fn work() {
         TrySubmitThreadpoolCallback(count, 7 as _, 0);
         check("trabajo suelto", wait_for(|| calls() == 1));
 
-        // Cada uno a su hora, aunque se pongan al revés.
+        // Each at its own time, even if they are set in reverse.
         let (sender, receiver) = mpsc::channel();
         let start = Instant::now();
         for ms in [150, 50] {
@@ -260,7 +261,7 @@ fn work() {
             println!("  a los {first} y {second} ms");
         }
 
-        // A una hora del reloj.
+        // At a clock time.
         CALLS.store(0, SeqCst);
         let timer = CreateThreadpoolTimer(count, null_mut(), 0);
         let mut now = 0;
@@ -272,7 +273,7 @@ fn work() {
         check("temporizador a una hora", early == 0 && arrived);
         check("recibe el temporizador", LAST.load(SeqCst) == timer as u64);
 
-        // Repetido, y parado después.
+        // Repeated, and stopped afterwards.
         CALLS.store(0, SeqCst);
         SetThreadpoolTimer(timer, &(-20 * MS), 20, 0);
         let repeated = wait_for(|| calls() >= 4);
@@ -283,7 +284,7 @@ fn work() {
         check("temporizador repetido", repeated);
         check("temporizador parado", calls() == stopped);
 
-        // El que se cambia antes de tiempo solo llama una vez.
+        // The one changed ahead of time only calls once.
         CALLS.store(0, SeqCst);
         SetThreadpoolTimer(timer, &(-10_000 * MS), 0, 0);
         SetThreadpoolTimer(timer, &0, 0, 0);
@@ -294,8 +295,8 @@ fn work() {
     }
 }
 
-/// Dos hilos dicen que están y miran si está el otro. Con uno que obliga a los demás
-/// procesadores a escribir lo que tengan, nunca pueden no verse los dos.
+/// Two threads say they are there and check whether the other is. With one that forces the other
+/// processors to write what they hold, it can never happen that neither sees the other.
 fn barrier() {
     const TURNS: usize = 3000;
     static HERE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
@@ -344,7 +345,7 @@ fn objects() {
         let object = SHCreateMemStream(b"dentro".as_ptr(), 6);
         let before = count(object);
 
-        // Por un flujo, a otro hilo.
+        // Through a stream, to another thread.
         let carrier = SHCreateMemStream(null(), 0);
         type Seek = unsafe extern "system" fn(u64, i64, u32, *mut u64) -> i32;
         let status = CoMarshalInterface(carrier, &STREAM, object, IN_PROCESS, 0, 0);
@@ -367,7 +368,7 @@ fn objects() {
         );
         release(carrier);
 
-        // Con una referencia para todos.
+        // With one reference for all.
         let (mut reference, mut same) = (0, 0);
         type Resolve = unsafe extern "system" fn(u64, &u128, *mut u64) -> i32;
         let made = RoGetAgileReference(0, &STREAM, object, &mut reference) == 0;
@@ -378,7 +379,7 @@ fn objects() {
             release(reference);
         }
 
-        // Una clase del propio programa.
+        // A class of the program itself.
         let (mut cookie, mut factory) = (0, 0);
         let set = CoRegisterClassObject(&CLASS, object, 1, 1, &mut cookie);
         let got = CoGetClassObject(&CLASS, 1, 0, &UNKNOWN, &mut factory);
@@ -395,7 +396,7 @@ fn objects() {
         check("no queda ninguna referencia", count(object) == before);
         release(object);
 
-        // Los formatos que ofrece un programa.
+        // The formats a program offers.
         let formats = [1, 13, 15].map(|format| Format {
             format,
             aspect: 1,
@@ -415,8 +416,8 @@ fn objects() {
     }
 }
 
-/// El que pone la imagen de lo que se arrastra, para quien recibe y para quien da. Es de los
-/// que piden un hilo para ellos solos.
+/// The one that sets the image of what is being dragged, for the receiver and for the giver. It is
+/// one of those that ask for a thread of their own.
 fn drag_helper() {
     const HELPER: u128 = 0xD018_D94F_C000_9A83_11D2_411B_4657_278A;
     const FOR_TARGET: u128 = HELPER + 1;
@@ -436,8 +437,8 @@ fn drag_helper() {
     check("ayudante de arrastrar", made.join().unwrap());
 }
 
-/// Lo que da cada tecla sola, con mayúsculas, con bloqueo, con AltGr y con Control. En Windows
-/// depende del teclado: sale igual con el español.
+/// What each key gives alone, with Shift, with Caps Lock, with AltGr and with Control. On Windows
+/// it depends on the keyboard: it comes out the same with the Spanish one.
 fn keyboard() {
     const KEYS: &[u8] = b"\x08\x09\x0D\x1B\x200156EQSZ\x60\x69\x6A\x6B\x6D\x6E\x6F\xBA\xBB\xBC\xBD\xBE\xBF\xC0\xDB\xDC\xDD\xDE\xE2\x70";
     const HELD: [&[(usize, u8)]; 5] = [
@@ -454,7 +455,7 @@ fn keyboard() {
             let mut state = [0; 256];
             held.iter().for_each(|&(key, value)| state[key] = value);
             let mut units = [0; 4];
-            // Sin guardar nada para la siguiente.
+            // Without saving anything for the next one.
             let count = unsafe { ToUnicode(key, 0, &state, units.as_mut_ptr(), 4, 4) };
             let unit = if count == 0 { 0 } else { units[0] };
             let text = String::from_utf16_lossy(&[unit]);
@@ -501,7 +502,7 @@ fn thread_reference() {
     }
 }
 
-// --- El equipo ---
+// --- The machine ---
 
 fn system() {
     unsafe {
@@ -596,7 +597,7 @@ fn account() {
 fn late() {
     unsafe {
         let mut block = null_mut();
-        // Las del sistema, sin las de ningún usuario.
+        // Those of the system, without those of any user.
         let made = CreateEnvironmentBlock(&mut block, 0, 0);
         let mut count = 0;
         while made == 1 && *block.add(count) != 0 {
@@ -608,7 +609,7 @@ fn late() {
         let (mut folder, mut size) = ([0; 260], 260);
         let done = GetProfilesDirectoryW(folder.as_mut_ptr(), &mut size);
         println!("carpetas de los usuarios: {done} {}", narrow(&folder));
-        // Un entero, uno que no cabe y uno que no lo es.
+        // An integer, one that does not fit and one that is not an integer.
         for value in [[19, 7, 0], [20, 1 << 40, 0], [0, 0, 0]] {
             let mut number = 0;
             let status = PropVariantToUInt32(&value, &mut number);
@@ -639,7 +640,7 @@ fn files() {
 
 fn main() {
     if std::env::args().len() > 9 {
-        // Nunca llega aquí: solo sirve para que se pida la DLL.
+        // It never gets here: it only serves to have the DLL requested.
         unsafe { MFShutdown() };
     }
     work();

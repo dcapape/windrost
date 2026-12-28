@@ -1,4 +1,4 @@
-//! Flechas para subir y bajar un número, casi siempre pegadas a un cuadro de texto.
+//! Arrows to raise and lower a number, almost always attached to a text box.
 
 use crate::base::{
     Control, Header, client, create, dispatch, notify_with, parent_of, redraw, send,
@@ -10,7 +10,7 @@ use crate::subclass::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use alloc::vec::Vec;
 
 const WIDTH: i32 = 18;
-/// Lo que se mete en el compañero, para tapar su borde.
+/// How far it goes into the buddy, to cover its border.
 const OVERLAP: i32 = 2;
 
 mod style {
@@ -41,7 +41,7 @@ pub mod udm {
     pub const GET_POSITION_32: u32 = 0x472;
 }
 
-/// `UDACCEL`: a partir de cuántos segundos, de cuánto en cuánto.
+/// `UDACCEL`: after how many seconds, in steps of how much.
 type Speed = [u32; 2];
 
 struct Arrows {
@@ -51,7 +51,7 @@ struct Arrows {
     base: u32,
     buddy: u64,
     speeds: Vec<Speed>,
-    /// La flecha pulsada, si es la de subir y desde cuándo.
+    /// The pressed arrow, whether it is the up one and since when.
     pressed: Option<(bool, u32)>,
     hot: Option<bool>,
 }
@@ -72,7 +72,7 @@ fn thousands_separator() -> Vec<u16> {
     const USER: u32 = 0x400;
     const THOUSANDS: u32 = 0xF;
     let mut text = [0u16; 8];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let count = unsafe { GetLocaleInfoW(USER, THOUSANDS, text.as_mut_ptr(), 8) };
     text[..(count - 1).max(0) as usize].to_vec()
 }
@@ -104,7 +104,7 @@ impl Arrows {
         text
     }
 
-    /// El número escrito en el compañero.
+    /// The number written in the buddy.
     fn read(&self, style: u32) -> Option<i32> {
         if self.buddy == 0 || style & style::SET_NUMBER == 0 {
             return Some(self.position);
@@ -145,7 +145,7 @@ fn show_number(window: u64) {
     }
 }
 
-/// Se pega a su compañero, que le deja sitio.
+/// Attaches itself to its buddy, which makes room for it.
 fn attach(window: u64) {
     let Some(arrows) = state::<Arrows>(window) else {
         return;
@@ -171,7 +171,7 @@ fn attach(window: u64) {
     };
     crate::base::place(arrows.buddy, &buddy);
     let (width, height) = (own.width(), own.height());
-    // SAFETY: no lleva punteros. Delante del compañero, cuyo borde tapa.
+    // SAFETY: it carries no pointers. In front of the buddy, whose border it covers.
     unsafe {
         SetWindowPos(
             window,
@@ -190,7 +190,7 @@ fn set_buddy(window: u64, buddy: u64) -> u64 {
         return 0;
     };
     let old = core::mem::replace(&mut arrows.buddy, buddy);
-    // SAFETY: son ventanas que existen, y la función es de aquí.
+    // SAFETY: they are windows that exist, and the function is from here.
     unsafe {
         if old != 0 {
             RemoveWindowSubclass(old, Some(watch_keys), window);
@@ -203,7 +203,7 @@ fn set_buddy(window: u64, buddy: u64) -> u64 {
     old
 }
 
-/// Las teclas y la rueda del compañero mueven las flechas.
+/// The buddy's keys and wheel move the arrows.
 unsafe extern "system" fn watch_keys(
     window: u64,
     message: u32,
@@ -226,7 +226,7 @@ unsafe extern "system" fn watch_keys(
     unsafe { DefSubclassProc(window, message, w, l) }
 }
 
-/// Avisa del desplazamiento, con la posición si cabe.
+/// Notifies the scrolling, with the position if it fits.
 fn scroll(window: u64, what: i32) {
     let Some(arrows) = state::<Arrows>(window) else {
         return;
@@ -254,7 +254,7 @@ fn step(window: u64, up: bool, amount: i32) {
         return;
     };
     arrows.position = position;
-    // Con los límites al revés, subir es restar.
+    // With the limits reversed, going up is subtracting.
     let is_reversed = arrows.upper < arrows.lower;
     let mut change = Change {
         header: Header::default(),
@@ -277,7 +277,7 @@ fn step(window: u64, up: bool, amount: i32) {
     scroll(window, THUMB);
 }
 
-/// La flecha de un punto: `true`, la de subir.
+/// The arrow at a point: `true`, the up one.
 fn part_at(window: u64, x: i32, y: i32) -> bool {
     let area = client(window);
     match style_of(window) & style::HORIZONTAL {
@@ -310,7 +310,7 @@ impl Control for Arrows {
             wm::CREATE => {
                 const PREVIOUS: u32 = 3;
                 if style_of(window) & style::AUTO_BUDDY != 0 {
-                    // SAFETY: solo consulta la ventana.
+                    // SAFETY: it only queries the window.
                     let buddy = unsafe { GetWindow(window, PREVIOUS) };
                     set_buddy(window, buddy);
                 }
@@ -329,7 +329,7 @@ impl Control for Arrows {
             }
             udm::GET_RANGE => pack(arrows.upper, arrows.lower),
             udm::GET_RANGE_32 => {
-                // SAFETY: son dos números, o nada.
+                // SAFETY: they are two numbers, or nothing.
                 unsafe {
                     if let Some(lower) = (w as *mut i32).as_mut() {
                         *lower = arrows.lower;
@@ -362,7 +362,7 @@ impl Control for Arrows {
                 if message == udm::GET_POSITION {
                     return pack(arrows.position, read.is_none() as i32);
                 }
-                // SAFETY: es un número, o nada.
+                // SAFETY: it is a number, or nothing.
                 if let Some(failed) = unsafe { (l as *mut i32).as_mut() } {
                     *failed = read.is_none() as i32;
                 }
@@ -383,7 +383,7 @@ impl Control for Arrows {
                 if w == 0 || l == 0 {
                     return 0;
                 }
-                // SAFETY: son tantos como se dice.
+                // SAFETY: there are as many as stated.
                 let speeds = unsafe { core::slice::from_raw_parts(l as *const Speed, w as usize) };
                 arrows.speeds = speeds.to_vec();
                 1
@@ -392,7 +392,7 @@ impl Control for Arrows {
                 let count = arrows.speeds.len().min(w as usize);
                 if l != 0 {
                     let target = l as *mut Speed;
-                    // SAFETY: caben tantos como se dice.
+                    // SAFETY: as many as stated fit.
                     unsafe { target.copy_from_nonoverlapping(arrows.speeds.as_ptr(), count) };
                 }
                 arrows.speeds.len() as u64
@@ -400,7 +400,7 @@ impl Control for Arrows {
             wm::LEFT_DOWN => {
                 const FIRST_MS: u32 = 500;
                 let up = part_at(window, low(l), high(l));
-                // SAFETY: son ventanas que existen, y solo leen o piden avisos.
+                // SAFETY: they are windows that exist, and it only reads or requests notifications.
                 unsafe {
                     arrows.pressed = Some((up, GetTickCount()));
                     let buddy = arrows.buddy;
@@ -419,7 +419,7 @@ impl Control for Arrows {
                 let Some((up, since)) = arrows.pressed else {
                     return 0;
                 };
-                // SAFETY: solo piden avisos y leen un número.
+                // SAFETY: they only request notifications and read a number.
                 let seconds = unsafe {
                     SetTimer(window, REPEAT, NEXT_MS, 0);
                     GetTickCount().wrapping_sub(since) / 1000

@@ -1,11 +1,11 @@
-//! Tuberías: lo que se escribe por un extremo se lee por el otro. Aquí está una
-//! conexión entre dos extremos; `named` lleva los nombres y las instancias.
+//! Pipes: what is written at one end is read at the other. Here is a connection between two ends;
+//! `named` has the names and the instances.
 //!
-//! Lo escrito se guarda en una cola de trozos. En una de mensajes, cada trozo es un
-//! mensaje. Una escritura termina cuando ella y todo lo que tiene delante caben en el
-//! sitio de la tubería, y una lectura, cuando hay algo que darle. Mientras tanto queda
-//! apuntada: si la pidió una llamada que espera, su hilo se para; si no, su final se
-//! anuncia con un suceso, con una llamada en el hilo que la pidió o en un puerto.
+//! What is written is kept in a queue of chunks. In a message pipe, each chunk is a message. A
+//! write finishes when it and everything ahead of it fit in the space of the pipe, and a read, when
+//! there is something to give it. Meanwhile it is recorded: if it was requested by a call that
+//! waits, its thread stops; if not, its end is announced with an event, with a call in the thread
+//! that requested it or on a port.
 
 mod named;
 
@@ -27,19 +27,19 @@ use core::sync::atomic::{
 };
 use named::{Instance, Phase};
 
-/// A quién y cómo se le dice que una operación ha terminado.
+/// Who is told that an operation has finished, and how.
 pub struct Completion {
     pub process: Arc<Process>,
     pub thread: Arc<UserThread>,
-    /// Dirección de su `IO_STATUS_BLOCK`.
+    /// Address of its `IO_STATUS_BLOCK`.
     pub io_status: u64,
     pub event: Option<Arc<Event>>,
-    /// Función que se llama y el dato que recibe. Cero si no hay.
+    /// Function that is called and the data it receives. Zero if there is none.
     pub routine: u64,
     pub context: u64,
-    /// Puerto al que se avisa, si no hay función, y con qué clave.
+    /// Port that is notified, if there is no function, and with which key.
     port: Option<(Arc<Port>, u64)>,
-    /// No avisar al puerto si termina antes de volver de la llamada.
+    /// Do not notify the port if it finishes before returning from the call.
     skips: bool,
 }
 
@@ -62,7 +62,7 @@ impl Completion {
             event,
             routine,
             context,
-            // Sin `OVERLAPPED` no hay de qué avisar.
+            // Without `OVERLAPPED` there is nothing to notify.
             port: link.filter(|_| context != 0).and_then(Link::target),
             skips: link.is_some_and(Link::skips),
         })
@@ -77,7 +77,7 @@ impl Completion {
         space.write_value(self.io_status, &value)
     }
 
-    /// Apunta que la operación queda en marcha.
+    /// Records that the operation is under way.
     pub fn start(&self) -> Result<(), Status> {
         if let Some(event) = &self.event {
             event.set(false);
@@ -85,19 +85,19 @@ impl Completion {
         self.store(Status::PENDING, 0)
     }
 
-    /// La operación ha terminado bien antes de volver de la llamada.
+    /// The operation has finished successfully before returning from the call.
     pub fn finish_now(self, information: u64) -> Result<(), Status> {
         self.finish_early(Status::SUCCESS, information).map(drop)
     }
 
-    /// La operación ha terminado, bien o con un aviso, antes de volver de la llamada.
-    /// Devuelve lo que debe responder esta.
+    /// The operation has finished, successfully or with a warning, before returning from the call.
+    /// Returns what the call must answer.
     pub fn finish_early(mut self, status: Status, information: u64) -> Result<Status, Status> {
         if status == Status::SUCCESS && self.skips {
             self.port = None;
         }
         self.finish(status, information)?;
-        // Quien usa un puerto solo mira allí los avisos, como en Windows.
+        // Whoever uses a port only looks there for notifications, as in Windows.
         Ok(match self.port {
             Some(_) if status != Status::SUCCESS => Status::PENDING,
             _ => status,
@@ -126,12 +126,12 @@ impl Completion {
     }
 }
 
-/// Cómo ha acabado una operación.
+/// How an operation has ended.
 pub struct Outcome {
     pub status: Status,
-    /// Lo leído.
+    /// What has been read.
     pub data: Vec<u8>,
-    /// Cuánto se ha leído o escrito.
+    /// How much has been read or written.
     pub count: usize,
 }
 
@@ -154,7 +154,7 @@ impl Outcome {
     }
 }
 
-/// Donde un hilo parado encuentra el final de su operación.
+/// Where a stopped thread finds the end of its operation.
 struct Slot {
     process: u64,
     ended: AtomicBool,
@@ -167,10 +167,10 @@ impl Slot {
     }
 }
 
-/// Quién ha pedido una operación y espera su final.
+/// Who has requested an operation and waits for its end.
 enum Request {
     Thread(Arc<Slot>),
-    /// Un programa que sigue a lo suyo, y dónde quiere lo leído.
+    /// A program that carries on with its work, and where it wants what is read.
     Program {
         completion: Completion,
         buffer: u64,
@@ -188,14 +188,14 @@ impl Request {
             }
             Self::Program { completion, buffer } => {
                 let (status, count) = deliver(&completion, buffer, outcome);
-                // Si el proceso ya no existe o ha liberado la memoria, no hay a quién
-                // avisar.
+                // If the process no longer exists or has freed the memory, there is nobody to
+                // notify.
                 let _ = completion.finish(status, count);
             }
         }
     }
 
-    /// Ha terminado antes de volver de la llamada.
+    /// It has finished before returning from the call.
     fn finish_early(self, outcome: Outcome) -> Result<Status, Status> {
         match self {
             Self::Thread(_) => Ok(outcome.status),
@@ -209,7 +209,7 @@ impl Request {
         }
     }
 
-    /// ¿Es de ese proceso y, si se dice cuál, esa operación?
+    /// Does it belong to that process and, if one is given, is it that operation?
     fn is(&self, process: u64, io_status: u64) -> bool {
         match self {
             Self::Thread(slot) => slot.process == process && io_status == 0,
@@ -224,7 +224,7 @@ impl Request {
         matches!(self, Self::Thread(slot) if Arc::ptr_eq(slot, wanted))
     }
 
-    /// ¿Queda alguien a quien contárselo?
+    /// Is there anyone left to tell?
     fn is_alive(&self) -> bool {
         match self {
             Self::Thread(_) => true,
@@ -233,7 +233,7 @@ impl Request {
     }
 }
 
-/// Copia lo leído en la memoria del programa.
+/// Copies what has been read into the memory of the program.
 fn deliver(completion: &Completion, buffer: u64, outcome: Outcome) -> (Status, u64) {
     if !outcome.data.is_empty() {
         let space = completion.process.space.lock();
@@ -244,7 +244,7 @@ fn deliver(completion: &Completion, buffer: u64, outcome: Outcome) -> (Status, u
     (outcome.status, outcome.count as u64)
 }
 
-/// Lo que ha terminado con los cerrojos tomados y se anuncia al soltarlos.
+/// What has finished with the locks held and is announced on releasing them.
 #[derive(Default)]
 struct Ended(Vec<(Request, Outcome)>);
 
@@ -259,7 +259,7 @@ impl Ended {
         }
     }
 
-    /// Hay que llamarla sin ningún cerrojo de las tuberías.
+    /// It must be called without holding any pipe lock.
     fn announce(self) {
         for (request, outcome) in self.0 {
             request.finish(outcome);
@@ -267,30 +267,30 @@ impl Ended {
     }
 }
 
-/// Lo que hace una operación al pedirla.
+/// What an operation does when requested.
 enum Started {
     Ended(Request, Outcome),
     Waiting,
 }
 
-/// Lo que se le puede pedir a un extremo y que quizá haya que esperar.
+/// What can be requested of an end and may have to wait.
 pub enum Operation {
-    /// Esperar a un cliente.
+    /// Wait for a client.
     Listen,
     Read(usize),
     Write(Vec<u8>),
-    /// Escribir un mensaje y leer la respuesta.
+    /// Write a message and read the reply.
     Transact(Vec<u8>, usize),
-    /// Esperar a que el otro extremo haya leído todo.
+    /// Wait until the other end has read everything.
     Flush,
 }
 
-/// Un trozo de lo escrito.
+/// A chunk of what has been written.
 struct Entry {
     data: VecDeque<u8>,
-    /// Cuánto medía al escribirlo.
+    /// How large it was when written.
     size: usize,
-    /// Quien espera a que quepa o, si es una marca de `Flush`, a que le toque.
+    /// Who waits for it to fit or, if it is a `Flush` mark, for its turn to come.
     waiting: Option<Request>,
     mark: bool,
 }
@@ -301,14 +301,14 @@ struct Reader {
     by_message: bool,
 }
 
-/// Un sentido de la tubería.
+/// One direction of the pipe.
 struct Queue {
     entries: VecDeque<Entry>,
     readers: VecDeque<Reader>,
-    /// Cuántos bytes hay en `entries`.
+    /// How many bytes there are in `entries`.
     length: usize,
     capacity: usize,
-    /// Cuántas escrituras esperan a caber.
+    /// How many writes are waiting to fit.
     stalled: usize,
 }
 
@@ -323,7 +323,7 @@ impl Queue {
         }
     }
 
-    /// Saca lo que le toca a una lectura, si hay algo.
+    /// Takes out what is due to a read, if there is anything.
     fn take(&mut self, size: usize, by_message: bool, ended: &mut Ended) -> Option<Outcome> {
         let mut data = Vec::new();
         let mut status = Status::SUCCESS;
@@ -333,7 +333,7 @@ impl Queue {
                 status = Status::BUFFER_OVERFLOW;
             }
         } else if size == 0 {
-            // Sirve para esperar a que haya algo.
+            // It is used to wait until there is something.
             return (self.length > 0).then(|| Outcome::new(status, 0));
         } else {
             while data.len() < size {
@@ -350,7 +350,8 @@ impl Queue {
         Some(Outcome::read(status, data))
     }
 
-    /// Saca bytes del primer trozo y devuelve cuántos le quedan. Si se acaba, lo quita.
+    /// Takes bytes out of the first chunk and returns how many it has left. If it runs out, it
+    /// removes it.
     fn take_from_first(
         &mut self,
         size: usize,
@@ -370,7 +371,7 @@ impl Queue {
         Some(left)
     }
 
-    /// Una marca llega a su sitio cuando no queda nada delante.
+    /// A mark reaches its place when there is nothing left ahead of it.
     fn drop_marks(&mut self, ended: &mut Ended) {
         while self.entries.front().is_some_and(|entry| entry.mark) {
             self.drop_first(ended);
@@ -386,7 +387,7 @@ impl Queue {
         }
     }
 
-    /// Termina las escrituras que ya caben.
+    /// Finishes the writes that now fit.
     fn settle(&mut self, ended: &mut Ended) {
         if self.stalled == 0 {
             return;
@@ -406,13 +407,13 @@ impl Queue {
         }
     }
 
-    /// Añade algo escrito y se lo da a quien lo esté esperando.
+    /// Adds something written and gives it to whoever is waiting for it.
     fn add(&mut self, data: Vec<u8>, is_message: bool, ended: &mut Ended) {
         let size = data.len();
         self.length += size;
         let fits = self.length <= self.capacity;
         match self.entries.back_mut() {
-            // Entre bytes sueltos no hay separación: se ahorra un trozo.
+            // Between loose bytes there is no separation: a chunk is saved.
             Some(last) if !is_message && fits && !last.mark && last.waiting.is_none() => {
                 last.data.extend(data);
             }
@@ -434,7 +435,7 @@ impl Queue {
         }
     }
 
-    /// Como `add`, para quien quiere saber cuándo termina.
+    /// Like `add`, for whoever wants to know when it finishes.
     fn write(
         &mut self,
         request: Request,
@@ -445,7 +446,7 @@ impl Queue {
         let size = data.len();
         self.add(data, is_message, ended);
         match self.entries.back_mut() {
-            // Lo último, si queda algo, es lo que se acaba de escribir.
+            // The last one, if there is anything left, is what has just been written.
             Some(last) if self.length > self.capacity => {
                 last.waiting = Some(request);
                 self.stalled += 1;
@@ -455,14 +456,14 @@ impl Queue {
         }
     }
 
-    /// ¿Cabe sin tener que esperar?
+    /// Does it fit without having to wait?
     fn has_room(&self, size: usize) -> bool {
         let taken: usize = self.readers.iter().map(|reader| reader.size).sum();
         self.length + size.saturating_sub(taken) <= self.capacity
     }
 
-    /// Quita las operaciones pendientes que se elijan. Una escritura se lleva lo suyo
-    /// que no se haya leído.
+    /// Removes the chosen pending operations. A write takes with it whatever of its own has not
+    /// been read.
     fn remove(
         &mut self,
         chosen: impl Fn(&Request) -> bool,
@@ -494,7 +495,7 @@ impl Queue {
         ended
     }
 
-    /// Tira lo que hay: nadie lo va a leer.
+    /// Throws away what there is: nobody is going to read it.
     fn clear(&mut self, status: Status, ended: &mut Ended) {
         let entries = core::mem::take(&mut self.entries);
         ended.fail(
@@ -517,22 +518,22 @@ fn copy(source: &VecDeque<u8>, count: usize, target: &mut Vec<u8>) {
     target.extend_from_slice(&second[..count - from_first]);
 }
 
-/// El extremo que crea la tubería y el que la abre.
+/// The end that creates the pipe and the one that opens it.
 pub const SERVER: usize = 0;
 pub const CLIENT: usize = 1;
 
-/// Una conexión entre un servidor y un cliente.
+/// A connection between a server and a client.
 struct Connection {
     traffic: Mutex<Traffic>,
-    /// Proceso que la abrió.
+    /// Process that opened it.
     client: u64,
 }
 
 struct Traffic {
-    /// Lo que escribe cada extremo.
+    /// What each end writes.
     queues: [Queue; 2],
     open: [bool; 2],
-    /// El servidor ha echado al cliente.
+    /// The server has thrown the client out.
     cut: bool,
 }
 
@@ -548,11 +549,10 @@ impl Connection {
         }
     }
 
-    /// Un extremo se va. Lo que había escrito se puede leer; lo que le habían escrito
-    /// a él, ya no.
+    /// One end leaves. What it had written can be read; what had been written to it, no longer.
     fn close(&self, side: usize) {
         let mut ended = Ended::default();
-        // Soltar un proceso cierra lo suyo, que puede ser otra tubería: se hace después.
+        // Dropping a process closes what it owns, which may be another pipe: it is done afterwards.
         let mut forgotten = Vec::new();
         {
             let mut traffic = self.traffic.lock();
@@ -562,7 +562,7 @@ impl Connection {
             for queue in &mut traffic.queues {
                 queue.stop_reading(Status::PIPE_BROKEN, &mut ended);
             }
-            // Si el proceso ha terminado, no hay que guardarlo para avisarle.
+            // If the process has finished, it must not be kept in order to notify it.
             for entry in &mut traffic.queues[own].entries {
                 if entry
                     .waiting
@@ -580,7 +580,7 @@ impl Connection {
         ended.announce();
     }
 
-    /// El servidor corta: se pierde todo.
+    /// The server disconnects: everything is lost.
     fn cut(&self) {
         let mut ended = Ended::default();
         {
@@ -595,37 +595,37 @@ impl Connection {
     }
 }
 
-/// Lo que se puede hacer con un extremo.
+/// What can be done with an end.
 #[derive(Clone, Copy)]
 pub struct Access {
     pub reads: bool,
     pub writes: bool,
-    /// Preguntar cómo es y cambiar cómo se lee.
+    /// Query what it is like and change how it is read.
     pub looks: bool,
     pub changes: bool,
     pub asynchronous: bool,
 }
 
-/// Un extremo. Se cierra al soltarlo.
+/// An end. It is closed when dropped.
 pub struct PipeEnd {
     side: usize,
     instance: Arc<Instance>,
-    /// La del cliente. La del servidor cambia: está en `instance`.
+    /// The client's. The server's changes: it is in `instance`.
     connection: Option<Arc<Connection>>,
     access: Access,
     by_message: AtomicBool,
-    /// En vez de esperar, las operaciones terminan sin hacer nada.
+    /// Instead of waiting, operations finish without doing anything.
     no_wait: AtomicBool,
-    /// Se activa al terminar cada operación que no trae su propio suceso.
+    /// It is signaled on finishing each operation that does not bring its own event.
     done: Arc<Event>,
     pub link: Link,
 }
 
-/// Lo que se ve de una tubería sin sacarlo.
+/// What is seen of a pipe without taking it out.
 pub struct Peek {
     pub data: Vec<u8>,
     pub available: usize,
-    /// Lo que queda del primer mensaje, o cero si son bytes sueltos.
+    /// What is left of the first message, or zero if they are loose bytes.
     pub message: usize,
 }
 
@@ -652,12 +652,12 @@ impl PipeEnd {
         self.access.asynchronous
     }
 
-    /// Suceso por el que espera quien espera por el propio extremo.
+    /// Event waited on by whoever waits on the end itself.
     pub fn done(&self) -> &Arc<Event> {
         &self.done
     }
 
-    /// ¿Hay que entregar cada escritura entera, en vez de a trozos?
+    /// Must each write be delivered whole, instead of in pieces?
     pub fn wants_whole_writes(&self) -> bool {
         self.instance.has_messages() || self.no_wait.load(Relaxed)
     }
@@ -669,7 +669,8 @@ impl PipeEnd {
         }
     }
 
-    /// Hace algo con la conexión, si sigue en pie, y luego anuncia lo que haya acabado.
+    /// Does something with the connection, if it still stands, and then announces what has
+    /// finished.
     fn with_traffic<T>(
         &self,
         action: impl FnOnce(&mut Traffic, &mut Ended) -> Result<T, Status>,
@@ -725,7 +726,7 @@ impl PipeEnd {
                         return Err(Status::PIPE_CLOSING);
                     }
                     let queue = &mut traffic.queues[self.side];
-                    // Un mensaje puede estar vacío; una lista de bytes, no.
+                    // A message can be empty; a list of bytes cannot.
                     let is_nothing = data.is_empty() && !is_message;
                     if is_nothing || no_wait && !queue.has_room(data.len()) {
                         return Ok(Started::Ended(request, Outcome::new(Status::SUCCESS, 0)));
@@ -777,7 +778,7 @@ impl PipeEnd {
         }
     }
 
-    /// Hace una operación y espera a que acabe.
+    /// Performs an operation and waits for it to finish.
     pub fn run(&self, thread: &UserThread, operation: Operation) -> Result<Outcome, Status> {
         let slot = Arc::new(Slot {
             process: thread.process.id,
@@ -794,7 +795,7 @@ impl PipeEnd {
                     scheduler::block_while(slot.key(), going);
                 }
                 if waiting.is_cancelled() && !thread.is_doomed() {
-                    // Si no había acabado justo antes, su final es que se ha dejado.
+                    // If it had not finished just before, its end is that it has been abandoned.
                     self.stop(|request| request.is_from(&slot));
                 }
                 let outcome = slot.outcome.lock().take();
@@ -811,7 +812,7 @@ impl PipeEnd {
         }
     }
 
-    /// Hace una operación sin esperar: si no acaba al momento, queda pendiente.
+    /// Performs an operation without waiting: if it does not finish at once, it stays pending.
     pub fn start(
         &self,
         mut completion: Completion,
@@ -826,7 +827,7 @@ impl PipeEnd {
         }
     }
 
-    /// Lo que hay por leer, sin sacarlo.
+    /// What there is to read, without taking it out.
     pub fn peek(&self, size: usize) -> Result<Peek, Status> {
         if !self.access.reads {
             return Err(Status::ACCESS_DENIED);
@@ -858,7 +859,7 @@ impl PipeEnd {
         })
     }
 
-    /// El servidor echa al cliente.
+    /// The server throws the client out.
     pub fn disconnect(&self) -> Result<(), Status> {
         match self.side {
             SERVER => self.instance.disconnect(),
@@ -866,7 +867,7 @@ impl PipeEnd {
         }
     }
 
-    /// Un cliente echado ya no puede ni preguntar.
+    /// A client that has been thrown out cannot even query any more.
     fn check_client(&self) -> Result<(), Status> {
         match self.side {
             SERVER => Ok(()),
@@ -874,7 +875,7 @@ impl PipeEnd {
         }
     }
 
-    /// Si lee por mensajes y si no espera.
+    /// Whether it reads by messages and whether it does not wait.
     pub fn mode(&self) -> Result<(bool, bool), Status> {
         if !self.access.looks {
             return Err(Status::ACCESS_DENIED);
@@ -892,7 +893,7 @@ impl PipeEnd {
             return Err(Status::INVALID_PARAMETER);
         }
         if no_wait && !self.no_wait.load(Relaxed) && self.connection().is_ok() {
-            // Con algo a medias no se puede dejar de esperar.
+            // With something half done, it is not possible to stop waiting.
             self.with_traffic(|traffic, _| {
                 let reading = !traffic.queues[1 - self.side].readers.is_empty();
                 match reading || !traffic.queues[self.side].entries.is_empty() {
@@ -926,14 +927,14 @@ impl PipeEnd {
         Ok(information)
     }
 
-    /// Los procesos del cliente, si lo hay, y del servidor.
+    /// The processes of the client, if there is one, and of the server.
     pub fn processes(&self) -> (Option<u64>, u64) {
         let client = self.connection().ok().map(|connection| connection.client);
         (client, self.instance.process)
     }
 
-    /// Anula las operaciones pendientes de este extremo, o solo la que tenga ese
-    /// `IO_STATUS_BLOCK`. Devuelve si había alguna.
+    /// Cancels the pending operations of this end, or only the one with that `IO_STATUS_BLOCK`.
+    /// Returns whether there was any.
     pub fn cancel(&self, process: &Process, io_status: u64) -> bool {
         self.stop(|request| request.is(process.id, io_status))
     }

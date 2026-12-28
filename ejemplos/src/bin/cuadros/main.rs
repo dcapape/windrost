@@ -1,6 +1,6 @@
-//! Cuadros de abrir, guardar, color, letra y buscar (`comdlg32.dll`). Con `comparar`, los
-//! maneja desde dentro y escribe cómo contestan, para compararlo con Windows. Con el nombre
-//! de uno, lo abre para usarlo.
+//! Open, save, color, font and find dialogs (`comdlg32.dll`). With `compare`, it drives them from
+//! inside and writes how they answer, to compare them with Windows. With the name of one, it opens
+//! it for use.
 
 mod files;
 mod modern;
@@ -10,7 +10,7 @@ mod tasks;
 use std::ptr::null;
 
 pub type Handle = u64;
-/// Una función que se pone delante de la del cuadro.
+/// A function placed in front of the dialog box's own.
 pub type Hook = unsafe extern "system" fn(Handle, u32, u64, u64) -> u64;
 
 pub const INIT_DIALOG: u32 = 0x110;
@@ -81,7 +81,7 @@ unsafe extern "system" {
 }
 
 pub fn module() -> Handle {
-    // SAFETY: sin nombre, es este programa.
+    // SAFETY: without a name, it is this program.
     unsafe { GetModuleHandleW(null()) }
 }
 
@@ -89,18 +89,18 @@ pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Hasta el nulo.
+/// Up to the null.
 pub fn narrow(text: &[u16]) -> String {
     let end = text.iter().position(|&unit| unit == 0);
     String::from_utf16_lossy(&text[..end.unwrap_or(text.len())])
 }
 
 pub fn error() -> String {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     format!("{:#x}", unsafe { CommDlgExtendedError() })
 }
 
-/// Lo saca de la pantalla antes de que se vea.
+/// Moves it off the screen before it is seen.
 pub fn hide(window: Handle) {
     const NO_SIZE: u32 = 1;
     const NO_ORDER: u32 = 4;
@@ -123,19 +123,20 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments[..] {
-        ["comparar"] => {
-            // La primera: en Windows, los otros cuadros dejan COM iniciado en otro hilo.
+        ["compare"] => {
+            // This one first: on Windows, the other dialog boxes leave COM initialized in another
+            // thread.
             modern::compare(None);
             files::compare();
             others::compare();
         }
-        ["comparar", "archivos"] => files::compare(),
-        ["comparar", "otros"] => others::compare(),
-        ["comparar", "nuevos"] => modern::compare(None),
-        ["comparar", "nuevos", part] => modern::compare(Some(part)),
-        ["tareas"] => tasks::interactive(),
-        ["nuevo", ..] => modern::interactive(&arguments[1..]),
-        ["color" | "letra" | "buscar" | "reemplazar", ..] => others::interactive(arguments[0]),
+        ["compare", "files"] => files::compare(),
+        ["compare", "others"] => others::compare(),
+        ["compare", "new"] => modern::compare(None),
+        ["compare", "new", part] => modern::compare(Some(part)),
+        ["tasks"] => tasks::interactive(),
+        ["new", ..] => modern::interactive(&arguments[1..]),
+        ["color" | "font" | "find" | "replace", ..] => others::interactive(arguments[0]),
         _ => files::interactive(&arguments),
     }
 }

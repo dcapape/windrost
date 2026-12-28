@@ -1,4 +1,4 @@
-//! Lo que se puede hacer en una vista: los menús, las teclas, el portapapeles y arrastrar.
+//! What can be done in a view: the menus, the keys, the clipboard and dragging.
 
 use super::entries::{self, CAN_RENAME, Entry, attributes};
 use super::native::*;
@@ -33,25 +33,25 @@ const ASCENDING: u32 = 13;
 const DESCENDING: u32 = 14;
 const EMPTY_BIN: u32 = 15;
 const PROPERTIES: u32 = 16;
-/// Con el modo sumado.
+/// With the mode added.
 const VIEW: u32 = 0x20;
-/// Con la columna sumada.
+/// With the column added.
 const SORT: u32 = 0x30;
-/// Con la columna de los grupos sumada, y detrás, quitarlos y su orden.
+/// With the group column added, and after them, removing the groups and their order.
 const GROUP: u32 = 0x40;
 const NO_GROUPS: u32 = 0x4D;
 const GROUPS_UP: u32 = 0x4E;
 const GROUPS_DOWN: u32 = 0x4F;
-/// Cuántos números usan los menús de aquí.
+/// How many numbers the menus here use.
 pub const COUNT: u32 = 0x50;
-/// Desde aquí, los del menú de la carpeta.
+/// From here on, those of the folder's menu.
 const FOREIGN: u32 = 0x100;
 
-/// Lo que hace una tecla, con las que haya pulsadas.
+/// What a key does, with whichever others are pressed.
 pub fn of_key(key: u16) -> Option<u32> {
     const CONTROL: i32 = 0x11;
     const ALT: i32 = 0x12;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let is_down = |key: i32| unsafe { GetKeyState(key) } < 0;
     Some(match (key, is_down(CONTROL), is_down(ALT)) {
         (0x71, false, false) => RENAME,
@@ -116,7 +116,7 @@ pub unsafe fn run(this: &State, command: u32) {
     }
 }
 
-/// Las órdenes que tienen nombre para los programas.
+/// The commands that have a name for programs.
 pub fn of_verb(verb: &[u8]) -> Option<u32> {
     let known: [(&[u8], u32); 10] = [
         (b"properties", PROPERTIES),
@@ -136,7 +136,7 @@ pub fn of_verb(verb: &[u8]) -> Option<u32> {
     found.map(|&(_, command)| command)
 }
 
-/// Pide al programa que cambie de carpeta. Falso si no quiere o no sabe.
+/// Asks the program to change folder. False if it does not want to or does not know how.
 unsafe fn browse(this: &State, id: &[u8], parent: bool) -> bool {
     type Browse = unsafe extern "system" fn(u64, *const u8, u32) -> i32;
     const SAME_WINDOW: u32 = 1;
@@ -148,7 +148,7 @@ unsafe fn browse(this: &State, id: &[u8], parent: bool) -> bool {
     }
     unsafe {
         let browse = method::<Browse>(host.0, 11);
-        // Lo que se ha buscado puede ser de cualquier carpeta.
+        // What has been searched for may be from any folder.
         let (id, how) = match crate::results::inside(this.folder.0, id) {
             Some(list) => (entries::whole(list), SAME_WINDOW),
             None => (entries::whole(id), SAME_WINDOW | RELATIVE),
@@ -160,7 +160,7 @@ unsafe fn browse(this: &State, id: &[u8], parent: bool) -> bool {
     }
 }
 
-/// Abre lo elegido. Un cuadro de abrir y guardar puede querer hacerlo él.
+/// Opens the selection. An open or save box may want to do it itself.
 unsafe fn open(this: &State) {
     type Default = unsafe extern "system" fn(u64, u64) -> i32;
     let common = this.common.borrow().clone();
@@ -186,7 +186,7 @@ unsafe fn open(this: &State) {
             .collect();
         let files = chosen.iter().filter(|one| !one.is_folder);
         if files.clone().any(|one| one.path.is_none()) {
-            // Lo de un programa lo abre su menú.
+            // What belongs to a program is opened by its menu.
             run_default(this, &ids);
             return;
         }
@@ -198,7 +198,7 @@ unsafe fn open(this: &State) {
     }
 }
 
-// --- El menú de la carpeta ---
+// --- The folder's menu ---
 
 type Fill = unsafe extern "system" fn(u64, u64, u32, u32, u32, u32) -> i32;
 const MENU: u128 = interface(0x214E4);
@@ -266,17 +266,17 @@ unsafe fn run_default(this: &State, ids: &[Vec<u8>]) {
     }
 }
 
-// --- Los menús ---
+// --- The menus ---
 
 const GRAYED: u32 = 1;
 const CHECKED: u32 = 8;
 const POPUP: u32 = 0x10;
 const LINE: u32 = 0x800;
 
-/// Una línea al final, si no la hay ya.
+/// A line at the end, if there is not one already.
 fn add(menu: u64, flags: u32, id: u64, text: &str) {
     let text = terminated(&wide(text));
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) };
 }
 
@@ -298,7 +298,8 @@ unsafe fn can_paste() -> bool {
     }
 }
 
-/// Mete el menú de la carpeta entera a partir de un sitio. Devuelve cuántos números gasta.
+/// Inserts the menu of the whole folder starting at a given place. Returns how many numbers it
+/// uses.
 pub unsafe fn fill_background(this: &State, menu: u64, at: u32, first: u32) -> u32 {
     const BY_POSITION: u32 = 0x400;
     let is_on_disk = own_path(this).is_some();
@@ -390,7 +391,7 @@ pub unsafe fn fill_background(this: &State, menu: u64, at: u32, first: u32) -> u
     COUNT
 }
 
-/// El menú de lo elegido: primero lo que diga la carpeta y luego lo de aquí.
+/// The menu of the selection: first what the folder says and then what is from here.
 unsafe fn fill_items(this: &State, menu: u64, foreign: Option<&Owned>, ids: &[Vec<u8>]) {
     const RENAMES: u32 = 0x10;
     const LAST: u32 = 0x7FFF;
@@ -435,7 +436,7 @@ unsafe fn fill_items(this: &State, menu: u64, foreign: Option<&Owned>, ids: &[Ve
     }
 }
 
-/// El menú del botón derecho o de su tecla.
+/// The menu of the right button or of its key.
 pub unsafe fn context_menu(this: &State, at: u32) {
     const FROM_KEYBOARD: u32 = u32::MAX;
     const RETURN_COMMAND: u32 = 0x100;
@@ -454,7 +455,7 @@ pub unsafe fn context_menu(this: &State, at: u32) {
         if at == FROM_KEYBOARD {
             place = match this.next(-1, state::SELECTED) {
                 Some(row) => {
-                    // Con un uno delante, solo el icono.
+                    // With a leading one, only the icon.
                     let mut area = Rect {
                         left: 1,
                         ..Rect::default()
@@ -496,24 +497,24 @@ pub unsafe fn context_menu(this: &State, at: u32) {
     }
 }
 
-// --- Los archivos ---
+// --- The files ---
 
-/// Si se ve la papelera.
+/// Whether the Recycle Bin is being shown.
 pub fn is_bin(this: &State) -> bool {
-    // SAFETY: la carpeta es la de la vista.
+    // SAFETY: the folder is that of the view.
     let list = unsafe { list_of(this.folder.0) };
     list.is_some_and(|list| list == bin::ELEMENT)
 }
 
-/// La carpeta que se ve, si está en el disco.
+/// The folder being shown, if it is on the disk.
 pub fn own_path(this: &State) -> Option<Vec<u16>> {
-    // SAFETY: la carpeta es la de la vista.
+    // SAFETY: the folder is that of the view.
     let path = unsafe { entries::name(this.folder.0, &[], entries::form::PATH) }?;
     let is_on_disk = matches!(path[..], [_, COLON, ..] | [BACKSLASH, BACKSLASH, ..]);
     is_on_disk.then_some(path)
 }
 
-/// Las rutas de lo elegido, si todo está en el disco.
+/// The paths of the selection, if everything is on the disk.
 unsafe fn chosen_files(this: &State) -> Vec<Vec<u16>> {
     let entries = this.entries();
     let rows = this.selected();
@@ -521,7 +522,8 @@ unsafe fn chosen_files(this: &State) -> Vec<Vec<u16>> {
     paths.collect::<Option<Vec<_>>>().unwrap_or_default()
 }
 
-/// Lo elegido, para el portapapeles o para arrastrarlo. Lo de un programa lo da él.
+/// The selection, for the clipboard or for dragging it. What belongs to a program is provided by
+/// it.
 unsafe fn data_of(this: &State, wanted: u32) -> Option<Owned> {
     unsafe {
         let files = chosen_files(this);
@@ -580,7 +582,7 @@ unsafe fn paste(this: &State) {
         let moves = number_in(data.0).is_some_and(|wanted| wanted & effect::MOVE != 0);
         drop(data);
         if bring(this.window.get(), &files, &folder, moves) && moves {
-            // Ya no están donde dice.
+            // They are no longer where it says.
             OleSetClipboard(0);
         }
         this.cut.borrow_mut().clear();
@@ -588,12 +590,12 @@ unsafe fn paste(this: &State) {
     }
 }
 
-/// Enseña y elige lo que se acaba de traer a la carpeta.
+/// Shows and selects what has just been brought to the folder.
 pub unsafe fn show_brought(this: &State, files: &[Vec<u16>]) {
     let before = this.entries();
     unsafe { reload(this) };
     let entries = this.entries();
-    // Las copias en la misma carpeta llevan otro nombre: son lo que antes no estaba.
+    // Copies in the same folder get another name: they are what was not there before.
     let is_new = |row: &usize| before.iter().all(|old| old.id != entries[*row].id);
     let mut rows: Vec<_> = (0..entries.len()).filter(is_new).collect();
     if rows.is_empty() {
@@ -617,7 +619,7 @@ unsafe fn delete(this: &State) {
         if files.is_empty() {
             return;
         }
-        // Con Mayúsculas se borra del todo.
+        // With Shift it is deleted for good.
         let undoes = match GetKeyState(SHIFT) {
             ..0 => 0,
             _ => Operation::ALLOW_UNDO as u32,
@@ -680,7 +682,7 @@ unsafe fn create(this: &State, is_folder: bool) {
     }
 }
 
-/// Va a escribirse un nombre. Falso si no se puede cambiar.
+/// A name is about to be typed. False if it cannot be changed.
 pub unsafe fn begin_edit(this: &State, row: &Row) -> bool {
     const SET_SELECTION: u32 = 0xB1;
     const SET_TEXT: u32 = 0xC;
@@ -698,7 +700,7 @@ pub unsafe fn begin_edit(this: &State, row: &Row) -> bool {
         if name != entry.name {
             SendMessageW(edit, SET_TEXT, 0, terminated(&name).as_ptr() as u64);
         }
-        // De un archivo se marca todo menos la extensión.
+        // For a file, everything but the extension is selected.
         let end = match paths::extension_start(&name) {
             0 => name.len(),
             _ if entry.is_folder => name.len(),
@@ -721,7 +723,7 @@ pub unsafe fn rename(this: &State, row: usize, new: &[u16]) {
         match entries::rename(this.folder.0, this.window.get(), &entry.id, new) {
             Ok(id) => {
                 reload(this);
-                // Una carpeta de un programa puede no decir la lista nueva.
+                // A program's folder may not give the new list.
                 if let Some(row) = this.position(content(entries::whole(&id).as_ptr())) {
                     let how = choice::SELECT | choice::ONLY | choice::FOCUS | choice::SHOW;
                     this.choose(row, how);
@@ -734,7 +736,7 @@ pub unsafe fn rename(this: &State, row: usize, new: &[u16]) {
     }
 }
 
-/// Lleva lo elegido con el ratón, hasta que se suelta.
+/// Carries the selection with the mouse, until it is dropped.
 pub unsafe fn drag(this: &State) {
     #[link(name = "combase")]
     unsafe extern "system" {
@@ -743,7 +745,7 @@ pub unsafe fn drag(this: &State) {
     unsafe {
         if let Some(data) = data_of(this, effect::COPY | effect::MOVE) {
             let mut done = 0;
-            // Si el que lo recibe mueve los archivos, los quita él: aquí no se borra nada.
+            // If the receiver moves the files, it removes them itself: nothing is deleted here.
             DoDragDrop(
                 data.0,
                 drop::source(),

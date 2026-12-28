@@ -1,5 +1,5 @@
-//! Pruebas de IPv6 entre dos equipos de mentira, que comparten un cable que también es de
-//! mentira: la red de una máquina virtual no siempre lo tiene.
+//! IPv6 tests between two fake machines, which share a cable that is also fake: the network of a
+//! virtual machine does not always have it.
 
 use super::packet::{ETHERTYPE_LONG, ICMP6, Mac, Nic, Packet, UDP};
 use super::{Class, Entry, Family, Kind, Stack, discovery, fragments, packet};
@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use comun::nt::{Endpoint, Status, Traffic, network};
 use core::net::{IpAddr, Ipv6Addr, SocketAddr};
 
-/// Las tramas que ha enviado una tarjeta y las que le han llegado.
+/// The frames that a card has sent and those that have reached it.
 #[derive(Default)]
 struct Wire {
     sent: Vec<Vec<u8>>,
@@ -83,7 +83,7 @@ impl Computer {
     }
 }
 
-/// Lleva las tramas de cada uno a los demás. Devuelve todas.
+/// Carries the frames of each one to the others. Returns all of them.
 fn carry(computers: &mut [&mut Computer]) -> Vec<Vec<u8>> {
     let mut all = Vec::new();
     for from in 0..computers.len() {
@@ -101,7 +101,7 @@ fn carry(computers: &mut [&mut Computer]) -> Vec<Vec<u8>> {
     all
 }
 
-/// Los deja funcionar hasta que pase algo. Devuelve lo que ha pasado por el cable.
+/// Lets them run until something happens. Returns what has gone over the cable.
 fn run(
     computers: &mut [&mut Computer],
     mut is_done: impl FnMut(&mut [&mut Computer]) -> bool,
@@ -140,7 +140,7 @@ const PREFIX: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0, 0);
 const NAMES: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0, 0x53);
 const FAR: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 9, 0, 0, 0, 0, 1);
 
-/// Un mensaje de ICMP que envía el encaminador.
+/// An ICMP message sent by the router.
 fn from_router(to: Ipv6Addr, kind: u8, parts: &[&[u8]]) -> Vec<u8> {
     let message = discovery::message(ROUTER.into(), to.into(), kind, 0, parts);
     let mut frame = [&[0x33, 0x33, 0, 0, 0, 1][..], &ROUTER_MAC].concat();
@@ -154,7 +154,7 @@ fn from_router(to: Ipv6Addr, kind: u8, parts: &[&[u8]]) -> Vec<u8> {
     frame
 }
 
-/// Lo que anuncia: durante cuánto sirve, su red y a quién preguntar los nombres.
+/// What it advertises: how long it is of use, its network and whom to ask for names.
 fn advertisement(lifetime: u16) -> Vec<u8> {
     let seconds = 7200u32.to_be_bytes();
     let head = [&[64, 0][..], &lifetime.to_be_bytes(), &[0; 8]].concat();
@@ -170,14 +170,14 @@ fn advertisement(lifetime: u16) -> Vec<u8> {
     from_router(ALL, 134, &[&head, &mac, &prefix.concat(), &names])
 }
 
-/// Lo que responde un servidor de DHCPv6 a un mensaje, con una dirección o solo los nombres.
+/// What a DHCPv6 server replies to a message, with an address or only the names.
 fn from_server(asked: &[u8], kind: u8, lease: Option<(Ipv6Addr, u32)>) -> Vec<u8> {
     let option = |kind: u16, data: &[u8]| {
         let length = (data.len() as u16).to_be_bytes();
         [&kind.to_be_bytes()[..], &length, data].concat()
     };
     let mut message = [&[kind], &asked[1..4]].concat();
-    // Quién pregunta es la primera opción de lo que ha enviado.
+    // Who asks is the first option of what it has sent.
     let client = 4 + 4 + packet::u16_at(asked, 6) as usize;
     message.extend_from_slice(&asked[4..client]);
     message.extend(option(2, b"servidor"));
@@ -190,10 +190,10 @@ fn from_server(asked: &[u8], kind: u8, lease: Option<(Ipv6Addr, u32)>) -> Vec<u8
     message
 }
 
-/// Un equipo al que el encaminador le dice que pregunte a un servidor.
+/// A machine that the router tells to ask a server.
 pub fn long_dhcp() {
     const GIVEN: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 1, 0, 0, 0, 0x77, 0x77);
-    // Con una dirección, que hay que alargar enseguida, y solo los nombres.
+    // With an address, which has to be extended soon, and only the names.
     for (flags, is_managed) in [(0x80, true), (0x40, false)] {
         let mut a = Computer::new(5);
         let mut server = Computer::new(6);
@@ -219,7 +219,7 @@ pub fn long_dhcp() {
             }
             let found = all[0].stack.link.discovery.information();
             let has_address = Ipv6Addr::from(found.addresses[0].address) == GIVEN;
-            // La dirección se alarga a mitad de su plazo.
+            // The address is extended halfway through its lifetime.
             let is_long = asked.len() > 2 || !is_managed;
             Ipv6Addr::from(found.dns) == NAMES && has_address == is_managed && is_long
         });
@@ -230,7 +230,7 @@ pub fn long_dhcp() {
     }
 }
 
-/// Paquetes que se parten y se juntan, de las dos versiones.
+/// Packets that are split and joined, of both versions.
 pub fn pieces() {
     let body: Vec<u8> = (0..5000u32).map(|at| (at * 13 / 5) as u8).collect();
     let mut short = [0x45, 0, 0, 0, 0x12, 0x34, 0, 0, 64, UDP, 0, 0].to_vec();
@@ -253,7 +253,7 @@ pub fn long_addresses() {
     let (mut a, mut b) = (Computer::new(1), Computer::new(2));
     let none = Err(Status::NETWORK_UNREACHABLE);
 
-    // Al principio no se sabe. Cada uno se pone su dirección y busca un encaminador.
+    // At first nothing is known. Each one takes its address and looks for a router.
     a.stack.poll();
     assert!(a.local().is_unspecified());
     assert_eq!(a.stack.link.reaches(FAR.into()), Ok(false));
@@ -269,7 +269,7 @@ pub fn long_addresses() {
         .collect();
     assert!(kinds.contains(&135) && kinds.contains(&143), "{kinds:?}");
 
-    // Un tercero con la dirección física del primero no puede quedarse con la suya.
+    // A third one with the physical address of the first cannot take its address.
     let mut copy = Computer::new(1);
     let end = ticks() + TICKS_PER_SECOND * 3 / 2;
     run(&mut [&mut a, &mut copy], |_| ticks() >= end);
@@ -277,12 +277,12 @@ pub fn long_addresses() {
 
     talk(&mut a, &mut b);
 
-    // Sin encaminador no se sale de la red, y se sabe pronto.
+    // Without a router there is no way out of the network, and this is known soon.
     run(&mut [&mut a, &mut b], |all| {
         all[0].stack.link.reaches(FAR.into()) == none
     });
 
-    // Aparece uno: con su red se hacen una dirección cada uno, y lo de fuera pasa por él.
+    // One appears: with its network they each make an address, and outside traffic goes through it.
     for one in [&a, &b] {
         one.wire.lock().received.push_back(advertisement(1800));
     }
@@ -305,7 +305,7 @@ pub fn long_addresses() {
     assert_eq!((&frame[..6], packet.protocol), (&ROUTER_MAC[..], UDP));
     assert_eq!((packet.from, packet.to), (own.into(), FAR.into()));
 
-    // Se despide, y ya no se sale.
+    // It says goodbye, and there is no way out any more.
     for one in [&a, &b] {
         one.wire.lock().received.push_back(advertisement(0));
     }
@@ -313,7 +313,7 @@ pub fn long_addresses() {
     assert_eq!(a.stack.link.reaches(FAR.into()), none);
 }
 
-/// Ecos, UDP y TCP entre los dos.
+/// Echoes, UDP and TCP between the two.
 fn talk(a: &mut Computer, b: &mut Computer) {
     let there: IpAddr = b.local().into();
     let id = a.open(datagrams(true), 77);
@@ -332,7 +332,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
         (there, 5, network::CARD)
     );
 
-    // Un datagrama a su dirección y otro a un grupo en el que está.
+    // A datagram to its address and another to a group it is in.
     let group: IpAddr = "ff02::1234".parse::<Ipv6Addr>().unwrap().into();
     let (one, two) = (
         a.open(datagrams(false), 5000),
@@ -353,7 +353,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
         assert_eq!(from.ip(), IpAddr::from(a.local()));
     }
 
-    // Uno que no cabe en una trama se parte, y uno que no se puede partir no sale.
+    // One that does not fit in a frame is split, and one that cannot be split does not go out.
     let to = SocketAddr::new(there, 5001);
     let long: Vec<u8> = (0..60_000_u32).map(|at| (at * 7 / 3) as u8).collect();
     assert_eq!(a.stack.send(one, &long, Some(to)), Ok(Some(long.len())));
@@ -367,7 +367,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
     let too_long = Err(Status::INVALID_BUFFER_SIZE);
     assert_eq!(a.stack.send(one, &[0; 65_528], Some(to)), too_long);
 
-    // A un puerto en el que no atiende nadie, lo dicen.
+    // To a port on which nobody is listening, they say so.
     let nobody = SocketAddr::new(there, 4999);
     assert_eq!(a.stack.send(one, b"hola", Some(nobody)), Ok(Some(4)));
     run(&mut [&mut *a, &mut *b], |all| {
@@ -375,7 +375,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
         matches!(answer, Err(Status::PORT_UNREACHABLE))
     });
 
-    // Uno que ve los paquetes enteros: la petición de eco llega, y la suma la pone el sistema.
+    // One that sees whole packets: the echo request arrives, and the system sets the checksum.
     let watcher = b.open(sees(Class::Raw(ICMP6)), 0);
     let raw = a.open(sees(Class::Raw(ICMP6)), 0);
     let echo = [128, 0, 0, 0, 0, 9, 0, 1, b'e', b'c', b'o'];
@@ -393,7 +393,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
             .any(|data| data[0] == 129 && data.ends_with(b"eco"))
     });
 
-    // Donde no escucha nadie se rechaza.
+    // Where nobody is listening, it is rejected.
     let id = a.open(Kind::Idle, 5002);
     assert_eq!(a.stack.connect(id, SocketAddr::new(there, 9)), Ok(None));
     run(&mut [&mut *a, &mut *b], |all| {
@@ -401,7 +401,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
         is_open(all[0].stack.entry(id).0) == Some(Err(Status::CONNECTION_REFUSED))
     });
 
-    // Una conexión con bastantes datos. A mitad, un encaminador dice que no caben.
+    // A connection with quite a lot of data. Halfway through, a router says that they do not fit.
     const SIZE: usize = 200_000;
     let listener = b.open(Kind::Listening(4), 80);
     let id = a.open(Kind::Idle, 5003);
@@ -424,7 +424,7 @@ fn talk(a: &mut Computer, b: &mut Computer) {
         if let Some((part, _)) = accepted.and_then(|id| b.read(id, 1 << 16)) {
             received.extend(part);
         }
-        // Los que ya iban por el camino al decirlo son como antes.
+        // Those already on their way when it said so are as before.
         let was_told = is_told;
         for frame in carry(&mut [&mut *a, &mut *b]) {
             largest[was_told as usize] = largest[was_told as usize].max(frame.len());

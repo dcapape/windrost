@@ -1,7 +1,7 @@
-//! Funciones de otras DLL que se cargan la primera vez que se usan. Así, un programa de
-//! consola que solo quiere saber una carpeta no carga también las ventanas.
+//! Functions of other DLLs that are loaded the first time they are used. That way, a console
+//! program that only wants to know a folder does not also load the windows.
 //!
-//! Lo usan `combase`, `shell32` y la prueba `explorador.exe`.
+//! `combase`, `shell32` and the test `explorador.exe` use it.
 
 use core::ffi::c_char;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -12,11 +12,11 @@ unsafe extern "system" {
     fn LoadLibraryA(name: *const c_char) -> u64;
 }
 
-/// Dirección de una función, que se recuerda en `known`.
+/// Address of a function, which is remembered in `known`.
 pub fn find(known: &AtomicU64, library: &core::ffi::CStr, name: &core::ffi::CStr) -> u64 {
     let mut address = known.load(Relaxed);
     if address == 0 {
-        // SAFETY: los dos textos acaban en nulo.
+        // SAFETY: both texts end in a null.
         address = unsafe { GetProcAddress(LoadLibraryA(library.as_ptr()), name.as_ptr()) };
         assert!(address != 0, "falta una función");
         known.store(address, Relaxed);

@@ -1,4 +1,4 @@
-//! Enterarse de lo que cambia en una carpeta.
+//! Finding out what changes in a folder.
 
 use crate::file::CloseHandle;
 use crate::native::*;
@@ -8,7 +8,7 @@ use comun::nt::{IoStatus, Status, file};
 use core::cell::UnsafeCell;
 use core::ptr;
 
-/// Con `OVERLAPPED` vuelve enseguida, y con una función se la llama al acabar.
+/// With `OVERLAPPED` it returns right away, and if there is a function it is called at the end.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ReadDirectoryChangesW(
     folder: u64,
@@ -37,11 +37,11 @@ pub unsafe extern "system" fn ReadDirectoryChangesW(
     if routine != 0 && !overlapped.is_null() {
         return unsafe { with_routine(overlapped, routine, ask) };
     }
-    // Con `OVERLAPPED`, que quede pendiente es lo normal y no es un error.
+    // With `OVERLAPPED`, being left pending is normal and not an error.
     done(unsafe { transfer(folder, count, overlapped, ask) })
 }
 
-/// Que quede esperando es que ha ido bien.
+/// Being left waiting means that it went well.
 fn done(status: Status) -> Bool {
     check(match status {
         Status::PENDING => Status::SUCCESS,
@@ -49,10 +49,10 @@ fn done(status: Status) -> Bool {
     })
 }
 
-/// Donde el núcleo escribe cómo acaban estas esperas, que no le interesa a nadie.
+/// Where the kernel writes how these waits end, which is of no interest to anyone.
 struct Nowhere(UnsafeCell<IoStatus>);
 
-// SAFETY: solo lo escribe el núcleo, y no lo lee nadie.
+// SAFETY: only the kernel writes to it, and nobody reads it.
 unsafe impl Sync for Nowhere {}
 
 static NOWHERE: Nowhere = Nowhere(UnsafeCell::new(IoStatus {
@@ -64,11 +64,11 @@ fn wait_next(folder: u64, filter: u32, with_folders: Bool) -> Status {
     let with_folders = (with_folders != FALSE) as u8;
     let nothing = ptr::null_mut();
     let io = NOWHERE.0.get();
-    // SAFETY: `NOWHERE` existe siempre, y no se dan datos.
+    // SAFETY: `NOWHERE` always exists, and no data is given.
     unsafe { NtNotifyChangeDirectoryFile(folder, 0, 0, 0, io, nothing, 0, filter, with_folders) }
 }
 
-/// Devuelve un identificador que se activa cuando cambia algo.
+/// Returns a handle that is signaled when something changes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstChangeNotificationW(
     path: *const u16,
@@ -113,7 +113,7 @@ pub unsafe extern "system" fn FindFirstChangeNotificationA(
     unsafe { FindFirstChangeNotificationW(crate::text::pointer(&path), with_folders, filter) }
 }
 
-/// Espera el siguiente. Lo que se busca se dijo ya al empezar.
+/// Waits for the next one. What is being looked for was already given at the start.
 #[unsafe(no_mangle)]
 pub extern "system" fn FindNextChangeNotification(folder: u64) -> Bool {
     let status = wait_next(folder, comun::nt::notify::ALL, FALSE);

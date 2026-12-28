@@ -1,19 +1,18 @@
-//! `msftedit.dll` de mi-os: el cuadro de texto con formato, `RICHEDIT50W`. Se porta como el
-//! de Windows 10, que es contra lo que se compara con `enriquecido.exe comparar`, y se
-//! dibuja plano.
+//! The `msftedit.dll` of mi-os: the rich text box, `RICHEDIT50W`. It is ported like the Windows 10
+//! one, which is what it is compared against with `enriquecido.exe compare`, and it is drawn flat.
 //!
-//! El texto y su formato están en `document.rs`, las líneas en `layout.rs`, y el estado de
-//! cada ventana en `rich.rs`. El modelo de objetos de texto (`ITextDocument`) está en
-//! `model`. No entiende de imágenes, de objetos ni de tablas.
+//! The text and its format are in `document.rs`, the lines in `layout.rs`, and the state of each
+//! window in `rich.rs`. The text object model (`ITextDocument`) is in `model`. It understands no
+//! images, objects or tables.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
 
-// Lo común con los controles de `comctl32` y con los objetos de `combase`.
+// What is shared with the controls of `comctl32` and with the objects of `combase`.
 #[allow(dead_code)]
 #[path = "../../comctl32/src/base.rs"]
 mod base;
@@ -68,13 +67,13 @@ pub extern "system" fn inicio_msftedit(module: u64, reason: u32, _reserved: u64)
     TRUE
 }
 
-/// La clase existe en cuanto se carga la DLL.
+/// The class exists as soon as the DLL is loaded.
 fn register(module: u64) {
     const TEXT_CURSOR: u64 = 32513;
-    /// La ventana dibuja siempre en el mismo contexto de su madre.
+    /// The window always draws in the same context of its parent.
     const PARENT_CONTEXT: u32 = 0x80;
     let name = base::wide("RICHEDIT50W");
-    // SAFETY: el nombre es válido durante la llamada, y la función es de esta DLL.
+    // SAFETY: the name is valid during the call, and the function is from this DLL.
     unsafe {
         RegisterClassW(&Class {
             style: class_style::GLOBAL | class_style::DOUBLE_CLICKS | PARENT_CONTEXT,
@@ -126,7 +125,7 @@ pub unsafe extern "system" fn DllGetVersion(version: *mut Version) -> i32 {
     0
 }
 
-/// `GUID`, tal como está en memoria.
+/// `GUID`, as it is in memory.
 #[repr(C)]
 pub struct Id(u32, u16, u16, [u8; 8]);
 
@@ -146,7 +145,7 @@ pub static IID_ITextHost: Id = Id(0xC5BD_D8D0, 0xD26E, 0x11CE, HOST);
 #[unsafe(no_mangle)]
 pub static IID_ITextHost2: Id = Id(0x13E6_70F5, 0x1A5A, 0x11CF, HOST_2);
 
-// Los números que tienen en Windows.
+// The numbers they have in Windows.
 comun::numbered! {
     CreateTextServices: CreateTextServices = 4;
     RichEditANSIWndProc: RichEditANSIWndProc = 9;

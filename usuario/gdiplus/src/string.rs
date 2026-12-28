@@ -1,7 +1,7 @@
-//! Textos: partirlos en líneas, medirlos y dibujarlos.
+//! Texts: splitting them into lines, measuring them and drawing them.
 //!
-//! Las medidas son, como en Windows, las del archivo de letras multiplicadas por el tamaño,
-//! sin redondear a píxeles.
+//! The measurements are, as in Windows, those of the font file multiplied by the size, without
+//! rounding to pixels.
 
 use crate::brush::Brush;
 use crate::faces;
@@ -19,14 +19,14 @@ use core::ops::Range;
 use ttf_parser::GlyphId;
 
 struct Letter {
-    /// Dónde está en el texto del programa.
+    /// Where it is in the text of the program.
     unit: usize,
     code: u32,
     face: &'static faces::Font,
     glyph: u16,
-    /// Lo que avanza la pluma, en píxeles.
+    /// The advance of the pen, in pixels.
     advance: f32,
-    /// La sigue un «&»: va subrayada.
+    /// An "&" goes with it: it is underlined.
     is_hot: bool,
 }
 
@@ -40,7 +40,7 @@ impl Letter {
     fn new(unit: usize, code: u32, font: &Font, size: f32, tracking: f32) -> Self {
         let own = font.face;
         let (face, glyph) = match own.glyph(code) {
-            // Si la letra no lo tiene, quizá lo tenga otra.
+            // If the font does not have it, another one may.
             0 if code > SPACE => {
                 let others = faces::system().iter().map(|&face| (face, face.glyph(code)));
                 let mut found = others.filter(|&(_, glyph)| glyph != 0);
@@ -48,7 +48,7 @@ impl Letter {
             }
             glyph => (own, glyph),
         };
-        // Se estiran en unidades del archivo, sin decimales.
+        // They are stretched in units of the file, without decimals.
         let advance = face.advance(glyph) as f32 * tracking;
         let advance = match code {
             NEW_LINE | RETURN => 0.0,
@@ -71,7 +71,7 @@ impl Letter {
 
 struct Line {
     letters: Vec<Letter>,
-    /// Dónde empieza, desde la izquierda de la caja.
+    /// Where it starts, from the left of the box.
     x: f32,
     y: f32,
     width: f32,
@@ -79,15 +79,15 @@ struct Line {
 
 struct Layout {
     lines: Vec<Line>,
-    /// Lo que ocupa.
+    /// What it takes up.
     bounds: Rect,
-    /// Cuántos caracteres del texto se ven.
+    /// How many characters of the text are visible.
     fitted: usize,
     size: f32,
     height: f32,
 }
 
-/// Lee el texto. Los «&» desaparecen si el formato lo pide.
+/// Reads the text. The "&" disappear if the format asks for it.
 fn letters(text: &[u16], font: &Font, size: f32, format: &Format) -> Vec<Letter> {
     let mut letters: Vec<Letter> = Vec::with_capacity(text.len());
     let mut unit = 0;
@@ -100,7 +100,7 @@ fn letters(text: &[u16], font: &Font, size: f32, format: &Format) -> Vec<Letter>
             is_hot = true;
         } else {
             let mut letter = Letter::new(unit, c as u32, font, size, format.tracking);
-            // `HotkeyPrefixShow`; con el otro solo se quita.
+            // `HotkeyPrefixShow`; with the other one it is only removed.
             letter.is_hot = is_hot && format.hotkey == 1 && c != '&';
             is_hot = false;
             letters.push(letter);
@@ -110,7 +110,7 @@ fn letters(text: &[u16], font: &Font, size: f32, format: &Format) -> Vec<Letter>
     letters
 }
 
-/// Las tabulaciones llegan hasta la siguiente parada. Si no queda ninguna, no ocupan nada.
+/// Tabs reach the next tab stop. If there are none left, they take up nothing.
 fn place_tabs(letters: &mut [Letter], format: &Format) {
     let mut x = 0.0;
     for letter in letters {
@@ -132,7 +132,7 @@ fn place_tabs(letters: &mut [Letter], format: &Format) {
     }
 }
 
-/// Lo que mide un trozo. Los espacios del final solo cuentan si se pide.
+/// What a piece measures. The trailing spaces only count if requested.
 fn measure(letters: &[Letter], flags: i32) -> f32 {
     let kept = match flags & TRAILING_SPACES {
         0 => letters
@@ -144,7 +144,7 @@ fn measure(letters: &[Letter], flags: i32) -> f32 {
     letters[..kept].iter().map(|letter| letter.advance).sum()
 }
 
-/// Los principios y finales de las líneas, si caben `width` píxeles en cada una.
+/// The starts and ends of the lines, if `width` pixels fit in each one.
 fn split(letters: &[Letter], width: Option<f32>) -> Vec<Range<usize>> {
     let mut lines = Vec::new();
     let (mut start, mut space) = (0, None);
@@ -159,7 +159,7 @@ fn split(letters: &[Letter], width: Option<f32>) -> Vec<Range<usize>> {
             continue;
         }
         used += letter.advance;
-        /// Que una suma no dé justo lo mismo no es motivo para partir.
+        /// A sum not giving exactly the same is no reason to break.
         const SLACK: f32 = 0.01;
         let is_over = width.is_some_and(|width| used > width + SLACK);
         if is_over && !letter.is_blank() && at > start {
@@ -180,7 +180,7 @@ fn split(letters: &[Letter], width: Option<f32>) -> Vec<Range<usize>> {
     lines
 }
 
-/// Recorta una línea para que quepa, con puntos suspensivos si el formato los pide.
+/// Trims a line so that it fits, with an ellipsis if the format asks for it.
 fn trim(line: &mut Vec<Letter>, width: f32, font: &Font, size: f32, format: &Format) {
     let has_dots = matches!(format.trimming, ELLIPSIS | ELLIPSIS_WORD | ELLIPSIS_PATH);
     let is_by_word = matches!(format.trimming, TRIM_WORD | ELLIPSIS_WORD);
@@ -212,7 +212,7 @@ impl Layout {
         let size = font.pixels(density);
         let height = font.spacing() * size;
         let margin = format.margin * size;
-        // Un ancho de cero es no tener límite.
+        // A width of zero means having no limit.
         let has_limit = area.width > 0.0;
         let room = (area.width - margin * 2.0).max(0.0);
         let mut letters = letters(text, font, size, format);
@@ -220,14 +220,14 @@ impl Layout {
         let is_wrapped = has_limit && format.flags & NO_WRAP == 0;
         let ranges = split(&letters, is_wrapped.then_some(room));
 
-        // Las que caben a lo alto. Sin recorte van todas; con él, también una que asome más de
-        // la cuarta parte.
+        // Those that fit vertically. Without clipping they all go; with it, so does one that shows
+        // more than a quarter.
         let count = ranges.len();
         let is_free = area.height <= 0.0 || format.trimming == NO_TRIM;
         let visible = match is_free {
             true if area.height <= 0.0 || format.flags & LINE_LIMIT == 0 => count,
             _ if format.flags & LINE_LIMIT != 0 => {
-                /// Para que lo que mide justo una línea quepa.
+                /// So that what measures exactly one line fits.
                 const SLACK: f32 = 0.01;
                 ((area.height + SLACK) / height) as usize
             }
@@ -243,7 +243,7 @@ impl Layout {
             let is_cut = is_wrapped && index + 1 == visible && visible < count;
             let is_wide = has_limit && !is_wrapped && measure(&line, format.flags) > room;
             if format.trimming != NO_TRIM && (is_cut || is_wide) {
-                // En la última línea se aprovecha el sitio con la palabra que ya no cabe.
+                // In the last line the space is used with the word that no longer fits.
                 if is_cut {
                     line.extend(left.by_ref().take_while(|letter| letter.code != NEW_LINE));
                 }
@@ -272,7 +272,7 @@ impl Layout {
             });
         }
 
-        // El tamaño lleva además un poco de aire por debajo, cuando hay márgenes.
+        // The size also includes a little air underneath, when there are margins.
         let below = if format.margin > 0.0 { size / 8.0 } else { 0.0 };
         let widest = lines.iter().map(|line| line.width).fold(0.0, f32::max);
         let mut whole = (0.0, 0.0);
@@ -312,12 +312,12 @@ impl Layout {
         }
     }
 
-    /// Lo que ocupan unos caracteres. GDI+ lo dice en píxeles enteros, con cada letra
-    /// redondeada por su lado.
+    /// What some characters take up. GDI+ gives it in whole pixels, with each letter rounded
+    /// separately.
     fn region(&self, [first, count]: [i32; 2], area: Rect, format: &Format) -> Region {
         let first = first.max(0) as usize;
         let range = match count {
-            // Desde ahí hasta el final.
+            // From there to the end.
             ..0 => first..usize::MAX,
             _ => first..first + count as usize,
         };
@@ -349,8 +349,8 @@ impl Layout {
         }
     }
 
-    /// Dónde empieza una línea y lo que avanza cada letra, ajustado todo a los píxeles. Solo
-    /// cuentan las primeras `kept`.
+    /// Where a line starts and the advance of each letter, all adjusted to the pixels. Only the
+    /// first `kept` count.
     fn fit(&self, line: &Line, kept: usize, format: &Format) -> (i32, Vec<i32>) {
         let size = round(self.size).max(1) as f32;
         let advance = |letter: &Letter| match letter.code {
@@ -362,7 +362,7 @@ impl Layout {
             }
         };
         let mut advances: Vec<i32> = line.letters.iter().map(advance).collect();
-        // Lo que el redondeo tenga de más se quita de los espacios.
+        // What rounding has in excess is taken from the spaces.
         let whole: i32 = advances[..kept].iter().sum();
         let extra = (whole - libm::ceilf(line.width) as i32).max(0) as usize;
         let spaces = line.letters[..kept].iter().zip(&mut advances);
@@ -382,8 +382,8 @@ impl Layout {
         for line in &self.lines {
             let baseline = line.y + ascent;
             let mut view = graphics.view();
-            // La línea sobre la que se apoyan las letras cae en un píxel entero, para que no
-            // salgan borrosas.
+            // The line the letters rest on falls on a whole pixel, so that they do not come out
+            // blurry.
             let [a, b, c, d, _, _] = view.0;
             let is_fitted = graphics.is_text_fitted() && b == 0.0 && c == 0.0;
             if is_fitted {
@@ -392,7 +392,7 @@ impl Layout {
             }
             let mut x = line.x;
             let mut advances: Vec<f32> = line.letters.iter().map(|letter| letter.advance).collect();
-            // Y sin ampliar nada, cada letra empieza también en un píxel entero.
+            // And when nothing is enlarged, each letter also starts on a whole pixel.
             if is_fitted && a == 1.0 && d == 1.0 {
                 let last = line.letters.iter().rposition(|letter| !letter.is_blank());
                 let (start, fitted) = self.fit(line, last.map_or(0, |last| last + 1), format);
@@ -403,7 +403,7 @@ impl Layout {
             let mut marks = Path::new(WINDING);
             for (letter, advance) in line.letters.iter().zip(advances) {
                 let scale = self.size / letter.face.units();
-                // Los contornos se juntan mientras no cambie el archivo de letras.
+                // The outlines are joined as long as the font file does not change.
                 let is_same = |face: &faces::Font| core::ptr::eq(face, letter.face);
                 if !run.as_ref().is_some_and(|(face, _)| is_same(face)) {
                     if let Some((_, outline)) = run.take() {
@@ -419,7 +419,7 @@ impl Layout {
                     };
                     add(x);
                     if font.is_bold {
-                        /// Lo que se ensancha una negrita fingida.
+                        /// How much a faked bold is widened.
                         const EXTRA: f32 = 1.0 / 24.0;
                         add(x + self.size * EXTRA);
                     }
@@ -445,9 +445,9 @@ impl Layout {
 }
 
 impl Graphics {
-    /// Las letras se ajustan a los píxeles, salvo que el programa pida lo contrario.
+    /// The letters are adjusted to the pixels, unless the program asks otherwise.
     fn is_text_fitted(&self) -> bool {
-        /// `SingleBitPerPixel` y `AntiAlias`.
+        /// `SingleBitPerPixel` and `AntiAlias`.
         const NOT_FITTED: [i32; 2] = [2, 4];
         !NOT_FITTED.contains(&self.state.hint)
     }
@@ -474,14 +474,14 @@ impl Graphics {
                 }
                 state.clip.clip(y, area.left, &mut mask);
                 let color = |x: usize| brush.color(area.left + x as i32, y);
-                // SAFETY: la fila está dentro de `area`.
+                // SAFETY: the row is inside `area`.
                 unsafe { surface.paint(area.left, y, &mask, state.mode, color) };
             }
         })
     }
 }
 
-/// El texto que da un programa: con su longitud, o con -1 si acaba en cero.
+/// The text given by a program: with its length, or with -1 if it ends in a zero.
 unsafe fn units<'a>(text: *const u16, length: i32) -> Result<&'a [u16]> {
     if text.is_null() {
         return Err(Failure::InvalidParameter);
@@ -492,13 +492,13 @@ unsafe fn units<'a>(text: *const u16, length: i32) -> Result<&'a [u16]> {
         length as usize
     };
     let ends = |&at: &usize| unsafe { *text.add(at) } == 0;
-    // También se para en un cero que haya antes.
+    // It also stops at an earlier zero.
     let length = (0..most).find(ends).unwrap_or(most);
     Ok(unsafe { core::slice::from_raw_parts(text, length) })
 }
 
-/// El que vale si el programa no da ninguno. Se diferencia del normal en que no parte palabras
-/// para llenar la última línea.
+/// The one used if the program gives none. It differs from the normal one in that it does not split
+/// words to fill the last line.
 static USUAL: Format = {
     let mut format = Format::new(0, 0);
     format.trimming = TRIM_WORD;

@@ -1,5 +1,5 @@
-//! Volumen FAT32 con nombres largos, según la especificación de Microsoft
-//! («FAT: General Overview of On-Disk Format»).
+//! FAT32 volume with long names, according to Microsoft's specification ("FAT: General Overview of
+//! On-Disk Format").
 
 use super::ata::{Disk, SECTOR};
 use super::journal::{self, Journal, Tables};
@@ -16,11 +16,11 @@ pub const READ_ONLY: u8 = 0x01;
 const VOLUME_LABEL: u8 = 0x08;
 pub const DIRECTORY: u8 = 0x10;
 pub const ARCHIVE: u8 = 0x20;
-/// Un enlace: su contenido dice a dónde lleva. FAT no los tiene; es un bit que no usa, y otro
-/// sistema vería un archivo corriente.
+/// A link: its content says where it leads. FAT does not have them; it is a bit it does not use,
+/// and another system would see an ordinary file.
 pub const LINK: u8 = 0x40;
-/// El enlace es a una carpeta. Es el otro bit que FAT no usa, y también se guarda como un
-/// archivo: así, quien no lo entienda no entra en él.
+/// The link is to a folder. It is the other bit FAT does not use, and it is also saved as a file:
+/// this way, whoever does not understand it does not enter it.
 pub const FOLDER_LINK: u8 = 0x80;
 const LONG_NAME: u8 = 0x0F;
 
@@ -28,23 +28,23 @@ const ENTRY: usize = 32;
 const DELETED: u8 = 0xE5;
 const END_OF_CHAIN: u32 = 0x0FFF_FFFF;
 const FIRST_CLUSTER: u32 = 2;
-/// Con menos grupos, el formato dice que el volumen es FAT12 o FAT16.
+/// With fewer clusters, the format says the volume is FAT12 or FAT16.
 const MIN_CLUSTERS: u32 = 65_525;
-/// Caracteres de un nombre largo que caben en cada entrada.
+/// Characters of a long name that fit in each entry.
 const LONG_CHARS: usize = 13;
-/// Dónde van esos caracteres dentro de la entrada.
+/// Where those characters go inside the entry.
 const LONG_OFFSETS: [usize; LONG_CHARS] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
 const MAX_NAME: usize = 255;
-/// Grupos a partir de los que se cuenta el espacio libre antes de reservar.
+/// Clusters from which free space is counted before allocating.
 const COUNT_FIRST: usize = 2048;
 const MAX_DIRECTORY: usize = 65_536 * ENTRY;
-/// Grupos que se sueltan antes de mirar si conviene guardar.
+/// Clusters that are freed before checking whether it is worth saving.
 const FREE_STEP: usize = 256;
-/// Quién le dio formato: va en el sector de arranque.
+/// Who formatted it: it goes in the boot sector.
 const MAKER: &[u8; 8] = b"MI-OS   ";
 
-/// Dónde está la entrada de un archivo: el primer grupo de su carpeta y la
-/// posición. Lo identifica mientras exista.
+/// Where a file's entry is: the first cluster of its folder and the position. It identifies it as
+/// long as it exists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Location {
     directory: u32,
@@ -65,9 +65,9 @@ pub struct Entry {
     pub created: i64,
     pub modified: i64,
     pub location: Location,
-    /// Primer grupo de datos; cero si está vacío.
+    /// First data cluster; zero if it is empty.
     first: u32,
-    /// Entradas de nombre largo que lo preceden.
+    /// Long name entries that precede it.
     long_entries: u32,
 }
 
@@ -80,12 +80,12 @@ impl Entry {
         self.attributes & LINK != 0
     }
 
-    /// ¿Lo ven los programas como una carpeta? También los enlaces a ellas.
+    /// Do programs see it as a folder? Links to folders too.
     pub fn is_folder(&self) -> bool {
         self.attributes & (DIRECTORY | FOLDER_LINK) != 0
     }
 
-    /// Lo que tendría dentro un enlace a una carpeta, si se mira como una.
+    /// What a link to a folder would have inside, if looked at as one.
     pub fn dots(&self) -> Vec<Self> {
         let dot = |name: &str| Self {
             name: name.into(),
@@ -95,24 +95,24 @@ impl Entry {
         [".", ".."].map(dot).into()
     }
 
-    /// Lo que se dice que ocupa: de un enlace, nada.
+    /// The size it is said to have: for a link, nothing.
     pub fn length(&self) -> u32 {
         if self.is_link() { 0 } else { self.size }
     }
 }
 
-/// Trozo contiguo de un archivo en el disco.
+/// Contiguous piece of a file on the disk.
 struct Segment {
     sector: u32,
-    /// Bytes que se saltan al principio del primer sector.
+    /// Bytes skipped at the beginning of the first sector.
     skip: usize,
     length: usize,
 }
 
-/// Todos los grupos de un archivo.
+/// All the clusters of a file.
 struct Chain {
     clusters: Arc<Vec<u32>>,
-    /// El menor y el mayor.
+    /// The lowest and the highest.
     limits: (u32, u32),
 }
 
@@ -127,7 +127,7 @@ impl Chain {
     }
 
     fn has(&self, cluster: u32) -> bool {
-        // Al alargar o borrar un archivo, es el último.
+        // When extending or deleting a file, it is the last one.
         self.clusters.last() == Some(&cluster)
             || (self.limits.0..=self.limits.1).contains(&cluster)
                 && self.clusters.contains(&cluster)
@@ -141,18 +141,18 @@ pub struct Volume {
     data_start: u32,
     cluster_count: u32,
     root: u32,
-    /// Último sector leído de la tabla, y su número.
+    /// Last sector read from the table, and its number.
     fat_cache: (u32, [u8; SECTOR]),
-    /// La caché tiene cambios que aún no están en el disco.
+    /// The cache has changes that are not yet on the disk.
     fat_dirty: bool,
-    /// Los grupos de los últimos archivos que se han usado; el último, al final. Sin esto, cada
-    /// lectura pequeña recorrería la tabla desde el principio. Son varios porque un programa
-    /// que arranca lee a la vez de todas sus DLL.
+    /// The clusters of the last files used; the latest, at the end. Without this, each small read
+    /// would walk the table from the beginning. There are several because a program starting up
+    /// reads from all its DLLs at once.
     chains: Vec<Chain>,
-    /// Por dónde empezar a buscar grupos libres.
+    /// Where to start looking for free clusters.
     next_free: u32,
-    /// Grupos que se han soltado y aún no se ha guardado: principio y final de cada
-    /// tramo. No se pueden volver a usar, porque un corte se los devolvería a su dueño.
+    /// Clusters that have been freed and not yet saved: beginning and end of each run. They cannot
+    /// be reused, because a power cut would return them to their owner.
     released: BTreeMap<u32, u32>,
 }
 
@@ -201,13 +201,13 @@ fn is_valid_name(name: &str) -> bool {
         && !name.chars().any(|c| c < ' ' || r#"<>:"/\|?*"#.contains(c))
 }
 
-/// Compara sin distinguir mayúsculas, como Windows.
+/// Compares ignoring case, like Windows.
 fn same_name(a: &str, b: &str) -> bool {
     let upper = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
     a.eq_ignore_ascii_case(b) || upper(a) == upper(b)
 }
 
-/// Suma que une un nombre largo con su entrada corta.
+/// Checksum that ties a long name to its short entry.
 fn short_checksum(short: &[u8]) -> u8 {
     short[..11]
         .iter()
@@ -218,7 +218,7 @@ fn is_short_char(c: u8) -> bool {
     c.is_ascii_uppercase() || c.is_ascii_digit() || b"$%'-_@~`!(){}^#&".contains(&c)
 }
 
-/// Nombre 8.3 exacto, si el nombre ya tiene esa forma.
+/// Exact 8.3 name, if the name already has that form.
 fn exact_short_name(name: &str) -> Option<[u8; 11]> {
     let (base, extension) = name.split_once('.').unwrap_or((name, ""));
     let fits = |part: &str, max| part.len() <= max && part.bytes().all(is_short_char);
@@ -234,7 +234,7 @@ fn exact_short_name(name: &str) -> Option<[u8; 11]> {
     Some(short)
 }
 
-/// Nombre 8.3 inventado (`NOMBRE~1.EXT`) que no esté en uso.
+/// Made-up 8.3 name (`NOMBRE~1.EXT`) that is not in use.
 fn make_short_name(name: &str, used: &[[u8; 11]]) -> Result<[u8; 11]> {
     let clean = |part: &str, max| -> Vec<u8> {
         part.chars()
@@ -274,7 +274,7 @@ fn decode_short_name(raw: &[u8]) -> String {
             .collect()
     };
     let (mut base, mut extension) = (part(&raw[..8]), part(&raw[8..11]));
-    // Windows marca aquí los nombres cortos escritos en minúsculas.
+    // Windows marks here the short names written in lowercase.
     if raw[12] & 0x08 != 0 {
         base.make_ascii_lowercase();
     }
@@ -289,7 +289,7 @@ fn decode_short_name(raw: &[u8]) -> String {
 }
 
 impl Volume {
-    /// Abre el volumen del disco. Si el disco está en blanco, le da formato.
+    /// Opens the disk's volume. If the disk is blank, it formats it.
     pub fn mount(mut disk: Disk) -> Result<Self> {
         let mut sector = [0; SECTOR];
         disk.read(0, &mut sector)?;
@@ -300,7 +300,7 @@ impl Volume {
         if sector[510..] != [0x55, 0xAA] {
             return Err(Status::FILE_CORRUPT);
         }
-        // Primera partición FAT32 de la tabla.
+        // First FAT32 partition of the table.
         let start = (0..4)
             .map(|i| &sector[446 + 16 * i..][..16])
             .find(|partition| matches!(partition[4], 0x0B | 0x0C))
@@ -341,7 +341,7 @@ impl Volume {
             sectors: fat_sectors,
             count: fat_count,
         };
-        // En un disco de otro, delante de la partición puede haber algo suyo.
+        // On someone else's disk, there may be something of theirs before the partition.
         let own = boot[3..11] == *MAKER && start >= journal::RESERVED;
         let mut volume = Self {
             journal: Journal::open(disk, tables, own)?,
@@ -361,7 +361,7 @@ impl Volume {
         Ok(volume)
     }
 
-    /// Guarda todos los cambios de una vez. Cuando vuelve, ya no se pierden.
+    /// Saves all the changes at once. When it returns, they can no longer be lost.
     pub fn flush(&mut self) -> Result {
         self.sync_fat();
         self.journal.commit()?;
@@ -369,7 +369,7 @@ impl Volume {
         Ok(())
     }
 
-    /// Guarda lo que haya cambiado desde la última vez. Hay que llamarla cada poco.
+    /// Saves whatever has changed since the last time. It has to be called every so often.
     pub fn tick(&mut self) -> Result {
         self.sync_fat();
         self.journal.tick()?;
@@ -377,14 +377,14 @@ impl Volume {
         Ok(())
     }
 
-    /// Guarda todo y deja el disco como lo espera cualquier otro sistema.
+    /// Saves everything and leaves the disk as any other system expects it.
     pub fn finish(&mut self) -> Result {
         self.flush()?;
         self.journal.finish()
     }
 
-    /// Guarda si se han juntado muchos cambios. Solo entre una operación y otra, o en un
-    /// punto en el que un corte no dejaría nada a medias.
+    /// Saves if many changes have accumulated. Only between one operation and another, or at a
+    /// point where a power cut would leave nothing half done.
     fn flush_if_many(&mut self) -> Result {
         if self.journal.has_many() {
             self.flush()?;
@@ -392,8 +392,7 @@ impl Volume {
         Ok(())
     }
 
-    /// Hace una operación y, si no encuentra sitio pero guardando se consigue más, la
-    /// repite.
+    /// Performs an operation and, if it finds no room but saving yields more, repeats it.
     fn with_room<T>(&mut self, mut action: impl FnMut(&mut Self) -> Result<T>) -> Result<T> {
         let result = action(self);
         if matches!(result, Err(Status::DISK_FULL)) && !self.released.is_empty() {
@@ -403,13 +402,13 @@ impl Volume {
         result
     }
 
-    /// Deja de usar el volumen y devuelve el disco.
+    /// Stops using the volume and returns the disk.
     pub fn unmount(mut self) -> Result<Disk> {
         self.finish()?;
         Ok(self.journal.into_disk())
     }
 
-    /// Grupos que tiene y sectores de cada uno.
+    /// Clusters it has and sectors in each.
     pub fn geometry(&self) -> (u32, u32) {
         (self.cluster_count, self.sectors_per_cluster)
     }
@@ -418,7 +417,7 @@ impl Volume {
         self.cluster_count as u64 * self.cluster_size() as u64
     }
 
-    /// La carpeta raíz no tiene entrada en ninguna otra.
+    /// The root folder has no entry in any other.
     pub fn root(&self) -> Entry {
         Entry {
             name: String::new(),
@@ -447,7 +446,7 @@ impl Volume {
         self.data_start + (cluster - FIRST_CLUSTER) * self.sectors_per_cluster
     }
 
-    // --- Tabla de grupos ---
+    // --- Cluster table ---
 
     fn check_cluster(&self, cluster: u32) -> Result<u32> {
         let valid = FIRST_CLUSTER..FIRST_CLUSTER + self.cluster_count;
@@ -458,13 +457,13 @@ impl Volume {
         }
     }
 
-    /// Trae a la caché el sector de la tabla que describe un grupo y devuelve la
-    /// posición de su entrada.
+    /// Brings into the cache the sector of the table that describes a cluster and returns the
+    /// position of its entry.
     fn load_fat(&mut self, cluster: u32) -> Result<usize> {
         let sector = self.fat_start + cluster / (SECTOR as u32 / 4);
         if self.fat_cache.0 != sector {
             self.sync_fat();
-            // Mientras se lee, la caché no vale para ningún sector.
+            // While it is being read, the cache is not valid for any sector.
             self.fat_cache.0 = 0;
             self.journal.read(sector, &mut self.fat_cache.1)?;
             self.fat_cache.0 = sector;
@@ -479,18 +478,18 @@ impl Volume {
 
     fn set_fat(&mut self, cluster: u32, value: u32) -> Result {
         let at = self.load_fat(cluster)?;
-        // Los cuatro bits altos están reservados y hay que conservarlos.
+        // The four high bits are reserved and must be preserved.
         let old = u32_at(&self.fat_cache.1, at);
         put32(&mut self.fat_cache.1, at, old & 0xF000_0000 | value);
         self.fat_dirty = true;
-        // Uno libre no es de ningún archivo.
+        // A free one does not belong to any file.
         if old & 0x0FFF_FFFF != 0 {
             self.chains.retain(|chain| !chain.has(cluster));
         }
         Ok(())
     }
 
-    /// Pasa los cambios de la caché a los que hay que guardar.
+    /// Passes the changes in the cache to those that have to be saved.
     fn sync_fat(&mut self) {
         if self.fat_dirty {
             self.journal.change(self.fat_cache.0, &self.fat_cache.1);
@@ -498,7 +497,7 @@ impl Volume {
         }
     }
 
-    /// Grupo siguiente de un archivo, o `None` si es el último.
+    /// Next cluster of a file, or `None` if it is the last one.
     fn next(&mut self, cluster: u32) -> Result<Option<u32>> {
         match self.fat(cluster)? {
             0x0FFF_FFF8.. => Ok(None),
@@ -506,7 +505,7 @@ impl Volume {
         }
     }
 
-    /// Todos los grupos de un archivo.
+    /// All the clusters of a file.
     fn chain(&mut self, first: u32) -> Result<Vec<u32>> {
         let mut clusters = Vec::new();
         let mut current = match first {
@@ -514,7 +513,7 @@ impl Volume {
             first => Some(self.check_cluster(first)?),
         };
         while let Some(cluster) = current {
-            // Si hay más que en el volumen, la cadena se muerde la cola.
+            // If there are more than in the volume, the chain loops back on itself.
             if clusters.len() >= self.cluster_count as usize {
                 return Err(Status::FILE_CORRUPT);
             }
@@ -524,7 +523,7 @@ impl Volume {
         Ok(clusters)
     }
 
-    /// Lo mismo, sin volver a recorrerla si es de los últimos que se han usado.
+    /// The same, without walking it again if it is one of the last ones used.
     fn known_chain(&mut self, first: u32) -> Result<Arc<Vec<u32>>> {
         let mut chains = self.chains.iter();
         if let Some(at) = chains.rposition(|chain| chain.clusters.first() == Some(&first)) {
@@ -536,10 +535,10 @@ impl Volume {
         Ok(clusters)
     }
 
-    /// Recuerda los grupos de un archivo, y olvida los que llevan más tiempo sin usarse.
+    /// Remembers a file's clusters, and forgets those that have gone unused the longest.
     fn remember(&mut self, clusters: &Arc<Vec<u32>>) {
         const FILES: usize = 32;
-        /// Entre todos, salvo que el último ya tenga más: es 1 MB.
+        /// Among all of them, unless the last one already has more: it is 1 MB.
         const CLUSTERS: usize = 256 << 10;
         let Some(first) = clusters.first() else {
             return;
@@ -556,7 +555,7 @@ impl Volume {
         self.chains.drain(..self.chains.len() - kept);
     }
 
-    /// Reserva un grupo y lo engancha detrás de `previous`.
+    /// Allocates a cluster and links it after `previous`.
     fn allocate(&mut self, previous: Option<u32>) -> Result<u32> {
         for i in 0..self.cluster_count {
             let offset = (self.next_free - FIRST_CLUSTER + i) % self.cluster_count;
@@ -597,8 +596,8 @@ impl Volume {
         Ok(())
     }
 
-    /// Libera los grupos de algo que ya no está en ninguna carpeta. Si son muchos se
-    /// guarda por el camino, y un corte solo dejaría ocupados los que falten.
+    /// Frees the clusters of something that is no longer in any folder. If there are many, it saves
+    /// along the way, and a power cut would only leave the remaining ones in use.
     fn free_chain(&mut self, first: u32) -> Result {
         let mut chain = self.chain(first)?;
         while !chain.is_empty() {
@@ -608,7 +607,7 @@ impl Volume {
         Ok(())
     }
 
-    /// Libera unos cuantos de los últimos grupos, sin pasar de `keep`.
+    /// Frees a few of the last clusters, without going past `keep`.
     fn free_last(&mut self, chain: &mut Vec<u32>, keep: usize) -> Result {
         let end = keep.max(chain.len().saturating_sub(FREE_STEP));
         for cluster in chain.drain(end..) {
@@ -620,7 +619,7 @@ impl Volume {
         }
     }
 
-    /// Grupos libres; recorre toda la tabla.
+    /// Free clusters; walks the whole table.
     pub fn free_clusters(&mut self) -> Result<u32> {
         let mut free = 0;
         for cluster in FIRST_CLUSTER..FIRST_CLUSTER + self.cluster_count {
@@ -629,9 +628,9 @@ impl Volume {
         Ok(free)
     }
 
-    // --- Contenido de los archivos ---
+    // --- File contents ---
 
-    /// Traduce un rango de un archivo a trozos contiguos del disco.
+    /// Translates a range of a file into contiguous pieces of the disk.
     fn segments(&self, chain: &[u32], offset: usize, length: usize) -> Result<Vec<Segment>> {
         let cluster_size = self.cluster_size();
         let mut segments: Vec<Segment> = Vec::new();
@@ -670,8 +669,8 @@ impl Volume {
     }
 
     fn read_segment(&mut self, segment: &Segment, part: &mut [u8]) -> Result {
-        /// Lo que se puede leer de más para no pedir los bordes aparte: cada orden al disco
-        /// cuesta casi lo mismo, mueva un sector o cien.
+        /// How much extra can be read so as not to request the edges separately: each command to
+        /// the disk costs almost the same, whether it moves one sector or a hundred.
         const TOGETHER: usize = 256 << 10;
         let end = segment.skip + part.len();
         let aligned = segment.skip == 0 && end.is_multiple_of(SECTOR);
@@ -731,7 +730,7 @@ impl Volume {
         Ok(())
     }
 
-    /// Como `write_range`, para el contenido de las carpetas: se guarda con lo demás.
+    /// Like `write_range`, for the contents of folders: it is saved with everything else.
     fn change_range(&mut self, chain: &[u32], offset: usize, mut data: &[u8]) -> Result {
         for segment in self.segments(chain, offset, data.len())? {
             let (mut number, mut skip) = (segment.sector, segment.skip);
@@ -749,7 +748,7 @@ impl Volume {
         Ok(())
     }
 
-    /// Lee desde `offset` y devuelve cuántos bytes había.
+    /// Reads from `offset` and returns how many bytes there were.
     pub fn read(&mut self, entry: &Entry, offset: u64, buffer: &mut [u8]) -> Result<usize> {
         let available = (entry.size as u64).saturating_sub(offset);
         let count = available.min(buffer.len() as u64) as usize;
@@ -760,7 +759,7 @@ impl Volume {
         Ok(count)
     }
 
-    /// Escribe en `offset`, alargando el archivo si hace falta.
+    /// Writes at `offset`, extending the file if needed.
     pub fn write(&mut self, entry: &mut Entry, offset: u64, data: &[u8]) -> Result {
         let end = offset
             .checked_add(data.len() as u64)
@@ -777,20 +776,21 @@ impl Volume {
         self.update(entry)
     }
 
-    /// Cambia el tamaño. Lo que crezca queda a cero.
+    /// Changes the size. Whatever grows is set to zero.
     pub fn set_size(&mut self, entry: &mut Entry, size: u64) -> Result {
         self.with_room(|volume| volume.resize(entry, size, size))?;
         self.flush_if_many()
     }
 
-    /// Al crecer, llena de ceros solo hasta `zero_until`, que es desde donde quien llama
-    /// va a escribir.
+    /// On growing, it fills with zeros only up to `zero_until`, which is where the caller is going
+    /// to write from.
     fn resize(&mut self, entry: &mut Entry, size: u64, zero_until: u64) -> Result {
         let new_size = u32::try_from(size).map_err(|_| Status::DISK_FULL)?;
         let mut chain = Arc::unwrap_or_clone(self.known_chain(entry.first)?);
         let old_clusters = chain.len();
         let wanted = (new_size as usize).div_ceil(self.cluster_size());
-        // Para lo grande se mira antes si cabe: reservar cuesta mucho más que contar.
+        // For large sizes, whether it fits is checked first: allocating costs much more than
+        // counting.
         let growth = wanted.saturating_sub(old_clusters);
         if growth > COUNT_FIRST && growth > self.free_clusters()? as usize {
             return Err(Status::DISK_FULL);
@@ -799,13 +799,13 @@ impl Volume {
             match self.allocate(chain.last().copied()) {
                 Ok(cluster) => chain.push(cluster),
                 Err(error) => {
-                    // Si no cabe, se queda como estaba.
+                    // If it does not fit, it stays as it was.
                     self.cut_chain(entry, &mut chain, old_clusters)?;
                     return Err(error);
                 }
             }
             if self.journal.has_many() {
-                // Tras un corte le sobrarían grupos, pero no se perderían.
+                // After a power cut it would have extra clusters, but they would not be lost.
                 entry.first = chain[0];
                 self.store(entry)?;
                 self.flush()?;
@@ -829,8 +829,8 @@ impl Volume {
         self.store(entry)
     }
 
-    /// Libera los grupos de un archivo a partir de `keep`, de atrás adelante: si hay que
-    /// guardar por el camino, el archivo solo es más corto.
+    /// Frees a file's clusters from `keep` on, from back to front: if it has to save along the way,
+    /// the file is merely shorter.
     fn cut_chain(&mut self, entry: &mut Entry, chain: &mut Vec<u32>, keep: usize) -> Result {
         while chain.len() > keep {
             self.free_last(chain, keep)?;
@@ -856,11 +856,11 @@ impl Volume {
         Ok((chain, data))
     }
 
-    /// Contenido de una carpeta, con `.` y `..` si los tiene.
+    /// Contents of a folder, with `.` and `..` if it has them.
     pub fn list(&mut self, directory: &Entry) -> Result<Vec<Entry>> {
         let (_, data) = self.read_directory(directory.first)?;
         let mut entries = Vec::new();
-        // Nombre largo que se está reuniendo, de la última parte a la primera.
+        // Long name being gathered, from the last part to the first.
         let mut long: Vec<u16> = Vec::new();
         let (mut expected, mut checksum, mut count) = (0, 0, 0);
         for (index, raw) in data.as_chunks::<ENTRY>().0.iter().enumerate() {
@@ -886,7 +886,7 @@ impl Volume {
                 let part = LONG_OFFSETS.map(|at| u16_at(raw, at));
                 long.splice(0..0, part);
                 expected -= 1;
-                // Cero indica que solo falta la entrada corta.
+                // Zero indicates that only the short entry is missing.
                 continue;
             }
             let complete = !long.is_empty() && expected == 0 && short_checksum(raw) == checksum;
@@ -925,7 +925,7 @@ impl Volume {
             .find(|entry| same_name(&entry.name, name)))
     }
 
-    /// Crea un archivo o una carpeta. El nombre no debe existir ya.
+    /// Creates a file or a folder. The name must not already exist.
     pub fn create(&mut self, parent: &Entry, name: &str, attributes: u8) -> Result<Entry> {
         let entry = self.with_room(|volume| volume.add(parent, name, attributes))?;
         self.flush_if_many()?;
@@ -960,9 +960,9 @@ impl Volume {
         result
     }
 
-    /// Las dos primeras entradas de una carpeta: ella misma y la superior.
+    /// The first two entries of a folder: itself and its parent.
     fn dots(entry: &Entry, parent: &Entry) -> [u8; ENTRY * 2] {
-        // Para «..», la carpeta raíz se indica con un cero.
+        // For "..", the root folder is indicated with a zero.
         let parent_cluster = if Self::is_root(parent) {
             0
         } else {
@@ -985,9 +985,9 @@ impl Volume {
         dots
     }
 
-    /// Cambia un archivo de nombre o de carpeta. El nombre nuevo no debe existir,
-    /// salvo que sea el suyo con otras mayúsculas o el de `replaced`, que se borra. Tras
-    /// un corte está el de antes o el nuevo, enteros: nunca ninguno.
+    /// Renames a file or moves it to another folder. The new name must not exist, unless it is its
+    /// own with different case or that of `replaced`, which is deleted. After a power cut either
+    /// the old or the new one is there, whole: never neither.
     pub fn rename(
         &mut self,
         entry: &Entry,
@@ -1004,7 +1004,7 @@ impl Volume {
             if renamed.is_err()
                 && let Some(replaced) = &mut replaced
             {
-                // Se queda como estaba: cabe en el hueco que acaba de dejar.
+                // It stays as it was: it fits in the gap it has just left.
                 *replaced = volume.link(parent, replaced.clone())?;
             }
             renamed
@@ -1020,7 +1020,7 @@ impl Volume {
         if !is_valid_name(name) {
             return Err(Status::OBJECT_NAME_INVALID);
         }
-        // Primero se crea la entrada nueva: si algo falla, no se pierde nada.
+        // The new entry is created first: if something fails, nothing is lost.
         let renamed = Entry {
             name: name.into(),
             ..entry.clone()
@@ -1034,7 +1034,7 @@ impl Volume {
         Ok(renamed)
     }
 
-    /// Apunta en una carpeta un archivo que ya tiene sus datos.
+    /// Records in a folder a file that already has its data.
     fn link(&mut self, parent: &Entry, mut entry: Entry) -> Result<Entry> {
         let name = entry.name.as_str();
         let (mut chain, mut data) = self.read_directory(parent.first)?;
@@ -1055,7 +1055,7 @@ impl Volume {
         let long_entries = long.len().div_ceil(LONG_CHARS);
         let needed = long_entries + 1;
 
-        // Primer tramo libre en el que quepan todas las entradas seguidas.
+        // First free run in which all the entries fit consecutively.
         let is_free = |raw: &[u8]| raw[0] == 0 || raw[0] == DELETED;
         let mut run = 0;
         let mut start = None;
@@ -1091,14 +1091,14 @@ impl Volume {
             .take(long_entries)
             .enumerate()
         {
-            // Se guardan al revés, y la primera lleva una marca.
+            // They are saved in reverse, and the first one carries a mark.
             let order = long_entries - position;
             raw[0] = order as u8 | if position == 0 { 0x40 } else { 0 };
             raw[11] = LONG_NAME;
             raw[13] = checksum;
             let part = &long[(order - 1) * LONG_CHARS..];
             for (i, at) in LONG_OFFSETS.into_iter().enumerate() {
-                // Tras el nombre va un nulo, y el resto se rellena con unos.
+                // After the name goes a null, and the rest is filled with ones.
                 let c = part.get(i).copied();
                 put16(
                     raw,
@@ -1114,13 +1114,13 @@ impl Volume {
         Ok(entry)
     }
 
-    /// Cambia los datos de una entrada, salvo el nombre.
+    /// Changes the data of an entry, except the name.
     pub fn update(&mut self, entry: &Entry) -> Result {
         self.store(entry)?;
         self.flush_if_many()
     }
 
-    /// Convierte un archivo o una carpeta, que tienen que estar vacíos, en un enlace.
+    /// Turns a file or a folder, which must be empty, into a link.
     pub fn set_link(&mut self, entry: &mut Entry, data: &[u8]) -> Result {
         let mut link = Entry {
             attributes: entry.attributes & !DIRECTORY | LINK,
@@ -1132,12 +1132,12 @@ impl Volume {
             link.attributes |= FOLDER_LINK;
         }
         if let Err(error) = self.write(&mut link, 0, data) {
-            // Se queda como estaba, sin lo que se haya reservado.
+            // It stays as it was, without whatever has been allocated.
             self.store(entry)?;
             self.free_chain(link.first)?;
             return Err(error);
         }
-        // Los puntos de la carpeta ya no son de nadie.
+        // The folder's dot entries no longer belong to anyone.
         self.free_chain(entry.first)?;
         *entry = link;
         self.flush_if_many()
@@ -1155,7 +1155,7 @@ impl Volume {
         self.change_range(&chain, at, &raw)
     }
 
-    /// Borra un archivo, o una carpeta que ya esté vacía.
+    /// Deletes a file, or a folder that is already empty.
     pub fn remove(&mut self, entry: &Entry) -> Result {
         let mut entry = entry.clone();
         if !entry.is_directory() {
@@ -1167,7 +1167,7 @@ impl Volume {
         self.flush_if_many()
     }
 
-    /// Quita un archivo de su carpeta, sin tocar sus datos.
+    /// Removes a file from its folder, without touching its data.
     fn unlink(&mut self, entry: &Entry) -> Result {
         let chain = self.chain(entry.location.directory)?;
         let last = entry.location.index;
@@ -1184,13 +1184,13 @@ impl Volume {
             .all(|e| matches!(e.name.as_str(), "." | "..")))
     }
 
-    // --- Comprobación ---
+    // --- Check ---
 
-    /// Recorre todo el volumen y dice qué tiene mal. Lista vacía: nada.
+    /// Walks the whole volume and says what is wrong with it. Empty list: nothing.
     pub fn check(&mut self) -> Result<Vec<String>> {
         let mut problems = Vec::new();
         let mut used = alloc::vec![false; (FIRST_CLUSTER + self.cluster_count) as usize];
-        // Cada carpeta, con el primer grupo de la que la contiene.
+        // Each folder, with the first cluster of the one that contains it.
         let mut folders = alloc::vec![(String::from("C:"), self.root(), 0)];
         while let Some((path, folder, parent)) = folders.pop() {
             let mut names: Vec<String> = Vec::new();
@@ -1241,7 +1241,7 @@ impl Volume {
         Ok(problems)
     }
 
-    /// Apunta como usados los grupos de un archivo y devuelve cuántos son.
+    /// Marks a file's clusters as used and returns how many there are.
     fn check_chain(
         &mut self,
         path: &str,
@@ -1263,13 +1263,13 @@ impl Volume {
     }
 }
 
-/// Rellena todos los campos de una entrada menos el nombre.
+/// Fills in all the fields of an entry except the name.
 fn encode_entry(raw: &mut [u8], entry: &Entry) {
     let (created, modified) = (encode_time(entry.created), encode_time(entry.modified));
     raw[11] = entry.attributes;
     put16(raw, 14, created.1);
     put16(raw, 16, created.0);
-    put16(raw, 18, modified.0); // último acceso
+    put16(raw, 18, modified.0); // last access
     put16(raw, 20, (entry.first >> 16) as u16);
     put16(raw, 22, modified.1);
     put16(raw, 24, modified.0);
@@ -1277,7 +1277,7 @@ fn encode_entry(raw: &mut [u8], entry: &Entry) {
     put32(raw, 28, entry.size);
 }
 
-/// Crea una partición FAT32 que ocupa todo el disco.
+/// Creates a FAT32 partition that takes up the whole disk.
 fn format(disk: &mut Disk) -> Result {
     const START: u32 = journal::RESERVED;
     const RESERVED: u32 = 32;
@@ -1286,7 +1286,7 @@ fn format(disk: &mut Disk) -> Result {
     const BACKUP_SECTOR: u32 = 6;
 
     let total = disk.sectors.checked_sub(START).ok_or(Status::DISK_FULL)?;
-    // Tamaños de grupo recomendados por Microsoft.
+    // Cluster sizes recommended by Microsoft.
     let sectors_per_cluster = match total {
         0..=532_480 => 1,
         532_481..=16_777_216 => 8,
@@ -1302,8 +1302,8 @@ fn format(disk: &mut Disk) -> Result {
         return Err(Status::DISK_FULL);
     }
 
-    // La tabla de particiones va al final: si algo falla antes, el disco sigue
-    // en blanco y se puede volver a intentar.
+    // The partition table goes last: if something fails before, the disk is still blank and it can
+    // be tried again.
     let mut boot = [0; SECTOR];
     boot[..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
     boot[3..11].copy_from_slice(MAKER);
@@ -1317,7 +1317,7 @@ fn format(disk: &mut Disk) -> Result {
     put32(&mut boot, 28, START);
     put32(&mut boot, 32, total);
     put32(&mut boot, 36, fat_sectors);
-    put32(&mut boot, 44, FIRST_CLUSTER); // carpeta raíz
+    put32(&mut boot, 44, FIRST_CLUSTER); // root folder
     put16(&mut boot, 48, INFO_SECTOR as u16);
     put16(&mut boot, 50, BACKUP_SECTOR as u16);
     boot[64] = 0x80;
@@ -1334,7 +1334,7 @@ fn format(disk: &mut Disk) -> Result {
     let mut info = [0; SECTOR];
     put32(&mut info, 0, 0x4161_5252);
     put32(&mut info, 484, 0x6141_7272);
-    put32(&mut info, 488, u32::MAX); // espacio libre sin calcular
+    put32(&mut info, 488, u32::MAX); // free space not calculated
     put32(&mut info, 492, u32::MAX);
     put32(&mut info, 508, 0xAA55_0000);
 
@@ -1353,14 +1353,14 @@ fn format(disk: &mut Disk) -> Result {
     let mut fat = [0; SECTOR];
     put32(&mut fat, 0, 0x0FFF_FFF8);
     put32(&mut fat, 4, END_OF_CHAIN);
-    put32(&mut fat, 8, END_OF_CHAIN); // carpeta raíz, de un grupo
+    put32(&mut fat, 8, END_OF_CHAIN); // root folder, of one cluster
     for copy in 0..FATS {
         disk.write(START + RESERVED + copy * fat_sectors, &fat)?;
     }
 
     let mut table = [0; SECTOR];
     let partition = &mut table[446..462];
-    partition[1..4].fill(0xFF); // sin dirección CHS: se usa la LBA
+    partition[1..4].fill(0xFF); // no CHS address: the LBA one is used
     partition[4] = 0x0C; // FAT32
     partition[5..8].fill(0xFF);
     put32(partition, 8, START);

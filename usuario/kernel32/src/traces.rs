@@ -1,13 +1,13 @@
-//! Lo que un programa cuenta de sí mismo: los sucesos que emite (ETW) y el registro de
-//! sucesos del sistema. Emitirlos funciona, como en Windows cuando nadie los escucha. El
-//! registro de sucesos no existe, así que no se puede abrir.
+//! What a program tells about itself: the events it emits (ETW) and the system event log. Emitting
+//! them works, as in Windows when nobody is listening. The event log does not exist, so it cannot
+//! be opened.
 
 use crate::thread::GetCurrentThreadId;
 use crate::{Bool, FALSE, error, fail};
 use alloc::collections::BTreeMap;
 use comun::user::Lock;
 
-/// Cualquier número menos el cero, que querría decir que no se ha podido.
+/// Any number except zero, which would mean that it was not possible.
 const HANDLE: u64 = 1;
 
 // --- Emitir sucesos ---
@@ -34,7 +34,7 @@ pub extern "system" fn EventUnregister(handle: u64) -> u32 {
     }
 }
 
-/// Nadie escucha: no hay nada que hacer.
+/// Nobody is listening: there is nothing to do.
 macro_rules! nobody_listens {
     ($($name:ident($($argument:ident),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -61,7 +61,7 @@ pub extern "system" fn GetTraceEnableLevel(_handle: u64) -> u8 {
     0
 }
 
-/// La actividad en la que está cada hilo. Los que no están en ninguna no salen.
+/// The activity each thread is in. Those that are in none are not listed.
 static ACTIVITIES: Lock<BTreeMap<u32, u128>> = Lock::new(BTreeMap::new());
 
 fn set_activity(new: u128) -> u128 {
@@ -110,7 +110,7 @@ pub unsafe extern "system" fn EventActivityIdControl(what: u32, id: *mut u128) -
     0
 }
 
-/// La forma antigua. Al programa le avisarían de que alguien escucha, y no pasa nunca.
+/// The old form. The program would be notified that someone is listening, and it never happens.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterTraceGuidsW(
     _request: u64,
@@ -148,7 +148,7 @@ pub unsafe extern "system" fn RegisterTraceGuidsA(
     }
 }
 
-/// Solo la da el aviso de que alguien escucha.
+/// Only the notification that someone is listening gives it.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetTraceLoggerHandle(_header: u64) -> u64 {
     fail(error::INVALID_PARAMETER);
@@ -160,15 +160,15 @@ pub extern "system" fn TraceEvent(_session: u64, _event: u64) -> u32 {
     error::INVALID_HANDLE
 }
 
-/// Los argumentos que siguen a estos no se miran.
+/// The arguments that follow these are not looked at.
 #[unsafe(no_mangle)]
 pub extern "system" fn TraceMessage(_session: u64, _flags: u32, _id: u64, _number: u16) -> u32 {
     error::INVALID_HANDLE
 }
 
-// --- El registro de sucesos ---
+// --- The event log ---
 
-/// `RPC_S_SERVER_UNAVAILABLE`: lo que da Windows con el servicio parado.
+/// `RPC_S_SERVER_UNAVAILABLE`: what Windows gives with the service stopped.
 const NO_SERVER: u32 = 1722;
 
 #[unsafe(no_mangle)]

@@ -1,5 +1,5 @@
-//! Países, números y dinero, y las versiones de un byte de las funciones de idiomas. Los
-//! formatos son los de Estados Unidos; el país del usuario, España, como su idioma.
+//! Countries, numbers and money, and the single-byte versions of the language functions. The
+//! formats are those of the United States; the country of the user, Spain, like their language.
 
 use crate::dates::{GetDateFormatW, GetTimeFormatW};
 use crate::national::{
@@ -17,11 +17,11 @@ const NUMBER: &str = "00000409";
 const ENGLISH: u16 = 0x409;
 const SPANISH: u16 = 0x0C0A;
 
-// --- Países ---
+// --- Countries ---
 
 struct Nation {
     id: i32,
-    /// Lo que se puede preguntar de él, desde la latitud.
+    /// What can be asked about it, starting from the latitude.
     data: [&'static str; 17],
 }
 
@@ -72,7 +72,8 @@ const NATIONS: [Nation; 2] = [
     },
 ];
 
-/// Con las clases de las que hay que decir el país; el equipo no sabe en qué región está.
+/// With the classes for which the country has to be told; the machine does not know what region it
+/// is in.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetUserGeoID(class: u32) -> i32 {
     const NATION: u32 = 16;
@@ -83,7 +84,7 @@ pub extern "system" fn GetUserGeoID(class: u32) -> i32 {
     }
 }
 
-/// Los nombres de dos letras.
+/// The two-letter names.
 pub fn names() -> impl Iterator<Item = &'static str> {
     NATIONS.iter().map(|nation| nation.data[2])
 }
@@ -137,7 +138,7 @@ pub unsafe extern "system" fn GetGeoInfoA(
     }
 }
 
-/// Con el país por su nombre de dos letras.
+/// With the country given by its two-letter name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetGeoInfoEx(
     nation: *const u16,
@@ -177,7 +178,7 @@ pub extern "system" fn EnumSystemGeoID(
 
 // --- Idiomas ---
 
-/// El idioma que hay que más se parezca al pedido. Si no hay ninguno, el neutro.
+/// The existing language that most resembles the requested one. If there is none, the neutral one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ResolveLocaleName(
     name: *const u16,
@@ -209,7 +210,7 @@ pub extern "system" fn EnumSystemLocalesEx(
     context: u64,
     _reserved: u64,
 ) -> Bool {
-    /// De los que trae Windows, y con país.
+    /// Of those that Windows comes with, and with a country.
     const WINDOWS_SPECIFIC: u32 = 0x21;
     let mut name: Vec<u16> = NAME.encode_utf16().chain([0]).collect();
     callback(name.as_mut_ptr(), WINDOWS_SPECIFIC, context);
@@ -236,7 +237,7 @@ pub extern "system" fn EnumSystemLocalesA(
     TRUE
 }
 
-/// Con las que se pueden instalar o con las que hay, siempre la misma.
+/// For the ones that can be installed or for the existing ones, always the same one.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumSystemCodePagesW(
     callback: extern "system" fn(*mut u16) -> Bool,
@@ -257,7 +258,7 @@ pub extern "system" fn EnumSystemCodePagesA(
     TRUE
 }
 
-/// El neutro, el del usuario y el del sistema pasan a ser el que hay.
+/// The neutral one, the user's one and the system's one become the existing one.
 #[unsafe(no_mangle)]
 pub extern "system" fn ConvertDefaultLocale(locale: u32) -> u32 {
     match locale {
@@ -276,13 +277,13 @@ pub extern "system" fn GetThreadUILanguage() -> u16 {
     SPANISH
 }
 
-/// Los textos del sistema solo están en un idioma: sigue siendo ese, y se dice.
+/// The texts of the system are only in one language: it is still that one, and it says so.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadUILanguage(_language: u16) -> u16 {
     SPANISH
 }
 
-/// Lo admite, como Windows con un idioma que no esté: los formatos siguen iguales.
+/// It accepts it, like Windows with a language that is not there: the formats stay the same.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadLocale(_locale: u32) -> Bool {
     TRUE
@@ -290,7 +291,7 @@ pub extern "system" fn SetThreadLocale(_locale: u32) -> Bool {
 
 macro_rules! choose_languages {
     ($($name:ident)*) => { $(
-        /// Cuenta los que hay en la lista, que es lo que contesta Windows.
+        /// Counts those in the list, which is what Windows answers.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             _flags: u32,
@@ -352,7 +353,7 @@ pub unsafe extern "system" fn GetCPInfoExW(
     TRUE
 }
 
-// --- Números ---
+// --- Numbers ---
 
 /// `NUMBERFMTW`.
 #[repr(C)]
@@ -386,7 +387,8 @@ struct Style {
     thousands: String,
 }
 
-/// Redondea y separa los miles. Dice también si es negativo. `None` si no es un número.
+/// Rounds and separates the thousands. Also says whether it is negative. `None` if it is not a
+/// number.
 fn write_number(text: &str, style: &Style) -> Option<(bool, String)> {
     let (negative, digits) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -404,7 +406,7 @@ fn write_number(text: &str, style: &Style) -> Option<(bool, String)> {
         .get(style.decimals)
         .is_some_and(|&next| next >= b'5')
     {
-        // Se suma uno por el final y se va llevando.
+        // One is added at the end and carried along.
         let nines = all.iter().rev().take_while(|&&digit| digit == b'9').count();
         let end = all.len();
         all[end - nines..].fill(b'0');
@@ -420,14 +422,14 @@ fn write_number(text: &str, style: &Style) -> Option<(bool, String)> {
     if whole.is_empty() && style.leading_zero {
         whole = b"0";
     }
-    // «3» separa todos los grupos de tres; «32», uno de tres y los demás de dos.
+    // "3" separates all groups by threes; "32", one of three and the rest of two.
     let mut sizes: Vec<usize> = style
         .grouping
         .to_string()
         .bytes()
         .map(|digit| (digit - b'0') as usize)
         .collect();
-    // Con un cero al final, los grupos que no se nombran no se separan.
+    // With a zero at the end, the groups that are not named are not separated.
     let repeats = style.grouping > 0 && sizes.last() != Some(&0);
     sizes.retain(|&size| size > 0);
     let mut breaks = Vec::new();
@@ -451,7 +453,7 @@ fn write_number(text: &str, style: &Style) -> Option<(bool, String)> {
         result.push_str(&style.decimal);
         result.extend(all[point..].iter().map(|&digit| digit as char));
     }
-    // Un cero no tiene signo, aunque salga de redondear.
+    // A zero has no sign, even if it comes from rounding.
     Some((negative && all.iter().any(|&digit| digit != b'0'), result))
 }
 
@@ -556,7 +558,7 @@ unsafe fn format_currency(value: *const u16, format: *const CurrencyFormat) -> O
     Some(result)
 }
 
-/// Las opciones solo sirven para no usar los cambios del usuario, que no hay.
+/// The options only serve to ignore the changes of the user, of which there are none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumberFormatEx(
     _locale: *const u16,
@@ -605,7 +607,7 @@ pub unsafe extern "system" fn GetCurrencyFormatW(
     unsafe { give(format_currency(value, format), target, size) }
 }
 
-// --- Con textos de un byte ---
+// --- With single-byte texts ---
 
 unsafe fn units(text: *const u8, length: i32) -> Vec<u16> {
     let mut units = unsafe { narrow(text, length) };
@@ -642,7 +644,7 @@ pub unsafe extern "system" fn lstrcmpA(a: *const u8, b: *const u8) -> i32 {
     }
 }
 
-/// Busca un texto dentro de otro. Da dónde está y, en `found`, cuánto mide.
+/// Looks for a text inside another. Gives where it is and, in `found`, how long it is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindNLSStringEx(
     _locale: *const u16,
@@ -659,7 +661,7 @@ pub unsafe extern "system" fn FindNLSStringEx(
     const STARTS_WITH: u32 = 0x10_0000;
     const ENDS_WITH: u32 = 0x20_0000;
     const FROM_END: u32 = 0x80_0000;
-    /// Las que no miran las mayúsculas.
+    /// Those that ignore case.
     const LOOSE: u32 = IGNORE_CASE | 0x10 | 0x1000_0000;
     const NOTHING: i32 = -1;
     if source.is_null() || value.is_null() {
@@ -718,7 +720,7 @@ pub unsafe extern "system" fn GetStringTypeA(
     }
 }
 
-/// La que hay que llamar para tener la fecha o la hora.
+/// The one to call to get the date or the time.
 type Writer =
     unsafe extern "system" fn(u32, u32, *const SystemTime, *const u16, *mut u16, i32) -> i32;
 
@@ -766,7 +768,7 @@ pub unsafe extern "system" fn GetTimeFormatA(
     unsafe { written(GetTimeFormatW, flags, time, format, target, size) }
 }
 
-/// Copia el texto y su nulo. No se comprueba si cabe.
+/// Copies the text and its null. It is not checked whether it fits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn lstrcpyA(target: *mut u8, source: *const u8) -> *mut u8 {
     if target.is_null() || source.is_null() {
@@ -786,10 +788,10 @@ pub unsafe extern "system" fn lstrcatA(target: *mut u8, source: *const u8) -> *m
     target
 }
 
-/// Datos de un calendario: solo está el gregoriano, y de él lo que se suele pedir.
+/// Data of a calendar: only the Gregorian one is here, and of it, what is usually requested.
 pub fn calendar_text(kind: u32) -> Option<&'static str> {
     use crate::dates::{DAYS, MONTHS};
-    // La semana empieza aquí en lunes.
+    // Here the week starts on Monday.
     let day = |at: u32| DAYS[(at as usize + 1) % DAYS.len()];
     Some(match kind & 0xFFFF {
         1 => "1",
@@ -858,7 +860,7 @@ pub extern "system" fn EnumCalendarInfoA(
     TRUE
 }
 
-/// Copia un texto estrecho con el convenio de casi toda la API.
+/// Copies a narrow text with the convention of almost the whole API.
 pub unsafe fn give_narrow(text: Option<String>, target: *mut u8, size: u32) -> u32 {
     text.map_or(0, |text| unsafe {
         copy_text(text.as_bytes(), target, size)

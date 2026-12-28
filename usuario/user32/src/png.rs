@@ -1,13 +1,13 @@
-//! Lectura de imágenes PNG, para los iconos que las llevan y para `gdiplus.dll`. Lo comprimido lo deshace
-//! `miniz_oxide`; aquí están las cabeceras, los filtros y las formas de guardar el color.
+//! Reading of PNG images, for the icons that carry them and for `gdiplus.dll`. `miniz_oxide` does
+//! the decompression; here are the headers, the filters and the ways of storing the color.
 
 use alloc::vec::Vec;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 
 pub const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1A\n";
 
-/// Dónde empiezan y cada cuánto van los puntos de cada pasada en una imagen entrelazada:
-/// (x, y, salto en x, salto en y).
+/// Where the points of each pass start and how far apart they are in an interlaced image: (x, y,
+/// step in x, step in y).
 const PASSES: [(usize, usize, usize, usize); 7] = [
     (0, 0, 8, 8),
     (4, 0, 8, 8),
@@ -18,13 +18,13 @@ const PASSES: [(usize, usize, usize, usize); 7] = [
     (0, 1, 1, 2),
 ];
 
-/// Cómo se guarda cada punto.
+/// How each point is stored.
 struct Format {
     kind: u8,
     depth: usize,
-    /// Colores de la paleta, con su opacidad.
+    /// Palette colors, with their opacity.
     palette: Vec<u32>,
-    /// El color que se tiene por transparente, tal como está guardado.
+    /// The color taken as transparent, just as it is stored.
     transparent: Option<[u16; 3]>,
 }
 
@@ -57,12 +57,12 @@ impl Format {
         }
     }
 
-    /// Bytes que ocupa una fila, sin el de su filtro.
+    /// Bytes a row takes up, without that of its filter.
     fn stride(&self, width: usize) -> usize {
         (width * self.channels() * self.depth).div_ceil(8)
     }
 
-    /// Un valor de una fila, tal como está guardado.
+    /// A value of a row, just as it is stored.
     fn sample(&self, row: &[u8], index: usize) -> u16 {
         match self.depth {
             8 => row[index] as u16,
@@ -74,7 +74,7 @@ impl Format {
         }
     }
 
-    /// El mismo, de 0 a 255.
+    /// The same one, from 0 to 255.
     fn level(&self, value: u16) -> u8 {
         match self.depth {
             16 => (value >> 8) as u8,
@@ -105,8 +105,8 @@ impl Format {
     }
 }
 
-/// Deshace el filtro de una fila, que se apoya en lo que hay a la izquierda y en la de
-/// arriba. `None` si no es de los que hay.
+/// Undoes the filter of a row, which relies on what is to the left and on the row above. `None` if
+/// it is not an existing one.
 fn unfilter(filter: u8, row: &mut [u8], above: &[u8], size: usize) -> Option<()> {
     for at in 0..row.len() {
         let left = if at >= size { row[at - size] } else { 0 };
@@ -135,8 +135,8 @@ fn unfilter(filter: u8, row: &mut [u8], above: &[u8], size: usize) -> Option<()>
     Some(())
 }
 
-/// Ancho, alto y puntos, de arriba abajo, con la opacidad en el byte alto. No se admiten lados
-/// más largos que `largest`.
+/// Width, height and points, from top to bottom, with the opacity in the high byte. Sides longer
+/// than `largest` are not accepted.
 pub fn decode(data: &[u8], largest: usize) -> Option<(usize, usize, Vec<u32>)> {
     let mut rest = data.strip_prefix(&SIGNATURE)?;
     let word = |bytes: &[u8], at: usize| -> Option<usize> {
@@ -146,7 +146,7 @@ pub fn decode(data: &[u8], largest: usize) -> Option<(usize, usize, Vec<u32>)> {
     let mut palette = Vec::new();
     let mut transparency: &[u8] = &[];
     let mut compressed = Vec::new();
-    // Cada trozo: tamaño, tipo, datos y una suma que no se comprueba.
+    // Each chunk: size, type, data and a checksum that is not verified.
     loop {
         let size = word(rest, 0)?;
         let kind = rest.get(4..8)?;

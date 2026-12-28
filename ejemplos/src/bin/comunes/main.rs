@@ -1,10 +1,10 @@
-//! Controles comunes (`comctl32.dll`). Con `comparar`, escribe cómo contestan y qué avisos
-//! mandan, para compararlo con Windows sin que se vea nada en la pantalla. Sin nada, abre
-//! una ventana con todos y cuenta lo que hace el usuario con ella. Con `otros`, hace lo mismo
-//! con los menos corrientes, después de comprobar lo que contestan.
+//! Common controls (`comctl32.dll`). With `compare`, it writes how they answer and what
+//! notifications they send, to compare them with Windows without anything being seen on screen.
+//! With nothing, it opens a window with all of them and accounts for what the user does with it.
+//! With `others`, the same with the less common ones, after checking what they answer.
 //!
-//! Para que Windows use la versión 6, la de los programas modernos, `cargo xtask test` deja
-//! junto a este programa un `comunes.exe.manifest`.
+//! So that Windows uses version 6, the one of modern programs, `cargo xtask test` leaves a
+//! `comunes.exe.manifest` next to this program.
 
 mod bars;
 mod hooks;
@@ -31,7 +31,7 @@ pub struct Rect {
     pub bottom: i32,
 }
 
-/// Más corto que con los nombres: se escriben muchos.
+/// Shorter than with the names: many are written.
 impl std::fmt::Debug for Rect {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let Self {
@@ -189,13 +189,13 @@ pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Hasta el nulo.
+/// Up to the null.
 pub fn narrow(text: &[u16]) -> String {
     let end = text.iter().position(|&unit| unit == 0);
     String::from_utf16_lossy(&text[..end.unwrap_or(text.len())])
 }
 
-/// Dos números en un `LPARAM`.
+/// Two numbers in an `LPARAM`.
 pub fn pair(x: i32, y: i32) -> u64 {
     (y as u16 as u64) << 16 | x as u16 as u64
 }
@@ -209,37 +209,37 @@ pub fn high(value: u64) -> i32 {
 }
 
 pub fn error() -> u32 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetLastError() }
 }
 
-/// Lee un campo de una estructura que da Windows.
+/// Reads a field of a structure given by Windows.
 ///
 /// # Safety
-/// La dirección es de una estructura que tiene ese campo.
+/// The address is that of a structure that has that field.
 pub unsafe fn field<T: Copy>(address: u64, at: usize) -> T {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { ((address as usize + at) as *const T).read_unaligned() }
 }
 
-/// Escribe un campo de una estructura que da Windows.
+/// Writes a field of a structure given by Windows.
 ///
 /// # Safety
-/// La dirección es de una estructura que tiene ese campo.
+/// The address is that of a structure that has that field.
 pub unsafe fn put<T>(address: u64, at: usize, value: T) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { ((address as usize + at) as *mut T).write_unaligned(value) }
 }
 
-/// Texto acabado en nulo, o lo que haya en su lugar.
+/// Null-terminated text, or whatever is in its place.
 ///
 /// # Safety
-/// La dirección es de un texto, o uno de los valores que hacen de texto.
+/// The address is that of a text, or one of the values that act as text.
 pub unsafe fn text_at(address: u64) -> String {
     match address {
         0 => "(nulo)".into(),
         u64::MAX => "(a pedir)".into(),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         _ => unsafe {
             let mut units = Vec::new();
             let mut at = address as *const u16;
@@ -252,13 +252,13 @@ pub unsafe fn text_at(address: u64) -> String {
     }
 }
 
-/// Lo que contesta `listener` a un aviso: `None`, lo normal.
+/// What `listener` replies to a notification: `None`, the normal reply.
 type Answer = Box<dyn Fn(i32, u64) -> Option<u64>>;
 
 thread_local! {
     pub static LOGGING: Cell<bool> = const { Cell::new(false) };
     pub static ANSWER: RefCell<Option<Answer>> = const { RefCell::new(None) };
-    /// Avisos que cambian con la versión de Windows y no se escriben.
+    /// Notifications that change with the version of Windows and are not written.
     static QUIET: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -266,7 +266,7 @@ pub fn quiet(codes: &[i32]) {
     QUIET.replace(codes.to_vec());
 }
 
-/// Escribe los avisos mientras dura una acción.
+/// Writes the notifications while an action lasts.
 pub fn logged<T>(action: impl FnOnce() -> T) -> T {
     LOGGING.set(true);
     let result = action();
@@ -274,13 +274,13 @@ pub fn logged<T>(action: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Escribe los avisos de los controles que contiene.
+/// Writes the notifications of the controls it contains.
 unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64) -> u64 {
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe {
         if message == NOTIFY {
             let (id, code): (u64, i32) = (field(l, 8), field(l, 16));
-            // LVN_GETDISPINFO solo con el sangrado: Windows lo pide cuando le parece.
+            // LVN_GETDISPINFO with only the indent: Windows asks for it when it sees fit.
             let is_indent = code == -177 && field::<u32>(l, 24) == 0x10;
             let is_quiet = is_indent || QUIET.with_borrow(|quiet| quiet.contains(&code));
             if LOGGING.get() && !is_quiet {
@@ -312,7 +312,7 @@ unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64)
 
 pub fn register(name: &str, procedure: Procedure, background: Handle) {
     let name = wide(name);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         RegisterClassW(&Class {
             style: 3,
@@ -338,7 +338,7 @@ pub fn create(
     id: u64,
 ) -> Handle {
     let (class, title) = (wide(class), wide(title));
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         let instance = GetModuleHandleW(null());
         let (class, title) = (class.as_ptr(), title.as_ptr());
@@ -350,8 +350,8 @@ pub fn parent() -> Handle {
     create("madre", "", POPUP, [-4000, -3000, 500, 400], 0, 0)
 }
 
-/// Para lo que no funciona en una ventana que no se ve: se abre fuera de la pantalla y
-/// sin quitarle el teclado a nadie.
+/// For what does not work in a window that is not seen: it is opened off the screen and without
+/// taking the keyboard from anyone.
 pub fn shown_parent() -> Handle {
     const NOT_ACTIVE: i64 = 0x0800_0000;
     const TOOL: i64 = 0x80;
@@ -364,14 +364,14 @@ pub fn shown_parent() -> Handle {
     window
 }
 
-/// No al tamaño 12, en el que Windows ensancha a mano algunas letras.
+/// Not at size 12, at which Windows widens some letters by hand.
 pub fn font() -> Handle {
     let name = wide("Segoe UI");
-    // SAFETY: el nombre es válido durante la llamada.
+    // SAFETY: the name is valid during the call.
     unsafe { CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, name.as_ptr()) }
 }
 
-/// Un control dentro de una ventana que escucha.
+/// A control inside a window that listens.
 pub struct Control(pub Handle);
 
 impl Control {
@@ -382,16 +382,16 @@ impl Control {
     }
 
     pub fn send(&self, message: u32, w: u64, l: u64) -> i64 {
-        // SAFETY: quien llama da punteros válidos si el mensaje los necesita.
+        // SAFETY: the caller gives valid pointers if the message needs them.
         unsafe { SendMessageW(self.0, message, w, l) as i64 }
     }
 
-    /// Manda un mensaje que recibe o devuelve una estructura.
+    /// Sends a message that receives or returns a structure.
     pub fn with<T>(&self, message: u32, w: u64, data: &mut T) -> i64 {
         self.send(message, w, &raw mut *data as u64)
     }
 
-    /// Manda y escribe lo que contesta, con los avisos.
+    /// Sends and writes the reply, with the notifications.
     pub fn ask(&self, name: &str, message: u32, w: u64, l: u64) -> i64 {
         let answer = logged(|| self.send(message, w, l));
         println!("  {name}: {answer}");
@@ -403,7 +403,7 @@ impl Control {
         println!("  tecla {name}");
     }
 
-    /// Un clic. Windows espera a que se suelte: tiene que estar ya en la cola.
+    /// A click. Windows waits for the release: it has to be in the queue already.
     pub fn click(&self, x: i32, y: i32, keys: u64) {
         // SAFETY: no lleva punteros.
         unsafe { PostMessageW(self.0, LEFT_UP, keys, pair(x, y)) };
@@ -416,23 +416,23 @@ impl Control {
 
     pub fn client(&self) -> Rect {
         let mut area = Rect::default();
-        // SAFETY: el puntero es válido.
+        // SAFETY: the pointer is valid.
         unsafe { GetClientRect(self.0, &mut area) };
         area
     }
 
-    /// Sitio en la ventana que lo contiene.
+    /// Position in the window that contains it.
     pub fn place(&self) -> Rect {
         place(self.0)
     }
 
     pub fn style(&self) -> u32 {
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         unsafe { GetWindowLongPtrW(self.0, -16) as u32 }
     }
 }
 
-/// Escribe en el cuadro que cambia un nombre como lo haría el usuario, y pulsa una tecla.
+/// Types in the box that changes a name as the user would, and presses a key.
 pub fn write_label(edit: Handle, text: &str, key: u64) {
     // SAFETY: no llevan punteros.
     unsafe {
@@ -445,7 +445,7 @@ pub fn write_label(edit: Handle, text: &str, key: u64) {
 
 pub fn place(window: Handle) -> Rect {
     let mut area = Rect::default();
-    // SAFETY: el puntero es válido; un `RECT` son dos puntos.
+    // SAFETY: the pointer is valid; a `RECT` is two points.
     unsafe {
         GetWindowRect(window, &mut area);
         MapWindowPoints(0, GetParent(window), &mut area, 2);
@@ -455,19 +455,19 @@ pub fn place(window: Handle) -> Rect {
 
 pub fn title(window: Handle) -> String {
     let mut text = [0; 200];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe { GetWindowTextW(window, text.as_mut_ptr(), 200) };
     narrow(&text)
 }
 
-/// Atiende lo que haya en la cola.
+/// Handles whatever is in the queue.
 pub fn pump() {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn PeekMessageW(m: *mut Message, window: Handle, first: u32, last: u32, how: u32) -> i32;
     }
     let mut message = Message::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe {
         while PeekMessageW(&mut message, 0, 0, 0, 1) != 0 {
             TranslateMessage(&message);
@@ -482,7 +482,7 @@ unsafe extern "system" {
 }
 
 fn main() {
-    // SAFETY: es un `INITCOMMONCONTROLSEX`.
+    // SAFETY: it is an `INITCOMMONCONTROLSEX`.
     unsafe {
         println!(
             "{} {}",
@@ -493,10 +493,10 @@ fn main() {
     register("madre", listener, 16);
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let only = arguments.get(1).map(String::as_str);
-    if arguments.first().map(String::as_str) == Some("otros") {
+    if arguments.first().map(String::as_str) == Some("others") {
         return others::run();
     }
-    if arguments.first().map(String::as_str) != Some("comparar") {
+    if arguments.first().map(String::as_str) != Some("compare") {
         return window::interactive();
     }
     for (name, test) in [

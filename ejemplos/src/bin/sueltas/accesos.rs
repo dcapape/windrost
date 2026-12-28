@@ -1,4 +1,4 @@
-//! Los accesos directos: crearlos, leerlos y abrirlos.
+//! Shortcuts: creating them, reading them and opening them.
 
 use crate::{narrow, wide};
 use std::ffi::c_void;
@@ -57,7 +57,7 @@ struct Information {
 #[repr(C)]
 struct Id(u32, u16, u16, [u8; 8]);
 
-/// Los identificadores de OLE solo cambian en el primer número.
+/// OLE identifiers only differ in the first number.
 const fn id(number: u32) -> Id {
     Id(number, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46])
 }
@@ -75,7 +75,7 @@ macro_rules! call {
     }};
 }
 
-/// Las dos caras de un acceso directo nuevo.
+/// The two interfaces of a new shortcut.
 unsafe fn create() -> [Object; 2] {
     let (mut link, mut file) = (null_mut(), null_mut());
     unsafe {
@@ -103,7 +103,7 @@ unsafe fn text(link: Object, index: usize) -> (i32, String) {
     (status, narrow(&text))
 }
 
-/// Con el tamaño que se diga, y sin cambiar las variables si es `raw`.
+/// With the given size, and without expanding the variables if it is `raw`.
 unsafe fn path(link: Object, size: i32, raw: bool) -> (i32, String) {
     let mut text = [0; 512];
     let flags = if raw { 4 } else { 0 };
@@ -192,7 +192,7 @@ pub fn run(folder: &Path) {
         );
         release([link, file]);
 
-        // Lo que se le pasa va detrás de lo que lleva, y se abre en su carpeta.
+        // What is passed to it goes after what it carries, and it opens in its folder.
         let (name, more) = (place("prueba.lnk"), wide("dos> salida.txt"));
         let mut information = Information {
             size: size_of::<Information>() as u32,

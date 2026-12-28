@@ -96,8 +96,8 @@ Press the Windows key to open the Start menu. A simple file window (`explorer`) 
 install a complete file manager and shell from the terminal:
 
 ```
-gestor instalar arke      file manager
-gestor instalar brush     bash-compatible shell
+gestor install arke       file manager
+gestor install brush      bash-compatible shell
 ```
 
 ## Everyday commands
@@ -112,7 +112,7 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask build` | Only generates `target/mi-os.iso` |
 | `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
 | `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
-| `cargo xtask gestor instalar ripgrep` | Starts mi-os and runs its package manager |
+| `cargo xtask gestor install ripgrep` | Starts mi-os and runs its package manager |
 | `cargo xtask test bios-disk windows` | Runs specific test scenarios |
 | `cargo xtask apps ripgrep` | Installs an app in a temporary machine and tests it |
 | `cargo xtask try C:\path\folder program.exe [keys]` | Runs a program with its whole folder in a temporary machine |

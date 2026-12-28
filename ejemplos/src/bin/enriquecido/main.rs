@@ -1,8 +1,9 @@
-//! Cuadro de texto con formato (`msftedit.dll`). Con `comparar`, escribe cómo contesta y qué
-//! avisos manda, para compararlo con Windows sin que se vea nada en la pantalla. Sin nada,
-//! abre un editor pequeño y cuenta lo que hace el usuario con él.
+//! Rich text box (`msftedit.dll`). With `compare`, it writes how it answers and what notifications
+//! it sends, to compare it with Windows without anything being seen on screen. With nothing, it
+//! opens a small editor and accounts for what the user does with it.
 //!
-//! La variable `ENRIQUECIDO_DLL` elige otra DLL: así se prueba en Windows la de mi-os.
+//! The `ENRIQUECIDO_DLL` variable chooses another DLL: that is how the mi-os one is tested on
+//! Windows.
 
 mod control;
 mod formats;
@@ -19,7 +20,7 @@ pub use control::*;
 
 fn main() {
     let library = std::env::var("ENRIQUECIDO_DLL").unwrap_or("msftedit.dll".into());
-    // SAFETY: el nombre es válido durante la llamada.
+    // SAFETY: the name is valid during the call.
     if unsafe { LoadLibraryW(wide(&library).as_ptr()) } == 0 {
         println!("no se puede cargar {library}: {}", error());
         std::process::exit(1);
@@ -27,7 +28,7 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let only = arguments.get(1).map(String::as_str);
     register("madre", listener);
-    if arguments.first().map(String::as_str) != Some("comparar") {
+    if arguments.first().map(String::as_str) != Some("compare") {
         model::clipboard();
         model::second::own();
         return window::interactive();

@@ -1,4 +1,4 @@
-//! `SHCreateStreamOnFile`: un archivo como `IStream`.
+//! `SHCreateStreamOnFile`: a file as an `IStream`.
 
 use crate::object::{Object, Table, interface, method, query};
 use crate::text::*;
@@ -51,7 +51,7 @@ struct File {
 
 impl Drop for File {
     fn drop(&mut self) {
-        // SAFETY: es suyo.
+        // SAFETY: it is its own.
         unsafe { CloseHandle(self.file) };
     }
 }
@@ -76,7 +76,7 @@ static TABLE: Table<14> = Table([
 ]);
 
 fn last() -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     (0x8007_0000 | unsafe { GetLastError() }) as i32
 }
 
@@ -189,7 +189,7 @@ unsafe extern "system" fn copy_to(
 
 unsafe extern "system" fn commit(this: u64, _: u32) -> i32 {
     unsafe {
-        // Los abiertos solo para leer no tienen nada que guardar.
+        // Those opened for reading only have nothing to save.
         FlushFileBuffers(file(this).file);
     }
     S_OK
@@ -252,7 +252,7 @@ extern "system" fn duplicate(_: u64, _: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// `mode` dice para qué y con quién se comparte (`STGM_*`).
+/// `mode` says what for and with whom it is shared (`STGM_*`).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateStreamOnFileEx(
     path: *const u16,
@@ -278,7 +278,7 @@ pub unsafe extern "system" fn SHCreateStreamOnFileEx(
         1 => WRITE,
         _ => READ | WRITE,
     };
-    // Sin decir nada, los demás pueden de todo.
+    // If nothing is said, the others can do everything.
     let share = match mode >> 4 & 7 {
         1 => 0,
         2 => 1,

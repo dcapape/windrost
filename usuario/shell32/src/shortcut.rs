@@ -1,6 +1,6 @@
-//! Los accesos directos que crean y leen los programas: el objeto `ShellLink`, con
-//! `IShellLinkW`, `IShellLinkA`, `IPersistFile`, `IShellLinkDataList` y las propiedades
-//! (`IPropertyStore`), que es donde va el nombre con el que se agrupan las ventanas.
+//! The shortcuts that programs create and read: the `ShellLink` object, with `IShellLinkW`,
+//! `IShellLinkA`, `IPersistFile`, `IShellLinkDataList` and the properties (`IPropertyStore`), which
+//! is where the name that windows are grouped by goes.
 
 use crate::link;
 use crate::link_file::{Link, PARTS};
@@ -19,7 +19,7 @@ const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const CLASS: u128 = interface(0x0002_1401);
 
-/// Las interfaces, por el orden de sus tablas en el objeto.
+/// The interfaces, in the order of their tables in the object.
 const WIDE: usize = 0;
 const NARROW: usize = 1;
 const FILE: usize = 2;
@@ -34,7 +34,7 @@ const INTERFACES: [(u128, usize); 6] = [
     (0x45E2B4AE_B1C3_11D0_B92F_00A0C90312E1, BLOCKS),
 ];
 
-/// Una propiedad: de quién es, su número, su tipo y su valor como se guarda en el archivo.
+/// A property: whose it is, its number, its type and its value as stored in the file.
 #[derive(Clone)]
 struct Property {
     key: Key,
@@ -53,27 +53,27 @@ pub struct Key {
 struct State {
     link: Link,
     properties: Vec<Property>,
-    /// Dónde se guardó o de dónde se leyó.
+    /// Where it was saved or read from.
     file: Vec<u16>,
     is_changed: bool,
 }
 
 impl State {
-    /// Lo que abre, sin variables.
+    /// What it opens, without variables.
     fn whole_path(&self) -> Vec<u16> {
         execute::expanded(&self.link.path)
     }
 }
 
-/// Una función de una tabla.
+/// A function of a table.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 struct Method(*const ());
 
-// SAFETY: es la dirección de una función, que no cambia.
+// SAFETY: it is the address of a function, which does not change.
 unsafe impl Sync for Method {}
 
-/// El objeto: delante van las direcciones de las tablas, que son las interfaces.
+/// The object: first come the addresses of the tables, which are the interfaces.
 #[repr(C)]
 struct Whole {
     tables: [*const Method; 5],
@@ -162,7 +162,7 @@ table!(
     ]
 );
 
-/// Un objeto vacío, para `CoCreateInstance`.
+/// An empty object, for `CoCreateInstance`.
 pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) -> i32 {
     let tables = [
         WIDE_TABLE,
@@ -182,7 +182,7 @@ pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) ->
         }),
     };
     let this = Box::into_raw(Box::new(whole)) as u64;
-    // SAFETY: acaba de crearse, y la referencia de aquí se suelta.
+    // SAFETY: it has just been created, and the reference held here is released.
     unsafe {
         let result = query::<WIDE>(this, id, target);
         drop_one::<WIDE>(this);
@@ -191,7 +191,7 @@ pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) ->
 }
 
 unsafe fn whole<'a, const AT: usize>(this: u64) -> &'a Whole {
-    // SAFETY: cada interfaz es la dirección de su hueco en `tables`.
+    // SAFETY: each interface is the address of its slot in `tables`.
     unsafe { &*((this - 8 * AT as u64) as *const Whole) }
 }
 
@@ -233,13 +233,13 @@ unsafe extern "system" fn drop_one<const AT: usize>(this: u64) -> u32 {
         .fetch_sub(1, Ordering::AcqRel)
         - 1;
     if left == 0 {
-        // SAFETY: era la última referencia de lo que hizo `create`.
+        // SAFETY: it was the last reference to what `create` made.
         drop(unsafe { Box::from_raw((this - 8 * AT as u64) as *mut Whole) });
     }
     left
 }
 
-/// Cambia algo, y apunta que hay que guardarlo.
+/// Changes something, and records that it must be saved.
 unsafe fn change<const AT: usize>(this: u64, action: impl FnOnce(&mut State)) -> i32 {
     let mut state = unsafe { whole::<AT>(this) }.state.lock();
     action(&mut state);
@@ -249,13 +249,13 @@ unsafe fn change<const AT: usize>(this: u64, action: impl FnOnce(&mut State)) ->
 
 const NO_ROOM: i32 = 0x8007_007A_u32 as i32;
 
-/// Copia un texto en el sitio del programa. Si no cabe, da lo que quepa y lo dice.
+/// Copies a text to the program's buffer. If it does not fit, gives what fits and says so.
 unsafe fn copy(text: &[u16], target: *mut u16, room: i32) -> i32 {
     if target.is_null() || room <= 0 {
         return E_INVALIDARG;
     }
     let count = text.len().min(room as usize - 1);
-    // SAFETY: cabe, con su nulo.
+    // SAFETY: it fits, with its null.
     unsafe { put(target, &text[..count]) };
     if count < text.len() { NO_ROOM } else { S_OK }
 }
@@ -269,7 +269,7 @@ unsafe fn copy_narrow(text: &[u16], target: *mut u8, room: i32) -> i32 {
     while !text.is_char_boundary(count) {
         count -= 1;
     }
-    // SAFETY: cabe, con su nulo.
+    // SAFETY: it fits, with its null.
     unsafe {
         target.copy_from(text.as_ptr(), count);
         *target.add(count) = 0;
@@ -277,7 +277,7 @@ unsafe fn copy_narrow(text: &[u16], target: *mut u8, room: i32) -> i32 {
     if count < text.len() { NO_ROOM } else { S_OK }
 }
 
-/// Lo que da `GetPath`: el texto, y si había algo.
+/// What `GetPath` returns: the text, and whether there was anything.
 fn wanted_path(state: &State, flags: u32) -> (Vec<u16>, i32) {
     const RAW: u32 = 4;
     let path = match flags & RAW {
@@ -315,7 +315,7 @@ unsafe extern "system" fn get_path_narrow(
     found: *mut u8,
     flags: u32,
 ) -> i32 {
-    /// Lo que va delante de los nombres en `WIN32_FIND_DATAA`, y lo que mide entera.
+    /// What precedes the names in `WIN32_FIND_DATAA`, and its full size.
     const BEFORE: usize = 44;
     const SIZE: usize = 320;
     unsafe {
@@ -335,8 +335,8 @@ unsafe extern "system" fn get_path_narrow(
     }
 }
 
-/// Pone la ruta, con comillas o sin ellas. Un nombre suelto se busca como en una línea de
-/// órdenes y, si no está, se da por hecho que es del escritorio.
+/// Sets the path, with or without quotes. A bare name is searched for as in a command line and, if
+/// it is not found, it is assumed to be on the desktop.
 fn put_path(state: &mut State, path: &[u16]) {
     const QUOTE: u16 = b'"' as u16;
     let path = match path {
@@ -379,7 +379,7 @@ unsafe extern "system" fn get_list<const AT: usize>(this: u64, target: *mut *mut
         if state.link.path.is_empty() {
             return S_FALSE;
         }
-        // Vale también para una ruta que ya no existe.
+        // Also valid for a path that no longer exists.
         let path = terminated(&state.whole_path());
         *target = items::SHSimpleIDListFromPath(path.as_ptr());
         if (*target).is_null() { S_FALSE } else { S_OK }
@@ -390,7 +390,7 @@ unsafe extern "system" fn set_list<const AT: usize>(this: u64, list: *const u8) 
     unsafe {
         match items::resolve(list) {
             Some(items::Place::Path(path)) => change::<AT>(this, |state| put_path(state, &path)),
-            // «Este equipo» y el escritorio se guardan como su lista.
+            // "This PC" and the desktop are saved as their list.
             Some(_) => change::<AT>(this, |state| {
                 put_path(state, &[]);
                 state.link.list = [items::content(list), &[0, 0]].concat();
@@ -441,11 +441,11 @@ unsafe extern "system" fn get_text_narrow<const WHICH: usize>(
     }
 }
 
-/// Un texto de un byte por letra, o vacío si es nulo.
+/// A text with one byte per character, or empty if it is null.
 unsafe fn given(text: *const u8) -> Vec<u16> {
     match text.is_null() {
         true => Vec::new(),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { from_narrow(text) },
     }
 }
@@ -536,7 +536,8 @@ unsafe extern "system" fn set_relative_narrow(this: u64, text: *const u8, _: u32
     }
 }
 
-/// Mira si sigue ahí, o en otra de las rutas que trae el archivo. No lo busca por el disco.
+/// Checks whether it is still there, or at another of the paths in the file. It does not search the
+/// disk for it.
 unsafe extern "system" fn resolve<const AT: usize>(this: u64, _window: u64, _flags: u32) -> i32 {
     let mut state = unsafe { whole::<AT>(this) }.state.lock();
     if state.link.path.is_empty() && !state.link.list.is_empty() {
@@ -553,7 +554,7 @@ unsafe extern "system" fn resolve<const AT: usize>(this: u64, _window: u64, _fla
     S_OK
 }
 
-// Guardar y leer.
+// Saving and loading.
 
 fn full_path(path: &[u16]) -> Vec<u16> {
     crate::operation::full(path).unwrap_or_else(|_| path.to_vec())
@@ -603,7 +604,7 @@ unsafe extern "system" fn load(this: u64, path: *const u16, _mode: u32) -> i32 {
     S_OK
 }
 
-/// Sin ruta, en el mismo archivo; si no hay ninguno, no hace nada.
+/// Without a path, to the same file; if there is none, it does nothing.
 unsafe extern "system" fn save(this: u64, path: *const u16, remember: i32) -> i32 {
     let mut state = unsafe { whole::<FILE>(this) }.state.lock();
     let path = match unsafe { units(path) } {
@@ -651,7 +652,7 @@ unsafe extern "system" fn current_file(this: u64, target: *mut *mut u16) -> i32 
     }
 }
 
-// Propiedades. Se guardan como dice [MS-PROPSTORE].
+// Properties. They are stored as [MS-PROPSTORE] says.
 
 const PROPERTY_BLOCK: u32 = 0xA000_0009;
 const VERSION: [u8; 4] = *b"1SPS";
@@ -660,7 +661,7 @@ const TEXT: u16 = 31;
 const OLD_TEXT: u16 = 8;
 const CLASS_ID: u16 = 72;
 
-/// Lo que ocupan los tipos que son un número.
+/// The size of the types that are a number.
 fn number_size(kind: u16) -> Option<usize> {
     Some(match kind {
         16 | 17 => 1,
@@ -676,7 +677,7 @@ fn long(data: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(*bytes) as usize)
 }
 
-/// Las de un bloque. Las de tipos que no se conocen se pierden.
+/// Those of a block. Those of unknown types are lost.
 fn read_properties(mut data: &[u8]) -> Vec<Property> {
     const HEADER: usize = 24;
     let mut found = Vec::new();
@@ -775,7 +776,7 @@ unsafe extern "system" fn key_at(this: u64, at: u32, target: *mut Key) -> i32 {
     }
 }
 
-/// Lo que mide un `PROPVARIANT`, y dónde lleva el valor.
+/// The size of a `PROPVARIANT`, and where it holds the value.
 const VARIANT: usize = 24;
 const VALUE: usize = 8;
 
@@ -791,7 +792,7 @@ unsafe extern "system" fn value_of(this: u64, key: *const Key, target: *mut u8) 
         target.write_bytes(0, VARIANT);
         let key = key.read_unaligned();
         let state = whole::<PROPERTIES>(this).state.lock();
-        // La que no está se da vacía.
+        // A missing one is returned empty.
         let Some(property) = state.properties.iter().find(|one| one.key == key) else {
             return S_OK;
         };
@@ -853,12 +854,12 @@ unsafe extern "system" fn set_value(this: u64, key: *const Key, variant: *const 
     }
 }
 
-/// No hay nada a medias: se guardan con el archivo.
+/// There is nothing pending: they are saved with the file.
 unsafe extern "system" fn commit(_: u64) -> i32 {
     S_OK
 }
 
-// Los bloques del final y las opciones.
+// The blocks at the end and the flags.
 
 unsafe extern "system" fn add_block(this: u64, block: *const u8) -> i32 {
     if block.is_null() {

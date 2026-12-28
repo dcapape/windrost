@@ -1,13 +1,13 @@
-//! Cómo se apunta, al final de una copia de `lanzador.exe`, qué tiene que abrir. También
-//! lo usan `xtask`, para los nombres de Windows, y `shell32.dll`, para sus iconos.
-//! Windows y mi-os no hacen caso de lo que haya detrás de un ejecutable.
+//! How what it has to open is recorded at the end of a copy of `lanzador.exe`. It is also used by
+//! `xtask`, for the Windows names, and by `shell32.dll`, for its icons. Windows and mi-os ignore
+//! whatever comes after an executable.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 const MARK: &[u8] = b"mi-os: orden";
 
-/// Las órdenes que lleva dentro `coreutils.exe`.
+/// The commands `coreutils.exe` contains.
 #[allow(dead_code)]
 pub const COREUTILS: &str = "arch b2sum base32 base64 basename basenc cat cksum comm cp csplit cut date dd df \
     dir dircolors dirname du echo env expand expr factor false fmt fold head hostid \
@@ -18,13 +18,13 @@ pub const COREUTILS: &str = "arch b2sum base32 base64 basename basenc cat cksum 
     unexpand uniq unlink uptime vdir wc whoami yes";
 
 pub struct Target {
-    /// Ruta completa del programa.
+    /// Full path of the program.
     pub program: String,
-    /// Lo primero que se le pasa, delante de lo que se escriba.
+    /// The first thing passed to it, before whatever is typed.
     pub argument: Option<String>,
 }
 
-/// Una copia de `launcher` que abre `target`.
+/// A copy of `launcher` that opens `target`.
 #[allow(dead_code)]
 pub fn create(launcher: &[u8], target: &Target) -> Vec<u8> {
     let argument = target.argument.as_deref().unwrap_or_default();

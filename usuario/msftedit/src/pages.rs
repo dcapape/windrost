@@ -1,15 +1,15 @@
-//! Páginas de códigos: qué letra es cada byte del texto antiguo. De cada una solo se guarda
-//! la mitad alta, porque la baja es la de siempre.
+//! Code pages: which character each byte of old text is. Only the high half of each one is stored,
+//! because the low one is the usual one.
 
 use crate::system::{MultiByteToWideChar, WideCharToMultiByte};
 use alloc::vec::Vec;
 
 pub const UTF8: u32 = 65001;
 pub const LATIN: u32 = 1252;
-/// La de las letras de dibujos, como Symbol, que van en una zona propia.
+/// The one for symbol fonts, such as Symbol, which go in a private area.
 pub const SYMBOL: u32 = 42;
 
-/// La que corresponde a un juego de letras de `LOGFONT`. `None` es la del documento.
+/// The one that corresponds to a `LOGFONT` character set. `None` is that of the document.
 pub fn of_charset(charset: u8) -> Option<u32> {
     Some(match charset {
         0 => LATIN,
@@ -63,11 +63,11 @@ pub fn decode(page: u32, bytes: &[u8]) -> Vec<u16> {
     }
     let mut text = alloc::vec![0u16; bytes.len()];
     let (length, room) = (bytes.len() as i32, text.len() as i32);
-    // SAFETY: las longitudes son las de los textos.
+    // SAFETY: the lengths are those of the texts.
     let count =
         unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), length, text.as_mut_ptr(), room) };
     if count <= 0 && page != UTF8 {
-        // Una página que el sistema no conoce.
+        // A page the system does not know.
         return bytes
             .iter()
             .map(|byte| {
@@ -83,7 +83,7 @@ pub fn decode(page: u32, bytes: &[u8]) -> Vec<u16> {
     text
 }
 
-/// Texto que no dice en qué página está: la de siempre, si no es UTF-8 bien escrito.
+/// Text that does not say which page it is in: the usual one, unless it is well-formed UTF-8.
 pub fn guess(bytes: &[u8]) -> Vec<u16> {
     match core::str::from_utf8(bytes) {
         Ok(text) => text.encode_utf16().collect(),
@@ -91,7 +91,7 @@ pub fn guess(bytes: &[u8]) -> Vec<u16> {
     }
 }
 
-/// Pasa Unicode a bytes. Lo que no está en la página se queda en `?`.
+/// Converts Unicode to bytes. What is not in the page is left as `?`.
 pub fn encode(page: u32, text: &[u16]) -> Vec<u8> {
     if let Some(table) = table(page) {
         let byte = |&unit: &u16| match unit {
@@ -106,7 +106,7 @@ pub fn encode(page: u32, text: &[u16]) -> Vec<u8> {
     let mut bytes = alloc::vec![0u8; text.len() * 4];
     let (length, room) = (text.len() as i32, bytes.len() as i32);
     let (none, target) = (core::ptr::null(), bytes.as_mut_ptr());
-    // SAFETY: las longitudes son las de los textos.
+    // SAFETY: the lengths are those of the texts.
     let count = unsafe {
         let used = core::ptr::null_mut();
         WideCharToMultiByte(page, 0, text.as_ptr(), length, target, room, none, used)
@@ -115,7 +115,7 @@ pub fn encode(page: u32, text: &[u16]) -> Vec<u8> {
     bytes
 }
 
-/// Generadas a partir de las tablas públicas de Unicode. Lo que falta queda como está.
+/// Generated from the public Unicode tables. What is missing stays as it is.
 #[rustfmt::skip]
 static PAGES: [(u32, [u16; 128]); 12] = [
     (437, [

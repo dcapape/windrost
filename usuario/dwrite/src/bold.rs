@@ -1,11 +1,11 @@
-//! Engorda el contorno de una letra que no tiene negrita propia.
+//! Thickens the outline of a glyph from a font that has no bold of its own.
 
 use crate::fonts::Font;
 use crate::raster;
 use alloc::vec::Vec;
 use ttf_parser::{GlyphId, OutlineBuilder};
 
-/// Qué parte de su tamaño engorda una letra.
+/// What fraction of its size a glyph is thickened by.
 const PART: f32 = 50.0;
 
 #[derive(Clone, Copy)]
@@ -16,7 +16,7 @@ enum Step {
 }
 
 impl Step {
-    /// Cuántos puntos lleva.
+    /// How many points it has.
     fn count(self) -> usize {
         match self {
             Self::Line => 1,
@@ -26,7 +26,7 @@ impl Step {
     }
 }
 
-/// Una vuelta: por dónde pasa y cómo, desde el primer punto.
+/// One contour: where it goes through and how, from the first point.
 #[derive(Default)]
 struct Contour {
     points: Vec<[f32; 2]>,
@@ -67,7 +67,7 @@ impl OutlineBuilder for Contours {
     fn close(&mut self) {}
 }
 
-/// El contorno de una letra, engordado si hay que fingirlo.
+/// The outline of a glyph, thickened if it has to be simulated.
 pub fn outline(font: &Font, glyph: u16, target: &mut dyn OutlineBuilder) {
     let glyph = GlyphId(glyph);
     if !font.is_bold_simulated {
@@ -77,7 +77,7 @@ pub fn outline(font: &Font, glyph: u16, target: &mut dyn OutlineBuilder) {
     let mut contours = Contours::default();
     font.face.outline_glyph(glyph, &mut contours);
     let area: f32 = contours.0.iter().map(|contour| area(&contour.points)).sum();
-    // Lo de fuera queda a la izquierda si las vueltas van como el reloj.
+    // The outside is on the left if the contours go clockwise.
     let side = if area < 0.0 { 1.0 } else { -1.0 };
     let half = raster::floor(font.units() / PART / 2.0) as f32;
     for contour in contours.0 {
@@ -124,15 +124,15 @@ impl OutlineBuilder for Builder<'_> {
     }
 }
 
-/// Positiva si la vuelta va al revés que el reloj.
+/// Positive if the contour goes counterclockwise.
 fn area(points: &[[f32; 2]]) -> f32 {
     let next = points.iter().cycle().skip(1);
     let parts = points.iter().zip(next);
     parts.map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum()
 }
 
-/// Aparta cada punto de los dos lados que junta. Todo se mueve luego lo mismo, para que la
-/// letra crezca hacia arriba y hacia la derecha sin cambiar de sitio.
+/// Moves each point away from the two sides it joins. Everything is then moved by the same amount,
+/// so that the glyph grows upwards and to the right without changing place.
 fn grown(contour: &Contour, half: f32, side: f32) -> Vec<[f32; 2]> {
     let points = &contour.points;
     let count = points.len();
@@ -142,7 +142,7 @@ fn grown(contour: &Contour, half: f32, side: f32) -> Vec<[f32; 2]> {
         (length > 0.0).then_some([x / length, y / length])
     };
     let grown = |(at, &point): (usize, &[f32; 2])| {
-        // Un punto repetido no tiene dirección: vale la del siguiente.
+        // A repeated point has no direction: that of the next one is used.
         let mut before = (1..count).map(|back| points[(at + count - back) % count]);
         let mut after = (1..count).map(|on| points[(at + on) % count]);
         let from = before.find_map(|other| toward(other, point));
@@ -150,17 +150,18 @@ fn grown(contour: &Contour, half: f32, side: f32) -> Vec<[f32; 2]> {
         let (Some(from), Some(to)) = (from, to) else {
             return point;
         };
-        // En un pico se iría lejísimos: nunca se aparta más que un lado recto.
+        // At a sharp corner it would go extremely far: it never moves away more than a straight
+        // side.
         let turn = (1.0 + from[0] * to[0] + from[1] * to[1]).max(f32::EPSILON);
         let apart = |sum: f32| (sum / turn * half * side).clamp(-half, half);
         let x = apart(-from[1] - to[1]);
         let y = apart(from[0] + to[0]);
-        // Hacia la derecha crece una unidad más.
+        // To the right it grows one unit more.
         let more = if x > 0.0 { 1.0 } else { 0.0 };
         [point[0] + x + half + more, point[1] + y + half]
     };
     let mut found: Vec<_> = points.iter().enumerate().map(grown).collect();
-    // El punto medio entre dos curvas no está en el archivo: sale de los de sus lados.
+    // The midpoint between two curves is not in the file: it comes from those at its sides.
     let half_way = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
     let mut at = 0;
     for steps in contour.steps.windows(2) {
@@ -173,7 +174,7 @@ fn grown(contour: &Contour, half: f32, side: f32) -> Vec<[f32; 2]> {
     found
 }
 
-/// Lo que crece, en unidades del archivo.
+/// How much it grows, in units of the file.
 pub fn growth(font: &Font) -> u16 {
     match font.is_bold_simulated {
         true => (font.units() / PART + 0.5) as u16,
@@ -181,7 +182,7 @@ pub fn growth(font: &Font) -> u16 {
     }
 }
 
-/// Y en píxeles, que siempre son enteros.
+/// And in pixels, which are always whole.
 pub fn pixels(font: &Font, scale: f32) -> i32 {
     match font.is_bold_simulated {
         true => ((font.units() / PART * scale + 0.5) as i32).max(1),

@@ -1,13 +1,13 @@
-//! `version.dll` de mi-os: lo que dice de sí mismo un programa o una DLL en su recurso
-//! de versión (número, nombre, empresa...). `file` lo saca del archivo, sin cargarlo, y
-//! `block` busca dentro.
+//! `version.dll` of mi-os: what a program or a DLL says about itself in its version resource
+//! (number, name, company...). `file` extracts it from the file, without loading it, and `block`
+//! searches inside.
 //!
-//! Lo que recibe el programa es el recurso tal cual y, detrás, sitio para pasar a UTF-8
-//! los textos que pida con `VerQueryValueA`.
+//! What the program receives is the resource as is and, after it, space to convert to UTF-8 the
+//! texts it requests with `VerQueryValueA`.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -27,14 +27,14 @@ type Bool = i32;
 mod error {
     pub const FILE_NOT_FOUND: u32 = 2;
     pub const INSUFFICIENT_BUFFER: u32 = 122;
-    /// No es un programa.
+    /// It is not a program.
     pub const RESOURCE_DATA_NOT_FOUND: u32 = 1812;
-    /// No lleva recurso de versión.
+    /// It carries no version resource.
     pub const RESOURCE_TYPE_NOT_FOUND: u32 = 1813;
 }
 
 const UTF8: u32 = 65001;
-/// La página de códigos de las funciones terminadas en `A`.
+/// The code page of the functions ending in `A`.
 const ANSI: u32 = 0;
 
 #[link(name = "kernel32")]
@@ -65,7 +65,7 @@ pub extern "system" fn inicio_version(_module: u64, _reason: u32, _reserved: u64
     1
 }
 
-/// Pasa a UTF-16, con su nulo, el texto de una función terminada en `A`.
+/// Converts to UTF-16, with its null, the text of a function ending in `A`.
 unsafe fn to_wide(text: *const u8) -> Vec<u16> {
     if text.is_null() {
         return [0].into();
@@ -85,12 +85,12 @@ unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
     unsafe { slice::from_raw_parts(text, comun::crt::wcslen(text)) }
 }
 
-// --- La copia que recibe el programa ---
+// --- The copy the program receives ---
 
-/// Va detrás del recurso y dice que después hay sitio para los textos en UTF-8.
+/// It goes after the resource and says that after it there is space for the texts in UTF-8.
 const MARK: [u8; 4] = *b"MIOS";
 
-/// Lo que ocupa la copia de un recurso. Cada unidad de UTF-16 da como mucho tres bytes.
+/// What the copy of a resource takes up. Each UTF-16 unit gives at most three bytes.
 const fn room(resource: usize) -> usize {
     resource + MARK.len() + resource.div_ceil(2) * 3
 }
@@ -108,7 +108,7 @@ unsafe fn size(name: *const u16, handle: *mut u32) -> u32 {
     }
 }
 
-/// Si no hay sitio para todo, copia lo que cabe y lo anota en el propio recurso.
+/// If there is no space for everything, it copies what fits and records it in the resource itself.
 unsafe fn copy(name: *const u16, size: u32, target: *mut u8) -> Bool {
     let fail = |error| {
         unsafe { SetLastError(error) };
@@ -125,11 +125,11 @@ unsafe fn copy(name: *const u16, size: u32, target: *mut u8) -> Bool {
             return fail(error::INSUFFICIENT_BUFFER);
         }
         resource.truncate(fits);
-        // Que el texto cortado también acabe en nulo.
+        // So that the truncated text also ends in a null.
         resource[fits - 2..].fill(0);
         resource[..2].copy_from_slice(&(fits as u16).to_le_bytes());
     }
-    // SAFETY: quien llama garantiza `size` bytes, y se ha comprobado que cabe.
+    // SAFETY: the caller guarantees `size` bytes, and it has been checked that it fits.
     unsafe {
         target.copy_from_nonoverlapping(resource.as_ptr(), resource.len());
         let mark = target.add(resource.len());
@@ -148,8 +148,8 @@ pub unsafe extern "system" fn GetFileVersionInfoSizeA(name: *const u8, handle: *
     unsafe { size(to_wide(name).as_ptr(), handle) }
 }
 
-/// Las opciones eligen entre el idioma del archivo y el del usuario, que Windows guarda
-/// aparte. Aquí solo hay el del archivo.
+/// The options choose between the language of the file and that of the user, which Windows keeps
+/// separately. Here there is only that of the file.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFileVersionInfoSizeExW(
     _flags: u32,
@@ -192,9 +192,9 @@ pub unsafe extern "system" fn GetFileVersionInfoExW(
 
 // --- Consultas ---
 
-/// Busca en un recurso, que empieza diciendo cuánto ocupa.
+/// Searches a resource, which starts by saying how much it takes up.
 unsafe fn query(resource: *const u8, path: &[u16], length: *mut u32) -> Option<Found> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let found = unsafe {
         let size = resource.cast::<u16>().read_unaligned() as usize;
         find(slice::from_raw_parts(resource, size), path)
@@ -225,7 +225,7 @@ pub unsafe extern "system" fn VerQueryValueW(
     1
 }
 
-/// Los textos los deja en UTF-8 detrás del recurso, cada uno en su sitio.
+/// It leaves the texts in UTF-8 after the resource, each in its place.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VerQueryValueA(
     resource: *mut u8,
@@ -246,7 +246,7 @@ pub unsafe extern "system" fn VerQueryValueA(
         let end = resource.cast::<u16>().read_unaligned() as usize;
         let end = end.next_multiple_of(4);
         if resource.add(end).cast::<[u8; 4]>().read_unaligned() != MARK {
-            // No es una copia de las de aquí: no hay dónde escribir.
+            // It is not a copy made here: there is nowhere to write.
             SetLastError(error::INSUFFICIENT_BUFFER);
             return 0;
         }
@@ -261,8 +261,8 @@ pub unsafe extern "system" fn VerQueryValueA(
     1
 }
 
-/// Como `GetFileVersionInfoW`, con el archivo ya abierto. El bloque lo da `VirtualAlloc`, que
-/// es como lo suelta quien llama.
+/// Like `GetFileVersionInfoW`, with the file already open. `VirtualAlloc` provides the block, which
+/// is how the caller frees it.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetFileVersionInfoByHandle(
     _flags: u32,
@@ -271,7 +271,7 @@ pub extern "system" fn GetFileVersionInfoByHandle(
     _size: *mut u32,
 ) -> Bool {
     const NOT_SUPPORTED: u32 = 50;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { SetLastError(NOT_SUPPORTED) };
     0
 }

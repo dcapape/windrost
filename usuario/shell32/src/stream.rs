@@ -1,5 +1,5 @@
-//! Un `IStream` que guarda los datos en memoria: el de `SHCreateMemStream`, y en `combase`
-//! el de `CreateStreamOnHGlobal`. Cada DLL dice en su `storage.rs` dónde los guarda.
+//! An `IStream` that keeps its data in memory: that of `SHCreateMemStream`, and in `combase` that
+//! of `CreateStreamOnHGlobal`. Each DLL says in its `storage.rs` where it keeps it.
 
 use crate::object::{Object, Table, interface, method, query};
 use crate::storage::Storage;
@@ -18,9 +18,9 @@ const STG_E_INVALIDPARAMETER: i32 = 0x8003_0057_u32 as i32;
 const STG_E_MEDIUMFULL: i32 = 0x8003_0070_u32 as i32;
 
 struct Stream {
-    /// Lo comparten los duplicados.
+    /// The duplicates share it.
     data: Arc<Lock<Storage>>,
-    /// De cada uno.
+    /// Of each one.
     at: Lock<u64>,
 }
 
@@ -53,10 +53,10 @@ pub fn create(data: Storage) -> u64 {
     )
 }
 
-/// Lo que hay detrás de un flujo, si es de estos.
-#[allow(dead_code)] // solo lo usa `combase`
+/// What is behind a stream, if it is one of these.
+#[allow(dead_code)] // only `combase` uses it
 pub unsafe fn storage<'a>(this: u64) -> Option<&'a Lock<Storage>> {
-    // SAFETY: es un objeto COM, que empieza por la dirección de su tabla.
+    // SAFETY: it is a COM object, which starts with the address of its table.
     unsafe {
         let is_own = *(this as *const u64) == &raw const TABLE as u64;
         is_own.then(|| &*This::at(this).data.data)
@@ -67,7 +67,7 @@ unsafe extern "system" fn stream_query(this: u64, id: *const u8, target: *mut u6
     unsafe { query(this, id, target, &[SEQUENTIAL, STREAM]) }
 }
 
-/// Copia de lo que sigue, hasta `size` bytes.
+/// Copy of what follows, up to `size` bytes.
 fn take(stream: &Stream, size: u64) -> Vec<u8> {
     let (data, mut at) = (stream.data.lock(), stream.at.lock());
     let data = data.bytes();
@@ -88,7 +88,7 @@ unsafe extern "system" fn read(this: u64, target: *mut u8, size: u32, done: *mut
             *done = part.len() as u32;
         }
     }
-    // Windows solo lo dice cuando ya no queda nada.
+    // Windows only says so when there is nothing left.
     if part.is_empty() && size > 0 {
         S_FALSE
     } else {
@@ -160,7 +160,7 @@ unsafe extern "system" fn copy_to(
     if target == 0 {
         return STG_E_INVALIDPOINTER;
     }
-    // Ya sin los cerrojos: el destino puede ser un duplicado suyo.
+    // With the locks already released: the destination may be a duplicate of this one.
     let part = take(unsafe { &This::at(this).data }, size);
     let mut done = 0;
     unsafe {
@@ -176,7 +176,7 @@ unsafe extern "system" fn copy_to(
     }
 }
 
-/// No hay nada a medias.
+/// There is nothing halfway.
 extern "system" fn commit(_: u64, _: u32) -> i32 {
     S_OK
 }
@@ -226,7 +226,7 @@ unsafe extern "system" fn describe(this: u64, target: *mut Statistics, _: u32) -
     S_OK
 }
 
-/// Los dos ven los mismos datos, cada uno por su sitio.
+/// Both see the same data, each at its own position.
 unsafe extern "system" fn duplicate(this: u64, target: *mut u64) -> i32 {
     if target.is_null() {
         return STG_E_INVALIDPOINTER;

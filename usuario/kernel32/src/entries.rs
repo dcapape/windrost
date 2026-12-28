@@ -1,6 +1,6 @@
-//! Los permisos vistos de otras maneras: como una lista de quién puede qué
-//! (`EXPLICIT_ACCESS`), en un solo bloque o con punteros, y escritos como texto. Es lo que
-//! usa un programa para preparar y enseñar permisos; mi-os no los aplica a nada.
+//! Permissions seen in other ways: as a list of who can do what (`EXPLICIT_ACCESS`), in a single
+//! block or with pointers, and written as text. It is what a program uses to prepare and show
+//! permissions; mi-os does not apply them to anything.
 
 use crate::acl::{Part, SELF_RELATIVE, control, is_descriptor, list_size, part};
 use crate::descriptor;
@@ -12,11 +12,11 @@ use core::{ptr, slice};
 
 const INVALID_ACL: u32 = 1336;
 const INVALID_DESCRIPTOR: u32 = 1338;
-/// Está en un solo bloque y se quería con punteros, o al revés.
+/// It is in a single block and was wanted with pointers, or the other way round.
 const BAD_FORMAT: u32 = 1361;
 
 const LIST_HEADER: usize = 8;
-/// Lo que ocupa una regla sin su identificador.
+/// The size of a rule without its identifier.
 const RULE: usize = 8;
 const INHERITED: u8 = 0x10;
 
@@ -26,12 +26,12 @@ const AUDIT: u8 = 2;
 
 type Result<T> = core::result::Result<T, u32>;
 
-/// Las reglas de una lista, cada una con su principio. `None` si está mal.
+/// The rules of a list, each with its beginning. `None` if it is malformed.
 unsafe fn rules(list: *const u8) -> Option<Vec<Vec<u8>>> {
     if list.is_null() {
         return Some(Vec::new());
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let list = unsafe { slice::from_raw_parts(list, list_size(list)) };
     let count = u16::from_le_bytes([*list.get(4)?, *list.get(5)?]);
     let mut rest = list.get(LIST_HEADER..)?;
@@ -55,15 +55,15 @@ fn make_list(rules: &[Vec<u8>]) -> Result<Vec<u8>> {
     Ok(list)
 }
 
-// --- Quién puede qué ---
+// --- Who can do what ---
 
 const IS_SID: u32 = 0;
 const IS_NAME: u32 = 1;
 
-/// El identificador de a quién se refiere, que puede venir como un nombre.
+/// The identifier of who it refers to, which may come as a name.
 unsafe fn trustee(access: &Access, narrow: bool) -> Result<Vec<u8>> {
     const LARGEST: usize = 68;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let who = access.trustee[3];
         if who == 0 {
@@ -119,19 +119,19 @@ fn rule(kind: u8, flags: u8, rights: u32, who: &[u8]) -> Vec<u8> {
     rule
 }
 
-/// Añade a unas reglas lo que se pide para cada uno.
+/// Adds to some rules what is requested for each one.
 unsafe fn merge(entries: &[Access], mut rules: Vec<Vec<u8>>, narrow: bool) -> Result<Vec<Vec<u8>>> {
     const SUCCESSFUL: u8 = 0x40;
     const FAILED: u8 = 0x80;
     for entry in entries {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let who = unsafe { trustee(entry, narrow) }?;
         let flags = entry.inheritance as u8 & 0xF;
         let is_own =
             |rule: &Vec<u8>| rule[0] <= DENY && rule[1] & INHERITED == 0 && rule[RULE..] == who[..];
         match entry.mode {
             0 => {}
-            // Dar más: si ya había una igual, se amplía.
+            // Granting more: if there was already an equal one, it is extended.
             1 => {
                 let same =
                     |rule: &&mut Vec<u8>| rule[0] == ALLOW && rule[1] == flags && is_own(rule);
@@ -144,7 +144,7 @@ unsafe fn merge(entries: &[Access], mut rules: Vec<Vec<u8>>, narrow: bool) -> Re
                     None => rules.push(rule(ALLOW, flags, entry.rights, &who)),
                 }
             }
-            // Dejar solo estos.
+            // Leaving only these.
             2 => {
                 rules.retain(|rule| !is_own(rule));
                 rules.push(rule(ALLOW, flags, entry.rights, &who));
@@ -156,7 +156,7 @@ unsafe fn merge(entries: &[Access], mut rules: Vec<Vec<u8>>, narrow: bool) -> Re
             _ => return Err(error::INVALID_PARAMETER),
         }
     }
-    // El orden de Windows: las propias delante de las heredadas, y las que niegan primero.
+    // The Windows order: own ones before inherited ones, and those that deny first.
     rules.sort_by_key(|rule| (rule[1] & INHERITED != 0, rule[0] != DENY));
     Ok(rules)
 }
@@ -166,7 +166,7 @@ fn block(data: &[u8]) -> Result<u64> {
     if block.is_null() {
         return Err(error::NOT_ENOUGH_MEMORY);
     }
-    // SAFETY: es nuevo y de ese tamaño.
+    // SAFETY: it is new and of that size.
     unsafe { block.copy_from_nonoverlapping(data.as_ptr(), data.len()) };
     Ok(block as u64)
 }
@@ -181,7 +181,7 @@ unsafe fn set_entries(
     if target.is_null() || entries.is_null() && count > 0 {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let entries = match count {
@@ -200,7 +200,7 @@ unsafe fn set_entries(
     }
 }
 
-/// Una lista nueva a partir de otra. Se suelta con `LocalFree`.
+/// A new list from another. It is freed with `LocalFree`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetEntriesInAclW(
     count: u32,
@@ -208,7 +208,7 @@ pub unsafe extern "system" fn SetEntriesInAclW(
     old: *const u8,
     target: *mut u64,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { set_entries(count, entries, old, target, false) }
 }
 
@@ -219,11 +219,11 @@ pub unsafe extern "system" fn SetEntriesInAclA(
     old: *const u8,
     target: *mut u64,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { set_entries(count, entries, old, target, true) }
 }
 
-/// Lo contrario. Van en un solo bloque, con los identificadores detrás.
+/// The opposite. They go in a single block, with the identifiers after them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetExplicitEntriesFromAclW(
     list: *const u8,
@@ -233,7 +233,7 @@ pub unsafe extern "system" fn GetExplicitEntriesFromAclW(
     if count.is_null() || target.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama; el bloque nuevo tiene sitio para todo.
+    // SAFETY: guaranteed by the caller; the new block has room for everything.
     unsafe {
         (*count, *target) = (0, ptr::null_mut());
         let Some(mut found) = rules(list) else {
@@ -273,7 +273,7 @@ pub unsafe extern "system" fn GetExplicitEntriesFromAclW(
     0
 }
 
-/// Las condiciones no se entienden, tampoco escritas como texto.
+/// Conditions are not understood, not even written as text.
 #[unsafe(no_mangle)]
 pub extern "system" fn AddConditionalAce(
     _list: u64,
@@ -290,7 +290,7 @@ pub extern "system" fn AddConditionalAce(
 
 // --- Descriptores enteros ---
 
-/// Dueño, grupo, auditoría y lista, en el orden en que los guarda Windows, y las opciones.
+/// Owner, group, audit and list, in the order in which Windows stores them, and the options.
 #[derive(Clone, Default)]
 struct Whole {
     control: u16,
@@ -298,7 +298,7 @@ struct Whole {
 }
 
 const PARTS: [Part; 4] = [Part::Owner, Part::Group, Part::Audit, Part::List];
-/// Lo que se pide de cada una en `SECURITY_INFORMATION`.
+/// What is requested of each one in `SECURITY_INFORMATION`.
 const WANTED: [u32; 4] = [1, 2, 8 | 0x10, 4];
 const PRESENT: [u16; 4] = [0, 0, 0x10, 4];
 const START: usize = 20;
@@ -306,7 +306,7 @@ const ABSOLUTE: usize = 40;
 
 impl Whole {
     unsafe fn read(descriptor: *const u8) -> Option<Self> {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             if !is_descriptor(descriptor) {
                 return None;
@@ -327,7 +327,7 @@ impl Whole {
         }
     }
 
-    /// Solo lo que se pide.
+    /// Only what is requested.
     fn keep(mut self, wanted: u32) -> Self {
         for at in 0..PARTS.len() {
             if wanted & WANTED[at] == 0 {
@@ -338,10 +338,10 @@ impl Whole {
         self
     }
 
-    /// En un solo bloque.
+    /// In a single block.
     fn bytes(&self) -> Vec<u8> {
         let (mut positions, mut body) = ([0; 4], Vec::<u8>::new());
-        // Las listas van delante, como las deja Windows.
+        // The lists go first, as Windows leaves them.
         for at in [2, 3, 0, 1] {
             if let Some(part) = &self.parts[at] {
                 positions[at] = (START + body.len()) as u32;
@@ -356,9 +356,9 @@ impl Whole {
     }
 }
 
-/// Copia con el tamaño en `size`, que entra y sale.
+/// Copies with the size in `size`, which comes in and goes out.
 unsafe fn give(data: &[u8], target: *mut u8, size: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = size.replace(data.len() as u32);
         if target.is_null() || (room as usize) < data.len() {
@@ -378,7 +378,7 @@ pub unsafe extern "system" fn MakeSelfRelativeSD(
     if size.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(whole) = Whole::read(descriptor) else {
             return fail(INVALID_DESCRIPTOR);
@@ -390,7 +390,7 @@ pub unsafe extern "system" fn MakeSelfRelativeSD(
     }
 }
 
-/// Cada parte va a un sitio de quien llama. Si falta alguno, dice lo que necesita cada una.
+/// Each part goes to a location of the caller. If any is missing, it says how much each one needs.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MakeAbsoluteSD(
     descriptor: *const u8,
@@ -414,7 +414,7 @@ pub unsafe extern "system" fn MakeAbsoluteSD(
     if size.is_null() || places.iter().any(|(_, size)| size.is_null()) {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(whole) = Whole::read(descriptor) else {
             return fail(INVALID_DESCRIPTOR);
@@ -444,9 +444,9 @@ pub unsafe extern "system" fn MakeAbsoluteSD(
     TRUE
 }
 
-// --- Para los objetos de cada programa ---
+// --- For the objects of each program ---
 
-/// El de un objeto nuevo: lo que diga quien lo crea o, si no, lo de su padre, y el usuario.
+/// The one of a new object: whatever its creator says or, if not, that of its parent, and the user.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreatePrivateObjectSecurity(
     parent: *const u8,
@@ -459,7 +459,7 @@ pub unsafe extern "system" fn CreatePrivateObjectSecurity(
     if target.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut whole = Whole::read(creator).unwrap_or_default();
         if let Some(parent) = Whole::read(parent)
@@ -483,7 +483,7 @@ pub unsafe extern "system" fn CreatePrivateObjectSecurity(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DestroyPrivateObjectSecurity(descriptor: *mut u64) -> Bool {
-    // SAFETY: lo garantiza quien llama: es de la función de arriba.
+    // SAFETY: guaranteed by the caller: it comes from the function above.
     unsafe { LocalFree(descriptor.replace(0) as *mut u8) };
     TRUE
 }
@@ -499,7 +499,7 @@ pub unsafe extern "system" fn GetPrivateObjectSecurity(
     if needed.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(whole) = Whole::read(descriptor) else {
             return fail(INVALID_DESCRIPTOR);
@@ -520,7 +520,7 @@ pub unsafe extern "system" fn SetPrivateObjectSecurity(
     if descriptor.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let old = Whole::read(*descriptor as *const u8);
         let (Some(mut whole), Some(mut changes)) = (old, Whole::read(changes)) else {
@@ -542,11 +542,11 @@ pub unsafe extern "system" fn SetPrivateObjectSecurity(
     }
 }
 
-// --- Escritos como texto ---
+// --- Written as text ---
 
 unsafe fn describe(descriptor: *const u8, wanted: u32) -> Result<alloc::string::String> {
     let mut text = alloc::string::String::new();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let whole = unsafe { Whole::read(descriptor) }.ok_or(INVALID_DESCRIPTOR)?;
     let whole = whole.keep(wanted);
     for (at, title) in [(0, "O:"), (1, "G:")] {
@@ -555,7 +555,7 @@ unsafe fn describe(descriptor: *const u8, wanted: u32) -> Result<alloc::string::
             text += &descriptor::show_sid(sid);
         }
     }
-    // Las opciones de la auditoría van un bit más arriba.
+    // The audit options go one bit higher.
     for (at, title, shift) in [(3, "D:", 0), (2, "S:", 1)] {
         if whole.control & PRESENT[at] == 0 {
             continue;
@@ -566,7 +566,7 @@ unsafe fn describe(descriptor: *const u8, wanted: u32) -> Result<alloc::string::
             continue;
         };
         text += &descriptor::show_options(whole.control >> shift);
-        // SAFETY: es una copia de la lista entera.
+        // SAFETY: it is a copy of the whole list.
         for rule in unsafe { rules(list.as_ptr()) }.ok_or(INVALID_ACL)? {
             text += &descriptor::show_rule(&rule)?;
         }
@@ -574,7 +574,7 @@ unsafe fn describe(descriptor: *const u8, wanted: u32) -> Result<alloc::string::
     Ok(text)
 }
 
-/// Copia un texto en un bloque que se suelta con `LocalFree`.
+/// Copies a text into a block that is freed with `LocalFree`.
 unsafe fn give_text(
     descriptor: *const u8,
     revision: u32,
@@ -587,7 +587,7 @@ unsafe fn give_text(
     if revision != 1 {
         return Err(UNKNOWN_REVISION);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = encode(&describe(descriptor, wanted)?);
         if !size.is_null() {
@@ -611,7 +611,7 @@ macro_rules! to_text {
             if target.is_null() {
                 return fail(error::INVALID_PARAMETER);
             }
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 match give_text(descriptor, revision, wanted, size, UNIT, $encode) {
                     Ok(text) => {

@@ -1,5 +1,5 @@
-//! Cuentas con `VARIANT`, como las hacen los operadores de Visual Basic: el tipo del
-//! resultado sale de los de los dos valores, y si no cabe se pasa a uno mayor.
+//! Arithmetic with `VARIANT`, as done by the operators of Visual Basic: the type of the result
+//! comes from those of the two values, and if it does not fit it moves to a larger one.
 
 use crate::lazy::lazy;
 use crate::value::{Decimal, Value};
@@ -27,7 +27,7 @@ fn real(value: f64) -> Raw {
 
 fn decimal(value: Decimal) -> Raw {
     let mut new = [0; 3];
-    // SAFETY: cabe. El tipo va en los dos primeros bytes, que el decimal deja sin tocar.
+    // SAFETY: it fits. The type goes in the first two bytes, which the decimal leaves untouched.
     unsafe {
         let target = (&raw mut new).cast::<u8>();
         value.write(target);
@@ -40,10 +40,10 @@ fn whole(value: i64) -> Raw {
     [kind::I8 as u64, value as u64, 0]
 }
 
-/// Pasa un resultado a su tipo o, si no cabe, al primero mayor en el que quepa.
+/// Converts a result to its type or, if it does not fit, to the first larger one in which it does.
 fn fit(value: Raw, mut wanted: u16) -> Result {
     loop {
-        // SAFETY: es un valor bien hecho, y sin punteros.
+        // SAFETY: it is a well-formed value, and without pointers.
         match unsafe { convert(address(&value), wanted, 0) } {
             Err(OVERFLOW) => {
                 wanted = match wanted {
@@ -58,7 +58,8 @@ fn fit(value: Raw, mut wanted: u16) -> Result {
     }
 }
 
-/// El tipo con el que cuenta cada uno: los que Visual Basic no tiene van al que los abarca.
+/// The type each one is computed with: those Visual Basic does not have go to the one that covers
+/// them.
 fn plain_kind(kind: u16) -> Result<u16> {
     Ok(match kind {
         kind::EMPTY | kind::BOOL | kind::I1 | kind::I2 => kind::I2,
@@ -71,7 +72,7 @@ fn plain_kind(kind: u16) -> Result<u16> {
     })
 }
 
-/// El más preciso de dos, en el orden de esa operación.
+/// The more precise of two, in the order of that operation.
 fn widest(first: u16, second: u16, order: &[u16]) -> u16 {
     let place = |kind| order.iter().position(|&other| other == kind);
     match place(first) > place(second) {
@@ -128,24 +129,24 @@ fn compute(first: &Value, second: &Value, wanted: u16, operation: Operation) -> 
     };
     match value {
         Ok(value) => fit(decimal(value), wanted),
-        // Dos enteros muy grandes no caben ni en un decimal.
+        // Two very large integers do not fit even in a decimal.
         Err(OVERFLOW) if wanted == kind::I8 => compute(first, second, kind::R8, operation),
         Err(status) => Err(status),
     }
 }
 
-/// Los dos valores, sin punteros. Se leen sin copiarlos.
+/// The two values, without pointers. They are read without copying them.
 unsafe fn both(first: *const u8, second: *const u8) -> Result<(Raw, Raw)> {
     unsafe { Ok((follow(first)?, follow(second)?)) }
 }
 
-/// Escribe el resultado, que puede ir encima de uno de los valores.
+/// Writes the result, which can go on top of one of the values.
 unsafe fn finish(target: *mut u8, result: Result) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
     }
     match result {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         Ok(new) => unsafe {
             target.cast::<Raw>().write_unaligned(new);
             S_OK
@@ -156,7 +157,7 @@ unsafe fn finish(target: *mut u8, result: Result) -> i32 {
 
 fn arithmetic(first: &Raw, second: &Raw, operation: Operation) -> Result {
     let (a, b) = (address(first), address(second));
-    // SAFETY: son dos valores bien hechos.
+    // SAFETY: they are two well-formed values.
     unsafe {
         let kinds = (kind_of(a), kind_of(b));
         if kinds.0 == kind::NULL || kinds.1 == kind::NULL {
@@ -174,7 +175,7 @@ fn join(first: &Raw, second: &Raw) -> Result {
     const ALPHA_BOOL: bool = true;
     let mut text = alloc::vec::Vec::new();
     for value in [first, second] {
-        // SAFETY: es un valor bien hecho.
+        // SAFETY: it is a well-formed value.
         unsafe {
             if kind_of(address(value)) != kind::NULL {
                 text.extend(read(address(value))?.text(ALPHA_BOOL)?);
@@ -187,7 +188,7 @@ fn join(first: &Raw, second: &Raw) -> Result {
 
 fn divide(first: &Raw, second: &Raw) -> Result {
     let (a, b) = (address(first), address(second));
-    // SAFETY: son dos valores bien hechos.
+    // SAFETY: they are two well-formed values.
     unsafe {
         let kinds = (kind_of(a), kind_of(b));
         if kinds.0 == kind::NULL || kinds.1 == kind::NULL {
@@ -214,10 +215,10 @@ fn divide(first: &Raw, second: &Raw) -> Result {
     }
 }
 
-/// Con los dos redondeados a enteros. El resultado es del mayor de los dos.
+/// With both rounded to integers. The result has the larger type of the two.
 fn whole_division(first: &Raw, second: &Raw, wants_rest: bool) -> Result {
     let (a, b) = (address(first), address(second));
-    // SAFETY: son dos valores bien hechos.
+    // SAFETY: they are two well-formed values.
     unsafe {
         let kinds = (kind_of(a), kind_of(b));
         if kinds.0 == kind::NULL || kinds.1 == kind::NULL {
@@ -251,7 +252,7 @@ fn whole_kind(kind: u16) -> u16 {
 
 fn power(first: &Raw, second: &Raw) -> Result {
     let (a, b) = (address(first), address(second));
-    // SAFETY: son dos valores bien hechos.
+    // SAFETY: they are two well-formed values.
     unsafe {
         if kind_of(a) == kind::NULL || kind_of(b) == kind::NULL {
             return Ok(NULL);
@@ -261,22 +262,22 @@ fn power(first: &Raw, second: &Raw) -> Result {
 }
 
 pub fn raised(base: f64, power: f64) -> Result<f64> {
-    // SAFETY: solo hace cuentas.
+    // SAFETY: it only does arithmetic.
     let value = unsafe { pow(base, power) };
     value.is_finite().then_some(value).ok_or(OVERFLOW)
 }
 
-// --- Operaciones de bits ---
+// --- Bit operations ---
 
-/// Dos valores de sí o no dan otro. Con los demás se hace bit a bit, como enteros.
+/// Two yes-or-no values give another. With the rest it is done bit by bit, as integers.
 fn bitwise(first: &Raw, second: &Raw, operation: fn(i64, i64) -> i64) -> Result {
     let (a, b) = (address(first), address(second));
-    // SAFETY: son dos valores bien hechos.
+    // SAFETY: they are two well-formed values.
     unsafe {
         let kinds = (kind_of(a), kind_of(b));
         match kinds {
             (kind::NULL, kind::NULL) => return Ok(NULL),
-            // Con algo desconocido, solo se sabe el resultado si no depende de ello.
+            // With something unknown, the result is only known if it does not depend on it.
             (kind::NULL, other) | (other, kind::NULL) => {
                 let is_first = kinds.0 == kind::NULL;
                 let known = read(if is_first { b } else { a })?;
@@ -305,20 +306,20 @@ fn bits_kind(first: u16, second: u16) -> Result<u16> {
     Ok(widest(whole_kind(first), whole_kind(second), &WHOLE))
 }
 
-// --- Con un solo valor ---
+// --- With a single value ---
 
 #[derive(Clone, Copy)]
 enum Change {
     Negate,
     Absolute,
-    /// Sin decimales, hacia el cero.
+    /// Without decimals, towards zero.
     Cut,
-    /// Sin decimales, hacia abajo.
+    /// Without decimals, downwards.
     Lower,
     Round(u8),
 }
 
-/// Los de verdad enormes no tienen decimales.
+/// The truly huge ones have no decimals.
 fn without_decimals(value: f64, always_down: bool) -> f64 {
     const EXACT: f64 = 9_007_199_254_740_992.0;
     if value.abs() >= EXACT {
@@ -334,7 +335,7 @@ fn without_decimals(value: f64, always_down: bool) -> f64 {
 
 fn changed(value: &Raw, change: Change) -> Result {
     let at = address(value);
-    // SAFETY: es un valor bien hecho.
+    // SAFETY: it is a well-formed value.
     unsafe {
         let own = kind_of(at);
         if own == kind::NULL {
@@ -342,7 +343,7 @@ fn changed(value: &Raw, change: Change) -> Result {
         }
         let value = read(at)?;
         let wanted = match (plain_kind(own)?, change) {
-            // Con el signo cambiado, un byte ya no lo es.
+            // With the sign changed, a byte is no longer one.
             (kind::UI1, Change::Negate) => kind::I2,
             (wanted, _) => wanted,
         };
@@ -378,7 +379,7 @@ fn changed(value: &Raw, change: Change) -> Result {
 
 fn opposite(value: &Raw) -> Result {
     let at = address(value);
-    // SAFETY: es un valor bien hecho.
+    // SAFETY: it is a well-formed value.
     unsafe {
         match kind_of(at) {
             kind::NULL => Ok(NULL),
@@ -399,7 +400,7 @@ macro_rules! with_two {
             second: *const u8,
             target: *mut u8,
         ) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 match both(first, second) {
                     Ok((first, second)) => {
@@ -429,7 +430,7 @@ with_two! {
     VarImp(a, b) = bitwise(a, b, |a, b| !a | b);
 }
 
-/// Une los dos como textos. Solo da nada si ninguno es nada.
+/// Joins the two as texts. It only gives null if both are null.
 fn concatenate(first: &Raw, second: &Raw) -> Result {
     let is_null = |value| unsafe { kind_of(address(value)) == kind::NULL };
     match is_null(first) && is_null(second) {
@@ -441,7 +442,7 @@ fn concatenate(first: &Raw, second: &Raw) -> Result {
 macro_rules! with_one {
     ($($name:ident($value:ident) = $result:expr;)*) => { $(
         pub unsafe extern "system" fn $name(value: *const u8, target: *mut u8) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 match follow(value) {
                     Ok(value) => {
@@ -467,7 +468,7 @@ pub unsafe extern "system" fn VarRound(value: *const u8, decimals: i32, target: 
     let Ok(decimals) = u8::try_from(decimals) else {
         return E_INVALIDARG;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match follow(value) {
             Ok(value) => finish(target, changed(&value, Change::Round(decimals))),
@@ -476,12 +477,12 @@ pub unsafe extern "system" fn VarRound(value: *const u8, decimals: i32, target: 
     }
 }
 
-// --- Números escritos, por partes ---
+// --- Written numbers, in parts ---
 
 /// `NUMPARSE`.
 #[repr(C)]
 pub struct Parts {
-    /// Cuántas cifras caben, y después cuántas hay.
+    /// How many digits fit, and afterwards how many there are.
     count: i32,
     allowed: u32,
     found: u32,
@@ -490,7 +491,7 @@ pub struct Parts {
     power: i32,
 }
 
-/// Lee un número y deja sus cifras, sin ceros a los lados. Solo en decimal.
+/// Reads a number and leaves its digits, without zeros at the sides. Only in decimal.
 pub unsafe extern "system" fn VarParseNumFromStr(
     text: *const u16,
     _language: u32,
@@ -503,7 +504,7 @@ pub unsafe extern "system" fn VarParseNumFromStr(
     if text.is_null() || parts.is_null() || digits.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama. En `digits` caben `count` cifras.
+    // SAFETY: the caller guarantees it. `digits` has room for `count` digits.
     unsafe {
         let text = crate::text(text);
         let (negative, all, whole) = match crate::value::split(text) {
@@ -535,8 +536,8 @@ pub unsafe extern "system" fn VarParseNumFromStr(
     S_OK
 }
 
-/// Hace un número con esas cifras, del primer tipo de los pedidos en el que quepa entero o,
-/// si no hay ninguno, de uno con decimales.
+/// Makes a number with those digits, of the first of the requested types in which it fits as an
+/// integer or, if there is none, of one with decimals.
 pub unsafe extern "system" fn VarNumFromParseNum(
     parts: *const Parts,
     digits: *const u8,
@@ -558,7 +559,7 @@ pub unsafe extern "system" fn VarNumFromParseNum(
     if parts.is_null() || digits.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let parts = &*parts;
         let mut text = alloc::string::String::new();
@@ -568,7 +569,7 @@ pub unsafe extern "system" fn VarNumFromParseNum(
         for at in 0..parts.count.max(0) as usize {
             text.push((b'0' + digits.add(at).read() % 10) as char);
         }
-        // Un número en binario, octal o hexadecimal dice cuántos bits, y no se da aquí.
+        // A number in binary, octal or hexadecimal says how many bits, and is not given here.
         text.push_str(&alloc::format!("e{}", parts.power));
         let text: alloc::vec::Vec<u16> = text.encode_utf16().collect();
         let value = Value::Text(&text);
@@ -594,8 +595,8 @@ pub unsafe extern "system" fn VarNumFromParseNum(
 
 // --- Nombres ---
 
-/// Un número para cada nombre, sin mirar mayúsculas ni acentos. Es el mismo de Windows en los
-/// idiomas de Europa occidental, porque va dentro de los archivos de las bibliotecas de tipos.
+/// A number for each name, ignoring case and accents. It is the same as the Windows one in Western
+/// European languages, because it goes inside the type library files.
 fn hash(system: u32, name: impl Iterator<Item = u16>) -> u32 {
     const MACINTOSH: u32 = 2;
     const LATIN: u32 = 0x10;
@@ -604,8 +605,8 @@ fn hash(system: u32, name: impl Iterator<Item = u16>) -> u32 {
     (LATIN | (system == MACINTOSH) as u32) << 16 | ((hash % 65_599) & 0xFFFF)
 }
 
-/// La letra que cuenta en lugar de otra: sin acento y en mayúscula. La W vale como la V y la Y
-/// como la U.
+/// The letter that counts instead of another: without accent and in uppercase. W counts as V and Y
+/// as U.
 fn folded(unit: u16) -> u8 {
     let Ok(byte) = u8::try_from(unit) else {
         return b'?';
@@ -639,7 +640,7 @@ pub unsafe extern "system" fn LHashValOfNameSys(
 ) -> u32 {
     match name.is_null() {
         true => 0,
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => hash(system, unsafe { crate::text(name) }.iter().copied()),
     }
 }
@@ -652,13 +653,13 @@ pub unsafe extern "system" fn LHashValOfNameSysA(
     if name.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy();
     hash(system, name.encode_utf16())
 }
 
 pub extern "system" fn OaBuildVersion() -> u32 {
-    // La de Windows 10: 10.0.
+    // That of Windows 10: 10.0.
     const MAJOR: u32 = 10;
     MAJOR << 16
 }

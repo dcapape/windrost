@@ -1,19 +1,19 @@
-//! Activación, foco y captura del ratón, y los avisos que llevan.
+//! Activation, focus and mouse capture, and the messages that go with them.
 
 use crate::message::send;
 use crate::native::*;
 use crate::window::{self, IsChild, root, with};
 use crate::{Bool, FALSE, TRUE};
 
-/// Mensajes propios: que el hilo dueño coloque la ventana, o la muestre como diga `wparam`.
-/// Están fuera de los de Windows y de los que reparte `RegisterWindowMessage`. No llevan
-/// punteros, para que valgan también entre procesos. `LOW_KEY` y `LOW_MOUSE` van entre los dos.
+/// Own messages: for the owner thread to place the window, or show it as `wparam` says. They are
+/// outside those of Windows and those `RegisterWindowMessage` hands out. They carry no pointers, so
+/// that they also work between processes. `LOW_KEY` and `LOW_MOUSE` go between the two.
 pub const PLACE: u32 = 0x0001_0001;
 pub const SHOW: u32 = 0x0001_0004;
 /// A `WM_COPYDATA` from another process, with its section in `lparam`.
 pub const COPY_DATA: u32 = 0x0001_0005;
 
-/// Avisa de dónde está ahora la zona de dibujo.
+/// Notifies where the client area is now.
 pub fn moved(window: u64) {
     if let Some(info) = info(window) {
         let origin = self::info(info.parent).map_or((0, 0), |p| (p.client.left, p.client.top));
@@ -22,7 +22,7 @@ pub fn moved(window: u64) {
     }
 }
 
-/// Avisa del tamaño. `kind` es 0, 1 si está minimizada o 2 si está maximizada.
+/// Notifies the size. `kind` is 0, 1 if it is minimized or 2 if it is maximized.
 pub fn sized(window: u64, kind: u64) {
     if let Some(info) = info(window) {
         let size = match kind {
@@ -33,7 +33,7 @@ pub fn sized(window: u64, kind: u64) {
     }
 }
 
-/// Pone una ventana principal en primer plano y con el teclado.
+/// Puts a top-level window in the foreground and with the keyboard.
 pub fn activate(window: u64, by_mouse: bool) {
     let Some(description) = info(window) else {
         return;
@@ -48,7 +48,7 @@ pub fn activate(window: u64, by_mouse: bool) {
         return;
     }
     if description.thread != thread_id() {
-        return; // el núcleo avisa a su hilo
+        return; // the kernel notifies its thread
     }
     let placement = Placement {
         flags: Placement::ORDER,
@@ -62,7 +62,7 @@ pub fn activate(window: u64, by_mouse: bool) {
     activated(window, before.active, old, by_mouse);
 }
 
-/// Ya es la ventana activa: falta decírselo.
+/// It is already the active window: it still has to be told.
 fn activated(window: u64, before: u64, foreground: u64, by_mouse: bool) {
     if before != 0 && before != window {
         inactive(before, window);
@@ -75,8 +75,8 @@ fn activated(window: u64, before: u64, foreground: u64, by_mouse: bool) {
     let minimized = info(window).is_some_and(|info| info.style & style::MINIMIZED != 0);
     let how = if by_mouse { 2 } else { 1 };
     send(window, wm::ACTIVATE, how | (minimized as u64) << 16, before);
-    // El teclado no se queda en otra ventana, aunque el programa no pase el aviso a
-    // `DefWindowProcW`, que es quien lo trae.
+    // The keyboard does not stay in another window, even if the program does not pass the message
+    // to `DefWindowProcW`, which is what brings it.
     let now = state();
     if now.active == window && (now.focus == 0 || root(now.focus) != window) {
         SetFocus(window);
@@ -88,7 +88,7 @@ fn inactive(window: u64, next: u64) {
     send(window, wm::ACTIVATE, 0, next);
 }
 
-/// El primer plano ha pasado a otro hilo.
+/// The foreground has moved to another thread.
 pub fn deactivated(window: u64, next: u64) {
     inactive(window, next);
     send(window, wm::ACTIVATE_APP, 0, 0);
@@ -99,12 +99,12 @@ pub fn deactivated(window: u64, next: u64) {
     }
 }
 
-/// Atiende un aviso del núcleo.
+/// Handles a notification from the kernel.
 pub fn handle(message: &Message) {
     let window = message.window;
     match message.message {
         ACTIVATED => {
-            // Alt+Tab también recupera las minimizadas.
+            // Alt+Tab also restores minimized ones.
             if window::IsIconic(window) != 0 {
                 window::ShowWindow(window, 9);
             }
@@ -155,7 +155,7 @@ pub extern "system" fn SetFocus(window: u64) -> u64 {
     if old != 0 && old != window {
         send(old, wm::KILL_FOCUS, window, 0);
     }
-    // Puede haberlo cambiado al enterarse.
+    // It may have changed it on finding out.
     if window != 0 && state().focus == window {
         send(window, wm::SET_FOCUS, old, 0);
     }
@@ -231,13 +231,13 @@ pub extern "system" fn ReleaseCapture() -> Bool {
     TRUE
 }
 
-/// Cada hilo tiene su entrada.
+/// Each thread has its own input.
 #[unsafe(no_mangle)]
 pub extern "system" fn AttachThreadInput(from: u32, to: u32, _: Bool) -> Bool {
     (from != to) as Bool
 }
 
-/// Ventana que se ha quedado bloqueada por un diálogo suyo.
+/// Window that has been blocked by one of its dialogs.
 pub fn blocked(window: u64) {
     let owned = |&other: &u64| {
         info(other).is_some_and(|info| {
@@ -249,7 +249,7 @@ pub fn blocked(window: u64) {
     }
 }
 
-/// La ventana, o una de dentro, tiene el teclado.
+/// The window, or one inside it, has the keyboard.
 pub fn has_focus(window: u64) -> bool {
     let focus = state().focus;
     focus != 0 && (focus == window || IsChild(window, focus) != 0)
@@ -287,7 +287,7 @@ pub unsafe extern "system" fn GetGUIThreadInfo(_: u32, target: *mut ThreadInput)
     TRUE
 }
 
-/// Quita el modo activo del marco si se pide, para `FlashWindow`.
+/// Removes the active look of the frame if requested, for `FlashWindow`.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlashWindow(window: u64, _: Bool) -> Bool {
     with(window, |window| window.active).unwrap_or(false) as Bool
@@ -295,6 +295,6 @@ pub extern "system" fn FlashWindow(window: u64, _: Bool) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FlashWindowEx(request: *const u64) -> Bool {
-    // El segundo campo, tras el tamaño y su relleno, es la ventana.
+    // The second field, after the size and its padding, is the window.
     FlashWindow(unsafe { *request.add(1) }, TRUE)
 }

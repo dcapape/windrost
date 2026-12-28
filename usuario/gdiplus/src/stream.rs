@@ -1,4 +1,4 @@
-//! Leer y escribir archivos y corrientes (`IStream`).
+//! Reading and writing files and streams (`IStream`).
 
 use crate::{Failure, Result};
 use alloc::vec::Vec;
@@ -22,7 +22,7 @@ unsafe extern "system" {
 }
 
 const NONE: u64 = u64::MAX;
-/// Lo que se lee o escribe de cada vez.
+/// What is read or written at a time.
 const PIECE: usize = 1 << 20;
 
 pub unsafe fn read_file(path: *const u16) -> Result<Vec<u8>> {
@@ -58,10 +58,10 @@ pub unsafe fn read_file(path: *const u16) -> Result<Vec<u8>> {
     }
 }
 
-/// Lee trozos hasta que no quede nada. Se espera que sean `size` bytes.
+/// Reads pieces until nothing is left. They are expected to be `size` bytes.
 fn read_all(size: usize, mut read: impl FnMut(*mut u8, usize) -> Option<usize>) -> Result<Vec<u8>> {
     let mut data: Vec<u8> = Vec::new();
-    // Uno más, para que la última lectura vea que se ha acabado.
+    // One more, so that the last read sees that it has ended.
     let reserved = data.try_reserve_exact(size + 1);
     reserved.map_err(|_| Failure::OutOfMemory)?;
     loop {
@@ -70,7 +70,7 @@ fn read_all(size: usize, mut read: impl FnMut(*mut u8, usize) -> Option<usize>) 
             more.map_err(|_| Failure::OutOfMemory)?;
         }
         let room = (data.capacity() - data.len()).min(PIECE);
-        // SAFETY: se escribe en lo reservado, y se cuenta solo lo escrito.
+        // SAFETY: it is written into the reserved space, and only what is written is counted.
         unsafe {
             let done = read(data.as_mut_ptr().add(data.len()), room).ok_or(Failure::Win32)?;
             if done == 0 {
@@ -105,7 +105,7 @@ pub unsafe fn write_file(path: *const u16, data: &[u8]) -> Result {
     }
 }
 
-/// `IStream`, con las funciones que se usan.
+/// `IStream`, with the functions that are used.
 #[repr(C)]
 pub struct Stream {
     table: *const Table,

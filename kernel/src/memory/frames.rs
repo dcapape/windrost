@@ -1,4 +1,4 @@
-//! Marcos de memoria física de 4 KiB: un bit por marco, a uno si está ocupado.
+//! Physical memory frames of 4 KiB: one bit per frame, set if it is in use.
 
 use super::{OutOfMemory, PAGE_SIZE, phys_to_virt};
 use crate::limine;
@@ -8,7 +8,7 @@ struct Frames {
     bitmap: &'static mut [u64],
     free: usize,
     total: usize,
-    /// Palabra del mapa por la que empezar a buscar.
+    /// Word of the map at which to start searching.
     hint: usize,
 }
 
@@ -20,10 +20,10 @@ static FRAMES: SpinLock<Frames> = SpinLock::new(Frames {
 });
 
 /// # Safety
-/// Una sola vez; la memoria que Limine marca como utilizable debe estar sin usar.
+/// Only once; the memory that Limine marks as usable must be unused.
 pub(super) unsafe fn init() {
     let usable = || limine::memory_map().filter(|r| r.kind == limine::MEMORY_USABLE);
-    // También los archivos de la ISO, que se liberan más tarde (ver `reclaim`).
+    // Also the files of the ISO, which are freed later (see `reclaim`).
     let end = limine::memory_map()
         .filter(|r| matches!(r.kind, limine::MEMORY_USABLE | limine::MEMORY_MODULES))
         .map(|r| r.base + r.length)
@@ -31,13 +31,13 @@ pub(super) unsafe fn init() {
         .expect("no hay memoria utilizable");
     let words = (end / PAGE_SIZE).div_ceil(64) as usize;
     let bitmap_size = (words as u64 * 8).next_multiple_of(PAGE_SIZE);
-    // La dirección 0 se evita: su puntero sería indistinguible de uno nulo.
+    // Address 0 is avoided: its pointer would be indistinguishable from a null one.
     let place = usable()
         .find(|r| r.base != 0 && r.length >= bitmap_size)
         .expect("no hay sitio para el mapa de marcos")
         .base;
 
-    // SAFETY: la región es utilizable, cabe el mapa y se marca ocupada más abajo.
+    // SAFETY: the region is usable, the map fits in it and it is marked as in use below.
     let bitmap = unsafe {
         let pointer = phys_to_virt::<u64>(place);
         pointer.write_bytes(0xFF, words);
@@ -87,18 +87,18 @@ impl Frames {
     }
 }
 
-/// Reserva un marco lleno de ceros y devuelve su dirección física.
+/// Allocates a frame filled with zeros and returns its physical address.
 pub fn allocate() -> Result<u64, OutOfMemory> {
     let phys = FRAMES.lock().take().ok_or(OutOfMemory)?;
-    // SAFETY: el marco acaba de quedar reservado y está en el mapa directo.
+    // SAFETY: the frame has just been allocated and is in the direct map.
     unsafe { phys_to_virt::<u8>(phys).write_bytes(0, PAGE_SIZE as usize) };
     Ok(phys)
 }
 
-/// Marcos que no se dan a los programas, para que el núcleo no se quede sin nada.
+/// Frames that are not given to programs, so that the kernel does not run out.
 pub const KERNEL_RESERVE: usize = 1024;
 
-/// Como `allocate`, pero solo si quedan bastantes para el núcleo.
+/// Like `allocate`, but only if enough are left for the kernel.
 pub fn allocate_spare() -> Result<u64, OutOfMemory> {
     if stats().0 <= KERNEL_RESERVE {
         return Err(OutOfMemory);
@@ -106,14 +106,14 @@ pub fn allocate_spare() -> Result<u64, OutOfMemory> {
     allocate()
 }
 
-/// Añade la memoria de un archivo de los que carga Limine.
+/// Adds the memory of one of the files that Limine loads.
 ///
 /// # Safety
-/// Nadie puede volver a usarlo.
+/// Nobody may use it again.
 pub unsafe fn reclaim(module: &'static [u8]) {
     let start = module.as_ptr() as u64 - phys_to_virt::<u8>(0) as u64;
     let end = (start + module.len() as u64).next_multiple_of(PAGE_SIZE);
-    // Limine pone cada uno al principio de una página.
+    // Limine puts each one at the beginning of a page.
     for phys in (start.next_multiple_of(PAGE_SIZE)..end).step_by(PAGE_SIZE as usize) {
         let mut frames = FRAMES.lock();
         frames.release(phys);
@@ -122,12 +122,12 @@ pub unsafe fn reclaim(module: &'static [u8]) {
 }
 
 /// # Safety
-/// El marco debe venir de `allocate` y no puede quedar nadie usándolo.
+/// The frame must come from `allocate` and nobody may still be using it.
 pub unsafe fn free(phys: u64) {
     FRAMES.lock().release(phys);
 }
 
-/// Marcos libres y totales.
+/// Free and total frames.
 pub fn stats() -> (usize, usize) {
     let frames = FRAMES.lock();
     (frames.free, frames.total)

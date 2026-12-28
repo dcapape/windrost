@@ -1,15 +1,15 @@
-//! La imagen de lo que se arrastra. mi-os solo cambia el puntero, así que no hay ninguna: las
-//! ventanas por las que pasa pueden avisar, y a quien la quiere poner se le dice que no.
+//! The image of what is being dragged. mi-os only changes the pointer, so there is none: the
+//! windows it passes over can notify, and whoever wants to set it is told no.
 //!
-//! El objeto no guarda nada, así que hay uno que dura siempre.
+//! The object stores nothing, so there is one that lasts forever.
 
 use crate::class::{done, give, keep};
 use crate::object::{Table, UNKNOWN, guid};
 use crate::{E_INVALIDARG, E_NOTIMPL};
 
-/// `IDropTargetHelper`: para las ventanas en las que se puede soltar.
+/// `IDropTargetHelper`: for the windows that can be dropped on.
 const TARGET: u128 = 0x4657278B_411B_11D2_839A_00C04FD918D0;
-/// `IDragSourceHelper` y su segunda versión: para quien arrastra.
+/// `IDragSourceHelper` and its second version: for whoever drags.
 const SOURCE: u128 = 0xDE5BF786_477A_11D2_839D_00C04FD918D0;
 const SOURCE_2: u128 = 0x83E07D0D_0C5F_4163_BF1A_60B274051E40;
 
@@ -33,11 +33,11 @@ static SOURCE_TABLE: Table<6> = Table([
     done as *const (),   // SetFlags
 ]);
 
-/// Las dos caras del mismo objeto.
+/// The two faces of the same object.
 static AS_TARGET: &Table<8> = &TARGET_TABLE;
 static AS_SOURCE: &Table<6> = &SOURCE_TABLE;
 
-/// Si aceptara la imagen, tendría que quedarse con ella y borrarla.
+/// If it accepted the image, it would have to keep it and delete it.
 extern "system" fn refuse(_: u64) -> i32 {
     E_NOTIMPL
 }

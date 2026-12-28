@@ -1,4 +1,4 @@
-//! `ITextStory`: el texto de un documento, visto como la única historia que tiene.
+//! `ITextStory`: the text of a document, seen as the only story it has.
 
 use super::range::{read_span, write_span};
 use super::*;
@@ -12,11 +12,11 @@ pub fn create(model: Rc<Model>) -> u64 {
 }
 
 fn model<'a>(this: u64) -> &'a Rc<Model> {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Story::at(this) }.data
 }
 
-/// ¿Es la de este documento?
+/// Is it the one of this document?
 pub unsafe fn is_of(story: u64, document: &Rc<Model>) -> bool {
     if story == 0 {
         return false;
@@ -41,12 +41,12 @@ extern "system" fn absent(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// Ya lo es siempre.
+/// It always is already.
 extern "system" fn set_active(_: u64, _: i32) -> i32 {
     S_FALSE
 }
 
-/// El trozo con toda ella.
+/// The range with all of it.
 fn whole(model: &Rc<Model>) -> Result<Span, i32> {
     let mut span = None;
     let result = model.with(|rich| {
@@ -93,7 +93,7 @@ unsafe extern "system" fn set_formatted(this: u64, source: u64) -> i32 {
     }
 }
 
-/// Se ve y se escribe en ella.
+/// It is visible and is written in.
 const ACTIVE: i32 = 3;
 const MAIN: i32 = 1;
 

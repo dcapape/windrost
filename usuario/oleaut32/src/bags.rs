@@ -1,5 +1,5 @@
-//! Leer y poner propiedades de una en una (`PSPropertyBag_*`, `PSGetPropertyValue`), y varios
-//! almacenes que se ven como uno.
+//! Reading and setting properties one at a time (`PSPropertyBag_*`, `PSGetPropertyValue`), and
+//! several stores seen as one.
 
 use crate::conversions::{VariantToPropVariant, class, read_class};
 use crate::keys::{key_of, key_text, read_key};
@@ -24,7 +24,7 @@ macro_rules! answers {
 }
 
 answers! {
-    // Los archivos no tienen quien lea sus propiedades, y no hay valores de Windows Runtime.
+    // Files have nobody to read their properties, and there are no Windows Runtime values.
     E_NOTIMPL => {
         PSCreateAdapterFromPropertyStore PSCreateDelayedMultiplexPropertyStore
         PSCreatePropertyChangeArray PSCreatePropertyStoreFromPropertySetStorage
@@ -37,7 +37,7 @@ answers! {
         PSEnumeratePropertyDescriptions PSGetPropertyDescriptionByName PSGetImageReferenceForValue
         PSLookupPropertyHandlerCLSID
     }
-    // Las descripciones de propiedades de otros programas no se guardan.
+    // Property descriptions from other programs are not stored.
     ACCESS_DENIED => { PSRegisterPropertySchema PSUnregisterPropertySchema }
     S_OK => { PSRefreshPropertySchema }
 }
@@ -47,12 +47,12 @@ answers! {
 const READ: usize = 3;
 const WRITE: usize = 4;
 
-/// Un valor propio, que se suelta solo.
+/// An own value, which is released by itself.
 struct Own(Whole);
 
 impl Drop for Own {
     fn drop(&mut self) {
-        // SAFETY: es de aquí.
+        // SAFETY: it is from here.
         unsafe { VariantClear((&raw mut self.0).cast()) };
     }
 }
@@ -63,11 +63,11 @@ impl Own {
     }
 }
 
-/// Lo pide de un tipo, y si el programa lo da de otro, lo cambia.
+/// Asks for it in a type, and if the program gives it in another, converts it.
 unsafe fn read(bag: u64, name: *const u16, wanted: u16) -> Result<Own> {
     type Read = unsafe extern "system" fn(u64, *const u16, *mut u8, u64) -> i32;
     let mut value = Own(whole(wanted, 0, 0));
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let place = (&raw mut value.0).cast();
         match method::<Read>(bag, READ)(bag, name, place, 0) {
@@ -81,7 +81,7 @@ unsafe fn read(bag: u64, name: *const u16, wanted: u16) -> Result<Own> {
 unsafe fn write(bag: u64, name: *const u16, value: Result<Own>) -> i32 {
     type Write = unsafe extern "system" fn(u64, *const u16, *const u8) -> i32;
     match value {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         Ok(value) => unsafe { method::<Write>(bag, WRITE)(bag, name, value.pointer()) },
         Err(error) => error,
     }
@@ -95,7 +95,7 @@ macro_rules! simple {
     ($($read:ident $write:ident: $type:ty = $kind:expr;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $read(bag: u64, name: *const u16, target: *mut $type) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let value = read(bag, name, $kind);
                 if let Ok(value) = &value {
@@ -127,7 +127,7 @@ pub unsafe extern "system" fn PSPropertyBag_ReadBOOL(
     name: *const u16,
     target: *mut i32,
 ) -> i32 {
-    // SAFETY: igual, aquí y en las demás.
+    // SAFETY: the same, here and in the others.
     unsafe {
         let value = read(bag, name, kind::BOOL);
         if let Ok(value) = &value {
@@ -147,7 +147,7 @@ pub unsafe extern "system" fn PSPropertyBag_WriteBOOL(
     unsafe { write(bag, name, Ok(Own(whole(kind::BOOL, flag, 0)))) }
 }
 
-// Los textos.
+// The texts.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSPropertyBag_ReadBSTR(
@@ -160,7 +160,7 @@ pub unsafe extern "system" fn PSPropertyBag_ReadBSTR(
         match read(bag, name, kind::BSTR) {
             Ok(value) => {
                 *target = value.0[1];
-                // Ya es de quien lo ha pedido.
+                // It now belongs to whoever asked for it.
                 core::mem::forget(value);
                 S_OK
             }
@@ -227,7 +227,7 @@ pub unsafe extern "system" fn PSPropertyBag_ReadStrAlloc(
     }
 }
 
-/// Las claves y los identificadores van escritos.
+/// Keys and identifiers go in written form.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSPropertyBag_ReadGUID(
     bag: u64,
@@ -276,7 +276,7 @@ pub unsafe extern "system" fn PSPropertyBag_WritePropertyKey(
     unsafe { write(bag, name, own_text_value(&key_text(value.read_unaligned()))) }
 }
 
-/// Los puntos y los rectángulos van en varias, con la letra detrás del nombre.
+/// Points and rectangles go in several, with the letter after the name.
 macro_rules! several {
     ($($read:ident $write:ident: [$type:ty; $count:expr] = $ends:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -285,7 +285,7 @@ macro_rules! several {
             name: *const u16,
             target: *mut [$type; $count],
         ) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let mut found = [0; $count];
                 for (end, place) in $ends.iter().zip(&mut found) {
@@ -323,7 +323,7 @@ macro_rules! several {
 }
 
 unsafe fn ended(name: *const u16, end: &str) -> Vec<u16> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let name = unsafe { text(name) }.iter().copied();
     name.chain(end.encode_utf16()).chain([0]).collect()
 }
@@ -352,7 +352,7 @@ pub unsafe extern "system" fn PSPropertyBag_ReadType(
     }
 }
 
-/// Un objeto, por una de sus interfaces.
+/// An object, by one of its interfaces.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSPropertyBag_ReadUnknown(
     bag: u64,
@@ -408,7 +408,7 @@ pub unsafe extern "system" fn PSPropertyBag_WriteStream(
     unsafe { PSPropertyBag_WriteUnknown(bag, name, stream) }
 }
 
-/// Se quita dejándola sin nada.
+/// It is removed by leaving it with nothing.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSPropertyBag_Delete(bag: u64, name: *const u16) -> i32 {
     unsafe { write(bag, name, Ok(Own([0; 3]))) }
@@ -425,7 +425,7 @@ crate::lazy::lazy! { c"ole32.dll":
 
 const UNICODE: u16 = 1200;
 
-/// Un bloque con el valor escrito, para mandarlo o guardarlo.
+/// A block with the value written out, to send it or save it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StgSerializePropVariant(
     value: *const u8,
@@ -460,7 +460,7 @@ pub unsafe extern "system" fn StgDeserializePropVariant(
         return E_INVALIDARG;
     }
     unsafe {
-        // Primero, que no diga medir más de lo que hay.
+        // First, that it does not claim to be longer than what there is.
         if StgPropertyLengthAsVariant(from, size, UNICODE, 0) == 0 {
             target.cast::<Whole>().write([0; 3]);
             return E_INVALIDARG;
@@ -470,22 +470,22 @@ pub unsafe extern "system" fn StgDeserializePropVariant(
     S_OK
 }
 
-// --- La bolsa de un almacén de `PSCreateMemoryPropertyStore` ---
+// --- The bag of a `PSCreateMemoryPropertyStore` store ---
 
 pub const BAG: u128 = 0x55272A00_42CB_11CE_8135_00AA004BB851;
 
-/// Un valor que no es de ninguna propiedad, por su nombre.
+/// A value that does not belong to any property, by its name.
 pub struct Named {
     name: Vec<u16>,
     value: Own,
 }
 
-/// Otra cara del mismo almacén, al que sujeta.
+/// Another face of the same store, which it holds.
 struct Side(u64);
 
 impl Drop for Side {
     fn drop(&mut self) {
-        // SAFETY: se sumó al hacerla.
+        // SAFETY: its reference was counted when making it.
         unsafe { release(self.0) };
     }
 }
@@ -500,16 +500,16 @@ static BAG_TABLE: Table<5> = Table([
     bag_write as *const (),
 ]);
 
-/// La bolsa de un almacén, que pasa a ser de quien la pide.
+/// The bag of a store, which becomes property of whoever asks for it.
 pub unsafe fn bag_of(store: u64) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { add_reference(store) };
     Bag::create(&BAG_TABLE, Side(store))
 }
 
-/// Lo que no es la bolsa lo contesta el almacén, que es quien dice qué objeto es.
+/// What is not the bag is answered by the store, which is the one that says which object it is.
 unsafe extern "system" fn bag_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe {
         match guid(id) {
             BAG => query(this, id, target, &[BAG]),
@@ -518,7 +518,7 @@ unsafe extern "system" fn bag_query(this: u64, id: *const u8, target: *mut u64) 
     }
 }
 
-/// Lo da del tipo que diga `target`, o del que sea si no dice ninguno.
+/// Gives it in the type `target` says, or in whatever type it has if it says none.
 unsafe extern "system" fn bag_read(this: u64, name: *const u16, target: *mut u8, _: u64) -> i32 {
     if name.is_null() || target.is_null() {
         return E_INVALIDARG;
@@ -551,11 +551,11 @@ unsafe extern "system" fn bag_read(this: u64, name: *const u16, target: *mut u8,
             return status;
         }
         match found.0[0] as u16 {
-            // No está.
+            // It is not there.
             kind::EMPTY => E_INVALIDARG,
             own if own == wanted || wanted == kind::EMPTY => {
                 target.cast::<Whole>().write(found.0);
-                // Ya es de quien lo ha pedido.
+                // It now belongs to whoever asked for it.
                 core::mem::forget(found);
                 S_OK
             }
@@ -591,7 +591,7 @@ unsafe extern "system" fn bag_write(this: u64, name: *const u16, value: *const u
             name: name.to_vec(),
             value: copy,
         };
-        // Soltar el de antes puede llamar al programa: se hace ya sin el cerrojo.
+        // Releasing the previous one can call the program: it is done without the lock.
         let mut named = Store::at(store).data.named.lock();
         let old = match named.iter_mut().find(|one| one.name == new.name) {
             Some(old) => Some(core::mem::replace(old, new)),
@@ -616,12 +616,12 @@ const AT: usize = 4;
 const GET: usize = 5;
 const SET: usize = 6;
 
-/// La clave de una `IPropertyDescription`.
+/// The key of an `IPropertyDescription`.
 unsafe fn described(description: u64) -> Result<Key> {
     type GetKey = unsafe extern "system" fn(u64, *mut Key) -> i32;
     const KEY: usize = 3;
     let mut key = Key::new([0; 16], 0);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { method::<GetKey>(description, KEY)(description, &mut key) } {
         0.. => Ok(key),
         error => Err(error),
@@ -675,13 +675,13 @@ pub unsafe extern "system" fn PSFormatPropertyValue(
     }
 }
 
-/// Varios almacenes. De cada propiedad vale el primero que la tenga; no se escribe.
+/// Several stores. For each property the first one that has it counts; there is no writing.
 struct Several(Vec<u64>);
 
 impl Drop for Several {
     fn drop(&mut self) {
         for &store in &self.0 {
-            // SAFETY: se sumaron al hacerlo.
+            // SAFETY: their references were counted when making it.
             unsafe { release(store) };
         }
     }
@@ -701,12 +701,12 @@ static JOINED_TABLE: Table<8> = Table([
 ]);
 
 impl Several {
-    /// Las claves de todos, sin repetir.
+    /// The keys of all of them, without repeats.
     unsafe fn keys(&self) -> Vec<Key> {
         let mut all: Vec<Key> = Vec::new();
         for &store in &self.0 {
             let mut count = 0;
-            // SAFETY: son almacenes: se ha comprobado al hacerlo.
+            // SAFETY: they are stores: it was checked when making it.
             unsafe { method::<Count>(store, COUNT)(store, &mut count) };
             for at in 0..count {
                 let mut key = Key::new([0; 16], 0);

@@ -1,6 +1,6 @@
-//! `TaskDialog`: una pregunta con su título, su explicación y los botones que quiera el
-//! programa. También puede llevar una barra de progreso y detalles que se pliegan, y el
-//! programa puede cambiarle los textos o ponerle otra página sin cerrarlo.
+//! `TaskDialog`: a question with its title, its explanation and the buttons the program wants. It
+//! can also have a progress bar and collapsible details, and the program can change its texts or
+//! put another page in it without closing it.
 
 use crate::base::{
     Header, nm, place_in, redraw, redraw_part, send, set_style, set_window_text, style_of, wide,
@@ -57,7 +57,7 @@ mod tdf {
     pub const NO_RADIO: u32 = 0x4000;
 }
 
-/// Avisos al programa.
+/// Notifications to the program.
 mod notice {
     pub const CREATED: u32 = 0;
     pub const NAVIGATED: u32 = 1;
@@ -72,7 +72,7 @@ mod notice {
     pub const DETAILS: u32 = 10;
 }
 
-/// Mensajes que puede mandarle el programa.
+/// Messages the program can send it.
 mod tdm {
     pub const NAVIGATE: u32 = 0x465;
     pub const CLICK_BUTTON: u32 = 0x466;
@@ -91,7 +91,7 @@ mod tdm {
     pub const UPDATE_ICON: u32 = 0x474;
 }
 
-/// Mensajes de la barra de progreso.
+/// Messages of the progress bar.
 mod pbm {
     pub const SET_POSITION: u32 = 0x402;
     pub const SET_RANGE: u32 = 0x406;
@@ -103,7 +103,7 @@ mod pbm {
 
 const CANCEL: i32 = 2;
 
-/// Los botones de siempre, en el orden en que se ponen.
+/// The usual buttons, in the order they are placed.
 const COMMON: [(u32, i32, &str); 6] = [
     (0x1, 1, "Aceptar"),
     (0x2, 6, "&Sí"),
@@ -155,18 +155,18 @@ pub struct Config {
 
 const _: () = assert!(size_of::<Config>() == 160);
 
-/// Un texto, que puede ser el número de uno de los recursos del programa.
+/// A text, which can be the number of one of the program's resources.
 unsafe fn read(instance: u64, text: *const u16) -> Vec<u16> {
     if text.is_null() {
         return Vec::new();
     }
     if text.addr() > 0xFFFF {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         return unsafe { crate::base::read_text(text as u64, false) };
     }
     let mut found = alloc::vec![0; 1024];
     let size = found.len() as i32;
-    // SAFETY: el tamaño es el que hay.
+    // SAFETY: the size is the actual one.
     let count = unsafe { LoadStringW(instance, text.addr() as u32, found.as_mut_ptr(), size) };
     found.truncate(count.max(0) as usize);
     found
@@ -179,7 +179,7 @@ unsafe fn read_choices(
 ) -> impl Iterator<Item = (i32, Vec<u16>)> {
     let count = if list.is_null() { 0 } else { count as usize };
     (0..count).map(move |at| {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             let choice = list.add(at).read_unaligned();
             (choice.id, read(instance, choice.text))
@@ -203,9 +203,9 @@ impl Symbol {
             0xFFFE | 32513 => Self::Drawn(symbol::WRONG),
             0xFFFD | 32516 => Self::Drawn(symbol::NOTE),
             32514 => Self::Drawn(symbol::QUESTION),
-            // SAFETY: es uno del sistema.
+            // SAFETY: it is one of the system's.
             SHIELD => Self::Icon(unsafe { LoadIconW(0, 32518) }),
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             name => match unsafe { LoadIconW(config.instance, name) } {
                 0 => Self::None,
                 icon => Self::Icon(icon),
@@ -218,7 +218,7 @@ impl Symbol {
         let size = symbol::SIZE;
         match *self {
             Self::None => {}
-            // SAFETY: es un identificador; si no vale, se rechaza.
+            // SAFETY: it is a handle; if it is not valid, it is rejected.
             Self::Icon(icon) => unsafe {
                 DrawIconEx(context, at.x, at.y, icon, size, size, 0, 0, NORMAL);
             },
@@ -237,15 +237,15 @@ impl Symbol {
     }
 }
 
-/// El icono pequeño del pie.
+/// The small icon of the footer.
 unsafe fn small_icon(config: &Config, icon: u64) -> u64 {
     const FIRST: u64 = 0xFFFC;
-    /// El escudo, la nota, el error y el aviso, como iconos del sistema.
+    /// The shield, the note, the error and the warning, as system icons.
     const SYSTEM: [u64; 4] = [32518, 32516, 32513, 32515];
     match icon {
         0 => 0,
         _ if config.flags & tdf::FOOTER_ICON != 0 => icon,
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         _ => unsafe {
             match icon
                 .checked_sub(FIRST)
@@ -258,18 +258,18 @@ unsafe fn small_icon(config: &Config, icon: u64) -> u64 {
     }
 }
 
-/// Un texto del programa y su sitio. Vacío o plegado no ocupa nada.
+/// A text of the program and its position. Empty or collapsed, it takes up nothing.
 #[derive(Default)]
 struct Slot {
     text: Vec<u16>,
     area: Rect,
-    /// Con enlaces es un control; sin ellos, se dibuja.
+    /// With links it is a control; without them, it is drawn.
     link: u64,
     is_title: bool,
     is_hidden: bool,
 }
 
-/// Los textos, con los números que usa el programa.
+/// The texts, with the numbers the program uses.
 const CONTENT: usize = 0;
 const DETAILS: usize = 1;
 const FOOTER: usize = 2;
@@ -284,19 +284,20 @@ struct Dialog {
     white: u64,
     slots: [Slot; ELEMENTS],
     footer_icon: u64,
-    /// Hasta dónde llega lo blanco. Debajo van los botones.
+    /// How far the white part reaches. The buttons go below.
     body: i32,
     buttons: Vec<(i32, u64)>,
     radios: Vec<(i32, u64)>,
     verification: u64,
-    /// El botón que pliega los detalles, y sus dos nombres: con ellos a la vista y sin ellos.
+    /// The button that collapses the details, and its two names: with them in view and without
+    /// them.
     toggle: u64,
     toggle_names: [Vec<u16>; 2],
     progress: u64,
     range: (i32, i32),
     position: i32,
     started: u32,
-    /// Lo elegido.
+    /// The selection.
     button: i32,
     radio: i32,
     is_checked: bool,
@@ -307,15 +308,15 @@ const GAP: i32 = 8;
 const BUTTON_HEIGHT: i32 = 26;
 const TITLE_COLOR: u32 = 0x99_3300;
 
-/// Partido en líneas y con los `&` tal cual.
+/// Split into lines and with the `&` as is.
 const WRAPPED: u32 = format::WRAP | format::NO_PREFIX;
 
-/// Lo que ocupa un texto partido en líneas de ese ancho.
+/// The space taken by a text split into lines of that width.
 fn wrapped_size(font: u64, text: &[u16], width: i32) -> Point {
     let mut area = Rect::new(0, 0, width, 0);
     measuring(font, |context| {
         let count = text.len() as i32;
-        // SAFETY: la longitud es la del texto.
+        // SAFETY: the length is that of the text.
         unsafe {
             DrawTextW(
                 context,
@@ -333,7 +334,7 @@ fn wrapped_size(font: u64, text: &[u16], width: i32) -> Point {
 }
 
 impl Slot {
-    /// Lo que debería medir.
+    /// The size it should have.
     fn height(&self, title_font: u64) -> i32 {
         const IDEAL_SIZE: u32 = 0x701;
         if self.text.is_empty() || self.is_hidden {
@@ -353,12 +354,12 @@ impl Slot {
         self.area.bottom = self.area.top + height;
         if self.link != 0 {
             crate::base::place(self.link, &self.area);
-            // SAFETY: es un control de aquí.
+            // SAFETY: it is one of our controls.
             unsafe { ShowWindow(self.link, if height > 0 { 5 } else { 0 }) };
         }
     }
 
-    /// Con lo que lo separa de lo siguiente.
+    /// With what separates it from what follows.
     fn taken(&self) -> i32 {
         match self.area.height() {
             0 => 0,
@@ -367,7 +368,7 @@ impl Slot {
     }
 }
 
-/// Cambia el alto de un texto, y mueve lo que tenga debajo.
+/// Changes the height of a text, and moves what it has below.
 fn set_height(window: u64, element: usize, height: i32) {
     let Some(found) = dialog(window) else {
         return;
@@ -380,7 +381,7 @@ fn set_height(window: u64, element: usize, height: i32) {
     if shift == 0 {
         return;
     }
-    // Los demás textos, por su orden: los vacíos están en el mismo sitio que el siguiente.
+    // The other texts, in order: the empty ones are in the same place as the next.
     let is_below = found.config.flags & tdf::DETAILS_BELOW != 0;
     let order = match is_below {
         true => [INSTRUCTION, CONTENT, FOOTER, DETAILS],
@@ -417,12 +418,12 @@ fn set_height(window: u64, element: usize, height: i32) {
     redraw(window);
 }
 
-/// Cambia uno de los textos. Si no cabe, el diálogo crece solo si se quiere.
+/// Changes one of the texts. If it does not fit, the dialog grows only if wanted.
 unsafe fn set_text(window: u64, element: usize, text: u64, can_grow: bool) {
     let Some(found) = dialog(window).filter(|_| element < ELEMENTS) else {
         return;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = unsafe { read(found.config.instance, text as *const u16) };
     let title_font = found.title_font;
     let slot = &mut found.slots[element];
@@ -439,7 +440,7 @@ unsafe fn set_text(window: u64, element: usize, text: u64, can_grow: bool) {
     }
 }
 
-/// Pliega o despliega los detalles.
+/// Collapses or expands the details.
 fn toggle(window: u64) {
     let Some(found) = dialog(window) else {
         return;
@@ -454,9 +455,9 @@ fn toggle(window: u64) {
     tell(window, notice::DETAILS, !is_hidden as u64, 0);
 }
 
-/// `TDM_NAVIGATE_PAGE`: el mismo cuadro con otro contenido.
+/// `TDM_NAVIGATE_PAGE`: the same box with other contents.
 unsafe fn navigate(window: u64, config: *const Config) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if config.is_null() || config.cast::<u32>().read_unaligned() != size_of::<Config>() as u32 {
             return E_INVALIDARG;
@@ -469,7 +470,7 @@ unsafe fn navigate(window: u64, config: *const Config) -> i32 {
         let links = found.slots.iter().map(|slot| slot.link);
         let others = [found.verification, found.toggle, found.progress];
         let all: Vec<u64> = controls.chain(links).chain(others).collect();
-        // El foco se queda en la ventana: lo tenía uno de los que se van.
+        // The focus stays on the window: one of those going away had it.
         SetFocus(window);
         found.buttons.clear();
         for control in all.into_iter().filter(|&control| control != 0) {
@@ -487,13 +488,13 @@ unsafe fn navigate(window: u64, config: *const Config) -> i32 {
     S_OK
 }
 
-/// Coloca el contenido y empieza a contar el tiempo, si el programa lo quiere.
+/// Places the contents and starts counting the time, if the program wants it.
 unsafe fn open(window: u64) {
     const EVERY: u32 = 200;
     let Some(dialog) = dialog(window) else {
         return;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         start(window, dialog);
         if dialog.config.flags & tdf::TIMER != 0 {
@@ -504,20 +505,21 @@ unsafe fn open(window: u64) {
 }
 
 fn dialog<'a>(window: u64) -> Option<&'a mut Dialog> {
-    // SAFETY: lo pone `start`, y dura lo que el diálogo. Una ventana es de un solo hilo.
+    // SAFETY: `start` sets it, and it lasts as long as the dialog. A window belongs to a single
+    // thread.
     unsafe { (GetWindowLongPtrW(window, USER) as *mut Dialog).as_mut() }
 }
 
 const USER: i32 = 16;
 
-/// Avisa al programa. Al volver puede haber cambiado algo del diálogo.
+/// Notifies the program. On return it may have changed something in the dialog.
 fn tell(window: u64, what: u32, w: u64, l: u64) -> i32 {
     let Some((callback, data)) =
         dialog(window).and_then(|dialog| Some((dialog.config.callback?, dialog.config.data)))
     else {
         return S_OK;
     };
-    // SAFETY: es la función que ha dado el programa para esto.
+    // SAFETY: it is the function the program has given for this.
     unsafe { callback(window, what, w, l, data) }
 }
 
@@ -532,7 +534,7 @@ pub fn create(parent: u64, text: &[u16], child: Child) -> u64 {
     let class = wide(child.class);
     let text: Vec<u16> = text.iter().copied().chain([0]).collect();
     let area = child.area;
-    // SAFETY: los textos acaban en nulo y duran lo que la llamada.
+    // SAFETY: the texts end in a null and last as long as the call.
     unsafe {
         CreateWindowExW(
             0,
@@ -553,13 +555,13 @@ pub fn create(parent: u64, text: &[u16], child: Child) -> u64 {
 
 const TAB_STOP: u32 = 0x1_0000;
 const GROUP: u32 = 0x2_0000;
-/// Números para los controles que no son botones: los del programa podrían coincidir.
+/// Numbers for the controls that are not buttons: those of the program could coincide.
 const OTHER_ID: u64 = 0xF000;
 const SMALL_ICON: i32 = 16;
 const SET_CHECK: u32 = 0xF1;
 const GET_CHECK: u32 = 0xF0;
 
-/// Pone cada cosa en su sitio y le da al diálogo el tamaño que haga falta.
+/// Puts each thing in its place and gives the dialog the size needed.
 unsafe fn start(window: u64, dialog: &mut Dialog) {
     const RADIO: u32 = 9;
     const CHECK: u32 = 3;
@@ -600,7 +602,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
             own if own.is_empty() => usual.encode_utf16().collect(),
             own => own,
         });
-        // Con uno solo de los dos, vale para ambos.
+        // With only one of the two, it serves for both.
         for (at, own) in [config.expand_label, config.collapse_label]
             .into_iter()
             .enumerate()
@@ -624,7 +626,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
         }
     };
 
-    // El ancho: el que pida el texto, sin pasarse, o el que pida el programa.
+    // The width: the one the text asks for, within a limit, or the one the program asks for.
     let left = match dialog.symbol {
         Symbol::None => MARGIN,
         _ => MARGIN + symbol::SIZE + MARGIN,
@@ -638,7 +640,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
         .max(wrapped_size(0, &details, WIDEST).x);
     let width = match config.width {
         0 => (left + widest + MARGIN).clamp(NARROWEST, WIDEST),
-        // En las unidades de los diálogos: cuatro son una letra.
+        // In dialog units: four are one character.
         units => units as i32 * draw::average_width(0) / 4,
     }
     .max(row + toggle_width + 2 * MARGIN - GAP);
@@ -721,7 +723,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
         }
     }
 
-    // Los que ocupan todo el ancho, uno debajo de otro.
+    // Those that take up the full width, one below another.
     let mut group = GROUP;
     let mut add_button = |dialog: &mut Dialog, id: i32, label: &[u16], area, style| {
         let button = create(
@@ -766,7 +768,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
     }
     if !details.is_empty() {
         const OWNER_DRAWN: u32 = 0xB;
-        // En la fila de los botones, si la hay.
+        // In the row of the buttons, if there is one.
         let top = match buttons.len() > own {
             true => y - BUTTON_HEIGHT,
             false => {
@@ -800,7 +802,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
         send(dialog.verification, SET_CHECK, dialog.is_checked as u64, 0);
         y += line;
     }
-    // Van sobre lo gris, y a lo ancho.
+    // They go on the gray part, and across the width.
     let footer = text(config.footer);
     let footer_left = match dialog.footer_icon {
         0 => MARGIN,
@@ -831,11 +833,11 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
     };
     send(default.1, SET_STYLE, (DEFAULT | kept) as u64, 1);
     send(window, SET_DEFAULT, default.0 as u64, 0);
-    // SAFETY: es un control de este diálogo.
+    // SAFETY: it is a control of this dialog.
     unsafe { SetFocus(default.1) };
 }
 
-/// Le da el tamaño de dentro y lo centra en su dueña, o en la pantalla.
+/// Gives it the inner size and centers it on its owner, or on the screen.
 pub fn resize(window: u64, owner: u64, width: i32, height: i32) {
     const STYLE: i32 = -16;
     const EX_STYLE: i32 = -20;
@@ -846,7 +848,7 @@ pub fn resize(window: u64, owner: u64, width: i32, height: i32) {
         size: size_of::<Monitor>() as u32,
         ..Default::default()
     };
-    // SAFETY: los punteros son de aquí.
+    // SAFETY: the pointers are ours.
     unsafe {
         let style = GetWindowLongPtrW(window, STYLE) as u32;
         let ex_style = GetWindowLongPtrW(window, EX_STYLE) as u32;
@@ -893,17 +895,17 @@ fn paint(window: u64) {
                 true => (dialog.title_font, TITLE_COLOR),
                 false => (0, draw::theme::TEXT),
             };
-            // SAFETY: la letra dura lo que el diálogo.
+            // SAFETY: the font lasts as long as the dialog.
             let old = unsafe { SelectObject(context, font_or_default(font)) };
             draw::text(context, &slot.text, &slot.area, WRAPPED, color);
-            // SAFETY: es la que había.
+            // SAFETY: it is the one that was there.
             unsafe { SelectObject(context, old) };
         }
         let footer = &dialog.slots[FOOTER].area;
         if dialog.footer_icon != 0 && !footer.is_empty() {
             const NORMAL: u32 = 3;
             let icon = dialog.footer_icon;
-            // SAFETY: es un identificador; si no vale, se rechaza.
+            // SAFETY: it is a handle; if it is not valid, it is rejected.
             unsafe {
                 DrawIconEx(
                     context, MARGIN, footer.top, icon, SMALL_ICON, SMALL_ICON, 0, 0, NORMAL,
@@ -913,7 +915,7 @@ fn paint(window: u64) {
     });
 }
 
-/// El botón de los detalles: una flecha y su nombre.
+/// The details button: an arrow and its name.
 fn paint_toggle(drawn: &crate::status::DrawItem) {
     const SELECTED: u32 = 1;
     const FOCUS: u32 = 0x10;
@@ -937,7 +939,7 @@ fn paint_toggle(drawn: &crate::status::DrawItem) {
     };
     let label = crate::base::window_text(drawn.window);
     let options = format::MIDDLE | format::ONE_LINE;
-    // SAFETY: el fondo no se borra detrás de las letras.
+    // SAFETY: the background is not erased behind the characters.
     unsafe { SetBkMode(drawn.context, 1) };
     draw::text(drawn.context, &label, &name, options, draw::theme::TEXT);
     if drawn.state & FOCUS != 0 {
@@ -945,7 +947,7 @@ fn paint_toggle(drawn: &crate::status::DrawItem) {
     }
 }
 
-/// Un botón, si el programa no lo impide, cierra el diálogo.
+/// A button, if the program does not prevent it, closes the dialog.
 fn choose(window: u64, id: i32) {
     let Some(found) = dialog(window) else {
         return;
@@ -959,7 +961,7 @@ fn choose(window: u64, id: i32) {
     }
     if let Some(found) = dialog(window) {
         found.button = id;
-        // SAFETY: es este diálogo.
+        // SAFETY: it is this dialog.
         unsafe { EndDialog(window, 1) };
     }
 }
@@ -969,7 +971,7 @@ fn command(window: u64, id: i32, code: u16, control: u64) {
         return;
     };
     if control != 0 && control == found.toggle {
-        // También avisa cada vez que recibe el teclado.
+        // It also notifies every time it receives the keyboard.
         if code == 0 {
             toggle(window);
         }
@@ -977,13 +979,13 @@ fn command(window: u64, id: i32, code: u16, control: u64) {
         found.is_checked = send(control, GET_CHECK, 0, 0) != 0;
         tell(window, notice::VERIFICATION, found.is_checked as u64, 0);
     } else if let Some(radio) = found.radios.iter().find(|r| r.1 == control && control != 0) {
-        // También avisa cada vez que recibe el teclado.
+        // It also notifies every time it receives the keyboard.
         if found.radio != radio.0 && send(control, GET_CHECK, 0, 0) != 0 {
             found.radio = radio.0;
             tell(window, notice::RADIO, radio.0 as u64, 0);
         }
     } else {
-        // El número del mensaje solo tiene 16 bits.
+        // The number in the message only has 16 bits.
         let button = found
             .buttons
             .iter()
@@ -1004,14 +1006,14 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
     const HELP: u32 = 0x53;
     match message {
         INIT_DIALOG => {
-            // SAFETY: es el que se le pasa al crearlo, que dura más que él.
+            // SAFETY: it is the one passed when creating it, which outlives it.
             unsafe {
                 SetWindowLongPtrW(window, USER, l as i64);
                 open(window);
             }
             tell(window, notice::CONSTRUCTED, 0, 0);
             tell(window, notice::CREATED, 0, 0);
-            // El teclado ya está donde tiene que estar.
+            // The keyboard is already where it has to be.
             return 0;
         }
         wm::PAINT => paint(window),
@@ -1023,18 +1025,18 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
             if l == dialog.verification {
                 return 0;
             }
-            // SAFETY: el pincel dura lo que el diálogo.
+            // SAFETY: the brush lasts as long as the dialog.
             unsafe { SetBkColor(w, draw::theme::WINDOW) };
             return dialog.white;
         }
         wm::COMMAND => command(window, w as u16 as i32, (w >> 16) as u16, l),
         wm::NOTIFY => {
-            // SAFETY: todos los avisos empiezan así.
+            // SAFETY: all notifications start like this.
             let code = unsafe { (*(l as *const Header)).code };
             if !matches!(code, nm::CLICK | nm::RETURN) {
                 return 0;
             }
-            // Detrás van cuatro números y el nombre del enlace, de 48 letras.
+            // After it go four numbers and the name of the link, of 48 characters.
             const ADDRESS: u64 = size_of::<Header>() as u64 + 16 + 96;
             tell(window, notice::LINK, 0, l + ADDRESS);
         }
@@ -1042,10 +1044,10 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
             let Some(started) = dialog(window).map(|dialog| dialog.started) else {
                 return 0;
             };
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             let now = unsafe { GetTickCount() };
             let elapsed = now.wrapping_sub(started);
-            // Puede pedir que se empiece a contar otra vez.
+            // It can ask to start counting again.
             if tell(window, notice::TIMER, elapsed as u64, 0) != S_OK
                 && let Some(dialog) = dialog(window)
             {
@@ -1054,29 +1056,29 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
         }
         wm::DESTROY => {
             tell(window, notice::DESTROYED, 0, 0);
-            // SAFETY: a partir de aquí ya no se usa.
+            // SAFETY: from here on it is no longer used.
             unsafe { SetWindowLongPtrW(window, USER, 0) };
             return 0;
         }
         wm::DRAW_ITEM => {
-            // SAFETY: es lo que manda el botón de los detalles.
+            // SAFETY: it is what the details button sends.
             paint_toggle(unsafe { &*(l as *const crate::status::DrawItem) });
         }
         HELP => {
             tell(window, notice::HELP, 0, 0);
         }
         tdm::CLICK_BUTTON => choose(window, w as i32),
-        // SAFETY: es una `TASKDIALOGCONFIG` del programa.
+        // SAFETY: it is a `TASKDIALOGCONFIG` of the program.
         tdm::NAVIGATE => return answer(window, unsafe { navigate(window, l as *const Config) }),
         tdm::SET_TEXT | tdm::UPDATE_TEXT => {
-            // SAFETY: es un texto del programa.
+            // SAFETY: it is a text of the program.
             unsafe { set_text(window, w as usize, l, message == tdm::SET_TEXT) };
         }
         tdm::UPDATE_ICON => {
             let Some(dialog) = dialog(window) else {
                 return 0;
             };
-            // SAFETY: es un icono del programa.
+            // SAFETY: it is an icon of the program.
             unsafe {
                 match w {
                     0 => dialog.symbol = Symbol::new(&dialog.config, l),
@@ -1109,7 +1111,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
                     dialog.is_checked = w != 0;
                     send(dialog.verification, SET_CHECK, dialog.is_checked as u64, 0);
                     if l != 0 {
-                        // SAFETY: es un control de este diálogo.
+                        // SAFETY: it is a control of this dialog.
                         unsafe { SetFocus(dialog.verification) };
                     }
                 }
@@ -1119,7 +1121,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
                         _ => &dialog.radios,
                     };
                     if let Some(control) = control_of(list, w) {
-                        // SAFETY: es un control de este diálogo.
+                        // SAFETY: it is a control of this dialog.
                         unsafe { EnableWindow(control, (l != 0) as i32) };
                     }
                 }
@@ -1130,14 +1132,14 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
     1
 }
 
-/// Lo que contesta un diálogo a un mensaje.
+/// What a dialog answers to a message.
 fn answer(window: u64, result: i32) -> u64 {
-    // SAFETY: es el sitio que tienen los diálogos para esto.
+    // SAFETY: it is the place dialogs have for this.
     unsafe { SetWindowLongPtrW(window, 0, result as i64) };
     1
 }
 
-/// Los mensajes de la barra de progreso.
+/// The messages of the progress bar.
 fn set_progress(window: u64, message: u32, w: u64, l: u64) -> i32 {
     let Some(found) = dialog(window).filter(|dialog| dialog.progress != 0) else {
         return 0;
@@ -1173,9 +1175,9 @@ fn set_progress(window: u64, message: u32, w: u64, l: u64) -> i32 {
     }
 }
 
-/// La letra de siempre, más grande.
+/// The usual font, larger.
 fn title_font() -> u64 {
-    // SAFETY: la estructura solo tiene números.
+    // SAFETY: the structure only has numbers.
     unsafe {
         let mut font = core::mem::zeroed::<LogFont>();
         let size = size_of::<LogFont>() as i32;
@@ -1186,10 +1188,10 @@ fn title_font() -> u64 {
     }
 }
 
-/// Sin título, el nombre del programa.
+/// Without a title, the name of the program.
 fn program_name() -> Vec<u16> {
     let mut path = [0; 260];
-    // SAFETY: el tamaño es el que hay.
+    // SAFETY: the size is the actual one.
     let count = unsafe { GetModuleFileNameW(0, path.as_mut_ptr(), path.len() as u32) };
     let path = &path[..count as usize];
     let name = path.rsplit(|&c| c == b'\\' as u16).next();
@@ -1197,7 +1199,7 @@ fn program_name() -> Vec<u16> {
 }
 
 unsafe fn title(config: &Config) -> Vec<u16> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { read(config.instance, config.title) } {
         title if title.is_empty() => program_name(),
         title => title,
@@ -1206,7 +1208,7 @@ unsafe fn title(config: &Config) -> Vec<u16> {
 
 impl Dialog {
     unsafe fn new(config: Config) -> Self {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             Self {
                 symbol: Symbol::new(&config, config.icon),
@@ -1234,7 +1236,7 @@ impl Dialog {
     }
 
     fn free(&self) {
-        // SAFETY: son de aquí.
+        // SAFETY: they are from here.
         unsafe {
             DeleteObject(self.title_font);
             DeleteObject(self.white);
@@ -1248,7 +1250,7 @@ pub unsafe extern "system" fn TaskDialogIndirect(
     radio: *mut i32,
     is_checked: *mut Bool,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if config.is_null() || config.cast::<u32>().read_unaligned() != size_of::<Config>() as u32 {
             return E_INVALIDARG;
@@ -1283,14 +1285,14 @@ pub unsafe extern "system" fn TaskDialogIndirect(
     S_OK
 }
 
-/// `DLGTEMPLATE` de un diálogo vacío, alineada a cuatro.
+/// `DLGTEMPLATE` of an empty dialog, aligned to four.
 pub fn template(title: &[u16]) -> Vec<u32> {
     const CAPTION: u32 = 0x00C0_0000;
     const SYSTEM_MENU: u32 = 0x0008_0000;
     const MODAL_FRAME: u32 = 0x80;
     let style = ws::POPUP | CAPTION | SYSTEM_MENU | MODAL_FRAME;
     let mut units = alloc::vec![style as u16, (style >> 16) as u16, 0, 0];
-    // Ningún control, sitio y tamaño, y ni menú ni clase.
+    // No controls, position and size, and neither menu nor class.
     units.extend([0; 7]);
     units.extend(title);
     units.push(0);

@@ -1,4 +1,4 @@
-//! Qué texto se coloca poniendo una letra detrás de otra, sin analizar nada.
+//! Which text is laid out by putting one glyph after another, without analyzing anything.
 
 use crate::features::Usual;
 use crate::fonts::Font;
@@ -6,10 +6,10 @@ use crate::shape::{self, Kind};
 use alloc::vec::Vec;
 use unicode_script::{Script, UnicodeScript};
 
-/// Lo que se sabe de una fuente para decirlo.
+/// What is known about a font in order to tell.
 pub struct Judge {
     font: &'static Font,
-    /// Los ajustes de cada escritura que ha salido ya. Las tres primeras, siempre están.
+    /// The features of each script that has already come up. The first three are always there.
     usual: Vec<(Script, Usual)>,
 }
 
@@ -23,7 +23,7 @@ impl Judge {
         }
     }
 
-    /// La letra de un carácter, si nada la cambia ni la mueve.
+    /// The glyph of a character, if nothing changes or moves it.
     pub fn glyph(&mut self, c: char) -> Option<u16> {
         let glyph = self.font.glyph(c as u32);
         let at = SIMPLE.partition_point(|(_, last)| *last < c as u32);
@@ -46,8 +46,8 @@ impl Judge {
     }
 }
 
-/// Los caracteres que se sabe que no necesitan nada: los que no se unen, no cambian de sitio y
-/// van de izquierda a derecha.
+/// The characters known to need nothing: those that do not join, do not change place and go from
+/// left to right.
 static SIMPLE: [(u32, u32); 99] = [
     (0x20, 0x7E),
     (0xA0, 0xAC),

@@ -1,7 +1,7 @@
-//! Listas de permisos (`ACL`) y descriptores de seguridad: hacerlos y leerlos. mi-os no los
-//! aplica a nada, pero los programas los preparan y miran cómo han quedado.
+//! Permission lists (`ACL`) and security descriptors: making and reading them. mi-os does not apply
+//! them to anything, but programs prepare them and look at the result.
 //!
-//! Los formatos están en «[MS-DTYP]», de la documentación de Microsoft.
+//! The formats are in "[MS-DTYP]", from Microsoft's documentation.
 
 use crate::security::{GetLengthSid, IsValidSid};
 use crate::{Bool, FALSE, GetLastError, TRUE, error, fail};
@@ -15,7 +15,7 @@ const INVALID_DESCRIPTOR: u32 = 1338;
 
 // --- Listas ---
 
-/// `ACL`. Detrás van las reglas, y puede sobrar sitio.
+/// `ACL`. The rules follow, and there may be spare room.
 #[repr(C)]
 struct List {
     revision: u8,
@@ -26,15 +26,15 @@ struct List {
 }
 
 const HEADER: usize = size_of::<List>();
-/// Lo que ocupa una regla sin su identificador: tipo, opciones, tamaño y permisos.
+/// The size of a rule without its identifier: type, options, size and permissions.
 const RULE: usize = 8;
 
-/// Lo que ocupa una lista entera.
+/// The size of a whole list.
 pub unsafe fn list_size(list: *const u8) -> usize {
     unsafe { (&raw const (*list.cast::<List>()).size).read_unaligned() as usize }
 }
 
-/// Dónde empieza cada regla y dónde se podría poner otra. `None` si la lista está mal.
+/// Where each rule starts and where another could be placed. `None` if the list is malformed.
 unsafe fn walk(list: *const List, mut each: impl FnMut(usize, usize)) -> Option<usize> {
     if list.is_null() {
         return None;
@@ -108,7 +108,7 @@ pub unsafe extern "system" fn GetAce(list: *const u8, index: u32, target: *mut *
     }
 }
 
-/// Dónde se podría poner otra regla, o nulo si no queda sitio.
+/// Where another rule could be placed, or null if there is no room left.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstFreeAce(list: *const u8, target: *mut *const u8) -> Bool {
     unsafe {
@@ -123,7 +123,7 @@ pub unsafe extern "system" fn FindFirstFreeAce(list: *const u8, target: *mut *co
     TRUE
 }
 
-/// Mete unas reglas seguidas delante de la de ese número, o al final.
+/// Inserts some consecutive rules before the one with that number, or at the end.
 unsafe fn insert(list: *mut u8, revision: u32, before: u32, rules: &[u8], count: u16) -> Bool {
     unsafe {
         let header = list.cast::<List>();
@@ -162,7 +162,7 @@ pub unsafe extern "system" fn AddAce(
     if rules.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama. Se copia porque pueden ser de la misma lista.
+    // SAFETY: guaranteed by the caller. It is copied because they may be from the same list.
     let rules = unsafe { slice::from_raw_parts(rules, size as usize) }.to_vec();
     let (mut at, mut count) = (0, 0);
     while at < rules.len() {
@@ -176,7 +176,7 @@ pub unsafe extern "system" fn AddAce(
     }
     unsafe {
         let status = insert(list, revision, before, &rules, count);
-        // Windows aquí da otro error que cuando pone él la regla.
+        // Here Windows gives a different error than when it places the rule itself.
         if status == FALSE && GetLastError() == NO_SPACE {
             return fail(error::INSUFFICIENT_BUFFER);
         }
@@ -210,7 +210,7 @@ const DENIED: u8 = 1;
 const AUDIT: u8 = 2;
 const LABEL: u8 = 0x11;
 
-/// Añade una regla de un solo identificador.
+/// Adds a rule with a single identifier.
 unsafe fn add(
     list: *mut u8,
     revision: u32,
@@ -274,7 +274,7 @@ pub unsafe extern "system" fn AddAccessDeniedAceEx(
     unsafe { add(list, revision, DENIED, flags, rights, sid) }
 }
 
-/// Lo que hay que apuntar: los accesos que se consigan, los que no o los dos.
+/// What has to be logged: the accesses that succeed, those that fail or both.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AddAuditAccessAceEx(
     list: *mut u8,
@@ -301,7 +301,7 @@ pub unsafe extern "system" fn AddAuditAccessAce(
     unsafe { AddAuditAccessAceEx(list, revision, 0, rights, sid, success, failure) }
 }
 
-/// La etiqueta de integridad.
+/// The integrity label.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AddMandatoryAce(
     list: *mut u8,
@@ -356,7 +356,7 @@ const AUDIT_PRESENT: u16 = 0x10;
 const AUDIT_DEFAULTED: u16 = 0x20;
 pub const SELF_RELATIVE: u16 = 0x8000;
 
-/// Las partes de un descriptor, en el orden en que están.
+/// The parts of a descriptor, in the order in which they are.
 #[derive(Clone, Copy)]
 pub enum Part {
     Owner,
@@ -369,8 +369,8 @@ pub unsafe fn control(descriptor: *const u8) -> *mut u16 {
     descriptor.wrapping_add(2).cast_mut().cast()
 }
 
-/// Una parte, o nulo si no está. Unos llevan punteros, y otros, en un solo bloque,
-/// posiciones.
+/// A part, or null if it is not there. Some hold pointers, and others, in a single block,
+/// positions.
 pub unsafe fn part(descriptor: *const u8, part: Part) -> *const u8 {
     unsafe {
         if control(descriptor).read_unaligned() & SELF_RELATIVE == 0 {
@@ -430,7 +430,7 @@ pub unsafe extern "system" fn GetSecurityDescriptorGroup(
     unsafe { get_sid(descriptor, Part::Group, GROUP_DEFAULTED, sid, by_default) }
 }
 
-/// Si no está presente, no se toca `list`.
+/// If it is not present, `list` is not touched.
 unsafe fn get_list(
     descriptor: *const u8,
     which: Part,
@@ -475,7 +475,7 @@ pub unsafe extern "system" fn GetSecurityDescriptorSacl(
     unsafe { get_list(descriptor, Part::Audit, flags, present, list, by_default) }
 }
 
-/// Pone una parte. Solo en los que llevan punteros.
+/// Sets a part. Only in those that hold pointers.
 unsafe fn set(descriptor: *mut u8, part: Part, value: *const u8, clear: u16, set: u16) -> Bool {
     unsafe {
         if !is_descriptor(descriptor) || *control(descriptor) & SELF_RELATIVE != 0 {
@@ -489,7 +489,7 @@ unsafe fn set(descriptor: *mut u8, part: Part, value: *const u8, clear: u16, set
     TRUE
 }
 
-/// La opción, si se pide.
+/// The option, if requested.
 fn flag(wanted: Bool, flag: u16) -> u16 {
     if wanted != 0 { flag } else { 0 }
 }
@@ -551,7 +551,7 @@ pub unsafe extern "system" fn SetSecurityDescriptorSacl(
     unsafe { set_list(descriptor, Part::Audit, flags, present, list, by_default) }
 }
 
-/// Solo se pueden cambiar las opciones de herencia.
+/// Only the inheritance options can be changed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetSecurityDescriptorControl(
     descriptor: *mut u8,
@@ -594,7 +594,7 @@ pub unsafe extern "system" fn IsValidSecurityDescriptor(descriptor: *const u8) -
     }
 }
 
-/// Lo que ocupa con sus partes. Con punteros, el principio es mayor.
+/// Its size with its parts. With pointers, the beginning is larger.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSecurityDescriptorLength(descriptor: *const u8) -> u32 {
     unsafe {

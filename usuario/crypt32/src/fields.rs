@@ -1,4 +1,4 @@
-//! Preguntas sobre los campos de un certificado: para qué vale, cuándo y de quién es.
+//! Questions about the fields of a certificate: what it is good for, when, and whose it is.
 
 use crate::certificate::{Certificate, Data, Extension, Info};
 use crate::decode;
@@ -10,8 +10,8 @@ use crate::{Blob, Bool, GetSystemTimeAsFileTime, SetLastError, ansi, error, fini
 use alloc::vec::Vec;
 use core::{ptr, slice};
 
-/// Para qué dice que vale. Sin decirlo, vale para todo: la lista va vacía y el error es
-/// que no se ha encontrado.
+/// What it says it is good for. If it does not say, it is good for everything: the list is empty
+/// and the error is that nothing was found.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetEnhancedKeyUsage(
     certificate: *const Certificate,
@@ -21,7 +21,7 @@ pub unsafe extern "system" fn CertGetEnhancedKeyUsage(
 ) -> Bool {
     const ONLY_EXTENSION: u32 = 2;
     const ONLY_PROPERTY: u32 = 4;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(certificate) = certificate.as_ref() else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -32,7 +32,7 @@ pub unsafe extern "system" fn CertGetEnhancedKeyUsage(
         let added = (flags & ONLY_EXTENSION == 0).then(|| data.properties.bytes(ENHANCED_USAGE));
         let added = added.flatten().map(|added| decode::usages(&added));
         let both = match (own, added) {
-            // Lo que ha dejado el usuario de lo que permite el certificado.
+            // What the user has left of what the certificate allows.
             (Some(mut own), Some(added)) => {
                 own.retain(|usage| added.contains(usage));
                 Some(own)
@@ -53,7 +53,7 @@ pub unsafe extern "system" fn CertGetEnhancedKeyUsage(
     }
 }
 
-/// Los primeros bytes de la extensión que dice qué puede hacer la clave.
+/// The first bytes of the extension that says what the key can do.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetIntendedKeyUsage(
     _encoding: u32,
@@ -62,14 +62,14 @@ pub unsafe extern "system" fn CertGetIntendedKeyUsage(
     size: u32,
 ) -> Bool {
     const KEY_USAGE: &[u8] = b"2.5.29.15";
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         target.write_bytes(0, size as usize);
         let extensions = extensions((*info).extension_count, (*info).extensions);
         let found = extensions.iter().find(|one| ansi(one.id) == KEY_USAGE);
         let bits = found.and_then(|one| Reader(one.value.bytes()).expect(der::BIT_STRING));
         let Some((_, bits)) = bits.and_then(|bits| bits.content.split_first()) else {
-            // Sin error: el certificado no lo dice.
+            // No error: the certificate does not say.
             SetLastError(0);
             return 0;
         };
@@ -81,7 +81,7 @@ pub unsafe extern "system" fn CertGetIntendedKeyUsage(
 unsafe fn extensions<'a>(count: u32, list: *const Extension) -> &'a [Extension] {
     match list.is_null() {
         true => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { slice::from_raw_parts(list, count as usize) },
     }
 }
@@ -92,7 +92,7 @@ pub unsafe extern "system" fn CertFindExtension(
     count: u32,
     list: *const Extension,
 ) -> *const Extension {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut list = extensions(count, list).iter();
         list.find(|one| ansi(one.id) == ansi(id))
@@ -114,7 +114,7 @@ pub unsafe extern "system" fn CertFindAttribute(
     count: u32,
     list: *const Attribute,
 ) -> *const Attribute {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut each = (0..count as usize).map(|at| list.add(at));
         each.find(|one| ansi((**one).id) == ansi(id))
@@ -122,7 +122,7 @@ pub unsafe extern "system" fn CertFindAttribute(
     }
 }
 
-/// `CERT_NAME_INFO`: grupos de datos.
+/// `CERT_NAME_INFO`: groups of data.
 #[repr(C)]
 pub struct NameInfo {
     pub count: u32,
@@ -145,7 +145,7 @@ pub struct Part {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertFindRDNAttr(id: *const u8, name: *const NameInfo) -> *const Part {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let groups = (0..(*name).count as usize).map(|at| &*(*name).groups.add(at));
         let mut parts =
@@ -162,10 +162,10 @@ fn time([low, high]: [u32; 2]) -> u64 {
     (high as u64) << 32 | low as u64
 }
 
-/// -1 si aún no vale, 1 si ya no vale. Sin fecha se mira ahora.
+/// -1 if it is not valid yet, 1 if it is no longer valid. Without a date, the current time is used.
 unsafe fn validity(when: *const u64, info: &Info) -> i32 {
     let mut now = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match when.is_null() {
             true => GetSystemTimeAsFileTime(&mut now),
@@ -181,17 +181,17 @@ unsafe fn validity(when: *const u64, info: &Info) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifyTimeValidity(when: *const u64, info: *const Info) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { validity(when, &*info) }
 }
 
-/// Si el de quien firma dura al menos lo que el firmado.
+/// Whether the signer's one lasts at least as long as the signed one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifyValidityNesting(
     subject: *const Info,
     issuer: *const Info,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (subject, issuer) = unsafe { (&*subject, &*issuer) };
     let starts = time(issuer.not_before) <= time(subject.not_before);
     (starts && time(issuer.not_after) >= time(subject.not_after)) as Bool
@@ -205,11 +205,11 @@ pub unsafe extern "system" fn CertCompareCertificateName(
     first: *const Blob,
     second: *const Blob,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { ((*first).bytes() == (*second).bytes()) as Bool }
 }
 
-/// Los ceros del final, que es la parte más importante, no cuentan.
+/// The zeros at the end, which is the most significant part, do not count.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertCompareIntegerBlob(
     first: *const Blob,
@@ -219,7 +219,7 @@ pub unsafe extern "system" fn CertCompareIntegerBlob(
         let end = number.iter().rposition(|&byte| byte != 0);
         &number[..end.map_or(0, |end| end + 1)]
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (trimmed((*first).bytes()) == trimmed((*second).bytes())) as Bool }
 }
 
@@ -229,20 +229,20 @@ pub unsafe extern "system" fn CertCompareCertificate(
     first: *const Info,
     second: *const Info,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { keys::is_same_certificate(&*first, &*second) as Bool }
 }
 
-// --- Quién lo firma ---
+// --- Who signs it ---
 
 const SIGNATURE: u32 = 1;
 const TIME: u32 = 2;
 const REVOCATION: u32 = 4;
 const NO_LIST: u32 = 0x1_0000;
 
-/// Quita de `flags` lo que está bien. De si está revocado no se sabe nada.
+/// Removes from `flags` what is right. Nothing is known about whether it is revoked.
 unsafe fn verify(subject: &Data, issuer: &Data, flags: *mut u32) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut left = *flags;
         if left & SIGNATURE != 0 && keys::is_signed_by(subject, issuer) {
@@ -258,7 +258,7 @@ unsafe fn verify(subject: &Data, issuer: &Data, flags: *mut u32) {
     }
 }
 
-/// Sin `issuer`, el certificado tiene que haberse firmado a sí mismo.
+/// Without `issuer`, the certificate must have signed itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifySubjectCertificateContext(
     subject: *const Certificate,
@@ -266,7 +266,7 @@ pub unsafe extern "system" fn CertVerifySubjectCertificateContext(
     flags: *mut u32,
 ) -> Bool {
     const KNOWN: u32 = SIGNATURE | TIME | REVOCATION;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(subject) = subject.as_ref().filter(|_| !flags.is_null()) else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -280,7 +280,7 @@ pub unsafe extern "system" fn CertVerifySubjectCertificateContext(
     finish(Ok(()))
 }
 
-/// El siguiente de los que podrían haberlo firmado.
+/// The next of those that could have signed it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetIssuerCertificateFromStore(
     store: *const Store,
@@ -289,7 +289,7 @@ pub unsafe extern "system" fn CertGetIssuerCertificateFromStore(
     flags: *mut u32,
 ) -> *const Certificate {
     const X509: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(one) = subject.as_ref().filter(|_| !flags.is_null()) else {
             finish(Err(error::INVALID_ARGUMENT));
@@ -310,7 +310,7 @@ pub unsafe extern "system" fn CertGetIssuerCertificateFromStore(
     }
 }
 
-/// `CERT_REVOCATION_STATUS`: no se sabe.
+/// `CERT_REVOCATION_STATUS`: not known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifyRevocation(
     _encoding: u32,
@@ -325,7 +325,7 @@ pub unsafe extern "system" fn CertVerifyRevocation(
     const INDEX: usize = 1;
     const ERROR: usize = 2;
     if !status.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             status.add(INDEX).write(0);
             status.add(ERROR).write(NO_CHECK);
@@ -334,7 +334,7 @@ pub unsafe extern "system" fn CertVerifyRevocation(
     finish(Err(NO_CHECK))
 }
 
-/// Las políticas para no fiarse de los resúmenes débiles están sin poner.
+/// The policies for distrusting weak hashes are not set.
 #[unsafe(no_mangle)]
 pub extern "system" fn CertIsWeakHash(
     _use: u32,
@@ -347,9 +347,9 @@ pub extern "system" fn CertIsWeakHash(
     0
 }
 
-/// Los nombres de las autoridades que acepta alguien.
+/// The names of the authorities that someone accepts.
 pub unsafe fn names(count: u32, list: *const Blob) -> Vec<Vec<u8>> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let each = (0..count as usize).map(|at| unsafe { list.add(at).read_unaligned().bytes() });
     each.map(<[u8]>::to_vec).collect()
 }

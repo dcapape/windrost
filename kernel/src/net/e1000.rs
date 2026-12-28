@@ -1,8 +1,7 @@
-//! Tarjetas Intel PRO/1000 (82540EM y parecidas), que es la que emula VirtualBox.
-//! Según el manual público de Intel para programadores (PCI/PCI-X Family of
-//! Gigabit Ethernet Controllers).
+//! Intel PRO/1000 cards (82540EM and similar), which is the one VirtualBox emulates. Based on
+//! Intel's public manual for programmers (PCI/PCI-X Family of Gigabit Ethernet Controllers).
 //!
-//! No usa interrupciones: la pila de red mira los anillos en cada tic.
+//! It does not use interrupts: the network stack looks at the rings on every tick.
 
 use super::packet::{Mac, Nic};
 use crate::arch::pci::{self, Device};
@@ -15,7 +14,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, fence};
 
 const INTEL: u16 = 0x8086;
-/// 82540EM, 82545EM y 82543GC: los tres modelos de VirtualBox.
+/// 82540EM, 82545EM and 82543GC: the three VirtualBox models.
 const MODELS: [u16; 3] = [0x100E, 0x100F, 0x1004];
 const REGISTERS_SIZE: u64 = 128 * 1024;
 
@@ -24,14 +23,14 @@ const INTERRUPT_MASK_CLEAR: u64 = 0x00D8;
 const RECEIVE_CONTROL: u64 = 0x0100;
 const TRANSMIT_CONTROL: u64 = 0x0400;
 const TRANSMIT_GAP: u64 = 0x0410;
-/// Base de los registros de cada anillo.
+/// Base of the registers of each ring.
 const RECEIVE_RING: u64 = 0x2800;
 const TRANSMIT_RING: u64 = 0x3800;
 const MULTICAST_TABLE: u64 = 0x5200;
 const ADDRESS_LOW: u64 = 0x5400;
 const ADDRESS_HIGH: u64 = 0x5404;
 
-// Dentro de un anillo.
+// Within a ring.
 const BASE_LOW: u64 = 0x00;
 const BASE_HIGH: u64 = 0x04;
 const LENGTH: u64 = 0x08;
@@ -48,13 +47,13 @@ const RECEIVE_STRIP_CRC: u32 = 1 << 26;
 
 const TRANSMIT_ENABLE: u32 = 1 << 1;
 const TRANSMIT_PAD_SHORT: u32 = 1 << 3;
-// Valores que recomienda el manual para dúplex completo.
+// Values that the manual recommends for full duplex.
 const TRANSMIT_COLLISIONS: u32 = 0x10 << 4 | 0x40 << 12;
 const TRANSMIT_GAP_COPPER: u32 = 10 | 8 << 10 | 6 << 20;
 
 const DONE: u8 = 1 << 0;
 const END_OF_PACKET: u8 = 1 << 1;
-/// Fin del paquete, con CRC puesto por la tarjeta y aviso al terminar.
+/// End of packet, with the CRC added by the card and a notification on completion.
 const COMMAND_SEND: u8 = 1 << 0 | 1 << 1 | 1 << 3;
 
 const BUFFER_SIZE: usize = 2048;
@@ -93,21 +92,20 @@ pub struct E1000 {
     transmit_next: usize,
 }
 
-// SAFETY: los anillos solo se tocan a través de esta estructura, que tiene un
-// único dueño.
+// SAFETY: the rings are only touched through this structure, which has a single owner.
 unsafe impl Send for E1000 {}
 
 fn read(register: u64) -> u32 {
-    // SAFETY: `find` ha mapeado los registros antes de cualquier uso.
+    // SAFETY: `find` has mapped the registers before any use.
     unsafe { ptr::read_volatile((NETWORK_BASE + register) as *const u32) }
 }
 
 fn write(register: u64, value: u32) {
-    // SAFETY: igual que `read`.
+    // SAFETY: same as `read`.
     unsafe { ptr::write_volatile((NETWORK_BASE + register) as *mut u32, value) };
 }
 
-/// Reserva los búferes de un anillo, dos por marco, y devuelve sus direcciones.
+/// Allocates the buffers of a ring, two per frame, and returns their addresses.
 fn buffers(count: usize) -> Result<Vec<u64>, OutOfMemory> {
     let mut addresses = Vec::with_capacity(count);
     for _ in 0..count / 2 {
@@ -126,8 +124,7 @@ fn set_ring(ring: u64, phys: u64, bytes: usize) {
 }
 
 impl E1000 {
-    /// Busca una tarjeta y la pone en marcha. Solo se llama una vez: los anillos
-    /// no se liberan nunca.
+    /// Finds a card and starts it. It is only called once: the rings are never freed.
     pub fn find() -> Result<Option<Self>, OutOfMemory> {
         let known = |device: &Device| {
             let (vendor, model) = device.id();
@@ -158,15 +155,15 @@ impl E1000 {
         write(INTERRUPT_MASK_CLEAR, u32::MAX);
         write(CONTROL, CONTROL_AUTO_SPEED | CONTROL_LINK_UP);
         for index in 0..128 {
-            // Todos los grupos: los que no interesan se descartan después.
+            // All the groups: those of no interest are discarded later.
             write(MULTICAST_TABLE + index * 4, u32::MAX);
         }
-        // Al reiniciarse, la tarjeta copia aquí la dirección de su memoria.
+        // On reset, the card copies the address from its memory here.
         let (low, high) = (read(ADDRESS_LOW).to_le_bytes(), read(ADDRESS_HIGH));
         let high = high.to_le_bytes();
         let mac = [low[0], low[1], low[2], low[3], high[0], high[1]];
 
-        // Un marco por anillo: caben 256 descriptores.
+        // One frame per ring: 256 descriptors fit.
         let ring = frames::allocate()?;
         let receive = phys_to_virt::<ReceiveDescriptor>(ring);
         for (index, address) in buffers(RECEIVE_COUNT)?.into_iter().enumerate() {
@@ -178,7 +175,7 @@ impl E1000 {
                 errors: 0,
                 special: 0,
             };
-            // SAFETY: el marco es nuestro y `index` no pasa de 256.
+            // SAFETY: the frame is ours and `index` does not exceed 256.
             unsafe { receive.add(index).write_volatile(descriptor) };
         }
         set_ring(
@@ -199,7 +196,7 @@ impl E1000 {
                 checksum_start: 0,
                 special: 0,
             };
-            // SAFETY: igual que arriba.
+            // SAFETY: same as above.
             unsafe { transmit.add(index).write_volatile(descriptor) };
         }
         set_ring(
@@ -218,8 +215,8 @@ impl E1000 {
             RECEIVE_CONTROL,
             RECEIVE_ENABLE | RECEIVE_BROADCAST | RECEIVE_STRIP_CRC,
         );
-        // El último descriptor queda libre: con la cola igual a la cabeza la
-        // tarjeta creería que no hay ninguno.
+        // The last descriptor is left free: with the tail equal to the head, the card would think
+        // there are none.
         write(RECEIVE_RING + TAIL, RECEIVE_COUNT as u32 - 1);
 
         Ok(Self {
@@ -244,10 +241,9 @@ impl Nic for E1000 {
 
     fn receive(&mut self, target: &mut Vec<u8>) -> bool {
         loop {
-            // SAFETY: `receive_next` siempre está dentro del anillo.
+            // SAFETY: `receive_next` is always within the ring.
             let slot = unsafe { self.receive.add(self.receive_next) };
-            // SAFETY: la tarjeta escribe el estado al final, y es lo primero que
-            // se mira.
+            // SAFETY: the card writes the status last, and it is the first thing looked at.
             let (descriptor, length) = unsafe {
                 if (&raw const (*slot).status).read_volatile() & DONE == 0 {
                     return false;
@@ -259,15 +255,14 @@ impl Nic for E1000 {
             let complete = descriptor.status & END_OF_PACKET != 0 && descriptor.errors == 0;
             let valid = complete && length <= BUFFER_SIZE;
             if valid {
-                // SAFETY: el búfer es de este descriptor, que ahora es nuestro.
+                // SAFETY: the buffer belongs to this descriptor, which is now ours.
                 let data = unsafe {
                     core::slice::from_raw_parts(phys_to_virt::<u8>(descriptor.address), length)
                 };
                 target.clear();
                 target.extend_from_slice(data);
             }
-            // Se devuelve a la tarjeta.
-            // SAFETY: igual que arriba.
+            // It is given back to the card. SAFETY: as above.
             unsafe { (&raw mut (*slot).status).write_volatile(0) };
             fence(Ordering::Release);
             write(RECEIVE_RING + TAIL, self.receive_next as u32);
@@ -280,17 +275,17 @@ impl Nic for E1000 {
         }
     }
 
-    /// Envía una trama. Si no queda sitio se pierde, como en cualquier red: quien
-    /// necesite que llegue la repetirá.
+    /// Sends a frame. If there is no room left it is lost, as on any network: whoever needs it to
+    /// arrive will repeat it.
     fn send(&mut self, frame: &[u8]) {
-        // SAFETY: `transmit_next` siempre está dentro del anillo.
+        // SAFETY: `transmit_next` is always within the ring.
         let slot = unsafe { self.transmit.add(self.transmit_next) };
-        // SAFETY: es memoria del anillo.
+        // SAFETY: it is memory of the ring.
         let mut descriptor = unsafe { slot.read_volatile() };
         if descriptor.status & DONE == 0 || frame.len() > BUFFER_SIZE {
             return;
         }
-        // SAFETY: la tarjeta ya ha terminado con este búfer, y la trama cabe.
+        // SAFETY: the card has already finished with this buffer, and the frame fits.
         unsafe {
             phys_to_virt::<u8>(descriptor.address)
                 .copy_from_nonoverlapping(frame.as_ptr(), frame.len());
@@ -298,7 +293,7 @@ impl Nic for E1000 {
         descriptor.length = frame.len() as u16;
         descriptor.command = COMMAND_SEND;
         descriptor.status = 0;
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { slot.write_volatile(descriptor) };
         fence(Ordering::Release);
         self.traffic.sent += 1;

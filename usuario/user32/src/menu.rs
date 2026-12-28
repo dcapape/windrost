@@ -1,4 +1,4 @@
-//! Menús, sus barras y los atajos de teclado.
+//! Menus, their bars and the keyboard shortcuts.
 
 use crate::frame::{self, command};
 use crate::graphics::{self, draw_text, fill, measure, without_prefix};
@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use comun::user::{Guard, Lock};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// Opciones de un elemento.
+/// Options of an item.
 mod mf {
     pub const GRAYED: u32 = 0x1;
     pub const DISABLED: u32 = 0x2;
@@ -24,11 +24,11 @@ mod mf {
     pub const BY_POSITION: u32 = 0x400;
     pub const SEPARATOR: u32 = 0x800;
     pub const DEFAULT: u32 = 0x1000;
-    /// Las que son del estado y no del tipo.
+    /// Those that belong to the state and not to the type.
     pub const STATE: u32 = GRAYED | DISABLED | CHECKED | 0x80 | DEFAULT;
-    /// Tipos cuyo contenido no es un texto.
+    /// Types whose content is not a text.
     pub const NOT_TEXT: u32 = 0x4 | 0x100;
-    /// En una barra, pegado a la derecha con los que le siguen.
+    /// In a bar, aligned to the right along with those that follow it.
     pub const AT_RIGHT: u32 = 0x4000;
 }
 
@@ -40,8 +40,8 @@ struct Item {
     submenu: u64,
     text: Vec<u16>,
     data: u64,
-    /// Dibujos para cuando no está marcado y para cuando sí, en lugar de la marca de
-    /// siempre. Son del programa.
+    /// Drawings for when it is not checked and for when it is, instead of the usual mark. They
+    /// belong to the program.
     marks: [u64; 2],
 }
 
@@ -65,7 +65,7 @@ fn items(menu: u64) -> Vec<Item> {
     menus().get(&menu).cloned().unwrap_or_default()
 }
 
-/// Los que cuelgan de sus elementos.
+/// Those that hang from its items.
 pub fn submenus(menu: u64) -> Vec<u64> {
     let items = items(menu);
     let submenus = items.iter().map(|item| item.submenu);
@@ -82,9 +82,9 @@ fn create(items: Vec<Item>) -> u64 {
     menu
 }
 
-/// Dónde está un elemento: en qué menú y en qué puesto. Por número se entra en cada menú
-/// que cuelga antes de seguir con el siguiente elemento. El número del que tiene un menú
-/// colgando solo cuenta si no hay otro, y de varios vale el último.
+/// Where an item is: in which menu and at which position. By number, each hanging menu is entered
+/// before going on with the next item. The number of one that has a menu hanging only counts if
+/// there is no other, and of several the last one is used.
 fn locate(
     menus: &BTreeMap<u64, Vec<Item>>,
     menu: u64,
@@ -154,7 +154,7 @@ pub extern "system" fn IsMenu(menu: u64) -> Bool {
     menus().contains_key(&menu) as Bool
 }
 
-/// Un elemento según lo describen `AppendMenu` y compañía.
+/// An item as described by `AppendMenu` and company.
 unsafe fn item_from(flags: u32, id: u64, text: u64, narrow: bool) -> Item {
     let is_text = flags & (mf::NOT_TEXT | mf::SEPARATOR) == 0 && text != 0;
     let text = match (is_text, narrow) {
@@ -168,10 +168,10 @@ unsafe fn item_from(flags: u32, id: u64, text: u64, narrow: bool) -> Item {
     };
     let empty = text.is_empty() && flags & (mf::POPUP | mf::NOT_TEXT) == 0;
     Item {
-        // Uno sin nada es una raya.
+        // One with nothing is a separator.
         kind: flags & (mf::SEPARATOR | mf::AT_RIGHT)
             | if empty && id == 0 { mf::SEPARATOR } else { 0 },
-        // Una raya no se puede elegir.
+        // A separator cannot be chosen.
         state: flags & mf::STATE
             | match flags & mf::SEPARATOR {
                 0 => 0,
@@ -222,8 +222,8 @@ pub unsafe extern "system" fn AppendMenuA(menu: u64, flags: u32, id: u64, text: 
     insert(menu, u32::MAX, mf::BY_POSITION, item)
 }
 
-/// Si no se da otro menú, el elemento conserva el que tenía colgando: así cambian los
-/// programas el texto de su barra. Al que se cambia por otro, se le destruye.
+/// If no other menu is given, the item keeps the one it had hanging: this is how programs change
+/// the text of their bar. One that is replaced by another is destroyed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ModifyMenuW(
     menu: u64,
@@ -255,7 +255,7 @@ pub unsafe extern "system" fn ModifyMenuW(
     TRUE
 }
 
-/// Quita un elemento y devuelve el menú que colgaba de él.
+/// Removes an item and returns the menu that hung from it.
 fn remove(menu: u64, item: u32, flags: u32) -> Option<u64> {
     let mut menus = menus();
     let (menu, at) = locate(&menus, menu, item, flags)?;
@@ -280,7 +280,7 @@ pub extern "system" fn DeleteMenu(menu: u64, item: u32, flags: u32) -> Bool {
     }
 }
 
-/// Cambia unos bits del estado y devuelve los de antes, o -1.
+/// Changes some bits of the state and returns the previous ones, or -1.
 fn set_state(menu: u64, item: u32, flags: u32, mask: u32) -> i32 {
     let change = |item: &mut Item| {
         let old = item.state & mask;
@@ -315,7 +315,7 @@ pub extern "system" fn CheckMenuRadioItem(
     TRUE
 }
 
-/// Su número o su posición, o -1 si no hay.
+/// Its number or its position, or -1 if there is none.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetMenuDefaultItem(menu: u64, by_position: u32, _flags: u32) -> u32 {
     let items = items(menu);
@@ -362,7 +362,7 @@ pub extern "system" fn GetMenuState(menu: u64, item: u32, flags: u32) -> u32 {
         0 => item.state | item.kind,
         submenu => (items(submenu).len() as u32) << 8 | item.state | mf::POPUP,
     };
-    // `items` también toma el cerrojo: primero se saca una copia.
+    // `items` also takes the lock: a copy is made first.
     let copy = with_item(menu, item, flags, |item| item.clone());
     copy.map_or(u32::MAX, |mut item| state(&mut item))
 }
@@ -400,13 +400,13 @@ pub struct ItemInfo {
 }
 
 impl ItemInfo {
-    /// Lleva un texto que poner.
+    /// It carries a text to set.
     pub fn carries_text(&self) -> bool {
         let is_text = self.kind & (mf::NOT_TEXT | mf::SEPARATOR) == 0;
         self.text != 0 && (self.mask & mask::TEXT != 0 || self.mask & mask::TYPE != 0 && is_text)
     }
 
-    /// Quiere el texto que haya.
+    /// It wants the current text.
     pub fn asks_text(&self) -> bool {
         self.mask & (mask::TYPE | mask::TEXT) != 0
     }
@@ -521,19 +521,19 @@ pub extern "system" fn SetMenuItemBitmaps(
     FALSE
 }
 
-/// La marca de un elemento mide quince por quince.
+/// The check mark of an item measures fifteen by fifteen.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetMenuCheckMarkDimensions() -> i32 {
     15 << 16 | 15
 }
 
-/// Resalta un elemento de la barra o deja de hacerlo. Aquí solo resalta el ratón.
+/// Highlights an item of the bar or stops doing so. Here only the mouse highlights.
 #[unsafe(no_mangle)]
 pub extern "system" fn HiliteMenuItem(_window: u64, menu: u64, item: u32, flags: u32) -> Bool {
     with_item(menu, item, flags, |_| ()).is_some() as Bool
 }
 
-/// Dónde está en la pantalla un elemento de la barra de una ventana.
+/// Where an item of the bar of a window is on the screen.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetMenuItemRect(
     window: u64,
@@ -548,7 +548,7 @@ pub unsafe extern "system" fn GetMenuItemRect(
     let Some(place) = places.and_then(|places| places.get(item as usize).copied()) else {
         return FALSE;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = place };
     TRUE
 }
@@ -566,9 +566,9 @@ pub extern "system" fn MenuItemFromPoint(window: u64, menu: u64, point: Point) -
     at.map_or(-1, |at| at as i32)
 }
 
-// Menús de los recursos.
+// Menus from the resources.
 
-/// Lee números y textos seguidos.
+/// Reads consecutive numbers and texts.
 struct Reader<'a> {
     data: &'a [u8],
     at: usize,
@@ -624,7 +624,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Formato de `MENUEX`.
+    /// `MENUEX` format.
     fn extended(&mut self) -> Option<u64> {
         const HAS_ITEMS: u16 = 1;
         const END: u16 = 0x80;
@@ -657,7 +657,7 @@ impl Reader<'_> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadMenuIndirectW(template: *const u8) -> u64 {
-    // Sin saber cuánto mide, se confía en que acaba donde dice.
+    // Without knowing how long it is, it is trusted to end where it says.
     const LIMIT: usize = 1 << 16;
     let data = unsafe { core::slice::from_raw_parts(template, LIMIT) };
     parse(data)
@@ -684,7 +684,7 @@ pub unsafe extern "system" fn LoadMenuW(module: u64, name: u64) -> u64 {
 
 // Barras.
 
-/// El menú de una ventana, si es de las que tienen barra.
+/// The menu of a window, if it is one of those that have a bar.
 pub fn bar_of(window: u64) -> Option<u64> {
     let menu = with(window, |window| window.id)?;
     let has_items = menus().get(&menu).is_some_and(|items| !items.is_empty());
@@ -708,12 +708,12 @@ pub extern "system" fn SetMenu(window: u64, menu: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DrawMenuBar(window: u64) -> Bool {
-    // Aparecer o desaparecer cambia la zona de dibujo.
+    // Appearing or disappearing changes the client area.
     const FRAME_CHANGED: u32 = 0x20 | 1 | 2 | 4 | 0x10;
     SetWindowPos(window, 0, 0, 0, 0, 0, FRAME_CHANGED)
 }
 
-/// Fuente de los menús, puesta en el contexto. Devuelve la que había.
+/// Menu font, selected into the context. Returns the previous one.
 fn use_font(context: u64) -> u64 {
     unsafe {
         SetBkMode(context, 1);
@@ -721,7 +721,7 @@ fn use_font(context: u64) -> u64 {
     }
 }
 
-/// Sitio de cada elemento de una barra.
+/// Place of each item of a bar.
 fn bar_places(context: u64, items: &[Item], area: &Rect) -> Vec<Rect> {
     const PADDING: i32 = 7;
     let mut x = area.left;
@@ -742,7 +742,7 @@ fn bar_places(context: u64, items: &[Item], area: &Rect) -> Vec<Rect> {
     places
 }
 
-/// Lo mismo cuando no se está dibujando.
+/// The same when not drawing.
 fn screen_places(items: &[Item], area: &Rect) -> Vec<Rect> {
     let context = GetDC(0);
     let font = use_font(context);
@@ -758,14 +758,14 @@ pub struct BarInfo {
     size: u32,
     area: Rect,
     menu: u64,
-    /// La ventana del que cuelga del elemento, si está abierto.
+    /// The window of the one that hangs from the item, if it is open.
     submenu: u64,
     focused: u32,
 }
 
 const _: () = assert!(size_of::<BarInfo>() == 48);
 
-/// Dónde están en la pantalla los elementos de un menú desplegado, de arriba abajo.
+/// Where the items of a drop-down menu are on the screen, from top to bottom.
 fn popup_places(items: &[Item], area: &Rect) -> Vec<Rect> {
     let mut y = area.top + EDGE;
     let place = |item: &Item| {
@@ -779,7 +779,7 @@ fn popup_places(items: &[Item], area: &Rect) -> Vec<Rect> {
     items.iter().map(place).collect()
 }
 
-/// El menú de una ventana, su sitio en la pantalla y los de sus elementos.
+/// The menu of a window, its place on the screen and those of its items.
 fn described(window: u64, object: i32) -> Option<(u64, Rect, Vec<Rect>)> {
     const SYSTEM: i32 = -1;
     const BAR: i32 = -3;
@@ -814,8 +814,8 @@ fn described(window: u64, object: i32) -> Option<(u64, Rect, Vec<Rect>)> {
     }
 }
 
-/// Con cero en `item` da el menú entero y, si no, ese elemento contando desde uno. No
-/// dice si hay alguno abierto.
+/// With zero in `item` it gives the whole menu and, otherwise, that item counting from one. It does
+/// not say whether any is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetMenuBarInfo(
     window: u64,
@@ -848,10 +848,10 @@ const ONE_LINE_RIGHT: u32 = 0x26;
 const HOVERED: u32 = 0xF7_E8D9;
 const BACK: u32 = 0xF9_F9F9;
 
-/// El fondo, con el pincel que haya puesto el programa.
+/// The background, with the brush the program has set.
 fn fill_back(context: u64, area: &Rect, menu: u64, color: u32) {
     match menu_info::background(menu) {
-        // SAFETY: es un identificador; si no vale, se rechaza.
+        // SAFETY: it is a handle; if it is not valid, it is rejected.
         Some(brush) => unsafe {
             crate::graphics::FillRect(context, area, brush);
         },
@@ -879,19 +879,19 @@ pub fn draw_bar(context: u64, menu: u64, area: &Rect, selected: Option<usize>) {
     unsafe { SelectObject(context, font) };
 }
 
-// Menús desplegables.
+// Drop-down menus.
 
 const ITEM_HEIGHT: i32 = 22;
 const SEPARATOR_HEIGHT: i32 = 7;
 const EDGE: i32 = 3;
-/// Sitio para la marca, a la izquierda del texto.
+/// Space for the check mark, to the left of the text.
 const MARKS: i32 = 28;
 
 struct Level {
     menu: u64,
     window: u64,
     frame: Rect,
-    /// En la pantalla.
+    /// On the screen.
     places: Vec<Rect>,
     selected: Option<usize>,
 }
@@ -899,22 +899,22 @@ struct Level {
 struct Tracker {
     owner: u64,
     levels: Vec<Level>,
-    /// La barra de la que cuelga: su menú, los sitios de sus elementos y cuál está
-    /// abierto o marcado.
+    /// The bar it hangs from: its menu, the places of its items and which one is open or
+    /// highlighted.
     bar: Option<(u64, Vec<Rect>, usize)>,
-    /// Al pasar a otro de la barra se abre. Tras pulsar Alt solo se marca, hasta que se
-    /// baja a uno.
+    /// When moving to another one of the bar, it opens. After pressing Alt it is only highlighted,
+    /// until going down into one.
     opens: bool,
 }
 
-/// Lo que se hace al recibir algo mientras hay un menú abierto.
+/// What is done when receiving something while a menu is open.
 enum Next {
     Continue,
     Close,
     Choose(u64),
 }
 
-/// Texto y, tras el tabulador, el atajo.
+/// Text and, after the tab, the shortcut.
 fn split(text: &[u16]) -> (&[u16], &[u16]) {
     match text.iter().position(|&unit| unit == b'\t' as u16) {
         Some(at) => (&text[..at], &text[at + 1..]),
@@ -924,7 +924,7 @@ fn split(text: &[u16]) -> (&[u16], &[u16]) {
 
 pub const CLASS: &str = "#32768";
 
-/// Función de las ventanas de los menús: solo se dibujan.
+/// Function of the menu windows: they are only drawn.
 pub unsafe extern "system" fn procedure(
     window: u64,
     message: u32,
@@ -973,7 +973,7 @@ fn draw_popup(window: u64, context: u64) {
             );
             continue;
         }
-        // Se guarda el puesto más uno, para que cero sea ninguno.
+        // The position plus one is stored, so that zero means none.
         if selected == at as u64 + 1 {
             fill(context, &line, HOVERED);
         }
@@ -1016,8 +1016,8 @@ fn draw_popup(window: u64, context: u64) {
     unsafe { SelectObject(context, font) };
 }
 
-/// Dibuja un mapa de bits centrado en `area`, sin salirse del renglón. Uno de un solo
-/// bit va con el color del texto sobre el del fondo.
+/// Draws a bitmap centered in `area`, without leaving the row. A one-bit one goes with the text
+/// color over the background color.
 fn draw_bitmap(context: u64, area: &Rect, bitmap: u64, back: u32) {
     let Some((width, height)) = crate::icon::size_of_bitmap(bitmap) else {
         return;
@@ -1025,7 +1025,7 @@ fn draw_bitmap(context: u64, area: &Rect, bitmap: u64, back: u32) {
     let (width, height) = (width.min(MARKS - 2), height.min(ITEM_HEIGHT));
     let x = (area.left + area.right - width) / 2;
     let y = (area.top + area.bottom - height) / 2;
-    // SAFETY: son identificadores; los que no valgan se rechazan.
+    // SAFETY: they are handles; those that are not valid are rejected.
     unsafe {
         let source = CreateCompatibleDC(context);
         let old = SelectObject(source, bitmap);
@@ -1049,8 +1049,8 @@ fn draw_check(context: u64, area: &Rect, color: u32) {
 }
 
 impl Tracker {
-    /// Abre un menú con una esquina en ese punto de la pantalla. Si no cabe, pasa
-    /// al otro lado de `avoid`.
+    /// Opens a menu with a corner at that point of the screen. If it does not fit, it goes to the
+    /// other side of `avoid`.
     fn open(&mut self, menu: u64, at: usize, corner: Point, avoid: Rect) {
         send(self.owner, wm::INIT_MENU_POPUP, menu, at as u64);
         let items = items(menu);
@@ -1168,7 +1168,7 @@ impl Tracker {
         }
     }
 
-    /// Pasa a otro de los menús de la barra.
+    /// Moves to another of the menus of the bar.
     fn open_bar(&mut self, at: usize) {
         self.close_below(0);
         let Some((bar, places, current)) = &mut self.bar else {
@@ -1194,8 +1194,7 @@ impl Tracker {
         }
     }
 
-    /// Con el teclado, abre uno de la barra por su primer elemento, o lo elige si es una
-    /// orden.
+    /// With the keyboard, opens one of the bar at its first item, or chooses it if it is a command.
     fn enter_bar(&mut self, at: usize) -> Next {
         self.opens = true;
         self.open_bar(at);
@@ -1242,7 +1241,7 @@ impl Tracker {
             } else if is_down {
                 return Next::Close;
             } else if is_up && self.levels.is_empty() {
-                // Un elemento de la barra que es una orden.
+                // An item of the bar that is a command.
                 let item = items(*bar).get(at).cloned().unwrap_or_default();
                 if item.is_enabled() && item.submenu == 0 {
                     return Next::Choose(item.id);
@@ -1256,7 +1255,7 @@ impl Tracker {
         if is_up && !core::mem::replace(released_once, true) {
             return Next::Continue;
         }
-        // Fuera de todos, no queda nada señalado en el último.
+        // Outside all of them, nothing stays highlighted in the last one.
         if message.message == wm::MOUSE_MOVE && !self.levels.is_empty() {
             self.select(self.levels.len() - 1, None, false);
         }
@@ -1286,7 +1285,7 @@ impl Tracker {
         };
         match key {
             MENU => return Next::Close,
-            // Del primero se vuelve a la barra, que sigue marcada.
+            // From the first one it goes back to the bar, which stays highlighted.
             ESCAPE if depth == 1 && self.bar.is_some() => {
                 self.close_below(0);
                 self.opens = false;
@@ -1315,7 +1314,7 @@ impl Tracker {
             UP | DOWN | RETURN if depth == 0 => {
                 if let Some((.., at)) = self.bar {
                     let next = self.enter_bar(at);
-                    // Las flechas abren, pero no eligen una orden.
+                    // The arrows open, but do not choose a command.
                     return if key == RETURN { next } else { Next::Continue };
                 }
             }
@@ -1325,7 +1324,7 @@ impl Tracker {
         Next::Continue
     }
 
-    /// Elige un elemento del último menú abierto.
+    /// Chooses an item of the last open menu.
     fn press(&mut self, at: Option<usize>) -> Next {
         let depth = self.levels.len();
         let (Some(level), Some(at)) = (self.levels.last(), at) else {
@@ -1342,7 +1341,7 @@ impl Tracker {
         }
     }
 
-    /// La letra subrayada de un elemento.
+    /// The underlined letter of an item.
     fn letter(&mut self, unit: u16) -> Next {
         let Some(level) = self.levels.last() else {
             let bar = self.bar.as_ref().map_or(0, |bar| bar.0);
@@ -1355,7 +1354,7 @@ impl Tracker {
         self.press(found)
     }
 
-    /// Atiende al usuario hasta que elige algo o lo deja.
+    /// Serves the user until something is chosen or the menu is dismissed.
     fn run(mut self) -> u64 {
         SetCapture(self.owner);
         input::SetCursor(crate::icon::cursor(cursor::ARROW));
@@ -1377,7 +1376,7 @@ impl Tracker {
                 }
                 wm::KEY_DOWN | wm::SYSTEM_KEY_DOWN => {
                     let next = self.key(message.wparam);
-                    // Las teclas que maneja el menú no dan un carácter.
+                    // The keys the menu handles do not give a character.
                     if !matches!(message.wparam, 0x0D | 0x12 | 0x1B | 0x25..=0x28) {
                         unsafe { crate::message::TranslateMessage(&message) };
                     }
@@ -1387,7 +1386,7 @@ impl Tracker {
                 wm::CHAR | wm::SYSTEM_CHAR => self.letter(message.wparam as u16),
                 _ => {
                     unsafe { DispatchMessageW(&message) };
-                    // Puede haber llamado a `EndMenu`.
+                    // It may have called `EndMenu`.
                     match state().capture == self.owner {
                         true => Next::Continue,
                         false => Next::Close,
@@ -1424,7 +1423,7 @@ fn with_letter(items: &[Item], unit: u16) -> Option<usize> {
     })
 }
 
-/// Abre un menú suelto y devuelve lo elegido.
+/// Opens a standalone menu and returns what was chosen.
 fn track(menu: u64, owner: u64, corner: Point, avoid: Rect) -> u64 {
     send(owner, wm::ENTER_MENU_LOOP, 1, 0);
     send(owner, wm::INIT_MENU, menu, 0);
@@ -1483,8 +1482,8 @@ pub extern "system" fn EndMenu() -> Bool {
     ReleaseCapture()
 }
 
-/// Atiende la barra de una ventana, por un clic o por el teclado. Con cero en `key`
-/// se marca el primero, sin abrirlo.
+/// Serves the bar of a window, because of a click or the keyboard. With zero in `key` the first one
+/// is highlighted, without opening it.
 pub fn track_bar(window: u64, click: Option<(i32, i32)>, key: u32) {
     let (Some(bar), Some(area)) = (bar_of(window), frame::bar_area(window)) else {
         return;
@@ -1526,7 +1525,7 @@ pub fn track_bar(window: u64, click: Option<(i32, i32)>, key: u32) {
     }
 }
 
-// Menú del sistema: el del icono del título.
+// System menu: the one of the title icon.
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemMenu(window: u64, reset: Bool) -> u64 {
@@ -1589,7 +1588,7 @@ pub fn track_system(window: u64, x: i32, y: i32) {
     }
 }
 
-/// Se ha pulsado Alt y, de momento, nada más.
+/// Alt has been pressed and, for now, nothing else.
 static ALT_ALONE: AtomicBool = AtomicBool::new(false);
 
 pub fn remember_alt(alone: bool) {
@@ -1600,7 +1599,7 @@ pub fn take_alt() -> bool {
     ALT_ALONE.swap(false, Relaxed)
 }
 
-// Atajos de teclado.
+// Keyboard shortcuts.
 
 /// `ACCEL`.
 #[repr(C)]
@@ -1708,9 +1707,10 @@ pub unsafe extern "system" fn TranslateAcceleratorW(
     let Some(found) = found else {
         return 0;
     };
-    // La ventana no llega a ver la tecla, y al soltar Alt creería que se ha pulsado sola.
+    // The window never sees the key, and when Alt is released it would think it was pressed on its
+    // own.
     remember_alt(false);
-    // El uno de arriba dice que viene de un atajo.
+    // The one in the high part says it comes from a shortcut.
     send(window, wm::COMMAND, 1 << 16 | found.command as u64, 0);
     TRUE
 }

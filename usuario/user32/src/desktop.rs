@@ -1,5 +1,5 @@
-//! Estaciones y escritorios. Hay uno de cada, donde están todos los programas: se abren por su
-//! nombre, y no se pueden hacer otros.
+//! Window stations and desktops. There is one of each, where all programs are: they are opened by
+//! name, and no others can be made.
 
 use crate::native::*;
 use crate::system::{GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW};
@@ -21,11 +21,11 @@ fn desktop() -> u64 {
 
 fn is_named(name: *const u16, expected: &str) -> bool {
     let expected: Vec<u16> = expected.encode_utf16().collect();
-    // SAFETY: quien llama da un texto acabado en nulo, o nada.
+    // SAFETY: the caller gives a null-terminated text, or nothing.
     lower(unsafe { units(name) }) == lower(&expected)
 }
 
-/// El objeto si es el que hay. Si no, el error de cuando no existe.
+/// The object if it is the existing one. Otherwise, the error for when it does not exist.
 fn open(name: *const u16, expected: &str, object: u64) -> u64 {
     const NOT_FOUND: u32 = 2;
     if is_named(name, expected) {
@@ -35,7 +35,8 @@ fn open(name: *const u16, expected: &str, object: u64) -> u64 {
     0
 }
 
-/// Hacer el que ya hay lo abre. Para otros no hay permiso, como en una cuenta limitada.
+/// Creating the one that already exists opens it. There is no permission for others, as in a
+/// limited account.
 fn make(name: *const u16, expected: &str, object: u64) -> u64 {
     const ACCESS_DENIED: u32 = 5;
     if is_named(name, expected) {
@@ -118,7 +119,7 @@ pub unsafe extern "system" fn OpenDesktopA(
     OpenDesktopW(unsafe { wide(name) }.as_ptr(), flags, inherit, access)
 }
 
-/// El que se ve en la pantalla.
+/// The one shown on the screen.
 #[unsafe(no_mangle)]
 pub extern "system" fn OpenInputDesktop(_flags: u32, _inherit: Bool, _access: u32) -> u64 {
     desktop()
@@ -168,7 +169,7 @@ type Told = unsafe extern "system" fn(*const u16, u64) -> Bool;
 
 fn tell(name: &str, told: Told, parameter: u64) -> Bool {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: es la función del programa, y el nombre vive hasta que vuelve.
+    // SAFETY: it is the program's function, and the name lives until it returns.
     unsafe { told(name.as_ptr(), parameter) }
 }
 
@@ -213,7 +214,7 @@ pub unsafe extern "system" fn GetUserObjectInformationA(
     let mut text = [0u16; 32];
     let mut bytes = 0;
     let room = size_of_val(&text) as u32;
-    // SAFETY: lo garantiza quien llama; los nombres que hay son cortos.
+    // SAFETY: the caller guarantees it; the existing names are short.
     unsafe {
         let wide = text.as_mut_ptr().cast();
         GetUserObjectInformationW(object, what, wide, room, &mut bytes);
@@ -230,7 +231,7 @@ pub unsafe extern "system" fn GetUserObjectInformationA(
     TRUE
 }
 
-/// Solo se pueden cambiar las opciones, que aquí no cambian nada.
+/// Only the flags can be changed, which change nothing here.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetUserObjectInformationW(
     object: u64,
@@ -256,7 +257,7 @@ pub extern "system" fn SetUserObjectInformationA(
     SetUserObjectInformationW(object, what, data, size)
 }
 
-/// Un nombre que puede ser también un número pequeño, convertido.
+/// A name that may also be a small number, converted.
 pub unsafe fn wide_name(name: u64) -> (Vec<u16>, u64) {
     if is_number(name) {
         return (Vec::new(), name);

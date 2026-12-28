@@ -1,4 +1,4 @@
-//! Preguntas y órdenes sueltas que no son de ningún otro sitio.
+//! Assorted queries and commands that belong nowhere else.
 
 use crate::icon::{self, IconInfo};
 use crate::message::send;
@@ -28,7 +28,7 @@ pub struct CursorInfo {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCursorInfo(target: *mut CursorInfo) -> Bool {
     const SHOWING: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(target) = (unsafe { target.as_mut() }) else {
         return FALSE;
     };
@@ -46,18 +46,18 @@ pub unsafe extern "system" fn GetCursorInfo(target: *mut CursorInfo) -> Bool {
     TRUE
 }
 
-// Teclados: solo está el español.
+// Keyboards: there is only the Spanish one.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetKeyboardLayoutList(count: i32, target: *mut u64) -> i32 {
     if count > 0 && !target.is_null() {
-        // SAFETY: cabe por lo menos uno.
+        // SAFETY: at least one fits.
         unsafe { *target = input::GetKeyboardLayout(0) };
     }
     1
 }
 
-/// Con otro da el que hay, como hace Windows cuando no lo tiene.
+/// With another one it gives the current one, as Windows does when it does not have it.
 #[unsafe(no_mangle)]
 pub extern "system" fn LoadKeyboardLayoutW(_name: *const u16, _flags: u32) -> u64 {
     input::GetKeyboardLayout(0)
@@ -65,7 +65,7 @@ pub extern "system" fn LoadKeyboardLayoutW(_name: *const u16, _flags: u32) -> u6
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ActivateKeyboardLayout(layout: u64, _flags: u32) -> u64 {
-    /// El siguiente y el anterior, que son el mismo.
+    /// The next and the previous one, which are the same.
     const RELATIVE: [u64; 2] = [0, 1];
     let own = input::GetKeyboardLayout(0);
     if layout == own || RELATIVE.contains(&layout) {
@@ -75,7 +75,7 @@ pub extern "system" fn ActivateKeyboardLayout(layout: u64, _flags: u32) -> u64 {
     0
 }
 
-/// El último no se puede quitar.
+/// The last one cannot be removed.
 #[unsafe(no_mangle)]
 pub extern "system" fn UnloadKeyboardLayout(_layout: u64) -> Bool {
     FALSE
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn EnumDisplayDevicesW(
     target: *mut DisplayDevice,
     flags: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama; la otra solo mira si hay nombre.
+    // SAFETY: the caller guarantees it; the other one only checks whether there is a name.
     unsafe {
         let mut found = core::mem::MaybeUninit::<system::DisplayDevice>::zeroed();
         let found = found.as_mut_ptr();
@@ -122,7 +122,7 @@ pub unsafe extern "system" fn EnumDisplayDevicesW(
     TRUE
 }
 
-/// La pantalla no se cambia por aquí: estas devuelven el error.
+/// The screen is not changed through here: these return the error.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetDisplayConfig(_: u32, _: u64, _: u32, _: u64, _: u32) -> u32 {
     NOT_SUPPORTED
@@ -133,7 +133,7 @@ pub extern "system" fn DisplayConfigSetDeviceInfo(_: u64) -> u32 {
     NOT_SUPPORTED
 }
 
-/// Todo se ve a la misma escala: los puntos son los mismos.
+/// Everything is seen at the same scale: the points are the same.
 #[unsafe(no_mangle)]
 pub extern "system" fn PhysicalToLogicalPointForPerMonitorDPI(_: u64, _: *mut Point) -> Bool {
     TRUE
@@ -164,19 +164,19 @@ pub extern "system" fn InheritWindowMonitor(window: u64, _other: u64) -> Bool {
     window::IsWindow(window)
 }
 
-/// De izquierda a derecha.
+/// From left to right.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProcessDefaultLayout(layout: *mut u32) -> Bool {
     if layout.is_null() {
         set_error(error::INVALID_PARAMETER);
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *layout = 0 };
     TRUE
 }
 
-/// Al revés no se pone.
+/// It is not set the other way around.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessDefaultLayout(layout: u32) -> Bool {
     if layout == 0 {
@@ -188,13 +188,13 @@ pub extern "system" fn SetProcessDefaultLayout(layout: u32) -> Bool {
 
 // Procesos.
 
-/// Espera a que un programa recién abierto enseñe algo y atienda sus mensajes.
+/// Waits for a newly opened program to show something and handle its messages.
 #[unsafe(no_mangle)]
 pub extern "system" fn WaitForInputIdle(process: u64, ms: u32) -> u32 {
     const STEP: u32 = 20;
     const FAILED: u32 = u32::MAX;
     const STILL_RUNNING: u32 = 0x102;
-    // SAFETY: solo miran un identificador del programa.
+    // SAFETY: they only look at a handle of the program.
     unsafe {
         let id = GetProcessId(process);
         if id == 0 {
@@ -212,7 +212,7 @@ pub extern "system" fn WaitForInputIdle(process: u64, ms: u32) -> u32 {
             if ms != u32::MAX && waited >= ms {
                 return STILL_RUNNING;
             }
-            // Si acaba, no era un programa con ventanas.
+            // If it ends, it was not a program with windows.
             if WaitForSingleObject(process, STEP) != STILL_RUNNING {
                 return FAILED;
             }
@@ -234,13 +234,13 @@ pub extern "system" fn IsImmersiveProcess(_process: u64) -> Bool {
 #[unsafe(no_mangle)]
 pub extern "system" fn DisableProcessWindowsGhosting() {}
 
-/// Solo limita a los procesos de un trabajo, que aquí no se limitan.
+/// It only limits the processes of a job, which are not limited here.
 #[unsafe(no_mangle)]
 pub extern "system" fn UserHandleGrantAccess(_object: u64, _job: u64, _grant: Bool) -> Bool {
     TRUE
 }
 
-/// No hay sesión que bloquear.
+/// There is no session to lock.
 #[unsafe(no_mangle)]
 pub extern "system" fn LockWorkStation() -> Bool {
     set_error(NOT_SUPPORTED);
@@ -252,7 +252,7 @@ pub extern "system" fn LockSetForegroundWindow(_how: u32) -> Bool {
     TRUE
 }
 
-/// Como si no se tuviera permiso: la entrada no se puede parar.
+/// As if there were no permission: input cannot be blocked.
 #[unsafe(no_mangle)]
 pub extern "system" fn BlockInput(_block: Bool) -> Bool {
     const ACCESS_DENIED: u32 = 5;
@@ -260,8 +260,8 @@ pub extern "system" fn BlockInput(_block: Bool) -> Bool {
     FALSE
 }
 
-/// El motivo por el que un programa no quiere que se apague. Nadie pregunta por él al
-/// apagar, así que solo se guarda.
+/// The reason why a program does not want a shutdown. Nobody asks for it when shutting down, so it
+/// is only stored.
 static REASONS: comun::user::Lock<Vec<(u64, Vec<u16>)>> = comun::user::Lock::new(Vec::new());
 
 #[unsafe(no_mangle)]
@@ -269,7 +269,7 @@ pub unsafe extern "system" fn ShutdownBlockReasonCreate(window: u64, reason: *co
     if with(window, |_| ()).is_none() {
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let reason = unsafe { units(reason) }.to_vec();
     let mut reasons = REASONS.lock();
     reasons.retain(|(other, _)| *other != window);
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn ShutdownBlockReasonQuery(
     let Some((_, reason)) = reasons.iter().find(|(other, _)| *other == window) else {
         return FALSE;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = size.replace(reason.len() as u32 + 1);
         crate::text::give(reason, target, room as i32);
@@ -307,7 +307,7 @@ pub unsafe extern "system" fn ShutdownBlockReasonQuery(
 
 type Answered = unsafe extern "system" fn(u64, u32, u64, u64);
 
-/// Manda el mensaje y cuenta la respuesta. Se espera aquí mismo, sin seguir entretanto.
+/// Sends the message and reports the answer. It waits right here, without going on in the meantime.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SendMessageCallbackW(
     window: u64,
@@ -328,7 +328,7 @@ pub unsafe extern "system" fn SendMessageCallbackW(
         }
         let result = send(window, message, wparam, lparam);
         if let Some(answered) = answered {
-            // SAFETY: es la función del programa para esto.
+            // SAFETY: it is the program's function for this.
             unsafe { answered(window, message, data, result) };
         }
     }
@@ -347,7 +347,7 @@ pub unsafe extern "system" fn SendMessageCallbackA(
     unsafe { SendMessageCallbackW(window, message, wparam, lparam, answered, data) }
 }
 
-/// A todas las ventanas principales, esperando su respuesta o sin esperarla.
+/// To all top-level windows, waiting for their answer or not.
 #[unsafe(no_mangle)]
 pub extern "system" fn BroadcastSystemMessageW(
     flags: u32,
@@ -389,11 +389,11 @@ pub extern "system" fn IsWinEventHookInstalled(_event: u32) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RealChildWindowFromPoint(window: u64, point: Point) -> u64 {
-    // Sin las que no se ven ni las transparentes.
+    // Without those that are not visible or the transparent ones.
     window::ChildWindowFromPointEx(window, point, 1 | 4)
 }
 
-/// Esconde o vuelve a enseñar las que dependen de una ventana.
+/// Hides or shows again those that depend on a window.
 #[unsafe(no_mangle)]
 pub extern "system" fn ShowOwnedPopups(owner: u64, show: Bool) -> Bool {
     const HIDDEN: &str = "mi-os: escondida con su dueña\0";
@@ -406,8 +406,7 @@ pub extern "system" fn ShowOwnedPopups(owner: u64, show: Bool) -> Bool {
         let Some(info) = info(window).filter(|info| info.owner == owner) else {
             continue;
         };
-        // Solo vuelven las que se escondieron así.
-        // SAFETY: el nombre acaba en nulo.
+        // Only those hidden this way come back. SAFETY: the name ends in a null.
         unsafe {
             if show == FALSE && info.visible != 0 {
                 window::SetPropW(window, name, 1);
@@ -440,7 +439,7 @@ pub unsafe extern "system" fn UpdateLayeredWindowIndirect(
     window: u64,
     given: *const LayerInfo,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(given) = given.as_ref() else {
             set_error(error::INVALID_PARAMETER);
@@ -465,7 +464,7 @@ pub extern "system" fn SetWindowContextHelpId(window: u64, _id: u32) -> Bool {
     window::IsWindow(window)
 }
 
-/// Las ventanas no se pegan a los lados.
+/// Windows do not snap to the sides.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsWindowArranged(_window: u64) -> Bool {
     FALSE
@@ -499,7 +498,7 @@ pub extern "system" fn SetWindowWord(window: u64, index: i32, new: u16) -> u16 {
     old
 }
 
-/// `TITLEBARINFO`: dónde está el título, y cómo está él y cada botón.
+/// `TITLEBARINFO`: where the title is, and the state of it and of each button.
 #[repr(C)]
 pub struct TitleInfo {
     size: u32,
@@ -512,7 +511,7 @@ pub unsafe extern "system" fn GetTitleBarInfo(window: u64, target: *mut TitleInf
     const FOCUSABLE: u32 = 0x10_0000;
     const INVISIBLE: u32 = 0x8000;
     const UNAVAILABLE: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (Some(info), Some(target)) = (info(window), unsafe { target.as_mut() }) else {
         return FALSE;
     };
@@ -535,7 +534,7 @@ pub unsafe extern "system" fn GetTitleBarInfo(window: u64, target: *mut TitleInf
         boxes if bit != 0 && boxes & bit == 0 => UNAVAILABLE,
         _ => 0,
     };
-    // El título, uno que no se usa, minimizar, maximizar, la ayuda y cerrar.
+    // The title, one that is not used, minimize, maximize, help and close.
     target.states = [
         FOCUSABLE | if has_title { 0 } else { INVISIBLE },
         0,
@@ -547,7 +546,7 @@ pub unsafe extern "system" fn GetTitleBarInfo(window: u64, target: *mut TitleInf
     TRUE
 }
 
-/// Dónde poner una ventana que sale de un punto, sin salirse de la pantalla ni tapar una zona.
+/// Where to put a window that comes out of a point, without leaving the screen or covering an area.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CalculatePopupWindowPosition(
     anchor: *const Point,
@@ -562,7 +561,7 @@ pub unsafe extern "system" fn CalculatePopupWindowPosition(
     const BOTTOM: u32 = 0x20;
     const VERTICAL: u32 = 0x40;
     const WORK_AREA: u32 = 0x1_0000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (Some(anchor), Some(size), Some(target)) =
             (anchor.as_ref(), size.as_ref(), target.as_mut())
@@ -615,15 +614,15 @@ pub unsafe extern "system" fn CalculatePopupWindowPosition(
     TRUE
 }
 
-/// Quita del recorte de un contexto lo que la ventana tiene sin dibujar.
+/// Removes from the clipping of a context what the window still has to draw.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExcludeUpdateRgn(context: u64, window: u64) -> i32 {
     let area = info(window).map_or(Rect::default(), |info| info.update);
-    // SAFETY: solo cambia el recorte.
+    // SAFETY: it only changes the clipping.
     unsafe { ExcludeClipRect(context, area.left, area.top, area.right, area.bottom) }
 }
 
-/// Espera a ver si, con el botón pulsado, se arrastra o se suelta.
+/// Waits to see whether, with the button pressed, it is dragged or released.
 #[unsafe(no_mangle)]
 pub extern "system" fn DragDetect(window: u64, start: Point) -> Bool {
     const DISTANCE: i32 = 4;
@@ -641,7 +640,7 @@ pub extern "system" fn DragDetect(window: u64, start: Point) -> Bool {
     dragged as Bool
 }
 
-/// Los programas de ayuda antiguos no existen ya tampoco en Windows.
+/// The old help programs no longer exist in Windows either.
 #[unsafe(no_mangle)]
 pub extern "system" fn WinHelpW(_: u64, _: *const u16, _: u32, _: u64) -> Bool {
     FALSE
@@ -668,7 +667,7 @@ pub unsafe extern "system" fn CreateCursor(
     unsafe extern "system" {
         fn CreateBitmap(width: i32, height: i32, planes: u32, depth: u32, bits: *const u8) -> u64;
     }
-    // SAFETY: quien llama garantiza los tamaños.
+    // SAFETY: the caller guarantees the sizes.
     unsafe {
         let mask = CreateBitmap(width, height, 1, 1, mask);
         let color = CreateBitmap(width, height, 1, 1, color);
@@ -680,7 +679,7 @@ pub unsafe extern "system" fn CreateCursor(
     }
 }
 
-/// El número del dibujo que mejor va con un tamaño, en un grupo de los recursos.
+/// The number of the image that best suits a size, in a group from the resources.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LookupIconIdFromDirectoryEx(
     data: *const u8,
@@ -695,12 +694,12 @@ pub unsafe extern "system" fn LookupIconIdFromDirectoryEx(
         return 0;
     }
     let wanted = if width == 0 { 32 } else { width };
-    // SAFETY: el grupo dice cuántos lleva.
+    // SAFETY: the group says how many it carries.
     unsafe {
         let count = data.add(4).cast::<u16>().read_unaligned() as usize;
         let entries = core::slice::from_raw_parts(data.add(HEADER), count * ENTRY);
         let choices = entries.as_chunks::<ENTRY>().0.iter().map(|entry| {
-            // En los punteros, el ancho ocupa dos bytes.
+            // In pointers, the width takes up two bytes.
             let width = match is_icon {
                 FALSE => u16::from_le_bytes([entry[0], entry[1]]) as i32,
                 _ => entry[0] as i32,

@@ -1,5 +1,5 @@
-//! `ws2_32` por el otro lado: esperar conexiones y atenderlas, y las operaciones que quedan
-//! pendientes. Todo dentro del propio equipo, por `127.0.0.1`.
+//! `ws2_32` from the other side: waiting for connections and serving them, and operations that are
+//! left pending. All within the machine itself, over `127.0.0.1`.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
@@ -182,7 +182,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Cero, o el error de Winsock.
+/// Zero, or the Winsock error.
 fn code(result: i32) -> i32 {
     match result {
         0 => 0,
@@ -220,7 +220,7 @@ pub fn compare() {
     }
 }
 
-/// Lo de siempre: escuchar, aceptar y contestar a cada uno en su hilo.
+/// The usual: listen, accept and reply to each one in its own thread.
 fn plain() {
     let listener = TcpListener::bind((HERE, 0)).unwrap();
     let address = listener.local_addr().unwrap();
@@ -258,7 +258,7 @@ fn plain() {
     for server in servers {
         server.join().unwrap();
     }
-    // Quien no ha llegado a ser aceptado se queda sin conexión.
+    // Whoever has not been accepted is left without a connection.
     let mut left = TcpStream::connect(address).unwrap();
     drop(listener);
     let ended = left.read(&mut [0; 8]).map_err(|error| error.kind());
@@ -267,11 +267,11 @@ fn plain() {
         .map(drop)
         .map_err(|error| error.kind());
     println!("ya no escucha: {refused:?}");
-    // El puerto queda libre.
+    // The port becomes free.
     println!("otra vez: {}", TcpListener::bind(address).is_ok());
 }
 
-/// Muchos datos en las dos direcciones a la vez.
+/// A lot of data in both directions at once.
 fn bulk() {
     const COUNT: usize = 3 << 20;
     fn sum(data: &[u8]) -> u64 {
@@ -311,14 +311,14 @@ fn messages() {
     println!("mensaje: {} {}", text(&data[..count]), peer == from);
     one.connect(to).unwrap();
     one.send(b"demasiado largo").unwrap();
-    // `std` cuenta el recorte como si cupiera.
+    // `std` counts the truncation as if it fitted.
     let mut few = [0; 4];
     println!(
         "recorte: {:?} {}",
         other.recv(&mut few).map_err(|error| error.kind()),
         text(&few)
     );
-    // Los puertos de TCP y de UDP no se estorban.
+    // TCP and UDP ports do not get in each other's way.
     println!("mismo número: {}", TcpListener::bind(to).is_ok());
     let taken = UdpSocket::bind(to).map(drop).map_err(|error| error.kind());
     println!("ocupado: {taken:?}");
@@ -359,7 +359,7 @@ unsafe fn mistakes() {
     }
 }
 
-/// Decide si se acepta: el dato es la respuesta.
+/// Decides whether to accept: the data is the answer.
 unsafe extern "system" fn decide(
     caller: *const Buffer,
     _: *const Buffer,
@@ -397,7 +397,7 @@ unsafe fn conditions() {
     }
 }
 
-/// Los avisos de quien escucha, y que quien acepta los hereda.
+/// The notifications of the listener, and that the accepting one inherits them.
 unsafe fn watched() {
     unsafe {
         const READ: u32 = 1;
@@ -443,7 +443,7 @@ unsafe fn watched() {
     }
 }
 
-/// Cómo ha acabado una operación.
+/// How an operation has ended.
 unsafe fn result(socket: u64, operation: *const Overlapped, wait: i32) -> (i32, u32, u32) {
     unsafe {
         let (mut count, mut flags) = (0, 0);
@@ -484,7 +484,7 @@ unsafe fn by_event() {
         println!("recibido: {:?}", result(own, &operation, 0));
         println!("partes: {} {}", text(&a), text(&b[..6]));
 
-        // Sin sitio, avisa de que hay algo sin llevárselo.
+        // With no room, it notifies that there is something without taking it.
         let mut nothing = Overlapped::default();
         let empty = Buffer {
             size: 0,
@@ -512,12 +512,12 @@ unsafe fn by_event() {
         let again = CancelIoEx(own, &operation);
         println!("nada que anular: {again} {}", GetLastError());
 
-        // La despedida es recibir cero bytes.
+        // The goodbye is receiving zero bytes.
         println!("recibir: {}", read(&mut operation, &mut flags));
         client.shutdown(Shutdown::Write).unwrap();
         println!("despedida: {:?}", result(own, &operation, 1));
 
-        // Y un mensaje, con quién lo envía.
+        // And a message, with who sends it.
         let one = UdpSocket::bind((HERE, 0)).unwrap();
         let other = UdpSocket::bind((HERE, 0)).unwrap();
         let raw = other.as_raw_socket();
@@ -550,7 +550,7 @@ unsafe fn by_event() {
     }
 }
 
-/// Las que han acabado: suceso, error, bytes y opciones.
+/// The ones that have finished: event, error, bytes and options.
 static ENDED: Mutex<Vec<(u64, u32, u32, u32)>> = Mutex::new(Vec::new());
 
 unsafe extern "system" fn ended(error: u32, count: u32, operation: *mut Overlapped, flags: u32) {
@@ -564,7 +564,7 @@ unsafe fn by_routine() {
         let (from, to) = (client.as_raw_socket(), server.as_raw_socket());
         let mut data = [0; 16];
         let mut sent = *b"con llamada";
-        // Con función, el suceso es del programa.
+        // With a function, the event belongs to the program.
         let [mut receiving, mut sending] = [71, 72].map(|event| Overlapped {
             event,
             ..Overlapped::default()
@@ -588,7 +588,7 @@ unsafe fn by_routine() {
         while ENDED.lock().unwrap().len() < 2 {
             SleepEx(5000, 1);
         }
-        // Cualquiera de las dos puede acabar antes.
+        // Either of the two can finish first.
         let mut ended = ENDED.lock().unwrap().clone();
         ended.sort();
         println!("acaban: {ended:?}");
@@ -626,7 +626,7 @@ const DISCONNECT_EX: [u32; 4] = [0x7FDA_2E11, 0x436F_8630, 0x36F5_31A0, 0x57C1_E
 const RECEIVE_MESSAGE: [u32; 4] = [0xF689_D7C8, 0x436B_6F1F, 0x4FE5_538A, 0x22C3_51E3];
 const SEND_MESSAGE: [u32; 4] = [0xA441_E712, 0x43CA_754F, 0xEE0D_A784, 0x6D60_CF44];
 
-/// Una función de las que no exporta `ws2_32`, o el error.
+/// One of the functions that `ws2_32` does not export, or the error.
 unsafe fn extension(socket: u64, id: [u32; 4]) -> Result<u64, i32> {
     const GET: u32 = 0xC800_0006;
     let (mut address, mut size) = (0, 0);
@@ -638,7 +638,7 @@ unsafe fn extension(socket: u64, id: [u32; 4]) -> Result<u64, i32> {
     }
 }
 
-/// El siguiente aviso: error, bytes, clave y qué operación.
+/// The next notification: error, bytes, key and which operation.
 unsafe fn next(port: u64, operations: &[*const Overlapped]) -> (u32, u32, u64, Option<usize>) {
     unsafe {
         let (mut count, mut key, mut operation) = (0, 0, null_mut());
@@ -651,7 +651,7 @@ unsafe fn next(port: u64, operations: &[*const Overlapped]) -> (u32, u32, u64, O
     }
 }
 
-/// Un servidor y un cliente con un puerto, como los que atienden a muchos a la vez.
+/// A server and a client with a port, like those that serve many at once.
 unsafe fn by_port() {
     unsafe {
         const ROOM: u32 = SIZE as u32 + 16;
@@ -735,7 +735,7 @@ unsafe fn by_port() {
             (*remote).address
         );
 
-        // Recibir y contestar.
+        // Receive and reply.
         let mut data = [0; 16];
         let mut receiving = Overlapped::default();
         let mut sending = Overlapped::default();
@@ -759,7 +759,7 @@ unsafe fn by_port() {
         seen.sort_by_key(|one| one.2);
         println!("avisos: {seen:?} {}", text(&data[..9]));
 
-        // Se despide uno, y el otro lo nota.
+        // One says goodbye, and the other notices.
         let result = WSARecv(
             client,
             &into,
@@ -772,7 +772,7 @@ unsafe fn by_port() {
         println!("recibir: {}", code(result));
         println!("despedirse: {}", disconnect(server, null_mut(), 0, 0));
         println!("aviso: {:?}", next(port, &operations));
-        // Con el bit de más, no se avisa en el puerto.
+        // With the extra bit, the port is not notified.
         let event = CreateEventW(0, 1, 0, 0);
         sending.event = event | 1;
         WSASend(client, &from, 1, null_mut(), 0, &mut sending, None);
@@ -782,7 +782,7 @@ unsafe fn by_port() {
             GetQueuedCompletionStatus(port, &mut nothing.0, &mut nothing.1, &mut nothing.2, 50);
         println!("nada en el puerto: {ok} {}", GetLastError());
 
-        // Al cerrarlo, lo pendiente se anula.
+        // Closing it cancels whatever is pending.
         let spare = socket(2, 1, 6);
         accepting = Overlapped::default();
         accept_ex(
@@ -798,7 +798,7 @@ unsafe fn by_port() {
         closesocket(listener.into_raw_socket());
         println!("al cerrar: {:?}", next(port, &[&raw const accepting]));
 
-        // Nadie escucha ahí ya.
+        // Nobody is listening there any more.
         let lost = socket(2, 1, 6);
         bind(lost, &Address::new([127, 0, 0, 1], 0), SIZE);
         CreateIoCompletionPort(lost, port, 4, 0);
@@ -812,7 +812,7 @@ unsafe fn by_port() {
     }
 }
 
-/// Un socket también es un archivo.
+/// A socket is also a file.
 unsafe fn as_file() {
     unsafe {
         let (client, server) = pair();

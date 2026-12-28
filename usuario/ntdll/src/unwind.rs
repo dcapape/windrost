@@ -1,5 +1,5 @@
-//! Desenrollado de la pila de x64, con las tablas `.pdata` y `.xdata` que describe
-//! la documentación de Microsoft («x64 exception handling»).
+//! x64 stack unwinding, with the `.pdata` and `.xdata` tables described in Microsoft's
+//! documentation ("x64 exception handling").
 
 use crate::loader;
 use crate::sync::Lock;
@@ -10,7 +10,7 @@ pub const EXCEPTION_HANDLER: u8 = 1;
 pub const TERMINATION_HANDLER: u8 = 2;
 const CHAINED: u8 = 4;
 
-/// Tablas que registra un programa para el código que genera.
+/// Tables a program registers for the code it generates.
 struct DynamicTable {
     functions: *const RuntimeFunction,
     count: usize,
@@ -19,10 +19,10 @@ struct DynamicTable {
 
 static DYNAMIC: Lock<Vec<DynamicTable>> = Lock::new(Vec::new());
 
-/// Da la función a la que pertenece una dirección, o nulo.
+/// Gives the function an address belongs to, or null.
 type FindFunction = extern "system" fn(u64, u64) -> *const RuntimeFunction;
 
-/// Un trozo de código cuyas funciones dice el programa cuando se le pregunta.
+/// A piece of code whose functions are given by the program when asked.
 #[derive(Clone, Copy)]
 struct Asked {
     identifier: u64,
@@ -35,7 +35,7 @@ struct Asked {
 static ASKED: Lock<Vec<Asked>> = Lock::new(Vec::new());
 
 fn search(functions: *const RuntimeFunction, count: usize, offset: u32) -> *const RuntimeFunction {
-    // SAFETY: es la tabla de una imagen, ordenada, con ese número de entradas.
+    // SAFETY: it is the table of an image, sorted, with that number of entries.
     let functions = unsafe { core::slice::from_raw_parts(functions, count) };
     let next = functions.partition_point(|function| function.begin <= offset);
     match next.checked_sub(1).map(|index| &functions[index]) {
@@ -66,7 +66,7 @@ pub unsafe extern "system" fn RtlLookupFunctionEntry(
     let holds = |asked: &&Asked| pc.wrapping_sub(asked.base) < asked.size as u64;
     let asked = ASKED.lock().iter().find(holds).copied();
     if let Some(asked) = asked {
-        // Sin el cerrojo: es código del programa.
+        // Without the lock: it is the program's code.
         let found = (asked.find)(pc, asked.context);
         if !found.is_null() {
             unsafe { *image_base = asked.base };
@@ -77,7 +77,7 @@ pub unsafe extern "system" fn RtlLookupFunctionEntry(
     core::ptr::null()
 }
 
-/// El identificador lleva puestos los dos bits bajos, para distinguirlo de una tabla.
+/// The identifier has its two low bits set, to tell it apart from a table.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlInstallFunctionTableCallback(
     identifier: u64,
@@ -100,8 +100,8 @@ pub extern "system" fn RtlInstallFunctionTableCallback(
     1
 }
 
-/// Una tabla con sitio para más funciones, que se van contando con `RtlGrowFunctionTable`.
-/// El identificador es la dirección de la tabla.
+/// A table with room for more functions, which are counted as they come with
+/// `RtlGrowFunctionTable`. The identifier is the address of the table.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlAddGrowableFunctionTable(
     target: *mut u64,
@@ -163,14 +163,14 @@ unsafe fn load<T: Copy>(address: u64) -> T {
 
 fn pop(context: &mut Context) -> u64 {
     let rsp = &mut context.registers[Context::RSP];
-    // SAFETY: es la pila del hilo; si está dañada, falla como en Windows.
+    // SAFETY: it is the thread's stack; if it is damaged, it fails as on Windows.
     let value = unsafe { load(*rsp) };
     *rsp += 8;
     value
 }
 
-/// Si `pc` está en el epílogo de una función, lo ejecuta. El compilador solo usa
-/// estas formas: `add rsp` o `lea rsp`, varios `pop` y un `ret` o un salto.
+/// If `pc` is in the epilogue of a function, executes it. The compiler only uses these forms: `add
+/// rsp` or `lea rsp`, several `pop` and a `ret` or a jump.
 unsafe fn run_epilogue(
     pc: u64,
     function: (u64, u64),
@@ -182,7 +182,7 @@ unsafe fn run_epilogue(
     let byte = |address: u64| -> u8 { unsafe { load(address) } };
     let rsp = Context::RSP;
 
-    // Solo puede ir al principio, y solo una vez.
+    // It can only go at the beginning, and only once.
     match [byte(at), byte(at + 1), byte(at + 2)] {
         [0x48, 0x83, 0xC4] => {
             trial[rsp] = trial[rsp].wrapping_add_signed(byte(at + 3) as i8 as i64);
@@ -231,7 +231,7 @@ unsafe fn run_epilogue(
             leaves((at + 5).wrapping_add_signed(offset as i64))
         }
         [0xFF, 0x25] => true,
-        [0x48, 0xFF] => byte(at + 2) >> 3 & 7 == 4, // jmp por registro o memoria
+        [0x48, 0xFF] => byte(at + 2) >> 3 & 7 == 4, // jmp through register or memory
         _ => false,
     };
     if ends {
@@ -241,8 +241,8 @@ unsafe fn run_epilogue(
     ends
 }
 
-/// Deja en `context` los registros que tenía quien llamó a la función. Devuelve el
-/// manejador de la función, si tiene uno del tipo pedido.
+/// Leaves in `context` the registers the caller of the function had. Returns the function's
+/// handler, if it has one of the requested type.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlVirtualUnwind(
     handler_type: u32,
@@ -259,7 +259,7 @@ pub unsafe extern "system" fn RtlVirtualUnwind(
     let mut offset = Some((pc - image_base) as u32 - function.begin);
     let mut frame = None;
     loop {
-        // Una entrada puede remitir a otra.
+        // An entry can refer to another.
         while function.unwind & 1 != 0 {
             function = unsafe { load(image_base + (function.unwind & !1) as u64) };
         }
@@ -272,7 +272,7 @@ pub unsafe extern "system" fn RtlVirtualUnwind(
         let code = |index: u64| -> u16 { unsafe { load(codes + 2 * index) } };
         let in_prolog = offset.is_some_and(|offset| offset < prolog_size as u32);
 
-        // Referencia de las posiciones guardadas: la cima de la parte fija.
+        // Reference for the saved positions: the top of the fixed part.
         let base = if frame_register == 0 {
             context.registers[Context::RSP]
         } else {
@@ -307,7 +307,7 @@ pub unsafe extern "system" fn RtlVirtualUnwind(
             let (at, operation, operand) = (current & 0xFF, current >> 8 & 15, current >> 12);
             let short = || code(index + 1) as u64;
             let long = || code(index + 1) as u64 | (code(index + 2) as u64) << 16;
-            // Dentro del prólogo solo se deshace lo que ya se haya ejecutado.
+            // Inside the prologue only what has already been executed is undone.
             let apply = !in_prolog || at as u32 <= offset.unwrap_or(0);
             let register = operand as usize;
             let mut used = 1;
@@ -342,12 +342,12 @@ pub unsafe extern "system" fn RtlVirtualUnwind(
                     used = if operation == 8 { 2 } else { 3 };
                     if apply {
                         let value: [u8; 16] = unsafe { load(base + place) };
-                        // Los registros XMM empiezan en el byte 160 de `fxsave`.
+                        // The XMM registers start at byte 160 of `fxsave`.
                         context.float[160 + 16 * register..][..16].copy_from_slice(&value);
                     }
                 }
                 10 if apply => {
-                    // Marco de una interrupción, con o sin código de error.
+                    // Frame of an interrupt, with or without an error code.
                     let rsp = context.registers[Context::RSP] + operand as u64 * 8;
                     context.rip = unsafe { load(rsp) };
                     context.registers[Context::RSP] = unsafe { load(rsp + 24) };

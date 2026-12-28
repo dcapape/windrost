@@ -1,12 +1,12 @@
-//! Qué parte de cada píxel tapan unos polígonos.
+//! Which part of each pixel some polygons cover.
 //!
-//! Con los bordes suavizados se mira, como GDI+, una cuadrícula de 8 puntos de ancho por 4 de
-//! alto en cada píxel. Sin suavizar, solo su centro.
+//! With antialiased edges, a grid 8 points wide by 4 high is looked at in each pixel, as GDI+ does.
+//! Without antialiasing, only its center.
 
 use crate::Point;
 use alloc::vec::Vec;
 
-/// Un rectángulo de píxeles: izquierda, arriba, derecha y abajo, estos dos sin contar.
+/// A rectangle of pixels: left, top, right and bottom, the last two excluded.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Area {
     pub left: i32,
@@ -33,7 +33,7 @@ impl Area {
         (self.right - self.left).max(0) as usize
     }
 
-    /// Los píxeles que tocan esos polígonos.
+    /// The pixels those polygons touch.
     pub fn around(polygons: &[Vec<Point>]) -> Self {
         let bounds = crate::Rect::around(polygons.iter().flatten().copied());
         Self {
@@ -45,21 +45,21 @@ impl Area {
     }
 }
 
-/// Columnas y filas que se miran en cada píxel.
+/// Columns and rows looked at in each pixel.
 const FINE: (i32, i32) = (8, 4);
 const COARSE: (i32, i32) = (1, 1);
 
 struct Edge {
     top: f32,
     bottom: f32,
-    /// Dónde corta la fila cero, y lo que avanza por fila.
+    /// Where it crosses row zero, and how far it advances per row.
     x: f32,
     slope: f32,
     direction: i32,
 }
 
-/// Da cada fila de `area` con algo tapado, de 0 a 255 por píxel. Los polígonos se cierran
-/// solos, y el píxel (0, 0) va de 0 a 1.
+/// Gives each row of `area` with something covered, from 0 to 255 per pixel. The polygons close by
+/// themselves, and pixel (0, 0) goes from 0 to 1.
 pub fn cover(
     polygons: &[Vec<Point>],
     is_winding: bool,
@@ -68,7 +68,7 @@ pub fn cover(
     mut row_done: impl FnMut(i32, &mut [u8]),
 ) {
     let (across, down) = if is_smooth { FINE } else { COARSE };
-    /// Los puntos se redondean, para que un error de cálculo no cambie nada.
+    /// The points are rounded, so that a calculation error does not change anything.
     const STEP: f32 = 256.0;
     let snap = |point: &Point| {
         Point::new(
@@ -98,7 +98,7 @@ pub fn cover(
 
     let width = area.width();
     let whole = across * down;
-    // Lo que cambia lo tapado a partir de cada píxel, y lo que solo es suyo.
+    // What changes the coverage from each pixel on, and what belongs only to it.
     let mut change = alloc::vec![0i32; width + 1];
     let mut alone = alloc::vec![0i32; width + 1];
     let mut row = alloc::vec![0u8; width];
@@ -132,7 +132,7 @@ pub fn cover(
                 match (was_inside, turns != 0) {
                     (false, true) => start = x,
                     (true, false) => {
-                        // De puntos dentro del píxel a puntos desde el borde de `area`.
+                        // From points inside the pixel to points from the edge of `area`.
                         let place = |x: f32| {
                             let x = (x - area.left as f32) * across as f32 - 0.5;
                             libm::ceilf(x).clamp(0.0, (width as i32 * across) as f32) as i32

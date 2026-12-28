@@ -4,8 +4,8 @@ use crate::{Bool, FALSE, TRUE, error, fail, finish};
 use alloc::string::String;
 use comun::nt::{Status, UnicodeString};
 
-// Posiciones documentadas de `PEB_LDR_DATA` y `LDR_DATA_TABLE_ENTRY`, vistas
-// desde la lista de módulos en memoria.
+// Documented positions of `PEB_LDR_DATA` and `LDR_DATA_TABLE_ENTRY`, seen from the in-memory module
+// list.
 const MEMORY_ORDER_LIST: u64 = 0x20;
 const LINK_TO_BASE: u64 = 0x20;
 const LINK_TO_FULL_NAME: u64 = 0x38;
@@ -19,7 +19,7 @@ unsafe fn unicode(name: *const u16) -> UnicodeString {
     }
 }
 
-/// Deja el error anotado y devuelve cero si algo falla.
+/// Leaves the error recorded and returns zero if something fails.
 fn module_or_zero(status: Status, base: u64) -> u64 {
     if finish(status.ok().map(drop)) == FALSE {
         0
@@ -105,14 +105,14 @@ pub unsafe extern "system" fn GetModuleHandleExA(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DisableThreadLibraryCalls(module: u64) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     crate::check(unsafe { LdrDisableThreadCalloutsForDll(module) })
 }
 
-/// Una carpeta más donde buscar las DLL. Con una vacía o sin nada, como al principio.
+/// One more folder in which to look for DLLs. With an empty one or nothing, as at the beginning.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetDllDirectoryW(path: *const u16) -> Bool {
-    // SAFETY: el texto dura lo que la llamada.
+    // SAFETY: the text lasts as long as the call.
     crate::check(unsafe { LdrSetDllDirectory(&unicode(path)) })
 }
 
@@ -132,12 +132,12 @@ pub unsafe extern "system" fn GetDllDirectoryW(size: u32, buffer: *mut u16) -> u
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDllDirectoryA(size: u32, buffer: *mut u8) -> u32 {
-    // SAFETY: `collect` da sitio de sobra. Sin carpeta no hay nada que copiar.
+    // SAFETY: `collect` gives more than enough room. Without a folder there is nothing to copy.
     let found = crate::text::collect(|size, target| unsafe { GetDllDirectoryW(size, target) });
     unsafe { copy_text(found.unwrap_or_default().as_bytes(), buffer, size) }
 }
 
-/// Devuelve un número con el que se quita, o cero.
+/// Returns a number with which it is removed, or zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AddDllDirectory(path: *const u16) -> u64 {
     let mut cookie = 0;
@@ -154,7 +154,7 @@ pub unsafe extern "system" fn AddDllDirectory(path: *const u16) -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RemoveDllDirectory(cookie: u64) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     crate::check(unsafe { LdrRemoveDllDirectory(cookie) })
 }
 
@@ -163,7 +163,7 @@ pub extern "system" fn SetDefaultDllDirectories(_flags: u32) -> Bool {
     TRUE
 }
 
-/// Las DLL se quedan cargadas hasta que termina el proceso.
+/// DLLs stay loaded until the process ends.
 #[unsafe(no_mangle)]
 pub extern "system" fn FreeLibrary(module: u64) -> Bool {
     if full_name(module).is_some() {
@@ -181,7 +181,7 @@ pub unsafe extern "system" fn GetProcAddress(module: u64, name: *const u8) -> u6
         module
     };
     let mut address = 0;
-    // Un puntero tan bajo no es un nombre, sino el número de la función.
+    // Such a low pointer is not a name, but the number of the function.
     let status = if (name as u64) < 0x1_0000 {
         let none = core::ptr::null();
         unsafe { LdrGetProcedureAddress(base, none, name as u32, &mut address) }
@@ -197,9 +197,9 @@ pub unsafe extern "system" fn GetProcAddress(module: u64, name: *const u8) -> u6
     module_or_zero(status, address)
 }
 
-/// Ruta de un módulo cargado.
+/// Path of a loaded module.
 fn full_name(module: u64) -> Option<&'static [u16]> {
-    // SAFETY: `ntdll` mantiene la lista, que es circular, y no borra elementos.
+    // SAFETY: `ntdll` maintains the list, which is circular, and does not delete elements.
     unsafe {
         let list = (*peb()).loader_data + MEMORY_ORDER_LIST;
         let mut link = *(list as *const u64);
@@ -215,7 +215,7 @@ fn full_name(module: u64) -> Option<&'static [u16]> {
     None
 }
 
-/// Si no cabe, se corta: es la excepción al convenio de los demás textos.
+/// If it does not fit, it is cut: it is the exception to the convention of the other texts.
 unsafe fn copy_cut<T: Copy + Default>(text: &[T], buffer: *mut T, size: u32) -> u32 {
     if size == 0 {
         return fail(error::INSUFFICIENT_BUFFER) as u32;
@@ -228,14 +228,14 @@ unsafe fn copy_cut<T: Copy + Default>(text: &[T], buffer: *mut T, size: u32) -> 
     size
 }
 
-/// Ruta del programa de este proceso, o nada si no se sabe.
+/// Path of the program of this process, or nothing if it is not known.
 pub fn program_path() -> &'static [u16] {
-    // SAFETY: el bloque del proceso siempre es válido.
+    // SAFETY: the process block is always valid.
     full_name(unsafe { (*peb()).image_base }).unwrap_or_default()
 }
 
 fn name_of(module: u64) -> Option<&'static [u16]> {
-    // SAFETY: el bloque del proceso siempre es válido.
+    // SAFETY: the process block is always valid.
     let program = unsafe { (*peb()).image_base };
     let name = full_name(if module == 0 { program } else { module });
     if name.is_none() {
@@ -257,13 +257,13 @@ pub unsafe extern "system" fn GetModuleFileNameA(module: u64, buffer: *mut u8, s
     })
 }
 
-/// La cabecera de un programa o de una DLL que está en la memoria (de `dbghelp.dll`).
+/// The header of a program or DLL that is in memory (from `dbghelp.dll`).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageNtHeader(base: *const u8) -> *const u8 {
-    /// Donde dice dónde está la cabecera de verdad.
+    /// Where it says where the real header is.
     const OFFSET: usize = 0x3C;
     const FARTHEST: u32 = 1 << 28;
-    // SAFETY: quien llama da la dirección de una imagen.
+    // SAFETY: the caller gives the address of an image.
     unsafe {
         if !base.is_null() && base.cast::<[u8; 2]>().read_unaligned() == *b"MZ" {
             let offset = base.add(OFFSET).cast::<u32>().read_unaligned();

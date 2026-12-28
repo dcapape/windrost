@@ -1,10 +1,10 @@
-//! `comdlg32.dll` de mi-os: los cuadros de abrir y guardar, color, letra, buscar y
-//! reemplazar. Contestan como los de Windows 10, que es contra lo que se comparan con
-//! `cargo xtask test compare`. Los controles son los de `user32` y `comctl32`.
+//! `comdlg32.dll` of mi-os: the open and save, color, font, find and replace dialog boxes. They
+//! answer like those of Windows 10, which is what they are compared against with `cargo xtask test
+//! compare`. The controls are those of `user32` and `comctl32`.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -17,7 +17,7 @@ mod find;
 mod font;
 mod modern;
 mod native;
-#[allow(dead_code)] // tiene también lo que solo usa `combase`
+#[allow(dead_code)] // also has what only `combase` uses
 #[path = "../../combase/src/object.rs"]
 mod object;
 mod open_with;

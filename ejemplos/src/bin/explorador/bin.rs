@@ -1,5 +1,5 @@
-//! La papelera, las propiedades de un archivo y la ventana de las carpetas. Solo para mi-os:
-//! vacía la papelera, que en Windows es la de quien esté delante.
+//! The Recycle Bin, the properties of a file and the folder window. Only for mi-os: it empties the
+//! Recycle Bin, which on Windows belongs to whoever is in front of it.
 
 #![allow(non_snake_case)]
 
@@ -113,7 +113,7 @@ const DOCUMENTS: Guid = id(
     0x46AF,
     [0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7],
 );
-/// Las propiedades normales de un archivo y las de lo que se ha eliminado.
+/// The normal properties of a file and those of what has been deleted.
 const STORAGE: Guid = id(
     0xB725F130,
     0x47EF,
@@ -132,7 +132,7 @@ fn count() -> (i64, i64) {
         size: size_of::<Bin>() as u32,
         ..Default::default()
     };
-    // SAFETY: lleva su tamaño.
+    // SAFETY: it carries its size.
     let status = unsafe { SHQueryRecycleBinW(ptr::null(), &mut bin) };
     assert_eq!(status, 0, "consultar la papelera");
     (bin.count, bin.bytes)
@@ -150,15 +150,15 @@ fn operate(root: &Path, action: u32, names: &[&str], flags: u16) {
         mappings: 0,
         title: 0,
     };
-    // SAFETY: las listas duran toda la llamada.
+    // SAFETY: the lists last for the whole call.
     let status = unsafe { SHFileOperationW(&mut operation) };
     println!("borrar {names:?}: {status:#x}, hay {:?}", count());
 }
 
-/// Lo que se conoce por su nombre, como `IShellItem` o como otra cosa suya.
+/// What is known by its name, as an `IShellItem` or as another of its interfaces.
 fn item(name: &str, id: &Guid) -> u64 {
     let (name, mut found) = (w(name), 0);
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     let status = unsafe { SHCreateItemFromParsingName(name.as_ptr(), 0, id, &mut found) };
     assert_eq!(status, 0, "elemento");
     found
@@ -181,11 +181,11 @@ unsafe fn property(item: u64, group: Guid, number: u32) -> String {
     }
 }
 
-/// Lo que hay en la papelera, con su nombre de antes, dónde estaba y dónde está ahora.
+/// What is in the Recycle Bin, with its former name, where it was and where it is now.
 fn inside(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let place = root.to_string_lossy();
-    // SAFETY: cada objeto se suelta una vez.
+    // SAFETY: each object is released once.
     unsafe {
         let bin = item(BIN, &ITEM);
         println!("papelera: «{}» «{}»", name(bin, 0), name(bin, 0x8002_8000));
@@ -214,14 +214,14 @@ fn inside(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Devuelve algo a su sitio, con el menú de la papelera.
+/// Returns something to its place, with the Recycle Bin menu.
 fn restore(path: &Path) {
     type Things =
         unsafe extern "system" fn(u64, u64, u32, *const u64, *const Guid, u64, *mut u64) -> i32;
     type Invoke = unsafe extern "system" fn(u64, *const [u64; 7]) -> i32;
     const MENU: Guid = id(0x214E4, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
     let full = w(&path.to_string_lossy());
-    // SAFETY: cada objeto y cada lista se suelta una vez.
+    // SAFETY: each object and each list is released once.
     unsafe {
         let (mut list, mut folder, mut last, mut menu) = (0, 0, 0, 0);
         SHParseDisplayName(full.as_ptr(), 0, &mut list, 0, ptr::null_mut());
@@ -238,7 +238,7 @@ fn restore(path: &Path) {
 }
 
 fn bin(root: &Path) {
-    // Lo que hubiera de antes estorba.
+    // Whatever was there before gets in the way.
     let empty = || unsafe { SHEmptyRecycleBinW(0, ptr::null(), 7) };
     empty();
     println!("vacía: {:?}, otra vez {:#x}", count(), empty());
@@ -254,7 +254,7 @@ fn bin(root: &Path) {
     operate(root, DELETE, &["uno.txt", "carpeta"], UNDO);
     operate(root, DELETE, &["dos.txt"], 0);
     let found = inside(root);
-    // El sitio de antes ya está ocupado: se devuelve con otro nombre o se pregunta.
+    // The former place is already taken: it is returned with another name or it asks.
     for path in &found {
         restore(path);
     }
@@ -265,7 +265,7 @@ fn bin(root: &Path) {
     println!("vaciar: {:#x}, hay {:?}", empty(), count());
 }
 
-/// Las propiedades, la imagen y los elementos hechos de otras maneras.
+/// The properties, the image and the items made in other ways.
 fn properties(root: &Path) {
     type Image = unsafe extern "system" fn(u64, u64, u32, *mut u64) -> i32;
     type Value = unsafe extern "system" fn(u64, *const (Guid, u32), *mut [u64; 3]) -> i32;
@@ -274,7 +274,7 @@ fn properties(root: &Path) {
     fs::write(&path, "12345").expect("escribir");
     let full = path.to_string_lossy();
     let (full, folder) = (w(&full), w(&root.to_string_lossy()));
-    // SAFETY: cada objeto se suelta una vez.
+    // SAFETY: each object is released once.
     unsafe {
         let own = item(&path.to_string_lossy(), &ITEM_2);
         println!(
@@ -352,11 +352,11 @@ fn properties(root: &Path) {
     }
 }
 
-/// Espera a que haya una ventana de una carpeta, y la cierra cuando se diga.
+/// Waits for there to be a folder window, and closes it when told.
 fn wait_window(open: bool) -> u64 {
     let class = w("CabinetWClass");
     for _ in 0..600 {
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         let window = unsafe { FindWindowW(class.as_ptr(), ptr::null()) };
         if (window != 0) == open {
             return window;
@@ -366,25 +366,25 @@ fn wait_window(open: bool) -> u64 {
     0
 }
 
-/// La ventana de las carpetas, en otro proceso.
+/// The folder window, in another process.
 fn windows(root: &Path) {
     const CLOSE: u32 = 0x10;
     let close = |title: &str| {
         let window = wait_window(true);
         let mut found = [0; 260];
-        // Que acabe de dibujarse.
+        // Let it finish drawing.
         std::thread::sleep(std::time::Duration::from_secs(1));
         // SAFETY: caben 260 letras.
         unsafe { GetWindowTextW(window, found.as_mut_ptr(), 260) };
         println!("{title}: «{}»", text(&found));
-        // Y que le hagan la foto.
+        // And let its picture be taken.
         std::thread::sleep(std::time::Duration::from_secs(4));
         // SAFETY: no lleva punteros.
         unsafe { PostMessageW(window, CLOSE, 0, 0) };
         println!("cerrada: {}", wait_window(false) == 0);
     };
     let (path, file) = (w(&root.to_string_lossy()), root.join("datos.txt"));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe {
         let null = ptr::null();
         let done = ShellExecuteW(0, null, path.as_ptr(), null, null, 1);
@@ -403,7 +403,7 @@ fn windows(root: &Path) {
         println!("cuadro 1");
         let done = SHObjectProperties(0, 2, name.as_ptr(), 0);
         println!("propiedades: {done}");
-        // Tiene su propio hilo: se espera a que la cierren.
+        // It has its own thread: it waits for it to be closed.
         let title = w("Propiedades: datos.txt");
         let is_open = || FindWindowW(ptr::null(), title.as_ptr()) != 0;
         let wait = |open: bool| {
@@ -426,12 +426,12 @@ fn windows(root: &Path) {
 }
 
 pub fn run() {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { OleInitialize(0) };
     let root = Folder::new("papelera");
     bin(&root.0);
     properties(&root.0);
     windows(&root.0);
-    // SAFETY: va con el de arriba.
+    // SAFETY: it goes with the one above.
     unsafe { OleUninitialize() };
 }

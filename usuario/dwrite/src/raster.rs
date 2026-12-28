@@ -1,9 +1,9 @@
-//! Pasa el contorno de una letra a píxeles, con lo que tapa de cada uno.
+//! Turns the outline of a glyph into pixels, with how much of each one it covers.
 
 use alloc::vec::Vec;
 use ttf_parser::OutlineBuilder;
 
-/// Lo que se inclina cada letra al fingir una cursiva: lo mismo que en Windows.
+/// How much each glyph is slanted when faking an italic: the same as in Windows.
 pub const SLANT: f32 = 87.0 / 256.0;
 
 pub fn floor(value: f32) -> i32 {
@@ -15,17 +15,17 @@ pub fn ceil(value: f32) -> i32 {
     -floor(-value)
 }
 
-/// Lo que hace la matriz de un texto normal: nada.
+/// What the matrix of normal text does: nothing.
 pub const SAME: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-/// El contorno en píxeles, partido en rectas, con el eje vertical hacia abajo.
+/// The outline in pixels, split into straight lines, with the vertical axis pointing down.
 pub struct Outline {
     lines: Vec<[(f32, f32); 2]>,
     scale: f32,
     slant: f32,
-    /// Con las letras tumbadas hacia la izquierda.
+    /// With the glyphs lying to the left.
     is_sideways: bool,
-    /// `DWRITE_MATRIX`: gira, estira o mueve lo ya colocado.
+    /// `DWRITE_MATRIX`: rotates, stretches or moves what is already placed.
     matrix: [f32; 6],
     pen: (f32, f32),
     first: (f32, f32),
@@ -46,7 +46,7 @@ impl Outline {
         }
     }
 
-    /// Pone la pluma en ese punto, para la letra que se dibuje luego.
+    /// Puts the pen at that point, for the glyph drawn next.
     pub fn start_at(&mut self, pen: (f32, f32)) {
         self.pen = pen;
     }
@@ -55,7 +55,7 @@ impl Outline {
         let lean = floor(x * self.slant + 0.5) as f32 * self.scale;
         let (x, y) = (x * self.scale, y * self.scale);
         let (x, y) = match self.is_sideways {
-            // Tumbada, la cursiva se inclina hacia el mismo lado que las demás.
+            // When lying down, the italic slants towards the same side as the others.
             true => (self.pen.0 - y + lean, self.pen.1 - x),
             false => (self.pen.0 + x + y * self.slant, self.pen.1 - y),
         };
@@ -68,8 +68,8 @@ impl Outline {
         self.last = to;
     }
 
-    /// Parte una curva en trozos tan cortos que no se nota: `bend` es lo que se aparta de
-    /// la recta.
+    /// Splits a curve into pieces so short that it is not noticeable: `bend` is how far it strays
+    /// from the straight line.
     fn curve(&mut self, bend: f32, at: impl Fn(f32) -> (f32, f32)) {
         const TOLERANCE: f32 = 0.05;
         let mut parts = 1;
@@ -81,8 +81,8 @@ impl Outline {
         }
     }
 
-    /// Los píxeles que toca: izquierda, arriba, derecha y abajo. Windows mira unos cuantos
-    /// puntos de cada uno: los que apenas roza no cuentan.
+    /// The pixels it touches: left, top, right and bottom. Windows looks at a few points of each
+    /// one: those it barely grazes do not count.
     pub fn bounds(&self) -> [i32; 4] {
         const TOUCH: (f32, f32) = (1.0 / 12.0, 1.0 / 8.0);
         let points = || self.lines.iter().flatten();
@@ -99,12 +99,12 @@ impl Outline {
         ]
     }
 
-    /// Cuánto tapa de cada píxel de ese rectángulo, de 0 a 1. Cada píxel se parte a lo ancho
-    /// en `across` columnas.
+    /// How much of each pixel of that rectangle it covers, from 0 to 1. Each pixel is split
+    /// horizontally into `across` columns.
     pub fn cover(&self, [left, top, right, bottom]: [i32; 4], across: i32) -> Vec<f32> {
         let columns = ((right - left).max(0) * across) as usize;
         let rows = (bottom - top).max(0) as usize;
-        // Una columna más, para lo que queda a la derecha del último.
+        // One more column, for what is left to the right of the last one.
         let mut changes = alloc::vec![0.0; (columns + 1) * rows];
         for &[from, to] in &self.lines {
             let place = |(x, y): (f32, f32)| ((x - left as f32) * across as f32, y - top as f32);
@@ -122,7 +122,7 @@ impl Outline {
     }
 }
 
-/// Apunta en cada fila lo que una recta cambia lo tapado a partir de cada columna.
+/// Records in each row how much a line changes the coverage from each column on.
 fn edge(changes: &mut [f32], (columns, rows): (usize, usize), a: (f32, f32), b: (f32, f32)) {
     if a.1 == b.1 {
         return;
@@ -141,7 +141,7 @@ fn edge(changes: &mut [f32], (columns, rows): (usize, usize), a: (f32, f32), b: 
             let column = (column.max(0) as usize).min(columns);
             changes[row * (columns + 1) + column] += amount * direction;
         };
-        // Se parte por las columnas que cruza.
+        // It is split at the columns it crosses.
         let mut x = left;
         loop {
             let column = floor(x);
@@ -152,7 +152,7 @@ fn edge(changes: &mut [f32], (columns, rows): (usize, usize), a: (f32, f32), b: 
                 1.0
             };
             let height = (bottom - top) * part;
-            // Lo que queda a la izquierda de la recta dentro de su columna.
+            // What lies to the left of the line within its column.
             let inside = (x + next) / 2.0 - column as f32;
             add(column, height * (1.0 - inside));
             add(column + 1, height * inside);

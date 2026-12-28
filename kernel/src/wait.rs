@@ -1,5 +1,5 @@
-//! Objetos por los que un hilo puede esperar y la espera en sí, como en NT:
-//! sucesos, exclusiones mutuas, semáforos, temporizadores y el final de hilos y procesos.
+//! Objects a thread can wait for and the wait itself, as in NT: events, mutexes, semaphores, timers
+//! and the end of threads and processes.
 
 use crate::console::Shared;
 use crate::process::UserThread;
@@ -10,18 +10,18 @@ use alloc::vec::Vec;
 use comun::nt::Status;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-/// Protege el estado de todos los objetos: esperar por varios a la vez exige
-/// verlos en un mismo instante.
+/// Protects the state of all the objects: waiting for several at once requires seeing them at one
+/// same instant.
 static DISPATCHER: SpinLock<()> = SpinLock::new(());
 
 pub struct Event {
     signaled: AtomicBool,
-    /// Sigue activo hasta que alguien lo apague; si no, lo apaga quien lo espera.
+    /// Stays active until someone turns it off; if not, whoever waits for it turns it off.
     manual: bool,
 }
 
 pub struct Mutant {
-    /// Identificador del hilo que lo tiene, o cero.
+    /// Identifier of the thread that holds it, or zero.
     owner: AtomicU64,
     recursion: AtomicU32,
     abandoned: AtomicBool,
@@ -32,20 +32,20 @@ pub struct Semaphore {
     maximum: i32,
 }
 
-/// Queda activo al llegar su tic. Nadie lo vigila: quien espera por él se despierta solo a
-/// esa hora.
+/// Becomes active when its tick arrives. Nobody watches it: whoever waits for it wakes up on its
+/// own at that time.
 pub struct Timer {
-    /// Cuándo se activa o desde cuándo lo está. `NEVER` si no está puesto.
+    /// When it becomes active or since when it has been. `NEVER` if it is not set.
     due: AtomicU64,
-    /// Cada cuántos tics se repite, o cero.
+    /// Every how many ticks it repeats, or zero.
     period: AtomicU64,
-    /// Sigue activo hasta que se vuelva a poner; si no, lo apaga quien lo espera.
+    /// Stays active until it is set again; if not, whoever waits for it turns it off.
     manual: bool,
 }
 
 const NEVER: u64 = u64::MAX;
 
-/// Algo por lo que se puede esperar.
+/// Something that can be waited for.
 #[derive(Clone)]
 pub enum Waitable {
     Event(Arc<Event>),
@@ -57,7 +57,7 @@ pub enum Waitable {
     ConsoleInput(Shared),
     Messages(Arc<crate::window::Signal>),
     Port(Arc<crate::port::Port>),
-    /// Los archivos: toda operación acaba antes de volver.
+    /// Files: every operation finishes before returning.
     Always,
 }
 
@@ -73,7 +73,7 @@ impl Event {
         }
     }
 
-    /// Cambia el estado y devuelve el anterior.
+    /// Changes the state and returns the previous one.
     pub fn set(&self, signaled: bool) -> bool {
         let before = {
             let _guard = DISPATCHER.lock();
@@ -106,7 +106,7 @@ impl Mutant {
         self.recursion.fetch_add(1, Relaxed);
     }
 
-    /// Lo suelta una vez y devuelve cuántas veces estaba tomado.
+    /// Releases it once and returns how many times it was held.
     pub fn release(self: &Arc<Self>, thread: &UserThread) -> Result<u32, Status> {
         let before = {
             let _guard = DISPATCHER.lock();
@@ -126,7 +126,7 @@ impl Mutant {
         Ok(before)
     }
 
-    /// Su dueño ha terminado sin soltarlo.
+    /// Its owner has ended without releasing it.
     pub fn abandon(&self) {
         {
             let _guard = DISPATCHER.lock();
@@ -149,7 +149,7 @@ impl Semaphore {
         })
     }
 
-    /// Suma al contador y devuelve el valor anterior.
+    /// Adds to the counter and returns the previous value.
     pub fn release(&self, count: i32) -> Result<i32, Status> {
         let before = {
             let _guard = DISPATCHER.lock();
@@ -178,7 +178,7 @@ impl Timer {
         self.due.load(Relaxed) <= scheduler::ticks()
     }
 
-    /// Lo pone para ese tic y, si no es cero, cada tantos. Devuelve si estaba activo.
+    /// Sets it for that tick and, if not zero, every so many. Returns whether it was active.
     pub fn set(&self, due: u64, period: u64) -> bool {
         let before = {
             let _guard = DISPATCHER.lock();
@@ -187,12 +187,12 @@ impl Timer {
             self.period.store(period, Relaxed);
             before
         };
-        // Quien ya lo esperaba tiene apuntada otra hora.
+        // Whoever was already waiting for it has another time recorded.
         scheduler::wake(key_of(self));
         before
     }
 
-    /// Lo quita. Si ya estaba activo lo sigue estando. Devuelve si lo estaba.
+    /// Cancels it. If it was already active it still is. Returns whether it was.
     pub fn cancel(&self) -> bool {
         let _guard = DISPATCHER.lock();
         let signaled = self.is_signaled();
@@ -203,7 +203,7 @@ impl Timer {
         signaled
     }
 
-    /// Una espera ha terminado por él.
+    /// A wait has ended because of it.
     fn consume(&self) {
         let next = match self.period.load(Relaxed) {
             0 => NEVER,
@@ -217,7 +217,7 @@ impl Timer {
 }
 
 impl Waitable {
-    /// A qué hora se activará solo, si es que falta.
+    /// At what time it will become active on its own, if it has yet to.
     fn due(&self) -> Option<u64> {
         match self {
             Self::Timer(timer) => {
@@ -227,7 +227,7 @@ impl Waitable {
         }
     }
 
-    /// Clave con la que se despierta a quien espera por este objeto.
+    /// Key used to wake whoever waits for this object.
     fn key(&self) -> usize {
         match self {
             Self::Event(event) => key_of(&**event),
@@ -261,8 +261,7 @@ impl Waitable {
         }
     }
 
-    /// Efecto de que una espera termine por este objeto. Devuelve si estaba
-    /// abandonado.
+    /// Effect of a wait ending because of this object. Returns whether it was abandoned.
     fn consume(&self, thread: &Arc<UserThread>) -> bool {
         match self {
             Self::Event(event) if !event.manual => event.signaled.store(false, Relaxed),
@@ -280,8 +279,8 @@ impl Waitable {
     }
 }
 
-/// Espera a uno de los objetos o a todos. `until` es el tic en el que se rinde. Si
-/// es avisable, también termina cuando el hilo tiene llamadas pendientes.
+/// Waits for one of the objects or for all. `until` is the tick at which it gives up. If it is
+/// alertable, it also ends when the thread has pending calls.
 pub fn wait(
     thread: &Arc<UserThread>,
     objects: &[Waitable],
@@ -306,8 +305,8 @@ pub fn wait(
     loop {
         {
             let _guard = DISPATCHER.lock();
-            // Se mira una sola vez: a lo que no protege este cerrojo, como las teclas, se le
-            // puede adelantar otro procesador.
+            // It is looked at only once: another processor can get ahead on what this lock does not
+            // protect, such as the keys.
             let index = match all {
                 true => ready().then_some(0),
                 false => objects.iter().position(|o| o.is_signaled(thread)),

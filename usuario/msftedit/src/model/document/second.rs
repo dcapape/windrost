@@ -1,4 +1,4 @@
-//! Lo que `ITextDocument2` añade al documento.
+//! What `ITextDocument2` adds to the document.
 
 use super::*;
 use crate::format::Face;
@@ -9,14 +9,14 @@ lazy! { c"imm32.dll":
     fn ImmReleaseContext(window: u64, context: u64) -> i32;
 }
 
-/// El cursor no se ve.
+/// The caret is not visible.
 pub const NO_CARET: i32 = 2;
 
 pub extern "system" fn absent(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// No hay otras historias que la del texto.
+/// There are no stories other than that of the text.
 pub extern "system" fn no_story(_: u64) -> i32 {
     E_INVALIDARG
 }
@@ -111,7 +111,7 @@ pub unsafe extern "system" fn window(this: u64, target: *mut u64) -> i32 {
     unsafe { give(target, window) }
 }
 
-/// Todos los mensajes pasan antes por un objeto del programa.
+/// All messages go first through an object of the program's.
 pub unsafe extern "system" fn attach_filter(this: u64, filter: u64) -> i32 {
     type Attach = unsafe extern "system" fn(u64, u64) -> i32;
     if filter == 0 {
@@ -119,7 +119,7 @@ pub unsafe extern "system" fn attach_filter(this: u64, filter: u64) -> i32 {
     }
     let old = model(this).filter.get();
     if old != 0 {
-        // Se lo pasa él al siguiente.
+        // It passes it on to the next one itself.
         return unsafe { method::<Attach>(old, 5)(old, filter) };
     }
     unsafe { crate::object::add_reference(filter) };
@@ -127,7 +127,7 @@ pub unsafe extern "system" fn attach_filter(this: u64, filter: u64) -> i32 {
     S_OK
 }
 
-/// Cuántas letras sobrarían si se añadieran unas cuantas.
+/// How many characters would be left over if some were added.
 pub unsafe extern "system" fn check_limit(this: u64, count: i32, target: *mut i32) -> i32 {
     model(this).with(|rich| {
         let wanted = rich.document.length() + position(count);
@@ -136,7 +136,8 @@ pub unsafe extern "system" fn check_limit(this: u64, count: i32, target: *mut i3
     })
 }
 
-/// Con esto Windows junta los avisos de varios cambios. Aquí salen al acabar cada uno.
+/// With this Windows groups the notifications of several changes. Here they go out at the end of
+/// each one.
 pub unsafe extern "system" fn call_manager(this: u64, target: *mut u64) -> i32 {
     unsafe { give(target, this) }
 }
@@ -192,7 +193,7 @@ pub extern "system" fn set_effect_color(this: u64, index: i32, color: i32) -> i3
     })
 }
 
-/// La escritura con varias teclas de la ventana.
+/// The window's multi-key input.
 pub unsafe extern "system" fn composer(this: u64, target: *mut u64) -> i32 {
     let window = crate::host::real_window(model(this).window.get());
     // SAFETY: no lleva punteros.
@@ -209,7 +210,8 @@ pub extern "system" fn release_composer(this: u64, context: u64) -> i32 {
     done(unsafe { ImmReleaseContext(window, context) } != 0)
 }
 
-/// Con qué letra se escribiría algo en un sitio. Las que le falten las pone `gdi32`.
+/// Which font something would be written with at a position. The characters it lacks are supplied
+/// by `gdi32`.
 pub unsafe extern "system" fn preferred_font(
     this: u64,
     at: i32,
@@ -238,7 +240,7 @@ pub unsafe extern "system" fn preferred_font(
     })
 }
 
-/// Las propiedades de un documento.
+/// The properties of a document.
 mod about {
     pub const FIRST: i32 = 128;
     pub const LAST: i32 = 144;
@@ -264,7 +266,7 @@ pub unsafe extern "system" fn property(this: u64, kind: i32, target: *mut i32) -
             about::FINDS_LINKS => rich.finds_links as i32,
             // SAFETY: no lleva punteros.
             about::PROCESS => unsafe { GetCurrentProcessId() as i32 },
-            // Lo de las fórmulas, y lo que se acorta con puntos: no hay ninguna de las dos.
+            // Formulas, and what is shortened with dots: there is neither.
             about::FIRST..=about::LAST => 0,
             _ => {
                 is_known = false;
@@ -330,7 +332,7 @@ pub unsafe extern "system" fn story(this: u64, target: *mut u64) -> i32 {
     model.with(|_| unsafe { give(target, super::story::create(model.clone())) })
 }
 
-/// Solo vale la que hay.
+/// Only the existing one is valid.
 pub unsafe extern "system" fn set_story(this: u64, story: u64) -> i32 {
     match unsafe { super::story::is_of(story, model(this)) } {
         true => S_OK,

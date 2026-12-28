@@ -1,4 +1,4 @@
-//! Variables de entorno: una lista de `NOMBRE=valor` acabada en un texto vacío.
+//! Environment variables: a list of `NOMBRE=valor` ending in an empty text.
 
 use crate::native::parameters;
 use crate::text::{copy_text, pointer, to_wide, wide};
@@ -12,7 +12,7 @@ const EQUALS: u16 = b'=' as u16;
 
 static LOCK: Lock<()> = Lock::new(());
 
-/// Longitud de una lista, con el nulo final.
+/// Length of a list, with the final null.
 unsafe fn block_length(block: *const u16) -> usize {
     let mut length = 0;
     loop {
@@ -24,17 +24,17 @@ unsafe fn block_length(block: *const u16) -> usize {
     }
 }
 
-/// Copia de la lista entera, con el nulo final.
+/// Copy of the whole list, with the final null.
 pub fn block() -> Vec<u16> {
     let _guard = LOCK.lock();
-    // SAFETY: el núcleo pone la lista, y solo se cambia con el cerrojo.
+    // SAFETY: the kernel sets the list, and it is only changed with the lock.
     unsafe {
         let start = (*parameters()).environment.cast_const();
         core::slice::from_raw_parts(start, block_length(start)).to_vec()
     }
 }
 
-/// Copia de la lista que da un programa.
+/// Copy of the list given by a program.
 pub unsafe fn copy(start: *const u16) -> Vec<u16> {
     unsafe { core::slice::from_raw_parts(start, block_length(start)).to_vec() }
 }
@@ -47,7 +47,7 @@ fn upper(c: u16) -> u16 {
 }
 
 fn has_name(variable: &[u16], name: &[u16]) -> bool {
-    // Algunas empiezan por «=», como las carpetas de cada unidad.
+    // Some start with "=", like the folders of each drive.
     let equals = variable.iter().skip(1).position(|&c| c == EQUALS);
     equals.is_some_and(|at| {
         let found = &variable[..at + 1];
@@ -71,10 +71,10 @@ pub fn find(name: &[u16]) -> Option<Vec<u16>> {
     value
 }
 
-/// Los valores vacíos dan cero, así que hay que poder distinguirlos de un error.
+/// Empty values give zero, so it must be possible to tell them from an error.
 fn found<T: Copy + Default>(value: &[T], buffer: *mut T, size: u32) -> u32 {
     SetLastError(0);
-    // SAFETY: lo garantiza quien llama a la función exportada.
+    // SAFETY: guaranteed by the caller of the exported function.
     unsafe { copy_text(value, buffer, size) }
 }
 
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn GetEnvironmentVariableA(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetEnvironmentVariableW(name: *const u16, value: *const u16) -> Bool {
-    /// Si la lista actual es de aquí o la puso el núcleo.
+    /// Whether the current list is from here or was set by the kernel.
     static OWNED: AtomicBool = AtomicBool::new(false);
     let name = unsafe { wide(name) };
     if name.is_empty() || name[1..].contains(&EQUALS) {
@@ -114,7 +114,7 @@ pub unsafe extern "system" fn SetEnvironmentVariableW(name: *const u16, value: *
     if !value.is_null() {
         variable = [name, &[EQUALS], unsafe { wide(value) }].concat();
         list.push(&variable);
-        // Windows las mantiene ordenadas.
+        // Windows keeps them sorted.
         let key = |v: &[u16]| -> Vec<u16> {
             let end = v.iter().skip(1).position(|&c| c == EQUALS);
             v[..end.map_or(v.len(), |i| i + 1)]
@@ -124,7 +124,7 @@ pub unsafe extern "system" fn SetEnvironmentVariableW(name: *const u16, value: *
         };
         list.sort_by_key(|v| key(v));
     } else if !existed {
-        // Quitar una que no está no es un fallo.
+        // Removing one that is not there is not a failure.
         return TRUE;
     }
     let mut new: Vec<u16> = Vec::new();
@@ -136,7 +136,7 @@ pub unsafe extern "system" fn SetEnvironmentVariableW(name: *const u16, value: *
 
     let new = new.leak().as_mut_ptr();
     let _guard = LOCK.lock();
-    // SAFETY: nadie más usa la lista mientras se tiene el cerrojo.
+    // SAFETY: nobody else uses the list while the lock is held.
     unsafe {
         let old = core::mem::replace(&mut (*parameters()).environment, new);
         if OWNED.swap(true, Ordering::Relaxed) {
@@ -162,7 +162,8 @@ pub unsafe extern "system" fn FreeEnvironmentStringsW(block: *mut u16) -> Bool {
     unsafe { crate::memory::HeapFree(comun::user::process_heap(), 0, block.cast()) }
 }
 
-/// Las variables con que empezaría un programa de ese usuario: como solo hay uno, las de este.
+/// The variables with which a program of that user would start: as there is only one, those of this
+/// one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateEnvironmentBlock(
     target: *mut *mut u16,
@@ -194,7 +195,7 @@ pub unsafe extern "system" fn FreeEnvironmentStringsA(block: *mut u8) -> Bool {
     unsafe { crate::memory::HeapFree(comun::user::process_heap(), 0, block) }
 }
 
-/// Sustituye `%NOMBRE%` por su valor. Cuenta el nulo final en el resultado.
+/// Replaces `%NOMBRE%` with its value. Counts the final null in the result.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExpandEnvironmentStringsW(
     source: *const u16,

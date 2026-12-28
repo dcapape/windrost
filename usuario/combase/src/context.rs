@@ -1,5 +1,5 @@
-//! El contexto en el que se usa un objeto: el hilo que ha iniciado COM para él solo, o
-//! el grupo de los que lo comparten. Sirve para volver a él más tarde.
+//! The context in which an object is used: the thread that has initialized COM for itself alone, or
+//! the group of those that share it. It serves to return to it later.
 
 use crate::object::{Object, Table, interface, query, release};
 use crate::{ALONE, CO_E_NOTINITIALIZED, E_INVALIDARG, apartment, state};
@@ -15,7 +15,7 @@ unsafe extern "system" {
 const CALLBACK: u128 = interface(0x1DA);
 
 struct Context {
-    /// El hilo del que es, o cero si es de los que comparten COM.
+    /// The thread it belongs to, or zero if it is of those that share COM.
     thread: u32,
 }
 
@@ -23,14 +23,14 @@ type Shared = Object<Context>;
 type Function = unsafe extern "system" fn(u64) -> i32;
 
 unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { query(this, id, target, &[CALLBACK]) }
 }
 
 fn current() -> Context {
     let alone = state() & ALONE != 0;
     Context {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         thread: if alone {
             unsafe { GetCurrentThreadId() }
         } else {
@@ -39,8 +39,8 @@ fn current() -> Context {
     }
 }
 
-/// Llama a `function` en este contexto. Desde otro habría que mandar la llamada de un hilo
-/// a otro, y eso todavía no se sabe hacer.
+/// Calls `function` in this context. From another one, the call would have to be sent from one
+/// thread to another, and there is no support for that yet.
 unsafe extern "system" fn call(
     this: u64,
     function: Function,
@@ -50,7 +50,7 @@ unsafe extern "system" fn call(
     _object: u64,
 ) -> i32 {
     const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-    // SAFETY: es un objeto de aquí, y la función es del programa.
+    // SAFETY: it is an object from here, and the function is the program's.
     unsafe {
         if Shared::at(this).data.thread != current().thread {
             return E_NOTIMPL;
@@ -71,7 +71,7 @@ pub unsafe extern "system" fn CoGetObjectContext(id: *const u8, target: *mut u64
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         if state() == 0 && !apartment::is_shared() {
@@ -84,16 +84,16 @@ pub unsafe extern "system" fn CoGetObjectContext(id: *const u8, target: *mut u64
     }
 }
 
-/// El contexto de ahora como un número: sirve para saber si sigue siendo el mismo.
+/// The current context as a number: it serves to know whether it is still the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetContextToken(target: *mut u64) -> i32 {
-    /// Los contextos dados, que duran siempre, con su hilo.
+    /// The contexts given, which last forever, with their thread.
     static KNOWN: Lock<Vec<(u32, u64)>> = Lock::new(Vec::new());
     if target.is_null() {
         return E_INVALIDARG;
     }
     if state() == 0 && !apartment::is_shared() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { *target = 0 };
         return CO_E_NOTINITIALIZED;
     }
@@ -105,7 +105,7 @@ pub unsafe extern "system" fn CoGetContextToken(target: *mut u64) -> i32 {
         known.push((thread, new));
         new
     });
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { *target = context };
     0
 }
@@ -116,6 +116,6 @@ pub unsafe extern "system" fn CoGetDefaultContext(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoGetObjectContext(id, target) }
 }

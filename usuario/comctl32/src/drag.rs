@@ -1,5 +1,5 @@
-//! La imagen que acompaña al ratón al arrastrar. Es una ventana pequeña y transparente que
-//! está siempre delante.
+//! The image that accompanies the mouse when dragging. It is a small, transparent window that is
+//! always in front.
 
 use crate::base::{create, to_screen};
 use crate::images::{self, ImageList_AddIcon, ImageList_Create, ImageList_GetIcon};
@@ -9,14 +9,14 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 
 struct Drag {
-    /// Lista con la imagen sola, la que se da a quien la pide.
+    /// List with the image alone, the one given to whoever requests it.
     list: u64,
-    /// De la esquina de la imagen al ratón.
+    /// From the corner of the image to the mouse.
     offset: Point,
     pixels: Vec<u32>,
     size: Point,
     window: u64,
-    /// Ventana en cuyas coordenadas llegan las posiciones.
+    /// Window in whose coordinates the positions arrive.
     owner: u64,
     at: Point,
 }
@@ -38,7 +38,7 @@ pub extern "system" fn ImageList_BeginDrag(list: u64, at: i32, dx: i32, dy: i32)
     let single = ImageList_Create(width, height, 0x21, 1, 1);
     let icon = ImageList_GetIcon(list, at, 0);
     ImageList_AddIcon(single, icon);
-    // SAFETY: el icono es de aquí.
+    // SAFETY: the icon is from here.
     unsafe { DestroyIcon(icon) };
     *DRAG.lock() = Some(Drag {
         list: single,
@@ -61,17 +61,17 @@ pub extern "system" fn ImageList_EndDrag() {
     if let Some(drag) = drag {
         images::ImageList_Destroy(drag.list);
         if drag.window != 0 {
-            // SAFETY: la ventana es de aquí.
+            // SAFETY: the window is from here.
             unsafe { DestroyWindow(drag.window) };
         }
     }
 }
 
-/// Pone los píxeles, a medio transparentar.
+/// Sets the pixels, semi-transparent.
 fn fill(window: u64, pixels: &[u32], size: Point) {
     const BY_ALPHA: u32 = 2;
     const OPACITY: u8 = 180;
-    // SAFETY: los píxeles miden lo que se dice, y lo que se crea se borra aquí.
+    // SAFETY: the pixels measure what is stated, and what is created is deleted here.
     unsafe {
         let bitmap = CreateBitmap(size.x, size.y, 1, 32, pixels.as_ptr().cast());
         let source = CreateCompatibleDC(0);
@@ -93,13 +93,13 @@ fn fill(window: u64, pixels: &[u32], size: Point) {
     }
 }
 
-/// Las posiciones cuentan desde la esquina de la ventana entera, no desde su interior.
+/// The positions count from the corner of the whole window, not from its interior.
 fn on_screen(owner: u64, x: i32, y: i32) -> Point {
     if owner == 0 {
         return Point { x, y };
     }
     let mut area = Rect::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetWindowRect(owner, &mut area) };
     if area.is_empty() {
         return to_screen(owner, x, y);
@@ -177,7 +177,7 @@ pub extern "system" fn ImageList_DragShowNolock(show: Bool) -> Bool {
     }
 }
 
-/// Junta la imagen con la de un cursor. El cursor ya se ve por su cuenta.
+/// Joins the image with that of a cursor. The cursor is already shown on its own.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImageList_SetDragCursorImage(_: u64, _: i32, _: i32, _: i32) -> Bool {
     TRUE

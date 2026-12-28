@@ -1,6 +1,6 @@
-//! Puertos serie. mi-os usa el que haya para sus propios mensajes y no se lo deja a los
-//! programas: abrir `COM1` falla, así que ningún identificador puede ser de uno. Es lo que
-//! contesta Windows cuando se le da, por ejemplo, un archivo.
+//! Serial ports. mi-os uses whichever there is for its own messages and does not let programs have
+//! it: opening `COM1` fails, so no handle can belong to one. This is what Windows answers when it
+//! is given, for example, a file.
 
 use crate::text::wide;
 use crate::{Bool, FALSE, TRUE, error, fail};
@@ -22,14 +22,14 @@ not_serial! {
     WaitCommEvent
 }
 
-/// No los hay que abrir.
+/// There are none to open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCommPorts(_ports: *mut u32, _size: u32, found: *mut u32) -> u32 {
     unsafe { *found = 0 };
     error::FILE_NOT_FOUND
 }
 
-/// `DCB`: cómo se habla por el puerto.
+/// `DCB`: how to talk through the port.
 #[repr(C)]
 pub struct Settings {
     length: u32,
@@ -44,14 +44,14 @@ pub struct Settings {
     reserved_too: u16,
 }
 
-/// Entiende `9600,n,8,1` y `baud=9600 parity=N data=8 stop=1`, quizá con `COM1:` delante. Lo
-/// que no se diga se queda como está.
+/// Understands `9600,n,8,1` and `baud=9600 parity=N data=8 stop=1`, perhaps with `COM1:` in front.
+/// Whatever is not given stays as it is.
 unsafe fn build(text: &str, target: *mut Settings) -> Option<()> {
     let text = match text.split_once(':') {
         Some((port, rest)) if port.to_ascii_uppercase().starts_with("COM") => rest,
         _ => text,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let settings = unsafe { &mut *target };
     let parity = |name: &str| "noems".find(&name.to_ascii_lowercase()[..]);
     let stops = |count: &str| ["1", "1.5", "2"].iter().position(|&known| known == count);

@@ -1,4 +1,4 @@
-//! `copy`, `move`, `del`, `ren`, `type` y `where`.
+//! `copy`, `move`, `del`, `ren`, `type` and `where`.
 
 use crate::words::{self, Words, expand, has_wildcards, matches, split};
 use crate::{Result, ask, failure, say};
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 const MISSING: &str = "El sistema no puede encontrar el archivo especificado.";
 const BAD_SYNTAX: &str = "La sintaxis del comando no es correcta.";
 
-/// Pregunta antes de reemplazar, salvo con `/y` o si ya se ha contestado que todos.
+/// Asks before replacing, except with `/y` or if the answer has already been yes to all.
 struct Replace {
     always: bool,
 }
@@ -33,8 +33,8 @@ impl Replace {
     }
 }
 
-/// Lo que se copia o se mueve, y adónde. Sin destino es la carpeta actual. Puede haber
-/// varios orígenes, porque los comodines los resuelve antes el intérprete.
+/// What is copied or moved, and where to. Without a destination it is the current folder. There can
+/// be several sources, because the interpreter resolves the wildcards beforehand.
 fn sources_and_target(words: &Words) -> Result<(&[String], &str)> {
     match &words.paths[..] {
         [] => Err(BAD_SYNTAX.into()),
@@ -48,7 +48,7 @@ fn sources_and_target(words: &Words) -> Result<(&[String], &str)> {
     }
 }
 
-/// Dónde queda cada archivo: dentro del destino, si es una carpeta.
+/// Where each file ends up: inside the destination, if it is a folder.
 fn place(source: &Path, target: &str) -> PathBuf {
     let folder = Path::new(target);
     if folder.is_dir() {
@@ -68,7 +68,7 @@ fn same(one: &Path, other: &Path) -> bool {
     }
 }
 
-/// Copia un archivo. De `nul` sale uno vacío, y en él no queda nada.
+/// Copies a file. `nul` gives an empty one, and nothing is left in it.
 fn duplicate(from: &Path, to: &Path) -> io::Result<()> {
     if words::is_null(to) {
         return Ok(());
@@ -87,11 +87,11 @@ pub fn copy(arguments: &[String]) -> Result {
     let mut copied = 0;
     let mut written: Option<PathBuf> = None;
     for source in sources {
-        // `uno+dos` los junta.
+        // `uno+dos` joins them.
         let joined = source.contains('+') && !Path::new(source).exists();
         let mut joined_target: Option<(PathBuf, File)> = None;
         for part in source.split(|c| joined && c == '+') {
-            // Una carpeta es todo lo que tiene dentro.
+            // A folder is everything it has inside.
             let found = match Path::new(part).is_dir() {
                 true => expand(&format!("{part}\\*")),
                 false => expand(part),
@@ -107,7 +107,7 @@ pub fn copy(arguments: &[String]) -> Result {
                     continue;
                 }
                 let to = match &joined {
-                    // Sin destino, los demás se añaden al primero.
+                    // Without a destination, the rest are appended to the first.
                     true if target == "." => file.clone(),
                     _ => place(&file, target),
                 };
@@ -128,7 +128,7 @@ pub fn copy(arguments: &[String]) -> Result {
                     say!("{:>9} archivo(s) copiado(s).", copied);
                     return Err(text.into());
                 }
-                // Varios archivos a uno que no es una carpeta: se quedaría solo el último.
+                // Several files to one that is not a folder: only the last would remain.
                 if written.as_ref() == Some(&to) {
                     return Err(
                         format!("{} ya se ha escrito: falta la carpeta.", to.display()).into(),
@@ -191,7 +191,7 @@ pub fn delete(arguments: &[String]) -> Result {
                 continue;
             }
         }
-        // Que no haya nada que borrar no es un fallo, como en Windows.
+        // Having nothing to delete is not a failure, as in Windows.
         if !delete_matching(&folder, pattern, &words) {
             eprintln!("No se pudo encontrar {}", words::full(path));
         }
@@ -199,7 +199,7 @@ pub fn delete(arguments: &[String]) -> Result {
     Ok(())
 }
 
-/// Borra los archivos que encajen y dice si había alguno.
+/// Deletes the files that match and says whether there were any.
 fn delete_matching(folder: &str, pattern: &str, words: &Words) -> bool {
     let mut found = false;
     for file in expand(&format!("{folder}{pattern}")) {
@@ -219,7 +219,7 @@ fn delete_matching(folder: &str, pattern: &str, words: &Words) -> bool {
     }
     if words.has("s") {
         for entry in words::children(folder).unwrap_or_default() {
-            // Sin entrar en los enlaces, que llevan a otra parte.
+            // Without going into links, which lead elsewhere.
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 let inner = format!("{folder}{}\\", entry.file_name().to_string_lossy());
                 found |= delete_matching(&inner, pattern, words);
@@ -242,8 +242,8 @@ fn delete_file(file: &Path, force: bool) -> io::Result<()> {
     fs::remove_file(file)
 }
 
-/// El nombre que da una máscara como `*.bak`: `?` conserva una letra, y `*` lo que haya
-/// hasta la última vez que aparece la letra siguiente.
+/// The name given by a mask such as `*.bak`: `?` keeps a letter, and `*` whatever there is up to
+/// the last occurrence of the next letter.
 fn new_name(name: &str, mask: &str) -> String {
     let name: Vec<char> = name.chars().collect();
     let mask: Vec<char> = mask.chars().collect();
@@ -282,7 +282,7 @@ fn new_name(name: &str, mask: &str) -> String {
             }
         }
     }
-    // Windows no deja nombres acabados en punto o en espacio.
+    // Windows does not allow names ending in a dot or a space.
     result.trim_end_matches(['.', ' ']).to_owned()
 }
 
@@ -340,7 +340,7 @@ pub fn show(arguments: &[String]) -> Result {
     }
 }
 
-/// `where`: en qué carpetas del `PATH` está un programa.
+/// `where`: in which folders of `PATH` a program is.
 pub fn find(arguments: &[String]) -> Result {
     let words = Words::parse(arguments, |option| option == "q")?;
     if words.paths.is_empty() {
@@ -356,7 +356,7 @@ pub fn find(arguments: &[String]) -> Result {
         patterns.extend(endings.map(|ending| format!("{wanted}{ending}")));
         let mut shown = Vec::new();
         for (index, folder) in folders.iter().enumerate() {
-            // La primera es la carpeta actual; las demás vacías no son ninguna.
+            // The first one is the current folder; the other empty ones are not any.
             if index > 0 && folder.is_empty() {
                 continue;
             }

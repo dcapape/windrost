@@ -1,5 +1,5 @@
-//! Listas de imágenes. Cada imagen se guarda con su opacidad en cada píxel, y los mapas de
-//! bits que piden algunos programas se hacen aparte.
+//! Image lists. Each image is stored with its opacity in each pixel, and the bitmaps that some
+//! programs request are made separately.
 
 use crate::base::read_text;
 use crate::draw::{DEFAULT_COLOR, NO_COLOR, theme};
@@ -16,15 +16,15 @@ pub struct List {
     height: i32,
     flags: u32,
     back: u32,
-    /// Los píxeles de cada una, ya multiplicados por su opacidad.
+    /// The pixels of each one, already multiplied by their opacity.
     images: Vec<Vec<u32>>,
-    /// Qué imagen es cada una de las que se ponen encima de otra.
+    /// Which image each of those put on top of another is.
     overlays: [i32; 16],
-    /// Todas en una columna: colores y máscara. Se rehacen si algo cambia.
+    /// All in one column: colors and mask. They are rebuilt if something changes.
     strips: Option<(u64, u64)>,
 }
 
-/// Cada una por la dirección de su objeto.
+/// Each one by the address of its object.
 static LISTS: Lock<BTreeMap<u64, List>> = Lock::new(BTreeMap::new());
 
 mod ilc {
@@ -35,7 +35,7 @@ fn with<T>(list: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
     LISTS.lock().get_mut(&list).map(action)
 }
 
-/// Como `with`, para lo que cambia las imágenes.
+/// Like `with`, for whatever changes the images.
 fn change<T>(list: u64, action: impl FnOnce(&mut List) -> T) -> Option<T> {
     with(list, |list| {
         list.forget_strips();
@@ -49,18 +49,18 @@ fn add_list(list: List) -> u64 {
     handle
 }
 
-/// Multiplica los colores por la opacidad.
+/// Multiplies the colors by the opacity.
 pub fn multiplied(color: u32) -> u32 {
     let alpha = color >> 24;
     let part = |shift: u32| (((color >> shift & 0xFF) * alpha + 127) / 255) << shift;
     alpha << 24 | part(16) | part(8) | part(0)
 }
 
-/// Tamaño y píxeles de un mapa de bits, de arriba abajo, con el rojo en medio.
+/// Size and pixels of a bitmap, from top to bottom, with red in the middle.
 pub fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>, u16)> {
-    // `BITMAP`: tipo, ancho, alto, bytes por fila, planos y bits por píxel.
+    // `BITMAP`: type, width, height, bytes per row, planes and bits per pixel.
     let mut data = [0i32; 8];
-    // SAFETY: caben los 32 bytes que se dicen.
+    // SAFETY: the 32 bytes stated fit.
     if unsafe { GetObjectW(bitmap, 32, data.as_mut_ptr().cast()) } == 0 {
         return None;
     }
@@ -75,7 +75,7 @@ pub fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>, u16)> {
         ..BitmapHeader::default()
     };
     let mut pixels = alloc::vec![0u32; (width * height) as usize];
-    // SAFETY: caben todas las filas.
+    // SAFETY: all the rows fit.
     unsafe {
         GetDIBits(
             0,
@@ -100,7 +100,7 @@ impl List {
 
     fn forget_strips(&mut self) {
         if let Some((colors, mask)) = self.strips.take() {
-            // SAFETY: los creó `strips`.
+            // SAFETY: `strips` created them.
             unsafe {
                 DeleteObject(colors);
                 DeleteObject(mask);
@@ -123,7 +123,7 @@ impl List {
                 mask[y * stride + x / 8] |= 0x80 >> (x % 8);
             }
         }
-        // SAFETY: los datos miden lo que se dice.
+        // SAFETY: the data measure what is stated.
         let strips = unsafe {
             (
                 CreateBitmap(width, height, 1, 32, pixels.as_ptr().cast()),
@@ -134,7 +134,7 @@ impl List {
         strips
     }
 
-    /// Corta un mapa de bits en imágenes del ancho de la lista.
+    /// Cuts a bitmap into images of the list's width.
     fn cut(&self, (width, height, pixels): &(i32, i32, Vec<u32>)) -> Vec<Vec<u32>> {
         let count = width / self.width.max(1);
         let image = |at: i32| {
@@ -150,10 +150,10 @@ impl List {
         (0..count).map(image).collect()
     }
 
-    /// Un icono al tamaño de la lista.
+    /// An icon at the list's size.
     fn pixels_of(&self, icon: u64) -> Option<Vec<u32>> {
         let mut info = IconInfo::default();
-        // SAFETY: el puntero es válido, y los mapas de bits que da son nuestros.
+        // SAFETY: the pointer is valid, and the bitmaps it gives are ours.
         let (colors, mask) = unsafe {
             if GetIconInfo(icon, &mut info) == 0 {
                 return None;
@@ -169,7 +169,7 @@ impl List {
             let at = (y * width + x) as usize;
             let color = pixels[at];
             if has_alpha {
-                // `user32` ya los da multiplicados.
+                // `user32` already gives them multiplied.
                 return color;
             }
             let hidden = mask
@@ -196,7 +196,7 @@ impl List {
     }
 }
 
-/// Cambia el tamaño promediando lo que cae en cada píxel.
+/// Changes the size by averaging what falls in each pixel.
 fn resize(
     width: i32,
     height: i32,
@@ -248,13 +248,13 @@ pub extern "system" fn ImageList_Create(w: i32, h: i32, flags: u32, _: i32, _: i
 pub extern "system" fn ImageList_Destroy(list: u64) -> Bool {
     let exists = LISTS.lock().contains_key(&list);
     if exists {
-        // SAFETY: es una lista, que tiene al menos esta referencia.
+        // SAFETY: it is a list, which has at least this reference.
         unsafe { release(list) };
     }
     exists as Bool
 }
 
-/// Borra las imágenes de una lista de la que ya no queda ninguna referencia.
+/// Deletes the images of a list to which no reference is left.
 pub fn forget(list: u64) {
     let removed = LISTS.lock().remove(&list);
     if let Some(mut list) = removed {
@@ -262,7 +262,7 @@ pub fn forget(list: u64) {
     }
 }
 
-/// La imagen que se pone encima con un número, o -1. `None` si no puede haber tantas.
+/// The image that is put on top with a number, or -1. `None` if there cannot be that many.
 pub fn overlay_of(list: u64, overlay: i32) -> Option<i32> {
     with(list, |list| {
         let overlays = list.overlays.get(usize::try_from(overlay).ok()?);
@@ -299,7 +299,7 @@ pub extern "system" fn ImageList_SetImageCount(list: u64, count: u32) -> Bool {
     done.is_some() as Bool
 }
 
-/// Ancho y alto de las imágenes de una lista, si existe.
+/// Width and height of the images of a list, if it exists.
 pub fn size_of_images(list: u64) -> Option<(i32, i32)> {
     with(list, |list| (list.width, list.height))
 }
@@ -320,7 +320,7 @@ pub unsafe extern "system" fn ImageList_GetIconSize(
     TRUE
 }
 
-/// Cambia el tamaño, y con eso la vacía.
+/// Changes the size, and thereby empties it.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImageList_SetIconSize(list: u64, width: i32, height: i32) -> Bool {
     if width <= 0 || height <= 0 {
@@ -363,7 +363,7 @@ pub extern "system" fn ImageList_Add(list: u64, image: u64, mask: u64) -> i32 {
     .unwrap_or(-1)
 }
 
-/// Un color de Windows, con el azul en los bits altos, como lo guarda un mapa de bits.
+/// A Windows color, with blue in the high bits, as a bitmap stores it.
 pub const fn swapped(color: u32) -> u32 {
     (color & 0xFF) << 16 | color & 0xFF00 | color >> 16 & 0xFF
 }
@@ -539,7 +539,7 @@ pub unsafe extern "system" fn ImageList_GetImageRect(list: u64, at: i32, area: *
     found
 }
 
-/// Estilos de dibujo.
+/// Drawing styles.
 pub mod ild {
     pub const TRANSPARENT: u32 = 1;
     pub const BLEND_QUARTER: u32 = 2;
@@ -572,7 +572,7 @@ pub struct Drawing {
     effect: u32,
 }
 
-/// Mezcla un píxel con un color, según cuántos octavos se pidan de él.
+/// Blends a pixel with a color, according to how many eighths of it are requested.
 fn blended(pixel: u32, color: u32, eighths: u32) -> u32 {
     let alpha = pixel >> 24;
     let color = multiplied(alpha << 24 | swapped(color));
@@ -589,9 +589,9 @@ fn grayed(pixel: u32) -> u32 {
     pixel & 0xFF00_0000 | gray << 16 | gray << 8 | gray
 }
 
-/// Pone píxeles con opacidad en un contexto.
+/// Puts pixels with opacity in a context.
 pub fn blit(context: u64, area: &Rect, pixels: &[u32], width: i32, height: i32, opacity: u32) {
-    // SAFETY: los píxeles miden lo que se dice, y lo que se crea se borra aquí.
+    // SAFETY: the pixels measure what is stated, and what is created is deleted here.
     unsafe {
         let bitmap = CreateBitmap(width, height, 1, 32, pixels.as_ptr().cast());
         let source = CreateCompatibleDC(0);
@@ -616,7 +616,7 @@ pub fn blit(context: u64, area: &Rect, pixels: &[u32], width: i32, height: i32, 
     }
 }
 
-/// Los píxeles de un dibujo hecho aparte, para darle la vuelta. No tienen transparencia.
+/// The pixels of a drawing made separately, to flip it. They have no transparency.
 pub fn rendered(area: &Rect, font: u64, draw: impl FnOnce(u64)) -> Vec<u32> {
     const TRANSPARENT: i32 = 1;
     let (width, height) = (area.width().max(1), area.height().max(1));
@@ -624,13 +624,13 @@ pub fn rendered(area: &Rect, font: u64, draw: impl FnOnce(u64)) -> Vec<u32> {
     let mut header = BitmapHeader {
         size: size_of::<BitmapHeader>() as u32,
         width,
-        // De arriba abajo.
+        // From top to bottom.
         height: -height,
         planes: 1,
         depth: 32,
         ..BitmapHeader::default()
     };
-    // SAFETY: caben todas las filas, y lo que se crea se borra aquí.
+    // SAFETY: all the rows fit, and what is created is deleted here.
     unsafe {
         let bitmap = CreateBitmap(width, height, 1, 32, core::ptr::null());
         let context = CreateCompatibleDC(0);
@@ -658,7 +658,7 @@ fn draw(asked: &Drawing) -> Bool {
         let overlay = list.overlays[(asked.style & ild::OVERLAY) as usize >> 8];
         let overlay = match asked.style & ild::OVERLAY {
             0 => None,
-            // Si no se ha elegido ninguna, se dibuja la imagen sola.
+            // If none has been chosen, the image is drawn alone.
             _ => usize::try_from(overlay)
                 .ok()
                 .and_then(|at| list.images.get(at))
@@ -669,7 +669,7 @@ fn draw(asked: &Drawing) -> Bool {
     let Some((mut image, overlay, width, height, own_back)) = found.flatten() else {
         return FALSE;
     };
-    // Solo lo que hay dentro de la imagen.
+    // Only what is inside the image.
     let is_scaled = asked.style & ild::SCALE != 0;
     let (left, top) = (asked.source_x.max(0), asked.source_y.max(0));
     let shown = |wanted: i32, room: i32| match wanted == 0 || is_scaled {
@@ -696,7 +696,7 @@ fn draw(asked: &Drawing) -> Bool {
     };
     let area = Rect::sized(asked.x, asked.y, target.0, target.1);
     if asked.style & ild::MASK != 0 {
-        // Negro donde hay imagen y blanco donde no.
+        // Black where there is image and white where there is not.
         image.iter_mut().for_each(|pixel| {
             *pixel = if *pixel >> 24 == 0 {
                 0xFFFF_FFFF
@@ -776,7 +776,7 @@ pub extern "system" fn ImageList_Draw(
     })
 }
 
-/// Una imagen que no se puede usar: en gris y casi transparente.
+/// An image that cannot be used: in gray and almost transparent.
 pub fn draw_disabled(list: u64, at: i32, context: u64, x: i32, y: i32) {
     draw(&Drawing {
         list,
@@ -830,10 +830,10 @@ pub unsafe extern "system" fn ImageList_DrawIndirect(asked: *const Drawing) -> B
 }
 
 pub unsafe fn draw_from(list: u64, asked: *const Drawing) -> Bool {
-    // Los programas de antes dan la estructura sin sus tres últimos campos.
+    // Older programs give the structure without its last three fields.
     const OLD_SIZE: usize = core::mem::offset_of!(Drawing, state);
     let mut own = Drawing::default();
-    // SAFETY: empieza por su tamaño, y solo se copia lo que dice que mide.
+    // SAFETY: it starts with its size, and only what it says it measures is copied.
     unsafe {
         if ((*asked).size as usize) < OLD_SIZE {
             return FALSE;
@@ -847,7 +847,7 @@ pub unsafe fn draw_from(list: u64, asked: *const Drawing) -> Bool {
     draw(&own)
 }
 
-/// Una imagen como icono, que borra quien lo pide.
+/// An image as an icon, which is deleted by whoever requests it.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImageList_GetIcon(list: u64, at: i32, _: u32) -> u64 {
     let image = with(list, |list| {
@@ -861,7 +861,7 @@ pub extern "system" fn ImageList_GetIcon(list: u64, at: i32, _: u32) -> u64 {
 }
 
 fn icon_from(image: &[u32], width: i32, height: i32) -> u64 {
-    // `CreateIconIndirect` espera los colores sin multiplicar.
+    // `CreateIconIndirect` expects the colors unmultiplied.
     let plain = |pixel: &u32| match pixel >> 24 {
         0 => 0,
         alpha => {
@@ -878,7 +878,7 @@ fn icon_from(image: &[u32], width: i32, height: i32) -> u64 {
             mask[y * stride + x / 8] |= 0x80 >> (x % 8);
         }
     }
-    // SAFETY: los datos miden lo que se dice, y los mapas de bits se borran aquí.
+    // SAFETY: the data measure what is stated, and the bitmaps are deleted here.
     unsafe {
         let info = IconInfo {
             is_icon: TRUE,
@@ -894,7 +894,7 @@ fn icon_from(image: &[u32], width: i32, height: i32) -> u64 {
     }
 }
 
-/// Junta dos imágenes en una lista nueva, la segunda desplazada.
+/// Joins two images in a new list, the second one shifted.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImageList_Merge(
     first: u64,
@@ -989,12 +989,12 @@ pub unsafe extern "system" fn ImageList_LoadImageA(
     }
 }
 
-/// Añade una imagen con sus píxeles ya multiplicados por la opacidad.
+/// Adds an image with its pixels already multiplied by the opacity.
 pub fn append(list: u64, image: Vec<u32>) {
     change(list, |list| list.images.push(image));
 }
 
-/// Los píxeles de una imagen, para arrastrarla.
+/// The pixels of an image, to drag it.
 pub fn pixels(list: u64, at: i32) -> Option<(Vec<u32>, i32, i32)> {
     with(list, |list| {
         let image = list.images.get(usize::try_from(at).ok()?)?.clone();
@@ -1003,7 +1003,7 @@ pub fn pixels(list: u64, at: i32) -> Option<(Vec<u32>, i32, i32)> {
     .flatten()
 }
 
-// Iconos a un tamaño.
+// Icons at a size.
 
 unsafe fn load_icon(module: u64, name: u64, width: i32, height: i32, icon: *mut u64) -> i32 {
     const ICON: u32 = 1;
@@ -1011,7 +1011,7 @@ unsafe fn load_icon(module: u64, name: u64, width: i32, height: i32, icon: *mut 
     const NOT_FOUND: i32 = 0x8007_0716_u32 as i32;
     unsafe {
         *icon = match module {
-            // Los del sistema solo los da esta función.
+            // Those of the system are only given by this function.
             0 => LoadIconW(0, name),
             _ => LoadImageW(module, name, ICON, width, height, 0),
         };

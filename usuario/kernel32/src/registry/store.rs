@@ -1,40 +1,39 @@
-//! El registro en el disco, y cómo lo comparten los procesos.
+//! The registry on disk, and how processes share it.
 //!
-//! Es un diario: `C:\Windows\System32\config\registro.0` empieza con una copia de todo
-//! y sigue con los cambios, uno detrás de otro. Cada proceso tiene el registro entero en
-//! memoria y, antes de cada operación, lee los cambios que hayan añadido los demás. Un
-//! mutex con nombre hace que solo haya uno mirando o escribiendo.
+//! It is a journal: `C:\Windows\System32\config\registro.0` starts with a copy of everything and
+//! continues with the changes, one after another. Each process has the whole registry in memory
+//! and, before each operation, reads the changes that the others have added. A named mutex ensures
+//! that only one is looking or writing.
 //!
 //! ```text
-//! cabecera   «mi-os registro 2», generación (8 bytes), suma (8 bytes)
-//! bloque     tamaño (4 bytes), suma (8 bytes), cambios (ver `tree.rs`)
-//! bloque     …
-//! ceros      hasta el final del archivo: sitio para los siguientes
+//! header     "mi-os registro 2", generation (8 bytes), checksum (8 bytes)
+//! block      size (4 bytes), checksum (8 bytes), changes (see `tree.rs`)
+//! block      …
+//! zeros      up to the end of the file: room for the next ones
 //! ```
 //!
-//! Los cambios de una operación van en un solo bloque, así que se hacen todos o ninguno.
-//! La suma de cada bloque parte de la del anterior: uno a medias, o los restos de otro
-//! más viejo, no cuadran, y ahí se da por terminado el diario. Por eso una escritura
-//! cortada solo pierde lo que se estaba escribiendo.
+//! The changes of an operation go in a single block, so either all or none are made. The checksum
+//! of each block starts from that of the previous one: an incomplete one, or the remains of an
+//! older one, do not match, and the journal is considered finished there. That is why an
+//! interrupted write only loses what was being written.
 //!
-//! Cada bloque empieza diciendo la fecha, el programa y el usuario de sus cambios, y así se
-//! sabe quién creó y quién cambió cada clave y cada valor. Lo apunta el propio proceso, que
-//! es el que escribe el archivo: sirve para orientarse, no como prueba contra un programa
-//! que mienta. La versión 1 no lo tenía; se lee igual, y con la primera escritura pasa a
-//! ser de la 2.
+//! Each block starts by saying the date, the program and the user of its changes, and this is how
+//! it is known who created and who changed each key and each value. It is recorded by the process
+//! itself, which is the one that writes the file: it serves as guidance, not as proof against a
+//! program that lies. Version 1 did not have it; it is read all the same, and with the first write
+//! it becomes version 2.
 //!
-//! El núcleo asegura en el disco lo escrito cada segundo, y en orden: las carpetas y los
-//! tamaños nunca llegan antes que el contenido. Un corte de corriente puede perder ese
-//! último segundo, salvo lo que se asegure con `RegFlushKey`.
+//! The kernel secures what is written on disk every second, and in order: folders and sizes never
+//! arrive before the contents. A power cut can lose that last second, except for what is secured
+//! with `RegFlushKey`.
 //!
-//! Cuando el diario crece demasiado se empieza otro, con una copia al día, en
-//! `registro.1`, y al siguiente se vuelve a `registro.0`. El viejo se borra después de
-//! escribir entero el nuevo, así que siempre hay uno que vale. Si quedan los dos, vale el que esté bien y tenga la
-//! generación más alta.
+//! When the journal grows too much another one is started, with an up-to-date copy, in
+//! `registro.1`, and the next time it goes back to `registro.0`. The old one is deleted after
+//! writing the new one entirely, so there is always one that is valid. If both remain, the valid
+//! one is the one that is correct and has the highest generation.
 //!
-//! Sin archivos, el registro solo tiene lo de fábrica: las claves fijas, la zona horaria y el
-//! paquete de Visual C++.
-//! El primero lo crea la primera escritura.
+//! Without files, the registry only has the factory contents: the fixed keys, the time zone and the
+//! Visual C++ package. The first write creates the first one.
 
 use super::tree::{Change, Tree, VISUAL_C, Value, decode};
 use super::{SZ, to_bytes, zone};
@@ -64,40 +63,39 @@ const FILES: [&str; 2] = [
 const MUTEX: &str = "mi-os.registro";
 
 const MAGIC: &[u8; 16] = b"mi-os registro 2";
-/// Sin autores. No se le puede añadir nada: el mi-os que lo escribió no lo entendería.
+/// Without authors. Nothing can be added to it: the mi-os that wrote it would not understand it.
 const OLD_MAGIC: &[u8; 16] = b"mi-os registro 1";
 const HEADER: usize = 32;
-/// Lo que va delante de los cambios de un bloque.
+/// What goes before the changes of a block.
 const PREFIX: usize = 12;
-/// El archivo crece de esto en esto: casi ninguna escritura tiene que tocar la tabla
-/// de archivos del disco.
+/// The file grows in steps of this size: almost no write has to touch the file table of the disk.
 const STEP: usize = 64 << 10;
-/// Cuánto se lee de una vez al buscar cambios de otros.
+/// How much is read at once when looking for changes made by others.
 const PEEK: usize = 4096;
 
-/// Un error de Win32.
+/// A Win32 error.
 type Result<T = ()> = core::result::Result<T, u32>;
 
-/// Punto del diario hasta el que se ha leído.
+/// Point of the journal up to which it has been read.
 #[derive(Clone, Copy, Default)]
 struct Position {
-    /// Cuál de los dos archivos.
+    /// Which of the two files.
     file: usize,
-    /// Cero si no hay ninguno.
+    /// Zero if there is none.
     generation: u64,
     end: usize,
-    /// La del último bloque.
+    /// That of the last block.
     sum: u64,
-    /// Tamaño de la copia con la que empieza el archivo.
+    /// Size of the copy with which the file starts.
     base: usize,
-    /// Es de la versión 1.
+    /// It is version 1.
     old: bool,
 }
 
 pub struct Store {
     pub tree: Tree,
     position: Position,
-    /// Si no, hay que leerlo todo.
+    /// If not, it all has to be read.
     loaded: bool,
     mutex: u64,
 }
@@ -116,7 +114,7 @@ static STORE: Lock<Store> = Lock::new(Store {
     mutex: 0,
 });
 
-/// FNV-1a de 64 bits, a partir de otra suma.
+/// 64-bit FNV-1a, starting from another checksum.
 pub fn sum(start: u64, data: &[u8]) -> u64 {
     data.iter().fold(start, |sum, &byte| {
         (sum ^ byte as u64).wrapping_mul(0x0100_0000_01B3)
@@ -129,13 +127,13 @@ fn terminated(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Segundo en el que se encendió el equipo.
+/// Second in which the machine was turned on.
 fn boot() -> i64 {
     (time::now() - time::uptime() + UNITS_PER_SECOND / 2) / UNITS_PER_SECOND
 }
 
 fn to_error(status: Status) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlNtStatusToDosError(status) }
 }
 
@@ -146,7 +144,7 @@ fn last_error<T>(ok: i32, value: T) -> Result<T> {
     Ok(value)
 }
 
-/// Abre uno de los dos archivos para leerlo. `None` si no existe.
+/// Opens one of the two files for reading. `None` if it does not exist.
 fn open_file(index: usize) -> Result<Option<Handle>> {
     let request = Request {
         access: file::GENERIC_READ,
@@ -155,11 +153,11 @@ fn open_file(index: usize) -> Result<Option<Handle>> {
         disposition: file::OPEN,
         options: file::NON_DIRECTORY_FILE,
     };
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     match unsafe { open(terminated(FILES[index]).as_ptr(), &request) } {
         Ok((handle, _)) => Ok(Some(handle)),
         Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) => Ok(None),
-        // Cualquier otro error no quiere decir que el registro esté vacío.
+        // Any other error does not mean that the registry is empty.
         Err(status) => Err(to_error(status)),
     }
 }
@@ -172,14 +170,14 @@ fn open_to_write(index: usize, disposition: u32) -> Result<Handle> {
         disposition,
         options: file::NON_DIRECTORY_FILE,
     };
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     let opened = unsafe { open(terminated(FILES[index]).as_ptr(), &request) };
     opened.map(|(handle, _)| handle).map_err(to_error)
 }
 
-/// Si no se puede no pasa nada: tiene una generación más baja que el que vale.
+/// If it cannot be done, no matter: it has a lower generation than the valid one.
 fn delete(index: usize) {
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     unsafe { DeleteFileW(terminated(FILES[index]).as_ptr()) };
 }
 
@@ -188,14 +186,14 @@ fn file_size(handle: &Handle) -> Result<usize> {
     Ok(information.map_err(to_error)?.end_of_file as usize)
 }
 
-/// Lee lo que haya, que puede ser menos de lo que se pide.
+/// Reads whatever there is, which may be less than requested.
 fn read(handle: &Handle, offset: usize, count: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     data.try_reserve_exact(count)
         .map_err(|_| crate::error::NOT_ENOUGH_MEMORY)?;
     data.resize(count, 0);
     let mut done = 0;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let ok = unsafe {
         let at = &mut Overlapped::at(offset as i64);
         ReadFile(handle.0, data.as_mut_ptr(), count as u32, &mut done, at)
@@ -210,7 +208,7 @@ fn read(handle: &Handle, offset: usize, count: usize) -> Result<Vec<u8>> {
 
 fn write(handle: &Handle, offset: usize, data: &[u8]) -> Result {
     let mut done = 0;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let ok = unsafe {
         let at = &mut Overlapped::at(offset as i64);
         WriteFile(handle.0, data.as_ptr(), data.len() as u32, &mut done, at)
@@ -218,7 +216,7 @@ fn write(handle: &Handle, offset: usize, data: &[u8]) -> Result {
     last_error(ok, ())
 }
 
-/// Añade un bloque a `target` y devuelve su suma.
+/// Appends a block to `target` and returns its checksum.
 fn put_block(target: &mut Vec<u8>, before: u64, changes: &[Change]) -> u64 {
     let start = target.len();
     target.extend([0; PREFIX]);
@@ -240,7 +238,7 @@ fn header(magic: &[u8; 16], generation: u64) -> Vec<u8> {
     header
 }
 
-/// Generación y suma de una cabecera, si está bien, y si es de la versión 1.
+/// Generation and checksum of a header, if it is correct, and whether it is version 1.
 fn parse_header(data: &[u8]) -> Option<(u64, u64, bool)> {
     let generation = u64::from_le_bytes(data.get(16..24)?.try_into().ok()?);
     let check = u64::from_le_bytes(data.get(24..HEADER)?.try_into().ok()?);
@@ -249,13 +247,13 @@ fn parse_header(data: &[u8]) -> Option<(u64, u64, bool)> {
     (old || matches(MAGIC)).then_some((generation, check, old))
 }
 
-/// Tamaño entero del bloque con el que empiezan estos datos, si es que lo hay.
+/// Whole size of the block with which this data starts, if there is one.
 fn block_size(data: &[u8]) -> Option<usize> {
     let size = u32::from_le_bytes(*data.first_chunk()?);
     (size != 0).then_some(size as usize + PREFIX)
 }
 
-/// El primer bloque de estos datos y su suma, si cuadra con la del anterior.
+/// The first block of this data and its checksum, if it matches that of the previous one.
 fn parse_block(data: &[u8], before: u64) -> Option<(Vec<Change>, u64)> {
     let block = data.get(..block_size(data)?)?;
     let check = u64::from_le_bytes(block[4..PREFIX].try_into().ok()?);
@@ -266,7 +264,7 @@ fn parse_block(data: &[u8], before: u64) -> Option<(Vec<Change>, u64)> {
     Some((decode(body)?, check))
 }
 
-/// El registro tal como es antes de que nadie lo cambie.
+/// The registry as it is before anyone changes it.
 fn factory() -> Tree {
     let mut tree = Tree::new();
     if let Some(zone) = crate::zone::initial() {
@@ -276,7 +274,7 @@ fn factory() -> Tree {
     }
     for (name, text) in [
         ("DisplayName", "Visual C++ v14 (incluido en mi-os)"),
-        // Más alta que las de verdad: no hay nada que poner al día.
+        // Higher than the real ones: there is nothing to bring up to date.
         ("DisplayVersion", "14.99.0.0"),
         ("Publisher", "mi-os"),
     ] {
@@ -288,8 +286,8 @@ fn factory() -> Tree {
     tree
 }
 
-/// Lee de principio a fin uno de los archivos. `None` si no existe o si no llegó a
-/// escribirse entera la copia con la que empieza.
+/// Reads one of the files from beginning to end. `None` if it does not exist or if the copy with
+/// which it starts was never fully written.
 fn load(index: usize) -> Result<Option<(Tree, Position)>> {
     let Some(handle) = open_file(index)? else {
         return Ok(None);
@@ -319,8 +317,7 @@ fn load(index: usize) -> Result<Option<(Tree, Position)>> {
 }
 
 impl Position {
-    /// Nombre del suceso por el que esperan los que quieren saber de cambios a partir de
-    /// este punto.
+    /// Name of the event waited on by those who want to know about changes from this point on.
     fn event(&self) -> Vec<u16> {
         let name = alloc::format!("mi-os.registro.{:x}.{:x}", self.generation, self.end);
         terminated(&name)
@@ -328,7 +325,7 @@ impl Position {
 }
 
 impl Store {
-    /// Pone al día la memoria con lo que hayan escrito otros procesos.
+    /// Brings the memory up to date with what other processes have written.
     fn refresh(&mut self) -> Result {
         if self.loaded && self.read_new()? {
             return Ok(());
@@ -341,8 +338,8 @@ impl Store {
                 } else {
                     (b, a)
                 };
-                // Lo dejó quien no llegó a terminar de cambiar de archivo. Otros procesos
-                // pueden estar leyéndolo todavía: así se enteran de que ya no vale.
+                // It was left by someone who did not get to finish switching files. Other processes
+                // may still be reading it: this is how they find out that it is no longer valid.
                 delete(old.1.file);
                 Some(best)
             }
@@ -356,7 +353,7 @@ impl Store {
         Ok(())
     }
 
-    /// Lee los bloques nuevos. Devuelve si el archivo sigue siendo el mismo.
+    /// Reads the new blocks. Returns whether the file is still the same.
     fn read_new(&mut self) -> Result<bool> {
         if self.position.generation == 0 {
             return Ok(open_file(0)?.is_none() && open_file(1)?.is_none());
@@ -371,7 +368,8 @@ impl Store {
         let mut data = read(&handle, self.position.end, PEEK)?;
         let mut at = 0;
         loop {
-            // Lo leído puede acabar en medio del siguiente, y hasta en medio de su tamaño.
+            // What is read may end in the middle of the next one, and even in the middle of its
+            // size.
             let needed = block_size(&data[at..]).unwrap_or(PREFIX);
             if data.len() - at < needed {
                 let count = needed.max(PEEK);
@@ -383,7 +381,7 @@ impl Store {
                 if data.len() < needed {
                     return Ok(true);
                 }
-                // Si antes no se veía el tamaño, `needed` no era el del bloque.
+                // If the size was not visible before, `needed` was not that of the block.
                 continue;
             }
             let Some((changes, check)) = parse_block(&data[at..], self.position.sum) else {
@@ -398,7 +396,7 @@ impl Store {
         }
     }
 
-    /// Hace unos cambios y los guarda. Si no se pueden guardar, no se hacen.
+    /// Makes some changes and saves them. If they cannot be saved, they are not made.
     pub fn commit(&mut self, changes: Vec<Change>) -> Result {
         let mut all = Vec::new();
         if self.tree.boot != boot() {
@@ -407,16 +405,16 @@ impl Store {
         let user: Vec<u16> = USER_TEXT.encode_utf16().collect();
         all.extend(self.tree.sign(time::now(), program_path(), &user));
         all.extend(changes);
-        // Se avisa antes de escribir: quien despierte no podrá mirar hasta que se suelte
-        // el mutex, y así un corte entre medias no deja a nadie sin aviso.
-        // SAFETY: el nombre acaba en nulo.
+        // Notification is done before writing: whoever wakes up will not be able to look until the
+        // mutex is released, and this way an interruption in between leaves nobody without
+        // notification. SAFETY: the name ends in a null.
         let event = unsafe { OpenEventW(0, FALSE, self.position.event().as_ptr()) };
         if event != 0 {
             SetEvent(event);
         }
         let result = self.save(all);
         if result.is_err() {
-            // En memoria puede haber quedado algo que no está en el disco.
+            // Something that is not on disk may have been left in memory.
             self.loaded = false;
             if event != 0 {
                 ResetEvent(event);
@@ -449,9 +447,9 @@ impl Store {
         Ok(())
     }
 
-    /// Empieza otro archivo con una copia de lo que hay en memoria.
+    /// Starts another file with a copy of what is in memory.
     fn start_file(&mut self) -> Result {
-        // La hora evita repetir generación si alguien borra los archivos.
+        // The time avoids repeating a generation if someone deletes the files.
         let generation = (self.position.generation + 1).max(time::now() as u64);
         let first = self.position.generation == 0;
         let index = if first { 0 } else { 1 - self.position.file };
@@ -462,14 +460,13 @@ impl Store {
         let end = data.len();
         data.resize((end + 1).next_multiple_of(STEP), 0);
         if first {
-            // Si ya existe, da igual.
-            // SAFETY: la ruta acaba en nulo.
+            // If it already exists, it does not matter. SAFETY: the path ends in a null.
             unsafe { CreateDirectoryW(terminated(FOLDER).as_ptr(), 0) };
         }
         let handle = open_to_write(index, file::OVERWRITE_IF)?;
         write(&handle, 0, &data)?;
         drop(handle);
-        // El núcleo no asegura este borrado antes que lo que se acaba de escribir.
+        // The kernel does not secure this deletion before what has just been written.
         delete(1 - index);
         self.position = Position {
             file: index,
@@ -482,7 +479,7 @@ impl Store {
         Ok(())
     }
 
-    /// Espera a que todo lo escrito esté en el disco.
+    /// Waits until everything written is on disk.
     pub fn flush(&self) -> Result {
         if self.position.generation == 0 {
             return Ok(());
@@ -491,23 +488,24 @@ impl Store {
         last_error(FlushFileBuffers(handle.0), ())
     }
 
-    /// Suceso que se activa con el siguiente cambio, sea de lo que sea.
+    /// Event that is set with the next change, whatever it is about.
     pub fn next_change(&self) -> Result<Handle> {
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         let event =
             unsafe { CreateEventW(ptr::null(), TRUE, FALSE, self.position.event().as_ptr()) };
         last_error((event != 0) as i32, Handle(event))
     }
 }
 
-/// Lo que devuelve la espera por un mutex de un proceso que terminó sin soltarlo.
+/// What the wait returns for a mutex of a process that ended without releasing it.
 const WAIT_ABANDONED: u32 = 0x80;
 const WAIT_FAILED: u32 = u32::MAX;
 
-/// Usa el registro, ya al día y sin que ningún otro hilo ni proceso pueda tocarlo.
+/// Uses the registry, already up to date and without any other thread or process being able to
+/// touch it.
 pub fn with<T>(action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     let mut store = STORE.lock();
-    // Estas funciones devuelven el error, y no cambian el de `GetLastError`.
+    // These functions return the error, and do not change that of `GetLastError`.
     let before = GetLastError();
     let result = locked(&mut store, action);
     SetLastError(before);
@@ -516,12 +514,12 @@ pub fn with<T>(action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
 
 fn locked<T>(store: &mut Store, action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     if store.mutex == 0 {
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         store.mutex = unsafe { CreateMutexW(ptr::null(), FALSE, terminated(MUTEX).as_ptr()) };
     }
     match WaitForSingleObject(store.mutex, INFINITE) {
         WAIT_FAILED => return Err(GetLastError()),
-        // Pudo dejar un archivo nuevo a medio estrenar.
+        // It may have left a new file halfway through its first use.
         WAIT_ABANDONED => store.loaded = false,
         _ => {}
     }

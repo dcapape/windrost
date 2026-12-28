@@ -1,10 +1,10 @@
-//! Conversión de textos y funciones de caracteres.
+//! Text conversion and character functions.
 
 use crate::native::GetModuleHandleW;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Texto acabado en nulo, sin el nulo. Vacío si no hay.
+/// Text ending in a null, without the null. Empty if there is none.
 pub unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
     if text.is_null() {
         return &[];
@@ -18,7 +18,7 @@ pub unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
     }
 }
 
-/// Texto de una función acabada en `A`, que se interpreta como UTF-8, con su nulo.
+/// Text of a function ending in `A`, which is interpreted as UTF-8, with its null.
 pub unsafe fn wide(text: *const u8) -> Vec<u16> {
     if text.is_null() {
         return Vec::new();
@@ -31,7 +31,7 @@ pub unsafe fn wide(text: *const u8) -> Vec<u16> {
     units
 }
 
-/// Copia un texto con su nulo en lo que quepa. Devuelve cuántas unidades, sin él.
+/// Copies as much of a text as fits, with its null. Returns how many units, without it.
 pub unsafe fn give(text: &[u16], target: *mut u16, capacity: i32) -> i32 {
     if capacity <= 0 || target.is_null() {
         return 0;
@@ -60,7 +60,7 @@ pub unsafe fn give_narrow(text: &[u16], target: *mut u8, capacity: i32) -> i32 {
     count as i32
 }
 
-/// Un nombre que también puede ser un número pequeño.
+/// A name that can also be a small number.
 pub const fn is_number(name: u64) -> bool {
     name >> 16 == 0
 }
@@ -77,7 +77,7 @@ pub fn lower(text: &[u16]) -> Vec<u16> {
     lowered
 }
 
-/// Cambia letras de una en una; las que al cambiar ocupan más, se quedan igual.
+/// Changes letters one by one; those that take up more when changed stay the same.
 fn change(unit: u16, upper: bool) -> u16 {
     let Some(c) = char::from_u32(unit as u32) else {
         return unit;
@@ -179,7 +179,7 @@ pub extern "system" fn IsCharLowerW(unit: u16) -> i32 {
     character(unit).is_lowercase() as i32
 }
 
-/// Busca un texto en los recursos de un programa: van en grupos de dieciséis.
+/// Looks up a text in the resources of a program: they go in groups of sixteen.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadStringW(
     module: u64,
@@ -206,7 +206,7 @@ pub unsafe extern "system" fn LoadStringW(
         };
         if index == number & 0xF {
             if capacity == 0 {
-                // Pide la dirección del texto en vez de una copia.
+                // Requests the address of the text instead of a copy.
                 unsafe { target.cast::<*const u8>().write_unaligned(text.as_ptr()) };
                 return length as i32;
             }

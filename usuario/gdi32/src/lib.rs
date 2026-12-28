@@ -1,13 +1,13 @@
-//! `gdi32.dll` de mi-os: dibuja en mapas de bits de la memoria del programa. Los
-//! contextos de una ventana usan el suyo, y `present` lo pasa al núcleo.
+//! `gdi32.dll` of mi-os: draws on bitmaps in the program's memory. The contexts of a window use its
+//! own, and `present` passes it to the kernel.
 //!
-//! Un píxel es `0xAARRGGBB`, como en los mapas de bits de 32 bits de Windows; un
-//! `COLORREF` tiene el rojo y el azul al revés.
+//! A pixel is `0xAARRGGBB`, as in the 32-bit bitmaps of Windows; a `COLORREF` has red and blue
+//! swapped.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Las funciones exportadas siguen la documentación de Microsoft: quien llama
-// responde de los punteros, como en cualquier función de Windows.
+// The exported functions follow Microsoft's documentation: the caller is responsible for the
+// pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -73,17 +73,17 @@ const INVALID_HANDLE: u32 = 6;
 const INVALID_PARAMETER: u32 = 87;
 
 fn fail(error: u32) -> Bool {
-    // SAFETY: solo guarda un número.
+    // SAFETY: it only stores a number.
     unsafe { SetLastError(error) };
     FALSE
 }
 
-/// Cambia el orden del rojo y el azul: de `COLORREF` a píxel y al revés.
+/// Swaps the order of red and blue: from `COLORREF` to pixel and back.
 const fn swap(color: u32) -> u32 {
     (color & 0xFF) << 16 | color & 0xFF00 | color >> 16 & 0xFF
 }
 
-/// Texto de una función acabada en `A`, que se interpreta como UTF-8.
+/// Text of a function ending in `A`, which is interpreted as UTF-8.
 unsafe fn wide(text: *const u8, length: usize) -> Vec<u16> {
     let bytes = unsafe { core::slice::from_raw_parts(text, length) };
     let mut units = Vec::new();
@@ -101,8 +101,7 @@ pub extern "system" fn inicio_gdi32(_module: u64, _reason: u32, _reserved: u64) 
     TRUE
 }
 
-/// Lo que se pregunta al controlador de la tarjeta gráfica, que no hay. Dan un
-/// `NTSTATUS`.
+/// What is asked of the graphics card driver, which does not exist. They give an `NTSTATUS`.
 macro_rules! no_adapter {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

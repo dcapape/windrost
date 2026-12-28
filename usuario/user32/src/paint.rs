@@ -1,4 +1,4 @@
-//! Contextos de dibujo de las ventanas y repintado.
+//! Device contexts of the windows and repainting.
 
 use crate::class::style as class_style;
 use crate::message::send;
@@ -14,7 +14,7 @@ unsafe extern "system" {
     fn SetRectRgn(region: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32;
 }
 
-/// Parte del mapa de bits en la que dibuja un contexto.
+/// Part of the bitmap in which a context draws.
 fn area_of(window: &Window, whole: bool) -> Rect {
     match whole {
         true => Rect::new(0, 0, window.size.0, window.size.1),
@@ -22,7 +22,7 @@ fn area_of(window: &Window, whole: bool) -> Rect {
     }
 }
 
-/// Prepara dónde dibujar una ventana con otro tamaño, conservando lo dibujado.
+/// Prepares where to draw a window with another size, keeping what is drawn.
 pub fn resize(window: u64, size: (i32, i32), client: &Rect) {
     let Some((old, old_size)) = with(window, |window| (window.bitmap, window.size)) else {
         return;
@@ -60,7 +60,7 @@ pub fn resize(window: u64, size: (i32, i32), client: &Rect) {
     }
 }
 
-/// Libera lo que usaba una ventana destruida.
+/// Frees what a destroyed window used.
 pub fn discard(window: &Window) {
     let own = Some((window.own_context, false)).filter(|own| own.0 != 0);
     for &(context, _) in window.contexts.iter().chain(&own) {
@@ -166,7 +166,7 @@ pub unsafe extern "system" fn BeginPaint(window: u64, paint: *mut Paint) -> u64 
     context
 }
 
-/// Borra ya el fondo de lo que está por dibujar, sin esperar a `WM_PAINT`.
+/// Erases now the background of what is still to be drawn, without waiting for `WM_PAINT`.
 pub fn erase(window: u64) {
     let Some(info) = info(window) else {
         return;
@@ -178,7 +178,7 @@ pub fn erase(window: u64) {
     let context = context(window, false, Some(&update));
     let erased = send(window, wm::ERASE_BACKGROUND, context, 0) != 0;
     ReleaseDC(window, context);
-    // Sigue por dibujar, pero ya no por borrar.
+    // It is still to be drawn, but no longer to be erased.
     if erased && request(operation::VALIDATE, window, [0; 4]).is_ok() {
         invalidate(window, Some(&update), false);
     }
@@ -191,7 +191,7 @@ pub unsafe extern "system" fn EndPaint(window: u64, paint: *const Paint) -> Bool
     TRUE
 }
 
-/// Lo que hace con `WM_PAINT` una ventana que no dibuja nada.
+/// What a window that draws nothing does with `WM_PAINT`.
 pub fn default(window: u64) {
     let mut paint = core::mem::MaybeUninit::uninit();
     unsafe {
@@ -208,7 +208,7 @@ pub fn invalidate(window: u64, area: Option<&Rect>, erase: bool) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InvalidateRect(window: u64, area: *const Rect, erase: Bool) -> Bool {
     if window == 0 {
-        // Todas las del programa.
+        // All those of the program.
         for window in children(0) {
             if with(window, |_| ()).is_some() {
                 invalidate(window, None, true);
@@ -224,7 +224,7 @@ pub unsafe extern "system" fn ValidateRect(window: u64, area: *const Rect) -> Bo
     request(operation::VALIDATE, window, [area as u64, 0, 0, 0]).is_ok() as Bool
 }
 
-/// El menor rectángulo que contiene una región, o nada si no se da.
+/// The smallest rectangle that contains a region, or nothing if none is given.
 fn bounds(region: u64) -> Option<Rect> {
     let mut area = Rect::default();
     (region != 0).then(|| {
@@ -293,7 +293,7 @@ pub unsafe extern "system" fn RedrawWindow(
     flags: u32,
 ) -> Bool {
     const INVALIDATE: u32 = 1;
-    /// Un `WM_PAINT` aunque no falte nada por dibujar.
+    /// A `WM_PAINT` even if nothing remains to be drawn.
     const INTERNAL_PAINT: u32 = 2;
     const ERASE: u32 = 4;
     const VALIDATE: u32 = 8;
@@ -324,7 +324,7 @@ pub unsafe extern "system" fn RedrawWindow(
         INTERNAL_PAINT => return request(operation::REPAINT, window, [0; 4]).is_ok() as Bool,
         UPDATE_NOW => drop(UpdateWindow(window)),
         0 => {}
-        // Las dos cosas: ya, le falte algo o no.
+        // Both things: now, whether it still has something to draw or not.
         _ => {
             if info(window).is_some_and(|info| info.visible != 0) {
                 send(window, wm::PAINT, 0, 0);
@@ -334,7 +334,7 @@ pub unsafe extern "system" fn RedrawWindow(
     TRUE
 }
 
-/// Desplaza lo dibujado y apunta lo que queda al descubierto.
+/// Scrolls what is drawn and records what is uncovered.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ScrollWindowEx(
     window: u64,
@@ -388,7 +388,7 @@ pub unsafe extern "system" fn ScrollWindowEx(
         }
     }
     let area = whole.intersect(&limit);
-    // Como mucho quedan dos bandas; se junta todo en un rectángulo.
+    // At most two bands remain; everything is joined in one rectangle.
     let mut left = Rect::default();
     if dx != 0 {
         let band = match dx > 0 {
@@ -405,7 +405,7 @@ pub unsafe extern "system" fn ScrollWindowEx(
         left = left.union(&band.intersect(&area));
     }
     if flags & INVALIDATE != 0 {
-        // Lo que faltaba por dibujar también se ha movido.
+        // What was still to be drawn has also moved.
         let pending = info.update.offset(dx, dy).intersect(&area);
         for area in [left, pending] {
             if !area.is_empty() {
@@ -441,7 +441,7 @@ pub extern "system" fn LockWindowUpdate(_: u64) -> Bool {
     TRUE
 }
 
-/// Dibuja otra ventana del programa en un contexto.
+/// Draws another window of the program in a context.
 #[unsafe(no_mangle)]
 pub extern "system" fn PrintWindow(window: u64, target: u64, flags: u32) -> Bool {
     const ONLY_CLIENT: u32 = 1;

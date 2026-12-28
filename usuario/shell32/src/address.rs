@@ -1,4 +1,4 @@
-//! Direcciones de Internet: arreglarlas, unirlas y sacar sus partes. Lo usan `shlwapi` y
+//! Internet addresses: fixing them, joining them and getting their parts. Used by `shlwapi` and
 //! `wininet`.
 
 use crate::text::*;
@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 
-/// `size` entra con lo que cabe y sale con lo escrito, sin contar el nulo, o con lo que
-/// haría falta, contándolo.
+/// `size` goes in with what fits and comes out with what was written, not counting the null, or
+/// with what would be needed, counting it.
 pub unsafe fn give(text: &[u16], target: *mut u16, size: *mut u32) -> i32 {
     unsafe {
         if text.len() >= *size as usize {
@@ -39,7 +39,7 @@ struct Url {
     fragment: Option<String>,
 }
 
-/// Los que llevan servidor y carpetas: en ellos `\` vale por `/`.
+/// Those that have a server and folders: in them `\` counts as `/`.
 fn is_known(scheme: &str) -> bool {
     ["http", "https", "ftp", "file", "gopher", "res", "ws", "wss"].contains(&scheme)
 }
@@ -47,7 +47,7 @@ fn is_known(scheme: &str) -> bool {
 impl Url {
     fn new(text: &[u16]) -> Self {
         let text = String::from_utf16_lossy(text);
-        // Se quitan los espacios de los lados, y los saltos y tabuladores de en medio.
+        // Spaces at the sides are removed, and line breaks and tabs in the middle.
         let text = text.trim_matches(|c: char| c <= ' ');
         let mut text: String = text.chars().filter(|c| !"\t\r\n".contains(*c)).collect();
         let scheme = has_scheme(&wide(&text)).then(|| {
@@ -83,7 +83,7 @@ impl Url {
         }
     }
 
-    /// Sin carpetas: `mailto:alguien`.
+    /// Without folders: `mailto:alguien`.
     fn is_opaque(&self) -> bool {
         self.scheme.is_some() && self.authority.is_none() && !self.path.starts_with('/')
     }
@@ -108,7 +108,7 @@ impl Url {
         text
     }
 
-    /// El servidor en minúsculas, y sin `.` ni `..`.
+    /// The server in lowercase, and without `.` or `..`.
     fn arrange(&mut self, simplify: bool) {
         if let Some(authority) = &mut self.authority {
             let at = authority.rfind('@').map_or(0, |at| at + 1);
@@ -123,7 +123,7 @@ impl Url {
         }
     }
 
-    /// Completa la que se da con esta.
+    /// Completes the given one with this one.
     fn join(&self, relative: Url) -> Url {
         if relative.scheme.is_some() && (relative.scheme != self.scheme || !relative.is_opaque()) {
             return relative;
@@ -151,7 +151,7 @@ impl Url {
     }
 }
 
-/// Como dice el RFC 3986: `..` quita la carpeta anterior, y no sube más allá del principio.
+/// As RFC 3986 says: `..` removes the previous folder, and does not go above the beginning.
 fn without_dots(path: &str) -> String {
     let is_whole = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
@@ -176,7 +176,7 @@ fn without_dots(path: &str) -> String {
     result
 }
 
-/// Escribe `%XX` en lugar de los espacios o de todo lo que no puede ir.
+/// Writes `%XX` in place of spaces or of everything that cannot go.
 fn escape(text: &str, only_spaces: bool) -> String {
     let mut result = String::new();
     let mut units = [0; 4];
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn UrlCombineW(
     }
 }
 
-/// Con la opción de hacerlo en su sitio, cambia el mismo texto.
+/// With the option of doing it in place, it changes the same text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlUnescapeW(
     url: *mut u16,
@@ -356,7 +356,7 @@ pub unsafe extern "system" fn UrlGetPartW(
         _ => return E_INVALIDARG,
     };
     let Some(found) = found else {
-        // Sin servidor, o con otra parte que falta.
+        // Without a server, or with another missing part.
         unsafe {
             (*target, *size) = (0, 0);
         }
@@ -369,7 +369,7 @@ pub unsafe extern "system" fn UrlGetPartW(
     unsafe { give(&wide(&text), target, size) }
 }
 
-/// Desde el `#`, si lo hay.
+/// From the `#`, if there is one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlGetLocationW(url: *const u16) -> *const u16 {
     let text = unsafe { units(url) };
@@ -380,7 +380,7 @@ pub unsafe extern "system" fn UrlGetLocationW(url: *const u16) -> *const u16 {
     }
 }
 
-/// Compara dos ya arregladas, sin contar la barra final si se pide.
+/// Compares two already fixed ones, not counting the final slash if so requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlCompareW(a: *const u16, b: *const u16, ignore: i32) -> i32 {
     let arranged = |url: *const u16| {
@@ -394,7 +394,7 @@ pub unsafe extern "system" fn UrlCompareW(a: *const u16, b: *const u16, ignore: 
     a.cmp(&b) as i32
 }
 
-/// Le pone el esquema que le falte: el que diga su principio, el de un archivo o `http`.
+/// Adds the scheme it lacks: the one its beginning suggests, that of a file or `http`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlApplySchemeW(
     url: *const u16,
@@ -434,7 +434,7 @@ pub unsafe extern "system" fn UrlApplySchemeW(
     unsafe { give(&whole, target, size) }
 }
 
-/// Un resumen de un texto, para tablas. Cada programa solo lo compara con los suyos.
+/// A hash of a text, for tables. Each program only compares it with its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn HashData(
     data: *const u8,
@@ -445,11 +445,11 @@ pub unsafe extern "system" fn HashData(
     if data.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = core::slice::from_raw_parts(data, size as usize);
         for at in 0..target_size as usize {
-            // FNV-1a, con un principio distinto para cada byte del resultado.
+            // FNV-1a, with a different start for each byte of the result.
             let start = 0x811C_9DC5u32 ^ (at as u32).wrapping_mul(0x9E37_79B9);
             let mix = |hash: u32, &byte: &u8| (hash ^ byte as u32).wrapping_mul(0x0100_0193);
             let hash = data.iter().fold(start, mix);

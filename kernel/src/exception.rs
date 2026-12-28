@@ -1,5 +1,5 @@
-//! Excepciones de los programas: se entregan a `ntdll`, que busca quién las
-//! atienda. Si no se puede, terminan el proceso, nunca el sistema.
+//! Program exceptions: they are delivered to `ntdll`, which looks for someone to handle them. If
+//! that is not possible, they terminate the process, never the system.
 
 use crate::arch::cpu::FpuState;
 use crate::arch::gdt;
@@ -9,12 +9,12 @@ use crate::process::{self, Process};
 use crate::{println, scheduler};
 use comun::nt::{Context, ExceptionFrame, ExceptionRecord, Status};
 
-/// Bits de RFLAGS que puede cambiar un programa: los aritméticos, el de dirección,
-/// el de paso a paso y el de alineación.
+/// RFLAGS bits a program can change: the arithmetic ones, the direction one, the single-step one
+/// and the alignment one.
 const USER_FLAGS: u64 = 0x0004_0DD5;
 const RFLAGS_FIXED: u64 = 1 << 9 | 1 << 1;
 
-/// Hace que el hilo actual continúe en el repartidor de excepciones de `ntdll`.
+/// Makes the current thread continue in `ntdll`'s exception dispatcher.
 pub fn raise(frame: &mut TrapFrame, code: Status, parameters: &[u64]) {
     let mut record = ExceptionRecord {
         code: code.0,
@@ -51,10 +51,10 @@ fn deliver(
     Ok(())
 }
 
-/// Los registros del programa que ha entrado en el núcleo con ese marco.
+/// The registers of the program that entered the kernel with that frame.
 pub fn current_context(frame: &TrapFrame) -> Context {
-    // Los de coma flotante siguen siendo los suyos: el núcleo no los usa, y al cambiar de
-    // hilo se guardan y se recuperan.
+    // The floating-point ones are still its own: the kernel does not use them, and on switching
+    // threads they are saved and restored.
     let mut float = FpuState::new();
     float.save();
     context(frame, float)
@@ -86,9 +86,9 @@ pub fn context(frame: &TrapFrame, float: FpuState) -> Context {
     }
 }
 
-/// Deja el hilo actual con los registros de un `CONTEXT`.
+/// Leaves the current thread with the registers of a `CONTEXT`.
 pub fn resume(frame: &mut TrapFrame, context: &Context) -> Result<(), Status> {
-    // Volver a una dirección no canónica daría el fallo dentro del núcleo.
+    // Returning to a non-canonical address would cause the fault inside the kernel.
     if context.rip >= HIGHEST {
         return Err(Status::ACCESS_VIOLATION);
     }
@@ -102,7 +102,7 @@ pub fn resume(frame: &mut TrapFrame, context: &Context) -> Result<(), Status> {
     Ok(())
 }
 
-/// Termina el proceso actual por una excepción que nadie ha atendido.
+/// Terminates the current process because of an exception nobody has handled.
 pub fn crash(record: &ExceptionRecord) -> ! {
     {
         let thread = scheduler::current_thread().expect("un hilo de usuario");

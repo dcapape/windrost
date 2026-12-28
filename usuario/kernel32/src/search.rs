@@ -11,12 +11,12 @@ use core::ptr;
 const MAX_PATH: usize = 260;
 const MAX_NAME: usize = 255;
 
-/// `WIN32_FIND_DATA`; cambia el tipo de los caracteres.
+/// `WIN32_FIND_DATA`; the character type varies.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FindData<T> {
     attributes: u32,
-    // Las fechas y el tamaño van partidos en mitades de 32 bits.
+    // Dates and size are split into 32-bit halves.
     created: [u32; 2],
     accessed: [u32; 2],
     written: [u32; 2],
@@ -27,7 +27,7 @@ pub struct FindData<T> {
     short_name: [T; 14],
 }
 
-/// Respuesta de `NtQueryDirectoryFile`: la cabecera y el nombre.
+/// Response of `NtQueryDirectoryFile`: the header and the name.
 #[repr(C)]
 struct Answer {
     header: FileDirectoryInformation,
@@ -35,8 +35,8 @@ struct Answer {
 }
 
 impl FindData<u16> {
-    /// Como una entrada de las que da `GetFileInformationByHandleEx`. Entre el
-    /// tamaño del nombre y el propio nombre hay `gap` bytes.
+    /// Like an entry of those given by `GetFileInformationByHandleEx`. Between the size of the name
+    /// and the name itself there are `gap` bytes.
     pub fn to_entry(self, gap: usize) -> Vec<u8> {
         let time = |[low, high]: [u32; 2]| (high as u64) << 32 | low as u64;
         let size = (self.size_high as u64) << 32 | self.size_low as u64;
@@ -55,7 +55,7 @@ impl FindData<u16> {
         entry.extend(self.attributes.to_le_bytes());
         entry.extend((length as u32 * 2).to_le_bytes());
         let rest = entry.len() + gap;
-        // Donde iría el tamaño de los atributos extendidos.
+        // Where the size of the extended attributes would go.
         entry.extend(self.reserved[0].to_le_bytes());
         entry.resize(rest, 0);
         entry.extend(self.name[..length].iter().flat_map(|c| c.to_le_bytes()));
@@ -67,7 +67,7 @@ fn halves(value: i64) -> [u32; 2] {
     [value as u32, (value >> 32) as u32]
 }
 
-/// Siguiente archivo de una carpeta abierta.
+/// Next file of an open folder.
 pub fn next(
     directory: u64,
     pattern: Option<&[u16]>,
@@ -83,7 +83,7 @@ pub fn next(
         header: FileDirectoryInformation::default(),
         name: [0; MAX_NAME],
     };
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         NtQueryDirectoryFile(
             directory,
@@ -121,7 +121,7 @@ fn to_ansi(data: &FindData<u16>) -> FindData<u8> {
     let length = data.name.iter().position(|&c| c == 0).unwrap_or(0);
     let text = String::from_utf16_lossy(&data.name[..length]);
     let mut name = [0; MAX_PATH];
-    // Un nombre larguísimo con acentos puede no caber entero.
+    // A very long name with accents may not fit whole.
     let fits = text.len().min(MAX_PATH - 1);
     name[..fits].copy_from_slice(&text.as_bytes()[..fits]);
     FindData {
@@ -137,8 +137,8 @@ fn to_ansi(data: &FindData<u16>) -> FindData<u8> {
     }
 }
 
-/// Abre la carpeta y busca el primer archivo. Devuelve cero si ha fallado, tras
-/// anotar el error.
+/// Opens the folder and looks for the first file. Returns zero on failure, after recording the
+/// error.
 unsafe fn first(path: *const u16) -> Option<(u64, FindData<u16>)> {
     let path = unsafe { wide(path) };
     let is_separator = |&c: &u16| c == b'\\' as u16 || c == b'/' as u16 || c == b':' as u16;
@@ -149,7 +149,7 @@ unsafe fn first(path: *const u16) -> Option<(u64, FindData<u16>)> {
         return None;
     }
     let all: Vec<u16> = "*.*".encode_utf16().collect();
-    // Por tradición, «*.*» incluye también los nombres sin punto.
+    // By tradition, "*.*" also includes names without a dot.
     let pattern = if pattern == all { &all[..1] } else { pattern };
     let mut folder = folder.to_vec();
     if folder.is_empty() {
@@ -240,8 +240,8 @@ pub unsafe extern "system" fn FindFirstFileExW(
     unsafe { FindFirstFileW(path, data) }
 }
 
-/// Los flujos con nombre de un archivo. El disco de mi-os es FAT, que no los tiene, y
-/// Windows lo dice con este error en uno igual.
+/// The named streams of a file. The mi-os disk is FAT, which does not have them, and Windows says
+/// so with this error on a similar one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstStreamW(
     path: *const u16,
@@ -249,14 +249,14 @@ pub unsafe extern "system" fn FindFirstStreamW(
     _data: u64,
     _flags: u32,
 ) -> u64 {
-    // Si el archivo no existe, el error es ese.
+    // If the file does not exist, that is the error.
     if unsafe { crate::file::GetFileAttributesW(path) } != u32::MAX {
         fail(error::INVALID_PARAMETER);
     }
     INVALID_HANDLE
 }
 
-/// Nunca se llega a encontrar el primero.
+/// The first one is never found.
 #[unsafe(no_mangle)]
 pub extern "system" fn FindNextStreamW(_search: u64, _data: u64) -> Bool {
     fail(error::INVALID_HANDLE)

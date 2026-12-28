@@ -1,5 +1,5 @@
-//! `regedit.exe`: el editor del registro. Es como el de Windows y, además, enseña quién creó y
-//! quién cambió cada clave y cada valor, que mi-os lo apunta.
+//! `regedit.exe`: the registry editor. It is like the Windows one and, in addition, shows who
+//! created and who changed each key and each value, which mi-os records.
 
 #![windows_subsystem = "windows"]
 
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::{env, fs, io};
 
 const TITLE: &str = "Editor del Registro";
-/// La de la ventana, que es la de Windows.
+/// That of the window, which is the Windows one.
 const CLASS: &str = "RegEdit_RegEdit";
 
 const USAGE: &str = "regedit [/m]\r\n\
@@ -32,7 +32,7 @@ fn system_error(code: u32) -> String {
     io::Error::from_raw_os_error(code as i32).to_string()
 }
 
-/// Hace lo que dice un archivo. El error es para enseñarlo.
+/// Does what a file says. The error is for showing it.
 fn import(file: &str) -> Result<(), String> {
     let data = fs::read(file).map_err(|error| format!("No se puede leer {file}:\r\n{error}"))?;
     let script = regfile::parse(&regfile::decode(&data));
@@ -57,7 +57,7 @@ fn import(file: &str) -> Result<(), String> {
     }
 }
 
-/// Pregunta antes de importar, y dice cómo ha ido.
+/// Asks before importing, and says how it went.
 fn import_asking(owner: Window, file: &str) -> bool {
     let question = format!(
         "{file} puede cambiar o borrar cosas del registro, y con eso algún programa puede \
@@ -73,7 +73,7 @@ fn import_asking(owner: Window, file: &str) -> bool {
     true
 }
 
-/// Sin decir qué clave, las dos que lo contienen todo.
+/// Without saying which key, the two that contain everything.
 fn export(file: &str, path: Option<&Path>) -> Result<(), String> {
     let everything = ["HKLM", "HKU"].map(Path::parse);
     let paths: Vec<Path> = match path {
@@ -84,7 +84,7 @@ fn export(file: &str, path: Option<&Path>) -> Result<(), String> {
     for path in paths {
         let new = regfile::export(&path, 0)
             .map_err(|code| format!("No se puede leer {path}:\r\n{}", system_error(code)))?;
-        // La cabecera, solo una vez.
+        // The header, only once.
         let start = if text.is_empty() {
             0
         } else {

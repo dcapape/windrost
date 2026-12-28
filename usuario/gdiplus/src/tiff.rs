@@ -1,5 +1,5 @@
-//! Imágenes TIFF: sin comprimir, o con LZW, Deflate o PackBits. Faltan las de fax y las que
-//! llevan un JPEG dentro.
+//! TIFF images: uncompressed, or with LZW, Deflate or PackBits. The fax ones and those that carry a
+//! JPEG inside are missing.
 
 use crate::bitmap::Image;
 use crate::codec::room;
@@ -18,14 +18,14 @@ pub struct File<'a> {
 struct Entry {
     tag: u16,
     kind: u16,
-    /// Sus bytes, con los números ya en el orden de la máquina.
+    /// Its bytes, with the numbers already in the order of the machine.
     value: Vec<u8>,
 }
 
-/// Lo que se dice de una de las imágenes.
+/// What is said about one of the images.
 pub struct Directory(Vec<Entry>);
 
-/// Bytes de cada valor, y de los números que lo forman.
+/// Bytes of each value, and of the numbers that make it up.
 fn sizes(kind: u16) -> Option<(usize, usize)> {
     Some(match kind {
         1 | 2 | 6 | 7 => (1, 1),
@@ -96,7 +96,7 @@ impl Directory {
         (over > 0 && under > 0).then(|| over as f32 / under as f32)
     }
 
-    /// Puntos por pulgada.
+    /// Dots per inch.
     pub fn density(&self) -> Option<(f32, f32)> {
         const CENTIMETERS: u32 = 3;
         let unit = if self.number(UNIT) == Some(CENTIMETERS) {
@@ -136,7 +136,7 @@ impl<'a> File<'a> {
         })
     }
 
-    /// La que está en ese sitio, y dónde está la siguiente.
+    /// The one at that place, and where the next one is.
     pub fn directory(&self, at: usize) -> Option<(Directory, usize)> {
         let count = self.half(at)? as usize;
         let mut entries = Vec::new();
@@ -150,7 +150,7 @@ impl<'a> File<'a> {
             let Some(length) = amount.checked_mul(size) else {
                 continue;
             };
-            // Lo que cabe en cuatro bytes está ahí mismo.
+            // What fits in four bytes is right there.
             let place = if length <= 4 {
                 at + 8
             } else {
@@ -175,7 +175,7 @@ impl<'a> File<'a> {
     }
 
     fn all(&self) -> Vec<Directory> {
-        /// Por si una lleva a otra ya vista.
+        /// In case one leads to another already seen.
         const MOST: usize = 4096;
         let mut found = Vec::new();
         let mut at = self.word(4).unwrap_or(0) as usize;
@@ -216,7 +216,7 @@ impl<'a> File<'a> {
         Ok(image)
     }
 
-    /// La imagen viene en trozos: tiras de todo el ancho, o cuadros.
+    /// The image comes in pieces: full-width strips, or tiles.
     fn pixels(&self, directory: &Directory, layout: &Layout) -> Result<Vec<u32>> {
         let &Layout { width, height, .. } = layout;
         let mut pixels = room(width * height)?;
@@ -259,7 +259,7 @@ impl<'a> File<'a> {
             let size = sizes.get(index).map_or(rest.len(), |&size| size as usize);
             let packed = &rest[..size.min(rest.len())];
             let mut raw = unpack(packed, compression, stride * rows)?;
-            // Si falta algo, sale en negro.
+            // If something is missing, it comes out black.
             raw.resize(stride * rows, 0);
             for (row, line) in raw.chunks_exact_mut(stride).take(height - top).enumerate() {
                 if is_predicted {
@@ -275,7 +275,7 @@ impl<'a> File<'a> {
         Ok(pixels)
     }
 
-    /// Cada valor está guardado como lo que cambia respecto al punto de su izquierda.
+    /// Each value is stored as what changes with respect to the point on its left.
     fn add_up(&self, line: &mut [u8], layout: &Layout) {
         let channels = layout.channels;
         match layout.depth {
@@ -300,7 +300,7 @@ impl<'a> File<'a> {
     }
 }
 
-/// Deshace lo comprimido. Se esperan, como mucho, `size` bytes.
+/// Undoes the compression. At most `size` bytes are expected.
 fn unpack(data: &[u8], compression: u32, size: usize) -> Result<Vec<u8>> {
     const NONE: u32 = 1;
     const LZW: u32 = 5;
@@ -312,7 +312,7 @@ fn unpack(data: &[u8], compression: u32, size: usize) -> Result<Vec<u8>> {
         LZW => {
             let mut result = Vec::new();
             let mut decoder = weezl::decode::Decoder::with_tiff_size_switch(BitOrder::Msb, 8);
-            // Lo que se haya podido leer vale, aunque acabe mal.
+            // What could be read is valid, even if it ends badly.
             let _ = decoder.into_vec(&mut result).decode_all(data).status;
             result.truncate(size);
             Ok(result)
@@ -348,7 +348,7 @@ fn unpack(data: &[u8], compression: u32, size: usize) -> Result<Vec<u8>> {
     }
 }
 
-/// Cómo están guardados los puntos.
+/// How the points are stored.
 struct Layout {
     width: usize,
     height: usize,
@@ -357,7 +357,7 @@ struct Layout {
     photometric: u32,
     colors: Vec<u32>,
     has_alpha: bool,
-    /// Los colores vienen ya multiplicados por la opacidad.
+    /// The colors come already multiplied by the opacity.
     is_premultiplied: bool,
 }
 
@@ -383,7 +383,7 @@ impl Layout {
         if !is_right || !is_together {
             return None;
         }
-        // Primero todos los rojos, luego los verdes y luego los azules, de 16 bits.
+        // First all the reds, then the greens and then the blues, 16 bits each.
         let values = directory.numbers(COLORS);
         let count = values.len() / 3;
         let part = |at: usize| (values[at] * 255 + 32767) / 65535;

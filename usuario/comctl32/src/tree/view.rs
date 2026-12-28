@@ -1,4 +1,4 @@
-//! Dónde va cada elemento del árbol, cómo se dibuja y qué hacen el ratón y el teclado.
+//! Where each item of the tree goes, how it is drawn and what the mouse and the keyboard do.
 
 use super::{
     Answer, ROOT, Raw, Tree, cause, change_state, contents, described, edit, expand, has_children,
@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 const BAR: i32 = 17;
 const CHECK: i32 = 16;
-/// Entre el botón o la imagen y el nombre.
+/// Between the button or the image and the name.
 const GAP: i32 = 3;
 
 pub mod hit {
@@ -36,12 +36,12 @@ pub mod hit {
     pub const LEFT: u32 = 0x800;
 }
 
-/// Alto de fila con una letra y unas imágenes: siempre par.
+/// Row height with a given font and images: always even.
 pub fn normal_height(font: u64, image_height: i32) -> i32 {
     (line_height(font) + 3).max(image_height) & !1
 }
 
-/// Partes de una fila, en la ventana.
+/// Parts of a row, in the window.
 #[derive(Clone, Copy)]
 struct Row {
     whole: Rect,
@@ -74,7 +74,7 @@ impl Tree {
         level
     }
 
-    /// Vuelve a calcular qué se ve, si ha cambiado algo.
+    /// Recalculates what is visible, if anything has changed.
     pub fn refresh(&mut self) {
         if !self.is_stale {
             return;
@@ -92,7 +92,7 @@ impl Tree {
             };
             node.row = Some(row);
             let (height, first, is_open) = (node.height, node.first, node.state & is::OPEN != 0);
-            // Los que ocupan varias filas están en todas.
+            // Those that take up several rows are in all of them.
             for _ in 0..height {
                 self.rows.push(item);
             }
@@ -100,7 +100,7 @@ impl Tree {
                 item = first;
                 continue;
             }
-            // El siguiente, o el de fuera cuando se acaban los de dentro.
+            // The next one, or the outer one when the inner ones run out.
             while item != 0 {
                 let Some(node) = self.node(item) else {
                     return;
@@ -140,7 +140,7 @@ impl Tree {
     }
 }
 
-/// Lo que mide un nombre.
+/// The size of a name.
 fn width_of(window: u64, item: u64) -> i32 {
     let known = tree(window)
         .and_then(|tree| tree.node(item))
@@ -171,7 +171,7 @@ fn row_of(window: u64, item: u64) -> Option<Row> {
     Some(tree(window)?.row_with(item, row, width, style_of(window)))
 }
 
-/// Sitio de un elemento abierto: la fila entera o solo el nombre.
+/// Position of an expanded item: the whole row or only the name.
 pub fn area(window: u64, item: u64, only_label: bool) -> Option<Rect> {
     let row = row_of(window, item)?;
     Some(if only_label { row.label } else { row.whole })
@@ -182,10 +182,10 @@ pub fn label(window: u64, item: u64) -> Option<Rect> {
     area(window, item, true)
 }
 
-/// Calcula lo que se ve y pone las barras de desplazamiento.
+/// Calculates what is visible and sets the scroll bars.
 pub fn arrange(window: u64) {
     const RANGE_PAGE_POSITION: u32 = 7;
-    /// Con muchos, solo cuentan los que se ven para el ancho.
+    /// With many, only the visible ones count for the width.
     const MANY: usize = 2000;
     let style = style_of(window);
     let Some(found) = tree(window) else {
@@ -215,7 +215,8 @@ pub fn arrange(window: u64) {
             false => rows,
         };
         for item in measured {
-            // Pedir un texto solo para medirlo es caro: los que da el programa, al dibujar.
+            // Requesting a text just to measure it is expensive: those given by the program, when
+            // drawing.
             let is_known = tree(window)
                 .and_then(|tree| tree.node(item))
                 .is_some_and(|node| matches!(node.text, Text::Own(_)));
@@ -279,13 +280,13 @@ pub fn arrange(window: u64) {
             position,
             ..ScrollInfo::default()
         };
-        // SAFETY: el puntero es válido.
+        // SAFETY: the pointer is valid.
         unsafe { SetScrollInfo(window, bar, &info, 1) };
     }
 }
 
-/// Deja un elemento a la vista: abre los que lo contienen y desplaza lo que haga falta.
-/// Dice si ha abierto alguno.
+/// Leaves an item in view: expands those that contain it and scrolls as needed. Says whether it has
+/// expanded any.
 pub fn show(window: u64, item: u64) -> bool {
     let mut parents = Vec::new();
     let mut parent = tree(window)
@@ -329,7 +330,7 @@ pub fn show(window: u64, item: u64) -> bool {
     opened
 }
 
-/// Pone un elemento el primero de los que se ven.
+/// Makes an item the first of the visible ones.
 pub fn show_first(window: u64, item: u64) {
     show(window, item);
     let Some(found) = tree(window) else {
@@ -342,7 +343,7 @@ pub fn show_first(window: u64, item: u64) {
     }
 }
 
-/// El elemento de un punto, y en qué parte.
+/// The item at a point, and in which part.
 pub fn hit_test(window: u64, x: i32, y: i32) -> (u64, u32) {
     arrange(window);
     let area = client(window);
@@ -390,7 +391,7 @@ pub fn hit_test(window: u64, x: i32, y: i32) -> (u64, u32) {
     (item, part)
 }
 
-/// El que se ve justo antes o después de otro.
+/// The visible one just before or after another.
 pub fn neighbour(window: u64, item: u64, step: i32) -> u64 {
     let Some(found) = tree(window) else {
         return 0;
@@ -429,10 +430,10 @@ pub fn shown_count(window: u64) -> i32 {
     tree(window).map_or(0, |tree| tree.rows_shown())
 }
 
-// Ratón y teclado.
+// Mouse and keyboard.
 
 fn take_focus(window: u64) {
-    // SAFETY: es una ventana que existe.
+    // SAFETY: it is a window that exists.
     unsafe {
         if IsWindow(window) != 0 && GetFocus() != window {
             SetFocus(window);
@@ -462,7 +463,8 @@ pub fn left_down(window: u64, l: u64) {
     if notify(window, nm::CLICK) != 0 {
         return;
     }
-    // El clic elige antes de tomar el teclado: sin nada elegido, el árbol elegiría el primero.
+    // The click selects before taking the keyboard: with nothing selected, the tree would select
+    // the first one.
     if on_item && part & (hit::BUTTON | hit::STATE) == 0 {
         select(window, item, cause::MOUSE);
     }
@@ -478,7 +480,7 @@ pub fn left_down(window: u64, l: u64) {
             if was_ready && let Some(found) = tree(window) {
                 const WAIT_MS: u32 = 500;
                 found.waiting = item;
-                // SAFETY: el reloj es de esta ventana.
+                // SAFETY: the timer belongs to this window.
                 unsafe { SetTimer(window, EDIT_TIMER, WAIT_MS, 0) };
             }
         }
@@ -486,7 +488,7 @@ pub fn left_down(window: u64, l: u64) {
     }
 }
 
-/// En algunos árboles basta un clic para abrir un elemento y cerrar los demás.
+/// In some trees one click is enough to expand an item and collapse the others.
 fn single_expand(window: u64, item: u64) {
     if style_of(window) & style::SINGLE_EXPAND == 0 {
         return;
@@ -504,7 +506,7 @@ pub fn timer(window: u64, id: u64) {
     if id != EDIT_TIMER {
         return;
     }
-    // SAFETY: es el reloj de aquí.
+    // SAFETY: it is our timer.
     unsafe { KillTimer(window, EDIT_TIMER) };
     if let Some(found) = tree(window) {
         let item = core::mem::take(&mut found.waiting);
@@ -554,7 +556,7 @@ pub fn right_down(window: u64, l: u64) {
 }
 
 pub fn key_down(window: u64, w: u64) {
-    // `NMTVKEYDOWN`, que va sin huecos.
+    // `NMTVKEYDOWN`, which has no padding.
     #[repr(C)]
     struct Pressed {
         header: Notice,
@@ -671,7 +673,7 @@ pub fn key_down(window: u64, w: u64) {
     arrange(window);
 }
 
-/// Abre un elemento y todo lo que hay dentro.
+/// Expands an item and everything inside it.
 fn open_all(window: u64, item: u64) {
     open(window, item, expand::OPEN, true);
     let children = tree(window).map(|tree| tree.siblings(item));
@@ -682,7 +684,7 @@ fn open_all(window: u64, item: u64) {
     }
 }
 
-/// Busca con las letras que se escriben, entre lo que está abierto.
+/// Searches with the characters that are typed, among what is expanded.
 pub fn typed(window: u64, unit: u16) {
     let Some(found) = tree(window) else {
         return;
@@ -747,7 +749,7 @@ pub fn scroll(window: u64, w: u64, vertical: bool) {
                 mask: TRACK,
                 ..ScrollInfo::default()
             };
-            // SAFETY: el puntero es válido.
+            // SAFETY: the pointer is valid.
             unsafe { GetScrollInfo(window, vertical as i32, &mut info) };
             info.tracked.saturating_mul(unit)
         }
@@ -769,7 +771,7 @@ pub fn wheel(window: u64, w: u64) {
     redraw(window);
 }
 
-/// El elemento que hay bajo el ratón, si el árbol los subraya.
+/// The item under the mouse, if the tree underlines them.
 pub fn mouse_move(window: u64, l: u64) {
     if style_of(window) & style::TRACK == 0 {
         return;
@@ -910,7 +912,7 @@ fn draw_item(window: u64, context: u64, item: u64, row: &Row, asked: u64, back: 
     };
     let is_bold = state & is::BOLD != 0;
     let bold = found.bold;
-    // SAFETY: lo que se guarda se recupera al acabar el elemento.
+    // SAFETY: what is saved is restored when the item is finished.
     let saved = unsafe {
         let saved = SaveDC(context);
         if is_bold {
@@ -948,7 +950,7 @@ fn draw_item(window: u64, context: u64, item: u64, row: &Row, asked: u64, back: 
             focus(context, &label);
         }
     }
-    // SAFETY: es lo que se ha guardado antes.
+    // SAFETY: it is what was saved before.
     unsafe { RestoreDC(context, saved) };
     if reply & answer::AFTER != 0 {
         custom.base.stage = stage::ITEM | stage::AFTER;
@@ -956,7 +958,7 @@ fn draw_item(window: u64, context: u64, item: u64, row: &Row, asked: u64, back: 
     }
 }
 
-/// Las rayas, el botón, la casilla y la imagen.
+/// The lines, the button, the check box and the image.
 fn draw_parts(window: u64, context: u64, item: u64, row: &Row, given: &Answer, state: u32) {
     let style = style_of(window);
     let Some(found) = tree(window) else {
@@ -978,7 +980,7 @@ fn draw_parts(window: u64, context: u64, item: u64, row: &Row, given: &Answer, s
             row.button.bottom,
         );
         if style & style::LINES != 0 {
-            // Que la raya no cruce la flecha.
+            // So that the line does not cross the arrow.
             let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
             let back = color_or(found.back, theme::WINDOW);
             fill(context, &Rect::new(x - 6, y - 6, x + 6, y + 6), back);
@@ -1019,7 +1021,7 @@ fn draw_parts(window: u64, context: u64, item: u64, row: &Row, given: &Answer, s
     }
 }
 
-/// Las rayas que unen un elemento con los de su nivel y con los que lo contienen.
+/// The lines that join an item with those of its level and with those that contain it.
 fn draw_lines(found: &Tree, context: u64, item: u64, row: &Row, style: u32) {
     const LINE: u32 = 0xC8_C8C8;
     let color = color_or(found.line_color, LINE);
@@ -1056,7 +1058,7 @@ fn draw_lines(found: &Tree, context: u64, item: u64, row: &Row, style: u32) {
     }
 }
 
-/// Dónde sale el menú si se pide con el teclado.
+/// Where the menu appears if requested with the keyboard.
 pub fn menu_place(window: u64) -> Point {
     let caret = tree(window).map_or(0, |tree| tree.caret);
     match area(window, caret, true) {
@@ -1065,7 +1067,7 @@ pub fn menu_place(window: u64) -> Point {
     }
 }
 
-/// Cambia el elemento señalado al arrastrar algo encima.
+/// Changes the item highlighted when dragging something over it.
 pub fn point_out(window: u64, item: u64) -> bool {
     let old = tree(window).map_or(0, |tree| tree.drop_target);
     if old != 0 {

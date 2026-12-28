@@ -1,4 +1,4 @@
-//! AES: por bloques sueltos, encadenados o con autenticación.
+//! AES: by separate blocks, chained or with authentication.
 
 use super::{INVALID_PARAMETER, Result, TAG_MISMATCH, bytes};
 use aes::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
@@ -65,13 +65,13 @@ impl Cipher {
     }
 }
 
-/// Una clave, que pueden usar varios hilos a la vez.
+/// A key, which several threads can use at once.
 pub struct Secret {
     bytes: Vec<u8>,
     cipher: Cipher,
     start: Lock<[u8; 16]>,
-    /// Los mensajes que se cifran en varias llamadas, cada uno con el sitio que dio el
-    /// programa para guardar lo que lleva.
+    /// The messages that are encrypted in several calls, each with the place the program gave to
+    /// keep its progress.
     pending: Lock<Vec<(u64, Message)>>,
 }
 
@@ -107,10 +107,10 @@ pub struct Authenticated {
 const CHAINED: u32 = 1;
 const IN_PROGRESS: u32 = 2;
 
-/// Un mensaje autenticado a medias.
+/// An authenticated message in progress.
 struct Message {
     hash: GHash,
-    /// Con el que se cifra la firma, que es el primero.
+    /// The one the tag is encrypted with, which is the first.
     first: [u8; 16],
     counter: u32,
     extra: u64,
@@ -140,7 +140,7 @@ impl Secret {
         Ok(())
     }
 
-    /// Bloques enteros. Deja en `start` con qué seguir.
+    /// Whole blocks. Leaves in `start` what to continue with.
     pub fn blocks(&self, mode: Mode, start: &mut [u8; 16], data: &mut [u8], encrypts: bool) {
         for block in data.as_chunks_mut::<16>().0 {
             match (mode, encrypts) {
@@ -185,7 +185,7 @@ impl Secret {
         }
     }
 
-    /// Cifra o descifra, y hace o comprueba la firma.
+    /// Encrypts or decrypts, and makes or checks the tag.
     pub unsafe fn authenticated(
         &self,
         info: &mut Authenticated,
@@ -209,7 +209,7 @@ impl Secret {
                 self.message(unsafe { bytes(info.nonce, info.nonce_size) })
             }
         };
-        // Todos los trozos menos el último tienen que ser de bloques enteros.
+        // All the chunks except the last have to be made of whole blocks.
         if is_chained && (place == 0 || !data.len().is_multiple_of(16)) {
             return Err(INVALID_PARAMETER);
         }
@@ -249,7 +249,7 @@ impl Secret {
             unsafe { info.tag.copy_from_nonoverlapping(tag.as_ptr(), size) };
             return Ok(());
         }
-        // Se miran todos para tardar lo mismo, falle donde falle.
+        // All of them are looked at so that it takes the same time, wherever it fails.
         let given = unsafe { bytes(info.tag, info.tag_size) };
         let difference = given.iter().zip(&tag).fold(0, |all, (a, b)| all | a ^ b);
         if difference != 0 {

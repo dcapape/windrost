@@ -1,4 +1,4 @@
-//! Archivos con número (`_open`, `_read`…), que es sobre lo que trabajan los flujos.
+//! Files with a number (`_open`, `_read`…), which is what the streams work on.
 
 use crate::errno::{self, EACCES, EBADF, EINVAL, EMFILE, ENOENT};
 use crate::sys::*;
@@ -26,10 +26,10 @@ const ANY_MODE: i32 = O_TEXT | O_BINARY | O_WTEXT | O_U16TEXT | O_U8TEXT;
 const MAXIMUM: usize = 2048;
 const CONTROL_Z: u8 = 0x1A;
 
-/// Cómo se guardan los textos de UTF-16.
+/// How UTF-16 texts are stored.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Encoding {
-    /// Un byte por carácter, según el local.
+    /// One byte per character, according to the locale.
     Local,
     Utf16,
     Utf8,
@@ -42,7 +42,7 @@ pub struct Entry {
     pub append: bool,
     pub device: bool,
     pub encoding: Encoding,
-    /// Byte leído de más al buscar el salto de línea detrás de un retorno.
+    /// Extra byte read when looking for the line feed after a carriage return.
     pending: Option<u8>,
 }
 
@@ -81,14 +81,14 @@ const STANDARD: [u32; 3] = [-10_i32 as u32, -11_i32 as u32, -12_i32 as u32];
 pub fn init() {
     let mut table = TABLE.lock();
     for which in STANDARD {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let handle = unsafe { GetStdHandle(which) };
         let valid = handle != 0 && handle != INVALID_HANDLE;
         table.push(valid.then(|| Entry::new(handle, true)));
     }
 }
 
-/// Datos de un archivo abierto; si no lo está, anota el error.
+/// Data of an open file; if it is not open, records the error.
 pub fn entry(file: i32) -> Option<Entry> {
     let found = usize::try_from(file).ok();
     let found = found.and_then(|file| TABLE.lock().get(file).copied().flatten());
@@ -123,10 +123,10 @@ fn add(entry: Entry) -> i32 {
     index as i32
 }
 
-/// Los tres primeros son también los de Windows.
+/// The first three are also those of Windows.
 fn set_standard(index: usize, handle: u64) {
     if let Some(&which) = STANDARD.get(index) {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         unsafe { SetStdHandle(which, handle) };
     }
 }
@@ -140,10 +140,10 @@ fn check(result: i32) -> i32 {
     }
 }
 
-// --- Abrir y cerrar ---
+// --- Opening and closing ---
 
 fn default_mode() -> i32 {
-    // SAFETY: es un entero que elige el programa.
+    // SAFETY: it is an integer the program chooses.
     unsafe { crate::start::_fmode.get().read_volatile() }
 }
 
@@ -151,7 +151,7 @@ const SHARE_READ: i32 = 1;
 const SHARE_WRITE: i32 = 2;
 const S_IWRITE: i32 = 0x80;
 
-/// `share` es una de las constantes `_SH_`.
+/// `share` is one of the `_SH_` constants.
 pub fn open(path: &[u16], flags: i32, share: i32, permissions: i32) -> i32 {
     const CREATE_NEW: u32 = 1;
     const CREATE_ALWAYS: u32 = 2;
@@ -202,7 +202,7 @@ pub fn open(path: &[u16], flags: i32, share: i32, permissions: i32) -> i32 {
         descriptor: 0,
         inherit: (flags & O_NOINHERIT == 0) as i32,
     };
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
@@ -231,18 +231,18 @@ pub fn open(path: &[u16], flags: i32, share: i32, permissions: i32) -> i32 {
     }
     let file = add(entry);
     if file < 0 {
-        // SAFETY: se acaba de abrir.
+        // SAFETY: it has just been opened.
         unsafe { CloseHandle(handle) };
     }
     file
 }
 
-/// Los archivos de texto Unicode llevan una marca al principio.
+/// Unicode text files carry a mark at the beginning.
 fn detect_mark(entry: &mut Entry, flags: i32) {
     let handle = entry.handle;
     let mut start = [0; 3];
     let mut read = 0;
-    // SAFETY: los búferes son válidos durante las llamadas.
+    // SAFETY: the buffers are valid during the calls.
     unsafe {
         let mut size = 0;
         SetFilePointerEx(handle, 0, &mut size, 2);
@@ -283,7 +283,7 @@ pub extern "C" fn _close(file: i32) -> i32 {
     let Some(entry) = entry(file) else {
         return -1;
     };
-    // Dos números pueden compartir la salida: solo se cierra con el último.
+    // Two numbers can share the output: it is only closed with the last one.
     TABLE.lock()[file as usize] = None;
     if TABLE
         .lock()
@@ -294,13 +294,13 @@ pub extern "C" fn _close(file: i32) -> i32 {
         return 0;
     }
     set_standard(file as usize, 0);
-    // SAFETY: el número ya no lo usa nadie.
+    // SAFETY: nobody uses the number any more.
     check(unsafe { CloseHandle(entry.handle) })
 }
 
 macro_rules! open_family {
     ($unit:ty, $open:ident $sopen:ident $sopen_s:ident $creat:ident) => {
-        /// El tercer argumento solo se mira si se crea el archivo.
+        /// The third argument is only looked at if the file is created.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $open(name: *const $unit, flags: i32, permissions: i32) -> i32 {
             open(&unsafe { path(name) }, flags, 0x40, permissions)
@@ -344,8 +344,8 @@ macro_rules! open_family {
 open_family!(u8, _open _sopen _sopen_s _creat);
 open_family!(u16, _wopen _wsopen _wsopen_s _wcreat);
 
-/// Traduce el modo de `fopen`. El segundo valor dice si se lee, y el tercero si se
-/// escribe.
+/// Translates the `fopen` mode. The second value says whether it is read, and the third whether it
+/// is written.
 pub fn parse_mode(mode: &[u16]) -> Option<(i32, bool, bool)> {
     let mut letters = mode.iter().map(|&c| c as u8 as char).peekable();
     while letters.next_if_eq(&' ').is_some() {}
@@ -423,7 +423,7 @@ pub extern "C" fn _open_osfhandle(handle: u64, flags: i32) -> i32 {
 
 fn duplicate(entry: Entry) -> Option<Entry> {
     let mut handle = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let done = unsafe {
         let process = GetCurrentProcess();
         DuplicateHandle(process, entry.handle, process, &mut handle, 0, 1, 2)
@@ -464,7 +464,7 @@ pub extern "C" fn _dup2(from: i32, to: i32) -> i32 {
     let unused = old.filter(|old| table.iter().flatten().all(|e| e.handle != old.handle));
     drop(table);
     if let Some(old) = unused {
-        // SAFETY: ya no lo usa ningún número.
+        // SAFETY: no number uses it any more.
         unsafe { CloseHandle(old.handle) };
     }
     set_standard(index, copy.handle);
@@ -500,37 +500,37 @@ unsafe extern "system" {
     fn CreatePipe(read: *mut u64, write: *mut u64, security: *const Security, size: u32) -> i32;
 }
 
-// --- Leer y escribir ---
+// --- Reading and writing ---
 
-/// Lee bytes tal cual. Al acabar el archivo, o al cerrarse el otro lado de una
-/// tubería, devuelve cero.
+/// Reads bytes as is. At the end of the file, or when the other end of a pipe is closed, returns
+/// zero.
 pub fn read_raw(entry: Entry, target: &mut [u8]) -> Option<usize> {
     const ERROR_BROKEN_PIPE: u32 = 109;
     let mut read = 0;
     let size = target.len().min(i32::MAX as usize) as u32;
-    // SAFETY: el búfer es válido durante la llamada.
+    // SAFETY: the buffer is valid during the call.
     let done = unsafe { ReadFile(entry.handle, target.as_mut_ptr(), size, &mut read, 0) };
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     if done == 0 && unsafe { GetLastError() } != ERROR_BROKEN_PIPE {
         if errno::from_last() == EACCES {
-            errno::set(EBADF); // abierto solo para escribir
+            errno::set(EBADF); // open for writing only
         }
         return None;
     }
     Some(read as usize)
 }
 
-/// Escribe bytes tal cual, al final si el archivo se abrió para añadir.
+/// Writes bytes as is, at the end if the file was opened for appending.
 pub fn write_raw(entry: Entry, mut data: &[u8]) -> Option<usize> {
     if entry.append {
-        // SAFETY: el puntero nulo es válido.
+        // SAFETY: the null pointer is valid.
         unsafe { SetFilePointerEx(entry.handle, 0, core::ptr::null_mut(), 2) };
     }
     let total = data.len();
     while !data.is_empty() {
         let mut done = 0;
         let size = data.len().min(1 << 30) as u32;
-        // SAFETY: el búfer es válido durante la llamada.
+        // SAFETY: the buffer is valid during the call.
         let result = unsafe { WriteFile(entry.handle, data.as_ptr(), size, &mut done, 0) };
         if result == 0 {
             if errno::from_last() == EACCES {
@@ -547,7 +547,7 @@ pub fn write_raw(entry: Entry, mut data: &[u8]) -> Option<usize> {
     Some(total - data.len())
 }
 
-/// Pone un retorno delante de cada salto de línea.
+/// Puts a carriage return before each line feed.
 pub fn expand_lines<T: Copy + PartialEq + From<u8>>(data: &[T], output: &mut Vec<T>) {
     for &c in data {
         if c == T::from(b'\n') {
@@ -562,7 +562,7 @@ fn units(data: &[u8]) -> Vec<u16> {
     pairs.map(|&pair| u16::from_le_bytes(pair)).collect()
 }
 
-/// Escribe texto UTF-16 en un archivo que no usa el local.
+/// Writes UTF-16 text to a file that does not use the locale.
 pub fn write_unicode(entry: Entry, text: &[u16]) -> bool {
     let mut lines = Vec::with_capacity(text.len());
     if entry.text {
@@ -572,7 +572,7 @@ pub fn write_unicode(entry: Entry, text: &[u16]) -> bool {
     }
     if entry.device && entry.text {
         let (size, mut done) = (lines.len() as u32, 0);
-        // SAFETY: el texto es válido durante la llamada.
+        // SAFETY: the text is valid during the call.
         return unsafe { WriteConsoleW(entry.handle, lines.as_ptr(), size, &mut done, 0) } != 0;
     }
     let bytes: Vec<u8> = if entry.encoding == Encoding::Utf8 {
@@ -636,10 +636,10 @@ pub unsafe extern "C" fn _read(file: i32, target: *mut u8, size: u32) -> i32 {
         let mut byte = target[from];
         from += 1;
         if byte == CONTROL_Z && !entry.device {
-            // Fin del texto, aunque haya más.
+            // End of the text, even if there is more.
             if from < count {
                 let back = from as i64 - 1 - count as i64;
-                // SAFETY: el puntero nulo es válido.
+                // SAFETY: the null pointer is valid.
                 unsafe { SetFilePointerEx(entry.handle, back, core::ptr::null_mut(), 1) };
             }
             break;
@@ -666,7 +666,7 @@ pub unsafe extern "C" fn _read(file: i32, target: *mut u8, size: u32) -> i32 {
     to as i32
 }
 
-// --- Posición y tamaño ---
+// --- Position and size ---
 
 pub fn seek(entry: Entry, distance: i64, origin: i32) -> i64 {
     let mut position = 0;
@@ -674,7 +674,7 @@ pub fn seek(entry: Entry, distance: i64, origin: i32) -> i64 {
         errno::set(EINVAL);
         return -1;
     }
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let done = unsafe { SetFilePointerEx(entry.handle, distance, &mut position, origin as u32) };
     // SAFETY: admite cualquier valor.
     if done == 0 || unsafe { GetFileType(entry.handle) } != FILE_TYPE_DISK {
@@ -749,7 +749,7 @@ pub extern "C" fn _chsize_s(file: i32, size: i64) -> i32 {
     }
     let handle = _get_osfhandle(file);
     _lseeki64(file, size, 0);
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let result = check(unsafe { SetEndOfFile(handle) });
     _lseeki64(file, position, 0);
     if result == 0 {
@@ -770,7 +770,7 @@ pub extern "C" fn _chsize(file: i32, size: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _commit(file: i32) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     entry(file).map_or(-1, |entry| check(unsafe { FlushFileBuffers(entry.handle) }))
 }
 
@@ -779,13 +779,13 @@ pub extern "C" fn _isatty(file: i32) -> i32 {
     entry(file).map_or(0, |entry| (entry.device as i32) << 6)
 }
 
-/// Bloquear partes de un archivo no hace falta con un solo programa a la vez.
+/// Locking parts of a file is not needed with a single program at a time.
 #[unsafe(no_mangle)]
 pub extern "C" fn _locking(file: i32, _mode: i32, _size: i32) -> i32 {
     entry(file).map_or(-1, |_| 0)
 }
 
-// --- Datos de los archivos ---
+// --- File data ---
 
 const S_IFIFO: u16 = 0x1000;
 const S_IFCHR: u16 = 0x2000;
@@ -797,7 +797,7 @@ pub struct Status {
     device: u32,
     mode: u16,
     size: i64,
-    /// Acceso, escritura y creación, en segundos desde 1970.
+    /// Access, write and creation, in seconds since 1970.
     times: [i64; 3],
 }
 
@@ -825,7 +825,7 @@ impl StatusHead {
     }
 }
 
-/// Las cuatro formas de `struct stat`.
+/// The four forms of `struct stat`.
 #[repr(C)]
 pub struct Stat<Size, Time> {
     head: StatusHead,
@@ -852,7 +852,7 @@ fn from_file_time([low, high]: [u32; 2]) -> i64 {
     }
 }
 
-/// Permisos que Windows deduce de los atributos y de la extensión.
+/// Permissions that Windows deduces from the attributes and the extension.
 fn permissions(attributes: u32, path: &[u16]) -> u16 {
     const READ_ONLY: u32 = 1;
     const DIRECTORY: u32 = 0x10;
@@ -883,10 +883,10 @@ fn status_of_path(path: &[u16]) -> Option<Status> {
         errno::set(ENOENT);
         return None;
     }
-    // Una carpeta solo se abre si se pide expresamente.
+    // A folder is only opened if explicitly requested.
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let mut information = FileInformation::default();
-    // SAFETY: la ruta acaba en nulo y el resto de punteros son válidos.
+    // SAFETY: the path ends in a null and the rest of the pointers are valid.
     unsafe {
         let null = core::ptr::null();
         let handle = CreateFileW(path.as_ptr(), 0x80, 7, null, 3, BACKUP_SEMANTICS, 0);
@@ -936,7 +936,7 @@ fn status_of_file(file: i32) -> Option<Status> {
         });
     }
     let mut information = FileInformation::default();
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     if unsafe { GetFileInformationByHandle(entry.handle, &mut information) } == 0 {
         errno::from_last();
         return None;
@@ -1013,7 +1013,7 @@ pub unsafe extern "C" fn _fstati64(file: i32, target: *mut Stat64) -> i32 {
 // --- Nombres ---
 
 fn access(path: &[u16], mode: i32) -> i32 {
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     let attributes = unsafe { GetFileAttributesW(path.as_ptr()) };
     if attributes == u32::MAX {
         return check(0);
@@ -1027,7 +1027,7 @@ fn access(path: &[u16], mode: i32) -> i32 {
 }
 
 fn change_permissions(path: &[u16], mode: i32) -> i32 {
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     unsafe {
         let attributes = GetFileAttributesW(path.as_ptr());
         if attributes == u32::MAX {
@@ -1094,7 +1094,7 @@ pub extern "C" fn _umask(mask: i32) -> i32 {
     core::mem::replace(&mut *UMASK.lock(), mask & 0x180)
 }
 
-/// Cuántos flujos puede haber abiertos: aquí no hay más límite que la memoria.
+/// How many streams can be open: here there is no limit other than memory.
 static MAXIMUM_STREAMS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(512);
 
 #[unsafe(no_mangle)]
@@ -1111,7 +1111,7 @@ pub extern "C" fn _setmaxstdio(new: i32) -> i32 {
     new
 }
 
-/// Lo que hay detrás de todas las formas de abrir. `secure` es si vigila los permisos.
+/// What is behind all the ways of opening. `secure` is whether it watches the permissions.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _wsopen_dispatch(
     path: *const u16,

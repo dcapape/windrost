@@ -1,5 +1,5 @@
-//! Los paquetes de la tienda de Windows. En mi-os no los hay: ningún programa es de uno, y
-//! aquí se dice. Los nombres sí se pueden componer y separar.
+//! Windows store packages. There are none in mi-os: no program belongs to one, and that is what is
+//! said here. Names, however, can be composed and split.
 
 use crate::text::{copy_text, wide};
 use crate::{Bool, error};
@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 
 const NO_PACKAGE: u32 = 15700;
 
-/// Lo que se contesta según lo que se pregunte: que este programa no es de ninguno, o que el
-/// que se nombra no está.
+/// What is answered depending on what is asked: that this program does not belong to any, or that
+/// the one named is not there.
 macro_rules! no_package {
     ($($name:ident = $error:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -53,7 +53,7 @@ pub extern "system" fn LoadPackagedLibrary(_name: *const u16, _reserved: u32) ->
     0
 }
 
-/// No hay ninguno de esa familia.
+/// There is none of that family.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPackagesByPackageFamily(
     _family: *const u16,
@@ -80,8 +80,8 @@ pub unsafe extern "system" fn FindPackagesByPackageFamily(
     0
 }
 
-/// Copia el texto con el convenio de estas funciones: el tamaño, con el nulo, entra y sale
-/// por `size`.
+/// Copies the text with the convention of these functions: the size, including the null, goes in
+/// and out through `size`.
 unsafe fn give(text: &str, target: *mut u16, size: *mut u32) -> u32 {
     let text: Vec<u16> = text.encode_utf16().collect();
     let needed = text.len() as u32 + 1;
@@ -95,20 +95,20 @@ unsafe fn give(text: &str, target: *mut u16, size: *mut u32) -> u32 {
     0
 }
 
-/// Letras, números, puntos y guiones, como en los nombres de los paquetes.
+/// Letters, numbers, dots and hyphens, as in package names.
 fn is_plain(text: &str) -> bool {
     text.bytes()
         .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-')
 }
 
-/// «Nombre_editor».
+/// "Name_publisher".
 fn family_parts(family: &str) -> Option<(&str, &str)> {
     let (name, publisher) = family.split_once('_')?;
     let fits = (3..=50).contains(&name.len()) && publisher.len() == 13;
     (fits && is_plain(name) && is_plain(publisher)).then_some((name, publisher))
 }
 
-/// «Nombre_versión_procesador_recursos_editor».
+/// "Name_version_processor_resources_publisher".
 fn full_parts(full: &str) -> Option<[&str; 5]> {
     let mut parts = full.split('_');
     let found = [(); 5].map(|()| parts.next());
@@ -151,7 +151,7 @@ pub unsafe extern "system" fn PackageFamilyNameFromFullName(
     }
 }
 
-/// Para sacar la familia del nombre del editor hace falta su identificador, que va aparte.
+/// Getting the family from the publisher's name requires its identifier, which goes separately.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PackageFamilyNameFromId(
     id: *const PackageId,
@@ -161,7 +161,7 @@ pub unsafe extern "system" fn PackageFamilyNameFromId(
     if id.is_null() || size.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama. La estructura va empaquetada de cuatro en cuatro.
+    // SAFETY: the caller guarantees it. The structure is packed to four bytes.
     unsafe {
         let id = id.read_unaligned();
         let name = text(id.name);
@@ -177,13 +177,13 @@ pub unsafe extern "system" fn PackageFamilyNameFromId(
     }
 }
 
-/// Los primeros ocho bytes del resumen SHA-256 del nombre, de cinco en cinco bits.
+/// The first eight bytes of the SHA-256 hash of the name, five bits at a time.
 fn publisher_id(publisher: &[u16]) -> String {
     const LETTERS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
     let bytes: Vec<u8> = publisher.iter().flat_map(|c| c.to_le_bytes()).collect();
     let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
     let start = digest.iter().take(8);
-    // Trece grupos de cinco bits: al último le falta uno.
+    // Thirteen groups of five bits: the last one is one bit short.
     let number = start.fold(0u128, |number, &byte| number << 8 | byte as u128) << 1;
     let letter = |at: u32| LETTERS[(number >> (60 - at * 5)) as usize & 31] as char;
     (0..13).map(letter).collect()
@@ -208,7 +208,7 @@ pub unsafe extern "system" fn PackageNameAndPublisherIdFromFamilyName(
     }
 }
 
-/// «Familia!programa».
+/// "Family!program".
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FormatApplicationUserModelId(
     family: *const u16,
@@ -261,12 +261,12 @@ pub unsafe extern "system" fn VerifyPackageFullName(full: *const u16) -> u32 {
     }
 }
 
-/// `PACKAGE_ID`, con los textos detrás.
+/// `PACKAGE_ID`, with the texts behind.
 #[repr(C)]
 pub struct PackageId {
     reserved: u32,
     processor: u32,
-    /// Revisión, compilación, menor y mayor.
+    /// Revision, build, minor and major.
     version: [u16; 4],
     name: *const u16,
     publisher: *const u16,
@@ -281,7 +281,7 @@ pub unsafe extern "system" fn PackageIdFromFullName(
     size: *mut u32,
     target: *mut PackageId,
 ) -> u32 {
-    /// Con todo lo que se sabe del paquete, si está instalado.
+    /// With everything known about the package, if it is installed.
     const FULL: u32 = 0x100;
     let full = unsafe { text(full) };
     let Some([name, version, processor, resource, publisher]) = full_parts(&full) else {
@@ -331,7 +331,7 @@ pub unsafe extern "system" fn PackageIdFromFullName(
     0
 }
 
-/// Cómo trata Windows a un programa: aquí todos son de escritorio.
+/// How Windows treats a program: here they are all desktop programs.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AppPolicyGetWindowingModel(_token: u64, model: *mut u32) -> u32 {
     const CLASSIC_DESKTOP: u32 = 2;
@@ -339,7 +339,8 @@ pub unsafe extern "system" fn AppPolicyGetWindowingModel(_token: u64, model: *mu
     0
 }
 
-/// Si están esas funciones. Son todas las `api-ms-win`, que atiende alguna de las DLL.
+/// Whether those functions are there. They are all the `api-ms-win` ones, handled by one of the
+/// DLLs.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ApiSetQueryApiSetPresence(
     name: *const comun::nt::UnicodeString,

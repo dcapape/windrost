@@ -41,11 +41,11 @@ use comun::nt::{Status, file};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
 
-/// Punto de entrada. Limine salta aquí en modo de 64 bits, con paginación
-/// activa, las interrupciones desactivadas y una pila de al menos 64 KiB.
+/// Entry point. Limine jumps here in 64-bit mode, with paging enabled, interrupts disabled and a
+/// stack of at least 64 KiB.
 #[unsafe(no_mangle)]
 extern "C" fn kmain() -> ! {
-    // SAFETY: es lo primero que se hace.
+    // SAFETY: it is the first thing done.
     unsafe { processor::init() };
     serial::init();
     assert!(
@@ -61,7 +61,7 @@ extern "C" fn kmain() -> ! {
         None => println!("mi-os: sin framebuffer: solo hay salida por el puerto serie"),
     }
 
-    // SAFETY: se ejecuta una sola vez, en este orden y sin interrupciones.
+    // SAFETY: it runs only once, in this order and without interrupts.
     unsafe {
         interrupts::init();
         memory::init();
@@ -79,7 +79,7 @@ extern "C" fn kmain() -> ! {
         scheduler::TICKS_PER_SECOND
     );
     scheduler::init().expect("sin memoria para el planificador");
-    // SAFETY: la IDT está cargada y no hay cerrojos tomados.
+    // SAFETY: the IDT is loaded and no locks are held.
     unsafe { cpu::enable_interrupts() };
 
     time::init();
@@ -97,10 +97,10 @@ extern "C" fn kmain() -> ! {
                     if count > 0 {
                         println!("Archivos del sistema actualizados: {count}");
                     }
-                    // Ya están en el disco. Las pruebas del núcleo sí los vuelven a usar.
+                    // They are already on disk. The kernel tests do use them again.
                     if !limine::command_line().starts_with("prueba=") {
                         for (_, data) in limine::modules() {
-                            // SAFETY: nadie más los mira.
+                            // SAFETY: nobody else looks at them.
                             unsafe { frames::reclaim(data) };
                         }
                     }
@@ -124,7 +124,7 @@ extern "C" fn kmain() -> ! {
     if command.starts_with("prueba=") {
         tests::run(command);
     } else {
-        let programs = command.strip_prefix("ejecutar=");
+        let programs = command.strip_prefix("run=");
         if programs.is_none() && is_installed(DESKTOP) {
             keep_desktop();
         }
@@ -137,26 +137,26 @@ extern "C" fn kmain() -> ! {
             None => {
                 run_programs(DEFAULT_PROGRAMS);
                 println!("Para que al encender se abra un intérprete de comandos, desde Windows:");
-                println!("  cargo xtask gestor instalar brush");
+                println!("  cargo xtask gestor install brush");
                 println!("  cargo xtask run");
             }
         }
-        // Quien espera la línea que sigue puede cortar la corriente al verla.
+        // Whoever waits for the next line may cut the power on seeing it.
         if let Err(error) = fs::flush()
             && error != Status::OBJECT_PATH_NOT_FOUND
         {
             println!("Disco: error {:#x} al guardar", error.0);
         }
-        // `cargo xtask test` espera esta línea para dar el arranque por bueno.
+        // `cargo xtask test` waits for this line to consider the boot successful.
         println!("[ok] programas completados");
     }
     scheduler::exit()
 }
 
 const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
-/// Lo que se abre al encender si no se pide otra cosa. Lo instala `gestor.exe`.
+/// What is opened at power-on if nothing else is requested. `gestor.exe` installs it.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
-/// Y antes que él, el escritorio, que viene con mi-os.
+/// And before it, the desktop, which comes with mi-os.
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 
 fn is_installed(program: &str) -> bool {
@@ -170,10 +170,10 @@ fn is_installed(program: &str) -> bool {
     fs::open(&alloc::format!(r"\??\{program}"), &options).is_ok()
 }
 
-/// Abre el escritorio y lo vuelve a abrir cada vez que se cierra. Para si se cierra nada más
-/// abrirse: ha fallado, y volvería a hacerlo.
+/// Opens the desktop and opens it again each time it closes. It stops if it closes right after
+/// opening: it has failed, and would do so again.
 fn keep_desktop() {
-    /// Diez segundos, en las unidades de `time::uptime`.
+    /// Ten seconds, in the units of `time::uptime`.
     const TOO_SOON: i64 = 10 * 10_000_000;
     loop {
         let start = time::uptime();
@@ -185,8 +185,8 @@ fn keep_desktop() {
     println!("El escritorio se ha cerrado nada más abrirse: se sigue sin él.");
 }
 
-/// Abre un programa interactivo y lo vuelve a abrir cada vez que se sale de él. Para
-/// si se cierra sin haber leído ninguna tecla: ha fallado, y volvería a hacerlo.
+/// Opens an interactive program and opens it again each time it is exited. It stops if it closes
+/// without having read any key: it has failed, and would do so again.
 fn keep_open(program: &str) {
     loop {
         let main = console::Shared::MAIN;
@@ -198,18 +198,18 @@ fn keep_open(program: &str) {
     }
     println!("{program} se ha cerrado sin leer ninguna tecla: no se vuelve a abrir.");
     println!("Apaga y enciende para probar otra vez. Si sigue igual, instálalo de nuevo:");
-    println!("  cargo xtask gestor quitar brush");
-    println!("  cargo xtask gestor instalar brush");
+    println!("  cargo xtask gestor remove brush");
+    println!("  cargo xtask gestor install brush");
     println!("  cargo xtask run");
 }
 
-/// Varios programas se separan con punto y coma.
+/// Several programs are separated with semicolons.
 fn run_programs(programs: &str) {
     programs.split(';').for_each(run_program);
 }
 
-/// Ejecuta una línea de órdenes: la ruta de un programa y sus argumentos. Con
-/// `<nul` al final, el programa no puede leer del teclado.
+/// Runs a command line: the path of a program and its arguments. With `<nul` at the end, the
+/// program cannot read from the keyboard.
 fn run_program(line: &str) {
     println!("> {line}");
     let (line, interactive) = match line.strip_suffix(" <nul") {
@@ -227,9 +227,9 @@ fn run_program(line: &str) {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    // SAFETY: de aquí no se vuelve.
+    // SAFETY: there is no return from here.
     unsafe { console::enter_panic() };
-    // SAFETY: `enter_panic` ha desactivado las interrupciones.
+    // SAFETY: `enter_panic` has disabled interrupts.
     let name = unsafe { scheduler::current_name() };
     println!("\n*** PÁNICO DEL NÚCLEO ***\nHilo: {name}\n{info}");
     cpu::halt()

@@ -1,5 +1,4 @@
-//! Marco de las ventanas: bordes, título, botones, y moverlas y cambiarlas de
-//! tamaño con el ratón.
+//! Window frame: borders, title, buttons, and moving and resizing windows with the mouse.
 
 use crate::graphics::{self, draw_text, fill};
 use crate::message::{DispatchMessageW, GetMessageW, PostQuitMessage, send};
@@ -9,13 +8,13 @@ use crate::paint::{GetWindowDC, ReleaseDC};
 use crate::window::{self, SetWindowPos, ShowWindow, swp, with};
 use crate::{Bool, FALSE, TRUE, icon, menu, scroll};
 
-/// Borde de las ventanas que se pueden cambiar de tamaño.
+/// Border of the windows that can be resized.
 pub const THICK: i32 = 8;
-/// De ese borde, lo que no se ve.
+/// The part of that border that is not visible.
 const HIDDEN: i32 = THICK - 1;
 pub const CAPTION: i32 = 23;
 pub const MENU: i32 = 20;
-/// Cuánto miden las esquinas que cambian el ancho y el alto a la vez.
+/// Size of the corners that change the width and the height at once.
 const CORNER: i32 = 16;
 
 pub const fn margin(style: u32) -> i32 {
@@ -26,7 +25,7 @@ pub const fn margin(style: u32) -> i32 {
     }
 }
 
-/// Ancho del borde, sin el hundido de dentro.
+/// Width of the border, without the sunken inner edge.
 fn border(style: u32, ex_style: u32) -> i32 {
     let edges = ex_style & (ws::EX_STATIC_EDGE | ws::EX_DIALOG_FRAME);
     let mut width = if edges == ws::EX_STATIC_EDGE {
@@ -49,7 +48,7 @@ const fn has_caption(style: u32) -> bool {
     style & ws::CAPTION == ws::CAPTION
 }
 
-/// Lo que el marco añade por la izquierda, arriba, la derecha y abajo.
+/// What the frame adds on the left, top, right and bottom.
 fn insets(style: u32, ex_style: u32, has_menu: bool) -> Rect {
     let border = border(style, ex_style);
     let edge = if ex_style & ws::EX_CLIENT_EDGE != 0 {
@@ -63,7 +62,7 @@ fn insets(style: u32, ex_style: u32, has_menu: bool) -> Rect {
     Rect::new(side, side + caption + menu, side, side)
 }
 
-/// La zona de dibujo que queda dentro del marco. Respuesta a `WM_NCCALCSIZE`.
+/// The client area left inside the frame. Answer to `WM_NCCALCSIZE`.
 pub fn inside(window: u64, frame: &Rect) -> Rect {
     let Some(info) = info(window) else {
         return *frame;
@@ -122,7 +121,7 @@ pub unsafe extern "system" fn AdjustWindowRectExForDpi(
     unsafe { AdjustWindowRectEx(area, style, has_menu, ex_style) }
 }
 
-/// Botones del título, respecto a la esquina de la ventana, y si se pueden usar.
+/// Title buttons, relative to the corner of the window, and whether they can be used.
 fn buttons(info: &WindowInfo) -> [Option<(i32, Rect, bool)>; 3] {
     let style = info.style;
     if !has_caption(style) || style & ws::SYSTEM_MENU == 0 {
@@ -147,7 +146,7 @@ fn buttons(info: &WindowInfo) -> [Option<(i32, Rect, bool)>; 3] {
     ]
 }
 
-/// Sobre qué parte de la ventana está un punto de la pantalla.
+/// Which part of the window a screen point is over.
 pub fn hit_test(window: u64, x: i32, y: i32) -> i32 {
     let Some(info) = info(window) else {
         return hit::NOWHERE;
@@ -162,7 +161,7 @@ pub fn hit_test(window: u64, x: i32, y: i32) -> i32 {
     let (width, height) = (info.frame.width(), info.frame.height());
     let border = border(info.style, info.ex_style);
     if info.style & ws::THICK_FRAME != 0 && info.style & ws::MAXIMIZED == 0 {
-        // En el borde de arriba caben los botones: queda más estrecho.
+        // The buttons fit in the top border: it becomes narrower.
         let top = if has_caption(info.style) { 5 } else { border };
         let near = |at: i32, size: i32, thick: i32, reach: i32| {
             (
@@ -229,7 +228,7 @@ fn draw_button(context: u64, button: (i32, Rect, bool), info: &WindowInfo, activ
     draw_symbol(context, zone, &area, maximized, color);
 }
 
-/// El dibujo de un botón del título, sin el fondo.
+/// The drawing of a title button, without the background.
 fn draw_symbol(context: u64, zone: i32, area: &Rect, maximized: bool, color: u32) {
     let (x, y) = (
         (area.left + area.right) / 2 - 5,
@@ -262,7 +261,7 @@ fn draw_symbol(context: u64, zone: i32, area: &Rect, maximized: bool, color: u32
     }
 }
 
-/// Un botón del título suelto, para `DrawFrameControl`.
+/// A title button on its own, for `DrawFrameControl`.
 pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
     const KIND: u32 = 0xF;
     const INACTIVE: u32 = 0x100;
@@ -275,7 +274,7 @@ pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
         1 => (hit::MINIMIZE, false),
         2 => (hit::MAXIMIZE, false),
         3 => (hit::MAXIMIZE, true),
-        // El de la ayuda.
+        // The help one.
         _ => (hit::CAPTION, false),
     };
     let is_close = zone == hit::CLOSE;
@@ -295,7 +294,7 @@ pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
         draw_symbol(context, zone, area, maximized, ink);
         return;
     }
-    // SAFETY: el contexto es del programa, y se deja como estaba.
+    // SAFETY: the context belongs to the program, and it is left as it was.
     unsafe {
         let old = SetTextColor(context, ink);
         let mode = SetBkMode(context, 1);
@@ -306,7 +305,7 @@ pub fn draw_loose_button(context: u64, area: &Rect, state: u32) {
     }
 }
 
-/// Pinta el marco. `pressed` es el botón que se está pulsando.
+/// Paints the frame. `pressed` is the button being pressed.
 fn paint(window: u64, pressed: i32) {
     let Some(info) = info(window) else {
         return;
@@ -320,17 +319,17 @@ fn paint(window: u64, pressed: i32) {
         return;
     }
     let context = GetWindowDC(window);
-    // La zona de dibujo es del programa, aunque se quede con la parte del título.
+    // The client area belongs to the program, even if it takes over the title part.
     let own = info.client.offset(-info.frame.left, -info.frame.top);
-    // SAFETY: solo cambia el recorte.
+    // SAFETY: it only changes the clipping.
     unsafe { ExcludeClipRect(context, own.left, own.top, own.right, own.bottom) };
     let whole = Rect::sized(0, 0, info.frame.width(), info.frame.height());
-    // Con las barras de desplazamiento, que van dentro del borde.
+    // With the scroll bars, which go inside the border.
     let client = scroll::with_bars(&info).offset(-info.frame.left, -info.frame.top);
     let border = border(info.style, info.ex_style);
     let bar = menu::bar_of(window);
     let is_child = info.parent != 0;
-    // El marco, alrededor de la zona de dibujo.
+    // The frame, around the client area.
     let title = has_caption(info.style);
     let back = match title || info.style & ws::THICK_FRAME != 0 {
         true => color::TITLE,
@@ -364,7 +363,7 @@ fn paint(window: u64, pressed: i32) {
         let inner = Rect::new(edge.left + 1, edge.top + 1, edge.right - 1, edge.bottom - 1);
         graphics::frame(context, &inner, 0x69_6969);
     }
-    // Con `WM_NCCALCSIZE`, un programa puede quitar la barra y dibujar ahí.
+    // With `WM_NCCALCSIZE`, a program can remove the bar and draw there.
     if title && client.top > 0 {
         let maximized = info.style & ws::MAXIMIZED != 0;
         let top = if maximized { border } else { 1 };
@@ -413,8 +412,8 @@ fn paint(window: u64, pressed: i32) {
     ReleaseDC(window, context);
 }
 
-/// El de los cuadros de texto y las listas: una línea que dice si tiene el teclado,
-/// si está el ratón encima y si se puede usar.
+/// The one of text boxes and lists: a line that tells whether it has the keyboard, whether the
+/// mouse is over it and whether it can be used.
 fn paint_flat(window: u64, info: &WindowInfo) {
     let context = GetWindowDC(window);
     let whole = Rect::sized(0, 0, info.frame.width(), info.frame.height());
@@ -442,7 +441,7 @@ fn paint_flat(window: u64, info: &WindowInfo) {
     ReleaseDC(window, context);
 }
 
-/// El ratón pasa por una zona de la ventana.
+/// The mouse passes over an area of the window.
 pub fn hover(window: u64, zone: i32, x: i32, y: i32) {
     if with(window, |window| {
         window.flat && !core::mem::replace(&mut window.hot, true)
@@ -454,7 +453,7 @@ pub fn hover(window: u64, zone: i32, x: i32, y: i32) {
     scroll::hover(window, zone, x, y);
 }
 
-/// El ratón se ha ido de la ventana. Devuelve si el programa quería saberlo.
+/// The mouse has left the window. Returns whether the program wanted to know.
 pub fn leave(window: u64, keep: bool) -> bool {
     if with(window, |window| core::mem::take(&mut window.hot)) == Some(true) {
         refresh(window);
@@ -467,7 +466,7 @@ pub fn leave(window: u64, keep: bool) -> bool {
     .unwrap_or(false)
 }
 
-/// Dónde está la barra del menú en la pantalla.
+/// Where the menu bar is on the screen.
 pub fn bar_area(window: u64) -> Option<Rect> {
     menu::bar_of(window)?;
     let info = info(window)?;
@@ -485,14 +484,14 @@ pub fn draw(window: u64) {
     paint(window, 0);
 }
 
-/// Vuelve a pintar el marco de una ventana visible.
+/// Repaints the frame of a visible window.
 pub fn refresh(window: u64) {
     if info(window).is_some_and(|info| info.visible != 0) {
         send(window, wm::NC_PAINT, 1, 0);
     }
 }
 
-/// Órdenes de `WM_SYSCOMMAND`.
+/// `WM_SYSCOMMAND` commands.
 pub mod command {
     pub const SIZE: u64 = 0xF000;
     pub const MOVE: u64 = 0xF010;
@@ -506,7 +505,7 @@ pub mod command {
     pub const RESTORE: u64 = 0xF120;
 }
 
-/// Se ha pulsado el ratón en el marco.
+/// The mouse has been pressed on the frame.
 pub fn mouse_down(window: u64, zone: i32, at: u64) {
     match zone {
         hit::CAPTION => {
@@ -549,11 +548,11 @@ pub fn double_click(window: u64, zone: i32, at: u64) {
     }
 }
 
-/// Temporizador que atiende `drag`, con un número que no usará ningún programa.
+/// Timer that serves `drag`, with a number that no program will use.
 pub const DRAG_TIMER: u64 = 0x6D69_6F73;
 
-/// Recoge mensajes mientras se arrastra algo. `action` recibe los del ratón, los del
-/// teclado y los de `DRAG_TIMER`, y dice si se sigue.
+/// Retrieves messages while something is being dragged. `action` receives those of the mouse, those
+/// of the keyboard and those of `DRAG_TIMER`, and says whether to go on.
 pub fn drag(window: u64, mut action: impl FnMut(&Message) -> bool) {
     SetCapture(window);
     loop {
@@ -613,7 +612,7 @@ fn press_button(window: u64, zone: i32, at: u64) {
     }
 }
 
-/// Mueve la ventana, o el lado `side`, con el ratón o las flechas.
+/// Moves the window, or its side `side`, with the mouse or the arrow keys.
 pub fn move_size(window: u64, side: u64, by_mouse: bool) {
     const ESCAPE: u64 = 0x1B;
     const RETURN: u64 = 0x0D;
@@ -662,7 +661,7 @@ pub fn move_size(window: u64, side: u64, by_mouse: bool) {
             _ => return true,
         }
         if maximized {
-            // Al arrastrarla recupera su tamaño, bajo el puntero.
+            // When dragged it recovers its size, under the pointer.
             maximized = false;
             let normal = with(window, |window| window.normal).unwrap_or(original);
             let (from, width) = (original, normal.width());
@@ -672,7 +671,7 @@ pub fn move_size(window: u64, side: u64, by_mouse: bool) {
             ShowWindow(window, 9);
         }
         let mut area = original;
-        // 1 izquierda, 2 derecha, 3 arriba y 6 abajo; las esquinas las suman.
+        // 1 left, 2 right, 3 top and 6 bottom; the corners add them up.
         let (horizontal, vertical) = match side {
             0 => (0, 0),
             side => ([0, 1, 2][side as usize % 3], side as i32 / 3),
@@ -701,7 +700,7 @@ pub fn move_size(window: u64, side: u64, by_mouse: bool) {
             let flags = swp::NO_ORDER | swp::NO_ACTIVATE;
             let (width, height) = (area.width(), area.height());
             SetWindowPos(window, 0, area.left, area.top, width, height, flags);
-            // Que se vea mientras se arrastra.
+            // So that it is seen while dragging.
             crate::paint::UpdateWindow(window);
         }
         !(message.message == wm::KEY_DOWN && message.wparam == ESCAPE)

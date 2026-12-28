@@ -1,6 +1,6 @@
-//! Una `dxgi.dll` que dice que no hay tarjetas para Direct3D. Va al lado de los programas que
-//! solo quieren saber cuáles hay, como el administrador de tareas. Los demás usan la de DXVK,
-//! que para contestar carga lavapipe, y son 60 MB de memoria.
+//! A `dxgi.dll` that says there are no adapters for Direct3D. It goes next to the programs that
+//! only want to know which ones there are, such as the task manager. The others use the one from
+//! DXVK, which loads lavapipe in order to answer, and that is 60 MB of memory.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -29,7 +29,7 @@ pub unsafe extern "system" fn CreateDXGIFactory2(
     unsafe { CreateDXGIFactory1(interface, factory) }
 }
 
-/// No hay tarjeta que se pueda quitar.
+/// There is no adapter that can be removed.
 #[unsafe(no_mangle)]
 pub extern "system" fn DXGIDeclareAdapterRemovalSupport() -> u32 {
     0

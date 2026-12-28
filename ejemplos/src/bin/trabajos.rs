@@ -1,5 +1,5 @@
-//! Trabajos (`CreateJobObject`): límites, avisos, trabajos dentro de otros y cuentas. Se
-//! ejecuta a sí mismo como programa hijo, y puede compararse con Windows.
+//! Jobs (`CreateJobObject`): limits, notifications, jobs inside others and accounting. It runs
+//! itself as a child program, and can be compared with Windows.
 
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
@@ -98,7 +98,7 @@ const BASIC_LIMIT: u32 = 2;
 const EXTENDED_LIMIT: u32 = 9;
 const BREAKAWAY: u32 = 0x0100_0000;
 
-/// Bien, o por qué no.
+/// Fine, or why not.
 fn outcome(result: i32) -> String {
     match result {
         0 => format!("error {}", unsafe { GetLastError() }),
@@ -145,7 +145,7 @@ impl Job {
         is_inside(child.as_raw_handle() as u64, self.0)
     }
 
-    /// Los que ha tenido, los que tiene y los que han acabado por pasarse.
+    /// Those it has had, those it has and those that have ended for exceeding a limit.
     fn counts(&self) -> (u32, u32, u32) {
         let all: Accounting = self.get(8).unwrap();
         (all.total, all.active, all.terminated)
@@ -178,9 +178,9 @@ fn own(arguments: &[&str]) -> Command {
     command
 }
 
-/// Uno que espera a que se le cierre la entrada.
+/// One that waits for its input to be closed.
 fn waiting() -> Child {
-    own(&["espera"]).stdout(Stdio::null()).spawn().unwrap()
+    own(&["wait"]).stdout(Stdio::null()).spawn().unwrap()
 }
 
 fn code(mut child: Child) -> String {
@@ -197,7 +197,7 @@ fn code(mut child: Child) -> String {
     }
 }
 
-/// Los avisos que hay, y si son de alguno de esos procesos.
+/// The notifications there are, and whether they are from any of those processes.
 fn messages(port: Handle, children: &[u32]) {
     loop {
         let (mut message, mut key, mut value) = (0, 0, 0);
@@ -312,8 +312,8 @@ fn notices() {
     println!("{}", code(first));
     messages(port, &ids);
 
-    // Un fallo, y un hijo de un hijo.
-    let crash = own(&["falla"])
+    // A failure, and a child of a child.
+    let crash = own(&["fail"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -324,7 +324,7 @@ fn notices() {
     drop(crash.stdin.take());
     println!("{}", code(crash));
     messages(port, &ids);
-    let mut parent = own(&["abre", "0"]).spawn().unwrap();
+    let mut parent = own(&["open", "0"]).spawn().unwrap();
     println!("{}", job.limit(ACTIVE, |limits| limits.basic.active = 1));
     println!("{}", job.add(&parent));
     let ids = [parent.id()];
@@ -380,7 +380,7 @@ fn limits() {
             false => limits.process_memory = 64 << 20,
         };
         println!("{}", job.limit(flag, set));
-        let mut child = own(&["memoria"]).spawn().unwrap();
+        let mut child = own(&["memory"]).spawn().unwrap();
         println!("{}", job.add(&child));
         let ids = [child.id()];
         drop(child.stdin.take());
@@ -407,7 +407,7 @@ fn limits() {
             limits.basic.job_time = 3_000_000;
         };
         println!("{}", job.limit(flag, set));
-        let child = own(&["gasta"]).spawn().unwrap();
+        let child = own(&["spend"]).spawn().unwrap();
         println!("{}", job.add(&child));
         let ids = [child.id()];
         println!("{}", code(child));
@@ -417,11 +417,11 @@ fn limits() {
         println!("activo: {}", unsafe { WaitForSingleObject(job.0, 0) });
     }
 
-    // Un cuarto de una CPU.
+    // A quarter of a CPU.
     let job = Job::new();
     let cores = std::thread::available_parallelism().unwrap().get() as u32;
     println!("{}", job.set(15, &[5u32, 10_000 / cores / 4]));
-    let child = own(&["gasta"]).spawn().unwrap();
+    let child = own(&["spend"]).spawn().unwrap();
     println!("{}", job.add(&child));
     std::thread::sleep(Duration::from_secs(1));
     let before: Accounting = job.get(8).unwrap();
@@ -444,7 +444,7 @@ fn nested() {
     let (one, two) = (waiting(), waiting());
     println!("{} {}", outer.add(&one), inner.add(&one));
     println!("{} {}", outer.has(&one), inner.has(&one));
-    // El de dentro ya tiene al de fuera.
+    // The inner one already has the outer one.
     println!(
         "{} {} {}",
         inner.add(&two),
@@ -472,7 +472,7 @@ fn nested() {
         for leave in ["0", "1"] {
             let job = Job::new();
             let _ = job.limit(flags, |_| {});
-            let mut child = own(&["abre", leave]).spawn().unwrap();
+            let mut child = own(&["open", leave]).spawn().unwrap();
             println!("con {flags:#x} y {leave}: {}", job.add(&child));
             drop(child.stdin.take());
             println!("{} {:?}", code(child), job.counts());
@@ -494,23 +494,23 @@ fn main() {
             limits();
             nested();
         }
-        ["espera"] => {
+        ["wait"] => {
             wait_for_input();
             std::process::exit(7);
         }
-        ["gasta"] => {
+        ["spend"] => {
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(10) {
-                // Entre medias, cuentas: mirar la hora no es tiempo del programa.
+                // In between, calculations: looking at the time does not count as program time.
                 (0..10_000_000_u32).for_each(|one| _ = std::hint::black_box(one));
             }
         }
-        ["falla"] => {
+        ["fail"] => {
             wait_for_input();
-            // Como si hubiera tocado memoria ajena.
+            // As if it had touched memory that is not its own.
             std::process::exit(0xC000_0005_u32 as i32);
         }
-        ["memoria"] => {
+        ["memory"] => {
             wait_for_input();
             let mut count = 0;
             unsafe {
@@ -520,10 +520,10 @@ fn main() {
                 println!("  caben {count}: error {}", GetLastError());
             }
         }
-        ["abre", leave] => {
+        ["open", leave] => {
             wait_for_input();
             let flags = if *leave == "1" { BREAKAWAY } else { 0 };
-            match own(&["espera"]).creation_flags(flags).spawn() {
+            match own(&["wait"]).creation_flags(flags).spawn() {
                 Ok(mut child) => {
                     drop(child.stdin.take());
                     println!("  {}", code(child));

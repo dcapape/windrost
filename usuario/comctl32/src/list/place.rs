@@ -1,4 +1,4 @@
-//! Dónde va cada elemento de la lista, y las barras de desplazamiento.
+//! Where each item of the list goes, and the scroll bars.
 
 use super::groups::Grid;
 use super::{List, extended, list, style, text_of, view};
@@ -7,15 +7,15 @@ use crate::draw::{line_height, measure, measuring};
 use crate::images::size_of_images;
 use crate::native::*;
 
-/// Lo que mide una barra de desplazamiento.
+/// The size of a scroll bar.
 const BAR: i32 = 17;
-/// Ancho de la casilla que va delante de cada elemento.
+/// Width of the check box in front of each item.
 const CHECK: i32 = 16;
-/// Lo que se añade a los iconos para separarlos.
+/// What is added to the icons to separate them.
 const ICON_GAP: i32 = 61;
-/// Letras que caben junto a un icono pequeño.
+/// Characters that fit next to a small icon.
 const SMALL_LETTERS: i32 = 16;
-/// Ancho de las casillas sin iconos.
+/// Width of the cells without icons.
 const NO_ICONS: i32 = 96;
 
 const HORIZONTAL: i32 = 0;
@@ -23,33 +23,33 @@ const VERTICAL: i32 = 1;
 
 #[derive(Default)]
 pub struct Place {
-    /// Interior sin las barras.
+    /// Interior without the bars.
     pub width: i32,
     pub height: i32,
-    /// Donde acaba la cabecera.
+    /// Where the header ends.
     pub top: i32,
-    /// Alto de una fila.
+    /// Height of a row.
     pub row: i32,
     pub line: i32,
     pub state_width: i32,
-    /// Tamaño de las imágenes pequeñas, si las hay, y de las normales.
+    /// Size of the small images, if there are any, and of the normal ones.
     pub small: Point,
     pub big: Point,
-    /// Casillas de las vistas que no son de detalles.
+    /// Cells of the views that are not details.
     pub cell: Point,
     pub columns: i32,
     pub rows: i32,
     pub list_width: Option<i32>,
-    /// Todo lo que ocupa.
+    /// Everything it takes up.
     content: Point,
 }
 
-/// Partes de un elemento.
+/// Parts of an item.
 pub struct Parts {
     pub bounds: Rect,
     pub icon: Rect,
     pub label: Rect,
-    /// El nombre sin lo que le sobra a la columna.
+    /// The name without the part that overflows the column.
     pub text: Rect,
 }
 
@@ -60,7 +60,7 @@ impl List {
         Point { x, y }
     }
 
-    /// Calcula las medidas y pone la cabecera y las barras en su sitio.
+    /// Calculates the measurements and puts the header and the bars in place.
     pub fn arrange(&mut self, window: u64) {
         let style = style_of(window);
         let inner = client(window);
@@ -124,7 +124,7 @@ impl List {
         let (mut columns, mut rows) = (1, 1);
         let mut content = Point::default();
         let mut layout = None;
-        // Una barra quita sitio, y con eso puede hacer falta la otra.
+        // One bar takes up space, and that can make the other necessary.
         for _ in 0..3 {
             let free = Point {
                 x: whole - if needs_y { BAR } else { 0 },
@@ -204,7 +204,7 @@ impl List {
         let place = &self.place;
         let (step_x, step_y) = self.steps();
         let vertical = match self.view {
-            // En filas, como las cuentan los programas.
+            // In rows, as programs count them.
             view::REPORT if self.layout.is_none() => {
                 (self.count(), place.rows, self.scroll.y / step_y)
             }
@@ -234,12 +234,12 @@ impl List {
                 position,
                 ..ScrollInfo::default()
             };
-            // SAFETY: el puntero es válido.
+            // SAFETY: the pointer is valid.
             unsafe { SetScrollInfo(window, bar, &info, 1) };
         }
     }
 
-    /// De cuánto en cuánto se desplaza en cada dirección.
+    /// The scroll step in each direction.
     pub fn steps(&self) -> (i32, i32) {
         let place = &self.place;
         match self.view {
@@ -272,7 +272,7 @@ impl List {
         }
     }
 
-    /// Esquina de la casilla de un elemento, sin contar lo desplazado.
+    /// Corner of the cell of an item, not counting the scroll.
     pub fn cell_at(&self, at: i32) -> Point {
         let place = &self.place;
         if self.layout.is_some() {
@@ -304,7 +304,7 @@ impl List {
         indent * self.place.small.x
     }
 
-    /// Partes de un elemento, en la ventana. Mide el nombre, y para eso puede pedirlo.
+    /// Parts of an item, in the window. Measures the name, and may have to request it for that.
     pub fn parts(&self, window: u64, at: i32) -> Option<Parts> {
         if !self.has(at) {
             return None;
@@ -394,13 +394,13 @@ impl List {
         }
     }
 
-    /// Renglones de un nombre debajo de un icono: dos como mucho.
+    /// Lines of a name below an icon: two at most.
     fn lines(&self, text: &[u16], width: i32) -> i32 {
         use crate::draw::format;
         let mut area = Rect::sized(0, 0, width, 0);
         let options = format::MEASURE | format::WRAP | format::NO_PREFIX;
         measuring(self.font, |context| {
-            // SAFETY: la longitud es la del texto.
+            // SAFETY: the length is that of the text.
             unsafe {
                 DrawTextW(
                     context,
@@ -416,7 +416,7 @@ impl List {
 
     pub fn bounds(&self, window: u64, at: i32) -> Option<Rect> {
         if self.view == view::REPORT {
-            // Sin medir el nombre, que no hace falta.
+            // Without measuring the name, which is not needed.
             return self
                 .has(at)
                 .then(|| self.parts_with(window, at, 0, &[]).bounds);
@@ -428,7 +428,7 @@ impl List {
         Some(self.parts(window, at)?.text)
     }
 
-    /// Una casilla de los detalles.
+    /// A cell of the details.
     pub fn cell_area(&self, at: i32, column: usize) -> Rect {
         let y = self.cell_at(at).y - self.scroll.y;
         match self.columns.get(column) {
@@ -440,7 +440,7 @@ impl List {
         }
     }
 
-    /// Los que se ven, aunque sea en parte: el primero y el que va detrás del último.
+    /// Those that are visible, even partly: the first and the one after the last.
     pub fn visible(&self) -> (i32, i32) {
         let place = &self.place;
         let count = self.count();
@@ -490,7 +490,7 @@ impl List {
         }
     }
 
-    /// Lo que hay que desplazar para que se vea un elemento.
+    /// How much to scroll for an item to be visible.
     pub fn scroll_to_show(&self, window: u64, at: i32, partial: bool) -> Point {
         let place = &self.place;
         let mut new = self.scroll;
@@ -509,13 +509,13 @@ impl List {
                 let Some(area) = self.bounds(window, at) else {
                     return new;
                 };
-                // Plegado no se puede enseñar.
+                // Collapsed, it cannot be shown.
                 if self.layout.is_some() && self.position(at) < 0 {
                     return new;
                 }
                 if area.top < place.top {
                     new.y += area.top - place.top;
-                    // Con el primero de todos sale también su título.
+                    // With the very first one, its title appears too.
                     if self.layout.is_some() && self.position(at) == 0 {
                         new.y = 0;
                     }
@@ -536,7 +536,7 @@ impl List {
         self.clamped_scroll(new)
     }
 
-    /// El elemento al que se va con una flecha.
+    /// The item an arrow key goes to.
     pub fn neighbour(&self, at: i32, direction: u64) -> i32 {
         if self.layout.is_some() {
             return self.neighbour_in_groups(at, direction);
@@ -560,7 +560,7 @@ impl List {
         if next >= 0 && next < count { next } else { at }
     }
 
-    /// Sitio para un arrastre o para `LVM_APPROXIMATEVIEWRECT`.
+    /// Space for a drag or for `LVM_APPROXIMATEVIEWRECT`.
     pub fn needed(&self, count: i32) -> Point {
         let place = &self.place;
         match self.view {

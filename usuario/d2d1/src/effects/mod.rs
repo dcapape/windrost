@@ -1,7 +1,7 @@
-//! Lo que hacen los efectos de serie. Cada uno dice lo que ocupa y calcula el trozo que se le
-//! pida, pidiendo a su vez lo que le haga falta a lo que le entra.
+//! What the built-in effects do. Each one says what it takes up and computes the piece it is asked
+//! for, in turn asking its inputs for whatever it needs.
 //!
-//! Aquí dentro todo va en píxeles, y las imágenes no hacen caso de sus puntos por pulgada.
+//! In here everything is in pixels, and images ignore their dots per inch.
 
 mod blur;
 mod color;
@@ -24,12 +24,12 @@ use alloc::vec::Vec;
 pub use source::histogram_of;
 pub use table::ALL;
 
-/// Con qué empieza una propiedad.
+/// What a property starts with.
 pub enum Start {
     One(u32),
     Whole(&'static [u32]),
     Parts(&'static [f32]),
-    /// Un objeto que aún no hay.
+    /// An object that is not there yet.
     Nothing,
 }
 
@@ -37,12 +37,12 @@ pub struct Property {
     pub name: &'static str,
     pub kind: u32,
     pub start: Start,
-    /// Entre qué números se elige.
+    /// Which numbers can be chosen from.
     pub choices: core::ops::RangeInclusive<u32>,
 }
 
 impl Property {
-    /// Si vale lo que da el programa.
+    /// Whether what the program gives is valid.
     pub fn check(&self, bytes: &[u8]) -> Result<(), i32> {
         let is_right = match self.start {
             Start::Nothing => bytes.len() == 8,
@@ -77,10 +77,10 @@ fn floats(bytes: &[u8]) -> impl Iterator<Item = f32> {
     parts.iter().map(|part| f32::from_le_bytes(*part))
 }
 
-/// Lo que hace un efecto con un color.
+/// What an effect does to a color.
 type Shade<'a> = Box<dyn Fn(Pixel) -> Pixel + 'a>;
 
-/// Lo que va a hacer un efecto: lo que ocupa y cómo se calcula un trozo.
+/// What an effect is going to do: what it takes up and how a piece is computed.
 pub struct Plan<'a> {
     pub bounds: Rect,
     pub render: Box<dyn Fn(Cells) -> Result<Picture, i32> + 'a>,
@@ -100,7 +100,7 @@ impl<'a> Plan<'a> {
 }
 
 pub enum Work {
-    /// Cambia cada color sin mirar los de al lado.
+    /// Changes each color without looking at the neighboring ones.
     Color(for<'a> fn(&'a Call) -> Shade<'a>),
     Area(for<'a> fn(&'a Call) -> Result<Plan<'a>, i32>),
 }
@@ -120,7 +120,7 @@ pub fn find(id: u128) -> Option<&'static Description> {
     ALL.iter().find(|what| what.id == id)
 }
 
-/// Un efecto a punto de calcularse, con lo que vale todo en ese momento.
+/// An effect about to be computed, with the values of everything at that moment.
 pub struct Call<'a> {
     pub scene: Scene,
     pub values: &'a [Value],
@@ -136,7 +136,7 @@ impl Call<'_> {
                 let shade = make(self);
                 Ok(Plan::new(self.area(0)?, move |cells| {
                     let mut picture = self.pixels(0, cells)?;
-                    // Fuera de lo que entra no hay nada que cambiar.
+                    // Outside the input there is nothing to change.
                     let inside = crate::image::outer(&self.area(0)?);
                     let area = picture.area;
                     let places = (area.top..area.bottom)
@@ -157,26 +157,26 @@ impl Call<'_> {
         if object == 0 {
             return Err(BAD_GRAPH);
         }
-        // SAFETY: solo se guardan imágenes, y siguen vivas mientras las tenga el efecto.
+        // SAFETY: only images are stored, and they stay alive while the effect has them.
         unsafe { Image::of(object) }.ok_or(BAD_GRAPH)
     }
 
-    /// Lo que ocupa lo que entra por un sitio, en unidades.
+    /// What one input takes up, in units.
     pub fn input_bounds(&self, index: usize) -> Result<Rect, i32> {
         self.input(index)?.bounds(&self.scene)
     }
 
-    /// Lo mismo, en píxeles.
+    /// The same, in pixels.
     fn area(&self, index: usize) -> Result<Rect, i32> {
         Ok(in_cells(&self.input_bounds(index)?, &self.scene))
     }
 
-    /// Un trozo de lo que entra.
+    /// A piece of the input.
     fn pixels(&self, index: usize, cells: Cells) -> Result<Picture, i32> {
         self.input(index)?.render(cells, &self.scene)
     }
 
-    // --- Lo que vale cada propiedad ---
+    // --- The value of each property ---
 
     fn bytes(&self, index: usize) -> &[u8] {
         match self.values.get(index) {
@@ -213,7 +213,7 @@ impl Call<'_> {
         self.some::<1>(index)[0]
     }
 
-    /// Una medida, en píxeles.
+    /// A measurement, in pixels.
     fn length(&self, index: usize) -> [f32; 2] {
         let value = self.float(index).max(0.0);
         self.scene.scale.map(|scale| value * scale)
@@ -236,7 +236,7 @@ impl Call<'_> {
     }
 }
 
-/// Un color sin multiplicar por su opacidad.
+/// A color not multiplied by its opacity.
 fn straight([red, green, blue, alpha]: Pixel) -> Pixel {
     if alpha <= 0.0 {
         return [0.0, 0.0, 0.0, 0.0];
@@ -252,7 +252,7 @@ fn unit(value: f32) -> f32 {
     value.clamp(0.0, 1.0)
 }
 
-/// Lo clara que es una luz, con los pesos de siempre.
+/// How light a light is, with the usual weights.
 fn gray(&[red, green, blue, _]: &Pixel) -> f32 {
     0.299 * red + 0.587 * green + 0.114 * blue
 }
@@ -261,18 +261,18 @@ fn rounded(value: f32) -> f32 {
     libm::floorf(value + 0.5)
 }
 
-/// Lo que entra, visto con otro tamaño de píxel: así miran los efectos que miden en unidades
-/// propias.
+/// The input, seen with another pixel size: that is how the effects that measure in their own units
+/// look.
 struct Grid<'a> {
     call: &'a Call<'a>,
     unit: [f32; 2],
-    /// Lo que ocupa, en esos píxeles.
+    /// What it takes up, in those pixels.
     area: Rect,
 }
 
 impl<'a> Grid<'a> {
     fn new(call: &'a Call, unit: [f32; 2], round: fn(f32) -> f32) -> Result<Self, i32> {
-        // Una medida que no vale es como no decirla.
+        // An invalid measurement is like not stating it.
         let unit = unit.map(|unit| if unit > 1e-3 { unit } else { 1.0 });
         let area = call.area(0)?;
         let area = match unit == [1.0; 2] {
@@ -296,7 +296,7 @@ impl<'a> Grid<'a> {
         place::leaned(self.call, &lean, cells, 1, Border::Hard)
     }
 
-    /// Lo calculado, otra vez con los píxeles de verdad.
+    /// What was computed, back in the real pixels.
     fn plan<'b>(
         &self,
         bounds: Rect,

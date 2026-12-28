@@ -10,7 +10,7 @@ macro_rules! system_calls {
         #[unsafe(naked)]
         $(#[$export])?
         pub unsafe extern "system" fn $name($($arg: $kind),*) -> Status {
-            // `syscall` destruye RCX: el primer argumento viaja en R10.
+            // `syscall` destroys RCX: the first argument travels in R10.
             naked_asm!(
                 "mov r10, rcx",
                 "mov eax, {number}",
@@ -170,8 +170,7 @@ system_calls! {
         = CANCEL_THREAD_IO;
 }
 
-// Estas esperas pueden terminar para atender llamadas pendientes: las de más abajo
-// las atienden antes de volver.
+// These waits can end to serve pending calls: the ones further down serve them before returning.
 system_calls! {
     delay_execution(alertable: u8, interval: *const i64) = DELAY_EXECUTION;
     wait_for_one(object: u64, alertable: u8, timeout: *const i64) = WAIT_FOR_SINGLE_OBJECT;
@@ -182,11 +181,11 @@ system_calls! {
         timeout: *const i64, alertable: u8) = REMOVE_IO_COMPLETION;
 }
 
-/// Atiende las llamadas pendientes si la espera ha terminado por ellas.
+/// Serves the pending calls if the wait has ended because of them.
 fn deliver(status: Status) -> Status {
     if status == Status::USER_APC {
         let mut apc = [0; 4];
-        // SAFETY: el destino es válido y la función la eligió el programa.
+        // SAFETY: the target is valid and the program chose the function.
         unsafe {
             while take_apc(&mut apc).is_success() {
                 let [routine, a, b, c] = apc;
@@ -268,12 +267,12 @@ pub unsafe extern "system" fn NtOpenFile(
     }
 }
 
-/// Las claves del registro no son del núcleo, pero se cierran igual.
+/// Registry keys do not belong to the kernel, but they are closed the same way.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtClose(handle: u64) -> Status {
     if crate::bridge::is_key(handle) {
         return crate::bridge::close_key(handle);
     }
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     unsafe { close(handle) }
 }

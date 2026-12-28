@@ -1,4 +1,4 @@
-//! Lo que se le pide a GDI: leer y escribir los píxeles de sus contextos.
+//! What is asked of GDI: reading and writing the pixels of its contexts.
 
 use crate::raster::Area;
 use crate::{Failure, Result, WholeRect};
@@ -65,7 +65,7 @@ struct Header {
 }
 
 impl Header {
-    /// De 32 bits, con la primera fila arriba.
+    /// 32-bit, with the first row at the top.
     fn new(width: i32, height: i32) -> Self {
         Self {
             size: size_of::<Self>() as u32,
@@ -78,11 +78,11 @@ impl Header {
     }
 }
 
-/// Un mapa de bits de GDI de 32 bits, y dónde están sus píxeles.
+/// A 32-bit GDI bitmap, and where its pixels are.
 pub fn bitmap(width: i32, height: i32) -> Result<(u64, *mut u8)> {
     let mut bits = ptr::null_mut();
     let header = Header::new(width, height);
-    // SAFETY: los punteros valen durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let bitmap = unsafe { CreateDIBSection(0, &header, 0, &mut bits, 0, 0) };
     match bitmap {
         0 => Err(Failure::Win32),
@@ -90,7 +90,7 @@ pub fn bitmap(width: i32, height: i32) -> Result<(u64, *mut u8)> {
     }
 }
 
-/// Un contexto en memoria con su mapa de bits.
+/// A memory context with its bitmap.
 pub struct Canvas {
     pub context: u64,
     bitmap: u64,
@@ -103,7 +103,7 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(width: i32, height: i32) -> Result<Self> {
         let (bitmap, bits) = bitmap(width, height)?;
-        // SAFETY: el mapa de bits es nuestro.
+        // SAFETY: the bitmap is ours.
         unsafe {
             let context = CreateCompatibleDC(0);
             Ok(Self {
@@ -117,7 +117,7 @@ impl Canvas {
         }
     }
 
-    /// Trae a su esquina un trozo de otro contexto.
+    /// Brings a piece of another context to its corner.
     pub unsafe fn take(&self, context: u64, area: &Area) {
         let (width, height) = (area.width() as i32, area.bottom - area.top);
         unsafe {
@@ -135,7 +135,7 @@ impl Canvas {
         };
     }
 
-    /// Lo devuelve a su sitio.
+    /// Returns it to its place.
     pub unsafe fn give_back(&self, context: u64, area: &Area) {
         let (width, height) = (area.width() as i32, area.bottom - area.top);
         unsafe {
@@ -156,7 +156,7 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: todo se creó en `new`.
+        // SAFETY: everything was created in `new`.
         unsafe {
             SelectObject(self.context, self.before);
             DeleteDC(self.context);
@@ -165,7 +165,7 @@ impl Drop for Canvas {
     }
 }
 
-/// Lo que se puede tocar de un contexto.
+/// What can be touched of a context.
 pub unsafe fn limits(context: u64) -> Area {
     let mut rect = [0; 4];
     unsafe { GetClipBox(context, &mut rect) };
@@ -178,7 +178,7 @@ pub unsafe fn limits(context: u64) -> Area {
     }
 }
 
-/// Puntos por pulgada.
+/// Dots per inch.
 pub unsafe fn density(context: u64) -> f32 {
     const ACROSS: i32 = 88;
     match unsafe { GetDeviceCaps(context, ACROSS) } {
@@ -204,7 +204,7 @@ pub struct LogicalFont {
     pub name: [u16; 32],
 }
 
-/// La letra que tiene puesta un contexto.
+/// The font a context has selected.
 pub unsafe fn font(context: u64) -> Result<LogicalFont> {
     const FONT: u32 = 6;
     let mut font = core::mem::MaybeUninit::<LogicalFont>::zeroed();
@@ -218,7 +218,7 @@ pub unsafe fn font(context: u64) -> Result<LogicalFont> {
     }
 }
 
-/// Los píxeles de un mapa de bits de GDI: ancho, alto y colores.
+/// The pixels of a GDI bitmap: width, height and colors.
 pub unsafe fn pixels(bitmap: u64) -> Result<(i32, i32, alloc::vec::Vec<u32>)> {
     /// `BITMAP`.
     #[repr(C)]
@@ -259,10 +259,10 @@ pub unsafe fn pixels(bitmap: u64) -> Result<(i32, i32, alloc::vec::Vec<u32>)> {
     }
 }
 
-/// Una zona de GDI hecha de rectángulos.
+/// A GDI region made of rectangles.
 pub fn region(areas: impl Iterator<Item = Area>) -> Result<u64> {
     const OR: i32 = 2;
-    // SAFETY: las zonas son nuestras.
+    // SAFETY: the regions are ours.
     unsafe {
         let whole = CreateRectRgn(0, 0, 0, 0);
         if whole == 0 {

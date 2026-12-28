@@ -1,5 +1,5 @@
-//! Las funciones antiguas de nombres (`gethostbyname`, `getservbyport`…), que contestan con
-//! un registro de cada hilo, y las direcciones escritas con su puerto.
+//! The old name functions (`gethostbyname`, `getservbyport`…), which answer with a per-thread
+//! record, and the addresses written with their port.
 
 use crate::names::{self, HOST_NAME, copy, narrow, wide};
 use crate::socket::{Address, ProtocolInformation};
@@ -22,13 +22,13 @@ pub struct HostEntry {
     pub addresses: *const *const [u8; 16],
 }
 
-/// `SERVENT` de 64 bits.
+/// 64-bit `SERVENT`.
 #[repr(C)]
 pub struct ServiceEntry {
     pub name: *const u8,
     pub aliases: *const *const u8,
     pub protocol: *const u8,
-    /// En el orden de la red.
+    /// In network order.
     pub port: [u8; 2],
 }
 
@@ -40,13 +40,13 @@ pub struct ProtocolEntry {
     pub number: i16,
 }
 
-/// Lo último que se le ha contestado a un hilo, con todo lo que señala.
+/// The last thing answered to a thread, with everything it points to.
 #[derive(Default)]
 struct Answers {
     address: [u8; 16],
     host: Option<Box<HostEntry>>,
     host_name: Vec<u8>,
-    /// Las de IPv4 solo ocupan el principio.
+    /// The IPv4 ones only take up the beginning.
     addresses: Vec<[u8; 16]>,
     list: Vec<*const [u8; 16]>,
     service: Option<Box<ServiceEntry>>,
@@ -56,22 +56,22 @@ struct Answers {
     protocol_aliases: Vec<*const u8>,
 }
 
-/// Lista de alias vacía.
+/// Empty alias list.
 struct NoAliases([*const u8; 1]);
-// SAFETY: es un nulo que no cambia.
+// SAFETY: it is a null that does not change.
 unsafe impl Sync for NoAliases {}
 static NO_ALIASES: NoAliases = NoAliases([ptr::null()]);
 
 static INDEX: AtomicU32 = AtomicU32::new(0);
 
 pub fn start() {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     INDEX.store(unsafe { native::TlsAlloc() }, Relaxed);
 }
 
-/// Un hilo que acaba suelta lo suyo.
+/// A thread that ends releases its own.
 pub fn finish_thread() {
-    // SAFETY: es el que se guardó, y ya no lo usa nadie.
+    // SAFETY: it is the one that was stored, and nobody uses it any more.
     unsafe {
         let answers = native::TlsGetValue(INDEX.load(Relaxed)) as *mut Answers;
         if !answers.is_null() {
@@ -83,7 +83,7 @@ pub fn finish_thread() {
 
 fn answers<'a>() -> &'a mut Answers {
     let index = INDEX.load(Relaxed);
-    // SAFETY: solo lo usa este hilo, y ninguna función de aquí llama a otra que lo pida.
+    // SAFETY: only this thread uses it, and no function here calls another that requests it.
     unsafe {
         let mut known = native::TlsGetValue(index) as *mut Answers;
         if known.is_null() {
@@ -98,7 +98,7 @@ fn with_end(text: &str) -> Vec<u8> {
     text.bytes().chain([0]).collect()
 }
 
-/// Un puntero, o nulo dejando el error.
+/// A pointer, or null leaving the error.
 fn or_null<T>(result: Result<*const T>) -> *const T {
     result.unwrap_or_else(|error| {
         WSASetLastError(error);
@@ -110,14 +110,14 @@ pub extern "system" fn inet_ntoa(address: u32) -> *const u8 {
     let text = Ipv4Addr::from_octets(address.to_ne_bytes()).to_string();
     let target = &mut answers().address;
     target.fill(0);
-    // El texto más largo, con su nulo, ocupa 16 bytes.
+    // The longest text, with its null, takes up 16 bytes.
     target[..text.len()].copy_from_slice(text.as_bytes());
     target.as_ptr()
 }
 
 // --- Equipos ---
 
-/// Todas son de la misma familia.
+/// They are all of the same family.
 fn give_host(name: &str, addresses: &[IpAddr]) -> *const HostEntry {
     let answers = answers();
     answers.host_name = with_end(name);
@@ -156,7 +156,7 @@ pub unsafe extern "system" fn gethostbyaddr(
         if address.is_null() || length < needed {
             return Err(error::FAULT);
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let address = unsafe {
             match family {
                 AF_INET => IpAddr::from(address.cast::<[u8; 4]>().read_unaligned()),
@@ -168,12 +168,12 @@ pub unsafe extern "system" fn gethostbyaddr(
     })())
 }
 
-// --- Servicios y protocolos ---
+// --- Services and protocols ---
 
 const TCP: &str = "tcp";
 const UDP: &str = "udp";
 
-/// Los más corrientes, con su puerto y con qué protocolos se usan.
+/// The most common ones, with their port and the protocols they are used with.
 const SERVICES: [(&str, u16, &[&str]); 26] = [
     ("echo", 7, &[TCP, UDP]),
     ("ftp-data", 20, &[TCP]),
@@ -205,7 +205,7 @@ const SERVICES: [(&str, u16, &[&str]); 26] = [
 
 type Service = (&'static str, u16, &'static str);
 
-/// El primero que cumpla eso, con el protocolo pedido o con cualquiera.
+/// The first one that satisfies that, with the requested protocol or with any.
 fn find_service(is: impl Fn(&str, u16) -> bool, protocol: Option<&str>) -> Option<Service> {
     SERVICES.iter().find_map(|&(name, port, protocols)| {
         let wanted = |own: &&&str| protocol.is_none_or(|wanted| own.eq_ignore_ascii_case(wanted));
@@ -287,9 +287,9 @@ pub extern "system" fn getprotobynumber(number: i32) -> *const ProtocolEntry {
     give_protocol(|_, _, own| own as i32 == number)
 }
 
-// --- Direcciones con puerto, escritas ---
+// --- Addresses with port, written ---
 
-/// `10.0.2.2:80` o `[fe80::1%2]:80`, o sin el puerto si es cero.
+/// `10.0.2.2:80` or `[fe80::1%2]:80`, or without the port if it is zero.
 pub fn address_text(endpoint: Endpoint) -> String {
     match (endpoint.port, endpoint.ip(), endpoint.scope) {
         (0, IpAddr::V6(address), scope) if scope != 0 => alloc::format!("{address}%{scope}"),
@@ -299,12 +299,12 @@ pub fn address_text(endpoint: Endpoint) -> String {
 }
 
 unsafe fn write_address(address: *const Address, length: u32) -> Result<String> {
-    // SAFETY: lo garantiza quien llama a la función exportada.
+    // SAFETY: guaranteed by the caller of the exported function.
     let endpoint = unsafe { Address::read(address, length as i32)? };
     Ok(address_text(endpoint))
 }
 
-/// Escribe el texto si cabe y, en cualquier caso, dice cuánto ocupa con su nulo.
+/// Writes the text if it fits and, in any case, says how much it takes up with its null.
 unsafe fn give_text<C: Copy + Default>(text: &[C], target: *mut C, size: *mut u32) -> Result {
     if size.is_null() {
         return Err(error::FAULT);
@@ -374,7 +374,7 @@ unsafe fn read_address(
             AF_INET6 => {
                 let address = text.and_then(|text| read_long(&text));
                 let address = address.ok_or(error::INVALID)?;
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 return unsafe {
                     Address::new(SocketAddr::V6(address).into()).write(target, length)
                 };
@@ -388,7 +388,7 @@ unsafe fn read_address(
         };
         let address = names::loose_address(address).zip(port);
         let (address, port) = address.ok_or(error::INVALID)?;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { Address::new(SocketAddr::new(address.into(), port).into()).write(target, length) }
     })())
 }
@@ -413,9 +413,9 @@ pub unsafe extern "system" fn WSAStringToAddressA(
     unsafe { read_address(narrow(text), family, target, length) }
 }
 
-// --- Buscar equipos y servicios en la red ---
+// --- Finding computers and services on the network ---
 //
-// No hay quien los anuncie: es como si no se encontrara ninguno.
+// There is nobody to announce them: it is as if none were found.
 
 const SERVICE_NOT_FOUND: i32 = 10108;
 const INVALID_HANDLE: i32 = 6;
@@ -469,7 +469,7 @@ pub extern "system" fn WSASetServiceA(service: u64, operation: i32, flags: u32) 
     WSASetServiceW(service, operation, flags)
 }
 
-// --- Cambiar el orden de los bytes ---
+// --- Changing the byte order ---
 
 macro_rules! swap {
     ($($name:ident: $type:ty;)*) => { $(
@@ -479,7 +479,7 @@ macro_rules! swap {
                 if target.is_null() {
                     return Err(error::FAULT);
                 }
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 unsafe { *target = value.to_be() };
                 Ok(())
             }))

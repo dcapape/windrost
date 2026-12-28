@@ -1,7 +1,7 @@
-//! Los contadores de rendimiento de `pdh.dll`: solo los del procesador, la memoria, la cola
-//! del sistema y el disco, el único que admite comodines. Un programa abre una consulta, le añade contadores
-//! y los recoge cada cierto tiempo; los porcentajes son los del tiempo entre las dos
-//! últimas veces.
+//! The performance counters of `pdh.dll`: only those of the processor, the memory, the system queue
+//! and the disk, the only one that accepts wildcards. A program opens a query, adds counters to it
+//! and collects them every so often; the percentages are those of the time between the last two
+//! collections.
 
 use crate::processes::{all, ask_system, processor_times, total_times};
 use crate::text::wide;
@@ -22,20 +22,20 @@ const INVALID_ARGUMENT: u32 = 0xC000_0BBD;
 const INVALID_PATH: u32 = 0xC000_0BC0;
 const INVALID_DATA: u32 = 0xC000_0BC6;
 
-/// De qué procesador, o de todos.
+/// Of which processor, or of all of them.
 type Which = Option<usize>;
 
-/// Lo que se cuenta de un disco, siempre entre las dos últimas veces.
+/// What is counted of a disk, always between the last two times.
 #[derive(Clone, Copy)]
 enum Disk {
-    /// Parte del tiempo que lo tenía entre manos, o lo contrario.
+    /// Fraction of the time that it was working on them, or the opposite.
     Busy,
     Idle,
-    /// Bytes o peticiones por segundo.
+    /// Bytes or requests per second.
     Rate(fn(&DiskInformation) -> u64),
-    /// Segundos que ha tardado cada petición de las que se cuentan.
+    /// Seconds taken by each request of those counted.
     Delay(fn(&DiskInformation) -> i64, fn(&DiskInformation) -> u64),
-    /// Peticiones a la vez, de media.
+    /// Simultaneous requests, on average.
     Queue,
 }
 
@@ -46,17 +46,17 @@ enum Kind {
     Busy(Which),
     User(Which),
     Privileged(Which),
-    /// Hilos que podrían correr y esperan su turno.
+    /// Threads that could run and are waiting for their turn.
     Queue,
     AvailableBytes,
-    /// No hay archivo de paginación: siempre cero.
+    /// There is no paging file: always zero.
     Paging,
 }
 
-/// La consulta es dueña de sus contadores, que llevan su dirección.
+/// The query owns its counters, which hold its address.
 pub struct Query {
     counters: Vec<*mut Counter>,
-    /// Las dos últimas veces, la más reciente la segunda.
+    /// The last two times, the second being the most recent.
     times: [Vec<ProcessorPerformanceInformation>; 2],
     disk: [Option<DiskInformation>; 2],
 }
@@ -66,7 +66,7 @@ pub struct Counter {
     kind: Kind,
 }
 
-/// Los casos que hay de un disco. El primero es el único, y el segundo la suma de todos.
+/// The instances of a disk. The first is the only one, and the second the sum of all.
 const DISKS: [&str; 2] = ["0 C:", "_Total"];
 
 fn parse_disk(instance: &str, counter: &str) -> Result<Disk, u32> {
@@ -105,7 +105,7 @@ fn parse(path: &str) -> Result<Kind, u32> {
     };
     match object {
         "processor" | "processor information" => {
-            // Solo hay un grupo de procesadores, el cero.
+            // There is only one processor group, zero.
             let which = match instance.strip_prefix("0,").unwrap_or(instance) {
                 "_total" => None,
                 number => {
@@ -156,7 +156,7 @@ fn disk_value(kind: Disk, before: &DiskInformation, now: &DiskInformation) -> Op
 impl Counter {
     fn value(&self) -> Option<f64> {
         const READY: u32 = 1;
-        // SAFETY: la consulta vive más que sus contadores.
+        // SAFETY: the query outlives its counters.
         let times = unsafe { &(*self.query).times };
         let share = |which: Which, get: fn(&ProcessorPerformanceInformation) -> i64| {
             let pick = |times: &[ProcessorPerformanceInformation]| match which {
@@ -172,7 +172,7 @@ impl Counter {
         };
         match self.kind {
             Kind::Disk(kind) => {
-                // SAFETY: igual que arriba.
+                // SAFETY: same as above.
                 let [before, now] = unsafe { (*self.query).disk };
                 disk_value(kind, &before?, &now?)
             }
@@ -239,7 +239,7 @@ pub unsafe extern "system" fn PdhAddEnglishCounterW(
     SUCCESS
 }
 
-/// Los nombres traducidos no se conocen: solo valen en inglés.
+/// Translated names are not known: only the English ones are valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PdhAddCounterW(
     query: *mut Query,
@@ -272,7 +272,7 @@ pub unsafe extern "system" fn PdhCollectQueryData(query: *mut Query) -> u32 {
     SUCCESS
 }
 
-/// Recoger los datos cada cierto tiempo desde otro hilo, y avisar, no se puede.
+/// Collecting the data every so often from another thread, and notifying, is not possible.
 #[unsafe(no_mangle)]
 pub extern "system" fn PdhCollectQueryDataEx(_query: u64, _seconds: u32, _event: u64) -> u32 {
     const NOT_IMPLEMENTED: u32 = 0xC000_0BD3;
@@ -287,7 +287,7 @@ pub struct Value {
 }
 
 impl Counter {
-    /// El valor de ahora en uno de los tres formatos. Si aún no hay, lo dice dentro.
+    /// The current value in one of the three formats. If there is none yet, it says so inside.
     fn formatted(&self, format: u32) -> Result<Value, u32> {
         const LONG: u32 = 0x100;
         const DOUBLE: u32 = 0x200;
@@ -338,8 +338,8 @@ pub struct Item {
     value: Value,
 }
 
-/// Todos los casos de un contador con comodines, que solo los hay del disco. Los nombres van
-/// detrás de los valores.
+/// All the instances of a counter with wildcards, which only the disk has. The names go after the
+/// values.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PdhGetFormattedCounterArrayW(
     counter: *const Counter,
@@ -378,7 +378,8 @@ pub unsafe extern "system" fn PdhGetFormattedCounterArrayW(
     SUCCESS
 }
 
-/// Igual, con los nombres en letras de un byte: ocupan la mitad, y se cambian en su sitio.
+/// The same, with the names in single-byte letters: they take half the space, and are changed in
+/// place.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PdhGetFormattedCounterArrayA(
     counter: *const Counter,
@@ -387,7 +388,7 @@ pub unsafe extern "system" fn PdhGetFormattedCounterArrayA(
     count: *mut u32,
     items: *mut Item,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama. Los nombres son de letras corrientes.
+    // SAFETY: guaranteed by the caller. The names are made of ordinary letters.
     unsafe {
         let status = PdhGetFormattedCounterArrayW(counter, format, size, count, items);
         if status != SUCCESS {
@@ -407,7 +408,7 @@ pub unsafe extern "system" fn PdhGetFormattedCounterArrayA(
     }
 }
 
-/// Los contadores de un objeto y sus casos. En letras de un byte.
+/// The counters of an object and its instances. In single-byte letters.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PdhEnumObjectItemsA(
     _source: *const u8,
@@ -421,7 +422,7 @@ pub unsafe extern "system" fn PdhEnumObjectItemsA(
     _flags: u32,
 ) -> u32 {
     const DISK: &[&str] = &["% Disk Time", "% Idle Time"];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = crate::text::to_wide(object);
         let name = String::from_utf16_lossy(name.strip_suffix(&[0]).unwrap_or(&name));
@@ -455,14 +456,14 @@ pub unsafe extern "system" fn PdhEnumObjectItemsA(
     }
 }
 
-/// Varios textos seguidos, y al final uno vacío.
+/// Several consecutive texts, and an empty one at the end.
 unsafe fn give_list(texts: &[String], target: *mut u8, size: *mut u32) -> u32 {
     let mut list = Vec::new();
     for text in texts {
         list.extend(text.bytes().chain([0]));
     }
     list.push(0);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = size.replace(list.len() as u32);
         if target.is_null() || (room as usize) < list.len() {

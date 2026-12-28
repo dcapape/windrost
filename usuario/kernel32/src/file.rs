@@ -37,7 +37,7 @@ const INVALID_SIZE: u32 = u32::MAX;
 const SHARE_ALL: u32 = file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE;
 const CASE_INSENSITIVE: u32 = 0x40;
 
-/// Parámetros de `NtCreateFile` que cambian de una función a otra.
+/// Parameters of `NtCreateFile` that change from one function to another.
 pub struct Request {
     pub access: u32,
     pub attributes: u32,
@@ -46,23 +46,23 @@ pub struct Request {
     pub options: u32,
 }
 
-/// Identificador que se cierra al soltarlo.
+/// Handle that is closed when dropped.
 pub struct Handle(pub u64);
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: el identificador es de aquí.
+        // SAFETY: the handle is from here.
         unsafe { NtClose(self.0) };
     }
 }
 
-/// Abre una ruta de Win32. El número indica qué ha pasado: abierto, creado…
+/// Opens a Win32 path. The number tells what has happened: opened, created…
 pub unsafe fn open(path: *const u16, request: &Request) -> Result<(Handle, u64), Status> {
     unsafe { open_as(path, request, file::SYNCHRONOUS) }
 }
 
-/// Como `open`, pero se elige si quien use el identificador esperará. El núcleo solo lo
-/// distingue en las tuberías: en los archivos siempre se espera.
+/// Like `open`, but it is chosen whether the user of the handle will wait. The kernel only makes a
+/// difference in pipes: in files it always waits.
 unsafe fn open_as(
     path: *const u16,
     request: &Request,
@@ -74,7 +74,7 @@ unsafe fn open_as(
         buffer: ptr::null_mut(),
     };
     let text = unsafe { wide(path) };
-    // Los nombres de los dispositivos valen en cualquier carpeta.
+    // Device names are valid in any folder.
     let name_of = match text {
         [92, 92, 46 | 63, 92, rest @ ..] => rest,
         _ => text,
@@ -110,7 +110,7 @@ unsafe fn open_as(
     };
     let mut handle = 0;
     let mut io = IoStatus::default();
-    // SAFETY: todos los punteros son válidos durante la llamada.
+    // SAFETY: all the pointers are valid during the call.
     let status = unsafe {
         NtCreateFile(
             &mut handle,
@@ -127,7 +127,7 @@ unsafe fn open_as(
         )
     };
     if device.is_none() {
-        // SAFETY: la cadena es de `RtlDosPathNameToNtPathName_U`.
+        // SAFETY: the string comes from `RtlDosPathNameToNtPathName_U`.
         unsafe { RtlFreeUnicodeString(&mut name) };
     }
     status.ok()?;
@@ -138,7 +138,7 @@ pub fn query<T: Copy>(handle: u64, class: u32) -> Result<T, Status> {
     let mut io = IoStatus::default();
     let mut value = MaybeUninit::<T>::zeroed();
     let (buffer, size) = (value.as_mut_ptr().cast(), size_of::<T>() as u32);
-    // SAFETY: solo se usa con las estructuras de cada clase, hechas de enteros.
+    // SAFETY: it is only used with the structures of each class, made of integers.
     unsafe {
         NtQueryInformationFile(handle, &mut io, buffer, size, class).ok()?;
         Ok(value.assume_init())
@@ -148,7 +148,7 @@ pub fn query<T: Copy>(handle: u64, class: u32) -> Result<T, Status> {
 pub fn set<T: Copy>(handle: u64, class: u32, value: T) -> Result<(), Status> {
     let mut io = IoStatus::default();
     let (data, size) = ((&raw const value).cast(), size_of::<T>() as u32);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe { NtSetInformationFile(handle, &mut io, data, size, class) };
     status.ok().map(drop)
 }
@@ -209,7 +209,7 @@ pub unsafe extern "system" fn CreateFileW(
             let value = handle.0;
             mem::forget(handle);
             if unsafe { inherits(security) } {
-                // SAFETY: el identificador se acaba de crear.
+                // SAFETY: the handle has just been created.
                 unsafe { NtSetHandleInherit(value, 1, ptr::null_mut()) };
             }
             value
@@ -253,19 +253,19 @@ pub unsafe extern "system" fn CreateFileA(
 pub extern "system" fn CloseHandle(handle: u64) -> Bool {
     crate::processes::closed(handle);
     crate::pool::closed(handle);
-    // SAFETY: si no es válido, el núcleo lo rechaza.
+    // SAFETY: if it is not valid, the kernel rejects it.
     check(unsafe { NtClose(handle) })
 }
 
-/// En los archivos espera al disco, y en las tuberías, a que el otro lado lo lea todo. Lo
-/// demás se entrega en el momento.
+/// In files it waits for the disk, and in pipes, for the other side to read everything. The rest is
+/// delivered immediately.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlushFileBuffers(handle: u64) -> Bool {
     let result = device_type(handle).and_then(|kind| {
         if kind != file::DEVICE_DISK && kind != file::DEVICE_PIPE {
             return Ok(());
         }
-        // SAFETY: el estado es válido durante la llamada.
+        // SAFETY: the status is valid during the call.
         unsafe { NtFlushBuffersFile(handle, &mut IoStatus::default()) }
             .ok()
             .map(drop)
@@ -281,7 +281,7 @@ pub fn device_type(handle: u64) -> Result<u32, Status> {
         size_of::<DeviceInformation>() as u32,
     );
     let class = file::DEVICE_INFORMATION;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtQueryVolumeInformationFile(handle, &mut io, buffer, size, class) }.ok()?;
     Ok(device.device_type)
 }
@@ -317,9 +317,9 @@ pub unsafe extern "system" fn GetFileSize(handle: u64, high: *mut u32) -> u32 {
     size as u32
 }
 
-/// Mueve la posición y devuelve la nueva, o el error de Win32.
+/// Moves the position and returns the new one, or the Win32 error.
 fn seek(handle: u64, distance: i64, method: u32) -> Result<i64, u32> {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let convert = |status| unsafe { RtlNtStatusToDosError(status) };
     let start = match method {
         FILE_BEGIN => 0,
@@ -371,7 +371,7 @@ pub unsafe extern "system" fn SetFilePointer(
         (unsafe { *high } as i64) << 32 | low as u32 as i64
     };
     match seek(handle, distance, method) {
-        // Sin sitio para la parte alta, el resultado no se podría expresar.
+        // Without room for the high part, the result could not be expressed.
         Ok(position) if high.is_null() && position > u32::MAX as i64 => {
             fail(error::INVALID_PARAMETER);
             u32::MAX
@@ -380,7 +380,7 @@ pub unsafe extern "system" fn SetFilePointer(
             if !high.is_null() {
                 unsafe { *high = (position >> 32) as i32 };
             }
-            // Este valor también indica error: hay que distinguirlos.
+            // This value also indicates an error: they have to be told apart.
             if position as u32 == u32::MAX {
                 SetLastError(0);
             }
@@ -414,14 +414,15 @@ pub unsafe extern "system" fn GetFileTime(
             (written, information.last_write_time),
         ] {
             if !target.is_null() {
-                // `FILETIME` solo está alineado a cuatro bytes.
+                // `FILETIME` is only aligned to four bytes.
                 unsafe { target.write_unaligned(value) };
             }
         }
     }))
 }
 
-/// Abre algo que ya existe, sea archivo o carpeta. Con `OPEN_REPARSE_POINT`, también un enlace.
+/// Opens something that already exists, be it a file or a folder. With `OPEN_REPARSE_POINT`, also a
+/// link.
 pub unsafe fn open_existing(path: *const u16, access: u32, options: u32) -> Result<Handle, Status> {
     let request = Request {
         access,
@@ -456,7 +457,7 @@ pub unsafe extern "system" fn SetFileAttributesW(path: *const u16, attributes: u
     let handle = unsafe { open_existing(path, file::WRITE_ATTRIBUTES, file::OPEN_REPARSE_POINT) };
     finish(handle.and_then(|handle| {
         let information = FileBasicInformation {
-            // Con cero no se cambiaría nada: «normal» es no tener ninguno.
+            // With zero nothing would be changed: "normal" is having none.
             attributes: match attributes & ATTRIBUTES_MASK {
                 0 => file::ATTRIBUTE_NORMAL,
                 attributes => attributes,
@@ -510,7 +511,7 @@ pub unsafe extern "system" fn CreateDirectoryW(path: *const u16, _security: u64)
     finish(unsafe { open(path, &request) }.map(drop))
 }
 
-/// Lo que se copiaría de la otra carpeta, permisos y flujos, aquí no existe.
+/// What would be copied from the other folder, permissions and streams, does not exist here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateDirectoryExW(
     like: *const u16,
@@ -535,7 +536,7 @@ pub unsafe extern "system" fn GetFullPathNameW(
     buffer: *mut u16,
     file_part: *mut *mut u16,
 ) -> u32 {
-    // `ntdll` cuenta en bytes.
+    // `ntdll` counts in bytes.
     let bytes = size.saturating_mul(2);
     let length = unsafe { RtlGetFullPathName_U(path, bytes, buffer, file_part) } / 2;
     if length == 0 {
@@ -560,7 +561,7 @@ pub unsafe extern "system" fn GetCurrentDirectoryA(size: u32, buffer: *mut u8) -
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetCurrentDirectoryW(path: *const u16) -> Bool {
-    // Hay que comprobar que la carpeta existe.
+    // It has to be checked that the folder exists.
     let options = file::DIRECTORY_FILE;
     let result = unsafe { open_existing(path, file::READ_ATTRIBUTES, options) };
     finish(result.and_then(|_| {

@@ -1,4 +1,4 @@
-//! Direcciones escritas que se leen, números, sumas de comprobación y otras funciones sueltas.
+//! Reading of written addresses, numbers, checksums and other assorted functions.
 
 use crate::strings::{AnsiString, RtlFreeAnsiString, RtlInitAnsiString};
 use crate::strings::{RtlUnicodeStringToAnsiString, RtlUnicodeStringToInteger};
@@ -8,14 +8,14 @@ use comun::nt::{Status, UnicodeString};
 use core::net::{Ipv4Addr, Ipv6Addr};
 use core::str;
 
-/// Más larga no puede ser ninguna dirección, con su ámbito y su puerto.
+/// No address can be longer, with its scope and its port.
 const LONGEST: usize = 72;
 
-/// Las letras corrientes que hay hasta el nulo.
+/// The ordinary letters there are up to the null.
 unsafe fn plain<T: Copy + Into<u32>>(text: *const T) -> String {
     let mut found = String::new();
     while found.len() < LONGEST {
-        // SAFETY: lo garantiza quien llama: no se pasa del nulo.
+        // SAFETY: the caller guarantees it: it does not go past the null.
         let c: u32 = unsafe { *text.add(found.len()) }.into();
         match c {
             1..0x80 => found.push(c as u8 as char),
@@ -25,8 +25,8 @@ unsafe fn plain<T: Copy + Into<u32>>(text: *const T) -> String {
     found
 }
 
-/// Una de las partes: en decimal, en hexadecimal con `0x` o en octal con un cero. Dice también
-/// cuántas letras ocupa.
+/// One of the parts: in decimal, in hexadecimal with `0x` or in octal with a zero. Also says how
+/// many letters it takes.
 fn part(text: &str, is_strict: bool) -> Option<(u32, usize)> {
     let (start, radix) = match text.as_bytes() {
         _ if is_strict => (0, 10),
@@ -40,7 +40,8 @@ fn part(text: &str, is_strict: bool) -> Option<(u32, usize)> {
     Some((value, end))
 }
 
-/// De una a cuatro partes: la última llena lo que falte. Estricta, son cuatro en decimal.
+/// From one to four parts: the last one fills whatever is missing. In strict mode, there are four
+/// in decimal.
 fn read_ipv4(text: &str, is_strict: bool) -> (usize, Option<Ipv4Addr>) {
     let (mut at, mut parts) = (0, Vec::new());
     let end = loop {
@@ -65,7 +66,7 @@ fn read_ipv4(text: &str, is_strict: bool) -> (usize, Option<Ipv4Addr>) {
     (end, Some(Ipv4Addr::from(address)))
 }
 
-/// Lo más largo que valga desde el principio.
+/// The longest valid piece from the beginning.
 fn read_ipv6(text: &str) -> (usize, Option<Ipv6Addr>) {
     let is_part = |c: &char| c.is_ascii_hexdigit() || matches!(c, ':' | '.');
     let length = text.chars().take_while(is_part).count();
@@ -76,14 +77,14 @@ fn read_ipv6(text: &str) -> (usize, Option<Ipv6Addr>) {
     found.unwrap_or((0, None))
 }
 
-/// En el orden de la red. No puede ser cero, ni haber nada detrás.
+/// In network order. It cannot be zero, nor can there be anything after it.
 fn read_port(text: &str) -> Option<u16> {
     let (port, end) = part(text, false)?;
     let port = u16::try_from(port).ok().filter(|&port| port != 0)?;
     (end == text.len()).then_some(port.to_be())
 }
 
-/// `dirección`, `dirección%ámbito`, `[dirección%ámbito]` o eso con `:puerto`.
+/// `dirección`, `dirección%ámbito`, `[dirección%ámbito]` or that with `:puerto`.
 fn read_whole_ipv6(text: &str) -> Option<(Ipv6Addr, u32, u16)> {
     let (inside, port) = match text.strip_prefix('[') {
         None => (text, 0),
@@ -112,7 +113,7 @@ fn read_whole_ipv4(text: &str, is_strict: bool) -> Option<(Ipv4Addr, u16)> {
     Some((address?, port))
 }
 
-/// Seis bytes en hexadecimal, separados por guiones o por dos puntos.
+/// Six bytes in hexadecimal, separated by hyphens or by colons.
 fn read_ethernet(text: &str) -> (usize, Option<[u8; 6]>) {
     let (mut found, mut at) = ([0; 6], 0);
     let separator = text.as_bytes().get(2).copied();
@@ -139,7 +140,7 @@ fn read_ethernet(text: &str) -> (usize, Option<[u8; 6]>) {
 
 unsafe fn put<T, V>(found: Option<T>, target: *mut V, convert: impl Fn(T) -> V) -> Status {
     match found {
-        // SAFETY: lo garantiza quien llama. No siempre está alineado.
+        // SAFETY: the caller guarantees it. It is not always aligned.
         Some(found) => unsafe { target.write_unaligned(convert(found)) },
         None => return Status::INVALID_PARAMETER,
     }
@@ -150,7 +151,7 @@ macro_rules! readers {
     ($($unit:ty: $ipv4:ident $ipv4_port:ident $ipv6:ident $ipv6_port:ident $ethernet:ident
        $show:ident;)*) =>
     { $(
-        /// Deja en `end` dónde ha dejado de leer.
+        /// Leaves in `end` where it stopped reading.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $ipv4(
             text: *const $unit,
@@ -158,7 +159,7 @@ macro_rules! readers {
             end: *mut *const $unit,
             target: *mut [u8; 4],
         ) -> Status {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let (length, found) = read_ipv4(&plain(text), is_strict != 0);
                 *end = text.add(length);
@@ -173,7 +174,7 @@ macro_rules! readers {
             target: *mut [u8; 4],
             port: *mut u16,
         ) -> Status {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let found = read_whole_ipv4(&plain(text), is_strict != 0);
                 put(found, target, |(address, found)| {
@@ -189,7 +190,7 @@ macro_rules! readers {
             end: *mut *const $unit,
             target: *mut [u8; 16],
         ) -> Status {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let (length, found) = read_ipv6(&plain(text));
                 *end = text.add(length);
@@ -204,7 +205,7 @@ macro_rules! readers {
             scope: *mut u32,
             port: *mut u16,
         ) -> Status {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let found = read_whole_ipv6(&plain(text));
                 put(found, target, |(address, found_scope, found_port)| {
@@ -220,7 +221,7 @@ macro_rules! readers {
             end: *mut *const $unit,
             target: *mut [u8; 6],
         ) -> Status {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let (length, found) = read_ethernet(&plain(text));
                 *end = text.add(length);
@@ -228,13 +229,13 @@ macro_rules! readers {
             }
         }
 
-        /// Devuelve dónde queda el nulo.
+        /// Returns where the null ends up.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $show(
             address: *const [u8; 6],
             target: *mut $unit,
         ) -> *mut $unit {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let [a, b, c, d, e, f] = *address;
                 let text = alloc::format!("{a:02X}-{b:02X}-{c:02X}-{d:02X}-{e:02X}-{f:02X}");
@@ -255,7 +256,7 @@ readers! {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlInitString(target: *mut AnsiString, text: *const u8) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { RtlInitAnsiString(target, text) }
 }
 
@@ -264,7 +265,7 @@ macro_rules! checked {
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(target: *mut AnsiString, text: *const u8) -> Status {
             const NAME_TOO_LONG: Status = Status(0xC000_0106);
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let is_long = !text.is_null()
                     && core::ffi::CStr::from_ptr(text.cast()).count_bytes() > 0xFFFE;
@@ -280,10 +281,10 @@ macro_rules! checked {
 
 checked! { RtlInitAnsiStringEx RtlInitStringEx }
 
-/// La página de códigos de la consola es la misma.
+/// The console code page is the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlFreeOemString(string: *mut AnsiString) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { RtlFreeAnsiString(string) }
 }
 
@@ -293,18 +294,18 @@ pub unsafe extern "system" fn RtlUnicodeStringToOemString(
     source: *const UnicodeString,
     is_new: u8,
 ) -> Status {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { RtlUnicodeStringToAnsiString(target, source, is_new) }
 }
 
-/// Lo que ocupará en bytes, sin nulo.
+/// What it will take in bytes, without the null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUnicodeToMultiByteSize(
     target: *mut u32,
     text: *const u16,
     size: u32,
 ) -> Status {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = match size / 2 {
             0 => &[],
@@ -321,7 +322,7 @@ pub unsafe extern "system" fn RtlCharToInteger(
     base: u32,
     value: *mut u32,
 ) -> Status {
-    // SAFETY: lo garantiza quien llama. El texto largo vive hasta que acaba la llamada.
+    // SAFETY: the caller guarantees it. The long text lives until the call ends.
     unsafe {
         let text = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
         let mut text: Vec<u16> = text.iter().map(|&c| c as u16).collect();
@@ -337,7 +338,7 @@ pub unsafe extern "system" fn RtlCharToInteger(
 
 // --- Cuentas ---
 
-/// La de siempre (IEEE 802.3). Se puede seguir con lo que dé otra llamada.
+/// The usual one (IEEE 802.3). It can be continued with what another call gives.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlCrc32(data: *const u8, size: usize, start: u32) -> u32 {
     const POLYNOMIAL: u32 = 0xEDB8_8320;
@@ -358,19 +359,19 @@ pub unsafe extern "system" fn RtlCrc32(data: *const u8, size: usize, start: u32)
     if size == 0 {
         return start;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let data = unsafe { core::slice::from_raw_parts(data, size) };
     !data.iter().fold(!start, |sum, &byte| {
         sum >> 8 ^ TABLE[(sum as u8 ^ byte) as usize]
     })
 }
 
-/// El generador de Lehmer, de cero a 2³¹ − 2. La semilla queda preparada para la siguiente.
+/// Lehmer's generator, from zero to 2³¹ − 2. The seed is left ready for the next one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUniform(seed: *mut u32) -> u32 {
     const MULTIPLIER: u64 = 16807;
     const MODULUS: u64 = 0x7FFF_FFFF;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let start = (*seed as u64 % MODULUS).max(1);
         *seed = (start * MULTIPLIER % MODULUS) as u32;
@@ -380,16 +381,16 @@ pub unsafe extern "system" fn RtlUniform(seed: *mut u32) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlIsZeroMemory(data: *const u8, size: usize) -> u8 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (0..size).all(|at| *data.add(at) == 0) as u8 }
 }
 
-/// Cero si no cabe: hasta 2106, y no antes de 1970.
+/// Zero if it does not fit: up to 2106, and not before 1970.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlTimeToSecondsSince1970(time: *const i64, target: *mut u32) -> u8 {
     const UNITS: i64 = 10_000_000;
     const FROM_1601: i64 = 11_644_473_600;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let seconds = u32::try_from((*time).div_euclid(UNITS) - FROM_1601);
         match seconds {
@@ -410,8 +411,8 @@ macro_rules! answers {
 }
 
 answers! {
-    // La memoria que no se borra al apagar, y los números que siguen una petición entre
-    // servicios.
+    // The memory that is not erased on shutdown, and the numbers that follow a request between
+    // services.
     Status::NOT_SUPPORTED => Status {
         RtlGetNonVolatileToken RtlFreeNonVolatileToken RtlFillNonVolatileMemory
         RtlWriteNonVolatileMemory RtlFlushNonVolatileMemory RtlFlushNonVolatileMemoryRanges

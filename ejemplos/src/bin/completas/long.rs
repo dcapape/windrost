@@ -1,5 +1,5 @@
-//! IPv6 dentro del propio equipo: conexiones, datagramas, uno que vale también para IPv4,
-//! nombres, ecos y las tablas de `iphlpapi`.
+//! IPv6 within the machine itself: connections, datagrams, one that also works for IPv4, names,
+//! echoes and the tables of `iphlpapi`.
 
 use std::io::{Read, Write};
 use std::net::{
@@ -221,7 +221,7 @@ fn error() -> i32 {
     unsafe { WSAGetLastError() }
 }
 
-/// Si ha ido bien, o por qué no.
+/// Whether it went well, or why not.
 fn outcome(status: i32) -> String {
     match status {
         0 => "bien".into(),
@@ -229,7 +229,7 @@ fn outcome(status: i32) -> String {
     }
 }
 
-/// Lo que dice una de las dos de un extremo, sin el puerto, que cambia cada vez.
+/// What one of the two says about an endpoint, without the port, which changes every time.
 fn place(
     function: unsafe extern "system" fn(u64, *mut Address, *mut i32) -> i32,
     socket: u64,
@@ -273,7 +273,7 @@ fn connections() {
     let mut data = [0; 100];
     let (count, from) = two.recv_from(&mut data).unwrap();
     println!("datagrama: {count} {}", from == one.local_addr().unwrap());
-    // Cada versión tiene sus puertos.
+    // Each version has its own ports.
     let port = two.local_addr().unwrap().port();
     let short = UdpSocket::bind((Ipv4Addr::LOCALHOST, port));
     println!("mismo puerto en la 4: {}", short.is_ok());
@@ -284,7 +284,7 @@ fn connections() {
     );
 }
 
-/// Un socket de IPv6 que habla con uno de IPv4.
+/// An IPv6 socket that talks to an IPv4 one.
 unsafe fn both() {
     unsafe {
         let one = socket(LONG, 1, 6);
@@ -313,7 +313,7 @@ unsafe fn both() {
         closesocket(accepted);
         closesocket(one);
 
-        // Direcciones que no son de su familia, o que no caben.
+        // Addresses that are not of its family, or that do not fit.
         let two = socket(LONG, 1, 6);
         let short = Address::new(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 9));
         println!("bind corta: {}", outcome(bind(two, &here(0), 16)));
@@ -437,7 +437,7 @@ unsafe fn names() {
     }
 }
 
-/// Lo que se deja pendiente: aceptar y recibir un datagrama.
+/// What is left pending: accepting and receiving a datagram.
 unsafe fn pending() {
     const EXTENSION: u32 = 0xC800_0006;
     const ACCEPT_EX: [u32; 4] = [0xB536_7DF1, 0x11CF_CBAC, 0x8000_CA95, 0x92A1_485F];
@@ -549,7 +549,7 @@ unsafe fn pending() {
     }
 }
 
-/// Una tabla de las que dicen cuánto necesitan.
+/// One of the tables that say how much they need.
 fn table(give: impl Fn(*mut u8, &mut u32) -> u32) -> Vec<u8> {
     let mut size = 0;
     let mut data = Vec::new();
@@ -580,7 +580,7 @@ unsafe fn tables() {
     let local = Ipv6Addr::LOCALHOST.octets();
     let me = std::process::id();
     unsafe {
-        // Dirección, tarjeta y puerto de cada lado, estado y dueño.
+        // Address, network card and port of each side, state and owner.
         for class in [OWNERS, OWN_LISTENERS] {
             let data = table(|to, size| GetExtendedTcpTable(to, size, 1, LONG as u32, class, 0));
             let mut rows = data[4..]
@@ -615,7 +615,7 @@ unsafe fn tables() {
         let found = rows.find(|row| number(&row[..], 20) == udp_port).unwrap();
         println!("UDP: {} {}", found[..16] == local, number(found, 24) == me);
 
-        // La dirección propia de cada equipo.
+        // The own address of each machine.
         let mut index = 0;
         let status = GetBestInterfaceEx(&here(0), &mut index);
         println!("por la tarjeta {index}: {status}");
@@ -675,8 +675,7 @@ unsafe fn tables() {
     }
 }
 
-/// Lo que en Windows preguntaría algo el cortafuegos: atender a todo el que llame, y los
-/// grupos.
+/// What on Windows would make the firewall ask something: serving anyone who calls, and groups.
 pub fn everywhere() {
     unsafe {
         let one = socket(LONG, 1, 6);

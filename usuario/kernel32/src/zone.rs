@@ -1,6 +1,6 @@
-//! La zona horaria. Está en el registro, en la misma clave que en Windows
-//! (`TimeZoneInformation`), y mientras nadie la cambie es la del equipo en el que se
-//! preparó mi-os: la primera de la lista de zonas (ver `comun/src/zone.rs`).
+//! The time zone. It is in the registry, in the same key as in Windows (`TimeZoneInformation`), and
+//! until someone changes it, it is that of the machine on which mi-os was prepared: the first in
+//! the list of zones (see `comun/src/zone.rs`).
 
 use crate::file::{Handle, Request, open};
 use crate::native::NtReadFile;
@@ -17,8 +17,8 @@ use comun::zone::{
 };
 use core::ptr;
 
-/// Lee el principio de la lista de zonas, hasta donde haga falta. `enough` recibe lo leído
-/// y si ya está todo, y devuelve lo que buscaba.
+/// Reads the beginning of the list of zones, as far as needed. `enough` receives what has been read
+/// and whether that is all of it, and returns what it was looking for.
 fn read_list<T>(enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
     const STEP: usize = 16 << 10;
     let path: Vec<u16> = FILE.encode_utf16().chain([0]).collect();
@@ -29,7 +29,7 @@ fn read_list<T>(enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
         disposition: file::OPEN,
         options: file::NON_DIRECTORY_FILE,
     };
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     let (handle, _) = unsafe { open(path.as_ptr(), &request) }.ok()?;
     let mut data = Vec::new();
     loop {
@@ -37,7 +37,7 @@ fn read_list<T>(enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
         data.resize(start + STEP, 0);
         let mut io = IoStatus::default();
         let none = ptr::null();
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let status = unsafe {
             let target = data.as_mut_ptr().add(start);
             NtReadFile(
@@ -59,7 +59,7 @@ fn read_list<T>(enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
         };
         data.truncate(start + count);
         let last = count < STEP;
-        // La última línea puede haber quedado a medias.
+        // The last line may have been cut short.
         let end = data.iter().rposition(|&byte| byte == b'\n')? + 1;
         let text = str::from_utf8(&data[..end]).ok()?;
         if let Some(found) = enough(text, last) {
@@ -71,8 +71,8 @@ fn read_list<T>(enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
     }
 }
 
-/// Busca una zona en la lista por su nombre, sin distinguir mayúsculas. De la última que
-/// se haya leído no se sabe si faltan líneas, salvo que ya esté todo.
+/// Looks up a zone in the list by name, case-insensitively. For the last one read it is not known
+/// whether lines are missing, unless everything is already there.
 fn find<T>(key: &str, action: impl Fn(&Entry) -> T) -> Option<T> {
     read_list(|text, all| {
         let mut zones = entries(text).peekable();
@@ -89,7 +89,7 @@ fn this_year() -> u16 {
     SystemTime::from_units(now()).year
 }
 
-/// La del equipo que preparó mi-os.
+/// That of the machine that prepared mi-os.
 pub fn initial() -> Option<DynamicZone> {
     read_list(|text, all| {
         let mut zones = entries(text);
@@ -102,16 +102,16 @@ fn key_text(key: &[u16]) -> String {
     String::from_utf16_lossy(until_null(key))
 }
 
-/// La zona elegida y las reglas de otros años que haya usado este proceso.
+/// The chosen zone and the rules of other years that this process has used.
 struct Cache {
     zone: DynamicZone,
-    /// Se activa con cualquier cambio del registro.
+    /// It is signaled on any change to the registry.
     changed: Handle,
 }
 
 static CACHE: Lock<Option<Cache>> = Lock::new(None);
 
-/// La zona elegida. Solo se vuelve a leer si ha cambiado algo en el registro.
+/// The chosen zone. It is only read again if something has changed in the registry.
 pub fn current() -> DynamicZone {
     const WAIT_TIMEOUT: u32 = 258;
     let mut cache = CACHE.lock();
@@ -121,11 +121,11 @@ pub fn current() -> DynamicZone {
         return cache.zone;
     }
     let Ok((mut zone, changed)) = read_zone() else {
-        // Sin registro, la que se sepa.
+        // Without a registry, whichever is known.
         let known = cache.as_ref().map(|cache| cache.zone);
         return known.or_else(initial).unwrap_or(UNIVERSAL);
     };
-    // Hay zonas en las que cada año es distinto.
+    // There are zones in which every year is different.
     if zone.fixed == 0 {
         let year = this_year();
         let rule = find(&key_text(&zone.key), |entry| {
@@ -140,14 +140,14 @@ pub fn current() -> DynamicZone {
     zone
 }
 
-/// La hora universal, para cuando no hay de dónde sacar otra.
+/// Universal time, for when there is nowhere to get another from.
 const UNIVERSAL: DynamicZone = DynamicZone {
     zone: ZoneInformation::EMPTY,
     key: [0; 128],
     fixed: 0,
 };
 
-/// Cómo es o fue una zona en un año. `None` si no está en la lista.
+/// What a zone is or was like in a year. `None` if it is not in the list.
 fn in_year(zone: &DynamicZone, year: u16) -> Option<DynamicZone> {
     find(&key_text(&zone.key), |entry| {
         let rule = if zone.fixed != 0 {
@@ -159,9 +159,9 @@ fn in_year(zone: &DynamicZone, year: u16) -> Option<DynamicZone> {
     })
 }
 
-/// Regla de la zona elegida en un año.
+/// Rule of the chosen zone in a year.
 fn current_rule(year: u16) -> Rule {
-    /// La última consultada: quien enseña muchas fechas suele repetir año.
+    /// The last one looked up: whoever shows many dates usually repeats the year.
     static LAST: Lock<Option<([u16; 128], u16, Rule)>> = Lock::new(None);
     let zone = current();
     if zone.fixed != 0 || zone.key[0] == 0 || year == this_year() {
@@ -174,7 +174,7 @@ fn current_rule(year: u16) -> Rule {
         return *rule;
     }
     let found = find(&key_text(&zone.key), |entry| {
-        // Si es igual todos los años, manda lo que diga el registro.
+        // If it is the same every year, what the registry says prevails.
         entry.changes_with_years().then(|| entry.rule_in(year))
     });
     let rule = found.flatten().unwrap_or(zone.zone.rule());
@@ -182,21 +182,20 @@ fn current_rule(year: u16) -> Rule {
     rule
 }
 
-/// Minutos que hay que sumar ahora a la hora local para tener la universal, y si es
-/// verano.
+/// Minutes to add now to local time to get universal time, and whether it is summer.
 fn now_bias(rule: &Rule) -> (i64, bool) {
     let daylight = rule.is_daylight(now()).unwrap_or(false);
     (rule.bias_in(daylight), daylight)
 }
 
-/// La hora local de ahora.
+/// The current local time.
 pub fn local_now() -> i64 {
     now() - now_bias(&current().zone.rule()).0 * UNITS_PER_MINUTE
 }
 
-// --- Qué zona hay ---
+// --- Which zone there is ---
 
-/// Lo que devuelven las funciones que cuentan la zona.
+/// What the functions that report the zone return.
 fn state(zone: &ZoneInformation) -> u32 {
     const UNKNOWN: u32 = 0;
     const STANDARD: u32 = 1;
@@ -256,7 +255,7 @@ pub unsafe extern "system" fn GetTimeZoneInformationForYear(
     TRUE
 }
 
-/// Las funciones de `advapi32` devuelven el error.
+/// The `advapi32` functions return the error.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumDynamicTimeZoneInformation(
     index: u32,
@@ -270,7 +269,7 @@ pub unsafe extern "system" fn EnumDynamicTimeZoneInformation(
         if !all {
             return None;
         }
-        // En la lista, la primera no está en su sitio.
+        // In the list, the first one is not in its place.
         let mut zones: Vec<Entry> = entries(text).collect();
         zones.sort_by(|a, b| {
             let lower = |entry: &Entry| entry.key.to_ascii_lowercase();
@@ -306,7 +305,7 @@ pub unsafe extern "system" fn GetDynamicTimeZoneInformationEffectiveYears(
 // --- Elegirla ---
 
 fn choose(zone: &DynamicZone) -> Bool {
-    // Una regla mal escrita dejaría sin hora a todos los programas.
+    // A badly written rule would leave all programs without the time.
     if zone.zone.rule().changes(this_year() as i64).is_err() {
         return fail(error::INVALID_PARAMETER);
     }
@@ -324,7 +323,8 @@ pub unsafe extern "system" fn SetDynamicTimeZoneInformation(zone: *const Dynamic
     choose(&unsafe { zone.read_unaligned() })
 }
 
-/// La antigua no dice el nombre de la zona, así que no se puede saber cómo era otros años.
+/// The old one does not give the name of the zone, so there is no way to know what it was like in
+/// other years.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetTimeZoneInformation(zone: *const ZoneInformation) -> Bool {
     if zone.is_null() {
@@ -365,13 +365,13 @@ unsafe fn convert(
     }
 }
 
-/// Regla de la zona que se pide, o de la elegida si no se pide ninguna.
+/// Rule of the requested zone, or of the chosen one if none is requested.
 unsafe fn given(zone: *const ZoneInformation) -> impl FnOnce(u16) -> Option<Rule> {
     move |year| {
         Some(if zone.is_null() {
             current_rule(year)
         } else {
-            // SAFETY: lo garantiza quien llama a `given`.
+            // SAFETY: the caller of `given` guarantees it.
             unsafe { zone.read_unaligned() }.rule()
         })
     }
@@ -382,7 +382,7 @@ unsafe fn given_dynamic(zone: *const DynamicZone) -> impl FnOnce(u16) -> Option<
         if zone.is_null() {
             return Some(current_rule(year));
         }
-        // SAFETY: igual que en `given`.
+        // SAFETY: same as in `given`.
         let zone = unsafe { zone.read_unaligned() };
         if zone.key[0] == 0 || zone.fixed != 0 {
             return Some(zone.zone.rule());
@@ -427,13 +427,13 @@ pub unsafe extern "system" fn TzSpecificLocalTimeToSystemTimeEx(
     unsafe { convert(source, target, given_dynamic(zone), Rule::to_universal) }
 }
 
-/// Estas dos usan la diferencia de ahora mismo, aunque la fecha sea de otra época del año.
+/// These two use the current difference, even if the date is from another time of the year.
 fn shift(source: *const i64, target: *mut i64, sign: i64) -> Bool {
     if source.is_null() || target.is_null() {
         return FALSE;
     }
     let bias = now_bias(&current().zone.rule()).0 * UNITS_PER_MINUTE;
-    // SAFETY: los punteros son de quien llama; un `FILETIME` puede no estar alineado.
+    // SAFETY: the pointers belong to the caller; a `FILETIME` may not be aligned.
     unsafe {
         let time = source.read_unaligned();
         target.write_unaligned(time.wrapping_add(sign * bias));

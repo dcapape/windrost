@@ -1,5 +1,5 @@
-//! Un programa de Rust corriente, con su biblioteca estándar completa. El resultado
-//! debe ser el mismo en Windows y en mi-os.
+//! An ordinary Rust program, with its full standard library. The result must be the same on Windows
+//! and on mi-os.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -180,7 +180,7 @@ fn time() {
 }
 
 fn environment() {
-    // SAFETY: a estas alturas no queda ningún otro hilo.
+    // SAFETY: at this point no other thread remains.
     unsafe { env::set_var("PRUEBA_RUST", "sí") };
     println!(
         "{:?} {:?}",

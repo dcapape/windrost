@@ -1,5 +1,5 @@
-//! Controlador PS/2: recoge lo que mandan el teclado y el ratón y lo reparte
-//! desde un hilo propio.
+//! PS/2 driver: collects what the keyboard and the mouse send and dispatches it from a thread of
+//! its own.
 
 use crate::arch::port::{inb, outb};
 use crate::keyboard::{self, Keyboard};
@@ -17,7 +17,7 @@ const OUTPUT_FULL: u8 = 1 << 0;
 const INPUT_FULL: u8 = 1 << 1;
 const FROM_MOUSE: u8 = 1 << 5;
 
-/// Por encima de los programas, para que respondan aunque la CPU esté ocupada.
+/// Above the programs, so that they respond even if the CPU is busy.
 const PRIORITY: u8 = 20;
 const QUEUE_SIZE: usize = 512;
 
@@ -25,20 +25,20 @@ const QUEUE_SIZE: usize = 512;
 enum Item {
     Mouse(u8),
     Keyboard(u8),
-    /// Una tecla fingida por un hilo: código, si es de las ampliadas y si se pulsa.
+    /// A key simulated by a thread: code, whether it is an extended one and whether it is pressed.
     Pretended(u64, u8, bool, bool),
-    /// Un carácter sin tecla, y si se pulsa.
+    /// A character without a key, and whether it is pressed.
     Character(u64, u16, bool),
-    /// El ratón fingido, con lo de `mouse_event`: opciones, dónde y rueda.
+    /// The simulated mouse, with the data of `mouse_event`: flags, position and wheel.
     PretendedMouse(u64, u32, (i32, i32), i32),
 }
 
-/// Lo recibido y aún sin atender. Si se llena, se pierde lo nuevo.
+/// What has been received and not yet handled. If it fills up, new data is lost.
 struct Queue {
     items: [Item; QUEUE_SIZE],
     start: usize,
     length: usize,
-    /// Cuántos han entrado desde el arranque, y cuántos se han atendido del todo.
+    /// How many have come in since boot, and how many have been fully handled.
     entered: u64,
     served: u64,
 }
@@ -63,10 +63,10 @@ impl Queue {
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
-/// El ratón manda un cuarto byte con lo que gira la rueda.
+/// The mouse sends a fourth byte with how far the wheel turns.
 static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
 
-/// Un movimiento del ratón a medio recibir.
+/// A partially received mouse movement.
 #[derive(Default)]
 struct Mouse {
     bytes: [u8; 4],
@@ -78,7 +78,7 @@ impl Mouse {
         const ALWAYS_SET: u8 = 1 << 3;
         const OVERFLOW: u8 = 0b11 << 6;
         if self.count == 0 && byte & ALWAYS_SET == 0 {
-            return; // se ha perdido algo: se busca el siguiente comienzo
+            return; // something has been lost: look for the next start
         }
         self.bytes[self.count] = byte;
         self.count += 1;
@@ -88,58 +88,58 @@ impl Mouse {
         }
         self.count = 0;
         let [state, x, y, wheel] = core::mem::take(&mut self.bytes);
-        // El noveno bit de cada desplazamiento, el del signo, va en el estado.
+        // The ninth bit of each displacement, the sign one, is in the status.
         let moved = |value: u8, sign: u8| value as i32 - ((state as i32) << sign & 0x100);
         let (x, y) = match state & OVERFLOW {
             0 => (moved(x, 4), moved(y, 3)),
             _ => (0, 0),
         };
-        // En el ratón, arriba y girar hacia uno mismo son positivos.
+        // On the mouse, up and turning towards oneself are positive.
         let wheel = ((wheel << 4) as i8 >> 4) as i32;
         window::mouse(x, -y, state & 0b111, -wheel);
     }
 }
 
 fn status() -> u8 {
-    // SAFETY: leer el estado no cambia nada.
+    // SAFETY: reading the status changes nothing.
     unsafe { inb(CONTROL) }
 }
 
-/// Espera, con un límite, a que el controlador llegue a un estado.
+/// Waits, with a limit, for the controller to reach a state.
 fn wait(reached: impl Fn(u8) -> bool) -> bool {
     (0..100_000).any(|_| reached(status()))
 }
 
 fn send(port: u16, value: u8) {
     wait(|status| status & INPUT_FULL == 0);
-    // SAFETY: solo se mandan órdenes documentadas del controlador.
+    // SAFETY: only documented controller commands are sent.
     unsafe { outb(port, value) };
 }
 
 fn receive() -> Option<u8> {
-    // SAFETY: hay un byte esperando.
+    // SAFETY: there is a byte waiting.
     wait(|status| status & OUTPUT_FULL != 0).then(|| unsafe { inb(DATA) })
 }
 
-/// Manda una orden al ratón y espera a que la acepte.
+/// Sends a command to the mouse and waits for it to be accepted.
 fn mouse_command(command: u8) -> bool {
     send(CONTROL, 0xD4);
     send(DATA, command);
     receive() == Some(0xFA)
 }
 
-/// Prepara los dos puertos y empieza a atenderlos.
+/// Prepares both ports and starts serving them.
 pub fn init() -> Result<(), crate::memory::OutOfMemory> {
     const INTERRUPTS: u8 = 0b11;
     const DISABLED: u8 = 0b11 << 4;
     const TRANSLATION: u8 = 1 << 6;
     if status() == 0xFF {
-        return Ok(()); // no hay controlador
+        return Ok(()); // there is no controller
     }
     send(CONTROL, 0xAD);
     send(CONTROL, 0xA7);
     while status() & OUTPUT_FULL != 0 {
-        // SAFETY: solo descarta lo que hubiera.
+        // SAFETY: it only discards whatever was there.
         unsafe { inb(DATA) };
     }
     send(CONTROL, 0x20);
@@ -152,7 +152,7 @@ pub fn init() -> Result<(), crate::memory::OutOfMemory> {
     send(CONTROL, 0xAE);
     send(CONTROL, 0xA8);
     let has_mouse = mouse_command(0xF6);
-    // Con estas tres velocidades seguidas, un ratón con rueda dice que la tiene.
+    // With these three rates in a row, a mouse with a wheel says that it has one.
     let has_wheel = [200, 100, 80]
         .into_iter()
         .all(|rate| mouse_command(0xF3) && mouse_command(rate))
@@ -160,7 +160,7 @@ pub fn init() -> Result<(), crate::memory::OutOfMemory> {
         && receive() == Some(3);
     HAS_WHEEL.store(has_wheel, Ordering::Relaxed);
     let has_mouse = has_mouse && mouse_command(0xF4);
-    send(DATA, 0xF4); // el teclado empieza a mandar
+    send(DATA, 0xF4); // the keyboard starts sending
     receive();
     send(CONTROL, 0x60);
     send(DATA, (configuration | TRANSLATION | INTERRUPTS) & !DISABLED);
@@ -172,8 +172,8 @@ pub fn init() -> Result<(), crate::memory::OutOfMemory> {
     Ok(())
 }
 
-/// Recoge lo que haya. Lo llaman la interrupción y, por si se perdiera alguna,
-/// cada tic.
+/// Collects whatever there is. It is called by the interrupt and, in case one were lost, on every
+/// tick.
 pub fn poll() {
     if !READY.load(Ordering::Relaxed) {
         return;
@@ -186,7 +186,7 @@ pub fn poll() {
             if status & OUTPUT_FULL == 0 {
                 break;
             }
-            // SAFETY: hay un byte esperando.
+            // SAFETY: there is a byte waiting.
             let byte = unsafe { inb(DATA) };
             queue.push(match status & FROM_MOUSE {
                 0 => Item::Keyboard(byte),
@@ -200,8 +200,8 @@ pub fn poll() {
     }
 }
 
-/// Una tecla que pide un programa con `SendInput`. Sigue el mismo camino que las del
-/// teclado, detrás de las que ya hubiera.
+/// A key requested by a program with `SendInput`. It follows the same path as those of the
+/// keyboard, behind any that were already there.
 pub fn pretend_key(by: u64, scan: u8, character: u16, flags: u32) {
     let down = flags & pretended::UP == 0;
     pretend(match flags & pretended::CHARACTER {
@@ -210,16 +210,15 @@ pub fn pretend_key(by: u64, scan: u8, character: u16, flags: u32) {
     });
 }
 
-/// Un movimiento, un botón o una vuelta de la rueda, por el mismo camino.
+/// A movement, a button or a turn of the wheel, along the same path.
 pub fn pretend_mouse(by: u64, flags: u32, place: (i32, i32), wheel: i32) {
     pretend(Item::PretendedMouse(by, flags, place, wheel));
 }
 
-/// Vuelve cuando ya ha tenido efecto: el programa puede preguntar enseguida por el puntero o
-/// por una tecla.
+/// Returns once it has taken effect: the program may ask right away about the pointer or a key.
 fn pretend(item: Item) {
     if !READY.load(Ordering::Relaxed) {
-        return; // nadie lo atendería
+        return; // nobody would handle it
     }
     let turn = {
         let mut queue = QUEUE.lock();
@@ -233,7 +232,7 @@ fn pretend(item: Item) {
     }
 }
 
-/// Lo que esperan los que fingen algo.
+/// What those who simulate something wait for.
 fn served_key() -> usize {
     key() + 1
 }
@@ -242,8 +241,8 @@ fn key() -> usize {
     &raw const QUEUE as usize
 }
 
-/// Da una tecla a la ventana que tenga el foco o, si es de una consola o no hay ninguna, a
-/// la consola. `by` es el hilo que la finge, o cero.
+/// Gives a key to the window that has the focus or, if it belongs to a console or there is none, to
+/// the console. `by` is the thread that simulates it, or zero.
 fn push(record: InputRecord, by: u64) {
     if let Some(console) = window::key(&record, by) {
         console.push(record);

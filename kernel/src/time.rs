@@ -1,5 +1,5 @@
-//! Hora del sistema, en intervalos de 100 ns desde 1601, como en Windows. Se lee
-//! el reloj de la máquina al arrancar y después se cuentan tics.
+//! System time, in intervals of 100 ns since 1601, as in Windows. The machine's clock is read at
+//! boot and ticks are counted from then on.
 
 use crate::arch::apic;
 use crate::arch::port::{inb, outb};
@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicI64, Ordering};
 static BOOT_TIME: AtomicI64 = AtomicI64::new(0);
 
 fn read_cmos(register: u8) -> u8 {
-    // SAFETY: leer los registros del reloj no tiene efectos.
+    // SAFETY: reading the clock's registers has no effects.
     unsafe {
         outb(0x70, register);
         inb(0x71)
@@ -17,7 +17,7 @@ fn read_cmos(register: u8) -> u8 {
 }
 
 fn read_clock() -> Date {
-    // Segundos, minutos, horas, día, mes y año.
+    // Seconds, minutes, hours, day, month and year.
     let read_all = || {
         while read_cmos(0x0A) & 0x80 != 0 {
             core::hint::spin_loop();
@@ -65,11 +65,11 @@ pub fn boot_time() -> i64 {
     BOOT_TIME.load(Ordering::Relaxed)
 }
 
-/// Tiempo desde el arranque. Nunca retrocede.
+/// Time since boot. It never goes backwards.
 pub fn uptime() -> i64 {
     static LATEST: AtomicI64 = AtomicI64::new(0);
-    // Si el contador acaba de dar la vuelta y falta sumar el tic, saldría un
-    // valor anterior.
+    // If the counter has just wrapped around and the tick has yet to be added, an earlier value
+    // would come out.
     let now = apic::elapsed_units(UNITS_PER_SECOND as u64) as i64;
     now.max(LATEST.fetch_max(now, Ordering::Relaxed))
 }

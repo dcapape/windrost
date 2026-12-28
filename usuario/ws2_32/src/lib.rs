@@ -1,10 +1,10 @@
-//! `ws2_32.dll` de mi-os: Winsock 2 para programas que se conectan a otros
-//! equipos o esperan que otros se conecten, con avisos de lo que pasa en cada conexión y
-//! operaciones que quedan pendientes.
+//! `ws2_32.dll` of mi-os: Winsock 2 for programs that connect to other computers or wait for others
+//! to connect, with notifications of what happens in each connection and operations that stay
+//! pending.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -27,7 +27,7 @@ const AF_UNSPEC: i32 = 0;
 const AF_INET: i32 = 2;
 const AF_INET6: i32 = 23;
 
-/// Códigos de `WSAGetLastError`.
+/// `WSAGetLastError` codes.
 mod error {
     pub const OPERATION_ABORTED: i32 = 995;
     pub const INCOMPLETE: i32 = 996;
@@ -132,7 +132,7 @@ pub extern "system" fn inicio_ws2_32(_module: u64, reason: u32, _reserved: u64) 
     1
 }
 
-/// Código de Winsock para un error del núcleo.
+/// Winsock code for a kernel error.
 fn code(status: Status) -> i32 {
     match status {
         Status::TIMEOUT => error::WOULD_BLOCK,
@@ -147,7 +147,7 @@ fn code(status: Status) -> i32 {
         Status::NETWORK_UNREACHABLE => error::NETWORK_UNREACHABLE,
         Status::CONNECTION_ABORTED => error::ABORTED,
         Status::HOPLIMIT_EXCEEDED => error::NET_RESET,
-        // De un datagrama anterior, que ha llegado donde no atiende nadie.
+        // From an earlier datagram, which arrived where nobody is listening.
         Status::CONNECTION_RESET | Status::PORT_UNREACHABLE => error::RESET,
         Status::CONNECTION_REFUSED => error::REFUSED,
         Status::CONNECTION_ACTIVE => error::IS_CONNECTED,
@@ -158,7 +158,7 @@ fn code(status: Status) -> i32 {
     }
 }
 
-/// Como `Status::ok`, pero un plazo vencido también es un error.
+/// Like `Status::ok`, but an expired timeout is also an error.
 fn check(status: Status) -> Result {
     match status {
         Status::SUCCESS => Ok(()),
@@ -166,12 +166,12 @@ fn check(status: Status) -> Result {
     }
 }
 
-/// Resultado de las funciones que devuelven cero o `SOCKET_ERROR`.
+/// Result of the functions that return zero or `SOCKET_ERROR`.
 fn finish(result: Result) -> i32 {
     count(result.map(|()| 0))
 }
 
-/// Resultado de las que devuelven una cantidad o `SOCKET_ERROR`.
+/// Result of those that return an amount or `SOCKET_ERROR`.
 fn count(result: Result<u32>) -> i32 {
     match result {
         Ok(count) => count as i32,
@@ -183,16 +183,16 @@ fn count(result: Result<u32>) -> i32 {
 }
 
 pub extern "system" fn WSAGetLastError() -> i32 {
-    // SAFETY: no tiene requisitos. Es el mismo valor que el de `GetLastError`.
+    // SAFETY: it has no requirements. It is the same value as that of `GetLastError`.
     unsafe { native::RtlGetLastWin32Error() as i32 }
 }
 
 pub extern "system" fn WSASetLastError(error: i32) {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::RtlSetLastWin32Error(error as u32) };
 }
 
-/// `WSADATA` de 64 bits.
+/// 64-bit `WSADATA`.
 #[repr(C)]
 pub struct StartupData {
     version: u16,
@@ -210,7 +210,7 @@ pub unsafe extern "system" fn WSAStartup(version: u16, data: *mut StartupData) -
         return error::FAULT;
     }
     let mut result = StartupData {
-        // El byte bajo es el número mayor.
+        // The low byte is the major number.
         version: if version as u8 >= 2 {
             VERSION_2_2
         } else {
@@ -227,7 +227,7 @@ pub unsafe extern "system" fn WSAStartup(version: u16, data: *mut StartupData) -
     result.description[..description.len()].copy_from_slice(description);
     let status = b"Running";
     result.status[..status.len()].copy_from_slice(status);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { data.write(result) };
     0
 }

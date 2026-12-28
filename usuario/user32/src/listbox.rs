@@ -1,5 +1,5 @@
-//! `ListBox`: lista de textos o de lo que dibuje el programa. También es la que se
-//! abre bajo un `ComboBox`, con la clase `ComboLBox`.
+//! `ListBox`: list of texts or of whatever the program draws. It is also the one that opens under a
+//! `ComboBox`, with the class `ComboLBox`.
 
 use crate::controls::{back_brush, common, measuring, notified, notify, paint};
 use crate::graphics::{self, draw_text, measure, theme};
@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::cmp::Ordering;
 
-/// Mensajes de las listas.
+/// List messages.
 pub mod lb {
     pub const ADD: u32 = 0x180;
     pub const INSERT: u32 = 0x181;
@@ -91,9 +91,9 @@ mod lbn {
 }
 
 const ERROR: i32 = -1;
-/// Separación entre el borde y los textos.
+/// Space between the border and the texts.
 const MARGIN: i32 = 2;
-/// El que desplaza la lista con el botón pulsado y el ratón fuera.
+/// The one that scrolls the list with the button pressed and the mouse outside.
 const SCROLL_TIMER: u64 = 1;
 
 #[derive(Clone, Default)]
@@ -104,43 +104,43 @@ struct Item {
     height: i32,
 }
 
-/// Selección que se está haciendo con el ratón.
+/// Selection being made with the mouse.
 struct Drag {
-    /// Lo que había elegido antes, si se conserva.
+    /// What was selected before, if it is kept.
     before: Option<Vec<bool>>,
     /// Elegir o quitar.
     select: bool,
-    /// La lista es de elegir varios sin arrastrar.
+    /// The list allows selecting several without dragging.
     single: bool,
 }
 
 struct List {
     style: u32,
-    /// `ComboBox` del que cuelga, o cero.
+    /// `ComboBox` it hangs from, or zero.
     combo: u64,
-    /// Se abre y se cierra, y tiene el ratón mientras está abierta.
+    /// It opens and closes, and has the mouse while it is open.
     popup: bool,
     items: Vec<Item>,
-    /// Primer elemento que se ve.
+    /// First visible item.
     top: i32,
-    /// Lo elegido, si solo puede ser uno.
+    /// The selected one, if there can be only one.
     chosen: i32,
-    /// El que tiene el teclado.
+    /// The one that has the keyboard.
     caret: i32,
-    /// Desde dónde se elige con Mayús.
+    /// Where a selection with Shift starts from.
     anchor: i32,
     height: i32,
     column: i32,
-    /// Ancho de los textos, para la barra horizontal, y lo desplazado.
+    /// Width of the texts, for the horizontal bar, and how far it is scrolled.
     extent: i32,
     x: i32,
     tabs: Vec<i32>,
     size: (i32, i32),
-    /// Barras que se ponen cuando hacen falta.
+    /// Bars that are shown when needed.
     vertical: bool,
     horizontal: bool,
     redraw: bool,
-    /// Lo que se ha escrito para buscar, y cuándo.
+    /// What has been typed to search, and when.
     typed: Vec<u16>,
     typed_at: u32,
     drag: Option<Drag>,
@@ -157,7 +157,7 @@ impl List {
         self.style & style != 0
     }
 
-    /// Se puede elegir más de uno.
+    /// More than one can be selected.
     fn is_multiple(&self) -> bool {
         self.has(lbs::MULTIPLE | lbs::EXTENDED)
     }
@@ -185,7 +185,7 @@ impl List {
         }
     }
 
-    /// Filas de una columna, o las que caben enteras desde la primera que se ve.
+    /// Rows of a column, or those that fit whole from the first visible one.
     fn rows(&self) -> i32 {
         if !self.has(lbs::OWNER_VARIABLE) {
             return (self.size.1 / self.height).max(1);
@@ -212,7 +212,7 @@ impl List {
         self.rows() * self.columns()
     }
 
-    /// El último que puede ser el primero en verse.
+    /// The last one that can be the first visible one.
     fn last_top(&self) -> i32 {
         let count = self.count();
         if self.has(lbs::COLUMNS) {
@@ -240,7 +240,7 @@ impl List {
         };
     }
 
-    /// Desplaza lo justo para que se vea entero.
+    /// Scrolls just enough for it to be seen whole.
     fn show(&mut self, at: i32) {
         if at < self.top {
             self.set_top(at);
@@ -279,7 +279,7 @@ impl List {
         Rect::sized(-self.x, top, width, self.height_of(at))
     }
 
-    /// El que hay en un punto, o el más cercano, y si el punto está fuera.
+    /// The one at a point, or the closest one, and whether the point is outside.
     fn at_point(&self, x: i32, y: i32) -> (i32, bool) {
         let (width, height) = self.size;
         let mut outside = x < 0 || y < 0 || x >= width || y >= height;
@@ -334,7 +334,7 @@ impl List {
         }
     }
 
-    /// Cuáles están elegidos.
+    /// Which ones are selected.
     fn selected(&self) -> Vec<i32> {
         let items = (0..).zip(&self.items);
         items
@@ -350,7 +350,7 @@ impl List {
         }
     }
 
-    /// Elige con el teclado o con el ratón, según el tipo de lista.
+    /// Selects with the keyboard or with the mouse, according to the type of list.
     fn reach(&mut self, at: i32, extend: bool) {
         self.caret = at;
         if !self.is_multiple() {
@@ -371,9 +371,9 @@ impl List {
     }
 }
 
-// Lo que la rodea.
+// What surrounds it.
 
-/// Quien dibuja y mide los elementos, si no es la lista.
+/// Who draws and measures the items, if it is not the list.
 fn drawn(window: u64) -> Drawn {
     match with_list(window, |list| list.combo).unwrap_or(0) {
         0 => Drawn {
@@ -404,7 +404,7 @@ fn refresh(window: u64) {
     }
 }
 
-/// Pone las barras según lo que hay y vuelve a dibujar.
+/// Sets the bars according to what there is and redraws.
 fn update(window: u64) {
     let measured = with_list(window, |list| {
         list.redraw.then(|| {
@@ -442,14 +442,14 @@ fn update(window: u64) {
         (scroll::HORIZONTAL, horizontal),
     ] {
         if let Some(info) = info {
-            // SAFETY: es una `SCROLLINFO` completa.
+            // SAFETY: it is a complete `SCROLLINFO`.
             unsafe { SetScrollInfo(window, which, &info, TRUE) };
         }
     }
     invalidate(window, None, true);
 }
 
-/// Se ve entero el último: la lista mide un número exacto de filas.
+/// The last one is seen whole: the list measures an exact number of rows.
 fn fit(window: u64) {
     let Some(info) = info(window) else {
         return;
@@ -462,7 +462,7 @@ fn fit(window: u64) {
             true => 0,
             false => size.1 % list.height,
         };
-        // Con la barra puesta ya no cuadra: como en Windows, no se vuelve a ajustar.
+        // With the bar shown it no longer matches: as in Windows, it is not adjusted again.
         match info.style & ws::HORIZONTAL_SCROLL {
             0 => extra,
             _ => 0,
@@ -475,7 +475,7 @@ fn fit(window: u64) {
         const RESIZE: u32 = swp::NO_MOVE | swp::NO_ORDER | swp::NO_ACTIVATE;
         let (width, height) = (info.frame.width(), info.frame.height() - extra);
         SetWindowPos(window, 0, 0, 0, width, height, RESIZE);
-        return; // y vuelve aquí con el tamaño nuevo
+        return; // and it comes back here with the new size
     }
     with_list(window, |list| {
         list.set_top(list.top);
@@ -503,7 +503,7 @@ fn set_font(window: u64) {
 
 // Contenido.
 
-/// Dónde va un elemento nuevo en una lista ordenada.
+/// Where a new item goes in a sorted list.
 fn sorted_place(window: u64, item: &Item) -> i32 {
     let strings = with_list(window, |list| list.has_strings()) == Some(true);
     let drawn = drawn(window);
@@ -529,9 +529,9 @@ fn sorted_place(window: u64, item: &Item) -> i32 {
     first
 }
 
-/// Orden de los textos, sin mirar primero las mayúsculas.
+/// Order of the texts, without looking at case first.
 fn order_texts(first: &[u16], second: &[u16]) -> Ordering {
-    // SAFETY: los textos son válidos durante la llamada.
+    // SAFETY: the texts are valid during the call.
     let order = unsafe {
         CompareStringW(
             0x400,
@@ -561,7 +561,7 @@ fn insert(window: u64, at: Option<i32>, lparam: u64) -> i32 {
         ..Item::default()
     };
     if strings {
-        // SAFETY: quien manda el mensaje responde del texto.
+        // SAFETY: the sender of the message is responsible for the text.
         item.text = unsafe { units(lparam as *const u16) }.to_vec();
     } else {
         item.data = lparam;
@@ -640,7 +640,7 @@ fn find(window: u64, start: i32, lparam: u64, exact: bool) -> i32 {
         return ERROR;
     };
     if strings {
-        // SAFETY: quien manda el mensaje responde del texto.
+        // SAFETY: the sender of the message is responsible for the text.
         let wanted = unsafe { units(lparam as *const u16) };
         return with_list(window, |list| list.find(start, wanted, exact)).unwrap_or(ERROR);
     }
@@ -663,7 +663,7 @@ fn find(window: u64, start: i32, lparam: u64, exact: bool) -> i32 {
         .unwrap_or(ERROR)
 }
 
-/// Elige uno por orden del programa. `-1` quita la selección.
+/// Selects one at the program's command. `-1` removes the selection.
 fn set_current(window: u64, at: i32) -> i32 {
     let done = with_list(window, |list| {
         if list.is_multiple() || at < -1 || at >= list.count() {
@@ -746,7 +746,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
                 false => list.chosen == at,
             };
             let selected = selected && !list.has(lbs::NO_SELECTION);
-            // En una de elegir uno solo, con el color ya se sabe cuál es.
+            // In a single-selection one, the color already tells which one it is.
             let marked = focused && list.caret == at && (list.is_multiple() || !selected);
             shown.push((at, place, item.text.clone(), item.data, selected, marked));
         }
@@ -805,13 +805,13 @@ fn draw(window: u64, context: u64, area: &Rect) {
     }
 }
 
-// Teclado y ratón.
+// Keyboard and mouse.
 
 fn is_down(key: u64) -> bool {
     GetKeyState(key as i32) < 0
 }
 
-/// Lleva el teclado a otro elemento y avisa si algo ha cambiado.
+/// Takes the keyboard to another item and notifies if something has changed.
 fn go_to(window: u64, at: i32, extend: bool) {
     let changed = with_list(window, |list| {
         if at < 0 || at >= list.count() {
@@ -849,7 +849,7 @@ fn press_key(window: u64, key: u64) {
         return;
     }
     let side = if columns { rows } else { 1 };
-    // Sin nada elegido, la primera flecha elige el que tiene el teclado.
+    // With nothing selected, the first arrow selects the one that has the keyboard.
     let from = |step: i32| if none { caret } else { caret + step };
     let next = match key {
         key::UP => from(-1),
@@ -881,7 +881,7 @@ fn press_key(window: u64, key: u64) {
     go_to(window, next.clamp(0, count - 1), is_down(key::SHIFT));
 }
 
-/// Pregunta al programa qué hacer con una tecla. Devuelve si ya está hecho.
+/// Asks the program what to do with a key. Returns whether it is already done.
 fn asked(window: u64, message: u32, key: u64) -> bool {
     let caret = with_list(window, |list| list.caret).unwrap_or(0);
     let wparam = key & 0xFFFF | (caret as u64) << 16;
@@ -896,19 +896,19 @@ fn asked(window: u64, message: u32, key: u64) -> bool {
     }
 }
 
-/// Busca lo que se va escribiendo.
+/// Searches for what is being typed.
 fn type_letter(window: u64, unit: u16) {
     const PAUSE: u32 = 1000;
-    // SAFETY: solo lee el reloj.
+    // SAFETY: it only reads the clock.
     let now = unsafe { GetTickCount() };
     let found = with_list(window, |list| {
-        // En un `ComboBox` solo cuenta la última letra.
+        // In a `ComboBox` only the last letter counts.
         if list.combo != 0 || now.wrapping_sub(list.typed_at) > PAUSE {
             list.typed.clear();
         }
         list.typed_at = now;
         list.typed.push(unit);
-        // La misma letra varias veces pasa por los que empiezan por ella.
+        // The same letter several times goes through those that start with it.
         let same = list.typed.iter().all(|&other| other == unit);
         let current = if list.is_multiple() {
             list.caret
@@ -925,7 +925,7 @@ fn type_letter(window: u64, unit: u16) {
     }
 }
 
-/// Elige lo que hay bajo el ratón al pulsar.
+/// Selects what is under the mouse when pressing.
 fn press(window: u64, x: i32, y: i32) {
     let (extend, toggle) = (is_down(key::SHIFT), is_down(key::CONTROL));
     let hit = with_list(window, |list| {
@@ -941,7 +941,7 @@ fn press(window: u64, x: i32, y: i32) {
         if list.has(lbs::EXTENDED) && !toggle {
             list.reach(at, extend);
         } else if list.is_multiple() {
-            // Se cambia ese y los demás se quedan como estaban.
+            // That one is toggled and the rest stay as they were.
             let select = !list.items[at as usize].selected;
             drag.select = select;
             drag.single = !list.has(lbs::EXTENDED);
@@ -961,7 +961,7 @@ fn press(window: u64, x: i32, y: i32) {
     }
 }
 
-/// El ratón se mueve con el botón pulsado.
+/// The mouse moves with the button pressed.
 fn drag_to(window: u64, x: i32, y: i32) {
     let outside = with_list(window, |list| {
         let (mut at, _) = list.at_point(x.clamp(0, list.size.0 - 1), y);
@@ -1013,7 +1013,7 @@ fn drag_to(window: u64, x: i32, y: i32) {
     update(window);
 }
 
-/// Deja de seguir el ratón. Devuelve si lo estaba siguiendo.
+/// Stops following the mouse. Returns whether it was following it.
 fn release(window: u64) -> bool {
     KillTimer(window, SCROLL_TIMER);
     let dragging = with_list(window, |list| list.drag.take().is_some()) == Some(true);
@@ -1023,7 +1023,7 @@ fn release(window: u64) -> bool {
     dragging
 }
 
-/// En la lista de un `ComboBox`, el ratón elige con solo pasar.
+/// In the list of a `ComboBox`, the mouse selects just by passing over.
 pub fn point_to(window: u64, x: i32, y: i32) {
     let changed = with_list(window, |list| {
         let (at, outside) = list.at_point(x, y);
@@ -1038,12 +1038,12 @@ pub fn point_to(window: u64, x: i32, y: i32) {
     }
 }
 
-/// Sin nada elegido, la lista de un `ComboBox` empieza por el principio.
+/// With nothing selected, the list of a `ComboBox` starts from the beginning.
 pub fn forget(window: u64) {
     with_list(window, |list| list.caret = -1);
 }
 
-/// Hay un elemento en ese punto.
+/// There is an item at that point.
 pub fn is_over_item(window: u64, x: i32, y: i32) -> bool {
     with_list(window, |list| !list.at_point(x, y).1) == Some(true)
 }
@@ -1058,11 +1058,11 @@ fn scroll_by(window: u64, wparam: u64, vertical: bool) {
     } else {
         scroll::HORIZONTAL
     };
-    // SAFETY: es una `SCROLLINFO` completa.
+    // SAFETY: it is a complete `SCROLLINFO`.
     unsafe { scroll::GetScrollInfo(window, which, &mut info) };
     with_list(window, |list| {
         let columns = list.has(lbs::COLUMNS);
-        // Unidad, página, posición y final, en lo que se desplaza.
+        // Unit, page, position and end, in what is being scrolled.
         let (step, page, now) = match (vertical, columns) {
             (true, _) => (1, list.rows(), list.top),
             (false, true) => (1, list.columns(), list.top / list.rows()),
@@ -1087,10 +1087,10 @@ fn scroll_by(window: u64, wparam: u64, vertical: bool) {
     update(window);
 }
 
-// La función de la clase.
+// The class function.
 
 fn create(window: u64, lparam: u64) {
-    // SAFETY: es la `CREATESTRUCT` de `WM_NCCREATE`.
+    // SAFETY: it is the `CREATESTRUCT` of `WM_NCCREATE`.
     let create = unsafe { &*(lparam as *const CreateStruct) };
     let list = List {
         style: create.style,
@@ -1133,7 +1133,7 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
             insert(window, place, lparam)
         }
         lb::INSERT => insert(window, Some(at), lparam),
-        // SAFETY: son textos del programa.
+        // SAFETY: they are texts of the program.
         lb::DIRECTORY => unsafe { directory::list(window, false, wparam, lparam) as i32 },
         lb::ADD_FILE => unsafe { directory::add_file(window, lparam) as i32 },
         lb::DELETE => remove(window, at),
@@ -1163,14 +1163,14 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
                 None => ERROR,
                 Some((false, _, data)) => {
                     if message == lb::GET_TEXT {
-                        // SAFETY: quien manda el mensaje responde del sitio.
+                        // SAFETY: the sender of the message answers for the space.
                         unsafe { target.cast::<u64>().write_unaligned(data) };
                     }
                     size_of::<u64>() as i32
                 }
                 Some((true, text, _)) => {
                     if message == lb::GET_TEXT {
-                        // SAFETY: como arriba.
+                        // SAFETY: as above.
                         unsafe { crate::text::give(&text, target, i32::MAX) };
                     }
                     text.len() as i32
@@ -1210,7 +1210,7 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
                 Some(mut selected) => {
                     selected.truncate(at.max(0) as usize);
                     let target = lparam as *mut i32;
-                    // SAFETY: quien manda el mensaje dice cuántos caben.
+                    // SAFETY: the sender of the message says how many fit.
                     unsafe {
                         target.copy_from_nonoverlapping(selected.as_ptr(), selected.len());
                     }
@@ -1221,7 +1221,7 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
         lb::SELECT_RANGE | lb::SELECT_RANGE_EX => {
             let (first, last, selected) = match message {
                 lb::SELECT_RANGE => (low(lparam), high(lparam), wparam != 0),
-                // Al revés, los quita.
+                // Reversed, it removes them.
                 _ if at <= lparam as i32 => (at, lparam as i32, true),
                 _ => (lparam as i32, at, false),
             };
@@ -1307,7 +1307,7 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
                 (area, answer)
             });
             let (area, answer) = found?;
-            // SAFETY: quien manda el mensaje responde del rectángulo.
+            // SAFETY: the sender of the message is responsible for the rectangle.
             unsafe { *(lparam as *mut Rect) = area };
             answer
         }
@@ -1334,10 +1334,10 @@ fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
             let count = wparam as usize;
             let stops: Vec<i32> = match lparam as *const i32 {
                 stops if stops.is_null() || count == 0 => Vec::new(),
-                // SAFETY: quien manda el mensaje dice cuántos hay.
+                // SAFETY: the sender of the message says how many there are.
                 stops => unsafe { core::slice::from_raw_parts(stops, count) }.to_vec(),
             };
-            // En unidades de diálogo: cuatro son lo que mide una letra.
+            // In dialog units: four are the width of a character.
             let average = measuring(window, |context| {
                 let letters: Vec<u16> = ('a'..='z').map(|c| c as u16).collect();
                 measure(context, &letters).x / 26
@@ -1528,7 +1528,7 @@ pub unsafe extern "system" fn procedure(
         }
         wm::STYLE_CHANGED => {
             if let Some(info) = info(window) {
-                // Las barras no: las pone y las quita la lista.
+                // Not the bars: the list shows and removes them.
                 with_list(window, |list| list.style = info.style);
             }
             0

@@ -1,5 +1,5 @@
-//! `reg.exe`: consulta y cambia el registro desde la línea de órdenes, con las opciones, los
-//! textos y los códigos del de Windows.
+//! `reg.exe`: queries and changes the registry from the command line, with the options, texts and
+//! codes of the Windows one.
 
 mod compare;
 mod query;
@@ -69,14 +69,14 @@ const IMPORT: &str = "REG IMPORT archivo [/reg:32 | /reg:64]";
 
 const DONE: &str = "La operación se completó correctamente.";
 const CANCELLED: &str = "El usuario ha cancelado la operación.";
-/// Cómo se enseña el nombre del predeterminado, que no lo tiene.
+/// How the name of the default value is shown, as it has none.
 const DEFAULT: &str = "(Predeterminado)";
 
 fn error(text: &str) -> Failure {
     failure(1, format!("ERROR: {text}"))
 }
 
-/// Un error de Win32.
+/// A Win32 error.
 fn failed(code: u32) -> Failure {
     match code {
         FILE_NOT_FOUND => error(
@@ -87,12 +87,12 @@ fn failed(code: u32) -> Failure {
     }
 }
 
-/// Lo que se ha escrito tras el nombre de la operación.
+/// What was written after the name of the operation.
 struct Words<'a> {
     operation: &'a str,
     rest: std::iter::Peekable<std::slice::Iter<'a, String>>,
     seen: Vec<String>,
-    /// La vista de 32 o de 64 bits, para añadir a los permisos.
+    /// The 32-bit or 64-bit view, to add to the permissions.
     view: u32,
 }
 
@@ -129,7 +129,7 @@ impl<'a> Words<'a> {
         Path::parse(word).ok_or_else(|| self.wrong("nombre de clave no válido."))
     }
 
-    /// La siguiente opción, en minúsculas y sin la barra. No se pueden repetir.
+    /// The next option, in lowercase and without the slash. They cannot be repeated.
     fn option(&mut self) -> Result<Option<String>> {
         const VIEW_64: u32 = 0x100;
         const VIEW_32: u32 = 0x200;
@@ -149,13 +149,13 @@ impl<'a> Words<'a> {
         Ok(None)
     }
 
-    /// Lo que sigue a una opción, si no es otra.
+    /// What follows an option, if it is not another one.
     fn optional(&mut self) -> Option<&'a str> {
         let next = self.rest.next_if(|word| !word.starts_with('/'));
         next.map(String::as_str)
     }
 
-    /// `/v valor` y `/ve`, que no pueden ir juntas.
+    /// `/v valor` and `/ve`, which cannot go together.
     fn name(&mut self, option: &str, name: &mut Option<String>) -> Result {
         let new = match option {
             "v" => self.word()?.to_owned(),
@@ -168,7 +168,7 @@ impl<'a> Words<'a> {
     }
 }
 
-/// Los datos de un valor como los enseñan `query` y `compare`.
+/// The data of a value as `query` and `compare` show it.
 fn shown(value: &Value, separator: &str) -> String {
     let (kind, data) = (value.kind, &value.data);
     if let Some(number) = registry::number(kind, data) {
@@ -181,7 +181,7 @@ fn shown(value: &Value, separator: &str) -> String {
     }
 }
 
-/// Nombre de un tipo. A los que no lo tienen, Windows los llama así.
+/// Name of a type. This is what Windows calls those that have none.
 fn kind_name(kind: u32) -> &'static str {
     registry::kind_name(kind).unwrap_or("REG_NONE")
 }
@@ -219,7 +219,7 @@ fn add(words: &mut Words) -> Result {
     let number = |limit: u64| {
         let number = match text.to_lowercase().strip_prefix("0x") {
             Some(digits) => u64::from_str_radix(digits, 16).ok(),
-            // Sin signo, ni siquiera el de más.
+            // Without a sign, not even a plus.
             None if text.starts_with('+') => None,
             None => text.parse().ok(),
         };
@@ -238,7 +238,7 @@ fn add(words: &mut Words) -> Result {
         })?,
         registry::MULTI_SZ => {
             let texts: Vec<&str> = text.split(&separator).collect();
-            // Uno vacío terminaría la lista antes de tiempo. Al final no importa.
+            // An empty one would end the list early. At the end it does not matter.
             let texts = match texts.split_last() {
                 Some((&"", rest)) => rest,
                 _ => &texts,
@@ -275,7 +275,7 @@ fn delete(words: &mut Words) -> Result {
             _ => return Err(words.syntax()),
         }
     }
-    // Con lo que termina si se dice que no: Windows distingue la clave de los valores.
+    // What it ends with if the answer is no: Windows distinguishes the key from the values.
     let (question, cancelled) = match &name {
         Some(name) => {
             let name = display_name(name);
@@ -312,7 +312,7 @@ fn delete(words: &mut Words) -> Result {
     Ok(())
 }
 
-/// Copia los valores de una clave y, si se pide, las claves de dentro.
+/// Copies the values of a key and, if requested, the keys inside it.
 fn copy_key(from: (&Key, &Path), to: &Key, view: u32, deep: bool, force: &mut bool) -> Result {
     let (from, path) = from;
     for value in from.values().map_err(failed)? {
@@ -329,7 +329,7 @@ fn copy_key(from: (&Key, &Path), to: &Key, view: u32, deep: bool, force: &mut bo
         to.set(&value.name, value.kind, &value.data)
             .map_err(failed)?;
     }
-    // Antes de crear nada: el destino puede estar dentro de lo que se copia.
+    // Before creating anything: the destination may be inside what is being copied.
     for name in deep
         .then(|| from.children())
         .transpose()
@@ -356,7 +356,7 @@ fn copy(words: &mut Words) -> Result {
     if from.same(&to) {
         return Err(words.wrong("la entrada del Registro no se puede copiar sobre sí misma."));
     }
-    // Copiar una clave dentro de sí misma no acabaría nunca.
+    // Copying a key into itself would never end.
     let parent = |path: &Path| path.split().map(|(parent, _)| parent);
     let is_inside = std::iter::successors(parent(&to), parent).any(|path| path.same(&from));
     if deep && is_inside {
@@ -412,7 +412,7 @@ fn import(words: &mut Words) -> Result {
     if let (_, Some(code)) = regfile::run(&script, words.view) {
         return Err(failed(code));
     }
-    // Windows lo dice por la salida de errores.
+    // Windows says it through the error output.
     eprint!("{DONE}\r\n");
     Ok(())
 }

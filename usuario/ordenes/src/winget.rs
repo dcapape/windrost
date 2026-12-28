@@ -1,6 +1,7 @@
-//! `winget`, que en mi-os es Pinget. Se le pasa todo tal cual, y se arregla una diferencia: el
-//! de Windows avisa con el código de que no ha encontrado nada, y Pinget solo lo escribe. Hay
-//! programas, como Rustyard, que miran el código para saber si algo está instalado.
+//! `winget`, which in mi-os is Pinget. Everything is passed to it as is, and one difference is
+//! fixed: the Windows one reports through its code that it has found nothing, and Pinget only
+//! writes it. There are programs, such as Rustyard, that look at the code to know whether something
+//! is installed.
 
 use crate::{Result, failure};
 use std::io::{self, ErrorKind, IsTerminal, Read, Write};
@@ -8,19 +9,19 @@ use std::process::{Command, Stdio};
 
 /// `APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND`.
 const NOTHING_FOUND: u32 = 0x8A15_0014;
-/// Lo que escribe Pinget entonces, en `list` y en `search`.
+/// What Pinget writes then, in `list` and in `search`.
 const MESSAGES: [&str; 2] = [
     "No installed package found matching input criteria.",
     "No package matched the supplied query.",
 ];
 
-/// Devuelve el código entero, que en `winget` no cabe en un byte.
+/// Returns the whole code, which in `winget` does not fit in a byte.
 pub fn run(arguments: &[String]) -> Result<u32> {
     let mut command = Command::new("pinget");
     command.args(arguments);
     let order = arguments.iter().find(|argument| !argument.starts_with('-'));
     let looks = order.is_some_and(|order| ["list", "ls", "search", "find"].contains(&&**order));
-    // En la consola se le deja a él, que ajusta las columnas a lo que cabe.
+    // On the console it is left to Pinget, which adjusts the columns to what fits.
     let watched = looks && !io::stdout().is_terminal();
     if watched {
         command.stdout(Stdio::piped());
@@ -28,7 +29,7 @@ pub fn run(arguments: &[String]) -> Result<u32> {
     let mut child = command.spawn().map_err(|error| match error.kind() {
         ErrorKind::NotFound => failure(
             1,
-            "falta pinget, que viene con mi-os: gestor instalar pinget",
+            "falta pinget, que viene con mi-os: gestor install pinget",
         ),
         _ => failure(1, format_args!("no se puede abrir pinget: {error}")),
     })?;
@@ -37,7 +38,7 @@ pub fn run(arguments: &[String]) -> Result<u32> {
         let mut part = [0; 4096];
         while let Ok(length @ 1..) = output.read(&mut part) {
             written.extend(&part[..length]);
-            // Si ya nadie lo lee, el código sigue contando.
+            // If nobody reads it any more, the code still counts.
             let _ = io::stdout().write_all(&part[..length]);
         }
         let _ = io::stdout().flush();

@@ -1,5 +1,5 @@
-//! Una letra con su estilo (`IDWriteFontFace4`), la referencia para crearla y el archivo
-//! del que sale.
+//! A font with its style (`IDWriteFontFace4`), the reference for creating it and the file it comes
+//! from.
 
 use crate::bold;
 use crate::files;
@@ -46,9 +46,9 @@ pub struct Metrics {
 #[repr(C)]
 pub struct MoreMetrics {
     base: Metrics,
-    /// Lo que ocupa la mayor de las letras: izquierda, arriba, derecha y abajo.
+    /// What the largest of the glyphs takes up: left, top, right and bottom.
     glyphs: [i16; 4],
-    /// Sitio y tamaño de los subíndices y de los superíndices.
+    /// Position and size of the subscripts and superscripts.
     subscript: [i16; 4],
     superscript: [i16; 4],
     is_typographic: i32,
@@ -82,7 +82,7 @@ static FACE_TABLE: Table<53> = Table([
     glyph_metrics as *const (),
     glyph_indices as *const (),
     table as *const (),
-    nothing as *const (), // ReleaseFontTable: es la del propio archivo
+    nothing as *const (), // ReleaseFontTable: it is the one from the file itself
     outline::run_outline as *const (),
     rendering_mode as *const (),
     gdi_metrics as *const (),
@@ -125,22 +125,22 @@ static FACE_TABLE: Table<53> = Table([
     colors::glyph_formats as *const (),
     face_formats as *const (),
     colors::glyph_picture as *const (),
-    nothing as *const (), // ReleaseGlyphImageData: es la del propio archivo
+    nothing as *const (), // ReleaseGlyphImageData: it is the one from the file itself
 ]);
 
-/// El objeto de una letra, con una referencia para quien lo pide.
+/// The object of a font, with a reference for whoever asks for it.
 pub fn face(font: &'static Font) -> u64 {
     let font = font.plain();
     let mut object = font.object.lock();
     if *object == 0 {
         *object = Face::create(&FACE_TABLE, font);
     }
-    // SAFETY: la primera referencia no se suelta nunca.
+    // SAFETY: the first reference is never released.
     unsafe { object::add_reference(*object) };
     *object
 }
 
-/// La letra de un `IDWriteFontFace` que da el programa. Solo pueden ser de los de aquí.
+/// The font of an `IDWriteFontFace` given by the program. It can only be one of the ones from here.
 pub unsafe fn font_of(face: u64) -> &'static Font {
     unsafe { Face::at(face).data }
 }
@@ -175,7 +175,7 @@ pub fn simulated(font: &Font) -> u32 {
     fat | if font.is_simulated { SLANTED } else { 0 }
 }
 
-/// Lo que hay que fingir: gorda e inclinada. `None` con un número que no vale.
+/// What has to be simulated: bold and slanted. `None` with a number that is not valid.
 pub fn wanted(simulations: u32) -> Option<[bool; 2]> {
     let known = simulations & !(FATTENED | SLANTED) == 0;
     known.then_some([FATTENED, SLANTED].map(|one| simulations & one != 0))
@@ -234,7 +234,7 @@ pub unsafe fn more_metrics_of(font: &Font, target: *mut MoreMetrics) {
             base: metrics(font),
             glyphs: [area.x_min, area.y_max, area.x_max, area.y_min],
             subscript: {
-                // En el archivo va hacia abajo, y aquí todo va hacia arriba.
+                // In the file it goes downwards, and here everything goes upwards.
                 let [x, y, width, height] = small(face.subscript_metrics());
                 [x, -y, width, height]
             },
@@ -248,9 +248,9 @@ unsafe extern "system" fn glyph_count(this: u64) -> u16 {
     unsafe { font_of(this) }.face.number_of_glyphs()
 }
 
-/// Las medidas de una letra tal como viene en el archivo, con lo que haya que fingir.
+/// The metrics of a glyph as it comes in the file, with whatever has to be simulated.
 pub fn design(font: &Font, glyph: u16) -> GlyphMetrics {
-    // Una negrita fingida crece hacia arriba y hacia la derecha.
+    // A simulated bold grows upwards and to the right.
     let growth = bold::growth(font) as i32;
     let width = font.advance(glyph) as i32;
     let [height, base] = font.heights(glyph);
@@ -316,16 +316,16 @@ pub unsafe extern "system" fn advances(
     S_OK
 }
 
-// --- Como las mide GDI: en píxeles enteros ---
+// --- The way GDI measures them: in whole pixels ---
 
-/// Cuántos píxeles son una unidad del archivo.
+/// How many pixels one unit of the file is.
 fn gdi_scale(font: &Font, size: f32, density: f32, matrix: *const [f32; 6]) -> f32 {
-    // SAFETY: si no es nulo, el programa responde de él.
+    // SAFETY: if it is not null, the program answers for it.
     let stretch = unsafe { matrix.as_ref() }.map_or(1.0, |matrix| matrix[3]);
     size * density * stretch / font.units()
 }
 
-/// Una medida, como si se hubiera dibujado con píxeles enteros.
+/// A measurement, as if it had been drawn with whole pixels.
 fn snapped(value: i32, scale: f32) -> i32 {
     if value < 0 {
         return -snapped(-value, scale);
@@ -392,8 +392,8 @@ unsafe extern "system" fn more_gdi_metrics(
     S_OK
 }
 
-/// Lo que ocupa el dibujo, ya inclinado si hay que fingirlo: izquierda, abajo, derecha y
-/// arriba.
+/// What the drawing takes up, already slanted if that has to be simulated: left, bottom, right and
+/// top.
 struct Ink([f32; 4]);
 
 impl Ink {
@@ -437,10 +437,10 @@ impl ttf_parser::OutlineBuilder for Ink {
     fn close(&mut self) {}
 }
 
-/// Las medidas de una letra ajustada a los píxeles, como en GDI. Tumbada o girada, también a
-/// lo ancho caen en píxeles enteros.
+/// The metrics of a glyph fitted to the pixels, as in GDI. Sideways or rotated, they also fall on
+/// whole pixels horizontally.
 pub fn in_pixels(font: &Font, glyph: u16, scale: f32, is_turned: bool) -> GlyphMetrics {
-    // A lo ancho, cada color de un píxel cuenta por separado, y con la mitad de paso.
+    // Horizontally, each color of a pixel counts separately, and at half steps.
     let parts = if is_turned { 1.0 } else { 6.0 };
     let round = |value: f32| raster::floor(value + 0.5);
     let units = |pixels: f32| round(pixels / scale);
@@ -462,7 +462,7 @@ pub fn in_pixels(font: &Font, glyph: u16, scale: f32, is_turned: bool) -> GlyphM
             base: units(base as f32),
         },
         Some([left, bottom, right, top]) => {
-            // Las medidas se guardan en 64 partes de píxel.
+            // Measurements are stored in 64ths of a pixel.
             let fine = |value: f32| round(value * scale * 64.0) as f32 / 64.0;
             let part = |value: f32| round(fine(value) * parts) as f32 / parts;
             let [bottom, top] = [bottom, top].map(|value| round(value * scale));
@@ -539,7 +539,7 @@ pub unsafe extern "system" fn gdi_advances(
     S_OK
 }
 
-/// Lo que se acercan las parejas según la tabla antigua `kern`, la única de la que habla.
+/// How much pairs move closer according to the old `kern` table, the only one it talks about.
 unsafe extern "system" fn kerning(
     this: u64,
     count: u32,
@@ -570,7 +570,7 @@ unsafe extern "system" fn has_kerning(this: u64) -> i32 {
     kerning_table(unsafe { font_of(this) }).is_some() as i32
 }
 
-/// Los dibujos que se usan de pie al escribir de arriba abajo, con el que lo cambia.
+/// The glyphs used upright when writing from top to bottom, with what changes them.
 unsafe extern "system" fn upright_variants(
     this: u64,
     count: u32,
@@ -591,7 +591,7 @@ unsafe extern "system" fn has_upright_variants(this: u64) -> i32 {
     features::has_upright(unsafe { font_of(this) }) as i32
 }
 
-/// Con qué están hechos sus dibujos.
+/// What its glyphs are made with.
 unsafe extern "system" fn face_formats(this: u64) -> u32 {
     let font = unsafe { font_of(this) };
     colors::outline(font) | colors::formats(font)
@@ -631,7 +631,8 @@ unsafe extern "system" fn table(
     S_OK
 }
 
-/// `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC`: suavizada a lo ancho y a lo alto. No hay otra.
+/// `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC`: smoothed horizontally and vertically. There is no
+/// other.
 const SMOOTH: u32 = 5;
 
 unsafe extern "system" fn rendering_mode(
@@ -674,7 +675,7 @@ unsafe extern "system" fn rendering_mode_2(
     mode: *mut u32,
     fit: *mut u32,
 ) -> i32 {
-    /// Las letras no se ajustan a los píxeles.
+    /// Glyphs are not fitted to the pixels.
     const NOT_FITTED: u32 = 1;
     unsafe {
         *mode = SMOOTH;
@@ -685,7 +686,7 @@ unsafe extern "system" fn rendering_mode_2(
 
 unsafe extern "system" fn caret(this: u64, target: *mut [i16; 3]) {
     let is_italic = unsafe { font_of(this) }.is_italic;
-    // Sube tanto y se corre tanto: recto, o un tercio.
+    // It rises this much and shifts this much: straight, or a third.
     unsafe { *target = if is_italic { [3, 1, 0] } else { [1, 0, 0] } }
 }
 
@@ -808,7 +809,7 @@ unsafe extern "system" fn told(this: u64, which: u32, target: *mut u64, exists: 
     unsafe { told_of(font_of(this), which, target, exists) }
 }
 
-/// El autor, la licencia y lo demás que lleve escrito.
+/// The author, the license and whatever else it has written in it.
 pub unsafe fn told_of(font: &Font, which: u32, target: *mut u64, exists: *mut i32) -> i32 {
     let names = font.told(which);
     unsafe {
@@ -825,7 +826,7 @@ unsafe extern "system" fn has_character(this: u64, c: u32) -> i32 {
     (unsafe { font_of(this) }.glyph(c) != 0) as i32
 }
 
-/// Ninguna se baja de Internet.
+/// None is downloaded from the Internet.
 extern "system" fn is_local(_: u64, _which: u32) -> i32 {
     TRUE
 }
@@ -869,7 +870,7 @@ pub fn reference(font: &'static Font) -> u64 {
     FaceReference::create(&REFERENCE_TABLE, font)
 }
 
-/// La letra de una referencia que da el programa.
+/// The font of a reference given by the program.
 pub unsafe fn referred(reference: u64) -> &'static Font {
     unsafe { FaceReference::at(reference).data }
 }
@@ -882,7 +883,7 @@ unsafe extern "system" fn create_face(this: u64, target: *mut u64) -> i32 {
     unsafe { give(referred(this).now(), target) }
 }
 
-/// Su objeto, o por qué no lo hay.
+/// Its object, or why there is none.
 pub unsafe fn give(font: Result<&'static Font, i32>, target: *mut u64) -> i32 {
     unsafe { *target = font.map_or(0, face) };
     font.err().unwrap_or(S_OK)
@@ -913,7 +914,7 @@ unsafe extern "system" fn is_equal(this: u64, other: u64) -> i32 {
     }
 }
 
-/// La misma letra del mismo archivo, con lo mismo fingido.
+/// The same font from the same file, with the same things simulated.
 pub fn is_like(a: &Font, b: &Font) -> bool {
     a.file.is_same(b.file) && a.index == b.index && simulated(a) == simulated(b)
 }
@@ -942,7 +943,7 @@ pub fn place_of(font: &'static Font) -> u32 {
     remote::place(font.file.arrived().is_some())
 }
 
-/// Bajarla entera vale para cualquier trozo que se pida.
+/// Downloading it whole works for any piece that is requested.
 unsafe extern "system" fn enqueue(this: u64) -> i32 {
     let _ = unsafe { referred(this) }.now();
     S_OK

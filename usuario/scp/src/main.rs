@@ -1,6 +1,6 @@
-//! `scp.exe`, para copiar archivos entre equipos por SSH. Es el de `puressh`, con una
-//! corrección que pone `build.rs`.
+//! `scp.exe`, to copy files between computers over SSH. It is the one of `puressh`, with a fix that
+//! `build.rs` applies.
 //!
-//! La conexión la abre `ssh.exe`, que se instala con `gestor instalar puressh`.
+//! The connection is opened by `ssh.exe`, which is installed with `gestor install puressh`.
 
 include!(concat!(env!("OUT_DIR"), "/scp.rs"));

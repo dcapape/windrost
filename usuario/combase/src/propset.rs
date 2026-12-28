@@ -1,6 +1,6 @@
-//! Los conjuntos de propiedades de un documento: el título, quién lo hizo… `IPropertySetStorage`
-//! e `IPropertyStorage`, encima de cualquier `IStorage`. Cada conjunto es un archivo de dentro,
-//! escrito como dice [MS-OLEPS].
+//! The property sets of a document: the title, who made it… `IPropertySetStorage` and
+//! `IPropertyStorage`, on top of any `IStorage`. Each set is an inner file, written as [MS-OLEPS]
+//! says.
 
 use crate::lazy::lazy;
 use crate::object::{Object, Table, add_reference, guid, interface, method, query, release};
@@ -37,7 +37,7 @@ fn status(result: Done) -> i32 {
     result.err().unwrap_or(S_OK)
 }
 
-/// Los números reservados.
+/// The reserved numbers.
 const DICTIONARY: u32 = 0;
 const CODE_PAGE: u32 = 1;
 const FIRST_USABLE: u32 = 2;
@@ -61,7 +61,7 @@ mod kind {
     pub const VECTOR: u16 = 0x1000;
 }
 
-/// Lo que ocupa uno de los que van tal cual.
+/// What one of those that go as is takes up.
 fn plain_size(kind: u16) -> Option<usize> {
     Some(match kind {
         kind::EMPTY | kind::NULL => 0,
@@ -73,7 +73,7 @@ fn plain_size(kind: u16) -> Option<usize> {
     })
 }
 
-// --- Las páginas de códigos ---
+// --- Code pages ---
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -99,7 +99,7 @@ unsafe extern "system" {
 }
 
 fn own_page() -> u16 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetACP() as u16 }
 }
 
@@ -109,7 +109,7 @@ fn widen(data: &[u8], page: u16) -> Vec<u16> {
         return units.map(|unit| u16::from_le_bytes(*unit)).collect();
     }
     let mut target = alloc::vec![0; data.len()];
-    // SAFETY: se dice cuánto cabe, y ninguna letra ocupa más que sus bytes.
+    // SAFETY: it is told how much fits, and no letter takes more than its bytes.
     let count = unsafe {
         let (room, start) = (target.len() as i32, target.as_mut_ptr());
         MultiByteToWideChar(
@@ -130,7 +130,7 @@ fn narrow(text: &[u16], page: u16) -> Vec<u8> {
         return text.iter().flat_map(|unit| unit.to_le_bytes()).collect();
     }
     let mut target = alloc::vec![0; text.len() * 4];
-    // SAFETY: igual: cuatro bytes por letra bastan.
+    // SAFETY: likewise: four bytes per letter are enough.
     let count = unsafe {
         let (room, start) = (target.len() as i32, target.as_mut_ptr());
         let size = text.len() as i32;
@@ -151,7 +151,7 @@ fn long(target: &mut Vec<u8>, value: u32) {
     target.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Todo empieza en un múltiplo de cuatro.
+/// Everything starts at a multiple of four.
 fn pad(target: &mut Vec<u8>, start: usize) {
     while !(target.len() - start).is_multiple_of(4) {
         target.push(0);
@@ -159,7 +159,7 @@ fn pad(target: &mut Vec<u8>, start: usize) {
 }
 
 unsafe fn wide_at<'a>(text: *const u16) -> &'a [u16] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let length = (0..)
             .take_while(|&at| !text.is_null() && *text.add(at) != 0)
@@ -173,7 +173,7 @@ unsafe fn wide_at<'a>(text: *const u16) -> &'a [u16] {
 }
 
 unsafe fn narrow_at<'a>(text: *const u8) -> &'a [u8] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match text.is_null() {
             true => &[],
@@ -182,7 +182,7 @@ unsafe fn narrow_at<'a>(text: *const u8) -> &'a [u8] {
     }
 }
 
-/// Un texto en la página del conjunto, con su tamaño delante y su nulo detrás.
+/// A text in the set's code page, with its size in front and its null behind.
 fn put_text(target: &mut Vec<u8>, text: &[u16], page: u16) {
     let zero = if page == UNICODE { 2 } else { 1 };
     let mut data = narrow(text, page);
@@ -191,10 +191,10 @@ fn put_text(target: &mut Vec<u8>, text: &[u16], page: u16) {
     target.extend(data);
 }
 
-/// El contenido de un valor, del que `value` señala el octavo byte.
+/// The content of a value, whose eighth byte `value` points to.
 unsafe fn put_content(target: &mut Vec<u8>, kind: u16, value: *const u8, page: u16) -> Done {
     let start = target.len();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let pointer = value.cast::<*const u8>().read_unaligned();
         let bytes = |data: *const u8, size: u32| match data.is_null() {
@@ -218,7 +218,7 @@ unsafe fn put_content(target: &mut Vec<u8>, kind: u16, value: *const u8, page: u
                 target.extend_from_slice(bytes(value.add(8).cast::<*const u8>().read(), size));
             }
             kind::CLIPBOARD if pointer.is_null() => return Err(BAD_KIND),
-            // Cuánto mide contando el formato, el formato y los datos.
+            // How much it measures counting the format, the format and the data.
             kind::CLIPBOARD => {
                 let size = pointer.cast::<u32>().read();
                 long(target, size);
@@ -238,9 +238,9 @@ unsafe fn put_content(target: &mut Vec<u8>, kind: u16, value: *const u8, page: u
     Ok(())
 }
 
-/// Un valor entero: su tipo, y el contenido.
+/// A whole value: its type, and the content.
 unsafe fn put_value(target: &mut Vec<u8>, value: *const u8, page: u16) -> Done {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let kind = value.cast::<u16>().read();
         long(target, kind as u32);
@@ -259,7 +259,7 @@ unsafe fn put_value(target: &mut Vec<u8>, value: *const u8, page: u16) -> Done {
                 (kind::CLASS, _) => {
                     target.extend_from_slice(core::slice::from_raw_parts(list.add(at * 16), 16));
                 }
-                // En una lista van dentro, y no por dirección.
+                // In a list they go inside, and not by address.
                 (kind::CLIPBOARD, _) => {
                     let place = list.add(at * 16);
                     put_content(target, simple, (&raw const place).cast(), page)?;
@@ -289,7 +289,7 @@ fn new_block(data: &[u8]) -> Done<*mut u8> {
     if block.is_null() {
         return Err(E_OUTOFMEMORY);
     }
-    // SAFETY: el bloque es de ese tamaño.
+    // SAFETY: the block is of that size.
     unsafe { block.copy_from_nonoverlapping(data.as_ptr(), data.len()) };
     Ok(block)
 }
@@ -326,7 +326,7 @@ impl<'a> Reader<'a> {
         Ok(until_zero(&text).to_vec())
     }
 
-    /// El contenido de uno suelto, en los dos últimos números de un valor.
+    /// The content of a single one, in the last two numbers of a value.
     fn content(&mut self, kind: u16) -> Done<[u64; 2]> {
         lazy! { c"oleaut32.dll":
             fn SysAllocStringLen(text: *const u16, length: u32) -> u64;
@@ -339,7 +339,7 @@ impl<'a> Reader<'a> {
             }
             kind::BSTR => {
                 let text = self.text()?;
-                // SAFETY: se dice cuánto mide.
+                // SAFETY: it is told how much it measures.
                 [
                     unsafe { SysAllocStringLen(text.as_ptr(), text.len() as u32) },
                     0,
@@ -372,7 +372,7 @@ impl<'a> Reader<'a> {
         Ok(found)
     }
 
-    /// `CLIPDATA`: el tamaño y el formato, y dónde están los datos.
+    /// `CLIPDATA`: the size and the format, and where the data are.
     fn clipboard(&mut self) -> Done<[u64; 2]> {
         let size = self.long()?;
         let format = self.long()? as u64;
@@ -388,7 +388,7 @@ impl<'a> Reader<'a> {
         }
         let simple = kind & !kind::VECTOR;
         let count = self.long()? as usize;
-        // Cada elemento ocupa al menos un byte: así no se reserva de más.
+        // Each element takes at least one byte: that way no excess is allocated.
         if count > self.data.len() - self.at {
             return Err(BAD_HEADER);
         }
@@ -416,7 +416,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-// --- Un conjunto ---
+// --- A set ---
 
 struct Property {
     number: u32,
@@ -425,7 +425,7 @@ struct Property {
 
 impl Drop for Property {
     fn drop(&mut self) {
-        // SAFETY: el valor es suyo.
+        // SAFETY: the value is its own.
         unsafe { PropVariantClear((&raw mut self.value).cast()) };
     }
 }
@@ -454,7 +454,7 @@ impl Set {
             page: own_page(),
             ..Self::default()
         };
-        // Lo primero, en qué página están los textos.
+        // First of all, which code page the texts are in.
         if let Some(place) = places.iter().find(|place| place.0 == CODE_PAGE) {
             own.page = at(place.1, 0).value()?[1] as u16;
         }
@@ -478,7 +478,7 @@ impl Set {
                 }
                 _ => match reader.value() {
                     Ok(value) => own.properties.push(Property { number, value }),
-                    // Una que no se entiende no estropea las demás.
+                    // One that is not understood does not spoil the others.
                     Err(NOT_SUPPORTED) => {}
                     Err(error) => return Err(error),
                 },
@@ -516,7 +516,7 @@ impl Set {
         parts.push((CODE_PAGE, page));
         for property in &self.properties {
             let mut data = Vec::new();
-            // SAFETY: es un valor propio.
+            // SAFETY: it is a value of our own.
             unsafe { put_value(&mut data, (&raw const property.value).cast(), self.page) }?;
             parts.push((property.number, data));
         }
@@ -548,7 +548,7 @@ impl Set {
     }
 }
 
-/// Todo el archivo: puede llevar dos conjuntos, y el otro se guarda como está.
+/// The whole file: it may hold two sets, and the other one is stored as it is.
 struct File {
     class: Guid,
     sections: Vec<(Guid, Vec<u8>)>,
@@ -584,7 +584,7 @@ impl File {
     }
 
     fn write(&self) -> Vec<u8> {
-        /// Windows 10, con el «es Windows» arriba.
+        /// Windows 10, with "it is Windows" in the high part.
         const SYSTEM: u32 = 0x0002_000A;
         let mut whole = Vec::new();
         long(&mut whole, 0xFFFE);
@@ -605,7 +605,7 @@ impl File {
     }
 }
 
-// --- Los nombres de los archivos ---
+// --- The names of the files ---
 
 const fn set_id(number: u128) -> Guid {
     let bytes = number.to_be_bytes();
@@ -621,7 +621,7 @@ const fn set_id(number: u128) -> Guid {
 
 const SUMMARY: Guid = set_id(0xF29F85E0_4FF9_1068_AB91_08002B27B3D9);
 const DOCUMENT: Guid = set_id(0xD5CDD502_2E9C_101B_9397_08002B2CF9AE);
-/// Va detrás del anterior, en su archivo.
+/// It goes behind the previous one, in its file.
 const OWN_PROPERTIES: Guid = set_id(0xD5CDD505_2E9C_101B_9397_08002B2CF9AE);
 
 const NAMED: [(Guid, &str); 5] = [
@@ -638,8 +638,8 @@ const NAMED: [(Guid, &str); 5] = [
 const LETTERS: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz012345";
 const MARK: u16 = 5;
 
-/// Uno conocido tiene su nombre. Los demás, los bits del identificador de cinco en cinco, con
-/// mayúscula cuando empiezan un byte.
+/// A known one has its name. The others, the bits of the identifier five at a time, with an
+/// uppercase letter when they start a byte.
 fn name_of(set: &Guid) -> Vec<u16> {
     if let Some((_, name)) = NAMED.iter().find(|known| known.0 == *set) {
         return core::iter::once(MARK).chain(name.encode_utf16()).collect();
@@ -672,7 +672,7 @@ fn id_of(name: &[u16]) -> Option<Guid> {
     for (at, letter) in name.bytes().enumerate() {
         let letter = letter.to_ascii_lowercase();
         let value = LETTERS.iter().position(|&own| own == letter)? as u128;
-        // En la última solo caben tres.
+        // Only three fit in the last one.
         if at == 25 && value > 7 {
             return None;
         }
@@ -686,7 +686,7 @@ pub unsafe extern "system" fn FmtIdToPropStgName(set: *const Guid, target: *mut 
     if set.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama: caben treinta y dos.
+    // SAFETY: the caller guarantees it: thirty-two fit.
     unsafe {
         let name = name_of(&*set);
         target.copy_from_nonoverlapping(name.as_ptr(), name.len());
@@ -710,7 +710,7 @@ pub unsafe extern "system" fn PropStgNameToFmtId(name: *const u16, target: *mut 
 
 // --- `IPropertyStorage` ---
 
-/// Cómo se hizo (`PROPSETFLAG_*`).
+/// How it was made (`PROPSETFLAG_*`).
 const NON_SIMPLE: u32 = 1;
 const ANSI: u32 = 2;
 const UNBUFFERED: u32 = 4;
@@ -727,7 +727,7 @@ struct Properties {
     id: Guid,
     flags: u32,
     can_write: bool,
-    /// Donde se guarda.
+    /// Where it is stored.
     stream: u64,
     inside: Lock<Inside>,
 }
@@ -738,10 +738,10 @@ type Seek = unsafe extern "system" fn(u64, i64, u32, *mut u64) -> i32;
 type SetSize = unsafe extern "system" fn(u64, u64) -> i32;
 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
 
-/// Todo lo que hay en un `IStream`.
+/// Everything there is in an `IStream`.
 unsafe fn read_stream(stream: u64) -> Done<Vec<u8>> {
     let mut all = Vec::new();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         method::<Seek>(stream, 5)(stream, 0, 0, ptr::null_mut());
         let mut block = alloc::vec![0u8; 0x1000];
@@ -770,7 +770,7 @@ impl Properties {
         if let Some(other) = &inside.other {
             sections.push(other.clone());
         }
-        // El de las propiedades propias va siempre el segundo.
+        // The one for custom properties always goes second.
         sections.sort_by_key(|section| section.0 == OWN_PROPERTIES);
         let file = File {
             class: inside.class,
@@ -778,7 +778,7 @@ impl Properties {
         };
         let data = file.write();
         let mut done = 0;
-        // SAFETY: el flujo es suyo.
+        // SAFETY: the stream is its own.
         unsafe {
             let stream = self.stream;
             method::<Seek>(stream, 5)(stream, 0, 0, ptr::null_mut());
@@ -812,7 +812,7 @@ impl Properties {
 impl Drop for Properties {
     fn drop(&mut self) {
         _ = self.save(&mut self.inside.lock());
-        // SAFETY: es suyo.
+        // SAFETY: it is its own.
         unsafe { release(self.stream) };
     }
 }
@@ -837,7 +837,7 @@ static TABLE: Table<15> = Table([
     stat as *const (),
 ]);
 
-/// `PROPSPEC`: un número o un nombre.
+/// `PROPSPEC`: a number or a name.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Asked {
@@ -847,7 +847,7 @@ struct Asked {
 
 impl Asked {
     unsafe fn name<'a>(self) -> Option<&'a [u16]> {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         (self.kind == 0).then(|| unsafe { wide_at(self.which as *const u16) })
     }
 
@@ -862,7 +862,7 @@ impl Asked {
 unsafe fn list<'a, T>(start: *const T, count: u32) -> &'a [T] {
     match count {
         0 => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         count => unsafe { core::slice::from_raw_parts(start, count as usize) },
     }
 }
@@ -877,7 +877,7 @@ unsafe extern "system" fn read_multiple(
     asked: *const Asked,
     target: *mut Value,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en los demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe {
         let inside = Own::at(this).data.inside.lock();
         let set = &inside.set;
@@ -910,7 +910,7 @@ unsafe extern "system" fn write_multiple(
 ) -> i32 {
     unsafe {
         let (asked, values) = (list(asked, count), list(values, count));
-        // Antes de tocar nada, que todos se puedan guardar.
+        // Before touching anything, check that all of them can be stored.
         for value in values {
             if let Err(error) = put_value(&mut Vec::new(), (&raw const *value).cast(), UNICODE) {
                 return error;
@@ -927,7 +927,7 @@ unsafe extern "system" fn write_multiple(
                     }
                     Some(DICTIONARY | CODE_PAGE) => return Err(E_INVALIDARG),
                     Some(number) => number,
-                    // Uno con nombre y sin número: el primero libre.
+                    // One with a name and no number: the first free one.
                     None => {
                         let is_free = |number: &u32| {
                             set.get(*number).is_none()
@@ -956,7 +956,7 @@ unsafe extern "system" fn write_multiple(
             }
             Ok(())
         });
-        // Soltarlos puede llamar al programa: ya sin el cerrojo.
+        // Releasing them may call the program: once without the lock.
         drop(gone);
         status
     }
@@ -1040,7 +1040,7 @@ unsafe extern "system" fn commit(this: u64, _flags: u32) -> i32 {
     }
 }
 
-/// Vuelve a lo guardado.
+/// Goes back to what is saved.
 unsafe extern "system" fn revert(this: u64) -> i32 {
     unsafe {
         let own = &Own::at(this).data;
@@ -1088,7 +1088,7 @@ struct SetState {
     id: Guid,
     class: Guid,
     flags: u32,
-    /// Cambiado, creado y usado, que se alinean a cuatro.
+    /// Changed, created and used, which are aligned to four.
     times: [[u32; 2]; 3],
     system: u32,
 }
@@ -1116,7 +1116,7 @@ unsafe extern "system" fn stat(this: u64, target: *mut SetState) -> i32 {
     S_OK
 }
 
-// --- Las listas ---
+// --- The lists ---
 
 /// `STATPROPSTG`.
 #[repr(C)]
@@ -1127,7 +1127,7 @@ struct PropertyState {
     kind: u16,
 }
 
-/// Lo que se va dando de uno en uno.
+/// What is given one by one.
 trait Listed: Sized + 'static {
     const ID: u128;
     const TABLE: &'static Table<7>;
@@ -1274,7 +1274,7 @@ unsafe extern "system" fn enumerate(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-// --- Hacerlos y abrirlos ---
+// --- Making and opening them ---
 
 fn open_file(data: &[u8], id: &Guid) -> Done<Inside> {
     let mut file = File::read(data)?;
@@ -1289,9 +1289,9 @@ fn open_file(data: &[u8], id: &Guid) -> Done<Inside> {
     })
 }
 
-/// Se queda con el flujo, también si falla.
+/// Takes ownership of the stream, also if it fails.
 unsafe fn open_on(stream: u64, id: &Guid, flags: u32, can_write: bool) -> Done<u64> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let inside = unsafe { read_stream(stream) }.and_then(|data| open_file(&data, id));
     let inside = inside.inspect_err(|_| unsafe { release(stream) })?;
     let own = Properties {
@@ -1304,7 +1304,7 @@ unsafe fn open_on(stream: u64, id: &Guid, flags: u32, can_write: bool) -> Done<u
     Ok(Object::create(&TABLE, own))
 }
 
-/// Uno vacío. Lo que hubiera del otro conjunto del archivo se conserva.
+/// An empty one. Whatever there was of the file's other set is kept.
 unsafe fn create_on(stream: u64, id: &Guid, class: &Guid, flags: u32) -> Done<u64> {
     // SAFETY: igual.
     let old = unsafe { read_stream(stream) }.and_then(|data| File::read(&data));
@@ -1351,14 +1351,14 @@ fn ended(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Abre o crea algo dentro de un `IStorage`.
+/// Opens or creates something inside an `IStorage`.
 unsafe fn element(storage: u64, name: &[u16], mode: u32, is_new: bool, folder: bool) -> Done<u64> {
     type Create = unsafe extern "system" fn(u64, *const u16, u32, u32, u32, *mut u64) -> i32;
     type OpenStream = unsafe extern "system" fn(u64, *const u16, u64, u32, u32, *mut u64) -> i32;
     type OpenStorage =
         unsafe extern "system" fn(u64, *const u16, u64, u32, u64, u32, *mut u64) -> i32;
     let (mut made, name) = (0, name.as_ptr());
-    // SAFETY: lo garantiza quien llama. El nombre acaba en nulo.
+    // SAFETY: the caller guarantees it. The name ends in a null.
     let status = unsafe {
         match (is_new, folder) {
             (true, false) => method::<Create>(storage, 3)(storage, name, mode, 0, 0, &mut made),
@@ -1374,7 +1374,7 @@ unsafe fn element(storage: u64, name: &[u16], mode: u32, is_new: bool, folder: b
     if status < 0 { Err(status) } else { Ok(made) }
 }
 
-/// Los que no son sencillos van en una carpeta, dentro de `CONTENTS`.
+/// Those that are not simple go in a folder, inside `CONTENTS`.
 unsafe fn inner(storage: u64, name: &[u16], mode: u32, is_new: bool) -> Done<u64> {
     let contents = ended(CONTENTS);
     // SAFETY: igual.
@@ -1394,7 +1394,7 @@ unsafe fn create_in(storage: u64, id: &Guid, class: &Guid, flags: u32, mode: u32
         if flags & NON_SIMPLE != 0 {
             return create_on(inner(storage, &name, mode, true)?, id, class, flags);
         }
-        // El segundo conjunto se añade al archivo que ya esté.
+        // The second set is added to the file that is already there.
         let old = match *id == OWN_PROPERTIES || *id == DOCUMENT {
             true => element(storage, &name, mode & !CREATE, false, false),
             false => Err(NOT_FOUND),
@@ -1431,7 +1431,7 @@ struct Sets {
 
 impl Drop for Sets {
     fn drop(&mut self) {
-        // SAFETY: se sumó al hacerlo.
+        // SAFETY: it was added when making it.
         unsafe { release(self.storage) };
     }
 }
@@ -1452,7 +1452,7 @@ unsafe fn storage_of(this: u64) -> u64 {
     unsafe { SetsOf::at(this).data.storage }
 }
 
-/// Lo demás se le pregunta al almacén.
+/// For the rest, the storage is asked.
 unsafe extern "system" fn sets_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
         if guid(id) == STORAGE {
@@ -1500,11 +1500,11 @@ unsafe extern "system" fn sets_open(
     unsafe { give(target, open_in(storage_of(this), &*id, mode)) }
 }
 
-/// Las propiedades propias se quitan del archivo; los demás conjuntos, con él.
+/// Custom properties are removed from the file; the other sets, with it.
 unsafe extern "system" fn sets_delete(this: u64, id: *const Guid) -> i32 {
     type Destroy = unsafe extern "system" fn(u64, *const u16) -> i32;
     const DESTROY: usize = 12;
-    /// Leer y escribir, sin compartir.
+    /// Read and write, without sharing.
     const MODE: u32 = 0x12;
     unsafe {
         let (id, storage) = (&*id, storage_of(this));
@@ -1532,7 +1532,7 @@ unsafe extern "system" fn sets_delete(this: u64, id: *const Guid) -> i32 {
 }
 
 unsafe extern "system" fn sets_enumerate(this: u64, target: *mut u64) -> i32 {
-    /// `STATSTG`: el nombre, el tipo, el tamaño y las tres fechas.
+    /// `STATSTG`: the name, the type, the size and the three dates.
     #[repr(C)]
     struct Statistics {
         name: *mut u16,
@@ -1582,9 +1582,9 @@ unsafe extern "system" fn sets_enumerate(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Los conjuntos de un almacén.
+/// The sets of a storage.
 pub unsafe fn sets_of(storage: u64) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { add_reference(storage) };
     SetsOf::create(&SETS_TABLE, Sets { storage })
 }
@@ -1602,14 +1602,14 @@ pub unsafe extern "system" fn StgCreatePropSetStg(
     S_OK
 }
 
-/// Un `IStream`, o el `CONTENTS` de un `IStorage` si no es sencillo.
+/// An `IStream`, or the `CONTENTS` of an `IStorage` if it is not simple.
 unsafe fn place(object: u64, flags: u32, is_new: bool) -> Done<u64> {
     const MODE: u32 = 0x12;
     const CREATE: u32 = 0x1000;
     let is_simple = flags & NON_SIMPLE == 0;
     let id = set_id(if is_simple { STREAM } else { STORAGE });
     let mut found = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let status = method::<Query>(object, 0)(object, id.as_ptr(), &mut found);
         if status < 0 {
@@ -1667,9 +1667,9 @@ pub unsafe extern "system" fn StgOpenPropStg(
     }
 }
 
-// --- Un valor suelto, escrito ---
+// --- A single value, written ---
 
-/// Sin sitio, dice cuánto ocupa.
+/// Without room, says how much it takes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StgConvertVariantToProperty(
     value: *const u8,
@@ -1695,7 +1695,7 @@ pub unsafe extern "system" fn StgConvertVariantToProperty(
     }
 }
 
-/// No se dice cuánto mide: se confía en lo que pone dentro.
+/// It is not told how much it measures: what it says inside is trusted.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StgConvertPropertyToVariant(
     from: *const u8,
@@ -1708,7 +1708,7 @@ pub unsafe extern "system" fn StgConvertPropertyToVariant(
         let data = core::slice::from_raw_parts(from, LARGEST);
         let value = Reader { data, at: 0, page }.value();
         *target = value.unwrap_or_default();
-        // Dice si era un texto que haya que buscar aparte, y ninguno lo es.
+        // Says whether it was a text that has to be looked up separately, and none is.
         0
     }
 }
@@ -1723,7 +1723,7 @@ pub unsafe extern "system" fn StgPropertyLengthAsVariant(
     unsafe {
         let data = core::slice::from_raw_parts(from, size as usize);
         match (Reader { data, at: 0, page }).value() {
-            // Como mucho, lo que ocupa escrito con las letras a dos bytes.
+            // At most, what it takes when written with two-byte letters.
             Ok(mut value) => {
                 PropVariantClear((&raw mut value).cast());
                 size * 2

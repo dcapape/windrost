@@ -1,4 +1,4 @@
-//! El punto de entrada (`ID2D1Factory1`): crea las figuras y los sitios donde se dibuja.
+//! The entry point (`ID2D1Factory1`): creates figures and the places to draw on.
 
 use crate::device;
 use crate::object::{Object, Table, method, query};
@@ -45,7 +45,7 @@ static TABLE: Table<27> = Table([
     effect::properties as *const (),
 ]);
 
-/// `ID2D1Multithread`: cada objeto tiene su cerrojo, así que este no hace falta para nada.
+/// `ID2D1Multithread`: each object has its own lock, so this one is not needed for anything.
 static THREADS_TABLE: Table<6> = Table([
     part_query as *const (),
     Part::add_reference as *const (),
@@ -61,12 +61,12 @@ extern "system" fn is_protected(_: u64) -> i32 {
 
 extern "system" fn enter(_: u64) {}
 
-/// No da nada, y dice por qué.
+/// Gives nothing, and says why.
 pub unsafe fn nothing(target: *mut u64, status: i32) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     status
 }
@@ -96,7 +96,7 @@ unsafe extern "system" fn query_factory(this: u64, id: *const u8, target: *mut u
 }
 
 unsafe fn own(this: u64) -> Owned {
-    // SAFETY: quien llama tiene una referencia.
+    // SAFETY: the caller has a reference.
     unsafe { Owned::new(this) }
 }
 
@@ -173,7 +173,7 @@ unsafe extern "system" fn stroke_style(
 ) -> i32 {
     unsafe {
         *target = 0;
-        // Es más corta: lo último no está.
+        // It is shorter: the last part is missing.
         let mut whole = stroke::PLAIN.properties;
         let size = core::mem::offset_of!(Properties, scaling);
         core::ptr::copy_nonoverlapping(
@@ -321,7 +321,7 @@ unsafe extern "system" fn device_target(
     unsafe {
         *target = 0;
         let properties = &*properties;
-        // Aquí hay que decir el formato, y solo vale uno.
+        // Here the format has to be stated, and only one is valid.
         if properties.format.kind != Format::BGRA || properties.format.alpha == 0 {
             return error::UNSUPPORTED;
         }

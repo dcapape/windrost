@@ -1,5 +1,5 @@
-//! El paso a GDI: buscar letras con sus nombres y pintarlas en un mapa de bits
-//! (`IDWriteGdiInterop1` e `IDWriteBitmapRenderTarget1`).
+//! The bridge to GDI: finding fonts with its names and painting them on a bitmap
+//! (`IDWriteGdiInterop1` and `IDWriteBitmapRenderTarget1`).
 
 use crate::analysis::{self, GlyphRun};
 use crate::fonts::{self, Font, NORMAL_WIDTH};
@@ -81,7 +81,7 @@ unsafe extern "system" fn query_interop(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &INTEROPS) }
 }
 
-/// La que pide GDI: con el nombre de su familia o con el suyo entero.
+/// The one GDI asks for: by its family name or by its own full name.
 fn asked(all: &[&'static Font], logical: &Logical) -> Option<&'static Font> {
     const NORMAL: u32 = 400;
     let end = logical.name.iter().position(|&unit| unit == 0);
@@ -131,7 +131,7 @@ unsafe extern "system" fn from_logical_in(
     S_OK
 }
 
-/// Lo gruesa que es para GDI. Una negrita fingida cuenta más que una de verdad.
+/// How thick it is for GDI. A simulated bold counts more than a real one.
 fn gdi_weight(font: &Font) -> u32 {
     const FATTENED: u32 = 851;
     match font.is_bold_simulated {
@@ -186,7 +186,7 @@ unsafe extern "system" fn face_to_logical(_: u64, face: u64, target: *mut Logica
     S_OK
 }
 
-/// La que tiene elegida un contexto de dibujo.
+/// The one a drawing context has selected.
 unsafe extern "system" fn from_context(_: u64, context: u64, target: *mut u64) -> i32 {
     const FONT: u32 = 6;
     unsafe {
@@ -197,7 +197,7 @@ unsafe extern "system" fn from_context(_: u64, context: u64, target: *mut u64) -
         if object == 0 || GetObjectW(object, size, found.as_mut_ptr()) == 0 {
             return E_INVALIDARG;
         }
-        // GDI siempre pinta con alguna, aunque no esté la que se pidió.
+        // GDI always paints with some font, even if the requested one is not there.
         let all = fonts::system();
         let usual = || {
             fonts::matching(all, "Segoe UI", [400, NORMAL_WIDTH], false)
@@ -212,7 +212,7 @@ unsafe extern "system" fn from_context(_: u64, context: u64, target: *mut u64) -
     S_OK
 }
 
-/// `FONTSIGNATURE`: qué partes de Unicode y qué páginas de códigos cubre.
+/// `FONTSIGNATURE`: which parts of Unicode and which code pages it covers.
 fn signature(font: &Font) -> [u32; 6] {
     const RANGES: usize = 42;
     const PAGES: usize = 78;
@@ -267,7 +267,7 @@ unsafe extern "system" fn all_from_logical(
     S_OK
 }
 
-// --- Mapa de bits ---
+// --- Bitmap ---
 
 /// `BITMAPINFOHEADER`.
 #[repr(C)]
@@ -286,13 +286,13 @@ pub struct Header {
 struct Canvas {
     context: u64,
     bitmap: u64,
-    /// El que traía el contexto, para devolvérselo antes de borrarlo.
+    /// The one the context came with, to give it back before deleting it.
     old: u64,
     bits: *mut u8,
     size: [i32; 2],
     ratio: f32,
     matrix: [f32; 6],
-    /// `DWRITE_TEXT_ANTIALIAS_MODE`: con colores o en grises.
+    /// `DWRITE_TEXT_ANTIALIAS_MODE`: with colors or in grays.
     smoothing: u32,
 }
 
@@ -302,7 +302,7 @@ impl Canvas {
         let header = Header {
             size: size_of::<Header>() as u32,
             width: size[0],
-            // En negativo, de arriba abajo.
+            // Negative, from top to bottom.
             height: -size[1],
             planes: 1,
             depth: 32,
@@ -330,7 +330,7 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: los tres son suyos.
+        // SAFETY: all three are its own.
         unsafe {
             if self.bitmap != 0 {
                 SelectObject(self.context, self.old);
@@ -428,7 +428,7 @@ impl Canvas {
         const GRAY: u32 = 1;
         let [width, height] = self.size;
         let [left, top, right, bottom] = outline.bounds();
-        // Los colores de los bordes tocan un píxel más a cada lado.
+        // The colors of the edges touch one more pixel on each side.
         let area = [
             (left - 1).max(0),
             top.max(0),
@@ -451,7 +451,7 @@ impl Canvas {
         for (at, covered) in covered.into_iter().enumerate() {
             let (x, y) = (left as usize + at % row, top as usize + at / row);
             let start = (y * width as usize + x) * 4;
-            // SAFETY: `area` está dentro del mapa de bits.
+            // SAFETY: `area` is inside the bitmap.
             let pixel = unsafe { core::slice::from_raw_parts_mut(self.bits.add(start), 3) };
             let inks = [(blue, covered[2]), (green, covered[1]), (red, covered[0])];
             for (byte, (ink, covered)) in pixel.iter_mut().zip(inks) {
@@ -483,7 +483,7 @@ unsafe extern "system" fn matrix(this: u64, target: *mut [f32; 6]) -> i32 {
     S_OK
 }
 
-/// Sin matriz, la normal.
+/// Without a matrix, the normal one.
 unsafe extern "system" fn set_matrix(this: u64, matrix: *const [f32; 6]) -> i32 {
     unsafe { Target::at(this).data.lock().matrix = matrix.as_ref().copied().unwrap_or(SAME) };
     S_OK

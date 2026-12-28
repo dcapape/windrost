@@ -1,5 +1,5 @@
-//! El resto de `winspool.drv`, que no tiene impresoras que manejar, y las funciones con las que
-//! dibujan los controladores de impresora, que mi-os no carga.
+//! The rest of `winspool.drv`, which has no printers to manage, and the drawing functions used by
+//! printer drivers, which mi-os does not load.
 
 use crate::{Bool, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail};
 
@@ -33,7 +33,7 @@ macro_rules! nothing {
     )* };
 }
 
-/// Listas vacías, que se consiguen siempre.
+/// Empty lists, which always succeed.
 macro_rules! empty {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -49,14 +49,14 @@ macro_rules! empty {
             if needed.is_null() || count.is_null() {
                 return fail(INVALID_PARAMETER);
             }
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { (*needed, *count) = (0, 0) };
             TRUE
         }
     )* };
 }
 
-/// Lo mismo, sin preguntar de qué clase de máquina.
+/// The same, without asking for which kind of machine.
 macro_rules! empty_short {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -68,14 +68,14 @@ macro_rules! empty_short {
             needed: *mut u32,
             count: *mut u32,
         ) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { EnumPrinterDriversW(server, 0, level, target, size, needed, count) }
         }
     )* };
 }
 
 refusals! {
-    // De una impresora abierta, y no se abre ninguna.
+    // For an open printer, and none is ever opened.
     INVALID_HANDLE => {
         AbortPrinter AddFormA AddFormW AddJobA AddJobW CloseSpoolFileHandle ConfigurePortA
         ConfigurePortW DeleteFormA DeleteFormW DeletePrinter DeletePrinterIC DevQueryPrint
@@ -189,7 +189,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Los tamaños van en bytes.
+/// The sizes are in bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EngMultiByteToWideChar(
     page: u32,
@@ -198,7 +198,7 @@ pub unsafe extern "system" fn EngMultiByteToWideChar(
     text: *const u8,
     length: i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { MultiByteToWideChar(page, 0, text, length, target, room / 2) }
 }
 

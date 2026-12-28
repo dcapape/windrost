@@ -1,5 +1,5 @@
-//! La corriente y la memoria física: mi-os no se suspende ni usa la batería, y no quita
-//! memoria a los programas, así que casi todo está ya como lo piden.
+//! Power and physical memory: mi-os does not suspend or use the battery, and does not take memory
+//! away from programs, so almost everything is already as they ask.
 
 use crate::memory::{VirtualAlloc, VirtualProtect};
 use crate::sync::{CreateEventW, WaitForSingleObject};
@@ -14,7 +14,7 @@ pub struct PowerStatus {
     battery: u8,
     percent: u8,
     is_saving: u8,
-    /// Lo que queda y lo que dura llena, en segundos.
+    /// What is left and how long it lasts when full, in seconds.
     left: u32,
     full: u32,
 }
@@ -36,13 +36,13 @@ pub unsafe extern "system" fn GetSystemPowerStatus(target: *mut PowerStatus) -> 
     TRUE
 }
 
-/// Un aviso sin nombre, solo para que haya algo que cerrar con `CloseHandle`.
+/// An unnamed event, just so that there is something to close with `CloseHandle`.
 fn event(is_set: bool) -> u64 {
-    // SAFETY: no se le pasa ningún puntero.
+    // SAFETY: no pointer is passed to it.
     unsafe { CreateEventW(ptr::null(), TRUE, is_set as Bool, ptr::null()) }
 }
 
-/// Pedir que no se suspenda el equipo o no se apague la pantalla: nunca lo hacen.
+/// Asking for the machine not to suspend or the screen not to turn off: they never do.
 #[unsafe(no_mangle)]
 pub extern "system" fn PowerCreateRequest(_reason: u64) -> u64 {
     event(false)
@@ -58,7 +58,8 @@ pub extern "system" fn PowerClearRequest(_request: u64, _kind: u32) -> Bool {
     TRUE
 }
 
-/// Avisa cuando falta memoria (0) o cuando sobra (1). Aquí nunca se dice que falte.
+/// Notifies when memory is short (0) or when there is plenty (1). Here it is never said to be
+/// short.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateMemoryResourceNotification(kind: u32) -> u64 {
     match kind {
@@ -78,7 +79,7 @@ pub unsafe extern "system" fn QueryMemoryResourceNotification(
     (state != FAILED) as Bool
 }
 
-/// Es solo un consejo: las páginas llegan cuando se usan.
+/// It is just advice: pages arrive when they are used.
 #[unsafe(no_mangle)]
 pub extern "system" fn PrefetchVirtualMemory(
     _process: u64,
@@ -89,7 +90,7 @@ pub extern "system" fn PrefetchVirtualMemory(
     TRUE
 }
 
-/// Lo que un programa puede ocupar no tiene límite.
+/// What a program can take up has no limit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProcessWorkingSetSizeEx(
     _process: u64,
@@ -97,10 +98,10 @@ pub unsafe extern "system" fn GetProcessWorkingSetSizeEx(
     most: *mut usize,
     flags: *mut u32,
 ) -> Bool {
-    /// Los que trae Windows si no se cambian.
+    /// Those that Windows has if they are not changed.
     const LEAST: usize = 200 << 10;
     const MOST: usize = 1380 << 10;
-    /// Son orientativos.
+    /// They are approximate.
     const NOT_ENFORCED: u32 = 0b1010;
     unsafe {
         *least = LEAST;
@@ -127,8 +128,8 @@ pub extern "system" fn K32EmptyWorkingSet(_process: u64) -> Bool {
     TRUE
 }
 
-/// Hace que los demás procesadores terminen de escribir lo que tengan a medias. Cambiar los
-/// permisos de una página que está en uso les obliga a pararse, y pararse vale.
+/// Makes the other processors finish writing whatever they have halfway. Changing the permissions
+/// of a page in use forces them to stop, and stopping is enough.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlushProcessWriteBuffers() {
     const COMMIT: u32 = 0x3000;
@@ -141,7 +142,7 @@ pub extern "system" fn FlushProcessWriteBuffers() {
         *page = VirtualAlloc(0, PAGE, COMMIT, READ_WRITE);
     }
     let mut old = 0;
-    // SAFETY: la página es solo de aquí, y se escribe mientras se puede.
+    // SAFETY: the page is only from here, and is written while it can be.
     unsafe {
         if *page != 0 {
             ptr::write_volatile(*page as *mut u8, 1);
@@ -152,11 +153,11 @@ pub extern "system" fn FlushProcessWriteBuffers() {
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 }
 
-/// Hace que otro hilo deje de esperar a una tubería o a una consola. Las del disco no esperan.
+/// Makes another thread stop waiting for a pipe or a console. Those of the disk do not wait.
 #[unsafe(no_mangle)]
 pub extern "system" fn CancelSynchronousIo(thread: u64) -> Bool {
     let mut io = comun::nt::IoStatus::default();
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     crate::check(unsafe {
         crate::native::NtCancelSynchronousIoFile(thread, core::ptr::null(), &mut io)
     })

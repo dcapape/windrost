@@ -1,11 +1,11 @@
-//! Cargador de ejecutables PE de 64 bits (`.exe` y `.dll`). El formato está
-//! documentado en «PE Format», de Microsoft.
+//! Loader of 64-bit PE executables (`.exe` and `.dll`). The format is documented in "PE Format", by
+//! Microsoft.
 //!
-//! El archivo puede venir dañado a propósito: todo se lee comprobando límites.
+//! The file may be damaged on purpose: everything is read checking bounds.
 //!
-//! De un ejecutable solo se leen del disco las partes que alguien toca, y todos los programas
-//! que lo tengan a la vez usan la misma copia: lo que uno cambia lo recibe aparte (ver
-//! `memory/user.rs`). Mientras tanto el archivo queda abierto.
+//! Only the parts of an executable that someone touches are read from disk, and all the programs
+//! that have it at the same time use the same copy: what one changes it gets separately (see
+//! `memory/user.rs`). Meanwhile the file stays open.
 
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::memory::user::AddressSpace;
@@ -30,27 +30,27 @@ const DIRECTORY_RELOCATIONS: usize = 5;
 const RELOCATION_PADDING: u16 = 0;
 const RELOCATION_64_BITS: u16 = 10;
 
-/// Donde deben caber las cabeceras, que en un programa normal no llegan a 4 KB.
+/// Where the headers must fit; in a normal program they do not reach 4 KB.
 const MAX_HEADERS_SIZE: usize = 64 << 10;
-/// Los hay enormes, con todos sus datos dentro. Solo se lee lo que se toca.
+/// There are huge ones, with all their data inside. Only what is touched is read.
 const MAX_IMAGE_SIZE: usize = 1 << 30;
-/// Lo que puede ocupar un programa de más respecto a su archivo. Sin este tope, uno
-/// diminuto y dañado podría gastar toda la memoria.
+/// How much more a program can take up than its file. Without this cap, a tiny damaged one could
+/// use up all the memory.
 const MAX_EXTRA_SIZE: usize = 64 << 20;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 const INVALID: Status = Status::INVALID_IMAGE_FORMAT;
 
-/// Páginas que se leen de una vez cuando hace falta una.
+/// Pages that are read at once when one is needed.
 const CLUSTER: usize = 8;
-/// Donde van las imágenes que no pueden estar en su dirección preferida. Cada una tiene un
-/// sitio distinto, para que valga el mismo en todos los programas.
+/// Where the images that cannot be at their preferred address go. Each one has a different place,
+/// so that the same one is valid in all the programs.
 const SHARED_AREA: u64 = 0x7FF8_0000_0000;
 
 struct Section {
     address: usize,
     size: usize,
-    /// Dónde está en el archivo, y cuánto. Lo que falte queda a cero.
+    /// Where it is in the file, and how much. Whatever is missing stays at zero.
     offset: usize,
     copied: usize,
     protection: u32,
@@ -72,34 +72,34 @@ impl Source {
     }
 }
 
-/// Los ejecutables del disco que hay en uso, con su ruta en mayúsculas.
+/// The executables on disk that are in use, with their path in uppercase.
 static IMAGES: Mutex<Vec<(String, Weak<Image>)>> = Mutex::new(Vec::new());
 
-/// Un ejecutable en uso.
+/// An executable in use.
 pub struct Image {
     source: Mutex<Source>,
     headers: Vec<u8>,
-    /// Bytes que ocupa en memoria, en páginas completas.
+    /// Bytes it takes up in memory, in whole pages.
     size: usize,
     placements: Mutex<Vec<Weak<Placement>>>,
     preferred_base: u64,
-    /// Posición del campo `ImageBase`, que se actualiza al reubicar.
+    /// Position of the `ImageBase` field, which is updated on relocation.
     base_field: usize,
-    /// Relativo al inicio de la imagen; cero si no tiene.
+    /// Relative to the start of the image; zero if it has none.
     entry: u64,
     pub stack_size: u64,
     pub subsystem: u16,
-    /// Inicio y tamaño de las reubicaciones, si el archivo las conserva.
+    /// Start and size of the relocations, if the file keeps them.
     relocations: Option<(usize, usize)>,
     sections: Vec<Section>,
 }
 
 pub struct Mapped {
     pub base: u64,
-    /// Cero si no tiene punto de entrada.
+    /// Zero if it has no entry point.
     pub entry: u64,
     pub size: u64,
-    /// No ha podido ir a su dirección preferida.
+    /// It could not go to its preferred address.
     pub relocated: bool,
 }
 
@@ -126,7 +126,7 @@ fn require(condition: bool) -> Result {
 }
 
 impl Image {
-    /// Prepara un ejecutable del disco. Si ya lo usa alguien, es el mismo.
+    /// Prepares an executable on disk. If someone is already using it, it is the same one.
     pub fn open(file: &OpenFile) -> Result<Arc<Self>> {
         let path = file.path()?;
         let name = path.to_uppercase();
@@ -139,7 +139,7 @@ impl Image {
         let size = file.entry()?.size as usize;
         let own = fs::open(&alloc::format!(r"\??\C:{path}"), &OpenOptions::read_only());
         let Ok((own, _)) = own else {
-            // Alguien puede escribir en él: hay que quedarse con lo que tiene ahora.
+            // Someone can write to it: what it has now must be kept.
             return Self::load(size, Source::Memory(whole(file, size)?)).map(Arc::new);
         };
         let image = Arc::new(Self::load(size, Source::File(own))?);
@@ -147,7 +147,7 @@ impl Image {
         Ok(image)
     }
 
-    /// Prepara un ejecutable que ya está en memoria.
+    /// Prepares an executable that is already in memory.
     pub fn parse(file: &[u8]) -> Result<Arc<Self>> {
         Self::load(file.len(), Source::Memory(file.to_vec())).map(Arc::new)
     }
@@ -168,7 +168,7 @@ impl Image {
         require(u16_at(file, optional)? == OPTIONAL_MAGIC_64)?;
         let base_field = optional + 24;
         let preferred_base = u64_at(file, base_field)?;
-        // Con secciones que no empiecen en una página no se podrían proteger.
+        // Sections that do not start on a page could not be protected.
         require(u32_at(file, optional + 32)? as u64 == PAGE_SIZE)?;
         require(preferred_base.is_multiple_of(0x1_0000))?;
         let size = u32_at(file, optional + 56)? as usize;
@@ -179,7 +179,7 @@ impl Image {
         require(entry < size as u64)?;
 
         let headers = file.get(..headers_size).ok_or(INVALID)?.to_vec();
-        // Al reubicar hay que poder cambiar el campo dentro de la copia.
+        // On relocation it must be possible to change the field within the copy.
         require(base_field + 8 <= headers_size)?;
 
         let mut sections: Vec<Section> = Vec::new();
@@ -199,7 +199,7 @@ impl Image {
                 virtual_size
             };
             let end = address.checked_add(section_size).ok_or(INVALID)?;
-            // En orden y sin solaparse, como exige el formato.
+            // In order and without overlapping, as the format requires.
             require(address.is_multiple_of(PAGE_SIZE as usize))?;
             require(address >= next_free && end <= size)?;
             next_free = end;
@@ -207,7 +207,7 @@ impl Image {
                 continue;
             }
 
-            // Lo que falte en el archivo se queda a cero.
+            // Whatever is missing in the file stays at zero.
             let copied = raw_size.min(section_size);
             let source_end = raw_offset.checked_add(copied).ok_or(INVALID)?;
             require(source_end <= file_size)?;
@@ -252,7 +252,7 @@ impl Image {
         })
     }
 
-    /// Copia una parte de la imagen tal como está en el archivo.
+    /// Copies a part of the image just as it is in the file.
     fn copy(&self, start: usize, target: &mut [u8]) -> Result {
         target.fill(0);
         let end = start + target.len();
@@ -273,13 +273,13 @@ impl Image {
         Ok(())
     }
 
-    /// Posición, dentro de la imagen, de una función exportada.
+    /// Position, within the image, of an exported function.
     pub fn find_export(&self, name: &str) -> Result<u64> {
         let optional = self.base_field - 24;
         let table = u32_at(&self.headers, optional + 112)? as usize;
         let size = u32_at(&self.headers, optional + 116)? as usize;
         require(table.checked_add(size).is_some_and(|end| end <= self.size))?;
-        // Las listas y los nombres están todos dentro de la tabla.
+        // The lists and the names are all inside the table.
         let mut data = alloc::vec![0; size];
         self.copy(table, &mut data)?;
         let list = |at: usize| -> Result<usize> {
@@ -300,8 +300,8 @@ impl Image {
         Err(Status::ENTRYPOINT_NOT_FOUND)
     }
 
-    /// Pone la imagen donde ya la tenga otro programa, en su dirección preferida o, si
-    /// están ocupadas, en otra.
+    /// Puts the image where another program already has it, at its preferred address or, if they
+    /// are taken, at another one.
     pub fn map(self: &Arc<Self>, space: &mut AddressSpace) -> Result<Mapped> {
         let size = self.size as u64;
         let mut placements = self.placements.lock();
@@ -318,7 +318,7 @@ impl Image {
                 };
                 let new = Placement::new(self, base).map(Arc::new);
                 let new = new.inspect_err(|_| {
-                    // La reserva es de aquí mismo: liberarla no puede fallar.
+                    // The reservation is from right here: freeing it cannot fail.
                     let _ = space.release(base);
                 })?;
                 placements.push(Arc::downgrade(&new));
@@ -344,7 +344,7 @@ impl Image {
     }
 }
 
-/// El archivo entero, para dejar de depender de él.
+/// The whole file, to stop depending on it.
 fn whole(file: &OpenFile, size: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     data.try_reserve_exact(size)
@@ -354,9 +354,9 @@ fn whole(file: &OpenFile, size: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Suelta los archivos de los ejecutables en uso que sean esa ruta, sin la unidad, o estén
-/// dentro de ella, porque alguien los va a borrar, mover o cambiar. Los programas en marcha
-/// siguen con lo que tenían.
+/// Releases the files of the executables in use that are that path, without the drive, or are
+/// inside it, because someone is going to delete, move or change them. Running programs carry on
+/// with what they had.
 pub fn detach(path: &str) {
     let path = path.trim_end_matches('\\').to_uppercase();
     let mut images = IMAGES.lock();
@@ -373,7 +373,8 @@ pub fn detach(path: &str) {
         let mut source = image.source.lock();
         if let Source::File(file) = &*source {
             let data = file.entry().and_then(|e| whole(file, e.size as usize));
-            // Si no cabe, sigue abierto, y quien quería cambiarlo no podrá.
+            // If it does not fit, it stays open, and whoever wanted to change it will not be able
+            // to.
             let Ok(data) = data else { return true };
             *source = Source::Memory(data);
         }
@@ -385,20 +386,20 @@ fn reserve_shared(space: &mut AddressSpace, size: u64) -> Result<u64> {
     const GAP: u64 = 0x1_0000;
     static NEXT: AtomicU64 = AtomicU64::new(SHARED_AREA);
     let base = NEXT.fetch_add(size.next_multiple_of(GAP) + GAP, Ordering::Relaxed);
-    // Si se han acabado, en cualquier otro sitio.
+    // If they have run out, anywhere else.
     let place = space.reserve(Some(base), size);
     Ok(place.or_else(|_| space.reserve(None, size))?.0)
 }
 
-/// Una imagen en una dirección, con las páginas que alguien ha usado ya.
+/// An image at an address, with the pages that someone has already used.
 pub struct Placement {
     image: Arc<Image>,
     base: u64,
-    /// La tabla de reubicaciones y, de cada página que las tenga, dónde empiezan. Vacías
-    /// en su dirección preferida.
+    /// The relocation table and, for each page that has any, where they start. Empty at its
+    /// preferred address.
     relocations: Vec<u8>,
     blocks: Vec<(u32, u32)>,
-    /// El número del marco de cada página, o cero si aún no está.
+    /// The frame number of each page, or zero if it is not there yet.
     frames: Mutex<Vec<u32>>,
 }
 
@@ -410,7 +411,7 @@ impl Placement {
             relocations.resize(length, 0);
             image.copy(start, &mut relocations)?;
             let mut at = 0;
-            // Bloques de una página: dirección, tamaño y una lista de posiciones.
+            // Blocks for one page: address, size and a list of positions.
             while at + 8 <= length {
                 let page = u32_at(&relocations, at)?;
                 let block = u32_at(&relocations, at + 4)? as usize;
@@ -433,9 +434,9 @@ impl Placement {
         })
     }
 
-    /// Cada trozo de la imagen con su protección. Los de después mandan sobre los de antes.
+    /// Each piece of the image with its protection. Later ones take precedence over earlier ones.
     pub fn parts(&self) -> impl Iterator<Item = (Range<u64>, u32)> {
-        // Lo que no pertenece a ninguna sección (las cabeceras) es de solo lectura.
+        // What does not belong to any section (the headers) is read-only.
         let all = (0, self.image.size, memory::READ_ONLY);
         let sections = self.image.sections.iter();
         let sections = sections.map(|s| (s.address, s.size, s.protection));
@@ -447,7 +448,7 @@ impl Placement {
             })
     }
 
-    /// Si una página empieza llena de ceros, y no hay nada que compartir.
+    /// Whether a page starts filled with zeros, and there is nothing to share.
     pub fn is_blank(&self, address: u64) -> bool {
         let start = (address - self.base) as usize;
         let end = start + PAGE_SIZE as usize;
@@ -456,7 +457,7 @@ impl Placement {
             && !sections.any(|s| s.address < end && s.address + s.copied > start)
     }
 
-    /// El marco de una página, que es de todos: no se puede escribir en él.
+    /// The frame of a page, which belongs to everyone: it cannot be written to.
     pub fn frame(&self, address: u64) -> Result<u64> {
         let index = ((address - self.base) / PAGE_SIZE) as usize;
         let mut frames = self.frames.lock();
@@ -466,10 +467,10 @@ impl Placement {
         Ok(frames[index] as u64 * PAGE_SIZE)
     }
 
-    /// Lee una página y las que tiene alrededor.
+    /// Reads a page and the ones around it.
     fn load(&self, index: usize, frames: &mut [u32]) -> Result {
         const PAGE: usize = PAGE_SIZE as usize;
-        /// Una dirección que haya que corregir puede estar entre dos páginas.
+        /// An address that has to be corrected may lie across two pages.
         const MARGIN: usize = 8;
         let first = index / CLUSTER * CLUSTER;
         let last = (first + CLUSTER).min(frames.len());
@@ -485,19 +486,19 @@ impl Placement {
             }
             let frame = match frames::allocate_spare() {
                 Ok(frame) => frame,
-                // Las demás solo eran por adelantar.
+                // The others were only to get ahead.
                 Err(_) if page != index => continue,
                 Err(_) => return Err(Status::NO_MEMORY),
             };
             let source = &data[page * PAGE - start..][..PAGE];
-            // SAFETY: el marco es nuevo, y `source` mide una página.
+            // SAFETY: the frame is new, and `source` is one page long.
             unsafe { phys_to_virt::<u8>(frame).copy_from_nonoverlapping(source.as_ptr(), PAGE) };
             frames[page] = (frame / PAGE_SIZE) as u32;
         }
         Ok(())
     }
 
-    /// Corrige las direcciones absolutas de una parte de la imagen.
+    /// Corrects the absolute addresses of a part of the image.
     fn relocate(&self, start: usize, data: &mut [u8]) {
         let delta = self.base.wrapping_sub(self.image.preferred_base);
         if delta == 0 {
@@ -536,8 +537,8 @@ impl Placement {
 impl Drop for Placement {
     fn drop(&mut self) {
         for &frame in self.frames.lock().iter().filter(|&&frame| frame != 0) {
-            // SAFETY: cada programa que la usaba tenía un `Arc`, y lo ha soltado después de
-            // quitarla de sus tablas.
+            // SAFETY: each program that used it had an `Arc`, and has dropped it after removing it
+            // from its tables.
             unsafe { frames::free(frame as u64 * PAGE_SIZE) };
         }
     }

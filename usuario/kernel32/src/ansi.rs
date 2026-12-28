@@ -1,4 +1,4 @@
-//! Funciones acabadas en `A` que solo traducen los textos y llaman a la que acaba en `W`.
+//! Functions ending in `A` that only translate the texts and call the one ending in `W`.
 
 use crate::file::*;
 use crate::regions::give_narrow;
@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
 
-/// Llama a la función acabada en `W` con los textos pasados a UTF-16.
+/// Calls the function ending in `W` with the texts converted to UTF-16.
 macro_rules! wrappers {
     ($($name:ident = $wide:path, ($($arg:ident: $kind:ty),*), ($($given:expr),*) -> $result:ty;)*) => { $(
         #[unsafe(no_mangle)]
@@ -22,7 +22,7 @@ macro_rules! wrappers {
     )* };
 }
 
-/// El texto en UTF-16, que dura hasta que acaba la llamada en la que se usa.
+/// The text in UTF-16, which lasts until the call that uses it ends.
 macro_rules! w {
     ($text:expr) => {
         pointer(&to_wide($text))
@@ -72,7 +72,7 @@ pub extern "system" fn CopyFileExA(
     cancel: u64,
     flags: u32,
 ) -> Bool {
-    // SAFETY: los textos son de quien llama.
+    // SAFETY: the texts belong to the caller.
     let (from, to) = unsafe { (to_wide(from), to_wide(to)) };
     CopyFileExW(pointer(&from), pointer(&to), progress, data, cancel, flags)
 }
@@ -85,7 +85,7 @@ pub unsafe extern "system" fn ExpandEnvironmentStringsA(
 ) -> u32 {
     let source = unsafe { to_wide(source) };
     let expand = crate::environment::ExpandEnvironmentStringsW;
-    // Esta cuenta el nulo también cuando cabe.
+    // This one counts the null even when it fits.
     let expanded = unsafe {
         let mut text = alloc::vec![0; expand(pointer(&source), ptr::null_mut(), 0) as usize];
         expand(pointer(&source), text.as_mut_ptr(), text.len() as u32);
@@ -129,7 +129,7 @@ pub unsafe extern "system" fn GetFinalPathNameByHandleA(
     size: u32,
     flags: u32,
 ) -> u32 {
-    // SAFETY: `collect` da sitio de sobra.
+    // SAFETY: `collect` gives more than enough room.
     let path =
         collect(|size, target| unsafe { GetFinalPathNameByHandleW(handle, target, size, flags) });
     unsafe { give_narrow(path, buffer, size) }
@@ -140,7 +140,7 @@ macro_rules! same_path {
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(path: Text, buffer: *mut u8, size: u32) -> u32 {
             let path = unsafe { to_wide(path) };
-            // SAFETY: `collect` da sitio de sobra.
+            // SAFETY: `collect` gives more than enough room.
             let found = collect(|size, target| unsafe {
                 crate::other::$wide(pointer(&path), target, size)
             });
@@ -154,7 +154,7 @@ same_path! {
     GetLongPathNameA = GetLongPathNameW;
 }
 
-/// Lo que mide como mucho cualquiera de los textos que siguen.
+/// The maximum size of any of the following texts.
 const PLENTY: usize = 0x400;
 
 fn lossy(text: &[u16]) -> String {
@@ -204,7 +204,7 @@ pub unsafe extern "system" fn GetVolumeInformationA(
     TRUE
 }
 
-/// El tamaño entra contando el nulo y sale sin contarlo, si cabe.
+/// The size comes in counting the null and goes out without counting it, if it fits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetComputerNameExA(
     kind: u32,
@@ -252,8 +252,8 @@ pub unsafe extern "system" fn QueryFullProcessImageNameA(
     TRUE
 }
 
-/// Una lista de textos acabados en nulo, con otro nulo al final. Devuelve lo que ocupa sin
-/// el último, y si no cabe, el tamaño menos dos y lo que haya entrado.
+/// A list of texts ending in a null, with another null at the end. Returns its size without the
+/// last one and, if it does not fit, the size minus two and whatever has fit.
 unsafe fn give_list(list: &[u16], target: *mut u8, size: u32) -> u32 {
     let text = String::from_utf16_lossy(list).into_bytes();
     if target.is_null() || size < 2 {
@@ -374,7 +374,7 @@ pub unsafe extern "system" fn QueryDosDeviceA(name: Text, target: *mut u8, size:
 
 macro_rules! folders {
     ($($name:ident($($extra:ident: $kind:ty),*) = $wide:ident;)*) => { $(
-        /// El tamaño, con el nulo, entra y sale por `size`.
+        /// The size, with the null, comes in and goes out through `size`.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             $($extra: $kind,)*

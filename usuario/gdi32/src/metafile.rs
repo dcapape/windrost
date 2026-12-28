@@ -1,5 +1,5 @@
-//! Metarchivos: dibujos guardados como la lista de lo que hay que hacer para repetirlos. Los
-//! modernos son los EMF; de los antiguos, los WMF, se ocupa `old_metafile`.
+//! Metafiles: drawings stored as the list of what has to be done to repeat them. The modern ones
+//! are EMFs; the old ones, WMFs, are handled by `old_metafile`.
 
 use crate::bitmap::{InfoHeader, bitmap_of};
 use crate::context::{Context, State, screen_size};
@@ -14,7 +14,7 @@ use comun::window::Rect;
 
 pub struct Metafile {
     pub enhanced: bool,
-    /// El archivo entero, con su cabecera.
+    /// The whole file, with its header.
     pub data: Vec<u8>,
 }
 
@@ -27,7 +27,7 @@ impl Metafile {
 const SIGNATURE: u32 = 0x464D_4520; // ` EMF`
 const HEADER_SIZE: usize = 108;
 
-/// Un número de un registro. Los que faltan son cero.
+/// A number of a record. Missing ones are zero.
 pub fn word(data: &[u8], at: usize) -> i32 {
     let bytes = data.get(at..at + 4);
     bytes.map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -54,14 +54,14 @@ fn area_at(data: &[u8], at: usize) -> Rect {
     )
 }
 
-/// Los milímetros de la pantalla, a 96 puntos por pulgada.
+/// The millimeters of the screen, at 96 dots per inch.
 fn millimeters() -> (i32, i32) {
     let (width, height) = screen_size();
     let size = |pixels: i32| (pixels as i64 * 254 / 960).max(1) as i32;
     (size(width), size(height))
 }
 
-/// Junta la cabecera, los registros y el final.
+/// Joins the header, the records and the end.
 fn assemble(recorder: Recorder) -> Vec<u8> {
     let (width, height) = screen_size();
     let (wide, high) = millimeters();
@@ -72,7 +72,7 @@ fn assemble(recorder: Recorder) -> Vec<u8> {
     };
     let frame = match recorder.frame {
         Some(frame) => [frame.left, frame.top, frame.right, frame.bottom],
-        // Lo dibujado, en centésimas de milímetro.
+        // What has been drawn, in hundredths of a millimeter.
         None => {
             let across = |at: i32| (at as i64 * wide as i64 * 100 / width.max(1) as i64) as i32;
             let down = |at: i32| (at as i64 * high as i64 * 100 / height.max(1) as i64) as i32;
@@ -127,7 +127,7 @@ fn assemble(recorder: Recorder) -> Vec<u8> {
     data
 }
 
-/// ¿Es un EMF? Comprueba también que esté entero.
+/// Is it an EMF? Also checks that it is complete.
 fn is_enhanced(data: &[u8]) -> bool {
     data.len() >= 88
         && word(data, 0) == record::HEADER as i32
@@ -135,7 +135,7 @@ fn is_enhanced(data: &[u8]) -> bool {
         && word(data, 48) as usize <= data.len()
 }
 
-/// Un contexto que apunta lo que se le pide.
+/// A context that records what is asked of it.
 pub fn new_context(recorder: Recorder) -> u64 {
     let mut context = Context::new();
     context.area = Rect::default();
@@ -144,12 +144,12 @@ pub fn new_context(recorder: Recorder) -> u64 {
     table().add(Object::Context(Box::new(context)))
 }
 
-/// Dos textos seguidos y un nulo más.
+/// Two consecutive texts and one more null.
 unsafe fn two_texts(text: *const u16) -> Vec<u16> {
     if text.is_null() {
         return Vec::new();
     }
-    // SAFETY: acaba en dos nulos.
+    // SAFETY: it ends in two nulls.
     unsafe {
         let is_end = |at: usize| *text.add(at) == 0 && at > 0 && *text.add(at - 1) == 0;
         let length = (0..).find(|&at| is_end(at)).unwrap_or(0);
@@ -161,7 +161,7 @@ unsafe fn path_of(name: *const u16) -> Option<Vec<u16>> {
     if name.is_null() {
         return None;
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let length = (0..).take_while(|&at| *name.add(at) != 0).count();
         Some(core::slice::from_raw_parts(name, length + 1).to_vec())
@@ -175,7 +175,7 @@ pub unsafe extern "system" fn CreateEnhMetaFileW(
     frame: *const Rect,
     description: *const u16,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let frame = frame.as_ref().copied();
         new_context(Recorder::new(
@@ -187,12 +187,12 @@ pub unsafe extern "system" fn CreateEnhMetaFileW(
     }
 }
 
-/// Un texto acabado en nulo de una función acabada en `A`.
+/// A null-terminated text of a function ending in `A`.
 unsafe fn wide_path(name: *const u8) -> Option<Vec<u16>> {
     if name.is_null() {
         return None;
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let mut path = unsafe { wide(name, core::ffi::CStr::from_ptr(name.cast()).count_bytes()) };
     path.push(0);
     Some(path)
@@ -210,7 +210,7 @@ pub unsafe extern "system" fn CreateEnhMetaFileA(
     frame: *const Rect,
     description: *const u8,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama; la descripción son dos textos y un nulo más.
+    // SAFETY: the caller guarantees it; the description is two texts and one more null.
     unsafe {
         let name = wide_path(name);
         let description = (!description.is_null()).then(|| {
@@ -223,7 +223,7 @@ pub unsafe extern "system" fn CreateEnhMetaFileA(
     }
 }
 
-/// Quita un contexto de metarchivo y da lo que ha apuntado.
+/// Removes a metafile context and gives what it has recorded.
 pub fn finish(context: u64, enhanced: bool) -> Option<Recorder> {
     let recorder = {
         let mut table = table();
@@ -261,7 +261,7 @@ pub extern "system" fn DeleteEnhMetaFile(metafile: u64) -> Bool {
     }
 }
 
-/// Una copia de los datos de un metarchivo.
+/// A copy of the data of a metafile.
 pub fn data_of(metafile: u64, enhanced: bool) -> Option<Vec<u8>> {
     match table().get(metafile)? {
         Object::Metafile(found) if found.enhanced == enhanced => Some(found.data.clone()),
@@ -269,13 +269,13 @@ pub fn data_of(metafile: u64, enhanced: bool) -> Option<Vec<u8>> {
     }
 }
 
-/// Da hasta `size` bytes, o cuántos son si no hay dónde.
+/// Gives up to `size` bytes, or how many there are if there is nowhere to put them.
 pub unsafe fn give(data: &[u8], size: u32, target: *mut u8) -> u32 {
     if target.is_null() {
         return data.len() as u32;
     }
     let count = data.len().min(size as usize);
-    // SAFETY: quien llama garantiza el tamaño.
+    // SAFETY: the caller guarantees the size.
     unsafe { target.copy_from_nonoverlapping(data.as_ptr(), count) };
     count as u32
 }
@@ -296,7 +296,7 @@ pub unsafe extern "system" fn SetEnhMetaFileBits(size: u32, data: *const u8) -> 
     if data.is_null() {
         return fail(INVALID_PARAMETER) as u64;
     }
-    // SAFETY: quien llama garantiza el tamaño.
+    // SAFETY: the caller guarantees the size.
     let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
     const INVALID_DATA: u32 = 13;
     match is_enhanced(data) {
@@ -314,7 +314,7 @@ pub unsafe extern "system" fn GetEnhMetaFileHeader(
     let Some(data) = data_of(metafile, true) else {
         return fail(INVALID_HANDLE) as u32;
     };
-    // La descripción va aparte.
+    // The description goes separately.
     let head = (word(&data, 4) as usize).min(HEADER_SIZE).min(data.len());
     let head = match word(&data, DESCRIPTION + 4) as usize {
         0 => head,
@@ -323,7 +323,7 @@ pub unsafe extern "system" fn GetEnhMetaFileHeader(
     unsafe { give(&data[..head], size, target) }
 }
 
-/// La aplicación y el título.
+/// The application and the title.
 fn description_of(data: &[u8]) -> Vec<u16> {
     let (count, start) = (
         word(data, DESCRIPTION) as usize,
@@ -336,7 +336,7 @@ fn description_of(data: &[u8]) -> Vec<u16> {
         .collect()
 }
 
-/// Dónde está en la cabecera el largo de la descripción.
+/// Where the length of the description is in the header.
 const DESCRIPTION: usize = 60;
 
 #[unsafe(no_mangle)]
@@ -354,12 +354,12 @@ pub unsafe extern "system" fn GetEnhMetaFileDescriptionW(
         return units.len() as u32;
     }
     let count = units.len().min(size as usize);
-    // SAFETY: quien llama garantiza el tamaño.
+    // SAFETY: the caller guarantees the size.
     unsafe { target.copy_from_nonoverlapping(units.as_ptr(), count) };
     count as u32
 }
 
-/// Los que se guardan van con colores de verdad, sin paleta.
+/// Those that are saved use real colors, without a palette.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetEnhMetaFilePaletteEntries(metafile: u64, _: u32, _: u64) -> u32 {
     match data_of(metafile, true) {
@@ -385,7 +385,7 @@ pub unsafe extern "system" fn GetEnhMetaFileA(name: *const u8) -> u64 {
     unsafe { GetEnhMetaFileW(start(&wide_path(name))) }
 }
 
-/// Una copia, en un archivo si se da su nombre.
+/// A copy, in a file if its name is given.
 pub unsafe fn copy(metafile: u64, enhanced: bool, name: *const u16) -> u64 {
     let Some(data) = data_of(metafile, enhanced) else {
         return fail(INVALID_HANDLE) as u64;
@@ -427,11 +427,11 @@ unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
 }
 
-/// La ruta acaba en cero. Si no puede, el error queda puesto.
+/// The path ends in a zero. If it fails, the error is left set.
 pub fn write_file(path: &[u16], data: &[u8]) -> bool {
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const CREATE_ALWAYS: u32 = 2;
-    // SAFETY: la ruta acaba en cero y los datos tienen ese tamaño.
+    // SAFETY: the path ends in a zero and the data has that size.
     unsafe {
         let none = core::ptr::null();
         let file = CreateFileW(path.as_ptr(), GENERIC_WRITE, 0, none, CREATE_ALWAYS, 0, 0);
@@ -445,10 +445,10 @@ pub fn write_file(path: &[u16], data: &[u8]) -> bool {
     }
 }
 
-// Repetir lo apuntado.
+// Repeating what was recorded.
 
-/// Deja un contexto como nuevo para repetir un dibujo colocado con `place`, sin salir de lo
-/// que ya se podía dibujar. Se deshace con `RestoreDC`.
+/// Leaves a context like new to repeat a drawing placed with `place`, without going outside where
+/// drawing was already allowed. It is undone with `RestoreDC`.
 pub fn prepare(context: u64, place: impl FnOnce(&Matrix) -> Matrix) -> bool {
     if crate::context::SaveDC(context) == 0 {
         return false;
@@ -468,11 +468,11 @@ pub fn prepare(context: u64, place: impl FnOnce(&Matrix) -> Matrix) -> bool {
     true
 }
 
-/// De los píxeles de donde se hizo a un rectángulo del programa.
+/// From the pixels of where it was made to a rectangle of the program.
 fn place_of(data: &[u8], area: &Rect) -> Matrix {
     let frame = area_at(data, 24);
     let (device, size) = (point_at(data, 72), point_at(data, 80));
-    // El marco va en centésimas de milímetro.
+    // The frame is in hundredths of a millimeter.
     let across = device.x as f64 / (size.x.max(1) as f64 * 100.0);
     let down = device.y as f64 / (size.y.max(1) as f64 * 100.0);
     let left = frame.left as f64 * across;
@@ -486,7 +486,7 @@ fn place_of(data: &[u8], area: &Rect) -> Matrix {
         .then(&Matrix::shift(area.left as f64, area.top as f64))
 }
 
-/// Los registros, uno a uno.
+/// The records, one by one.
 fn records(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut at = 0;
     core::iter::from_fn(move || {
@@ -499,7 +499,7 @@ fn records(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// Llama a la función del programa con cada registro.
+/// Calls the function of the program with each record.
 type Told = unsafe extern "system" fn(u64, *mut u64, *const u8, i32, u64) -> i32;
 
 #[unsafe(no_mangle)]
@@ -517,7 +517,7 @@ pub unsafe extern "system" fn EnumEnhMetaFile(
         if area.is_null() {
             return fail(INVALID_PARAMETER);
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let area = unsafe { &*area };
         if !prepare(context, |old| place_of(&data, area).then(old)) {
             return fail(INVALID_HANDLE);
@@ -527,12 +527,12 @@ pub unsafe extern "system" fn EnumEnhMetaFile(
     let mut handles = alloc::vec![0u64; count];
     handles[0] = metafile;
     let mut result = TRUE;
-    // Alineados, como los espera el programa.
+    // Aligned, as the program expects them.
     let mut copy: Vec<u64> = Vec::new();
     for record in records(&data) {
         copy.clear();
         copy.resize(record.len().div_ceil(8), 0);
-        // SAFETY: cabe el registro, y la función es del programa.
+        // SAFETY: the record fits, and the function belongs to the program.
         result = unsafe {
             let start = copy.as_mut_ptr().cast::<u8>();
             start.copy_from_nonoverlapping(record.as_ptr(), record.len());
@@ -555,7 +555,7 @@ pub unsafe extern "system" fn EnumEnhMetaFile(
     result
 }
 
-/// Borra los objetos que un metarchivo ha dejado hechos.
+/// Deletes the objects a metafile has left behind.
 pub fn drop_all(handles: &[u64]) {
     for &handle in handles.iter().filter(|&&handle| handle != 0) {
         crate::objects::DeleteObject(handle);
@@ -574,7 +574,7 @@ pub unsafe extern "system" fn PlayEnhMetaFile(
     if area.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let area = unsafe { &*area };
     let before = match table().context(context) {
         Some(context) => context.depth(),
@@ -589,7 +589,7 @@ pub unsafe extern "system" fn PlayEnhMetaFile(
     for record in records(&data) {
         all &= play(context, record, &mut handles);
     }
-    // Vuelve a como estaba, aunque el dibujo no cerrara todo lo que abrió.
+    // It goes back to how it was, even if the drawing did not close everything it opened.
     crate::context::RestoreDC(context, before as i32 + 1);
     drop_all(&handles[1..]);
     all as Bool
@@ -605,7 +605,7 @@ pub unsafe extern "system" fn PlayEnhMetaFileRecord(
     if record.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: el registro dice cuánto ocupa, y hay `count` objetos.
+    // SAFETY: the record says how much it takes up, and there are `count` objects.
     unsafe {
         let size = record.add(4).cast::<u32>().read_unaligned() as usize;
         let record = core::slice::from_raw_parts(record, size.max(8));
@@ -617,7 +617,7 @@ pub unsafe extern "system" fn PlayEnhMetaFileRecord(
     }
 }
 
-/// Los puntos de un registro, de 32 o de 16 bits.
+/// The points of a record, of 32 or 16 bits.
 fn points_at(record: &[u8], at: usize, count: usize, short: bool) -> Option<Vec<Point>> {
     let size = if short { 4 } else { 8 };
     let bytes = record.get(at..at.checked_add(count.checked_mul(size)?)?)?;
@@ -635,14 +635,14 @@ fn points_at(record: &[u8], at: usize, count: usize, short: bool) -> Option<Vec<
     )
 }
 
-/// Una imagen de un registro: dónde está su cabecera, y dónde los píxeles.
+/// An image of a record: where its header is, and where the pixels are.
 fn image_at(record: &[u8], at: usize) -> Option<(*const InfoHeader, *const u8)> {
     let [info, info_size, bits, bits_size] =
         [0, 4, 8, 12].map(|part| word(record, at + part) as usize);
     let info = record.get(info..info.checked_add(info_size)?)?;
     let bits = record.get(bits..bits.checked_add(bits_size)?)?;
     let start = info.as_ptr().cast();
-    // SAFETY: se comprueba que la cabecera y los colores están dentro.
+    // SAFETY: it is checked that the header and the colors are inside.
     unsafe {
         let fits = info.len() >= size_of::<InfoHeader>()
             && crate::bitmap::bits_offset(start) <= info.len()
@@ -651,7 +651,7 @@ fn image_at(record: &[u8], at: usize) -> Option<(*const InfoHeader, *const u8)> 
     }
 }
 
-/// Un contexto con la imagen de un registro, y su tamaño en el sitio de siempre.
+/// A context with the image of a record, and its size in the usual place.
 struct Loaded {
     context: u64,
     bitmap: u64,
@@ -659,7 +659,7 @@ struct Loaded {
 
 impl Loaded {
     fn new(info: *const InfoHeader, bits: *const u8) -> Option<Self> {
-        // SAFETY: lo ha comprobado `image_at`.
+        // SAFETY: `image_at` has checked it.
         let bitmap = unsafe { bitmap_of(info, bits) };
         if bitmap == 0 {
             return None;
@@ -677,7 +677,7 @@ impl Drop for Loaded {
     }
 }
 
-/// Hace lo que dice un registro. Los que no se conocen no hacen nada.
+/// Does what a record says. Unknown ones do nothing.
 fn play(context: u64, record: &[u8], handles: &mut [u64]) -> bool {
     use crate::{context as at, draw, matrix, more, objects, path, region, text};
     let at_word = |index: usize| word(record, 8 + index * 4);
@@ -864,7 +864,7 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) -> bool {
             }
             record::DELETE_OBJECT => match handles.get_mut(at_word(0) as usize) {
                 Some(slot) if at_word(0) != 0 => {
-                    // Puede seguir puesto: se cambia por uno de siempre.
+                    // It may still be selected: it is replaced by a stock one.
                     let handle = core::mem::take(slot);
                     let state = table().context(context).map(|c| c.state.clone());
                     if let Some(state) = state {
@@ -970,7 +970,7 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) -> bool {
             record::LINE_TO => draw::LineTo(context, at_word(0), at_word(1)),
             record::SET_ARC_DIRECTION => (draw::SetArcDirection(context, at_word(0)) != 0) as Bool,
             record::SET_MITER_LIMIT => {
-                // Algunos programas lo ponen como un entero.
+                // Some programs set it as an integer.
                 let limit = if float(0) >= 1.0 {
                     float(0)
                 } else {
@@ -1032,7 +1032,7 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) -> bool {
                 let Some(image) = Loaded::new(info, bits) else {
                     return false;
                 };
-                // Dónde empieza el origen, que podía estar desplazado.
+                // Where the source starts, which could be offset.
                 let from_x = at_word(9) + matrix::round(float(15) as f64);
                 let from_y = at_word(10) + matrix::round(float(16) as f64);
                 let (wide, high) = match kind {
@@ -1114,7 +1114,7 @@ fn handle_at(handles: &[u64], index: i32) -> u64 {
     }
 }
 
-/// Un recorte apuntado va en píxeles de donde se hizo, y hay que colocarlo.
+/// A recorded clip is in pixels of where it was made, and has to be placed.
 pub fn select_clip(context: u64, region: Option<Region>, mode: i32) {
     let after = table().context(context).and_then(|c| c.state.mapping.after);
     let placed = region.map(|region| match &after {
@@ -1140,7 +1140,7 @@ pub fn select_clip(context: u64, region: Option<Region>, mode: i32) {
     }
 }
 
-/// `EMREXTTEXTOUT`: dónde, cuántas letras, dónde está el texto y las distancias.
+/// `EMREXTTEXTOUT`: where, how many letters, where the text is and the distances.
 unsafe fn play_text(context: u64, record: &[u8], narrow: bool) -> Bool {
     let at = point_at(record, 36);
     let (count, text) = (word(record, 44).max(0) as usize, word(record, 48) as usize);
@@ -1168,7 +1168,7 @@ unsafe fn play_text(context: u64, record: &[u8], narrow: bool) -> Bool {
         false => core::ptr::null(),
     };
     let count = count as u32;
-    // SAFETY: todo está copiado del registro, que se ha comprobado.
+    // SAFETY: everything is copied from the record, which has been checked.
     unsafe {
         if narrow {
             let text = text.as_ptr();

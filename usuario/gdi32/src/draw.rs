@@ -1,4 +1,4 @@
-//! Líneas y figuras.
+//! Lines and shapes.
 
 use crate::blit::{combine, pattern};
 use crate::matrix::{Matrix, spot};
@@ -10,8 +10,7 @@ use crate::{Bool, FALSE, INVALID_HANDLE, Point, TRUE, fail};
 use alloc::vec::Vec;
 use comun::window::Rect;
 
-/// Rellena zonas del mapa de bits con el pincel del contexto. `rop` no puede
-/// depender de ningún origen.
+/// Fills areas of the bitmap with the brush of the context. `rop` cannot depend on any source.
 pub fn fill(table: &mut Table, context: u64, areas: &[Rect], rop: u8) -> Bool {
     let Some(brush) = pattern(table, context) else {
         return fail(INVALID_HANDLE);
@@ -40,7 +39,7 @@ pub fn fill(table: &mut Table, context: u64, areas: &[Rect], rop: u8) -> Bool {
             for y in part.top..part.bottom {
                 if let (Some(color), Some(row)) = (solid, target.direct(y)) {
                     let (start, count) = (part.left as usize, part.width() as usize);
-                    // SAFETY: la zona cabe en el mapa de bits.
+                    // SAFETY: the area fits in the bitmap.
                     unsafe { core::slice::from_raw_parts_mut(row.add(start), count) }.fill(color);
                     continue;
                 }
@@ -51,7 +50,7 @@ pub fn fill(table: &mut Table, context: u64, areas: &[Rect], rop: u8) -> Bool {
                     }
                     let mut color = color.unwrap_or(0);
                     if to_mono {
-                        // Se queda con el tono: claro es uno.
+                        // It keeps the tone: light is one.
                         color = ((color & 0xFF_FFFF == 0xFF_FFFF) as u32).wrapping_neg();
                     }
                     target.write(x, y, combine(rop, color, 0, target.read(x, y)));
@@ -62,7 +61,7 @@ pub fn fill(table: &mut Table, context: u64, areas: &[Rect], rop: u8) -> Bool {
     TRUE
 }
 
-/// El color del pincel, si es de uno solo.
+/// The color of the brush, if it has a single one.
 fn brush_color(table: &mut Table, context: u64) -> Option<u32> {
     use crate::objects::BrushKind;
     let state = &table.context(context)?.state;
@@ -74,7 +73,7 @@ fn brush_color(table: &mut Table, context: u64) -> Option<u32> {
     }
 }
 
-/// De un modo de `SetROP2` a la operación equivalente con el pincel.
+/// From a `SetROP2` mode to the equivalent operation with the brush.
 pub fn rop_of(mode: i32) -> u8 {
     let bits = (mode - 1) as u8 & 0xF;
     let low = bits & 3;
@@ -82,7 +81,7 @@ pub fn rop_of(mode: i32) -> u8 {
     (high | high << 2) << 4 | low | low << 2
 }
 
-/// Rellena con el pincel y el modo del contexto.
+/// Fills with the brush and the mode of the context.
 pub fn fill_region(table: &mut Table, context: u64, region: &Region) -> Bool {
     let mode = match table.context(context) {
         Some(context) => context.state.rop,
@@ -91,7 +90,7 @@ pub fn fill_region(table: &mut Table, context: u64, region: &Region) -> Bool {
     fill(table, context, &region.0, rop_of(mode))
 }
 
-/// El lápiz de un contexto con su color, o `None` si no pinta.
+/// The pen of a context with its color, or `None` if it does not paint.
 pub fn pen_of(table: &mut Table, context: u64) -> Option<Pen> {
     let state = &table.context(context)?.state;
     let (pen, color) = (state.pen, state.pen_color);
@@ -102,7 +101,7 @@ pub fn pen_of(table: &mut Table, context: u64) -> Option<Pen> {
     (pen.style != Pen::NULL).then_some(pen)
 }
 
-/// Pinta puntos con el lápiz. Los que dan `false` son huecos de una línea a trazos.
+/// Paints points with the pen. Those that give `false` are gaps in a dashed line.
 fn plot(
     table: &mut Table,
     context: u64,
@@ -138,7 +137,7 @@ fn plot(
     }
 }
 
-/// Pinta una zona con el color del lápiz.
+/// Paints an area with the color of the pen.
 pub fn plot_region(table: &mut Table, context: u64, pen: &Pen, region: &Region) {
     let Some(target) = table.context(context) else {
         return;
@@ -152,8 +151,7 @@ pub fn plot_region(table: &mut Table, context: u64, pen: &Pen, region: &Region) 
     plot(table, context, pen, points);
 }
 
-/// Píxeles de una línea, sin el último. En los empates se queda con el de arriba o
-/// el de la izquierda.
+/// Pixels of a line, without the last one. On ties it takes the top one or the left one.
 fn line(from: Point, to: Point) -> impl Iterator<Item = (i32, i32)> {
     let (dx, dy) = ((to.x - from.x) as i64, (to.y - from.y) as i64);
     let length = dx.abs().max(dy.abs());
@@ -161,14 +159,14 @@ fn line(from: Point, to: Point) -> impl Iterator<Item = (i32, i32)> {
         if delta.abs() == length {
             return start + (delta.signum() * step) as i32;
         }
-        // Redondea `delta * step / length` y los medios los lleva hacia abajo.
+        // Rounds `delta * step / length`, taking halves down.
         let twice = 2 * delta * step - length;
         start + twice.div_euclid(2 * length) as i32 + (twice.rem_euclid(2 * length) != 0) as i32
     };
     (0..length).map(move |step| (along(from.x, dx, step), along(from.y, dy, step)))
 }
 
-/// Dibuja líneas unidas, con los puntos ya en el mapa de bits.
+/// Draws connected lines, with the points already in the bitmap.
 fn polyline(table: &mut Table, context: u64, points: &[Point]) {
     let Some(pen) = pen_of(table, context) else {
         return;
@@ -180,7 +178,7 @@ fn polyline(table: &mut Table, context: u64, points: &[Point]) {
     }
     let segments = points.windows(2);
     if pen.width > 1 {
-        // Pasa un círculo del ancho del lápiz por toda la línea.
+        // Moves a circle as wide as the pen along the whole line.
         let (width, before) = (pen.width, pen.width / 2);
         let mut whole = Region::default();
         for pair in segments {
@@ -209,7 +207,7 @@ fn polyline(table: &mut Table, context: u64, points: &[Point]) {
             let (dx, dy) = ((to.x - from.x) as i64, (to.y - from.y) as i64);
             let square = dx * dx + dy * dy;
             let length = square.isqrt().max(1);
-            // La mitad del ancho, perpendicular a la línea, en dieciseisavos.
+            // Half the width, perpendicular to the line, in sixteenths.
             let across = |delta: i64| (delta * width as i64 * 8 / length) as i32;
             let (nx, ny) = (across(-dy), across(dx));
             let corner = |point: Point, sign: i32| Point {
@@ -234,7 +232,7 @@ fn polyline(table: &mut Table, context: u64, points: &[Point]) {
     thin(table, context, &pen, points);
 }
 
-/// Lo mismo, de un píxel de ancho.
+/// The same, one pixel wide.
 pub fn thin(table: &mut Table, context: u64, pen: &Pen, points: &[Point]) {
     let segments = points.windows(2);
     let dashes = pen.thin_dashes();
@@ -257,12 +255,12 @@ pub fn thin(table: &mut Table, context: u64, pen: &Pen, points: &[Point]) {
     plot(table, context, pen, pixels);
 }
 
-/// Píxeles de cada fila cuyo centro cae en la elipse que llena `area`.
+/// Pixels of each row whose center falls in the ellipse that fills `area`.
 fn ellipse_spans(width: i32, height: i32) -> impl Iterator<Item = (i32, i32)> {
     (0..height).map(move |row| {
         let (w, h) = (width as i64, height as i64);
         let y = 2 * row as i64 + 1 - h;
-        // (x / w)² + (y / h)² <= 1, con todo multiplicado por dos.
+        // (x / w)² + (y / h)² <= 1, with everything multiplied by two.
         let reach = ((h * h - y * y) * w * w / (h * h)).max(0).isqrt();
         let left = (w - reach) / 2;
         (left as i32, (w - left) as i32)
@@ -279,7 +277,7 @@ pub fn ellipse(area: Rect) -> Region {
     Region::rows(area.top, spans)
 }
 
-/// Rectángulo con las esquinas de una elipse de ese ancho y alto.
+/// Rectangle with the corners of an ellipse of that width and height.
 pub fn rounded(area: Rect, width: i32, height: i32) -> Region {
     let (width, height) = (
         width.abs().min(area.width()),
@@ -305,12 +303,12 @@ pub fn rounded(area: Rect, width: i32, height: i32) -> Region {
     Region::rows(area.top, spans)
 }
 
-/// Relleno de un polígono: de cada fila, los píxeles entre un lado y otro.
+/// Polygon fill: for each row, the pixels between one side and another.
 pub fn polygon(points: &[Point], winding: bool) -> Region {
     scan(points, winding, 1)
 }
 
-/// Como `polygon`, con los puntos multiplicados por `scale`.
+/// Like `polygon`, with the points multiplied by `scale`.
 fn scan(points: &[Point], winding: bool, scale: i32) -> Region {
     let top = points.iter().map(|p| p.y).min().unwrap_or(0);
     let bottom = points.iter().map(|p| p.y).max().unwrap_or(0);
@@ -329,7 +327,7 @@ fn scan(points: &[Point], winding: bool, scale: i32) -> Region {
             if upper.y <= y && y < lower.y {
                 let run = (lower.x - upper.x) as i64 * (y - upper.y) as i64;
                 let divisor = (lower.y - upper.y) as i64;
-                // Se redondea hacia arriba: el primer píxel que queda dentro.
+                // It is rounded up: the first pixel that is inside.
                 let x = (upper.x as i64 * divisor + run + divisor * scale as i64 - 1)
                     .div_euclid(divisor * scale as i64);
                 crossings.push((x as i32, direction));
@@ -353,7 +351,7 @@ fn scan(points: &[Point], winding: bool, scale: i32) -> Region {
     Region(areas)
 }
 
-/// Quita un píxel por cada lado a una figura sin huecos.
+/// Removes one pixel from each side of a shape without holes.
 fn shrink(region: &Region) -> Region {
     let bounds = region.bounds();
     let mut spans = alloc::vec![(0, 0); bounds.height() as usize + 2];
@@ -375,11 +373,11 @@ fn shrink(region: &Region) -> Region {
     Region::rows(bounds.top, rows)
 }
 
-/// Las figuras que llenan un rectángulo.
+/// The shapes that fill a rectangle.
 #[derive(Clone, Copy)]
 enum Shape {
     Rectangle,
-    /// Con las esquinas de una elipse de ese ancho y alto.
+    /// With the corners of an ellipse of that width and height.
     Rounded(i32, i32),
     Ellipse,
 }
@@ -402,7 +400,7 @@ impl Shape {
     }
 }
 
-/// Con los bordes en orden.
+/// With the edges in order.
 fn ordered(area: Rect) -> Rect {
     Rect::new(
         area.left.min(area.right),
@@ -412,13 +410,13 @@ fn ordered(area: Rect) -> Rect {
     )
 }
 
-/// Rellena una figura con el pincel y le pone el borde con el lápiz.
+/// Fills a shape with the brush and gives it its border with the pen.
 fn figure(context: u64, shape: Shape, area: Rect) -> Bool {
     let mut table = table();
     let Some(target) = table.context(context) else {
         return fail(INVALID_HANDLE);
     };
-    // En el modo de siempre no se dibujan el borde derecho ni el de abajo.
+    // In the usual mode the right and bottom edges are not drawn.
     let less = !target.state.mapping.advanced as i32;
     let inside = |area: Rect| {
         let area = ordered(area);
@@ -446,7 +444,7 @@ fn figure(context: u64, shape: Shape, area: Rect) -> Bool {
     };
     let area = ordered(placed);
     let Some(mut pen) = pen else {
-        // Sin borde, la figura es un píxel más pequeña.
+        // Without a border, the shape is one pixel smaller.
         let area = Rect::new(area.left, area.top, area.right - 1, area.bottom - 1);
         return fill_region(&mut table, context, &shape.region(area));
     };
@@ -456,7 +454,7 @@ fn figure(context: u64, shape: Shape, area: Rect) -> Bool {
     let before = pen.width.max(1) / 2;
     let after = (pen.width.max(1) - 1) / 2;
     let area = match pen.width {
-        // Un punto solo es una línea de largo cero.
+        // A single point is a line of zero length.
         0 | 1 if area.width() == 1 && area.height() == 1 => return TRUE,
         0 | 1 => area,
         _ if pen.style == Pen::INSIDE => area,
@@ -516,17 +514,17 @@ pub extern "system" fn Ellipse(context: u64, left: i32, top: i32, right: i32, bo
     figure(context, Shape::Ellipse, area)
 }
 
-/// Cómo acaban los arcos.
+/// How arcs end.
 #[derive(Clone, Copy, PartialEq)]
 enum Ending {
     Open,
-    /// Unidos por una recta.
+    /// Joined by a straight line.
     Chord,
-    /// Con dos rectas al centro.
+    /// With two straight lines to the center.
     Pie,
 }
 
-/// El arco de una elipse entre las rectas que van del centro a dos puntos.
+/// The arc of an ellipse between the lines that go from the center to two points.
 fn arc_path(area: &Rect, from: Point, to: Point, clockwise: bool, ending: Ending) -> Path {
     use core::f64::consts::TAU;
     let (rx, ry) = (area.width() as f64 / 2.0, area.height() as f64 / 2.0);
@@ -577,7 +575,7 @@ fn arc(context: u64, area: Rect, from: Point, to: Point, ending: Ending) -> Bool
     TRUE
 }
 
-/// Las que dan el arco con un rectángulo y dos puntos.
+/// The ones that give the arc with a rectangle and two points.
 macro_rules! arcs {
     ($($name:ident $record:ident $ending:ident;)*) => { $(
         #[unsafe(no_mangle)]
@@ -606,7 +604,7 @@ arcs! {
     Pie PIE Pie;
 }
 
-/// Une la posición actual con un trayecto que empieza en otro sitio, y deja la posición en
+/// Joins the current position with a path that starts somewhere else, and leaves the position at
 /// `end`.
 fn continue_with(context: u64, path: Path, end: Point) -> Bool {
     let mut table = table();
@@ -616,7 +614,7 @@ fn continue_with(context: u64, path: Path, end: Point) -> Bool {
     let (matrix, inner) = (target.matrix(), target.state.mapping.matrix());
     let from = target.state.position;
     let captured = extend(&mut table, context, |to, _| {
-        // El primer punto deja de abrir una figura: se llega a él con una recta.
+        // The first point no longer opens a figure: it is reached with a straight line.
         let placed = path.clone().moved(&inner);
         let mut points = placed.points.into_iter();
         if let Some(first) = points.next() {
@@ -674,7 +672,7 @@ pub extern "system" fn ArcTo(
     continue_with(context, path, end)
 }
 
-/// Una recta y un arco de círculo, con los ángulos en grados.
+/// A straight line and a circular arc, with the angles in degrees.
 #[unsafe(no_mangle)]
 pub extern "system" fn AngleArc(
     context: u64,
@@ -735,7 +733,7 @@ pub unsafe extern "system" fn SetMiterLimit(context: u64, limit: f32, old: *mut 
     };
     let before = core::mem::replace(&mut context.state.miter, limit);
     if !old.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { old.write_unaligned(before) };
     }
     TRUE
@@ -745,7 +743,7 @@ pub unsafe extern "system" fn SetMiterLimit(context: u64, limit: f32, old: *mut 
 pub unsafe extern "system" fn GetMiterLimit(context: u64, target: *mut f32) -> Bool {
     match table().context(context) {
         Some(context) if !target.is_null() => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { target.write_unaligned(context.state.miter) };
             TRUE
         }
@@ -774,11 +772,11 @@ unsafe fn all_points<'a>(points: *const Point, count: i32) -> &'a [Point] {
     if points.is_null() || count <= 0 {
         return &[];
     }
-    // SAFETY: quien llama garantiza que hay `count`.
+    // SAFETY: the caller guarantees that there are `count`.
     unsafe { core::slice::from_raw_parts(points, count as usize) }
 }
 
-/// Puntos del programa, en el mapa de bits.
+/// Points of the program, in the bitmap.
 fn placed(table: &mut Table, context: u64, points: &[Point]) -> Vec<Point> {
     match table.context(context) {
         Some(context) => points.iter().map(|&point| context.place(point)).collect(),
@@ -786,7 +784,7 @@ fn placed(table: &mut Table, context: u64, points: &[Point]) -> Vec<Point> {
     }
 }
 
-/// Las rectas de unos puntos, en un trayecto.
+/// The straight lines of some points, in a path.
 fn lines(points: &[Point], closed: bool) -> impl FnOnce(&Matrix) -> Path {
     move |matrix| Path::lines(points.iter().copied().map(spot), closed).moved(matrix)
 }
@@ -829,7 +827,7 @@ pub unsafe extern "system" fn Polygon(context: u64, points: *const Point, count:
     polygons(context, points, &[count])
 }
 
-/// Dibuja varios polígonos a la vez: `counts` dice cuántos puntos tiene cada uno.
+/// Draws several polygons at once: `counts` says how many points each one has.
 fn polygons(context: u64, points: &[Point], counts: &[i32]) -> Bool {
     let mut table = table();
     let Some(target) = table.context(context) else {
@@ -878,7 +876,7 @@ fn polygons(context: u64, points: &[Point], counts: &[i32]) -> Bool {
     TRUE
 }
 
-/// Cuántos puntos hay en total.
+/// How many points there are in total.
 fn total(counts: &[i32]) -> i32 {
     counts
         .iter()
@@ -889,7 +887,7 @@ unsafe fn all_counts<'a>(counts: *const i32, count: i32) -> &'a [i32] {
     if counts.is_null() || count <= 0 {
         return &[];
     }
-    // SAFETY: quien llama garantiza que hay `count`.
+    // SAFETY: the caller guarantees that there are `count`.
     unsafe { core::slice::from_raw_parts(counts, count as usize) }
 }
 
@@ -922,7 +920,7 @@ pub unsafe extern "system" fn PolyPolyline(
     let _paused = record::pause(context);
     for &count in counts {
         let (these, others) = points.split_at(count.max(0) as usize);
-        // SAFETY: es una parte de lo de antes.
+        // SAFETY: it is a part of the above.
         if unsafe { Polyline(context, these.as_ptr(), count) } == FALSE {
             return FALSE;
         }
@@ -934,7 +932,7 @@ pub unsafe extern "system" fn PolyPolyline(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PolyBezier(context: u64, points: *const Point, count: u32) -> Bool {
     let points = unsafe { all_points(points, count as i32) };
-    // El primero y luego de tres en tres.
+    // The first one and then in threes.
     if points.len() < 4 || points.len() % 3 != 1 {
         return fail(crate::INVALID_PARAMETER);
     }
@@ -966,7 +964,7 @@ pub unsafe extern "system" fn PolyBezierTo(context: u64, points: *const Point, c
     draw_mixed(context, points, &kinds)
 }
 
-/// Rectas, curvas y saltos, como los da `GetPath`.
+/// Lines, curves and moves, as `GetPath` gives them.
 fn draw_mixed(context: u64, points: &[Point], kinds: &[u8]) -> Bool {
     const CLOSE: u8 = 1;
     const MOVE: u8 = 6;
@@ -1009,9 +1007,9 @@ pub unsafe extern "system" fn PolyDraw(
     if points.is_empty() || kinds.is_null() {
         return fail(crate::INVALID_PARAMETER);
     }
-    // SAFETY: hay tantos como puntos.
+    // SAFETY: there are as many as points.
     let kinds = unsafe { core::slice::from_raw_parts(kinds, points.len()) };
-    // Las curvas, de tres en tres.
+    // The curves, in threes.
     let mut left = 0;
     for &kind in kinds {
         let is_curve = kind & !1 == 4;
@@ -1027,7 +1025,7 @@ pub unsafe extern "system" fn PolyDraw(
     draw_mixed(context, points, kinds)
 }
 
-/// Llama a una función del programa con cada punto de una recta.
+/// Calls a function of the program with each point of a line.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LineDDA(
     x1: i32,
@@ -1041,7 +1039,7 @@ pub unsafe extern "system" fn LineDDA(
         return fail(crate::INVALID_PARAMETER);
     };
     for (x, y) in line(Point { x: x1, y: y1 }, Point { x: x2, y: y2 }) {
-        // SAFETY: es la función del programa.
+        // SAFETY: it is the function of the program.
         unsafe { told(x, y, data) };
     }
     TRUE

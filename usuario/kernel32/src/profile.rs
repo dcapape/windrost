@@ -1,4 +1,4 @@
-//! Archivos `.ini`: grupos entre corchetes con líneas `nombre=valor`.
+//! `.ini` files: groups in brackets with `nombre=valor` lines.
 
 use crate::file::{CloseHandle, CreateFileW, GetFileSize};
 use crate::overlapped::{ReadFile, WriteFile};
@@ -12,7 +12,7 @@ const UTF16_MARK: &[u8] = &[0xFF, 0xFE];
 const INVALID_DATA: u32 = 13;
 const UTF8_MARK: &[u8] = b"\xEF\xBB\xBF";
 
-/// Un nombre sin carpeta es de un archivo de la de Windows; sin nombre, `win.ini`.
+/// A name without a folder is of a file in the Windows one; without a name, `win.ini`.
 unsafe fn path_of(file: *const u16) -> Vec<u16> {
     let name = unsafe { wide(file) };
     let is_separator = |&c: &u16| c == b'\\' as u16 || c == b'/' as u16 || c == b':' as u16;
@@ -31,7 +31,7 @@ fn read_bytes(path: &[u16]) -> Option<Vec<u8>> {
     const OPEN_EXISTING: u32 = 3;
     const MAXIMUM: u32 = 16 << 20;
     let mut data;
-    // SAFETY: `path` acaba en nulo y los demás punteros son de aquí.
+    // SAFETY: `path` ends in a null and the other pointers are from here.
     unsafe {
         let (path, none) = (path.as_ptr(), ptr::null_mut());
         let file = CreateFileW(
@@ -56,7 +56,7 @@ fn read_bytes(path: &[u16]) -> Option<Vec<u8>> {
     Some(data)
 }
 
-/// El principio de un archivo cualquiera.
+/// The beginning of any file.
 pub fn start_of(path: &[u16], size: usize) -> Option<Vec<u8>> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut data = read_bytes(&path)?;
@@ -91,7 +91,7 @@ enum Line<'a> {
     Value(&'a str, &'a str),
 }
 
-/// Las líneas que dicen algo: ni comentarios ni nombres sin valor.
+/// The lines that say something: no comments and no names without a value.
 fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
     text.lines().filter_map(|line| {
         let line = line.trim();
@@ -113,7 +113,7 @@ fn same(a: &str, b: &str) -> bool {
         .eq(b.chars().flat_map(char::to_lowercase))
 }
 
-/// Solo cuenta el primer grupo que se llame así.
+/// Only the first group with that name counts.
 fn values<'a>(text: &'a str, section: &str) -> impl Iterator<Item = (&'a str, &'a str)> {
     lines(text)
         .skip_while(move |line| !matches!(line, Line::Section(name) if same(name, section)))
@@ -142,7 +142,7 @@ fn without_quotes(value: &str) -> &str {
     inner('"').or_else(|| inner('\'')).unwrap_or(value)
 }
 
-/// Copia lo que quepa y dice cuánto, sin contar el nulo.
+/// Copies whatever fits and says how much, without counting the null.
 unsafe fn give(text: &str, target: *mut u16, size: u32) -> u32 {
     if target.is_null() || size == 0 {
         return 0;
@@ -155,7 +155,7 @@ unsafe fn give(text: &str, target: *mut u16, size: u32) -> u32 {
     unsafe { copy_text(&text, target, size) }
 }
 
-/// Textos seguidos, cada uno con su nulo, y otro nulo al final.
+/// Consecutive texts, each with its null, and another null at the end.
 unsafe fn give_list(list: &[&str], target: *mut u16, size: u32) -> u32 {
     if target.is_null() || size < 2 {
         return 0;
@@ -177,7 +177,7 @@ unsafe fn text(text: *const u16) -> String {
     String::from_utf16_lossy(unsafe { wide(text) })
 }
 
-/// Sin `key` da los nombres del grupo, y sin `section`, los de los grupos.
+/// Without `key` it gives the names of the group, and without `section`, those of the groups.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPrivateProfileStringW(
     section: *const u16,
@@ -210,7 +210,7 @@ pub unsafe extern "system" fn GetPrivateProfileStringW(
     }
 }
 
-/// Lo que haya de número al principio del texto.
+/// Whatever number there is at the beginning of the text.
 fn number(text: &str) -> u32 {
     let (negative, text) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -269,7 +269,7 @@ pub unsafe extern "system" fn GetPrivateProfileSectionNamesW(
     unsafe { give_list(&section_names(&content), target, size) }
 }
 
-/// Las líneas del grupo tal como están, `nombre=valor`, sin las que son comentarios.
+/// The lines of the group as they are, `nombre=valor`, without those that are comments.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPrivateProfileSectionW(
     section: *const u16,
@@ -290,8 +290,8 @@ pub unsafe extern "system" fn GetPrivateProfileSectionW(
     unsafe { give_list(&lines, target, size) }
 }
 
-/// Pone un valor en el texto de un archivo, o quita el valor o el grupo entero. Lo demás se
-/// queda como estaba.
+/// Sets a value in the text of a file, or removes the value or the whole group. The rest stays as
+/// it was.
 fn edit(content: &str, section: &str, key: Option<&str>, value: Option<&str>) -> String {
     let is_header = |line: &str| match lines(line).next() {
         Some(Line::Section(name)) => Some(same(name, section)),
@@ -328,12 +328,12 @@ fn edit(content: &str, section: &str, key: Option<&str>, value: Option<&str>) ->
         _ => None,
     };
     let old = inside.iter().position(|line| name_of(line) == Some(true));
-    // Uno nuevo va detrás del último que haya, antes de los comentarios y los huecos.
+    // A new one goes after the last existing one, before the comments and the gaps.
     let last = inside.iter().rposition(|line| name_of(line).is_some());
     let end = old.or(last.map(|last| last + 1)).unwrap_or(0);
     inside[..end].iter().for_each(|line| result.push_str(line));
     if let Some(value) = value {
-        // De la línea anterior se guardan el final y cómo estaba escrito el nombre.
+        // The ending and the spelling of the name are kept from the previous line.
         match old.and_then(|at| inside[at].split_once('=')) {
             Some((name, before)) => {
                 [name, "=", value]
@@ -352,8 +352,8 @@ fn edit(content: &str, section: &str, key: Option<&str>, value: Option<&str>) ->
     result
 }
 
-/// Sin `value` quita el valor, y sin `key`, el grupo. El archivo sigue en la codificación que
-/// tenía; uno nuevo es de UTF-8.
+/// Without `value` it removes the value, and without `key`, the group. The file stays in the
+/// encoding it had; a new one is in UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WritePrivateProfileStringW(
     section: *const u16,
@@ -362,13 +362,13 @@ pub unsafe extern "system" fn WritePrivateProfileStringW(
     file: *const u16,
 ) -> Bool {
     if section.is_null() {
-        // Es la forma de pedir que se guarde lo pendiente, y aquí no queda nada.
+        // It is the way to ask for pending data to be saved, and here there is none left.
         return FALSE;
     }
     let optional = |pointer: *const u16| (!pointer.is_null()).then(|| unsafe { text(pointer) });
     let (section, key, value) = unsafe { (text(section), optional(key), optional(value)) };
     let creates = key.is_some() && value.is_some();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         change(file, creates, |content| {
             edit(content, &section, key.as_deref(), value.as_deref())
@@ -376,7 +376,7 @@ pub unsafe extern "system" fn WritePrivateProfileStringW(
     }
 }
 
-/// Reescribe un archivo. Si no está, solo lo crea si `creates`.
+/// Rewrites a file. If it is not there, it is only created if `creates`.
 unsafe fn change(file: *const u16, creates: bool, edit: impl FnOnce(&str) -> String) -> Bool {
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const SHARE_READ: u32 = 1;
@@ -389,7 +389,7 @@ unsafe fn change(file: *const u16, creates: bool, edit: impl FnOnce(&str) -> Str
     let before = before.unwrap_or_default();
     let content = decode(&before);
     let mut edited = edit(&content);
-    // Como Windows, no deja la última línea sin acabar.
+    // Like Windows, it does not leave the last line unfinished.
     if !edited.is_empty() && !edited.ends_with('\n') {
         edited.push_str("\r\n");
     }
@@ -406,7 +406,7 @@ unsafe fn change(file: *const u16, creates: bool, edit: impl FnOnce(&str) -> Str
         }
         data.extend_from_slice(edited.as_bytes());
     }
-    // SAFETY: `path` acaba en nulo y los demás punteros son de aquí.
+    // SAFETY: `path` ends in a null and the other pointers are from here.
     unsafe {
         let file = CreateFileW(
             path.as_ptr(),
@@ -435,7 +435,7 @@ pub unsafe extern "system" fn WritePrivateProfileStringA(
     value: *const u8,
     file: *const u8,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let [section, key, value, file] = [section, key, value, file].map(|text| to_wide(text));
         WritePrivateProfileStringW(
@@ -447,7 +447,7 @@ pub unsafe extern "system" fn WritePrivateProfileStringA(
     }
 }
 
-/// Las líneas nuevas de un grupo, en lugar de las que tenía.
+/// The new lines of a group, in place of the ones it had.
 fn replace(content: &str, section: &str, new: &[String]) -> String {
     let is_header = |line: &str| match lines(line).next() {
         Some(Line::Section(name)) => Some(same(name, section)),
@@ -478,7 +478,7 @@ fn replace(content: &str, section: &str, new: &[String]) -> String {
 }
 
 unsafe fn write_section(section: *const u16, lines: Option<Vec<String>>, file: *const u16) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if section.is_null() {
             return FALSE;
@@ -491,14 +491,14 @@ unsafe fn write_section(section: *const u16, lines: Option<Vec<String>>, file: *
     }
 }
 
-/// `lines` son varios textos seguidos, `nombre=valor`, y al final uno vacío.
+/// `lines` is several consecutive texts, `nombre=valor`, and an empty one at the end.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WritePrivateProfileSectionW(
     section: *const u16,
     lines: *const u16,
     file: *const u16,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let list = (!lines.is_null()).then(|| {
             let mut at = lines;
@@ -519,7 +519,7 @@ pub unsafe extern "system" fn WritePrivateProfileSectionA(
     lines: *const u8,
     file: *const u8,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let list = (!lines.is_null()).then(|| {
             let mut at = lines;
@@ -537,7 +537,7 @@ pub unsafe extern "system" fn WritePrivateProfileSectionA(
 
 // --- Datos ---
 
-/// Los datos van en hexadecimal, y detrás la suma de todos para saber si están enteros.
+/// The data goes in hexadecimal, followed by the sum of all of it to know whether it is intact.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WritePrivateProfileStructW(
     section: *const u16,
@@ -546,7 +546,7 @@ pub unsafe extern "system" fn WritePrivateProfileStructW(
     size: u32,
     file: *const u16,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if data.is_null() {
             return WritePrivateProfileStringW(section, key, ptr::null(), file);
@@ -568,7 +568,7 @@ pub unsafe extern "system" fn GetPrivateProfileStructW(
     size: u32,
     file: *const u16,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let content = read(file).unwrap_or_default();
         let Some(found) = value(&content, &text(section), &text(key)) else {

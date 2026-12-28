@@ -1,5 +1,5 @@
-//! Puertos de finalización y esperas con `RegisterWaitForSingleObject`, lo que usan por
-//! debajo muchos programas de Rust. Debe dar lo mismo en Windows y en mi-os.
+//! Completion ports and waits with `RegisterWaitForSingleObject`, which many Rust programs use
+//! underneath. It must give the same on Windows and on mi-os.
 
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -89,19 +89,20 @@ unsafe extern "system" {
 }
 
 fn error() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetLastError() }
 }
 
 fn event(manual: bool) -> Handle {
-    // SAFETY: sin nombre ni permisos, todo es opcional.
+    // SAFETY: with no name or permissions, everything is optional.
     unsafe { CreateEventW(ptr::null_mut(), manual as i32, 0, ptr::null()) }
 }
 
-/// Saca un aviso: el resultado, el error, los bytes, la clave y si trae operación.
+/// Takes out a notification: the result, the error, the bytes, the key and whether it carries an
+/// operation.
 fn next(port: Handle, ms: u32) -> String {
     let (mut transferred, mut key, mut overlapped) = (0, 0, 0);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let result =
         unsafe { GetQueuedCompletionStatus(port, &mut transferred, &mut key, &mut overlapped, ms) };
     match (result, overlapped) {
@@ -115,7 +116,7 @@ fn next(port: Handle, ms: u32) -> String {
 }
 
 fn queue(port: Handle) {
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         println!("vacío: {}", next(port, 0));
         println!("con plazo: {}", next(port, 30));
@@ -135,7 +136,7 @@ fn queue(port: Handle) {
         let bad = CreateIoCompletionPort(INVALID, port, 0, 0);
         println!("sin archivo: {} {}", bad.is_null(), error());
 
-        // Tres hilos se reparten doce avisos.
+        // Three threads share twelve notifications.
         let (total, shared) = (AtomicU32::new(0), port as usize);
         thread::scope(|scope| {
             for _ in 0..3 {
@@ -169,7 +170,7 @@ fn queue(port: Handle) {
     }
 }
 
-/// Hace una operación y dice cómo ha ido: terminada o pendiente dan lo mismo.
+/// Performs an operation and says how it went: completed or pending are treated the same.
 fn started(result: i32) -> String {
     match (result, error()) {
         (1, _) | (0, 997) => "en marcha".into(),
@@ -186,7 +187,7 @@ fn files(port: Handle) {
         options.custom_flags(FLAG_OVERLAPPED).open(&path).unwrap()
     };
     let none: *mut u32 = ptr::null_mut();
-    // SAFETY: cada operación termina antes de soltar sus datos.
+    // SAFETY: each operation finishes before its data is released.
     unsafe {
         let file = open();
         let handle = file.as_raw_handle();
@@ -206,7 +207,7 @@ fn files(port: Handle) {
         println!("leer: {}; {}", started(result), next(port, 2000));
         println!("leído: {:?}", String::from_utf8_lossy(&buffer[..6]));
 
-        // Con el bit bajo del suceso, el puerto no se entera.
+        // With the low bit of the event set, the port is not told.
         let done = event(true);
         let mut operation = Overlapped {
             event: done as usize | 1,
@@ -217,11 +218,11 @@ fn files(port: Handle) {
         println!("sin aviso: {}", next(port, 30));
         drop(file);
 
-        // La salida de otro proceso: se pide antes de que haya nada.
+        // The output of another process: it is requested before there is anything.
         let this = std::env::current_exe().unwrap();
         let mut child = Command::new(this);
         let child = child
-            .arg("hijo")
+            .arg("child")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         let mut child = child.spawn().unwrap();
@@ -240,7 +241,7 @@ fn files(port: Handle) {
         println!("del hijo: {}", next(port, 5000));
         println!("texto: {:?}", String::from_utf8_lossy(&buffer[..5]));
         child.wait().unwrap();
-        // El otro extremo está cerrado: falla al momento o deja un aviso con el fallo.
+        // The other end is closed: it fails at once or leaves a notification with the failure.
         let mut operation = Overlapped::default();
         let result = ReadFile(handle, buffer.as_mut_ptr(), 32, none, &mut operation);
         println!("cerrada: {}", started(result));
@@ -256,7 +257,7 @@ extern "system" fn called(done: usize, timed_out: u8) {
         0 => CALLS.fetch_add(1, SeqCst),
         _ => TIMEOUTS.fetch_add(1, SeqCst),
     };
-    // SAFETY: es un suceso que sigue abierto.
+    // SAFETY: it is an event that is still open.
     unsafe { SetEvent(done as Handle) };
 }
 
@@ -268,7 +269,7 @@ extern "system" fn slow(_: usize, _: u8) {
 fn waits() {
     const ONLY_ONCE: u32 = 8;
     let count = || (CALLS.swap(0, SeqCst), TIMEOUTS.swap(0, SeqCst));
-    // SAFETY: los sucesos y las esperas viven hasta que se quitan.
+    // SAFETY: the events and the waits live until they are removed.
     unsafe {
         let (object, done, mut wait) = (event(false), event(false), ptr::null_mut());
         let context = done as usize;
@@ -298,7 +299,7 @@ fn waits() {
             count()
         );
 
-        // Al quitarla se espera a la función que está en marcha.
+        // Removing it waits for the function that is running.
         let manual = event(true);
         SetEvent(manual);
         RegisterWaitForSingleObject(&mut wait, manual, slow, 0, INFINITE, ONLY_ONCE);
@@ -309,16 +310,16 @@ fn waits() {
             count()
         );
 
-        // O se pide un aviso para cuando acabe.
+        // Or a notification is requested for when it finishes.
         RegisterWaitForSingleObject(&mut wait, manual, slow, 0, INFINITE, ONLY_ONCE);
         thread::sleep(Duration::from_millis(40));
         let result = UnregisterWaitEx(wait, done);
         println!("sin esperar: {result} {}", error());
         println!("avisa: {} {:?}", WaitForSingleObject(done, 2000), count());
 
-        // Así espera `tokio` a que termine un proceso.
+        // This is how `tokio` waits for a process to end.
         let this = std::env::current_exe().unwrap();
-        let mut child = Command::new(this).arg("nada").spawn().unwrap();
+        let mut child = Command::new(this).arg("nothing").spawn().unwrap();
         let process = child.as_raw_handle();
         RegisterWaitForSingleObject(&mut wait, process, called, context, INFINITE, ONLY_ONCE);
         println!("proceso: {}", WaitForSingleObject(done, 5000));
@@ -329,20 +330,20 @@ fn waits() {
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
-        Some("hijo") => {
-            // Escribe cuando el padre cierra su entrada.
+        Some("child") => {
+            // Writes when the parent closes its input.
             std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
             print!("listo");
             return;
         }
-        Some("nada") => std::process::exit(5),
+        Some("nothing") => std::process::exit(5),
         _ => {}
     }
-    // SAFETY: crea un puerto sin archivo.
+    // SAFETY: creates a port without a file.
     let port = unsafe { CreateIoCompletionPort(INVALID, ptr::null_mut(), 0, 0) };
     queue(port);
     files(port);
     waits();
-    // SAFETY: nadie más lo usa ya.
+    // SAFETY: nobody else uses it any more.
     println!("cerrado: {}", unsafe { CloseHandle(port) });
 }

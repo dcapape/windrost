@@ -1,7 +1,6 @@
-//! Paginador (`SysPager`): enseña una ventana que no cabe entera, con una flecha en cada
-//! punta para pasar.
+//! Pager (`SysPager`): shows a window that does not fit whole, with an arrow at each end to scroll.
 //!
-//! Las flechas van en el marco, así que lo de dentro es solo lo que se ve de la otra ventana.
+//! The arrows go in the frame, so the inside is only what is visible of the other window.
 
 use crate::base::{
     Control, Header, client, contains, dispatch, from_screen, is_enabled, is_pressed, notify_with,
@@ -31,7 +30,7 @@ mod style {
     pub const AUTO_SCROLL: u32 = 2;
 }
 
-/// Cómo está una flecha.
+/// The state of an arrow.
 mod button {
     pub const INVISIBLE: u32 = 0;
     pub const NORMAL: u32 = 1;
@@ -40,7 +39,7 @@ mod button {
     pub const HOT: u32 = 8;
 }
 
-/// La más pequeña que admite una flecha.
+/// The smallest size an arrow allows.
 const SMALLEST: i32 = 12;
 const REPEAT: u64 = 1;
 const HOVER: u64 = 2;
@@ -48,22 +47,22 @@ const HOVER: u64 = 2;
 struct Pager {
     child: u64,
     position: i32,
-    /// Lo que mide a lo largo la ventana de dentro.
+    /// The length of the window inside.
     length: i32,
     button: i32,
     border: i32,
     color: u32,
-    /// Líneas por vez, letras por línea y cada cuánto.
+    /// Lines at a time, characters per line and how often.
     scroll: [u32; 3],
     forwards_mouse: bool,
-    /// `false`, la del principio; `true`, la del final.
+    /// `false`, the one at the start; `true`, the one at the end.
     pressed: Option<bool>,
     hot: Option<bool>,
-    /// Las flechas que se ven.
+    /// The arrows that are visible.
     shown: [bool; 2],
 }
 
-/// `NMPGSCROLL`, que no deja huecos.
+/// `NMPGSCROLL`, which leaves no padding.
 #[repr(C, packed)]
 struct Scrolled {
     header: Header,
@@ -101,10 +100,10 @@ fn is_horizontal(window: u64) -> bool {
     style_of(window) & style::HORIZONTAL != 0
 }
 
-/// Lo que mide la ventana, con el marco.
+/// The size of the window, with the frame.
 fn whole(window: u64) -> Rect {
     let mut area = Rect::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetWindowRect(window, &mut area) };
     Rect::sized(0, 0, area.width(), area.height())
 }
@@ -116,7 +115,7 @@ fn along(area: &Rect, is_horizontal: bool) -> i32 {
     }
 }
 
-/// Dónde va una flecha, en la ventana entera.
+/// Where an arrow goes, in the whole window.
 fn place_of(pager: &Pager, window: u64, is_last: bool) -> Rect {
     let area = whole(window);
     match (is_horizontal(window), is_last) {
@@ -127,11 +126,11 @@ fn place_of(pager: &Pager, window: u64, is_last: bool) -> Rect {
     }
 }
 
-/// La flecha que hay en un punto de la pantalla.
+/// The arrow at a point on the screen.
 fn button_at(window: u64, x: i32, y: i32) -> Option<bool> {
     let pager = state::<Pager>(window)?;
     let mut area = Rect::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetWindowRect(window, &mut area) };
     let (x, y) = (x - area.left, y - area.top);
     [false, true].into_iter().find(|&is_last| {
@@ -139,7 +138,7 @@ fn button_at(window: u64, x: i32, y: i32) -> Option<bool> {
     })
 }
 
-/// Pregunta al programa cuánto mide lo de dentro.
+/// Asks the program for the size of what is inside.
 fn measure(window: u64) {
     const CALCULATE: i32 = -902;
     let Some(child) = state::<Pager>(window).map(|pager| pager.child) else {
@@ -168,9 +167,9 @@ fn measure(window: u64) {
     }
 }
 
-/// Coloca lo de dentro y pone las flechas que hagan falta.
+/// Places what is inside and puts the arrows that are needed.
 fn arrange(window: u64) {
-    /// Vuelve a preguntar cuánto ocupa el marco.
+    /// Asks again how much the frame takes up.
     const FRAME: u32 = 0x20;
     let is_horizontal = is_horizontal(window);
     let Some(pager) = state::<Pager>(window) else {
@@ -191,7 +190,7 @@ fn arrange(window: u64) {
         return;
     };
     if pager.child != 0 {
-        // La flecha del principio tapa lo suyo: lo de dentro no se mueve al salir.
+        // The arrow at the start covers its own part: what is inside does not move when it appears.
         let start = pager.border - pager.position - if shown[0] { pager.button } else { 0 };
         let area = client(window);
         let place = match is_horizontal {
@@ -213,7 +212,7 @@ fn arrange(window: u64) {
     draw_buttons(window);
 }
 
-/// Avanza lo que diga el programa.
+/// Advances as much as the program says.
 fn scroll(window: u64, is_last: bool) {
     const SCROLL: i32 = -901;
     let is_horizontal = is_horizontal(window);
@@ -284,7 +283,7 @@ fn draw_buttons(window: u64) {
     if pager.shown == [false; 2] {
         return;
     }
-    // SAFETY: el contexto se devuelve aquí.
+    // SAFETY: the context is given back here.
     let context = unsafe { GetWindowDC(window) };
     for is_last in [false, true] {
         if !pager.shown[is_last as usize] {
@@ -309,7 +308,7 @@ fn draw_buttons(window: u64) {
         };
         chevron(context, &area, direction, 3, color);
     }
-    // SAFETY: es el de arriba.
+    // SAFETY: it is the one above.
     unsafe { ReleaseDC(window, context) };
 }
 
@@ -347,7 +346,7 @@ impl Control for Pager {
         const NC_PAINT: u32 = 0x85;
         const NC_MOUSE_MOVE: u32 = 0xA0;
         const NC_LEFT_DOUBLE: u32 = 0xA3;
-        /// `HTOBJECT`: ni lo de dentro ni un borde.
+        /// `HTOBJECT`: neither what is inside nor a border.
         const OBJECT: u64 = 19;
         const TRANSPARENT: u64 = -1i64 as u64;
         let Some(pager) = state::<Self>(window) else {
@@ -357,7 +356,7 @@ impl Control for Pager {
             pgm::SET_CHILD => {
                 pager.child = l;
                 pager.position = 0;
-                // SAFETY: es la ventana que da el programa.
+                // SAFETY: it is the window given by the program.
                 unsafe {
                     if l != 0 && GetParent(l) != window {
                         SetParent(l, window);
@@ -386,7 +385,7 @@ impl Control for Pager {
             }
             pgm::GET_COLOR => pager.color as u64,
             pgm::SET_BORDER => {
-                // Las dos cosas a la vez no caben en la flecha.
+                // Both things at once do not fit in the arrow.
                 let old = core::mem::replace(&mut pager.border, (l as i32).clamp(0, pager.button));
                 arrange(window);
                 old as u64
@@ -401,7 +400,7 @@ impl Control for Pager {
             pgm::GET_POSITION => pager.position as u64,
             pgm::SET_BUTTON => {
                 let old = core::mem::replace(&mut pager.button, (l as i32).max(SMALLEST));
-                // Las que ya se ven cambian de tamaño.
+                // Those already visible change size.
                 pager.shown = [false; 2];
                 arrange(window);
                 old as u64
@@ -429,7 +428,8 @@ impl Control for Pager {
                 0
             }
             wm::NC_CALC_SIZE => {
-                // SAFETY: empieza por el sitio de la ventana, y se deja el de dentro.
+                // SAFETY: it starts with the position of the window, and the inner one is left in
+                // it.
                 let area = unsafe { &mut *(l as *mut Rect) };
                 let [first, last] = pager.shown.map(|is_shown| is_shown as i32 * pager.button);
                 match is_horizontal(window) {
@@ -452,7 +452,7 @@ impl Control for Pager {
                 if button_at(window, low(l), high(l)).is_some() {
                     return OBJECT;
                 }
-                // SAFETY: son los datos que han llegado.
+                // SAFETY: it is the data that has arrived.
                 match unsafe { DefWindowProcW(window, message, w, l) } {
                     TRANSPARENT => TRANSPARENT,
                     _ => 1,
@@ -477,7 +477,7 @@ impl Control for Pager {
                 const CHECK_MS: u32 = 200;
                 let hot = button_at(window, low(l), high(l));
                 set_hot(window, hot);
-                // SAFETY: no lleva punteros. Del marco no se avisa al salir.
+                // SAFETY: it has no pointers. There is no notification for the frame when leaving.
                 unsafe { SetTimer(window, HOVER, CHECK_MS, 0) };
                 0
             }
@@ -497,7 +497,7 @@ impl Control for Pager {
             }
             wm::TIMER => {
                 let mut at = Point::default();
-                // SAFETY: el puntero es válido.
+                // SAFETY: the pointer is valid.
                 unsafe { GetCursorPos(&mut at) };
                 let under = button_at(window, at.x, at.y);
                 match w {
@@ -507,7 +507,7 @@ impl Control for Pager {
                             unsafe { KillTimer(window, HOVER) };
                         }
                         set_hot(window, under);
-                        // Con el ratón encima, avanza sin pulsar.
+                        // With the mouse over it, it advances without pressing.
                         if let Some(is_last) = under
                             && style_of(window) & style::AUTO_SCROLL != 0
                         {
@@ -540,7 +540,7 @@ impl Control for Pager {
                 scroll(window, high(w) < 0);
                 0
             }
-            // Lo que diga la ventana de dentro es para la del programa.
+            // What the window inside says is for the program's window.
             wm::NOTIFY | wm::COMMAND => send(parent_of(window), message, w, l),
             wm::ERASE_BACKGROUND => {
                 fill(w, &client(window), pager.color);

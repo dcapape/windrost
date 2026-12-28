@@ -1,11 +1,11 @@
-//! `imm32.dll` de mi-os. En Windows une los programas con el editor de entrada, el que
-//! compone los caracteres del chino, el japonés o el coreano. Aquí no hay ninguno: una
-//! ventana no tiene contexto de entrada, y lo que se pida sobre uno contesta lo mismo
-//! que Windows a un contexto nulo. Las letras llegan igual, por `WM_CHAR`.
+//! `imm32.dll` of mi-os. In Windows it connects programs with the input method editor, the one that
+//! composes Chinese, Japanese or Korean characters. Here there is none: a window has no input
+//! context, and whatever is asked about one gets the same answer that Windows gives for a null
+//! context. Letters arrive all the same, through `WM_CHAR`.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 comun::runtime!();
@@ -29,15 +29,15 @@ pub extern "system" fn inicio_imm32(_module: u64, _reason: u32, _reserved: u64) 
     1
 }
 
-/// El contexto que se da no puede ser de aquí.
+/// The given context cannot be from here.
 fn no_context() -> Bool {
     const INVALID_HANDLE: u32 = 6;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { SetLastError(INVALID_HANDLE) };
     FALSE
 }
 
-/// Funciones que cambian un contexto.
+/// Functions that change a context.
 macro_rules! no_context {
     ($($name:ident($($kind:ty),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -65,14 +65,14 @@ no_context! {
     ImmGetStatusWindowPos(u64, u64);
 }
 
-/// Sin editor que lo use, un contexto propio no serviría de nada: no se da.
+/// Without an editor to use it, a context of one's own would be useless: none is given.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmCreateContext() -> u64 {
     0
 }
 
-/// Preguntas sobre el editor de un teclado. El que hay no tiene, y la respuesta es cero:
-/// ni ventana, ni nombre, ni archivo, ni opciones.
+/// Questions about the editor of a keyboard. The existing one has none, and the answer is zero: no
+/// window, no name, no file and no options.
 macro_rules! no_editor {
     ($($name:ident($($kind:ty),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -112,7 +112,7 @@ pub extern "system" fn ImmGetDefaultIMEWnd(_window: u64) -> u64 {
     0
 }
 
-/// La tecla que se ha quedado el editor. No se queda ninguna: es la que lo dice.
+/// The key that the editor has kept. None is kept: this is the one that says so.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmGetVirtualKey(_window: u64) -> u32 {
     const PROCESS_KEY: u32 = 0xE5;
@@ -129,7 +129,7 @@ pub extern "system" fn ImmEscapeA(_: u64, _: u64, _: u32, _: u64) -> i64 {
     no_context() as i64
 }
 
-/// Lo que pide ya es así.
+/// What it asks for is already so.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmDisableLegacyIME() -> Bool {
     TRUE
@@ -140,28 +140,28 @@ pub extern "system" fn ImmGetContext(_window: u64) -> u64 {
     0
 }
 
-/// Acierta siempre, también en Windows.
+/// Always succeeds, in Windows too.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmReleaseContext(_window: u64, _context: u64) -> Bool {
     TRUE
 }
 
-/// Devuelve el contexto que tenía la ventana.
+/// Returns the context that the window had.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmAssociateContext(_window: u64, _context: u64) -> u64 {
     0
 }
 
-/// Quitarle el contexto a una ventana es dejarla como está. No hay ninguno que ponerle,
-/// tampoco el que Windows le da al crearla.
+/// Removing the context from a window leaves it as it is. There is none to set, not even the one
+/// that Windows gives it on creation.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmAssociateContextEx(window: u64, context: u64, flags: u32) -> Bool {
     const DEFAULT: u32 = 0x10;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     (context == 0 && flags & DEFAULT == 0 && unsafe { IsWindow(window) } != 0) as Bool
 }
 
-/// Cuántos bytes ocupa lo que se está componiendo.
+/// How many bytes the text being composed takes.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmGetCompositionStringW(
     _context: u64,
@@ -177,13 +177,13 @@ pub extern "system" fn ImmNotifyIME(_context: u64, _action: u32, _index: u32, _:
     FALSE
 }
 
-/// No hay modo que contar, y los dos destinos se quedan como estaban.
+/// There is no mode to report, and both destinations stay as they were.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmGetConversionStatus(_context: u64, _mode: u64, _sentence: u64) -> Bool {
     FALSE
 }
 
-/// El editor de entrada está cerrado.
+/// The input editor is closed.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmGetOpenStatus(_context: u64) -> Bool {
     FALSE
@@ -194,13 +194,13 @@ pub extern "system" fn ImmEscapeW(_layout: u64, _context: u64, _escape: u32, _da
     no_context() as i64
 }
 
-/// Lo que pide ya es así.
+/// What it asks for is already so.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmDisableIME(_thread: u32) -> Bool {
     TRUE
 }
 
-/// Lo que se hacen entre sí un editor y sus ventanas.
+/// What an editor and its windows do to each other.
 macro_rules! no_contexts {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -226,7 +226,7 @@ no_editor! {
     ImmGetImeMenuItemsW(u64, u32, u32, u64, u64, u32);
 }
 
-/// No hay ninguno que enumerar, y así acaba bien.
+/// There is none to enumerate, and that is a successful end.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImmEnumInputContext(_thread: u32, _told: u64, _data: u64) -> Bool {
     TRUE

@@ -1,6 +1,6 @@
-//! Los controles menos corrientes: calendario, fechas, direcciones IP, teclas rápidas,
-//! desplegable con iconos, animaciones y paginador. Primero se les pregunta y se comprueba lo
-//! que contestan; después se queda la ventana abierta para probarlos con el ratón.
+//! The less common controls: calendar, dates, IP addresses, hot keys, drop-down with icons,
+//! animations and pager. First they are queried and their replies are checked; then the window
+//! stays open to try them with the mouse.
 
 use super::*;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,7 +18,7 @@ fn check<T: PartialEq + std::fmt::Debug>(name: &str, found: T, expected: T) {
     }
 }
 
-/// Los últimos avisos que han llegado: quién y cuál.
+/// The last notifications that have arrived: who and which.
 fn notices(action: impl FnOnce()) -> Vec<(u64, i32)> {
     NOTICES.with_borrow_mut(Vec::clear);
     action();
@@ -44,7 +44,7 @@ fn day(year: u16, month: u16, day: u16) -> Time {
     [year, month, 0, day, 0, 0, 0, 0]
 }
 
-/// Sin el día de la semana ni la hora.
+/// Without the day of the week or the time.
 fn date(time: Time) -> (u16, u16, u16) {
     (time[0], time[1], time[3])
 }
@@ -77,7 +77,7 @@ fn calendar(parent: Handle) {
     check("con los que asoman", one.with(0x1007, 1, &mut range), 3);
     check("desde enero", date(range[0]), (2024, 1, 1));
     check("hasta marzo", date(range[1]), (2024, 3, 31));
-    // El teclado: el mismo día un mes después, y el último del mes.
+    // The keyboard: the same day a month later, and the last one of the month.
     let told = notices(|| {
         one.send(KEY_DOWN, 0x22, 1);
     });
@@ -87,7 +87,7 @@ fn calendar(parent: Handle) {
     one.send(KEY_DOWN, 0x23, 1);
     one.with(0x1001, 0, &mut now);
     check("fin", date(now), (2024, 3, 31));
-    // Límites.
+    // Limits.
     let mut limits = [day(2024, 1, 10), day(2024, 3, 20)];
     check("poner límites", one.with(0x1012, 3, &mut limits), 1);
     one.with(0x1001, 0, &mut now);
@@ -99,20 +99,20 @@ fn calendar(parent: Handle) {
     );
     check("los límites", one.with(0x1011, 0, &mut range), 3);
     check("quitarlos", one.with(0x1012, 0, &mut limits), 1);
-    // Las otras vistas.
+    // The other views.
     let told = notices(|| {
         one.send(0x1020, 0, 1);
     });
     check("ver el año", told, vec![(CALENDAR, -750)]);
     check("es la del año", one.send(0x1016, 0, 0), 1);
     one.send(0x1020, 0, 0);
-    // El primer día de la semana: el domingo, y qué hay en la primera casilla.
+    // The first day of the week: Sunday, and what is in the first cell.
     one.with(0x1002, 0, &mut day(2024, 9, 1));
     one.send(0x100F, 0, 6);
     check("empieza en domingo", one.send(0x1010, 0, 0) & 0xFFFF, 6);
     let mut grid = vec![0u8; 96];
     let at = grid.as_mut_ptr() as u64;
-    // SAFETY: es una `MCGRIDINFO`: tamaño, una casilla, su fecha y su sitio.
+    // SAFETY: it is an `MCGRIDINFO`: size, a cell, its date and its position.
     let cell: Rect = unsafe {
         for (place, value) in [(0, 96), (4, 8), (8, 3), (12, 0), (16, 0), (20, 0)] {
             put(at, place, value);
@@ -123,7 +123,7 @@ fn calendar(parent: Handle) {
     };
     let mut hit = vec![0u8; 60];
     let at = hit.as_mut_ptr() as u64;
-    // SAFETY: es una `MCHITTESTINFO`.
+    // SAFETY: it is an `MCHITTESTINFO`.
     unsafe {
         put(at, 0, 60u32);
         put(at, 4, cell.left + 2);
@@ -136,7 +136,7 @@ fn calendar(parent: Handle) {
     });
     check("un clic elige", told.contains(&(CALENDAR, -746)), true);
 
-    // Varios días.
+    // Several days.
     let many = Control::new(
         "SysMonthCal32",
         MULTIPLE,
@@ -156,7 +156,7 @@ fn calendar(parent: Handle) {
     many.with(0x1005, 0, &mut range);
     let days = [date(range[0]), date(range[1])];
     check("los cuatro", days, [(2024, 5, 30), (2024, 6, 2)]);
-    // SAFETY: son de aquí.
+    // SAFETY: they are from here.
     unsafe {
         DestroyWindow(one.0);
         DestroyWindow(many.0);
@@ -172,7 +172,7 @@ fn dates(parent: Handle) {
     let format = wide("yyyy'-'MM'-'dd HH':'mm");
     check("formato", one.send(0x1032, 0, format.as_ptr() as u64), 1);
     let mut now = Time::default();
-    // Está en el año. A la derecha, el mes: febrero no tiene 31.
+    // It is on the year. To the right, the month: February has no 31st.
     one.send(KEY_DOWN, 0x27, 1);
     let told = notices(|| {
         one.send(KEY_DOWN, 0x26, 1);
@@ -180,14 +180,14 @@ fn dates(parent: Handle) {
     check("avisa", told, vec![(DATE, -759)]);
     check("con fecha", one.with(0x1001, 0, &mut now), 0);
     check("fin de mes", now, [2025, 2, 5, 28, 13, 45, 59, 0]);
-    // Se escribe el día.
+    // The day is typed.
     one.send(KEY_DOWN, 0x27, 1);
     for digit in *b"07" {
         one.send(CHARACTER, digit as u64, 1);
     }
     one.with(0x1001, 0, &mut now);
     check("escrito", date(now), (2025, 2, 7));
-    // Y la hora, que da la vuelta sin cambiar de día.
+    // And the hour, which wraps around without changing the day.
     one.send(KEY_DOWN, 0x27, 1);
     one.send(KEY_DOWN, 0x23, 1);
     one.send(KEY_DOWN, 0x26, 1);
@@ -202,7 +202,7 @@ fn dates(parent: Handle) {
     let checked = Control::new("SysDateTimePick32", 2, [0, 0, 200, 24], parent, DATE);
     check("sin fecha", checked.send(0x1002, 1, 0), 1);
     check("lo dice", checked.with(0x1001, 0, &mut now), 1);
-    // SAFETY: son de aquí.
+    // SAFETY: they are from here.
     unsafe {
         DestroyWindow(one.0);
         DestroyWindow(checked.0);
@@ -225,7 +225,7 @@ fn addresses(parent: Handle) {
     check("límites", one.send(0x467, 0, 0xC80A), 1);
     one.send(0x464, 0, 0);
     check("borrada", one.with(0x466, 0, &mut value), 0);
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(one.0) };
 }
 
@@ -236,11 +236,11 @@ fn shortcuts(parent: Handle) {
     // Ctrl + Alt + K.
     one.send(0x401, 0x64B, 0);
     check("puesta", one.send(0x402, 0, 0), 0x64B);
-    // Sin ninguna de control no vale, y se pone Ctrl.
+    // Without any control key it is not valid, and Ctrl is set.
     one.send(0x403, 1, 2);
     one.send(KEY_DOWN, b'J' as u64, 1);
     check("con la regla", one.send(0x402, 0, 0), 0x24A);
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(one.0) };
 }
 
@@ -313,7 +313,7 @@ fn icons(parent: Handle) {
     check("con mayúsculas no", found, -1);
     check("borrar", one.send(0x144, 0, 0), 2);
     check("quedan", read(&one, 0).0, "Fotos".to_owned());
-    // Un texto que se pide cada vez.
+    // A text that is requested every time.
     let mut item = Item {
         mask: TEXT,
         text: u64::MAX,
@@ -321,7 +321,7 @@ fn icons(parent: Handle) {
     };
     check("texto a pedir", one.with(0x40C, 0, &mut item), 1);
     ANSWER.replace(Some(Box::new(|code, l| {
-        // SAFETY: es una `NMCOMBOBOXEX`, y el texto cabe.
+        // SAFETY: it is an `NMCOMBOBOXEX`, and the text fits.
         (code == -807).then(|| unsafe {
             let target: u64 = field(l, 24 + 16);
             for (at, unit) in wide("Pedido").into_iter().enumerate() {
@@ -342,11 +342,11 @@ fn icons(parent: Handle) {
     );
     one.send(0x14B, 0, 0);
     check("vacío", one.send(0x146, 0, 0), 0);
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(one.0) };
 }
 
-/// Una película de cuatro fotogramas de 32×32 con un cuadrado que se mueve.
+/// A film of four 32×32 frames with a moving square.
 fn movie(is_packed: bool) -> Vec<u8> {
     const SIDE: usize = 32;
     const FRAMES: usize = 4;
@@ -441,10 +441,10 @@ fn movies(parent: Handle) {
             }
         });
         check("acaba sola", told, vec![(MOVIE, 2)]);
-        // El último fotograma, y luego el primero: los comprimidos se rehacen.
+        // The last frame, and then the first: the compressed ones are rebuilt.
         for (frame, inside) in [(3u64, (28, 4)), (0, (4, 28))] {
             one.send(0x465, 1, frame << 16 | frame);
-            // SAFETY: lo que se crea se borra aquí.
+            // SAFETY: what is created is deleted here.
             let color = unsafe {
                 let screen = GetDC(0);
                 let context = CreateCompatibleDC(screen);
@@ -460,7 +460,7 @@ fn movies(parent: Handle) {
             };
             check("el dibujo", color, 0xD7_7800);
         }
-        // SAFETY: es de aquí.
+        // SAFETY: it is from here.
         unsafe { DestroyWindow(one.0) };
     }
     let one = Control::new("SysAnimate32", 1, [0, 0, 60, 60], parent, MOVIE);
@@ -470,7 +470,7 @@ fn movies(parent: Handle) {
         one.send(0x467, 0, missing.as_ptr() as u64),
         0,
     );
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(one.0) };
 }
 
@@ -479,8 +479,7 @@ fn pagers(parent: Handle) {
     let one = Control::new("SysPager", 1, [0, 0, 100, 30], parent, PAGER);
     let inside = Control::new("Static", 0, [0, 0, 10, 10], one.0, 1);
     ANSWER.replace(Some(Box::new(|code, l| {
-        // `PGN_CALCSIZE`: el contenido mide 300 de ancho.
-        // SAFETY: es una `NMPGCALCSIZE`.
+        // `PGN_CALCSIZE`: the content is 300 wide. SAFETY: it is an `NMPGCALCSIZE`.
         (code == -902).then(|| unsafe {
             put(l, 28, 300);
             0
@@ -497,11 +496,11 @@ fn pagers(parent: Handle) {
     one.send(0x1408, 0, 5000);
     check("no pasa del final", one.send(0x1409, 0, 0) < 300, true);
     ANSWER.replace(None);
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(one.0) };
 }
 
-/// Lo que se ha elegido en los controles de la ventana.
+/// What has been chosen in the controls of the window.
 unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64) -> u64 {
     const DESTROY: u32 = 2;
     let own = |id: u64| Control(CONTROLS.with_borrow(|all| all[id as usize]));
@@ -512,7 +511,7 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
             0
         }
         NOTIFY => {
-            // SAFETY: son los datos que manda el control.
+            // SAFETY: it is the data that the control sends.
             let (id, code): (u64, i32) = unsafe { (field(l, 8), field(l, 16)) };
             NOTICES.with_borrow_mut(|all| all.push((id, code)));
             let answer = ANSWER.with_borrow(|answer| answer.as_ref().and_then(|f| f(code, l)));
@@ -520,12 +519,12 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
                 return answer;
             }
             match (id, code) {
-                // SAFETY: es una `NMSELCHANGE`.
+                // SAFETY: it is an `NMSELCHANGE`.
                 (CALENDAR, -746) if READY.get() => unsafe {
                     let (start, end) = (date(field(l, 24)), date(field(l, 40)));
                     println!("días {start:?} a {end:?}");
                 },
-                // SAFETY: es una `NMDATETIMECHANGE`.
+                // SAFETY: it is an `NMDATETIMECHANGE`.
                 (DATE | TIME | CHECKED, -759) if READY.get() => unsafe {
                     let time: Time = field(l, 28);
                     let is_valid = field::<u32>(l, 24) == 0;
@@ -534,12 +533,11 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
                 },
                 (DATE, -754) => println!("se abre el calendario"),
                 (DATE, -753) => println!("se cierra el calendario"),
-                // SAFETY: es una `NMCBEENDEDITW`.
+                // SAFETY: it is an `NMCBEENDEDITW`.
                 (WRITABLE, -806) => unsafe {
                     println!("escrito «{}»", text_at(l + 32));
                 },
-                // `PGN_CALCSIZE`.
-                // SAFETY: es una `NMPGCALCSIZE`.
+                // `PGN_CALCSIZE`. SAFETY: it is an `NMPGCALCSIZE`.
                 (PAGER, -902) => unsafe { put(l, 28, 420) },
                 _ => {}
             }
@@ -565,18 +563,18 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
             }
             0
         }
-        // SAFETY: son los datos que han llegado.
+        // SAFETY: it is the data that has arrived.
         _ => unsafe { DefWindowProcW(window, message, w, l) },
     }
 }
 
 thread_local! {
     static CONTROLS: RefCell<[Handle; 11]> = const { RefCell::new([0; 11]) };
-    /// La ventana está lista, y lo que pase lo hace el usuario.
+    /// The window is ready, and whatever happens is the user's doing.
     static READY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Tres imágenes de 16×16.
+/// Three 16×16 images.
 fn images() -> Handle {
     #[link(name = "comctl32")]
     unsafe extern "system" {
@@ -584,7 +582,7 @@ fn images() -> Handle {
         fn ImageList_ReplaceIcon(list: Handle, at: i32, icon: Handle) -> i32;
     }
     const COLOR_32: u32 = 0x20;
-    // SAFETY: los iconos del sistema existen siempre.
+    // SAFETY: the system icons always exist.
     unsafe {
         let list = ImageList_Create(16, 16, COLOR_32, 3, 1);
         for name in [32512, 32516, 32515] {
@@ -637,11 +635,11 @@ pub fn run() {
     let pager = new("SysPager", 1, [10, 320, 260, 30], PAGER);
     let inside = Control::new("Static", 0, [0, 0, 420, 30], pager.0, 1);
     let text = wide("Uno  Dos  Tres  Cuatro  Cinco  Seis  Siete  Ocho  Nueve  Diez  Once  Doce");
-    // SAFETY: el texto es válido durante la llamada.
+    // SAFETY: the text is valid during the call.
     unsafe { SetWindowTextW(inside.0, text.as_ptr()) };
     pager.send(0x1401, 0, inside.0);
     pager.send(0x1402, 0, 0);
-    // SAFETY: no llevan punteros, y el del mensaje es válido.
+    // SAFETY: they carry no pointers, and the one in the message is valid.
     unsafe {
         ShowWindow(window, 5);
         SetFocus(calendar.0);

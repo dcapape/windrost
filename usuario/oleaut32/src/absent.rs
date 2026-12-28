@@ -1,5 +1,5 @@
-//! Lo que depende de algo que mi-os no tiene, los objetos que un programa deja para que otro
-//! los encuentre y otras funciones sueltas.
+//! What depends on something mi-os does not have, the objects a program leaves for another to find
+//! and other assorted functions.
 
 use crate::object::{add_reference, guid, release};
 use crate::variant::{VariantChangeType, kind};
@@ -16,25 +16,25 @@ lazy! { c"gdi32.dll":
     fn GetNearestPaletteIndex(palette: u64, color: u32) -> u32;
 }
 
-/// Los meses en genitivo: solo los hay en algunos idiomas, y el de aquí no es uno.
+/// Months in the genitive: they only exist in some languages, and the one here is not one of them.
 pub unsafe extern "system" fn GetAltMonthNames(_language: u32, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     S_OK
 }
 
-/// Las hojas de propiedades de un control: ninguna está registrada.
+/// The property pages of a control: none is registered.
 pub extern "system" fn OleCreatePropertyFrame() -> i32 {
     const NO_CLASS: i32 = 0x8004_0154_u32 as i32;
     NO_CLASS
 }
 
-/// Un color normal, uno de los del sistema o uno de una paleta.
+/// A normal color, one of the system ones or one from a palette.
 pub unsafe extern "system" fn OleTranslateColor(color: u32, palette: u64, target: *mut u32) -> i32 {
     const SYSTEM: u32 = 0x8000_0000;
     const LAST_SYSTEM: u32 = 30;
     const INDEX: u32 = 0x0100_0000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let found = unsafe {
         match color >> 24 {
             0x80 if color & 0xFF_FFFF <= LAST_SYSTEM => GetSysColor((color & !SYSTEM) as i32),
@@ -44,15 +44,15 @@ pub unsafe extern "system" fn OleTranslateColor(color: u32, palette: u64, target
         }
     };
     if !target.is_null() {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { *target = found };
     }
     S_OK
 }
 
-// --- Objetos en marcha ---
+// --- Running objects ---
 
-/// La clase, el objeto y con qué número se quita. Solo los ve este programa.
+/// The class, the object and the number used to remove it. Only this program sees them.
 static ACTIVE: Lock<Vec<(u128, u64, u32)>> = Lock::new(Vec::new());
 
 pub unsafe extern "system" fn RegisterActiveObject(
@@ -66,7 +66,7 @@ pub unsafe extern "system" fn RegisterActiveObject(
         return E_INVALIDARG;
     }
     let number = NEXT.fetch_add(1, Relaxed);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         add_reference(object);
         ACTIVE.lock().push((guid(class), object, number));
@@ -81,9 +81,9 @@ pub extern "system" fn RevokeActiveObject(cookie: u32, _reserved: u64) -> i32 {
         return E_INVALIDARG;
     };
     let (_, object, _) = active.remove(at);
-    // Puede llamar al programa.
+    // It may call the program.
     drop(active);
-    // SAFETY: es la referencia que se guardó.
+    // SAFETY: it is the reference that was stored.
     unsafe { release(object) };
     S_OK
 }
@@ -97,7 +97,7 @@ pub unsafe extern "system" fn GetActiveObject(
     if class.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama. El objeto sigue apuntado, así que vive.
+    // SAFETY: the caller guarantees it. The object is still registered, so it is alive.
     unsafe {
         *target = 0;
         let class = guid(class);
@@ -120,8 +120,8 @@ pub struct Parameters {
     named_count: u32,
 }
 
-/// Un argumento por su posición o por su nombre, ya con el tipo que se quiere. Van del
-/// último al primero, y los que llevan nombre, delante.
+/// An argument by its position or by its name, already with the wanted type. They go from last to
+/// first, and the named ones, in front.
 pub unsafe extern "system" fn DispGetParam(
     parameters: *const Parameters,
     position: u32,
@@ -130,7 +130,7 @@ pub unsafe extern "system" fn DispGetParam(
     wrong: *mut u32,
 ) -> i32 {
     const NOT_FOUND: i32 = 0x8002_0004_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(parameters) = parameters.as_ref() else {
             return E_INVALIDARG;
@@ -155,20 +155,20 @@ pub unsafe extern "system" fn DispGetParam(
 
 // --- Ajustes ---
 
-/// Los textos no se guardan para reutilizarlos, así que no hay nada que dejar de guardar.
+/// Texts are not kept for reuse, so there is nothing to stop keeping.
 pub extern "system" fn SetOaNoCache() {}
 
-/// Lo que no cambia nada aquí: cada programa tiene ya sus propias clases y bibliotecas.
+/// What changes nothing here: each program already has its own classes and libraries.
 pub extern "system" fn OaEnablePerUserTLibRegistration() {}
 
 pub extern "system" fn OACleanup() {}
 
-/// Sus objetos viven aunque nadie los tenga, así que la biblioteca no se puede soltar.
+/// Its objects live even if nobody holds them, so the library cannot be released.
 pub extern "system" fn DllCanUnloadNow() -> i32 {
     crate::S_FALSE
 }
 
-/// Las clases de aquí se hacen con sus funciones, no con una fábrica.
+/// The classes here are made with their functions, not with a factory.
 pub unsafe extern "system" fn DllGetClassObject(
     _class: *const u8,
     _id: *const u8,
@@ -178,19 +178,19 @@ pub unsafe extern "system" fn DllGetClassObject(
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     NOT_AVAILABLE
 }
 
-/// Ya está todo apuntado.
+/// Everything is already registered.
 pub extern "system" fn DllRegisterServer() -> i32 {
     S_OK
 }
 
 static CONVERSION: AtomicU32 = AtomicU32::new(0);
 
-/// Con qué idioma se cambian unos valores en otros: aquí, siempre con el único que hay.
+/// Which language some values are converted to others with: here, always the only one there is.
 pub extern "system" fn SetVarConversionLocaleSetting(setting: u32) -> i32 {
     CONVERSION.store(setting, Relaxed);
     S_OK
@@ -200,7 +200,7 @@ pub unsafe extern "system" fn GetVarConversionLocaleSetting(target: *mut u32) ->
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = CONVERSION.load(Relaxed) };
     S_OK
 }

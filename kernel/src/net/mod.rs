@@ -1,9 +1,9 @@
-//! Red: una tarjeta, UDP y TCP sobre IPv4 y sobre IPv6, también dentro del propio equipo. La
-//! dirección de IPv4 se pide por DHCP, y las de IPv6 salen de lo que anuncie el encaminador, que
-//! puede mandar pedirlas a un servidor; de los nombres se encarga `ws2_32`.
+//! Network: one card, UDP and TCP over IPv4 and over IPv6, also within the machine itself. The IPv4
+//! address is requested over DHCP, and the IPv6 ones come from what the router advertises, which
+//! may say to request them from a server; names are handled by `ws2_32`.
 //!
-//! Un hilo mira la tarjeta en cada tic. Quien espera algo se bloquea hasta que
-//! cambie el estado de algún socket.
+//! A thread looks at the card on every tick. Whoever waits for something blocks until the state of
+//! some socket changes.
 
 mod afd;
 mod dhcp;
@@ -47,32 +47,32 @@ use tcp::{Segment, Tcp};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-/// Por encima de los programas: si la tarjeta se llena, se pierden paquetes.
+/// Above the programs: if the card fills up, packets are lost.
 const PRIORITY: u8 = 16;
-/// Puertos que se reparten a quien no pide uno.
+/// Ports handed out to those who do not ask for one.
 const FIRST_PORT: u16 = 49152;
-/// Mensajes UDP sin leer que se guardan por socket.
+/// Unread UDP messages that are kept per socket.
 const QUEUE: usize = 64;
-/// Y lo que pueden ocupar entre todos.
+/// And what they can take up all together.
 const QUEUE_BYTES: usize = 1 << 20;
-/// Los que caben en un paquete de IP, con la cabecera de UDP o la del eco.
+/// Those that fit in an IP packet, with the UDP header or the echo one.
 const LARGEST_DATAGRAM: usize = 65507;
 const LARGEST_LONG_DATAGRAM: usize = 65527;
-/// El tipo de la petición de eco, y el de IPv6.
+/// The type of the echo request, and the IPv6 one.
 const ECHO: u8 = 8;
 const LONG_ECHO: u8 = 128;
 
-/// Cambia con cada novedad. Su dirección es también la clave de espera.
+/// It changes with every piece of news. Its address is also the wait key.
 static ACTIVITY: AtomicU64 = AtomicU64::new(0);
 static STACK: Mutex<Option<Stack>> = Mutex::new(None);
 
 enum Kind {
-    /// TCP sin conectar todavía.
+    /// TCP not connected yet.
     Idle,
-    /// Se conectará en cuanto haya dirección.
+    /// It will connect as soon as there is an address.
     Waiting(SocketAddr),
     Tcp(Box<Tcp>),
-    /// Espera conexiones, y cuántas puede tener sin aceptar.
+    /// It waits for connections, and how many it can have without accepting.
     Listening(usize),
     Udp {
         peer: Option<SocketAddr>,
@@ -81,59 +81,59 @@ enum Kind {
     },
 }
 
-/// Lo que lleva un socket que no es de TCP.
+/// What a socket that is not TCP carries.
 #[derive(Clone, Copy, PartialEq)]
 enum Class {
     Datagrams,
-    /// Ecos: el puerto es su identificador.
+    /// Echoes: the port is their identifier.
     Echoes,
-    /// Los paquetes de un protocolo, o los de todos si es cero.
+    /// The packets of one protocol, or those of all of them if it is zero.
     Raw(u8),
 }
 
-/// Lo que espera a que lo lean: unos datos, o que algo no ha llegado.
+/// What waits to be read: some data, or that something has not arrived.
 struct Message {
     from: SocketAddr,
     to: IpAddr,
-    /// Por cuántos equipos más podía pasar.
+    /// How many more machines it could go through.
     hops: u8,
     data: Result<Vec<u8>>,
 }
 
-/// Con quién puede hablar un socket.
+/// Whom a socket can talk to.
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
     Short,
     Long,
-    /// De IPv6, pero también con los de IPv4, que ve como `::ffff:10.0.2.2`.
+    /// IPv6, but also with IPv4 machines, which it sees as `::ffff:10.0.2.2`.
     Both,
 }
 
 struct Entry {
     kind: Kind,
     family: Family,
-    /// Cero si aún no tiene.
+    /// Zero if it does not have one yet.
     port: u16,
-    /// La dirección por la que atiende, o ninguna en concreto.
+    /// The address on which it listens, or none in particular.
     address: IpAddr,
-    /// De los que quiere recibir.
+    /// Those it wants to receive from.
     groups: Vec<IpAddr>,
     options: Options,
-    /// Comparte el puerto con el que la aceptó.
+    /// It shares the port with the one that accepted it.
     is_accepted: bool,
-    /// El proceso que lo ha abierto.
+    /// The process that has opened it.
     owner: u64,
     created: i64,
 }
 
-/// Como se guardan aquí: las de IPv4 escritas como de IPv6 se quedan en lo que son, y de la
-/// tarjeta no hace falta acordarse, porque solo hay una.
+/// As they are kept here: IPv4 addresses written as IPv6 are reduced to what they are, and there is
+/// no need to remember the card, because there is only one.
 fn clean(address: SocketAddr) -> SocketAddr {
     SocketAddr::new(address.ip().to_canonical(), address.port())
 }
 
 impl Entry {
-    /// ¿Puede hablar con esa dirección?
+    /// Can it talk to that address?
     fn admits(&self, address: IpAddr) -> bool {
         match self.family {
             Family::Short => address.is_ipv4(),
@@ -142,12 +142,12 @@ impl Entry {
         }
     }
 
-    /// ¿Atiende a lo que llega a esa dirección?
+    /// Does it handle what arrives at that address?
     fn attends(&self, to: IpAddr) -> bool {
         self.admits(to) && (self.address.is_unspecified() || self.address == to)
     }
 
-    /// Ninguna dirección en concreto, de las suyas.
+    /// No address in particular, of its own kind.
     fn nowhere(&self) -> SocketAddr {
         let ip = match self.family {
             Family::Short => Ipv4Addr::UNSPECIFIED.into(),
@@ -156,7 +156,7 @@ impl Entry {
         SocketAddr::new(ip, 0)
     }
 
-    /// Una dirección como la ve quien usa el socket.
+    /// An address as seen by whoever uses the socket.
     fn show(&self, address: SocketAddr) -> Endpoint {
         let long = match address.ip() {
             IpAddr::V4(_) if self.family == Family::Short => return address.into(),
@@ -173,7 +173,7 @@ impl Entry {
         }
     }
 
-    /// Deja algo para que lo lean, si cabe.
+    /// Leaves something to be read, if it fits.
     fn push(&mut self, message: Message) {
         if let Kind::Udp { queue, .. } = &mut self.kind {
             let size = |one: &Message| one.data.as_ref().map_or(0, Vec::len);
@@ -184,12 +184,12 @@ impl Entry {
         }
     }
 
-    /// Cómo sale lo que se envíe a esa dirección.
+    /// How what is sent to that address goes out.
     fn way(&self, to: IpAddr) -> Way {
         self.options.way(to)
     }
 
-    /// Empieza la conexión que estuviera esperando a tener dirección.
+    /// Starts the connection that was waiting to have an address.
     fn start(&mut self, link: &mut Link) {
         if let Kind::Waiting(to) = self.kind
             && link.reaches(to.ip()) == Ok(true)
@@ -200,7 +200,7 @@ impl Entry {
     }
 }
 
-/// En qué tarjeta vale una dirección, si no vale en todas.
+/// On which card an address is valid, if it is not valid on all of them.
 fn scope(address: Ipv6Addr) -> u32 {
     if discovery::is_near(address) {
         network::CARD
@@ -209,9 +209,9 @@ fn scope(address: Ipv6Addr) -> u32 {
     }
 }
 
-/// Una conexión que aún no ha aceptado nadie.
+/// A connection that nobody has accepted yet.
 struct Incoming {
-    /// El socket que la espera.
+    /// The socket that waits for it.
     listener: u64,
     tcp: Box<Tcp>,
 }
@@ -223,7 +223,7 @@ struct Stack {
     fragments: Fragments,
     sockets: BTreeMap<u64, Entry>,
     incoming: Vec<Incoming>,
-    /// Lo que los programas han dejado pendiente, por orden.
+    /// What the programs have left pending, in order.
     operations: Vec<operation::Operation>,
     next_id: u64,
     /// Esperas pendientes pedidas a `\Device\Afd`.
@@ -231,13 +231,13 @@ struct Stack {
     buffer: Vec<u8>,
 }
 
-/// Lo que guarda la tabla de identificadores de un proceso. Al soltarlo se cierra.
+/// What the handle table of a process holds. It is closed when dropped.
 pub struct Socket {
     id: u64,
     pub link: port::Link,
 }
 
-/// Busca la tarjeta y arranca la red. Devuelve su dirección física, si hay.
+/// Finds the card and starts the network. Returns its physical address, if any.
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
     let nic = E1000::find()?;
     let nic = nic.map(|nic| Box::new(nic) as Box<dyn Nic>);
@@ -280,7 +280,7 @@ impl Stack {
         }
     }
 
-    /// Atiende lo recibido y los plazos vencidos.
+    /// Handles what has been received and the expired timeouts.
     fn poll(&mut self) {
         let mut news = false;
         let mut frame = core::mem::take(&mut self.buffer);
@@ -304,7 +304,7 @@ impl Stack {
                             &whole
                         }
                     };
-                    // Lo que dice ser de aquí dentro no puede venir de fuera.
+                    // What claims to be from inside here cannot come from outside.
                     let packet = Packet::parse(data);
                     let is_foreign =
                         |packet: &Packet| !packet.from.is_loopback() && !packet.to.is_loopback();
@@ -334,14 +334,14 @@ impl Stack {
         }
         self.incoming
             .retain(|incoming| incoming.tcp.is_open().is_ok());
-        // Las que siguen en manos de un programa las quita él al cerrarlas.
+        // Those still in the hands of a program are removed by it on closing them.
         self.sockets
             .retain(|&id, entry| !matches!(&entry.kind, Kind::Tcp(tcp) if id & ORPHAN != 0 && tcp.is_over()));
         self.settle(news);
     }
 
-    /// Entrega lo que haya para este mismo equipo y, si ha cambiado algo, avisa a quien
-    /// espera.
+    /// Delivers whatever there is for this very machine and, if something has changed, notifies
+    /// whoever is waiting.
     fn settle(&mut self, news: bool) {
         let mut any = news;
         let mut fresh = news;
@@ -358,7 +358,7 @@ impl Stack {
             }
             any = true;
             fresh = false;
-            // Lo que terminan puede enviar algo más.
+            // What they finish may send something else.
             self.finish_operations();
         }
         self.finish_polls(any);
@@ -372,7 +372,7 @@ impl Stack {
         match packet.protocol {
             UDP => self.receive_udp(packet),
             ICMP6 if packet.to.is_ipv6() => self.receive_long_icmp(packet),
-            // Un encaminador quiere saber de qué grupos se quiere recibir.
+            // A router wants to know from which groups traffic is wanted.
             IGMP if packet.data.first() == Some(&0x11) => self.link.report_groups(false),
             _ if !self.link.is_here(packet.to) => {}
             TCP => self.receive_tcp(packet),
@@ -395,7 +395,7 @@ impl Stack {
             self.deliver_echo(packet, data);
         }
         if matches!(kind, UNREACHABLE | TOO_FAR) {
-            // Detrás viene el principio del paquete que no ha llegado.
+            // After it comes the beginning of the packet that has not arrived.
             let lost = &data[8..];
             let header = lost.first().map_or(0, |byte| (byte & 0xF) as usize * 4);
             if header >= 20 && lost.len() >= header + 8 {
@@ -434,7 +434,7 @@ impl Stack {
         if data.len() < 8 || !packet.is_intact() || !self.link.accepts(packet.to) {
             return;
         }
-        // Lo que se ha enviado y no ha llegado, detrás de su cabecera.
+        // What was sent and has not arrived, after its header.
         let lost = data.get(8 + LONG_HEADER..).unwrap_or_default();
         let lost_kind = data.get(8 + 6);
         match data[0] {
@@ -458,7 +458,7 @@ impl Stack {
                 }
             }
             LONG_ECHO => {
-                // A quien pregunta a un grupo se le contesta con la dirección propia.
+                // Whoever asks a group is answered with the machine's own address.
                 let from = match self.link.is_here(packet.to) {
                     true => packet.to,
                     false => self.link.source_for(packet.from),
@@ -472,7 +472,7 @@ impl Stack {
         }
     }
 
-    /// Las conexiones con ese equipo tienen que usar paquetes más pequeños.
+    /// The connections with that machine have to use smaller packets.
     fn shrink(&mut self, peer: IpAddr) {
         let open = self.sockets.values_mut().filter_map(Entry::tcp);
         let incoming = self.incoming.iter_mut().map(|incoming| &mut incoming.tcp);
@@ -481,7 +481,7 @@ impl Stack {
         }
     }
 
-    /// Da a su socket la respuesta a un eco. `echo` empieza por su cabecera.
+    /// Gives its socket the reply to an echo. `echo` starts at its header.
     fn deliver_echo(&mut self, packet: &Packet, echo: &[u8]) {
         let from = SocketAddr::new(packet.from, packet::u16_at(echo, 6));
         let head = [packet.data[0], packet.data[1], packet.hops, 0];
@@ -504,7 +504,7 @@ impl Stack {
         }
     }
 
-    /// Un datagrama no ha llegado: lo sabrá quien lo envió, si quiere. `header` es la suya.
+    /// A datagram has not arrived: whoever sent it will know, if they want to. `header` is its own.
     fn fail_datagram(&mut self, header: &[u8], to: IpAddr, is_far: bool) {
         let own = packet::u16_at(header, 0);
         let peer = SocketAddr::new(to, packet::u16_at(header, 2));
@@ -530,10 +530,10 @@ impl Stack {
         }
     }
 
-    /// Contesta que en ese puerto no atiende nadie.
+    /// Answers that nobody is listening on that port.
     fn refuse_datagram(&mut self, packet: &Packet) {
         const NO_PORT: [u8; 8] = [3, 3, 0, 0, 0, 0, 0, 0];
-        /// Lo que se devuelve de un paquete de IPv6: que quepa en cualquier red.
+        /// What is returned of an IPv6 packet: it must fit on any network.
         const LONGEST: usize = 1232;
         let (from, to, way) = (packet.to, packet.from, Way::NORMAL);
         if !self.link.is_here(from) || to.is_unspecified() || to.is_multicast() {
@@ -552,7 +552,7 @@ impl Stack {
         self.link.send(from, to, ICMP, way, &[&message]);
     }
 
-    /// `data` empieza por su cabecera (`network::ECHO`).
+    /// `data` starts at its header (`network::ECHO`).
     fn send_echo(&mut self, id: u16, to: SocketAddr, way: Way, data: &[u8]) {
         const ANSWER: u8 = 129;
         let (head, data) = data.split_at(network::ECHO_HEADER);
@@ -589,7 +589,7 @@ impl Stack {
             packet::u16_at(packet.data, 2),
         );
         let length = packet::u16_at(packet.data, 4) as usize;
-        // En IPv6 la suma es obligatoria.
+        // In IPv6 the checksum is mandatory.
         let summed = packet::u16_at(packet.data, 6) != 0 || packet.to.is_ipv6();
         if !(8..=packet.data.len()).contains(&length) || summed && !packet.is_intact() {
             return;
@@ -607,8 +607,8 @@ impl Stack {
         let from = SocketAddr::new(packet.from, from);
         let mut is_known = false;
         for entry in self.sockets.values_mut() {
-            // Lo difundido no llega a quien solo atiende aquí dentro, ni lo de un grupo a quien
-            // no lo ha pedido.
+            // Broadcasts do not reach those who only listen inside here, nor does group traffic
+            // reach those who have not asked for it.
             let reaches = match packet.to.is_multicast() {
                 true => entry.groups.contains(&packet.to),
                 false if entry.attends(packet.to) => true,
@@ -661,7 +661,7 @@ impl Stack {
         }
     }
 
-    /// Quién espera conexiones en esa dirección, si le caben más.
+    /// Who waits for connections on that address, if it has room for more.
     fn listener(&self, local: SocketAddr) -> Option<u64> {
         let (&id, _) = self.sockets.iter().find(|(id, entry)| {
             let Kind::Listening(most) = entry.kind else {
@@ -673,14 +673,14 @@ impl Stack {
         Some(id)
     }
 
-    /// Dónde está la primera conexión que un socket puede aceptar ya.
+    /// Where the first connection that a socket can accept now is.
     fn arrived(&self, listener: u64) -> Option<usize> {
         self.incoming.iter().position(|incoming| {
             incoming.listener == listener && incoming.tcp.is_open() == Ok(true)
         })
     }
 
-    /// Pone una conexión que ha llegado en un socket.
+    /// Puts a connection that has arrived into a socket.
     fn give(&mut self, at: usize, to: u64) -> Endpoint {
         let Incoming { tcp, .. } = self.incoming.remove(at);
         let (local, peer) = (tcp.local(), tcp.peer());
@@ -692,7 +692,7 @@ impl Stack {
         entry.show(peer)
     }
 
-    /// Un socket nuevo. Devuelve su número.
+    /// A new socket. Returns its number.
     fn add(&mut self, kind: Kind, family: Family, owner: u64) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -719,7 +719,7 @@ impl Stack {
         (entry.expect("el socket sigue abierto"), &mut self.link)
     }
 
-    /// ¿Se queda con ese puerto otro socket de la misma clase? Los de TCP y UDP van aparte.
+    /// Does another socket of the same kind hold that port? Those of TCP and UDP are separate.
     fn is_port_used(&self, is_udp: bool, family: Family, address: IpAddr, port: u16) -> bool {
         let meets = |other: &Entry| {
             let together = [family, other.family].contains(&Family::Both) || family == other.family;
@@ -735,7 +735,7 @@ impl Stack {
             })
     }
 
-    /// Da un puerto libre al socket si no tenía.
+    /// Gives the socket a free port if it had none.
     fn assign_port(&mut self, id: u64) -> Result<u16> {
         let entry = self.entry(id).0;
         let is_raw = matches!(
@@ -761,23 +761,23 @@ impl Stack {
     }
 }
 
-/// Lo que se ha leído de un socket.
+/// What has been read from a socket.
 pub struct Received {
     pub count: usize,
     pub from: Endpoint,
-    /// El mensaje era más largo.
+    /// The message was longer.
     pub is_cut: bool,
-    /// Lo que el socket ha pedido saber de él, como lo da `WSARecvMsg`.
+    /// What the socket has asked to know about it, as `WSARecvMsg` gives it.
     pub control: Vec<u8>,
 }
 
-/// Lo que se hace con los sockets, sin esperar: nada si todavía no se puede.
+/// What is done with the sockets, without waiting: nothing if it is not possible yet.
 impl Stack {
     fn connect(&mut self, id: u64, to: SocketAddr) -> Result<Option<()>> {
         let is_broadcast = matches!(to.ip(), IpAddr::V4(ip) if ip.is_broadcast());
         let is_nobody = to.ip().is_unspecified();
         let is_raw = match &mut self.entry(id).0.kind {
-            // Desde ahora vuelve a hablar con todos.
+            // From now on it talks to everyone again.
             Kind::Udp { peer, .. } if is_nobody => {
                 *peer = None;
                 return Ok(Some(()));
@@ -801,7 +801,7 @@ impl Stack {
                 Ok(Some(()))
             }
             Kind::Idle => {
-                // Aunque quien llama no espere, la conexión sigue adelante.
+                // Even if the caller does not wait, the connection goes ahead.
                 entry.kind = Kind::Waiting(to);
                 entry.start(link);
                 Ok(None)
@@ -904,11 +904,11 @@ impl Stack {
     }
 }
 
-/// Marca las conexiones cuyo programa ya las ha cerrado.
+/// Marks the connections whose program has already closed them.
 const ORPHAN: u64 = 1 << 63;
 
-/// Repite la operación hasta que dé un resultado, haya un error o venza el plazo
-/// (`TIMEOUT`; una conexión que no responde da `IO_TIMEOUT`).
+/// Repeats the operation until it gives a result, there is an error or the timeout expires
+/// (`TIMEOUT`; a connection that does not respond gives `IO_TIMEOUT`).
 fn wait<T>(
     thread: &UserThread,
     until: Option<u64>,
@@ -918,11 +918,11 @@ fn wait<T>(
         let seen = {
             let mut stack = STACK.lock();
             let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
-            // Quizá ya haya llegado, sin esperar al siguiente tic.
+            // It may have arrived already, without waiting for the next tick.
             stack.poll();
             let seen = ACTIVITY.load(Ordering::Relaxed);
             let outcome = attempt(stack);
-            // Lo que haya enviado puede ser para este mismo equipo.
+            // What it has sent may be for this very machine.
             stack.settle(false);
             if let Some(value) = outcome? {
                 return Ok(value);
@@ -941,13 +941,13 @@ fn wait<T>(
     }
 }
 
-/// Configuración de la red. Si aún no la hay, la espera hasta ese tic.
+/// Network configuration. If there is none yet, it waits for it until that tick.
 pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInformation> {
     wait(thread, until, |stack| {
         let config = stack.link.config;
         let nic = stack.link.nic.as_ref().ok_or(Status::NETWORK_UNREACHABLE)?;
         let long = stack.link.discovery.information();
-        // Hay redes en las que solo se reparten direcciones de IPv6.
+        // There are networks on which only IPv6 addresses are handed out.
         let is_ready = config.is_ready() || long.addresses[0].length != 0;
         Ok(is_ready.then(|| NetworkInformation {
             address: config.address.octets(),
@@ -962,9 +962,9 @@ pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInf
     })
 }
 
-/// Las conexiones TCP y los puertos UDP en uso, y de quién son.
+/// The TCP connections and the UDP ports in use, and whose they are.
 pub fn connections() -> Vec<ConnectionInformation> {
-    // Los de `MIB_TCP_STATE` cuando se espera a cualquiera y cuando aún no han contestado.
+    // Those of `MIB_TCP_STATE` when waiting for anyone and when they have not answered yet.
     const LISTENING: u32 = 2;
     const CALLING: u32 = 3;
     let stack = STACK.lock();
@@ -1012,7 +1012,7 @@ pub fn connections() -> Vec<ConnectionInformation> {
             }
         };
         found.push(one(address));
-        // Quien atiende a las dos versiones sale en las dos listas.
+        // Whoever listens on both versions appears in both lists.
         if entry.family == Family::Both && address.is_unspecified() {
             found.push(one(Ipv4Addr::UNSPECIFIED.into()));
         }
@@ -1050,7 +1050,7 @@ impl Socket {
         }
     }
 
-    /// Elige la dirección y el puerto propios; con cero, uno cualquiera.
+    /// Chooses its own address and port; with zero, any port.
     pub fn bind(&self, local: SocketAddr) -> Result {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
@@ -1088,14 +1088,14 @@ impl Socket {
         Ok(())
     }
 
-    /// Desde ahora espera conexiones, y guarda hasta `most` sin aceptar.
+    /// From now on it waits for connections, and keeps up to `most` without accepting.
     pub fn listen(&self, most: usize) -> Result {
         const LIMIT: usize = 200;
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
         let entry = stack.entry(self.id).0;
         match entry.kind {
-            // Antes hay que elegir el puerto.
+            // The port has to be chosen first.
             Kind::Idle | Kind::Listening(_) if entry.port != 0 => {
                 entry.kind = Kind::Listening(most.clamp(1, LIMIT));
                 Ok(())
@@ -1105,7 +1105,7 @@ impl Socket {
         }
     }
 
-    /// Espera una conexión. Devuelve su socket y con quién es.
+    /// Waits for a connection. Returns its socket and whom it is with.
     pub fn accept(&self, thread: &UserThread, until: Option<u64>) -> Result<(Self, Endpoint)> {
         let owner = thread.process.id;
         wait(thread, until, |stack| {
@@ -1122,13 +1122,13 @@ impl Socket {
         })
     }
 
-    /// En UDP solo fija con quién se habla. En TCP espera a que respondan; si vence
-    /// el plazo, la conexión sigue intentándose y se puede volver a esperar.
+    /// In UDP it only sets whom to talk to. In TCP it waits for an answer; if the timeout expires,
+    /// the connection keeps being attempted and it is possible to wait again.
     pub fn connect(&self, thread: &UserThread, to: SocketAddr, until: Option<u64>) -> Result {
         wait(thread, until, |stack| stack.connect(self.id, clean(to)))
     }
 
-    /// Envía al menos un byte y devuelve cuántos ha aceptado.
+    /// Sends at least one byte and returns how many it has accepted.
     pub fn send(
         &self,
         thread: &UserThread,
@@ -1140,7 +1140,8 @@ impl Socket {
         wait(thread, until, |stack| stack.send(self.id, data, to))
     }
 
-    /// Espera a que llegue algo. En UDP lo que no quepa de un mensaje se pierde, y se dice.
+    /// Waits for something to arrive. In UDP whatever does not fit of a message is lost, and this
+    /// is reported.
     pub fn receive(
         &self,
         thread: &UserThread,
@@ -1153,7 +1154,7 @@ impl Socket {
         })
     }
 
-    /// Avisa de que no se enviará nada más.
+    /// Announces that nothing else will be sent.
     pub fn finish(&self) -> Result {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
@@ -1225,8 +1226,8 @@ impl Socket {
         })
     }
 
-    /// Que uno de IPv6 valga también para IPv4, o que deje de valer. Hay que decirlo antes de
-    /// darle un puerto.
+    /// Makes an IPv6 one valid for IPv4 too, or no longer valid. It has to be said before giving it
+    /// a port.
     pub fn set_only_long(&self, only_long: bool) -> Result {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
@@ -1243,7 +1244,7 @@ impl Socket {
         Ok(())
     }
 
-    /// Recibir lo que se mande a un grupo, o dejar de hacerlo.
+    /// Receive what is sent to a group, or stop doing so.
     pub fn set_group(&self, group: IpAddr, is_member: bool) -> Result {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
@@ -1253,7 +1254,7 @@ impl Socket {
         if !is_udp || !group.is_multicast() || !entry.admits(group) {
             return Err(Status::INVALID_PARAMETER);
         }
-        // Dos veces el mismo, o dejar uno en el que no se está.
+        // The same one twice, or leaving one that has not been joined.
         let known = entry.groups.iter().position(|one| *one == group);
         match known {
             None if is_member => {
@@ -1282,7 +1283,7 @@ impl Drop for Socket {
                 stack.link.leave(group);
             }
             stack.mind_watchers();
-            // Una conexión abierta se queda hasta que acabe de despedirse.
+            // An open connection stays until it finishes saying goodbye.
             if let Kind::Tcp(tcp) = &mut entry.kind {
                 tcp.abandon(&mut stack.link);
                 if !tcp.is_over() {
@@ -1290,11 +1291,11 @@ impl Drop for Socket {
                 }
             }
         }
-        // Las que nadie ha llegado a aceptar se cortan.
+        // Those that nobody has got to accept are cut.
         for mut incoming in stack.incoming.extract_if(.., |one| one.listener == self.id) {
             incoming.tcp.reset(&mut stack.link);
         }
-        // Quien esperaba por él se entera de que ya no está.
+        // Whoever was waiting on it learns that it is gone.
         stack.settle(true);
     }
 }

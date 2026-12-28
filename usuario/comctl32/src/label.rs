@@ -1,4 +1,4 @@
-//! El cuadro de texto que sale encima de un nombre para cambiarlo, en listas y árboles.
+//! The edit box that appears over a name to change it, in lists and trees.
 
 use crate::base::{client, create, send, window_text};
 use crate::draw::{measure, measuring};
@@ -7,10 +7,10 @@ use crate::subclass::{DefSubclassProc, SetWindowSubclass};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// Lo que se hace al acabar: el texto nuevo, o nada si se ha cancelado.
+/// What is done when finishing: the new text, or nothing if it was canceled.
 pub type Finish = fn(owner: u64, text: Option<Vec<u16>>);
 
-/// Cuándo recupera el teclado la ventana: antes de avisar al programa o después.
+/// When the window gets the keyboard back: before notifying the program or after.
 #[derive(Clone, Copy, PartialEq)]
 pub enum FocusBack {
     Before,
@@ -28,15 +28,15 @@ struct Editing {
 const EM_SET_SELECTION: u32 = 0xB1;
 const EM_LIMIT: u32 = 0xC5;
 
-/// Identificador que se le pone cuando ya está acabando.
+/// Identifier it is given when it is already finishing.
 const ENDED: u64 = 0xE321;
 const IDENTIFIER: i32 = -12;
 
-/// Mensaje propio que acaba el cambio. Con 1, se queda con lo escrito.
+/// Private message that ends the edit. With 1, it keeps what was typed.
 const END: u32 = 0x8000 + 0x321;
 
-/// Crea el cuadro sobre el nombre, sin enseñarlo: el programa puede prepararlo antes, o no
-/// dejar que se cambie. `place` es el sitio del nombre en la ventana.
+/// Creates the box over the name, without showing it: the program can prepare it first, or not
+/// allow the change. `place` is the position of the name in the window.
 pub fn begin(
     owner: u64,
     place: Rect,
@@ -59,7 +59,7 @@ pub fn begin(
     });
     send(edit, wm::SET_FONT, font, 0);
     send(edit, EM_LIMIT, 259, 0);
-    // SAFETY: la función es de aquí, y el dato vive hasta que se destruye el cuadro.
+    // SAFETY: the function is ours, and the data lives until the box is destroyed.
     unsafe {
         SetWindowSubclass(edit, Some(watch), 1, Box::into_raw(editing) as u64);
         fit(edit, place, font, owner);
@@ -67,28 +67,28 @@ pub fn begin(
     edit
 }
 
-/// Enseña el cuadro, y ya se puede escribir.
+/// Shows the box, ready for typing.
 pub fn show(edit: u64) {
     send(edit, EM_SET_SELECTION, 0, u64::MAX);
-    // SAFETY: es una ventana de este hilo.
+    // SAFETY: it is a window of this thread.
     unsafe {
         ShowWindow(edit, 5);
         SetFocus(edit);
     }
 }
 
-/// Quita el cuadro sin haberlo enseñado.
+/// Removes the box without having shown it.
 pub fn discard(edit: u64) {
-    // SAFETY: es una ventana de este hilo, o ya no existe.
+    // SAFETY: it is a window of this thread, or it no longer exists.
     unsafe { DestroyWindow(edit) };
 }
 
-/// Acaba el cambio.
+/// Ends the edit.
 pub fn end(edit: u64, keep: bool) {
     send(edit, END, keep as u64, 0);
 }
 
-/// Ajusta el ancho a lo escrito, sin salirse de la ventana.
+/// Fits the width to what is typed, without going outside the window.
 fn fit(edit: u64, place: Rect, font: u64, owner: u64) {
     let text = window_text(edit);
     let width = measuring(font, |context| measure(context, &text).x) + 20;
@@ -119,7 +119,7 @@ unsafe extern "system" fn watch(
                 end(window, w == key::RETURN);
                 return 0;
             }
-            // Sin el pitido de una letra que no vale.
+            // Without the beep of an invalid character.
             wm::CHAR if w == key::RETURN || w == key::ESCAPE => return 0,
             wm::KILL_FOCUS => {
                 let result = DefSubclassProc(window, message, w, l);
@@ -130,7 +130,7 @@ unsafe extern "system" fn watch(
                 let text = (w != 0).then(|| window_text(window));
                 let (owner, finish) = ((*editing).owner, (*editing).finish);
                 let focus_back = (*editing).focus_back;
-                // Al destruirse pierde el teclado: que no vuelva a pasar por aquí.
+                // On destruction it loses the keyboard: do not come through here again.
                 crate::subclass::RemoveWindowSubclass(window, Some(watch), 1);
                 drop(Box::from_raw(editing));
                 SetWindowLongPtrW(window, IDENTIFIER, ENDED as i64);
@@ -155,7 +155,7 @@ unsafe extern "system" fn watch(
             }
             _ => {}
         }
-        // Al enterarse de lo escrito, el programa puede acabar el cambio.
+        // On learning what was typed, the program may end the edit.
         let (place, font, owner) = ((*editing).place, (*editing).font, (*editing).owner);
         let result = DefSubclassProc(window, message, w, l);
         if message == wm::CHAR || message == wm::SET_TEXT {
@@ -165,11 +165,11 @@ unsafe extern "system" fn watch(
     }
 }
 
-/// Lo que dicen los controles que hay dentro pasa al programa. Del cuadro que cambia un
-/// nombre, solo que ha recibido el teclado.
+/// What the controls inside say is passed on to the program. From the box that changes a name, only
+/// that it has received the keyboard.
 pub fn forward<T>(window: u64, editing: Option<(T, u64)>, w: u64, l: u64) -> u64 {
     const FOCUSED: u64 = 0x100;
-    // Mientras se crea todavía no se sabe cuál es.
+    // While it is being created it is not yet known which one it is.
     let is_label = w & 0xFFFF == ENDED || editing.is_some_and(|(_, edit)| edit == 0 || edit == l);
     if is_label && w >> 16 & 0xFFFF != FOCUSED {
         return 0;

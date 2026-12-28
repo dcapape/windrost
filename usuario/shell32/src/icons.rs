@@ -1,4 +1,4 @@
-//! Los iconos del explorador, dibujados aquí. Cada letra es un color, y el punto, nada.
+//! The explorer's icons, drawn here. Each letter is a color, and the dot, nothing.
 
 use crate::lazy::lazy;
 use crate::text::terminated;
@@ -221,14 +221,14 @@ const QUESTION: &[u8; SIDE * SIDE] = b"\
 .....zzzzzz.....\
 ................";
 
-/// Uno de los iconos que trae un programa, o cero.
+/// One of the icons a program brings, or zero.
 pub fn own(path: &[u16], index: i32, small: bool) -> u64 {
     own_sized(path, index, if small { 16 } else { 32 })
 }
 
 pub fn own_sized(path: &[u16], index: i32, side: i32) -> u64 {
     let (path, mut icon) = (terminated(path), 0);
-    // SAFETY: el texto acaba en nulo y se pide un solo icono.
+    // SAFETY: the text ends in a null and a single icon is requested.
     unsafe {
         PrivateExtractIconsW(
             path.as_ptr(),
@@ -244,8 +244,8 @@ pub fn own_sized(path: &[u16], index: i32, side: i32) -> u64 {
     icon
 }
 
-/// Saca varios iconos de un archivo, en los dos tamaños. Devuelve cuántos ha dado, o
-/// cuántos hay si no se pide ninguno.
+/// Gets several icons out of a file, in both sizes. Returns how many it has given, or how many
+/// there are if none is requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExtractIconExW(
     path: *const u16,
@@ -283,12 +283,12 @@ pub unsafe extern "system" fn ExtractIconW(_module: u64, path: *const u16, index
     icon
 }
 
-/// Crea el icono, de 16 píxeles o de 32. El programa lo borra con `DestroyIcon`.
+/// Creates the icon, of 16 pixels or 32. The program deletes it with `DestroyIcon`.
 pub fn create(picture: Picture, small: bool) -> u64 {
     drawn(picture, if small { 16 } else { 32 })
 }
 
-/// Lo mismo, de un tamaño que sea varias veces el del dibujo.
+/// The same, of a size that is a multiple of that of the drawing.
 pub fn drawn(picture: Picture, side: i32) -> u64 {
     let picture = match picture {
         Picture::Document => DOCUMENT,
@@ -304,8 +304,8 @@ pub fn drawn(picture: Picture, side: i32) -> u64 {
     };
     let side = side as usize;
     let scale = side / SIDE;
-    // Como en un recurso: la cabecera de un BMP que cuenta el doble de alto, los colores
-    // de abajo arriba y una máscara de un bit, que aquí no se usa.
+    // As in a resource: the header of a BMP that counts twice the height, the colors from bottom to
+    // top and a one-bit mask, which is not used here.
     let mut data: Vec<u8> = Vec::new();
     for value in [40, side as u32, side as u32 * 2, 1 | 32 << 16] {
         data.extend(value.to_le_bytes());
@@ -320,6 +320,6 @@ pub fn drawn(picture: Picture, side: i32) -> u64 {
     data.resize(data.len() + side.div_ceil(32) * 4 * side, 0);
     const VERSION: u32 = 0x3_0000;
     let (size, side) = (data.len() as u32, side as i32);
-    // SAFETY: los datos duran toda la llamada.
+    // SAFETY: the data lasts for the whole call.
     unsafe { CreateIconFromResourceEx(data.as_ptr(), size, 1, VERSION, side, side, 0) }
 }

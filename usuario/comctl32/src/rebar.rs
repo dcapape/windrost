@@ -1,6 +1,6 @@
-//! `ReBarWindow32`: bandas con un control cada una, en filas.
+//! `ReBarWindow32`: bands with one control each, in rows.
 //!
-//! Las bandas cambian de ancho con el ratón, pero no se llevan de una fila a otra.
+//! The bands change width with the mouse, but are not moved from one row to another.
 
 use crate::base::{
     Control, Header as Notice, client, contains, dispatch, give_text, nm, notify, notify_with,
@@ -92,7 +92,7 @@ mod rbn {
     pub const CHEVRON: i32 = -841;
 }
 
-/// `REBARBANDINFO`. Lo del final no está en todas las versiones.
+/// `REBARBANDINFO`. The end part is not in all versions.
 #[repr(C)]
 struct Raw {
     size: u32,
@@ -135,7 +135,7 @@ struct Band {
     header: Option<i32>,
     area: Rect,
     row: i32,
-    /// Lo que ocupa lo que va delante del control.
+    /// The space taken by what goes in front of the control.
     before: i32,
     has_grip: bool,
     has_chevron: bool,
@@ -152,12 +152,12 @@ pub struct Bands {
     tips: u64,
     target: u64,
     is_placing: bool,
-    /// La banda que se arrastra, y lo que falta del ratón a su borde.
+    /// The band being dragged, and the distance from the mouse to its edge.
     drag: Option<(usize, i32)>,
     height: i32,
 }
 
-/// Rayas entre dos bandas y entre dos filas.
+/// Lines between two bands and between two rows.
 const GAP: i32 = 4;
 const ROW_GAP: i32 = 2;
 const GRIP: i32 = 9;
@@ -171,7 +171,7 @@ fn bar<'a>(window: u64) -> Option<&'a mut Bands> {
     state::<Bands>(window)
 }
 
-/// Avisa de algo de una banda. `NMREBAR`.
+/// Notifies something about a band. `NMREBAR`.
 fn tell(window: u64, code: i32, at: usize) -> u64 {
     #[repr(C)]
     struct Told {
@@ -202,7 +202,7 @@ fn tell(window: u64, code: i32, at: usize) -> u64 {
 }
 
 impl Bands {
-    /// Mide lo que va delante de cada control y reparte las bandas en filas.
+    /// Measures what goes in front of each control and distributes the bands in rows.
     fn arrange(&mut self, window: u64) {
         let style = style_of(window);
         let has_borders = style & style::BORDERS != 0;
@@ -230,7 +230,7 @@ impl Bands {
         let mut start = 0;
         let mut y = 0;
         while start < self.bands.len() {
-            // Las que caben con su ancho mínimo.
+            // Those that fit with their minimum width.
             let mut end = start;
             let mut used = edge;
             let mut has_any = false;
@@ -257,7 +257,7 @@ impl Bands {
         let gaps = if has_borders { ROW_GAP } else { 0 };
         self.height = (y - gaps).max(0);
         if style & style::VARIABLE == 0 {
-            // Sin esa opción, todas las filas miden lo que la más alta.
+            // Without that option, all rows are as high as the highest.
             let tallest = self.rows.iter().copied().max().unwrap_or(0);
             for band in &mut self.bands {
                 let top = band.row * (tallest + gaps);
@@ -269,7 +269,7 @@ impl Bands {
         }
     }
 
-    /// Reparte el ancho de una fila. Devuelve su alto.
+    /// Distributes the width of a row. Returns its height.
     fn arrange_row(
         &mut self,
         range: core::ops::Range<usize>,
@@ -289,8 +289,8 @@ impl Bands {
         let gaps = gap * (bands.len() as i32 - 1);
         let mut free = width - edge - gaps - widths.iter().sum::<i32>();
         if free > 0 {
-            // Lo que sobra es para la última que pueda crecer. Si no puede ninguna, para la
-            // última, que siempre llega hasta el final.
+            // What is left over is for the last one that can grow. If none can, for the last one,
+            // which always reaches the end.
             let grows = bands.iter().rposition(|band| band.style & band::FIXED == 0);
             if let Some(at) = grows.or(bands.len().checked_sub(1)) {
                 widths[at] += free;
@@ -332,7 +332,7 @@ impl Bands {
     }
 }
 
-/// Recalcula las bandas, coloca sus controles y ajusta el alto de la barra.
+/// Recalculates the bands, places their controls and adjusts the height of the bar.
 fn update(window: u64) {
     let Some(found) = bar(window) else {
         return;
@@ -368,14 +368,14 @@ fn update(window: u64) {
     }
 }
 
-/// Se pone en su lado de la ventana que la contiene.
+/// It is placed on its side of the window that contains it.
 fn fit(window: u64) {
     let style = style_of(window);
     let parent = parent_of(window);
     let outside = client(parent);
     let now = place_in(window, parent);
     let height = bar(window).map_or(0, |bar| bar.height);
-    // Lo que miden sus propios bordes.
+    // The size of its own borders.
     let borders = now.height() - client(window).bottom;
     let mut area = Rect {
         bottom: now.top + height + borders,
@@ -413,7 +413,7 @@ fn place_child(window: u64, at: usize) {
         return;
     }
     if band.style & band::HIDDEN != 0 {
-        // SAFETY: es la ventana de la banda.
+        // SAFETY: it is the band's window.
         unsafe { ShowWindow(child, 0) };
         return;
     }
@@ -437,11 +437,11 @@ fn place_child(window: u64, at: usize) {
     if place_in(child, window) != told.child {
         place(child, &told.child);
     }
-    // SAFETY: es la ventana de la banda.
+    // SAFETY: it is the band's window.
     unsafe { ShowWindow(child, 8) };
 }
 
-/// Lo que mide la estructura si lleva los altos, que no están en la más antigua.
+/// The size of the structure if it has the heights, which are not in the oldest one.
 const WITH_HEIGHTS: u32 = core::mem::offset_of!(Raw, step) as u32 + 4;
 
 unsafe fn read(band: &mut Band, raw: &Raw, is_narrow: bool) {
@@ -537,12 +537,12 @@ unsafe fn give(band: &Band, raw: &mut Raw, is_narrow: bool) {
     }
 }
 
-/// Deja a una banda con un ancho, a costa de las de su fila.
+/// Leaves a band with a given width, at the expense of those in its row.
 fn set_width(window: u64, at: usize, width: i32) {
     let Some(found) = bar(window) else {
         return;
     };
-    // Los anchos de ahora pasan a ser los pedidos.
+    // The current widths become the requested ones.
     for band in &mut found.bands {
         if band.style & band::HIDDEN == 0 {
             band.width = band.area.width();
@@ -555,7 +555,7 @@ fn set_width(window: u64, at: usize, width: i32) {
     notify(window, rbn::LAYOUT_CHANGED);
 }
 
-/// Parte de una banda que hay en un punto.
+/// Part of a band at a point.
 fn hit(window: u64, x: i32, y: i32) -> (Option<usize>, u32) {
     const NOWHERE: u32 = 1;
     const CAPTION: u32 = 2;
@@ -635,7 +635,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         }
         let mut x = area.left;
         if band.has_grip {
-            // Puntos, uno sí y otro no.
+            // Dots, every other one.
             for y in (area.top + 4..area.bottom - 4).step_by(4) {
                 fill(context, &Rect::sized(x + 2, y, 2, 2), theme::BORDER);
             }
@@ -691,7 +691,7 @@ impl Control for Bands {
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { handle(window, message, w, l) }
     }
 }
@@ -711,7 +711,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             }
             wm::SET_UNICODE => core::mem::replace(&mut found.is_wide, w != 0) as u64,
             wm::GET_UNICODE => found.is_wide as u64,
-            // Lo que dicen los controles es para el programa.
+            // What the controls say is for the program.
             wm::NOTIFY | wm::COMMAND | wm::DRAW_ITEM | wm::MEASURE_ITEM => {
                 let target = if found.target != 0 {
                     found.target
@@ -767,7 +767,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 let Some((at, from)) = found.drag else {
                     return 0;
                 };
-                // Se mueve el borde con la de su izquierda.
+                // The edge with the one on its left moves.
                 let row = found.bands[at].row;
                 let before = found.bands[..at]
                     .iter()
@@ -827,7 +827,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                     return 0;
                 }
                 tell(window, rbn::DELETING, at);
-                // El programa puede haber quitado bandas al enterarse.
+                // The program may have removed bands on being notified.
                 let Some(found) = bar(window).filter(|bar| at < bar.bands.len()) else {
                     return 0;
                 };

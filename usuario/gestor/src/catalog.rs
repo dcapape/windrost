@@ -1,4 +1,4 @@
-//! El catálogo: qué apps hay, de dónde salen y qué archivo baja cada una.
+//! The catalog: which apps there are, where they come from and which file each one downloads.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -9,39 +9,39 @@ const TEXT: &str = include_str!("../catalog.txt");
 pub struct App {
     pub id: &'static str,
     pub group: &'static str,
-    /// `dueño/proyecto` en GitHub.
+    /// `owner/project` on GitHub.
     pub repository: &'static str,
-    /// Ejecutable principal, o por qué no se puede instalar.
+    /// Main executable, or why it cannot be installed.
     pub program: Result<&'static str, &'static str>,
-    /// Si es una biblioteca y no un programa, el nombre con el que la buscan los demás. Detrás
-    /// pueden ir otras que la acompañan (ver `libraries`).
+    /// If it is a library and not a program, the name the others look for it by. Others that go
+    /// with it may follow (see `libraries`).
     pub library: Option<&'static str>,
-    /// Cómo se llama el programa en lo que se baja, si no es como `program`. El `*` vale por
-    /// cualquier cosa.
+    /// What the program is called in the download, if not the same as `program`. The `*` stands for
+    /// anything.
     pub published: Option<&'static str>,
-    /// Si su autor no pone los archivos en GitHub, dónde están.
+    /// If its author does not put the files on GitHub, where they are.
     pub elsewhere: Option<Elsewhere>,
-    /// Trozos del nombre del archivo que hay que bajar; vacío si no hay dudas.
+    /// Pieces of the name of the file to download; empty if there is no doubt.
     pub asset: &'static str,
     pub license: &'static str,
     pub purpose: &'static str,
 }
 
-/// Un programa que se baja de la web de su autor. La dirección y el SHA-256 los da la ficha que
-/// Microsoft revisa y publica en el repositorio de winget.
+/// A program downloaded from its author's website. The address and the SHA-256 come from the
+/// manifest that Microsoft reviews and publishes in the winget repository.
 #[derive(Clone, Copy)]
 pub struct Elsewhere {
-    /// Su nombre en winget.
+    /// Its name in winget.
     pub package: &'static str,
-    /// El dominio del autor: no se baja de ningún otro.
+    /// The author's domain: nothing is downloaded from any other.
     pub domain: &'static str,
 }
 
 impl App {
-    /// Si una ruta de lo que se baja es la del programa. Puede llevar delante más carpetas.
+    /// Whether a path in the download is that of the program. It may have more folders in front.
     pub fn is_main(&self, path: &str) -> bool {
         let wanted = self.published.or(self.program.ok()).unwrap_or_default();
-        // Puede llevar delante su carpeta, si hay varios que se llaman igual.
+        // It may have its folder in front, if there are several with the same name.
         let wanted = wanted.replace('/', "\\").to_ascii_lowercase();
         let path = path.to_ascii_lowercase();
         match wanted.split_once('*') {
@@ -57,17 +57,17 @@ impl App {
         }
     }
 
-    /// Si no publica versiones y lo que se baja es un archivo de su código.
+    /// Whether it publishes no releases and what is downloaded is a file from its code.
     pub fn is_source(&self) -> bool {
         self.asset.contains('/')
     }
 
-    /// Si es una letra, que se convierte al instalarla (ver `icons.rs`).
+    /// Whether it is a font, which is converted when installed (see `icons.rs`).
     pub fn is_font(&self) -> bool {
         self.program.is_ok_and(|program| program.ends_with(".ttf"))
     }
 
-    /// Los nombres con los que se buscan sus DLL: la principal y las que están a su lado.
+    /// The names its DLLs are looked for by: the main one and those next to it.
     pub fn libraries(&self) -> impl Iterator<Item = &'static str> {
         self.library.unwrap_or_default().split_whitespace()
     }
@@ -115,7 +115,7 @@ pub fn apps() -> impl Iterator<Item = App> {
     })
 }
 
-/// Busca una app por su nombre o por el de su programa.
+/// Finds an app by its name or by that of its program.
 pub fn find(name: &str) -> Option<App> {
     let same = |other: &str| other.eq_ignore_ascii_case(name);
     apps().find(|app| same(app.id)).or_else(|| {
@@ -126,9 +126,9 @@ pub fn find(name: &str) -> Option<App> {
     })
 }
 
-/// De los archivos publicados, el que sirve para mi-os: Windows de 64 bits, en un
-/// `.zip`, en un `.7z` o como programa suelto, que no sea un instalador. Un `.tar.gz` hay que
-/// pedirlo: casi siempre es lo de otro sistema.
+/// Of the published files, the one that works for mi-os: 64-bit Windows, in a `.zip`, in a `.7z` or
+/// as a standalone program, which is not an installer. A `.tar.gz` has to be asked for: it is
+/// almost always the one for another system.
 pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usize> {
     const WRONG: [&str; 9] = [
         "aarch64",
@@ -163,8 +163,8 @@ pub fn choose<'a>(app: &App, names: impl Iterator<Item = &'a str>) -> Option<usi
             if !packed || !fits || has(&WRONG) {
                 return None;
             }
-            // Las de MSVC suelen llevar dentro la biblioteca de C, y piden menos DLL.
-            // Y abrir un `.7z` cuesta mucha más memoria.
+            // The MSVC ones usually have the C library inside, and ask for fewer DLLs. And opening
+            // a `.7z` takes much more memory.
             let order = seven as u32 * 2 + !name.contains("msvc") as u32;
             Some((order, name.len(), index))
         })

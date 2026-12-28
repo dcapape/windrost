@@ -1,4 +1,4 @@
-//! Qué letra usar cuando la elegida no tiene un carácter (`IDWriteFontFallback`).
+//! Which font to use when the chosen one does not have a character (`IDWriteFontFallback`).
 
 use crate::fonts::{self, Font};
 use crate::object::{Object, Table, query};
@@ -13,29 +13,29 @@ use unicode_script::UnicodeScript;
 const FALLBACK: u128 = 0xEFA008F9_F7A1_48BF_B05C_F224713CC0FF;
 const BUILDER: u128 = 0xFD882D06_8ABA_4FB8_B849_8BE8B73E14DE;
 
-/// Para estos caracteres, estas familias por orden.
+/// For these characters, these families in order.
 #[derive(Clone)]
 struct Mapping {
     ranges: Vec<[u32; 2]>,
     families: Vec<String>,
     collection: Reference,
-    /// Solo para textos en ese idioma y con esa letra, si no están vacíos.
+    /// Only for texts in that language and with that font, if they are not empty.
     locale: String,
     base: String,
-    /// Lo que hay que agrandarlas.
+    /// How much they have to be enlarged.
     scale: f32,
 }
 
-/// La letra que se quería.
+/// The font that was wanted.
 pub struct Wanted<'a> {
     pub family: &'a str,
-    /// Lo gruesa y lo ancha.
+    /// The weight and the width.
     pub weight: [u32; 2],
     pub is_italic: bool,
     pub locale: &'a str,
 }
 
-/// La que toca a un carácter, y de qué parte de la lista sale.
+/// The one a character gets, and which part of the list it comes from.
 pub struct Found {
     pub font: &'static Font,
     pub scale: f32,
@@ -52,7 +52,7 @@ static TABLE: Table<4> = Table([
     map as *const (),
 ]);
 
-/// El del sistema: cualquier carácter, con cualquiera de sus letras.
+/// The system one: any character, with any of its fonts.
 pub fn system() -> u64 {
     let mapping = Mapping {
         ranges: alloc::vec![[0, char::MAX as u32]],
@@ -72,7 +72,7 @@ pub fn system() -> u64 {
     Fallback::create(&TABLE, alloc::vec![mapping])
 }
 
-/// La primera letra que tenga ese carácter, con el estilo más parecido.
+/// The first font that has that character, with the most similar style.
 pub unsafe fn find(fallback: u64, c: u32, wanted: &Wanted) -> Option<Found> {
     let mappings = unsafe { &Fallback::at(fallback).data };
     mappings.iter().enumerate().find_map(|(at, mapping)| {
@@ -99,7 +99,7 @@ pub unsafe fn find(fallback: u64, c: u32, wanted: &Wanted) -> Option<Found> {
     })
 }
 
-/// De dónde sale la letra de un trozo del texto.
+/// Where the font of a piece of text comes from.
 #[derive(PartialEq)]
 enum From {
     Own,
@@ -107,7 +107,7 @@ enum From {
     Nowhere,
 }
 
-/// `MapCharacters`: hasta dónde llega la letra del primer carácter, y cuál es.
+/// `MapCharacters`: how far the font of the first character reaches, and which one it is.
 unsafe extern "system" fn map(
     this: u64,
     source: u64,
@@ -142,7 +142,7 @@ unsafe extern "system" fn map(
         let mut first = None;
         for c in char::decode_utf16(text) {
             let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-            // Lo que no se ve y los acentos van con lo de antes.
+            // What is not seen and accents go with what comes before.
             let follows = shape::kind(c as u32) != Kind::Glyph
                 || c.script() == unicode_script::Script::Inherited;
             if first.is_some() && follows {

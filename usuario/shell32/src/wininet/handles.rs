@@ -1,5 +1,5 @@
-//! Lo que hay detrás de un `HINTERNET`: la sesión, el servidor o la petición; y los avisos
-//! que se dan al programa.
+//! What is behind an `HINTERNET`: the session, the server or the request; and the notifications
+//! given to the program.
 
 use super::exchange::Exchange;
 use super::{Result, error};
@@ -11,10 +11,10 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-/// `INTERNET_STATUS_CALLBACK`: el objeto, lo que dio el programa, qué pasa y sus datos.
+/// `INTERNET_STATUS_CALLBACK`: the object, what the program gave, what is happening and its data.
 pub type Callback = unsafe extern "system" fn(u64, u64, u32, *const u8, u32);
 
-/// Qué pasa (`INTERNET_STATUS_*`).
+/// What is happening (`INTERNET_STATUS_*`).
 pub mod event {
     pub const SENDING_REQUEST: u32 = 30;
     pub const REQUEST_SENT: u32 = 31;
@@ -38,33 +38,33 @@ pub struct Server {
     pub user: Option<(String, String)>,
 }
 
-/// Una petición, que no empieza hasta que se manda.
+/// A request, which does not start until it is sent.
 pub struct Request {
     pub flags: u32,
-    /// Quien la hace. No está mientras la lleva un hilo.
+    /// What performs it. It is absent while a thread has it.
     exchange: Lock<Option<Exchange>>,
-    /// Trabaja otro hilo con ella.
+    /// Another thread is working with it.
     busy: AtomicBool,
 }
 
 pub struct Thing {
     pub kind: Kind,
-    /// De quién sale: el servidor de una petición, la sesión de un servidor.
+    /// What it comes from: the server of a request, the session of a server.
     pub parent: Option<Arc<Thing>>,
-    /// Se quieren las respuestas por aviso.
+    /// Responses are wanted through notifications.
     pub is_async: bool,
     pub agent: String,
     pub context: AtomicU64,
     callback: AtomicU64,
-    /// El aviso quiere los textos de un byte.
+    /// The notification wants single-byte texts.
     pub narrow_callback: AtomicBool,
-    /// Fallos de certificado que se perdonan, y en qué orden de tiempos se espera, en ms.
+    /// Certificate errors that are forgiven, and how long to wait, in ms.
     pub ignored: AtomicU32,
     pub timeouts: [AtomicU32; 3],
     closed: AtomicBool,
 }
 
-/// Cuánto se espera si no se dice: al conectar, al mandar y al recibir.
+/// How long to wait if not specified: when connecting, sending and receiving.
 const TIMEOUTS: [u32; 3] = [60_000, 30_000, 30_000];
 
 impl Thing {
@@ -101,23 +101,23 @@ impl Thing {
 
     pub fn callback(&self) -> Option<Callback> {
         let address = self.callback.load(Relaxed);
-        // SAFETY: es la que dio el programa, o ninguna.
+        // SAFETY: it is the one the program gave, or none.
         unsafe { core::mem::transmute(address) }
     }
 
-    /// Devuelve la que había.
+    /// Returns the previous one.
     pub fn set_callback(&self, callback: u64, narrow: bool) -> u64 {
         self.narrow_callback.store(narrow, Relaxed);
         self.callback.swap(callback, Relaxed)
     }
 
-    /// Avisa al programa, si quiere y ha dicho con qué dato.
+    /// Notifies the program, if it wants it and has said with which value.
     pub fn notify(&self, handle: u64, what: u32, data: &[u8]) {
         let context = self.context.load(Relaxed);
         if let Some(callback) = self.callback()
             && context != 0
         {
-            // SAFETY: los datos duran lo que la llamada.
+            // SAFETY: the data lasts as long as the call.
             unsafe { callback(handle, context, what, data.as_ptr(), data.len() as u32) };
         }
     }
@@ -135,8 +135,8 @@ impl Thing {
 }
 
 impl Request {
-    /// Trabaja con ella. Sin cerrojo, porque puede tardar y avisar al programa, que a su vez
-    /// puede preguntar algo.
+    /// Works with it. Without a lock, because it may take long and notify the program, which in
+    /// turn may ask for something.
     pub fn with<T>(&self, work: impl FnOnce(&mut Exchange) -> Result<T>) -> Result<T> {
         let taken = self.exchange.lock().take();
         let mut exchange = taken.ok_or(error::INCORRECT_HANDLE_STATE)?;
@@ -173,7 +173,7 @@ pub fn find(handle: u64) -> Result<Arc<Thing>> {
     found.ok_or(INVALID_HANDLE)
 }
 
-/// Y todo lo que haya salido de ella.
+/// And everything that has come from it.
 pub fn close(handle: u64) -> Result {
     let thing = find(handle)?;
     let children: Vec<u64> = {
@@ -186,7 +186,7 @@ pub fn close(handle: u64) -> Result {
         found.map(|(&handle, _)| handle).collect()
     };
     for child in children {
-        // Puede haberlo cerrado ya otro hilo.
+        // Another thread may have closed it already.
         _ = close(child);
     }
     thing.closed.store(true, Relaxed);
@@ -225,7 +225,7 @@ struct Task {
 }
 
 unsafe extern "system" fn work(argument: u64) -> u32 {
-    // SAFETY: lo ha dejado `run`.
+    // SAFETY: it was left by `run`.
     let task = unsafe { Box::from_raw(argument as *mut Task) };
     let result = (task.work)();
     if let Ok(request) = task.thing.request() {
@@ -240,8 +240,8 @@ unsafe extern "system" fn work(argument: u64) -> u32 {
     0
 }
 
-/// Hace un trabajo largo. Si se quiere por aviso, en otro hilo: entonces da el error de que
-/// está en marcha.
+/// Does a long job. If notifications are wanted, on another thread: it then returns the error
+/// saying that it is in progress.
 pub fn run(
     handle: u64,
     thing: &Arc<Thing>,
@@ -263,7 +263,7 @@ pub fn run(
         thing: thing.clone(),
         work: Box::new(job),
     }));
-    // SAFETY: la tarea es del hilo nuevo, si se ha creado.
+    // SAFETY: the task belongs to the new thread, if it was created.
     unsafe {
         let thread = CreateThread(0, 0, work, task as u64, 0, core::ptr::null_mut());
         if thread == 0 {

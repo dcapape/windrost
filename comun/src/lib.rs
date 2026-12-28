@@ -1,8 +1,8 @@
-//! Lo que comparten el núcleo, las DLL del sistema y los programas de prueba.
+//! What the kernel, the system DLLs and the test programs share.
 
 #![no_std]
 
-// El núcleo usa las de su propio destino.
+// The kernel uses the ones from its own target.
 #[cfg(windows)]
 pub mod crt;
 pub mod date;

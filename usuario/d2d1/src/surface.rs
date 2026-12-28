@@ -1,5 +1,5 @@
-//! Las superficies de Direct3D (`IDXGISurface`). Los píxeles se guardan en la memoria, como los
-//! de las demás imágenes: se traen antes de usarlas y se llevan al acabar de dibujar.
+//! Direct3D surfaces (`IDXGISurface`). The pixels are kept in memory, like those of the other
+//! images: they are brought before using them and taken back when drawing ends.
 
 use crate::bitmap;
 use crate::object::method;
@@ -43,7 +43,7 @@ pub struct Texture {
     pub surface: Owned,
     texture: Owned,
     device: Owned,
-    /// El contexto inmediato, por donde pasan las copias.
+    /// The immediate context, which the copies go through.
     context: Owned,
     description: Description,
 }
@@ -58,7 +58,7 @@ type Update = unsafe extern "system" fn(u64, u64, u32, u64, *const u8, u32, u32)
 
 impl Texture {
     pub unsafe fn new(surface: u64) -> Option<Self> {
-        // SAFETY: lo garantiza quien llama; los demás objetos los da Direct3D.
+        // SAFETY: the caller guarantees it; the other objects come from Direct3D.
         unsafe {
             let texture = ask(surface, TEXTURE)?;
             let mut description = Description::default();
@@ -85,16 +85,16 @@ impl Texture {
         self.description.kind
     }
 
-    /// `D2D1_BITMAP_OPTIONS`, según para qué la hizo el programa.
+    /// `D2D1_BITMAP_OPTIONS`, depending on what the program made it for.
     pub fn options(&self) -> u32 {
         let has = |flag: u32| self.description.binding & flag != 0;
         let target = if has(TARGET) { bitmap::TARGET } else { 0 };
         let hidden = if has(SHADER) { 0 } else { bitmap::CANNOT_DRAW };
-        // Una que no vale para nada solo se puede copiar.
+        // One that is good for nothing can only be copied.
         if target == 0 { 0 } else { target | hidden }
     }
 
-    /// Trae los píxeles.
+    /// Brings the pixels.
     pub fn pull(&self, pixels: &mut Pixmap, format: Format) -> Option<()> {
         const READ: u32 = 1;
         const STAGING: u32 = 3;
@@ -106,7 +106,7 @@ impl Texture {
             others: 0,
             ..self.description
         };
-        // SAFETY: son objetos de Direct3D vivos, y los píxeles se leen mientras están a mano.
+        // SAFETY: they are live Direct3D objects, and the pixels are read while they are at hand.
         unsafe {
             let (mut copy, context) = (0, self.context.0);
             let create = method::<Create>(self.device.0, 5);
@@ -130,11 +130,11 @@ impl Texture {
         Some(())
     }
 
-    /// Lleva los píxeles.
+    /// Takes the pixels back.
     pub fn push(&self, pixels: &Pixmap, format: Format) {
         let (data, pitch): (Vec<u8>, u32) = bitmap::stored(pixels, self.size(), format);
         let context = self.context.0;
-        // SAFETY: los píxeles son de ese tamaño y duran toda la llamada.
+        // SAFETY: the pixels are of that size and last for the whole call.
         unsafe {
             let update = method::<Update>(context, 48);
             update(context, self.texture.0, 0, 0, data.as_ptr(), pitch, 0);

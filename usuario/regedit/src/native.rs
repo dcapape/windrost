@@ -1,4 +1,4 @@
-//! Lo que se usa de Windows para las ventanas, con tipos de Rust.
+//! What is used from Windows for the windows, with Rust types.
 
 use ordenes::registry::{until_null, wide};
 use std::ptr::{null, null_mut};
@@ -262,13 +262,13 @@ pub mod ws {
     pub const BORDER: u32 = 0x0080_0000;
 }
 
-/// Una ventana o un control. Cero si no hay.
+/// A window or a control. Zero if there is none.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct Window(pub usize);
 
-// SAFETY de este bloque: los punteros son válidos durante cada llamada, y un número de ventana
-// que ya no vale solo hace que la función falle.
+// SAFETY of this block: the pointers are valid during each call, and a window number that is no
+// longer valid only makes the function fail.
 impl Window {
     pub fn create(
         class: &str,
@@ -303,7 +303,7 @@ impl Window {
         unsafe { SendMessageW(self.0, message, w, l) }
     }
 
-    /// Manda una estructura, que el control puede rellenar.
+    /// Sends a structure, which the control may fill in.
     pub fn send_with<T>(self, message: u32, w: usize, data: &mut T) -> isize {
         self.send(message, w, &raw mut *data as isize)
     }
@@ -345,7 +345,7 @@ impl Window {
         unsafe { InvalidateRect(self.0, null(), 1) };
     }
 
-    /// Hace muchos cambios en un control sin dibujar cada uno.
+    /// Makes many changes in a control without drawing each one.
     pub fn quietly<T>(self, change: impl FnOnce() -> T) -> T {
         self.send(wm::SET_REDRAW, 0, 0);
         let result = change();
@@ -386,12 +386,12 @@ impl Window {
         (found != 0).then_some(Self(found))
     }
 
-    /// Un control de un diálogo.
+    /// A control of a dialog.
     pub fn item(self, id: u16) -> Self {
         Self(unsafe { GetDlgItem(self.0, id.into()) })
     }
 
-    /// Dónde está el ratón, desde la esquina de la ventana.
+    /// Where the mouse is, from the corner of the window.
     pub fn mouse(self) -> Point {
         let mut point = mouse();
         unsafe { ScreenToClient(self.0, &mut point) };
@@ -424,7 +424,7 @@ impl Window {
         self.message(text, YES_NO | WARNING) == YES
     }
 
-    /// Pide un archivo `.reg` para abrirlo o para guardarlo.
+    /// Asks for a `.reg` file to open it or to save it.
     pub fn ask_file(self, title: &str, save: bool) -> Option<String> {
         const MUST_EXIST: u32 = 0x1000 | 0x800;
         const ASK_OVERWRITE: u32 = 0x2 | 0x800;
@@ -473,7 +473,7 @@ impl Window {
         const MOVEABLE: u32 = 2;
         const UNICODE: u32 = 13;
         let text = wide(text);
-        // SAFETY: el bloque tiene el tamaño del texto, y pasa a ser del portapapeles.
+        // SAFETY: the block has the size of the text, and becomes the clipboard's.
         unsafe {
             if OpenClipboard(self.0) == 0 {
                 return;
@@ -491,11 +491,11 @@ impl Window {
     }
 }
 
-// --- Ratón, teclado y mensajes ---
+// --- Mouse, keyboard and messages ---
 
 pub fn mouse() -> Point {
     let mut point = Point::default();
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetCursorPos(&mut point) };
     point
 }
@@ -512,7 +512,7 @@ pub mod cursor {
 }
 
 pub fn set_cursor(name: usize) {
-    // SAFETY: el nombre es el número de uno de los de Windows.
+    // SAFETY: the name is the number of one of the Windows ones.
     unsafe { SetCursor(LoadCursorW(0, name)) };
 }
 
@@ -521,10 +521,10 @@ pub fn is_pressed(key: i32) -> bool {
     unsafe { GetKeyState(key) < 0 }
 }
 
-/// Atiende los mensajes hasta que se cierre el programa. `filter` puede quedarse con alguno.
+/// Handles the messages until the program is closed. `filter` can keep some.
 pub fn run_messages(filter: impl Fn(&Message) -> bool) {
     let mut message = Message::default();
-    // SAFETY: el puntero es válido durante las llamadas.
+    // SAFETY: the pointer is valid during the calls.
     unsafe {
         while GetMessageW(&mut message, 0, 0, 0) > 0 {
             if !filter(&message) {
@@ -540,30 +540,30 @@ pub fn quit() {
     unsafe { PostQuitMessage(0) };
 }
 
-/// Lo que mide la pantalla, sin la barra de tareas.
+/// The size of the screen, without the taskbar.
 pub fn work_area() -> (i32, i32) {
     const GET_WORK_AREA: u32 = 0x30;
     let mut area = Rect::default();
-    // SAFETY: es la estructura que pide.
+    // SAFETY: it is the structure it asks for.
     unsafe { SystemParametersInfoW(GET_WORK_AREA, 0, &mut area, 0) };
     (area.right - area.left, area.bottom - area.top)
 }
 
 // --- Dibujo ---
 
-/// Colores de Windows para `fill`.
+/// Windows colors for `fill`.
 pub const FACE: i32 = 15;
 pub const WHITE: i32 = 5;
 
 pub fn fill(context: usize, area: Rect, color: i32) {
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { FillRect(context, &area, GetSysColorBrush(color)) };
 }
 
 pub fn font(name: &str, height: i32) -> usize {
     const CLEAR_TYPE: u32 = 5;
     let name = wide(name);
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe {
         CreateFontW(
             -height,
@@ -585,30 +585,30 @@ pub fn font(name: &str, height: i32) -> usize {
 }
 
 pub fn delete_font(font: usize) {
-    // SAFETY: no lleva punteros, y ya no la usa ningún control.
+    // SAFETY: it carries no pointers, and no control uses it any more.
     unsafe { DeleteObject(font) };
 }
 
 pub fn start_controls() {
     const LISTS: u32 = 1;
     const TREES: u32 = 2;
-    // SAFETY: es la estructura que pide.
+    // SAFETY: it is the structure it asks for.
     unsafe { InitCommonControlsEx(&[8, LISTS | TREES]) };
 }
 
-/// Lista de imágenes de `side` puntos de lado. Los colores son `AARRGGBB`.
+/// List of images of `side` pixels per side. The colors are `AARRGGBB`.
 pub fn images(side: usize, all: &[Vec<u32>]) -> usize {
     const COLOR_32: u32 = 0x20;
     let header = BitmapHeader {
         size: size_of::<BitmapHeader>() as u32,
         width: side as i32,
-        // Negativa: empieza por arriba.
+        // Negative: it starts at the top.
         height: -(side as i32),
         planes: 1,
         depth: 32,
         rest: [0; 6],
     };
-    // SAFETY: el mapa de bits tiene sitio para todos los puntos, y la lista guarda una copia.
+    // SAFETY: the bitmap has room for all the pixels, and the list keeps a copy.
     unsafe {
         let list = ImageList_Create(side as i32, side as i32, COLOR_32, all.len() as i32, 1);
         for image in all {
@@ -630,11 +630,11 @@ pub fn icon(images: usize, index: i32) -> usize {
     unsafe { ImageList_GetIcon(images, index, 0) }
 }
 
-// --- Menús ---
+// --- Menus ---
 
-/// Lo que puede haber en un menú.
+/// What there can be in a menu.
 pub enum Entry {
-    /// Con su número. El atajo va detrás de un tabulador.
+    /// With its number. The shortcut goes after a tab.
     Command(&'static str, u16),
     Line,
     Menu(&'static str, &'static [Entry]),
@@ -647,26 +647,27 @@ fn fill_menu(menu: usize, entries: &[Entry]) -> usize {
         let (flags, id, text) = match entry {
             Entry::Command(text, id) => (0, *id as usize, *text),
             Entry::Line => (SEPARATOR, 0, ""),
-            // SAFETY: no lleva punteros. El menú pasa a ser del que lo contiene.
+            // SAFETY: it carries no pointers. The menu becomes the property of the one that
+            // contains it.
             Entry::Menu(text, inside) => unsafe {
                 (POPUP, fill_menu(CreatePopupMenu(), inside), *text)
             },
         };
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         unsafe { AppendMenuW(menu, flags, id, wide(text).as_ptr()) };
     }
     menu
 }
 
-/// El menú de una ventana.
+/// The menu of a window.
 pub fn menu_bar(entries: &[Entry]) -> usize {
     // SAFETY: no lleva punteros.
     fill_menu(unsafe { CreateMenu() }, entries)
 }
 
-/// Abre un menú y manda a la ventana lo que se elija. `bold` es la orden del doble clic.
+/// Opens a menu and sends the window whatever is chosen. `bold` is the command of the double click.
 pub fn pop_up(window: Window, entries: &[Entry], at: Point, bold: Option<u16>) {
-    // SAFETY: el menú es de aquí.
+    // SAFETY: the menu is from here.
     unsafe {
         let menu = fill_menu(CreatePopupMenu(), entries);
         if let Some(bold) = bold {

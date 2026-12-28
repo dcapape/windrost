@@ -1,9 +1,9 @@
-//! Los procesadores: lo que cada uno tiene de suyo, cómo se ponen en marcha los que no
-//! arrancan el sistema y cómo se avisan entre ellos.
+//! The processors: what each one has of its own, how those that do not boot the system are started
+//! and how they notify each other.
 //!
-//! Dentro del núcleo, GS señala los datos del procesador en el que se está. En modo
-//! usuario señala el bloque de entorno del hilo, y `swapgs` los intercambia en cada
-//! entrada y salida (ver `interrupts.rs`).
+//! Inside the kernel, GS points to the data of the current processor. In user mode it points to the
+//! thread's environment block, and `swapgs` swaps them on each entry and exit (see
+//! `interrupts.rs`).
 
 use super::gdt::{self, Segments};
 use super::{apic, cpu, interrupts, syscall};
@@ -19,29 +19,29 @@ use core::ops::Range;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence};
 
-/// Los que caben en una máscara de afinidad.
+/// Those that fit in an affinity mask.
 pub const MAX: usize = 64;
 
-/// Lo propio de un procesador.
+/// What belongs to one processor.
 #[repr(C)]
 pub struct Processor {
-    // El ensamblador usa los tres primeros campos.
-    /// Su propia dirección: así se llega a él con una lectura.
+    // The assembly uses the first three fields.
+    /// Its own address: this way it is reached with one read.
     this: AtomicPtr<Processor>,
-    /// Pila del núcleo del hilo que está en marcha.
+    /// Kernel stack of the running thread.
     kernel_stack: AtomicU64,
-    /// Donde `syscall` deja la pila del programa mientras cambia a la del núcleo.
+    /// Where `syscall` leaves the program's stack while switching to the kernel's.
     user_stack: AtomicU64,
     index: usize,
     apic_id: AtomicU32,
-    /// Tabla de páginas que tiene activa.
+    /// Page table it has active.
     root: AtomicU64,
-    /// Cuántas veces le han pedido que olvide las traducciones guardadas, y hasta cuál ha
-    /// cumplido.
+    /// How many times it has been asked to forget the cached translations, and up to which it has
+    /// complied.
     flushes_wanted: AtomicU64,
     flushes_done: AtomicU64,
     segments: UnsafeCell<Segments>,
-    /// El de su hilo, para los mensajes de error.
+    /// That of its thread, for error messages.
     thread_name: UnsafeCell<&'static str>,
 }
 
@@ -49,16 +49,16 @@ pub struct Processor {
 pub const KERNEL_STACK: usize = 8;
 pub const USER_STACK: usize = 16;
 
-// SAFETY: lo que ven los demás son atómicos; lo otro solo lo toca el suyo.
+// SAFETY: what the others see are atomics; the rest is only touched by its own processor.
 unsafe impl Sync for Processor {}
 
 static FIRST: Processor = Processor::new(0);
 static OTHERS: [AtomicPtr<Processor>; MAX] = [const { AtomicPtr::new(ptr::null_mut()) }; MAX];
-/// Los que están en marcha son los primeros `COUNT`.
+/// The running ones are the first `COUNT`.
 static COUNT: AtomicUsize = AtomicUsize::new(1);
-/// El que se está poniendo en marcha, o cero.
+/// The one being started, or zero.
 static STARTING: AtomicUsize = AtomicUsize::new(0);
-/// Los que se han detenido por un error del núcleo.
+/// Those that have stopped because of a kernel error.
 static HALTED: AtomicUsize = AtomicUsize::new(0);
 
 impl Processor {
@@ -77,69 +77,69 @@ impl Processor {
         }
     }
 
-    /// Lo asocia al procesador que ejecuta esto, y le pone sus segmentos. `stacks` son las
-    /// de las excepciones que pueden llegar con la pila rota.
+    /// Associates it with the processor running this, and sets its segments. `stacks` are those of
+    /// the exceptions that can arrive with a broken stack.
     ///
     /// # Safety
-    /// Una sola vez para cada uno, y con las interrupciones desactivadas.
+    /// Only once for each one, and with interrupts disabled.
     unsafe fn adopt(&'static self, stacks: [u64; 3]) {
         let address = &raw const *self;
         self.this.store(address.cast_mut(), Ordering::Relaxed);
         self.root.store(cpu::cr3(), Ordering::Relaxed);
-        // SAFETY: lo garantiza quien llama. Cargar los segmentos borra la base de GS.
+        // SAFETY: the caller guarantees it. Loading the segments clears the GS base.
         unsafe {
             gdt::init(&mut *self.segments.get(), stacks, self.index);
             cpu::set_kernel_gs(address as u64);
         }
     }
 
-    /// Pila en la que el núcleo atenderá al hilo que va a continuar.
+    /// Stack on which the kernel will serve the thread that is about to continue.
     ///
     /// # Safety
-    /// Debe ser el procesador actual, con las interrupciones desactivadas; `top` es la
-    /// cima de la pila del hilo.
+    /// It must be the current processor, with interrupts disabled; `top` is the top of the thread's
+    /// stack.
     pub unsafe fn set_kernel_stack(&self, top: u64) {
         self.kernel_stack.store(top, Ordering::Relaxed);
-        // SAFETY: nadie más toca los segmentos de este procesador.
+        // SAFETY: nobody else touches this processor's segments.
         unsafe { (*self.segments.get()).set_kernel_stack(top) };
     }
 
-    /// Apunta cómo se llama el hilo que va a continuar.
+    /// Records the name of the thread that is about to continue.
     ///
     /// # Safety
-    /// Debe ser el procesador actual, con las interrupciones desactivadas.
+    /// It must be the current processor, with interrupts disabled.
     pub unsafe fn set_thread_name(&self, name: &'static str) {
-        // SAFETY: nadie más lo toca, y nada puede interrumpirlo.
+        // SAFETY: nobody else touches it, and nothing can interrupt it.
         unsafe { *self.thread_name.get() = name };
     }
 
-    /// Nombre de su hilo. Se sabe sin ningún cerrojo: tras un error, el del planificador
-    /// puede haberse quedado tomado por un procesador ya detenido.
+    /// Name of its thread. It is known without any lock: after an error, the scheduler's may have
+    /// been left held by a processor that has already stopped.
     ///
     /// # Safety
-    /// La misma que la de `set_thread_name`.
+    /// The same as that of `set_thread_name`.
     pub unsafe fn thread_name(&self) -> &'static str {
-        // SAFETY: nadie más lo toca, y nada puede interrumpirlo.
+        // SAFETY: nobody else touches it, and nothing can interrupt it.
         unsafe { *self.thread_name.get() }
     }
 
-    /// Cambia la tabla de páginas activa, si es otra.
+    /// Changes the active page table, if it is a different one.
     ///
     /// # Safety
-    /// Debe ser el procesador actual, con las interrupciones desactivadas, y `root` una
-    /// raíz con la mitad alta del núcleo.
+    /// It must be the current processor, with interrupts disabled, and `root` a root with the
+    /// kernel's upper half.
     pub unsafe fn set_root(&self, root: u64) {
         if self.root.load(Ordering::Relaxed) == root {
             return;
         }
-        // Primero se anuncia. Quien cambie después una entrada de esa tabla lo verá, y
-        // avisará; lo que cambiara antes ya se lee bien al cargarla.
+        // It is announced first. Whoever later changes an entry of that table will see it, and
+        // notify; whatever was changed before is already read correctly on loading it.
         self.root.store(root, Ordering::SeqCst);
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { cpu::set_cr3(root) };
     }
 
-    /// Olvida las traducciones guardadas, si alguien lo ha pedido.
+    /// Forgets the cached translations, if someone has asked for it.
     fn serve(&self) {
         let wanted = self.flushes_wanted.load(Ordering::SeqCst);
         if self.flushes_done.load(Ordering::Relaxed) != wanted {
@@ -149,29 +149,29 @@ impl Processor {
     }
 }
 
-/// Datos del procesador actual. Con las interrupciones activadas, el hilo puede estar ya
-/// en otro cuando los use.
+/// Data of the current processor. With interrupts enabled, the thread may already be on another one
+/// when it uses them.
 pub fn current() -> &'static Processor {
     let pointer: *const Processor;
-    // SAFETY: GS señala un `Processor` desde lo primero que hace cada procesador, y
-    // ninguno se libera.
+    // SAFETY: GS points to a `Processor` from the first thing each processor does, and none is
+    // freed.
     unsafe {
         asm!("mov {}, gs:[0]", out(reg) pointer, options(nostack, readonly, preserves_flags));
         &*pointer
     }
 }
 
-/// Número del procesador actual, con la misma advertencia que `current`.
+/// Number of the current processor, with the same warning as `current`.
 pub fn index() -> usize {
     current().index
 }
 
-/// Cuántos hay en marcha.
+/// How many are running.
 pub fn count() -> usize {
     COUNT.load(Ordering::Acquire)
 }
 
-/// Un bit por cada procesador en marcha.
+/// One bit for each running processor.
 pub fn all() -> u64 {
     u64::MAX >> (MAX - count())
 }
@@ -179,21 +179,21 @@ pub fn all() -> u64 {
 fn get(index: usize) -> &'static Processor {
     match index {
         0 => &FIRST,
-        // SAFETY: los que se han puesto en marcha tienen datos, que no se liberan.
+        // SAFETY: those that have been started have data, which is not freed.
         _ => unsafe { &*OTHERS[index].load(Ordering::Acquire) },
     }
 }
 
-/// Lo primero de todo: los cerrojos necesitan saber en qué procesador están.
+/// The very first thing: locks need to know which processor they are on.
 ///
 /// # Safety
-/// Una sola vez, al arrancar y con las interrupciones desactivadas.
+/// Only once, at boot and with interrupts disabled.
 pub unsafe fn init() {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { FIRST.adopt(gdt::first_stacks()) };
 }
 
-/// Pone en marcha los demás. Devuelve cuántos hay en total.
+/// Starts the others. Returns how many there are in total.
 pub fn start_others() -> usize {
     const PATIENCE_MS: u64 = 1000;
     FIRST.apic_id.store(apic::id(), Ordering::Relaxed);
@@ -207,11 +207,11 @@ pub fn start_others() -> usize {
         OTHERS[index].store(Box::into_raw(Box::new(processor)), Ordering::Release);
         STARTING.store(index, Ordering::Release);
         info.start(enter);
-        // De uno en uno, para que los números salgan seguidos.
+        // One at a time, so that the numbers come out consecutive.
         let limit = scheduler::deadline(PATIENCE_MS);
         while count() == index {
             let late = scheduler::ticks() >= limit;
-            // Quien cambia `STARTING` decide: después ya no puede unirse.
+            // Whoever changes `STARTING` decides: afterwards it can no longer join.
             if late
                 && STARTING
                     .compare_exchange(index, 0, Ordering::AcqRel, Ordering::Relaxed)
@@ -225,8 +225,7 @@ pub fn start_others() -> usize {
     count()
 }
 
-/// Donde empieza cada uno de los demás, en una pila que le da Limine y con las
-/// interrupciones desactivadas.
+/// Where each of the others begins, on a stack given by Limine and with interrupts disabled.
 unsafe extern "C" fn enter(_info: *const ProcessorInfo) -> ! {
     let index = STARTING.load(Ordering::Acquire);
     if index == 0
@@ -237,16 +236,16 @@ unsafe extern "C" fn enter(_info: *const ProcessorInfo) -> ! {
         cpu::halt(); // ha llegado tarde
     }
     let processor = get(index);
-    // SAFETY: es el orden del arranque, y cada procesador pasa por aquí una vez.
+    // SAFETY: it is the boot order, and each processor passes through here once.
     unsafe {
-        // La tabla de Limine no lleva las pilas: primero la del núcleo.
+        // Limine's table does not include the stacks: first the kernel's.
         cpu::set_cr3(paging::kernel_root());
         processor.adopt([0; 3]);
         interrupts::load();
         syscall::init();
     }
     let stacks = [(); 3].map(|_| KernelStack::new().expect("sin memoria para las pilas"));
-    // SAFETY: nadie más toca estos segmentos. Las pilas no se liberan nunca.
+    // SAFETY: nobody else touches these segments. The stacks are never freed.
     unsafe {
         (*processor.segments.get()).set_stacks(stacks.each_ref().map(KernelStack::top));
     }
@@ -254,26 +253,26 @@ unsafe extern "C" fn enter(_info: *const ProcessorInfo) -> ! {
     apic::start_timer();
     scheduler::add_processor();
     COUNT.store(index + 1, Ordering::Release);
-    // Hasta ahora nadie le avisaba de los cambios en las tablas.
+    // Until now nobody notified it of changes in the tables.
     fence(Ordering::SeqCst);
     cpu::flush_all();
     scheduler::idle()
 }
 
-/// Hace que otro procesador vuelva a elegir hilo.
+/// Makes another processor choose a thread again.
 pub fn notify(index: usize) {
     apic::send(get(index).apic_id.load(Ordering::Relaxed), interrupts::WAKE);
 }
 
-/// Hace que ningún procesador recuerde cómo estaban unas páginas de esa tabla. Hay que
-/// llamarlo después de cambiarlas y antes de dar otro uso a la memoria que tenían.
+/// Makes no processor remember how some pages of that table were. It must be called after changing
+/// them and before giving another use to the memory they had.
 pub fn forget(root: u64, pages: Range<u64>) {
-    /// Con más, sale a cuenta olvidarlo todo.
+    /// With more, it pays to forget everything.
     const FEW: u64 = 32;
     let interrupts = cpu::interrupts_enabled();
     cpu::disable_interrupts();
     let this = current();
-    // Las direcciones del núcleo son las mismas en todas las tablas.
+    // Kernel addresses are the same in all the tables.
     let of_kernel = pages.start >> 63 != 0;
     let concerns = |other: &Processor| of_kernel || other.root.load(Ordering::SeqCst) == root;
     if concerns(this) {
@@ -283,7 +282,7 @@ pub fn forget(root: u64, pages: Range<u64>) {
             cpu::flush_all();
         }
     }
-    // El cambio debe verse antes de mirar qué tabla usa cada uno (ver `set_root`).
+    // The change must be visible before looking at which table each one uses (see `set_root`).
     fence(Ordering::SeqCst);
     let mut tickets = [0; MAX];
     let others = (0..count()).filter(|&index| index != this.index);
@@ -297,9 +296,9 @@ pub fn forget(root: u64, pages: Range<u64>) {
     for index in others {
         while get(index).flushes_done.load(Ordering::Acquire) < tickets[index] {
             if console::panicking() {
-                break; // puede estar ya detenido
+                break; // it may already be stopped
             }
-            // El otro puede estar esperando lo mismo de este.
+            // The other may be waiting for the same thing from this one.
             this.serve();
             spin_loop();
         }
@@ -310,20 +309,21 @@ pub fn forget(root: u64, pages: Range<u64>) {
     }
 }
 
-/// Atiende lo que hayan pedido los demás. Lo llaman la interrupción y quien espere algo
-/// con las interrupciones desactivadas.
+/// Serves what the others have asked for. It is called by the interrupt and by whoever waits for
+/// something with interrupts disabled.
 pub fn serve() {
     current().serve();
 }
 
-/// Detiene a los demás para siempre, estén como estén, y espera a que lo hagan.
+/// Stops the others forever, whatever state they are in, and waits for them to do so.
 pub fn halt_others() {
     let this = index();
     let others = (0..count()).filter(|&index| index != this);
     for index in others.clone() {
         apic::send_nmi(get(index).apic_id.load(Ordering::Relaxed));
     }
-    // Aquí ya no hay reloj. Con esto sobra, y si alguno no contesta se sigue igual.
+    // There is no clock here any more. This is more than enough, and if one does not answer it
+    // carries on anyway.
     for _ in 0..100_000_000 {
         if HALTED.load(Ordering::Acquire) >= others.clone().count() {
             break;
@@ -332,7 +332,7 @@ pub fn halt_others() {
     }
 }
 
-/// Lo que hace cada uno cuando se le detiene.
+/// What each one does when it is stopped.
 pub fn halt() -> ! {
     HALTED.fetch_add(1, Ordering::Release);
     cpu::halt()

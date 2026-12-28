@@ -1,6 +1,6 @@
-//! Los demás procesos: cuáles hay, cuánto gastan y qué tienen cargado. Reúne las
-//! instantáneas de `tlhelp32` y la biblioteca `psapi`, cuyas funciones están también
-//! aquí en Windows con el prefijo `K32`.
+//! The other processes: which ones there are, how much they use and what they have loaded. Gathers
+//! the snapshots of `tlhelp32` and the `psapi` library, whose functions are also here in Windows
+//! with the `K32` prefix.
 
 use crate::leftover::*;
 use crate::native::*;
@@ -22,48 +22,48 @@ use core::{ptr, slice};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-// --- Preguntas al núcleo ---
+// --- Queries to the kernel ---
 
-/// Repite una pregunta con más sitio hasta que quepa la respuesta. Se guarda en enteros
-/// de ocho bytes para que esté alineada, y los punteros de dentro señalan ahí mismo.
+/// Repeats a query with more room until the answer fits. It is stored in eight-byte integers so
+/// that it is aligned, and the pointers inside point right there.
 fn ask(mut question: impl FnMut(*mut u8, u32, *mut u32) -> Status) -> Result<Vec<u64>> {
     let mut needed = 1024;
     loop {
         let mut answer = alloc::vec![0u64; needed as usize / 8 + 1];
         let size = answer.len() as u32 * 8;
         match question(answer.as_mut_ptr().cast(), size, &mut needed) {
-            // Entre una pregunta y otra puede haber más procesos.
+            // There may be more processes between one query and the next.
             Status::INFO_LENGTH_MISMATCH if needed > size => needed += needed / 4,
             status => return status.ok().map(|_| answer),
         }
     }
 }
 
-/// Pregunta al sistema algo de tamaño fijo.
+/// Asks the system for something of fixed size.
 pub fn ask_system<T: Copy>(class: u32) -> Result<T> {
     let mut answer = core::mem::MaybeUninit::<T>::zeroed();
     let (buffer, size) = (answer.as_mut_ptr().cast(), size_of::<T>() as u32);
-    // SAFETY: el tamaño es el de la estructura, que solo tiene enteros.
+    // SAFETY: the size is that of the structure, which only has integers.
     unsafe {
         NtQuerySystemInformation(class, buffer, size, ptr::null_mut()).ok()?;
         Ok(answer.assume_init())
     }
 }
 
-/// Pregunta algo de tamaño fijo sobre un proceso.
+/// Asks for something of fixed size about a process.
 pub fn ask_process<T: Copy + Default>(process: u64, class: u32) -> Result<T> {
     let mut answer = T::default();
     let (buffer, size) = ((&raw mut answer).cast(), size_of::<T>() as u32);
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { NtQueryInformationProcess(process, class, buffer, size, ptr::null_mut()) }.ok()?;
     Ok(answer)
 }
 
-/// En qué ha gastado su tiempo cada procesador.
+/// What each processor has spent its time on.
 pub fn processor_times() -> Result<Vec<ProcessorPerformanceInformation>> {
     let mut size = 0;
     let answer = ask(|buffer, room, needed| {
-        // SAFETY: `ask` da un búfer de ese tamaño.
+        // SAFETY: `ask` gives a buffer of that size.
         let class = system::PROCESSOR_PERFORMANCE;
         let status = unsafe { NtQuerySystemInformation(class, buffer, room, needed) };
         // SAFETY: igual.
@@ -71,11 +71,11 @@ pub fn processor_times() -> Result<Vec<ProcessorPerformanceInformation>> {
         status
     })?;
     let count = size / size_of::<ProcessorPerformanceInformation>();
-    // SAFETY: el núcleo ha escrito esas estructuras, que solo tienen enteros.
+    // SAFETY: the kernel has written those structures, which only have integers.
     Ok(unsafe { slice::from_raw_parts(answer.as_ptr().cast(), count) }.to_vec())
 }
 
-/// El de todos juntos.
+/// That of all of them together.
 pub fn total_times(all: &[ProcessorPerformanceInformation]) -> ProcessorPerformanceInformation {
     let mut total = all[0];
     for one in &all[1..] {
@@ -108,13 +108,13 @@ impl Process {
 
 pub fn all() -> Result<Vec<Process>> {
     let answer = ask(|buffer, size, needed| {
-        // SAFETY: `ask` da un búfer de ese tamaño.
+        // SAFETY: `ask` gives a buffer of that size.
         unsafe { NtQuerySystemInformation(system::PROCESSES, buffer, size, needed) }
     })?;
     let mut found = Vec::new();
     let mut at = answer.as_ptr() as usize;
     loop {
-        // SAFETY: es la lista del núcleo, con los hilos detrás de cada proceso.
+        // SAFETY: it is the list of the kernel, with the threads after each process.
         let (information, threads) = unsafe {
             let entry = at as *const SystemProcessInformation;
             let threads = slice::from_raw_parts(entry.add(1).cast(), (*entry).threads as usize);
@@ -132,20 +132,20 @@ pub fn all() -> Result<Vec<Process>> {
     }
 }
 
-/// Ruta del programa de un proceso.
+/// Path of the program of a process.
 pub fn image_path(process: u64) -> Result<Vec<u16>> {
     let answer = ask(|buffer, size, needed| {
         let class = process::WIN32_IMAGE_NAME;
-        // SAFETY: igual que en `all`.
+        // SAFETY: as in `all`.
         unsafe { NtQueryInformationProcess(process, class, buffer, size, needed) }
     })?;
-    // SAFETY: la respuesta empieza por el texto, que señala a lo que va detrás.
+    // SAFETY: the answer starts with the text, which points to what follows it.
     Ok(units(unsafe { &*answer.as_ptr().cast() }))
 }
 
 pub fn read_bytes(process: u64, address: u64, target: &mut [u8]) -> Result {
     let (buffer, size) = (target.as_mut_ptr(), target.len() as u64);
-    // SAFETY: el tamaño es el del búfer.
+    // SAFETY: the size is that of the buffer.
     let status = unsafe { NtReadVirtualMemory(process, address, buffer, size, ptr::null_mut()) };
     match status {
         Status::SUCCESS => Ok(()),
@@ -154,10 +154,10 @@ pub fn read_bytes(process: u64, address: u64, target: &mut [u8]) -> Result {
 }
 
 /// # Safety
-/// Cualquier combinación de bytes debe ser un `T` válido.
+/// Any combination of bytes must be a valid `T`.
 pub unsafe fn read<T: Copy>(process: u64, address: u64) -> Result<T> {
     let mut value = core::mem::MaybeUninit::<T>::zeroed();
-    // SAFETY: los bytes son los del valor, y lo demás lo garantiza quien llama.
+    // SAFETY: the bytes are those of the value, and the caller guarantees the rest.
     unsafe {
         let bytes = slice::from_raw_parts_mut(value.as_mut_ptr().cast(), size_of::<T>());
         read_bytes(process, address, bytes)?;
@@ -182,14 +182,14 @@ impl Module {
     }
 }
 
-/// Los módulos de un proceso, el programa el primero. Están en su memoria, en la lista
-/// que mantiene su `ntdll`.
+/// The modules of a process, the program first. They are in its memory, in the list maintained by
+/// its `ntdll`.
 pub fn modules(process: u64) -> Result<Vec<Module>> {
-    /// Desde `PEB_LDR_DATA`, la lista en orden de carga.
+    /// From `PEB_LDR_DATA`, the list in load order.
     const LOAD_ORDER: u64 = 0x10;
-    /// Por si la lista está a medio cambiar.
+    /// In case the list is halfway through a change.
     const MAXIMUM: usize = 4096;
-    /// Lo que se usa de `LDR_DATA_TABLE_ENTRY`.
+    /// What is used of `LDR_DATA_TABLE_ENTRY`.
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Entry {
@@ -201,18 +201,18 @@ pub fn modules(process: u64) -> Result<Vec<Module>> {
         path: UnicodeString,
     }
     let basic: ProcessBasicInformation = ask_process(process, process::BASIC)?;
-    // SAFETY: son estructuras de enteros y punteros.
+    // SAFETY: they are structures of integers and pointers.
     let peb: Peb = unsafe { read(process, basic.peb)? };
     if peb.loader_data == 0 {
-        // Aún está arrancando.
+        // It is still starting.
         return Err(Status::PARTIAL_COPY);
     }
     let list = peb.loader_data + LOAD_ORDER;
     let mut found = Vec::new();
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     let mut link: u64 = unsafe { read(process, list)? };
     while link != list && found.len() < MAXIMUM {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         let entry: Entry = unsafe { read(process, link)? };
         let mut bytes = alloc::vec![0; entry.path.length as usize & !1];
         read_bytes(process, entry.path.buffer as u64, &mut bytes)?;
@@ -228,7 +228,7 @@ pub fn modules(process: u64) -> Result<Vec<Module>> {
     Ok(found)
 }
 
-// --- Procesos de uno en uno ---
+// --- Processes one by one ---
 
 fn open(access: u32, inherit: Bool, id: u32) -> Result<u64> {
     let mut handle = 0;
@@ -237,7 +237,7 @@ fn open(access: u32, inherit: Bool, id: u32) -> Result<u64> {
         thread: 0,
     };
     let attributes = inheritable(inherit);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtOpenProcess(&mut handle, access, &attributes, &who) }.ok()?;
     Ok(handle)
 }
@@ -249,7 +249,7 @@ pub fn open_thread(access: u32, inherit: Bool, id: u32) -> Result<u64> {
         thread: id as u64,
     };
     let attributes = inheritable(inherit);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtOpenThread(&mut handle, access, &attributes, &who) }.ok()?;
     Ok(handle)
 }
@@ -341,7 +341,7 @@ pub unsafe extern "system" fn GetThreadTimes(
     const TIMES: u32 = 1;
     let mut times = ProcessTimes::default();
     let (buffer, size) = ((&raw mut times).cast(), size_of::<ProcessTimes>() as u32);
-    // SAFETY: el tamaño es el de la estructura.
+    // SAFETY: the size is that of the structure.
     let status = unsafe { NtQueryInformationThread(thread, TIMES, buffer, size, ptr::null_mut()) };
     unsafe { give_times(status.ok().map(|_| times), [created, exited, kernel, user]) }
 }
@@ -390,22 +390,22 @@ pub unsafe extern "system" fn QueryFullProcessImageNameW(
     TRUE
 }
 
-// --- Instantáneas (`tlhelp32`) ---
+// --- Snapshots (`tlhelp32`) ---
 
 const SNAPSHOT_PROCESSES: u32 = 2;
 const SNAPSHOT_THREADS: u32 = 4;
 const SNAPSHOT_MODULES: u32 = 8;
-/// `TH32CS_SNAPMODULE32`: solo los de 32 bits, que no hay.
+/// `TH32CS_SNAPMODULE32`: only the 32-bit ones, of which there are none.
 const SNAPSHOT_MODULES_32: u32 = 0x10;
 
 struct Snapshot {
     handle: u64,
-    /// De quién son los módulos.
+    /// Whose modules they are.
     owner: u32,
     processes: Vec<Process>,
     threads: Vec<SystemThreadInformation>,
     modules: Vec<Module>,
-    /// Por dónde va cada una de las tres listas.
+    /// How far along each of the three lists is.
     next: [usize; 3],
 }
 
@@ -427,7 +427,7 @@ fn snapshot(flags: u32, id: u32) -> Result<Snapshot> {
     if flags & SNAPSHOT_MODULES != 0 {
         let process = open(0, FALSE, owner)?;
         let modules = modules(process);
-        // SAFETY: se acaba de abrir.
+        // SAFETY: it has just been opened.
         unsafe { NtClose(process) };
         new.modules = modules?;
     }
@@ -439,8 +439,7 @@ fn snapshot(flags: u32, id: u32) -> Result<Snapshot> {
     Ok(new)
 }
 
-/// El identificador es el de un objeto cualquiera; la lista se guarda aquí hasta que se
-/// cierra.
+/// The handle is that of an arbitrary object; the list is kept here until it is closed.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateToolhelp32Snapshot(flags: u32, id: u32) -> u64 {
     const KNOWN: u32 =
@@ -456,7 +455,7 @@ pub extern "system" fn CreateToolhelp32Snapshot(flags: u32, id: u32) -> u64 {
             return INVALID_HANDLE;
         }
     };
-    // SAFETY: no se le pasa ningún puntero.
+    // SAFETY: no pointer is passed to it.
     let handle = unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) };
     if handle == 0 {
         return INVALID_HANDLE;
@@ -466,7 +465,7 @@ pub extern "system" fn CreateToolhelp32Snapshot(flags: u32, id: u32) -> u64 {
     handle
 }
 
-/// Lo llama `CloseHandle`.
+/// `CloseHandle` calls it.
 pub fn closed(handle: u64) {
     let mut snapshots = SNAPSHOTS.lock();
     let found = snapshots.iter().position(|s| s.handle == handle);
@@ -482,7 +481,7 @@ enum List {
     Modules,
 }
 
-/// Da el primer elemento de una lista, o el siguiente.
+/// Gives the first element of a list, or the next one.
 fn step<T>(
     handle: u64,
     list: List,
@@ -509,7 +508,7 @@ fn step<T>(
     found
 }
 
-/// Copia un texto en un campo de tamaño fijo, cortado si no cabe, y acabado en nulo.
+/// Copies a text into a field of fixed size, cut if it does not fit, and ending in a null.
 fn fixed<T: Copy + Default, const SIZE: usize>(text: &[T]) -> [T; SIZE] {
     let mut field = [T::default(); SIZE];
     let length = text.len().min(SIZE - 1);
@@ -521,7 +520,7 @@ fn narrow(text: &[u16]) -> Vec<u8> {
     String::from_utf16_lossy(text).into_bytes()
 }
 
-/// `PROCESSENTRY32`, con el nombre en `u8` o en `u16`.
+/// `PROCESSENTRY32`, with the name in `u8` or in `u16`.
 #[repr(C)]
 pub struct ProcessEntry<T> {
     size: u32,
@@ -583,7 +582,7 @@ unsafe fn step_process<T: Copy + Default>(
         let Process {
             information, name, ..
         } = snapshot.processes.get(index)?;
-        // Windows llama así al que cuenta el descanso de la CPU.
+        // This is what Windows calls the one that counts the idle time of the CPU.
         let idle: Vec<u16> = "[System Process]".encode_utf16().collect();
         let name = if name.is_empty() { &idle } else { name };
         Some(ProcessEntry {
@@ -691,7 +690,7 @@ pub unsafe extern "system" fn Thread32Next(snapshot: u64, target: *mut ThreadEnt
 
 // --- `psapi` ---
 
-/// Llena una lista con lo que quepa. `needed` recibe los bytes de todos.
+/// Fills a list with whatever fits. `needed` receives the bytes of all of them.
 unsafe fn fill<T: Copy>(items: &[T], target: *mut T, size: u32) {
     let count = items.len().min(size as usize / size_of::<T>());
     unsafe { target.copy_from_nonoverlapping(items.as_ptr(), count) };
@@ -707,7 +706,7 @@ pub unsafe extern "system" fn K32EnumProcesses(
         let ids: Vec<u32> = found.iter().map(|p| p.information.id as u32).collect();
         unsafe {
             fill(&ids, target, size);
-            // No dice cuántos hay, solo cuántos ha dado.
+            // It does not say how many there are, only how many it has given.
             *written = (ids.len() as u32 * 4).min(size & !3);
         }
     }))
@@ -740,7 +739,7 @@ pub unsafe extern "system" fn K32EnumProcessModulesEx(
     unsafe { K32EnumProcessModules(process, target, size, needed) }
 }
 
-/// El módulo que empieza ahí; cero es el programa.
+/// The module that starts there; zero is the program.
 fn module(process: u64, base: u64) -> Result<Module> {
     let mut found = modules(process)?.into_iter();
     let module = match base {
@@ -750,7 +749,7 @@ fn module(process: u64, base: u64) -> Result<Module> {
     module.ok_or(Status::INVALID_HANDLE)
 }
 
-/// Copia un nombre, cortado si no cabe. Devuelve cuánto ha copiado, sin el nulo.
+/// Copies a name, cut if it does not fit. Returns how much it has copied, without the null.
 unsafe fn give_name<T: Copy + Default>(name: Result<Vec<T>>, target: *mut T, size: u32) -> u32 {
     let name = match name {
         Ok(name) => name,
@@ -820,7 +819,7 @@ pub unsafe extern "system" fn K32GetModuleInformation(
     }))
 }
 
-/// `PROCESS_MEMORY_COUNTERS_EX`; el último campo solo se da si hay sitio.
+/// `PROCESS_MEMORY_COUNTERS_EX`; the last field is only given if there is room.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MemoryCounters {
@@ -857,14 +856,14 @@ pub unsafe extern "system" fn K32GetProcessMemoryInfo(
             peak_pagefile: counters.peak_pagefile,
             private: counters.private,
         };
-        // SAFETY: quien llama da sitio para ese tamaño.
+        // SAFETY: the caller gives room for that size.
         unsafe {
             ptr::copy_nonoverlapping((&raw const counters).cast::<u8>(), target.cast(), size)
         };
     }))
 }
 
-/// `PERFORMANCE_INFORMATION`. Casi todo se cuenta en páginas.
+/// `PERFORMANCE_INFORMATION`. Almost everything is counted in pages.
 #[repr(C)]
 pub struct PerformanceInformation {
     size: u32,
@@ -874,7 +873,7 @@ pub struct PerformanceInformation {
     physical_total: u64,
     physical_available: u64,
     cache: u64,
-    /// La memoria del núcleo: total, paginada y no paginada.
+    /// The kernel memory: total, paged and nonpaged.
     kernel: [u64; 3],
     page_size: u64,
     handles: u32,
@@ -913,12 +912,12 @@ pub unsafe extern "system" fn K32GetPerformanceInfo(
     finish(gather().map(|information| unsafe { *target = information }))
 }
 
-/// En `psapi.dll` se llaman igual, sin el prefijo.
+/// In `psapi.dll` they have the same name, without the prefix.
 macro_rules! old_names {
     ($($name:ident = $new:ident($($arg:ident: $kind:ty),*) -> $result:ty;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($arg: $kind),*) -> $result {
-            // Alguna de las de los controladores no toca ningún puntero.
+            // Some of those of the drivers do not touch any pointer.
             #[allow(unused_unsafe)]
             unsafe {
                 $new($($arg),*)

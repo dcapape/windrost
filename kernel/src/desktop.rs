@@ -1,7 +1,7 @@
-//! El escritorio: junta la consola, las ventanas y el puntero en la pantalla.
+//! The desktop: brings together the console, the windows and the pointer on the screen.
 //!
-//! Cada ventana guarda sus píxeles, así que nadie tiene que volver a dibujar al
-//! mover otra por encima. La consola es el fondo.
+//! Each window keeps its pixels, so nobody has to redraw when another is moved over it. The console
+//! is the background.
 
 use crate::console;
 use crate::limine;
@@ -13,11 +13,11 @@ use alloc::vec::Vec;
 use comun::window::{Rect, cursor};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-/// Por debajo de la entrada y por encima de los programas.
+/// Below input and above programs.
 const PRIORITY: u8 = 18;
 const MAX_DAMAGED: usize = 8;
 
-/// Zonas de la pantalla que hay que volver a componer.
+/// Areas of the screen that have to be composed again.
 struct Damage {
     areas: [Rect; MAX_DAMAGED],
     count: usize,
@@ -29,10 +29,10 @@ static DAMAGE: SpinLock<Damage> = SpinLock::new(Damage {
 });
 static PENDING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
-/// Tic en el que vence el siguiente temporizador de una ventana.
+/// Tick at which the next timer of a window expires.
 static ALARM: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// La pantalla y el lienzo en el que se compone antes de copiarlo en ella.
+/// The screen and the canvas on which it is composed before being copied to it.
 pub struct Canvas {
     pub width: i32,
     pub height: i32,
@@ -42,7 +42,7 @@ pub struct Canvas {
     shifts: [u8; 3],
 }
 
-// SAFETY: el puntero a la pantalla vale desde cualquier hilo.
+// SAFETY: the pointer to the screen is valid from any thread.
 unsafe impl Send for Canvas {}
 
 impl Canvas {
@@ -59,8 +59,8 @@ impl Canvas {
         Rect::new(0, 0, self.width, self.height)
     }
 
-    /// Copia píxeles opacos. `area` está en la pantalla y `(x, y)` es dónde cae
-    /// la esquina del origen.
+    /// Copies opaque pixels. `area` is on the screen and `(x, y)` is where the corner of the source
+    /// falls.
     pub fn copy(&mut self, source: &[u32], width: i32, (x, y): (i32, i32), area: &Rect) {
         for row in area.top..area.bottom {
             let from = ((row - y) * width + area.left - x) as usize;
@@ -70,7 +70,7 @@ impl Canvas {
         }
     }
 
-    /// Mezcla píxeles según una función de su color y el de debajo.
+    /// Blends pixels according to a function of their color and the one below.
     pub fn blend(
         &mut self,
         source: &[u32],
@@ -90,13 +90,13 @@ impl Canvas {
         }
     }
 
-    /// Pasa una zona a la pantalla.
+    /// Passes an area to the screen.
     fn show(&self, area: &Rect) {
         let native = self.shifts == [16, 8, 0];
         for row in area.top..area.bottom {
             let from = (row * self.width + area.left) as usize;
             let line = &self.pixels[from..from + area.width() as usize];
-            // SAFETY: la zona cae dentro de la pantalla, que mide lo que el lienzo.
+            // SAFETY: the area falls inside the screen, which is the size of the canvas.
             unsafe {
                 let to = self
                     .screen
@@ -117,7 +117,7 @@ impl Canvas {
     }
 }
 
-/// Mezcla dos colores. Con 255 solo queda el primero.
+/// Blends two colors. With 255 only the first remains.
 pub fn mix(over: u32, under: u32, alpha: u32) -> u32 {
     let part = |shift: u32| {
         let (over, under) = (over >> shift & 0xFF, under >> shift & 0xFF);
@@ -126,8 +126,8 @@ pub fn mix(over: u32, under: u32, alpha: u32) -> u32 {
     part(16) | part(8) | part(0)
 }
 
-/// Pasa a componer la pantalla en memoria. Si no la hay, o no es de 32 bits, no
-/// hay ventanas y la consola sigue como estaba.
+/// Switches to composing the screen in memory. If there is none, or it is not 32-bit, there are no
+/// windows and the console stays as it was.
 pub fn init() -> Result<(), OutOfMemory> {
     let Some(fb) = limine::framebuffer().filter(|_| console::is_ready()) else {
         return Ok(());
@@ -156,7 +156,7 @@ fn key() -> usize {
     &raw const PENDING as usize
 }
 
-/// Apunta que una zona ha cambiado. No toma ningún cerrojo que bloquee.
+/// Records that an area has changed. It takes no blocking lock.
 pub fn damage(area: Rect) {
     if area.is_empty() || console::panicking() {
         return;
@@ -179,7 +179,7 @@ pub fn damage(area: Rect) {
     scheduler::wake(key());
 }
 
-/// Cambia el tic en el que hay que mirar los temporizadores.
+/// Changes the tick at which the timers have to be checked.
 pub fn set_alarm(at: u64) {
     if ALARM.swap(at, Relaxed) > at {
         scheduler::wake(key());
@@ -198,7 +198,7 @@ fn serve() {
         }
         if count > 0 {
             window::compose(&areas[..count]);
-            // No hace falta componer más deprisa de lo que se ve.
+            // There is no need to compose faster than can be seen.
             scheduler::sleep_ms(10);
             continue;
         }
@@ -210,7 +210,7 @@ fn serve() {
     }
 }
 
-/// Compone una zona y la enseña. `windows` dibuja las ventanas sobre el fondo.
+/// Composes an area and shows it. `windows` draws the windows over the background.
 pub fn compose(
     canvas: &mut Canvas,
     area: &Rect,
@@ -229,8 +229,8 @@ pub fn compose(
 
 const CURSOR_SIZE: i32 = 16;
 
-/// Formas del puntero: `#` es el borde, `.` el relleno. La primera línea tiene la
-/// columna y la fila del punto activo.
+/// Pointer shapes: `#` is the border, `.` the fill. The first line has the column and row of the
+/// hot spot.
 #[rustfmt::skip]
 static SHAPES: [((i32, i32), [&str; CURSOR_SIZE as usize]); cursor::LAST as usize] = [
     ((0, 0), [
@@ -291,23 +291,24 @@ fn shape(shape: u32) -> Option<&'static ((i32, i32), [&'static str; CURSOR_SIZE 
     SHAPES.get((shape as usize).wrapping_sub(1))
 }
 
-/// Cómo se ve el puntero.
+/// How the pointer looks.
 #[derive(PartialEq)]
 pub enum Pointer {
-    /// Una de las formas del sistema.
+    /// One of the system's shapes.
     Shape(u32),
-    /// Un dibujo de un programa, con el color multiplicado por la opacidad.
+    /// A program's image, with the color multiplied by the opacity.
     Picture {
         pixels: Vec<u32>,
         size: (i32, i32),
         hot: (i32, i32),
-        /// Si es animado, qué imagen de las de `pixels` va en cada paso y cuánto dura.
+        /// If it is animated, which of the images in `pixels` goes in each step and how long it
+        /// lasts.
         steps: Vec<[u32; 2]>,
     },
 }
 
 impl Pointer {
-    /// Lo que ocupa en la pantalla.
+    /// The space it takes on the screen.
     pub fn area(&self, x: i32, y: i32) -> Rect {
         match self {
             Self::Shape(kind) => match shape(*kind) {
@@ -318,7 +319,7 @@ impl Pointer {
         }
     }
 
-    /// Lo que dura un paso, en milisegundos, si se mueve.
+    /// How long a step lasts, in milliseconds, if it moves.
     pub fn time(&self, step: usize) -> Option<u32> {
         match self {
             Self::Picture { steps, .. } if steps.len() > 1 => Some(steps[step % steps.len()][1]),
@@ -354,7 +355,7 @@ impl Pointer {
     }
 }
 
-/// Pone encima un color que ya viene multiplicado por su opacidad.
+/// Puts on top a color that already comes multiplied by its opacity.
 pub fn over_with_alpha(over: u32, under: u32, alpha: u32) -> u32 {
     let rest = 255 - (over >> 24) * alpha / 255;
     let part = |shift: u32| {

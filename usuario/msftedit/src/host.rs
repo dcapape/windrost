@@ -1,10 +1,10 @@
-//! Lo que el control necesita de fuera: una ventana de verdad o, si no la tiene, el programa
-//! que lo aloja, que contesta por `ITextHost`.
+//! What the control needs from outside: a real window or, if it has none, the program that hosts
+//! it, which answers through `ITextHost`.
 //!
-//! Un control sin ventana se nombra con un número que no puede ser el de ninguna. Las
-//! funciones de aquí se llaman como las de `base.rs` y las sustituyen: con una ventana hacen
-//! lo mismo. Al programa solo se le llama con lo que no puede volver a llamar al control, o
-//! desde `flush`, cuando nadie tiene prestado el estado.
+//! A windowless control is named by a number that cannot be that of any window. The functions here
+//! have the same names as those in `base.rs` and replace them: with a window they do the same. The
+//! program is only called with what cannot call the control back, or from `flush`, when nobody has
+//! the state borrowed.
 
 use crate::base;
 use crate::format::Letter;
@@ -14,11 +14,11 @@ use crate::rich::Rich;
 use crate::system::*;
 use core::cell::{Cell, UnsafeCell};
 
-/// Con esto empieza el número de los que no tienen ventana.
+/// The number of those without a window starts with this.
 const MARK: u64 = 1 << 62;
 const S_OK: i32 = 0;
 
-/// Las funciones de `ITextHost` que se usan, por su lugar en la tabla.
+/// The functions of `ITextHost` that are used, by their place in the table.
 mod at {
     pub const SHOW_BAR: usize = 5;
     pub const ENABLE_BAR: usize = 6;
@@ -40,39 +40,39 @@ mod at {
     pub const COLOR: usize = 28;
     pub const EXTENT: usize = 34;
     pub const NOTIFY: usize = 38;
-    // De `ITextHost2`.
+    // From `ITextHost2`.
     pub const WINDOW: usize = 43;
     pub const DESTROY_CARET: usize = 52;
 }
 
-/// Las unidades de las medidas del programa: centésimas de milímetro.
+/// The units of the program's measurements: hundredths of a millimeter.
 pub const PER_INCH: i32 = 2540;
 
-/// Lo que se sabe del programa que aloja un control sin ventana.
+/// What is known about the program that hosts a windowless control.
 pub struct Host {
-    /// Su `ITextHost`, que no se cuenta como referencia, o cero si ya no está.
+    /// Its `ITextHost`, which is not counted as a reference, or zero if it is no longer there.
     pub object: Cell<u64>,
-    /// Es también un `ITextHost2`.
+    /// It is also an `ITextHost2`.
     is_new: bool,
     pub control: UnsafeCell<Option<Rich>>,
-    /// Dónde está el control, y dónde se está dibujando si no es ahí.
+    /// Where the control is, and where it is being drawn if not there.
     client: Cell<Rect>,
     pub drawn: Cell<Option<Rect>>,
     pub is_active: Cell<bool>,
     pub is_clear: Cell<bool>,
-    /// Las barras se quedan, apagadas, aunque no hagan falta.
+    /// The scroll bars stay, disabled, even if they are not needed.
     pub keeps_bars: Cell<bool>,
-    /// Lo que hay que volver a dibujar.
+    /// What has to be redrawn.
     dirty: Cell<Option<Rect>>,
-    /// Cómo están las barras: si se ven, su tope y su sitio.
+    /// How the scroll bars are: whether they are visible, their limit and their position.
     bars: Cell<[(bool, i32, i32); 2]>,
-    /// Lo que se contesta del último mensaje.
+    /// What is answered to the last message.
     pub outcome: Cell<i32>,
 }
 
-/// El programa de un control sin ventana, o nada si la tiene.
+/// The program of a windowless control, or nothing if it has a window.
 pub fn host<'a>(window: u64) -> Option<&'a Host> {
-    // SAFETY: el número es el de un control que vive mientras se usa.
+    // SAFETY: the number is that of a control that lives while it is in use.
     (window & MARK != 0).then(|| unsafe { &*((window & !MARK) as *const Host) })
 }
 
@@ -88,7 +88,7 @@ impl Host {
             (HOST_2 as u64).to_be_bytes(),
         );
         let mut found = 0;
-        // SAFETY: es un objeto del programa. La referencia que da se devuelve.
+        // SAFETY: it is an object of the program's. The reference it gives is returned.
         let is_new = unsafe {
             let result = method::<Query>(object, 0)(object, &id, &mut found);
             if result == S_OK {
@@ -111,12 +111,13 @@ impl Host {
         }
     }
 
-    /// El número con el que se nombra.
+    /// The number by which it is named.
     pub fn window(&self) -> u64 {
         core::ptr::from_ref(self) as u64 | MARK
     }
 
-    /// Llama a una función suya con hasta cuatro datos. Si ya no está, da cero.
+    /// Calls one of its functions with up to four pieces of data. If it is no longer there, gives
+    /// zero.
     pub fn call(&self, index: usize, data: [u64; 4]) -> u64 {
         type Function = unsafe extern "system" fn(u64, u64, u64, u64, u64) -> u64;
         let object = self.object.get();
@@ -124,11 +125,11 @@ impl Host {
             return 0;
         }
         let [a, b, c, d] = data;
-        // SAFETY: la función está en esa interfaz, y los datos de más no se miran.
+        // SAFETY: the function is in that interface, and the extra data are not looked at.
         unsafe { method::<Function>(object, index)(object, a, b, c, d) }
     }
 
-    /// Lo que da una función que lo deja en su primer dato, si lo da.
+    /// What is given by a function that leaves it in its first argument, if it gives it.
     pub fn get<T: Copy + Default>(&self, index: usize) -> Option<T> {
         let mut value = T::default();
         let is_there = self.object.get() != 0;
@@ -136,7 +137,7 @@ impl Host {
         (is_there && result == S_OK).then_some(value)
     }
 
-    /// Mira dónde está el control. Se hace antes de cada mensaje.
+    /// Checks where the control is. It is done before each message.
     pub fn measure(&self) {
         let place = match self.is_active.get() {
             true => self.get::<Rect>(at::CLIENT),
@@ -151,7 +152,7 @@ impl Host {
         }
     }
 
-    /// Lo que dice el programa que ocupa, en puntos.
+    /// What the program says it occupies, in pixels.
     pub fn extent(&self, dpi: i32) -> Option<Point> {
         let pixels = |units: i32| (units as i64 * dpi as i64 / PER_INCH as i64) as i32;
         let size = self.get::<Point>(at::EXTENT)?;
@@ -161,12 +162,12 @@ impl Host {
         })
     }
 
-    /// Pide que se dibuje lo que haya cambiado.
+    /// Asks for whatever has changed to be drawn.
     pub fn flush(&self) {
         let Some(area) = self.dirty.take() else {
             return;
         };
-        // Sin activar no se sabe dónde se dibujará.
+        // Without being activated, it is not known where it will be drawn.
         let area = match self.is_active.get() {
             true => &raw const area as u64,
             false => 0,
@@ -175,7 +176,7 @@ impl Host {
         self.call(at::VIEW_CHANGE, [0; 4]);
     }
 
-    /// Dice cómo ha quedado una barra, si ha cambiado.
+    /// Says how a scroll bar has ended up, if it has changed.
     pub fn set_bar(&self, bar: usize, is_on: bool, info: &ScrollInfo) {
         const BOTH_ARROWS: u64 = 3;
         if !self.is_active.get() {
@@ -205,13 +206,13 @@ impl Host {
         }
     }
 
-    /// Olvida las barras, para volver a decirlas.
+    /// Forgets the scroll bars, so as to report them again.
     pub fn forget_bars(&self) {
         self.bars.take();
     }
 }
 
-// Las de `base.rs`.
+// The ones in `base.rs`.
 
 pub fn client(window: u64) -> Rect {
     match host(window) {
@@ -220,7 +221,7 @@ pub fn client(window: u64) -> Rect {
     }
 }
 
-/// Un control sin ventana no tiene estilo.
+/// A windowless control has no style.
 pub fn style_of(window: u64) -> u32 {
     match host(window) {
         Some(host) if host.keeps_bars.get() => crate::rich::es::KEEP_BARS,
@@ -281,14 +282,14 @@ pub fn to_screen(window: u64, x: i32, y: i32) -> Point {
 
 pub fn pointer_in(window: u64) -> Point {
     let mut at = Point::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetCursorPos(&mut at) };
     from_screen(window, at.x, at.y)
 }
 
 pub fn notify_with<T>(window: u64, code: i32, data: &mut T) -> u64 {
     match host(window) {
-        // Con `S_FALSE` dice que no.
+        // With `S_FALSE` it says no.
         Some(host) => {
             let data = &raw mut *data as u64;
             (host.call(at::NOTIFY, [code as u64, data, 0, 0]) as i32 != S_OK) as u64
@@ -297,10 +298,10 @@ pub fn notify_with<T>(window: u64, code: i32, data: &mut T) -> u64 {
     }
 }
 
-/// Un aviso que con una ventana va por `WM_COMMAND`.
+/// A notification that with a window goes through `WM_COMMAND`.
 pub fn command(window: u64, code: u32) {
     if let Some(host) = host(window) {
-        /// `CHANGENOTIFY`: ha cambiado el texto.
+        /// `CHANGENOTIFY`: the text has changed.
         #[repr(C)]
         struct Change {
             kind: u32,
@@ -327,9 +328,9 @@ pub fn command(window: u64, code: u32) {
     );
 }
 
-// Las de Windows.
+// The Windows ones.
 
-/// Lo que no atiende el control.
+/// What the control does not handle.
 pub unsafe fn otherwise(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const NOT_MINE: i32 = 1;
     match host(window) {
@@ -341,7 +342,7 @@ pub unsafe fn otherwise(window: u64, message: u32, wparam: u64, lparam: u64) -> 
     }
 }
 
-/// No se puede escribir: la tecla no ha servido.
+/// It cannot be written to: the key was of no use.
 pub fn refuse_key(window: u64) {
     const KEY_IGNORED: i32 = 0x0004_0201;
     if let Some(host) = host(window) {
@@ -352,12 +353,12 @@ pub fn refuse_key(window: u64) {
 pub fn is_visible(window: u64) -> bool {
     match host(window) {
         Some(host) => host.is_active.get(),
-        // SAFETY: solo mira si la ventana se ve.
+        // SAFETY: it only checks whether the window is visible.
         None => unsafe { IsWindowVisible(window) != 0 },
     }
 }
 
-/// El teclado ya es del control.
+/// The keyboard already belongs to the control.
 pub fn has_focus(window: u64) -> bool {
     match host(window) {
         Some(_) => crate::rich::rich(window).is_some_and(|rich| rich.has_focus),
@@ -382,9 +383,9 @@ pub fn capture(window: u64, is_on: bool) {
     }
 }
 
-/// Pone el reloj, o lo quita si no se dice cada cuánto avisa.
+/// Sets the timer, or removes it if no interval is given.
 pub fn timer(window: u64, id: u64, pace: Option<u32>) {
-    // SAFETY: el reloj es de esta ventana.
+    // SAFETY: the timer belongs to this window.
     match (host(window), pace) {
         (Some(host), Some(pace)) => _ = host.call(at::SET_TIMER, [id, pace as u64, 0, 0]),
         (Some(host), None) => _ = host.call(at::KILL_TIMER, [id, 0, 0, 0]),
@@ -396,7 +397,7 @@ pub fn timer(window: u64, id: u64, pace: Option<u32>) {
 pub fn set_cursor(window: u64, cursor: u64, is_text: bool) {
     match host(window) {
         Some(host) => _ = host.call(at::CURSOR, [cursor, is_text as u64, 0, 0]),
-        // SAFETY: es un puntero del sistema.
+        // SAFETY: it is a system pointer.
         None => _ = unsafe { SetCursor(cursor) },
     }
 }
@@ -406,19 +407,19 @@ pub fn system_color(window: u64, index: i32) -> u32 {
         Some(host) if host.object.get() != 0 => {
             host.call(at::COLOR, [index as u64, 0, 0, 0]) as u32
         }
-        // SAFETY: solo lee un color.
+        // SAFETY: it only reads a color.
         _ => unsafe { GetSysColor(index) },
     }
 }
 
-/// El cursor de escribir: uno nuevo de un alto.
+/// The caret: a new one of a given height.
 pub fn create_caret(window: u64, height: i32) {
     if let Some(host) = host(window) {
         host.call(at::CREATE_CARET, [0, 1, height as u64, 0]);
         host.call(at::SHOW_CARET, [1, 0, 0, 0]);
         return;
     }
-    // SAFETY: la ventana tiene el teclado.
+    // SAFETY: the window has the keyboard.
     unsafe {
         CreateCaret(window, 0, 1, height);
         ShowCaret(window);
@@ -428,7 +429,7 @@ pub fn create_caret(window: u64, height: i32) {
 pub fn place_caret(window: u64, x: i32, y: i32) {
     match host(window) {
         Some(host) => _ = host.call(at::PLACE_CARET, [x as u32 as u64, y as u32 as u64, 0, 0]),
-        // SAFETY: es el de esta ventana.
+        // SAFETY: it is the one of this window.
         None => _ = unsafe { SetCaretPos(x, y) },
     }
 }
@@ -437,12 +438,12 @@ pub fn destroy_caret(window: u64) {
     match host(window) {
         Some(host) if host.is_new => _ = host.call(at::DESTROY_CARET, [0; 4]),
         Some(host) => _ = host.call(at::SHOW_CARET, [0; 4]),
-        // SAFETY: es el de esta ventana.
+        // SAFETY: it is the one of this window.
         None => _ = unsafe { DestroyCaret() },
     }
 }
 
-/// La ventana de verdad en la que está, o cero.
+/// The real window it is in, or zero.
 pub fn real_window(window: u64) -> u64 {
     match host(window) {
         Some(host) if host.is_new => host.get(at::WINDOW).unwrap_or(0),
@@ -451,11 +452,11 @@ pub fn real_window(window: u64) -> u64 {
     }
 }
 
-/// El formato que da el programa para lo que no diga otra cosa.
+/// The formatting the program gives for whatever does not say otherwise.
 pub fn normal_letter(host: &Host, rich: &mut Rich) -> Option<Letter> {
     const CHAR_FORMAT: usize = 26;
     let place = host.get::<u64>(CHAR_FORMAT).filter(|&place| place != 0)?;
-    // SAFETY: es una `CHARFORMATW` del programa.
+    // SAFETY: it is a `CHARFORMATW` of the program's.
     let asked = unsafe { crate::format::read_letter(place, &mut rich.faces) }?;
     let mut letter = rich.normal;
     asked.apply(&mut letter);

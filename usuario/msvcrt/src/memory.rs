@@ -1,4 +1,4 @@
-//! Reserva de memoria, sobre el montón del proceso.
+//! Memory allocation, on top of the process heap.
 
 use crate::errno::{self, ENOMEM, ERANGE};
 use comun::user::process_heap;
@@ -23,14 +23,14 @@ fn checked(block: *mut u8) -> *mut u8 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn malloc(size: usize) -> *mut u8 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     checked(unsafe { RtlAllocateHeap(process_heap(), 0, size) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn calloc(count: usize, size: usize) -> *mut u8 {
     let total = count.checked_mul(size);
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     checked(total.map_or(ptr::null_mut(), |total| unsafe {
         RtlAllocateHeap(process_heap(), ZERO, total)
     }))
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn _msize(block: *mut u8) -> usize {
     unsafe { crate::sys::HeapSize(process_heap(), 0, block) }
 }
 
-/// Delante del bloque alineado se guarda la dirección del bloque real.
+/// The address of the real block is stored before the aligned block.
 #[unsafe(no_mangle)]
 pub extern "C" fn _aligned_offset_malloc(size: usize, align: usize, offset: usize) -> *mut u8 {
     let align = align.max(8);
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn _memccpy(
     ptr::null_mut()
 }
 
-// Las versiones que no avisan a nadie cuando falta memoria: aquí ninguna avisa.
+// The versions that notify nobody when memory runs out: here none does.
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _malloc_base(size: usize) -> *mut u8 {
@@ -225,7 +225,7 @@ pub extern "C" fn _set_new_handler(_handler: u64) -> u64 {
     0
 }
 
-/// En unidades de dos bytes.
+/// In units of two bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wmemcpy_s(to: *mut u8, room: usize, from: *const u8, count: usize) -> i32 {
     unsafe { memcpy_s(to, room.saturating_mul(2), from, count.saturating_mul(2)) }

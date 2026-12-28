@@ -1,5 +1,5 @@
-//! Da un texto colocado al `IDWriteTextRenderer` del programa, que es quien lo pinta, y la
-//! señal de que falta texto (`CreateEllipsisTrimmingSign`).
+//! Gives a laid out text to the program's `IDWriteTextRenderer`, which is what paints it, and the
+//! sign that text is missing (`CreateEllipsisTrimmingSign`).
 
 use crate::analysis::GlyphRun;
 use crate::layout::{self, Laid, data};
@@ -59,7 +59,8 @@ type DrawGlyphs = unsafe extern "system" fn(
 type DrawLine<T> = unsafe extern "system" fn(u64, u64, f32, f32, *const T, u64) -> i32;
 type DrawObject = unsafe extern "system" fn(u64, u64, f32, f32, u64, i32, i32, u64) -> i32;
 
-// Los de `IDWriteTextRenderer1`, que dicen además cuántos cuartos de vuelta gira lo pintado.
+// Those of `IDWriteTextRenderer1`, which also say how many quarter turns what is painted is rotated
+// by.
 type TurnGlyphs = unsafe extern "system" fn(
     u64,
     u64,
@@ -80,16 +81,16 @@ const DRAW_GLYPHS: usize = 6;
 const DRAW_UNDERLINE: usize = 7;
 const DRAW_STRIKE: usize = 8;
 const DRAW_OBJECT: usize = 9;
-/// Cuánto más allá están las mismas funciones, con el giro.
+/// How much further on the same functions are, with the rotation.
 const TURNED: usize = 4;
 
-/// Quien pinta, y cómo caen sus renglones en los píxeles.
+/// The one that paints, and how its baselines fall on the pixels.
 struct Renderer {
     object: u64,
-    /// El mismo, si sabe pintar letras giradas.
+    /// The same one, if it can paint rotated glyphs.
     turned: Option<Reference>,
     context: u64,
-    /// Cuántos píxeles hay por unidad y dónde empiezan, si hay que ajustarse a ellos.
+    /// How many pixels there are per unit and where they start, if it has to snap to them.
     snap: Option<[f32; 2]>,
 }
 
@@ -115,7 +116,7 @@ impl Renderer {
         }
     }
 
-    /// El renglón cae en un píxel entero, para que las letras salgan nítidas.
+    /// The baseline falls on a whole pixel, so that the glyphs come out sharp.
     fn snap(&self, y: f32) -> f32 {
         match self.snap {
             Some([scale, from]) if y.is_finite() => {
@@ -126,7 +127,7 @@ impl Renderer {
         }
     }
 
-    /// Pinta una línea recta, con el giro si se lo sabe.
+    /// Paints a straight line, with the rotation if it supports it.
     unsafe fn line<T>(
         &self,
         which: usize,
@@ -159,7 +160,7 @@ impl Renderer {
         })
     }
 
-    /// Una distancia, en píxeles enteros.
+    /// A distance, in whole pixels.
     fn round(&self, value: f32) -> f32 {
         match self.snap {
             Some([scale, _]) => crate::raster::floor(value * scale + 0.5) as f32 / scale,
@@ -168,11 +169,11 @@ impl Renderer {
     }
 }
 
-/// El mismo objeto con otra interfaz, si la tiene.
+/// The same object with another interface, if it has it.
 pub unsafe fn ask(object: u64, id: u128) -> Option<Reference> {
     type Query = unsafe extern "system" fn(u64, *const [u8; 16], *mut u64) -> i32;
     let mut bytes = id.to_be_bytes();
-    // Las tres primeras partes se guardan del revés.
+    // The first three parts are stored reversed.
     for part in [0..4, 4..6, 6..8] {
         bytes[part].reverse();
     }
@@ -181,8 +182,7 @@ pub unsafe fn ask(object: u64, id: u128) -> Option<Reference> {
     (status >= 0 && found != 0).then_some(Reference(found))
 }
 
-/// Mientras pinta, el programa puede volver a preguntar a este objeto: no se queda cogido
-/// ningún cerrojo.
+/// While painting, the program can ask this object again: no lock is left held.
 pub unsafe extern "system" fn draw(this: u64, context: u64, renderer: u64, x: f32, y: f32) -> i32 {
     if renderer == 0 {
         return E_INVALIDARG;
@@ -236,17 +236,17 @@ impl Painter<'_> {
         &self.laid.looks[self.laid.placed.runs[piece.run].look].1
     }
 
-    /// `DWRITE_READING_DIRECTION` de un trozo, que puede ir al revés que los demás.
+    /// `DWRITE_READING_DIRECTION` of a piece, which can go the opposite way to the others.
     fn reading(&self, piece: &Piece) -> u32 {
         self.angle() as u32 * 2 + piece.is_backwards() as u32
     }
 
-    /// El giro de lo que no son letras: el de la línea.
+    /// The rotation of what is not glyphs: that of the line.
     fn angle(&self) -> u8 {
         self.laid.placed.axes.is_vertical() as u8
     }
 
-    /// La altura del renglón de una línea, sin ajustar, o en columnas lo que está a la derecha.
+    /// The height of a line's baseline, without snapping, or in columns how far right it is.
     fn baseline(&self, line: usize, drop: f32, angle: u8) -> f32 {
         let placed = &self.laid.placed;
         let from = if placed.axes.is_vertical() {
@@ -257,7 +257,7 @@ impl Painter<'_> {
         from + placed.baseline(&placed.lines[line], drop, angle)
     }
 
-    /// El punto de la hoja que está tan lejos en la línea y a esa altura.
+    /// The point on the page that is that far along the line and at that height.
     fn point(&self, along: f32, across: f32) -> [f32; 2] {
         match self.laid.placed.axes.is_vertical() {
             true => [across, self.y + along],
@@ -375,7 +375,7 @@ impl Painter<'_> {
         })
     }
 
-    /// `ascent` es lo que sube desde el renglón de las letras, que está a `drop` del suyo.
+    /// `ascent` is what it rises from the glyph baseline, which is at `drop` from its own.
     unsafe fn object(
         &self,
         inside: u64,
@@ -426,7 +426,7 @@ impl Painter<'_> {
         })
     }
 
-    /// Lo que se pinta de una línea, de izquierda a derecha, sin los espacios del final.
+    /// What is painted of a line, from left to right, without the trailing spaces.
     fn seen(&self, line: usize) -> Vec<&Piece> {
         let pieces = self.laid.placed.pieces.iter();
         let mut pieces: Vec<&Piece> = pieces
@@ -436,8 +436,8 @@ impl Painter<'_> {
         pieces
     }
 
-    /// Una sola línea por debajo de cada trozo seguido, aunque cambien las letras: va a la
-    /// altura y con el grueso de la media de ellas.
+    /// A single line below each consecutive piece, even if the fonts change: it goes at the average
+    /// of their heights and with the average of their thicknesses.
     unsafe fn underlines(&self, line: usize) -> Result<(), i32> {
         let mut rest = &self.seen(line)[..];
         while let Some(first) = rest.first() {
@@ -490,7 +490,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Y por encima de cada tramo, a la altura de sus letras.
+    /// And over each run, at the height of its glyphs.
     unsafe fn strikes(&self, line: usize) -> Result<(), i32> {
         for piece in self.seen(line) {
             let look = self.look(piece);
@@ -514,7 +514,7 @@ impl Painter<'_> {
                 locale: locale.as_ptr(),
                 measuring: self.data.measuring,
             };
-            // Las que van de pie se tachan por la mitad.
+            // Upright ones are struck through the middle.
             let baseline = self.baseline(line, run.drop, piece.turn.angle);
             let place = self.point(piece.x, baseline);
             let (angle, effect) = (self.angle(), *look.effect);
@@ -527,11 +527,11 @@ impl Painter<'_> {
     }
 }
 
-// --- La señal de que falta texto ---
+// --- The sign that text is missing ---
 
 const INLINE: u128 = 0x8339FDE3_106F_47AB_8373_1C6295EB10B3;
 
-/// Los puntos suspensivos, ya colocados.
+/// The ellipsis, already laid out.
 type Dots = Object<Reference>;
 
 static DOTS: Table<7> = Table([
@@ -545,7 +545,7 @@ static DOTS: Table<7> = Table([
 ]);
 
 pub unsafe fn dots(format: u64) -> u64 {
-    // Una copia sin lo que dependa de la caja.
+    // A copy without what depends on the box.
     let format = Reference(unsafe { format::plain(format) });
     let text = "…".encode_utf16().collect();
     let layout = unsafe { layout::create(text, *format, [0.0; 2], None, 0) };
@@ -579,7 +579,7 @@ unsafe extern "system" fn draw_dots(
     }
 }
 
-/// `DWRITE_INLINE_OBJECT_METRICS`: no levantan la línea.
+/// `DWRITE_INLINE_OBJECT_METRICS`: it does not raise the line.
 unsafe extern "system" fn dots_size(this: u64, target: *mut [f32; 4]) -> i32 {
     unsafe {
         let Some((width, _)) = dots_line(this) else {

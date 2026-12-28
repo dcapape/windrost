@@ -1,5 +1,5 @@
-//! Prueba de `cmd /c`: las mismas líneas en el `cmd` de Windows y en el de mi-os. Los
-//! mensajes de error dependen del idioma, así que de ellos solo cuenta si los hay.
+//! Test of `cmd /c`: the same lines in the `cmd` of Windows and in that of mi-os. Error messages
+//! depend on the language, so all that counts is whether there are any.
 
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
@@ -12,9 +12,9 @@ unsafe extern "system" {
     fn GetCommandLineW() -> *const u16;
 }
 
-/// Cada línea se ejecuta con `cmd /d /c`.
+/// Each line is run with `cmd /d /c`.
 const LINES: &[&str] = &[
-    // Textos, comillas y `^`.
+    // Texts, quotes and `^`.
     "echo hola",
     "echo   hola  mundo ",
     "echo.",
@@ -36,7 +36,7 @@ const LINES: &[&str] = &[
     "echo uno)",
     "ECHO Hola",
     "@echo callado",
-    // Varias órdenes.
+    // Several commands.
     "echo uno&echo dos",
     "echo uno & echo dos",
     "echo uno && echo dos || echo tres",
@@ -59,7 +59,7 @@ const LINES: &[&str] = &[
     " ",
     "rem nada & echo uno",
     "rem",
-    // Códigos.
+    // Codes.
     "exit 3",
     "exit",
     "exit /b 5",
@@ -628,7 +628,7 @@ const LINES: &[&str] = &[
     "for",
 ];
 
-/// Otras formas de llamarlo: la línea entera, sin `cmd`.
+/// Other ways of calling it: the whole line, without `cmd`.
 const CALLS: &[&str] = &[
     "/c echo uno",
     "/C echo uno",
@@ -744,8 +744,8 @@ const CALLS: &[&str] = &[
 
 fn show(call: &str, folder: &Path, input: &str) {
     let place = folder.display().to_string();
-    // Con la ruta entera: al lado de esta prueba puede estar el `cmd` de mi-os, y en Windows
-    // hay que medir el suyo. `INTERPRETE` sirve para probar otro.
+    // With the full path: the `cmd` of mi-os may be next to this test, and on Windows its own must
+    // be measured. `INTERPRETE` allows testing another one.
     let program = env::var("INTERPRETE");
     let program = program.unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_owned());
     let mut command = Command::new(program);
@@ -755,7 +755,7 @@ fn show(call: &str, folder: &Path, input: &str) {
     command.stdin(Stdio::piped());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
-    // Si no lo lee nadie, falla.
+    // If nobody reads it, it fails.
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     let output = child.wait_with_output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout).replace(&place, "<aquí>");
@@ -770,7 +770,7 @@ fn show(call: &str, folder: &Path, input: &str) {
 }
 
 fn own_line() -> String {
-    // SAFETY: es un texto acabado en nulo que dura lo que el proceso.
+    // SAFETY: it is a null-terminated text that lasts as long as the process.
     unsafe {
         let line = GetCommandLineW();
         let length = (0..).take_while(|&i| *line.add(i) != 0).count();
@@ -778,7 +778,7 @@ fn own_line() -> String {
     }
 }
 
-/// Lo que hace cuando la llaman desde `cmd`.
+/// What it does when called from `cmd`.
 fn helper(order: &str) {
     match order {
         "codigo" => {
@@ -821,9 +821,9 @@ fn main() {
     ] {
         fs::write(root.join(name), text).unwrap();
     }
-    // SAFETY: todavía no hay más hilos.
+    // SAFETY: there are no other threads yet.
     unsafe {
-        // Con ella, Windows no busca en la carpeta actual.
+        // With it, Windows does not search the current folder.
         env::remove_var("NoDefaultCurrentDirectoryInExePath");
         for (name, value) in [
             ("AQUI", root.to_str().unwrap()),

@@ -1,4 +1,4 @@
-//! Las fechas de HTTP: `Sun, 06 Nov 1994 08:49:37 GMT`.
+//! HTTP dates: `Sun, 06 Nov 1994 08:49:37 GMT`.
 
 use super::{error, finish};
 use crate::text::{put, units, wide};
@@ -33,12 +33,12 @@ const MONTHS: [&str; 12] = [
 
 pub fn now() -> u64 {
     let mut now = 0;
-    // SAFETY: escribe un número.
+    // SAFETY: it writes a number.
     unsafe { GetSystemTimeAsFileTime(&mut now) };
     now
 }
 
-/// Vale también con guiones y con el año de dos cifras, como se escribía antes.
+/// Also valid with hyphens and with a two-digit year, as it used to be written.
 pub fn parse_parts(text: &str) -> Option<SystemTime> {
     let mut time = SystemTime::default();
     let separators = |c: char| c == ' ' || c == ',' || c == '-' || c == '\t';
@@ -68,9 +68,9 @@ pub fn parse_parts(text: &str) -> Option<SystemTime> {
         }
     }
     (time.day != 0 && time.month != 0 && time.year != 0).then_some(())?;
-    // De ida y vuelta, para saber el día de la semana y que la fecha existe.
+    // There and back, to get the day of the week and to know that the date exists.
     let mut whole = 0;
-    // SAFETY: las dos escriben en variables de aquí.
+    // SAFETY: both write to local variables.
     unsafe {
         if SystemTimeToFileTime(&time, &mut whole) == 0
             || FileTimeToSystemTime(&whole, &mut time) == 0
@@ -84,7 +84,7 @@ pub fn parse_parts(text: &str) -> Option<SystemTime> {
 pub fn parse(text: &str) -> Option<u64> {
     let time = parse_parts(text)?;
     let mut whole = 0;
-    // SAFETY: escribe en una variable de aquí.
+    // SAFETY: it writes to a local variable.
     (unsafe { SystemTimeToFileTime(&time, &mut whole) } != 0).then_some(whole)
 }
 
@@ -104,7 +104,7 @@ fn write(time: &SystemTime) -> Option<String> {
     ))
 }
 
-/// Con el nulo caben en 30.
+/// Including the null they fit in 30.
 const SIZE: u32 = 30;
 
 #[unsafe(no_mangle)]
@@ -118,7 +118,7 @@ pub unsafe extern "system" fn InternetTimeFromSystemTimeW(
         let text = time.as_ref().and_then(write);
         match text.filter(|_| !target.is_null()) {
             None => finish(Err(error::INVALID_PARAMETER)),
-            // `size` va en bytes.
+            // `size` is in bytes.
             Some(_) if size < SIZE * 2 => finish(Err(error::INSUFFICIENT_BUFFER)),
             Some(text) => {
                 put(target, &wide(&text));
@@ -149,7 +149,7 @@ pub unsafe extern "system" fn InternetTimeFromSystemTimeA(
     }
 }
 
-/// Sin letra detrás es la de textos de un byte.
+/// Without a letter at the end it is the one for single-byte texts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetTimeFromSystemTime(
     time: *const SystemTime,
@@ -160,7 +160,7 @@ pub unsafe extern "system" fn InternetTimeFromSystemTime(
     unsafe { InternetTimeFromSystemTimeA(time, format, target, size) }
 }
 
-/// Lo que no se entiende es ahora mismo.
+/// What is not understood means right now.
 unsafe fn read(text: &[u16], target: *mut SystemTime) -> i32 {
     let text = String::from_utf16_lossy(text);
     unsafe {

@@ -1,8 +1,8 @@
-//! Un bloque de memoria visto como un archivo: por el que se va pasando (`IStream`) o del
-//! que se lee en cualquier sitio (`ILockBytes`).
+//! A block of memory seen as a file: one that is moved through (`IStream`) or one that is read at
+//! any place (`ILockBytes`).
 //!
-//! En mi-os el identificador de un bloque es su dirección, que cambia si al crecer no cabe
-//! donde estaba. El bueno es el que da `GetHGlobalFromStream`.
+//! In mi-os the handle of a block is its address, which changes if on growing it does not fit where
+//! it was. The right one is the one `GetHGlobalFromStream` gives.
 
 use crate::object::{Object, Table, interface, method, query};
 use crate::{E_INVALIDARG, S_OK};
@@ -36,15 +36,15 @@ unsafe extern "system" {
 
 struct Block {
     handle: u64,
-    /// Lo que se ha escrito. El bloque puede ser mayor, para no tener que ampliarlo cada
-    /// vez, y se ajusta cuando alguien lo pide.
+    /// What has been written. The block may be larger, so as not to have to enlarge it every time,
+    /// and it is adjusted when someone asks for it.
     size: usize,
-    /// Si hay que soltarlo al acabar.
+    /// Whether it has to be freed at the end.
     owned: bool,
 }
 
 impl Block {
-    /// Con cero, hace uno nuevo.
+    /// With zero, makes a new one.
     unsafe fn new(handle: u64, owned: bool) -> Result<Self, i32> {
         unsafe {
             let new = match handle {
@@ -64,7 +64,7 @@ impl Block {
     }
 
     fn reserve(&mut self, size: usize) -> Result<(), i32> {
-        // SAFETY: el bloque es válido mientras viva el objeto.
+        // SAFETY: the block is valid while the object lives.
         let new = unsafe { GlobalReAlloc(self.handle, size, MOVABLE | ZEROED) };
         if new == 0 {
             return Err(STG_E_MEDIUMFULL);
@@ -82,11 +82,11 @@ impl Block {
         Ok(())
     }
 
-    /// Lo deja con el tamaño justo.
+    /// Leaves it with the exact size.
     fn trim(&mut self) {
-        // SAFETY: como en `reserve`.
+        // SAFETY: as in `reserve`.
         if unsafe { GlobalSize(self.handle) } > self.size {
-            // Si no se puede, sobra memoria y ya está.
+            // If it is not possible, there is some spare memory and that is all.
             let _ = self.reserve(self.size);
         }
     }
@@ -122,7 +122,7 @@ impl Block {
             if data.is_null() {
                 return Err(E_OUTOFMEMORY);
             }
-            // Lo que se haya saltado queda a cero.
+            // Whatever was skipped is left at zero.
             if at as usize > self.size {
                 data.add(self.size).write_bytes(0, at as usize - self.size);
             }
@@ -137,7 +137,7 @@ impl Block {
 impl Drop for Block {
     fn drop(&mut self) {
         match self.owned {
-            // SAFETY: ya no lo usa nadie.
+            // SAFETY: nobody uses it any more.
             true => unsafe {
                 GlobalFree(self.handle);
             },
@@ -158,7 +158,7 @@ pub struct Statistics {
     pub name: *mut u16,
     pub kind: u32,
     pub size: u64,
-    /// Cuándo se cambió, se hizo y se leyó.
+    /// When it was changed, made and read.
     pub times: [u64; 3],
     pub mode: u32,
     pub locks: u32,
@@ -203,9 +203,9 @@ fn status(result: Result<(), i32>) -> i32 {
 // --- `IStream` ---
 
 struct Stream {
-    /// Lo comparten los duplicados.
+    /// The duplicates share it.
     block: Arc<Lock<Block>>,
-    /// De cada uno.
+    /// Of each one.
     at: Lock<u64>,
 }
 
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn CreateStreamOnHGlobal(
     status
 }
 
-/// ¿Es un objeto de aquí? Se sabe por su tabla.
+/// Is it an object from here? It is known by its table.
 unsafe fn is_own<const N: usize>(object: u64, table: &'static Table<N>) -> bool {
     object != 0 && unsafe { *(object as *const u64) } == &raw const *table as u64
 }
@@ -314,7 +314,7 @@ unsafe extern "system" fn seek(this: u64, distance: i64, from: u32, new: *mut u6
         2 => length,
         _ => u64::MAX,
     };
-    // Si no puede ser, se queda donde estaba, y también se dice.
+    // If it is not possible, it stays where it was, and that is also reported.
     let wanted = start.checked_add_signed(distance);
     let wanted = wanted.filter(|_| from <= 2);
     *at = wanted.unwrap_or(*at);
@@ -341,7 +341,7 @@ unsafe extern "system" fn copy_to(
         return STG_E_INVALIDPOINTER;
     }
     unsafe {
-        // Se copia antes, y se sueltan los cerrojos: el destino puede ser un duplicado suyo.
+        // It is copied first, and the locks are released: the destination may be a duplicate of it.
         let part = {
             let stream = &This::at(this).data;
             let (block, mut at) = (stream.block.lock(), stream.at.lock());
@@ -361,7 +361,7 @@ unsafe extern "system" fn copy_to(
     }
 }
 
-/// No hay nada a medias.
+/// There is nothing halfway.
 extern "system" fn commit(_: u64, _: u32) -> i32 {
     S_OK
 }
@@ -379,7 +379,7 @@ unsafe extern "system" fn stat(this: u64, target: *mut Statistics, _: u32) -> i3
     unsafe { describe(&This::at(this).data.block, target, STREAM_KIND, 0) }
 }
 
-/// Los dos ven los mismos datos, cada uno por su sitio.
+/// Both see the same data, each at its own position.
 unsafe extern "system" fn duplicate(this: u64, target: *mut u64) -> i32 {
     if target.is_null() {
         return STG_E_INVALIDPOINTER;
@@ -492,9 +492,9 @@ unsafe extern "system" fn bytes_stat(this: u64, target: *mut Statistics, _: u32)
     unsafe { describe(&Bytes::at(this).data, target, LOCK_BYTES_KIND, READ_WRITE) }
 }
 
-// --- Pasar un objeto a otro hilo ---
+// --- Passing an object to another thread ---
 
-/// Un `IStream` con el objeto dentro, listo para leerlo.
+/// An `IStream` with the object inside, ready to read it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoMarshalInterThreadInterfaceInStream(
     id: *const u8,

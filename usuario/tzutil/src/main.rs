@@ -1,5 +1,5 @@
-//! `tzutil.exe`: dice cuál es la zona horaria y la cambia, con las opciones del de
-//! Windows. Además, al elegir una zona vale una ciudad o parte del nombre.
+//! `tzutil.exe`: says which time zone is set and changes it, with the options of the Windows one.
+//! In addition, a city or part of the name is valid when choosing a zone.
 
 #![no_std]
 #![no_main]
@@ -44,7 +44,7 @@ unsafe extern "system" {
 fn say(text: &str) {
     let text = format!("{text}\r\n");
     let mut done = 0;
-    // SAFETY: el texto es válido durante la llamada.
+    // SAFETY: the text is valid during the call.
     unsafe {
         let output = GetStdHandle(-11_i32 as u32);
         WriteFile(output, text.as_ptr(), text.len() as u32, &mut done, 0);
@@ -60,12 +60,12 @@ Dice o cambia la zona horaria.\r
 \r
 Si el nombre acaba en _dstoff no se cambia la hora en verano.";
 
-/// El texto de la lista de zonas.
+/// The text of the zone list.
 fn read_list() -> Result<String, String> {
     const GENERIC_READ: u32 = 0x8000_0000;
     const OPEN_EXISTING: u32 = 3;
     let path: Vec<u16> = FILE.encode_utf16().chain([0]).collect();
-    // SAFETY: los punteros son válidos en cada llamada, y el búfer tiene ese tamaño.
+    // SAFETY: the pointers are valid in each call, and the buffer has that size.
     let data = unsafe {
         let file = CreateFileW(path.as_ptr(), GENERIC_READ, 1, 0, OPEN_EXISTING, 0, 0);
         if file == INVALID_HANDLE {
@@ -85,14 +85,14 @@ fn read_list() -> Result<String, String> {
     String::from_utf8(data).map_err(|_| format!("{FILE} está estropeado"))
 }
 
-/// Las zonas que tienen ese texto en su nombre o en su descripción.
+/// The zones that have that text in their name or in their description.
 fn matching<'a>(list: &'a str, text: &str) -> Vec<Entry<'a>> {
     let text = text.to_lowercase();
     let contains = |field: &str| field.to_lowercase().contains(&text);
     let mut found: Vec<Entry> = entries(list)
         .filter(|entry| contains(entry.key) || contains(entry.display))
         .collect();
-    // De oeste a este, que es como las ordena Windows.
+    // From west to east, which is how Windows sorts them.
     found.sort_by_key(|entry| -entry.rule.bias);
     found
 }
@@ -126,7 +126,7 @@ fn choose(name: &str) -> Result<(), String> {
         }
     };
     let mut now = SystemTime::default();
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetSystemTime(&mut now) };
     let mut rule = entry.rule_in(now.year);
     if no_summer {
@@ -135,7 +135,7 @@ fn choose(name: &str) -> Result<(), String> {
     }
     let mut zone = entry.describe(&rule);
     zone.fixed = no_summer as u8;
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     if unsafe { SetDynamicTimeZoneInformation(&zone) } == 0 {
         let error = unsafe { GetLastError() };
         return Err(format!("no se puede guardar la zona: error {error}"));
@@ -152,7 +152,7 @@ fn show() -> Result<(), String> {
         key: [0; 128],
         fixed: 0,
     };
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetDynamicTimeZoneInformation(&mut zone) };
     let key = String::from_utf16_lossy(until_null(&zone.key));
     let suffix = if zone.fixed != 0 { "_dstoff" } else { "" };
@@ -160,7 +160,7 @@ fn show() -> Result<(), String> {
     Ok(())
 }
 
-/// Separa la primera palabra, que puede ir entre comillas, de lo demás.
+/// Separates the first word, which may be in quotes, from the rest.
 fn split_word(line: &str) -> (&str, &str) {
     let line = line.trim();
     let (word, rest) = match line.strip_prefix('"') {
@@ -173,7 +173,7 @@ fn split_word(line: &str) -> (&str, &str) {
 fn run(line: &str) -> Result<(), String> {
     let (_, arguments) = split_word(line);
     let (option, rest) = split_word(arguments);
-    // El nombre tiene espacios: también vale sin comillas.
+    // The name has spaces: it is also valid without quotes.
     let name = rest.trim_matches('"');
     match option.trim_start_matches(['/', '-']) {
         "g" | "G" => show(),
@@ -192,7 +192,7 @@ fn run(line: &str) -> Result<(), String> {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> ! {
-    // SAFETY: la línea de órdenes acaba en un nulo y dura lo que el proceso.
+    // SAFETY: the command line ends in a null and lasts as long as the process.
     let line = unsafe {
         SetConsoleOutputCP(65001);
         let line = GetCommandLineW();
@@ -206,6 +206,6 @@ extern "system" fn inicio() -> ! {
             1
         }
     };
-    // SAFETY: termina el proceso.
+    // SAFETY: it ends the process.
     unsafe { ExitProcess(code) }
 }

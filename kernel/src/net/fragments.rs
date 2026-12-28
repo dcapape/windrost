@@ -1,47 +1,47 @@
-//! Los paquetes que no caben en una trama: se parten al enviarlos (RFC 791 y RFC 8200), y los
-//! que llegan a trozos se juntan.
+//! The packets that do not fit in a frame: they are split on sending (RFC 791 and RFC 8200), and
+//! those that arrive in pieces are joined.
 
 use super::packet::{HOP_BY_HOP, LONG_HEADER, checksum, u16_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::vec::Vec;
 
-/// Lo que se espera a los trozos que faltan.
+/// How long to wait for the missing pieces.
 const PATIENCE: u64 = 60 * TICKS_PER_SECOND;
-/// Paquetes a medias que se guardan. Con más, se olvida el más antiguo.
+/// Incomplete packets that are kept. With more, the oldest one is forgotten.
 const MOST: usize = 16;
-/// Ninguno mide más.
+/// None is larger.
 const LONGEST: usize = 65535;
 const IP_HEADER: usize = 20;
-/// Lo que sigue a la cabecera de un trozo en IPv6.
+/// What follows the header of a piece in IPv6.
 const FRAGMENT: u8 = 44;
 const FRAGMENT_HEADER: usize = 8;
 
-/// Un trozo recibido.
+/// A received piece.
 struct Piece<'a> {
-    /// Lo que tienen igual todos los de un paquete: direcciones, protocolo y número.
+    /// What all those of a packet have in common: addresses, protocol and number.
     key: Vec<u8>,
-    /// Lo que va delante en cada trozo, como quedará en el entero.
+    /// What comes first in each piece, as it will be in the whole one.
     head: Vec<u8>,
     at: usize,
     has_more: bool,
     data: &'a [u8],
 }
 
-/// Un paquete del que faltan trozos.
+/// A packet with missing pieces.
 struct Partial {
     key: Vec<u8>,
-    /// La cabecera del primer trozo.
+    /// The header of the first piece.
     head: Option<Vec<u8>>,
     pieces: Vec<(usize, Vec<u8>)>,
-    /// Se sabe al llegar el último.
+    /// It is known when the last one arrives.
     total: Option<usize>,
     until: u64,
 }
 
 pub enum Added {
-    /// No es un trozo.
+    /// It is not a piece.
     Other,
-    /// Faltan más.
+    /// More are missing.
     Waiting,
     Whole(Vec<u8>),
 }
@@ -87,7 +87,7 @@ impl<'a> Piece<'a> {
             return None;
         }
         let data = data.get(..LONG_HEADER + u16_at(data, 4) as usize)?;
-        // Delante puede haber otras opciones, que van en todos los trozos.
+        // Other options may come before it, and they go in all the pieces.
         let (mut next, mut at) = (6, LONG_HEADER);
         while matches!(data[next], HOP_BY_HOP | ROUTING | FOR_TARGET) {
             let length = *data.get(at + 1)? as usize;
@@ -110,7 +110,7 @@ impl<'a> Piece<'a> {
 }
 
 impl Partial {
-    /// Guarda un trozo. Si no cuadra con los demás, el paquete entero no vale.
+    /// Stores a piece. If it does not match the others, the whole packet is invalid.
     fn add(&mut self, piece: &Piece) -> bool {
         let end = piece.at + piece.data.len();
         let is_even = piece.data.len().is_multiple_of(8);
@@ -141,10 +141,10 @@ impl Partial {
         true
     }
 
-    /// El paquete, si ya está todo.
+    /// The packet, if it is all there.
     fn whole(&mut self) -> Option<Vec<u8>> {
         let found: usize = self.pieces.iter().map(|one| one.1.len()).sum();
-        // Como no se pisan, con que sumen lo que mide no falta ninguno.
+        // Since they do not overlap, if they add up to its size none is missing.
         if self.total != Some(found) {
             return None;
         }
@@ -166,7 +166,7 @@ impl Partial {
     }
 }
 
-/// Pone la suma de una cabecera de IPv4.
+/// Sets the checksum of an IPv4 header.
 pub fn seal(packet: &mut [u8], header: usize) {
     packet[10..12].fill(0);
     let sum = checksum(&[&packet[..header]]);
@@ -178,7 +178,7 @@ impl Fragments {
         Self(Vec::new())
     }
 
-    /// Mira si lo que ha llegado es un trozo, y si con él ya está el paquete entero.
+    /// Checks whether what has arrived is a piece, and whether it completes the packet.
     pub fn add(&mut self, data: &[u8]) -> Added {
         let Some(piece) = Piece::parse(data) else {
             return Added::Other;
@@ -213,8 +213,8 @@ impl Fragments {
     }
 }
 
-/// Parte un paquete en otros de hasta `largest` bytes. `id` es el número que los une en IPv6;
-/// en IPv4 lo lleva ya la cabecera.
+/// Splits a packet into others of up to `largest` bytes. `id` is the number that links them in
+/// IPv6; in IPv4 the header already has it.
 pub fn split(packet: &[u8], largest: usize, id: u32) -> Vec<Vec<u8>> {
     let is_short = packet[0] >> 4 == 4;
     let header = match is_short {
@@ -247,7 +247,7 @@ pub fn split(packet: &[u8], largest: usize, id: u32) -> Vec<Vec<u8>> {
     pieces.collect()
 }
 
-/// Comprueba que juntar deshace lo partido, en cualquier orden.
+/// Checks that joining undoes the split, in any order.
 pub fn check(packet: &[u8], largest: usize) {
     let mut pieces = split(packet, largest, 0x1234_5678);
     assert!(pieces.len() > 2 && pieces.iter().all(|piece| piece.len() <= largest));
@@ -264,7 +264,7 @@ pub fn check(packet: &[u8], largest: usize) {
     };
     assert_eq!(u32_at(&found, 0), u32_at(packet, 0));
     assert!(found[12..] == packet[12..], "ha cambiado al juntarlo");
-    // Uno que pisa a otro echa a perder el paquete.
+    // One that overlaps another spoils the packet.
     assert!(matches!(fragments.add(&pieces[1]), Added::Waiting));
     let mut bad = pieces[1].clone();
     bad.truncate(bad.len() - 8);

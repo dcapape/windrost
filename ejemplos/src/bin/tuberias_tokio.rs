@@ -1,5 +1,5 @@
-//! Tuberías con nombre con `tokio`, sin tocar nada: muchos clientes a la vez, mensajes,
-//! plazos y cierres. Debe dar lo mismo en Windows y en mi-os.
+//! Named pipes with `tokio`, unmodified: many clients at once, messages, timeouts and closes. It
+//! must give the same on Windows and on mi-os.
 
 use std::io::{ErrorKind, Result};
 use std::time::Duration;
@@ -23,7 +23,7 @@ async fn open(name: &str) -> NamedPipeClient {
     }
 }
 
-/// Devuelve lo que llega, en mayúsculas, hasta que se va el cliente.
+/// Returns what arrives, in uppercase, until the client leaves.
 async fn serve(mut pipe: NamedPipeServer) -> Result<usize> {
     let (mut buffer, mut total) = ([0; 512], 0);
     loop {
@@ -37,7 +37,7 @@ async fn serve(mut pipe: NamedPipeServer) -> Result<usize> {
     }
 }
 
-/// El servidor de la documentación de `tokio`: siempre hay una instancia esperando.
+/// The server from the `tokio` documentation: there is always an instance waiting.
 async fn many() -> Result<()> {
     const NAME: &str = r"\\.\pipe\mi-os-tokio";
     const CLIENTS: usize = 20;
@@ -100,7 +100,7 @@ async fn details() -> Result<()> {
     let info = client.info()?;
     println!("{:?} {:?} {}", info.mode, info.end, info.max_instances);
 
-    // Los mensajes no se juntan.
+    // Messages are not joined together.
     client.write_all(b"uno").await?;
     client.write_all(b"dos").await?;
     let mut buffer = [0; 32];
@@ -117,7 +117,7 @@ async fn endings() -> Result<()> {
     let mut client = ClientOptions::new().open(NAME)?;
     server.connect().await?;
     let mut buffer = [0; 32];
-    // Quien envía mucho espera a quien lee despacio.
+    // Whoever sends a lot waits for whoever reads slowly.
     let writer = tokio::spawn(async move {
         client.write_all(&vec![b'x'; 300_000]).await?;
         client.flush().await?;
@@ -132,7 +132,7 @@ async fn endings() -> Result<()> {
     println!("grande: {total}");
     let mut client = writer.await??;
 
-    // Un plazo que vence, y el servidor que corta.
+    // A timeout that expires, and the server disconnecting.
     let waited = timeout(Duration::from_millis(50), client.read(&mut buffer)).await;
     println!("sin respuesta: {}", waited.is_err());
     server.write_all(b"tarde").await?;
@@ -149,7 +149,7 @@ async fn endings() -> Result<()> {
     let (connected, client) = tokio::join!(server.connect(), client);
     connected?;
     drop(client?);
-    // `mio` siempre tiene una lectura en marcha, y la de antes acabó con el corte.
+    // `mio` always has a read in progress, and the previous one ended with the disconnection.
     let result = server.read(&mut buffer).await;
     println!("la de antes: {:?}", result.map_err(|e| e.raw_os_error()));
     let result = server.read(&mut buffer).await;

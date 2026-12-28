@@ -1,11 +1,11 @@
-//! Imprimir y preparar la página. En mi-os no hay impresoras: contestan lo mismo que
-//! Windows cuando no hay ninguna instalada.
+//! Printing and page setup. In mi-os there are no printers: they answer the same as Windows when
+//! none is installed.
 
 use crate::dialog::wide;
 use crate::error::{NO_DEFAULT_PRINTER, STRUCT_SIZE, fail, set};
 use crate::native::MessageBoxW;
 
-/// El principio de `PRINTDLG`, igual en sus dos formas.
+/// The beginning of `PRINTDLG`, the same in its two forms.
 #[repr(C)]
 pub struct Print {
     size: u32,
@@ -16,7 +16,7 @@ pub struct Print {
     flags: u32,
 }
 
-/// El principio de `PAGESETUPDLG`.
+/// The beginning of `PAGESETUPDLG`.
 #[repr(C)]
 pub struct Page {
     size: u32,
@@ -26,9 +26,9 @@ pub struct Page {
     flags: u32,
 }
 
-/// No avisa: solo lo dice el error.
+/// It does not warn: only the error says it.
 const QUIET: u32 = 0x80;
-/// Pide los datos de la impresora de siempre, sin cuadro.
+/// Requests the data of the default printer, without a dialog box.
 const RETURN_DEFAULT: u32 = 0x400;
 
 fn no_printers(owner: u64, flags: u32) -> i32 {
@@ -38,7 +38,7 @@ fn no_printers(owner: u64, flags: u32) -> i32 {
             wide("No hay ninguna impresora instalada."),
             wide("Imprimir"),
         );
-        // SAFETY: los textos acaban en nulo.
+        // SAFETY: the texts end in a null.
         unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), WARNING) };
     }
     fail(NO_DEFAULT_PRINTER)
@@ -66,7 +66,7 @@ pub unsafe extern "system" fn PageSetupDlgA(asked: *const Page) -> i32 {
     unsafe { PageSetupDlgW(asked) }
 }
 
-/// Este da un `HRESULT`.
+/// This one gives an `HRESULT`.
 pub extern "system" fn PrintDlgExW(_asked: u64) -> i32 {
     const E_FAIL: i32 = 0x8000_4005_u32 as i32;
     set(NO_DEFAULT_PRINTER);

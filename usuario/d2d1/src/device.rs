@@ -1,5 +1,5 @@
-//! Los dispositivos (`ID2D1Device`), de donde salen los contextos que dibujan en imágenes y en
-//! listas, y lo poco que se puede decir de los colores (`ID2D1ColorContext`).
+//! Devices (`ID2D1Device`), where the contexts that draw on bitmaps and lists come from, and the
+//! little that can be said about colors (`ID2D1ColorContext`).
 
 use crate::factory::{create_factory, nothing};
 use crate::object::{Object, Table, method, query};
@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub struct Data {
     factory: Owned,
-    /// El `IDXGIDevice` del que salió, si salió de uno.
+    /// The `IDXGIDevice` it came from, if it came from one.
     _source: Owned,
     memory: AtomicU64,
 }
@@ -42,7 +42,7 @@ pub fn new(factory: &Owned, source: Owned) -> u64 {
     Device::create(&TABLE, data)
 }
 
-/// El `CreateDevice` de la fábrica.
+/// The factory's `CreateDevice`.
 pub unsafe extern "system" fn from_factory(this: u64, source: u64, target: *mut u64) -> i32 {
     unsafe {
         let Some(source) = ask(source, DXGI_DEVICE) else {
@@ -55,7 +55,7 @@ pub unsafe extern "system" fn from_factory(this: u64, source: u64, target: *mut 
 
 unsafe fn new_factory() -> Result<Owned, i32> {
     let mut factory = 0;
-    // SAFETY: los punteros duran toda la llamada.
+    // SAFETY: the pointers last for the whole call.
     let status = unsafe {
         create_factory(
             0,
@@ -80,7 +80,7 @@ pub unsafe extern "system" fn create_device(source: u64, _options: u64, target: 
     }
 }
 
-/// El contexto de una superficie, ya listo para dibujar en ella.
+/// The context of a surface, ready to draw on it.
 pub unsafe extern "system" fn create_context(surface: u64, options: u64, target: *mut u64) -> i32 {
     type GetDevice = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
     unsafe {
@@ -122,7 +122,7 @@ unsafe extern "system" fn factory(this: u64, target: *mut u64) {
     unsafe { give(&Device::at(this).data.factory, target) }
 }
 
-/// Las opciones son para dibujar con varios hilos, y dan lo mismo.
+/// The options are for drawing with several threads, and make no difference.
 unsafe extern "system" fn create(this: u64, _options: u32, target: *mut u64) -> i32 {
     unsafe {
         let factory = &Device::at(this).data.factory;
@@ -131,7 +131,7 @@ unsafe extern "system" fn create(this: u64, _options: u32, target: *mut u64) -> 
     S_OK
 }
 
-/// Imprimir va con los documentos XPS, que no hay.
+/// Printing goes with XPS documents, which do not exist here.
 unsafe extern "system" fn create_print(
     _: u64,
     _imaging: u64,
@@ -150,12 +150,13 @@ unsafe extern "system" fn memory(this: u64) -> u64 {
     unsafe { Device::at(this) }.data.memory.load(Relaxed)
 }
 
-/// Aquí no se guarda nada entre un dibujo y otro.
+/// Nothing is kept here between one drawing and the next.
 extern "system" fn clear(_: u64, _milliseconds: u32) {}
 
-// --- Los colores ---
+// --- Colors ---
 
-/// Qué colores son (`D2D1_COLOR_SPACE`: 0 los del perfil, 1 sRGB, 2 scRGB) y su perfil.
+/// Which colors they are (`D2D1_COLOR_SPACE`: 0 those of the profile, 1 sRGB, 2 scRGB) and their
+/// profile.
 type Colors = Object<(Owned, u32, Vec<u8>)>;
 
 static COLORS_TABLE: Table<7> = Table([
@@ -172,9 +173,9 @@ pub fn new_colors(factory: &Owned, space: u32, profile: Vec<u8>) -> u64 {
     Colors::create(&COLORS_TABLE, (factory.clone(), space, profile))
 }
 
-/// Qué colores dice un objeto, si es uno de estos.
+/// Which colors an object states, if it is one of these.
 pub unsafe fn space_of(colors: u64) -> Option<u32> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { Colors::is(colors, &COLORS_TABLE).then(|| Colors::at(colors).data.1) }
 }
 

@@ -1,5 +1,5 @@
-//! Animaciones (`SysAnimate32`): películas AVI sin sonido, sin comprimir o comprimidas con
-//! `BI_RLE8`, que son las que admite el control de Windows.
+//! Animations (`SysAnimate32`): AVI films without sound, uncompressed or compressed with `BI_RLE8`,
+//! which are the ones the Windows control accepts.
 
 use crate::base::{
     Control, client, dispatch, id_of, parent_of, read_text, redraw, send, shared, state, style_of,
@@ -23,7 +23,7 @@ mod style {
     pub const AUTO_PLAY: u32 = 4;
 }
 
-/// Avisos, por `WM_COMMAND`.
+/// Notifications, through `WM_COMMAND`.
 const STARTED: u64 = 1;
 const STOPPED: u64 = 2;
 
@@ -49,14 +49,14 @@ unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
 }
 
-/// Una película abierta.
+/// An open film.
 struct Movie {
     bytes: Vec<u8>,
-    /// Dónde está cada fotograma y cuánto ocupa.
+    /// Where each frame is and how much it takes.
     frames: Vec<(usize, usize)>,
     width: i32,
     height: i32,
-    /// La primera fila es la de arriba.
+    /// The first row is the top one.
     is_top_down: bool,
     depth: usize,
     is_packed: bool,
@@ -66,10 +66,10 @@ struct Movie {
 
 struct Animation {
     movie: Option<Movie>,
-    /// Los píxeles del fotograma que se ve: los comprimidos solo dicen lo que cambia.
+    /// The pixels of the frame being shown: the compressed ones only say what changes.
     pixels: Vec<u32>,
     shown: usize,
-    /// Los fotogramas que se repiten, y cuántas veces quedan; -1, sin fin.
+    /// The frames that are repeated, and how many times are left; -1, endlessly.
     first: usize,
     last: usize,
     left: i32,
@@ -90,7 +90,7 @@ fn half(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(part.try_into().ok()?))
 }
 
-/// Los trozos de un archivo RIFF: su nombre y entre qué bytes está lo que llevan.
+/// The chunks of a RIFF file: their name and between which bytes their content is.
 fn chunks(bytes: &[u8], start: usize, end: usize) -> Vec<([u8; 4], usize, usize)> {
     let end = end.min(bytes.len());
     let mut found = Vec::new();
@@ -103,7 +103,7 @@ fn chunks(bytes: &[u8], start: usize, end: usize) -> Vec<([u8; 4], usize, usize)
         let inside = at + 8;
         let last = inside.saturating_add(size as usize).min(end);
         found.push((name, inside, last));
-        // Empiezan siempre en un byte par.
+        // They always start at an even byte.
         at = last + (size as usize & 1);
     }
     found
@@ -135,7 +135,7 @@ impl Movie {
                         }
                         let parts = chunks(&bytes, start + 4, end);
                         let kind = parts.iter().find(|part| &part.0 == b"strh")?.1;
-                        // Solo se reproducen las que no tienen sonido.
+                        // Only those without sound are played.
                         if bytes.get(kind..kind + 4)? != b"vids" || format.is_some() {
                             return None;
                         }
@@ -145,7 +145,7 @@ impl Movie {
                 }
                 b"movi" => {
                     for (name, start, end) in chunks(&bytes, start + 4, end) {
-                        // Pueden ir en grupos.
+                        // They may come in groups.
                         let group = match &name == b"LIST" {
                             true => chunks(&bytes, start + 4, end),
                             false => alloc::vec![(name, start, end)],
@@ -210,7 +210,7 @@ impl Movie {
         found.unwrap_or(0xFF00_0000)
     }
 
-    /// Pone un fotograma encima del anterior.
+    /// Puts a frame on top of the previous one.
     fn decode(&self, frame: usize, pixels: &mut [u32]) {
         let Some(data) = self
             .frames
@@ -223,7 +223,7 @@ impl Movie {
             return self.unpack(data, pixels);
         }
         let (width, height) = (self.width as usize, self.height as usize);
-        // Las filas ocupan múltiplos de cuatro bytes.
+        // Rows take multiples of four bytes.
         let stride = (width * self.depth).div_ceil(32) * 4;
         for (row, line) in data.chunks_exact(stride).take(height).enumerate() {
             let y = if self.is_top_down {
@@ -251,7 +251,7 @@ impl Movie {
         }
     }
 
-    /// `BI_RLE8`: parejas de cuántos y cuál, con el cero para lo demás.
+    /// `BI_RLE8`: pairs of how many and which, with zero for the rest.
     fn unpack(&self, data: &[u8], pixels: &mut [u32]) {
         const LINE_END: u8 = 0;
         const FRAME_END: u8 = 1;
@@ -301,10 +301,10 @@ impl Movie {
     }
 }
 
-/// Los bytes de un recurso `AVI` o de un archivo.
+/// The bytes of an `AVI` resource or of a file.
 unsafe fn load(module: u64, name: u64, narrow: bool) -> Option<Vec<u8>> {
     let is_number = name >> 16 == 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut text = match is_number {
         true => Vec::new(),
         false => unsafe { read_text(name, narrow) },
@@ -316,7 +316,7 @@ unsafe fn load(module: u64, name: u64, narrow: bool) -> Option<Vec<u8>> {
         text.as_ptr() as u64
     };
     let kind = crate::base::wide("AVI");
-    // SAFETY: los textos son válidos durante las llamadas, y el recurso mide lo que se dice.
+    // SAFETY: the texts are valid during the calls, and the resource measures what is stated.
     unsafe {
         let resource = FindResourceW(module, own, kind.as_ptr() as u64);
         if resource != 0 {
@@ -328,14 +328,14 @@ unsafe fn load(module: u64, name: u64, narrow: bool) -> Option<Vec<u8>> {
     if is_number { None } else { read_file(&text) }
 }
 
-/// Un archivo entero. El nombre lleva su nulo.
+/// A whole file. The name carries its null.
 fn read_file(name: &[u16]) -> Option<Vec<u8>> {
     const READ: u32 = 0x8000_0000;
     const SHARE_READ: u32 = 1;
     const EXISTING: u32 = 3;
     const MOST: i64 = 256 << 20;
     const INVALID: u64 = -1i64 as u64;
-    // SAFETY: los punteros son válidos, y se lee lo que cabe.
+    // SAFETY: the pointers are valid, and what fits is read.
     unsafe {
         let file = CreateFileW(name.as_ptr(), READ, SHARE_READ, 0, EXISTING, 0, 0);
         if file == INVALID {
@@ -369,7 +369,7 @@ fn stop(window: u64) {
     }
 }
 
-/// Pasa a un fotograma. Los comprimidos se rehacen desde el principio si es de los de antes.
+/// Moves to a frame. The compressed ones are rebuilt from the beginning if it is an earlier one.
 fn show(window: u64, frame: usize) {
     let Some(animation) = state::<Animation>(window) else {
         return;
@@ -403,7 +403,7 @@ fn play(window: u64, times: i32, from: u16, to: u16) -> bool {
     let last = (to as usize).min(end);
     (animation.first, animation.last, animation.left) = (first, last.max(first), times);
     show(window, first);
-    // De un fotograma a él mismo, solo se enseña.
+    // From a frame to itself, it is only shown.
     if first >= last || times == 0 {
         return true;
     }
@@ -437,11 +437,11 @@ unsafe fn open(window: u64, module: u64, name: u64, narrow: bool) -> bool {
     const INSTANCE: i32 = -6;
     stop(window);
     let module = match module {
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         0 => unsafe { GetWindowLongPtrW(window, INSTANCE) as u64 },
         module => module,
     };
-    // SAFETY: lo garantiza quien llama. Sin nombre, se cierra la que haya.
+    // SAFETY: the caller guarantees it. Without a name, the one there is gets closed.
     let movie = match name {
         0 => None,
         _ => unsafe { load(module, name, narrow) }.and_then(Movie::read),
@@ -494,7 +494,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
         ),
     };
     let mut pixels = animation.pixels.clone();
-    // El color de la primera esquina hace de fondo.
+    // The color of the first corner acts as the background.
     if is_transparent && let Some(&back) = pixels.first() {
         for pixel in &mut pixels {
             if *pixel == back {
@@ -526,7 +526,7 @@ impl Control for Animation {
         };
         match message {
             wm::CREATE => {
-                // SAFETY: es una `CREATESTRUCTW`. El título puede ser el nombre de la película.
+                // SAFETY: it is a `CREATESTRUCTW`. The title may be the name of the film.
                 unsafe {
                     let creation = &*(l as *const Creation);
                     let title = read_text(creation.title as u64, false);
@@ -545,7 +545,7 @@ impl Control for Animation {
                 0
             }
             acm::OPEN | acm::OPEN_NARROW => {
-                // SAFETY: el nombre es de quien manda el mensaje.
+                // SAFETY: the name belongs to whoever sends the message.
                 unsafe { open(window, w, l, message == acm::OPEN_NARROW) as u64 }
             }
             acm::PLAY => play(window, w as i32, l as u16, (l >> 16) as u16) as u64,
@@ -558,7 +558,7 @@ impl Control for Animation {
                 advance(window);
                 0
             }
-            // El ratón es de lo que haya debajo.
+            // The mouse belongs to whatever is underneath.
             NC_HIT_TEST => TRANSPARENT,
             wm::SIZE => {
                 redraw(window);

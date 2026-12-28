@@ -1,4 +1,4 @@
-//! Copiar, mover, renombrar y borrar con `SHFileOperationW`, y crear carpetas.
+//! Copying, moving, renaming and deleting with `SHFileOperationW`, and creating folders.
 
 use crate::api::*;
 use std::ffi::c_char;
@@ -14,10 +14,10 @@ const MANY_TARGETS: u16 = 1;
 const RENAME_ON_COLLISION: u16 = 8;
 const FILES_ONLY: u16 = 0x80;
 const NO_RECURSION: u16 = 0x1000;
-/// Sin ventanas de ningún tipo: ni avance, ni preguntas, ni errores.
+/// Without windows of any kind: no progress, no questions, no errors.
 const QUIET: u16 = 0x4 | 0x10 | 0x200 | 0x400;
 
-/// Carpeta propia, que se borra aunque la prueba falle.
+/// Folder of its own, which is deleted even if the test fails.
 pub struct Folder(pub PathBuf);
 
 impl Folder {
@@ -54,7 +54,7 @@ fn list(folder: &Path, depth: usize) {
     }
 }
 
-/// Lista de rutas separadas por nulos y acabada en dos.
+/// List of paths separated by nulls and ending in two.
 pub fn many(root: &Path, names: &[&str]) -> Vec<u16> {
     let mut all = Vec::new();
     for name in names {
@@ -76,7 +76,7 @@ fn operate(root: &Path, title: &str, action: u32, from: &[&str], to: &[&str], fl
         mappings: 0,
         title: 0,
     };
-    // SAFETY: las listas duran toda la llamada.
+    // SAFETY: the lists last for the whole call.
     let result = unsafe { SHFileOperationW(&mut operation) };
     println!("{title}: {result:#x}, cancelado {}", operation.aborted);
     list(root, 0);
@@ -207,7 +207,7 @@ fn operations(root: &Path) {
     run("acción desconocida", 9, &["origen"], &["destino"], 0);
 }
 
-/// El nombre de la copia depende del idioma: solo se cuentan.
+/// The name of the copy depends on the language: they are only counted.
 fn collisions(root: &Path) {
     for (name, data) in [("a.txt", "a"), ("b.txt", "b")] {
         fs::write(root.join(name), data).expect("escribir");
@@ -224,7 +224,7 @@ fn collisions(root: &Path) {
             mappings: 0,
             title: 0,
         };
-        // SAFETY: las listas duran toda la llamada.
+        // SAFETY: the lists last for the whole call.
         let result = unsafe { SHFileOperationW(&mut operation) };
         let count = fs::read_dir(root).map_or(0, Iterator::count);
         let kept = fs::read_to_string(root.join("b.txt")).unwrap_or_default();
@@ -232,14 +232,14 @@ fn collisions(root: &Path) {
     }
 }
 
-/// `SHCreateDirectory` solo se puede pedir por su número.
+/// `SHCreateDirectory` can only be requested by its number.
 fn folders(root: &Path) {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetProcAddress(module: u64, name: *const c_char) -> u64;
         fn LoadLibraryA(name: *const c_char) -> u64;
     }
-    // SAFETY: es la función que documenta Microsoft con ese número.
+    // SAFETY: it is the function that Microsoft documents with that number.
     let create: unsafe extern "system" fn(u64, *const u16) -> i32 = unsafe {
         let address = GetProcAddress(LoadLibraryA(c"shell32.dll".as_ptr()), 165 as *const c_char);
         std::mem::transmute(address)

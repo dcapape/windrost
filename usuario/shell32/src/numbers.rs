@@ -1,5 +1,5 @@
-//! Funciones de `shlwapi` y `shell32` que se conocen más por su número que por su nombre:
-//! casi todas llaman a un método de un objeto que da el programa.
+//! `shlwapi` and `shell32` functions better known by their number than by their name: almost all of
+//! them call a method of an object given by the program.
 
 use crate::items::SHParseDisplayName;
 use crate::object::{UNKNOWN, add_reference, guid, method, release};
@@ -27,15 +27,15 @@ comun::numbered! {
     QISearch: QISearch = 219;
 }
 
-/// Una interfaz de un objeto y a qué distancia de su principio está.
+/// An interface of an object and its distance from the start of the object.
 #[repr(C)]
 pub struct Offered {
     id: *const u8,
     offset: u32,
 }
 
-/// Lo que hace el `QueryInterface` de un objeto que tenga una tabla con las suyas. La
-/// primera es también la de `IUnknown`, y la última lleva un nulo.
+/// What the `QueryInterface` of an object with a table of its interfaces does. The first one is
+/// also that of `IUnknown`, and the last one has a null.
 unsafe extern "system" fn QISearch(
     object: u64,
     mut offered: *const Offered,
@@ -45,7 +45,7 @@ unsafe extern "system" fn QISearch(
     if target.is_null() {
         return E_POINTER;
     }
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe {
         *target = 0;
         let wanted = guid(id);
@@ -64,7 +64,7 @@ unsafe extern "system" fn QISearch(
 
 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
 
-/// Otra interfaz de un objeto, que puede ser nulo.
+/// Another interface of an object, which may be null.
 unsafe fn ask(object: u64, id: u128) -> Result<u64, i32> {
     if object == 0 {
         return Err(E_FAIL);
@@ -78,7 +78,7 @@ unsafe fn ask(object: u64, id: u128) -> Result<u64, i32> {
     }
 }
 
-/// Un `GUID` como lo compara `object::guid`.
+/// A `GUID` the way `object::guid` compares it.
 const fn id(a: u32, b: u16, c: u16, d: [u8; 8]) -> u128 {
     a as u128 | (b as u128) << 32 | (c as u128) << 48 | (u64::from_le_bytes(d) as u128) << 64
 }
@@ -110,7 +110,7 @@ unsafe extern "system" fn IUnknown_QueryService(
     }
 }
 
-/// Suelta un objeto y deja su sitio vacío.
+/// Releases an object and leaves its slot empty.
 unsafe extern "system" fn IUnknown_AtomicRelease(place: *mut u64) {
     unsafe {
         if !place.is_null() {
@@ -155,7 +155,7 @@ unsafe extern "system" fn IUnknown_SetSite(object: u64, site: u64) -> i32 {
     }
 }
 
-/// Se apunta a los avisos de un objeto, o se quita con el número que se le dio.
+/// Subscribes to the notifications of an object, or unsubscribes with the number it was given.
 unsafe extern "system" fn ConnectToConnectionPoint(
     listener: u64,
     events: *const u8,
@@ -232,7 +232,7 @@ unsafe extern "system" fn IStream_Reset(stream: u64) -> i32 {
 pub unsafe extern "system" fn IStream_Size(stream: u64, target: *mut u64) -> i32 {
     type Describe = unsafe extern "system" fn(u64, *mut [u64; 10], u32) -> i32;
     const WITHOUT_NAME: u32 = 1;
-    // `STATSTG`: el nombre, el tipo y el tamaño.
+    // `STATSTG`: the name, the type and the size.
     let mut found = [0; 10];
     unsafe {
         let status = method::<Describe>(stream, 12)(stream, &mut found, WITHOUT_NAME);
@@ -241,7 +241,7 @@ pub unsafe extern "system" fn IStream_Size(stream: u64, target: *mut u64) -> i32
     }
 }
 
-/// Los flujos de Windows Runtime no están.
+/// Windows Runtime streams are not available.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRandomAccessStreamOnFile(
     _path: *const u16,
@@ -270,7 +270,7 @@ pub unsafe extern "system" fn CreateRandomAccessStreamOverStream(
     E_NOINTERFACE
 }
 
-/// Un `IStream` sobre uno de Windows Runtime, que no hay.
+/// An `IStream` over a Windows Runtime one, which does not exist here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateStreamOverRandomAccessStream(
     _source: u64,
@@ -284,9 +284,9 @@ pub unsafe extern "system" fn CreateStreamOverRandomAccessStream(
     E_NOINTERFACE
 }
 
-// --- De `shell32` ---
+// --- From `shell32` ---
 
-/// La lista de una ruta, o nulo. Se suelta con `ILFree`.
+/// The list of a path, or null. It is freed with `ILFree`.
 unsafe extern "system" fn ILCreateFromPathW(path: *const u16) -> *mut u8 {
     let mut list = ptr::null_mut();
     unsafe { SHParseDisplayName(path, 0, &mut list, 0, ptr::null_mut()) };
@@ -307,7 +307,7 @@ unsafe extern "system" fn SHFree(block: *mut u8) {
     unsafe { free(block) };
 }
 
-/// Cambia lo que no puede llevar un nombre de archivo. Dice qué ha hecho.
+/// Replaces what a file name cannot contain. Says what it has done.
 unsafe extern "system" fn PathCleanupSpec(folder: *const u16, name: *mut u16) -> i32 {
     const REPLACED: u32 = 1;
     const TOO_LONG: u32 = 8;

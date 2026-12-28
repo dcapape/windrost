@@ -1,5 +1,5 @@
-//! Las consultas que avisan a una ventana (`WSAAsyncGet*`), que son las de los programas más
-//! antiguos, conectar por nombre, y lo que solo sirve para instalar otros proveedores.
+//! The queries that notify a window (`WSAAsyncGet*`), which are those of the oldest programs,
+//! connecting by name, and what is only useful for installing other providers.
 
 use crate::events::poster;
 use crate::names::{Information, look_up, narrow, wide};
@@ -12,17 +12,17 @@ use core::ffi::CStr;
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-// --- Con aviso a una ventana ---
+// --- With notification to a window ---
 
-/// Una respuesta copiada en un solo bloque, que lleva dentro todo lo que señala.
+/// An answer copied into a single block, which carries inside everything it points to.
 struct Flat {
     data: Vec<u8>,
-    /// Dónde hay punteros, y a qué sitio del bloque.
+    /// Where there are pointers, and to which place of the block.
     pointers: Vec<(usize, usize)>,
 }
 
 impl Flat {
-    /// Con el sitio de la estructura, que va lo primero.
+    /// With the space of the structure, which goes first.
     fn new(size: usize) -> Self {
         Self {
             data: alloc::vec![0; size],
@@ -34,14 +34,14 @@ impl Flat {
         self.data[at..at + value.len()].copy_from_slice(value);
     }
 
-    /// Añade algo detrás y apunta a ello desde `from`.
+    /// Adds something at the end and points to it from `from`.
     fn point(&mut self, from: usize, value: &[u8]) {
         self.data.resize(self.data.len().next_multiple_of(8), 0);
         self.pointers.push((from, self.data.len()));
         self.data.extend(value);
     }
 
-    /// Una lista que acaba en nulo.
+    /// A list that ends in a null.
     fn list(&mut self, from: usize, values: &[Vec<u8>]) {
         self.point(from, &alloc::vec![0; (values.len() + 1) * 8]);
         let start = self.data.len() - (values.len() + 1) * 8;
@@ -51,16 +51,17 @@ impl Flat {
     }
 
     unsafe fn text(&mut self, from: usize, text: *const u8) {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         self.point(from, unsafe { terminated(text) });
     }
 
-    /// Lo deja en su sitio definitivo. Falla si no cabe, y dice siempre lo que ocupa.
+    /// Leaves it in its final place. Fails if it does not fit, and always says how much it takes
+    /// up.
     unsafe fn finish(self, target: *mut u8, size: i32) -> (i32, usize) {
         if target.is_null() || (size as usize) < self.data.len() {
             return (error::NO_BUFFERS, self.data.len());
         }
-        // SAFETY: lo garantiza quien llama. Puede no estar alineado.
+        // SAFETY: the caller guarantees it. It may not be aligned.
         unsafe {
             target.copy_from_nonoverlapping(self.data.as_ptr(), self.data.len());
             for (from, to) in &self.pointers {
@@ -75,15 +76,15 @@ impl Flat {
 unsafe fn terminated<'a>(text: *const u8) -> &'a [u8] {
     match text.is_null() {
         true => &[0],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { CStr::from_ptr(text.cast()) }.to_bytes_with_nul(),
     }
 }
 
-/// Los elementos de una lista de punteros que acaba en nulo.
+/// The elements of a list of pointers that ends in a null.
 unsafe fn all<T: Copy>(mut list: *const *const T) -> Vec<*const T> {
     let mut found = Vec::new();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         while !list.is_null() && !(*list).is_null() {
             found.push(*list);
@@ -93,19 +94,19 @@ unsafe fn all<T: Copy>(mut list: *const *const T) -> Vec<*const T> {
     found
 }
 
-/// Sus nombres están en los mismos sitios que en `HOSTENT`.
+/// Its names are in the same places as in `HOSTENT`.
 const NAME: usize = 0;
 const ALIASES: usize = 8;
 
 unsafe fn aliases(flat: &mut Flat, list: *const *const u8) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let texts = unsafe { all(list).into_iter().map(|text| terminated(text).to_vec()) };
     flat.list(ALIASES, &texts.collect::<Vec<_>>());
 }
 
 unsafe fn flat_host(host: *const HostEntry) -> Flat {
     let mut flat = Flat::new(size_of::<HostEntry>());
-    // SAFETY: lo acaba de dar `gethostby*`, y dura hasta otra llamada.
+    // SAFETY: `gethostby*` has just given it, and it lasts until another call.
     unsafe {
         let host = &*host;
         flat.put(16, &host.family.to_le_bytes());
@@ -144,8 +145,8 @@ unsafe fn flat_protocol(protocol: *const ProtocolEntry) -> Flat {
     flat
 }
 
-/// Copia la respuesta y manda el aviso, que lleva el número de la consulta. La mitad alta del
-/// otro dato es el error y la baja, lo que ocupa.
+/// Copies the answer and sends the message, which carries the number of the query. The high half of
+/// the other value is the error and the low one, what it takes up.
 unsafe fn notify<T>(
     window: u64,
     message: u32,
@@ -161,12 +162,12 @@ unsafe fn notify<T>(
     };
     let (code, length) = match answer.is_null() {
         true => (WSAGetLastError(), 0),
-        // SAFETY: la respuesta es de ahora; el destino lo garantiza quien llama.
+        // SAFETY: the answer is from here; the caller guarantees the destination.
         false => unsafe { flatten(answer).finish(target, size) },
     };
     let id = NEXT.fetch_add(1, Relaxed).max(1) as u64;
     let detail = (code as u32 as u64) << 16 | length.min(0xFFFF) as u64;
-    // SAFETY: es `PostMessageW`.
+    // SAFETY: it is `PostMessageW`.
     unsafe { post(window, message, id, detail) };
     id
 }
@@ -181,7 +182,7 @@ macro_rules! notified {
             target: *mut u8,
             size: i32,
         ) -> u64 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             #[allow(unused_unsafe)]
             unsafe {
                 notify(window, message, $ask($($arg),*), $flatten, target, size)
@@ -202,13 +203,13 @@ notified! {
     WSAAsyncGetProtoByNumber = records::getprotobynumber, flat_protocol, (number: i32);
 }
 
-/// Cuando se puede pedir, ya se ha contestado.
+/// By the time it can be requested, it has already been answered.
 pub extern "system" fn WSACancelAsyncRequest(_request: u64) -> i32 {
     const ALREADY: i32 = 10037;
     finish(Err(ALREADY))
 }
 
-/// Las esperas no atienden a las ventanas mientras tanto, y Windows ya tampoco deja cambiarlo.
+/// Waits do not serve the windows in the meantime, and Windows no longer allows changing it either.
 pub extern "system" fn WSASetBlockingHook(_hook: u64) -> u64 {
     WSASetLastError(error::NOT_SUPPORTED);
     0
@@ -235,9 +236,9 @@ pub extern "system" fn WSAIsBlocking() -> i32 {
     0
 }
 
-// --- Conectar por nombre ---
+// --- Connecting by name ---
 
-/// Prueba una dirección tras otra hasta que alguna contesta.
+/// Tries one address after another until one answers.
 unsafe fn connect_any(
     socket: u64,
     addresses: &[(*const Address, i32)],
@@ -246,7 +247,7 @@ unsafe fn connect_any(
 ) -> Result {
     let mut result = Err(error::HOST_NOT_FOUND);
     for (address, length) in addresses {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         if unsafe { socket::connect(socket, *address, *length) } == 0 {
             result = Ok(());
             break;
@@ -254,7 +255,7 @@ unsafe fn connect_any(
         result = Err(WSAGetLastError());
     }
     result?;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !own.0.is_null() && !own.1.is_null() {
             socket::getsockname(socket, own.1, own.0);
@@ -273,7 +274,7 @@ unsafe fn connect_name(
     own: (*mut i32, *mut Address),
     other: (*mut i32, *mut Address),
 ) -> i32 {
-    /// Las de IPv4, también, escritas como de IPv6.
+    /// The IPv4 ones too, written as IPv6.
     const MAPPED_TOO: i32 = 0x900;
     let result = (|| {
         let options = options(socket)?;
@@ -298,7 +299,7 @@ unsafe fn connect_name(
         let first = look_up(name.as_deref(), service.as_deref(), Some(&hints), encode)?;
         let mut addresses = Vec::new();
         let mut at = first;
-        // SAFETY: es la lista que acaba de dar, y se suelta después de usarla.
+        // SAFETY: it is the list it has just given, and it is freed after being used.
         unsafe {
             while let Some(one) = at.as_ref() {
                 addresses.push((one.address.cast_const(), one.length as i32));
@@ -312,7 +313,7 @@ unsafe fn connect_name(
     success(result)
 }
 
-/// Un `BOOL`, con el error anotado.
+/// A `BOOL`, with the error recorded.
 fn success(result: Result) -> i32 {
     (finish(result) == 0) as i32
 }
@@ -330,7 +331,7 @@ pub unsafe extern "system" fn WSAConnectByNameW(
     _timeout: u64,
     _reserved: u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (own, other) = ((own_length, own), (other_length, other));
         connect_name(socket, wide(name), wide(service), own, other)
@@ -387,7 +388,7 @@ pub unsafe extern "system" fn WSAConnectByList(
     if list.is_null() {
         return success(Err(error::FAULT));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let count = (*list).count.max(0) as usize;
         let first = (&raw const (*list).first).cast::<Place>();
@@ -398,7 +399,7 @@ pub unsafe extern "system" fn WSAConnectByList(
     }
 }
 
-/// Los datos de despedida solo los tienen otros protocolos.
+/// Only other protocols have farewell data.
 #[unsafe(no_mangle)]
 pub extern "system" fn WSASendDisconnect(socket: u64, _data: u64) -> i32 {
     const SEND: i32 = 1;
@@ -411,7 +412,7 @@ pub extern "system" fn WSARecvDisconnect(socket: u64, _data: u64) -> i32 {
     shutdown(socket, RECEIVE)
 }
 
-/// Unirse a una conexión de varios, que ningún protocolo de aquí tiene.
+/// Joining a connection of several, which no protocol here has.
 #[unsafe(no_mangle)]
 pub extern "system" fn WSAJoinLeaf() -> u64 {
     WSASetLastError(error::NOT_SUPPORTED);
@@ -425,7 +426,7 @@ pub extern "system" fn WSAGetQOSByName() -> i32 {
 
 macro_rules! no_classes {
     ($($name:ident)*) => { $(
-        /// Las clases de servicio no se apuntan en ningún sitio.
+        /// Service classes are not recorded anywhere.
         #[unsafe(no_mangle)]
         pub extern "system" fn $name() -> i32 {
             finish(Err(error::TYPE_NOT_FOUND))
@@ -438,7 +439,7 @@ no_classes! {
     WSAGetServiceClassNameByClassIdA WSAGetServiceClassNameByClassIdW
 }
 
-// --- Otros proveedores: los instala el administrador, y aquí no hay ninguno ---
+// --- Other providers: the administrator installs them, and there are none here ---
 
 macro_rules! not_allowed {
     ($($name:ident)*) => { $(
@@ -456,7 +457,7 @@ not_allowed! {
 
 macro_rules! no_order {
     ($($name:ident)*) => { $(
-        /// Devuelve el error en vez de anotarlo.
+        /// Returns the error instead of recording it.
         #[unsafe(no_mangle)]
         pub extern "system" fn $name() -> i32 {
             const ACCESS_DENIED: i32 = 10013;
@@ -472,10 +473,10 @@ no_order! {
 
 macro_rules! coded {
     ($($code:ident: $($name:ident($($arg:ident)*))*;)*) => { $($(
-        /// El error va en el último parámetro.
+        /// The error goes in the last parameter.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($arg: u64,)* code: *mut i32) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 if !code.is_null() {
                     *code = error::$code;
@@ -494,13 +495,13 @@ coded! {
         WSCUpdateProvider(_a _b _c _d) WSCUpdateProvider32(_a _b _c _d)
         WSCSetProviderInfo(_a _b _c _d _e) WSCSetProviderInfo32(_a _b _c _d _e)
         WSCSetApplicationCategory(_a _b _c _d _e _f);
-    // Los de 32 bits, que no hay, y lo que nadie ha apuntado.
+    // The 32-bit ones, which do not exist, and what nobody has registered.
     INVALID:
         WSCGetProviderInfo(_a _b _c _d _e) WSCGetProviderInfo32(_a _b _c _d _e)
         WSCGetApplicationCategory(_a _b _c _d _e) WSCGetProviderPath32(_a _b _c);
 }
 
-/// Ninguno de 32 bits.
+/// No 32-bit one.
 #[unsafe(no_mangle)]
 pub extern "system" fn WSCEnumProtocols32() -> i32 {
     0
@@ -520,7 +521,7 @@ none! {
     WSCEnableNSProvider32
 }
 
-/// Solo está el de Internet, que no se quita.
+/// There is only the Internet one, which cannot be removed.
 #[unsafe(no_mangle)]
 pub extern "system" fn WSCEnableNSProvider(_provider: u64, enable: i32) -> i32 {
     match enable {

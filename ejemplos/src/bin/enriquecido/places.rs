@@ -1,4 +1,4 @@
-//! Colocación de las líneas, desplazamiento y ratón.
+//! Line layout, scrolling and mouse.
 
 use crate::*;
 
@@ -72,7 +72,7 @@ pub fn compare() {
     unsafe { MoveWindow(rich.0, 0, 0, 200, 60, 1) };
     println!("  más estrecho: {}", rich.send(em::LINE_COUNT, 0, 0));
 
-    // Letras de varios tamaños, alineación y sangrías.
+    // Letters of several sizes, alignment and indents.
     let rich = prepare(USUAL);
     rich.set("pequeña GRANDE\rcentro\rderecha\rsangrado y largo\rjunto");
     rich.select(8, 14);
@@ -89,7 +89,7 @@ pub fn compare() {
     let mut format = Paragraph::new(5 | 0x40 | 0x80);
     (format.start, format.offset, format.before, format.after) = (720, 360, 150, 300);
     rich.set_paragraph(format);
-    // La altura de la letra grande depende de la fuente: se mide desde la segunda línea.
+    // The height of the large letter depends on the font: it is measured from the second line.
     let second = place_of(&rich, 15).1;
     println!("  empieza en: {:?}", place_of(&rich, 0).0);
     for at in [15, 22, 30, 47] {
@@ -116,7 +116,7 @@ pub fn compare() {
     scroll("diez líneas");
     rich.with(em::SET_SCROLL, 0, &mut Point { x: 0, y: 25 });
     scroll("a mano");
-    // Hasta aquí se llega sin pasar del final, que Windows no pone en línea entera.
+    // This far it does not go past the end, which Windows does not align to a whole line.
     rich.send(em::SCROLL_LINES, 0, 70);
     scroll("más abajo");
     rich.send(0x115, 0, 0);
@@ -151,7 +151,7 @@ fn mouse() {
     mouse("soltar", UP, 0, 6);
     mouse("pulsar", DOWN, 1, 22);
     mouse("soltar", UP, 0, 22);
-    // Un enlace que guarda la dirección aparte.
+    // A link that stores the address separately.
     let rtf = br#"{\rtf1\ansi ver {\field{\*\fldinst{HYPERLINK "http://a.es/x"}}{\fldrslt{sitio}}} y ya}"#;
     streams::load(&rich, streams::RTF, rtf, 1000);
     println!("  {:?}", rich.raw());
@@ -174,7 +174,7 @@ fn sizes() {
     logged(|| rich.set(LONG));
     REQUESTED.set(false);
 
-    // EM_FORMATRANGE, midiendo en la pantalla.
+    // EM_FORMATRANGE, measuring on the screen.
     let rich = prepare(USUAL);
     rich.set(&[LONG; 12].join("\r"));
     #[repr(C, packed(4))]
@@ -185,7 +185,7 @@ fn sizes() {
         page: [i32; 4],
         range: [i32; 2],
     }
-    // SAFETY: solo pide un contexto de la pantalla.
+    // SAFETY: it only requests a screen context.
     let context = unsafe { GetDC(0) };
     let mut first = 0;
     for _ in 0..6 {
@@ -205,6 +205,6 @@ fn sizes() {
         first = next;
     }
     rich.send(em::FORMAT_RANGE, 0, 0);
-    // SAFETY: es el de antes.
+    // SAFETY: it is the one from before.
     unsafe { ReleaseDC(0, context) };
 }

@@ -1,9 +1,9 @@
-//! Funciones de rectángulos.
+//! Rectangle functions.
 
 use crate::native::{Point, Rect};
 use crate::{Bool, FALSE, TRUE};
 
-/// Escribe el resultado y dice si no es vacío.
+/// Writes the result and says whether it is not empty.
 unsafe fn store(target: *mut Rect, area: Rect) -> Bool {
     unsafe { *target = area };
     !area.is_empty() as Bool
@@ -76,7 +76,7 @@ pub unsafe extern "system" fn SubtractRect(
     let (mut area, hole) = unsafe { (*first, *second) };
     let common = area.intersect(&hole);
     if !common.is_empty() {
-        // Solo si lo que queda es un rectángulo.
+        // Only if what remains is a rectangle.
         if common == area {
             area = Rect::default();
         } else if (common.top, common.bottom) == (area.top, area.bottom) {

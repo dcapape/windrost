@@ -1,5 +1,5 @@
-//! Lo que quedaba por contestar: cuentas de cada protocolo, de qué programa es una conexión,
-//! direcciones escritas y los cambios que solo puede hacer el sistema.
+//! What was left to answer: statistics of each protocol, which program a connection belongs to,
+//! addresses in writing and the changes that only the system can make.
 
 use crate::routes::Forward;
 use crate::{
@@ -42,7 +42,7 @@ macro_rules! answers {
 }
 
 answers! {
-    // La red la configura el sistema, por DHCP, y no se filtra.
+    // The network is configured by the system, through DHCP, and is not filtered.
     error::NOT_SUPPORTED => {
         CreateAnycastIpAddressEntry CreateIpNetEntry CreateIpNetEntry2 CreateProxyArpEntry
         DeleteAnycastIpAddressEntry DeleteIpNetEntry DeleteIpNetEntry2 DeleteProxyArpEntry
@@ -63,8 +63,8 @@ answers! {
         PfRemoveFiltersFromInterface PfRemoveGlobalFilterFromInterface PfSetLogBuffer
         PfTestPacket PfUnBindInterface CreateSortedAddressPairs
     }
-    // Ni caminos guardados, ni direcciones de varios equipos, ni tarjetas de una sola
-    // dirección, ni una red dentro de otra.
+    // No cached paths, no addresses of several machines, no single-address cards, and no network
+    // inside another.
     error::NOT_FOUND => {
         GetAnycastIpAddressEntry GetAnycastIpAddressTable GetIpPathEntry GetIpPathTable
         GetMulticastIpAddressEntry GetMulticastIpAddressTable GetIfStackTable
@@ -76,17 +76,17 @@ answers! {
         CancelIfTimestampConfigChange UnregisterInterfaceTimestampConfigChange FreeDnsSettings
         FreeInterfaceDnsSettings RestoreMediaSense
     }
-    // Todo está en el mismo compartimento, el primero.
+    // Everything is in the same compartment, the first one.
     1 => { GetDefaultCompartmentId GetJobCompartmentId GetSessionCompartmentId }
 }
 
-/// El orden de las tarjetas, que Windows tampoco da ya.
+/// The order of the cards, which Windows does not give any more either.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetAdapterOrderMap() -> u64 {
     0
 }
 
-/// `MIB_IPNETTABLE`: los vecinos los guarda el sistema para sí.
+/// `MIB_IPNETTABLE`: the system keeps the neighbors to itself.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetIpNetTable() -> u32 {
     error::NO_DATA
@@ -94,17 +94,17 @@ pub extern "system" fn GetIpNetTable() -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrentThreadCompartmentScope(scope: *mut u32, id: *mut u32) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*scope, *id) = (1, 1) };
 }
 
-/// Solo el primero, que no tiene identificador largo.
+/// Only the first one, which has no long identifier.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ConvertCompartmentGuidToId(
     guid: *const [u8; 16],
     id: *mut u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if *guid != [0; 16] {
             return error::NOT_FOUND;
@@ -119,36 +119,36 @@ pub unsafe extern "system" fn ConvertCompartmentIdToGuid(id: u32, guid: *mut [u8
     if id != 1 {
         return error::NOT_FOUND;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *guid = [0; 16] };
     0
 }
 
-/// Los unos tienen que ir seguidos, desde el principio.
+/// The ones have to be contiguous, from the beginning.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ConvertIpv4MaskToLength(mask: u32, length: *mut u8) -> u32 {
     let mask = u32::from_be(mask);
     if mask.leading_ones() != mask.count_ones() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *length = mask.leading_ones() as u8 };
     0
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIfEntry2Ex(_level: u32, row: *mut crate::Row) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::GetIfEntry2(row) }
 }
 
-/// Busca un camino por la tarjeta, el destino y el siguiente equipo.
+/// Looks for a route by the card, the destination and the next machine.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpForwardEntry2(row: *mut Forward) -> u32 {
     if row.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut all = routes::routes(NO_WAIT).into_iter();
         let mut all = all.by_ref().map(|route| routes::forward(&route));
@@ -160,10 +160,10 @@ pub unsafe extern "system" fn GetIpForwardEntry2(row: *mut Forward) -> u32 {
     0
 }
 
-/// El nombre es `\DEVICE\TCPIP_{…}` o solo lo de dentro.
+/// The name is `\DEVICE\TCPIP_{…}` or just what is inside.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetAdapterIndex(name: *const u16, index: *mut u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = text_of(name);
         let start = name.find('{').unwrap_or(0);
@@ -184,7 +184,7 @@ unsafe fn text_of(text: *const u16) -> String {
     if text.is_null() {
         return String::new();
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = unsafe {
         let length = (0..).take_while(|&at| *text.add(at) != 0).count();
         core::slice::from_raw_parts(text, length)
@@ -192,7 +192,7 @@ unsafe fn text_of(text: *const u16) -> String {
     String::from_utf16_lossy(text)
 }
 
-/// Lo que significa un error de `Icmp*` o de los de siempre.
+/// What an error means, either from `Icmp*` or one of the usual ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpErrorString(code: u32, target: *mut u16, size: *mut u32) -> u32 {
     const FROM_SYSTEM: u32 = 0x1000;
@@ -215,7 +215,7 @@ pub unsafe extern "system" fn GetIpErrorString(code: u32, target: *mut u16, size
         *place = unit;
         length += 1;
     }
-    // SAFETY: el sitio es de ese tamaño; lo demás lo garantiza quien llama.
+    // SAFETY: the space is of that size; the caller guarantees the rest.
     unsafe {
         if length == 0 {
             let flags = FROM_SYSTEM | IGNORE_INSERTS;
@@ -234,7 +234,7 @@ pub unsafe extern "system" fn GetIpErrorString(code: u32, target: *mut u16, size
     0
 }
 
-/// `NL_NETWORK_CONNECTIVITY_HINT`: hasta dónde se llega y cuánto cuesta.
+/// `NL_NETWORK_CONNECTIVITY_HINT`: how far it reaches and how much it costs.
 #[repr(C)]
 pub struct Hint {
     level: u32,
@@ -261,7 +261,7 @@ fn is_connected() -> bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNetworkConnectivityHint(target: *mut Hint) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = hint(is_connected()) };
     0
 }
@@ -276,13 +276,13 @@ pub unsafe extern "system" fn GetNetworkConnectivityHintForInterface(
         return error::FILE_NOT_FOUND;
     };
     let is_connected = card.gateway.is_some() || card.long_gateway.is_some();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = hint(is_connected) };
     0
 }
 
-/// Avisa ahora si se pide. Después no cambia sin que cambie también la tarjeta, que tiene sus
-/// propios avisos.
+/// Notifies now if requested. Afterwards it does not change unless the card changes too, and that
+/// has its own notifications.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NotifyNetworkConnectivityHintChange(
     routine: extern "system" fn(u64, Hint),
@@ -293,7 +293,7 @@ pub unsafe extern "system" fn NotifyNetworkConnectivityHintChange(
     if now != 0 {
         routine(context, hint(is_connected()));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !handle.is_null() {
             *handle = 0;
@@ -302,7 +302,8 @@ pub unsafe extern "system" fn NotifyNetworkConnectivityHintChange(
     0
 }
 
-/// Cuando ya no van a cambiar solas. Están listas desde el principio: se dan en el acto.
+/// When they are no longer going to change on their own. They are ready from the start: they are
+/// given at once.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NotifyStableUnicastIpAddressTable(
     family: u16,
@@ -311,7 +312,7 @@ pub unsafe extern "system" fn NotifyStableUnicastIpAddressTable(
     _context: u64,
     handle: *mut u64,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !handle.is_null() {
             *handle = 0;
@@ -320,7 +321,7 @@ pub unsafe extern "system" fn NotifyStableUnicastIpAddressTable(
     }
 }
 
-/// Cuántos saltos hay hasta un equipo.
+/// How many hops there are to a machine.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetRTTAndHopCount() -> i32 {
     set_error(error::NOT_SUPPORTED);
@@ -329,12 +330,12 @@ pub extern "system" fn GetRTTAndHopCount() -> i32 {
 
 // --- Cuentas ---
 
-/// `MIB_TCPSTATS`. El núcleo no lleva la cuenta de los paquetes de cada protocolo: van a cero,
-/// y lo que se sabe es cuántas conexiones hay ahora.
+/// `MIB_TCPSTATS`. The kernel does not count the packets of each protocol: they are zero, and what
+/// is known is how many connections there are now.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct TcpNumbers {
-    /// Cómo decide cuánto esperar, y lo menos y lo más que espera.
+    /// How it decides how long to wait, and the least and the most it waits.
     algorithm: u32,
     least: u32,
     most: u32,
@@ -345,7 +346,7 @@ pub struct TcpNumbers {
     connections: u32,
 }
 
-/// `MIB_TCPSTATS2`, con los paquetes en 64 bits.
+/// `MIB_TCPSTATS2`, with the packets in 64 bits.
 #[repr(C)]
 #[derive(Default)]
 pub struct LongTcpNumbers {
@@ -374,7 +375,7 @@ fn tcp_numbers(family: u16) -> TcpNumbers {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTcpStatisticsEx(target: *mut TcpNumbers, family: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, family, tcp_numbers) }
 }
 
@@ -406,7 +407,7 @@ pub unsafe extern "system" fn GetTcpStatisticsEx2(target: *mut LongTcpNumbers, f
     unsafe { put(target, family, convert) }
 }
 
-/// Deja las cuentas de una versión, si la hay.
+/// Leaves the statistics of a version, if it exists.
 unsafe fn put<T>(target: *mut T, family: u32, count: impl Fn(u16) -> T) -> u32 {
     if target.is_null() {
         return error::INVALID_PARAMETER;
@@ -416,17 +417,17 @@ unsafe fn put<T>(target: *mut T, family: u32, count: impl Fn(u16) -> T) -> u32 {
         family if family == AF_INET as u32 => Endpoint::V4,
         _ => return error::INVALID_PARAMETER,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write(count(family)) };
     0
 }
 
-/// `MIB_UDPSTATS`: lo recibido, lo que no era para nadie, los errores, lo enviado y cuántos
-/// puertos hay abiertos.
+/// `MIB_UDPSTATS`: what was received, what was for nobody, the errors, what was sent and how many
+/// ports are open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUdpStatisticsEx(target: *mut [u32; 5], family: u32) -> u32 {
     let count = |family| [0, 0, 0, 0, connections(network::UDP, family).len() as u32];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, family, count) }
 }
 
@@ -461,7 +462,7 @@ pub struct IpNumbers {
 }
 const _: () = assert!(size_of::<IpNumbers>() == 23 * 4);
 
-/// Lo que ha pasado por las tarjetas, que es todo de Internet salvo alguna pregunta suelta.
+/// What has gone through the cards, which is all from the Internet except for the odd query.
 fn ip_numbers(family: u16) -> IpNumbers {
     const HOPS: u32 = 128;
     const DOES_NOT_FORWARD: u32 = 2;
@@ -483,7 +484,7 @@ fn ip_numbers(family: u16) -> IpNumbers {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpStatisticsEx(target: *mut IpNumbers, family: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, family, ip_numbers) }
 }
 
@@ -493,26 +494,27 @@ pub unsafe extern "system" fn GetIpStatistics(target: *mut IpNumbers) -> u32 {
     unsafe { GetIpStatisticsEx(target, AF_INET as u32) }
 }
 
-/// `MIB_ICMP`: trece cuentas de lo recibido y otras tantas de lo enviado, que no se llevan.
+/// `MIB_ICMP`: thirteen counters of what was received and as many of what was sent, which are not
+/// kept.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIcmpStatistics(target: *mut [u32; 26]) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, AF_INET as u32, |_| [0; 26]) }
 }
 
-/// `MIB_ICMP_EX`: dos cuentas y una por cada tipo de mensaje, en cada sentido.
+/// `MIB_ICMP_EX`: two counters and one for each message type, in each direction.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIcmpStatisticsEx(
     target: *mut [[u32; 258]; 2],
     family: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, family, |_| [[0; 258]; 2]) }
 }
 
-// --- De quién es una conexión ---
+// --- Who a connection belongs to ---
 
-/// `TCPIP_OWNER_MODULE_BASIC_INFO`: el nombre y la ruta, que van detrás.
+/// `TCPIP_OWNER_MODULE_BASIC_INFO`: the name and the path, which go after it.
 unsafe fn owner(id: u32, class: u32, target: *mut u64, size: *mut u32) -> u32 {
     const QUERY: u32 = 0x1000;
     if class != 0 || size.is_null() {
@@ -520,7 +522,7 @@ unsafe fn owner(id: u32, class: u32, target: *mut u64, size: *mut u32) -> u32 {
     }
     let mut path = [0u16; 512];
     let mut length = path.len() as u32;
-    // SAFETY: los sitios son válidos; lo demás lo garantiza quien llama.
+    // SAFETY: the locations are valid; the caller guarantees the rest.
     unsafe {
         let process = OpenProcess(QUERY, 0, id);
         if process == 0 {
@@ -551,7 +553,7 @@ unsafe fn owner(id: u32, class: u32, target: *mut u64, size: *mut u32) -> u32 {
 
 macro_rules! owners {
     ($($name:ident = $offset:literal;)*) => { $(
-        /// El programa va en su sitio de la fila.
+        /// The program is in its place in the row.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             row: *const u8,
@@ -559,7 +561,7 @@ macro_rules! owners {
             target: *mut u64,
             size: *mut u32,
         ) -> u32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { owner(row.add($offset).cast::<u32>().read_unaligned(), class, target, size) }
         }
     )* };
@@ -572,7 +574,7 @@ owners! {
     GetOwnerModuleFromUdp6Entry = 24;
 }
 
-/// Con el número del programa ya sabido.
+/// With the number of the program already known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetOwnerModuleFromPidAndInfo(
     id: u32,
@@ -581,13 +583,13 @@ pub unsafe extern "system" fn GetOwnerModuleFromPidAndInfo(
     target: *mut u64,
     size: *mut u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { owner(id, class, target, size) }
 }
 
 // --- Direcciones escritas ---
 
-/// `NET_ADDRESS_INFO`: de qué clase es, y una dirección o un nombre con su puerto.
+/// `NET_ADDRESS_INFO`: what kind it is, and an address or a name with its port.
 #[repr(C)]
 pub struct Written {
     kind: u32,
@@ -607,7 +609,7 @@ struct Name {
     port: [u16; 6],
 }
 
-/// Lo que se puede haber escrito, según lo que se pida.
+/// What may have been written, depending on what is requested.
 mod wanted {
     pub const ADDRESS: u32 = 1;
     pub const SERVICE: u32 = 2;
@@ -621,7 +623,7 @@ mod wanted {
     pub const NAME_SERVICE: u32 = 0x200;
 }
 
-/// Una dirección con todo lo que la acompaña.
+/// An address with everything that goes with it.
 struct Parts {
     address: IpAddr,
     scope: u32,
@@ -649,7 +651,7 @@ fn read(text: &str, wanted: u32) -> Option<Parts> {
             IpAddr::V4(address) => (wanted::NETWORK, 32, (address.to_bits() as u128) << 96),
             IpAddr::V6(address) => (wanted::LONG_NETWORK, 128, address.to_bits()),
         };
-        // Detrás de lo que nombra a la red no puede haber nada.
+        // There cannot be anything after what names the network.
         let is_clean = prefix <= longest && bits.checked_shl(prefix as u32).unwrap_or(0) == 0;
         return (is(kind) && is_clean).then(|| make(address, 0, 0, prefix))?;
     }
@@ -675,7 +677,7 @@ fn read(text: &str, wanted: u32) -> Option<Parts> {
     is(wanted::SERVICE).then(|| make(address.into(), 0, port(rest)?, u8::MAX))?
 }
 
-/// Un nombre de equipo, con puerto o sin él.
+/// A machine name, with or without a port.
 fn read_name(text: &str, wanted: u32) -> Option<(&str, &str)> {
     let (name, port) = text.split_once(':').unwrap_or((text, ""));
     let is_label = |label: &str| {
@@ -708,7 +710,7 @@ pub unsafe extern "system" fn ParseNetworkString(
     if text.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = text_of(text);
         let mut found = Written {

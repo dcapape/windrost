@@ -1,5 +1,4 @@
-//! Por dónde sale cada paquete, y las direcciones de cada tarjeta, como se cuentan desde
-//! Windows Vista.
+//! Which way each packet goes out, and the addresses of each card, as reported since Windows Vista.
 
 use crate::{
     AF_INET, AF_INET6, AF_UNSPEC, Address, Card, NO_WAIT, Own, PATIENT, TYPE_LOOPBACK, cards,
@@ -14,14 +13,14 @@ pub struct Route {
     card: u32,
     id: u64,
     pub to: IpAddr,
-    /// Cuántos bits tienen que ser iguales.
+    /// How many bits have to be equal.
     length: u8,
     next: IpAddr,
     metric: u32,
     loopback: bool,
 }
 
-/// Los bits a la izquierda, sean de la versión que sean.
+/// The bits aligned to the left, whatever version they are of.
 fn bits(address: IpAddr) -> u128 {
     match address {
         IpAddr::V4(address) => (address.to_bits() as u128) << 96,
@@ -33,7 +32,7 @@ fn mask(length: u8) -> u128 {
     u128::MAX.checked_shl(128 - length as u32).unwrap_or(0)
 }
 
-/// La red de una dirección.
+/// The network of an address.
 fn network(address: Ipv6Addr, length: u8) -> Ipv6Addr {
     Ipv6Addr::from_bits(address.to_bits() & mask(length))
 }
@@ -43,13 +42,13 @@ impl Route {
         self.to.is_ipv4() == to.is_ipv4() && (bits(to) ^ bits(self.to)) & mask(self.length) == 0
     }
 
-    /// Hay que pasar por otro equipo.
+    /// It has to go through another machine.
     fn is_indirect(&self) -> bool {
         !self.next.is_unspecified()
     }
 }
 
-/// Las de una tarjeta: lo suyo, su red, a todos y lo que no se sabe por dónde va.
+/// Those of a card: its own address, its network, broadcast and whatever has no known route.
 fn routes_of(card: &Card) -> Vec<Route> {
     const METRIC: u32 = 25;
     const LINK: u32 = 256;
@@ -101,7 +100,7 @@ pub fn routes(limit: i64) -> Vec<Route> {
     cards(limit).iter().flat_map(routes_of).collect()
 }
 
-/// La más concreta de las que valen y, si empatan, la primera.
+/// The most specific of the matching ones and, if tied, the first.
 fn best(to: IpAddr) -> Option<Route> {
     let fitting = routes(PATIENT)
         .into_iter()
@@ -115,7 +114,7 @@ fn best(to: IpAddr) -> Option<Route> {
     })
 }
 
-// --- Como se contaba antes ---
+// --- As it was reported before ---
 
 /// `MIB_IPFORWARDROW`.
 fn old_row(route: &Route) -> Vec<u8> {
@@ -137,7 +136,7 @@ fn old_row(route: &Route) -> Vec<u8> {
         .for_each(|number| row.extend(number.to_le_bytes()));
     row.extend([0; 8]);
     row.extend(route.metric.to_le_bytes());
-    // Las otras cuatro medidas no se usan.
+    // The other four metrics are not used.
     row.extend([0xFF; 16]);
     row
 }
@@ -154,11 +153,11 @@ pub unsafe extern "system" fn GetIpForwardTable(
     let routes = routes(NO_WAIT);
     let short = routes.iter().filter(|route| route.to.is_ipv4());
     let rows: Vec<Vec<u8>> = short.map(old_row).collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give_table(&rows, 4, target, size) }
 }
 
-/// Las direcciones van en el orden de la red.
+/// Addresses go in network order.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetBestRoute(to: u32, _from: u32, target: *mut u8) -> u32 {
     if target.is_null() {
@@ -168,7 +167,7 @@ pub unsafe extern "system" fn GetBestRoute(to: u32, _from: u32, target: *mut u8)
         return error::NETWORK_UNREACHABLE;
     };
     let row = old_row(&route);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.copy_from(row.as_ptr(), row.len()) };
     0
 }
@@ -181,7 +180,7 @@ pub unsafe extern "system" fn GetBestInterface(to: u32, index: *mut u32) -> u32 
     let Some(route) = best(to.to_ne_bytes().into()) else {
         return error::NETWORK_UNREACHABLE;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *index = route.card };
     0
 }
@@ -191,7 +190,7 @@ pub unsafe extern "system" fn GetBestInterfaceEx(to: *const Address, index: *mut
     if to.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(to) = Address::read(to) else {
             return error::INVALID_PARAMETER;
@@ -204,7 +203,7 @@ pub unsafe extern "system" fn GetBestInterfaceEx(to: *const Address, index: *mut
     0
 }
 
-// --- Como se cuenta ahora ---
+// --- As it is reported now ---
 
 /// `MIB_IPFORWARD_ROW2`.
 #[repr(C)]
@@ -229,10 +228,10 @@ pub struct Forward {
 }
 
 impl Forward {
-    /// Si es el camino que se busca: la tarjeta, por cualquiera de sus dos números.
+    /// Whether it is the route being looked for: the card, by either of its two numbers.
     pub fn is_same(&self, wanted: &Self) -> bool {
         let is_card = self.id == wanted.id || wanted.id == 0 && self.index == wanted.index;
-        // SAFETY: son referencias.
+        // SAFETY: they are references.
         let place = |address: &Address| unsafe { Address::read(address) };
         let is_to = self.length == wanted.length && place(&self.to) == place(&wanted.to);
         is_card && is_to && place(&self.next) == place(&wanted.next)
@@ -346,7 +345,7 @@ fn unicast(card: &Card, own: &Own) -> Unicast {
 }
 
 impl Card {
-    /// Todas sus direcciones, primero las de IPv6.
+    /// All its addresses, the IPv6 ones first.
     pub fn all(&self) -> impl Iterator<Item = Own> {
         self.long.iter().copied().chain(self.short())
     }
@@ -380,7 +379,7 @@ pub fn interface(card: &Card, family: u16) -> Interface {
     }
 }
 
-/// Da la tabla con las filas de una versión o de las dos.
+/// Gives the table with the rows of one version or of both.
 unsafe fn table<T: Copy>(
     family: u16,
     target: *mut *mut u8,
@@ -420,7 +419,7 @@ pub unsafe extern "system" fn GetIpInterfaceTable(family: u16, target: *mut *mut
     unsafe { table(family, target, rows, |row: &Interface| row.family) }
 }
 
-/// Los vecinos los guarda el sistema para sí.
+/// The system keeps the neighbors to itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpNetTable2(family: u16, target: *mut *mut u8) -> u32 {
     _ = (family, target);
@@ -437,7 +436,7 @@ pub unsafe extern "system" fn GetUnicastIpAddressEntry(row: *mut Unicast) -> u32
     if row.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(wanted) = Address::read(&raw const (*row).address) else {
             return error::INVALID_PARAMETER;
@@ -458,7 +457,7 @@ pub unsafe extern "system" fn GetIpInterfaceEntry(row: *mut Interface) -> u32 {
     if row.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let family = (*row).family;
         if ![Endpoint::V4, Endpoint::V6].contains(&family) {
@@ -486,7 +485,7 @@ pub unsafe extern "system" fn GetBestRoute2(
     if to.is_null() || route.is_null() || source.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(to) = Address::read(to) else {
             return error::INVALID_PARAMETER;
@@ -497,7 +496,7 @@ pub unsafe extern "system" fn GetBestRoute2(
         let Some(card) = find(found.id, found.card) else {
             return error::NETWORK_UNREACHABLE;
         };
-        // La que sale de la misma red si puede ser y, si no, la de fuera de ella.
+        // The one going out from the same network if possible and, if not, the one from outside it.
         let near = |own: &Own| matches!(own.address, IpAddr::V6(ip) if ip.is_unicast_link_local());
         let same = |own: &Own| own.address.is_ipv4() == to.ip().is_ipv4();
         let together = |own: &Own| (bits(own.address) ^ bits(to.ip())) & mask(own.length) == 0;
@@ -511,11 +510,11 @@ pub unsafe extern "system" fn GetBestRoute2(
     0
 }
 
-// --- Filas por rellenar ---
+// --- Rows to fill in ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeIpForwardEntry(row: *mut Forward) {
-    // SAFETY: lo garantiza quien llama. Todo ceros es una fila válida.
+    // SAFETY: guaranteed by the caller. All zeros is a valid row.
     unsafe {
         let mut empty: Forward = core::mem::zeroed();
         (empty.valid, empty.preferred) = (u32::MAX, u32::MAX);
@@ -528,9 +527,9 @@ pub unsafe extern "system" fn InitializeIpForwardEntry(row: *mut Forward) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeUnicastIpAddressEntry(row: *mut Unicast) {
-    /// Que lo decida el sistema.
+    /// Let the system decide.
     const UNCHANGED: u32 = 16;
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         let mut empty: Unicast = core::mem::zeroed();
         (empty.prefix_origin, empty.suffix_origin) = (UNCHANGED, UNCHANGED);
@@ -567,11 +566,11 @@ pub unsafe extern "system" fn InitializeIpInterfaceEntry(row: *mut Interface) {
         no_default_routes: UNCHANGED,
         ..Interface::default()
     };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { row.write(empty) };
 }
 
-/// La red la configura el sistema, por DHCP: no se puede cambiar a mano.
+/// The network is configured by the system, through DHCP: it cannot be changed by hand.
 macro_rules! fixed {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

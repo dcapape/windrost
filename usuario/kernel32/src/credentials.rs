@@ -1,10 +1,10 @@
-//! Las contraseñas guardadas de `advapi32`. mi-os no tiene dónde guardarlas a salvo, así que
-//! no hay ninguna, y guardar una falla.
+//! The saved passwords of `advapi32`. mi-os has nowhere to store them safely, so there are none,
+//! and saving one fails.
 
 use crate::memory::LocalFree;
 use crate::{Bool, error, fail};
 
-/// `ERROR_NO_SUCH_LOGON_SESSION`: lo que da Windows a quien no tiene almacén.
+/// `ERROR_NO_SUCH_LOGON_SESSION`: what Windows gives to those without a store.
 const NO_STORE: u32 = 1312;
 
 #[unsafe(no_mangle)]
@@ -33,7 +33,7 @@ pub extern "system" fn CredDeleteA(_name: *const u8, _kind: u32, _flags: u32) ->
     fail(error::NOT_FOUND)
 }
 
-/// Un certificado o un usuario escritos como un nombre: tampoco hay ninguno guardado.
+/// A certificate or a user written as a name: none of those are saved either.
 #[unsafe(no_mangle)]
 pub extern "system" fn CredMarshalCredentialW(_kind: u32, _value: u64, _target: u64) -> Bool {
     fail(error::NOT_SUPPORTED)

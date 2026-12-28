@@ -1,4 +1,4 @@
-//! Cómo se enseña un archivo: su nombre, su tipo, sus atributos y su icono.
+//! How a file is shown: its name, its type, its attributes and its icon.
 
 use crate::icons::{self, Picture};
 use crate::items::{Place, resolve};
@@ -87,20 +87,20 @@ fn has_own_icon(path: &[u16]) -> bool {
     is_program(path) || same(extension(path), &wide("ico"))
 }
 
-/// Los atributos de una ruta.
+/// The attributes of a path.
 pub fn attributes(path: &[u16]) -> u32 {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { GetFileAttributesW(terminated(path).as_ptr()) }
 }
 
-/// Atributos del explorador (`SFGAO`) de algo del disco.
+/// Explorer attributes (`SFGAO`) of something on disk.
 fn attributes_of(path: &[u16], attributes: u32) -> u32 {
     const COPY_LINK: u32 = 0x1 | 0x4;
     const MOVE_RENAME_DELETE: u32 = 0x2 | 0x10 | 0x20;
     const PROPERTIES: u32 = 0x40;
     const STREAM: u32 = 0x40_0000;
     const FOLDER: u32 = 0x8 | 0x100 | 0x80_0000 | 0x1000_0000 | 0x2000_0000;
-    /// Se puede decir aunque no sea seguro.
+    /// It may be said even if it is not certain.
     const HAS_SUBFOLDERS: u32 = 0x8000_0000;
     const FILE_SYSTEM: u32 = 0x4000_0000;
     let mut result = FILE_SYSTEM | COPY_LINK | PROPERTIES;
@@ -111,7 +111,7 @@ fn attributes_of(path: &[u16], attributes: u32) -> u32 {
         0 => STREAM,
         _ => FOLDER | HAS_SUBFOLDERS,
     };
-    // Solo lectura, oculto y del sistema.
+    // Read-only, hidden and system.
     for (own, shell) in [(1, 0x4_0000), (2, 0x8_0000), (4, 0x1000)] {
         if attributes & own != 0 {
             result |= shell;
@@ -121,9 +121,9 @@ fn attributes_of(path: &[u16], attributes: u32) -> u32 {
 }
 
 pub fn shell_attributes(place: &Place) -> u32 {
-    /// Carpeta, con carpetas del disco dentro.
+    /// Folder, with folders on disk inside.
     const VIRTUAL: u32 = 0x2000_0000 | 0x1000_0000 | 0x8000_0000;
-    /// No se le puede cambiar el nombre ni hacer un acceso directo a lo borrado.
+    /// What is deleted cannot be renamed nor have a shortcut made to it.
     const NOT_WHEN_DELETED: u32 = 0x10 | 0x4;
     const FOLDER: u32 = 0x2000_0000;
     match place {
@@ -143,7 +143,7 @@ pub fn shown_name(path: &[u16]) -> Vec<u16> {
     }
     let root = [path[0], COLON, BACKSLASH, 0];
     let mut label = [0u16; 64];
-    // SAFETY: se dice cuánto cabe, y lo demás no se pide.
+    // SAFETY: how much fits is given, and the rest is not requested.
     unsafe {
         let (target, none) = (label.as_mut_ptr(), core::ptr::null_mut());
         GetVolumeInformationW(root.as_ptr(), target, 64, none, none, none, 0, 0);
@@ -156,8 +156,8 @@ pub fn shown_name(path: &[u16]) -> Vec<u16> {
     [&label[..], &wide(" ("), &root[..2], &wide(")")].concat()
 }
 
-/// No hay programas asociados a los tipos de archivo: se dice lo que Windows de uno que
-/// no conoce.
+/// There are no programs associated with file types: it says what Windows does of one it does not
+/// know.
 pub fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
     if is_drive(path) {
         return wide("Disco local");
@@ -198,7 +198,7 @@ fn picture(path: &[u16], attributes: u32) -> Picture {
     }
 }
 
-/// El número del icono de algo en las listas del sistema.
+/// The number of the icon of something in the system lists.
 pub fn image(path: &[u16], attributes: u32, exists: bool) -> i32 {
     let picture = picture(path, attributes);
     system_images::index(match exists && has_own_icon(path) {
@@ -213,7 +213,7 @@ pub fn image(path: &[u16], attributes: u32, exists: bool) -> i32 {
     })
 }
 
-/// Lo mismo, de cualquier sitio.
+/// The same, from any place.
 pub fn image_of(place: &Place) -> i32 {
     match place {
         Place::Path(path) => image(path, attributes(path), true),
@@ -222,18 +222,18 @@ pub fn image_of(place: &Place) -> i32 {
     }
 }
 
-/// El programa que abre un lanzador de los que hace el gestor, que lo lleva al final. Los
-/// que además le pasan una orden no son otro nombre del programa.
+/// The program opened by one of the launchers that `gestor` makes, which carries it at the end.
+/// Those that also pass it a command are not another name of the program.
 pub fn launched(path: &[u16]) -> Option<Vec<u16>> {
     const READ: u32 = 0x8000_0000;
     const SHARE_ALL: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
     const FROM_END: u32 = 2;
-    /// Más de lo que ocupan una ruta y una orden.
+    /// More than a path and a command take up.
     const TAIL: i64 = 4096;
     let path = terminated(path);
     let mut tail = [0; TAIL as usize];
-    // SAFETY: el texto acaba en nulo, y la lectura dice cuánto cabe.
+    // SAFETY: the text ends in a null, and the read says how much fits.
     let read = unsafe {
         let file = CreateFileW(path.as_ptr(), READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
         if file == u64::MAX {
@@ -250,7 +250,7 @@ pub fn launched(path: &[u16]) -> Option<Vec<u16>> {
     target.argument.is_none().then(|| wide(&target.program))
 }
 
-/// Icono que trae un programa, o cero. Un lanzador enseña el del suyo.
+/// Icon that a program brings, or zero. A launcher shows that of its program.
 fn own_icon(path: &[u16], index: i32, small: bool) -> u64 {
     match icons::own(path, index, small) {
         0 => launched(path).map_or(0, |program| icons::own(&program, 0, small)),
@@ -258,20 +258,20 @@ fn own_icon(path: &[u16], index: i32, small: bool) -> u64 {
     }
 }
 
-/// Si es un programa con ventanas.
+/// Whether it is a program with windows.
 pub fn has_windows(path: &[u16]) -> bool {
     program_kind(path) >> 16 != 0
 }
 
-/// Tipo de un ejecutable: `PE` si es de consola, y con la versión de Windows que pide en
-/// la mitad alta si tiene ventanas. Cero si no es un programa.
+/// Type of an executable: `PE` if it is a console one, and with the Windows version it asks for in
+/// the high half if it has windows. Zero if it is not a program.
 fn program_kind(path: &[u16]) -> u64 {
     const READ: u32 = 0x8000_0000;
     const SHARE_ALL: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
     const WINDOWS: u16 = 2;
     let path = terminated(path);
-    // SAFETY: el texto acaba en nulo, y cada lectura dice cuánto cabe.
+    // SAFETY: the text ends in a null, and each read says how much fits.
     unsafe {
         let file = CreateFileW(path.as_ptr(), READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
         if file == u64::MAX {
@@ -349,7 +349,7 @@ pub unsafe extern "system" fn SHGetFileInfoW(
     }
     let found = match name {
         Some(_) => DIRECTORY,
-        // No hace falta que exista: basta con lo que dice el programa.
+        // It does not need to exist: what the program says is enough.
         None if flags & PRETEND != 0 => match attributes {
             0 => NORMAL,
             attributes => attributes,
@@ -365,7 +365,7 @@ pub unsafe extern "system" fn SHGetFileInfoW(
         && link::is_link(&path)
         && let Ok(link) = link::load(&path)
     {
-        // El de un acceso directo es el que diga o, si no, el de lo que abre.
+        // That of a shortcut is the one it says or, otherwise, that of what it opens.
         shown = link::target(&link, &path);
         if !link.icon.is_empty() {
             shown = execute::expanded(&link.icon);
@@ -397,7 +397,7 @@ pub unsafe extern "system" fn SHGetFileInfoW(
     if flags & ICON != 0 {
         target.index = 0;
         let small = flags & SMALL != 0;
-        // El propio, si el programa trae alguno y existe.
+        // Its own, if the program brings one and exists.
         target.icon = match flags & PRETEND {
             0 if name.is_none() && (has_own_icon(&shown) || index != 0) => {
                 own_icon(&shown, index, small)
@@ -428,13 +428,13 @@ pub unsafe extern "system" fn SHGetFileInfoW(
             Place::Bin => image_of(&place),
             _ => image(&path, found, exists),
         };
-        // En vez de un sí, la lista.
+        // Instead of a yes, the list.
         return system_images::list(match flags & SMALL {
             0 => side::LARGE,
             _ => side::SMALL,
         });
     }
-    // Los dibujos no están en ningún archivo.
+    // The drawings are not in any file.
     (flags & ICON_LOCATION == 0) as u64
 }
 
@@ -448,7 +448,7 @@ pub struct StockIcon {
     path: [u16; 260],
 }
 
-/// Los iconos del sistema que se saben dibujar. De los demás se dice que no se puede.
+/// The system icons that can be drawn. For the rest it says that it cannot be done.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetStockIconInfo(
     id: u32,
@@ -488,7 +488,7 @@ pub unsafe extern "system" fn SHGetStockIconInfo(
         target.system_index = system_images::index(Source::Drawn(picture));
     }
     if flags & ICON == 0 {
-        // Tampoco están en ningún archivo, que es lo que se pide sin opciones.
+        // They are not in any file either, which is what is requested without options.
         return if flags & SYSTEM_INDEX != 0 {
             S_OK
         } else {

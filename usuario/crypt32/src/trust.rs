@@ -1,6 +1,6 @@
-//! `WinVerifyTrust`, de `wintrust.dll`: si un programa está firmado y no se ha tocado
-//! después. mi-os no tiene las raíces de quienes certifican a los fabricantes de
-//! programas, así que ninguna firma llega a darse por buena.
+//! `WinVerifyTrust`, from `wintrust.dll`: whether a program is signed and has not been touched
+//! since. mi-os does not have the roots of those who certify software vendors, so no signature ever
+//! comes to be accepted as trusted.
 
 use crate::certificate::{Certificate, Data as Known, Info};
 use crate::der::{self, Reader};
@@ -29,7 +29,7 @@ struct File {
     path: *const u16,
 }
 
-/// `WINTRUST_DATA`, hasta donde se mira.
+/// `WINTRUST_DATA`, as far as it is looked at.
 #[repr(C)]
 pub struct Data {
     size: u32,
@@ -40,7 +40,7 @@ pub struct Data {
     kind: u32,
     file: *const File,
     action: u32,
-    /// Lo que se ha encontrado, para preguntarlo después.
+    /// What has been found, for asking about it later.
     state: *mut State,
 }
 
@@ -114,11 +114,11 @@ pub struct State {
     window_flags: u32,
     signature_state: u64,
     signature_settings: u64,
-    /// De aquí en adelante, lo que es solo de esta DLL.
+    /// From here on, what is only for this DLL.
     own: Own,
 }
 
-/// Lo que señalan las demás.
+/// What the others point to.
 struct Own {
     signature: Option<Box<Signature>>,
     _chain: Vec<Link>,
@@ -133,7 +133,7 @@ const _: () = {
 };
 
 impl State {
-    /// Con quien firma y los certificados que llevan hasta quien lo avala.
+    /// With the signer and the certificates that lead to whoever vouches for it.
     fn new(message: Option<&[u8]>, error: u32) -> Box<Self> {
         let found = message.and_then(|message| Self::signer(message, error));
         let (signature, chain, certificates, signer) = match found {
@@ -229,18 +229,18 @@ impl State {
             element: 0,
         });
         let links: Vec<Link> = links.collect();
-        // `CMSG_SIGNER_INFO`, en un bloque alineado que no se mueve.
+        // `CMSG_SIGNER_INFO`, in an aligned block that does not move.
         let mut layout = Layout::default();
         put_signer(&mut layout, signer);
         let mut block = alloc::vec![0u64; layout.size().div_ceil(8)];
         let bytes = layout.place(block.as_mut_ptr().cast());
-        // SAFETY: el bloque mide al menos lo mismo.
+        // SAFETY: the block is at least as long.
         unsafe {
             let target: *mut u8 = block.as_mut_ptr().cast();
             target.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
         }
         let mut now = 0;
-        // SAFETY: escribe un número.
+        // SAFETY: it writes a number.
         unsafe { GetSystemTimeAsFileTime(&mut now) };
         let signature = Box::new(Signature {
             size: size_of::<Signature>() as u32,
@@ -258,8 +258,8 @@ impl State {
     }
 }
 
-/// Lo que dice la firma que hay que comparar: `SpcIndirectDataContent` acaba con el
-/// algoritmo y el resumen del archivo.
+/// What the signature says has to be compared: `SpcIndirectDataContent` ends with the algorithm and
+/// the hash of the file.
 fn expected(content: &[u8]) -> Option<(u32, &[u8])> {
     let mut fields = Reader(Reader(content).expect(der::SEQUENCE)?.content);
     fields.expect(der::SEQUENCE)?;
@@ -269,7 +269,7 @@ fn expected(content: &[u8]) -> Option<(u32, &[u8])> {
     Some((algorithm, digest.expect(der::OCTET_STRING)?.content))
 }
 
-/// El resultado y, si hay firma, el mensaje.
+/// The result and, if there is a signature, the message.
 fn check(file: &[u8]) -> (u32, Option<&[u8]>) {
     let Some(program) = embedded(file) else {
         return (UNKNOWN_FORM, None);
@@ -291,8 +291,8 @@ fn check(file: &[u8]) -> (u32, Option<&[u8]>) {
     (UNTRUSTED_ROOT, whole)
 }
 
-/// Si lo ha firmado de verdad quien dice. De un algoritmo que no se conoce no se sabe, y se
-/// deja pasar: nunca se da por buena.
+/// Whether it was really signed by whoever it says. With an unknown algorithm there is no way to
+/// know, and it is let through: it is never accepted as trusted.
 fn is_signed(message: &Signed) -> bool {
     let signer = &message.signers[0];
     let serial = reversed(signer.serial);
@@ -313,7 +313,7 @@ const GENERIC: [u8; 16] = [
     0x6B, 0xC5, 0xAA, 0x00, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE,
 ];
 
-/// No pregunta nada al usuario, aunque el programa lo permita.
+/// It asks the user nothing, even if the program allows it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WinVerifyTrust(
     _window: u64,
@@ -321,10 +321,10 @@ pub unsafe extern "system" fn WinVerifyTrust(
     data: *mut Data,
 ) -> u32 {
     const FILE: u32 = 1;
-    /// Guarda lo que se encuentre, y lo suelta.
+    /// Stores what is found, and releases it.
     const VERIFY: u32 = 1;
     const CLOSE: u32 = 2;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let result = unsafe {
         match (action.as_ref(), data.as_mut()) {
             (None, _) | (_, None) => INVALID_ARGUMENT,
@@ -350,7 +350,7 @@ pub unsafe extern "system" fn WinVerifyTrust(
             },
         }
     };
-    // SAFETY: solo cambia el error del hilo.
+    // SAFETY: it only changes the thread's error.
     unsafe { SetLastError(result) };
     result
 }
@@ -361,13 +361,13 @@ pub unsafe extern "system" fn WinVerifyTrustEx(
     action: *const [u8; 16],
     data: *mut Data,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { WinVerifyTrust(window, action, data) }
 }
 
-// --- Preguntar por lo encontrado ---
+// --- Asking about what was found ---
 
-/// El identificador ya es el puntero.
+/// The handle already is the pointer.
 #[unsafe(no_mangle)]
 pub extern "system" fn WTHelperProvDataFromStateData(state: *mut State) -> *mut State {
     state
@@ -380,9 +380,9 @@ pub unsafe extern "system" fn WTHelperGetProvSignerFromChain(
     is_counter: Bool,
     _counter: u32,
 ) -> *const Signature {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { state.as_ref() } {
-        // La firma de quien pone la fecha no se separa.
+        // The signature of whoever sets the date is not separated out.
         Some(state) if is_counter == 0 && index < state.signer_count => state.signers,
         _ => ptr::null(),
     }
@@ -393,7 +393,7 @@ pub unsafe extern "system" fn WTHelperGetProvCertFromChain(
     signature: *const Signature,
     index: u32,
 ) -> *const Link {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match signature.as_ref() {
             Some(signature) if index < signature.count => signature.chain.add(index as usize),
@@ -404,11 +404,11 @@ pub unsafe extern "system" fn WTHelperGetProvCertFromChain(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTHelperCertIsSelfSigned(_encoding: u32, info: *const Info) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { ((*info).issuer.bytes() == (*info).subject.bytes()) as Bool }
 }
 
-/// Quien añade sus propias comprobaciones: no se usarían.
+/// For those who add their own checks: they would not be used.
 macro_rules! no_providers {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

@@ -1,5 +1,5 @@
-//! Peticiones HTTPS (RFC 9112), solo a los servidores de GitHub y, para lo que no está ahí, al
-//! del autor que diga el catálogo.
+//! HTTPS requests (RFC 9112), only to the GitHub servers and, for what is not there, to the
+//! author's one given by the catalog.
 
 use crate::tls::Tls;
 use crate::{Result, print, say};
@@ -12,7 +12,7 @@ const GET: &str = "GET";
 const HEAD: &str = "HEAD";
 const MAX_REDIRECTS: u32 = 5;
 const MAX_HEADERS: usize = 64 * 1024;
-/// Sin el nombre de nadie: basta con decir qué programa es.
+/// Without anyone's name: saying which program it is is enough.
 const AGENT: &str = "gestor/1.0";
 
 pub struct Client(Arc<ClientConfig>);
@@ -28,7 +28,7 @@ impl Response {
         find_header(&self.headers, name)
     }
 
-    /// A dónde manda, si lo que se pidió en `url` está en otro sitio.
+    /// Where it redirects, if what was requested at `url` is somewhere else.
     fn redirection(&self, url: &str, domain: Option<&str>) -> Result<Option<String>> {
         if !matches!(self.status, 301 | 302 | 303 | 307 | 308) {
             return Ok(None);
@@ -47,8 +47,8 @@ fn find_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
     Some(value.trim())
 }
 
-/// Una redirección a cualquier otro sitio no es de los repositorios oficiales. `domain` es el del
-/// autor, si no publica en GitHub.
+/// A redirect to anywhere else does not belong to the official repositories. `domain` is that of
+/// the author, if they do not publish on GitHub.
 fn is_allowed(host: &str, domain: Option<&str>) -> bool {
     let is_author = |domain: &str| match host.strip_suffix(domain) {
         Some(rest) => rest.is_empty() || rest.ends_with('.'),
@@ -81,7 +81,7 @@ impl Client {
         Ok(Self(crate::tls::config()?))
     }
 
-    /// Consulta de la API de GitHub.
+    /// Query to the GitHub API.
     pub fn query(&self, path: &str) -> Result<String> {
         const LIMIT: usize = 8 << 20;
         let url = alloc::format!("https://api.github.com/{path}");
@@ -107,8 +107,8 @@ impl Client {
         }
     }
 
-    /// Última versión de un proyecto, sin gastar consultas de la API: la página
-    /// `releases/latest` redirige a la suya.
+    /// Latest release of a project, without spending API queries: the `releases/latest` page
+    /// redirects to its own.
     pub fn latest(&self, repository: &str) -> Result<String> {
         let url = alloc::format!("https://github.com/{repository}/releases/latest");
         let response = self.get(GET, &url, "text/html", 1 << 20, None, None)?;
@@ -119,7 +119,7 @@ impl Client {
         Ok(version.replace("%2B", "+"))
     }
 
-    /// La ficha de una versión en el repositorio de winget.
+    /// The manifest of a version in the winget repository.
     pub fn manifest(&self, package: &str, version: &str) -> Result<String> {
         let letter = package[..1].to_ascii_lowercase();
         let folder = package.replace('.', "/");
@@ -135,7 +135,7 @@ impl Client {
         }
     }
 
-    /// Cuánto ocupa un archivo de la web de su autor.
+    /// The size of a file on its author's website.
     pub fn size(&self, url: &str, domain: &str) -> Result<usize> {
         let mut url = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
@@ -164,7 +164,7 @@ impl Client {
         Err("demasiadas redirecciones".into())
     }
 
-    /// El último cambio de un archivo del código de un proyecto, también sin gastar consultas.
+    /// The last change to a file in the code of a project, also without spending queries.
     pub fn latest_change(&self, repository: &str, path: &str) -> Result<String> {
         const LENGTH: usize = 12;
         let url = alloc::format!("https://github.com/{repository}/commits/HEAD/{path}.atom");
@@ -179,7 +179,7 @@ impl Client {
             .to_string())
     }
 
-    /// Baja un archivo de ese tamaño exacto, mostrando el progreso.
+    /// Downloads a file of that exact size, showing the progress.
     pub fn download(&self, url: &str, size: usize, domain: Option<&str>) -> Result<Vec<u8>> {
         let response = self.follow(url, "application/octet-stream", size, Some(size), domain)?;
         match response.status {
@@ -243,7 +243,7 @@ impl Client {
             .ok_or("respuesta HTTP no válida")?;
         data.drain(..end + 4);
 
-        // Solo se pedían las cabeceras.
+        // Only the headers were requested.
         if method == HEAD {
             return Ok(Response {
                 status,
@@ -276,12 +276,12 @@ impl Client {
             if complete {
                 break;
             }
-            // El margen es para las marcas de los trozos.
+            // The margin is for the chunk markers.
             if body.len() > limit + limit / 8 + 1024 {
                 return Err("la respuesta es mayor de lo esperado".into());
             }
             if !tls.receive(&mut body)? {
-                // Sin tamaño anunciado no se puede saber si está entera.
+                // Without an announced size there is no way to know whether it is complete.
                 return Err("la conexión se ha cortado a medias".into());
             }
         }
@@ -300,7 +300,7 @@ impl Client {
     }
 }
 
-/// Junta un cuerpo enviado a trozos. `None` si no está completo.
+/// Joins a body sent in chunks. `None` if it is not complete.
 fn unchunk(mut data: &[u8]) -> Option<Vec<u8>> {
     let mut body = Vec::new();
     loop {

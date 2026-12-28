@@ -1,4 +1,4 @@
-//! Los ajustes con los que se pintan las letras (`IDWriteRenderingParams3`).
+//! The settings glyphs are painted with (`IDWriteRenderingParams3`).
 
 use crate::object::{Object, Table, query};
 use crate::{E_INVALIDARG, S_OK};
@@ -10,7 +10,7 @@ const PARAMETERS: [u128; 4] = [
     0xB7924BAA_391B_412A_8C5C_E44CC2D867DC,
 ];
 
-/// Los valores que trae Windows si no se tocan.
+/// The values Windows comes with if they are not touched.
 pub const GAMMA: f32 = 1.8;
 pub const CONTRAST: f32 = 0.5;
 
@@ -18,7 +18,7 @@ pub struct Values {
     pub gamma: f32,
     pub contrast: f32,
     pub gray_contrast: f32,
-    /// Cuánto se nota el color de los bordes: 1 es lo normal.
+    /// How noticeable the color of the edges is: 1 is normal.
     pub color: f32,
     /// `DWRITE_PIXEL_GEOMETRY`.
     geometry: u32,
@@ -48,7 +48,7 @@ unsafe extern "system" fn query_parameters(this: u64, id: *const u8, target: *mu
     unsafe { query(this, id, target, &PARAMETERS) }
 }
 
-/// Los de Windows.
+/// The Windows ones.
 pub unsafe extern "system" fn normal(_: u64, target: *mut u64) -> i32 {
     const RED_FIRST: u32 = 1;
     let values = Values {
@@ -105,7 +105,7 @@ pub unsafe extern "system" fn custom_1(
     }
 }
 
-/// También es la de `IDWriteFactory3`: sus modos son los mismos y uno más.
+/// It is also the `IDWriteFactory3` one: its modes are the same plus one more.
 pub unsafe extern "system" fn custom_2(
     _: u64,
     gamma: f32,
@@ -142,7 +142,7 @@ pub unsafe extern "system" fn custom_2(
     S_OK
 }
 
-/// Los de un objeto que da el programa. Solo pueden ser de los de aquí.
+/// Those of an object given by the program. It can only be one of the ones from here.
 pub unsafe fn values<'a>(this: u64) -> &'a Values {
     unsafe { &Parameters::at(this).data }
 }
@@ -167,7 +167,7 @@ unsafe extern "system" fn geometry(this: u64) -> u32 {
     unsafe { values(this) }.geometry
 }
 
-/// El modo que no existía antes se cuenta como el más parecido de los de antes.
+/// The mode that did not exist before is reported as the most similar of the old ones.
 unsafe extern "system" fn mode(this: u64) -> u32 {
     const OUTLINE: u32 = 6;
     const REDUCED: u32 = 7;

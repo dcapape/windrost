@@ -1,5 +1,5 @@
-//! `ITextDocument`, que es otra cara del objeto que da `EM_GETOLEINTERFACE`, y sus
-//! «historias»: los textos de un documento, que aquí es siempre uno.
+//! `ITextDocument`, which is another face of the object given by `EM_GETOLEINTERFACE`, and its
+//! "stories": the texts of a document, of which here there is always one.
 
 mod second;
 mod story;
@@ -20,13 +20,13 @@ pub const DOCUMENT_2: u128 = second_interface(0);
 const STORIES: u128 = text_interface(5);
 const STORIES_2: u128 = second_interface(5);
 
-/// El objeto entero, desde la cara de `ITextDocument`.
+/// The whole object, from the `ITextDocument` face.
 fn whole(this: u64) -> u64 {
     this - ole::DOCUMENT_FACE as u64
 }
 
 fn model<'a>(this: u64) -> &'a Rc<Model> {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Held::at(whole(this)) }.data.model
 }
 
@@ -124,7 +124,7 @@ unsafe extern "system" fn save(this: u64, value: *const Value, flags: i32, page:
     unsafe { files::save(model(this), value, flags, page) }
 }
 
-/// Deja de dibujar hasta que se pida lo contrario otras tantas veces.
+/// Stops drawing until the opposite is requested the same number of times.
 unsafe extern "system" fn freeze(this: u64, target: *mut i32) -> i32 {
     let model = model(this);
     model.with(|rich| {
@@ -167,7 +167,7 @@ extern "system" fn end_edit(this: u64) -> i32 {
     })
 }
 
-/// Deshace o rehace unas cuantas veces, y dice cuántas ha podido.
+/// Undoes or redoes a number of times, and says how many it managed.
 unsafe fn step(this: u64, count: i32, target: *mut i32, is_redo: bool) -> i32 {
     model(this).with(|rich| {
         let mut passed = 0;
@@ -181,7 +181,7 @@ unsafe fn step(this: u64, count: i32, target: *mut i32, is_redo: bool) -> i32 {
     })
 }
 
-/// `Undo`: con cero o menos dice si se apunta lo que se hace.
+/// `Undo`: with zero or less it says whether what is done is recorded.
 unsafe extern "system" fn undo(this: u64, count: i32, target: *mut i32) -> i32 {
     let model = model(this);
     let result = model.with(|rich| {
@@ -312,7 +312,7 @@ unsafe extern "system" fn query_stories(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &[DISPATCH, STORIES, STORIES_2]) }
 }
 
-/// El trozo con todo el texto.
+/// The range with the whole text.
 fn story(model: &Rc<Model>, target: &mut u64) -> i32 {
     model.with(|rich| {
         let length = rich.document.text().len();
@@ -356,7 +356,7 @@ static STORIES_TABLE: Table<11> = Table([
     item as *const (),
 ]);
 
-/// `IEnumVARIANT` de las historias: da la única que hay.
+/// `IEnumVARIANT` of the stories: gives the only one there is.
 struct Walker {
     model: Rc<Model>,
     passed: Cell<bool>,

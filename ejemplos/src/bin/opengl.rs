@@ -1,8 +1,7 @@
-//! Un triángulo con OpenGL 3.3. Con `comparar`, lo dibuja en memoria y describe el
-//! resultado, que debe ser el mismo en Windows y en mi-os. Sin nada, lo hace girar en una
-//! ventana.
+//! One triangle with OpenGL 3.3. With `compare`, it draws it in memory and describes the result,
+//! which must be the same on Windows and on mi-os. With nothing, it spins it in a window.
 //!
-//! La `opengl32.dll` de mi-os es la de Mesa, que dibuja con la CPU.
+//! The `opengl32.dll` of mi-os is that of Mesa, which draws with the CPU.
 
 use std::error::Error;
 use std::ffi::{CStr, c_char, c_void};
@@ -49,7 +48,7 @@ struct PixelFormat {
     flags: u32,
     kind: u8,
     color_bits: u8,
-    /// Los bits de cada color y dónde empiezan, y los del búfer de acumulación.
+    /// The bits of each color and where they start, and those of the accumulation buffer.
     colors: [u8; 13],
     depth_bits: u8,
     stencil_bits: u8,
@@ -105,8 +104,8 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Las funciones de `opengl32.dll` que se usan. Las posteriores a OpenGL 1.1 se piden a
-/// `wglGetProcAddress`, que solo las da cuando ya hay un contexto en uso.
+/// The functions of `opengl32.dll` that are used. Those later than OpenGL 1.1 are requested from
+/// `wglGetProcAddress`, which only gives them once there is a context in use.
 macro_rules! functions {
     ($name:ident { $($function:ident($($kind:ty),*) $(-> $result:ty)?;)* }) => {
         #[allow(non_snake_case)]
@@ -120,7 +119,7 @@ macro_rules! functions {
                     if address.is_null() {
                         return Err(concat!("falta ", stringify!($function)).into());
                     }
-                    // SAFETY: es una función con esos parámetros.
+                    // SAFETY: it is a function with those parameters.
                     unsafe { transmute_copy(&address) }
                 },)* })
             }
@@ -177,7 +176,7 @@ functions! { Gl {
     glViewport(i32, i32, i32, i32);
 } }
 
-/// Un vértice: dónde está, en vueltas desde arriba, y su color.
+/// A vertex: where it is, in turns from the top, and its color.
 #[repr(C)]
 struct Vertex {
     turn: f32,
@@ -221,7 +220,7 @@ void main() {
 
 const FLOAT: u32 = 0x1406;
 
-/// Una ventana lista para dibujar con OpenGL, con el triángulo preparado.
+/// A window ready to draw with OpenGL, with the triangle prepared.
 struct Renderer {
     wgl: Wgl,
     gl: Gl,
@@ -232,7 +231,7 @@ struct Renderer {
 }
 
 impl Renderer {
-    /// `log` cuenta por dónde va.
+    /// `log` reports how far it has got.
     unsafe fn new(window: Handle, log: bool) -> Result<Self> {
         let say = |what: &str, value: &dyn std::fmt::Display| {
             if log {
@@ -250,7 +249,7 @@ impl Renderer {
             say("formato antes de elegir", &GetPixelFormat(device));
             let format = choose_format(device, log)?;
 
-            // Para pedir una versión hace falta una función que solo se da con un contexto.
+            // Asking for a version takes a function that is only given with a context.
             let old = (wgl.wglCreateContext)(device);
             if old == 0 || (wgl.wglMakeCurrent)(device, old) == 0 {
                 return Err("no se ha podido crear el contexto".into());
@@ -280,7 +279,7 @@ impl Renderer {
             let gl = Gl::load(find)?;
             let text = |name| CStr::from_ptr((gl.glGetString)(name)).to_string_lossy();
             say("versión", &text(0x1F02));
-            // Detrás del nombre va el compilador y lo ancho que calcula el procesador.
+            // After the name come the compiler and the width the processor computes with.
             let renderer = text(0x1F01);
             say("dibuja", &renderer.split(' ').next().unwrap_or(&renderer));
 
@@ -316,7 +315,7 @@ impl Renderer {
         }
     }
 
-    /// Dibuja el triángulo girado un ángulo, sin deformarlo en una imagen alargada.
+    /// Draws the triangle rotated by an angle, without distorting it in an elongated image.
     unsafe fn draw(&self, angle: f32, [width, height]: [i32; 2]) -> Result {
         const COLOR: u32 = 0x4000;
         const TRIANGLES: u32 = 4;
@@ -348,8 +347,8 @@ impl Renderer {
     }
 }
 
-/// Pide a `gdi32.dll` un formato de 32 bits con dos imágenes, la que se ve y la que se
-/// dibuja, y se lo pone a la ventana.
+/// Asks `gdi32.dll` for a 32-bit format with two images, the one seen and the one being drawn, and
+/// sets it on the window.
 unsafe fn choose_format(device: Handle, log: bool) -> Result<i32> {
     const DOUBLE: u32 = 1;
     const WINDOW: u32 = 4;
@@ -424,7 +423,7 @@ unsafe fn program(gl: &Gl) -> Result<u32> {
     }
 }
 
-/// Dibuja en una imagen que no se ve, la copia a memoria y la describe.
+/// Draws into an image that is not seen, copies it to memory and describes it.
 unsafe fn compare() -> Result {
     const SIZE: [i32; 2] = [64, 48];
     const FRAMEBUFFER: u32 = 0x8D40;
@@ -452,7 +451,7 @@ unsafe fn compare() -> Result {
         let mut pixels = vec![[0_u8; 4]; (width * height) as usize];
         let data = pixels.as_mut_ptr().cast();
         (gl.glReadPixels)(0, 0, width, height, RGBA, BYTES, data);
-        // La primera fila es la de abajo.
+        // The first row is the bottom one.
         let rows = pixels.chunks_exact(width as usize).rev();
         describe(&rows.flatten().copied().collect::<Vec<_>>(), width as usize);
         renderer.close();
@@ -461,8 +460,8 @@ unsafe fn compare() -> Result {
     Ok(())
 }
 
-/// El color que manda en cada punto, uno de cada dos en las dos direcciones, y después
-/// unos cuantos con sus valores, redondeados: el último decimal depende del procesador.
+/// The dominant color at each point, one out of two in both directions, and then a few with their
+/// values, rounded: the last decimal depends on the processor.
 fn describe(pixels: &[[u8; 4]], width: usize) {
     for row in pixels.chunks_exact(width).step_by(2) {
         let letter = |&[r, g, b, _]: &[u8; 4]| match () {
@@ -492,7 +491,7 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: usize, l: i
 }
 
 unsafe fn create_window([width, height]: [i32; 2], visible: bool) -> Result<Handle> {
-    /// Un contexto de dibujo para toda la vida de la ventana, como pide OpenGL.
+    /// One drawing context for the whole life of the window, as OpenGL requires.
     const OWN_CONTEXT: u32 = 0x20;
     const OVERLAPPED_WINDOW: u32 = 0x00CF_0000;
     const VISIBLE: u32 = 0x1000_0000;
@@ -535,7 +534,7 @@ unsafe fn create_window([width, height]: [i32; 2], visible: bool) -> Result<Hand
     }
 }
 
-/// Dibuja en la ventana hasta que se cierre.
+/// Draws in the window until it is closed.
 unsafe fn show() -> Result {
     unsafe {
         let window = create_window([400, 300], true)?;
@@ -556,7 +555,7 @@ unsafe fn show() -> Result {
             let mut area = [0; 4];
             GetClientRect(window, &mut area);
             let size = [area[2], area[3]];
-            // Minimizada no tiene sitio para dibujar.
+            // Minimized, it has no room to draw.
             if size.contains(&0) {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 continue;
@@ -579,11 +578,12 @@ unsafe fn show() -> Result {
 }
 
 fn main() -> Result {
-    // SAFETY: cada llamada a OpenGL recibe punteros válidos, con el contexto en uso.
+    // SAFETY: each call to OpenGL receives valid pointers, with the context in use.
     unsafe {
         match std::env::args().nth(1).as_deref() {
-            Some("comparar") => {
-                // Si no, en Windows usaría la tarjeta gráfica. Aún no hay otros hilos.
+            Some("compare") => {
+                // Otherwise, on Windows it would use the graphics card. There are no other threads
+                // yet.
                 std::env::set_var("GALLIUM_DRIVER", "llvmpipe");
                 compare()
             }

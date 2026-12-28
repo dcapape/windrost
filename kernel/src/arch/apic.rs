@@ -1,4 +1,4 @@
-//! APIC local: el temporizador que mueve el planificador.
+//! Local APIC: the timer that drives the scheduler.
 
 use super::port::{inb, outb};
 use super::{cpu, interrupts};
@@ -23,13 +23,13 @@ const INITIAL_COUNT: u32 = 0x380;
 const CURRENT_COUNT: u32 = 0x390;
 const DIVIDE: u32 = 0x3E0;
 
-/// Las peticiones de LINT0 vienen de los 8259, que ponen el vector.
+/// LINT0 requests come from the 8259s, which supply the vector.
 const LVT_EXTERNAL: u32 = 0b111 << 8;
 const LVT_MASKED: u32 = 1 << 16;
 const LVT_PERIODIC: u32 = 1 << 17;
 const DIVIDE_BY_16: u32 = 0b0011;
 
-/// Del registro de órdenes.
+/// Of the command register.
 const ASSERT: u32 = 1 << 14;
 const SENDING: u32 = 1 << 12;
 const DELIVER_NMI: u32 = 0b100 << 8;
@@ -37,18 +37,18 @@ const DELIVER_NMI: u32 = 0b100 << 8;
 const PIT_HZ: u64 = 1_193_182;
 const CALIBRATION_MS: u64 = 10;
 
-/// En modo x2APIC los registros son MSR; en el clásico, memoria.
+/// In x2APIC mode the registers are MSRs; in the classic one, memory.
 static X2APIC: AtomicBool = AtomicBool::new(false);
-/// Valor desde el que baja el contador en cada tic.
+/// Value the counter goes down from on each tick.
 static TICK_COUNT: AtomicU32 = AtomicU32::new(1);
-/// Cuánto avanza `cpu::timestamp` en cada tic.
+/// How much `cpu::timestamp` advances on each tick.
 static TICK_CYCLES: AtomicU64 = AtomicU64::new(1);
-/// Cuánto marcaba al empezar los dos últimos tics, el par y el impar. Con dos, quien esté
-/// leyendo el de un tic no se encuentra el del siguiente.
+/// What it read at the start of the last two ticks, the even and the odd one. With two, whoever is
+/// reading that of one tick does not run into that of the next.
 static STARTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 fn read(register: u32) -> u32 {
-    // SAFETY: `init` ha detectado el modo y mapeado los registros.
+    // SAFETY: `init` has detected the mode and mapped the registers.
     unsafe {
         if X2APIC.load(Ordering::Relaxed) {
             cpu::read_msr(0x800 + (register >> 4)) as u32
@@ -59,7 +59,7 @@ fn read(register: u32) -> u32 {
 }
 
 fn write(register: u32, value: u32) {
-    // SAFETY: igual que `read`.
+    // SAFETY: same as `read`.
     unsafe {
         if X2APIC.load(Ordering::Relaxed) {
             cpu::write_msr(0x800 + (register >> 4), value as u64);
@@ -73,7 +73,7 @@ pub fn end_of_interrupt() {
     write(END_OF_INTERRUPT, 0);
 }
 
-/// Identificador del procesador actual.
+/// Identifier of the current processor.
 pub fn id() -> u32 {
     match X2APIC.load(Ordering::Relaxed) {
         true => read(ID),
@@ -81,12 +81,12 @@ pub fn id() -> u32 {
     }
 }
 
-/// Provoca una interrupción en otro procesador.
+/// Triggers an interrupt on another processor.
 pub fn send(target: u32, vector: u8) {
     command(target, vector as u32);
 }
 
-/// Provoca una interrupción que no se puede desactivar.
+/// Triggers an interrupt that cannot be disabled.
 pub fn send_nmi(target: u32) {
     command(target, DELIVER_NMI);
 }
@@ -94,13 +94,14 @@ pub fn send_nmi(target: u32) {
 fn command(target: u32, what: u32) {
     let what = what | ASSERT;
     if X2APIC.load(Ordering::Relaxed) {
-        // Esta escritura no espera a las anteriores a la memoria, y el otro debe verlas.
+        // This write does not wait for earlier ones to memory, and the other processor must see
+        // them.
         fence(Ordering::SeqCst);
-        // SAFETY: manda una interrupción que el núcleo sabe atender.
+        // SAFETY: it sends an interrupt the kernel knows how to handle.
         unsafe { cpu::write_msr(0x800 + (COMMAND >> 4), (target as u64) << 32 | what as u64) };
         return;
     }
-    // Son dos escrituras: no puede colarse otra entre medias.
+    // They are two writes: no other can slip in between.
     let interrupts = cpu::interrupts_enabled();
     cpu::disable_interrupts();
     while read(COMMAND) & SENDING != 0 {
@@ -114,9 +115,9 @@ fn command(target: u32, what: u32) {
     }
 }
 
-/// Pone en marcha el temporizador y devuelve su frecuencia en Hz.
+/// Starts the timer and returns its frequency in Hz.
 pub fn init() -> Result<u64, OutOfMemory> {
-    // SAFETY: todas las CPU de 64 bits tienen este MSR.
+    // SAFETY: all 64-bit CPUs have this MSR.
     let base = unsafe { cpu::read_msr(MSR_APIC_BASE) };
     if base & X2APIC_ENABLED != 0 {
         X2APIC.store(true, Ordering::Relaxed);
@@ -139,26 +140,25 @@ pub fn init() -> Result<u64, OutOfMemory> {
     TICK_CYCLES.store(cycles.max(1), Ordering::Relaxed);
     note_tick(0);
 
-    // Solo a este procesador le llegan las interrupciones de los dispositivos.
+    // Only this processor receives the device interrupts.
     write(LVT_LINT0, LVT_EXTERNAL);
     start_timer();
     Ok(hz)
 }
 
-/// Pone en marcha el temporizador de este procesador, al ritmo que midió `init`.
+/// Starts this processor's timer, at the rate measured by `init`.
 pub fn start_timer() {
     write(DIVIDE, DIVIDE_BY_16);
     write(LVT_TIMER, LVT_PERIODIC | interrupts::TIMER as u32);
     write(INITIAL_COUNT, TICK_COUNT.load(Ordering::Relaxed));
 }
 
-/// Apunta cuándo empieza un tic, antes de contarlo. Solo lo hace el primer procesador.
+/// Records when a tick begins, before counting it. Only the first processor does it.
 pub fn note_tick(tick: u64) {
     STARTS[tick as usize % 2].store(cpu::timestamp(), Ordering::Release);
 }
 
-/// Tiempo desde el arranque, con más precisión que la de los tics, e igual desde
-/// cualquier procesador.
+/// Time since boot, with more precision than that of the ticks, and the same from any processor.
 pub fn elapsed_units(units_per_second: u64) -> u64 {
     let (tick, start) = loop {
         let before = ticks();
@@ -168,31 +168,31 @@ pub fn elapsed_units(units_per_second: u64) -> u64 {
         }
     };
     let cycles = TICK_CYCLES.load(Ordering::Relaxed);
-    // Los contadores de dos procesadores podrían no ir del todo a la vez, y el tic que
-    // viene puede retrasarse: nunca se sale del que está en curso.
+    // The counters of two processors might not be entirely in step, and the coming tick may be
+    // delayed: it never goes outside the one in progress.
     let inside = cpu::timestamp().saturating_sub(start).min(cycles);
     let units_per_tick = units_per_second / TICKS_PER_SECOND;
     tick * units_per_tick + inside * units_per_tick / cycles
 }
 
-/// Lo que ha pasado mientras el PIT, de frecuencia conocida, mide un plazo.
+/// What has elapsed while the PIT, of known frequency, measures an interval.
 struct Sample {
-    /// Cuánto ha bajado el contador.
+    /// How far the counter has gone down.
     count: u32,
-    /// Cuánto ha avanzado `cpu::timestamp`.
+    /// How far `cpu::timestamp` has advanced.
     cycles: u64,
-    /// Lo que puede sobrar o faltar, en lo mismo que `cycles`: lo que se tardó en empezar a
-    /// contar y en ver que el plazo había acabado.
+    /// How much it may be over or under, in the same units as `cycles`: what it took to start
+    /// counting and to see that the interval had ended.
     doubt: u64,
 }
 
 impl Sample {
     fn take() -> Self {
         let pit_count = PIT_HZ * CALIBRATION_MS / 1000;
-        // SAFETY: usa el canal 2 del PIT (el del altavoz, que queda en silencio).
+        // SAFETY: it uses channel 2 of the PIT (the speaker's, which stays silent).
         unsafe {
             outb(0x61, inb(0x61) & !0b10 | 1);
-            outb(0x43, 0b1011_0000); // canal 2, byte bajo y alto, un solo disparo
+            outb(0x43, 0b1011_0000); // channel 2, low and high byte, one-shot
             outb(0x42, pit_count as u8);
             let before = cpu::timestamp();
             outb(0x42, (pit_count >> 8) as u8);
@@ -214,8 +214,8 @@ impl Sample {
         }
     }
 
-    /// Mide hasta tener varias veces buenas, si el anfitrión no para la máquina virtual a
-    /// cada momento, y se queda con la central de las mejores.
+    /// Measures until it has several good ones, provided the host does not stop the virtual machine
+    /// at every moment, and keeps the median of the best.
     fn best() -> Self {
         const WANTED: usize = 5;
         const TRIES: usize = 25;

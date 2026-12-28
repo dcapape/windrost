@@ -1,4 +1,4 @@
-//! El triángulo con Direct3D 9, sin sombreadores: los pone DXVK por su cuenta.
+//! The triangle with Direct3D 9, without shaders: DXVK supplies them on its own.
 
 use super::com::{Object, call, check};
 use super::{Handle, Result, create_window, describe, library};
@@ -33,7 +33,7 @@ struct Locked {
     data: *mut u8,
 }
 
-/// Un punto ya en píxeles, con su color.
+/// A point already in pixels, with its color.
 #[repr(C)]
 struct Vertex {
     position: [f32; 4],

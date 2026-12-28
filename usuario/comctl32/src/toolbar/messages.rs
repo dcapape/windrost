@@ -1,4 +1,4 @@
-//! Mensajes de la barra de herramientas.
+//! Messages of the toolbar.
 
 use super::*;
 use crate::base::{give_text, length_in, read_text, shared};
@@ -110,14 +110,14 @@ mod field {
     pub const DATA: u32 = 0x10;
     pub const COMMAND: u32 = 0x20;
     pub const SIZE: u32 = 0x40;
-    /// Se da el sitio del botón, no su orden.
+    /// The position of the button is given, not its command.
     pub const BY_INDEX: u32 = 0x8000_0000;
 }
 
 const NOTHING: u64 = u64::MAX;
 
 pub unsafe fn insert(window: u64, at: usize, raw: &Raw, is_narrow: bool) {
-    /// Por debajo son números de texto, no direcciones.
+    /// Below this they are text numbers, not addresses.
     const NUMBERS: i64 = 0x1_0000;
     let Some(found) = bar(window) else {
         return;
@@ -146,7 +146,7 @@ pub unsafe fn insert(window: u64, at: usize, raw: &Raw, is_narrow: bool) {
     }
 }
 
-/// Añade textos: seguidos, con dos nulos al final, o los de un recurso.
+/// Adds texts: consecutive, with two nulls at the end, or those of a resource.
 unsafe fn add_strings(found: &mut Bar, instance: u64, given: u64, is_narrow: bool) -> usize {
     const NUMBERS: u64 = 0x1_0000;
     const MOST: usize = 1024;
@@ -156,7 +156,7 @@ unsafe fn add_strings(found: &mut Bar, instance: u64, given: u64, is_narrow: boo
         let room = MOST as i32;
         let count = unsafe { LoadStringW(instance, given as u32, buffer.as_mut_ptr(), room) };
         buffer.truncate(count.max(0) as usize);
-        // La primera letra es la que separa.
+        // The first character is the separator.
         if let Some((&separator, rest)) = buffer.split_first() {
             let parts = rest.split(|&unit| unit == separator);
             let parts = parts.filter(|part| !part.is_empty());
@@ -208,7 +208,7 @@ fn images_of(found: &Bar, which: usize, group: u64) -> u64 {
         .map_or(0, |&(_, images)| images)
 }
 
-/// El botón cuya letra subrayada es la que se da.
+/// The button whose underlined letter is the given one.
 fn accelerator(found: &Bar, unit: u16) -> Option<&Button> {
     let wanted = crate::base::lower(&[unit]).first().copied();
     found.buttons.iter().find(|button| {
@@ -218,7 +218,7 @@ fn accelerator(found: &Bar, unit: u16) -> Option<&Button> {
     })
 }
 
-/// Un aviso emergente pregunta por el texto de un botón.
+/// A tooltip asks for the text of a button.
 unsafe fn give_tip(window: u64, w: u64, l: u64) -> u64 {
     // `NMTBGETINFOTIP`.
     #[repr(C)]
@@ -229,7 +229,7 @@ unsafe fn give_tip(window: u64, w: u64, l: u64) -> u64 {
         command: i32,
         data: u64,
     }
-    /// Dónde va el texto en `NMTTDISPINFO`.
+    /// Where the text goes in `NMTTDISPINFO`.
     const TEXT: u64 = 24;
     const ROOM: usize = 1024;
     let Some(found) = bar(window) else {
@@ -241,7 +241,7 @@ unsafe fn give_tip(window: u64, w: u64, l: u64) -> u64 {
     };
     let style = style_of(window);
     let button = &found.buttons[at];
-    // El que no cabe en el botón se enseña aquí.
+    // The one that does not fit on the button is shown here.
     let hidden = match found.shown_text(button, style).is_empty() {
         true => without_prefix(&found.text_of(button)),
         false => Vec::new(),
@@ -267,7 +267,7 @@ unsafe fn give_tip(window: u64, w: u64, l: u64) -> u64 {
         return 0;
     };
     found.tip_text = text.into_iter().chain([0]).collect();
-    // SAFETY: es la estructura del aviso, en la forma que se pidió al preguntar.
+    // SAFETY: it is the structure of the notification, in the form requested when asking.
     unsafe { *((l + TEXT) as *mut u64) = found.tip_text.as_ptr() as u64 };
     0
 }
@@ -276,7 +276,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
     let Some(found) = bar(window) else {
         return 0;
     };
-    // Los mensajes de un botón dan su orden.
+    // The messages of a button give its command.
     let by_command = found.index_of(w as i32);
     unsafe {
         match message {
@@ -304,7 +304,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 if l == AGAIN {
                     found.is_wide = wants_wide(window, parent_of(window));
                 }
-                // A los avisos emergentes se les contesta siempre en la forma ancha.
+                // Tooltips are always answered in the wide form.
                 match found.is_wide || l == QUERY {
                     true => WIDE,
                     false => NARROW,
@@ -467,7 +467,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             tb::COUNT => found.buttons.len() as u64,
             tb::BUTTON => match found.buttons.get_mut(w as usize) {
                 Some(button) => {
-                    // El programa lo lee hasta el nulo, que se queda detrás del texto.
+                    // The program reads it up to the null, which stays after the text.
                     if let Some(text) = &mut button.text {
                         text.push(0);
                         text.pop();
@@ -683,7 +683,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             tb::SET_DISABLED_IMAGES => set_images(window, 2, w as u32, l),
             tb::SET_PRESSED_IMAGES => set_images(window, 3, w as u32, l),
             tb::IMAGES => match images_of(found, 0, w) {
-                // La de los dibujos añadidos uno a uno.
+                // The one for the pictures added one by one.
                 0 if w == 0 => found.bitmaps,
                 images => images,
             },
@@ -713,7 +713,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 };
                 let number = found.bitmap_count;
                 if bitmap == 0 && added.instance != COMMON {
-                    // Así lo hace Windows: solo cuenta si es el primero.
+                    // That is how Windows does it: it only counts if it is the first.
                     if number == 0 {
                         found.bitmap_count = w as i32;
                     }
@@ -726,7 +726,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 if added.instance == COMMON {
                     custom::add_common(found.bitmaps, added.id);
                 }
-                // Aunque falten dibujos, los que vengan detrás conservan su número.
+                // Even if pictures are missing, those that come after keep their number.
                 let count = crate::images::ImageList_GetImageCount(found.bitmaps);
                 if count < first + w as i32 {
                     crate::images::ImageList_SetImageCount(found.bitmaps, first as u32 + w as u32);

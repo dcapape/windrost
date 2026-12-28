@@ -1,8 +1,8 @@
-//! Lo que se usa de las demás DLL, y las constantes de Windows.
+//! What is used from the other DLLs, and the Windows constants.
 
 pub use comun::window::Rect;
 
-/// Función de una ventana, y también la de un diálogo.
+/// Function of a window, and also that of a dialog.
 pub type Procedure = unsafe extern "system" fn(u64, u32, u64, u64) -> u64;
 
 #[repr(C)]
@@ -86,7 +86,7 @@ pub type SystemTime = [u16; 8];
 #[derive(Clone, Copy)]
 pub struct Found {
     pub attributes: u32,
-    /// Creación, último uso y último cambio, cada una en dos mitades.
+    /// Creation, last use and last change, each in two halves.
     pub times: [[u32; 2]; 3],
     pub size_high: u32,
     pub size_low: u32,
@@ -292,7 +292,7 @@ unsafe extern "system" {
         wanted: u32,
         attributes: *mut u32,
     ) -> i32;
-    // En Windows son de `shlwapi.dll`, que aquí es la misma DLL.
+    // In Windows they are from `shlwapi.dll`, which here is the same DLL.
     pub fn PathMatchSpecW(name: *const u16, patterns: *const u16) -> i32;
     pub fn StrCmpLogicalW(first: *const u16, second: *const u16) -> i32;
 }
@@ -340,7 +340,7 @@ pub mod ws {
     pub const EX_CONTROL_PARENT: u32 = 0x1_0000;
 }
 
-/// Opciones de `SetWindowPos`.
+/// Options of `SetWindowPos`.
 pub mod swp {
     pub const NO_ORDER: u32 = 4;
     pub const NO_ACTIVATE: u32 = 0x10;

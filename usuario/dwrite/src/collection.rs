@@ -1,4 +1,4 @@
-//! Conjuntos de letras: colecciones por familias, listas sueltas y cómo hacerlos.
+//! Sets of fonts: collections by family, loose lists and how to make them.
 
 use crate::fonts::{self, Alias, Family, Font};
 use crate::object::{Object, Table, query};
@@ -33,7 +33,7 @@ const BUILDERS: [u128; 2] = [
 ];
 type Fonts = Vec<&'static Font>;
 
-// --- Colección ---
+// --- Collection ---
 
 pub struct CollectionData {
     fonts: Fonts,
@@ -63,18 +63,18 @@ pub fn collection(fonts: &[&'static Font]) -> u64 {
     Collection::create(&COLLECTION, data)
 }
 
-/// La de las letras del sistema. Siempre es la misma.
+/// That of the system fonts. It is always the same one.
 pub fn system() -> Reference {
     static SYSTEM: Lock<u64> = Lock::new(0);
     let mut own = SYSTEM.lock();
     if *own == 0 {
         *own = collection(fonts::system());
     }
-    // SAFETY: esa no se suelta nunca.
+    // SAFETY: that one is never released.
     unsafe { Reference::new(*own) }
 }
 
-/// La que dice el programa, o la del sistema.
+/// The one the program says, or the system's.
 unsafe fn whole(collection: u64) -> Reference {
     match collection {
         0 => system(),
@@ -82,7 +82,7 @@ unsafe fn whole(collection: u64) -> Reference {
     }
 }
 
-/// Las letras de una colección. Sin colección, las del sistema.
+/// The fonts of a collection. Without a collection, the system's.
 pub unsafe fn fonts_of<'a>(collection: u64) -> &'a [&'static Font] {
     match collection {
         0 => fonts::system(),
@@ -135,7 +135,7 @@ unsafe extern "system" fn font_from_face(this: u64, face: u64, target: *mut u64)
         let font = face::font_of(face);
         let families = &Collection::at(this).data.families;
         let all = || families.iter().flat_map(|family| &family.fonts).copied();
-        // La misma letra puede estar con dos nombres: antes, la que tiene el suyo.
+        // The same font can be there under two names: the one with its own name goes first.
         let same = all().find(|other| core::ptr::eq(*other, font));
         let found = same.or_else(|| all().find(|other| face::is_like(other, font)));
         match found {
@@ -151,12 +151,12 @@ unsafe extern "system" fn set_of(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-// --- Familias y listas sueltas ---
+// --- Families and loose lists ---
 
 #[derive(Clone)]
 struct ListData {
     family: Family,
-    /// De dónde sale.
+    /// Where it comes from.
     collection: Reference,
 }
 
@@ -250,7 +250,8 @@ unsafe extern "system" fn list_names(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Las suyas, con las más parecidas delante. Ya están también las que hay que fingir.
+/// Its own, with the most similar ones first. The ones that have to be simulated are already there
+/// too.
 unsafe fn best(this: u64, look: [u32; 2], style: u32) -> Family {
     let mut family = unsafe { &List::at(this).data.family }.clone();
     fonts::sort(&mut family.fonts, look, style != 0);
@@ -292,7 +293,7 @@ unsafe extern "system" fn all_matching(
     S_OK
 }
 
-// --- Letra de una familia ---
+// --- Font of a family ---
 
 type Member = Object<(&'static Font, Reference)>;
 
@@ -330,7 +331,7 @@ unsafe extern "system" fn member_locality(this: u64) -> u32 {
     face::place_of(unsafe { member_font(this) })
 }
 
-/// La letra dentro de su colección, si no hay que bajarla antes.
+/// The font within its collection, if it does not have to be downloaded first.
 unsafe fn give_member(font: Option<&'static Font>, collection: u64, target: *mut u64) -> i32 {
     unsafe {
         *target = 0;
@@ -343,7 +344,7 @@ unsafe fn give_member(font: Option<&'static Font>, collection: u64, target: *mut
     S_OK
 }
 
-/// La letra dentro de su colección. Sin colección, en la del sistema.
+/// The font within its collection. Without a collection, in the system's.
 pub unsafe fn member_of(font: &'static Font, collection: u64) -> u64 {
     let font = font.arrived().unwrap_or(font);
     Member::create(&MEMBER, (font, unsafe { whole(collection) }))
@@ -542,10 +543,10 @@ struct Property {
     locale: *const u16,
 }
 
-/// El último de `DWRITE_FONT_PROPERTY_ID`.
+/// The last of `DWRITE_FONT_PROPERTY_ID`.
 const LAST_PROPERTY: u32 = 14;
 
-/// Lo que se puede saber de una letra para buscarla.
+/// What can be known about a font in order to search for it.
 fn values(font: &Font, id: u32) -> Vec<Named> {
     const FULL_NAME: u32 = 16;
     const POSTSCRIPT: u32 = 17;
@@ -565,7 +566,7 @@ fn values(font: &Font, id: u32) -> Vec<Named> {
     }
 }
 
-/// Todos los distintos, en el orden de las letras.
+/// All the distinct ones, in the order of the fonts.
 unsafe fn distinct(this: u64, id: u32, is_wanted: impl Fn(&str) -> bool) -> Vec<Named> {
     let fonts = unsafe { &Set::at(this).data };
     let all = fonts.iter().flat_map(|font| values(font, id));
@@ -589,7 +590,7 @@ unsafe extern "system" fn all_values(this: u64, id: u32, target: *mut u64) -> i3
     S_OK
 }
 
-/// Solo en los idiomas que se pidan, separados con `;`. Si no hay ninguno, en inglés.
+/// Only in the requested languages, separated with `;`. If there are none, in English.
 unsafe extern "system" fn values_in(
     this: u64,
     id: u32,
@@ -638,8 +639,8 @@ unsafe extern "system" fn values_of(
     S_OK
 }
 
-/// Si la letra tiene ese nombre, en cualquier idioma. Por lo gruesa, lo ancha o lo inclinada
-/// que sea no se encuentra ninguna, como en Windows.
+/// Whether the font has that name, in any language. By weight, width or slant none is found, as in
+/// Windows.
 unsafe fn has(font: &Font, property: &Property) -> bool {
     let value = unsafe { text::read(property.value) };
     let is_name = !matches!(property.id, 10..=12);
@@ -663,7 +664,7 @@ unsafe extern "system" fn occurrences(
     S_OK
 }
 
-/// Las que cumplan todo.
+/// The ones that match everything.
 unsafe extern "system" fn set_filtered(
     this: u64,
     properties: *const Property,
@@ -698,7 +699,7 @@ unsafe extern "system" fn set_matching(
     S_OK
 }
 
-// --- Para hacer conjuntos ---
+// --- For making sets ---
 
 type Builder = Object<Lock<Fonts>>;
 
@@ -721,7 +722,7 @@ unsafe extern "system" fn query_builder(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &BUILDERS) }
 }
 
-/// Con lo que diga de ella el programa, y nada de lo que lleva su archivo.
+/// With what the program says about it, and nothing of what its file carries.
 unsafe extern "system" fn add_with_properties(
     this: u64,
     reference: u64,
@@ -742,7 +743,7 @@ unsafe extern "system" fn add_with_properties(
             (one.id, (locale, text::read(one.value)))
         };
         let mut given: Vec<_> = properties.iter().map(given).collect();
-        // Cada dato, con sus idiomas por orden.
+        // Each piece of data, with its languages in order.
         given.sort_by(|(a, (locale_a, _)), (b, (locale_b, _))| (a, locale_a).cmp(&(b, locale_b)));
         let how = [font.is_bold_simulated, font.is_simulated];
         let made = Font::one(font.file, font.index, how, Alias::Given(&given));
@@ -771,7 +772,7 @@ unsafe extern "system" fn add_set(this: u64, set: u64) -> i32 {
 }
 
 unsafe extern "system" fn build(this: u64, target: *mut u64) -> i32 {
-    // De las que no están aquí solo se sabe lo que diga el programa.
+    // Of the ones that are not here, only what the program says is known.
     let told = |&font: &&'static Font| match font.given {
         Some(_) => Ok(font),
         None => font.arrived(),

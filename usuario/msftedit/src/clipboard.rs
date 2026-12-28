@@ -1,4 +1,4 @@
-//! El portapapeles: como RTF y como texto.
+//! The clipboard: as RTF and as text.
 
 use crate::document::{END, Kind, Piece};
 use crate::format::effect;
@@ -10,17 +10,17 @@ use alloc::vec::Vec;
 
 const UNICODE_TEXT: u32 = 13;
 
-/// El formato en el que se guarda el texto con sus letras.
+/// The format in which text is stored with its fonts.
 pub fn rtf_format() -> u32 {
     let name = crate::base::wide("Rich Text Format");
-    // SAFETY: el nombre es válido durante la llamada.
+    // SAFETY: the name is valid during the call.
     unsafe { RegisterClipboardFormatW(name.as_ptr()) }
 }
 
-/// Guarda unos datos. El portapapeles tiene que estar abierto.
+/// Stores some data. The clipboard has to be open.
 fn give(format: u32, data: &[u8]) {
     const MOVEABLE: u32 = 2;
-    // SAFETY: el bloque mide lo que los datos, y pasa a ser del portapapeles.
+    // SAFETY: the block is as big as the data, and becomes the clipboard's.
     unsafe {
         let block = GlobalAlloc(MOVEABLE, data.len());
         let target = GlobalLock(block);
@@ -35,9 +35,9 @@ fn give(format: u32, data: &[u8]) {
     }
 }
 
-/// Lee unos datos. El portapapeles tiene que estar abierto.
+/// Reads some data. The clipboard has to be open.
 fn take(format: u32) -> Option<Vec<u8>> {
-    // SAFETY: el bloque es del portapapeles y no cambia mientras está abierto.
+    // SAFETY: the block belongs to the clipboard and does not change while it is open.
     unsafe {
         let block = GetClipboardData(format);
         if block == 0 {
@@ -53,7 +53,7 @@ fn take(format: u32) -> Option<Vec<u8>> {
     }
 }
 
-/// Lo elegido como se ve, con los saltos de Windows.
+/// The selection as it is displayed, with Windows line breaks.
 pub fn visible_text(rich: &Rich, from: usize, to: usize) -> Vec<u16> {
     let mut text = Vec::with_capacity(to - from);
     for (from, to, letter) in rich.document.letters(from, to) {
@@ -97,8 +97,8 @@ pub fn copy_range(window: u64, (from, to): (usize, usize)) {
         data.push(0);
         data
     });
-    // SAFETY: se abre y se cierra aquí. Vaciarlo puede mandar mensajes, y el estado ya no se
-    // usa.
+    // SAFETY: it is opened and closed here. Emptying it may send messages, and the state is no
+    // longer used.
     unsafe {
         if OpenClipboard(real_window(window)) == 0 {
             return;
@@ -112,7 +112,7 @@ pub fn copy_range(window: u64, (from, to): (usize, usize)) {
     }
 }
 
-/// Quita lo elegido, si se puede.
+/// Removes the selection, if possible.
 pub fn clear(window: u64, message: (u32, u64, u64), kind: Kind) {
     let can = rich(window).is_some_and(|rich| !rich.is_read_only() && !rich.is_empty());
     if can
@@ -130,7 +130,7 @@ pub fn cut(window: u64, message: (u32, u64, u64)) {
     }
 }
 
-/// Si hay algo que se pueda pegar, de un formato o de cualquiera.
+/// Whether there is something that can be pasted, in one format or in any.
 pub fn can_paste(window: u64, format: u32) -> bool {
     let Some(rich) = rich(window) else {
         return false;
@@ -144,14 +144,14 @@ pub fn can_paste(window: u64, format: u32) -> bool {
     let mut known = wanted
         .iter()
         .filter(|&&one| one == rtf || one == UNICODE_TEXT);
-    // SAFETY: solo consulta.
+    // SAFETY: it only queries.
     !rich.is_read_only() && known.any(|&one| unsafe { IsClipboardFormatAvailable(one) } != 0)
 }
 
-/// Lo que hay en el portapapeles.
+/// What is on the clipboard.
 pub enum Taken {
     Piece(Piece),
-    /// Sin formato.
+    /// Without formatting.
     Text(Vec<u16>),
 }
 
@@ -165,12 +165,12 @@ pub fn paste(window: u64, message: (u32, u64, u64), format: u32) {
     }
 }
 
-/// Lo que se puede pegar, ya preparado para el control.
+/// What can be pasted, already prepared for the control.
 pub fn taken(window: u64, format: u32) -> Option<Taken> {
     let is_plain = rich(window).is_none_or(|rich| rich.is_plain);
     let mut rtf = None;
     let mut text = None;
-    // SAFETY: se abre y se cierra aquí.
+    // SAFETY: it is opened and closed here.
     unsafe {
         if OpenClipboard(real_window(window)) == 0 {
             return None;
@@ -187,7 +187,7 @@ pub fn taken(window: u64, format: u32) -> Option<Taken> {
 }
 
 impl Rich {
-    /// Prepara para el control unos datos, que pueden venir de dos formas.
+    /// Prepares some data for the control, which may come in two forms.
     pub fn prepared(&mut self, rtf: Option<Vec<u8>>, text: Option<Vec<u8>>) -> Option<Taken> {
         let rich = self;
         if let Some(data) = rtf
@@ -209,7 +209,7 @@ impl Rich {
         Some(Taken::Text(clean(&units, rich.is_multiline)))
     }
 
-    /// Lo pone en lugar de lo elegido, si cabe. Devuelve cuánto ha puesto.
+    /// Puts it in place of the selection, if it fits. Returns how much it has put in.
     pub fn put(&mut self, taken: Option<Taken>) -> usize {
         match taken {
             Some(Taken::Piece(piece)) if self.has_room(piece.text.len()) => {
@@ -227,7 +227,7 @@ impl Rich {
     }
 }
 
-/// Deja un trozo en su primera línea.
+/// Reduces a piece to its first line.
 pub fn first_line(piece: &mut Piece) {
     let Some(end) = piece.text.iter().position(|&unit| unit == END) else {
         return;
@@ -242,7 +242,7 @@ pub fn first_line(piece: &mut Piece) {
 }
 
 impl Rich {
-    /// Si cabe un texto en lugar de lo elegido. Si no, queda dicho.
+    /// Whether a text fits in place of the selection. If not, that is recorded.
     fn has_room(&mut self, count: usize) -> bool {
         let (from, to) = self.range();
         let fits = self.document.length() + count <= self.limit.saturating_add(to - from);

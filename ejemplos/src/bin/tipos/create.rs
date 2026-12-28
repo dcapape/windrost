@@ -1,4 +1,4 @@
-//! Hace una biblioteca con un poco de todo.
+//! Makes a library with a bit of everything.
 
 use crate::{call, null, release, wide};
 
@@ -30,7 +30,7 @@ pub const fn guid(first: u32, rest: u128) -> Guid {
     bytes
 }
 
-/// Los de esta biblioteca solo cambian en el primer número.
+/// Those of this library only differ in the first number.
 const fn own(number: u32) -> Guid {
     guid(0x7E57_0000 + number, 0x4D49_4F53_8000_0011_2233_4455)
 }
@@ -38,7 +38,7 @@ const fn own(number: u32) -> Guid {
 const DISPATCH: Guid = guid(0x2_0400, 0xC000_0000_0000_0046);
 const UNKNOWN: Guid = guid(0, 0xC000_0000_0000_0046);
 
-// Los tipos de siempre.
+// The usual types.
 const I2: u16 = 2;
 const I4: u16 = 3;
 const R8: u16 = 5;
@@ -73,7 +73,7 @@ fn named(number: u32) -> Type {
     }
 }
 
-/// Se queda en memoria: el programa dura poco.
+/// It stays in memory: the program is short-lived.
 fn keep<T>(value: T) -> u64 {
     Box::leak(Box::new(value)) as *const T as u64
 }
@@ -117,7 +117,7 @@ fn text(value: &str) -> Value {
     ]
 }
 
-/// Con el valor que tiene si no se da.
+/// With the value it has if it is not given.
 fn with_default(kind: Type, flags: u64, value: Value) -> Element {
     let more = [32, value[0], value[1], value[2]];
     Element {
@@ -155,7 +155,7 @@ struct Variable {
     kind: u32,
 }
 
-/// Un tipo que se está haciendo (`ICreateTypeInfo2`).
+/// A type being made (`ICreateTypeInfo2`).
 struct Making {
     object: u64,
     functions: u32,
@@ -256,7 +256,7 @@ impl Making {
         number
     }
 
-    /// El tipo ya hecho, para que lo nombren otros.
+    /// The finished type, so that others can refer to it.
     unsafe fn finish(self) -> u64 {
         static INFORMATION: Guid = guid(0x2_0401, 0xC000_0000_0000_0046);
         let mut read = 0_u64;
@@ -336,7 +336,7 @@ pub unsafe fn run(file: &str) {
             &raw const *Box::leak(Box::new(number(-7)))
         ));
 
-        // Una enumeración.
+        // An enumeration.
         let mut color = make(library, "Color", 0, 2, 0);
         const CONSTANT: u32 = 2;
         for (name, value) in [
@@ -357,12 +357,12 @@ pub unsafe fn run(file: &str) {
         }
         let color = color.finish();
 
-        // Una estructura, con una tabla dentro.
+        // A structure, with an array inside.
         let mut point = make(library, "Punto", 1, 10, 0);
         const PLACED: u32 = 0;
         let refer = point.refer(color);
         let mut array = vec![3_u64, 0, 2 | 3 << 32, 2 << 32, 5];
-        // `ARRAYDESC`: el tipo, cuántas dimensiones y sus límites.
+        // `ARRAYDESC`: the type, how many dimensions and their bounds.
         array[0] = 0;
         array[1] = I2 as u64;
         let table = Type {
@@ -386,7 +386,7 @@ pub unsafe fn run(file: &str) {
         mixed.variable((PLACED, 0x4000_0001), "real", simple(R8), None, 0);
         release(mixed.finish());
 
-        // Dos nombres para otros tipos.
+        // Two names for other types.
         let alias = make(library, "Numero", 6, 0, 0);
         good(call!(
             alias.object,
@@ -403,7 +403,7 @@ pub unsafe fn run(file: &str) {
         ));
         release(alias.finish());
 
-        // Una interfaz sin `IDispatch`.
+        // An interface without `IDispatch`.
         const EXTENSIBLE_NOT: u32 = 0x80;
         const OLE: u32 = 0x100;
         let mut basic = make(library, "IBasica", 3, 4, OLE);
@@ -422,7 +422,7 @@ pub unsafe fn run(file: &str) {
         );
         release(basic.finish());
 
-        // Una doble.
+        // A dual one.
         const DUAL: u32 = 0x40;
         const NAMES_FIXED: u32 = EXTENSIBLE_NOT;
         let mut main = make(library, "IPrueba", 3, 5, DUAL | OLE | NAMES_FIXED);
@@ -511,7 +511,7 @@ pub unsafe fn run(file: &str) {
         );
         let main = main.finish();
 
-        // Otra doble, que parte de la anterior y recibe el idioma.
+        // Another dual one, which derives from the previous one and receives the language.
         let mut second = make(library, "IPrueba2", 3, 9, DUAL | OLE);
         let refer = second.refer(main);
         second.base(refer, 0);
@@ -527,7 +527,7 @@ pub unsafe fn run(file: &str) {
             ],
             (0, 0),
         );
-        // Con todos los argumentos que se quieran.
+        // With as many arguments as wanted.
         const ANY_COUNT: i16 = -1;
         second.function(
             (PURE, CALL, 21),
@@ -541,7 +541,7 @@ pub unsafe fn run(file: &str) {
         );
         release(second.finish());
 
-        // Una que solo se usa por nombre.
+        // One that is only used by name.
         let mut events = make(library, "DSucesos", 4, 6, 0x1000);
         let refer = events.refer(dispatch);
         events.base(refer, 0);
@@ -556,7 +556,7 @@ pub unsafe fn run(file: &str) {
         events.variable((ON_OBJECT, 11), "Ancho", simple(I4), None, 1);
         let events = events.finish();
 
-        // La clase que las junta.
+        // The class that brings them together.
         const CAN_CREATE: u32 = 2;
         let mut class = make(library, "Prueba", 5, 7, CAN_CREATE);
         let refer = class.refer(main);
@@ -565,7 +565,7 @@ pub unsafe fn run(file: &str) {
         class.base(refer, 3);
         release(class.finish());
 
-        // Un módulo: funciones de una biblioteca y constantes.
+        // A module: functions of a library and constants.
         let mut module = make(library, "Funciones", 2, 8, 0);
         let at = module.function(
             (STATIC, CALL, 0x6000_0000),

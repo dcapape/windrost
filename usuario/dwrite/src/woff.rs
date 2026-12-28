@@ -1,4 +1,4 @@
-//! Las fuentes comprimidas para las páginas: WOFF y WOFF2.
+//! Fonts compressed for web pages: WOFF and WOFF2.
 
 use crate::brotli;
 use alloc::collections::BTreeMap;
@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 /// Ninguna fuente llega a tanto.
 const MOST: usize = 64 << 20;
 
-/// Un WOFF es el archivo de siempre con cada tabla comprimida por su lado.
+/// A WOFF is the usual file with each table compressed separately.
 pub fn unpack(data: &[u8]) -> Option<Vec<u8>> {
     const HEADER: usize = 44;
     const ENTRY: usize = 20;
@@ -44,7 +44,7 @@ pub fn unpack(data: &[u8]) -> Option<Vec<u8>> {
 
 // --- WOFF2 ---
 
-/// Los nombres de las tablas que se dicen con un número.
+/// The names of the tables that are given by a number.
 #[rustfmt::skip]
 const KNOWN: [&[u8; 4]; 63] = [
     b"cmap", b"head", b"hhea", b"hmtx", b"maxp", b"name", b"OS/2", b"post", b"cvt ", b"fpgm",
@@ -56,7 +56,7 @@ const KNOWN: [&[u8; 4]; 63] = [
     b"Gloc", b"Feat", b"Sill",
 ];
 
-/// Unos datos que se van leyendo.
+/// Data that is read progressively.
 #[derive(Clone, Copy, Default)]
 struct Reader<'a>(&'a [u8]);
 
@@ -83,7 +83,7 @@ impl<'a> Reader<'a> {
         self.array().map(u32::from_be_bytes)
     }
 
-    /// `UIntBase128`: siete bits en cada byte.
+    /// `UIntBase128`: seven bits in each byte.
     fn wide(&mut self) -> Option<usize> {
         let mut value = 0u32;
         for at in 0..5 {
@@ -99,7 +99,7 @@ impl<'a> Reader<'a> {
         None
     }
 
-    /// `255UInt16`: un byte, si es pequeño.
+    /// `255UInt16`: one byte, if it is small.
     fn small(&mut self) -> Option<u16> {
         match self.byte()? {
             253 => self.word(),
@@ -110,7 +110,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Una tabla del archivo, y si viene cambiada para que ocupe menos.
+/// A table of the file, and whether it comes transformed to take up less.
 struct Entry<'a> {
     name: [u8; 4],
     is_changed: bool,
@@ -118,14 +118,14 @@ struct Entry<'a> {
     data: &'a [u8],
 }
 
-/// Una letra: su clase, y las tablas que usa.
+/// A font: its kind, and the tables it uses.
 struct Part {
     kind: [u8; 4],
     tables: Vec<usize>,
 }
 
-/// El archivo normal que va dentro de un WOFF2: todas las tablas juntas y comprimidas, y las
-/// de los contornos, cambiadas.
+/// The normal file that goes inside a WOFF2: all the tables together and compressed, and the
+/// outline ones, transformed.
 pub fn unpack_2(data: &[u8]) -> Option<Vec<u8>> {
     const HEADER: usize = 48;
     const COLLECTION: &[u8; 4] = b"ttcf";
@@ -148,7 +148,7 @@ pub fn unpack_2(data: &[u8]) -> Option<Vec<u8>> {
             Some(name) => **name,
             None => directory.array()?,
         };
-        // Los contornos vienen cambiados si no se dice lo contrario.
+        // The outlines come transformed unless stated otherwise.
         let is_changed = match &name {
             b"glyf" | b"loca" => flags >> 6 != 3,
             _ => flags >> 6 != 0,
@@ -204,7 +204,7 @@ pub fn unpack_2(data: &[u8]) -> Option<Vec<u8>> {
     build(&entries, &parts, version)
 }
 
-/// Rehace las tablas y las junta en un archivo.
+/// Rebuilds the tables and joins them into a file.
 fn build(entries: &[Entry], parts: &[Part], version: Option<u32>) -> Option<Vec<u8>> {
     let mut done: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     for part in parts {
@@ -237,7 +237,7 @@ fn build(entries: &[Entry], parts: &[Part], version: Option<u32>) -> Option<Vec<
                 advances(entries[widths].data, count as usize, &sides)?,
             );
         }
-        // Las demás no se pueden cambiar.
+        // The others cannot be transformed.
         for &table in &part.tables {
             if entries[table].is_changed && !done.contains_key(&table) {
                 return None;
@@ -254,7 +254,7 @@ fn build(entries: &[Entry], parts: &[Part], version: Option<u32>) -> Option<Vec<
     });
     let sizes = parts.iter().map(|part| 12 + part.tables.len() * ENTRY);
     let mut end = header + sizes.sum::<usize>();
-    // Dónde va cada tabla. Las que comparten varias letras van una vez.
+    // Where each table goes. The ones shared by several fonts go once.
     let mut places = BTreeMap::new();
     for part in parts {
         for &at in &part.tables {
@@ -275,7 +275,7 @@ fn build(entries: &[Entry], parts: &[Part], version: Option<u32>) -> Option<Vec<
             file.extend((start as u32).to_be_bytes());
             start += 12 + part.tables.len() * ENTRY;
         }
-        // Las que llevarían firma: ya no vale.
+        // The ones that would carry a signature: it is no longer valid.
         file.resize(header, 0);
     }
     for part in parts {
@@ -300,7 +300,7 @@ fn build(entries: &[Entry], parts: &[Part], version: Option<u32>) -> Option<Vec<
         file.extend(table(at));
     }
     file.resize(end, 0);
-    // La suma de todo el archivo, que va dentro de él.
+    // The checksum of the whole file, which goes inside it.
     if version.is_none() {
         const WHOLE: u32 = 0xB1B0_AFBA;
         const PLACE: usize = 8;
@@ -318,14 +318,15 @@ fn part_of(part: &Part, entries: &[Entry], name: &[u8; 4]) -> Option<usize> {
     own.find(|table| &entries[*table].name == name)
 }
 
-/// Las tablas de una letra, por orden de nombre.
+/// The tables of a font, sorted by name.
 fn sorted(part: &Part, entries: &[Entry]) -> Vec<usize> {
     let mut tables = part.tables.clone();
     tables.sort_by_key(|table| entries[*table].name);
     tables
 }
 
-/// La suma de una tabla. La de `head` se hace sin la de todo el archivo, que va dentro.
+/// The checksum of a table. That of `head` is computed without the one of the whole file, which
+/// goes inside.
 fn sum(name: &[u8; 4], data: &[u8]) -> u32 {
     let (words, rest) = data.as_chunks::<4>();
     let mut last = [0; 4];
@@ -337,7 +338,7 @@ fn sum(name: &[u8; 4], data: &[u8]) -> u32 {
     })
 }
 
-/// Lo que va antes de la lista de tablas.
+/// What goes before the list of tables.
 fn directory_header(kind: &[u8], count: u16) -> Option<Vec<u8>> {
     let mut header = kind.to_vec();
     let power = count.checked_ilog2()?;
@@ -349,8 +350,7 @@ fn directory_header(kind: &[u8], count: u16) -> Option<Vec<u8>> {
     Some(header)
 }
 
-/// Lo que avanza cada letra. Lo que se separa por la izquierda puede faltar: es donde
-/// empieza el dibujo.
+/// The advance of each glyph. The left side bearing may be missing: it is where the drawing starts.
 fn advances(data: &[u8], count: usize, sides: &[i16]) -> Option<Vec<u8>> {
     let mut data = Reader(data);
     let missing = data.byte()?;
@@ -373,14 +373,14 @@ fn advances(data: &[u8], count: usize, sides: &[i16]) -> Option<Vec<u8>> {
     Some(table)
 }
 
-/// Las tablas de los contornos, ya normales, y donde empieza cada dibujo.
+/// The outline tables, now normal, and where each drawing starts.
 struct Outlines {
     shapes: Vec<u8>,
     places: Vec<u8>,
     sides: Vec<i16>,
 }
 
-/// Cada cosa de los contornos viene por su lado, que así se comprimen mejor.
+/// Each part of the outlines comes separately, since they compress better that way.
 struct Streams<'a> {
     counts: Reader<'a>,
     flags: Reader<'a>,
@@ -441,7 +441,7 @@ fn outlines(data: &[u8]) -> Option<Outlines> {
             false => None,
         };
         let side = match own {
-            // Sin dibujo.
+            // With no drawing.
             0 if bounds.is_some() => return None,
             0 => 0,
             0xFFFF => streams.composite(bounds?, &mut made.shapes)?,
@@ -468,7 +468,7 @@ impl Streams<'_> {
         Some(())
     }
 
-    /// Una hecha con otras.
+    /// One made out of others.
     fn composite(&mut self, bounds: [u8; 8], target: &mut Vec<u8>) -> Option<i16> {
         const WORDS: u16 = 1;
         const SCALE: u16 = 8;
@@ -501,7 +501,7 @@ impl Streams<'_> {
         Some(left_of(bounds))
     }
 
-    /// Una con sus propios contornos.
+    /// One with its own outlines.
     fn simple(
         &mut self,
         contours: u16,
@@ -546,8 +546,8 @@ impl Streams<'_> {
         Some(left_of(bounds))
     }
 
-    /// Lo que se mueve hasta el siguiente punto, y si está en la curva. Cuanto menos, menos
-    /// ocupa.
+    /// How far it moves to the next point, and whether it is on the curve. The less it is, the less
+    /// it takes up.
     fn point(&mut self) -> Option<(i32, i32, bool)> {
         let flag = self.flags.byte()?;
         let is_on = flag & 0x80 == 0;
@@ -585,7 +585,8 @@ impl Streams<'_> {
     }
 }
 
-/// Los puntos como van en `glyf`: primero cómo es cada uno, luego lo ancho y luego lo alto.
+/// The points as they go in `glyf`: first what each one is like, then the horizontal part and then
+/// the vertical part.
 fn encode(points: &[(i32, i32, bool)], is_overlapped: bool, target: &mut Vec<u8>) {
     const ON: u8 = 1;
     const SHORT: u8 = 2;
@@ -593,7 +594,7 @@ fn encode(points: &[(i32, i32, bool)], is_overlapped: bool, target: &mut Vec<u8>
     const SAME: u8 = 16;
     const OVERLAPPED: u8 = 0x40;
     let mut sides = [Vec::new(), Vec::new()];
-    // El sitio del último, y cuántas veces más sale.
+    // The place of the last one, and how many more times it appears.
     let mut last: Option<(usize, u8, u8)> = None;
     for (number, (dx, dy, is_on)) in points.iter().enumerate() {
         let mut flag = if *is_on { ON } else { 0 };

@@ -1,6 +1,6 @@
-//! La vista de una carpeta (`IShellView`): una ventana con una lista de lo que hay en ella,
-//! que un programa pone dentro de la suya. El programa hace de explorador (`IShellBrowser`):
-//! se le pide que cambie de carpeta y se le cuenta lo que se elige.
+//! The view of a folder (`IShellView`): a window with a list of what is in it, which a program puts
+//! inside its own. The program acts as the browser (`IShellBrowser`): it is asked to change folder
+//! and told what gets selected.
 
 pub mod browser;
 mod commands;
@@ -30,7 +30,7 @@ const FOLDER_VIEW_2: u128 = 0x1AF3A467_214F_4298_908E_06B03E0B39F9;
 const COLUMNS: u128 = 0xD8EC27BB_3F3B_4042_B10A_4ACFD924D453;
 const COMMON_BROWSER: u128 = interface(0x214F1);
 
-/// Cómo se enseña (`FOLDERVIEWMODE`).
+/// How it is displayed (`FOLDERVIEWMODE`).
 mod mode {
     pub const ICONS: u32 = 1;
     pub const SMALL_ICONS: u32 = 2;
@@ -41,7 +41,7 @@ mod mode {
     pub const CONTENT: u32 = 8;
 }
 
-/// Opciones de la vista (`FOLDERFLAGS`).
+/// View options (`FOLDERFLAGS`).
 mod option {
     pub const AUTO_ARRANGE: u32 = 1;
     pub const DESKTOP: u32 = 0x20;
@@ -51,7 +51,7 @@ mod option {
     pub const NO_HEADERS: u32 = 0x80_0000;
 }
 
-/// Lo que se pide al elegir algo (`SVSI_*`).
+/// What is requested when selecting something (`SVSI_*`).
 mod choice {
     pub const SELECT: u32 = 1;
     pub const EDIT: u32 = 3;
@@ -71,19 +71,19 @@ pub struct Settings {
 
 const CLASS: &str = "SHELLDLL_DefView";
 const LIST_ID: u64 = 1;
-/// La elección ha cambiado: se cuenta cuando deja de cambiar.
+/// The selection has changed: it is reported once it stops changing.
 const SELECTION_CHANGED: u32 = wm::APP + 1;
-/// Ha cambiado algo en la carpeta.
+/// Something has changed in the folder.
 const FOLDER_CHANGED: u32 = wm::APP + 2;
 const REFRESH_TIMER: u64 = 1;
 
 pub struct State {
     folder: Owned,
-    /// La función del programa que creó la vista. Solo se guarda.
+    /// The function of the program that created the view. It is only stored.
     _callback: Owned,
-    /// El programa, o cero mientras no hay ventana.
+    /// The program, or zero while there is no window.
     host: RefCell<Owned>,
-    /// El mismo, si es un cuadro de abrir y guardar.
+    /// The same one, if it is an open or save box.
     common: RefCell<Option<Owned>>,
     window: Cell<u64>,
     control: Cell<u64>,
@@ -93,21 +93,21 @@ pub struct State {
     entries: RefCell<Rc<Vec<Entry>>>,
     column: Cell<usize>,
     descending: Cell<bool>,
-    /// La columna por la que van en grupos, y si al revés.
+    /// The column they are grouped by, and whether in reverse.
     group: Cell<Option<usize>>,
     groups_descending: Cell<bool>,
-    /// Las columnas que no se ven, una en cada bit, y lo que medían.
+    /// The columns that are not shown, one per bit, and the width they had.
     hidden_columns: Cell<u32>,
     widths: Cell<[i32; COMPUTER_COLUMNS]>,
     shows_hidden: Cell<bool>,
-    /// Lo que se ha cortado, que se ve más claro.
+    /// What has been cut, which is shown lighter.
     cut: RefCell<Vec<Vec<u8>>>,
     is_quiet: Cell<bool>,
     is_told: Cell<bool>,
     changes: Cell<u32>,
-    /// Lo que se está arrastrando por encima.
+    /// What is being dragged over it.
     dragged: RefCell<Vec<Vec<u16>>>,
-    /// El menú de otro que está abierto, para darle sus mensajes.
+    /// Someone else's menu that is open, to give it its messages.
     menu: Cell<u64>,
 }
 
@@ -132,7 +132,7 @@ static TABLE: Table<16> = Table([
     item_object as *const (),
 ]);
 
-/// Una vista de una carpeta, que puede ser del programa.
+/// A view of a folder, which may belong to the program.
 pub unsafe fn new(folder: u64, callback: u64) -> u64 {
     let state = unsafe {
         State {
@@ -185,11 +185,11 @@ unsafe extern "system" fn query(this: u64, id: *const u8, target: *mut u64) -> i
     S_OK
 }
 
-// --- La lista ---
+// --- The list ---
 
 impl State {
     fn send(&self, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros que lleven valen durante la llamada.
+        // SAFETY: any pointers it carries are valid during the call.
         unsafe { SendMessageW(self.control.get(), message, w, l) }
     }
 
@@ -197,7 +197,7 @@ impl State {
         self.entries.borrow().clone()
     }
 
-    /// El siguiente elemento con un estado, o `None`.
+    /// The next item with a state, or `None`.
     fn next(&self, from: i32, state: u32) -> Option<usize> {
         let found = self.send(list::NEXT, from as i64 as u64, state as u64) as i32;
         usize::try_from(found).ok()
@@ -281,9 +281,9 @@ struct Column {
 
 const COMPUTER_COLUMNS: usize = 16;
 
-/// Lo que mide una columna de tantas letras.
+/// The width of a column of that many characters.
 fn pixels_of(letters: i32) -> i32 {
-    /// Lo que ocupa una letra, más o menos.
+    /// The width of a character, more or less.
     const LETTER: i32 = 6;
     letters * LETTER + 12
 }
@@ -313,7 +313,7 @@ unsafe fn add_columns(this: &State) {
         this.send(list::INSERT_COLUMN, count as u64, &raw const column as u64);
         count += 1;
     }
-    // Como en el explorador: la fecha detrás del nombre y el tamaño al final.
+    // As in Explorer: the date after the name and the size at the end.
     const ON_DISK: [usize; 4] = [columns::NAME, columns::TIME, columns::KIND, columns::SIZE];
     const IN_BIN: [usize; 5] = [
         columns::NAME,
@@ -334,7 +334,7 @@ unsafe fn add_columns(this: &State) {
     }
 }
 
-/// Señala por qué columna está ordenada.
+/// Indicates which column it is sorted by.
 unsafe fn show_order(this: &State) {
     /// `HDITEMW`.
     #[repr(C)]
@@ -379,7 +379,7 @@ unsafe fn show_order(this: &State) {
     }
 }
 
-/// Pone los iconos y la forma que tocan.
+/// Sets the appropriate icons and layout.
 unsafe fn apply_mode(this: &State) {
     const SMALL: u64 = 1;
     let (view, side) = match this.mode.get() {
@@ -411,12 +411,12 @@ unsafe fn set_mode(this: &State, new: u32) -> i32 {
     S_OK
 }
 
-/// Deja un mensaje en una vista.
+/// Posts a message to a view.
 pub unsafe fn post(window: u64, message: u32) {
     unsafe { PostMessageW(window, message, 0, 0) };
 }
 
-/// Vuelve a leer la carpeta, sin perder lo elegido.
+/// Reads the folder again, without losing the selection.
 unsafe fn reload(this: &State) -> i32 {
     const NO_SCROLL: u64 = 2;
     if this.control.get() == 0 {
@@ -461,7 +461,7 @@ unsafe fn reload(this: &State) -> i32 {
     status
 }
 
-/// Ordena por una columna.
+/// Sorts by a column.
 unsafe fn sort(this: &State, column: usize, descending: bool) {
     this.column.set(column);
     this.descending.set(descending);
@@ -474,31 +474,31 @@ unsafe fn sort(this: &State, column: usize, descending: bool) {
     }
 }
 
-// --- El programa ---
+// --- The program ---
 
 impl State {
     fn host(&self) -> Owned {
         self.host.borrow().clone()
     }
 
-    /// Un cuadro de abrir y guardar puede no querer que se vea algo.
+    /// An open or save box may not want something to be shown.
     fn is_included(&self, entry: &Entry) -> bool {
         type Include = unsafe extern "system" fn(u64, u64, *const u8) -> i32;
         let Some(common) = self.common.borrow().clone() else {
             return true;
         };
         let id = entries::whole(&entry.id);
-        // SAFETY: la lista acaba en ceros.
+        // SAFETY: the list ends in zeros.
         unsafe { method::<Include>(common.0, 5)(common.0, self.this(), id.as_ptr()) != S_FALSE }
     }
 
     fn this(&self) -> u64 {
-        // SAFETY: todos los `State` están dentro de un objeto, en el que van los últimos.
+        // SAFETY: every `State` is inside an object, in which they go last.
         let offset = core::mem::offset_of!(View, data);
         ptr::from_ref(self) as u64 - offset as u64
     }
 
-    /// Cuenta al cuadro que ha cambiado algo (`CDBOSC_*`).
+    /// Tells the box that something has changed (`CDBOSC_*`).
     unsafe fn tell_state(&self, what: u32) {
         type Tell = unsafe extern "system" fn(u64, u64, u32) -> i32;
         let common = self.common.borrow().clone();
@@ -507,7 +507,7 @@ impl State {
         }
     }
 
-    /// Cuántas cosas hay o están elegidas, en la barra de estado del programa.
+    /// How many things there are or are selected, in the program's status bar.
     unsafe fn tell_status(&self) {
         type Say = unsafe extern "system" fn(u64, *const u16) -> i32;
         let host = self.host();
@@ -537,7 +537,7 @@ unsafe extern "system" fn window(this: u64, target: *mut u64) -> i32 {
     if window == 0 { E_FAIL } else { S_OK }
 }
 
-/// `MSG`, lo que se mira.
+/// `MSG`, the part that is looked at.
 #[repr(C)]
 struct Message {
     window: u64,
@@ -545,7 +545,7 @@ struct Message {
     key: u64,
 }
 
-/// Las teclas que son de la vista. Mientras se escribe un nombre, ninguna.
+/// The keys that belong to the view. While a name is being typed, none.
 unsafe extern "system" fn key(this: u64, message: *const Message) -> i32 {
     unsafe {
         let this = state(this);
@@ -598,7 +598,7 @@ unsafe extern "system" fn refresh(this: u64) -> i32 {
 fn register_class() {
     const ARROW: u64 = 32512;
     let name = terminated(&wide(CLASS));
-    // SAFETY: los datos duran toda la llamada. Si ya está registrada, solo falla.
+    // SAFETY: the data lasts for the whole call. If it is already registered, it just fails.
     unsafe {
         let class = Class {
             size: size_of::<Class>() as u32,
@@ -678,7 +678,7 @@ unsafe fn forget_host(this: &State) {
     drop((host, common));
 }
 
-/// La lista, con todo dentro.
+/// The list, filling the whole interior.
 unsafe fn fill(this: &State) {
     const LIST_STYLE: u32 = 0x4000_0000 | 0x1000_0000 | 0x1_0000;
     const SINGLE: u32 = 4;
@@ -690,7 +690,7 @@ unsafe fn fill(this: &State) {
     const VIRTUAL: u32 = 0x1000;
     const NO_HEADERS: u32 = 0x4000;
     const EDGE: u32 = 0x200;
-    // Se elige toda la fila y se dibuja sin parpadear.
+    // The full row is selected and it is drawn without flickering.
     const EXTENDED: u64 = 0x20 | 0x1_0000;
     let flags = this.flags.get();
     let mut style = LIST_STYLE | SHOW_ALWAYS | SHARE_IMAGES | EDIT_LABELS | VIRTUAL | ARRANGE;
@@ -734,7 +734,7 @@ unsafe fn fill(this: &State) {
         reload(this);
         show_order(this);
         let target = Part::create(&parts::DROP_TABLE, Owned::new(this.this()));
-        // Sin `OleInitialize` no se puede, y la vista sigue sin ello.
+        // Without `OleInitialize` it is not possible, and the view goes on without it.
         RegisterDragDrop(window, target);
         release(target);
         crate::results::watch(this.folder.0, window, FOLDER_CHANGED);
@@ -773,7 +773,7 @@ unsafe extern "system" fn settings(this: u64, target: *mut Settings) -> i32 {
     S_OK
 }
 
-/// No hay páginas de opciones que añadir.
+/// There are no option pages to add.
 extern "system" fn pages(_: u64, _reserved: u32, _add: u64, _data: u64) -> i32 {
     S_OK
 }
@@ -790,12 +790,12 @@ unsafe extern "system" fn select(this: u64, id: *const u8, how: u32) -> i32 {
         }
         let id = crate::items::content(id);
         if id.is_empty() {
-            // Sin decir cuál, nada queda elegido.
+            // If not told which one, nothing is left selected.
             state.set_state(-1, 0, state::SELECTED);
             return S_OK;
         }
         if state.position(id).is_none() {
-            // Puede acabar de crearse.
+            // It may have just been created.
             reload(state);
         }
         match state.position(id) {
@@ -808,7 +808,7 @@ unsafe extern "system" fn select(this: u64, id: *const u8, how: u32) -> i32 {
     }
 }
 
-/// Lo elegido o todo, como menú, datos o varias cosas.
+/// The selection or everything, as a menu, data or several things.
 unsafe extern "system" fn item_object(
     this: u64,
     which: u32,
@@ -849,13 +849,13 @@ unsafe extern "system" fn item_object(
     }
 }
 
-// --- La ventana ---
+// --- The window ---
 
 unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -> u64 {
     const DATA: i32 = -21;
     unsafe {
         if message == wm::NC_CREATE {
-            // El último dato de `CreateWindowEx` es lo primero de la estructura.
+            // The last argument of `CreateWindowEx` is the first field of the structure.
             let view = *(l as *const u64);
             View::add_reference(view);
             SetWindowLongPtrW(window, DATA, view);
@@ -914,7 +914,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
                 return 0;
             }
             wm::TIMER if w == REFRESH_TIMER => {
-                // Mientras se escribe un nombre, se espera.
+                // While a name is being typed, it waits.
                 if !this.is_editing() && this.menu.get() == 0 {
                     KillTimer(window, REFRESH_TIMER);
                     reload(this);
@@ -927,7 +927,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
     }
 }
 
-/// `NMLISTVIEW`, lo que se mira.
+/// `NMLISTVIEW`, the part that is looked at.
 #[repr(C)]
 struct Listed {
     header: Notice,
@@ -1004,7 +1004,7 @@ unsafe fn fill_row(this: &State, row: &mut Row) {
             column => unsafe { entries::text(this.folder.0, entry, column as usize) },
         };
         let length = text.len().min(row.size as usize - 1);
-        // SAFETY: la lista dice cuánto cabe.
+        // SAFETY: the list says how much fits.
         unsafe { put(row.text as *mut u16, &text[..length]) };
     }
     if row.mask & IMAGE != 0 {
@@ -1016,9 +1016,9 @@ unsafe fn fill_row(this: &State, row: &mut Row) {
     }
 }
 
-/// Lo que empieza por lo que se va escribiendo.
+/// What starts with the text being typed.
 unsafe fn find(this: &State, body: u64) -> i32 {
-    /// `NMLVFINDITEM`, tras la cabecera.
+    /// `NMLVFINDITEM`, after the header.
     #[repr(C)]
     struct Wanted {
         start: i32,
@@ -1056,7 +1056,7 @@ comun::numbered! {
     SHCreateShellFolderView: SHCreateShellFolderView = 256;
 }
 
-/// La vista de siempre para una carpeta de un programa.
+/// The usual view for a program's folder.
 unsafe extern "system" fn SHCreateShellFolderView(asked: *const Creation, target: *mut u64) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;

@@ -1,24 +1,24 @@
-//! Prepara el código de `scp` que trae la biblioteca `puressh`, en la versión que fija
-//! `Cargo.lock`. Se corrige una cosa: como en Unix, toma lo que hay antes de «:» por
-//! el nombre de un equipo, y buscaría uno llamado «C» al darle `C:\archivo.txt`.
+//! Prepares the `scp` code that comes in the `puressh` library, in the version pinned by
+//! `Cargo.lock`. One thing is fixed: as in Unix, it takes what goes before ":" as the name of a
+//! machine, and would look for one called "C" when given `C:\archivo.txt`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
 const PARSER: &str = "pub fn parse_remote(arg: &str, schemes: &[&str]) -> Option<Remote> {\n";
-/// Lo mismo que hace el `scp` de Windows.
+/// The same as the Windows `scp` does.
 const DRIVE_LETTERS: &str = "    \
     if matches!(arg.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic()) {
         return None;
     }
 ";
 
-/// La carpeta donde cargo ha dejado `puressh`.
+/// The folder where cargo has left `puressh`.
 fn library() -> PathBuf {
     let output = Command::new(env::var("CARGO").unwrap())
         .args(["metadata", "--format-version=1", "--locked", "--offline"])
-        // Sin lo de otros sistemas, que cargo no ha bajado.
+        // Without the parts for other systems, which cargo has not downloaded.
         .args(["--filter-platform", &env::var("TARGET").unwrap()])
         .output()
         .expect("no se pudo ejecutar cargo");
@@ -45,7 +45,7 @@ fn main() {
     };
     let write = |name, text: String| fs::write(Path::new(&output).join(name), text).unwrap();
 
-    // `include!` no admite la documentación del principio del archivo.
+    // `include!` does not accept the documentation at the beginning of the file.
     let program = read("scp.rs");
     let lines = program.lines().filter(|line| !line.starts_with("//!"));
     write("scp.rs", lines.collect::<Vec<_>>().join("\n"));

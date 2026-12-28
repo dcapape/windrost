@@ -1,13 +1,13 @@
-//! Cortes de corriente simulados. Usa el sistema de archivos del núcleo sobre un disco en
-//! memoria, hace operaciones al azar y, en miles de puntos, corta: de lo que el disco aún
-//! no había asegurado se pierde una parte cualquiera. Después lo monta y comprueba que
-//! está sano y que los archivos son los que había en algún momento, nunca una mezcla.
+//! Simulated power cuts. Uses the kernel's file system on an in-memory disk, performs random
+//! operations and, at thousands of points, cuts: any part of what the disk had not yet secured is
+//! lost. Then it mounts it and checks that it is healthy and that the files are those that existed
+//! at some moment, never a mixture.
 
 extern crate alloc;
 
 mod disk;
 
-/// Lo mismo que ve en el núcleo.
+/// The same as it sees in the kernel.
 mod time {
     pub use comun::date::{Date, UNITS_PER_SECOND};
     use std::cell::Cell;
@@ -62,8 +62,8 @@ impl Random {
     }
 }
 
-/// Lo que debería haber en el disco: cada ruta con el número del archivo, que no cambia al
-/// moverlo, y su contenido. Las carpetas no tienen contenido.
+/// What should be on the disk: each path with the number of the file, which does not change when it
+/// is moved, and its contents. Folders have no contents.
 type Tree = BTreeMap<String, (u64, Option<Rc<Vec<u8>>>)>;
 
 struct Simulation {
@@ -71,14 +71,14 @@ struct Simulation {
     events: Rc<RefCell<Vec<Event>>>,
     sectors: u32,
     random: Random,
-    /// Lo que seguro que sobrevive a un corte, y lo que quizá.
+    /// What surely survives a cut, and what may.
     durable: Image,
     uncertain: Vec<(u32, Box<[u8; disk::SECTOR]>)>,
-    /// Cómo estaba todo tras cada operación, desde la última vez que se guardó.
+    /// How everything was after each operation, since the last time it was saved.
     history: Vec<Tree>,
     next_id: u64,
     cuts: usize,
-    /// Cada cuántos puntos se corta.
+    /// Every how many points a cut is made.
     spacing: usize,
 }
 
@@ -95,7 +95,7 @@ fn find(volume: &mut Volume, path: &str) -> Result<Entry, Failure> {
         })
 }
 
-/// Todas las rutas del volumen, con el contenido de los archivos.
+/// All the paths of the volume, with the contents of the files.
 fn read_tree(volume: &mut Volume) -> Result<BTreeMap<String, Option<Vec<u8>>>, Failure> {
     let mut tree = BTreeMap::new();
     let mut folders = vec![(String::new(), volume.root())];
@@ -120,8 +120,8 @@ fn read_tree(volume: &mut Volume) -> Result<BTreeMap<String, Option<Vec<u8>>>, F
     Ok(tree)
 }
 
-/// ¿Es `found` lo que había en ese momento? El contenido se cambia en su sitio, así que
-/// cada byte puede ser también uno de los que se escribieron después.
+/// Is `found` what there was at that moment? The contents are changed in place, so each byte can
+/// also be one of those written later.
 fn agrees(found: &BTreeMap<String, Option<Vec<u8>>>, at: &Tree, later: &[Tree]) -> bool {
     if !found.keys().eq(at.keys()) {
         return false;
@@ -166,21 +166,21 @@ impl Simulation {
             cuts: 0,
             spacing: usize::MAX,
         };
-        // El formato no se corta: mientras no acaba, el disco cuenta como vacío.
+        // Formatting is not cut: until it finishes, the disk counts as empty.
         simulation.settle(true)?;
         simulation.spacing = spacing;
         Ok(simulation)
     }
 
-    /// Repasa lo que la última operación ha hecho en el disco y corta en algunos puntos.
-    /// `saved` dice si al volver prometía haberlo guardado todo.
+    /// Goes over what the last operation has done on the disk and cuts at some points. `saved`
+    /// tells whether, on returning, it promised to have saved everything.
     fn settle(&mut self, saved: bool) -> Result<(), Failure> {
         let events = self.events.take();
         for event in events {
             match event {
                 Event::Write(sector, data) => self.uncertain.push((sector, data)),
                 Event::Flush => {
-                    // El peor momento: está todo pedido y nada asegurado.
+                    // The worst moment: everything is requested and nothing is secured.
                     if self.spacing != usize::MAX && self.random.one_in(self.spacing.div_ceil(8)) {
                         self.cut()?;
                     }
@@ -203,7 +203,7 @@ impl Simulation {
         Ok(())
     }
 
-    /// Lo que queda en el disco si se corta ahora.
+    /// What is left on the disk if it is cut now.
     fn remains(
         random: &mut Random,
         durable: &Image,
@@ -214,8 +214,8 @@ impl Simulation {
         let end = random.below(uncertain.len() + 1);
         for (i, (sector, data)) in uncertain.iter().enumerate() {
             let survives = match kind {
-                0 => i < end,          // en orden
-                1 => i >= end,         // justo lo contrario
+                0 => i < end,          // in order
+                1 => i >= end,         // exactly the opposite
                 2 => random.one_in(2), // cualquiera
                 _ => i != end,         // todos menos uno
             };
@@ -229,7 +229,7 @@ impl Simulation {
     fn cut(&mut self) -> Result<(), Failure> {
         self.cuts += 1;
         let mut image = Self::remains(&mut self.random, &self.durable, &self.uncertain);
-        // A veces se vuelve a cortar mientras se recupera.
+        // Sometimes it is cut again while recovering.
         for _ in 0..self.random.below(3) {
             let (disk, events) = Disk::new(self.sectors, image.clone());
             Volume::mount(disk).map_err(failed("al montar"))?;
@@ -271,7 +271,7 @@ impl Simulation {
         self.history.last().expect("siempre hay uno")
     }
 
-    /// Cambia lo que debería haber, como un momento más.
+    /// Changes what there should be, as one more moment.
     fn expect(&mut self, change: impl FnOnce(&mut Tree)) {
         let mut tree = self.tree().clone();
         change(&mut tree);
@@ -288,7 +288,7 @@ impl Simulation {
         (!paths.is_empty()).then(|| paths[self.random.below(paths.len())].clone())
     }
 
-    /// Una carpeta cualquiera y un nombre, que puede existir ya.
+    /// Any folder and a name, which may already exist.
     fn pick_place(&mut self) -> (String, String) {
         let folder = if self.random.one_in(3) {
             None
@@ -395,7 +395,7 @@ impl Simulation {
         self.read_part()
     }
 
-    /// Lee un trozo de un archivo: lo que el volumen recuerda de él tiene que seguir valiendo.
+    /// Reads a piece of a file: what the volume remembers about it has to remain valid.
     fn read_part(&mut self) -> Result<(), Failure> {
         let Some(path) = self.pick(|_, folder| !folder) else {
             return Ok(());
@@ -421,7 +421,8 @@ impl Simulation {
         };
         let (mut folder, mut name) = self.pick_place();
         let is_folder = self.tree()[&from].1.is_none();
-        // Lo más importante es poner un archivo encima de otro: así guardan muchos programas.
+        // The most important thing is putting one file on top of another: that is how many programs
+        // save.
         if !is_folder
             && self.random.one_in(2)
             && let Some(target) = self.pick(|_, folder| !folder)
@@ -459,14 +460,14 @@ impl Simulation {
     }
 }
 
-/// Operaciones al azar sobre archivos pequeños.
+/// Random operations on small files.
 fn random_operations(seed: u64) -> Result<usize, Failure> {
     let mut simulation = Simulation::new(SMALL_DISK, seed, 24)?;
     for step in 0..STEPS {
         let result = simulation.step();
         result.map_err(|e| format!("semilla {seed}, paso {step}: {e}"))?;
     }
-    // Lo que hay sin cortes también tiene que ser lo esperado.
+    // What there is without cuts also has to be what is expected.
     let found = read_tree(&mut simulation.volume)?;
     if !agrees(&found, simulation.tree(), &[]) {
         return Err(format!(
@@ -476,8 +477,8 @@ fn random_operations(seed: u64) -> Result<usize, Failure> {
     Ok(simulation.cuts)
 }
 
-/// Un archivo tan grande que sus cambios no caben en el diario de una vez. Por el camino
-/// puede quedar más corto, pero el disco tiene que seguir sano.
+/// A file so large that its changes do not fit in the journal at once. Along the way it may end up
+/// shorter, but the disk has to remain healthy.
 fn large_file() -> Result<usize, Failure> {
     const SIZE: u64 = 100 << 20;
     let sectors = LARGE_DISK;
@@ -495,7 +496,7 @@ fn large_file() -> Result<usize, Failure> {
                         .map_err(failed("al montar"))?;
                     let problems = volume.check().map_err(failed("al comprobar"))?;
                     let entries = volume.list(&volume.root()).map_err(failed("al leer"))?;
-                    // Al sustituirlo, lo que falte por soltar se queda ocupado.
+                    // When it is replaced, whatever is still to be freed stays in use.
                     let lost = |p: &String| names.is_empty() || !p.ends_with("no son de nadie");
                     if problems.iter().any(lost) {
                         return Err(format!("archivo grande: {}", problems.join("; ")));
@@ -524,7 +525,7 @@ fn large_file() -> Result<usize, Failure> {
     volume.set_size(&mut large, 1000).map_err(&error)?;
     volume.flush().map_err(&error)?;
     check(&mut image, &[])?;
-    // Sustituirlo por otro.
+    // Replace it with another one.
     volume.set_size(&mut large, SIZE).map_err(&error)?;
     let mut new = volume.create(&root, "NUEVO", ARCHIVE).map_err(&error)?;
     volume.write(&mut new, 0, b"nuevo").map_err(&error)?;
@@ -535,7 +536,7 @@ fn large_file() -> Result<usize, Failure> {
         .map_err(&error)?;
     volume.flush().map_err(&error)?;
     check(&mut image, &["GRANDE"])?;
-    // Y borrarlo.
+    // And delete it.
     let mut large = renamed;
     volume.set_size(&mut large, SIZE).map_err(&error)?;
     volume.remove(&large).map_err(&error)?;

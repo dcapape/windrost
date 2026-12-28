@@ -1,4 +1,5 @@
-//! Las opciones de cada cosa, las galletas que pide el programa y cómo está la conexión.
+//! The options of each thing, the cookies that the program requests and the state of the
+//! connection.
 
 use super::handles::{Kind, Thing};
 use super::requests::{Answer, give, text};
@@ -27,7 +28,7 @@ mod option {
     pub const HTTP_VERSION: u32 = 59;
 }
 
-/// `INTERNET_PER_CONN_OPTION_LIST`: cada una, su número y su valor.
+/// `INTERNET_PER_CONN_OPTION_LIST`: each one, its number and its value.
 unsafe fn per_connection(target: *mut u8) -> Result {
     const DIRECT: u32 = 1;
     const FLAGS: u32 = 1;
@@ -42,7 +43,7 @@ unsafe fn per_connection(target: *mut u8) -> Result {
             let one = list.add(at * EACH);
             let value = match one.cast::<u32>().read_unaligned() {
                 FLAGS | FLAGS_SHOWN => DIRECT as u64,
-                // Ni servidores intermedios ni direcciones donde se diga cuáles.
+                // Neither proxies nor addresses that say which ones to use.
                 _ => 0,
             };
             one.add(8).cast::<u64>().write_unaligned(value);
@@ -100,16 +101,16 @@ fn ask(thing: Option<&Thing>, what: u32) -> Result<Answer> {
             const CONNECTED: u32 = 1;
             number(CONNECTED)
         }
-        // La 1.1.
+        // 1.1.
         option::HTTP_VERSION | option::VERSION => Ok(Answer::Number(1 | 1 << 32, true)),
-        // Quién la creó es cosa de cada programa: nadie lo guarda.
+        // Who created it is each program's business: nobody stores it.
         option::PARENT => Err(error::INVALID_OPTION),
         _ => Err(error::INVALID_OPTION),
     }
 }
 
 pub unsafe fn query(handle: u64, what: u32, target: *mut u8, size: *mut u32, wide: bool) -> Result {
-    /// `INTERNET_PROXY_INFO`: directamente, sin nada más.
+    /// `INTERNET_PROXY_INFO`: direct, with nothing else.
     const PROXY_INFO: u32 = 24;
     const DIRECT: u32 = 1;
     if size.is_null() {
@@ -156,16 +157,16 @@ pub unsafe extern "system" fn InternetQueryOptionA(
     finish(unsafe { query(handle, what, target, size, false) })
 }
 
-/// Las que solo ajustan cómo va por dentro se aceptan sin más, como hace Windows con las
-/// que no puede cumplir.
+/// Those that only tune how it works inside are simply accepted, as Windows does with the ones it
+/// cannot honor.
 unsafe fn set(handle: u64, what: u32, data: *const u8, size: u32) -> Result {
     let value = || match data.is_null() || size < 4 {
         true => Err(error::INVALID_PARAMETER),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => Ok(unsafe { data.cast::<u32>().read_unaligned() }),
     };
     let thing = match handle {
-        // Sin decir de quién, son para todos: no se guardan.
+        // Without saying whose, they are for everyone: they are not stored.
         0 => return Ok(()),
         handle => find(handle)?,
     };
@@ -174,12 +175,12 @@ unsafe fn set(handle: u64, what: u32, data: *const u8, size: u32) -> Result {
         option::SEND_TIMEOUT => thing.timeouts[1].store(value()?, Relaxed),
         option::RECEIVE_TIMEOUT => thing.timeouts[2].store(value()?, Relaxed),
         option::SECURITY_FLAGS => {
-            // Los fallos del certificado que se perdonan.
+            // The certificate errors that are forgiven.
             const FORGIVABLE: u32 = 0x3380;
             thing.ignored.store(value()? & FORGIVABLE, Relaxed);
         }
         option::CONTEXT if size >= 8 => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             let context = unsafe { data.cast::<u64>().read_unaligned() };
             thing.context.store(context, Relaxed);
         }
@@ -232,7 +233,7 @@ fn set_callback(handle: u64, callback: u64, narrow: bool) -> u64 {
     }
 }
 
-/// Devuelve la función que había.
+/// Returns the previous function.
 #[unsafe(no_mangle)]
 pub extern "system" fn InternetSetStatusCallbackW(handle: u64, callback: u64) -> u64 {
     set_callback(handle, callback, false)
@@ -268,7 +269,7 @@ pub fn set_cookie(url: &[u16], name: &str, data: &str) -> Result {
     }
 }
 
-/// El tamaño va en letras, y con el nulo.
+/// The size is in characters, and includes the null.
 unsafe fn give_cookies(found: Result<String>, target: *mut u16, size: *mut u32) -> i32 {
     unsafe {
         let result = found.and_then(|found| {
@@ -311,7 +312,7 @@ pub unsafe extern "system" fn InternetGetCookieExW(
 ) -> i32 {
     unsafe {
         let found = cookies_for(units(url), flags & HIDDEN != 0);
-        // Con nombre, solo esa.
+        // With a name, only that one.
         let wanted = text(name);
         let found = found.and_then(|all| match wanted.is_empty() {
             true => Ok(all),
@@ -349,17 +350,17 @@ pub unsafe extern "system" fn InternetSetCookieExW(
     }
 }
 
-// --- Cómo está la conexión ---
+// --- The state of the connection ---
 
 crate::lazy::lazy! { c"iphlpapi.dll":
     fn GetBestInterface(address: u32, index: *mut u32) -> u32;
 }
 
-/// Hay por dónde salir a Internet.
+/// There is a way out to the Internet.
 fn is_connected() -> bool {
     const SOMEWHERE: u32 = u32::from_le_bytes([1, 1, 1, 1]);
     let mut index = 0;
-    // SAFETY: escribe un número.
+    // SAFETY: it writes a number.
     unsafe { GetBestInterface(SOMEWHERE, &mut index) == 0 }
 }
 
@@ -397,7 +398,7 @@ pub extern "system" fn InternetAttemptConnect(_reserved: u32) -> u32 {
     if is_connected() { 0 } else { NOT_CONNECTED }
 }
 
-/// Mira si se puede llegar a esa dirección.
+/// Checks whether that address can be reached.
 pub fn check(url: &[u16]) -> Result {
     const NOT_CONNECTED: u32 = 2250;
     const CONNECT_ONLY: [u32; 3] = [10_000; 3];
@@ -419,7 +420,7 @@ pub unsafe extern "system" fn InternetCheckConnectionW(
 
 // --- Direcciones ---
 
-/// Las opciones `ICU_*` son las mismas de `shlwapi`. El tamaño va en letras.
+/// The `ICU_*` options are the same as those of `shlwapi`. The size is in characters.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetCanonicalizeUrlW(
     url: *const u16,
@@ -439,7 +440,7 @@ pub unsafe extern "system" fn InternetCanonicalizeUrlW(
     }
 }
 
-/// Aquí, si no se dice nada, se escriben con `%XX` los caracteres que no pueden ir.
+/// Here, if nothing is said, the characters that are not allowed are written with `%XX`.
 pub fn escaping(flags: u32) -> u32 {
     use crate::address::option;
     const NO_ENCODE: u32 = 0x2000_0000;
@@ -480,7 +481,7 @@ pub unsafe extern "system" fn InternetCombineUrlW(
     }
 }
 
-/// Junta las partes que separa `InternetCrackUrlW`.
+/// Joins the parts that `InternetCrackUrlW` separates.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetCreateUrlW(
     parts: *const crate::crack::Components,

@@ -1,4 +1,4 @@
-//! `ITypeLib2`: una biblioteca de tipos abierta.
+//! `ITypeLib2`: an open type library.
 
 use super::describe::{Parts, library_attributes, release_block};
 use super::information::Information;
@@ -19,18 +19,18 @@ crate::lazy::lazy! { c"ole32.dll":
 const TYPE_LIBRARY: u128 = interface(0x2_0402);
 const TYPE_LIBRARY_2: u128 = interface(0x2_0411);
 
-/// Este número es de un tipo que nombra otra biblioteca: su lugar en `foreign`.
+/// This number is of a type named by another library: its place in `foreign`.
 const FOREIGN: u32 = 0x4000_0000;
-/// Este, el de una interfaz doble vista como interfaz. Ningún lugar tiene este bit.
+/// This one, that of a dual interface seen as an interface. No place has this bit.
 pub const AS_INTERFACE: u32 = 2;
 
 pub struct Loaded {
     library: Lock<Arc<Library>>,
-    /// De dónde ha salido.
+    /// Where it came from.
     pub path: Text,
-    /// Las que usa, ya abiertas, por su lugar en `sources`.
+    /// The ones it uses, already open, by their place in `sources`.
     links: Lock<Vec<(usize, u64)>>,
-    /// Tipos que no nombra ella, sino una que usa: la biblioteca y el número en ella.
+    /// Types that are named not by it, but by one it uses: the library and the number in it.
     foreign: Lock<Vec<(u64, u32)>>,
 }
 
@@ -38,13 +38,13 @@ impl Drop for Loaded {
     fn drop(&mut self) {
         let links = core::mem::take(&mut *self.links.lock());
         for (_, library) in links {
-            // SAFETY: es la referencia que se guardó al abrirla.
+            // SAFETY: it is the reference that was kept when opening it.
             unsafe { release(library) };
         }
     }
 }
 
-/// Un objeto nuevo con esa biblioteca.
+/// A new object with that library.
 pub fn open(library: Library, path: Text) -> u64 {
     Object::create(
         &TABLE,
@@ -57,30 +57,30 @@ pub fn open(library: Library, path: Text) -> u64 {
     )
 }
 
-/// Si es uno de estos objetos, y no el `ITypeLib` de otro.
+/// Whether it is one of these objects, and not someone else's `ITypeLib`.
 pub unsafe fn is_own(object: u64) -> bool {
-    // SAFETY: todo objeto empieza por la dirección de su tabla.
+    // SAFETY: every object starts with the address of its table.
     unsafe { *(object as *const *const ()) == (&raw const TABLE).cast() }
 }
 
 pub unsafe fn loaded<'a>(this: u64) -> &'a Loaded {
-    // SAFETY: lo garantiza quien llama: es uno de estos objetos.
+    // SAFETY: the caller guarantees it: it is one of these objects.
     unsafe { &Object::<Loaded>::at(this).data }
 }
 
-/// Lo que dice, tal como está ahora.
+/// What it says, as it is now.
 pub unsafe fn model(this: u64) -> Arc<Library> {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { loaded(this) }.library.lock().clone()
 }
 
-/// La cambia. Solo lo hace quien la está creando.
+/// Changes it. Only whoever is creating it does so.
 pub unsafe fn change<T>(this: u64, how: impl FnOnce(&mut Library) -> T) -> T {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     how(Arc::make_mut(&mut unsafe { loaded(this) }.library.lock()))
 }
 
-/// Un tipo de una biblioteca, que sigue abierta mientras lo esté la que lo nombra.
+/// A type of a library, which stays open as long as the one that names it does.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Place {
     pub owner: u64,
@@ -94,7 +94,7 @@ impl Place {
     }
 }
 
-/// La biblioteca que está en ese lugar de `sources`, abierta.
+/// The library at that place in `sources`, open.
 unsafe fn link(this: u64, library: &Library, source: usize) -> Result<u64> {
     let data = unsafe { loaded(this) };
     let known =
@@ -107,7 +107,7 @@ unsafe fn link(this: u64, library: &Library, source: usize) -> Result<u64> {
     let mut links = data.links.lock();
     if let Some(found) = known(&links) {
         drop(links);
-        // Otro hilo la ha abierto a la vez.
+        // Another thread has opened it at the same time.
         unsafe { release(new) };
         return Ok(found);
     }
@@ -115,7 +115,7 @@ unsafe fn link(this: u64, library: &Library, source: usize) -> Result<u64> {
     Ok(new)
 }
 
-/// Apunta que una de las que usa ya está abierta.
+/// Records that one of those it uses is already open.
 pub unsafe fn keep_link(this: u64, source: usize, library: u64) {
     let mut links = unsafe { loaded(this) }.links.lock();
     if links.iter().all(|one| one.0 != source) {
@@ -127,7 +127,7 @@ pub fn index_of_id(library: &Library, id: &Id) -> Option<usize> {
     library.types.iter().position(|one| one.id == *id)
 }
 
-/// Qué tipo es el que una biblioteca nombra con ese número.
+/// Which type a library names with that number.
 pub unsafe fn resolve(this: u64, number: u32) -> Result<Place> {
     let library = unsafe { model(this) };
     let number = number & !AS_INTERFACE;
@@ -158,7 +158,7 @@ pub unsafe fn resolve(this: u64, number: u32) -> Result<Place> {
     })
 }
 
-/// El número con el que se conoce en `this` lo que otra biblioteca llama `number`.
+/// The number by which `this` knows what another library calls `number`.
 pub unsafe fn translate(this: u64, owner: u64, number: u32) -> u32 {
     if this == owner {
         return number;
@@ -172,7 +172,7 @@ pub unsafe fn translate(this: u64, owner: u64, number: u32) -> u32 {
     FOREIGN | (at as u32) << 2
 }
 
-// --- El objeto ---
+// --- The object ---
 
 static TABLE: Table<17> = Table([
     query_interface as *const (),
@@ -265,7 +265,7 @@ unsafe extern "system" fn get_compiler(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Dónde está el archivo de ayuda: al lado de la biblioteca.
+/// Where the help file is: next to the library.
 pub unsafe fn help_file(this: u64) -> Option<Text> {
     let file = unsafe { model(this) }.help_file.clone()?;
     let is_slash = |&unit: &u16| unit == b'\\' as u16 || unit == b'/' as u16;
@@ -328,8 +328,8 @@ unsafe extern "system" fn more_documentation(
     status(run())
 }
 
-/// Un nombre de la biblioteca que es ese, con las mayúsculas que tiene en ella: el de un
-/// tipo, con `NIL`, o el de una de sus partes, con su número.
+/// A name of the library that matches that one, with the case it has there: that of a type, with
+/// `NIL`, or that of one of its parts, with its number.
 fn named<'a>(one: &'a Type, name: &[u16]) -> Option<(&'a [u16], i32)> {
     if is_same(&one.name, name) {
         return Some((&one.name, NIL));
@@ -358,7 +358,7 @@ unsafe extern "system" fn is_name(this: u64, name: *mut u16, _hash: u32, target:
     unsafe {
         *target = found.is_some() as i32;
         if let Some((own, _)) = found {
-            // Mide lo mismo.
+            // It has the same length.
             name.copy_from(own.as_ptr(), own.len());
         }
     }
@@ -416,7 +416,7 @@ unsafe extern "system" fn statistics(this: u64, unique: *mut u32, letters: *mut 
 
 // --- Datos propios ---
 
-/// Deja en un `VARIANT` el dato con ese identificador, o nada si no lo hay.
+/// Leaves in a `VARIANT` the data with that identifier, or nothing if there is none.
 pub unsafe fn give_custom(data: &Custom, id: *const Id, target: *mut u8) -> i32 {
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
@@ -497,7 +497,7 @@ unsafe extern "system" fn all_custom(this: u64, target: *mut AllCustom) -> i32 {
 }
 
 impl Constant {
-    /// Como `VARIANT`, que suelta quien lo recibe.
+    /// As a `VARIANT`, which the receiver releases.
     pub fn variant(&self) -> Result<[u64; 3]> {
         Ok(match self {
             Self::Number(kind, value) => [*kind as u64, *value, 0],
@@ -508,7 +508,7 @@ impl Constant {
         })
     }
 
-    /// Lo mismo, pero lo suelta `parts`.
+    /// The same, but `parts` releases it.
     pub fn kept(&self, parts: &mut Parts) -> [u64; 3] {
         let value = self.variant().unwrap_or([0; 3]);
         if let Self::Text(_) = self {
@@ -517,7 +517,7 @@ impl Constant {
         value
     }
 
-    /// De un `VARIANT`, si es de los que se pueden guardar.
+    /// From a `VARIANT`, if it is one of those that can be stored.
     pub unsafe fn read(value: *const u8) -> Result<Self> {
         use variant::kind;
         unsafe {
@@ -535,7 +535,7 @@ impl Constant {
                 kind @ (kind::R8 | kind::CY | kind::DATE | kind::I8 | kind::UI8) => {
                     Self::Number(kind, variant::content(value))
                 }
-                // De los objetos, solo ninguno.
+                // Of the objects, only none.
                 kind @ (kind::EMPTY | kind::NULL | kind::UNKNOWN | kind::DISPATCH) => {
                     Self::Number(kind, 0)
                 }
@@ -545,19 +545,19 @@ impl Constant {
     }
 }
 
-/// Suelta un texto de COM que se hizo aquí.
+/// Frees a COM string that was made here.
 pub unsafe fn free_text(text: *mut u16) {
     unsafe { SysFreeString(text) };
 }
 
-/// Otra referencia a la biblioteca.
+/// Another reference to the library.
 pub unsafe fn again(this: u64) -> u64 {
     unsafe { add_reference(this) };
     this
 }
 
-/// El identificador, como lo compara `object`.
+/// The identifier, as `object` compares it.
 pub fn number_of(id: &Id) -> u128 {
-    // SAFETY: son los dieciséis bytes que se leen.
+    // SAFETY: they are the sixteen bytes that are read.
     unsafe { guid(id.as_ptr()) }
 }

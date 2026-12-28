@@ -1,4 +1,4 @@
-//! Barra de estado, la de abajo de las ventanas.
+//! Status bar, the one at the bottom of windows.
 
 use crate::base::{
     Control, Mouse, client, contains, create, dispatch, give_text, length_in, nm, notify_with,
@@ -9,13 +9,13 @@ use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
 use alloc::vec::Vec;
 
-/// Espacio entre dos partes, y encima de ellas.
+/// Space between two parts, and above them.
 const GAP: i32 = 2;
 const TOP: i32 = 2;
 const GRIP: i32 = 16;
 
 mod style {
-    /// Sitio en la ventana que la contiene.
+    /// Position in the window that contains it.
     pub const NO_RESIZE: u32 = 4;
     pub const NO_ALIGN: u32 = 8;
     pub const TOP: u32 = 1;
@@ -53,11 +53,11 @@ mod sb {
 
 #[derive(Clone, Default)]
 struct Part {
-    /// Dónde acaba; -1 si llega hasta el final.
+    /// Where it ends; -1 if it reaches the end.
     end: i32,
     kind: u32,
     text: Vec<u16>,
-    /// Lo que da el programa en las que dibuja él.
+    /// What the program gives in those it draws itself.
     data: u64,
     icon: u64,
     tip: Vec<u16>,
@@ -78,11 +78,11 @@ pub unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u6
 
 impl Status {
     fn height(&self) -> i32 {
-        // La letra no lo cambia.
+        // The font does not change it.
         (line_height(0) + 8).max(self.minimum + GAP)
     }
 
-    /// Sitio de una parte.
+    /// Position of a part.
     fn area(&self, window: u64, at: usize) -> Option<Rect> {
         let whole = client(window);
         let limit = match style_of(window) & style::SIZE_GRIP {
@@ -103,7 +103,7 @@ impl Status {
         Some(Rect::new(start, TOP, end.max(start), whole.bottom))
     }
 
-    /// La parte que se pide, que es la única si está en modo sencillo.
+    /// The requested part, which is the only one if it is in simple mode.
     fn part(&mut self, at: u64) -> Option<&mut Part> {
         const SIMPLE: u64 = 255;
         if at == SIMPLE {
@@ -134,7 +134,7 @@ impl Status {
     }
 }
 
-/// Se coloca en la ventana que la contiene.
+/// It is placed in the window that contains it.
 fn dock(window: u64) {
     const KEEP: u32 = swp::NO_ORDER | swp::NO_ACTIVATE;
     let Some(bar) = state::<Status>(window) else {
@@ -171,7 +171,7 @@ fn dock(window: u64) {
 
 impl Control for Status {
     fn new(_: u64, creation: &Creation) -> Self {
-        // SAFETY: el título es un texto o nada.
+        // SAFETY: the title is a text or nothing.
         let text = unsafe { read_text(creation.title as u64, false) };
         Self {
             parts: alloc::vec![Part {
@@ -191,7 +191,7 @@ impl Control for Status {
         let Some(bar) = state::<Self>(window) else {
             return 0;
         };
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe {
             match message {
                 wm::CREATE => {
@@ -358,7 +358,7 @@ impl Control for Status {
                     }
                     DefWindowProcW(window, message, w, l)
                 }
-                // El tirador es de la ventana que la contiene.
+                // The grip belongs to the window that contains it.
                 wm::NC_LEFT_DOWN if w == BOTTOM_RIGHT => {
                     PostMessageW(GetAncestor(window, 2), message, w, l);
                     0
@@ -378,10 +378,10 @@ impl Control for Status {
 
 const BOTTOM_RIGHT: u64 = 17;
 
-/// Una ventana a toda pantalla no se puede estirar.
+/// A maximized window cannot be stretched.
 fn has_grip(window: u64) -> bool {
     const MAXIMIZED: u32 = 0x0100_0000;
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let top = unsafe { GetAncestor(window, 2) };
     style_of(window) & style::SIZE_GRIP != 0 && style_of(top) & MAXIMIZED == 0
 }
@@ -446,7 +446,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         if part.icon != 0 {
             let y = (area.top + area.bottom - 16) / 2;
             const NORMAL: u32 = 3;
-            // SAFETY: el icono lo ha dado el programa.
+            // SAFETY: the icon was given by the program.
             unsafe { DrawIconEx(context, inside.left, y, part.icon, 16, 16, 0, 0, NORMAL) };
             inside.left += 20;
         }
@@ -460,7 +460,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
     }
 }
 
-/// Un tabulador centra lo que sigue, y dos lo llevan a la derecha.
+/// One tab centers what follows, and two take it to the right.
 fn draw_text(context: u64, whole: &[u16], area: &Rect, kind: u32) {
     const TAB: u16 = 9;
     let options = format::ONE_LINE | format::MIDDLE | format::NO_PREFIX;
@@ -519,7 +519,7 @@ unsafe extern "system" fn DrawStatusTextA(context: u64, area: *const Rect, text:
     }
 }
 
-/// Muestra en la barra de estado para qué sirve cada menú.
+/// Shows in the status bar what each menu is for.
 unsafe extern "system" fn MenuHelp(
     message: u32,
     w: u64,
@@ -543,11 +543,11 @@ unsafe extern "system" fn MenuHelp(
     send(status, sb::SIMPLE, !is_closed as u64, 0);
 }
 
-/// Enseña u oculta un control según una orden del menú, y le pone o le quita la marca.
+/// Shows or hides a control according to a menu command, and sets or clears its check mark.
 unsafe extern "system" fn ShowHideMenuCtl(window: u64, id: u64, list: *const [i32; 2]) -> Bool {
     const CHECKED: u32 = 8;
     unsafe {
-        // La primera pareja lleva el menú en segundo lugar.
+        // The first pair has the menu in second place.
         let menu = (*list)[1] as u64;
         let mut at = 1;
         while (*list.add(at))[0] != 0 {
@@ -564,11 +564,11 @@ unsafe extern "system" fn ShowHideMenuCtl(window: u64, id: u64, list: *const [i3
     FALSE
 }
 
-/// Lo que queda libre en una ventana sin sus barras.
+/// What is left free in a window without its bars.
 unsafe extern "system" fn GetEffectiveClientRect(window: u64, area: *mut Rect, bars: *const i32) {
     unsafe {
         let mut free = client(window);
-        // Los dos primeros números son del menú.
+        // The first two numbers belong to the menu.
         let mut at = 2;
         while *bars.add(at) != 0 {
             let bar = GetDlgItem(window, *bars.add(at + 1));

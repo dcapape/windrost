@@ -1,4 +1,4 @@
-//! RSA y las curvas P-256 y P-384.
+//! RSA and the P-256 and P-384 curves.
 
 use super::digest::{Kind, with_hash};
 use super::{
@@ -13,7 +13,7 @@ use rsa::rand_core::{TryCryptoRng, TryRng};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::{BoxedUint, Oaep, Pkcs1v15Encrypt, Pkcs1v15Sign, PrivateKey, Pss, PublicKey};
 
-/// Los números aleatorios del sistema.
+/// The system's random numbers.
 struct Random;
 
 impl TryRng for Random {
@@ -59,14 +59,14 @@ enum Keys {
 #[derive(Clone)]
 pub struct Pair(
     Keys,
-    /// Sirve para acordar claves, no para firmar.
+    /// It is for agreeing on keys, not for signing.
     bool,
 );
 
-/// Cómo se completa lo que se firma o se cifra con RSA.
+/// How what is signed or encrypted with RSA is padded.
 pub enum Padding {
     None,
-    /// `BCRYPT_PKCS1_PADDING_INFO`, con el resumen si lo dice.
+    /// `BCRYPT_PKCS1_PADDING_INFO`, with the hash if it says so.
     Pkcs1(Option<Kind>),
     Oaep(Kind, Vec<u8>),
     Pss(Kind, usize),
@@ -80,7 +80,7 @@ impl Padding {
         #[repr(C)]
         struct Info {
             hash: *const u16,
-            /// La etiqueta de OAEP. En PSS, lo que mide la sal, en los primeros bytes.
+            /// The OAEP label. In PSS, the size of the salt, in the first bytes.
             label: *const u8,
             label_size: u32,
         }
@@ -88,14 +88,14 @@ impl Padding {
             return Ok(Self::None);
         }
         if info.is_null() {
-            // Para cifrar así no hace falta nada más.
+            // Nothing else is needed to encrypt this way.
             return if flags & PKCS1 != 0 {
                 Ok(Self::Pkcs1(None))
             } else {
                 Err(INVALID_PARAMETER)
             };
         }
-        // Las otras dos son más cortas: cada campo se lee solo si está.
+        // The other two are shorter: each field is read only if it is there.
         let info = info.cast::<Info>();
         let name = unsafe { wide((*info).hash) };
         let hash = Kind::named(name);
@@ -117,7 +117,7 @@ impl Padding {
     }
 }
 
-/// Lo que va delante de un resumen en una firma: su identificador, en DER.
+/// What goes before a hash in a signature: its identifier, in DER.
 fn signed(kind: Option<Kind>) -> Pkcs1v15Sign {
     let Some(kind) = kind else {
         return Pkcs1v15Sign::new_unprefixed();
@@ -139,7 +139,7 @@ fn signed(kind: Option<Kind>) -> Pkcs1v15Sign {
     }
 }
 
-/// Un número con los bytes que se pidan, el más alto primero.
+/// A number with the requested bytes, the highest first.
 fn padded(value: &BoxedUint, size: usize) -> Vec<u8> {
     let short = value.to_be_bytes_trimmed_vartime();
     let mut whole = alloc::vec![0; size.saturating_sub(short.len())];
@@ -147,7 +147,7 @@ fn padded(value: &BoxedUint, size: usize) -> Vec<u8> {
     whole
 }
 
-/// Los datos de un bloque, uno detrás de otro.
+/// The data of a block, one after another.
 struct Fields<'a>(&'a [u8]);
 
 impl<'a> Fields<'a> {
@@ -172,7 +172,7 @@ const RSA_PRIVATE: u32 = u32::from_le_bytes(*b"RSA2");
 const RSA_FULL: u32 = u32::from_le_bytes(*b"RSA3");
 const P256_PUBLIC: u32 = u32::from_le_bytes(*b"ECS1");
 const P384_PUBLIC: u32 = u32::from_le_bytes(*b"ECS3");
-/// Las de acordar claves dicen «ECK» en vez de «ECS».
+/// Those for agreeing on keys say "ECK" instead of "ECS".
 const EXCHANGE: u32 = P256_PUBLIC - u32::from_le_bytes(*b"ECK1");
 
 impl Pair {
@@ -219,14 +219,14 @@ impl Pair {
         ))
     }
 
-    /// `expected` son los bytes de cada coordenada, o cero si vale cualquiera.
+    /// `expected` is the bytes of each coordinate, or zero if any will do.
     pub fn import_curve(kind: &[u16], blob: &[u8], expected: u32, exchanges: bool) -> Result<Self> {
         let is_private = same(kind, "ECCPRIVATEBLOB");
         if !is_private && !same(kind, "ECCPUBLICBLOB") {
             return Err(NOT_SUPPORTED);
         }
         let mut fields = Fields(blob);
-        // Las claves enteras llevan el número siguiente.
+        // Full keys carry the next number.
         let magic = fields
             .number()?
             .wrapping_add(if exchanges { EXCHANGE } else { 0 });
@@ -264,7 +264,7 @@ impl Pair {
         }
     }
 
-    /// De 512 a 16384 bits, de 64 en 64. Las largas tardan.
+    /// From 512 to 16384 bits, in steps of 64. Long ones take time.
     pub fn new_rsa(bits: u32, can_encrypt: bool) -> Result<Self> {
         if !(512..=16384).contains(&bits) || !bits.is_multiple_of(64) {
             return Err(INVALID_PARAMETER);
@@ -278,7 +278,7 @@ impl Pair {
         Ok(Self(keys, false))
     }
 
-    /// `size` son los bytes de cada coordenada, o cero si los dicen los bits.
+    /// `size` is the bytes of each coordinate, or zero if the bits say it.
     pub fn new_curve(size: u32, bits: u32, exchanges: bool) -> Result<Self> {
         let expected = if size == 0 { bits } else { size * 8 };
         if bits != 0 && bits != expected {
@@ -286,7 +286,7 @@ impl Pair {
         }
         macro_rules! make {
             ($curve:ident, $variant:ident, $size:literal) => {{
-                // Casi cualquier número vale: si no, se prueba con otro.
+                // Almost any number is valid: if not, another is tried.
                 let key = loop {
                     let mut secret = [0; $size];
                     super::random(&mut secret);
@@ -308,7 +308,7 @@ impl Pair {
         Ok(Self(keys, exchanges))
     }
 
-    /// Lo que acuerdan una clave privada y la pública del otro: la coordenada del punto.
+    /// What a private key and the other party's public one agree on: the coordinate of the point.
     pub fn agree(&self, other: &Self) -> Result<Vec<u8>> {
         if !self.1 || !other.1 {
             return Err(NOT_SUPPORTED);
@@ -345,7 +345,7 @@ impl Pair {
             };
             let magic = magic + ((is_private as u32) << 24) - if self.1 { EXCHANGE } else { 0 };
             let head = numbers(&[magic, point.len() as u32 / 2]);
-            // El punto lleva delante un cuatro: va sin comprimir.
+            // The point has a four in front: it is uncompressed.
             Ok([&head, &point[1..], &secret].concat())
         };
         match &self.0 {
@@ -426,7 +426,7 @@ impl Pair {
         })
     }
 
-    /// Un resultado en blanco, para saber cuánto va a ocupar.
+    /// A blank result, to know how much it is going to take up.
     pub fn empty(&self) -> Vec<u8> {
         let size = match &self.0 {
             Keys::Rsa { public, .. } => public.size(),
@@ -436,7 +436,7 @@ impl Pair {
         alloc::vec![0; size]
     }
 
-    /// Los bytes de cada número de una firma, si es de curvas.
+    /// The bytes of each number of a signature, if it is a curve one.
     pub fn curve_size(&self) -> Option<usize> {
         match &self.0 {
             Keys::Rsa { .. } => None,
@@ -469,7 +469,7 @@ impl Pair {
     }
 
     pub fn sign(&self, hash: &[u8], padding: &Padding) -> Result<Vec<u8>> {
-        // Con solo la clave pública no se puede.
+        // With only the public key it is not possible.
         const NO_KEY: comun::nt::Status = INVALID_PARAMETER;
         match (&self.0, padding) {
             (Keys::Rsa { private, .. }, Padding::Pkcs1(kind)) => {
@@ -497,7 +497,7 @@ impl Pair {
         .ok_or(INVALID_PARAMETER)
     }
 
-    /// Cifra con la clave pública o descifra con la privada.
+    /// Encrypts with the public key or decrypts with the private one.
     pub fn crypt(&self, data: &[u8], padding: &Padding, encrypts: bool) -> Result<Vec<u8>> {
         let Keys::Rsa {
             public,

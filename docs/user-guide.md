@@ -26,7 +26,7 @@ How to use mi-os once it is running. To build and start it, see
 
 If the desktop closes, mi-os opens it again. If it fails as soon as it starts, mi-os opens `brush` in
 the full-screen console instead, provided that it is installed
-(`cargo xtask gestor instalar brush`).
+(`cargo xtask gestor install brush`).
 
 ## Desktop
 
@@ -74,7 +74,7 @@ previews on the taskbar.
 ### File manager
 
 The pinned "files" icon opens [arke](compatibility.md#notes-on-specific-applications), which is not
-included. Install it with `gestor instalar arke`.
+included. Install it with `gestor install arke`.
 
 mi-os includes a simpler one, `explorer`, without a folder tree or search:
 
@@ -140,7 +140,7 @@ without `/b`.
 
 `ls`, `cp`, `cat`, `rm`, `sort` and the rest of
 [uutils coreutils](https://github.com/uutils/coreutils) are included. `find` is installed with
-`gestor instalar findutils`.
+`gestor install findutils`.
 
 If you use `brush`:
 
@@ -161,19 +161,19 @@ Being able to install a program does not guarantee that it works on mi-os.
 
 ### `gestor`, the package manager
 
-`gestor` downloads apps from their official sources and installs them in `C:\Apps`. Its commands are
-in Spanish:
+`gestor` downloads apps from their official sources and installs them in `C:\Apps`. Its
+commands are:
 
 | Command | What it does |
 |---|---|
-| `gestor lista [text]` | List the catalog and what is installed |
+| `gestor list [text]` | List the catalog and what is installed |
 | `gestor info <app>` | Show the source, license and latest version |
-| `gestor instalar <app>...` | Install the latest version, or a specific one with `app@version` |
-| `gestor ejecutar <app> ...` | Run an app, installing it first if necessary |
-| `gestor novedades` | List installed apps with a new version |
-| `gestor actualizar [app]...` | Update apps |
-| `gestor quitar <app>...` | Remove apps |
-| `gestor revisar <app>` | List what mi-os lacks to run an app |
+| `gestor install <app>...` | Install the latest version, or a specific one with `app@version` |
+| `gestor run <app> ...` | Run an app, installing it first if necessary |
+| `gestor outdated` | List installed apps with a new version |
+| `gestor update [app]...` | Update apps |
+| `gestor remove <app>...` | Remove apps |
+| `gestor check <app>` | List what mi-os lacks to run an app |
 
 From Windows, use `cargo xtask gestor <command>`.
 
@@ -225,7 +225,7 @@ published. The changes are:
 - To remove a program installed from an `.msi`, it opens the `msiexec` list.
 
 Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
-`gestor actualizar rustyard`. The included copy stays updated after a restart, unless you start an
+`gestor update rustyard`. The included copy stays updated after a restart, unless you start an
 ISO that contains a different version.
 
 ### `.msi` packages
@@ -332,7 +332,7 @@ they appear shifted by that difference.
 
 ## Copying files over SSH
 
-`scp` is included. `ssh` is installed with `gestor instalar puressh`.
+`scp` is included. `ssh` is installed with `gestor install puressh`.
 
 ```
 ssh user@host                              the first time, to accept the server

@@ -1,5 +1,5 @@
-//! Lee del teclado de las tres formas que tiene un programa de consola: por líneas,
-//! por teclas y como un terminal.
+//! Reads from the keyboard in the three ways a console program has: by lines, by keys and as a
+//! terminal.
 
 use std::io::{self, BufRead, Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,7 +65,7 @@ fn ask(question: &str) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let (input, output) = (GetStdHandle(-10_i32 as u32), GetStdHandle(-11_i32 as u32));
         let mut mode = 0;
@@ -95,7 +95,7 @@ fn main() -> io::Result<()> {
             }
         }
 
-        // Como un terminal: las flechas llegan como secuencias de escape.
+        // As a terminal: the arrows arrive as escape sequences.
         let raw = VIRTUAL_INPUT;
         SetConsoleMode(input, raw);
         println!("modo terminal");
@@ -109,9 +109,9 @@ fn main() -> io::Result<()> {
         }
         println!("bytes: {:?}", String::from_utf8_lossy(&bytes));
 
-        // Las respuestas del terminal también llegan por la entrada.
+        // The terminal's answers also arrive through the input.
         SetConsoleMode(output, 3 | VIRTUAL_OUTPUT);
-        // Los textos de `ESC _` y `ESC P` no se ven, aunque lleven un pitido.
+        // The texts of `ESC _` and `ESC P` are not shown, even if they contain a bell.
         print!("\x1b[2J\x1b[5;9H\x1b_Goculto\x07\x1b\\\x1bP$q q\x1b\\\x1b[6n");
         io::stdout().flush()?;
         let mut answer = [0; 6];
@@ -128,7 +128,7 @@ fn main() -> io::Result<()> {
         );
         println!("┌─┬─┐ │█▓▒░│ ╰───╯ ⣿⠿ ←↑→↓");
 
-        // Con la biblioteca de C.
+        // With the C library.
         _cputs(c"con conio\r\n".as_ptr().cast());
         println!("sin eco");
         while _kbhit() == 0 {

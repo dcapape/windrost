@@ -1,5 +1,5 @@
-//! Barras de desplazamiento: las que lleva una ventana en el marco y el control
-//! `ScrollBar`, que solo se diferencian en dónde están y a quién avisan.
+//! Scroll bars: those a window has in its frame and the `ScrollBar` control, which only differ in
+//! where they are and whom they notify.
 
 use crate::controls::{self, common, notified};
 use crate::frame::{self, drag};
@@ -12,18 +12,18 @@ use crate::paint::{GetDC, GetWindowDC, ReleaseDC, invalidate};
 use crate::window::{self, SetWindowPos, swp, with};
 use crate::{Bool, FALSE, TRUE};
 
-/// Ancho de las verticales y alto de las horizontales.
+/// Width of the vertical ones and height of the horizontal ones.
 pub const SIZE: i32 = 17;
-/// Lo menos que mide el tirador.
+/// Minimum size of the thumb.
 const LEAST_THUMB: i32 = 8;
 
-/// Cuál de las barras, como en las funciones de Windows.
+/// Which of the bars, as in the Windows functions.
 pub const HORIZONTAL: i32 = 0;
 pub const VERTICAL: i32 = 1;
 const CONTROL: i32 = 2;
 const BOTH: i32 = 3;
 
-/// Qué se pide, en `WM_HSCROLL` y `WM_VSCROLL`.
+/// What is requested, in `WM_HSCROLL` and `WM_VSCROLL`.
 pub mod order {
     pub const LINE_BACK: u32 = 0;
     pub const LINE_FORWARD: u32 = 1;
@@ -47,26 +47,26 @@ enum Part {
     Forward,
 }
 
-/// Una barra. Su sitio sale del de la ventana.
+/// A bar. Its place comes from that of the window.
 #[derive(Clone, Copy, Default)]
 pub struct Bar {
     minimum: i32,
     maximum: i32,
     page: i32,
     position: i32,
-    /// La ventana tiene o ha tenido esta barra.
+    /// The window has or has had this bar.
     exists: bool,
-    /// Flechas deshabilitadas: 1 la primera y 2 la segunda.
+    /// Disabled arrows: 1 the first and 2 the second.
     disabled: u32,
-    /// Lo que hay bajo el ratón.
+    /// What is under the mouse.
     hot: Part,
     pressed: Part,
-    /// Al arrastrar, dónde está el tirador y qué posición le corresponde.
+    /// When dragging, where the thumb is and which position corresponds to it.
     dragged: Option<(i32, i32)>,
 }
 
 impl Bar {
-    /// La del marco de una ventana, al ponérsela.
+    /// The one of the frame of a window, when it is added.
     const fn standard() -> Self {
         Self {
             exists: true,
@@ -81,12 +81,12 @@ impl Bar {
         }
     }
 
-    /// La mayor posición: con páginas, el final es cuando se ve la última.
+    /// The highest position: with pages, the end is when the last one is seen.
     fn last(&self) -> i32 {
         self.maximum - (self.page - 1).max(0)
     }
 
-    /// Se ve todo. También si los números no caben, como en Windows.
+    /// Everything is visible. Also if the numbers do not fit, as in Windows.
     fn is_useless(&self) -> bool {
         self.last().wrapping_sub(self.minimum) <= 0
     }
@@ -120,11 +120,11 @@ fn scale(value: i32, numerator: i32, denominator: i32) -> i32 {
     }
 }
 
-/// Reparto de una barra a lo largo.
+/// Layout of a bar along its length.
 struct Layout {
     length: i32,
     arrow: i32,
-    /// Principio y tamaño del tirador, si se ve.
+    /// Start and size of the thumb, if visible.
     thumb: Option<(i32, i32)>,
 }
 
@@ -167,12 +167,12 @@ impl Layout {
     }
 }
 
-/// Lee o cambia una de las barras de una ventana.
+/// Reads or changes one of the bars of a window.
 fn with_bar<T>(window: u64, which: i32, action: impl FnOnce(&mut Bar) -> T) -> Option<T> {
     let bits = info(window)?.style & (ws::HORIZONTAL_SCROLL | ws::VERTICAL_SCROLL);
     with(window, |window| {
         let bar = window.bars.get_mut(which as usize)?;
-        // Le han puesto la barra con el estilo.
+        // The bar has been added through the style.
         if !bar.exists && which != CONTROL && bits & bit_of(which) != 0 {
             *bar = Bar::standard();
         }
@@ -181,7 +181,7 @@ fn with_bar<T>(window: u64, which: i32, action: impl FnOnce(&mut Bar) -> T) -> O
     .flatten()
 }
 
-/// Estilo de una ventana con esa barra.
+/// Style of a window with that bar.
 const fn bit_of(which: i32) -> u32 {
     match which {
         HORIZONTAL => ws::HORIZONTAL_SCROLL,
@@ -198,7 +198,7 @@ fn is_vertical(window: u64, which: i32) -> bool {
     }
 }
 
-/// Lo que ocupan a la derecha y abajo las barras de una ventana.
+/// What the bars of a window take up on the right and at the bottom.
 pub fn insets(style: u32, width: i32, height: i32) -> (i32, i32) {
     (
         if style & ws::VERTICAL_SCROLL != 0 && width >= SIZE {
@@ -214,7 +214,7 @@ pub fn insets(style: u32, width: i32, height: i32) -> (i32, i32) {
     )
 }
 
-/// Sitio en la pantalla de una barra, si se ve.
+/// Place on the screen of a bar, if visible.
 fn place(info: &WindowInfo, which: i32) -> Option<Rect> {
     let (client, frame) = (info.client, info.frame);
     let shown = |style: u32| info.style & style != 0;
@@ -235,7 +235,7 @@ fn place(info: &WindowInfo, which: i32) -> Option<Rect> {
     }
 }
 
-/// La zona de dibujo con las barras, que van dentro del borde.
+/// The client area with the bars, which go inside the border.
 pub fn with_bars(info: &WindowInfo) -> Rect {
     [HORIZONTAL, VERTICAL]
         .into_iter()
@@ -250,7 +250,7 @@ pub fn with_bars(info: &WindowInfo) -> Rect {
         })
 }
 
-/// Barra del marco que hay en un punto de la pantalla.
+/// Frame bar at a point of the screen.
 pub fn hit_test(info: &WindowInfo, x: i32, y: i32) -> Option<i32> {
     let inside = |which| place(info, which).is_some_and(|area| area.contains(x, y));
     match () {
@@ -312,7 +312,7 @@ fn track_brush() -> u64 {
     graphics::GetSysColorBrush(graphics::BUTTON_FACE)
 }
 
-/// Dibuja las del marco, con un contexto de la ventana entera.
+/// Draws those of the frame, with a context of the whole window.
 pub fn draw_in_frame(window: u64, info: &WindowInfo, context: u64) {
     let places = [HORIZONTAL, VERTICAL].map(|which| place(info, which));
     for (which, area) in (HORIZONTAL..).zip(places) {
@@ -351,9 +351,9 @@ fn redraw(window: u64, which: i32) {
     }
 }
 
-// Ratón.
+// Mouse.
 
-/// Parte de una barra que hay en un punto de la pantalla.
+/// Part of a bar at a point of the screen.
 fn part_at(window: u64, which: i32, x: i32, y: i32) -> Part {
     let Some(area) = info(window).and_then(|info| place(&info, which)) else {
         return Part::None;
@@ -375,7 +375,7 @@ fn set_hot(window: u64, which: i32, part: Part) {
     }
 }
 
-/// El ratón pasa por una zona de la ventana: oscurece la parte de la barra que señala.
+/// The mouse passes over an area of the window: darkens the part of the bar it points at.
 pub fn hover(window: u64, zone: i32, x: i32, y: i32) {
     for (which, own) in [
         (HORIZONTAL, hit::HORIZONTAL_SCROLL),
@@ -392,14 +392,14 @@ pub fn hover(window: u64, zone: i32, x: i32, y: i32) {
     }
 }
 
-/// El ratón se ha ido de la ventana.
+/// The mouse has left the window.
 pub fn leave(window: u64) {
     for which in [HORIZONTAL, VERTICAL, CONTROL] {
         set_hot(window, which, Part::None);
     }
 }
 
-/// Avisa a quien mueve lo que se ve.
+/// Notifies whoever moves what is seen.
 fn notify(window: u64, which: i32, order: u32, position: i32) {
     let message = match is_vertical(window, which) {
         true => wm::VERTICAL_SCROLL,
@@ -413,12 +413,12 @@ fn notify(window: u64, which: i32, order: u32, position: i32) {
     send(target, message, wparam, control);
 }
 
-/// Sigue al ratón desde que se pulsa en una barra hasta que se suelta.
+/// Follows the mouse from the moment it is pressed on a bar until it is released.
 pub fn track(window: u64, which: i32, x: i32, y: i32) {
     const TIMER: u64 = frame::DRAG_TIMER;
     const FIRST_MS: u32 = 250;
     const REPEAT_MS: u32 = 50;
-    /// Lo que se puede apartar el ratón del tirador sin que vuelva a su sitio.
+    /// How far the mouse can stray from the thumb without it going back to its place.
     const REACH: i32 = 8 * SIZE;
     let part = part_at(window, which, x, y);
     let Some(area) = info(window).and_then(|info| place(&info, which)) else {
@@ -497,7 +497,7 @@ pub fn track(window: u64, which: i32, x: i32, y: i32) {
         drag(window, |message| {
             if message.message == wm::TIMER {
                 SetTimer(window, TIMER, REPEAT_MS, 0);
-                // En el carril se para cuando el tirador llega al ratón.
+                // In the track it stops when the thumb reaches the mouse.
                 let state = state();
                 if over && part_at(window, which, state.x, state.y) == part {
                     notify(window, which, order, 0);
@@ -512,13 +512,13 @@ pub fn track(window: u64, which: i32, x: i32, y: i32) {
     }
     press(Part::None);
     notify(window, which, order::END, 0);
-    // Puede haberse soltado en otro sitio.
+    // It may have been released elsewhere.
     let state = state();
     set_hot(window, which, part_at(window, which, state.x, state.y));
     redraw(window, which);
 }
 
-// Funciones de Windows.
+// Windows functions.
 
 pub mod mask {
     pub const RANGE: u32 = 1;
@@ -544,7 +544,7 @@ pub struct ScrollInfo {
     pub tracked: i32,
 }
 
-/// Cambia una barra y, según lo que quede por desplazar, la muestra o la quita.
+/// Changes a bar and, according to what is left to scroll, shows or removes it.
 fn set(window: u64, which: i32, info: &ScrollInfo, repaint: bool) -> i32 {
     let Some((bar, changed)) = with_bar(window, which, |bar| {
         let old = *bar;
@@ -600,7 +600,7 @@ fn get(window: u64, which: i32, info: &mut ScrollInfo) -> bool {
     info.mask & (mask::RANGE | mask::PAGE | mask::POSITION | mask::TRACKED) != 0
 }
 
-/// Pone o quita las barras del marco. Devuelve si había algo que cambiar.
+/// Shows or removes the frame bars. Returns whether there was anything to change.
 fn show(window: u64, which: i32, shown: bool) -> bool {
     let bits = bit_of(which);
     let Some(info) = info(window) else {
@@ -746,9 +746,9 @@ pub extern "system" fn ShowScrollBar(window: u64, which: i32, shown: Bool) -> Bo
     TRUE
 }
 
-/// Habilita o deshabilita las flechas. Devuelve si había algo que cambiar.
+/// Enables or disables the arrows. Returns whether there was anything to change.
 fn enable(window: u64, which: i32, disabled: u32) -> bool {
-    // Se habilitan las dos a la vez, pero se deshabilitan sueltas.
+    // Both are enabled at once, but they are disabled separately.
     let change = |bar: &mut Bar| {
         let new = match disabled & DISABLE_BOTH {
             0 => 0,
@@ -791,8 +791,7 @@ pub struct ScrollBarInfo {
     thumb_top: i32,
     thumb_bottom: i32,
     reserved: i32,
-    /// La barra, la primera flecha, el carril antes, el tirador, el carril después y
-    /// la segunda flecha.
+    /// The bar, the first arrow, the track before, the thumb, the track after and the second arrow.
     states: [u32; 6],
 }
 
@@ -828,7 +827,7 @@ pub unsafe extern "system" fn GetScrollBarInfo(
         true => target.area.height(),
         false => target.area.width(),
     };
-    // El tirador tiene su sitio aunque no se vea por estar deshabilitada.
+    // The thumb has its place even if it is not visible because it is disabled.
     let enabled = Bar { disabled: 0, ..bar };
     let layout = Layout::new(&enabled, length);
     target.line_button = layout.arrow;
@@ -840,7 +839,7 @@ pub unsafe extern "system" fn GetScrollBarInfo(
         _ => 0,
     };
     let state = |part: Part, bit: u32| {
-        // En un extremo no queda carril.
+        // At one end there is no track left.
         let gone = match part {
             _ if bar.is_useless() => false,
             Part::PageBack => bar.position == bar.minimum,
@@ -863,7 +862,7 @@ pub unsafe extern "system" fn GetScrollBarInfo(
     TRUE
 }
 
-// El control.
+// The control.
 
 mod sbm {
     pub const SET_POSITION: u32 = 0xE0;
@@ -888,7 +887,7 @@ fn draw_control(window: u64, context: u64, area: &Rect) {
     let track = controls::back_brush(window, context, wm::CONTROL_COLOR_SCROLL_BAR);
     if is_grip(window) {
         unsafe { graphics::FillRect(context, area, track) };
-        // Seis puntos en la esquina, en triángulo.
+        // Six dots in the corner, in a triangle.
         for row in 0..3 {
             for column in 0..=row {
                 let (x, y) = (area.right - 4 - column * 4, area.bottom - 4 - (2 - row) * 4);
@@ -914,7 +913,7 @@ pub unsafe extern "system" fn procedure(
     const TAB_CODE: u64 = 1; // DLGC_WANTARROWS
     match message {
         wm::CREATE => {
-            // Con SBS_*ALIGN mide lo que una barra normal, pegada a un lado.
+            // With SBS_*ALIGN it measures the same as a normal bar, attached to one side.
             const FIRST_SIDE: u32 = 2;
             const SECOND_SIDE: u32 = 4;
             let create = unsafe { &*(lparam as *const window::CreateStruct) };
@@ -973,7 +972,7 @@ pub unsafe extern "system" fn procedure(
             set_hot(window, CONTROL, Part::None);
             0
         }
-        // Windows no la atiende, pero aquí la rueda va a lo que hay bajo el ratón.
+        // Windows does not handle it, but here the wheel goes to what is under the mouse.
         wm::WHEEL => {
             let order = match high(wparam) {
                 0.. => order::LINE_BACK,

@@ -1,5 +1,4 @@
-//! Abrir programas con `ShellExecute`, como el cuadro de ejecutar de un administrador de
-//! tareas.
+//! Opening programs with `ShellExecute`, like the run dialog of a task manager.
 
 use crate::{CloseHandle, GetLastError, Handle, check, wide};
 use std::ffi::c_void;
@@ -7,7 +6,7 @@ use std::ptr::null;
 use std::{env, fs};
 
 const KEEP_PROCESS: u32 = 0x40;
-/// Sin esto, si no sabe con qué abrir algo, abre un cuadro para preguntarlo.
+/// Without this, if it does not know what to open something with, it opens a dialog to ask.
 const SILENT: u32 = 0x400;
 const FILE_NOT_FOUND: u32 = 2;
 const NO_ASSOCIATION: u32 = 1155;
@@ -64,7 +63,7 @@ unsafe extern "system" {
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
 }
 
-/// Con qué código termina lo que se abre, o el error que da al abrirlo.
+/// The code that what is opened ends with, or the error given when opening it.
 fn open(verb: &str, file: &str, arguments: &str, folder: &str) -> Result<u32, u32> {
     let texts = [verb, file, arguments, folder].map(wide);
     let [verb, file, arguments, folder] = texts.each_ref().map(|text| match text[..] {
@@ -88,7 +87,7 @@ fn open(verb: &str, file: &str, arguments: &str, folder: &str) -> Result<u32, u3
         icon: 0,
         process: 0,
     };
-    // SAFETY: los textos acaban en nulo y duran hasta el final.
+    // SAFETY: the texts end in a null and last until the end.
     unsafe {
         if ShellExecuteExW(&mut information) == 0 {
             return Err(GetLastError());
@@ -101,7 +100,7 @@ fn open(verb: &str, file: &str, arguments: &str, folder: &str) -> Result<u32, u3
     }
 }
 
-/// Hace algo mientras los archivos `.prueba` se abren con un programa.
+/// Does something while `.prueba` files are opened with a program.
 fn with_program<T>(action: impl FnOnce() -> T) -> T {
     const CLASSES: Handle = 0xFFFF_FFFF_8000_0000_u64 as Handle;
     const TEXT: u32 = 1;
@@ -110,7 +109,7 @@ fn with_program<T>(action: impl FnOnce() -> T) -> T {
         (".prueba", "prueba.1"),
         (r"prueba.1\shell\open\command", command),
     ];
-    // SAFETY: los textos acaban en nulo y se dice cuánto ocupan.
+    // SAFETY: the texts end in a null and their size is stated.
     unsafe {
         for (key, text) in values {
             let (key, text) = (wide(key), wide(text));
@@ -151,7 +150,7 @@ pub fn run() {
     let missing = open("", "no-existe", "", "");
     check("abrir lo que no existe", missing == Err(FILE_NOT_FOUND));
     fs::write(folder.join("cosa.prueba"), "").unwrap();
-    // Solo en mi-os: en Windows cambiaría su registro.
+    // Only on mi-os: on Windows it would change its registry.
     if fs::exists(r"C:\Windows\Unix").unwrap() {
         let document = with_program(|| open("", "cosa.prueba", "", place));
         println!("documento: {document:?}");
@@ -166,7 +165,7 @@ pub fn run() {
 
     let old = |file: &str| {
         let (file, arguments) = (wide(file), wide("/c exit"));
-        // SAFETY: los textos acaban en nulo.
+        // SAFETY: the texts end in a null.
         unsafe { ShellExecuteW(0, null(), file.as_ptr(), arguments.as_ptr(), null(), 1) }
     };
     check(

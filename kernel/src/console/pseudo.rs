@@ -1,19 +1,19 @@
-//! Consolas virtuales (`CreatePseudoConsole`): las enseña otro programa, que hace de terminal.
+//! Virtual consoles (`CreatePseudoConsole`): another program shows them, acting as the terminal.
 //!
-//! Lo que un programa escribe se le manda casi tal cual, porque ya entiende las secuencias de
-//! escape. Lo que hace con funciones, como mover el cursor o cambiar celdas, se le cuenta con
-//! secuencias que hacen lo mismo. Las letras no se dibujan aquí.
+//! What a program writes is sent to it almost as is, because it already understands escape
+//! sequences. What it does with functions, such as moving the cursor or changing cells, is reported
+//! with sequences that do the same. The letters are not drawn here.
 
 use super::*;
 use crate::scheduler;
 use core::sync::atomic::{AtomicBool, AtomicUsize};
 
-/// Cómo cree el terminal que está todo, y lo que falta por mandarle.
+/// How the terminal believes everything is, and what is left to send it.
 pub struct Teller {
     pub text: String,
-    /// La secuencia que se está recibiendo.
+    /// The sequence being received.
     sequence: String,
-    /// Dónde tiene el cursor. Puede no saberse.
+    /// Where it has the cursor. It may not be known.
     at: Option<(usize, usize)>,
     style: Style,
     visible: bool,
@@ -36,14 +36,14 @@ impl Teller {
 
     fn go_to(&mut self, at: (usize, usize)) {
         if self.at != Some(at) {
-            // Escribir en memoria no falla.
+            // Writing to memory does not fail.
             let _ = write!(self.text, "\x1B[{};{}H", at.1 + 1, at.0 + 1);
             self.at = Some(at);
         }
     }
 
     fn set_style(&mut self, style: Style) {
-        /// Los ocho colores de la consola, en el orden de los de un terminal.
+        /// The eight console colors, in the order of a terminal's.
         const ORDER: [usize; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
         if self.style == style {
             return;
@@ -67,14 +67,14 @@ impl Teller {
         self.text.push_str(if reversed { ";7m" } else { "m" });
     }
 
-    /// Escribe un carácter donde esté el cursor.
+    /// Writes a character wherever the cursor is.
     fn put(&mut self, c: char) {
         self.text.push(match c {
             '\0'..' ' | '\x7F' => '?',
             c => c,
         });
         self.at = match (self.at, c as u32) {
-            // Los anchos ocupan dos celdas en unos terminales y una en otros.
+            // Wide ones take up two cells in some terminals and one in others.
             (_, 0x1100..0x2000 | 0x2E80..0xE000 | 0xF900.. | 0x300..0x370) => None,
             (at, _) => at.map(|(col, row)| (col + 1, row)),
         };
@@ -90,7 +90,7 @@ impl Screen {
         (self.fg, self.bg, self.reversed)
     }
 
-    /// Deja el terminal como está la pantalla.
+    /// Leaves the terminal like the screen.
     pub fn catch_up(&mut self) {
         let (at, style) = (self.here(), self.own_style());
         let visible = self.cursor_visible;
@@ -109,7 +109,7 @@ impl Screen {
         }
     }
 
-    /// Lo que se acaba de mandar ha dejado el terminal como la pantalla.
+    /// What has just been sent has left the terminal like the screen.
     fn is_told(&mut self) {
         let (at, style, visible) = (self.here(), self.own_style(), self.cursor_visible);
         if let Some(teller) = &mut self.teller {
@@ -117,7 +117,7 @@ impl Screen {
         }
     }
 
-    /// Repite un carácter de una secuencia de escape, que ya se ha interpretado.
+    /// Repeats a character of an escape sequence, which has already been interpreted.
     pub fn tell_escape(&mut self, c: char) {
         let ended = self.escape.state == EscapeState::None;
         let Some(teller) = &mut self.teller else {
@@ -128,7 +128,7 @@ impl Screen {
             return;
         }
         let sequence = core::mem::take(&mut teller.sequence);
-        // Las preguntas ya se han contestado aquí.
+        // The queries have already been answered here.
         let is_question = sequence.starts_with("\x1B[") && matches!(c, 'n' | 'c');
         if !is_question {
             teller.text.push_str(&sequence);
@@ -136,7 +136,7 @@ impl Screen {
         }
     }
 
-    /// Repite un carácter de control de los que mueven el cursor. Se llama después de hacerlo.
+    /// Repeats one of the control characters that move the cursor. It is called after doing it.
     pub fn tell_control(&mut self, text: &str) {
         if let Some(teller) = &mut self.teller {
             teller.text.push_str(text);
@@ -144,8 +144,8 @@ impl Screen {
         }
     }
 
-    /// Repite un carácter que se va a escribir donde está el cursor. `wraps` si antes ha
-    /// saltado de línea por llegar al borde.
+    /// Repeats a character about to be written where the cursor is. `wraps` if it has first wrapped
+    /// to the next line on reaching the edge.
     pub fn tell_char(&mut self, c: char, wraps: bool) {
         let (at, style) = (self.here(), self.own_style());
         let cols = self.cols;
@@ -153,7 +153,7 @@ impl Screen {
             return;
         };
         if wraps {
-            // El terminal salta solo si también ha llegado al borde escribiendo.
+            // The terminal wraps by itself only if it has also reached the edge by writing.
             if teller.at.is_none_or(|(col, _)| col != cols) {
                 teller.text.push_str("\r\n");
             }
@@ -164,7 +164,7 @@ impl Screen {
         teller.put(c);
     }
 
-    /// Cuenta una celda que se ha cambiado sin mover el cursor.
+    /// Reports a cell that has been changed without moving the cursor.
     pub fn tell_cell(&mut self, col: usize, row: usize) {
         let cell = self.cells[row][col];
         if let Some(teller) = &mut self.teller {
@@ -174,7 +174,7 @@ impl Screen {
         }
     }
 
-    /// Lo cuenta todo otra vez.
+    /// Reports everything again.
     pub fn tell_all(&mut self) {
         let Some(teller) = &mut self.teller else {
             return;
@@ -199,14 +199,14 @@ impl Screen {
     }
 }
 
-/// Lo que espera a que se lo lleve quien enseña la consola.
+/// What waits to be taken by whoever shows the console.
 pub struct Outbox {
     bytes: Mutex<Vec<u8>>,
     length: AtomicUsize,
-    /// No admite programas nuevos: acaba cuando salgan los que hay.
+    /// It accepts no new programs: it ends when the existing ones exit.
     closing: AtomicBool,
     ended: AtomicBool,
-    /// El proceso que la enseña.
+    /// The process that shows it.
     host: u64,
 }
 
@@ -230,7 +230,7 @@ impl Outbox {
         scheduler::wake(self.key());
     }
 
-    /// Un programa que escribe más deprisa de lo que se enseña tiene que esperar.
+    /// A program that writes faster than it is shown has to wait.
     pub fn wait_room(&self) {
         const MOST: usize = 128 << 10;
         let is_full =
@@ -255,7 +255,7 @@ impl Outbox {
     }
 }
 
-/// Una consola virtual, para quien la enseña. Al soltarla acaban sus programas.
+/// A virtual console, for whoever shows it. Dropping it ends its programs.
 pub struct Pseudo {
     console: Shared,
     released: AtomicBool,
@@ -280,7 +280,7 @@ impl Pseudo {
         &self.console
     }
 
-    /// Espera a que haya algo para el terminal. Vacío es que ya no habrá más.
+    /// Waits until there is something for the terminal. Empty means there will be no more.
     pub fn read(&self, thread: &process::UserThread, most: usize) -> Result<Vec<u8>, Status> {
         let outbox = self.console.outbox.as_ref().ok_or(Status::NOT_SUPPORTED)?;
         let nothing =
@@ -300,7 +300,7 @@ impl Pseudo {
         Ok(taken)
     }
 
-    /// Acaba con ella. Si se espera, no hasta que salgan todos sus programas.
+    /// Ends it. If waiting, not until all its programs exit.
     pub fn close(&self, wait: bool) {
         if self.released.swap(true, Ordering::AcqRel) {
             return;
@@ -323,7 +323,7 @@ impl Drop for Pseudo {
     }
 }
 
-/// Si ya no va a escribir nadie más, se le dice a quien la enseña.
+/// If nobody else is going to write, whoever shows it is told.
 pub fn end_if_empty(console: &Shared) {
     if let Some(outbox) = &console.outbox
         && outbox.closing.load(Ordering::Acquire)

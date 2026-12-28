@@ -1,5 +1,5 @@
-//! El cuadro de elegir con qué programa se abre un archivo, que en Windows es otro programa
-//! (`OpenWith.exe`). Lo abre `shell32`, que es quien sabe los programas que hay.
+//! The dialog box for choosing which program opens a file, which in Windows is another program
+//! (`OpenWith.exe`). It is opened by `shell32`, which is the one that knows the programs there are.
 
 use crate::dialog::*;
 use crate::native::*;
@@ -19,18 +19,18 @@ unsafe extern "system" {
         small: *mut u64,
         count: u32,
     ) -> u32;
-    /// Solo de mi-os.
+    /// Only in mi-os.
     fn OpenWithProgram(program: *const u16, file: *const u16, open: i32, always: i32) -> i32;
 }
 
 const S_OK: i32 = 0;
 const CANCELLED: i32 = 0x8007_04C7_u32 as i32;
 
-/// Lo que se puede pedir, con los números de `IOpenWithLauncher` y uno más.
+/// What can be requested, with the numbers of `IOpenWithLauncher` and one more.
 mod how {
-    /// Se elige el programa de siempre, y no se abre nada.
+    /// The default program is chosen, and nothing is opened.
     pub const ONLY_DEFAULT: u32 = 4;
-    /// No se ofrece usarlo siempre.
+    /// Using it always is not offered.
     pub const ONCE: u32 = 0x100;
 }
 
@@ -79,12 +79,12 @@ struct Row {
 struct State {
     file: Vec<u16>,
     how: u32,
-    /// Las rutas, en el orden de la lista.
+    /// The paths, in the order of the list.
     programs: Vec<Vec<u16>>,
     images: u64,
 }
 
-/// Espera a que se elija uno y lo abre. Devuelve un `HRESULT`.
+/// Waits for one to be chosen and opens it. Returns an `HRESULT`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ChooseProgram(owner: u64, file: *const u16, how: u32) -> i32 {
     const SIDE: i32 = 32;
@@ -98,12 +98,12 @@ pub unsafe extern "system" fn ChooseProgram(owner: u64, file: *const u16, how: u
         images: unsafe { ImageList_Create(SIDE, SIDE, COLORS | MASK, 8, 8) },
     };
     let result = run(owner, PLAIN, procedure, &raw mut state as u64);
-    // SAFETY: la lista de imágenes es de aquí.
+    // SAFETY: the image list is ours.
     unsafe { ImageList_Destroy(state.images) };
     result as i32
 }
 
-/// Llama a una función de un programa de la lista que da un texto.
+/// Calls a function of a program in the list that gives a text.
 unsafe fn text_from(handler: u64, function: usize) -> Vec<u16> {
     type Get = unsafe extern "system" fn(u64, *mut *mut u16) -> i32;
     let mut text = null_mut();
@@ -125,7 +125,7 @@ fn start(dialog: u64, state: &mut State) {
     const WIDTH: i32 = 372;
     set_text(dialog, &units("Abrir con"));
     let file = ended(&state.file);
-    // SAFETY: el texto acaba en nulo, y lo que devuelven está dentro de él.
+    // SAFETY: the text ends in a null, and what they return is inside it.
     let (name, extension) = unsafe {
         let name = read(PathFindFileNameW(file.as_ptr()) as u64, false);
         (name, read(PathFindExtensionW(file.as_ptr()) as u64, false))
@@ -179,7 +179,7 @@ fn fill(list: u64, state: &mut State, extension: &[u16]) {
     type Next = unsafe extern "system" fn(u64, u32, *mut u64, *mut u32) -> i32;
     const ALL: u32 = 0;
     let (mut handlers, mut handler, mut count) = (0, 0, 0);
-    // SAFETY: los textos acaban en nulo, y cada objeto se suelta al acabar con él.
+    // SAFETY: the texts end in a null, and each object is released when done with it.
     unsafe {
         if SHAssocEnumHandlers(extension.as_ptr(), ALL, &mut handlers) != S_OK {
             return;
@@ -200,7 +200,7 @@ fn add_program(list: u64, state: &mut State, path: Vec<u16>, name: &[u16]) {
     const TEXT_IMAGE: u32 = 1 | 2;
     let (path_text, name) = (ended(&path), ended(name));
     let mut icon = 0;
-    // SAFETY: el texto acaba en nulo, y el icono es de quien lo pide.
+    // SAFETY: the text ends in a null, and the icon belongs to whoever requests it.
     let image = unsafe {
         ExtractIconExW(path_text.as_ptr(), 0, &mut icon, null_mut(), 1);
         let image = match icon {
@@ -232,7 +232,7 @@ fn select(list: u64, at: usize) {
     send(list, list::SHOW, at as u64, 0);
 }
 
-/// Un programa que no está en la lista: se añade, elegido.
+/// A program that is not in the list: it is added, selected.
 fn browse(dialog: u64, state: &mut State) {
     let Some(path) = crate::files::choose_program(dialog) else {
         return;
@@ -256,7 +256,7 @@ fn accept(dialog: u64, state: &State) {
     let box_ = item(dialog, id::ALWAYS);
     let always = only_default || box_ != 0 && is_checked(box_);
     let (program, file) = (ended(program), ended(&state.file));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     let status = unsafe {
         OpenWithProgram(
             program.as_ptr(),
@@ -274,7 +274,7 @@ fn accept(dialog: u64, state: &State) {
 }
 
 fn end(dialog: u64, result: i32) {
-    // SAFETY: es un diálogo de este hilo.
+    // SAFETY: it is a dialog of this thread.
     unsafe { EndDialog(dialog, result as i64) };
 }
 
@@ -285,7 +285,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
         if let Some(state) = state::<State>(dialog) {
             start(dialog, state);
         }
-        // El foco ya está puesto.
+        // The focus is already set.
         return 0;
     }
     let Some(state) = state::<State>(dialog) else {
@@ -299,7 +299,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
             _ => return 0,
         },
         wm::NOTIFY => {
-            // SAFETY: es la cabecera de todos los avisos.
+            // SAFETY: it is the header of all notifications.
             let notice = unsafe { *(l as *const Notice) };
             if notice.id != id::LIST || notice.code != DOUBLE_CLICK {
                 return 0;

@@ -1,5 +1,5 @@
-//! Los efectos como objetos (`ID2D1Effect`): lo que se puede cambiar de cada uno
-//! (`ID2D1Properties`) y lo que le entra. Qué hace cada uno está en `effects`.
+//! Effects as objects (`ID2D1Effect`): what can be changed in each one (`ID2D1Properties`) and its
+//! inputs. What each one does is in `effects`.
 
 use crate::effects::{self, Call, Description, Property, Start};
 use crate::error::{INVALID_PROPERTY, NO_SUBPROPERTIES, NOT_REGISTERED};
@@ -36,7 +36,7 @@ pub mod kind {
     pub const COLORS: u32 = 18;
 }
 
-/// Lo que vale una propiedad.
+/// The value of a property.
 #[derive(Clone)]
 pub enum Value {
     Bytes(Vec<u8>),
@@ -58,7 +58,7 @@ impl Value {
 struct State {
     values: Vec<Value>,
     inputs: Vec<Owned>,
-    /// Si se guarda lo que sale, y con cuánta precisión: solo se recuerda.
+    /// Whether the output is kept, and with how much precision: it is only remembered.
     hints: [u32; 2],
 }
 
@@ -92,7 +92,7 @@ static TABLE: Table<19> = Table([
     output as *const (),
 ]);
 
-/// Lo que sale de un efecto, que es una imagen.
+/// The output of an effect, which is an image.
 type Output = Object<Owned>;
 
 static OUTPUT_TABLE: Table<4> = Table([
@@ -102,7 +102,7 @@ static OUTPUT_TABLE: Table<4> = Table([
     output_factory as *const (),
 ]);
 
-/// Crea un efecto. Es la función del contexto.
+/// Creates an effect. It is the context's function.
 pub unsafe extern "system" fn create(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
         let Some(what) = effects::find(crate::object::guid(id)) else {
@@ -123,7 +123,7 @@ pub unsafe extern "system" fn create(this: u64, id: *const u8, target: *mut u64)
     S_OK
 }
 
-/// El efecto del que sale una imagen.
+/// The effect an image comes from.
 pub unsafe fn of_output<'a>(object: u64) -> Option<&'a Data> {
     unsafe {
         let own = Output::is(object, &OUTPUT_TABLE);
@@ -134,7 +134,7 @@ pub unsafe fn of_output<'a>(object: u64) -> Option<&'a Data> {
 impl Data {
     fn with<T>(&self, scene: &Scene, make: impl FnOnce(&Call) -> Result<T, i32>) -> Result<T, i32> {
         let scene = scene.deeper()?;
-        // Las copias dejan libre el cerrojo: lo que entra puede ser otro efecto.
+        // The copies leave the lock free: the input can be another effect.
         let (values, inputs) = {
             let state = self.state.lock();
             (state.values.clone(), state.inputs.clone())
@@ -160,7 +160,7 @@ impl Data {
 
     pub fn render(&self, cells: Cells, scene: &Scene) -> Result<Picture, i32> {
         self.with(scene, |call| {
-            // Fuera de lo que ocupa no hay nada que calcular.
+            // Outside what it takes up there is nothing to compute.
             let plan = call.plan()?;
             let inside = image::outer(&plan.bounds).within(&cells);
             let made = match inside.is_empty() {
@@ -175,7 +175,7 @@ impl Data {
     }
 }
 
-/// Lo que ocupa lo que entra por un sitio.
+/// What one input takes up.
 pub unsafe fn input_bounds(effect: u64, index: u32, scene: &Scene) -> Result<Rect, i32> {
     unsafe {
         if !Effect::is(effect, &TABLE) {
@@ -208,17 +208,17 @@ unsafe extern "system" fn output(this: u64, target: *mut u64) {
     unsafe { *target = Output::create(&OUTPUT_TABLE, Owned::new(this)) }
 }
 
-// --- Lo que entra ---
+// --- The inputs ---
 
 unsafe fn state<'a>(this: u64) -> comun::user::Guard<'a, State> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { &Effect::at(this).data }.state.lock()
 }
 
 unsafe extern "system" fn set_input(this: u64, index: u32, image: u64, _invalidate: i32) {
     unsafe {
         let image = image::kept(image).unwrap_or(Owned(0));
-        // La de antes se suelta ya fuera del cerrojo.
+        // The previous one is released once outside the lock.
         let _before = state(this)
             .inputs
             .get_mut(index as usize)
@@ -227,7 +227,7 @@ unsafe extern "system" fn set_input(this: u64, index: u32, image: u64, _invalida
 }
 
 unsafe extern "system" fn set_input_count(this: u64, count: u32) -> i32 {
-    /// Más no tiene sentido.
+    /// More makes no sense.
     const MOST: u32 = 4096;
     unsafe {
         let what = Effect::at(this).data.what;
@@ -253,9 +253,9 @@ unsafe extern "system" fn input_count(this: u64) -> u32 {
     unsafe { state(this) }.inputs.len() as u32
 }
 
-// --- Las propiedades ---
+// --- The properties ---
 
-/// Las que tienen todos.
+/// The ones they all have.
 const SYSTEM: u32 = 0x8000_0000;
 const COMMON: [(&str, u32); 10] = [
     ("CLSID", kind::ID),
@@ -271,7 +271,7 @@ const COMMON: [(&str, u32); 10] = [
 ];
 const FIRST_HINT: u32 = SYSTEM + 6;
 
-/// El nombre y el tipo de una.
+/// The name and the type of one.
 fn known(what: &Description, index: u32) -> Option<(&'static str, u32)> {
     match index.checked_sub(SYSTEM) {
         Some(index) => COMMON.get(index as usize).copied(),
@@ -279,14 +279,14 @@ fn known(what: &Description, index: u32) -> Option<(&'static str, u32)> {
     }
 }
 
-/// Lo que vale una propiedad, como la quiere el programa.
+/// The value of a property, the way the program wants it.
 fn read(this: &Data, index: u32) -> Option<Vec<u8>> {
     let number = |value: u32| value.to_le_bytes().to_vec();
     let text = |text: &str| {
         let units = text.encode_utf16().chain([0]);
         units.flat_map(u16::to_le_bytes).collect::<Vec<u8>>()
     };
-    // Lo que cuenta el histograma se calcula al pedirlo.
+    // What the histogram counts is computed on request.
     if this.what.name == "Histogram" && index == 2 {
         let all = this.with(&Scene::new([1.0; 2]), effects::histogram_of);
         let all = all.unwrap_or_default();
@@ -297,9 +297,9 @@ fn read(this: &Data, index: u32) -> Option<Vec<u8>> {
         None => match state.values.get(index as usize)? {
             Value::Bytes(bytes) => bytes.clone(),
             Value::Object(object) => {
-                // Se da con otra referencia.
+                // It is given with another reference.
                 let mut given = 0;
-                // SAFETY: es un objeto vivo, o ninguno.
+                // SAFETY: it is a live object, or none.
                 unsafe { give(object, &mut given) };
                 given.to_le_bytes().to_vec()
             }
@@ -319,7 +319,7 @@ fn read(this: &Data, index: u32) -> Option<Vec<u8>> {
 }
 
 unsafe fn what(this: u64) -> &'static Description {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { Effect::at(this).data.what }
 }
 
@@ -416,7 +416,7 @@ unsafe extern "system" fn set(this: u64, index: u32, kind: u32, data: *const u8,
             }
             _ => Value::Bytes(bytes.to_vec()),
         };
-        // El de antes se suelta ya fuera del cerrojo.
+        // The previous one is released once outside the lock.
         let _before = core::mem::replace(&mut state(this).values[index as usize], value);
     }
     S_OK
@@ -461,7 +461,7 @@ unsafe extern "system" fn size(this: u64, index: u32) -> u32 {
     }
 }
 
-/// Los nombres de lo que se puede elegir y los límites no se dan.
+/// The names of what can be chosen and the limits are not given.
 unsafe extern "system" fn subproperties(this: u64, index: u32, target: *mut u64) -> i32 {
     unsafe {
         let is_known = known(what(this), index).is_some();
@@ -476,7 +476,7 @@ unsafe extern "system" fn subproperties(this: u64, index: u32, target: *mut u64)
     }
 }
 
-// --- Lo que sabe la fábrica ---
+// --- What the factory knows ---
 
 /// `GetRegisteredEffects`.
 pub unsafe extern "system" fn registered(
@@ -486,7 +486,7 @@ pub unsafe extern "system" fn registered(
     returned: *mut u32,
     all: *mut u32,
 ) -> i32 {
-    /// `HRESULT` de `ERROR_INSUFFICIENT_BUFFER`.
+    /// `HRESULT` of `ERROR_INSUFFICIENT_BUFFER`.
     const TOO_SMALL: i32 = 0x8007_007A_u32 as i32;
     unsafe {
         let own = effects::ALL;
@@ -510,7 +510,7 @@ pub unsafe extern "system" fn registered(
     S_OK
 }
 
-/// `GetEffectProperties`: las de uno, sin crearlo para usarlo.
+/// `GetEffectProperties`: those of one, without creating it for use.
 pub unsafe extern "system" fn properties(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
         let Some(what) = effects::find(crate::object::guid(id)) else {

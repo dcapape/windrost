@@ -10,7 +10,7 @@ use core::ptr;
 
 pub fn teb() -> *mut Teb {
     let teb;
-    // SAFETY: GS apunta siempre al bloque de entorno, que empieza con su dirección.
+    // SAFETY: GS always points to the environment block, which starts with its address.
     unsafe { asm!("mov {}, gs:[0x30]", out(reg) teb, options(nostack, readonly)) };
     teb
 }
@@ -30,7 +30,7 @@ pub unsafe extern "system" fn CreateThread(
     unsafe { CreateRemoteThreadEx(process, security, stack_size, start, argument, flags, 0, id) }
 }
 
-/// El núcleo solo admite el proceso actual. Los atributos adicionales no se usan.
+/// The kernel only accepts the current process. The additional attributes are not used.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRemoteThreadEx(
     process: u64,
@@ -54,7 +54,7 @@ pub unsafe extern "system" fn CreateRemoteThreadEx(
         security_descriptor: 0,
         security_quality_of_service: 0,
     };
-    // Siempre se crea parado, para saber su número antes de que pueda terminar.
+    // It is always created suspended, to know its number before it can finish.
     let (mut thread, stack) = (0, stack_size as u64);
     let status = unsafe {
         NtCreateThreadEx(
@@ -83,7 +83,7 @@ pub unsafe extern "system" fn CreateRemoteThreadEx(
     thread
 }
 
-/// Sin atributos adicionales es la misma.
+/// Without additional attributes it is the same one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRemoteThread(
     process: u64,
@@ -99,7 +99,7 @@ pub unsafe extern "system" fn CreateRemoteThread(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitThread(code: u32) -> ! {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlExitUserThread(code) }
 }
 
@@ -110,26 +110,26 @@ pub unsafe extern "system" fn FreeLibraryAndExitThread(_module: u64, code: u32) 
 
 #[unsafe(no_mangle)]
 pub extern "system" fn TerminateThread(thread: u64, code: u32) -> Bool {
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     check(unsafe { NtTerminateThread(thread, code) })
 }
 
-/// Devuelve cuántas veces estaba parado, o `u32::MAX` si falla.
+/// Returns how many times it was suspended, or `u32::MAX` on failure.
 #[unsafe(no_mangle)]
 pub extern "system" fn ResumeThread(thread: u64) -> u32 {
     let mut before = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     if check(unsafe { NtResumeThread(thread, &mut before) }) == FALSE {
         return u32::MAX;
     }
     before
 }
 
-/// Como `ResumeThread`, al revés.
+/// Like `ResumeThread`, the other way round.
 #[unsafe(no_mangle)]
 pub extern "system" fn SuspendThread(thread: u64) -> u32 {
     let mut before = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     if check(unsafe { NtSuspendThread(thread, &mut before) }) == FALSE {
         return u32::MAX;
     }
@@ -141,13 +141,13 @@ pub extern "system" fn OpenThread(access: u32, inherit: Bool, id: u32) -> u64 {
     crate::processes::open_thread(access, inherit, id).unwrap_or_else(|error| check(error) as u64)
 }
 
-/// Da siempre todos los registros, aunque se pidan menos.
+/// Always gives all the registers, even if fewer are requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetThreadContext(thread: u64, context: *mut Context) -> Bool {
     check(unsafe { NtGetContextThread(thread, context) })
 }
 
-/// Cambiar los registros de otro hilo no se puede.
+/// Changing the registers of another thread is not possible.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadContext(_thread: u64, _context: *const Context) -> Bool {
     check(Status::NOT_SUPPORTED)
@@ -157,7 +157,7 @@ pub fn information(thread: u64) -> Result<ThreadBasicInformation, Status> {
     let mut information = ThreadBasicInformation::default();
     let size = size_of::<ThreadBasicInformation>() as u32;
     let buffer = (&raw mut information).cast();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtQueryInformationThread(thread, 0, buffer, size, ptr::null_mut()) }.ok()?;
     Ok(information)
 }
@@ -191,13 +191,13 @@ pub extern "system" fn GetCurrentThread() -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetCurrentThreadId() -> u32 {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { (*teb()).thread_id as u32 }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SwitchToThread() -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { NtYieldExecution() };
     TRUE
 }
@@ -213,7 +213,7 @@ pub extern "system" fn SleepEx(ms: u32, alertable: Bool) -> u32 {
         interval
     };
     loop {
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         if unsafe { NtDelayExecution(alertable as u8, interval) } == Status::USER_APC {
             return Status::USER_APC.0;
         }
@@ -228,8 +228,8 @@ pub extern "system" fn Sleep(ms: u32) {
     SleepEx(ms, FALSE);
 }
 
-/// `THREAD_PRIORITY_TIME_CRITICAL` y `THREAD_PRIORITY_IDLE`, que el núcleo cuenta de otra
-/// manera.
+/// `THREAD_PRIORITY_TIME_CRITICAL` and `THREAD_PRIORITY_IDLE`, which the kernel counts in another
+/// way.
 const EXTREMES: [(i32, i32); 2] = [
     (15, nt::thread::HIGHEST_PRIORITY),
     (-15, nt::thread::LOWEST_PRIORITY),
@@ -237,8 +237,8 @@ const EXTREMES: [(i32, i32); 2] = [
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadPriority(thread: u64, priority: i32) -> Bool {
-    /// `THREAD_MODE_BACKGROUND_BEGIN` y `END`: cambian también el orden en el disco, que
-    /// aquí es el de llegada.
+    /// `THREAD_MODE_BACKGROUND_BEGIN` and `END`: they also change the order on the disk, which here
+    /// is that of arrival.
     const BACKGROUND: [i32; 2] = [0x1_0000, 0x2_0000];
     const SIZE: u32 = size_of::<i32>() as u32;
     if BACKGROUND.contains(&priority) {
@@ -250,7 +250,7 @@ pub extern "system" fn SetThreadPriority(thread: u64, priority: i32) -> Bool {
         return fail(error::INVALID_PARAMETER);
     }
     let class = nt::thread::BASE_PRIORITY;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     check(unsafe { NtSetInformationThread(thread, class, (&raw const asked).cast(), SIZE) })
 }
 
@@ -280,14 +280,14 @@ pub extern "system" fn SetThreadInformation(_thread: u64, _: u32, _: u64, _size:
     TRUE
 }
 
-/// Devuelve los que tenía antes, o cero si falla.
+/// Returns the ones it had before, or zero on failure.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadAffinityMask(thread: u64, mask: u64) -> u64 {
     const SIZE: u32 = size_of::<u64>() as u32;
     let before = information(thread).map(|found| found.affinity);
     let result = before.and_then(|before| {
         let class = comun::nt::thread::AFFINITY;
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         unsafe { NtSetInformationThread(thread, class, (&raw const mask).cast(), SIZE) }.ok()?;
         Ok(before)
     });
@@ -299,7 +299,7 @@ pub extern "system" fn SetThreadAffinityMask(thread: u64, mask: u64) -> u64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetThreadStackGuarantee(size: *mut u32) -> Bool {
-    // El núcleo siempre aparta 28 KiB para atender un desbordamiento.
+    // The kernel always sets aside 28 KiB to handle an overflow.
     unsafe { *size = 0 };
     TRUE
 }
@@ -311,7 +311,7 @@ pub unsafe extern "system" fn GetCurrentThreadStackLimits(low: *mut u64, high: *
 
 #[unsafe(no_mangle)]
 pub extern "system" fn TlsAlloc() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let index = unsafe { RtlTlsAlloc() };
     if index == u32::MAX {
         fail(error::NOT_ENOUGH_MEMORY);
@@ -321,7 +321,7 @@ pub extern "system" fn TlsAlloc() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn TlsFree(index: u32) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     match unsafe { RtlTlsFree(index) } {
         0 => fail(error::INVALID_PARAMETER),
         _ => TRUE,
@@ -330,18 +330,18 @@ pub extern "system" fn TlsFree(index: u32) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn TlsSetValue(index: u32, value: u64) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     match unsafe { RtlTlsSetValue(index, value) } {
         0 => fail(error::INVALID_PARAMETER),
         _ => TRUE,
     }
 }
 
-/// Un éxito borra el error anterior, para distinguirlo de un valor nulo.
+/// A success clears the previous error, to tell it apart from a null value.
 #[unsafe(no_mangle)]
 pub extern "system" fn TlsGetValue(index: u32) -> u64 {
     let mut value = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let found = unsafe { RtlTlsGetValue(index, &mut value) } != 0;
     SetLastError(if found { 0 } else { error::INVALID_PARAMETER });
     value
@@ -350,27 +350,27 @@ pub extern "system" fn TlsGetValue(index: u32) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "system" fn FlsAlloc(callback: u64) -> u32 {
     let mut index = u32::MAX;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     check(unsafe { RtlFlsAlloc(callback, &mut index) });
     index
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FlsFree(index: u32) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     check(unsafe { RtlFlsFree(index) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FlsSetValue(index: u32, value: u64) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     check(unsafe { RtlFlsSetValue(index, value) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FlsGetValue(index: u32) -> u64 {
     let mut value = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let status = unsafe { RtlFlsGetValue(index, &mut value) };
     if status.is_success() {
         SetLastError(0);
@@ -388,7 +388,7 @@ pub struct GroupAffinity {
     reserved: [u16; 3],
 }
 
-/// Todos los procesadores son del mismo grupo.
+/// All processors are in the same group.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetThreadGroupAffinity(
     thread: u64,
@@ -404,7 +404,7 @@ pub unsafe extern "system" fn GetThreadGroupAffinity(
                 group: 0,
                 reserved: [0; 3],
             };
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { found.write(affinity) };
             TRUE
         }

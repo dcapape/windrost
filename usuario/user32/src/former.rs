@@ -1,18 +1,18 @@
-//! Funciones para programas antiguos, y otras que solo juntan lo que ya dicen las demás.
+//! Functions for old programs, and others that only combine what the rest already say.
 
 use crate::class::GetClassLongPtrW;
 use crate::input::VkKeyScanW;
 use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
 
-/// Las dos páginas de códigos son UTF-8, así que no hay nada que convertir.
+/// Both code pages are UTF-8, so there is nothing to convert.
 unsafe fn copy_text(source: *const u8, target: *mut u8) -> Bool {
     if source.is_null() || target.is_null() {
         return FALSE;
     }
     unsafe {
         let text = core::ffi::CStr::from_ptr(source.cast()).to_bytes_with_nul();
-        // Pueden ser el mismo sitio.
+        // They may be the same place.
         target.copy_from(text.as_ptr(), text.len());
     }
     TRUE
@@ -50,7 +50,7 @@ pub unsafe extern "system" fn CharToOemBuffA(
     unsafe { OemToCharBuffA(source, target, count) }
 }
 
-/// En el sitio cabe un byte por carácter, y en UTF-8 solo son así los de ASCII.
+/// The destination has room for one byte per character, and in UTF-8 only ASCII ones are like that.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CharToOemBuffW(
     source: *const u16,
@@ -61,7 +61,7 @@ pub unsafe extern "system" fn CharToOemBuffW(
         return FALSE;
     }
     for at in 0..count as usize {
-        // SAFETY: lo garantiza quien llama. Pueden ser el mismo sitio: se lee antes.
+        // SAFETY: the caller guarantees it. They may be the same place: it is read first.
         unsafe {
             let unit = source.add(at).read();
             *target.add(at) = if unit < 0x80 { unit as u8 } else { b'?' };
@@ -70,7 +70,7 @@ pub unsafe extern "system" fn CharToOemBuffW(
     TRUE
 }
 
-/// Solo hay una distribución de teclado.
+/// There is only one keyboard layout.
 #[unsafe(no_mangle)]
 pub extern "system" fn VkKeyScanExW(unit: u16, _layout: u64) -> i16 {
     VkKeyScanW(unit)
@@ -104,9 +104,9 @@ pub unsafe extern "system" fn GetWindowInfo(window: u64, target: *mut WindowInfo
         return FALSE;
     }
     let border = (found.client.left - found.frame.left).max(0) as u32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let target = unsafe { &mut *target };
-    // El tamaño se queda como estaba.
+    // The size stays as it was.
     *target = WindowInformation {
         size: target.size,
         frame: found.frame,

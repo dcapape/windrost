@@ -1,6 +1,6 @@
-//! Las imágenes (`ID2D1Bitmap`): siempre en la memoria, de 32 bits y con el color ya
-//! multiplicado por la opacidad. `tiny-skia` pone el rojo delante, y Windows el azul: aquí
-//! todo lo que se le da va con los dos cambiados, y así sale como lo quiere GDI.
+//! Bitmaps (`ID2D1Bitmap`): always in memory, 32-bit and with the color already multiplied by the
+//! opacity. `tiny-skia` puts red first, and Windows blue: here everything it is given has the two
+//! swapped, and so it comes out the way GDI wants it.
 
 use crate::error::{INVALID_CALL, TOO_BIG, UNSUPPORTED, WRONG_STATE};
 use crate::object::{Object, Table, method, query};
@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use tiny_skia::Pixmap;
 
-/// Una imagen puede ser a la vez de un `ID2D1Bitmap` y de donde se dibuja.
+/// An image can belong at once to an `ID2D1Bitmap` and to the place being drawn on.
 pub type Surface = Arc<Lock<Pixmap>>;
 
 /// `D2D1_BITMAP_PROPERTIES`.
@@ -43,14 +43,14 @@ impl From<Properties> for Whole {
     }
 }
 
-/// `D2D1_BITMAP_OPTIONS`: se puede dibujar en ella, no se puede dibujar con ella, se puede
-/// leer desde el programa y vale para GDI.
+/// `D2D1_BITMAP_OPTIONS`: it can be drawn on, it cannot be drawn with, it can be read from the
+/// program and it works for GDI.
 pub const TARGET: u32 = 1;
 pub const CANNOT_DRAW: u32 = 2;
 const CPU_READ: u32 = 4;
 pub const FOR_GDI: u32 = 8;
 
-/// No todas van con todas.
+/// Not all of them go with all the others.
 fn is_possible(options: u32) -> bool {
     const ALL: [u32; 6] = [
         0,
@@ -70,23 +70,23 @@ pub struct Data {
     pub format: Format,
     pub dpi: [f32; 2],
     pub options: u32,
-    /// Su `ID2D1ColorContext`, que se guarda y nada más.
+    /// Its `ID2D1ColorContext`, which is kept and nothing more.
     color: Owned,
-    /// Los píxeles que está leyendo el programa.
+    /// The pixels the program is reading.
     mapped: Lock<Option<Vec<u8>>>,
-    /// Si son los de una superficie de Direct3D.
+    /// If they are those of a Direct3D surface.
     outside: Option<Texture>,
 }
 
 impl Data {
-    /// Trae lo que haya en su superficie.
+    /// Brings what is on its surface.
     pub fn refresh(&self) {
         if let Some(outside) = &self.outside {
             outside.pull(&mut self.pixels.lock(), self.format);
         }
     }
 
-    /// Lleva a su superficie lo que se ha dibujado.
+    /// Takes what has been drawn to its surface.
     pub fn send(&self) {
         if let Some(outside) = &self.outside {
             outside.push(&self.pixels.lock(), self.format);
@@ -96,7 +96,7 @@ impl Data {
 
 pub type Bitmap = Object<Data>;
 
-/// Lo mayor de cada lado.
+/// The maximum for each side.
 pub const MOST: u32 = 16384;
 
 static TABLE: Table<16> = Table([
@@ -119,9 +119,9 @@ static TABLE: Table<16> = Table([
     unmap as *const (),
 ]);
 
-/// ¿Es una de las nuestras?
+/// Is it one of ours?
 pub unsafe fn is_one(image: u64) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { Bitmap::is(image, &TABLE) }
 }
 
@@ -134,7 +134,7 @@ pub fn whole(size: Pixels) -> Area {
     }
 }
 
-/// Los píxeles de una imagen vacía. Con algún lado a cero, uno que no se ve.
+/// The pixels of an empty image. With some side at zero, one that is not seen.
 pub fn empty(size: Pixels) -> Result<Surface, i32> {
     if size.width > MOST || size.height > MOST {
         return Err(TOO_BIG);
@@ -143,7 +143,7 @@ pub fn empty(size: Pixels) -> Result<Surface, i32> {
     Ok(Arc::new(Lock::new(pixmap)))
 }
 
-/// ¿Se admite ese formato? Lo que no se dice es lo corriente.
+/// Is that format supported? What is not stated is the usual.
 pub fn is_known(format: Format) -> bool {
     let kinds = [Format::RGBA, Format::BGRA, Format::ALPHA_ONLY];
     kinds.contains(&format.kind) && format.alpha != Format::STRAIGHT && format.alpha <= 3
@@ -151,7 +151,7 @@ pub fn is_known(format: Format) -> bool {
 
 pub fn wrap(factory: &Owned, pixels: Surface, size: Pixels, format: Format, dpi: [f32; 2]) -> u64 {
     let given = Whole::from(Properties { format, dpi });
-    // SAFETY: no lleva ningún objeto.
+    // SAFETY: it carries no object.
     unsafe { made(factory, pixels, size, &given, None) }
 }
 
@@ -174,7 +174,7 @@ unsafe fn made(
                 .dpi
                 .map(|dpi| if dpi == 0.0 { 96.0 } else { dpi }),
             options: given.options,
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             color: unsafe { Owned::new(given.color) },
             mapped: Lock::new(None),
             outside,
@@ -182,14 +182,14 @@ unsafe fn made(
     )
 }
 
-/// La imagen de una superficie de Direct3D. Lo que no se diga es lo que tenga.
+/// The bitmap of a Direct3D surface. What is not stated is whatever it has.
 pub unsafe fn from_surface(
     factory: &Owned,
     surface: u64,
     given: Option<&Whole>,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(texture) = (unsafe { Texture::new(surface) }) else {
         return E_INVALIDARG;
     };
@@ -214,7 +214,7 @@ pub unsafe fn from_surface(
     let size = texture.size();
     match empty(size) {
         Ok(pixels) => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *target = made(factory, pixels, size, &own, Some(texture)) };
             S_OK
         }
@@ -222,7 +222,7 @@ pub unsafe fn from_surface(
     }
 }
 
-/// Una imagen nueva, con sus píxeles o vacía.
+/// A new bitmap, with its pixels or empty.
 pub unsafe fn create(
     factory: &Owned,
     size: Pixels,
@@ -243,7 +243,7 @@ pub unsafe fn create(
         Err(TOO_BIG) => return E_INVALIDARG,
         Err(status) => return status,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !data.is_null() {
             let whole = whole(size);
@@ -254,7 +254,7 @@ pub unsafe fn create(
     S_OK
 }
 
-/// Los píxeles como los quiere el programa, y lo que ocupa cada fila.
+/// The pixels the way the program wants them, and what each row takes up.
 pub fn stored(pixmap: &Pixmap, size: Pixels, format: Format) -> (Vec<u8>, u32) {
     let pitch = size.width as usize * formats::size_of(format.kind).unwrap_or(4);
     let mut data = alloc::vec![0; pitch * size.height as usize];
@@ -267,7 +267,7 @@ pub fn stored(pixmap: &Pixmap, size: Pixels, format: Format) -> (Vec<u8>, u32) {
     (data, pitch as u32)
 }
 
-/// Copia unos píxeles del programa.
+/// Copies some pixels from the program.
 pub unsafe fn load(
     pixmap: &mut Pixmap,
     area: &Area,
@@ -281,13 +281,13 @@ pub unsafe fn load(
         let start = (area.top as usize + y) * row + area.left as usize * 4;
         let target = &mut pixmap.data_mut()[start..start + width * 4];
         let each = formats::size_of(format.kind).unwrap_or(4);
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let source = unsafe { core::slice::from_raw_parts(data.add(y * pitch), width * each) };
         formats::load(format, source, target);
     }
 }
 
-/// Copia un trozo de otra imagen. Lo que no cabe es un error.
+/// Copies a piece of another bitmap. What does not fit is an error.
 fn copy(
     this: &Data,
     place: Option<Pixels>,
@@ -307,7 +307,7 @@ fn copy(
         return E_INVALIDARG;
     }
     let width = (area.right - area.left) as usize * 4;
-    // Se sacan antes: las dos pueden ser la misma.
+    // They are taken out first: both can be the same one.
     let mut rows = Vec::new();
     {
         let source = source.lock();
@@ -337,7 +337,7 @@ unsafe extern "system" fn factory(this: u64, target: *mut u64) {
     unsafe { give(&Bitmap::at(this).data.factory, target) }
 }
 
-/// Lo que mide en píxeles, en las unidades del programa.
+/// What it measures in pixels, in the program's units.
 pub fn in_units(size: Pixels, dpi: [f32; 2]) -> Size {
     Size {
         width: size.width as f32 * 96.0 / dpi[0],
@@ -489,7 +489,7 @@ unsafe extern "system" fn unmap(this: u64) -> i32 {
     }
 }
 
-/// Los píxeles de un `IWICBitmapSource`, que sabe copiarlos.
+/// The pixels of an `IWICBitmapSource`, which knows how to copy them.
 pub unsafe fn from_wic(
     factory: &Owned,
     source: u64,
@@ -537,10 +537,10 @@ pub unsafe fn from_wic(
     }
 }
 
-/// Los formatos de WIC que valen, que solo cambian en el último número.
+/// The WIC formats that are valid, which only change in the last number.
 pub fn wic_format(id: &[u8; 16]) -> Option<Format> {
     const START: u128 = 0x6FDDC324_4E03_4BFE_B185_3D77768DC900;
-    // SAFETY: son 16 bytes.
+    // SAFETY: it is 16 bytes.
     let id = unsafe { crate::object::guid(id.as_ptr()) };
     let (kind, alpha) = match id.checked_sub(START)? {
         0x08 => (Format::ALPHA_ONLY, Format::PREMULTIPLIED),

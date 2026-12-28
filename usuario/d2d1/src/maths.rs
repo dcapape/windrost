@@ -1,5 +1,5 @@
-//! Las cuentas con matrices y colores, y los números de todas las funciones: los programas
-//! las piden por ellos.
+//! The calculations with matrices and colors, and the numbers of all the functions: programs ask
+//! for them by number.
 
 use crate::device::{create_context, create_device};
 use crate::factory::create_factory;
@@ -20,11 +20,11 @@ comun::numbered! {
     D2D1ComputeMaximumScaleFactor: maximum_scale = 12;
 }
 
-/// En grados y en el sentido del reloj.
+/// In degrees and clockwise.
 unsafe extern "system" fn rotation(angle: f32, center: Point, target: *mut Matrix) {
     let (sine, cosine) = libm::sincosf(angle.to_radians());
     let Point { x, y } = center;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = [
             cosine,
@@ -39,7 +39,7 @@ unsafe extern "system" fn rotation(angle: f32, center: Point, target: *mut Matri
 
 unsafe extern "system" fn skew(across: f32, down: f32, center: Point, target: *mut Matrix) {
     let [across, down] = [across, down].map(|angle| libm::tanf(angle.to_radians()));
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = [1.0, down, across, 1.0, -center.y * across, -center.x * down] };
 }
 
@@ -48,13 +48,13 @@ pub fn determinant(matrix: &Matrix) -> f32 {
 }
 
 unsafe extern "system" fn is_invertible(matrix: *const Matrix) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let value = determinant(unsafe { &*matrix });
     (value != 0.0 && value.is_finite()) as i32
 }
 
 unsafe extern "system" fn invert(matrix: *mut Matrix) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let matrix = unsafe { &mut *matrix };
     let value = determinant(matrix);
     if value == 0.0 || !value.is_finite() {
@@ -65,7 +65,7 @@ unsafe extern "system" fn invert(matrix: *mut Matrix) -> i32 {
     1
 }
 
-/// La luz que da un color corriente, y al revés.
+/// The light given by an ordinary color, and the other way round.
 pub fn to_light(value: f32) -> f32 {
     match value <= 0.04045 {
         true => value / 12.92,
@@ -80,7 +80,7 @@ pub fn from_light(value: f32) -> f32 {
     }
 }
 
-/// De los colores corrientes (sRGB) a los proporcionales a la luz (scRGB), o al revés.
+/// From ordinary colors (sRGB) to those proportional to light (scRGB), or the other way round.
 unsafe extern "system" fn convert_color(
     target: *mut [f32; 4],
     from: u32,
@@ -89,7 +89,7 @@ unsafe extern "system" fn convert_color(
 ) -> *mut [f32; 4] {
     const PLAIN: u32 = 1;
     const LINEAR: u32 = 2;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let [red, green, blue, alpha] = *color;
         let convert = |value: f32| match (from, to) {
@@ -103,7 +103,7 @@ unsafe extern "system" fn convert_color(
 }
 
 unsafe extern "system" fn sine_cosine(angle: f32, sine: *mut f32, cosine: *mut f32) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*sine, *cosine) = libm::sincosf(angle) };
 }
 
@@ -115,17 +115,17 @@ extern "system" fn length(x: f32, y: f32, z: f32) -> f32 {
     libm::sqrtf(x * x + y * y + z * z)
 }
 
-/// Lo que más agranda la matriz, en la dirección en que más lo haga.
+/// The most the matrix enlarges, in the direction in which it does so the most.
 unsafe extern "system" fn maximum_scale(matrix: *const Matrix) -> f32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let [a, b, c, d, ..] = unsafe { *matrix };
     let half = (a * a + b * b + c * c + d * d) / 2.0;
     let area = a * d - b * c;
     libm::sqrtf(half + libm::sqrtf((half * half - area * area).max(0.0)))
 }
 
-/// Los cuatro puntos de dentro de un trozo de malla, que salen de los doce del borde: los que
-/// hacen que quede como uno de Coons. Van por filas: `[fila][columna]`.
+/// The four inside points of a mesh patch, which come from the twelve on the edge: the ones that
+/// make it look like a Coons patch. They go by rows: `[row][column]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn D2D1GetGradientMeshInteriorPointsFromCoonsPatch(
     p00: *const Point,
@@ -145,8 +145,8 @@ pub unsafe extern "system" fn D2D1GetGradientMeshInteriorPointsFromCoonsPatch(
     p21: *mut Point,
     p22: *mut Point,
 ) {
-    // Desde cada esquina: ella, sus dos vecinos, las dos esquinas de al lado, los vecinos de la
-    // de enfrente que quedan en su fila y en su columna, y la de enfrente.
+    // From each corner: itself, its two neighbors, the two adjacent corners, the neighbors of the
+    // opposite one that are in its row and in its column, and the opposite one.
     let corners = [
         (p11, [p00, p01, p10, p03, p30, p31, p13, p33]),
         (p12, [p03, p02, p13, p00, p33, p32, p10, p30]),
@@ -156,7 +156,7 @@ pub unsafe extern "system" fn D2D1GetGradientMeshInteriorPointsFromCoonsPatch(
     const WEIGHTS: [f32; 8] = [-4.0, 6.0, 6.0, -2.0, -2.0, 3.0, 3.0, -1.0];
     for (target, points) in corners {
         let sum = |of: fn(&Point) -> f32| {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             let each = points.iter().map(|&point| of(unsafe { &*point }));
             each.zip(WEIGHTS).map(|(part, by)| part * by).sum::<f32>() / 9.0
         };

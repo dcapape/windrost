@@ -1,5 +1,5 @@
-//! `ws2_32`: esperar a los sockets con sucesos o mensajes, varias partes de una vez, y pasar
-//! direcciones y nombres a texto y al revés.
+//! `ws2_32`: waiting for sockets with events or messages, several parts at once, and converting
+//! addresses and names to text and back.
 
 use crate::{read, wide};
 use std::collections::BTreeMap;
@@ -164,7 +164,7 @@ struct Host {
     addresses: *const *const [u8; 4],
 }
 
-/// En Windows de 64 bits, el protocolo va antes que el puerto.
+/// On 64-bit Windows, the protocol goes before the port.
 #[repr(C)]
 struct Service {
     name: *const i8,
@@ -205,7 +205,7 @@ unsafe fn text(text: *const i8) -> String {
     }
 }
 
-/// Espera hasta que pase eso. Devuelve su error.
+/// Waits until that happens. Returns its error.
 unsafe fn wait_for(socket: u64, event: u64, wanted: u32) -> Option<i32> {
     loop {
         let mut found = Events::default();
@@ -221,7 +221,7 @@ unsafe fn wait_for(socket: u64, event: u64, wanted: u32) -> Option<i32> {
     }
 }
 
-/// Todo lo que haya, sin esperar.
+/// Everything there is, without waiting.
 unsafe fn receive(socket: u64) -> String {
     let mut data = [0; 64];
     match unsafe { recv(socket, data.as_mut_ptr(), 64, 0) } {
@@ -254,7 +254,7 @@ unsafe fn with_events(server: SocketAddrV4) {
         println!("fin: {:?}", receive(one));
         closesocket(one);
 
-        // El servidor se despide a los 200 ms.
+        // The server says goodbye after 200 ms.
         let two = socket(2, 1, 6);
         println!("WSAConnect: {}", WSAConnect(two, &server, 16, 0, 0, 0, 0));
         send(two, b"a".as_ptr(), 1, 0);
@@ -329,7 +329,7 @@ unsafe fn in_parts(server: SocketAddrV4) {
         parts.iter().map(part).collect()
     };
     unsafe {
-        // Un solo datagrama, que vuelve en dos trozos.
+        // A single datagram, which comes back in two pieces.
         let datagrams = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let handle = datagrams.as_raw_socket();
         let (mut a, mut b, mut count, mut flags) = (*b"uno", *b"dos", 0, 0);
@@ -357,7 +357,7 @@ unsafe fn in_parts(server: SocketAddrV4) {
             from.port == to.port
         );
 
-        // La orden y algo más, que el servidor no mira.
+        // The command and something else, which the server does not look at.
         let caller = socket(2, 1, 6);
         println!("llama: {}", WSAConnect(caller, &to, 16, 0, 0, 0, 0));
         let (mut a, mut b) = (*b"e", *b"partes");
@@ -404,7 +404,7 @@ unsafe fn names() {
         }
         let service = getservbyport(443_u16.to_be() as i32, c"tcp".as_ptr().cast()).as_ref();
         println!("443: {:?}", service.map(|s| text(s.name)));
-        // Cada respuesta tapa la anterior.
+        // Each reply overwrites the previous one.
         for number in [-1, 17, 250] {
             let protocol = match number {
                 -1 => getprotobyname(c"tcp".as_ptr().cast()),
@@ -499,7 +499,7 @@ unsafe fn addresses() {
 }
 
 pub fn run(server: SocketAddrV4) {
-    // Al crear uno, la biblioteca de Rust pone en marcha los sockets.
+    // When one is created, the Rust library starts up the sockets.
     let _started = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     unsafe {
         with_events(server);

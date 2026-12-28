@@ -1,6 +1,5 @@
-//! Segmentos y TSS, que cada procesador tiene por su cuenta. Los selectores son los de
-//! Windows de 64 bits, porque hay programas que los dan por hechos. El 0x20 queda libre
-//! para código de 32 bits.
+//! Segments and TSS, which each processor has of its own. The selectors are those of 64-bit
+//! Windows, because some programs take them for granted. 0x20 is left free for 32-bit code.
 
 use comun::nt::PROCESSOR_SEGMENT;
 use core::arch::asm;
@@ -8,15 +7,15 @@ use core::mem::size_of;
 
 pub const KERNEL_CODE: u16 = 0x10;
 pub const KERNEL_DATA: u16 = 0x18;
-/// Los de usuario llevan el nivel de privilegio, 3, en los dos bits bajos.
+/// The user ones carry the privilege level, 3, in the two low bits.
 pub const USER_DATA: u16 = 0x28 | 3;
 pub const USER_CODE: u16 = 0x30 | 3;
 const TSS: u16 = 0x40;
-/// El límite de este segmento es el número del procesador: así lo averiguan los programas.
+/// The limit of this segment is the processor number: that is how programs find it out.
 const PROCESSOR: u16 = PROCESSOR_SEGMENT as u16;
 const ENTRIES: usize = PROCESSOR as usize / 8 + 1;
 
-/// Pilas propias para las excepciones que pueden llegar con la pila rota.
+/// Dedicated stacks for the exceptions that can arrive with a broken stack.
 pub const IST_DOUBLE_FAULT: u8 = 1;
 pub const IST_NMI: u8 = 2;
 pub const IST_MACHINE_CHECK: u8 = 3;
@@ -43,7 +42,7 @@ struct Pointer {
     base: u64,
 }
 
-/// La GDT y la TSS de un procesador.
+/// The GDT and the TSS of a processor.
 pub struct Segments {
     task: TaskState,
     table: [u64; ENTRIES],
@@ -59,35 +58,35 @@ impl Segments {
                 ist: [0; 7],
                 reserved2: 0,
                 reserved3: 0,
-                io_map_base: size_of::<TaskState>() as u16, // sin mapa de puertos
+                io_map_base: size_of::<TaskState>() as u16, // no port map
             },
             table: [0; ENTRIES],
         }
     }
 
-    /// Pilas para `IST_DOUBLE_FAULT` y las siguientes.
+    /// Stacks for `IST_DOUBLE_FAULT` and the following ones.
     pub fn set_stacks(&mut self, tops: [u64; 3]) {
         for (index, top) in tops.into_iter().enumerate() {
             self.task.ist[index] = top;
         }
     }
 
-    /// Pila que usará la CPU al interrumpir código de usuario.
+    /// Stack the CPU will use when interrupting user code.
     pub fn set_kernel_stack(&mut self, top: u64) {
         self.task.rsp[0] = top;
     }
 }
 
-/// Pilas para las excepciones del primer procesador, que las necesita cuando aún no hay
-/// de dónde reservarlas.
+/// Stacks for the exceptions of the first processor, which needs them when there is not yet
+/// anywhere to allocate them from.
 pub fn first_stacks() -> [u64; 3] {
     static mut STACKS: [Stack; 3] = [const { Stack([0; IST_STACK_SIZE]) }; 3];
     [0, 1, 2].map(|index| (&raw const STACKS) as u64 + (index + 1) * IST_STACK_SIZE as u64)
 }
 
 /// # Safety
-/// Una sola vez en cada procesador, con las interrupciones desactivadas. Los segmentos
-/// no se pueden mover ni liberar después.
+/// Only once on each processor, with interrupts disabled. The segments cannot be moved or freed
+/// afterwards.
 pub unsafe fn init(segments: &mut Segments, stacks: [u64; 3], processor: usize) {
     segments.set_stacks(stacks);
     let base = &raw const segments.task as u64;
@@ -97,7 +96,7 @@ pub unsafe fn init(segments: &mut Segments, stacks: [u64; 3], processor: usize) 
     table[KERNEL_DATA as usize / 8] = 0x00CF_9200_0000_FFFF;
     table[USER_DATA as usize / 8] = 0x00CF_F200_0000_FFFF;
     table[USER_CODE as usize / 8] = 0x00AF_FA00_0000_FFFF;
-    // El descriptor de la TSS ocupa dos entradas.
+    // The TSS descriptor takes up two entries.
     table[TSS as usize / 8] =
         limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
     table[TSS as usize / 8 + 1] = base >> 32;
@@ -107,11 +106,11 @@ pub unsafe fn init(segments: &mut Segments, stacks: [u64; 3], processor: usize) 
         limit: size_of::<[u64; ENTRIES]>() as u16 - 1,
         base: table.as_ptr() as u64,
     };
-    // SAFETY: la tabla está completa, y lo demás lo garantiza quien llama.
+    // SAFETY: the table is complete, and the caller guarantees the rest.
     unsafe {
         asm!(
             "lgdt [{pointer}]",
-            // CS solo se cambia con un salto lejano.
+            // CS is only changed with a far jump.
             "push {code}",
             "lea {tmp}, [rip + 2f]",
             "push {tmp}",
@@ -128,7 +127,7 @@ pub unsafe fn init(segments: &mut Segments, stacks: [u64; 3], processor: usize) 
             data = in(reg) KERNEL_DATA as u64,
             zero = in(reg) 0u64,
             tss = in(reg) TSS as u64,
-            // No `lateout`: se escribe antes de leer los demás operandos.
+            // Not `lateout`: it is written before the other operands are read.
             tmp = out(reg) _,
         );
     }

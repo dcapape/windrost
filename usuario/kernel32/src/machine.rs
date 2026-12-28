@@ -1,5 +1,5 @@
-//! Lo que los monitores del sistema preguntan a `powrprof`, `setupapi` y `netapi32`:
-//! la velocidad del procesador, los aparatos instalados y los usuarios.
+//! What system monitors ask of `powrprof`, `setupapi` and `netapi32`: the processor speed, the
+//! installed devices and the users.
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::process::GetCurrentProcessId;
@@ -14,10 +14,10 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 // --- `powrprof` ---
 
-/// En megahercios. Si el procesador no la dice, se mide.
+/// In megahertz. If the processor does not tell, it is measured.
 pub fn processor_speed() -> u32 {
     const FREQUENCY_LEAF: u32 = 0x16;
-    /// Diez milisegundos, en unidades de 100 ns.
+    /// Ten milliseconds, in units of 100 ns.
     const SAMPLE: i64 = 100_000;
     static KNOWN: AtomicU32 = AtomicU32::new(0);
     let known = KNOWN.load(Ordering::Relaxed);
@@ -29,7 +29,7 @@ pub fn processor_speed() -> u32 {
         false => 0,
     };
     if speed == 0 {
-        // SAFETY: todos los procesadores de 64 bits tienen ese contador.
+        // SAFETY: all 64-bit processors have that counter.
         let (start, cycles) = unsafe { (crate::time::uptime(), _rdtsc()) };
         let elapsed = loop {
             let elapsed = crate::time::uptime() - start;
@@ -37,7 +37,7 @@ pub fn processor_speed() -> u32 {
                 break elapsed;
             }
         };
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         let cycles = unsafe { _rdtsc() } - cycles;
         speed = (cycles * 10 / elapsed as u64) as u32;
     }
@@ -45,7 +45,7 @@ pub fn processor_speed() -> u32 {
     speed
 }
 
-/// Solo la velocidad: un `PROCESSOR_POWER_INFORMATION` por procesador.
+/// Only the speed: one `PROCESSOR_POWER_INFORMATION` per processor.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CallNtPowerInformation(
     level: u32,
@@ -65,13 +65,13 @@ pub unsafe extern "system" fn CallNtPowerInformation(
     }
     let speed = processor_speed();
     for number in 0..processors {
-        // Número, velocidad máxima, actual y límite, y estados de reposo.
+        // Number, maximum speed, current speed and limit, and idle states.
         unsafe { *target.add(number as usize) = [number, speed, speed, speed, 0, 0] };
     }
     0
 }
 
-/// Un número que no tiene nadie más: lleva el del proceso en la mitad alta.
+/// A number that nobody else has: it holds that of the process in the high half.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AllocateLocallyUniqueId(id: *mut u64) -> Bool {
     static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -82,7 +82,7 @@ pub unsafe extern "system" fn AllocateLocallyUniqueId(id: *mut u64) -> Bool {
 
 // --- `netapi32` ---
 
-/// `USER_INFO_23`; `USER_INFO_0` es solo el nombre.
+/// `USER_INFO_23`; `USER_INFO_0` is just the name.
 #[repr(C)]
 struct User {
     name: *const u16,
@@ -92,7 +92,7 @@ struct User {
     sid: *const u8,
 }
 
-/// Datos del único usuario, en un bloque que se suelta con `NetApiBufferFree`.
+/// Data of the only user, in a block that is freed with `NetApiBufferFree`.
 unsafe fn describe_user(level: u32, target: *mut *mut u8) -> u32 {
     const INVALID_LEVEL: u32 = 124;
     const NORMAL_ACCOUNT: u32 = 0x201;
@@ -105,7 +105,7 @@ unsafe fn describe_user(level: u32, target: *mut *mut u8) -> u32 {
     if block.is_null() {
         return error::NOT_ENOUGH_MEMORY;
     }
-    // SAFETY: el bloque es de ese tamaño, y el identificador tiene un número par de bytes.
+    // SAFETY: the block is of that size, and the identifier has an even number of bytes.
     unsafe {
         let sid_at = block.add(size_of::<User>());
         let name_at = sid_at.add(sid.len()).cast::<u16>();
@@ -167,7 +167,7 @@ pub unsafe extern "system" fn NetApiBufferFree(block: *mut u8) -> u32 {
     0
 }
 
-/// Las carpetas compartidas con otros equipos: no hay quien las comparta.
+/// The folders shared with other machines: there is nobody to share them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetShareEnum(
     _server: *const u16,
@@ -183,7 +183,7 @@ pub unsafe extern "system" fn NetShareEnum(
     SERVER_NOT_STARTED
 }
 
-/// En qué está el equipo: en un grupo de trabajo, y no en el dominio de una empresa.
+/// What the machine is in: a workgroup, and not the domain of a company.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetGetJoinInformation(
     _server: *const u16,
@@ -205,7 +205,7 @@ pub unsafe extern "system" fn NetGetJoinInformation(
 
 const WORKGROUP: &str = "WORKGROUP";
 
-/// Cuentas de Microsoft de una empresa: no hay ninguna.
+/// Microsoft accounts of a company: there are none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetGetAadJoinInformation(
     _tenant: *const u16,
@@ -218,7 +218,7 @@ pub unsafe extern "system" fn NetGetAadJoinInformation(
 #[unsafe(no_mangle)]
 pub extern "system" fn NetFreeAadJoinInformation(_information: *mut u8) {}
 
-/// `DSROLE_PRIMARY_DOMAIN_INFO_BASIC`, y el nombre del grupo detrás.
+/// `DSROLE_PRIMARY_DOMAIN_INFO_BASIC`, and the group name after it.
 #[repr(C)]
 struct Role {
     role: u32,
@@ -244,12 +244,12 @@ pub unsafe extern "system" fn DsRoleGetPrimaryDomainInformation(
     if block.is_null() {
         return error::NOT_ENOUGH_MEMORY;
     }
-    // SAFETY: el bloque es de ese tamaño.
+    // SAFETY: the block is of that size.
     unsafe {
         let name_at = block.add(size_of::<Role>()).cast::<u16>();
         name_at.copy_from_nonoverlapping(name.as_ptr(), name.len());
         block.cast::<Role>().write(Role {
-            // Un equipo suelto, que no es un servidor.
+            // A standalone machine, which is not a server.
             role: 0,
             flags: 0,
             flat_name: name_at,
@@ -267,7 +267,7 @@ pub unsafe extern "system" fn DsRoleFreeMemory(block: *mut u8) {
     unsafe { LocalFree(block) };
 }
 
-/// `WKSTA_INFO_100`, con los nombres detrás.
+/// `WKSTA_INFO_100`, with the names after it.
 #[repr(C)]
 struct Workstation {
     platform: u32,
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn NetWkstaGetInfo(
     if block.is_null() {
         return error::NOT_ENOUGH_MEMORY;
     }
-    // SAFETY: el bloque es de ese tamaño.
+    // SAFETY: the block is of that size.
     unsafe {
         let computer_at = block.add(size_of::<Workstation>()).cast::<u16>();
         let group_at = computer_at.add(computer.len());
@@ -323,18 +323,18 @@ macro_rules! net_answers {
 }
 
 net_answers! {
-    // ERROR_NO_SUCH_DOMAIN y ERROR_NO_SITENAME: no hay un dominio al que preguntar.
+    // ERROR_NO_SUCH_DOMAIN and ERROR_NO_SITENAME: there is no domain to ask.
     1355 => { DsGetDcNameW DsGetDcNameA }
     1919 => { DsGetSiteNameW }
     2453 => { NetGetDCName NetGetAnyDCName }
-    // Los grupos de usuarios y las normas de las contraseñas.
+    // User groups and password rules.
     2220 => { NetLocalGroupGetInfo NetGroupGetInfo NetLocalGroupGetMembers }
     error::NOT_SUPPORTED => {
         NetUserChangePassword NetUserModalsGet NetUserModalsSet NetUserSetInfo NetUserAdd
         NetUserDel NetGroupEnum NetLocalGroupEnum NetUserGetLocalGroups NetServerEnum
         NetValidatePasswordPolicy NetShareAdd NetShareDel NetShareGetInfo NetUseAdd
         NetWkstaUserEnum NetSessionEnum NetServerGetInfo NetStatisticsGet Netbios
-        // Las carpetas de la web.
+        // Web folders.
         DavFlushFile DavGetExtendedError DavGetHTTPFromUNCPath DavGetUNCFromHTTPPath
     }
 }

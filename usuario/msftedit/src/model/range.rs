@@ -1,5 +1,5 @@
-//! `ITextRange`: un trozo del texto, que se mueve, se cambia y se busca. `ITextSelection` es
-//! el que lleva a lo elegido en el control, y además se mueve como con el teclado.
+//! `ITextRange`: a range of the text, which is moved, changed and searched. `ITextSelection` is the
+//! one that leads to the selection in the control, and also moves as with the keyboard.
 
 mod second;
 
@@ -26,7 +26,7 @@ const RANGE_2: u128 = second_interface(2);
 type Held = Object<Span>;
 
 impl Span {
-    /// Un trozo suelto.
+    /// A loose range.
     pub fn new(model: &Rc<Model>, rich: &Rich, from: usize, to: usize) -> Self {
         Self {
             place: Some(model.place(fitted(rich, from, to))),
@@ -41,7 +41,7 @@ impl Span {
         }
     }
 
-    /// Hace algo con el texto del trozo, si se puede cambiar.
+    /// Does something with the text of the range, if it can be changed.
     pub(super) fn change(&self, action: impl FnOnce(&mut Rich, (usize, usize)) -> i32) -> i32 {
         let window = self.model.window.get();
         let Some(rich) = rich(window) else {
@@ -55,7 +55,7 @@ impl Span {
     }
 }
 
-/// El trozo de otro objeto, que tiene que ser de los de aquí.
+/// The range of another object, which has to be one of those from here.
 unsafe fn other<'a>(object: u64) -> Option<&'a Span> {
     if object == 0 {
         return None;
@@ -66,7 +66,7 @@ unsafe fn other<'a>(object: u64) -> Option<&'a Span> {
 }
 
 fn span<'a>(this: u64) -> &'a Span {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Held::at(this) }.data
 }
 
@@ -79,7 +79,7 @@ unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut
 }
 
 impl Rich {
-    /// Cambia lo que hay entre dos sitios, y lo elegido se mueve con ello.
+    /// Changes what is between two positions, and the selection moves with it.
     pub fn put_piece(&mut self, kind: Kind, from: usize, to: usize, mut piece: Piece) -> usize {
         let to = to.min(self.document.length());
         let from = from.min(to);
@@ -89,7 +89,7 @@ impl Rich {
         }
         let last = self.document.paragraph(self.document.paragraph_of(to));
         if piece.paragraphs.len() > 1 {
-            // La cola sigue en su párrafo.
+            // The tail stays in its paragraph.
             *piece.paragraphs.last_mut().unwrap() = last.clone();
         }
         let after = self.selection_after((from, to - from, piece.text.len()));
@@ -102,7 +102,7 @@ impl Rich {
         end
     }
 
-    /// Lo mismo, con letras de una sola forma.
+    /// The same, with characters of a single format.
     fn put_letters(&mut self, from: usize, to: usize, text: Vec<u16>, letter: Letter) -> usize {
         let to = to.min(self.document.length());
         let from = from.min(to);
@@ -116,14 +116,14 @@ impl Rich {
     }
 }
 
-// Lo que dice de sí.
+// What it says about itself.
 
 unsafe extern "system" fn text(this: u64, target: *mut u64) -> i32 {
     let span = span(this);
     span.model.with(|rich| {
         let (from, to) = span.get(rich);
         let text = &rich.document.text()[from..to];
-        // SAFETY: el destino es del programa.
+        // SAFETY: the destination belongs to the program.
         unsafe { *target = dispatch::text(text) };
         S_OK
     })
@@ -170,7 +170,7 @@ unsafe extern "system" fn set_char(this: u64, value: i32) -> i32 {
         let to = rich.document.after(from).min(rich.document.length());
         let letter = rich.document.letter(from);
         rich.put_letters(from, to, text, letter);
-        // El trozo se queda como estaba.
+        // The range stays as it was.
         span.set(rich, place.0, place.1.max(place.0));
         S_OK
     })
@@ -197,7 +197,7 @@ unsafe extern "system" fn set_formatted(this: u64, source: u64) -> i32 {
         let mut copy = rich
             .document
             .piece(from, to.min(rich.document.text().len()));
-        // Los números de las letras son de cada control.
+        // Font numbers are specific to each control.
         for (_, letter) in &mut copy.letters {
             let name = *rich.faces.name(letter.face);
             letter.face = names
@@ -305,14 +305,14 @@ extern "system" fn collapse(this: u64, start: i32) -> i32 {
     })
 }
 
-/// Pone cuánto se ha movido, si el programa lo quiere saber.
+/// Sets how far it has moved, if the program wants to know.
 unsafe fn tell(target: *mut i32, moved: i32) {
     if !target.is_null() {
         unsafe { *target = moved };
     }
 }
 
-/// Cuánto se ha movido, o un error.
+/// How far it has moved, or an error.
 unsafe fn answer(target: *mut i32, moved: Result<i32, i32>) -> i32 {
     unsafe { tell(target, moved.unwrap_or(0)) };
     match moved {
@@ -372,7 +372,7 @@ extern "system" fn set_range(this: u64, anchor: i32, active: i32) -> i32 {
         let (anchor, active) = (position(anchor), position(active));
         let (from, to) = fitted(rich, anchor.min(active), anchor.max(active));
         if span.place.is_none() {
-            // La selección sabe en qué lado está el cursor.
+            // The selection knows on which side the caret is.
             let old = (rich.anchor, rich.caret);
             let new = if anchor > active {
                 (to, from)
@@ -387,7 +387,7 @@ extern "system" fn set_range(this: u64, anchor: i32, active: i32) -> i32 {
     })
 }
 
-/// Compara con otro trozo.
+/// Compares with another range.
 unsafe fn compare(
     this: u64,
     object: u64,
@@ -439,7 +439,7 @@ extern "system" fn select(this: u64) -> i32 {
     })
 }
 
-/// Lo que se ve en la ventana, para `tomWindow`.
+/// What is visible in the window, for `tomWindow`.
 fn seen(rich: &Rich) -> (usize, usize) {
     let lines = &rich.layout.lines;
     let first = rich.layout.line_at(rich.scroll.y);
@@ -474,7 +474,7 @@ unsafe extern "system" fn end_of(this: u64, unit: i32, extend: i32, target: *mut
         let place = match unit {
             unit::WINDOW => Ok(Some(seen(rich))),
             _ => match rich.starts_unit(unit, to) {
-                // Ya está al final de la de antes.
+                // It is already at the end of the previous one.
                 Ok(true) if to > 0 => rich.unit(unit, to - 1).map(|unit| unit.map(|_| (0, to))),
                 _ => rich.unit(unit, to.min(rich.document.length())),
             },
@@ -503,7 +503,7 @@ unsafe extern "system" fn move_by(this: u64, unit: i32, count: i32, target: *mut
             let step = count.signum();
             let mut at = if count > 0 { to.min(most) } else { from };
             let mut moved = 0;
-            // Juntarlo ya cuenta, si ahí empieza una unidad.
+            // Collapsing it already counts, if a unit starts there.
             if from != to && rich.starts_unit(unit, at)? {
                 moved = step;
             }
@@ -549,9 +549,9 @@ unsafe extern "system" fn move_end(this: u64, unit: i32, count: i32, target: *mu
     })
 }
 
-// Moverse por las letras de un conjunto.
+// Moving over the characters of a set.
 
-/// Las letras que valen: unas dadas o las de unas clases (`C1_…`).
+/// The characters that are valid: some given ones or those of some classes (`C1_…`).
 enum Set {
     Units(Vec<u16>),
     Classes(u16),
@@ -576,7 +576,7 @@ impl Set {
             Self::Units(units) => units.contains(&unit),
             Self::Classes(classes) => {
                 let mut class = 0;
-                // SAFETY: los punteros son válidos durante la llamada.
+                // SAFETY: the pointers are valid during the call.
                 unsafe { GetStringTypeW(CLASS, &unit, 1, &mut class) };
                 class & classes != 0
             }
@@ -584,7 +584,7 @@ impl Set {
     }
 }
 
-/// Qué extremo se mueve.
+/// Which end is moved.
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
     Both,
@@ -709,7 +709,7 @@ unsafe fn find_units(
         };
         let far = count.unsigned_abs() as usize;
         let found = match count {
-            // Dentro del trozo.
+            // Inside the range.
             0 if side == Side::End => find(to, from),
             0 => find(from, to),
             1.. => {
@@ -717,7 +717,7 @@ unsafe fn find_units(
                 let last = base.saturating_add(far).min(length);
                 let found = find(base, last);
                 match side {
-                    // Lo que ya está elegido no vale.
+                    // What is already selected does not count.
                     Side::Both if found == Some(from) && to - from == wanted.len() => {
                         find(from + 1, last)
                     }
@@ -777,7 +777,7 @@ unsafe extern "system" fn delete(this: u64, unit: i32, count: i32, target: *mut 
     let span = span(this);
     span.change(|rich, (mut from, mut to)| {
         let mut act = || {
-            // Lo que ya hay en el trozo cuenta como una.
+            // What is already in the range counts as one.
             let (mut moved, mut left) = (0, count);
             if from != to {
                 moved = if count < 0 { -1 } else { 1 };
@@ -792,7 +792,7 @@ unsafe extern "system" fn delete(this: u64, unit: i32, count: i32, target: *mut 
                 (from, moved) = (at, moved + passed);
             }
             if to > from && from >= rich.document.length() {
-                // El último final de párrafo no se quita.
+                // The last paragraph end is not removed.
                 moved = 0;
             }
             if moved != 0 {
@@ -807,7 +807,7 @@ unsafe extern "system" fn delete(this: u64, unit: i32, count: i32, target: *mut 
     })
 }
 
-/// Cambia mayúsculas y minúsculas, sin tocar el formato.
+/// Changes upper and lower case, without touching the formatting.
 extern "system" fn change_case(this: u64, kind: i32) -> i32 {
     const LOWER: i32 = 0;
     const UPPER: i32 = 1;
@@ -826,7 +826,7 @@ extern "system" fn change_case(this: u64, kind: i32) -> i32 {
         let mut piece = rich.document.piece(from, to);
         let upper = crate::layout::upper;
         let lower = |mut unit: u16| {
-            // SAFETY: es una sola letra.
+            // SAFETY: it is a single character.
             unsafe { CharLowerBuffW(&mut unit, 1) };
             unit
         };
@@ -856,7 +856,7 @@ extern "system" fn change_case(this: u64, kind: i32) -> i32 {
     })
 }
 
-// El portapapeles.
+// The clipboard.
 
 unsafe extern "system" fn cut(this: u64, value: u64) -> i32 {
     let result = unsafe { copy(this, value) };
@@ -878,7 +878,7 @@ unsafe extern "system" fn cut(this: u64, value: u64) -> i32 {
     })
 }
 
-/// Al portapapeles. No sabe dejarlo en un objeto del programa.
+/// To the clipboard. It cannot leave it in an object of the program's.
 unsafe extern "system" fn copy(this: u64, value: u64) -> i32 {
     if value != 0 && unsafe { (*(value as *const Value)).kind() } != 0 {
         return E_NOTIMPL;
@@ -944,9 +944,9 @@ unsafe extern "system" fn can_edit(this: u64, target: *mut i32) -> i32 {
     done(can)
 }
 
-// Dónde se ve.
+// Where it is displayed.
 
-/// En `GetPoint` y `SetPoint`, de qué extremo se habla y desde dónde se mide.
+/// In `GetPoint` and `SetPoint`, which end is meant and where it is measured from.
 mod point {
     pub const AT_START: i32 = 32;
     pub const IN_WINDOW: i32 = 256;
@@ -1016,7 +1016,7 @@ unsafe extern "system" fn get_point(this: u64, kind: i32, x: *mut i32, y: *mut i
     })
 }
 
-/// La posición que hay en un punto de la pantalla.
+/// The position at a point of the screen.
 pub fn at_screen(rich: &mut Rich, x: i32, y: i32) -> usize {
     let corner = corner(rich);
     rich.at_point(x - corner.x, y - corner.y).0
@@ -1065,14 +1065,14 @@ unsafe extern "system" fn embedded(this: u64, target: *mut u64) -> i32 {
     })
 }
 
-// La selección.
+// The selection.
 
 mod flag {
     pub const START_ACTIVE: i32 = 1;
     pub const AT_LINE_END: i32 = 2;
     pub const OVERWRITES: i32 = 4;
     pub const ACTIVE: i32 = 8;
-    /// Lo que se escribe quita lo elegido. Aquí, siempre.
+    /// What is typed removes the selection. Here, always.
     pub const REPLACES: i32 = 16;
 }
 
@@ -1113,7 +1113,7 @@ unsafe extern "system" fn kind(this: u64, target: *mut i32) -> i32 {
     })
 }
 
-/// Qué tecla hace lo de cada unidad, y si va con Control.
+/// Which key does the job of each unit, and whether it goes with Control.
 type Keys = &'static [(i32, u64, bool)];
 
 unsafe fn travel(
@@ -1123,7 +1123,7 @@ unsafe fn travel(
     keys: (Keys, Keys),
 ) -> i32 {
     unsafe { tell(target, 0) };
-    // Hacia atrás es la otra tecla.
+    // Backwards it is the other key.
     let known = if count < 0 { keys.1 } else { keys.0 };
     let Some(&(_, code, control)) = known.iter().find(|key| key.0 == unit) else {
         return E_INVALIDARG;
@@ -1132,7 +1132,7 @@ unsafe fn travel(
         let is_down = matches!(code, key::DOWN | key::PAGE_DOWN);
         let mut moved = 0;
         if unit == unit::WINDOW {
-            // Hasta el borde de lo que se ve, se pida lo que se pida.
+            // To the edge of what is visible, whatever is requested.
             let old = (rich.anchor, rich.caret);
             let (first, last) = seen(rich);
             let most = rich.document.length() + (extend != 0) as usize;
@@ -1143,7 +1143,7 @@ unsafe fn travel(
         } else {
             let (from, to) = rich.range();
             if control && extend == 0 && count != 0 && matches!(code, key::LEFT | key::RIGHT) {
-                // Desde el borde de ese lado, y no desde el otro como con el teclado.
+                // From the edge on that side, and not from the other as with the keyboard.
                 let at = if code == key::LEFT { from } else { to };
                 rich.select(at, at);
             }
@@ -1202,7 +1202,7 @@ travelers! {
     move_down: DOWN, UP;
 }
 
-/// `HomeKey` y `EndKey`. Dicen cuántas letras se han movido.
+/// `HomeKey` and `EndKey`. They say how many characters they have moved.
 unsafe fn edge(this: u64, code: u64, unit: i32, extend: i32, target: *mut i32) -> i32 {
     unsafe { tell(target, 0) };
     let control = match unit {
@@ -1225,14 +1225,14 @@ unsafe extern "system" fn end_key(this: u64, unit: i32, extend: i32, target: *mu
     unsafe { edge(this, key::END, unit, extend, target) }
 }
 
-/// Escribe como con el teclado: el cursor queda detrás.
+/// Types as with the keyboard: the caret ends up behind.
 unsafe extern "system" fn type_text(this: u64, text: u64) -> i32 {
     let text = unsafe { dispatch::units(text) };
     let span = span(this);
     span.change(|rich, (from, mut to)| {
         let text = clean(&text, rich.is_multiline);
         if rich.overwrites && from == to {
-            // Hasta el final del párrafo.
+            // To the end of the paragraph.
             let ahead = rich.document.text()[to..].iter().take(text.len());
             to += ahead
                 .take_while(|&&unit| unit != crate::document::END)
@@ -1247,7 +1247,7 @@ unsafe extern "system" fn type_text(this: u64, text: u64) -> i32 {
     })
 }
 
-/// Las dos tablas empiezan igual.
+/// Both tables start the same.
 macro_rules! table {
     ($names:ty $(, $more:ident)*) => {
         Table([
@@ -1263,7 +1263,7 @@ macro_rules! table {
             char as *const (),
             set_char as *const (),
             duplicate as *const (),
-            // `GetFormattedText` da también un trozo igual.
+            // `GetFormattedText` also gives an identical range.
             duplicate as *const (),
             set_formatted as *const (),
             start as *const (),
@@ -1358,7 +1358,7 @@ macro_rules! table {
 
 use second::{absent, range_flags};
 
-/// Lleva también las funciones de la selección, que en un trozo suelto dicen que no.
+/// It also carries the functions of the selection, which in a loose range say no.
 static RANGE_TABLE: Table<108> = table!(
     dispatch::RangeNames,
     range_flags,

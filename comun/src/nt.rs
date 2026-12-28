@@ -1,10 +1,10 @@
-//! Constantes y estructuras de la API nativa de Windows, según la documentación
-//! pública de Microsoft (Windows SDK, `winternl.h`).
+//! Constants and structures of the Windows native API, according to Microsoft's public
+//! documentation (Windows SDK, `winternl.h`).
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
-/// Números de las llamadas al sistema. En Windows cambian de una versión a otra
-/// y solo los conoce `ntdll`, así que estos son propios de mi-os.
+/// System call numbers. On Windows they change from one version to another and only `ntdll` knows
+/// them, so these are specific to mi-os.
 pub mod syscall {
     pub const TERMINATE_PROCESS: u32 = 0;
     pub const DISPLAY_STRING: u32 = 1;
@@ -67,7 +67,7 @@ pub mod syscall {
     pub const READ_VIRTUAL_MEMORY: u32 = 58;
     pub const FLUSH_BUFFERS_FILE: u32 = 59;
 
-    // Red. En Windows son órdenes al controlador `afd`.
+    // Network. On Windows these are commands to the `afd` driver.
     pub const NETWORK_INFORMATION: u32 = 60;
     pub const CREATE_SOCKET: u32 = 61;
     pub const BIND_SOCKET: u32 = 62;
@@ -108,27 +108,27 @@ pub mod syscall {
     pub const WINDOW_CONTROL: u32 = 70;
 }
 
-/// Código `NTSTATUS`.
+/// `NTSTATUS` code.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Self = Self(0);
-    /// Una espera ha terminado para atender llamadas pendientes del hilo.
+    /// A wait has ended to serve pending calls of the thread.
     pub const USER_APC: Self = Self(0xC0);
     pub const TIMEOUT: Self = Self(0x102);
     pub const PENDING: Self = Self(0x103);
-    /// Se ha cerrado la carpeta que se miraba.
+    /// The folder being watched has been closed.
     pub const NOTIFY_CLEANUP: Self = Self(0x10B);
-    /// Ha cambiado algo, pero no se sabe qué: hay que mirar la carpeta entera.
+    /// Something has changed, but it is not known what: the whole folder has to be examined.
     pub const NOTIFY_ENUM_DIR: Self = Self(0x10C);
     pub const OBJECT_NAME_EXISTS: Self = Self(0x4000_0000);
     pub const IMAGE_NOT_AT_BASE: Self = Self(0x4000_0003);
     pub const DATATYPE_MISALIGNMENT: Self = Self(0x8000_0002);
     pub const BREAKPOINT: Self = Self(0x8000_0003);
     pub const SINGLE_STEP: Self = Self(0x8000_0004);
-    /// Había más datos de los que cabían.
+    /// There was more data than would fit.
     pub const BUFFER_OVERFLOW: Self = Self(0x8000_0005);
     pub const NO_MORE_FILES: Self = Self(0x8000_0006);
     pub const UNSUCCESSFUL: Self = Self(0xC000_0001);
@@ -144,14 +144,14 @@ impl Status {
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
     pub const NOT_MAPPED_VIEW: Self = Self(0xC000_0019);
-    /// No se puede ver un trozo así de una sección.
+    /// A section cannot be viewed in a piece like that.
     pub const INVALID_VIEW_SIZE: Self = Self(0xC000_001F);
     pub const SECTION_TOO_BIG: Self = Self(0xC000_0040);
-    /// La sección no admite esos permisos.
+    /// The section does not allow those permissions.
     pub const SECTION_PROTECTION: Self = Self(0xC000_004E);
     pub const MAPPED_FILE_SIZE_ZERO: Self = Self(0xC000_011E);
     pub const MAPPED_ALIGNMENT: Self = Self(0xC000_0220);
-    /// Hay un programa que lo tiene en su memoria.
+    /// Some program has it in its memory.
     pub const USER_MAPPED_FILE: Self = Self(0xC000_0243);
     pub const IN_PAGE_ERROR: Self = Self(0xC000_0006);
     pub const CONFLICTING_ADDRESSES: Self = Self(0xC000_0018);
@@ -228,12 +228,12 @@ impl Status {
     pub const STACK_BUFFER_OVERRUN: Self = Self(0xC000_0409);
     pub const HOPLIMIT_EXCEEDED: Self = Self(0xC000_A012);
 
-    /// Éxito o información; los avisos y errores tienen el bit alto a uno.
+    /// Success or information; warnings and errors have the high bit set.
     pub fn is_success(self) -> bool {
         (self.0 as i32) >= 0
     }
 
-    /// Un error de verdad: con un aviso, la operación se ha hecho.
+    /// A real error: with a warning, the operation has been done.
     pub fn is_failure(self) -> bool {
         self.0 >> 30 == 3
     }
@@ -247,15 +247,15 @@ impl Status {
     }
 }
 
-/// Lo que se le pide a `NtShutdownSystem`.
+/// What is asked of `NtShutdownSystem`.
 pub mod power {
-    /// Dejarlo todo listo para apagar. mi-os también apaga.
+    /// Leave everything ready for power-off. mi-os also powers off.
     pub const STOP: u32 = 0;
     pub const REBOOT: u32 = 1;
     pub const OFF: u32 = 2;
 }
 
-/// Tipos de objeto con nombre, para `OPEN_OBJECT`.
+/// Types of named object, for `OPEN_OBJECT`.
 pub mod object {
     pub const EVENT: u32 = 0;
     pub const MUTANT: u32 = 1;
@@ -263,15 +263,15 @@ pub mod object {
     pub const TIMER: u32 = 3;
     pub const JOB: u32 = 4;
     pub const SECTION: u32 = 5;
-    /// Atributo de `ObjectAttributes`: lo reciben los procesos hijos.
+    /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
 }
 
-/// Trabajos: grupos de procesos con límites comunes.
+/// Jobs: groups of processes with common limits.
 pub mod job {
     use super::IoCounters;
 
-    // Clases de información.
+    // Information classes.
     pub const ACCOUNTING: u32 = 1;
     pub const BASIC_LIMITS: u32 = 2;
     pub const PROCESSES: u32 = 3;
@@ -282,7 +282,7 @@ pub mod job {
     pub const EXTENDED_LIMITS: u32 = 9;
     pub const PROCESSOR_RATE: u32 = 15;
 
-    // Límites.
+    // Limits.
     pub const PROCESS_TIME: u32 = 0x2;
     pub const JOB_TIME: u32 = 0x4;
     pub const ACTIVE: u32 = 0x8;
@@ -293,24 +293,24 @@ pub mod job {
     pub const BREAKAWAY: u32 = 0x800;
     pub const SILENT_BREAKAWAY: u32 = 0x1000;
     pub const KILL_ON_CLOSE: u32 = 0x2000;
-    /// Los que admite cada una de las dos formas de darlos.
+    /// The ones accepted by each of the two ways of giving them.
     pub const BASIC_FLAGS: u32 = 0xFF;
     pub const EXTENDED_FLAGS: u32 = 0x7FFF;
 
-    // Lo que no deja hacer a sus procesos.
+    // What it does not let its processes do.
     pub const NO_READ_CLIPBOARD: u32 = 0x2;
     pub const NO_WRITE_CLIPBOARD: u32 = 0x4;
     pub const NO_EXIT_WINDOWS: u32 = 0x80;
     pub const INTERFACE_FLAGS: u32 = 0xFF;
 
-    // El reparto de la CPU.
+    // CPU sharing.
     pub const RATE_ENABLED: u32 = 0x1;
     pub const RATE_WEIGHT: u32 = 0x2;
     pub const RATE_HARD: u32 = 0x4;
     pub const RATE_TELLS: u32 = 0x8;
     pub const RATE_RANGE: u32 = 0x10;
 
-    // Avisos en el puerto.
+    // Notifications on the port.
     pub const MESSAGE_JOB_TIME: u32 = 1;
     pub const MESSAGE_PROCESS_TIME: u32 = 2;
     pub const MESSAGE_ACTIVE_LIMIT: u32 = 3;
@@ -321,7 +321,7 @@ pub mod job {
     pub const MESSAGE_PROCESS_MEMORY: u32 = 9;
     pub const MESSAGE_JOB_MEMORY: u32 = 10;
 
-    /// `JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION`. Sin lo de E/S es la otra.
+    /// `JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION`. Without the I/O part it is the other one.
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     pub struct Accounting {
@@ -338,11 +338,11 @@ pub mod job {
 
     pub const ACCOUNTING_SIZE: usize = 48;
 
-    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, que empieza como la básica.
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, which starts like the basic one.
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     pub struct Limits {
-        /// En unidades de 100 ns.
+        /// In units of 100 ns.
         pub process_time: i64,
         pub job_time: i64,
         pub flags: u32,
@@ -352,7 +352,7 @@ pub mod job {
         pub active: u32,
         pub padding2: u32,
         pub affinity: u64,
-        /// Una de `priority`. En Win32 son otros números.
+        /// One from `priority`. In Win32 the numbers are different.
         pub priority: u32,
         pub scheduling: u32,
         pub io: IoCounters,
@@ -370,101 +370,103 @@ pub mod job {
     };
 }
 
-/// Lo que comparten `ws2_32` y el núcleo.
+/// What `ws2_32` and the kernel share.
 pub mod network {
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
-    /// Ecos de ICMP. El puerto del otro extremo es el número del eco, y delante de los
-    /// datos van cuatro bytes: al enviar, por cuántos equipos puede pasar y ceros; al
-    /// recibir, el tipo, el código y por cuántos le quedaban a la respuesta.
+    /// ICMP echoes. The port of the other endpoint is the echo number, and four bytes go before the
+    /// data: when sending, how many hops it may pass through and zeros; when receiving, the type,
+    /// the code and how many hops the reply had left.
     pub const ECHO: u32 = 3;
     pub const ECHO_HEADER: usize = 4;
-    /// Los paquetes de un protocolo, que va detrás de la clase; con cero, los de todos.
+    /// The packets of one protocol, which goes after the class; with zero, those of all of them.
     pub const RAW: u32 = 4;
     pub const PROTOCOL_SHIFT: u32 = 16;
 
-    /// Estado de un socket: se puede leer, o enviar, sin esperar.
+    /// State of a socket: it can be read, or sent to, without waiting.
     pub const READABLE: u32 = 1;
     pub const WRITABLE: u32 = 2;
 
-    /// Se añade a la clase de socket para que sea de IPv6.
+    /// Added to the socket class to make it IPv6.
     pub const LONG: u32 = 0x100;
 
-    // Lo que se cambia con `NtSetSocket`.
-    /// Con un cero, uno de IPv6 vale también para IPv4.
+    // What is changed with `NtSetSocket`.
+    /// With a zero, an IPv6 one also works for IPv4.
     pub const ONLY_LONG: u32 = 1;
-    /// Recibir lo que se mande a un grupo, o dejar de hacerlo.
+    /// Receive what is sent to a group, or stop doing so.
     pub const JOIN: u32 = 2;
     pub const LEAVE: u32 = 3;
-    /// Por cuántos equipos puede pasar lo que se envíe, a uno y a un grupo.
+    /// How many hops what is sent may pass through, to a single host and to a group.
     pub const HOPS: u32 = 4;
     pub const GROUP_HOPS: u32 = 5;
-    /// Lo que se manda a un grupo llega también a los de este equipo.
+    /// What is sent to a group also reaches the members on this machine.
     pub const GROUP_RETURNS: u32 = 6;
-    /// Por el camino no se puede partir.
+    /// It may not be fragmented along the way.
     pub const WHOLE: u32 = 7;
-    /// En uno `RAW`, la cabecera de IP la pone el programa.
+    /// In a `RAW` one, the program supplies the IP header.
     pub const OWN_HEADER: u32 = 8;
-    /// En uno `RAW`, recibe todo lo que pase por la tarjeta.
+    /// In a `RAW` one, it receives everything that passes through the network card.
     pub const WATCH: u32 = 9;
-    /// Al leer, da error si a lo que se envió han contestado que allí no atiende nadie, o que
-    /// ha caducado por el camino.
+    /// Reading gives an error if the answer to what was sent was that nobody is listening there, or
+    /// that it expired along the way.
     pub const NOBODY_FAILS: u32 = 10;
     pub const FAR_FAILS: u32 = 11;
-    /// Con cada mensaje dice a qué dirección iba, y por cuántos equipos más podía pasar.
+    /// With each message, tells which address it was sent to, and how many more hops it could pass
+    /// through.
     pub const TELLS_PLACE: u32 = 12;
     pub const TELLS_HOPS: u32 = 13;
-    /// Deja la conexión que tuviera, y puede hacer otra.
+    /// Drops the connection it had, and can make another one.
     pub const REUSE: u32 = 14;
 
-    /// El número de la tarjeta, que acompaña a las direcciones que solo valen en su red.
+    /// The number of the network card, which goes with the addresses that are only valid on its
+    /// network.
     pub const CARD: u32 = 2;
 
-    /// Opción de lectura: deja los datos donde están.
+    /// Read option: leaves the data where it is.
     pub const PEEK: u32 = 1;
-    /// Y que en vez de un `Endpoint` se da un `Arrival`.
+    /// And that an `Arrival` is given instead of an `Endpoint`.
     pub const DETAILS: u32 = 2;
 
-    // Lo que se puede dejar pendiente en un socket.
+    // What can be left pending on a socket.
     pub const RECEIVE: u32 = 1;
     pub const SEND: u32 = 2;
     pub const ACCEPT: u32 = 3;
     pub const CONNECT: u32 = 4;
-    /// Ya la ha hecho el programa por su cuenta: solo se anuncia su final. En `data_length`
-    /// va lo que ha movido, y en `local_length` cómo ha acabado.
+    /// The program has already done it on its own: only its completion is announced. `data_length`
+    /// holds what it has transferred, and `local_length` how it ended.
     pub const FINISHED: u32 = 5;
 }
 
-/// Una operación que puede quedar pendiente en un socket.
+/// An operation that can be left pending on a socket.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SocketRequest {
-    /// Los trozos, como los `WSABUF`: su tamaño y dónde están. Al aceptar es uno, donde van
-    /// los primeros datos y, detrás, las dos direcciones.
+    /// The pieces, like `WSABUF`: their size and where they are. When accepting there is one, where
+    /// the first data goes and, after it, the two addresses.
     pub buffers: u64,
     pub count: u32,
     /// `PEEK`.
     pub options: u32,
-    /// Con quién, al enviar un datagrama y al conectar; o cero.
+    /// With whom, when sending a datagram and when connecting; or zero.
     pub to: u64,
-    /// Al recibir, dónde dejar quién lo envía, como `sockaddr_in`, y su tamaño; o cero.
+    /// When receiving, where to leave who sends it, as a `sockaddr_in`, and its size; or zero.
     pub from: u64,
     pub from_length: u64,
-    /// Al aceptar, el socket que se queda con la conexión, cuántos de sus datos se esperan y
-    /// cuánto se reserva para la primera dirección.
+    /// When accepting, the socket that takes the connection, how many bytes of its data are
+    /// expected and how much is reserved for the first address.
     pub socket: u64,
     pub data_length: u32,
     pub local_length: u32,
-    /// Al recibir, dónde dejar los datos de control, como en `WSAMSG`; o cero.
+    /// When receiving, where to leave the control data, as in `WSAMSG`; or zero.
     pub control: u64,
 }
 
-/// De quién viene un mensaje, y lo que el socket ha pedido saber de él.
+/// Who a message comes from, and what the socket has asked to know about it.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Arrival {
     pub from: Endpoint,
-    /// Cuántos bytes de `control` valen.
+    /// How many bytes of `control` are valid.
     pub length: u32,
     /// Varios `WSACMSGHDR`.
     pub control: [u8; Self::MOST],
@@ -497,30 +499,30 @@ pub struct NetworkInformation {
     pub long: LongInformation,
 }
 
-/// Lo de IPv6, que se averigua aparte y puede faltar: entonces va a cero.
+/// The IPv6 part, which is found out separately and may be missing: then it is zero.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct LongInformation {
-    /// La que solo vale en esta red (`fe80::`).
+    /// The one that is only valid on this network (`fe80::`).
     pub local: [u8; 16],
     pub addresses: [LongAddress; 4],
     pub gateway: [u8; 16],
     pub dns: [u8; 16],
 }
 
-/// Una de las que ha dado el encaminador.
+/// One of those given by the router.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct LongAddress {
     pub address: [u8; 16],
-    /// Cuántos bits son de la red. Con cero no hay dirección.
+    /// How many bits belong to the network. With zero there is no address.
     pub length: u32,
-    /// Segundos que le quedan, y los que se puede empezar a usar.
+    /// Seconds it has left, and seconds during which it can start being used.
     pub valid: u32,
     pub preferred: u32,
 }
 
-/// Lo que ha pasado por la tarjeta desde el arranque.
+/// What has passed through the network card since boot.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Traffic {
@@ -536,55 +538,55 @@ pub struct SocketInformation {
     pub local: Endpoint,
     pub peer: Endpoint,
     pub state: u32,
-    /// `NTSTATUS` por el que ha dejado de servir, o cero.
+    /// `NTSTATUS` because of which it has stopped working, or zero.
     pub error: u32,
-    /// Cuántos bytes hay por leer.
+    /// How many bytes there are to read.
     pub available: u32,
-    /// Lo que cabe en un paquete hasta el otro extremo.
+    /// What fits in a packet to the other endpoint.
     pub largest: u32,
 }
 
-/// Lo que se le pide a `\Device\Afd` para esperar por sockets. No está en la
-/// documentación de Microsoft: sale del código de `wepoll` y de `mio`.
+/// What is asked of `\Device\Afd` to wait for sockets. It is not in Microsoft's documentation: it
+/// comes from the code of `wepoll` and `mio`.
 pub mod afd {
     pub const IOCTL_POLL: u32 = 0x12024;
 
-    // Sucesos por los que se puede esperar.
+    // Events that can be waited for.
     pub const RECEIVE: u32 = 0x01;
     pub const SEND: u32 = 0x04;
-    /// El otro lado no enviará nada más.
+    /// The other side will not send anything else.
     pub const DISCONNECT: u32 = 0x08;
-    /// Hay una conexión nueva que aceptar.
+    /// There is a new connection to accept.
     pub const ACCEPT: u32 = 0x80;
-    /// La conexión se ha cortado.
+    /// The connection has been cut.
     pub const ABORT: u32 = 0x10;
-    /// Se ha cerrado el propio socket.
+    /// The socket itself has been closed.
     pub const LOCAL_CLOSE: u32 = 0x20;
     pub const CONNECT: u32 = 0x40;
     pub const CONNECT_FAIL: u32 = 0x100;
 }
 
-/// `AFD_POLL_INFO` con un solo socket, que es como se usa.
+/// `AFD_POLL_INFO` with a single socket, which is how it is used.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct AfdPollInfo {
-    /// Como el de `NtDelayExecution`.
+    /// Like the one of `NtDelayExecution`.
     pub timeout: i64,
     pub count: u32,
     pub exclusive: u32,
     pub socket: u64,
-    /// Los que se esperan y, al terminar, los que ha habido.
+    /// The ones waited for and, on completion, the ones that have happened.
     pub events: u32,
     pub status: u32,
 }
 
-/// Extremo de una conexión, con el puerto en el orden de la máquina.
+/// Endpoint of a connection, with the port in host byte order.
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Endpoint {
-    /// Una de IPv4 ocupa las cuatro primeras y deja las demás a cero.
+    /// An IPv4 one takes the first four and leaves the rest as zero.
     pub address: [u8; 16],
-    /// La tarjeta, en las de IPv6 que solo valen en su red.
+    /// The network card, in the IPv6 ones that are only valid on its network.
     pub scope: u32,
     pub port: u16,
     /// `V4` o `V6`.
@@ -635,9 +637,9 @@ impl From<SocketAddr> for Endpoint {
     }
 }
 
-/// Seudoidentificador del proceso actual.
+/// Pseudo-handle of the current process.
 pub const CURRENT_PROCESS: u64 = u64::MAX;
-/// Seudoidentificador del hilo actual.
+/// Pseudo-handle of the current thread.
 pub const CURRENT_THREAD: u64 = u64::MAX - 1;
 
 pub mod memory {
@@ -645,8 +647,8 @@ pub mod memory {
     pub const RESERVE: u32 = 0x2000;
     pub const DECOMMIT: u32 = 0x4000;
     pub const RELEASE: u32 = 0x8000;
-    /// Propio de mi-os, con `RESERVE`: una pila, que recibe memoria según se usa. El
-    /// inicio y el tamaño que devuelve son los de la reserva entera.
+    /// Specific to mi-os, with `RESERVE`: a stack, which receives memory as it is used. The start
+    /// and size it returns are those of the whole reservation.
     pub const STACK: u32 = 0x0800_0000;
 
     pub const NO_ACCESS: u32 = 0x01;
@@ -663,14 +665,14 @@ pub mod memory {
     pub const MAPPED: u32 = 0x4_0000;
     pub const IMAGE: u32 = 0x100_0000;
 
-    /// Atributo de sección: imagen ejecutable.
+    /// Section attribute: executable image.
     pub const SEC_IMAGE: u32 = 0x0100_0000;
-    /// La memoria se pide aparte, según haga falta.
+    /// The memory is requested separately, as needed.
     pub const SEC_RESERVE: u32 = 0x0400_0000;
 }
 
 pub mod notify {
-    // Lo que se quiere saber.
+    // What one wants to know.
     pub const FILE_NAME: u32 = 1;
     pub const DIRECTORY_NAME: u32 = 2;
     pub const ATTRIBUTES: u32 = 4;
@@ -679,7 +681,7 @@ pub mod notify {
     pub const CREATION: u32 = 0x40;
     pub const ALL: u32 = 0xFFF;
 
-    // Lo que ha pasado.
+    // What has happened.
     pub const ADDED: u32 = 1;
     pub const REMOVED: u32 = 2;
     pub const MODIFIED: u32 = 3;
@@ -710,7 +712,7 @@ pub mod file {
     pub const OVERWRITE: u32 = 4;
     pub const OVERWRITE_IF: u32 = 5;
 
-    /// Resultado de abrir, en `IoStatus::information`.
+    /// Result of opening, in `IoStatus::information`.
     pub const SUPERSEDED: u64 = 0;
     pub const OPENED: u64 = 1;
     pub const CREATED: u64 = 2;
@@ -718,11 +720,11 @@ pub mod file {
 
     pub const DIRECTORY_FILE: u32 = 0x0001;
     pub const SYNCHRONOUS: u32 = 0x0020;
-    /// Cualquiera de las dos formas de pedir operaciones que no queden pendientes.
+    /// Either of the two ways of asking for operations that are not left pending.
     pub const SYNCHRONOUS_ANY: u32 = 0x0030;
     pub const NON_DIRECTORY_FILE: u32 = 0x0040;
     pub const DELETE_ON_CLOSE: u32 = 0x1000;
-    /// Si es un enlace, abre el propio enlace y no a lo que lleva.
+    /// If it is a link, opens the link itself and not what it leads to.
     pub const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
     pub const ATTRIBUTE_READ_ONLY: u32 = 0x01;
@@ -731,34 +733,34 @@ pub mod file {
     pub const ATTRIBUTE_NORMAL: u32 = 0x80;
     pub const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
-    // Clases de información.
+    // Information classes.
     pub const DIRECTORY_INFORMATION: u32 = 1;
     pub const BASIC_INFORMATION: u32 = 4;
     pub const STANDARD_INFORMATION: u32 = 5;
     pub const DISPOSITION_INFORMATION: u32 = 13;
     pub const POSITION_INFORMATION: u32 = 14;
-    /// Ruta sin la unidad: su longitud en bytes y el texto.
+    /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
     pub const RENAME_INFORMATION: u32 = 10;
-    /// Propia de mi-os: el número que identifica el archivo en su volumen.
+    /// Specific to mi-os: the number that identifies the file in its volume.
     pub const IDENTITY_INFORMATION: u32 = 1000;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
-    /// Une el archivo a un puerto: su identificador y la clave de los avisos.
+    /// Associates the file with a port: its handle and the key of the notifications.
     pub const COMPLETION_INFORMATION: u32 = 30;
     pub const COMPLETION_NOTIFICATION_INFORMATION: u32 = 41;
-    /// Cómo lee y cómo espera un extremo de una tubería: dos números.
+    /// How one end of a pipe reads and how it waits: two numbers.
     pub const PIPE_INFORMATION: u32 = 23;
     pub const PIPE_LOCAL_INFORMATION: u32 = 24;
-    /// Propia de mi-os: los procesos del cliente y del servidor de una tubería. Cero
-    /// si no hay cliente.
+    /// Specific to mi-os: the processes of the client and of the server of a pipe. Zero if there is
+    /// no client.
     pub const PIPE_PROCESSES: u32 = 1001;
-    /// No avisar al puerto de lo que termina antes de volver de la llamada.
+    /// Do not notify the port of what completes before the call returns.
     pub const SKIP_PORT_ON_SUCCESS: u32 = 1;
-    /// Clases de volumen.
+    /// Volume classes.
     pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
 
-    /// Posiciones especiales de `NtReadFile` y `NtWriteFile`.
+    /// Special positions of `NtReadFile` and `NtWriteFile`.
     pub const AT_END: i64 = -1;
     pub const AT_CURRENT_POSITION: i64 = -2;
 
@@ -768,31 +770,31 @@ pub mod file {
     pub const DEVICE_CONSOLE: u32 = 0x50;
 }
 
-/// Enlaces a archivos: lo que en Windows es un punto de reanálisis de los simbólicos.
+/// Links to files: what on Windows is a reparse point of the symbolic kind.
 pub mod link {
-    // Órdenes de `NtFsControlFile`.
+    // Commands of `NtFsControlFile`.
     pub const SET: u32 = 0x9_00A4;
     pub const GET: u32 = 0x9_00A8;
 
     /// `IO_REPARSE_TAG_SYMLINK`.
     pub const TAG: u32 = 0xA000_000C;
-    /// `IO_REPARSE_TAG_MOUNT_POINT`: el de `mklink /J`, a una carpeta y con la ruta entera.
+    /// `IO_REPARSE_TAG_MOUNT_POINT`: the one from `mklink /J`, to a folder and with the full path.
     pub const MOUNT_TAG: u32 = 0xA000_0003;
-    /// El destino es relativo a la carpeta del enlace.
+    /// The target is relative to the folder of the link.
     pub const RELATIVE: u16 = 1;
-    /// Lo que hay antes de los textos. De `REPARSE_DATA_BUFFER`, en números de 16 bits: la
-    /// etiqueta (dos), la longitud, un hueco, dónde está el destino y cuánto ocupa, lo mismo
-    /// del que se enseña a la gente, y las opciones (dos).
+    /// What comes before the texts. From `REPARSE_DATA_BUFFER`, in 16-bit numbers: the tag (two),
+    /// the length, a gap, where the target is and how much it takes up, the same for the one shown
+    /// to people, and the options (two).
     pub const HEADER: usize = 20;
     pub const MOUNT_HEADER: usize = 16;
-    /// El principio, que no cuenta en su longitud.
+    /// The beginning, which does not count towards its length.
     pub const START: usize = 8;
     pub const MAX_SIZE: usize = 16 << 10;
 }
 
-/// Tuberías con nombre.
+/// Named pipes.
 pub mod pipe {
-    /// Hacia dónde van los datos, visto desde el servidor.
+    /// Which way the data goes, seen from the server.
     pub const INBOUND: u32 = 0;
     pub const OUTBOUND: u32 = 1;
     pub const DUPLEX: u32 = 2;
@@ -802,15 +804,15 @@ pub mod pipe {
     pub const CONNECTED: u32 = 3;
     pub const CLOSING: u32 = 4;
 
-    // Órdenes de `NtFsControlFile`.
+    // Commands of `NtFsControlFile`.
     pub const DISCONNECT: u32 = 0x11_0004;
     pub const LISTEN: u32 = 0x11_0008;
     pub const PEEK: u32 = 0x11_400C;
     pub const TRANSCEIVE: u32 = 0x11_C017;
     pub const WAIT: u32 = 0x11_0018;
 
-    /// Donde empieza el nombre en lo que recibe `WAIT`: antes van el plazo, la longitud
-    /// del nombre y si se dice algún plazo.
+    /// Where the name starts in what `WAIT` receives: before it come the timeout, the length of the
+    /// name and whether a timeout is given.
     pub const WAIT_NAME: usize = 14;
     pub const FOLDER: &str = r"\Device\NamedPipe\";
 }
@@ -819,7 +821,7 @@ pub mod pipe {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PipeLocalInformation {
-    /// Uno si es de mensajes.
+    /// One if it is a message pipe.
     pub messages: u32,
     pub configuration: u32,
     pub maximum: u32,
@@ -829,11 +831,11 @@ pub struct PipeLocalInformation {
     pub outgoing: u32,
     pub room: u32,
     pub state: u32,
-    /// Uno en el servidor.
+    /// One on the server.
     pub end: u32,
 }
 
-/// `FILE_PIPE_PEEK_BUFFER`, sin los datos, que van detrás.
+/// `FILE_PIPE_PEEK_BUFFER`, without the data, which goes after it.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PipePeek {
@@ -843,7 +845,7 @@ pub struct PipePeek {
     pub message: u32,
 }
 
-/// Lo que recibe `pipe::WAIT` antes del nombre.
+/// What `pipe::WAIT` receives before the name.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PipeWait {
@@ -855,7 +857,7 @@ pub struct PipeWait {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct UnicodeString {
-    /// En bytes, sin contar el nulo final.
+    /// In bytes, not counting the final null.
     pub length: u16,
     pub maximum_length: u16,
     pub buffer: *mut u16,
@@ -879,13 +881,13 @@ pub struct IoStatus {
     pub information: u64,
 }
 
-/// `FILE_IO_COMPLETION_INFORMATION`: el aviso de un puerto de que una operación ha
-/// terminado. En `kernel32` es un `OVERLAPPED_ENTRY`.
+/// `FILE_IO_COMPLETION_INFORMATION`: the notification from a port that an operation has completed.
+/// In `kernel32` it is an `OVERLAPPED_ENTRY`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct CompletionPacket {
     pub key: u64,
-    /// Dirección del `OVERLAPPED` de la operación.
+    /// Address of the `OVERLAPPED` of the operation.
     pub context: u64,
     pub status: u64,
     pub information: u64,
@@ -913,7 +915,7 @@ pub struct FileStandardInformation {
     pub reserved: u16,
 }
 
-/// Va seguida del nombre, en UTF-16.
+/// It is followed by the name, in UTF-16.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FileDirectoryInformation {
@@ -929,7 +931,7 @@ pub struct FileDirectoryInformation {
     pub name_length: u32,
 }
 
-/// `FILE_RENAME_INFORMATION`; detrás va la ruta nueva, en UTF-16.
+/// `FILE_RENAME_INFORMATION`; the new path goes after it, in UTF-16.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FileRenameInformation {
@@ -983,7 +985,7 @@ pub struct ThreadBasicInformation {
     pub thread_id: u64,
     pub affinity: u64,
     pub priority: i32,
-    /// Cuánto se aparta de la de su proceso, no una prioridad.
+    /// How far it is from that of its process, not a priority.
     pub base_priority: i32,
 }
 
@@ -1006,29 +1008,29 @@ pub struct ClientId {
     pub thread: u64,
 }
 
-/// Procesos que no son programas, con los identificadores que tienen en Windows: el
-/// tiempo que la CPU descansa y los hilos del núcleo.
+/// Processes that are not programs, with the identifiers they have on Windows: the time the CPU is
+/// idle and the kernel threads.
 pub const IDLE_PROCESS: u64 = 0;
 pub const SYSTEM_PROCESS: u64 = 4;
 
-/// Clases de `NtQuerySystemInformation`.
+/// Classes of `NtQuerySystemInformation`.
 pub mod system {
     pub const BASIC: u32 = 0;
     pub const PERFORMANCE: u32 = 2;
     pub const TIME_OF_DAY: u32 = 3;
     pub const PROCESSES: u32 = 5;
     pub const PROCESSOR_PERFORMANCE: u32 = 8;
-    /// La ruta del programa de un proceso, dado su identificador: `ProcessImageName`.
+    /// The path of a process's program, given its identifier: `ProcessImageName`.
     pub const PROCESS_IMAGE_NAME: u32 = 88;
-    // Propias de mi-os: lo que ha trabajado el disco y de quién es cada conexión.
+    // Specific to mi-os: how much the disk has worked and who owns each connection.
     pub const DISK: u32 = 1000;
     pub const CONNECTIONS: u32 = 1001;
 }
 
-/// El nombre que da Windows al volumen de `C:` en las rutas del núcleo.
+/// The name Windows gives to the `C:` volume in kernel paths.
 pub const VOLUME_DEVICE: &str = r"\Device\HarddiskVolume1";
 
-/// Pregunta y respuesta de `system::PROCESS_IMAGE_NAME`.
+/// Question and answer of `system::PROCESS_IMAGE_NAME`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ProcessImageName {
@@ -1036,7 +1038,7 @@ pub struct ProcessImageName {
     pub name: UnicodeString,
 }
 
-/// Respuesta de `system::DISK`. Los tiempos, en unidades de 100 ns desde el arranque.
+/// Answer of `system::DISK`. The times, in units of 100 ns since boot.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DiskInformation {
@@ -1048,44 +1050,44 @@ pub struct DiskInformation {
     pub read_time: i64,
     pub write_time: i64,
     pub idle_time: i64,
-    /// Desde el arranque hasta la pregunta.
+    /// From boot to the query.
     pub elapsed: i64,
 }
 
-/// Una de las conexiones de `system::CONNECTIONS`. Los puertos, en el orden de la máquina.
+/// One of the connections of `system::CONNECTIONS`. The ports, in host byte order.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct ConnectionInformation {
-    /// Cero si el programa ya la ha cerrado y solo falta despedirse.
+    /// Zero if the program has already closed it and only the goodbye is left.
     pub process: u64,
     pub created: i64,
     /// `network::TCP` o `network::UDP`.
     pub kind: u32,
-    /// El de `MIB_TCP_STATE`; cero en UDP.
+    /// The one from `MIB_TCP_STATE`; zero for UDP.
     pub state: u32,
     pub local: Endpoint,
     pub peer: Endpoint,
 }
 
-/// Clases de `NtQueryInformationProcess`.
+/// Classes of `NtQueryInformationProcess`.
 pub mod process {
     pub const BASIC: u32 = 0;
     pub const IO_COUNTERS: u32 = 2;
     pub const MEMORY: u32 = 3;
     pub const TIMES: u32 = 4;
-    /// `PROCESS_PRIORITY_CLASS`: dos bytes, el segundo uno de los de `priority`.
+    /// `PROCESS_PRIORITY_CLASS`: two bytes, the second one of those in `priority`.
     pub const PRIORITY_CLASS: u32 = 18;
     pub const HANDLE_COUNT: u32 = 20;
-    /// Solo para `NtSetInformationProcess`.
+    /// Only for `NtSetInformationProcess`.
     pub const AFFINITY: u32 = 21;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
-    /// La ruta con la que se abrió, como `C:\\...`.
+    /// The path it was opened with, like `C:\\...`.
     pub const WIN32_IMAGE_NAME: u32 = 43;
     pub const COMMAND_LINE: u32 = 60;
 }
 
-/// Clases de prioridad de un proceso.
+/// Priority classes of a process.
 pub mod priority {
     pub const IDLE: u8 = 1;
     pub const NORMAL: u8 = 2;
@@ -1095,16 +1097,16 @@ pub mod priority {
     pub const ABOVE_NORMAL: u8 = 6;
 }
 
-/// Clases de `NtSetInformationThread`.
+/// Classes of `NtSetInformationThread`.
 pub mod thread {
-    /// Cuánto se aparta su prioridad de la de su proceso, de -2 a 2, o uno de los extremos.
+    /// How far its priority is from that of its process, from -2 to 2, or one of the extremes.
     pub const BASE_PRIORITY: u32 = 3;
     pub const LOWEST_PRIORITY: i32 = -16;
     pub const HIGHEST_PRIORITY: i32 = 16;
     pub const AFFINITY: u32 = 4;
 }
 
-/// Solo hay una sesión, la de quien usa el equipo.
+/// There is only one session, that of whoever uses the machine.
 pub const SESSION: u32 = 1;
 
 /// `SYSTEM_BASIC_INFORMATION`.
@@ -1125,7 +1127,7 @@ pub struct SystemBasicInformation {
     pub processors: u64,
 }
 
-/// El principio de `SYSTEM_PERFORMANCE_INFORMATION`; lo demás va a cero.
+/// The beginning of `SYSTEM_PERFORMANCE_INFORMATION`; the rest is zero.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SystemPerformanceInformation {
@@ -1142,7 +1144,7 @@ pub struct SystemPerformanceInformation {
     pub peak_commitment: u32,
     pub faults: [u32; 13],
     pub paged_pool: u32,
-    /// Lo que ocupa el núcleo.
+    /// What the kernel takes up.
     pub non_paged_pool: u32,
     pub rest: [u32; 48],
 }
@@ -1162,8 +1164,7 @@ pub struct SystemTimeOfDayInformation {
     pub sleep_time_bias: u64,
 }
 
-/// `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION`. El tiempo de núcleo incluye el de
-/// descanso.
+/// `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION`. Kernel time includes idle time.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct ProcessorPerformanceInformation {
@@ -1195,11 +1196,11 @@ pub struct VmCounters {
     pub page_faults: u64,
     pub peak_working_set: u64,
     pub working_set: u64,
-    /// El máximo y el actual, de la paginada y de la que no lo es.
+    /// The maximum and the current one, of paged and nonpaged memory.
     pub quota: [u64; 4],
     pub pagefile: u64,
     pub peak_pagefile: u64,
-    /// No está en `VM_COUNTERS`, que se queda en el anterior.
+    /// Not in `VM_COUNTERS`, which ends at the previous one.
     pub private: u64,
 }
 
@@ -1213,7 +1214,7 @@ pub struct ProcessTimes {
     pub user: i64,
 }
 
-/// `SYSTEM_PROCESS_INFORMATION`. Detrás van sus hilos y después su nombre.
+/// `SYSTEM_PROCESS_INFORMATION`. Its threads go after it, and then its name.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SystemProcessInformation {
@@ -1258,7 +1259,7 @@ pub struct SystemThreadInformation {
 
 const _: () = assert!(size_of::<SystemThreadInformation>() == 80);
 
-/// Código de salida de lo que sigue en marcha.
+/// Exit code of what is still running.
 pub const STILL_ACTIVE: Status = Status(0x103);
 
 /// `EXCEPTION_RECORD`.
@@ -1276,11 +1277,11 @@ pub struct ExceptionRecord {
 
 impl ExceptionRecord {
     pub const NONCONTINUABLE: u32 = 1;
-    /// Se está desmontando la pila, no buscando quien atienda la excepción.
+    /// The stack is being unwound, not searched for someone to handle the exception.
     pub const UNWINDING: u32 = 2;
-    /// Hasta el final de la pila.
+    /// Up to the end of the stack.
     pub const EXIT_UNWIND: u32 = 4;
-    /// Esta función es el destino.
+    /// This function is the target.
     pub const TARGET_UNWIND: u32 = 0x20;
 }
 
@@ -1310,7 +1311,7 @@ pub struct Dispatcher {
     pub fill: u32,
 }
 
-/// `CONTEXT`: todos los registros de un hilo.
+/// `CONTEXT`: all the registers of a thread.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct Context {
@@ -1325,10 +1326,10 @@ pub struct Context {
     pub ss: u16,
     pub rflags: u32,
     pub debug: [u64; 6],
-    /// RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI y de R8 a R15.
+    /// RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI and from R8 to R15.
     pub registers: [u64; 16],
     pub rip: u64,
-    /// Registros x87 y SSE en el formato de `fxsave`.
+    /// x87 and SSE registers in `fxsave` format.
     pub float: [u8; 512],
     pub vector: [u128; 26],
     pub vector_control: u64,
@@ -1337,13 +1338,13 @@ pub struct Context {
 }
 
 impl Context {
-    /// Contexto completo: control, enteros, segmentos y coma flotante.
+    /// Full context: control, integer, segments and floating point.
     pub const FULL: u32 = 0x10_000F;
     pub const RSP: usize = 4;
 }
 
-/// Lo que hay en la pila al entrar en el repartidor de excepciones: el contexto, la
-/// excepción y un marco como el que deja una interrupción.
+/// What is on the stack on entry to the exception dispatcher: the context, the exception and a
+/// frame like the one an interrupt leaves.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct ExceptionFrame {
@@ -1376,7 +1377,7 @@ impl ExceptionFrame {
     }
 }
 
-/// Bloque de entorno del hilo; en modo usuario, GS apunta a él.
+/// Thread environment block; in user mode, GS points to it.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Teb {
@@ -1395,21 +1396,21 @@ pub struct Teb {
 }
 
 impl Teb {
-    /// El último `NTSTATUS` convertido en error de Win32.
+    /// The last `NTSTATUS` converted to a Win32 error.
     pub const LAST_STATUS: usize = 0x1250;
-    /// Las 64 primeras ranuras de `TlsAlloc` y, aparte, un puntero a las demás.
+    /// The first 64 `TlsAlloc` slots and, separately, a pointer to the rest.
     pub const TLS_SLOTS: usize = 0x1480;
     pub const TLS_EXPANSION: usize = 0x1780;
     pub const FLS_SLOTS: usize = 0x17C8;
-    /// La fibra en marcha. Si el hilo no es una fibra, `NO_FIBER`.
+    /// The running fiber. If the thread is not a fiber, `NO_FIBER`.
     pub const FIBER: usize = 0x20;
     pub const NO_FIBER: u64 = 0x1E00;
 }
 
-/// Selector del segmento cuyo límite es el número del procesador.
+/// Selector of the segment whose limit is the processor number.
 pub const PROCESSOR_SEGMENT: u32 = 0x53;
 
-/// Bloque de entorno del proceso.
+/// Process environment block.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Peb {
@@ -1423,13 +1424,13 @@ pub struct Peb {
 }
 
 impl Peb {
-    /// Subsistema del programa: 2 con ventanas, 3 de consola.
+    /// Subsystem of the program: 2 with windows, 3 for console.
     pub const SUBSYSTEM: u64 = 0x128;
-    /// Cuántos procesadores hay.
+    /// How many processors there are.
     pub const PROCESSORS: u64 = 0xB8;
 }
 
-/// Petición de `CREATE_USER_PROCESS`, propia de mi-os.
+/// Request of `CREATE_USER_PROCESS`, specific to mi-os.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NewProcess {
@@ -1437,57 +1438,57 @@ pub struct NewProcess {
     pub command_line: UnicodeString,
     pub current_directory: UnicodeString,
     pub environment: *const u16,
-    /// En unidades de 16 bits, con el nulo doble final.
+    /// In 16-bit units, with the final double null.
     pub environment_length: u64,
     pub standard: [u64; 3],
     pub inherit: u32,
     pub suspended: u32,
-    /// Combinación de `NewProcess::NEW_GROUP` y `NewProcess::NO_CONSOLE`, y desde
-    /// `NewProcess::PRIORITY` su clase de prioridad, o cero si no se elige.
+    /// Combination of `NewProcess::NEW_GROUP` and `NewProcess::NO_CONSOLE`, and from
+    /// `NewProcess::PRIORITY` on its priority class, or zero if none is chosen.
     pub flags: u64,
     /// Resultado.
     pub process: u64,
     pub thread: u64,
     pub process_id: u64,
     pub thread_id: u64,
-    /// La consola nueva a la que le falta su ventana, o cero.
+    /// The new console that still lacks its window, or zero.
     pub console: u64,
-    /// La consola virtual en la que se abre, o cero.
+    /// The virtual console it opens in, or zero.
     pub pseudo_console: u64,
-    /// El proceso del que hereda, o cero si es de quien lo crea.
+    /// The process it inherits from, or zero if it is its creator.
     pub parent: u64,
-    /// Los únicos identificadores que hereda, si se dicen.
+    /// The only handles it inherits, if they are given.
     pub handles: *const u64,
     pub handle_count: u64,
-    /// Los trabajos en los que nace, además de los de quien lo crea.
+    /// The jobs it is born in, besides those of its creator.
     pub jobs: *const u64,
     pub job_count: u64,
 }
 
 impl NewProcess {
-    /// Empieza un grupo, que además no hace caso de Ctrl+C.
+    /// Starts a group, which also ignores Ctrl+C.
     pub const NEW_GROUP: u64 = 1;
-    /// No le llegan los avisos de la consola.
+    /// Console notifications do not reach it.
     pub const NO_CONSOLE: u64 = 2;
-    /// Con una consola nueva, en su propia ventana.
+    /// With a new console, in its own window.
     pub const NEW_CONSOLE: u64 = 4;
-    /// Fuera de los trabajos de quien lo crea, si lo permiten.
+    /// Outside the jobs of its creator, if they allow it.
     pub const LEAVES_JOBS: u64 = 8;
-    /// Bit en el que empieza la clase de prioridad.
+    /// Bit where the priority class starts.
     pub const PRIORITY: u32 = 8;
 }
 
-/// Consola: operaciones de `CONSOLE_CONTROL`, propias de mi-os, y sus datos, que
-/// son los de Win32.
+/// Console: operations of `CONSOLE_CONTROL`, specific to mi-os, and their data, which is that of
+/// Win32.
 pub mod console {
-    /// Lee texto UTF-16: (destino, máximo, *`ReadControl`).
+    /// Reads UTF-16 text: (destination, maximum, *`ReadControl`).
     pub const READ: u32 = 0;
-    /// Lee sucesos: (destino, máximo, *leídos, `PEEK` y `NO_WAIT`).
+    /// Reads events: (destination, maximum, *read, `PEEK` and `NO_WAIT`).
     pub const READ_RECORDS: u32 = 1;
-    /// Añade sucesos: (origen, cuántos).
+    /// Adds events: (source, how many).
     pub const WRITE_RECORDS: u32 = 2;
     pub const FLUSH: u32 = 3;
-    /// (*cuántos sucesos hay)
+    /// (*how many events there are)
     pub const COUNT: u32 = 4;
     /// (*modo)
     pub const GET_MODE: u32 = 5;
@@ -1499,59 +1500,59 @@ pub mod console {
     pub const SET_POSITION: u32 = 8;
     /// (color)
     pub const SET_ATTRIBUTE: u32 = 9;
-    /// (altura en porcentaje, visible)
+    /// (height as a percentage, visible)
     pub const SET_CURSOR: u32 = 10;
-    /// Lee o escribe celdas: (*`CharInfo`, cuántas, columna, fila).
+    /// Reads or writes cells: (*`CharInfo`, how many, column, row).
     pub const READ_CELLS: u32 = 11;
     pub const WRITE_CELLS: u32 = 12;
-    /// (destino, máximo, *longitud) y (origen, longitud)
+    /// (destination, maximum, *length) and (source, length)
     pub const GET_TITLE: u32 = 13;
     pub const SET_TITLE: u32 = 14;
-    /// Función que atiende Ctrl+C en este proceso: (dirección)
+    /// Function that handles Ctrl+C in this process: (address)
     pub const SET_HANDLER: u32 = 15;
-    /// (sí o no)
+    /// (yes or no)
     pub const IGNORE_CONTROL_C: u32 = 16;
     /// (suceso, grupo)
     pub const SEND_CONTROL: u32 = 17;
-    /// (destino, máximo, *cuántos)
+    /// (destination, maximum, *how many)
     pub const PROCESSES: u32 = 18;
-    /// Une este proceso a una consola o lo separa: (`DETACH`..., proceso, *consola nueva)
+    /// Attaches this process to a console or detaches it: (`DETACH`..., process, *new console)
     pub const ATTACH: u32 = 19;
-    /// Enseña una consola en una ventana de este proceso: (consola, ventana, *`Host`)
+    /// Shows a console in a window of this process: (console, window, *`Host`)
     pub const HOST: u32 = 20;
-    /// Cambia de tamaño una consola con ventana: (columnas, filas)
+    /// Resizes a console that has a window: (columns, rows)
     pub const RESIZE: u32 = 21;
-    /// Mira líneas anteriores, o posteriores si es negativo: (cuántas)
+    /// Looks at earlier lines, or later ones if negative: (how many)
     pub const LOOK: u32 = 22;
     /// Marca texto: (`UNSELECT`..., columna, fila)
     pub const SELECT: u32 = 23;
-    /// El texto marcado: (destino, máximo, *longitud)
+    /// The marked text: (destination, maximum, *length)
     pub const SELECTED: u32 = 24;
-    /// Termina los procesos unidos a la consola.
+    /// Terminates the processes attached to the console.
     pub const CLOSE: u32 = 25;
-    /// La ventana en la que se ve la consola de este proceso, o cero: (*ventana)
+    /// The window where this process's console is seen, or zero: (*window)
     pub const WINDOW: u32 = 26;
-    /// Una consola virtual, que otro programa enseña a su manera: (columnas, filas,
-    /// *identificador)
+    /// A virtual console, which another program shows in its own way: (columns, rows, *handle)
     pub const NEW_PSEUDO: u32 = 27;
-    /// Lo que hay que mandar al terminal que la enseña: (destino, máximo, *cuánto). Espera a
-    /// que haya algo, y no da nada cuando ya no va a haber más.
+    /// What has to be sent to the terminal that shows it: (destination, maximum, *how much). Waits
+    /// until there is something, and gives nothing when there is not going to be any more.
     pub const READ_PSEUDO: u32 = 28;
-    /// Acaba con ella. Con un uno, no hasta que salgan todos sus programas: (esperar)
+    /// Ends it. With a one, not until all its programs exit: (wait)
     pub const CLOSE_PSEUDO: u32 = 29;
 
-    // De `ATTACH`. A la de otro proceso, que con `PARENT` es el que ha creado este.
+    // For `ATTACH`. To that of another process, which with `PARENT` is the one that created this
+    // one.
     pub const DETACH: u32 = 0;
     pub const OF_PROCESS: u32 = 1;
     pub const NEW: u32 = 2;
     pub const PARENT: u32 = u32::MAX;
 
-    // De `SELECT`.
+    // For `SELECT`.
     pub const UNSELECT: u32 = 0;
     pub const START: u32 = 1;
     pub const EXTEND: u32 = 2;
 
-    // Mensajes para la ventana de una consola: ha cambiado el título, y ya no queda nadie.
+    // Messages for the window of a console: the title has changed, and nobody is left.
     pub const TITLE_CHANGED: u32 = 0x8001;
     pub const ENDED: u32 = 0x8002;
 
@@ -1561,13 +1562,13 @@ pub mod console {
     pub const PROCESSED_INPUT: u32 = 0x1;
     pub const LINE_INPUT: u32 = 0x2;
     pub const ECHO_INPUT: u32 = 0x4;
-    /// Las teclas especiales llegan como secuencias de escape.
+    /// Special keys arrive as escape sequences.
     pub const VIRTUAL_INPUT: u32 = 0x200;
     pub const DEFAULT_INPUT: u32 = 0x1F7;
 
     pub const PROCESSED_OUTPUT: u32 = 0x1;
     pub const WRAP_OUTPUT: u32 = 0x2;
-    /// Se entienden las secuencias de escape.
+    /// Escape sequences are understood.
     pub const VIRTUAL_OUTPUT: u32 = 0x4;
     pub const NO_AUTO_RETURN: u32 = 0x8;
     pub const DEFAULT_OUTPUT: u32 = PROCESSED_OUTPUT | WRAP_OUTPUT;
@@ -1576,7 +1577,7 @@ pub mod console {
     pub const CONTROL_BREAK: u32 = 1;
     pub const CONTROL_CLOSE: u32 = 2;
 
-    // Estado de las teclas modificadoras.
+    // State of the modifier keys.
     pub const RIGHT_ALT: u32 = 0x1;
     pub const LEFT_ALT: u32 = 0x2;
     pub const RIGHT_CONTROL: u32 = 0x4;
@@ -1605,15 +1606,15 @@ pub mod console {
         pub const KEY: u16 = 1;
     }
 
-    /// Lo que cambia una lectura de texto.
+    /// What changes a text read.
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     pub struct ReadControl {
-        /// Unidades que ya hay en el destino y en la pantalla.
+        /// Units already in the destination and on the screen.
         pub initial: u32,
-        /// Caracteres de control que terminan la lectura: un bit por cada uno.
+        /// Control characters that end the read: one bit for each.
         pub wakeup: u32,
-        /// Resultado: unidades leídas.
+        /// Result: units read.
         pub count: u32,
     }
 
@@ -1629,13 +1630,13 @@ pub mod console {
         pub cursor_visible: u32,
     }
 
-    /// Lo que recibe quien enseña una consola en su ventana.
+    /// What is received by whoever shows a console in its window.
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     pub struct Host {
         pub input: u64,
         pub output: u64,
-        /// Lo que mide cada letra.
+        /// What each letter measures.
         pub width: u32,
         pub height: u32,
     }
@@ -1669,7 +1670,7 @@ pub struct ProcessParameters {
     pub environment: *mut u16,
 }
 
-// Posiciones que los programas de Windows dan por fijas.
+// Positions that Windows programs take as fixed.
 const _: () = {
     use core::mem::offset_of;
     assert!(offset_of!(Teb, self_pointer) == 0x30);
@@ -1680,7 +1681,7 @@ const _: () = {
     assert!(offset_of!(Context, rip) == 0xF8);
     assert!(offset_of!(Context, float) == 0x100);
     assert!(size_of::<ExceptionRecord>() == 0x98);
-    // `ntdll` repite estas dos en ensamblador.
+    // `ntdll` repeats these two in assembly.
     assert!(offset_of!(ExceptionFrame, record) == 0x4F0);
     assert!(offset_of!(ExceptionFrame, rip) == 0x590);
     assert!(offset_of!(Peb, image_base) == 0x10);
@@ -1692,6 +1693,6 @@ const _: () = {
     assert!(size_of::<ObjectAttributes>() == 48);
 };
 
-/// Versión de Windows que se declara: la 10, como Windows a los programas que no
-/// dicen conocer otra más nueva.
+/// Windows version that is declared: 10, as Windows does to programs that do not say they know a
+/// newer one.
 pub const WINDOWS_VERSION: [u32; 3] = [10, 0, 19045];

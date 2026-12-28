@@ -1,6 +1,6 @@
-//! Memoria que comparten varios procesos (`NtCreateSection`): suelta, o el contenido de un
-//! archivo. Las páginas se reservan o se leen la primera vez que alguien las toca, y las de un
-//! archivo se escriben en él al quitar cada vista.
+//! Memory shared by several processes (`NtCreateSection`): on its own, or the contents of a file.
+//! The pages are allocated or read the first time someone touches them, and those of a file are
+//! written to it on removing each view.
 
 use crate::fs::OpenFile;
 use crate::memory::{PAGE_SIZE, frames, phys_to_virt, user};
@@ -14,38 +14,39 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-/// Cuántas páginas de un archivo se leen de una vez.
+/// How many pages of a file are read at once.
 const CLUSTER: u64 = 16;
-/// Cuántas se escriben juntas.
+/// How many are written together.
 const TOGETHER: usize = 16;
 
-/// Cuántos archivos hay así. Sin ninguno, leer y escribir no tiene que mirar nada.
+/// How many files there are like this. With none, reading and writing do not have to check
+/// anything.
 static MAPPED_FILES: AtomicUsize = AtomicUsize::new(0);
 
 struct Page {
     frame: u64,
-    /// Alguien ha podido cambiarla después de guardarla.
+    /// Someone may have changed it after it was saved.
     changed: bool,
 }
 
-/// Lo que se comparte. De un archivo solo hay uno, aunque lo pidan varios procesos.
+/// What is shared. There is only one per file, even if several processes request it.
 pub struct Body {
     file: Option<Arc<OpenFile>>,
-    /// Con permiso para escribir en el archivo, si alguien lo ha dado.
+    /// With permission to write to the file, if someone has given it.
     writer: Mutex<Option<Arc<OpenFile>>>,
-    /// Las que alguien ha tocado, por su número.
+    /// Those that someone has touched, by their number.
     pages: Mutex<BTreeMap<u64, Page>>,
-    /// Las vistas con las que se puede cambiar.
+    /// The views through which it can be changed.
     writers: AtomicUsize,
-    /// Páginas pedidas al sistema al crearlo.
+    /// Pages requested from the system on creating it.
     charged: AtomicU64,
 }
 
-/// Una sección, que es lo que tiene identificador y nombre.
+/// A section, which is what has a handle and a name.
 pub struct Section {
     pub body: Arc<Body>,
     pub size: u64,
-    /// Lo máximo que se puede hacer con ella.
+    /// The most that can be done with it.
     protection: u32,
 }
 
@@ -87,7 +88,7 @@ impl Section {
             return Err(Status::MAPPED_FILE_SIZE_ZERO);
         }
         if size > current {
-            // Pedir más que el archivo lo alarga.
+            // Requesting more than the file extends it.
             match changes {
                 true => file.set_size(size)?,
                 false => return Err(Status::SECTION_TOO_BIG),
@@ -97,13 +98,13 @@ impl Section {
         let body = file.body(|| Arc::new(Body::new(Some(file.clone()), 0)))?;
         if changes {
             let old = body.writer.lock().replace(file);
-            // Cerrar el archivo pide otros cerrojos.
+            // Closing the file takes other locks.
             drop(old);
         }
         Ok((body, size))
     }
 
-    /// Si se puede ver con esos permisos.
+    /// Whether it can be viewed with those permissions.
     pub fn allows(&self, protection: u32) -> bool {
         !writes(protection) || writes(self.protection)
     }
@@ -123,7 +124,8 @@ impl Body {
         }
     }
 
-    /// El marco de una página, que es de todos. Con `changing`, se va a escribir en él.
+    /// The frame of a page, which belongs to everyone. With `changing`, it is going to be written
+    /// to.
     pub fn frame(&self, index: u64, changing: bool) -> Result<u64> {
         let mut pages = self.pages.lock();
         if let Some(file) = &self.file
@@ -147,22 +149,22 @@ impl Body {
         self.writers.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Se ha quitado una vista con la que se podía cambiar, y ya no la recuerda ningún
-    /// procesador: lo cambiado va al archivo.
+    /// A view through which it could be changed has been removed, and no processor remembers it any
+    /// more: what has changed goes to the file.
     pub fn remove_writer(&self) {
         self.writers.fetch_sub(1, Ordering::Relaxed);
-        // Si el disco falla no hay a quién decírselo: tampoco lo dice Windows.
+        // If the disk fails there is nobody to tell: Windows does not tell either.
         let _ = self.flush();
     }
 
-    /// Escribe lo cambiado en el archivo. Mientras quede quien pueda seguir cambiándolo, esas
-    /// páginas se volverán a escribir la próxima vez.
+    /// Writes what has changed to the file. While there is someone who can keep changing it, those
+    /// pages will be written again next time.
     pub fn flush(&self) -> Result {
         let Some(writer) = self.writer.lock().clone() else {
             return Ok(());
         };
         let mut pages = self.pages.lock();
-        // Quien quiera cambiar una página pasa antes por ese cerrojo.
+        // Whoever wants to change a page goes through that lock first.
         let is_last = self.writers.load(Ordering::Relaxed) == 0;
         let size = writer.entry()?.size as u64;
         let mut waiting: Vec<u8> = Vec::new();
@@ -177,7 +179,7 @@ impl Body {
         };
         for (&index, page) in pages.iter_mut().filter(|(_, page)| page.changed) {
             let place = index * PAGE_SIZE;
-            // El archivo ha podido encoger.
+            // The file may have shrunk.
             let Some(left) = size.checked_sub(place).filter(|&left| left > 0) else {
                 break;
             };
@@ -188,7 +190,7 @@ impl Body {
             if waiting.is_empty() {
                 start = place;
             }
-            // SAFETY: el marco es de aquí, y mide una página.
+            // SAFETY: the frame is from here, and is one page long.
             let data = unsafe {
                 let source = phys_to_virt::<u8>(page.frame);
                 core::slice::from_raw_parts(source, left.min(PAGE_SIZE) as usize)
@@ -200,8 +202,8 @@ impl Body {
         result
     }
 
-    /// Pasa por las páginas que ya tienen marco de una parte del archivo: cuál es, dónde empieza
-    /// en ella y qué trozo de lo pedido le toca.
+    /// Goes through the pages that already have a frame in a part of the file: which one it is,
+    /// where it starts in it and which piece of the request corresponds to it.
     fn each(&self, offset: u64, length: usize, mut action: impl FnMut(*mut u8, usize, usize)) {
         let pages = self.pages.lock();
         let end = offset + length as u64;
@@ -214,7 +216,7 @@ impl Body {
     }
 }
 
-/// Lee una página de un archivo y las que tiene detrás. Lo que pasa del final es cero.
+/// Reads a page of a file and the ones after it. What goes past the end is zero.
 fn load(file: &OpenFile, index: u64, pages: &mut BTreeMap<u64, Page>) -> Result {
     const PAGE: usize = PAGE_SIZE as usize;
     let mut data = alloc::vec![0; CLUSTER as usize * PAGE];
@@ -226,7 +228,7 @@ fn load(file: &OpenFile, index: u64, pages: &mut BTreeMap<u64, Page>) -> Result 
         }
         done += count;
     }
-    // Siempre la que se pide, aunque esté más allá.
+    // Always the requested one, even if it is further on.
     for (number, source) in (index..).zip(data.as_chunks::<PAGE>().0) {
         let is_wanted = number == index;
         if !is_wanted && ((number - index) as usize * PAGE >= done || pages.contains_key(&number)) {
@@ -234,11 +236,11 @@ fn load(file: &OpenFile, index: u64, pages: &mut BTreeMap<u64, Page>) -> Result 
         }
         let frame = match frames::allocate_spare() {
             Ok(frame) => frame,
-            // Las demás solo eran por adelantar.
+            // The others were only to get ahead.
             Err(_) if !is_wanted => break,
             Err(_) => return Err(Status::NO_MEMORY),
         };
-        // SAFETY: el marco es nuevo, y `source` mide una página.
+        // SAFETY: the frame is new, and `source` is one page long.
         unsafe { phys_to_virt::<u8>(frame).copy_from_nonoverlapping(source.as_ptr(), PAGE) };
         let changed = false;
         pages.insert(number, Page { frame, changed });
@@ -247,7 +249,7 @@ fn load(file: &OpenFile, index: u64, pages: &mut BTreeMap<u64, Page>) -> Result 
 }
 
 impl Drop for Body {
-    /// Cada vista guarda uno, así que ya no lo ve nadie.
+    /// Each view keeps one, so nobody sees it any more.
     fn drop(&mut self) {
         for page in self.pages.lock().values() {
             // SAFETY: igual.
@@ -260,7 +262,7 @@ impl Drop for Body {
     }
 }
 
-/// El de un archivo abierto, si alguien lo tiene.
+/// That of an open file, if someone has it.
 fn of(file: &OpenFile) -> Option<Arc<Body>> {
     match MAPPED_FILES.load(Ordering::Relaxed) {
         0 => None,
@@ -268,18 +270,18 @@ fn of(file: &OpenFile) -> Option<Arc<Body>> {
     }
 }
 
-/// Se ha escrito en un archivo: quien lo vea así tiene que ver lo nuevo.
+/// A file has been written to: whoever views it this way has to see the new contents.
 pub fn written(file: &OpenFile, offset: u64, data: &[u8]) {
     if let Some(body) = of(file) {
         body.each(offset, data.len(), |target, start, length| {
             let source = &data[start..start + length];
-            // SAFETY: `each` da sitio para `length` bytes de una página.
+            // SAFETY: `each` gives room for `length` bytes of a page.
             unsafe { target.copy_from_nonoverlapping(source.as_ptr(), length) };
         });
     }
 }
 
-/// Lo mismo al revés: lo leído tiene que llevar los cambios que aún no están en el disco.
+/// The same the other way round: what is read has to include the changes that are not on disk yet.
 pub fn refresh(file: &OpenFile, offset: u64, data: &mut [u8]) {
     if let Some(body) = of(file) {
         body.each(offset, data.len(), |source, start, length| {
@@ -290,7 +292,7 @@ pub fn refresh(file: &OpenFile, offset: u64, data: &mut [u8]) {
     }
 }
 
-/// Si alguien lo está viendo: entonces no se puede encoger.
+/// Whether someone is viewing it: in that case it cannot be shrunk.
 pub fn is_mapped(file: &OpenFile) -> bool {
     of(file).is_some()
 }

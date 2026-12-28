@@ -1,7 +1,7 @@
-//! Consolas de texto, con copia por el puerto serie.
+//! Text consoles, with a copy through the serial port.
 //!
-//! La principal ocupa toda la pantalla, debajo de las ventanas. Las demás se ven cada una
-//! en la suya, que es de `consola.exe`; las letras las dibuja igualmente el núcleo.
+//! The main one takes up the whole screen, below the windows. The others are each seen in their
+//! own, which belongs to `consola.exe`; the letters are still drawn by the kernel.
 
 mod pseudo;
 
@@ -34,16 +34,16 @@ pub const CELL_H: usize = letters::HEIGHT;
 const MAX_COLS: usize = 240;
 const MAX_ROWS: usize = 135;
 const MODEL_RGB: u8 = 1;
-/// Líneas que se recuerdan de las que ya han subido, en las que tienen ventana.
+/// Lines remembered of those that have already scrolled up, in consoles that have a window.
 const MAX_HISTORY: usize = 3000;
 
-/// Colores de los 16 de la consola: fondo y texto normales, y los demás.
+/// The console's 16 colors: normal background and text, and the rest.
 const PALETTE: [u32; 16] = [
     0x101830, 0x3465C8, 0x2FA84F, 0x3A9FD0, 0xC83C3C, 0x9A4FB0, 0xC8A032, 0xE6E6E6, 0x7A8194,
     0x6C9CFF, 0x5CE07A, 0x6CE0E8, 0xFF6C6C, 0xE07CE8, 0xFFE27A, 0xFFFFFF,
 ];
 const DEFAULT_ATTRIBUTE: u16 = 0x07;
-/// Atributos que no son colores.
+/// Attributes that are not colors.
 const REVERSED: u16 = 0x4000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl Cell {
     }
 }
 
-/// El color de la consola más parecido.
+/// The closest console color.
 fn nearest(color: u32) -> u16 {
     let distance = |other: u32| -> i32 {
         let part = |shift: u32| (color >> shift & 0xFF) as i32 - (other >> shift & 0xFF) as i32;
@@ -84,7 +84,7 @@ fn nearest(color: u32) -> u16 {
     best.unwrap_or(7)
 }
 
-/// El color del texto sobre el del fondo, según cuánto tape la letra.
+/// The text color over the background color, according to how much the letter covers.
 fn mix(text: u32, back: u32, covered: u8) -> u32 {
     let covered = covered as u32;
     let part = |shift: u32| {
@@ -96,7 +96,7 @@ fn mix(text: u32, back: u32, covered: u8) -> u32 {
 
 type Row = [Cell; MAX_COLS];
 
-/// Las celdas de la consola principal, que hace falta antes de que haya memoria.
+/// The cells of the main console, which is needed before there is memory.
 static mut FIRST_CELLS: [Row; MAX_ROWS] = [[Cell::EMPTY; MAX_COLS]; MAX_ROWS];
 
 enum Cells {
@@ -108,7 +108,7 @@ impl Deref for Cells {
     type Target = [Row];
     fn deref(&self) -> &[Row] {
         match self {
-            // SAFETY: solo lo usa la consola principal, con su cerrojo tomado.
+            // SAFETY: only the main console uses it, with its lock held.
             Self::First(cells) => unsafe { &**cells },
             Self::Own(cells) => cells,
         }
@@ -118,75 +118,75 @@ impl Deref for Cells {
 impl DerefMut for Cells {
     fn deref_mut(&mut self) -> &mut [Row] {
         match self {
-            // SAFETY: como en `deref`.
+            // SAFETY: as in `deref`.
             Self::First(cells) => unsafe { &mut **cells },
             Self::Own(cells) => cells,
         }
     }
 }
 
-/// Lo que tenía la pantalla normal al pasar a la alternativa.
+/// What the normal screen had on switching to the alternate one.
 struct Normal {
     cells: Vec<Cell>,
     cols: usize,
     cursor: (usize, usize),
 }
 
-/// Una línea, contando desde la primera que hubo, y una columna.
+/// A line, counting from the first there was, and a column.
 type Place = (usize, usize);
 
 struct Screen {
     address: *mut u8,
     pitch: usize,
-    /// Los píxeles, cuando se dibuja en memoria y es el escritorio quien los pasa
-    /// a la pantalla.
+    /// The pixels, when drawing is done in memory and it is the desktop that passes them to the
+    /// screen.
     pixels: Vec<u32>,
-    /// Lo que ha cambiado desde que se avisó al escritorio.
+    /// What has changed since the desktop was notified.
     changed: Rect,
-    /// Desplazamientos del rojo, el verde y el azul en un píxel.
+    /// Shifts of red, green and blue in a pixel.
     shifts: [u8; 3],
     cols: usize,
     rows: usize,
     col: usize,
     row: usize,
-    /// Color y estilo de lo próximo que se escriba.
+    /// Color and style of the next thing written.
     fg: u32,
     bg: u32,
     reversed: bool,
-    /// Primera y última fila de la zona que se desplaza. Cero es hasta el final.
+    /// First and last row of the scrolling region. Zero means to the end.
     region: (usize, usize),
-    /// Líneas que ha subido la pantalla desde el arranque.
+    /// Lines the screen has scrolled up since boot.
     scrolled: usize,
     cursor_visible: bool,
     cursor_size: u16,
-    /// Dónde está dibujado el cursor.
+    /// Where the cursor is drawn.
     cursor: Option<(usize, usize)>,
     saved: (usize, usize),
-    /// La pantalla normal, mientras un programa usa la alternativa.
+    /// The normal screen, while a program uses the alternate one.
     normal: Option<Normal>,
-    /// Lo que hay que contestar a las preguntas de un programa.
+    /// What has to be answered to a program's queries.
     answers: String,
-    /// Si se recuerdan las líneas que suben.
+    /// Whether the lines that scroll up are remembered.
     remembers: bool,
     history: VecDeque<Box<[Cell]>>,
-    /// Líneas que ya se han olvidado.
+    /// Lines that have already been forgotten.
     forgotten: usize,
-    /// Cuántas líneas hacia atrás se está mirando.
+    /// How many lines back the view is.
     back: usize,
-    /// Lo que se ha marcado con el ratón: dónde se empezó y hasta dónde llega.
+    /// What has been selected with the mouse: where it began and how far it reaches.
     selection: Option<(Place, Place)>,
     escape: Escape,
-    /// Solo en las virtuales: lleva la cuenta de lo que se le ha dicho al terminal.
+    /// Only in virtual ones: keeps track of what the terminal has been told.
     teller: Option<Teller>,
-    /// Lo que hay en pantalla. Leer del framebuffer es muy lento, así que al
-    /// desplazar se consulta esta copia y se redibuja solo lo que cambia.
+    /// What is on the screen. Reading from the framebuffer is very slow, so when scrolling this
+    /// copy is consulted and only what changes is redrawn.
     cells: Cells,
 }
 
-/// Una secuencia de escape a medio recibir.
+/// A partially received escape sequence.
 struct Escape {
     state: EscapeState,
-    /// `?` u otro signo delante de los números.
+    /// `?` or another sign before the numbers.
     prefix: char,
     numbers: [u16; 16],
     count: usize,
@@ -195,19 +195,19 @@ struct Escape {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EscapeState {
     None,
-    /// Tras el carácter de escape.
+    /// After the escape character.
     Start,
-    /// `ESC [`: números y una letra.
+    /// `ESC [`: numbers and a letter.
     Control,
-    /// `ESC ]`: un texto, que se descarta. Acaba con `ESC \` o con un pitido.
+    /// `ESC ]`: a text, which is discarded. It ends with `ESC \` or with a bell.
     Text,
-    /// Los demás textos, como los de `ESC P` y `ESC _`, que solo acaban con `ESC \`.
+    /// The other texts, such as those of `ESC P` and `ESC _`, which only end with `ESC \`.
     LongText,
-    /// Falta un solo carácter, que no importa.
+    /// A single character is missing, which does not matter.
     Skip,
 }
 
-// SAFETY: el puntero al framebuffer es válido desde cualquier CPU.
+// SAFETY: the pointer to the framebuffer is valid from any CPU.
 unsafe impl Send for Screen {}
 
 impl Screen {
@@ -256,16 +256,16 @@ struct Output {
     screen: Screen,
 }
 
-/// Una consola: la pantalla y el teclado que comparten los procesos unidos a ella.
+/// A console: the screen and keyboard shared by the processes attached to it.
 pub struct Console {
-    /// Cero es la principal.
+    /// Zero is the main one.
     id: u32,
     output: Mutex<Output>,
     title: Mutex<Vec<u16>>,
-    /// La ventana en la que se ve, o cero.
+    /// The window it is seen in, or zero.
     window: AtomicU32,
     pub input: Input,
-    /// Solo en las virtuales.
+    /// Only in virtual ones.
     outbox: Option<Outbox>,
 }
 
@@ -282,7 +282,7 @@ static MAIN: Console = Console {
     outbox: None,
 };
 
-/// La consola principal, o una con ventana, que dura lo que alguien la use.
+/// The main console, or one with a window, which lasts as long as someone uses it.
 #[derive(Clone)]
 pub struct Shared(Option<Arc<Console>>);
 
@@ -303,12 +303,12 @@ impl PartialEq for Shared {
     }
 }
 
-/// Las que tienen ventana, o la van a tener.
+/// Those that have a window, or are going to have one.
 static OTHERS: Mutex<Vec<Weak<Console>>> = Mutex::new(Vec::new());
 
-/// Una consola nueva, que verá quien abra su ventana.
+/// A new console, which will be seen by whoever opens its window.
 pub fn create() -> Shared {
-    /// Lo que mide mientras no hay ventana.
+    /// Its size while there is no window.
     const SIZE: (usize, usize) = (100, 30);
     create_with(SIZE, None)
 }
@@ -345,7 +345,7 @@ pub fn find(id: u32) -> Option<Shared> {
     Some(Shared(Some(found)))
 }
 
-/// Un proceso unido a esta consola ha terminado. Si era el último, su ventana se cierra.
+/// A process attached to this console has ended. If it was the last one, its window is closed.
 pub fn process_ended(console: &Shared) {
     pseudo::end_if_empty(console);
     let window = console.window.load(Ordering::Relaxed);
@@ -354,8 +354,8 @@ pub fn process_ended(console: &Shared) {
     }
 }
 
-/// Activa la salida por pantalla. Si el formato no es RGB de 32 bits, la
-/// consola sigue solo por el puerto serie.
+/// Enables screen output. If the format is not 32-bit RGB, the console continues only through the
+/// serial port.
 pub fn init(fb: &Framebuffer) {
     if fb.bpp != 32 || fb.memory_model != MODEL_RGB {
         return;
@@ -371,7 +371,7 @@ pub fn init(fb: &Framebuffer) {
     let background = screen.native(PALETTE[0]);
     for y in 0..fb.height as usize {
         for x in 0..fb.width as usize {
-            // SAFETY: (x, y) está dentro de las dimensiones del framebuffer.
+            // SAFETY: (x, y) is within the dimensions of the framebuffer.
             unsafe { screen.put_pixel(x, y, background) };
         }
     }
@@ -382,8 +382,8 @@ pub fn is_ready() -> bool {
     MAIN.output.lock().ready
 }
 
-/// Deja de escribir en la pantalla: lo dibujado queda en memoria y el escritorio
-/// lo recoge con `copy_to`.
+/// Stops writing to the screen: what is drawn stays in memory and the desktop collects it with
+/// `copy_to`.
 pub fn draw_in_memory(width: usize, height: usize) {
     let mut console = MAIN.output.lock();
     let screen = &mut console.screen;
@@ -396,7 +396,7 @@ pub fn draw_in_memory(width: usize, height: usize) {
 }
 
 impl Screen {
-    /// Lo vuelve a dibujar todo, menos el cursor.
+    /// Redraws everything, except the cursor.
     fn redraw(&mut self) {
         for y in 0..self.rows {
             let line = self.first_line() + y;
@@ -411,12 +411,12 @@ impl Screen {
         }
     }
 
-    /// La primera línea que se ve.
+    /// The first visible line.
     fn first_line(&self) -> usize {
         self.forgotten + self.history.len() - self.back
     }
 
-    /// Lo que hay en una línea de las que se recuerdan o de las de la pantalla.
+    /// What is on a line, either one of those remembered or one of those on the screen.
     fn at(&self, (line, col): Place) -> Cell {
         let Some(line) = line.checked_sub(self.forgotten) else {
             return Cell::EMPTY;
@@ -428,7 +428,7 @@ impl Screen {
         .unwrap_or(Cell::EMPTY)
     }
 
-    /// Cambia de tamaño. Lo escrito se queda donde está, y si no cabe, sube.
+    /// Changes size. What is written stays where it is, and if it does not fit, it scrolls up.
     fn resize(&mut self, cols: usize, rows: usize) {
         let (old_cols, old_rows) = (self.cols, self.rows);
         self.cursor = None;
@@ -459,7 +459,7 @@ impl Screen {
         self.show_cursor();
     }
 
-    /// Guarda una línea que va a desaparecer por arriba.
+    /// Saves a line that is about to disappear off the top.
     fn remember(&mut self, row: usize) {
         if !self.remembers {
             return;
@@ -473,12 +473,12 @@ impl Screen {
             self.forgotten += 1;
         }
         if self.back > 0 {
-            // Lo que se está mirando no se mueve.
+            // What is being viewed does not move.
             self.back = (self.back + 1).min(self.history.len());
         }
     }
 
-    /// Mira más atrás, o más adelante si es negativo.
+    /// Looks further back, or further forward if negative.
     fn look(&mut self, lines: i32) {
         let back = self.back.saturating_add_signed(lines as isize);
         let back = back.min(self.history.len());
@@ -504,7 +504,7 @@ impl Screen {
             .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&place))
     }
 
-    /// El texto marcado. Las líneas llenas siguen en la siguiente.
+    /// The selected text. Full lines continue on the next one.
     fn selected(&self) -> String {
         let mut text = String::new();
         let Some((a, b)) = self.selection else {
@@ -525,14 +525,14 @@ impl Screen {
         text
     }
 
-    /// Un color en el formato del framebuffer.
+    /// A color in the framebuffer's format.
     fn native(&self, color: u32) -> u32 {
         let [red, green, blue] = self.shifts;
         (color >> 16 & 0xFF) << red | (color >> 8 & 0xFF) << green | (color & 0xFF) << blue
     }
 
     /// # Safety
-    /// (x, y) debe caer dentro del framebuffer.
+    /// (x, y) must fall inside the framebuffer.
     unsafe fn put_pixel(&self, x: usize, y: usize, color: u32) {
         unsafe {
             self.address
@@ -549,7 +549,7 @@ impl Screen {
         }
     }
 
-    /// Dibuja una celda, con las últimas filas del revés si está el cursor.
+    /// Draws a cell, with the last rows inverted if the cursor is there.
     fn draw_cell(&mut self, col: usize, row: usize, cursor_height: usize) {
         let y = row + self.back;
         if y < self.rows {
@@ -559,7 +559,7 @@ impl Screen {
 
     fn paint(&mut self, (col, y): (usize, usize), cell: Cell, cursor_height: usize) {
         if self.teller.is_some() {
-            return; // las dibuja el terminal que la enseña
+            return; // the terminal showing it draws them
         }
         let (left, top) = ((col * CELL_W) as i32, (y * CELL_H) as i32);
         let area = Rect::sized(left, top, CELL_W as i32, CELL_H as i32);
@@ -573,7 +573,7 @@ impl Screen {
             for (dx, covered) in row.into_iter().enumerate() {
                 let covered = if inverted { 255 - covered } else { covered };
                 let color = self.native(mix(fg, bg, covered));
-                // SAFETY: col < cols e y < rows, calculados según el tamaño.
+                // SAFETY: col < cols and y < rows, calculated from the size.
                 unsafe { self.put_pixel(col * CELL_W + dx, top as usize + dy, color) };
             }
         }
@@ -594,7 +594,7 @@ impl Screen {
         }
     }
 
-    /// Celda con el color actual.
+    /// Cell with the current color.
     fn cell(&self, c: char) -> Cell {
         let (fg, bg) = match self.reversed {
             true => (self.bg, self.fg),
@@ -631,7 +631,7 @@ impl Screen {
         }
     }
 
-    /// Sube o baja las filas desde `top` hasta el final de la zona.
+    /// Moves the rows from `top` to the end of the region up or down.
     fn scroll(&mut self, top: usize, count: usize, up: bool) {
         let bottom = self.limits().1;
         if top > bottom {
@@ -655,7 +655,7 @@ impl Screen {
         }
     }
 
-    /// Cambia entre la pantalla normal y la alternativa, que empieza vacía.
+    /// Switches between the normal screen and the alternate one, which starts empty.
     fn alternate(&mut self, on: bool) {
         if on && self.normal.is_none() {
             let rows = self.cells[..self.rows].iter();
@@ -667,7 +667,7 @@ impl Screen {
             });
             self.erase(0, self.cols * self.rows);
         } else if !on && let Some(normal) = self.normal.take() {
-            // Puede haber cambiado de tamaño mientras tanto.
+            // It may have changed size in the meantime.
             for at in 0..self.cols * self.rows {
                 let (col, row) = (at % self.cols, at / self.cols);
                 let old = (col < normal.cols).then(|| normal.cells.get(row * normal.cols + col));
@@ -737,7 +737,7 @@ impl Screen {
         self.col += 1;
     }
 
-    /// Interpreta las secuencias de escape. Devuelve si el carácter era de una.
+    /// Interprets escape sequences. Returns whether the character belonged to one.
     fn escape(&mut self, c: char) -> bool {
         match self.escape.state {
             EscapeState::None => {
@@ -806,7 +806,7 @@ impl Screen {
         true
     }
 
-    /// Ejecuta una secuencia `ESC [ … letra`.
+    /// Executes a sequence `ESC [ … letra`.
     fn control(&mut self, command: char) {
         let numbers = self.escape.numbers;
         let first = numbers[0] as usize;
@@ -870,7 +870,7 @@ impl Screen {
                     (self.col, self.row) = (0, 0);
                 }
             }
-            // Preguntas: la respuesta llega como si se tecleara.
+            // Queries: the answer arrives as if it were typed.
             ('\0', 'n') if first == 5 => self.answers.push_str("\x1B[0n"),
             ('\0', 'n') if first == 6 => {
                 let answer = alloc::format!("\x1B[{};{}R", self.row + 1, col + 1);
@@ -883,7 +883,7 @@ impl Screen {
         }
     }
 
-    /// Quita o mete celdas en la línea del cursor.
+    /// Removes or inserts cells in the cursor's line.
     fn shift(&mut self, col: usize, count: usize, remove: bool) {
         let (row, cols) = (self.row, self.cols);
         let old = self.cells[row];
@@ -904,9 +904,9 @@ impl Screen {
         }
     }
 
-    /// Colores y estilos: `ESC [ … m`.
+    /// Colors and styles: `ESC [ … m`.
     fn style(&mut self) {
-        /// Los ocho colores de un terminal, en el orden de los de la consola.
+        /// The eight colors of a terminal, in the order of the console's.
         const ORDER: [usize; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
         let numbers = self.escape.numbers;
         let count = self.escape.count.min(15) + 1;
@@ -988,7 +988,7 @@ impl Write for Output {
     }
 }
 
-/// Escribe en la consola principal.
+/// Writes to the main console.
 pub fn print(args: fmt::Arguments) {
     let mut output = MAIN.output.lock();
     // `write_str` nunca falla.
@@ -996,15 +996,15 @@ pub fn print(args: fmt::Arguments) {
     MAIN.show(output);
 }
 
-/// Deja la consola principal como al arrancar, para el siguiente programa.
+/// Leaves the main console as at boot, for the next program.
 pub fn reset() {
     MAIN.reset();
     MAIN.input.reset();
 }
 
 impl Console {
-    /// Suelta la pantalla y avisa al escritorio de lo que ha cambiado. No antes: el
-    /// escritorio toma los dos cerrojos en el otro orden.
+    /// Releases the screen and notifies the desktop of what has changed. Not before: the desktop
+    /// takes the two locks in the other order.
     fn show(&self, mut output: MutexGuard<Output>) {
         let changed = core::mem::take(&mut output.screen.changed);
         let in_memory = !output.screen.pixels.is_empty();
@@ -1032,7 +1032,7 @@ impl Console {
         }
     }
 
-    /// Copia una zona en el lienzo del escritorio, con su esquina en `corner`.
+    /// Copies an area to the desktop's canvas, with its corner at `corner`.
     pub fn copy_to(&self, canvas: &mut desktop::Canvas, corner: (i32, i32), area: &Rect) {
         let output = self.output.lock();
         let screen = &output.screen;
@@ -1055,7 +1055,7 @@ impl Console {
         self.window.load(Ordering::Relaxed)
     }
 
-    /// Dice en qué ventana se ve. Solo puede ser en una.
+    /// Says which window it is seen in. It can only be in one.
     pub fn set_window(&self, window: u32) -> Result<(), Status> {
         let free = self
             .window
@@ -1063,7 +1063,7 @@ impl Console {
         free.map(drop).map_err(|_| Status::ACCESS_DENIED)
     }
 
-    /// Cambia su tamaño y se lo cuenta al programa, como si fuera una tecla más.
+    /// Changes its size and tells the program, as if it were one more key.
     pub fn resize(&self, cols: usize, rows: usize) -> Result<(), Status> {
         const SIZE_CHANGED: u16 = 4;
         if self.id == 0 {
@@ -1084,21 +1084,21 @@ impl Console {
         self.show(output);
         self.input.add(&[InputRecord {
             kind: SIZE_CHANGED,
-            // Donde va si es una tecla están aquí las dos medidas.
+            // The field that says whether a key is down holds the two dimensions here.
             down: (rows as u32) << 16 | cols as u32,
             ..InputRecord::default()
         }]);
         Ok(())
     }
 
-    /// Mira líneas anteriores, o posteriores si es negativo.
+    /// Views earlier lines, or later ones if negative.
     pub fn look(&self, lines: i32) {
         let mut output = self.output.lock();
         output.screen.look(lines);
         self.show(output);
     }
 
-    /// Marca texto desde la celda que se diga, o desde donde ya se empezó.
+    /// Selects text from the given cell, or from where it was already begun.
     pub fn select(&self, (col, y): (usize, usize), extend: bool) {
         let mut output = self.output.lock();
         let screen = &mut output.screen;
@@ -1120,7 +1120,7 @@ impl Console {
         self.output.lock().screen.selected()
     }
 
-    /// Escribe el texto de un programa.
+    /// Writes a program's text.
     pub fn write(&self, text: &str) {
         let mut output = self.output.lock();
         let mode = output.mode;
@@ -1128,7 +1128,7 @@ impl Console {
         self.show(output);
     }
 
-    /// Escribe lo que se teclea.
+    /// Writes what is typed.
     pub fn echo(&self, units: &[u16]) {
         self.write(&String::from_utf16_lossy(units));
     }
@@ -1141,7 +1141,7 @@ impl Console {
         self.output.lock().mode = mode;
     }
 
-    /// Deja el modo y los colores como al arrancar.
+    /// Leaves the mode and the colors as at boot.
     fn reset(&self) {
         let mut output = self.output.lock();
         output.mode = DEFAULT_OUTPUT;
@@ -1164,7 +1164,7 @@ impl Console {
         let screen = &output.screen;
         let reversed = if screen.reversed { REVERSED } else { 0 };
         ScreenInfo {
-            // Sin pantalla se dan las medidas clásicas.
+            // Without a screen, the classic dimensions are given.
             columns: if output.ready { screen.cols } else { 80 } as u16,
             rows: if output.ready { screen.rows } else { 25 } as u16,
             column: screen.col.min(screen.cols.saturating_sub(1)) as u16,
@@ -1175,7 +1175,7 @@ impl Console {
         }
     }
 
-    /// Cambia algo de la pantalla sin escribir texto.
+    /// Changes something on the screen without writing text.
     fn change<T>(
         &self,
         action: impl FnOnce(&mut Screen) -> Result<T, Status>,
@@ -1266,31 +1266,31 @@ impl Console {
         }
     }
 
-    /// Da por terminada una línea. Por el puerto serie solo sale ahora, entera.
+    /// Finishes a line. Only now does it come out through the serial port, whole.
     pub fn finish_line(&self, line: &[u16]) {
         serial::write_str(&visible(line));
         self.write("\n");
     }
 }
 
-/// Celdas seguidas desde una posición, saltando de línea al llegar al borde.
+/// Consecutive cells from a position, wrapping to the next line on reaching the edge.
 fn cells(screen: &Screen, col: u16, row: u16, count: usize) -> core::ops::Range<usize> {
     let start = row as usize * screen.cols + (col as usize).min(screen.cols);
     let total = screen.cols * screen.rows;
     start.min(total)..start.saturating_add(count).min(total)
 }
 
-/// Una línea que se está escribiendo y se redibuja con cada tecla.
+/// A line being typed that is redrawn with each key.
 pub struct Line {
     col: usize,
     row: usize,
-    /// Valor de `scrolled` cuando la línea empezaba en `row`.
+    /// Value of `scrolled` when the line began at `row`.
     scrolled: usize,
     drawn: usize,
 }
 
 impl Line {
-    /// Empieza donde esté el cursor, detrás de lo que ya haya escrito.
+    /// Begins wherever the cursor is, after what is already written.
     pub fn begin(console: &Console, initial: &[u16]) -> Self {
         let output = console.output.lock();
         let screen = &output.screen;
@@ -1324,20 +1324,20 @@ impl Line {
         console.show(output);
     }
 
-    /// Lleva el cursor a una posición de la línea, aunque la pantalla haya subido.
+    /// Takes the cursor to a position of the line, even if the screen has scrolled.
     fn go_to(&self, screen: &mut Screen, offset: usize) {
         let start = self.row * screen.cols + self.col + offset;
         let risen = (screen.scrolled - self.scrolled) * screen.cols;
         let at = start.saturating_sub(risen);
         (screen.col, screen.row) = (at % screen.cols, at / screen.cols);
-        // Justo al llenar la última línea, el salto aún no se ha dado.
+        // Just on filling the last line, the wrap has not yet happened.
         if screen.row >= screen.rows {
             (screen.col, screen.row) = (screen.cols, screen.rows - 1);
         }
     }
 }
 
-/// Los caracteres de control se ven como `^Z`.
+/// Control characters are shown as `^Z`.
 fn visible(units: &[u16]) -> String {
     let mut text = String::new();
     for c in char::decode_utf16(units.iter().copied()) {
@@ -1352,24 +1352,24 @@ fn visible(units: &[u16]) -> String {
     text
 }
 
-/// Procesador que está dando el último mensaje, más uno. Cero si todo va bien.
+/// Processor giving the last message, plus one. Zero if all is well.
 static PANICKING: AtomicU32 = AtomicU32::new(0);
 
 pub fn panicking() -> bool {
     PANICKING.load(Ordering::Relaxed) != 0
 }
 
-/// ¿Es este procesador el que está dando el último mensaje?
+/// Is this processor the one giving the last message?
 pub fn panicking_here() -> bool {
     PANICKING.load(Ordering::Relaxed) == processor::index() as u32 + 1
 }
 
-/// Deja la consola lista para el último mensaje: para todo lo demás, incluidos los otros
-/// procesadores, y le quita el cerrojo a quien lo tuviera. Si ya se estaba en ello,
-/// detiene la CPU.
+/// Leaves the console ready for the last message: stops everything else, including the other
+/// processors, and takes the lock away from whoever held it. If this was already under way, it
+/// halts the CPU.
 ///
 /// # Safety
-/// Ningún otro hilo puede volver a ejecutarse.
+/// No other thread may run again.
 pub unsafe fn enter_panic() {
     cpu::disable_interrupts();
     let this = processor::index() as u32 + 1;
@@ -1379,7 +1379,7 @@ pub unsafe fn enter_panic() {
     }
     processor::halt_others();
     unsafe { MAIN.output.force_unlock() };
-    // El escritorio ya no funciona: el mensaje va directo a la pantalla.
+    // The desktop no longer works: the message goes straight to the screen.
     let mut console = MAIN.output.lock();
     let screen = &mut console.screen;
     if let Some(fb) = limine::framebuffer().filter(|_| !screen.pixels.is_empty()) {

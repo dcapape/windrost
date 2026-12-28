@@ -1,13 +1,13 @@
-//! `StrCmpLogicalW`: el orden del explorador, en el que `a2` va antes que `a10`.
+//! `StrCmpLogicalW`: the Explorer order, in which `a2` goes before `a10`.
 
 use crate::text::units;
 use alloc::vec::Vec;
 use core::cmp::{Ordering, Reverse};
 
-/// Signos en el orden de Windows, que van antes que los números y las letras.
+/// Symbols in Windows order, which go before digits and letters.
 const SYMBOLS: &str = " !\"#$%&()*,./:;?@[\\]^_`{|}~+<=>";
 
-/// Letras con adorno: cuentan como la primera, y solo deciden si lo demás es igual.
+/// Decorated letters: they count as the first one, and only decide if everything else is equal.
 const VARIANTS: [&str; 18] = [
     "aáàâäăāãåą",
     "cćċĉčç",
@@ -29,14 +29,14 @@ const VARIANTS: [&str; 18] = [
     "zźżž",
 ];
 
-/// Lo que decide el orden, de más a menos importante.
+/// What decides the order, from most to least important.
 #[derive(Default)]
 struct Key {
-    /// Clase (signo, número o letra) y valor. Un número es cuántas cifras tiene, cada
-    /// una y, al final, los ceros de delante: el que tiene más va antes.
+    /// Class (symbol, number or letter) and value. A number is how many digits it has, each one of
+    /// them and, at the end, the leading zeros: the one with more goes first.
     main: Vec<(u8, u32)>,
     variants: Vec<u32>,
-    /// Guiones y apóstrofos. Cuanto antes estén, después va el texto.
+    /// Hyphens and apostrophes. The earlier they appear, the later the text goes.
     ignored: Vec<(Reverse<usize>, bool)>,
 }
 
@@ -53,7 +53,7 @@ fn key(text: &[u16]) -> Key {
             let length = rest.iter().take_while(|&c| digit(c)).count();
             let (number, after) = rest.split_at(length);
             let zeros = number.iter().take_while(|&&c| c == b'0' as u16).count();
-            // El cero también es un número.
+            // Zero is a number too.
             let zeros = zeros.min(length - 1);
             key.main.push((NUMBER, (length - zeros) as u32));
             let digits = number[zeros..].iter().map(|&c| (NUMBER, c as u32));
@@ -99,7 +99,7 @@ fn key(text: &[u16]) -> Key {
     key
 }
 
-/// No distingue mayúsculas.
+/// Case-insensitive.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrCmpLogicalW(a: *const u16, b: *const u16) -> i32 {
     let (a, b) = unsafe { (key(units(a)), key(units(b))) };

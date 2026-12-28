@@ -1,5 +1,5 @@
-//! Prueba de los archivos `.bat` y `.cmd`: los mismos en el `cmd` de Windows y en el de
-//! mi-os. Los mensajes de error dependen del idioma, así que de ellos solo cuenta si los hay.
+//! Test of `.bat` and `.cmd` files: the same ones in the `cmd` of Windows and in that of mi-os.
+//! Error messages depend on the language, so all that counts is whether there are any.
 
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -7,10 +7,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
-/// Lo que va tras `cmd /d /c` y el archivo `a.bat`. Tras una línea `=== nombre` empieza otro
-/// archivo.
+/// What goes after `cmd /d /c` and the file `a.bat`. After a line `=== nombre` another file begins.
 const BATCHES: &[(&str, &str)] = &[
-    // Lo que se enseña de cada orden.
+    // What is shown of each command.
     ("a", "echo uno\necho dos"),
     ("a", "@echo off\necho uno\n\necho dos\n"),
     ("a", "@echo off\necho uno\necho on\necho dos"),
@@ -46,7 +45,7 @@ const BATCHES: &[(&str, &str)] = &[
         "@echo off\ncall b\necho sigue\n=== b.bat\necho on\necho b",
     ),
     ("a", "@call b\necho sigue\n=== b.bat\n@echo off\necho b"),
-    // Los argumentos.
+    // The arguments.
     ("a uno dos", "@echo [%0] [%1] [%2] [%3] [%*]"),
     (
         "A.BAT uno",
@@ -88,7 +87,7 @@ const BATCHES: &[(&str, &str)] = &[
     ("a \"\" x", "@echo [%1] [%~1] [%2]"),
     ("a uno >nul", "@echo [%*]"),
     ("a (uno)", "@echo [%1]"),
-    // Los signos `%`.
+    // The `%` signs.
     ("a", "@echo 100%% %%UNO%% %UNO% %NADIE% fin"),
     ("a", "@echo 100% uno"),
     ("a", "@echo uno% dos"),
@@ -117,7 +116,7 @@ const BATCHES: &[(&str, &str)] = &[
         "@for /f \"delims=\" %%a in ('echo %%UNO%%') do @echo [%%a]",
     ),
     ("a", "@for %%a in (1) do @for %%b in (2 3) do @echo %%a%%b"),
-    // Bloques y líneas partidas.
+    // Blocks and split lines.
     ("a", "@echo off\nset X=1\n(\nset X=2\necho %X%\n)\necho %X%"),
     (
         "a",
@@ -151,7 +150,7 @@ const BATCHES: &[(&str, &str)] = &[
         "a",
         "@echo off\necho uno&&echo dos||echo tres\nyo codigo 2&&echo dos||echo tres %errorlevel%",
     ),
-    // Errores de escritura.
+    // Syntax errors.
     ("a & echo tras", "@echo off\necho uno\nif 1==\necho dos"),
     (
         "a || echo mal",
@@ -267,7 +266,7 @@ const BATCHES: &[(&str, &str)] = &[
     ),
     ("call a & echo tras", "@echo uno"),
     ("call :x & echo tras", "@echo uno"),
-    // Códigos.
+    // Codes.
     ("a", "@exit /b 7"),
     ("a", "@exit 7"),
     ("a & echo tras", "@exit 7"),
@@ -408,7 +407,7 @@ const BATCHES: &[(&str, &str)] = &[
         "\"\"sub\\con espacio.bat\" \"a b\"\"",
         "=== sub\\con espacio.bat\n@echo [%0] [%~n0] [%~1]",
     ),
-    // Más formas de enseñar una orden.
+    // More ways of showing a command.
     (
         "a",
         "(\necho uno\n)\nif 1==1 (\necho uno\n) else (\necho dos\n)",
@@ -442,7 +441,7 @@ const BATCHES: &[(&str, &str)] = &[
         "for /f \"delims=\" %%i in ('echo a') do echo %%i\nfor /l %%i in (1,1,2) do echo %%i",
     ),
     ("a", "@echo off\n(echo on\necho a)\necho b"),
-    // Un `if` o un `for` sin paréntesis acaban con su línea.
+    // An `if` or a `for` without parentheses ends with its line.
     (
         "a",
         "@echo off\n(\nif 1==2 echo no\necho uno\nfor %%i in (1 2) do echo %%i\necho dos\n)",
@@ -459,7 +458,7 @@ const BATCHES: &[(&str, &str)] = &[
         "a",
         "@echo off\nif 1==1 (\n  if 2==2 (\n    echo uno\n  ) else (\n    echo no\n  )\n  for %%i in (a b) do (\n    if %%i==a (\n      echo %%i\n    ) else echo otra\n    call :x %%i\n  )\n)\nexit /b\n:x\nif not \"%1\"==\"a\" (\n  echo x %1\n  exit /b\n)\necho fin %1",
     ),
-    // Más signos `%` y `!`.
+    // More `%` and `!` signs.
     (
         "a",
         "@echo %NADIE:uno dos\n@echo %UNO:~1 x\n@echo 50%: a\n@echo %UNO:n\n@echo %:x% a",
@@ -472,7 +471,7 @@ const BATCHES: &[(&str, &str)] = &[
         "a",
         "@setlocal enabledelayedexpansion\n@echo !NADIE:~1! b\n@echo !UNO:zz! b\n@echo !UNO:~1! !\n@echo !UNO:~1 b",
     ),
-    // Más códigos y finales.
+    // More codes and endings.
     ("a", ")"),
     ("a", ")\n@echo a"),
     ("a", "@yo codigo 7\n)\n@echo %errorlevel%"),
@@ -537,7 +536,7 @@ fn run(call: &str, text: &str, root: &Path) {
     for (name, text) in [("a.bat", first)].into_iter().chain(others) {
         fs::write(root.join(name), text.replace('\n', "\r\n")).unwrap();
     }
-    // Con la ruta entera, como en `interprete.rs`.
+    // With the full path, as in `interprete.rs`.
     let program = env::var("INTERPRETE");
     let program = program.unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_owned());
     let mut command = Command::new(program);
@@ -561,7 +560,7 @@ fn run(call: &str, text: &str, root: &Path) {
     println!("{call} {text:?}\n    {code}{errors} {shown:?}");
 }
 
-/// Lo que hace cuando la llaman desde un `.bat`.
+/// What it does when called from a `.bat`.
 fn helper(order: &str) {
     match order {
         "codigo" => std::process::exit(env::args().nth(2).unwrap().parse().unwrap()),
@@ -579,9 +578,9 @@ fn main() {
         return;
     }
     let root = env::temp_dir().join(format!("lotes-{}", std::process::id()));
-    // SAFETY: todavía no hay más hilos.
+    // SAFETY: there are no other threads yet.
     unsafe {
-        // Con ella, Windows no busca en la carpeta actual.
+        // With it, Windows does not search the current folder.
         env::remove_var("NoDefaultCurrentDirectoryInExePath");
         for (name, value) in [
             ("UNO", "uno"),
@@ -592,7 +591,7 @@ fn main() {
             env::set_var(name, value);
         }
     }
-    // Con un número, se salta los primeros.
+    // With a number, it skips the first ones.
     let skipped = env::args().nth(1).and_then(|number| number.parse().ok());
     for (call, text) in &BATCHES[skipped.unwrap_or(0)..] {
         run(call, text, &root);

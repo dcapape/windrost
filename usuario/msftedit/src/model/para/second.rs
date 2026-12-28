@@ -1,4 +1,4 @@
-//! Lo que `ITextPara2` añade al formato de los párrafos.
+//! What `ITextPara2` adds to paragraph formatting.
 
 use super::*;
 
@@ -6,7 +6,7 @@ pub extern "system" fn absent(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// La puntuación puede quedar fuera del margen; no se puede cambiar.
+/// Punctuation can hang outside the margin; it cannot be changed.
 pub unsafe extern "system" fn hangs(_: u64, target: *mut i32) -> i32 {
     unsafe { *target = TRUE };
     S_OK
@@ -21,7 +21,7 @@ pub extern "system" fn ignore(_: u64, _: i32) -> i32 {
     S_OK
 }
 
-/// Cómo se ponen en su línea las letras de distinto alto.
+/// How characters of different heights are placed on their line.
 pub struct Upright;
 impl Number for Upright {
     const MASK: u32 = part::UPRIGHT;
@@ -37,7 +37,7 @@ impl Number for Upright {
     }
 }
 
-/// Se guarda para el programa: aquí no hay cuadrícula.
+/// It is kept for the program: there is no grid here.
 pub struct Grid;
 impl Number for Grid {
     const MASK: u32 = part::GRID;
@@ -55,7 +55,7 @@ impl Number for Grid {
 const KNOWN: u16 = 0xD0FF;
 
 pub unsafe extern "system" fn effects(this: u64, value: *mut i32, given: *mut i32) -> i32 {
-    /// Los que siempre son iguales, porque no están hechos.
+    /// Those that are always the same, because they are not implemented.
     const REST: u16 = 0xD000;
     match para(this).read() {
         Ok(own) => unsafe {
@@ -74,12 +74,12 @@ pub extern "system" fn set_effects(this: u64, value: i32, given: i32) -> i32 {
     })
 }
 
-/// Solo hay una, y es de las fórmulas.
+/// There is only one, and it is for formulas.
 pub extern "system" fn no_property(_: u64, _: i32) -> i32 {
     E_INVALIDARG
 }
 
-/// El formato de fábrica de un documento, en una copia.
+/// The factory format of a document, in a copy.
 pub fn normal(model: &Rc<Model>, rich: &Rich) -> u64 {
     let own = Own {
         mask: u32::MAX,
@@ -93,7 +93,7 @@ pub fn normal(model: &Rc<Model>, rich: &Rich) -> u64 {
     Held::create(&TABLE, para)
 }
 
-/// Pone el formato de fábrica, también en los párrafos que lo tenían.
+/// Sets the factory format, also in the paragraphs that had it.
 pub unsafe fn set_normal(model: &Rc<Model>, source: u64) -> i32 {
     let Some(source) = (unsafe { other(source) }) else {
         return E_INVALIDARG;

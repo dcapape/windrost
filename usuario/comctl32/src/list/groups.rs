@@ -1,4 +1,4 @@
-//! Los grupos de la lista: un título, y debajo los elementos que lleva.
+//! The groups of the list: a title, and below it the items it holds.
 
 use super::input::set_mark;
 use super::{Item, List, change_state, end_edit, is, is_virtual, list, lvn, style, unfocus, view};
@@ -10,7 +10,7 @@ use crate::images::{ImageList_Draw, ild, size_of_images};
 use crate::native::*;
 use alloc::vec::Vec;
 
-/// Lo que se da de un grupo.
+/// What is given of a group.
 mod field {
     pub const HEADER: u32 = 0x1;
     pub const FOOTER: u32 = 0x2;
@@ -27,7 +27,7 @@ mod field {
     pub const SUBSET: u32 = 0x8000;
 }
 
-/// Estado de un grupo.
+/// State of a group.
 mod state {
     pub const COLLAPSED: u32 = 0x1;
     pub const HIDDEN: u32 = 0x2;
@@ -36,23 +36,23 @@ mod state {
     pub const FOCUSED: u32 = 0x10;
 }
 
-/// Partes de un grupo que se devuelven al buscar un punto.
+/// Parts of a group that are returned when looking up a point.
 pub mod hit {
     pub const HEADER: u32 = 0x1000_0000;
     pub const FOOTER: u32 = 0x2000_0000;
     pub const COLLAPSE: u32 = 0x4000_0000;
 }
 
-/// El elemento no tiene grupo.
+/// The item has no group.
 pub const NO_GROUP: i32 = -2;
-/// Lo dice el programa cada vez.
+/// The program says it each time.
 pub const ASK_GROUP: i32 = -1;
-/// Donde van los que no se ven.
+/// Where the ones that are not visible go.
 const FAR: Point = Point {
     x: 0,
     y: i32::MIN / 4,
 };
-/// El azul de los títulos, que en Windows es `#003399`.
+/// The blue of the titles, which in Windows is `#003399`.
 const TITLE: u32 = 0x99_3300;
 const MARGIN: i32 = 8;
 const BUTTON: i32 = 24;
@@ -87,12 +87,12 @@ pub struct Raw {
     subset_room: i32,
 }
 
-/// La que acaba en `uAlign`, de antes de Vista.
+/// The one ending in `uAlign`, from before Vista.
 const OLD_SIZE: usize = core::mem::offset_of!(Raw, subtitle);
 
-/// Lee solo lo que dice la estructura que mide.
+/// Reads only what the structure says it measures.
 unsafe fn read(raw: *const Raw) -> Option<Raw> {
-    // SAFETY: el tamaño es el que da el programa, y nunca más que lo que hay aquí.
+    // SAFETY: the size is the one given by the program, and never more than what there is here.
     unsafe {
         let size = (*raw.cast::<u32>()) as usize;
         if size < OLD_SIZE {
@@ -108,7 +108,7 @@ unsafe fn read(raw: *const Raw) -> Option<Raw> {
     }
 }
 
-/// Los textos, por el orden en que van en la estructura.
+/// The texts, in the order they have in the structure.
 const HEADER: usize = 0;
 const FOOTER: usize = 1;
 const SUBTITLE: usize = 2;
@@ -145,7 +145,8 @@ pub struct Group {
     align: u32,
     image: Option<i32>,
     extended_image: i32,
-    /// En una lista cuyos elementos lleva el programa: el primero de este grupo y cuántos son.
+    /// In a list whose items are kept by the program: the first of this group and how many there
+    /// are.
     range: Option<(i32, u32)>,
 }
 
@@ -162,7 +163,7 @@ impl Group {
     unsafe fn change(&mut self, raw: &Raw) {
         for (at, (address, _)) in raw.texts().into_iter().enumerate() {
             if raw.mask & FIELDS[at] != 0 {
-                // SAFETY: lo garantiza quien llama. En los grupos son siempre anchos.
+                // SAFETY: the caller guarantees it. In groups they are always wide.
                 self.texts[at] = unsafe { read_text(address, false) };
             }
         }
@@ -187,13 +188,13 @@ impl Group {
     }
 }
 
-/// Dónde va cada cosa, sin contar lo desplazado.
+/// Where each thing goes, not counting the scroll.
 #[derive(Default)]
 pub struct Layout {
     places: Vec<Point>,
-    /// Los que se ven, en el orden en que van.
+    /// The visible ones, in the order they go.
     pub order: Vec<i32>,
-    /// Por cada grupo: su título, su pie, y donde acaba.
+    /// For each group: its title, its footer, and where it ends.
     areas: Vec<Areas>,
     pub bottom: i32,
     pub right: i32,
@@ -206,7 +207,7 @@ struct Areas {
     whole: Rect,
 }
 
-/// Medidas con las que se colocan los elementos.
+/// Measurements used to place the items.
 pub struct Grid {
     pub top: i32,
     pub columns: i32,
@@ -222,7 +223,7 @@ pub struct Grid {
 pub struct Metrics {
     size: u32,
     mask: u32,
-    /// Alrededor de cada grupo.
+    /// Around each group.
     left: u32,
     top: u32,
     right: u32,
@@ -237,18 +238,18 @@ pub struct Groups {
     all: Vec<Group>,
     pub is_on: bool,
     metrics: Metrics,
-    /// Las que van en los títulos.
+    /// The ones that go in the titles.
     pub images: u64,
 }
 
 impl List {
-    /// Hay que colocar los elementos por grupos.
+    /// The items have to be placed by groups.
     pub fn is_grouped(&self) -> bool {
         self.groups.is_on && self.view != view::LIST
     }
 
-    /// El sitio del grupo de cada elemento. Los que no son de ninguno llevan el siguiente al
-    /// último.
+    /// The position of the group of each item. Those that belong to none have the one after the
+    /// last.
     fn groups_of_items(&self) -> Vec<usize> {
         let none = self.groups.all.len();
         if self.states.is_empty() {
@@ -264,7 +265,7 @@ impl List {
         self.groups.all.iter().position(|group| group.id == id)
     }
 
-    /// Alto del título de un grupo.
+    /// Height of the title of a group.
     fn header_height(&self, group: &Group, line: i32) -> i32 {
         if group.is(state::NO_HEADER) {
             return 0;
@@ -277,12 +278,12 @@ impl List {
         (line * lines + 10).max(image)
     }
 
-    /// Coloca los elementos debajo del título de su grupo.
+    /// Places the items below the title of their group.
     pub fn lay_out(&self, grid: &Grid) -> Layout {
         let count = self.count() as usize;
         let metrics = &self.groups.metrics;
         let mut members: Vec<Vec<i32>> = alloc::vec![Vec::new(); self.groups.all.len() + 1];
-        // Los que no son de ninguno van detrás de todos, sin título.
+        // Those that belong to none go after all the others, without a title.
         for (at, group) in (0..).zip(self.groups_of_items()) {
             members[group].push(at);
         }
@@ -299,7 +300,7 @@ impl List {
         for (at, members) in members.iter().enumerate() {
             let group = self.groups.all.get(at);
             let is_hidden = group.is_some_and(|group| group.is(state::HIDDEN));
-            // Un grupo vacío no se enseña.
+            // An empty group is not shown.
             if members.is_empty() || is_hidden {
                 if group.is_some() {
                     layout.areas.push(Areas::default());
@@ -358,9 +359,9 @@ impl List {
             .unwrap_or(FAR)
     }
 
-    /// Una parte de un grupo, en la ventana.
+    /// A part of a group, in the window.
     fn shown(&self, area: Rect) -> Rect {
-        // Los títulos no se desplazan a los lados.
+        // The titles do not scroll sideways.
         let y = self.scroll.y;
         Rect::new(area.left, area.top - y, area.right, area.bottom - y)
     }
@@ -374,7 +375,7 @@ impl List {
         })
     }
 
-    /// El grupo que hay en un punto, y en qué parte de él.
+    /// The group at a point, and in which part of it.
     pub fn hit_group(&self, x: i32, y: i32) -> Option<(usize, u32)> {
         let layout = self.layout.as_ref()?;
         if self.view == view::REPORT && y < self.place.top {
@@ -398,7 +399,7 @@ impl List {
         })
     }
 
-    /// La fila de los detalles que hay a una altura.
+    /// The details row at a given height.
     pub fn row_at(&self, y: i32) -> i32 {
         let row = self.place.row.max(1);
         let Some(layout) = &self.layout else {
@@ -415,7 +416,7 @@ impl List {
         layout.order.iter().copied().find(is_there).unwrap_or(-1)
     }
 
-    /// El sitio de un elemento en el orden en que se ven.
+    /// The position of an item in the order in which they are seen.
     pub fn position(&self, at: i32) -> i32 {
         match &self.layout {
             Some(layout) => {
@@ -426,7 +427,7 @@ impl List {
         }
     }
 
-    /// El que está en un sitio de ese orden, o el más cercano.
+    /// The one at a position in that order, or the nearest.
     pub fn at_position(&self, position: i32) -> i32 {
         match &self.layout {
             Some(layout) => {
@@ -438,7 +439,7 @@ impl List {
         }
     }
 
-    /// Al que se va con una flecha.
+    /// The one an arrow key goes to.
     pub fn neighbour_in_groups(&self, at: i32, direction: u64) -> i32 {
         let Some(layout) = &self.layout else {
             return at;
@@ -450,7 +451,7 @@ impl List {
             key::UP | key::LEFT if is_report || direction == key::LEFT => now - 1,
             key::DOWN | key::RIGHT if is_report || direction == key::RIGHT => now + 1,
             _ => {
-                // La fila más cercana hacia allí, y en ella el que caiga más cerca.
+                // The nearest row in that direction, and in it the one that falls closest.
                 let is_up = direction == key::UP;
                 let place = |&other: &i32| layout.places[other as usize];
                 let is_beyond = |other: &&i32| match is_up {
@@ -471,7 +472,7 @@ impl List {
     }
 }
 
-// Avisos y ratón.
+// Notifications and mouse.
 
 fn rearrange(window: u64) {
     if let Some(found) = list(window) {
@@ -480,7 +481,7 @@ fn rearrange(window: u64) {
     }
 }
 
-/// Cambia el estado de un grupo, y lo cuenta.
+/// Changes the state of a group, and reports it.
 fn set_state(window: u64, at: usize, value: u32, mask: u32) {
     // `NMLVGROUP`.
     #[repr(C)]
@@ -519,7 +520,7 @@ fn toggle(window: u64, at: usize) {
     set_state(window, at, value, state::COLLAPSED);
 }
 
-/// Deja el teclado en el título de un grupo, o en ninguno.
+/// Leaves the keyboard on the title of a group, or on none.
 pub fn set_focus(window: u64, group: Option<usize>) {
     let Some(found) = list(window) else {
         return;
@@ -535,7 +536,7 @@ fn focused(found: &List) -> Option<usize> {
     found.groups.all.iter().position(is_focused)
 }
 
-/// Un clic en el título: elige sus elementos, o lo pliega. Contesta si era en uno.
+/// A click on the title: selects its items, or collapses it. Answers whether it was on one.
 pub fn left_down(window: u64, at: Point, keys: u64) -> bool {
     const CONTROL: u64 = 8;
     let Some(found) = list(window) else {
@@ -579,7 +580,7 @@ pub fn left_down(window: u64, at: Point, keys: u64) -> bool {
     true
 }
 
-/// Dos clics en el título lo pliegan.
+/// Two clicks on the title collapse it.
 pub fn double_click(window: u64, at: Point) -> bool {
     let hit = list(window).and_then(|list| list.hit_group(at.x, at.y));
     match hit {
@@ -591,7 +592,7 @@ pub fn double_click(window: u64, at: Point) -> bool {
     }
 }
 
-/// Con el teclado en un título, las flechas de los lados lo pliegan y lo abren.
+/// With the keyboard on a title, the left and right arrows collapse and expand it.
 pub fn key_down(window: u64, w: u64) -> bool {
     let Some(group) = list(window).and_then(|list| focused(list)) else {
         return false;
@@ -614,7 +615,7 @@ pub fn key_down(window: u64, w: u64) -> bool {
     true
 }
 
-/// `NMLVLINK`: han pulsado la orden del título.
+/// `NMLVLINK`: the title's command has been clicked.
 fn tell_task(window: u64, at: usize) {
     const LINK_CLICK: i32 = -184;
     const HOT: u32 = 0x1;
@@ -658,7 +659,7 @@ impl List {
             .collect()
     }
 
-    /// Dónde va la orden de un título, a la derecha.
+    /// Where the command of a title goes, on the right.
     fn task_area(&self, window: u64, at: usize) -> Option<Rect> {
         let group = self.groups.all.get(at)?;
         let task = &group.texts[TASK];
@@ -708,7 +709,7 @@ pub fn draw(window: u64, context: u64) {
     }
 }
 
-/// Las opciones de `LVGA_*` para los títulos; las de los pies son las mismas, más arriba.
+/// The `LVGA_*` options for the titles; those of the footers are the same, higher up.
 fn aligned(align: u32) -> u32 {
     match align & 7 {
         2 => format::CENTER,
@@ -760,12 +761,12 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
         0 => TITLE,
         color => color,
     };
-    // SAFETY: es la letra de la lista.
+    // SAFETY: it is the list's font.
     unsafe { SelectObject(context, font_or_default(found.font)) };
     let title = Rect::sized(area.left, header.top + 5, area.width(), line);
     let options = aligned(group.align) | format::ONE_LINE | format::END_ELLIPSIS;
     text(context, &group.texts[HEADER], &title, options, color);
-    // La raya que sigue al título.
+    // The line that follows the title.
     let width = measure(context, &group.texts[HEADER]).x.min(title.width());
     let (start, end) = match group.align & 7 {
         2 => {
@@ -823,11 +824,11 @@ pub mod lvm {
     pub const IS_ENABLED: u32 = 0x10AF;
 }
 
-/// Compara dos grupos por su número.
+/// Compares two groups by their number.
 type Order = unsafe extern "system" fn(i32, i32, u64) -> i32;
 
 unsafe fn insert(window: u64, at: i32, raw: *const Raw) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(raw) = (unsafe { read(raw) }) else {
         return NOTHING;
     };
@@ -848,14 +849,14 @@ unsafe fn insert(window: u64, at: i32, raw: *const Raw) -> u64 {
 }
 
 unsafe fn give(found: &List, at: usize, raw: *mut Raw) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(mut whole) = (unsafe { read(raw) }) else {
         return false;
     };
     let group = &found.groups.all[at];
     for (at, (address, room)) in whole.texts().into_iter().enumerate() {
         if whole.mask & FIELDS[at] != 0 && address != 0 && room > 0 {
-            // SAFETY: es el sitio que da el programa.
+            // SAFETY: it is the place given by the program.
             unsafe { give_text(&group.texts[at], address, room, false) };
         }
     }
@@ -879,10 +880,10 @@ unsafe fn give(found: &List, at: usize, raw: *mut Raw) -> bool {
         whole.first = members.first().copied().unwrap_or(-1);
         whole.count = members.len() as u32;
     }
-    // SAFETY: se escribe lo mismo que se ha leído.
+    // SAFETY: the same that was read is written.
     unsafe {
         let size = (*raw.cast::<u32>() as usize).min(size_of::<Raw>());
-        // La máscara se queda como estaba.
+        // The mask stays as it was.
         whole.mask = (*raw).mask;
         core::ptr::copy_nonoverlapping((&raw const whole).cast::<u8>(), raw.cast(), size);
     }
@@ -894,7 +895,7 @@ unsafe fn sort(window: u64, order: Option<Order>, data: u64) -> bool {
         return false;
     };
     let ids: Vec<i32> = found.groups.all.iter().map(|group| group.id).collect();
-    // SAFETY: es la función que da el programa para esto.
+    // SAFETY: it is the function the program gives for this.
     let compare = |one: usize, two: usize| unsafe { order(ids[one], ids[two], data) };
     let places = sorted(ids.len(), compare);
     let Some(found) = list(window) else {
@@ -915,7 +916,7 @@ unsafe fn insert_sorted(window: u64, given: u64) -> u64 {
         data: u64,
         group: Raw,
     }
-    // SAFETY: es la estructura del mensaje. Lo de dentro se lee por su tamaño.
+    // SAFETY: it is the structure of the message. Its contents are read according to its size.
     unsafe {
         let given = given as *const Given;
         let (order, data) = ((*given).order, (*given).data);
@@ -929,7 +930,7 @@ unsafe fn insert_sorted(window: u64, given: u64) -> u64 {
     }
 }
 
-/// Un rectángulo de un grupo: qué parte se quiere lo dice su `top`.
+/// A rectangle of a group: its `top` says which part is wanted.
 fn area(found: &List, at: usize, part: i32) -> Option<Rect> {
     const WHOLE: i32 = 0;
     const HEADER_AREA: i32 = 1;
@@ -951,11 +952,11 @@ fn area(found: &List, at: usize, part: i32) -> Option<Rect> {
 pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> Option<u64> {
     let found = list(window)?;
     let by_id = found.group_at(w as i32);
-    // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+    // SAFETY: the pointers of each message are those its documentation says.
     unsafe {
         Some(match message {
             lvm::ENABLE => {
-                // Sin saber qué elementos son de cada grupo, no se puede.
+                // Without knowing which items belong to each group, it is not possible.
                 let knows = |group: &Group| group.range.is_some();
                 if is_virtual(window) && !found.groups.all.iter().any(knows) && w as u32 != 0 {
                     return Some(NOTHING);
@@ -982,7 +983,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> Option<u64> {
                 let state = group.state;
                 group.change(&raw);
                 let (id, new) = (group.id, group.state);
-                // Se avisa como si se hubiera cambiado a mano.
+                // It is notified as if it had been changed by hand.
                 group.state = state;
                 set_state(window, at, new, u32::MAX);
                 rearrange(window);
@@ -1073,7 +1074,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> Option<u64> {
 }
 
 impl Metrics {
-    /// Las de Windows 10: nada a los lados, y un poco debajo de cada grupo.
+    /// Those of Windows 10: nothing at the sides, and a little below each group.
     pub fn usual() -> Self {
         const BELOW: u32 = 12;
         Self {

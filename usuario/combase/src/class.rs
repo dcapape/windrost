@@ -1,11 +1,11 @@
-//! Identificadores escritos, y el gestor de memoria como objeto.
+//! Written identifiers, and the memory manager as an object.
 
 use crate::object::{Table, UNKNOWN, interface, query};
 use crate::{CoTaskMemAlloc, CoTaskMemFree, CoTaskMemRealloc, E_INVALIDARG, Guid, S_OK};
 use comun::user::process_heap;
 use core::slice;
 
-/// No es un identificador ni el nombre de una clase conocida.
+/// It is neither an identifier nor the name of a known class.
 const CO_E_CLASSSTRING: i32 = 0x8004_01F3_u32 as i32;
 
 #[link(name = "kernel32")]
@@ -43,7 +43,7 @@ pub fn parse(text: &[u16]) -> Option<Guid> {
     Some(value.into())
 }
 
-/// También admite en Windows el nombre de una clase; aquí no hay ninguna registrada.
+/// Windows also accepts the name of a class; here there is none registered.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CLSIDFromString(text: *const u16, target: *mut Guid) -> i32 {
     if target.is_null() {
@@ -94,7 +94,7 @@ static MALLOC_TABLE: Table<9> = Table([
     malloc_compact as *const (),
 ]);
 
-/// El único objeto de este tipo, que dura siempre.
+/// The only object of this type, which lasts forever.
 static MALLOC_OBJECT: &Table<9> = &MALLOC_TABLE;
 
 unsafe extern "system" fn malloc_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
@@ -124,7 +124,7 @@ unsafe extern "system" fn malloc_size(_: u64, block: *const u8) -> usize {
     unsafe { HeapSize(process_heap(), 0, block) }
 }
 
-/// Uno si el bloque es suyo, cero si no, y -1 si no lo sabe.
+/// One if the block is its own, zero if not, and -1 if it does not know.
 unsafe extern "system" fn malloc_owns(_: u64, block: *const u8) -> i32 {
     if block.is_null() {
         return -1;

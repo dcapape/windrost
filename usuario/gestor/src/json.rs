@@ -1,4 +1,4 @@
-//! Lector de JSON (RFC 8259), lo justo para las respuestas de GitHub.
+//! JSON reader (RFC 8259), just enough for the GitHub responses.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -12,7 +12,7 @@ pub enum Json {
     Object(Vec<(String, Json)>),
 }
 
-/// Más anidado que esto no se admite: agotaría la pila.
+/// Deeper nesting than this is not allowed: it would exhaust the stack.
 const MAX_DEPTH: usize = 64;
 
 impl Json {
@@ -23,7 +23,7 @@ impl Json {
         (parser.at == text.len()).then_some(value)
     }
 
-    /// Campo de un objeto.
+    /// Field of an object.
     pub fn get(&self, name: &str) -> Option<&Self> {
         match self {
             Self::Object(fields) => fields.iter().find(|(key, _)| key == name).map(|(_, v)| v),
@@ -115,7 +115,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Elementos separados por comas hasta `end`. Empieza en el carácter de apertura.
+    /// Elements separated by commas up to `end`. It starts at the opening character.
     fn items(&mut self, end: u8, mut item: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
         self.at += 1;
         self.spaces();
@@ -166,7 +166,7 @@ impl Parser<'_> {
                 if !(0xD800..0xDC00).contains(&first) {
                     return char::from_u32(first);
                 }
-                // Los caracteres menos usados van en dos mitades.
+                // The least used characters go in two halves.
                 self.take("\\u")?;
                 let second = self
                     .unit()?

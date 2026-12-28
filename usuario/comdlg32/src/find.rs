@@ -1,12 +1,12 @@
-//! `FindText` y `ReplaceText`: no esperan a que se cierren, sino que avisan a la ventana del
-//! programa con un mensaje cada vez que se pulsa algo.
+//! `FindText` and `ReplaceText`: they do not wait to be closed, but notify the program's window
+//! with a message every time something is pressed.
 
 use crate::dialog::*;
 use crate::error::{DIALOG_FAILURE, NO_BUFFER, STRUCT_SIZE, fail, set};
 use crate::native::*;
 use alloc::boxed::Box;
 
-/// `FINDREPLACEW`, que con textos de un byte es igual.
+/// `FINDREPLACEW`, which is the same with single-byte texts.
 #[repr(C)]
 pub struct Asked {
     size: u32,
@@ -15,7 +15,7 @@ pub struct Asked {
     flags: u32,
     find: u64,
     replace: u64,
-    /// En bytes, con el nulo.
+    /// In bytes, with the null.
     find_size: u16,
     replace_size: u16,
     data: u64,
@@ -56,7 +56,7 @@ mod id {
 }
 
 struct State {
-    /// No se mira después de avisar del cierre: el programa puede haberla soltado.
+    /// It is not looked at after notifying the close: the program may have freed it.
     asked: *mut Asked,
     hook: Option<Procedure>,
     narrow: bool,
@@ -77,7 +77,7 @@ unsafe fn open(asked: *mut Asked, narrow: bool, replaces: bool) -> u64 {
     }
     set(0);
     let templates = (flag::TEMPLATE, flag::TEMPLATE_HANDLE);
-    // SAFETY: es lo que ha dado el programa.
+    // SAFETY: it is what the program has given.
     let source = unsafe {
         Source::read(
             given.flags,
@@ -95,7 +95,7 @@ unsafe fn open(asked: *mut Asked, narrow: bool, replaces: bool) -> u64 {
         replaces,
     });
     let parameter = Box::into_raw(state) as u64;
-    // El estado lo suelta el diálogo al destruirse.
+    // The state is freed by the dialog when it is destroyed.
     let dialog = source.open(given.owner, PLAIN, procedure, parameter, false) as u64;
     if dialog == 0 {
         return fail(DIALOG_FAILURE) as u64;
@@ -125,7 +125,7 @@ fn start(dialog: u64, given: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: el programa la conserva mientras el cuadro esté abierto.
+    // SAFETY: the program keeps it as long as the dialog box is open.
     let given = unsafe { &*state.asked };
     let replaces = state.replaces;
     if state.is_foreign {
@@ -135,7 +135,7 @@ fn start(dialog: u64, given: u64) {
     let field = |text: &str, y: i32, id: u64, start: u64| {
         label(dialog, text, at(12, y + 3, 84, 18));
         let field = edit(dialog, at(98, y, 200, 23), id, 0);
-        // SAFETY: es un texto del programa.
+        // SAFETY: it is a text of the program.
         set_text(field, &unsafe { read(start, state.narrow) });
         field
     };
@@ -208,7 +208,7 @@ fn start(dialog: u64, given: u64) {
     unsafe { SetFocus(find) };
 }
 
-/// Sin nada que buscar, no hay nada que pulsar.
+/// With nothing to search for, there is nothing to press.
 fn find_changed(dialog: u64) {
     let has_text = !text_of(item(dialog, id::FIND)).is_empty();
     for id in [OK, id::REPLACE, id::REPLACE_ALL] {
@@ -219,12 +219,12 @@ fn find_changed(dialog: u64) {
     }
 }
 
-/// Cuenta al programa lo que se ha pulsado.
+/// Tells the program what has been pressed.
 fn tell(dialog: u64, what: u32) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: el programa la conserva mientras el cuadro esté abierto.
+    // SAFETY: the program keeps it as long as the dialog box is open.
     let given = unsafe { &mut *state.asked };
     const ACTIONS: u32 = flag::FIND | flag::REPLACE | flag::REPLACE_ALL | flag::CLOSED;
     const OPTIONS: u32 = flag::WHOLE_WORD | flag::MATCH_CASE;
@@ -245,7 +245,7 @@ fn tell(dialog: u64, what: u32) {
         let unit = if state.narrow { 1 } else { 2 };
         let copy = |id: u64, target: u64, size: u16| {
             let room = size as usize / unit;
-            // SAFETY: el programa dice cuánto cabe.
+            // SAFETY: the program says how much fits.
             unsafe { give(target, room, &text_of(item(dialog, id)), state.narrow) };
         };
         copy(id::FIND, given.find, given.find_size);
@@ -254,14 +254,14 @@ fn tell(dialog: u64, what: u32) {
         }
     }
     let name = wide("commdlg_FindReplace");
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
     send(given.owner, message, 0, state.asked as u64);
 }
 
 fn close(dialog: u64) {
     tell(dialog, flag::CLOSED);
-    // SAFETY: es una ventana de este hilo.
+    // SAFETY: it is a window of this thread.
     unsafe {
         if IsWindow(dialog) != 0 {
             DestroyWindow(dialog);
@@ -297,7 +297,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
     if let Some(hook) = state.hook {
         let is_first = message == wm::INIT_DIALOG;
         let l = if is_first { state.asked as u64 } else { l };
-        // SAFETY: es la función que ha dado el programa.
+        // SAFETY: it is the function the program has given.
         let done = unsafe { hook(dialog, message, w, l) };
         if done != 0 && !is_first {
             return done;
@@ -312,7 +312,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
         wm::NC_DESTROY => {
             let state: *mut State = state;
             forget(dialog);
-            // SAFETY: lo reservó `open`, y ya no llega ningún mensaje más.
+            // SAFETY: `open` allocated it, and no more messages arrive.
             drop(unsafe { Box::from_raw(state) });
             0
         }

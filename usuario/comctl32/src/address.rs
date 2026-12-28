@@ -1,5 +1,4 @@
-//! Direcciones IP (`SysIPAddress32`): cuatro cuadros de texto, uno por número, con puntos en
-//! medio.
+//! IP addresses (`SysIPAddress32`): four text boxes, one per number, with dots in between.
 
 use crate::base::{
     Control, Header, client, create, dispatch, is_enabled, is_pressed, notify_with, parent_of,
@@ -20,11 +19,11 @@ mod ipm {
     pub const IS_BLANK: u32 = 0x469;
 }
 
-/// Mensajes de los cuadros de texto.
+/// Text box messages.
 const SET_SELECTION: u32 = 0xB1;
 const GET_SELECTION: u32 = 0xB0;
 const SET_LIMIT: u32 = 0xC5;
-/// Sus avisos, que se dan también a la ventana del programa.
+/// Its notifications, which are also given to the program's window.
 const FOCUSED: u64 = 0x100;
 const UNFOCUSED: u64 = 0x200;
 const CHANGED: u64 = 0x300;
@@ -33,10 +32,10 @@ const DOT: u16 = b'.' as u16;
 
 struct Address {
     fields: [u64; 4],
-    /// Entre qué números puede estar cada uno.
+    /// Between which numbers each one can be.
     ranges: [(u8, u8); 4],
     font: u64,
-    /// El texto lo cambia el control: solo se avisa una vez, al final.
+    /// The control changes the text: it only notifies once, at the end.
     is_quiet: bool,
 }
 
@@ -61,7 +60,7 @@ fn tell(window: u64, code: u64) {
     send(parent_of(window), wm::COMMAND, code << 16 | id, window);
 }
 
-/// Los cuatro cuadros, repartidos. Entre uno y otro queda sitio para el punto.
+/// The four boxes, laid out. Between one and the next there is room for the dot.
 fn arrange(window: u64) {
     let Some(address) = state::<Address>(window) else {
         return;
@@ -101,7 +100,7 @@ const ALL: (u64, u64) = (0, -1i64 as u64);
 const START: (u64, u64) = (0, 0);
 const END: (u64, u64) = (0x7FFF, 0x7FFF);
 
-/// Un campo pierde el foco: el número entra en sus límites y se avisa.
+/// A field loses the focus: the number is brought within its limits and a notification is sent.
 fn finish(window: u64, at: usize) {
     const FIELD_CHANGED: i32 = -860;
     let Some(address) = state::<Address>(window) else {
@@ -115,7 +114,7 @@ fn finish(window: u64, at: usize) {
         value: old.map_or(-1, |value| value.clamp(low.into(), high.into()) as i32),
     };
     notify_with(window, FIELD_CHANGED, &mut change);
-    // El programa puede cambiarlo.
+    // The program can change it.
     let new = u32::try_from(change.value).ok();
     if new != old {
         let text = new.map(|value| alloc::format!("{value}"));
@@ -123,7 +122,7 @@ fn finish(window: u64, at: usize) {
     }
 }
 
-/// Lo que se escribe en cada campo: el punto y las flechas pasan de uno a otro.
+/// What is typed in each field: the dot and the arrows move from one to another.
 unsafe extern "system" fn watch(
     field: u64,
     message: u32,
@@ -135,7 +134,7 @@ unsafe extern "system" fn watch(
     let Some(address) = state::<Address>(window) else {
         return unsafe { DefSubclassProc(field, message, w, l) };
     };
-    // Los demás no hacen falta, y preguntar lo elegido manda otro mensaje.
+    // The others are not needed, and asking for the selection sends another message.
     if !matches!(message, wm::CHAR | wm::KEY_DOWN | wm::GET_DIALOG_CODE) {
         return unsafe { DefSubclassProc(field, message, w, l) };
     }
@@ -161,7 +160,7 @@ unsafe extern "system" fn watch(
                     }
                     return 0;
                 }
-                // `^C`, `^V` y demás.
+                // `^C`, `^V` and so on.
                 0..0x20 => {}
                 _ if !(b'0' as u64..=b'9' as u64).contains(&w) => return 0,
                 _ => {
@@ -199,14 +198,14 @@ unsafe extern "system" fn watch(
             }
             _ => {}
         },
-        // El control está en un diálogo que pregunta qué teclas quiere quien tiene el foco.
+        // The control is in a dialog that asks which keys the one with the focus wants.
         wm::GET_DIALOG_CODE => return send(window, message, w, l),
         _ => {}
     }
     unsafe { DefSubclassProc(field, message, w, l) }
 }
 
-/// Lee `1.2.3.4`. Lo que no sea un número queda en blanco.
+/// Reads `1.2.3.4`. Whatever is not a number is left blank.
 fn parse(text: &[u16]) -> [Option<u8>; 4] {
     let mut parts = text.split(|&unit| unit == DOT);
     [(); 4].map(|()| String::from_utf16_lossy(parts.next()?).trim().parse().ok())
@@ -243,16 +242,16 @@ impl Control for Address {
                 for at in 0..4 {
                     let field = create("Edit", &[], (0, STYLE), Rect::default(), window, at);
                     send(field, SET_LIMIT, 3, 0);
-                    // SAFETY: la función es de aquí, y el control dura más que sus campos.
+                    // SAFETY: the function is from here, and the control outlives its fields.
                     unsafe { SetWindowSubclass(field, Some(watch), at, window) };
                     if let Some(address) = state::<Self>(window) {
                         address.fields[at as usize] = field;
-                        // SAFETY: solo da un objeto que siempre existe.
+                        // SAFETY: it only gives an object that always exists.
                         send(field, wm::SET_FONT, font_or_default(address.font), 0);
                     }
                 }
                 arrange(window);
-                // SAFETY: es una `CREATESTRUCTW`.
+                // SAFETY: it is a `CREATESTRUCTW`.
                 let title = unsafe { read_text((*(l as *const Creation)).title as u64, false) };
                 if !title.is_empty() {
                     set(window, parse(&title));
@@ -275,7 +274,7 @@ impl Control for Address {
             ipm::GET => {
                 let values = address.fields.map(value_of);
                 let bytes = values.map(|value| value.unwrap_or(0) as u8);
-                // SAFETY: es un número, o nada.
+                // SAFETY: it is a number, or nothing.
                 if let Some(target) = unsafe { (l as *mut u32).as_mut() } {
                     *target = u32::from_be_bytes(bytes);
                 }
@@ -294,7 +293,7 @@ impl Control for Address {
             ipm::SET_FOCUS => {
                 let fields = address.fields;
                 let is_blank = |field: &u64| window_text(*field).is_empty();
-                // Con un número que no hay, el primero vacío.
+                // With a number that does not exist, the first empty one.
                 let field = match fields.get(w as usize) {
                     Some(&field) => field,
                     None => fields.into_iter().find(is_blank).unwrap_or(fields[0]),
@@ -311,7 +310,7 @@ impl Control for Address {
                     return 0;
                 };
                 let (fields, is_quiet) = (address.fields, address.is_quiet);
-                // SAFETY: solo lee un número.
+                // SAFETY: it only reads a number.
                 let is_inside = fields.contains(&unsafe { GetFocus() });
                 match w >> 16 & 0xFFFF {
                     FOCUSED => {
@@ -345,26 +344,27 @@ impl Control for Address {
             wm::GET_FONT => address.font,
             wm::ENABLE => {
                 for field in address.fields {
-                    // SAFETY: son ventanas de aquí.
+                    // SAFETY: they are windows from here.
                     unsafe { EnableWindow(field, w as i32) };
                 }
                 redraw(window);
                 0
             }
             wm::SET_TEXT => {
-                // SAFETY: es un texto, o nada.
+                // SAFETY: it is a text, or nothing.
                 let text = unsafe { read_text(l, false) };
                 set(window, parse(&text));
                 1
             }
             GET_TEXT_LENGTH => written(address).len() as u64,
             GET_TEXT => {
-                // SAFETY: cabe lo que se dice.
+                // SAFETY: what is stated fits.
                 unsafe { crate::base::give_text(&written(address), l, w as i32, false) as u64 }
             }
-            // SAFETY: son los datos que han llegado: los colores de los campos, los corrientes.
+            // SAFETY: they are the data that have arrived: the colors of the fields, the ordinary
+            // ones.
             CONTROL_COLOR_EDIT => unsafe { DefWindowProcW(window, message, w, l) },
-            // Las flechas y las letras.
+            // The arrows and the letters.
             wm::GET_DIALOG_CODE => 0x81,
             wm::ERASE_BACKGROUND => 1,
             wm::PAINT | wm::PRINT_CLIENT => {
@@ -383,7 +383,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     let Some(address) = state::<Address>(window) else {
         return;
     };
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let has_focus = address.fields.contains(&unsafe { GetFocus() });
     let (back, border, color) = match is_enabled(window) {
         true if has_focus => (theme::WINDOW, theme::ACCENT, theme::TEXT),

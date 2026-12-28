@@ -1,6 +1,6 @@
-//! Comparar los textos anchos de los programas con los nombres de aquí.
+//! Comparing the wide texts of programs with the names used here.
 
-/// Sin distinguir mayúsculas, que solo cuentan en las letras de siempre.
+/// Case-insensitive, which only matters for the ordinary letters.
 pub fn same(text: &[u16], name: &str) -> bool {
     let lower = |c: u16| match c {
         0x41..=0x5A => c + 0x20,

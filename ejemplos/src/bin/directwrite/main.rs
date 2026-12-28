@@ -1,10 +1,10 @@
-//! Mide, coloca y dibuja letras con `dwrite.dll`, como lo hacen los programas con GPUI.
+//! Measures, lays out and draws glyphs with `dwrite.dll`, as programs with GPUI do.
 //!
-//! `directwrite.exe medir <carpeta> [dll]` usa las fuentes de mi-os que haya en esa carpeta,
-//! así que en Windows y en mi-os debe dar lo mismo. `directwrite.exe colocar <carpeta> [dll]`
-//! hace otro tanto con textos en cajas, y `directwrite.exe analizar <carpeta> [dll]` con el
-//! analizador de texto, los archivos y los conjuntos. `vertical` escribe de arriba abajo y
-//! `colores` y `woff2` prueban las letras de colores y las comprimidas, igual. Sin nada, prueba las del sistema.
+//! `directwrite.exe measure <folder> [dll]` uses the mi-os fonts in that folder, so it must give
+//! the same on Windows and on mi-os. `directwrite.exe layout <folder> [dll]` does the same with
+//! texts in boxes, and `directwrite.exe analyze <folder> [dll]` with the text analyzer, the files
+//! and the sets. `vertical` writes top to bottom and `colors` and `woff2` test the colored and
+//! compressed glyphs, alike. With nothing, it tests the system's.
 
 mod analyze;
 mod builder;
@@ -27,7 +27,7 @@ unsafe extern "system" {
     fn GetProcAddress(module: Object, name: *const u8) -> *const c_void;
 }
 
-/// Llama a la función número `$index` de un objeto.
+/// Calls function number `$index` of an object.
 macro_rules! call {
     ($object:expr, $index:expr, $($kind:ty: $value:expr),* => $result:ty) => {{
         type Function = unsafe extern "system" fn(Object, $($kind),*) -> $result;
@@ -38,7 +38,7 @@ macro_rules! call {
     }};
 }
 
-/// Lo mismo, con las que dan un objeto en el último puntero.
+/// The same, for those that give an object in the last pointer.
 macro_rules! make {
     ($object:expr, $index:expr $(, $kind:ty: $value:expr)*) => {{
         let mut made: Object = ptr::null_mut();
@@ -103,7 +103,7 @@ unsafe fn factory(library: &str) -> Object {
     }
 }
 
-/// Una colección con los archivos de esa carpeta.
+/// A collection with the files of that folder.
 unsafe fn collection(factory: Object, folder: &str) -> Object {
     const FILES: [&str; 4] = [
         "selawk.ttf",
@@ -156,7 +156,7 @@ unsafe fn measure(face: Object) {
     unsafe {
         let mut metrics = [0i16; 28];
         call!(face, 18, *mut i16: metrics.as_mut_ptr() => ());
-        // Tras las 18 medidas hay un sí o no de 4 bytes.
+        // After the 18 metrics there is a 4-byte yes or no.
         println!("medidas {:?} {}", &metrics[..22], metrics[22]);
         let weight = call!(face, 37, => u32);
         let style = call!(face, 39, => u32);
@@ -185,7 +185,7 @@ unsafe fn measure(face: Object) {
     }
 }
 
-/// Un `IDWriteTextRenderer` que escribe lo que le dan.
+/// An `IDWriteTextRenderer` that writes what it is given.
 struct Renderer {
     table: *const [*const (); 10],
 }
@@ -258,7 +258,7 @@ unsafe extern "system" fn draw_run(
                 false => String::new(),
             }
         );
-        // Como GPUI con las tabulaciones: pregunta mientras se le está dando el texto.
+        // Like GPUI with tabs: it asks while it is being given the text.
         if count == 0 && !layout.is_null() {
             hit(layout, description.start);
         }
@@ -266,7 +266,7 @@ unsafe extern "system" fn draw_run(
     0
 }
 
-/// `DWRITE_UNDERLINE` o, sin lo alto del trozo, `DWRITE_STRIKETHROUGH`.
+/// `DWRITE_UNDERLINE` or, without the height of the run, `DWRITE_STRIKETHROUGH`.
 unsafe extern "system" fn draw_line<const IS_BELOW: bool>(
     _: Object,
     _: Object,
@@ -323,7 +323,7 @@ static RENDERER: Table = Table([
 
 struct Table([*const (); 10]);
 
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Table {}
 
 #[repr(C)]
@@ -380,7 +380,7 @@ unsafe fn lay_out(factory: Object, collection: Object, family: &str, size: f32, 
             length: units.len() as u32,
         };
         call!(layout, 40, Object: plain, Range: whole => i32);
-        // La cuarta y la quinta, en negrita y algo mayores.
+        // The fourth and the fifth, in bold and somewhat larger.
         if units.len() > 5 {
             let part = Range {
                 start: 3,
@@ -415,7 +415,7 @@ unsafe fn lay_out(factory: Object, collection: Object, family: &str, size: f32, 
     }
 }
 
-/// Dibuja una letra, con su sitio dentro del píxel. `kind` 1 es con los tres colores.
+/// Draws a letter, with its position within the pixel. `kind` 1 is with the three colors.
 unsafe fn draw(factory: Object, face: Object, c: char, size: f32, x: f32, kind: u32) {
     const SMOOTH: u32 = 5;
     const NOT_FITTED: u32 = 1;
@@ -491,7 +491,7 @@ unsafe fn compare(factory: Object, folder: &str) {
     }
 }
 
-/// Las letras del sistema y las de reserva, como las busca un programa al arrancar.
+/// The system fonts and the fallback ones, as a program looks them up on startup.
 unsafe fn system(factory: Object) {
     unsafe {
         let parameters = make!(factory, 10);
@@ -516,10 +516,10 @@ unsafe fn system(factory: Object) {
             let name = text_of(make!(font, 8));
             println!("  {name} {weight} {style} {}", call!(font, 10, => u32));
         }
-        // «中» no está en ninguna; «☃» y «⚙», cada uno en una de las de signos.
+        // "中" is not in any of them; "☃" and "⚙", each in one of the symbol ones.
         lay_out(factory, ptr::null_mut(), "Segoe UI", 14.0, "x中y┌z☃⚙");
         lay_out(factory, ptr::null_mut(), "No hay tal letra", 14.0, "hola");
-        // El dibujo de una letra tapa entero su palo.
+        // The drawing of a letter covers its whole stem.
         let face = face(collection, "Segoe UI", 400, 0);
         draw(factory, face, 'l', 32.0, 0.0, 0);
     }
@@ -528,29 +528,29 @@ unsafe fn system(factory: Object) {
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    // SAFETY: cada función se llama con el número y los tipos de su interfaz.
+    // SAFETY: each function is called with the number and the types of its interface.
     unsafe {
         match arguments[..] {
-            ["medir", folder] => compare(factory("dwrite.dll"), folder),
-            ["medir", folder, library] => compare(factory(library), folder),
-            ["colocar", folder, ..] => {
+            ["measure", folder] => compare(factory("dwrite.dll"), folder),
+            ["measure", folder, library] => compare(factory(library), folder),
+            ["layout", folder, ..] => {
                 let factory = factory(arguments.get(2).unwrap_or(&"dwrite.dll"));
                 layout::run(factory, collection(factory, folder));
             }
-            ["analizar", folder, ..] => {
+            ["analyze", folder, ..] => {
                 analyze::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
             }
-            ["colores", folder, ..] => {
+            ["colors", folder, ..] => {
                 colors::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
             }
             ["woff2", folder, ..] => {
                 woff2::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
             }
-            ["woff2-crudo", folder, target] => woff2::raw(folder, target),
-            ["remotas", folder, ..] => {
+            ["woff2-raw", folder, target] => woff2::raw(folder, target),
+            ["remote", folder, ..] => {
                 remote::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
             }
-            ["conjuntos", folder, ..] => {
+            ["sets", folder, ..] => {
                 builder::run(factory(arguments.get(2).unwrap_or(&"dwrite.dll")), folder);
             }
             ["vertical", folder, ..] => {

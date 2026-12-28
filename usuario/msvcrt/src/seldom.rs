@@ -1,5 +1,5 @@
-//! Funciones que piden muy pocos programas, casi todas las mismas que otras con un nombre
-//! o unos argumentos distintos.
+//! Functions that very few programs ask for, almost all the same as others with a different name or
+//! arguments.
 
 use crate::cxx::{__CxxFrameHandler3, terminate};
 use crate::errno::{self, EINVAL, ERANGE};
@@ -27,7 +27,7 @@ unsafe extern "system" {
 
 // --- Excepciones ---
 
-/// El de las primeras versiones del compilador. Las tablas dicen de cuál son.
+/// The one of the first versions of the compiler. The tables say which one they belong to.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn __CxxFrameHandler(
     record: *mut ExceptionRecord,
@@ -38,8 +38,8 @@ pub unsafe extern "system" fn __CxxFrameHandler(
     unsafe { __CxxFrameHandler3(record, frame, context as *mut _, dispatcher as *mut _) }
 }
 
-/// Igual que `__C_specific_handler` en una función `noexcept`: si nadie atiende dentro la
-/// excepción, no puede salir de ella.
+/// Like `__C_specific_handler` in a `noexcept` function: if nobody inside handles the exception, it
+/// cannot leave it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn __C_specific_handler_noexcept(
     record: *const ExceptionRecord,
@@ -58,14 +58,14 @@ pub unsafe extern "system" fn __C_specific_handler_noexcept(
     }
 }
 
-/// Tras quedarse sin pila, la prepara para que se vuelva a avisar. Aquí el final de la pila
-/// no es una página que se gaste con el aviso, así que ya está.
+/// After running out of stack, prepares it so that it notifies again. Here the end of the stack is
+/// not a page that is used up by the notification, so it is already done.
 #[unsafe(no_mangle)]
 pub extern "C" fn _resetstkoflw() -> i32 {
     1
 }
 
-// --- Lo que usa el código que el compilador pone en cada programa ---
+// --- What is used by the code the compiler puts in every program ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn __vcrt_InitializeCriticalSectionEx(
@@ -94,17 +94,17 @@ pub unsafe extern "system" fn __vcrt_LoadLibraryExW(
     unsafe { LoadLibraryExW(name, file, flags) }
 }
 
-/// Datos de uso para Microsoft, que aquí no se recogen.
+/// Usage data for Microsoft, which is not collected here.
 #[unsafe(no_mangle)]
 pub extern "C" fn __telemetry_main_invoke_trigger(_module: u64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn __telemetry_main_return_trigger(_module: u64) {}
 
-// --- Los archivos por dentro ---
+// --- The internals of files ---
 
-/// Lo que guarda Windows de cada archivo abierto. Algunos programas lo cambian a mano para
-/// abrir un identificador como texto o como datos: aquí se quedan los cambios, sin efecto.
+/// What Windows stores for each open file. Some programs change it by hand to open a handle as text
+/// or as data: here the changes stay, without effect.
 const FILES: usize = 32 * 128;
 
 #[unsafe(no_mangle)]
@@ -115,16 +115,16 @@ static FILE_DATA: Global<[u8; FILES]> = Global::new([0; FILES]);
 #[repr(transparent)]
 pub struct Groups([*const Global<[u8; FILES]>; 64]);
 
-// SAFETY: solo son direcciones, y no cambian.
+// SAFETY: they are only addresses, and they do not change.
 unsafe impl Sync for Groups {}
 
 #[unsafe(no_mangle)]
 pub static __pioinfo: Groups = Groups([&raw const FILE_DATA; 64]);
 
-// --- Funciones de Bessel ---
+// --- Bessel functions ---
 
-/// La de primera clase y orden entero, por su integral. La función que se integra es
-/// periódica, así que con unos pocos puntos más que `x` ya no hay error.
+/// The one of the first kind and integer order, by its integral. The integrated function is
+/// periodic, so with a few more points than `x` there is no error left.
 fn bessel(order: i32, x: f64) -> f64 {
     const LARGE: f64 = 20_000.0;
     let order = order as f64;
@@ -132,7 +132,7 @@ fn bessel(order: i32, x: f64) -> f64 {
         return if x.is_nan() { x } else { 0.0 };
     }
     if x.abs() > LARGE {
-        // Lejos es una onda que se va apagando: los dos primeros términos.
+        // Far away it is a wave that fades out: the first two terms.
         let size = x.abs();
         let angle = size - order * PI / 2.0 - PI / 4.0;
         let second = (4.0 * order * order - 1.0) / (8.0 * size);
@@ -166,7 +166,7 @@ pub extern "C" fn _jn(order: i32, x: f64) -> f64 {
 
 // --- Textos ---
 
-/// Cuántas letras tiene un texto en UTF-8.
+/// How many letters a UTF-8 text has.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _mbstrlen(text: *const u8) -> usize {
     let text = unsafe { strings::bytes(text) };
@@ -176,13 +176,13 @@ pub unsafe extern "C" fn _mbstrlen(text: *const u8) -> usize {
     }
 }
 
-// --- Las que reciben un local, que siempre es el mismo ---
+// --- Those that receive a locale, which is always the same ---
 
 macro_rules! localized {
     ($($name:ident($($argument:ident: $kind:ty),*) -> $result:ty = $own:path;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($argument: $kind,)* _locale: u64) -> $result {
-            #[allow(unused_unsafe)] // algunas no son `unsafe`
+            #[allow(unused_unsafe)] // some are not `unsafe`
             unsafe { $own($($argument),*) }
         }
     )* };
@@ -200,15 +200,15 @@ localized! {
     _wcsxfrm_l(target: *mut u16, text: *const u16, count: usize) -> usize = strings::wcsxfrm;
 }
 
-/// El `long double` de Windows es un `double`.
+/// The Windows `long double` is a `double`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn strtold(text: *const u8, end: *mut *const u8) -> f64 {
     unsafe { crate::convert::strtod(text, end) }
 }
 
-// --- Versiones de otras ---
+// --- Versions of others ---
 
-/// Copia un texto entero, o nada si no cabe.
+/// Copies a whole text, or nothing if it does not fit.
 unsafe fn fill<T: strings::Unit>(target: *mut T, size: usize, text: &[T]) -> i32 {
     if target.is_null() || size == 0 {
         errno::set(EINVAL);
@@ -268,7 +268,7 @@ pub unsafe extern "C" fn _wcserror_s(target: *mut u16, size: usize, error: i32) 
     }
 }
 
-/// El último error, con algo delante si se da.
+/// The last error, with something in front if given.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _strerror(prefix: *const u8) -> *const u8 {
     let data = errno::thread_data();
@@ -324,7 +324,7 @@ pub unsafe extern "C" fn wcrtomb_s(
     0
 }
 
-// Como las demás `_mbs*`: en el local «C» cada carácter es un byte.
+// Like the other `_mbs*`: in the "C" locale each character is a byte.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _mbspbrk(text: *const u8, wanted: *const u8) -> *const u8 {
     unsafe { strings::strpbrk(text, wanted) }
@@ -340,16 +340,16 @@ pub unsafe extern "C" fn _mbstok(text: *mut u8, separators: *const u8) -> *mut u
     unsafe { strings::strtok(text, separators) }
 }
 
-/// Qué es un byte dentro de un carácter: aquí siempre uno entero, o nada si no se escribe.
+/// What a byte is within a character: here always a whole one, or nothing if it is not printable.
 #[unsafe(no_mangle)]
 pub extern "C" fn _mbbtype(c: u8, _previous: i32) -> i32 {
     const ILLEGAL: i32 = -1;
     if c < 0x20 || c == 0x7F { ILLEGAL } else { 0 }
 }
 
-// --- Los nombres de los días y los meses, para las bibliotecas de C++ ---
+// --- The names of the days and months, for the C++ libraries ---
 
-/// Cada uno corto y largo, con dos puntos delante. Lo libera quien llama con `free`.
+/// Each one short and long, with a colon in front. The caller frees it with `free`.
 fn names(list: &[&str]) -> String {
     let both = |name: &&str| format!(":{}:{name}", &name[..3]);
     list.iter().map(both).collect()
@@ -385,7 +385,7 @@ name_lists! {
     _Getmonths _W_Getmonths = &crate::time::MONTHS;
 }
 
-/// `strftime` con los nombres que dé `_Gettnames`, que son los mismos.
+/// `strftime` with the names given by `_Gettnames`, which are the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _Strftime(
     target: *mut u8,
@@ -408,7 +408,7 @@ pub unsafe extern "C" fn _Wcsftime(
     unsafe { crate::time::wcsftime(target, size, pattern, date) }
 }
 
-/// Lo que se le pasa a las dos de arriba. Quien llama solo lo guarda y lo libera.
+/// What is passed to the two above. The caller only stores it and frees it.
 #[unsafe(no_mangle)]
 pub extern "C" fn _Gettnames() -> *mut u8 {
     crate::memory::calloc(1, 1024)
@@ -419,17 +419,17 @@ pub extern "C" fn _W_Gettnames() -> *mut u8 {
     _Gettnames()
 }
 
-// --- Excepciones, por piezas ---
+// --- Exceptions, in pieces ---
 
-/// `_se_translator_function`: el programa que convierte los fallos de la CPU en excepciones
-/// de C++. Se guarda, pero mi-os no la llama: los fallos siguen siendo lo que son.
+/// `_se_translator_function`: the program that converts CPU faults into C++ exceptions. It is
+/// stored, but mi-os does not call it: faults remain what they are.
 #[unsafe(no_mangle)]
 pub extern "C" fn _set_se_translator(new: u64) -> u64 {
     static TRANSLATOR: AtomicU64 = AtomicU64::new(0);
     TRANSLATOR.swap(new, Ordering::AcqRel)
 }
 
-/// Sale de los `__try` que haya hasta `frame`, y sigue en `target`.
+/// Leaves any `__try` there is up to `frame`, and continues at `target`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _local_unwind(frame: u64, target: u64) {
     let mut record = ExceptionRecord {
@@ -443,7 +443,7 @@ pub unsafe extern "C" fn _local_unwind(frame: u64, target: u64) {
     }
 }
 
-/// `_ecvt` donde diga quien llama: las cifras, dónde va la coma y el signo.
+/// `_ecvt` where the caller says: the digits, where the decimal point goes and the sign.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _ecvt_s(
     target: *mut u8,
@@ -482,13 +482,13 @@ pub unsafe extern "C" fn _mbsncat_s(
     unsafe { strings::strncat_s(target, size, text, count) }
 }
 
-/// El de cada hilo. Aquí hay uno para todo el programa.
+/// The one of each thread. Here there is one for the whole program.
 #[unsafe(no_mangle)]
 pub extern "C" fn _set_thread_local_invalid_parameter_handler(new: u64) -> u64 {
     crate::process::_set_invalid_parameter_handler(new)
 }
 
-/// En el local «C», los límites de los precios no están: con `char` sin signo son 255.
+/// In the "C" locale, the limits for prices are not set: with unsigned `char` they are 255.
 #[unsafe(no_mangle)]
 pub extern "C" fn __initialize_lconv_for_unsigned_char() -> i32 {
     0

@@ -1,9 +1,9 @@
-//! La segunda versión de las interfaces del texto (`ITextDocument2` y las suyas).
+//! The second version of the text interfaces (`ITextDocument2` and its own).
 
 use super::*;
 use std::cell::Cell;
 
-/// `IID_ITextDocument2` y las que siguen.
+/// `IID_ITextDocument2` and the ones that follow.
 fn interface_2(last: u8) -> [u8; 16] {
     let mut id = [
         0xE0, 0xF5, 0x41, 0xC2, 0x06, 0x72, 0xD8, 0x11, 0xA2, 0xC7, 0x00, 0xA0, 0xD1, 0xD6, 0xC6,
@@ -24,7 +24,7 @@ impl Com {
         call!(self, index, one => i32, two => i32)
     }
 
-    /// Una propiedad por su número.
+    /// A property by its number.
     fn property(&self, index: usize, kind: i32) -> String {
         let mut value = -77;
         let result = call!(self, index, kind => i32, &mut value => *mut i32);
@@ -143,7 +143,7 @@ pub fn document() {
         0x4000_0001,
     ] {
         let value = text.property(50, kind);
-        // El número del proceso cambia cada vez.
+        // The process number changes every time.
         let value = if kind == 0x4000_0001 {
             "…".into()
         } else {
@@ -290,7 +290,7 @@ pub fn texts() {
     for flags in [0, 1, 2, 4, 8, 0x20, 0x40, 0x80, 0x400] {
         let mut text = null_mut();
         let result = call!(range, 96, flags => i32, &mut text => *mut *mut u16);
-        // SAFETY: es un texto que ya es de aquí.
+        // SAFETY: it is a text that already belongs here.
         let text = (!text.is_null()).then(|| unsafe { take_text(text) });
         println!("  leer {flags:#x}: {result:#x} {text:?}");
     }
@@ -298,7 +298,7 @@ pub fn texts() {
     for flags in [0, 2, 8] {
         let mut text = null_mut();
         let result = call!(end, 96, flags => i32, &mut text => *mut *mut u16);
-        // SAFETY: es un texto que ya es de aquí.
+        // SAFETY: it is a text that already belongs here.
         let text = (!text.is_null()).then(|| unsafe { take_text(text) });
         println!("  final {flags:#x}: {result:#x} {text:?}");
     }
@@ -314,7 +314,7 @@ pub fn texts() {
         let range = one.range_2(1, 2);
         let new = bstr(new);
         let result = call!(range, 103, flags => i32, new => *mut u16);
-        // SAFETY: el texto es de aquí.
+        // SAFETY: the text belongs here.
         unsafe { SysFreeString(new) };
         println!(
             "  escribir {flags:#x}: {result:#x} {:?} {:?}",
@@ -397,7 +397,7 @@ pub fn searches() {
     read("cuenta", chosen.get(71));
 }
 
-/// Con qué valores se prueba cada cosa de una letra.
+/// Which values each thing about a letter is tested with.
 const LETTER: [(&str, usize, &[i32]); 17] = [
     ("ligaduras", 63, &[-1, 0, -9_999_998, 5]),
     ("hueco con letras", 65, &[-1, 0]),
@@ -509,7 +509,7 @@ pub fn paragraphs() {
     }
 }
 
-/// Lo que en Windows no está hecho y aquí sí.
+/// What is not implemented on Windows and is here.
 pub fn own() {
     let one = Document::new("uno dos");
     let font = one.range_2(0, 3).object(73);
@@ -538,7 +538,7 @@ pub fn own() {
     println!("modelo: historia {result:#x} {:?}", Com(new).text());
 }
 
-/// Hacia dónde se va un borde cuando se escribe justo en él.
+/// Which way an edge goes when something is typed right at it.
 pub fn gravity() {
     for value in 0..4 {
         for at in [4, 7] {
@@ -586,17 +586,17 @@ pub fn gravity() {
     Com(new).show("trozo");
     let mut held = null_mut();
     let result = call!(story, 11, 0 => i32, &mut held => *mut *mut u16);
-    // SAFETY: es un texto que ya es de aquí.
+    // SAFETY: it is a text that already belongs here.
     let held = (!held.is_null()).then(|| unsafe { take_text(held) });
     println!("  texto: {result:#x} {held:?}");
     let new = bstr("nuevo");
     let result = call!(story, 14, 0 => i32, new => *mut u16);
-    // SAFETY: el texto es de aquí.
+    // SAFETY: the text belongs here.
     unsafe { SysFreeString(new) };
     println!("  poner texto: {result:#x} {:?}", one.rich.raw());
 }
 
-/// `ITextMsgFilter` del programa: se queda con las letras `x` y cambia las `y`.
+/// The program's `ITextMsgFilter`: it keeps the letters `x` and changes the `y`.
 #[repr(C)]
 struct Filter {
     table: *const [*const (); 6],
@@ -604,21 +604,21 @@ struct Filter {
 }
 
 unsafe extern "system" fn hold(this: *const Filter) -> u32 {
-    // SAFETY: es el filtro de la prueba.
+    // SAFETY: it is the filter of the test.
     let references = unsafe { &(*this).references };
     references.set(references.get() + 1);
     references.get()
 }
 
 unsafe extern "system" fn drop_one(this: *const Filter) -> u32 {
-    // SAFETY: es el filtro de la prueba.
+    // SAFETY: it is the filter of the test.
     let references = unsafe { &(*this).references };
     references.set(references.get() - 1);
     references.get()
 }
 
 unsafe extern "system" fn query(this: *const Filter, _: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: el destino lo da el control.
+    // SAFETY: the destination is given by the control.
     unsafe {
         hold(this);
         *target = this as u64;
@@ -637,7 +637,7 @@ unsafe extern "system" fn handle(
     _: *mut u64,
     answer: *mut u64,
 ) -> i32 {
-    // SAFETY: los punteros los da el control.
+    // SAFETY: the pointers are given by the control.
     unsafe {
         if *message != 0x102 {
             return 1;

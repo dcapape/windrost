@@ -1,5 +1,5 @@
-//! Quién quiere enterarse de que un objeto cambia: de que se guarda, se cierra o se llama de
-//! otra forma (`IOleAdviseHolder`), o de que tiene datos nuevos (`IDataAdviseHolder`).
+//! Who wants to know that an object changes: that it is saved, closed or renamed
+//! (`IOleAdviseHolder`), or that it has new data (`IDataAdviseHolder`).
 
 use crate::medium::{Format, Medium, ReleaseStgMedium};
 use crate::object::{Object, Table, add_reference, interface, method, query, release};
@@ -14,17 +14,18 @@ const OLE_E_NOCONNECTION: i32 = 0x8004_0004_u32 as i32;
 const OLE_HOLDER: u128 = interface(0x111);
 const DATA_HOLDER: u128 = interface(0x110);
 
-/// Uno que quiere enterarse, con una referencia.
+/// One that wants to know, with a reference.
 #[derive(Clone, Copy)]
 struct Listener {
     cookie: u32,
     object: u64,
-    /// Lo que quiere y cómo. Solo si es de datos.
+    /// What it wants and how. Only if it is for data.
     format: Format,
     how: u32,
 }
 
-/// No darle los datos, solo decirle que han cambiado; dárselos ya, y no más de una vez.
+/// Do not give it the data, only tell it that they have changed; give them now, and no more than
+/// once.
 const NO_DATA: u32 = 1;
 const AT_ONCE: u32 = 2;
 const ONLY_ONCE: u32 = 4;
@@ -51,7 +52,7 @@ impl Holder {
         let mut listeners = self.listeners.lock();
         let at = listeners.iter().position(|one| one.cookie == cookie);
         let object = at.map(|at| listeners.remove(at).object);
-        // Puede llamar al programa.
+        // It may call the program.
         drop(listeners);
         if let Some(object) = object {
             unsafe { release(object) };
@@ -59,7 +60,7 @@ impl Holder {
         object.is_some()
     }
 
-    /// Avisa a todos sin el cerrojo: pueden quitarse mientras tanto.
+    /// Notifies all of them without the lock: they may be removed in the meantime.
     unsafe fn tell(&self, mut tell: impl FnMut(&Listener)) {
         let listeners = {
             let listeners = self.listeners.lock();
@@ -78,7 +79,7 @@ impl Holder {
 impl Drop for Holder {
     fn drop(&mut self) {
         for one in self.listeners.lock().drain(..) {
-            // SAFETY: es la referencia que se tomó.
+            // SAFETY: it is the reference that was taken.
             unsafe { release(one.object) };
         }
     }
@@ -141,7 +142,7 @@ unsafe extern "system" fn ole_advise(this: u64, object: u64, cookie: *mut u32) -
     S_OK
 }
 
-/// Las funciones de `IAdviseSink` no contestan nada.
+/// The functions of `IAdviseSink` do not answer anything.
 type Simple = unsafe extern "system" fn(u64);
 
 unsafe extern "system" fn ole_renamed(this: u64, name: u64) -> i32 {
@@ -190,7 +191,7 @@ unsafe extern "system" fn data_query(this: u64, id: *const u8, target: *mut u64)
     unsafe { query(this, id, target, &[DATA_HOLDER]) }
 }
 
-/// Le da los datos a uno, o solo le avisa.
+/// Gives the data to one, or only notifies it.
 unsafe fn give(source: u64, one: &Listener, how: u32) {
     type GetData = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
     type Changed = unsafe extern "system" fn(u64, *const Format, *const Medium);

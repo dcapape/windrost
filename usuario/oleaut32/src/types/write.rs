@@ -1,4 +1,4 @@
-//! Escribir una biblioteca de tipos en el formato que lee `file`, que es el de Windows.
+//! Writing a type library in the format that `file` reads, which is that of Windows.
 
 use super::file::{HEADER_SIZE, MAGIC, VERSION, part};
 use super::information::chain;
@@ -9,16 +9,16 @@ use crate::variant::kind;
 use alloc::vec::Vec;
 
 const NONE: u32 = u32::MAX;
-/// Con lo que se rellena hasta un múltiplo de cuatro.
+/// With the padding up to a multiple of four.
 const FILLER: u8 = 0x57;
 const NAME_HASHES: usize = 0x80;
 const ID_HASHES: usize = 0x20;
 
-/// Para qué se usa un nombre, con los números del archivo.
+/// What a name is used for, with the numbers of the file.
 mod usage {
     pub const OTHER: u8 = 0;
     pub const FIELD: u8 = 0x10;
-    /// Vale sin decir de qué tipo es.
+    /// Valid without saying which type it belongs to.
     pub const GLOBAL: u8 = 0x30;
     pub const TYPE: u8 = 0x38;
 }
@@ -62,7 +62,7 @@ fn fill(target: &mut Vec<u8>) {
     target.resize(size, FILLER);
 }
 
-/// Cuántos nombres distintos hay y cuántas letras suman, como lo cuenta Windows.
+/// How many distinct names there are and how many letters they add up to, as Windows counts it.
 pub fn count_names(library: &mut Library) {
     let mut writer = Writer::default();
     writer.all_names(library);
@@ -76,7 +76,7 @@ impl Writer {
         const LONGEST: usize = 255;
         let known = self.names.iter_mut().find(|one| is_same(&one.text, text));
         if let Some(known) = known {
-            // El nombre de un tipo manda sobre los demás usos.
+            // The name of a type takes precedence over the other uses.
             if usage == usage::TYPE || known.owner == NONE {
                 known.owner = owner;
             }
@@ -98,7 +98,7 @@ impl Writer {
         at
     }
 
-    /// Apunta todos en el orden en que se leen.
+    /// Records them all in the order in which they are read.
     fn all_names(&mut self, library: &Library) {
         if let Some(name) = &library.name {
             self.name(name, NONE, usage::TYPE);
@@ -170,7 +170,7 @@ impl Writer {
         at
     }
 
-    /// Un valor. Los que caben en 26 bits van en el propio número.
+    /// A value. Those that fit in 26 bits go in the number itself.
     fn constant(&mut self, value: &Constant) -> u32 {
         const SMALL: u64 = 0x03FF_FFFF;
         let at = self.values.len() as u32;
@@ -198,7 +198,7 @@ impl Writer {
         at
     }
 
-    /// Datos propios: cada uno dice dónde está el siguiente.
+    /// Custom data: each one says where the next one is.
     fn custom(&mut self, data: &Custom) -> u32 {
         const SIZE: usize = 12;
         let first = self.custom.len();
@@ -213,7 +213,7 @@ impl Writer {
         if data.is_empty() { NONE } else { first as u32 }
     }
 
-    /// Cómo se resume un tipo: el simple con el que viaja, o qué clase de cosa es.
+    /// How a type is summarized: the simple one it travels as, or what kind of thing it is.
     fn summary(&self, library: &Library, of: &Kind) -> u16 {
         const NAMED: u16 = 0x7FFF;
         const COMPLEX: u16 = 0x7FFE;
@@ -303,7 +303,7 @@ impl Writer {
         ] {
             codes |= if has { flag } else { 0 };
         }
-        // Las que leen y escriben lo mismo se nombran una a otra, en círculo.
+        // Those that read and write the same thing name each other, in a circle.
         let after = one
             .functions
             .iter()
@@ -401,7 +401,7 @@ impl Writer {
         record(words, index)
     }
 
-    /// Las funciones y las variables de un tipo, como las lee `Reader::members`.
+    /// The functions and variables of a type, as `Reader::members` reads them.
     fn members(&mut self, library: &Library, one: &Type) -> Vec<u8> {
         let mut records = Vec::new();
         let (mut ids, mut names, mut places) = (Vec::new(), Vec::new(), Vec::new());
@@ -449,13 +449,13 @@ impl Writer {
     }
 }
 
-/// Un registro empieza por lo que mide y el número que hace.
+/// A record starts with its size and its ordinal number.
 fn record(mut words: Vec<u32>, index: usize) -> Vec<u8> {
     words[0] = pair(words.len() * 4, index);
     words.into_iter().flat_map(u32::to_le_bytes).collect()
 }
 
-/// Lo que ocupan en memoria los tipos que hay dentro de otro, en un programa de 32 bits.
+/// The size in memory of the types that are inside another, in a 32-bit program.
 fn extra_size(of: &Kind) -> u32 {
     const KIND: u32 = 8;
     match of {
@@ -468,7 +468,7 @@ fn extra_size(of: &Kind) -> u32 {
     }
 }
 
-/// De cuántas interfaces parte una y cuántas funciones tienen entre todas.
+/// How many interfaces one derives from and how many functions they have in all.
 unsafe fn inherited(owner: u64, index: usize) -> (usize, usize) {
     let types = unsafe { chain(TypePlace { owner, index }) }.unwrap_or_default();
     let bases = &types[..types.len().saturating_sub(1)];
@@ -476,7 +476,7 @@ unsafe fn inherited(owner: u64, index: usize) -> (usize, usize) {
     (bases.len(), functions)
 }
 
-/// El archivo de una biblioteca abierta.
+/// The file of an open library.
 pub unsafe fn write(owner: u64) -> Vec<u8> {
     const LIBRARY: u32 = -2_i32 as u32;
     const BY_ID: u32 = 0x1_0000;
@@ -489,7 +489,7 @@ pub unsafe fn write(owner: u64) -> Vec<u8> {
     writer.all_names(library);
     let library_id = writer.id(&library.id, LIBRARY);
 
-    // Lo de fuera.
+    // What is foreign.
     let (mut sources, mut places) = (Vec::new(), Vec::new());
     for source in &library.sources {
         const HAS_ALL: usize = 3;
@@ -518,7 +518,7 @@ pub unsafe fn write(owner: u64) -> Vec<u8> {
         words(&mut imports, &[first, places[import.source], sought]);
     }
 
-    // Los tipos. Dónde empiezan sus partes se sabe al final.
+    // The types. Where their parts start is known at the end.
     let (mut types, mut members) = (Vec::new(), Vec::new());
     for (index, one) in library.types.iter().enumerate() {
         const ADDRESS: usize = 8;
@@ -585,7 +585,7 @@ pub unsafe fn write(owner: u64) -> Vec<u8> {
         members.extend(own);
     }
 
-    // La cabecera pide aún estos textos.
+    // The header still asks for these texts.
     let help_text = writer.text(library.help.text.as_ref());
     let help_file = writer.text(library.help_file.as_ref());
     let text_file = writer.text(library.text_file.as_ref());
@@ -628,7 +628,7 @@ pub unsafe fn write(owner: u64) -> Vec<u8> {
     }
     (0..library.types.len() as u32).for_each(|at| word(&mut whole, at * TYPE_SIZE));
 
-    // Los trozos, en el orden en que los deja Windows.
+    // The pieces, in the order in which Windows leaves them.
     let order: [(usize, &[u8]); 13] = [
         (part::TYPES, &types),
         (part::ID_HASHES, &id_hashes),
@@ -668,13 +668,13 @@ pub unsafe fn write(owner: u64) -> Vec<u8> {
     whole
 }
 
-/// Los nombres, y por cuál empieza la lista de cada resto.
+/// The names, and which one the list of each remainder starts with.
 fn names_part(writer: &Writer) -> (Vec<u8>, Vec<u8>) {
     let mut first = [NONE; NAME_HASHES];
     let mut names = Vec::new();
     for one in &writer.names {
         let ended: Vec<u16> = one.text.iter().copied().chain([0]).collect();
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         let hash = unsafe { LHashValOfNameSys(SYSTEM_64, 0, ended.as_ptr()) } & 0xFFFF;
         let list = &mut first[hash as usize % NAME_HASHES];
         let mut bytes = encode(&one.text);

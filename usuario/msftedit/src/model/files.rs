@@ -1,4 +1,4 @@
-//! Abrir y guardar el documento, en un archivo o en un `IStream` del programa.
+//! Opening and saving the document, in a file or in an `IStream` of the program's.
 
 use super::dispatch::{self, Value};
 use super::*;
@@ -8,7 +8,7 @@ use crate::pages;
 use crate::rtf;
 use crate::system::*;
 
-/// El archivo del documento.
+/// The file of the document.
 #[derive(Clone)]
 pub struct File {
     pub path: Vec<u16>,
@@ -16,7 +16,7 @@ pub struct File {
     page: i32,
 }
 
-/// `tomRTF` y lo demás que se dice al abrir y al guardar.
+/// `tomRTF` and the rest of what is specified on opening and saving.
 mod flag {
     pub const RTF: i32 = 1;
     pub const TEXT: i32 = 2;
@@ -32,7 +32,7 @@ const WRITE: u32 = 0x4000_0000;
 
 type Move = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 
-/// De dónde se lee o adónde se escribe.
+/// Where it is read from or written to.
 enum Place {
     File(Vec<u16>),
     /// `IStream`.
@@ -40,14 +40,14 @@ enum Place {
 }
 
 fn last_error() -> i32 {
-    // SAFETY: solo lee el error del hilo.
+    // SAFETY: it only reads the thread's error.
     (unsafe { GetLastError() } & 0xFFFF | 0x8007_0000) as i32
 }
 
-/// La ruta entera, sin el cero.
+/// The whole path, without the zero.
 fn full(path: &[u16]) -> Vec<u16> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
-    // SAFETY: la primera llamada dice cuánto ocupa la segunda.
+    // SAFETY: the first call says how much the second takes up.
     unsafe {
         let room = GetFullPathNameW(path.as_ptr(), 0, core::ptr::null_mut(), 0);
         let mut target = alloc::vec![0; room as usize];
@@ -57,12 +57,12 @@ fn full(path: &[u16]) -> Vec<u16> {
     }
 }
 
-/// Un archivo abierto, que se cierra solo.
+/// An open file, which closes itself.
 struct Opened(u64);
 
 impl Drop for Opened {
     fn drop(&mut self) {
-        // SAFETY: es de aquí.
+        // SAFETY: it is from here.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -81,14 +81,14 @@ impl Opened {
         if flags & flag::DENY_WRITE != 0 {
             share &= !SHARE_WRITE;
         }
-        // En los números del programa van en el mismo orden que en Windows.
+        // In the program's numbers they are in the same order as in Windows.
         let creation = match (flags >> 4 & 0xF) as u32 {
             0 if access == WRITE => CREATE_ALWAYS,
             0 => OPEN_EXISTING,
             creation => creation,
         };
         let path: Vec<u16> = path.iter().copied().chain([0]).collect();
-        // SAFETY: la ruta es válida durante la llamada.
+        // SAFETY: the path is valid during the call.
         match unsafe { CreateFileW(path.as_ptr(), access, share, 0, creation, 0, 0) } {
             INVALID => Err(last_error()),
             file => Ok(Self(file)),
@@ -104,11 +104,11 @@ impl Place {
         match unsafe { dispatch::read(&*value) } {
             dispatch::Read::Text(path) if !path.is_empty() => Some(Self::File(full(&path))),
             dispatch::Read::Object(object) if object != 0 => {
-                /// `IID_IStream`, tal como está en memoria.
+                /// `IID_IStream`, as it is in memory.
                 const STREAM: [u8; 16] = [0xC, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
                 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
                 let mut stream = 0;
-                // SAFETY: es un objeto COM del programa.
+                // SAFETY: it is a COM object of the program's.
                 unsafe { method::<Query>(object, 0)(object, STREAM.as_ptr(), &mut stream) };
                 (stream != 0).then_some(Self::Stream(stream))
             }
@@ -127,7 +127,7 @@ impl Place {
             let start = data.len();
             data.resize(start + STEP, 0u8);
             let mut done = 0;
-            // SAFETY: hay sitio para lo que se pide.
+            // SAFETY: there is room for what is requested.
             unsafe {
                 let target = data.as_mut_ptr().add(start);
                 match (self, &file) {
@@ -161,7 +161,7 @@ impl Place {
         };
         for part in data.chunks(STEP) {
             let mut done = 0;
-            // SAFETY: los datos son válidos durante la llamada, y nadie los cambia.
+            // SAFETY: the data are valid during the call, and nobody changes them.
             unsafe {
                 let count = part.len() as u32;
                 let source = part.as_ptr().cast_mut();
@@ -184,7 +184,7 @@ impl Place {
         Ok(())
     }
 
-    /// Apunta que el documento es el de este sitio.
+    /// Records that the document is the one at this location.
     fn note(self, model: &Model, kind: i32, page: i32) {
         if let Self::File(path) = &self {
             let path = path.clone();
@@ -197,13 +197,13 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         if let Self::Stream(stream) = self {
-            // SAFETY: la referencia es de aquí.
+            // SAFETY: the reference is ours.
             unsafe { crate::object::release(*stream) };
         }
     }
 }
 
-/// Las letras de unos datos, en la página que se diga o en la que parezca.
+/// The characters of some data, in the given code page or in the likely one.
 fn decode(data: &[u8], page: i32) -> Vec<u16> {
     let units = |data: &[u8]| {
         let pairs = data.as_chunks::<2>().0.iter();
@@ -251,7 +251,7 @@ pub unsafe fn save(model: &Model, value: *const Value, flags: i32, page: i32) ->
     let Some(place) = given.or_else(|| Some(Place::File(known.as_ref()?.path.clone()))) else {
         return E_INVALIDARG;
     };
-    // Lo que no se diga, como se abrió.
+    // Whatever is not specified, as it was opened.
     let old = known.filter(|_| is_known);
     let page = match (page, &old) {
         (0, Some(old)) => old.page,

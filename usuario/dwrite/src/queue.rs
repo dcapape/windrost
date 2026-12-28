@@ -1,5 +1,6 @@
-//! La cola de letras por bajar de Internet (`IDWriteFontDownloadQueue`). Se apuntan solas
-//! las que hacen falta y no están, y se bajan cuando lo pide el programa.
+//! The queue of fonts to be downloaded from the Internet (`IDWriteFontDownloadQueue`). The ones
+//! that are needed and missing are added on their own, and they are downloaded when the program
+//! asks.
 
 use crate::draw::ask;
 use crate::object::{Object, Table, method, query};
@@ -12,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 const QUEUE: u128 = 0xB71E6052_5AEA_4FA3_832E_F60D431F7E91;
 const LISTENER: u128 = 0xB06FE5B9_43EC_4393_881B_DBE4DC72FDA7;
 
-/// Quienes quieren saber cuándo acaba una descarga, con el número que se les dio.
+/// Those who want to know when a download finishes, with the number they were given.
 struct Listeners {
     last: u32,
     all: Vec<(u32, Reference)>,
@@ -23,9 +24,9 @@ static LISTENERS: Lock<Listeners> = Lock::new(Listeners {
     all: Vec::new(),
 });
 
-/// Las que hay que bajar: quién las baja y cuál es.
+/// The ones to download: who downloads them and which one it is.
 static WAITING: Lock<Vec<(Reference, Vec<u8>)>> = Lock::new(Vec::new());
-/// Cuántas veces ha acabado, para que el programa sepa si tiene que volver a mirar.
+/// How many times it has finished, so the program knows whether it has to look again.
 static GENERATIONS: AtomicU64 = AtomicU64::new(0);
 static IS_CANCELLED: AtomicBool = AtomicBool::new(false);
 
@@ -43,19 +44,19 @@ static TABLE: Table<9> = Table([
     generations as *const (),
 ]);
 
-/// Siempre la misma.
+/// Always the same one.
 pub unsafe extern "system" fn create(_: u64, target: *mut u64) -> i32 {
     static ONLY: Lock<u64> = Lock::new(0);
     let mut only = ONLY.lock();
     if *only == 0 {
         *only = Queue::create(&TABLE, ());
     }
-    // SAFETY: la primera referencia no se suelta nunca.
+    // SAFETY: the first reference is never released.
     unsafe { *target = mem::ManuallyDrop::new(Reference::new(*only)).0 };
     S_OK
 }
 
-/// Apunta una letra para la próxima descarga.
+/// Adds a font to the next download.
 pub fn want(loader: &Reference, key: &[u8]) {
     let mut waiting = WAITING.lock();
     let mut known = waiting.iter();
@@ -89,7 +90,7 @@ unsafe extern "system" fn remove(_: u64, token: u32) -> i32 {
         return E_INVALIDARG;
     };
     let gone = listeners.all.swap_remove(at);
-    // Al soltarlo puede volver a llamar aquí.
+    // Releasing it may call back in here.
     drop(listeners);
     drop(gone);
     S_OK
@@ -99,9 +100,9 @@ extern "system" fn is_empty(_: u64) -> i32 {
     WAITING.lock().is_empty() as i32
 }
 
-/// Las baja en otro hilo y avisa al acabar, aunque no hubiera ninguna.
+/// Downloads them in another thread and notifies when done, even if there were none.
 unsafe extern "system" fn begin(this: u64, context: u64) -> i32 {
-    // SAFETY: quien llama da un objeto o un nulo.
+    // SAFETY: the caller gives an object or a null.
     let context = unsafe { Reference::new(context) };
     let waiting = mem::take(&mut *WAITING.lock());
     IS_CANCELLED.store(false, SeqCst);
@@ -122,13 +123,13 @@ unsafe extern "system" fn begin(this: u64, context: u64) -> i32 {
 }
 
 fn one(loader: &Reference, key: &[u8]) -> i32 {
-    // SAFETY: la referencia está viva mientras esté en la cola.
+    // SAFETY: the reference is alive while it is in the queue.
     let status = unsafe { remote::bring(**loader, key) };
     if status < 0 {
         return status;
     }
     let reference = Reference(files::reference(loader.clone(), key.to_vec()));
-    // SAFETY: se acaba de crear.
+    // SAFETY: it has just been created.
     match unsafe { files::file_of(*reference) } {
         Ok(file) if ttf_parser::Face::parse(file.data, 0).is_err() => BAD_FILE,
         Ok(_) => S_OK,
@@ -136,14 +137,14 @@ fn one(loader: &Reference, key: &[u8]) -> i32 {
     }
 }
 
-/// Avisa a todos, y también a lo que ha dado el programa si sabe recibir avisos.
+/// Notifies everyone, and also what the program has given if it can receive notifications.
 fn tell(queue: u64, context: &Reference, status: i32) {
     type Completed = unsafe extern "system" fn(u64, u64, u64, i32);
     let listeners = LISTENERS.lock();
     let mut all: Vec<_> = listeners.all.iter().map(|(_, own)| own.clone()).collect();
-    // Se avisa con el cerrojo suelto, porque pueden volver a llamar aquí.
+    // Notifications are sent with the lock released, because they may call back in here.
     drop(listeners);
-    // SAFETY: las referencias están vivas, y la cola no se suelta nunca.
+    // SAFETY: the references are alive, and the queue is never released.
     unsafe {
         if **context != 0 {
             all.extend(ask(**context, LISTENER));

@@ -1,5 +1,5 @@
-//! `CreateStdDispatch`: el `IDispatch` de un objeto que no lo tiene, a partir de lo que dice
-//! de él su biblioteca; y `CreateDispTypeInfo`, para describir una interfaz sin tenerla.
+//! `CreateStdDispatch`: the `IDispatch` of an object that does not have one, from what its library
+//! says about it; and `CreateDispTypeInfo`, to describe an interface without having it.
 
 use super::information::Information;
 use super::library::{Place, open};
@@ -9,11 +9,11 @@ use crate::object::{Object, Table, UNKNOWN, add_reference, guid, method, release
 use crate::{E_INVALIDARG, S_OK};
 use alloc::sync::Arc;
 
-/// Un objeto con dos caras: la que guarda el objeto que lo lleva dentro, que responde de su
-/// vida, y el `IDispatch`, que es una más de las de ese otro.
+/// An object with two faces: the one kept by the object that carries it inside, which is
+/// responsible for its lifetime, and the `IDispatch`, which is one more of that other object's.
 struct Standard {
     face: Face,
-    /// De quién son las interfaces: el de fuera, si lo hay.
+    /// Whose interfaces they are: the outer one's, if there is one.
     owner: u64,
     object: u64,
     information: u64,
@@ -27,7 +27,7 @@ struct Face {
 
 impl Drop for Standard {
     fn drop(&mut self) {
-        // SAFETY: es la referencia que se tomó al crearlo.
+        // SAFETY: it is the reference taken when creating it.
         unsafe { release(self.information) };
     }
 }
@@ -100,7 +100,7 @@ unsafe extern "system" fn query_inside(this: u64, id: *const u8, target: *mut u6
 }
 
 unsafe fn standard<'a>(this: u64) -> &'a Standard {
-    // SAFETY: lo garantiza quien llama: es la cara de uno de estos objetos.
+    // SAFETY: the caller guarantees it: it is the face of one of these objects.
     unsafe { &Object::<Standard>::at((*(this as *const Face)).standard).data }
 }
 
@@ -207,7 +207,7 @@ struct MethodData {
     name: *const u16,
     parameters: *const ParameterData,
     id: i32,
-    /// Su lugar en la tabla.
+    /// Its place in the table.
     index: u32,
     convention: u32,
     count: u32,
@@ -222,7 +222,7 @@ pub struct InterfaceData {
     count: u32,
 }
 
-/// El tipo de un dato dicho solo con su número.
+/// The type of a piece of data given only by its number.
 fn plain(kind: u16) -> Kind {
     use crate::variant::kind::{ARRAY, BY_REFERENCE};
     if kind & BY_REFERENCE != 0 {
@@ -246,7 +246,7 @@ pub unsafe extern "system" fn CreateDispTypeInfo(
         return E_INVALIDARG;
     }
     let run = || -> Result<()> {
-        // SAFETY: lo garantiza quien llama: las listas miden lo que dicen.
+        // SAFETY: the caller guarantees it: the lists have the length they say.
         unsafe {
             *target = 0;
             let mut one = Type::new(Text::new(), which::DISPATCH);

@@ -1,9 +1,10 @@
-//! Pantallas táctiles, lápices y gestos. No hay ninguno: se contesta como un Windows sin ellos.
+//! Touch screens, pens and gestures. There are none: the answers are those of a Windows without
+//! them.
 
 use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
 
-/// Todo esto pregunta por un dedo o un lápiz que nadie ha anunciado.
+/// All this asks about a finger or a pen that nobody has announced.
 macro_rules! no_pointer {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -23,7 +24,7 @@ no_pointer! {
     GetRawPointerDeviceData GetPointerInputTransform SkipPointerFrameMessages
 }
 
-/// Los mensajes de gestos y de dedos no llegan nunca: no hay ninguno que sea válido.
+/// Gesture and finger messages never arrive: there is none that is valid.
 macro_rules! no_gesture {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -42,7 +43,7 @@ pub unsafe extern "system" fn GetPointerDevices(count: *mut u32, _target: u64) -
         set_error(error::INVALID_PARAMETER);
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *count = 0 };
     TRUE
 }
@@ -55,7 +56,7 @@ fn is_window(window: u64) -> Bool {
     FALSE
 }
 
-/// Se avisará cuando aparezca alguno.
+/// It will notify when one appears.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegisterPointerDeviceNotifications(window: u64, _near: Bool) -> Bool {
     is_window(window)
@@ -68,14 +69,14 @@ pub extern "system" fn RegisterTouchHitTestingWindow(window: u64, _how: u32) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsTouchWindow(_window: u64, flags: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     if let Some(flags) = unsafe { flags.as_mut() } {
         *flags = 0;
     }
     FALSE
 }
 
-/// Ninguna lo es, porque `RegisterTouchWindow` no puede apuntarlas.
+/// None is, because `RegisterTouchWindow` cannot register them.
 #[unsafe(no_mangle)]
 pub extern "system" fn UnregisterTouchWindow(_window: u64) -> Bool {
     FALSE
@@ -92,7 +93,7 @@ pub extern "system" fn SetGestureConfig(
     is_window(window)
 }
 
-/// El ratón sigue con sus mensajes de siempre.
+/// The mouse goes on with its usual messages.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnableMouseInPointer(enable: Bool) -> Bool {
     const NOT_SUPPORTED: u32 = 50;
@@ -108,14 +109,14 @@ pub extern "system" fn IsMouseInPointerEnabled() -> Bool {
     FALSE
 }
 
-/// `INPUT_MESSAGE_SOURCE`: de qué aparato es y quién lo manda. No se sabe.
+/// `INPUT_MESSAGE_SOURCE`: which device it is from and who sends it. It is not known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrentInputMessageSource(source: *mut [u32; 2]) -> Bool {
     if source.is_null() {
         set_error(error::INVALID_PARAMETER);
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *source = [0, 0] };
     TRUE
 }
@@ -127,11 +128,11 @@ pub struct Proximity {
     at: Point,
 }
 
-/// Cuánto le toca a un control el toque de un dedo. Más allá de esto, nada.
+/// How much of a finger touch corresponds to a control. Beyond this, nothing.
 const FARTHEST: u16 = 0xFFF;
 
 unsafe fn evaluate(area: &Rect, touch: *const Point, target: *mut Proximity) -> Bool {
-    // SAFETY: el toque empieza por el número del dedo y sigue por dónde ha sido.
+    // SAFETY: the touch starts with the number of the finger and goes on with where it was.
     unsafe {
         let at = touch.byte_add(4).read_unaligned();
         let nearest = Point {
@@ -156,7 +157,7 @@ pub unsafe extern "system" fn EvaluateProximityToRect(
     unsafe { evaluate(&*area, touch, target) }
 }
 
-/// Cuenta el rectángulo que contiene a la figura.
+/// What counts is the rectangle that contains the figure.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EvaluateProximityToPolygon(
     count: u32,
@@ -168,7 +169,7 @@ pub unsafe extern "system" fn EvaluateProximityToPolygon(
         set_error(error::INVALID_PARAMETER);
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let points = core::slice::from_raw_parts(points, count as usize);
         let one = |point: &Point| Rect::sized(point.x, point.y, 1, 1);
@@ -180,13 +181,13 @@ pub unsafe extern "system" fn EvaluateProximityToPolygon(
     }
 }
 
-/// Lo que se contesta a `WM_TOUCHHITTESTING`: la nota y cuánto mover el toque.
+/// What is answered to `WM_TOUCHHITTESTING`: the score and how far to move the touch.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PackTouchHitTestingProximityEvaluation(
     touch: *const Point,
     found: *const Proximity,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let at = touch.byte_add(4).read_unaligned();
         let found = &*found;
@@ -196,14 +197,14 @@ pub unsafe extern "system" fn PackTouchHitTestingProximityEvaluation(
     }
 }
 
-/// `AR_NOSENSOR`: la pantalla no sabe cómo está puesta.
+/// `AR_NOSENSOR`: the screen does not know how it is oriented.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetAutoRotationState(state: *mut u32) -> Bool {
     const NO_SENSOR: u32 = 0x10;
     if state.is_null() {
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *state = NO_SENSOR };
     TRUE
 }
@@ -215,7 +216,7 @@ pub extern "system" fn SetDisplayAutoRotationPreferences(_orientation: u32) -> B
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDisplayAutoRotationPreferences(orientation: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *orientation = 0 };
     TRUE
 }

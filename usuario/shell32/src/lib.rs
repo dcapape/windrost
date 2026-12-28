@@ -1,10 +1,9 @@
-//! `shell32.dll` de mi-os: dónde están las carpetas del usuario, cómo se nombran, copian
-//! y enseñan los archivos y cómo se reparte una línea de órdenes. También hace de
-//! `shlwapi.dll`, con las cuentas de rutas y textos.
+//! mi-os `shell32.dll`: where the user's folders are, how files are named, copied and shown, and
+//! how a command line is split. It also acts as `shlwapi.dll`, with its path and text operations.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -49,7 +48,7 @@ mod more_keys;
 mod narrow;
 mod notify;
 mod numbers;
-#[allow(dead_code)] // tiene también lo que solo usa `combase`
+#[allow(dead_code)] // also has what only `combase` uses
 #[path = "../../combase/src/object.rs"]
 mod object;
 mod operation;
@@ -88,7 +87,7 @@ const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
-/// La carpeta pedida no existe.
+/// The requested folder does not exist.
 const FILE_NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 
 #[link(name = "kernel32")]
@@ -113,18 +112,18 @@ pub extern "system" fn inicio_shell32(_module: u64, _reason: u32, _reserved: u64
 
 // --- Carpetas ---
 
-/// Dónde empieza la ruta de una carpeta.
+/// Where the path of a folder starts.
 enum Base {
     Drive,
-    /// La que diga `USERPROFILE`.
+    /// The one given by `USERPROFILE`.
     Profile,
 }
 use Base::{Drive, Profile};
 
 struct Folder {
-    /// `KNOWNFOLDERID`, con los números en el orden en que se escriben.
+    /// `KNOWNFOLDERID`, with the numbers in the order in which they are written.
     id: u128,
-    /// El número que tenía antes (`CSIDL`), o -1.
+    /// The number it had before (`CSIDL`), or -1.
     old: i32,
     base: Base,
     path: &'static str,
@@ -257,8 +256,8 @@ const FOLDERS: [Folder; 20] = [
     ),
 ];
 
-/// Ruta de una carpeta, con su nulo. En Windows existen desde que se crea el
-/// usuario; aquí, desde que alguien las pide.
+/// Path of a folder, with its null. In Windows they exist from the moment the user is created;
+/// here, from the moment someone asks for them.
 fn place(folder: &Folder, create: bool) -> Vec<u16> {
     let root = wide("C:\\");
     let mut path = match folder.base {
@@ -266,7 +265,7 @@ fn place(folder: &Folder, create: bool) -> Vec<u16> {
         Profile => {
             let name = [&wide("USERPROFILE")[..], &[0]].concat();
             let mut value = alloc::vec![0; 260];
-            // SAFETY: los punteros son válidos y se dice cuánto cabe.
+            // SAFETY: the pointers are valid and the available room is given.
             let length = unsafe {
                 GetEnvironmentVariableW(name.as_ptr(), value.as_mut_ptr(), value.len() as u32)
             } as usize;
@@ -285,7 +284,7 @@ fn place(folder: &Folder, create: bool) -> Vec<u16> {
         path.extend(part.encode_utf16());
         if create {
             path.push(0);
-            // SAFETY: la ruta acaba en nulo. Si ya existe, no hace nada.
+            // SAFETY: the path ends in a null. If it already exists, this does nothing.
             unsafe { CreateDirectoryW(path.as_ptr(), 0) };
             path.pop();
         }
@@ -319,7 +318,7 @@ pub unsafe extern "system" fn SHGetKnownFolderPath(
     S_OK
 }
 
-/// En `target` tienen que caber 260 caracteres.
+/// 260 characters have to fit in `target`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetFolderPathW(
     _window: u64,
@@ -328,7 +327,7 @@ pub unsafe extern "system" fn SHGetFolderPathW(
     _flags: u32,
     target: *mut u16,
 ) -> i32 {
-    let old = old & 0xFF; // por encima van opciones
+    let old = old & 0xFF; // the upper bits are options
     let Some(folder) = FOLDERS.iter().find(|folder| folder.old == old) else {
         return E_INVALIDARG;
     };
@@ -347,7 +346,7 @@ pub unsafe extern "system" fn SHGetSpecialFolderPathW(
     unsafe { (SHGetFolderPathW(window, old, 0, 0, target) == S_OK) as i32 }
 }
 
-// --- Línea de órdenes ---
+// --- Command line ---
 
 const QUOTE: u16 = b'"' as u16;
 
@@ -355,9 +354,8 @@ fn is_blank(c: u16) -> bool {
     c == b' ' as u16 || c == b'\t' as u16
 }
 
-/// Reparte una línea según las reglas que publica Microsoft: el nombre del programa
-/// acaba en la siguiente comilla o en un espacio, y en los demás las barras solo
-/// son especiales delante de una comilla.
+/// Splits a line following the rules published by Microsoft: the program name ends at the next
+/// quote or at a space, and in the other arguments backslashes are only special before a quote.
 fn split(line: &[u16]) -> Vec<Vec<u16>> {
     let (program, mut rest) = match line {
         [QUOTE, inside @ ..] => {
@@ -399,7 +397,7 @@ fn split(line: &[u16]) -> Vec<Vec<u16>> {
             if c != QUOTE {
                 argument.push(c);
             } else if quoted && rest.first() == Some(&QUOTE) {
-                // Dos seguidas dentro de otras: una de verdad, y se cierran.
+                // Two in a row inside others: a literal one, and the quotes are closed.
                 argument.push(QUOTE);
                 rest = &rest[1..];
                 quoted = false;
@@ -411,7 +409,7 @@ fn split(line: &[u16]) -> Vec<Vec<u16>> {
     }
 }
 
-/// Todo va en un solo bloque, que el programa suelta con `LocalFree`.
+/// Everything goes in a single block, which the program frees with `LocalFree`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CommandLineToArgvW(
     line: *const u16,
@@ -433,7 +431,7 @@ pub unsafe extern "system" fn CommandLineToArgvW(
             split(line)
         }
     };
-    // Los punteros acaban en uno nulo, y cada texto también.
+    // The pointers end in a null one, and so does each text.
     let table = (arguments.len() + 1) * 8;
     let units: usize = arguments.iter().map(|text| text.len() + 1).sum();
     unsafe {
@@ -454,10 +452,10 @@ pub unsafe extern "system" fn CommandLineToArgvW(
     }
 }
 
-// --- `shlwapi`: rutas y textos ---
+// --- `shlwapi`: paths and texts ---
 
-/// ¿Es la de un equipo de la red (`\\equipo\carpeta`)? Las que empiezan por `\\?\`
-/// o `\\.\` son de este.
+/// Is it the path of a network computer (`\\equipo\carpeta`)? Those starting with `\\?\` or `\\.\`
+/// belong to this one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsNetworkPathW(path: *const u16) -> i32 {
     if path.is_null() {

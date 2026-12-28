@@ -1,4 +1,4 @@
-//! El árbol de claves. Las de dentro se leen al abrir cada una.
+//! The tree of keys. The ones inside are read when each one is opened.
 
 use crate::icons;
 use crate::native::*;
@@ -30,9 +30,9 @@ const HAS_TEXT: u32 = 1;
 const HAS_IMAGE: u32 = 2;
 const HAS_SELECTED_IMAGE: u32 = 0x20;
 const HAS_CHILDREN: u32 = 0x40;
-/// Para no volver a preguntarlo.
+/// So as not to ask again.
 const KEEP: u32 = 0x1000;
-/// «Pregunta si tiene algo dentro».
+/// "Ask whether it has something inside".
 const ASK: i32 = -1;
 
 /// Avisos.
@@ -98,7 +98,7 @@ pub fn sorted(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// Las claves de dentro, en el orden en que se enseñan. Ninguna si no se puede mirar.
+/// The keys inside, in the order in which they are shown. None if it cannot be looked at.
 pub fn children(path: &Path) -> Vec<String> {
     let names = path.open(READ).and_then(|key| key.children());
     sorted(names.unwrap_or_default())
@@ -171,7 +171,7 @@ impl Tree {
         until_null(&text)
     }
 
-    /// Las que ya se han leído de dentro de una, en orden.
+    /// Those already read from inside one, in order.
     fn known(self, item: isize) -> Vec<(isize, String)> {
         let first = self.next(CHILD, item);
         let all = std::iter::successors(Some(first), |&item| Some(self.next(SIBLING, item)));
@@ -179,7 +179,7 @@ impl Tree {
         all.map(|item| (item, self.name(item))).collect()
     }
 
-    /// La ruta de una clave. Ninguna si es «Equipo».
+    /// The path of a key. None if it is "Equipo".
     pub fn path(self, item: isize) -> Option<Path> {
         let parent = self.next(PARENT, item);
         if item == 0 || parent == 0 {
@@ -201,7 +201,7 @@ impl Tree {
         self.0.send(SHOW, 0, item);
     }
 
-    /// La que hay bajo el ratón.
+    /// The one under the mouse.
     pub fn under_mouse(self) -> isize {
         let mut test = HitTest {
             point: self.0.mouse(),
@@ -210,7 +210,7 @@ impl Tree {
         self.0.send_with(HIT_TEST, 0, &mut test)
     }
 
-    /// Contesta si una clave tiene algo dentro: lo pregunta solo de las que se ven.
+    /// Answers whether a key has something inside: it is only asked about the visible ones.
     pub fn answer(self, asked: &mut Asked) {
         let item = &mut asked.item;
         if item.mask & HAS_CHILDREN != 0 {
@@ -218,13 +218,13 @@ impl Tree {
                 let count = path.open(READ).and_then(|key| key.information());
                 count.is_ok_and(|(count, _)| count > 0)
             };
-            // «Equipo» siempre tiene.
+            // "Equipo" always has.
             item.children = self.path(item.item).is_none_or(has_children).into();
             item.mask |= KEEP;
         }
     }
 
-    /// Lee las claves de dentro de una, si no se ha hecho ya.
+    /// Reads the keys inside one, if it has not been done already.
     pub fn fill(self, item: isize) {
         if self.next(CHILD, item) != 0 {
             return;
@@ -249,7 +249,7 @@ impl Tree {
         self.0.send_with(SET_ITEM, 0, &mut data);
     }
 
-    /// Pone al día una clave y lo que ya se haya leído de dentro.
+    /// Updates a key and whatever has already been read from inside it.
     pub fn refresh(self, item: isize) {
         let known = self.known(item);
         let Some(path) = self.path(item) else {
@@ -264,7 +264,7 @@ impl Tree {
         let mut old = known.into_iter().peekable();
         let mut last = FIRST;
         for name in &names {
-            // Los dos van en el mismo orden: lo que se salte es que ya no está.
+            // Both are in the same order: whatever is skipped is no longer there.
             while let Some((gone, _)) =
                 old.next_if(|(_, known)| known.to_lowercase() < name.to_lowercase())
             {
@@ -290,7 +290,7 @@ impl Tree {
         self.0.send(DELETE, 0, item);
     }
 
-    /// Elige una clave, abriendo las que la contienen. Si no está, la última que haya.
+    /// Selects a key, opening the ones that contain it. If it is not there, the last one there is.
     pub fn go(self, path: &Path) -> bool {
         let text = path.to_string();
         let mut item = self.next(0, 0);
@@ -312,7 +312,7 @@ impl Tree {
         self.0.send(EDIT, 0, item);
     }
 
-    /// Añade una clave recién creada y la elige.
+    /// Adds a newly created key and selects it.
     pub fn add(self, parent: isize, name: &str) -> isize {
         self.refresh(parent);
         self.fill(parent);

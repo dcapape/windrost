@@ -1,4 +1,4 @@
-//! Una ventana con todos los controles, que cuenta lo que se hace con ellos.
+//! A window with all the controls, which tells what is done with them.
 
 use crate::bars::{button, tb};
 use crate::lists::lvm;
@@ -39,14 +39,13 @@ const EDITING: u32 = 0x8000;
 
 const VIEWS: [i64; 4] = [1, 0, 2, 3];
 
-/// Un control de la ventana.
+/// A control of the window.
 fn item(window: Handle, id: u64) -> Control {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetDlgItem(window: Handle, id: i32) -> Handle;
     }
-    // La lista y el campo están dentro de las pestañas.
-    // SAFETY: no lleva punteros.
+    // The list and the field are inside the tabs. SAFETY: it carries no pointers.
     unsafe {
         match GetDlgItem(window, id as i32) {
             0 => Control(GetDlgItem(GetDlgItem(window, TAB as i32), id as i32)),
@@ -62,7 +61,7 @@ fn say(window: Handle, text: &str) {
 }
 
 unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64) -> u64 {
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe {
         match message {
             // WM_SIZE.
@@ -94,10 +93,10 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
 }
 
 unsafe fn noticed(window: Handle, id: u64, code: i32, l: u64) -> u64 {
-    // SAFETY: es la estructura de cada aviso.
+    // SAFETY: it is the structure of each notification.
     unsafe {
         match (id, code) {
-            // LVN_ITEMCHANGED: solo cuando elige.
+            // LVN_ITEMCHANGED: only when it selects.
             (LIST, -101) if field::<u32>(l, 32) & !field::<u32>(l, 36) & 2 != 0 => {
                 let name = lists::text(&item(window, LIST), field(l, 24), 0, 100).1;
                 let count = item(window, LIST).send(lvm::SELECTED_COUNT, 0, 0);
@@ -114,11 +113,11 @@ unsafe fn noticed(window: Handle, id: u64, code: i32, l: u64) -> u64 {
                 );
             }
             (LIST, -114) => say(window, &format!("abrir {}", field::<i32>(l, 24))),
-            // El cuadro todavía no está: se dice cuando ya se pueda escribir en él.
+            // The box is not there yet: it is reported once it can be typed in.
             (LIST, -175) | (TREE, -459) => {
                 PostMessageW(window, EDITING, 0, 0);
             }
-            // Se acepta cualquier nombre.
+            // Any name is accepted.
             (LIST, -176) | (TREE, -460) if field::<u64>(l, 48) != 0 => {
                 say(window, &format!("nuevo nombre «{}»", text_at(field(l, 48))));
                 return 1;
@@ -136,7 +135,7 @@ unsafe fn noticed(window: Handle, id: u64, code: i32, l: u64) -> u64 {
                 say(window, &format!("pestaña {current}"));
             }
             (TOOLS, -710) => say(window, "flecha de un botón"),
-            // TTN_GETDISPINFOW: `NMTTDISPINFOW` tiene sitio para 80 letras.
+            // TTN_GETDISPINFOW: `NMTTDISPINFOW` has room for 80 letters.
             (_, -530) => {
                 let tip = match field::<u64>(l, 8) {
                     100 => "Detalles",
@@ -164,9 +163,9 @@ unsafe extern "system" fn by_text(first: i64, second: i64, _: i64) -> i32 {
     name(first).cmp(&name(second)) as i32
 }
 
-/// Lo que avisa la lista llega a las pestañas, que la contienen: pasa a la ventana.
+/// What the list notifies reaches the tabs, which contain it: it is passed on to the window.
 unsafe extern "system" fn pass_on(tab: Handle, m: u32, w: u64, l: u64, _: u64, to: u64) -> u64 {
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe {
         match m {
             NOTIFY => SendMessageW(to, m, w, l),
@@ -248,7 +247,7 @@ fn fill(window: Handle) {
     buttons[7].state = 0;
     tools.with(tb::ADD, 8, &mut buttons);
 
-    // Con líneas, botones, la raíz y los nombres que se cambian.
+    // With lines, buttons, the root and names that can be changed.
     let tree = Control::new("SysTreeView32", 0x1_082F, [0; 4], window, TREE);
     tree.send(tvm::SET_IMAGES, 0, images);
     const LAST: u64 = 0xFFFF_FFFF_FFFF_0002;
@@ -299,7 +298,7 @@ fn fill(window: Handle) {
     let progress = Control::new("msctls_progress32", 0, [0; 4], window, PROGRESS);
     progress.send(0x402, 40, 0);
     let number = Control::new("Edit", BORDER | 0x1_2000, [0; 4], window, NUMBER);
-    // Dentro del campo, a la derecha, con el número escrito y con las flechas del teclado.
+    // Inside the field, on the right, with the number written and with the arrow keys.
     let arrows = Control::new("msctls_updown32", 2 | 4 | 0x20, [0; 4], window, ARROWS);
     arrows.send(0x469, number.0, 0);
     arrows.send(0x46F, 0, 50);
@@ -312,15 +311,15 @@ fn fill(window: Handle) {
 pub fn interactive() {
     register("Controles comunes", procedure, 16);
     let area = [60, 40, 660, 460];
-    // Con el borde y los botones de siempre, y sin dibujar debajo de los controles.
+    // With the usual border and buttons, and without drawing under the controls.
     const STYLE: u32 = 0x00CF_0000 | 0x0200_0000;
     let window = create("Controles comunes", "Controles comunes", STYLE, area, 0, 0);
     MAIN.set(window);
     fill(window);
-    // SAFETY: la función es de aquí.
+    // SAFETY: the function is from here.
     unsafe { images::SetWindowSubclass(item(window, TAB).0, pass_on, 1, window) };
     arrange(window);
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         ShowWindow(window, 5);
         SetFocus(item(window, TREE).0);

@@ -1,10 +1,10 @@
-//! Los formatos de los píxeles (`DXGI_FORMAT`) que da o quiere el programa. Dentro, todas las
-//! imágenes son iguales: 32 bits, con el azul delante y ya multiplicadas.
+//! The pixel formats (`DXGI_FORMAT`) the program gives or wants. Inside, all images are the same:
+//! 32 bits, with blue first and already multiplied.
 
 use crate::picture::{self, Pixel};
 use crate::types::Format;
 
-/// Los bytes de cada píxel, si el formato se admite.
+/// The bytes of each pixel, if the format is supported.
 pub fn size_of(kind: u32) -> Option<usize> {
     Some(match kind {
         Format::RGBA_32F => 16,
@@ -21,7 +21,7 @@ pub fn size_of(kind: u32) -> Option<usize> {
     })
 }
 
-/// ¿Puede haber una imagen así? En algunas no se puede dibujar.
+/// Can there be an image like that? Some cannot be drawn on.
 pub fn is_usable(format: Format, is_target: bool) -> bool {
     match format.kind {
         Format::BGRX | Format::RED | Format::RED_GREEN => {
@@ -55,7 +55,7 @@ fn to_half(value: f32) -> u16 {
     }
 }
 
-/// Un píxel de los que no son como los de dentro, tal como viene.
+/// A pixel of those that are not like the inside ones, exactly as it comes.
 fn read(kind: u32, bytes: &[u8]) -> Pixel {
     let short = |at: usize| u16::from_le_bytes([bytes[at * 2], bytes[at * 2 + 1]]);
     let long =
@@ -112,7 +112,7 @@ fn is_red_first(kind: u32) -> bool {
     matches!(kind, Format::RGBA | Format::RGBA_SRGB)
 }
 
-/// Una fila del programa, como las de dentro.
+/// A row from the program, like the inside ones.
 pub fn load(format: Format, source: &[u8], target: &mut [u8]) {
     let each = size_of(format.kind).unwrap_or(4);
     let pixels = target.as_chunks_mut::<4>().0;
@@ -128,14 +128,14 @@ pub fn load(format: Format, source: &[u8], target: &mut [u8]) {
         if format.alpha == Format::IGNORED {
             pixel[3] = 255;
         }
-        // Un color mayor que su opacidad no puede ser, y `tiny-skia` cuenta con ello.
+        // A color greater than its opacity is not possible, and `tiny-skia` relies on that.
         for part in 0..3 {
             pixel[part] = pixel[part].min(pixel[3]);
         }
     }
 }
 
-/// Y al revés.
+/// And the other way round.
 pub fn store(format: Format, source: &[u8], target: &mut [u8]) {
     let each = size_of(format.kind).unwrap_or(4);
     let pixels = source.as_chunks::<4>().0;

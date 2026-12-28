@@ -1,9 +1,9 @@
-//! Avisos de lo que les pasa a los sockets: en un suceso (`WSAEventSelect`) o con un mensaje
-//! a una ventana (`WSAAsyncSelect`).
+//! Notifications of what happens to sockets: in an event (`WSAEventSelect`) or with a message to a
+//! window (`WSAAsyncSelect`).
 //!
-//! Los dos salen de un mismo hilo, que espera en un puerto lo que contesta el controlador
-//! `\Device\Afd`. Cada cosa se avisa una vez, y no vuelve a avisarse hasta que el programa
-//! llama a la función que le toca: recibir, aceptar, o un envío que no cabía.
+//! Both come from the same thread, which waits on a port for what the `\Device\Afd` driver answers.
+//! Each thing is notified once, and is not notified again until the program calls the corresponding
+//! function: receiving, accepting, or a send that did not fit.
 
 use crate::native::{self, CompletionPacket};
 use crate::overlapped;
@@ -23,7 +23,7 @@ const CONNECT: u32 = 0x10;
 const CLOSE: u32 = 0x20;
 const ALL: u32 = READ | WRITE | ACCEPT | CONNECT | CLOSE;
 
-/// A quién se avisa.
+/// Who is notified.
 #[derive(Clone, Copy)]
 enum Target {
     Event(u64),
@@ -36,7 +36,7 @@ enum Target {
 
 pub type PostMessage = unsafe extern "system" fn(u64, u32, u64, u64) -> i32;
 
-/// Una pregunta al controlador. El núcleo escribe en ella hasta que contesta.
+/// A query to the driver. The kernel writes in it until it answers.
 struct Poll {
     io: IoStatus,
     info: AfdPollInfo,
@@ -46,18 +46,18 @@ struct Poll {
 struct Watch {
     target: Target,
     wanted: u32,
-    /// De lo que quiere, lo que hay que avisarle en cuanto pase.
+    /// Of what it wants, what it must be notified of as soon as it happens.
     armed: u32,
-    /// Si está conectándose y aún no se le ha dicho cómo ha acabado.
+    /// Whether it is connecting and has not yet been told how that ended.
     connecting: bool,
-    /// La pregunta en marcha, o nada, y lo que se ha preguntado.
+    /// The query in progress, or nothing, and what has been asked.
     poll: *mut Poll,
     asked: u32,
-    /// Lo que ha pasado desde la última vez que lo miró.
+    /// What has happened since the last time it looked.
     seen: Events,
 }
 
-/// `WSANETWORKEVENTS`: qué ha pasado y, de cada cosa, su error.
+/// `WSANETWORKEVENTS`: what has happened and, for each thing, its error.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Events {
@@ -66,10 +66,10 @@ pub struct Events {
 }
 
 static WATCHES: Lock<BTreeMap<u64, Watch>> = Lock::new(BTreeMap::new());
-/// Cuántos hay, para no coger el cerrojo en cada envío si no hay ninguno.
+/// How many there are, to avoid taking the lock on every send if there are none.
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
-/// El controlador abierto. Contesta en el puerto en el que espera el hilo.
+/// The open driver. It answers on the port the thread waits on.
 #[derive(Clone, Copy)]
 struct Afd {
     handle: u64,
@@ -78,7 +78,7 @@ struct Afd {
 static AFD: Lock<Option<Afd>> = Lock::new(None);
 
 impl Afd {
-    /// La primera vez lo abre y pone en marcha el hilo.
+    /// The first time, it opens it and starts the thread.
     fn get() -> Result<Self> {
         let mut known = AFD.lock();
         if let Some(afd) = *known {
@@ -112,7 +112,7 @@ impl Afd {
             security_quality_of_service: 0,
         };
         let (mut handle, mut io) = (0, IoStatus::default());
-        // SAFETY: los punteros son válidos durante cada llamada.
+        // SAFETY: the pointers are valid during each call.
         unsafe {
             let status = native::NtCreateFile(
                 &mut handle,
@@ -135,7 +135,7 @@ impl Afd {
                 native::NtClose(handle);
                 return None;
             }
-            // El hilo no acaba, así que la DLL no puede irse.
+            // The thread does not end, so the DLL cannot go away.
             native::LoadLibraryA(c"ws2_32.dll".as_ptr());
             let thread = native::CreateThread(0, 0, work, port, 0, ptr::null_mut());
             if thread == 0 {
@@ -148,7 +148,7 @@ impl Afd {
         }
     }
 
-    /// Pregunta por un socket. Nulo si no se puede.
+    /// Queries a socket. Null if it is not possible.
     fn ask(self, socket: u64, events: u32) -> *mut Poll {
         const SIZE: u32 = size_of::<AfdPollInfo>() as u32;
         let info = AfdPollInfo {
@@ -164,7 +164,7 @@ impl Afd {
             info,
             socket,
         }));
-        // SAFETY: la pregunta vive hasta que el hilo recoge su respuesta.
+        // SAFETY: the query lives until the thread picks up its answer.
         unsafe {
             let info = &raw mut (*poll).info;
             let status = native::NtDeviceIoControlFile(
@@ -194,7 +194,7 @@ impl Afd {
 }
 
 impl Watch {
-    /// Lo que hay que preguntar ahora.
+    /// What must be asked now.
     fn mask(&self) -> u32 {
         let on = self.wanted & self.armed;
         let mut mask = 0;
@@ -212,7 +212,7 @@ impl Watch {
         }
         if on & CLOSE != 0 {
             mask |= afd::ABORT;
-            // La despedida espera a que haya leído lo que le quede.
+            // The farewell waits until it has read what is left.
             if self.wanted & READ == 0 || self.armed & READ != 0 {
                 mask |= afd::DISCONNECT;
             }
@@ -220,7 +220,7 @@ impl Watch {
         mask
     }
 
-    /// Pregunta lo que falte.
+    /// Asks for whatever is missing.
     fn update(&mut self, socket: u64) {
         let mask = self.mask();
         let Ok(afd) = Afd::get() else {
@@ -232,8 +232,8 @@ impl Watch {
                 self.asked = mask;
             }
         } else if mask & !self.asked != 0 {
-            // Al recoger la anulada, el hilo hace la nueva.
-            // SAFETY: sigue en marcha.
+            // On picking up the canceled one, the thread makes the new one. SAFETY: it is still in
+            // progress.
             unsafe { afd.cancel(self.poll) };
         }
     }
@@ -264,7 +264,7 @@ impl Watch {
         self.connecting &= news[0].is_none();
         for (event, error) in news.into_iter().flatten() {
             self.armed &= !event;
-            // SAFETY: si el suceso o la ventana ya no existen, solo falla.
+            // SAFETY: if the event or the window no longer exist, it just fails.
             unsafe {
                 match self.target {
                     Target::Event(_) => {
@@ -282,17 +282,17 @@ impl Watch {
             }
         }
         if let (Target::Event(event), true) = (self.target, news.iter().any(Option::is_some)) {
-            // SAFETY: igual que arriba.
+            // SAFETY: same as above.
             unsafe { native::SetEvent(event) };
         }
     }
 }
 
-/// El hilo que recoge las respuestas.
+/// The thread that picks up the answers.
 unsafe extern "system" fn work(port: u64) -> u32 {
     loop {
         let (mut packet, mut count) = (CompletionPacket::default(), 0);
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let any = unsafe {
             native::GetQueuedCompletionStatusEx(port, &mut packet, 1, &mut count, u32::MAX, 0)
         };
@@ -301,10 +301,10 @@ unsafe extern "system" fn work(port: u64) -> u32 {
         }
         let poll = packet.context as *mut Poll;
         let mut watches = WATCHES.lock();
-        // SAFETY: el núcleo ha terminado con ella, y ya solo la tiene este hilo.
+        // SAFETY: the kernel has finished with it, and now only this thread has it.
         let answer = unsafe { *Box::from_raw(poll) };
         let watch = watches.get_mut(&answer.socket);
-        // Puede que ya no interese, o que ahora sea otro socket con el mismo número.
+        // It may no longer be of interest, or it may now be another socket with the same number.
         let Some(watch) = watch.filter(|watch| watch.poll == poll) else {
             continue;
         };
@@ -321,7 +321,7 @@ unsafe extern "system" fn work(port: u64) -> u32 {
     }
 }
 
-/// Deja de avisar de un socket.
+/// Stops notifying about a socket.
 pub fn forget(socket: u64) {
     if COUNT.load(Relaxed) == 0 {
         return;
@@ -332,7 +332,7 @@ pub fn forget(socket: u64) {
     };
     COUNT.fetch_sub(1, Relaxed);
     if let (false, Ok(afd)) = (watch.poll.is_null(), Afd::get()) {
-        // SAFETY: con el cerrojo, el hilo todavía no la ha soltado.
+        // SAFETY: with the lock, the thread has not freed it yet.
         unsafe { afd.cancel(watch.poll) };
     }
 }
@@ -341,7 +341,7 @@ pub fn is_watched(socket: u64) -> bool {
     COUNT.load(Relaxed) != 0 && WATCHES.lock().contains_key(&socket)
 }
 
-/// Una conexión aceptada avisa a quien avisaba el que la esperaba.
+/// An accepted connection notifies whoever the one waiting for it notified.
 pub fn inherit(listener: u64, accepted: u64) {
     if COUNT.load(Relaxed) == 0 {
         return;
@@ -351,12 +351,12 @@ pub fn inherit(listener: u64, accepted: u64) {
         .get(&listener)
         .map(|watch| (watch.wanted, watch.target));
     if let Some((wanted, target)) = chosen {
-        // Si no se puede, el programa puede pedirlo él.
+        // If it is not possible, the program can request it itself.
         let _ = select(accepted, wanted, Some(target));
     }
 }
 
-/// El programa ha hecho lo que hace falta para que se le vuelva a avisar.
+/// The program has done what is needed to be notified again.
 pub fn again(socket: u64, events: u32) {
     if COUNT.load(Relaxed) == 0 {
         return;
@@ -379,7 +379,7 @@ pub fn connecting(socket: u64) {
     }
 }
 
-/// Cambia a quién se avisa. Lo que hubiera antes se olvida, y el socket deja de esperar.
+/// Changes who is notified. Whatever there was before is forgotten, and the socket stops blocking.
 fn select(socket: u64, wanted: u32, target: Option<Target>) -> Result {
     let connecting = socket::stop_blocking(socket)?;
     forget(socket);
@@ -411,9 +411,9 @@ pub extern "system" fn WSAEventSelect(socket: u64, event: u64, wanted: u32) -> i
     })
 }
 
-/// La función que avisa a una ventana. Un programa con ventanas ya tiene `user32`.
+/// The function that notifies a window. A program with windows already has `user32`.
 pub fn poster() -> Option<PostMessage> {
-    // SAFETY: los dos textos acaban en nulo, y es la función con ese nombre.
+    // SAFETY: both texts end in a null, and it is the function with that name.
     unsafe {
         let library = native::LoadLibraryA(c"user32.dll".as_ptr());
         let address = native::GetProcAddress(library, c"PostMessageW".as_ptr());
@@ -438,7 +438,7 @@ pub extern "system" fn WSAAsyncSelect(socket: u64, window: u64, message: u32, wa
     })
 }
 
-/// Lo que ha pasado desde la última vez, y lo olvida.
+/// What has happened since the last time, and forgets it.
 pub unsafe extern "system" fn WSAEnumNetworkEvents(
     socket: u64,
     event: u64,
@@ -451,7 +451,7 @@ pub unsafe extern "system" fn WSAEnumNetworkEvents(
         return finish(Err(error));
     }
     let mut watches = WATCHES.lock();
-    // SAFETY: lo garantiza quien llama. Con el cerrojo, nadie avisa entre medias.
+    // SAFETY: the caller guarantees it. With the lock, nobody notifies in between.
     unsafe {
         if event != 0 {
             native::ResetEvent(event);
@@ -462,27 +462,27 @@ pub unsafe extern "system" fn WSAEnumNetworkEvents(
     0
 }
 
-// --- Sucesos, que son los de siempre ---
+// --- Events, which are the usual ones ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn WSACreateEvent() -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::CreateEventW(0, 1, 0, 0) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn WSACloseEvent(event: u64) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::CloseHandle(event) }
 }
 
 pub extern "system" fn WSASetEvent(event: u64) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::SetEvent(event) }
 }
 
 pub extern "system" fn WSAResetEvent(event: u64) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::ResetEvent(event) }
 }
 
@@ -496,7 +496,7 @@ pub unsafe extern "system" fn WSAWaitForMultipleEvents(
     unsafe { native::WaitForMultipleObjectsEx(count, events, all, ms, alertable) }
 }
 
-// --- Enviar de varias partes ---
+// --- Sending from several parts ---
 
 /// `WSAMSG`.
 #[repr(C)]
@@ -521,7 +521,8 @@ pub unsafe extern "system" fn WSASendMsg(
     if message.is_null() {
         return finish(Err(error::FAULT));
     }
-    // Lo que se pida en los datos de control solo ajusta por dónde sale, y solo hay una tarjeta.
+    // What is requested in the control data only adjusts where it goes out, and there is only one
+    // card.
     unsafe {
         let Message {
             to,
@@ -536,8 +537,8 @@ pub unsafe extern "system" fn WSASendMsg(
     }
 }
 
-/// `WSARecvMsg`, que se pide a `WSAIoctl`. Con los datos va lo que se haya pedido saber de
-/// ellos con `IP_PKTINFO` y otras opciones.
+/// `WSARecvMsg`, which is requested from `WSAIoctl`. With the data goes whatever was requested to
+/// be known about it with `IP_PKTINFO` and other options.
 pub unsafe extern "system" fn WSARecvMsg(
     socket: u64,
     message: *mut Message,
@@ -573,13 +574,13 @@ pub unsafe extern "system" fn WSARecvMsg(
         });
     }
     finish((|| {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let parts = match count {
             0 => &[],
             count => unsafe { core::slice::from_raw_parts(buffers, count as usize) },
         };
         let mut arrival = Arrival::default();
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             let flags = message.flags as i32;
             let total = socket::receive_parts(socket, parts, flags, &mut arrival)?;
@@ -591,7 +592,7 @@ pub unsafe extern "system" fn WSARecvMsg(
             }
         }
         let control = &arrival.control[..arrival.length as usize];
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         if unsafe { message.control.fill(control) } {
             message.flags = 0;
             return Ok(());

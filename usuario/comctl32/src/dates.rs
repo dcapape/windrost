@@ -1,15 +1,15 @@
-//! Fechas del calendario y del selector: cuentas con días y los nombres del idioma.
+//! Dates of the calendar and the picker: calculations with days and the names of the language.
 
 use crate::native::GetLocaleInfoW;
 use alloc::vec::Vec;
 use comun::date::{Date, UNITS_PER_DAY};
 
-/// `SYSTEMTIME`: año, mes, día de la semana (0, domingo), día, hora, minuto, segundo y
-/// milésimas.
+/// `SYSTEMTIME`: year, month, day of the week (0, Sunday), day, hour, minute, second and
+/// milliseconds.
 pub type SystemTime = [u16; 8];
 
-/// Los días que admiten los controles: del 14 de septiembre de 1752, cuando los ingleses
-/// cambiaron de calendario, al último de 9999.
+/// The days the controls accept: from September 14, 1752, when the English changed calendar, to the
+/// last one of 9999.
 pub const FIRST_DAY: i32 = 55_408;
 pub const LAST_DAY: i32 = 3_067_670;
 
@@ -20,12 +20,12 @@ unsafe extern "system" {
 
 pub fn now() -> SystemTime {
     let mut time = [0; 8];
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetLocalTime(&mut time) };
     time
 }
 
-/// Días desde el 1 de enero de 1601, que fue lunes.
+/// Days since January 1, 1601, which was a Monday.
 pub fn day_of(year: i32, month: i32, day: i32) -> i32 {
     let date = Date {
         year: year.into(),
@@ -38,13 +38,13 @@ pub fn day_of(year: i32, month: i32, day: i32) -> i32 {
     date.to_units().div_euclid(UNITS_PER_DAY) as i32
 }
 
-/// Año, mes y día.
+/// Year, month and day.
 pub fn date_of(day: i32) -> (i32, i32, i32) {
     let date = Date::from_units(day as i64 * UNITS_PER_DAY);
     (date.year as i32, date.month as i32, date.day as i32)
 }
 
-/// De 0, lunes, a 6, domingo.
+/// From 0, Monday, to 6, Sunday.
 pub fn weekday(day: i32) -> i32 {
     day.rem_euclid(7)
 }
@@ -68,12 +68,12 @@ pub fn is_valid(time: &SystemTime) -> bool {
         && thousandth < 1000
 }
 
-/// El día de una fecha, sin la hora.
+/// The day of a date, without the time.
 pub fn day_in(time: &SystemTime) -> i32 {
     day_of(time[0].into(), time[1].into(), time[3].into())
 }
 
-/// La misma hora en otro día.
+/// The same time on another day.
 pub fn with_day(time: &SystemTime, day: i32) -> SystemTime {
     let (year, month, date) = date_of(day);
     let mut time = *time;
@@ -88,7 +88,7 @@ pub fn from_day(day: i32) -> SystemTime {
     with_day(&[0; 8], day)
 }
 
-/// Datos del idioma (`GetLocaleInfo`).
+/// Language data (`GetLocaleInfo`).
 pub mod locale {
     pub const SHORT_DATE: u32 = 0x1F;
     pub const LONG_DATE: u32 = 0x20;
@@ -107,18 +107,18 @@ pub mod locale {
 pub fn info(kind: u32) -> Vec<u16> {
     const USER: u32 = 0x400;
     let mut text = [0u16; 128];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let count = unsafe { GetLocaleInfoW(USER, kind, text.as_mut_ptr(), 128) };
     text[..(count - 1).max(0) as usize].to_vec()
 }
 
-/// Un dato del idioma que es una cifra.
+/// A piece of language data that is a digit.
 pub fn digit(kind: u32) -> i32 {
     let first = info(kind).first().copied();
     first.map_or(0, |unit| unit as i32 - b'0' as i32)
 }
 
-/// Escribe una fecha según un formato de Windows, sin mirar las letras que no son de fechas.
+/// Writes a date according to a Windows format, ignoring the letters that are not for dates.
 pub fn written(day: i32, pattern: &[u16]) -> Vec<u16> {
     let time = from_day(day);
     let mut text = Vec::new();
@@ -131,11 +131,11 @@ pub fn written(day: i32, pattern: &[u16]) -> Vec<u16> {
     text
 }
 
-/// Un trozo de un formato.
+/// A piece of a format.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Piece {
     Text(Vec<u16>),
-    /// Una letra de las que se cambian por algo, y cuántas veces seguidas.
+    /// One of the letters that are replaced by something, and how many times in a row.
     Field(u8, usize),
 }
 
@@ -150,7 +150,7 @@ pub fn pieces(pattern: &[u16]) -> Vec<Piece> {
             at += 1;
             while at < pattern.len() {
                 match (pattern[at], pattern.get(at + 1)) {
-                    // Dos seguidas son una comilla.
+                    // Two in a row are a quotation mark.
                     (QUOTE, Some(&QUOTE)) => at += 1,
                     (QUOTE, _) => break,
                     _ => {}
@@ -180,10 +180,10 @@ pub fn pieces(pattern: &[u16]) -> Vec<Piece> {
     pieces
 }
 
-/// Lo que se ve de una fecha en un trozo del formato.
+/// What is shown of a date in a piece of the format.
 pub fn field(time: &SystemTime, letter: u8, count: usize) -> Vec<u16> {
     let [year, month, weekday, day, hour, minute, second, _] = time.map(u32::from);
-    // En los nombres, el lunes es el primero.
+    // In the names, Monday is the first.
     let weekday = (weekday + 6) % 7;
     let number = match (letter, count) {
         (b'd', 3) => return info(locale::SHORT_DAYS + weekday),

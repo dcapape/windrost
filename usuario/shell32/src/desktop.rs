@@ -1,5 +1,5 @@
-//! Lo que en Windows hacen la barra de tareas, el explorador y el registro. mi-os no los
-//! tiene: casi todo contesta que no hay.
+//! What in Windows is done by the taskbar, the explorer and the registry. mi-os does not have them:
+//! almost everything answers that there are none.
 
 use crate::lazy::lazy;
 use crate::text::*;
@@ -18,20 +18,20 @@ pub unsafe extern "system" fn SHGetMalloc(target: *mut u64) -> i32 {
     unsafe { CoGetMalloc(1, target) }
 }
 
-/// No hay lista de documentos recientes en la que apuntarlo.
+/// There is no list of recent documents to record it in.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHAddToRecentDocs(_flags: u32, _item: u64) {}
 
-/// -1: ningún icono lleva otro encima.
+/// -1: no icon has another on top.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHGetIconOverlayIndexW(_path: u64, _index: i32) -> i32 {
     -1
 }
 
-/// Con qué nombre agrupa la barra de tareas las ventanas del programa.
+/// The name under which the taskbar groups the program's windows.
 static APPLICATION: Lock<Vec<u16>> = Lock::new(Vec::new());
 
-/// Nadie lo usa todavía, pero el programa puede volver a preguntarlo.
+/// Nobody uses it yet, but the program may ask for it again.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetCurrentProcessExplicitAppUserModelID(name: *const u16) -> i32 {
     const LONGEST: usize = 128;
@@ -64,13 +64,13 @@ pub unsafe extern "system" fn GetCurrentProcessExplicitAppUserModelID(
     }
 }
 
-/// No hay barra de tareas a la que preguntar.
+/// There is no taskbar to ask.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHAppBarMessage(_message: u32, _data: u64) -> usize {
     0
 }
 
-/// Se puede molestar a quien usa el equipo.
+/// Whoever is using the computer can be disturbed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHQueryUserNotificationState(state: *mut u32) -> i32 {
     const ACCEPTS_NOTIFICATIONS: u32 = 5;
@@ -89,11 +89,11 @@ unsafe extern "system" {
     fn LoadLibraryExW(path: *const u16, file: u64, flags: u32) -> u64;
 }
 
-/// Un texto de una biblioteca. Devuelve lo que mide, o cero si no está.
+/// A text from a library. Returns its length, or zero if it is not there.
 unsafe fn load_text(place: &[u16], target: *mut u16, size: u32) -> i32 {
     const AS_DATA: u32 = 2;
     let place = alloc::string::String::from_utf16_lossy(place);
-    // Detrás del número puede ir un comentario.
+    // A comment may follow the number.
     let place = place.split(';').next().unwrap_or_default();
     let Some((file, number)) = place.rsplit_once(",-") else {
         return 0;
@@ -103,7 +103,7 @@ unsafe fn load_text(place: &[u16], target: *mut u16, size: u32) -> i32 {
     };
     let mut path = [0; 1024];
     let file: Vec<u16> = file.encode_utf16().chain([0]).collect();
-    // SAFETY: los textos acaban en nulo, y el sitio lo garantiza quien llama.
+    // SAFETY: the texts end in a null, and the caller guarantees the buffer.
     unsafe {
         ExpandEnvironmentStringsW(file.as_ptr(), path.as_mut_ptr(), path.len() as u32);
         let module = LoadLibraryExW(path.as_ptr(), 0, AS_DATA);
@@ -120,8 +120,8 @@ comun::numbered! {
     SHLoadIndirectString: SHLoadIndirectString = 487;
 }
 
-/// Un texto que puede estar dentro de una DLL, para cada idioma: `@archivo,-número`. Los
-/// demás se devuelven como están.
+/// A text that may be inside a DLL, for each language: `@archivo,-número`. The rest are returned as
+/// they are.
 unsafe extern "system" fn SHLoadIndirectString(
     source: *const u16,
     target: *mut u16,

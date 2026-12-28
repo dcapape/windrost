@@ -1,7 +1,7 @@
-//! `gestor.exe`: baja apps de sus repositorios oficiales en GitHub, las instala en
-//! `C:\Apps` y las mantiene al día.
+//! `gestor.exe`: downloads apps from their official repositories on GitHub, installs them in
+//! `C:\Apps` and keeps them up to date.
 //!
-//! Solo usa `kernel32.dll` y `ws2_32.dll`, así que también funciona en Windows.
+//! It only uses `kernel32.dll` and `ws2_32.dll`, so it also works on Windows.
 
 #![no_std]
 #![no_main]
@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use store::Installed;
 use system::split_word;
 
-/// Un texto para quien usa el gestor.
+/// A text for whoever uses `gestor`.
 pub struct Error(String);
 
 impl<T: core::fmt::Display> From<T> for Error {
@@ -50,18 +50,18 @@ comun::runtime!();
 const USAGE: &str = "\
 Uso: gestor <orden>\r
 \r
-  lista [texto]            apps del catálogo, o las que contengan ese texto\r
+  list [texto]             apps del catálogo, o las que contengan ese texto\r
   info <app>               de dónde sale y qué versión hay\r
-  instalar <app>...        baja la última versión; con app@versión, esa\r
-  ejecutar <app> [...]     la ejecuta, y la instala antes si hace falta\r
-  novedades                qué apps instaladas tienen una versión nueva\r
-  actualizar [app]...      pone al día esas apps, o todas las instaladas\r
-  quitar <app>...          la borra del disco\r
-  revisar <app>            qué le falta a este sistema para ejecutarla\r
+  install <app>...         baja la última versión; con app@versión, esa\r
+  run <app> [...]          la ejecuta, y la instala antes si hace falta\r
+  outdated                 qué apps instaladas tienen una versión nueva\r
+  update [app]...          pone al día esas apps, o todas las instaladas\r
+  remove <app>...          la borra del disco\r
+  check <app>              qué le falta a este sistema para ejecutarla\r
 \r
 Para las del catálogo de Windows está winget.";
 
-/// Reserva memoria sin detener el programa si no hay bastante.
+/// Reserves memory without stopping the program if there is not enough.
 fn reserve(size: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     data.try_reserve_exact(size)
@@ -88,9 +88,10 @@ extern "system" fn inicio() -> ! {
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
     match (order, &names[..]) {
-        ("lista", _) => list(rest.trim()),
+        // The Spanish names still work: the desktop and its users already have them.
+        ("list" | "lista", _) => list(rest.trim()),
         ("info", [name]) => information(name)?,
-        ("instalar", [_, ..]) => {
+        ("install" | "instalar", [_, ..]) => {
             let client = Client::new()?;
             each(&names, |name| {
                 let (name, version) = match name.split_once('@') {
@@ -100,7 +101,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
                 install(&client, &find(name)?, version).map(drop)
             })?;
         }
-        ("ejecutar", [name, ..]) => {
+        ("run" | "ejecutar", [name, ..]) => {
             let app = find(name)?;
             if app.library.is_some() {
                 let kind = if app.is_font() {
@@ -118,9 +119,9 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             };
             return system::run(&installed.program, split_word(rest).1);
         }
-        ("novedades", []) => news()?,
-        ("actualizar", _) => update(&names)?,
-        ("quitar", [_, ..]) => each(&names, |name| {
+        ("outdated" | "novedades", []) => news()?,
+        ("update" | "actualizar", _) => update(&names)?,
+        ("remove" | "quitar", [_, ..]) => each(&names, |name| {
             let app = find(name)?;
             if !system::exists(&store::folder(&app)) {
                 return Err(alloc::format!("{} no está instalada", app.id).into());
@@ -130,7 +131,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             say!("{}: quitada", app.id);
             Ok(())
         })?,
-        ("revisar", [name]) => {
+        ("check" | "revisar", [name]) => {
             let app = find(name)?;
             let installed = store::installed(&app)
                 .ok_or_else(|| alloc::format!("{} no está instalada", app.id))?;
@@ -148,7 +149,7 @@ fn run(order: &str, rest: &str) -> Result<u32> {
     Ok(0)
 }
 
-/// Aplica una acción a varias apps, sin parar en la primera que falle.
+/// Applies an action to several apps, without stopping at the first one that fails.
 fn each(names: &[&str], mut action: impl FnMut(&str) -> Result) -> Result {
     let mut failed = Vec::new();
     for name in names {
@@ -164,13 +165,12 @@ fn each(names: &[&str], mut action: impl FnMut(&str) -> Result) -> Result {
 }
 
 fn find(name: &str) -> Result<App> {
-    let missing = || {
-        alloc::format!("{name} no está en el catálogo; «gestor lista» muestra lo que hay").into()
-    };
+    let missing =
+        || alloc::format!("{name} no está en el catálogo; «gestor list» muestra lo que hay").into();
     catalog::find(name).ok_or_else(missing)
 }
 
-/// Las apps que contienen ese texto.
+/// The apps that contain that text.
 fn list(text: &str) {
     let text = text.to_lowercase();
     let mut group = "";
@@ -206,11 +206,11 @@ fn list(text: &str) {
         say!("No hay ninguna app con «{text}».");
     }
     if absent {
-        say!("\r\nLas que están sin instalar no se pueden abrir todavía: gestor instalar <app>");
+        say!("\r\nLas que están sin instalar no se pueden abrir todavía: gestor install <app>");
     }
 }
 
-/// Una versión publicada, con el archivo que toca bajar.
+/// A published version, with the file that has to be downloaded.
 struct Release {
     version: String,
     date: String,
@@ -221,12 +221,12 @@ struct Asset {
     name: String,
     url: String,
     size: usize,
-    /// SHA-256 en hexadecimal; las versiones antiguas no lo tienen. De un archivo del código,
-    /// el SHA-1 con el que lo guarda Git.
+    /// SHA-256 in hexadecimal; old versions do not have it. For a file from the code, the SHA-1 Git
+    /// stores it with.
     hash: Option<String>,
 }
 
-/// La última versión de una app o, si no publica ninguna, el último cambio de lo que se baja.
+/// The latest version of an app or, if it publishes none, the last change to what is downloaded.
 fn latest(client: &Client, app: &App) -> Result<String> {
     match app.is_source() {
         true => client.latest_change(app.repository, app.asset),
@@ -234,7 +234,7 @@ fn latest(client: &Client, app: &App) -> Result<String> {
     }
 }
 
-/// Un archivo del código de un proyecto, tal como estaba en un cambio.
+/// A file from the code of a project, as it was at a given commit.
 fn source(client: &Client, app: &App, version: String) -> Result<Release> {
     let (folder, name) = app.asset.rsplit_once('/').unwrap_or_default();
     let path = alloc::format!("repos/{}/contents/{folder}?ref={version}", app.repository);
@@ -256,7 +256,7 @@ fn source(client: &Client, app: &App, version: String) -> Result<Release> {
     })
 }
 
-/// El resumen de lo bajado: SHA-256, o el de Git si es un archivo del código.
+/// The digest of the download: SHA-256, or the Git one if it is a file from the code.
 fn digest(app: &App, data: &[u8]) -> String {
     let mut text = String::new();
     let mut add = |bytes: &[u8]| {
@@ -277,8 +277,8 @@ fn digest(app: &App, data: &[u8]) -> String {
 fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release> {
     app.program
         .map_err(|reason| alloc::format!("{} no se puede instalar: {reason}", app.id))?;
-    // La última se averigua sin gastar consultas, y lo que GitHub ya dijo de una
-    // versión no hace falta volver a preguntarlo.
+    // The latest one is found without spending queries, and what GitHub has already said about a
+    // version does not need to be asked again.
     let version = match version {
         Some(version) => {
             let valid = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
@@ -329,14 +329,14 @@ fn release(client: &Client, app: &App, version: Option<&str>) -> Result<Release>
     Ok(release)
 }
 
-/// Una versión que se baja de la web de su autor, según la ficha de winget.
+/// A version downloaded from its author's website, according to the winget manifest.
 fn release_elsewhere(
     client: &Client,
     app: &App,
     place: Elsewhere,
     version: String,
 ) -> Result<Release> {
-    // En GitHub puede llevar algo detrás, como «3.6.1rel».
+    // On GitHub it may have something after it, like "3.6.1rel".
     let number = version.trim_end_matches(|c: char| !c.is_ascii_digit());
     let text = client.manifest(place.package, number)?;
     let (mut date, mut files) = ("", Vec::new());
@@ -348,7 +348,7 @@ fn release_elsewhere(
         let value = value.trim();
         match key {
             "ReleaseDate" => date = value,
-            // Cada dirección lleva su suma en la línea siguiente.
+            // Each address has its checksum on the next line.
             "InstallerUrl" => files.push((value, None)),
             "InstallerSha256" => {
                 if let Some((_, hash)) = files.last_mut() {
@@ -436,14 +436,14 @@ fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installe
     let release = release(client, app, version)?;
     let result = put(client, app, &release);
     if result.is_err() {
-        // Quizá el autor ha cambiado el archivo: la próxima vez se pregunta de nuevo.
+        // Perhaps the author has changed the file: next time it is asked for again.
         store::forget(app, &release.version)?;
     }
     result
 }
 
-/// Baja y coloca una versión. Lo que hubiera antes no se toca hasta tenerlo todo
-/// bajado y comprobado.
+/// Downloads and places a version. Whatever was there before is not touched until everything is
+/// downloaded and checked.
 fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     let Release { version, asset, .. } = release;
     let root = store::root();
@@ -463,12 +463,12 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
             let text = alloc::format!("la descarga no coincide con su {kind}: no se instala");
             return Err(text.into());
         }
-        // Fuera de GitHub, la suma es lo único que dice que es el archivo revisado.
+        // Outside GitHub, the checksum is the only thing that says it is the reviewed file.
         None if domain.is_some() => return Err("no se sabe su SHA-256: no se instala".into()),
         None => say!("  Aviso: GitHub no publica el SHA-256 de este archivo"),
     }
 
-    // Se prepara aparte, para no perder la versión anterior si algo falla.
+    // It is prepared separately, so as not to lose the previous version if something fails.
     let folder = store::folder(app);
     let new = alloc::format!("{folder}.nueva");
     system::delete_folder_if_exists(&new)?;
@@ -493,7 +493,7 @@ fn put(client: &Client, app: &App, release: &Release) -> Result<Installed> {
     Ok(installed)
 }
 
-/// Coloca lo bajado en `folder` y devuelve la ruta del programa dentro de ella.
+/// Places the download in `folder` and returns the path of the program inside it.
 fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<String> {
     let name = app.program.unwrap_or_default();
     system::create_folder(folder)?;
@@ -533,7 +533,7 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         })?;
         program
     } else if file_name.ends_with(".tar.gz") {
-        // Se lee dos veces: la primera, para saber qué hay.
+        // It is read twice: the first time, to find out what there is.
         let mut entries = Vec::new();
         tar::read(&data, |part| {
             if let tar::Part::File(path, size) = part {
@@ -561,7 +561,7 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         system::write(&alloc::format!("{folder}\\{name}"), &data)?;
         name.to_string()
     };
-    // El que lleva la versión en el nombre se instala siempre con el mismo.
+    // One that has the version in its name is always installed with the same one.
     let program = match app.published.is_some() {
         true => {
             let fixed = commands::beside(&program, name);
@@ -573,14 +573,14 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         }
         false => program,
     };
-    // Lo bajado ya no hace falta, y el programa puede ser igual de grande.
+    // The download is no longer needed, and the program may be just as large.
     drop(data);
     check_program(&system::read(&alloc::format!("{folder}\\{program}"))?)?;
     Ok(program)
 }
 
-/// De lo que hay en un ZIP, un 7z o un tar (ruta, si es una carpeta y lo que ocupa), dice cuál es el
-/// programa y qué archivos hay que sacar. Crea ya las carpetas.
+/// From what is in a ZIP, a 7z or a tar (path, whether it is a folder and its size), says which one
+/// is the program and which files have to be extracted. It already creates the folders.
 fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(String, Vec<bool>)> {
     let main = items
         .iter()
@@ -599,7 +599,7 @@ fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(S
     }
     let (mut wanted, mut used) = (Vec::new(), 0);
     for &(path, is_folder, size) in &items {
-        // De una biblioteca no hace falta lo que la acompaña.
+        // What accompanies a library is not needed.
         let extra = app.library.is_some() || commands::is_repeated(app, path);
         let inside = !extra || path == main || others.iter().any(|other| other == path);
         if inside && is_folder {
@@ -613,7 +613,7 @@ fn select(app: &App, items: Vec<(&str, bool, usize)>, folder: &str) -> Result<(S
     Ok((main.to_string(), wanted))
 }
 
-/// Crea un archivo, y las carpetas que hagan falta para llegar a él.
+/// Creates a file, and whatever folders are needed to reach it.
 fn create_inside(folder: &str, path: &str) -> Result<system::NewFile> {
     let path = alloc::format!("{folder}\\{path}");
     if let Some((parent, _)) = path.rsplit_once('\\') {
@@ -638,8 +638,7 @@ fn check_space(folder: &str, needed: usize) -> Result {
     Ok(())
 }
 
-/// Avisa de lo que le falta al sistema para ejecutar un programa: un resumen, o todo,
-/// DLL por DLL.
+/// Reports what the system lacks to run a program: a summary, or everything, DLL by DLL.
 fn review(app: &App, program: &[u8], everything: bool) {
     const SHOWN: usize = 12;
     let Some(missing) = pe::missing(program, &store::folder(app)) else {

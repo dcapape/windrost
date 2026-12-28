@@ -1,4 +1,4 @@
-//! `ChooseFont`: letra, estilo y tamaño, con una muestra.
+//! `ChooseFont`: font, style and size, with a sample.
 
 use crate::dialog::*;
 use crate::error::{DIALOG_FAILURE, NO_FONTS, STRUCT_SIZE, fail, set};
@@ -6,7 +6,7 @@ use crate::native::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// `CHOOSEFONTW`; con textos de un byte es igual, menos el `LOGFONT` al que apunta.
+/// `CHOOSEFONTW`; it is the same with single-byte texts, except for the `LOGFONT` it points to.
 #[repr(C)]
 pub struct Asked {
     size: u32,
@@ -56,7 +56,7 @@ mod id {
     pub const APPLY: u64 = 0x402;
 }
 
-/// Lo que el programa puede pedir al cuadro (`WM_CHOOSEFONT_*`).
+/// What the program can request from the dialog box (`WM_CHOOSEFONT_*`).
 mod asks {
     pub const FONT: u32 = 0x401;
     pub const SET_FONT: u32 = 0x465;
@@ -69,7 +69,7 @@ struct State {
     is_foreign: bool,
     font: LogFont,
     color: u32,
-    /// La letra de la muestra.
+    /// The font of the sample.
     shown: u64,
 }
 
@@ -99,7 +99,7 @@ const COLORS: [(&str, u32); 16] = [
     ("Blanco", 0xFF_FFFF),
 ];
 
-/// Puntos por pulgada de la pantalla.
+/// Dots per inch of the screen.
 const DENSITY: i32 = 96;
 
 mod combo {
@@ -113,7 +113,7 @@ mod combo {
 }
 
 unsafe fn read_font(at: u64, narrow: bool) -> LogFont {
-    /// Lo que va delante del nombre, igual en las dos formas.
+    /// What goes before the name, the same in both forms.
     const HEAD: usize = 28;
     let mut font = LogFont::default();
     unsafe {
@@ -193,15 +193,15 @@ struct Families {
     names: Vec<Vec<u16>>,
 }
 
-/// Los nombres de las letras que hay, en orden.
+/// The names of the fonts there are, in order.
 fn families(only_fixed: bool) -> Vec<Vec<u16>> {
     unsafe extern "system" fn told(font: *const LogFont, _: u64, _: u32, data: u64) -> i32 {
         const FIXED: u8 = 1;
-        // SAFETY: es lo que se le ha dado abajo, y la letra que se cuenta.
+        // SAFETY: it is what it was given below, and the font being enumerated.
         let (families, font) = unsafe { (&mut *(data as *mut Families), &*font) };
         let name = until_end(&font.face).to_vec();
         let is_wanted = !families.only_fixed || font.pitch & 3 == FIXED;
-        // Las que empiezan por `@` son para escribir de arriba abajo.
+        // Those starting with `@` are for writing from top to bottom.
         if is_wanted && name.first() != Some(&0x40) && !families.names.contains(&name) {
             families.names.push(name);
         }
@@ -216,7 +216,7 @@ fn families(only_fixed: bool) -> Vec<Vec<u16>> {
         charset: ANY_SCRIPT,
         ..LogFont::default()
     };
-    // SAFETY: lo que se apunta vive hasta que vuelve.
+    // SAFETY: what is pointed to lives until it returns.
     unsafe { EnumFontFamiliesExW(0, &wanted, told, &raw mut found as u64, 0) };
     found.names.sort_by_key(|name| lower(name));
     found.names
@@ -227,7 +227,7 @@ fn add_line(list: u64, text: &[u16]) {
     send(list, combo::ADD, 0, text.as_ptr() as u64);
 }
 
-/// Marca una línea de una lista, si está, y deja el texto escrito.
+/// Selects a line of a list, if it is there, and leaves the text written.
 fn choose_line(list: u64, text: &[u16]) {
     let ended = ended(text);
     let found = send(list, combo::FIND_EXACT, u64::MAX, ended.as_ptr() as u64) as i32;
@@ -242,7 +242,7 @@ fn start(dialog: u64, given: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: es la estructura del programa, que espera a que termine.
+    // SAFETY: it is the structure of the program, which waits for it to finish.
     let given = unsafe { &*state.asked };
     if state.is_foreign {
         mark_foreign(dialog);
@@ -333,12 +333,12 @@ fn start(dialog: u64, given: u64) {
     unsafe { SetFocus(faces) };
 }
 
-/// Pone en las listas la letra del estado.
+/// Puts the font of the state in the lists.
 fn show_font(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: es la estructura del programa, que espera a que termine.
+    // SAFETY: it is the structure of the program, which waits for it to finish.
     let given = unsafe { &*state.asked };
     let font = state.font;
     let has_font = given.flags & flag::FROM_FONT != 0;
@@ -378,8 +378,8 @@ fn show_font(dialog: u64) {
     show_sample(dialog);
 }
 
-/// Lo que hay en una lista: la línea elegida o lo escrito. Al elegir, la lista avisa antes
-/// de cambiar lo escrito.
+/// What is in a list: the selected line or what is typed. When selecting, the list notifies before
+/// changing what is typed.
 fn line(list: u64) -> Vec<u16> {
     let typed = text_of(list);
     let chosen = send(list, combo::SELECTED, 0, 0) as i32;
@@ -398,7 +398,7 @@ fn line(list: u64) -> Vec<u16> {
     text
 }
 
-/// Décimas de punto de un tamaño escrito, que puede llevar decimales.
+/// Tenths of a point of a typed size, which can have decimals.
 fn tenths(text: &[u16]) -> Option<i32> {
     let text = String::from_utf16_lossy(text).replace(',', ".");
     let text = text.trim();
@@ -410,7 +410,7 @@ fn tenths(text: &[u16]) -> Option<i32> {
         .then_some(whole * 10 + part as i32)
 }
 
-/// La letra que piden las listas. `from_list` toma la línea elegida en vez de lo escrito.
+/// The font the lists ask for. `from_list` takes the selected line instead of what is typed.
 fn chosen(dialog: u64, state: &State, from_list: bool) -> (LogFont, Option<i32>) {
     let text = |id: u64| match from_list {
         true => line(item(dialog, id)),
@@ -427,7 +427,7 @@ fn chosen(dialog: u64, state: &State, from_list: bool) -> (LogFont, Option<i32>)
         .iter()
         .find(|(name, ..)| lower(&units(name)) == style);
     if let Some(&(_, weight, italic)) = named {
-        // Si ya era de ese estilo, conserva su grosor exacto.
+        // If it was already of that style, it keeps its exact weight.
         if (font.weight >= 600) != (weight >= 600) || font.weight == 0 {
             font.weight = weight;
         }
@@ -438,7 +438,7 @@ fn chosen(dialog: u64, state: &State, from_list: bool) -> (LogFont, Option<i32>)
         font.height = -((size * DENSITY + 360) / 720);
         font.width = 0;
     }
-    // SAFETY: es la estructura del programa, que espera a que termine.
+    // SAFETY: it is the structure of the program, which waits for it to finish.
     if unsafe { (*state.asked).flags } & flag::EFFECTS != 0 {
         font.strike_out = is_checked(item(dialog, id::STRIKE_OUT)) as u8;
         font.underline = is_checked(item(dialog, id::UNDERLINE)) as u8;
@@ -455,7 +455,7 @@ fn show_sample_of(dialog: u64, from_list: bool) {
         font.height = -16;
     }
     let sample = item(dialog, id::SAMPLE);
-    // SAFETY: la de antes se borra cuando ya no se usa.
+    // SAFETY: the previous one is deleted when it is no longer used.
     unsafe {
         let new = CreateFontIndirectW(&font);
         send(sample, wm::SET_FONT, new, 1);
@@ -475,7 +475,7 @@ fn accept(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: es la estructura del programa, que espera a que termine.
+    // SAFETY: it is the structure of the program, which waits for it to finish.
     let given = unsafe { &mut *state.asked };
     let (font, size) = chosen(dialog, state, false);
     let Some(size) = size.filter(|&size| size > 0) else {
@@ -510,7 +510,7 @@ fn accept(dialog: u64) {
         } else {
             0
         };
-    // SAFETY: son los sitios que ha dado el programa.
+    // SAFETY: they are the places the program has given.
     unsafe {
         write_font(given.font, &font, state.narrow);
         if given.flags & flag::USE_STYLE != 0 {
@@ -561,12 +561,12 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
     let Some(state) = state::<State>(dialog) else {
         return 0;
     };
-    // SAFETY: es la estructura del programa, que espera a que termine.
+    // SAFETY: it is the structure of the program, which waits for it to finish.
     let given = unsafe { &mut *state.asked };
     if let (Some(hook), true) = (given.hook, given.flags & flag::HOOK != 0) {
         let is_first = message == wm::INIT_DIALOG;
         let l = if is_first { state.asked as u64 } else { l };
-        // SAFETY: es la función que ha dado el programa.
+        // SAFETY: it is the function the program has given.
         let done = unsafe { hook(dialog, message, w, l) };
         if done != 0 && !is_first {
             return done;
@@ -577,7 +577,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
         wm::CONTROL_COLOR_STATIC if l == item(dialog, id::SAMPLE) => {
             const FACE: i32 = 15;
             const TRANSPARENT: i32 = 1;
-            // SAFETY: el contexto es el del control.
+            // SAFETY: the context is that of the control.
             unsafe {
                 if given.flags & flag::EFFECTS != 0 {
                     SetTextColor(w, state.color);
@@ -587,12 +587,12 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
             }
         }
         asks::FONT => {
-            // SAFETY: el programa da dónde dejarla.
+            // SAFETY: the program gives where to leave it.
             unsafe { write_font(l, &chosen(dialog, state, false).0, state.narrow) };
             1
         }
         asks::SET_FONT => {
-            // SAFETY: es la letra que da el programa.
+            // SAFETY: it is the font given by the program.
             state.font = unsafe { read_font(l, state.narrow) };
             show_font(dialog);
             1

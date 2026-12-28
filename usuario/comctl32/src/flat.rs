@@ -1,5 +1,5 @@
-//! Las barras de desplazamiento planas. En la versión 6 ya lo son todas: estas funciones
-//! manejan las corrientes, y lo que tenían de más no se puede poner.
+//! Flat scroll bars. In version 6 they all already are: these functions handle the ordinary ones,
+//! and the extras they had cannot be set.
 
 use crate::native::{GetScrollInfo, ScrollInfo, SetScrollInfo};
 use crate::{Bool, FALSE};
@@ -37,19 +37,19 @@ pub extern "system" fn FlatSB_SetScrollProp(_: u64, _what: u32, _value: u64, _: 
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FlatSB_EnableScrollBar(window: u64, bar: i32, arrows: u32) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { EnableScrollBar(window, bar as u32, arrows) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FlatSB_ShowScrollBar(window: u64, bar: i32, show: Bool) -> Bool {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ShowScrollBar(window, bar, show) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn FlatSB_GetScrollPos(window: u64, bar: i32) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetScrollPos(window, bar) }
 }
 
@@ -60,7 +60,7 @@ pub extern "system" fn FlatSB_SetScrollPos(
     position: i32,
     redraw: Bool,
 ) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { SetScrollPos(window, bar, position, redraw) }
 }
 
@@ -74,7 +74,7 @@ pub unsafe extern "system" fn FlatSB_GetScrollRange(
     unsafe { GetScrollRange(window, bar, minimum, maximum) }
 }
 
-/// Devuelve dónde estaba, y no si lo ha hecho.
+/// Returns where it was, and not whether it has done it.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlatSB_SetScrollRange(
     window: u64,

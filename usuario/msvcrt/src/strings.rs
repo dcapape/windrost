@@ -1,4 +1,4 @@
-//! Textos terminados en nulo, de bytes y de UTF-16.
+//! Null-terminated texts, of bytes and of UTF-16.
 
 use crate::ctype::{tolower, toupper, towlower, towupper};
 use crate::errno::{self, EINVAL, ERANGE, thread_data};
@@ -6,7 +6,7 @@ use crate::memory::malloc;
 use core::cmp::Ordering;
 use core::ptr;
 
-/// Unidad de texto: byte o UTF-16.
+/// Text unit: byte or UTF-16.
 pub trait Unit: Copy + Default + Eq + Ord + 'static {
     fn code(self) -> u32;
     fn from_code(code: u32) -> Self;
@@ -58,7 +58,7 @@ pub unsafe fn length<T: Unit>(text: *const T, maximum: usize) -> usize {
     count
 }
 
-/// El texto sin el nulo; si el puntero es nulo, vacío.
+/// The text without the null; if the pointer is null, empty.
 pub unsafe fn slice<'a, T: Unit>(text: *const T) -> &'a [T] {
     if text.is_null() {
         return &[];
@@ -74,7 +74,7 @@ pub unsafe fn wide<'a>(text: *const u16) -> &'a [u16] {
     unsafe { slice(text) }
 }
 
-/// Copia un texto y el nulo.
+/// Copies a text and the null.
 pub unsafe fn put<T: Unit>(target: *mut T, text: &[T]) {
     unsafe {
         target.copy_from(text.as_ptr(), text.len());
@@ -82,11 +82,11 @@ pub unsafe fn put<T: Unit>(target: *mut T, text: &[T]) {
     }
 }
 
-/// Copia en memoria nueva, que libera quien la recibe.
+/// Copy in new memory, freed by whoever receives it.
 pub fn duplicate<T: Unit>(text: &[T]) -> *mut T {
     let target = malloc((text.len() + 1) * size_of::<T>()).cast::<T>();
     if !target.is_null() {
-        // SAFETY: se acaba de reservar con ese tamaño.
+        // SAFETY: it has just been reserved with that size.
         unsafe { put(target, text) };
     }
     target
@@ -96,7 +96,7 @@ fn sign(ordering: Ordering) -> i32 {
     ordering as i32
 }
 
-/// Compara hasta el nulo o hasta `maximum`, pasando antes cada unidad por `key`.
+/// Compares up to the null or up to `maximum`, passing each unit through `key` first.
 unsafe fn compare<T: Unit>(
     a: *const T,
     b: *const T,
@@ -150,7 +150,7 @@ unsafe fn find_text<T: Unit>(text: *const T, wanted: *const T) -> *const T {
     }
 }
 
-/// Cuántas unidades seguidas están (o no) en el conjunto.
+/// How many consecutive units are (or are not) in the set.
 unsafe fn span<T: Unit>(text: *const T, set: *const T, inside: bool) -> usize {
     unsafe {
         let (text, set) = (slice(text), slice(set));
@@ -186,7 +186,7 @@ unsafe fn token<T: Unit>(text: *mut T, set: *const T, next: &mut u64) -> *mut T 
     }
 }
 
-/// Copia o añade con comprobación: `used` es lo que ya hay en el destino.
+/// Copies or appends with checks: `used` is what the destination already has.
 unsafe fn checked<T: Unit>(target: *mut T, size: usize, used: usize, text: &[T]) -> i32 {
     if used + text.len() >= size {
         unsafe { *target = T::default() };
@@ -197,7 +197,7 @@ unsafe fn checked<T: Unit>(target: *mut T, size: usize, used: usize, text: &[T])
     0
 }
 
-/// Lo que copian las variantes con límite; `usize::MAX` es «lo que quepa».
+/// What the variants with a limit copy; `usize::MAX` is "whatever fits".
 unsafe fn limited<'a, T: Unit>(from: *const T, count: usize, room: usize) -> (&'a [T], bool) {
     const TRUNCATE: usize = usize::MAX;
     unsafe {
@@ -215,7 +215,7 @@ unsafe fn limited<'a, T: Unit>(from: *const T, count: usize, room: usize) -> (&'
 
 const TRUNCATED: i32 = 80;
 
-/// Las mismas funciones para bytes y para UTF-16.
+/// The same functions for bytes and for UTF-16.
 macro_rules! family {
     ($unit:ty, $token:ident, $nlen:ident $cpy:ident $ncpy:ident $cat:ident $ncat:ident
      $cmp:ident $ncmp:ident $coll:ident $icmp:ident $nicmp:ident $icoll:ident
@@ -485,7 +485,7 @@ macro_rules! family {
             }
         }
 
-        /// En el local «C», ordenar es comparar los códigos.
+        /// In the "C" locale, sorting is comparing the codes.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $xfrm(
             target: *mut $unit,
@@ -515,9 +515,8 @@ family!(u16, wide_token, wcsnlen wcscpy wcsncpy wcscat wcsncat
     wcscpy_s wcsncpy_s wcscat_s wcsncat_s _wcslwr_s _wcsupr_s
     wcsxfrm);
 
-/// En `msvcrt` recibe dos argumentos. En `ucrtbase`, un tercero que solo se usa si
-/// no es nulo; un programa que llame a la de dos deja ahí cualquier cosa, así que
-/// no se mira.
+/// In `msvcrt` it receives two arguments. In `ucrtbase`, a third one that is only used if it is not
+/// null; a program that calls the two-argument one leaves anything there, so it is not looked at.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wcstok(text: *mut u16, set: *const u16) -> *mut u16 {
     unsafe { wcstok_own(text, set) }
@@ -559,7 +558,7 @@ pub unsafe extern "C" fn _swab(from: *const u8, to: *mut u8, count: i32) {
     }
 }
 
-// En el local «C» cada carácter es un byte, también en estas.
+// In the "C" locale each character is a byte, in these too.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _mbschr(text: *const u8, c: u32) -> *const u8 {
     unsafe { strchr(text, c as i32) }

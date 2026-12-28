@@ -1,5 +1,5 @@
-//! Muestra las fuentes en una ventana. Con `medir` escribe lo que ocupan las
-//! letras, que debe ser igual en Windows y en mi-os.
+//! Shows the fonts in a window. With `measure` it writes how much the glyphs take, which must be
+//! the same on Windows and on mi-os.
 
 use std::ptr;
 use std::time::Instant;
@@ -113,7 +113,7 @@ fn wide(text: &str) -> Vec<u16> {
 fn font(name: &str, height: i32, weight: i32, lines: [u32; 2]) -> Handle {
     let name = wide(name);
     let [underline, strike_out] = lines;
-    // SAFETY: el nombre acaba en cero.
+    // SAFETY: the name ends in zero.
     unsafe {
         CreateFontW(
             height,
@@ -134,8 +134,7 @@ fn font(name: &str, height: i32, weight: i32, lines: [u32; 2]) -> Handle {
     }
 }
 
-/// El ancho de cada letra. Al tamaño 12 no: ahí Windows ensancha a mano
-/// algunas de Segoe UI.
+/// The width of each letter. Not at size 12: there Windows widens some of Segoe UI by hand.
 fn measure() {
     let fonts = [
         (UI, NORMAL, &[-13, -15, -16, -32][..]),
@@ -143,7 +142,7 @@ fn measure() {
         (FIXED, NORMAL, &[-12, -13, -16, -24, 16, 24]),
         (FIXED, BOLD, &[-13, -16]),
     ];
-    // SAFETY: todos los objetos son de aquí y se borran al acabar.
+    // SAFETY: all the objects are created here and deleted at the end.
     unsafe {
         let context = CreateCompatibleDC(ptr::null_mut());
         for (name, weight, heights) in fonts {
@@ -193,7 +192,7 @@ unsafe fn paint(context: Handle) {
         (FIXED, -16, NORMAL, [0, 0], "┌──────┬──────┐"),
         (FIXED, -16, NORMAL, [0, 0], "│ Años │ ░▒▓█ │"),
         (FIXED, -16, NORMAL, [0, 0], "└──────┴──────┘"),
-        // Los signos salen de otras letras.
+        // The symbols come from other fonts.
         (UI, -16, NORMAL, [0, 0], "★ ✓ ⚙ ↗ ☃"),
         (UI, -8, NORMAL, [0, 0], SAMPLE),
     ];
@@ -202,7 +201,7 @@ unsafe fn paint(context: Handle) {
         let text: Vec<u16> = text.encode_utf16().collect();
         let count = text.len() as i32;
         let font = font(name, height, weight, lines);
-        // SAFETY: el contexto es válido mientras dura `WM_PAINT`.
+        // SAFETY: the context is valid during `WM_PAINT`.
         unsafe {
             let old = SelectObject(context, font);
             SetBkMode(context, 1);
@@ -210,7 +209,7 @@ unsafe fn paint(context: Handle) {
             TextOutW(context, 12, y, text.as_ptr(), count);
             let mut size = Size::default();
             GetTextExtentPoint32W(context, text.as_ptr(), count, &mut size);
-            // Las líneas del recuadro tienen que tocarse.
+            // The lines of the box have to touch.
             y += size.height
                 + if text[0] >= 0x2500 && height == -16 {
                     0
@@ -231,7 +230,7 @@ unsafe extern "system" fn procedure(
 ) -> isize {
     const DESTROY: u32 = 2;
     const PAINT: u32 = 0xF;
-    // SAFETY: los argumentos son los que ha dado el sistema.
+    // SAFETY: the arguments are the ones given by the system.
     unsafe {
         match message {
             PAINT => {
@@ -256,12 +255,12 @@ fn main() {
     const ARROW: usize = 32512;
     const WINDOW_COLOR: usize = 5;
     const OVERLAPPED_VISIBLE: u32 = 0x10CF_0000;
-    if std::env::args().nth(1).as_deref() == Some("medir") {
+    if std::env::args().nth(1).as_deref() == Some("measure") {
         return measure();
     }
     let (name, title) = (wide("Letras"), wide("Letras de mi-os"));
     let none = ptr::null_mut();
-    // SAFETY: los textos acaban en cero y viven hasta el final.
+    // SAFETY: the texts end in a zero and live until the end.
     unsafe {
         let class = Class {
             style: 3,

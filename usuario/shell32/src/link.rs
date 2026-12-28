@@ -1,5 +1,5 @@
-//! Los accesos directos como archivo. Los objetos con los que los usan los programas están en
-//! `shortcut.rs`, y el formato, en `link_file.rs`.
+//! Shortcuts as files. The objects through which programs use them are in `shortcut.rs`, and the
+//! format, in `link_file.rs`.
 
 use crate::items::find;
 use crate::link_file::{Link, Seen};
@@ -25,9 +25,9 @@ unsafe extern "system" {
     fn WriteFile(file: u64, data: *const u8, size: u32, done: *mut u32, overlapped: u64) -> i32;
 }
 
-/// El fallo de la última función del sistema, como lo dan los objetos.
+/// The error of the last system function, in the form objects return it.
 fn last_error() -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     (0x8007_0000 | unsafe { GetLastError() }) as i32
 }
 
@@ -39,10 +39,10 @@ pub fn load(path: &[u16]) -> Result<Link, i32> {
     const READ: u32 = 0x8000_0000;
     const SHARE_ALL: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
-    /// Los de verdad ocupan unos pocos kilobytes.
+    /// Real ones take up a few kilobytes.
     const LARGEST: u64 = 1 << 20;
     let path = terminated(path);
-    // SAFETY: el texto acaba en nulo y en `data` cabe lo que se lee.
+    // SAFETY: the text ends in a null and what is read fits in `data`.
     let data = unsafe {
         let file = CreateFileW(path.as_ptr(), READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
         if file == u64::MAX {
@@ -63,8 +63,8 @@ pub fn load(path: &[u16]) -> Result<Link, i32> {
     Link::read(&data).ok_or(E_FAIL)
 }
 
-/// Lo que abre un acceso directo que está en `file`: de las rutas que trae, la primera que
-/// exista o, si no hay ninguna, la suya.
+/// What a shortcut located at `file` opens: of the paths it contains, the first one that exists or,
+/// if none does, its own.
 pub fn target(link: &Link, file: &[u16]) -> Vec<u16> {
     let own = execute::expanded(&link.path);
     if paths::exists(&own) {
@@ -78,7 +78,7 @@ pub fn target(link: &Link, file: &[u16]) -> Vec<u16> {
     others.find(|path| paths::exists(path)).unwrap_or(own)
 }
 
-/// Lo guarda. Si no dice cómo se llega desde su carpeta, se calcula.
+/// Saves it. If it does not say how to get there from its folder, that is computed.
 pub fn save(link: &Link, path: &[u16]) -> Result<(), i32> {
     const WRITE: u32 = 0x4000_0000;
     const CREATE_ALWAYS: u32 = 2;
@@ -90,7 +90,7 @@ pub fn save(link: &Link, path: &[u16]) -> Result<(), i32> {
         Seen {
             attributes: found.attributes,
             times: [time(0), time(2), time(4)],
-            // La mitad baja, que va detrás.
+            // The low half, which comes second.
             size: found.size[1],
         }
     });
@@ -100,7 +100,7 @@ pub fn save(link: &Link, path: &[u16]) -> Result<(), i32> {
     }
     let data = link.write(&whole, seen);
     let path = terminated(path);
-    // SAFETY: el texto acaba en nulo y se dice cuánto mide `data`.
+    // SAFETY: the text ends in a null and the size of `data` is given.
     unsafe {
         let file = CreateFileW(path.as_ptr(), WRITE, 0, 0, CREATE_ALWAYS, NORMAL, 0);
         if file == u64::MAX {
@@ -114,7 +114,7 @@ pub fn save(link: &Link, path: &[u16]) -> Result<(), i32> {
     }
 }
 
-/// La ruta desde una carpeta, si están en el mismo disco.
+/// The path from a folder, if they are on the same disk.
 fn relative_to(path: &[u16], folder: &[u16]) -> Vec<u16> {
     let split = |path: &[u16]| -> Vec<Vec<u16>> {
         let parts = path.split(|&unit| unit == BACKSLASH);

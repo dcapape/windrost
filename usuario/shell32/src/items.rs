@@ -1,8 +1,8 @@
-//! Listas de identificadores (`ITEMIDLIST`): la forma en que el explorador nombra las
-//! cosas, elemento a elemento, desde el escritorio.
+//! Identifier lists (`ITEMIDLIST`): the way the explorer names things, item by item, from the
+//! desktop.
 //!
-//! Lo que lleva dentro cada elemento es asunto de quien lo crea. Como en Windows, una ruta
-//! empieza por «Este equipo»; detrás van la unidad y cada nombre, con `MARK` delante.
+//! What each item has inside is up to whoever creates it. As in Windows, a path starts with "Este
+//! equipo"; after it go the drive and each name, with `MARK` in front.
 
 use crate::text::*;
 use crate::{
@@ -12,20 +12,20 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::{ptr, slice};
 
-/// «Este equipo», como la describe la documentación de los accesos directos: el tamaño,
-/// el tipo, su orden y su identificador.
+/// "Este equipo", as the documentation of shortcuts describes it: the size, the type, its order and
+/// its identifier.
 pub const COMPUTER: [u8; 20] = [
     20, 0, 0x1F, 0x50, 0xE0, 0x4F, 0xD0, 0x20, 0xEA, 0x3A, 0x69, 0x10, 0xA2, 0xD8, 0x08, 0x00,
     0x2B, 0x30, 0x30, 0x9D,
 ];
 pub const COMPUTER_NAME: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
-/// Lo que lleva cada nombre delante, para no leer uno hecho por otro.
+/// What each name has in front, so as not to read one made by another.
 const MARK: [u8; 4] = *b"mios";
 
-/// Lo que dice el disco de un archivo.
+/// What the disk says about a file.
 pub fn find(path: &[u16]) -> Option<Found> {
     let mut found = Found::new();
-    // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+    // SAFETY: the text ends in a null and `found` has the size of the structure.
     unsafe {
         let search = FindFirstFileW(terminated(path).as_ptr(), &mut found);
         if search == u64::MAX {
@@ -36,9 +36,9 @@ pub fn find(path: &[u16]) -> Option<Found> {
     Some(found)
 }
 
-/// El tamaño y la marca.
+/// The size and the mark.
 const HEADER: usize = 6;
-/// `CSIDL_DESKTOP` y `CSIDL_DRIVES`: no son carpetas del disco.
+/// `CSIDL_DESKTOP` and `CSIDL_DRIVES`: they are not folders on disk.
 const OLD_DESKTOP: i32 = 0;
 const OLD_COMPUTER: i32 = 0x11;
 const DESKTOP: u128 = 0xB4BFCC3A_DB2C_424C_B029_7FE99A87C641;
@@ -97,12 +97,12 @@ comun::numbered! {
     SHSimpleIDListFromPath: SHSimpleIDListFromPath = 162;
 }
 
-/// Tamaño del primer elemento de una lista, o cero al final.
+/// Size of the first item of a list, or zero at the end.
 unsafe fn first_size(list: *const u8) -> usize {
     unsafe { list.cast::<u16>().read_unaligned() as usize }
 }
 
-/// Los elementos, sin los dos ceros del final.
+/// The items, without the two zeros at the end.
 pub unsafe fn content<'a>(list: *const u8) -> &'a [u8] {
     if list.is_null() {
         return &[];
@@ -118,7 +118,7 @@ pub unsafe fn content<'a>(list: *const u8) -> &'a [u8] {
     }
 }
 
-/// Reparte en elementos lo que da `content`.
+/// Splits what `content` gives into items.
 pub fn elements(mut content: &[u8]) -> impl Iterator<Item = &[u8]> {
     core::iter::from_fn(move || {
         let size = u16::from_le_bytes(*content.first_chunk()?) as usize;
@@ -128,10 +128,10 @@ pub fn elements(mut content: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// Lista para el programa, que la suelta con `ILFree`. Nula si no hay memoria.
+/// List for the program, which frees it with `ILFree`. Null if there is no memory.
 fn allocated_list(parts: [&[u8]; 2]) -> *mut u8 {
     let content = parts.concat();
-    // SAFETY: se reserva justo lo que se escribe.
+    // SAFETY: exactly what is written is reserved.
     unsafe {
         let block = CoTaskMemAlloc(content.len() + 2);
         if !block.is_null() {
@@ -158,19 +158,19 @@ fn add_name(list: &mut Vec<u8>, name: &[u16]) {
     list.extend(name.iter().flat_map(|c| c.to_le_bytes()));
 }
 
-/// Un elemento suelto, con un nombre.
+/// A single item, with a name.
 pub fn element(name: &[u16]) -> Vec<u8> {
     let mut element = Vec::new();
     add_name(&mut element, name);
     element
 }
 
-/// Enseña todo lo que hay en una carpeta, también `.` y `..`.
+/// Shows everything in a folder, including `.` and `..`.
 pub fn look(folder: &[u16], mut show: impl FnMut(&Found)) -> Result<(), i32> {
     let folder = folder.strip_suffix(&[BACKSLASH]).unwrap_or(folder);
     let pattern = [folder, &[BACKSLASH, b'*' as u16, 0]].concat();
     let mut found = Found::new();
-    // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+    // SAFETY: the text ends in a null and `found` has the size of the structure.
     unsafe {
         let search = FindFirstFileW(pattern.as_ptr(), &mut found);
         if search == u64::MAX {
@@ -187,14 +187,14 @@ pub fn look(folder: &[u16], mut show: impl FnMut(&Found)) -> Result<(), i32> {
     Ok(())
 }
 
-/// El nombre que lleva un elemento, si es de los de aquí.
+/// The name an item has, if it is one of those from here.
 pub fn name_of(element: &[u8]) -> Option<Vec<u16>> {
     let name = element.get(2..)?.strip_prefix(&MARK)?;
     let units = name.as_chunks::<2>().0.iter();
     Some(units.map(|&unit| u16::from_le_bytes(unit)).collect())
 }
 
-/// La unidad y los nombres de una ruta.
+/// The drive and the names of a path.
 fn pieces(path: &[u16]) -> Option<(Vec<u16>, impl Iterator<Item = &[u16]>)> {
     let [letter, COLON, BACKSLASH, rest @ ..] = path else {
         return None;
@@ -204,7 +204,7 @@ fn pieces(path: &[u16]) -> Option<(Vec<u16>, impl Iterator<Item = &[u16]>)> {
     Some((drive, names.filter(|name| !name.is_empty())))
 }
 
-/// Lista de una ruta que puede no existir, con los nombres como vienen.
+/// List of a path that may not exist, with the names as they come.
 pub unsafe extern "system" fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8 {
     match simple(unsafe { units(path) }) {
         Some(list) => allocated_list([&list, &[]]),
@@ -212,7 +212,7 @@ pub unsafe extern "system" fn SHSimpleIDListFromPath(path: *const u16) -> *mut u
     }
 }
 
-/// Lo mismo, sin los dos ceros del final.
+/// The same, without the two zeros at the end.
 pub fn simple(path: &[u16]) -> Option<Vec<u8>> {
     let path = paths::canonical(path);
     let (drive, names) = pieces(&path)?;
@@ -222,7 +222,7 @@ pub fn simple(path: &[u16]) -> Option<Vec<u8>> {
     Some(list)
 }
 
-/// Lista de una ruta que existe, con sus nombres escritos como en el disco.
+/// List of a path that exists, with its names written as on disk.
 pub fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
     let forbidden = |&c: &u16| u8::try_from(c).is_ok_and(|c| b"/*?\"<>|".contains(&c));
     if path.iter().any(forbidden) {
@@ -232,7 +232,7 @@ pub fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
     let Some((mut known, names)) = pieces(&path) else {
         return Err(FILE_NOT_FOUND);
     };
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     if unsafe { GetFileAttributesW(terminated(&known).as_ptr()) } == u32::MAX {
         return Err(FILE_NOT_FOUND);
     }
@@ -244,7 +244,7 @@ pub fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
         }
         known.extend(name);
         let mut found = Found::new();
-        // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+        // SAFETY: the text ends in a null and `found` has the size of the structure.
         unsafe {
             let search = FindFirstFileW(terminated(&known).as_ptr(), &mut found);
             if search == u64::MAX {
@@ -257,11 +257,11 @@ pub fn from_path(path: &[u16]) -> Result<Vec<u8>, i32> {
     Ok(list)
 }
 
-/// Qué nombra una lista.
+/// What a list names.
 pub enum Place {
     Desktop,
     Computer,
-    /// La papelera. Lo que hay en ella son rutas, aunque se enseñe con el nombre que tenía.
+    /// The Recycle Bin. What is in it is paths, even though it is shown with the name it had.
     Bin,
     Path(Vec<u16>),
 }
@@ -275,9 +275,9 @@ pub unsafe fn resolve(list: *const u8) -> Option<Place> {
     match elements.peek() {
         None => return Some(Place::Desktop),
         Some(&first) if first == COMPUTER => _ = elements.next(),
-        // Cada elemento de la papelera lleva su ruta entera.
+        // Each item of the Recycle Bin carries its whole path.
         Some(&first) if first == bin::ELEMENT => (_, in_bin) = (elements.next(), true),
-        // Lo que hay en la carpeta del escritorio está directamente en él.
+        // What is in the desktop folder is directly on it.
         Some(_) => path = desktop(),
     }
     for element in elements {
@@ -329,7 +329,7 @@ pub unsafe extern "system" fn SHParseDisplayName(
     }
 }
 
-/// En `target` tienen que caber 260 caracteres.
+/// 260 characters have to fit in `target`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetPathFromIDListW(list: *const u8, target: *mut u16) -> i32 {
     if target.is_null() {
@@ -345,15 +345,15 @@ pub unsafe extern "system" fn SHGetPathFromIDListW(list: *const u8, target: *mut
     fits as i32
 }
 
-/// Ruta de la carpeta del escritorio.
+/// Path of the desktop folder.
 pub fn desktop() -> Vec<u16> {
     let folder = FOLDERS.iter().find(|folder| folder.id == DESKTOP);
     let mut path = folder.map_or(Vec::new(), |folder| place(folder, true));
-    path.pop(); // el nulo
+    path.pop(); // the null
     path
 }
 
-/// Lista de una de las carpetas del usuario o del sistema.
+/// List of one of the user's or the system's folders.
 unsafe fn give_folder(target: *mut *mut u8, folder: &crate::Folder) -> i32 {
     let mut path = place(folder, true);
     path.pop();
@@ -411,7 +411,7 @@ pub unsafe extern "system" fn SHGetKnownFolderIDList(
     }
 }
 
-// --- Trabajar con las listas ---
+// --- Working with the lists ---
 
 pub unsafe extern "system" fn ILGetSize(list: *const u8) -> u32 {
     if list.is_null() {
@@ -454,7 +454,7 @@ unsafe extern "system" fn ILIsEqual(a: *const u8, b: *const u8) -> i32 {
     unsafe { (content(a) == content(b)) as i32 }
 }
 
-/// Con `immediate`, solo si no hay otra carpeta por medio.
+/// With `immediate`, only if there is no other folder in between.
 unsafe extern "system" fn ILIsParent(parent: *const u8, child: *const u8, immediate: i32) -> i32 {
     if parent.is_null() || child.is_null() {
         return 0;
@@ -468,7 +468,7 @@ unsafe extern "system" fn ILIsParent(parent: *const u8, child: *const u8, immedi
 
 // --- `STRRET` ---
 
-/// Un texto que devuelve `IShellFolder`, en una de sus tres formas.
+/// A text that `IShellFolder` returns, in one of its three forms.
 #[repr(C)]
 pub struct StrRet {
     kind: u32,
@@ -491,7 +491,7 @@ impl StrRet {
         }
     }
 
-    /// Con el texto, que suelta quien lo recibe. Nada si no hay memoria.
+    /// With the text, which the receiver frees. Nothing if there is no memory.
     pub fn new(text: &[u16]) -> Option<Self> {
         let text = allocated(text);
         (!text.is_null()).then_some(Self {
@@ -522,7 +522,7 @@ pub unsafe extern "system" fn StrRetToStrW(
         };
         let text = match (*value).kind {
             WIDE => {
-                // Ya lo ha reservado quien lo devuelve: solo cambia de manos.
+                // Whoever returns it has already reserved it: it only changes hands.
                 let text = (*value).value.text;
                 (*value).value.text = ptr::null_mut();
                 *target = text;

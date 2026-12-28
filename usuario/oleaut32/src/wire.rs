@@ -1,6 +1,6 @@
-//! Cómo se escriben los valores de COM para mandárselos a otro programa (`BSTR_User*`): lo
-//! que describe MS-OAUT. Los textos se escriben; los demás no, porque ninguna llamada sale
-//! del programa y nadie llega a pedirlo.
+//! How COM values are written to send them to another program (`BSTR_User*`): what MS-OAUT
+//! describes. Texts are written; the rest are not, because no call leaves the program and nobody
+//! ever asks for it.
 
 use crate::{SysAllocStringByteLen, SysFreeString, SysStringByteLen};
 use core::ptr;
@@ -10,13 +10,13 @@ unsafe extern "system" {
     fn RaiseException(code: u32, flags: u32, count: u32, arguments: *const u64);
 }
 
-/// Tres números: cuántas letras hay reservadas, los bytes y cuántas letras van.
+/// Three numbers: how many letters are reserved, the bytes and how many letters go.
 const HEADER: usize = 12;
-/// Lo que se pone en los bytes de un texto nulo.
+/// What is put in the bytes of a null text.
 const NONE: u32 = u32::MAX;
 
 unsafe extern "system" fn text_size(_flags: u64, start: u32, text: *const *const u16) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let bytes = unsafe { SysStringByteLen(*text) };
     start.next_multiple_of(4) + HEADER as u32 + bytes.next_multiple_of(2)
 }
@@ -30,7 +30,7 @@ unsafe extern "system" fn text_write(
     target: *mut u8,
     text: *const *const u16,
 ) -> *mut u8 {
-    // SAFETY: quien llama ha reservado lo que dice `text_size`.
+    // SAFETY: the caller has reserved what `text_size` says.
     unsafe {
         let target = aligned(target);
         let bytes = SysStringByteLen(*text);
@@ -51,7 +51,7 @@ unsafe extern "system" fn text_read(
     source: *mut u8,
     target: *mut *mut u16,
 ) -> *mut u8 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let source = aligned(source);
         let [reserved, declared, units] = source.cast::<[u32; 3]>().read();
@@ -69,11 +69,11 @@ unsafe extern "system" fn text_read(
 }
 
 unsafe extern "system" fn text_free(_flags: u64, text: *mut *mut u16) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { SysFreeString(text.replace(ptr::null_mut())) };
 }
 
-/// Lo que va delante de una ventana: el número es suyo y vale en todos los programas.
+/// What goes before a window: the number is its own and is valid in every program.
 const SAME_COMPUTER: u32 = 0x4874_6457;
 
 extern "system" fn window_size(_flags: u64, start: u32, _window: u64) -> u32 {
@@ -85,7 +85,7 @@ unsafe extern "system" fn window_write(
     target: *mut u8,
     window: *const u64,
 ) -> *mut u8 {
-    // SAFETY: quien llama ha reservado lo que dice `window_size`.
+    // SAFETY: the caller has reserved what `window_size` says.
     unsafe {
         let target = aligned(target).cast::<[u32; 2]>();
         target.write([SAME_COMPUTER, *window as u32]);
@@ -94,7 +94,7 @@ unsafe extern "system" fn window_write(
 }
 
 unsafe extern "system" fn window_read(_flags: u64, source: *mut u8, target: *mut u64) -> *mut u8 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let source = aligned(source).cast::<[u32; 2]>();
         let [context, window] = source.read();
@@ -108,7 +108,7 @@ unsafe extern "system" fn window_read(_flags: u64, source: *mut u8, target: *mut
 
 extern "system" fn window_free(_flags: u64, _window: u64) {}
 
-/// Estas funciones no devuelven errores: los lanzan.
+/// These functions do not return errors: they raise them.
 fn bad_data() {
     const BAD_STUB_DATA: u32 = 1783;
     // SAFETY: no lleva argumentos.
@@ -152,7 +152,7 @@ pub unsafe extern "system" fn BSTR_UserSize64(
     start: u32,
     text: *const *const u16,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { text_size(flags, start, text) }
 }
 
@@ -162,7 +162,7 @@ pub unsafe extern "system" fn BSTR_UserMarshal64(
     target: *mut u8,
     text: *const *const u16,
 ) -> *mut u8 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { text_write(flags, target, text) }
 }
 
@@ -172,13 +172,13 @@ pub unsafe extern "system" fn BSTR_UserUnmarshal64(
     source: *mut u8,
     target: *mut *mut u16,
 ) -> *mut u8 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { text_read(flags, source, target) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BSTR_UserFree64(flags: u64, text: *mut *mut u16) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { text_free(flags, text) }
 }
 

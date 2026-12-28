@@ -1,8 +1,8 @@
-//! `CryptProtectData`: guardar un secreto cifrado sin tener que guardar la clave. Hay una
-//! del usuario y otra del equipo, cada una en su archivo.
+//! `CryptProtectData`: storing an encrypted secret without having to store the key. There is one
+//! for the user and another for the machine, each in its own file.
 //!
-//! El disco no tiene permisos, así que quien pueda leer ese archivo puede leer los
-//! secretos: esto protege de quien se lleve solo los datos, no de quien se lleve el disco.
+//! The disk has no permissions, so whoever can read that file can read the secrets: this protects
+//! against someone who takes only the data, not against someone who takes the disk.
 
 use crate::bcrypt::{self, Kind, Mode, Secret, keyed};
 use crate::memory::local;
@@ -27,7 +27,7 @@ fn with_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// La clave del usuario o la del equipo. La primera vez se inventa.
+/// The user's key or the machine's. The first time, it is made up.
 fn master(of_machine: bool) -> Result<Key> {
     static KNOWN: Lock<[Option<Key>; 2]> = Lock::new([None; 2]);
     let mut known = KNOWN.lock();
@@ -44,7 +44,7 @@ fn master(of_machine: bool) -> Result<Key> {
 
 fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
     let mut folder = [0u16; 260];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let length = unsafe {
         let name = with_nul(variable);
         GetEnvironmentVariableW(name.as_ptr(), folder.as_mut_ptr(), folder.len() as u32) as usize
@@ -55,12 +55,12 @@ fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
     let mut folder = String::from_utf16_lossy(&folder[..length]);
     for part in folders.iter().chain(&["Microsoft", "Protect"]) {
         folder = alloc::format!("{folder}\\{part}");
-        // SAFETY: el texto acaba en nulo. Si ya está, mejor.
+        // SAFETY: the text ends in a null. If it already exists, so much the better.
         unsafe { CreateDirectoryW(with_nul(&folder).as_ptr(), 0) };
     }
     let path = with_nul(&alloc::format!("{folder}\\clave.bin"));
     let read = || {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         let data = unsafe { file::read(path.as_ptr()) }?;
         Key::try_from(&data[..]).ok()
     };
@@ -69,9 +69,9 @@ fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
     }
     let mut key = [0; KEY];
     bcrypt::random(&mut key);
-    // Se escribe aparte y se le pone el nombre al final: así nadie lee media clave, y si
-    // otro programa se adelanta vale la suya.
-    // SAFETY: los textos acaban en nulo.
+    // It is written separately and given its name at the end: that way nobody reads half a key, and
+    // if another program gets there first, its key is the one used. SAFETY: the texts end in a
+    // null.
     unsafe {
         let new = with_nul(&alloc::format!(
             "{folder}\\clave-{}.tmp",
@@ -85,8 +85,8 @@ fn read_or_make(variable: &str, folders: &[&str]) -> Result<Key> {
     read().ok_or(error::INVALID_DATA)
 }
 
-/// Lo que va delante: la versión y quién lo ha cifrado, como en Windows, y después lo de
-/// aquí.
+/// What goes in front: the version and who encrypted it, as in Windows, and then what is specific
+/// to this.
 const START: [u8; 20] = [
     1, 0, 0, 0, 0xD0, 0x8C, 0x9D, 0xDF, 0x01, 0x15, 0xD1, 0x11, 0x8C, 0x7A, 0x00, 0xC0, 0x4F, 0xC2,
     0x97, 0xEB,
@@ -94,10 +94,10 @@ const START: [u8; 20] = [
 const OF_MACHINE: u32 = 4;
 const SALT: usize = 32;
 const BLOCK: usize = 16;
-/// El resumen con clave que va al final.
+/// The keyed hash that goes at the end.
 const SEAL: usize = 32;
 
-/// Una clave para cifrar y otra para el resumen, distintas para cada secreto.
+/// One key for encrypting and another for the hash, different for each secret.
 fn keys(master: &Key, salt: &[u8], entropy: &[u8]) -> (Key, Key) {
     let both = keyed(Kind::Sha512, master, &[salt, entropy]);
     let (mut first, mut second) = ([0; KEY], [0; KEY]);
@@ -114,11 +114,11 @@ fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> Resul
     let mut body = (description.len() as u32).to_le_bytes().to_vec();
     body.extend(description);
     body.extend(data);
-    // El último bloque se rellena con cuántos bytes sobran.
+    // The last block is padded with the number of spare bytes.
     let padding = BLOCK - body.len() % BLOCK;
     body.resize(body.len() + padding, padding as u8);
     let secret = Secret::new(&key).ok_or(error::INVALID_DATA)?;
-    // La clave no se repite, así que puede empezar siempre igual.
+    // The key is not repeated, so it can always start the same way.
     secret.blocks(Mode::Cbc, &mut [0; BLOCK], &mut body, true);
     let mut whole = [&START[..], &of_machine.to_le_bytes(), &salt, &body].concat();
     let end = keyed(Kind::Sha256, &seal, &[&whole]);
@@ -126,7 +126,7 @@ fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> Resul
     Ok(whole)
 }
 
-/// Lo que se guardó, y su descripción.
+/// What was stored, and its description.
 fn unprotect(whole: &[u8], entropy: &[u8]) -> Option<Result<(Vec<u8>, Vec<u8>)>> {
     let (whole, end) = whole.split_at_checked(whole.len().checked_sub(SEAL)?)?;
     let rest = whole.strip_prefix(&START)?;
@@ -138,7 +138,7 @@ fn unprotect(whole: &[u8], entropy: &[u8]) -> Option<Result<(Vec<u8>, Vec<u8>)>>
     };
     let (key, seal) = keys(&master, salt, entropy);
     let right = keyed(Kind::Sha256, &seal, &[whole]);
-    // Sin parar en el primero que no coincida, que diría por dónde va.
+    // Without stopping at the first one that does not match, which would reveal how far it got.
     let differences = right.iter().zip(end).fold(0, |all, (a, b)| all | (a ^ b));
     if differences != 0 || body.is_empty() || !body.len().is_multiple_of(BLOCK) {
         return None;
@@ -153,11 +153,11 @@ fn unprotect(whole: &[u8], entropy: &[u8]) -> Option<Result<(Vec<u8>, Vec<u8>)>>
 }
 
 unsafe fn optional<'a>(blob: *const Blob) -> &'a [u8] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { blob.as_ref().map_or(&[], |blob| blob.bytes()) }
 }
 
-/// Nunca pregunta nada al usuario.
+/// It never asks the user anything.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptProtectData(
     data: *const Blob,
@@ -171,7 +171,7 @@ pub unsafe extern "system" fn CryptProtectData(
     if data.is_null() || target.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut text = Vec::new();
         if !description.is_null() {
@@ -205,7 +205,7 @@ pub unsafe extern "system" fn CryptUnprotectData(
     if data.is_null() || target.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let done = unprotect((*data).bytes(), optional(entropy));
         finish(
@@ -223,7 +223,7 @@ pub unsafe extern "system" fn CryptUnprotectData(
     }
 }
 
-/// Lo mismo sin sitio donde dejar otra cosa: solo para actualizar la clave, que no cambia.
+/// The same without room to leave anything else: only for updating the key, which does not change.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptUpdateProtectedState(
     _owner: u64,
@@ -234,16 +234,16 @@ pub extern "system" fn CryptUpdateProtectedState(
 ) -> Bool {
     for number in [succeeded, failed] {
         if !number.is_null() {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *number = 0 };
         }
     }
     finish(Ok(()))
 }
 
-// --- Datos en la memoria ---
+// --- Data in memory ---
 
-/// Bloques enteros, en su sitio. La clave es de este proceso o del usuario.
+/// Whole blocks, in place. The key belongs to this process or to the user.
 unsafe fn in_memory(data: *mut u8, size: u32, flags: u32, encrypts: bool) -> Result {
     const FOR_OTHERS: u32 = 1;
     const FOR_USER: u32 = 2;
@@ -262,7 +262,7 @@ unsafe fn in_memory(data: *mut u8, size: u32, flags: u32, encrypts: bool) -> Res
             key
         }),
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let data = unsafe { core::slice::from_raw_parts_mut(data, size as usize) };
     let secret = Secret::new(&key).ok_or(error::INVALID_DATA)?;
     secret.blocks(Mode::Cbc, &mut [0; BLOCK], data, encrypts);
@@ -271,12 +271,12 @@ unsafe fn in_memory(data: *mut u8, size: u32, flags: u32, encrypts: bool) -> Res
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptProtectMemory(data: *mut u8, size: u32, flags: u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish(unsafe { in_memory(data, size, flags, true) })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptUnprotectMemory(data: *mut u8, size: u32, flags: u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish(unsafe { in_memory(data, size, flags, false) })
 }

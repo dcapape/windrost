@@ -1,7 +1,7 @@
-//! Rutas de `shlwapi`. Casi todas trabajan solo con el texto, sin mirar el disco.
+//! `shlwapi` paths. Almost all of them work only on the text, without looking at the disk.
 //!
-//! Las que escriben en el texto del programa cuentan con que tenga 260 caracteres,
-//! como dice su documentación.
+//! Those that write to the program's text rely on it having 260 characters, as their documentation
+//! says.
 
 use crate::text::*;
 use alloc::vec::Vec;
@@ -22,11 +22,11 @@ fn is_separator(c: u16) -> bool {
     c == BACKSLASH || c == SLASH
 }
 
-/// Dónde empieza el nombre. El de una ruta acabada en barra la incluye.
+/// Where the name starts. That of a path ending in a backslash includes it.
 pub fn name_start(path: &[u16]) -> usize {
     let starts = |at: &usize| is_separator(path[at - 1]) && !is_separator(path[*at]);
     let start = (1..path.len()).rev().find(starts).unwrap_or(0);
-    // Unos dos puntos separan la unidad. Si hay más, son de una secuencia de NTFS.
+    // A colon separates the drive. If there are more, they belong to an NTFS stream.
     let mut colons = (start..path.len()).filter(|&at| path[at] == COLON);
     match (colons.next(), colons.next()) {
         (Some(at), None) if path.get(at + 1).is_some_and(|&c| !is_separator(c)) => at + 1,
@@ -34,8 +34,8 @@ pub fn name_start(path: &[u16]) -> usize {
     }
 }
 
-/// Dónde está el punto de la extensión, o el final si no hay. Un espacio detrás del
-/// punto indica que no lo es.
+/// Where the dot of the extension is, or the end if there is none. A space after the dot means that
+/// it is not one.
 pub fn extension_start(path: &[u16]) -> usize {
     let stop = |&c: &u16| matches!(c, DOT | BACKSLASH) || c == b' ' as u16;
     match path.iter().rposition(stop) {
@@ -44,7 +44,7 @@ pub fn extension_start(path: &[u16]) -> usize {
     }
 }
 
-/// La unidad con la que empieza, o nada: `C:`, `C:\` o lo mismo tras `\\?\`.
+/// The drive it starts with, or nothing: `C:`, `C:\` or the same after `\\?\`.
 fn drive_length(path: &[u16]) -> usize {
     let long = match path {
         [BACKSLASH, BACKSLASH, question, BACKSLASH, ..] if *question == b'?' as u16 => 4,
@@ -57,7 +57,7 @@ fn drive_length(path: &[u16]) -> usize {
     }
 }
 
-/// Cuántos caracteres ocupa la raíz, que no se puede quitar: `C:\`, `\`, `\\`…
+/// How many characters the root takes up, which cannot be removed: `C:\`, `\`, `\\`…
 pub fn root_length(path: &[u16]) -> usize {
     match path {
         _ if drive_length(path) > 0 => drive_length(path),
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn PathRemoveExtensionW(path: *mut u16) {
     }
 }
 
-/// Solo la añade si no tiene ya otra. Sin decir cuál, es `.exe`.
+/// Only adds it if it does not already have another one. If not specified, it is `.exe`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathAddExtensionW(path: *mut u16, extension: *const u16) -> Bool {
     if path.is_null() {
@@ -123,7 +123,7 @@ pub unsafe extern "system" fn PathAddExtensionW(path: *mut u16, extension: *cons
     1
 }
 
-/// Quita el último nombre y la barra que lleva delante.
+/// Removes the last name and the backslash before it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathRemoveFileSpecW(path: *mut u16) -> Bool {
     let text = unsafe { units(path) };
@@ -131,7 +131,7 @@ pub unsafe extern "system" fn PathRemoveFileSpecW(path: *mut u16) -> Bool {
     let inside = &text[root..];
     let bar = inside.iter().rposition(|&c| c == BACKSLASH);
     let mut end = root + bar.unwrap_or(0);
-    // Si la barra es doble, se van las dos.
+    // If the backslash is doubled, both go.
     if end > root && text[end - 1] == BACKSLASH {
         end -= 1;
     }
@@ -142,14 +142,14 @@ pub unsafe extern "system" fn PathRemoveFileSpecW(path: *mut u16) -> Bool {
     1
 }
 
-/// Quita los `.` y los `..`. Solo separa con `\`.
+/// Removes `.` and `..`. Only `\` acts as a separator.
 pub fn canonical(path: &[u16]) -> Vec<u16> {
-    // Una ruta normal no necesita `\\?\`.
+    // A normal path does not need `\\?\`.
     let path = match drive_length(path) {
         4.. => &path[4..],
         _ => path,
     };
-    // De `\\equipo` se puede subir hasta la primera barra.
+    // From `\\equipo` it is possible to go up to the first backslash.
     let root = match path {
         [BACKSLASH, ..] if drive_length(path) == 0 => 1,
         _ => match drive_length(path) {
@@ -166,7 +166,7 @@ pub fn canonical(path: &[u16]) -> Vec<u16> {
         rest = after;
         match part {
             [DOT] => {
-                // Se va con una de las barras que lo rodean.
+                // It goes along with one of the backslashes around it.
                 match rest {
                     [_, more @ ..] => rest = more,
                     [] if result.len() > root && !is_network(&result) => drop(result.pop()),
@@ -175,7 +175,7 @@ pub fn canonical(path: &[u16]) -> Vec<u16> {
                 continue;
             }
             [DOT, DOT] => {
-                // Primero su propia barra, y después el nombre anterior con la suya.
+                // First its own backslash, and then the previous name with its own.
                 if result.len() <= root || is_network(&result) {
                     rest = rest.get(1..).unwrap_or(&[]);
                     continue;
@@ -185,7 +185,7 @@ pub fn canonical(path: &[u16]) -> Vec<u16> {
                 let bar = before.clone().rposition(|&c| c == BACKSLASH);
                 result.truncate(root + bar.unwrap_or(0));
                 if bar.is_none() && root > 0 {
-                    // La barra ya está en la raíz.
+                    // The backslash is already in the root.
                     rest = rest.get(1..).unwrap_or(&[]);
                 }
                 continue;
@@ -208,7 +208,7 @@ pub fn canonical(path: &[u16]) -> Vec<u16> {
     result
 }
 
-/// En `target` tienen que caber 260 caracteres.
+/// 260 characters have to fit in `target`.
 unsafe fn store(target: *mut u16, path: &[u16]) -> bool {
     let fits = path.len() < MAX_PATH;
     unsafe { put(target, if fits { path } else { &[] }) };
@@ -223,11 +223,11 @@ pub unsafe extern "system" fn PathCanonicalizeW(target: *mut u16, path: *const u
     unsafe { store(target, &canonical(units(path))) as Bool }
 }
 
-/// La raíz de una ruta, con la que se completa otra que empieza por `\`.
+/// The root of a path, used to complete another one that starts with `\`.
 fn root_of(path: &[u16]) -> &[u16] {
     let length = match path {
         [BACKSLASH, BACKSLASH, rest @ ..] => {
-            // El equipo y la carpeta compartida.
+            // The machine and the shared folder.
             let mut bars = (0..rest.len()).filter(|&at| rest[at] == BACKSLASH);
             2 + bars.nth(1).unwrap_or(rest.len())
         }
@@ -236,7 +236,7 @@ fn root_of(path: &[u16]) -> &[u16] {
     &path[..length]
 }
 
-/// Une dos rutas, salvo que haga falta una raíz y la primera no la tenga.
+/// Joins two paths, unless a root is needed and the first one does not have it.
 fn join(folder: &[u16], more: &[u16]) -> Option<Vec<u16>> {
     let mut path = match more {
         [] => return Some(folder.to_vec()),
@@ -289,7 +289,7 @@ pub unsafe extern "system" fn PathAppendW(path: *mut u16, more: *const u16) -> B
         return 0;
     }
     let text = unsafe { units(more) };
-    // Una barra delante no significa aquí «desde la raíz».
+    // A leading backslash does not mean "from the root" here.
     let skipped = match text {
         [BACKSLASH, BACKSLASH, ..] => 0,
         [BACKSLASH, ..] => 1,
@@ -299,12 +299,12 @@ pub unsafe extern "system" fn PathAppendW(path: *mut u16, more: *const u16) -> B
 }
 
 pub fn exists(path: &[u16]) -> bool {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { PathFileExistsW(crate::text::terminated(path).as_ptr()) != 0 }
 }
 
 pub fn is_folder(path: &[u16]) -> bool {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { PathIsDirectoryW(crate::text::terminated(path).as_ptr()) != 0 }
 }
 
@@ -333,7 +333,7 @@ pub unsafe extern "system" fn PathIsRelativeW(path: *const u16) -> Bool {
     (root_length(path) == 0) as Bool
 }
 
-/// De 0 (`A:`) a 25 (`Z:`), o -1.
+/// From 0 (`A:`) to 25 (`Z:`), or -1.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathGetDriveNumberW(path: *const u16) -> i32 {
     let path = unsafe { units(path) };
@@ -348,15 +348,15 @@ fn blanks(text: &[u16]) -> usize {
     text.iter().take_while(|&&c| c == b' ' as u16).count()
 }
 
-/// `*` vale por cualquier texto y `?` por un carácter. Del modelo pueden sobrar al final
-/// un comodín o dos con un punto en medio: por eso `*.*` admite nombres sin extensión.
+/// `*` stands for any text and `?` for one character. The pattern may have left over at the end one
+/// wildcard, or two with a dot in between: that is why `*.*` accepts names without an extension.
 fn matches_one(name: &[u16], pattern: &[u16]) -> bool {
-    /// Se acaba de llegar a esa parte del modelo.
+    /// That part of the pattern has just been reached.
     const NEW: u8 = 1;
-    /// Es un `*` que ya ha tomado algo.
+    /// It is a `*` that has already taken something.
     const TAKING: u8 = 2;
     let wild = |c: &u16| *c == STAR || *c == QUESTION;
-    // Partes del modelo por las que se puede ir a la vez.
+    // Parts of the pattern that may be active at the same time.
     let mut places = alloc::vec![0; pattern.len() + 1];
     places[0] = NEW;
     for unit in name {
@@ -367,12 +367,12 @@ fn matches_one(name: &[u16], pattern: &[u16]) -> bool {
             }
             if *c == STAR {
                 next[at] |= TAKING;
-                // Puede no valer por nada. Los espacios que lleva detrás no cuentan.
+                // It may stand for nothing. The spaces after it do not count.
                 let after = at + 1;
                 places[after + blanks(&pattern[after..])] |= NEW;
             } else if *c == QUESTION || same(&[*c], &[*unit]) {
                 let after = at + 1;
-                // Ni los que van detrás de `*.`.
+                // Nor do those after `*.`.
                 let skipped = match pattern[..after].ends_with(&[STAR, DOT]) {
                     true => blanks(&pattern[after..]),
                     false => 0,
@@ -392,7 +392,7 @@ fn matches_one(name: &[u16], pattern: &[u16]) -> bool {
         })
 }
 
-/// ¿Encaja con alguno de los modelos, separados por `;`?
+/// Does it match any of the patterns, separated by `;`?
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathMatchSpecW(name: *const u16, patterns: *const u16) -> Bool {
     if name.is_null() || patterns.is_null() {
@@ -406,8 +406,8 @@ pub unsafe extern "system" fn PathMatchSpecW(name: *const u16, patterns: *const 
     all.any(|pattern| matches_one(name, &pattern[blanks(pattern)..])) as Bool
 }
 
-/// Acorta una ruta a `size` caracteres, con su nulo, poniendo puntos suspensivos
-/// delante del nombre, y también detrás si ni así cabe.
+/// Shortens a path to `size` characters, including its null, by putting an ellipsis before the
+/// name, and also after it if it still does not fit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCompactPathExW(
     target: *mut u16,
@@ -420,7 +420,7 @@ pub unsafe extern "system" fn PathCompactPathExW(
     }
     let path = unsafe { units(path) };
     let room = size as usize - 1;
-    // Windows también acorta la que cabe justa.
+    // Windows also shortens one that fits exactly.
     if path.len() < room {
         unsafe { put(target, path) };
         return 1;
@@ -437,7 +437,7 @@ pub unsafe extern "system" fn PathCompactPathExW(
         short.extend(last_bar);
         short.extend(&name[1..]);
     } else {
-        // Del principio hay que dejar los puntos y la barra.
+        // From the start, the dots and the backslash must be kept.
         let left = if has_folder {
             short.extend(dots);
             short.extend(last_bar);

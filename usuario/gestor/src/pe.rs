@@ -1,4 +1,4 @@
-//! Qué necesita un programa y no está: lee las importaciones de un ejecutable.
+//! What a program needs and is missing: reads the imports of an executable.
 
 use crate::system::{self, Symbol};
 use alloc::string::{String, ToString};
@@ -28,7 +28,7 @@ impl Image<'_> {
             .then_some(header)
     }
 
-    /// Posición en el archivo de una dirección relativa a la imagen.
+    /// Position in the file of an address relative to the image.
     fn offset(&self, address: u32) -> Option<usize> {
         let header = self.header()?;
         let sections = header + 24 + self.u16(header + 20)? as usize;
@@ -46,7 +46,7 @@ impl Image<'_> {
     }
 }
 
-/// Está comprimido con UPX, que esconde casi todo lo que pide.
+/// It is compressed with UPX, which hides almost everything it asks for.
 pub fn is_packed(data: &[u8]) -> bool {
     let image = Image(data);
     let name = || {
@@ -57,7 +57,7 @@ pub fn is_packed(data: &[u8]) -> bool {
     name() == Some(b"UPX0")
 }
 
-/// Es un programa de Windows de 64 bits.
+/// It is a 64-bit Windows program.
 pub fn is_program(data: &[u8]) -> bool {
     const AMD64: u16 = 0x8664;
     let image = Image(data);
@@ -65,21 +65,22 @@ pub fn is_program(data: &[u8]) -> bool {
     machine == Some(AMD64)
 }
 
-/// Una DLL que pide el programa, y lo que este sistema no tiene de ella.
+/// A DLL the program asks for, and what this system lacks of it.
 pub struct Missing {
     pub library: String,
     /// Falta entera.
     pub absent: bool,
-    /// No la pide al arrancar, sino cuando va a usarla. Si entonces falta, suele cerrarse.
+    /// It does not ask for it on startup, but when it is about to use it. If it is missing then, it
+    /// usually closes.
     pub late: bool,
     pub symbols: Vec<String>,
 }
 
-/// Cómo es una de las tablas de DLL de un programa.
+/// What one of the DLL tables of a program is like.
 struct Imports {
-    /// Dónde dice la cabecera dónde está.
+    /// Where the header says where it is.
     entry: usize,
-    /// Lo que ocupa cada DLL, y dónde lleva su nombre y sus dos listas de funciones.
+    /// The size of each DLL entry, and where it has its name and its two lists of functions.
     size: usize,
     library: usize,
     names: usize,
@@ -104,8 +105,8 @@ const LATE: Imports = Imports {
     addresses: 12,
 };
 
-/// DLL y funciones que pide el programa y este sistema no tiene. `folder` es la
-/// carpeta de la app, que puede traer DLL propias.
+/// DLLs and functions that the program asks for and this system does not have. `folder` is the
+/// folder of the app, which may bring its own DLLs.
 pub fn missing(data: &[u8], folder: &str) -> Option<Vec<Missing>> {
     let image = Image(data);
     let mut missing = Vec::new();
@@ -132,7 +133,7 @@ fn check(image: &Image, folder: &str, imports: &Imports, missing: &mut Vec<Missi
         if system::exists(&alloc::format!("{folder}\\{library}")) {
             continue;
         }
-        // Si la DLL no está, puede que otra tenga sus funciones.
+        // If the DLL is missing, another one may have its functions.
         let module = system::library(library).or_else(|| {
             let mut known = STAND_INS.into_iter();
             let (_, other) = known.find(|(asked, _)| asked.eq_ignore_ascii_case(library))?;
@@ -146,7 +147,7 @@ fn check(image: &Image, folder: &str, imports: &Imports, missing: &mut Vec<Missi
             let symbol = match value {
                 0 => break,
                 value if value & BY_NUMBER != 0 => Symbol::Number(value as u16),
-                // Delante del nombre va una pista de dos bytes.
+                // The name is preceded by a two-byte hint.
                 value => Symbol::Name(image.text(image.offset(value as u32)? + 2)?),
             };
             if !module.is_some_and(|module| system::has_symbol(module, &symbol)) {

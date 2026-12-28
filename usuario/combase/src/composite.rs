@@ -1,5 +1,5 @@
-//! Nombres hechos de otros (`CreateGenericComposite`), y encontrar un objeto por su nombre
-//! escrito (`MkParseDisplayName`).
+//! Names made of others (`CreateGenericComposite`), and finding an object by its written name
+//! (`MkParseDisplayName`).
 
 use crate::moniker::{
     self, CreateBindCtx, CreateFileMoniker, GetRunningObjectTable, Kind, Name, not_done, text,
@@ -18,8 +18,8 @@ unsafe extern "system" {
     fn GetFileAttributesW(path: *const u16) -> u32;
 }
 
-/// Del primero al último, cada uno con su referencia. Siempre hay al menos dos, y ninguno
-/// es a su vez uno de estos.
+/// From first to last, each with its reference. There are always at least two, and none is in turn
+/// one of these.
 type Composite = Object<moniker::List>;
 
 static COMPOSITE: Table<23> = Table([
@@ -30,7 +30,7 @@ static COMPOSITE: Table<23> = Table([
     composite_is_dirty as *const (),
     not_done as *const (), // leerlo
     not_done as *const (), // guardarlo
-    not_done as *const (), // lo que ocuparía
+    not_done as *const (), // what it would take
     composite_bind as *const (),
     composite_storage as *const (),
     composite_reduce as *const (),
@@ -44,13 +44,13 @@ static COMPOSITE: Table<23> = Table([
     crate::relative::common as *const (),
     crate::relative::relative as *const (),
     composite_show as *const (),
-    not_done as *const (), // leerlo de un texto
+    not_done as *const (), // read it from a text
     composite_is_system as *const (),
 ]);
 
-/// Los nombres de los que está hecho uno, sin contar referencias.
+/// The names one is made of, without counting references.
 pub unsafe fn parts(name: &u64) -> &[u64] {
-    // SAFETY: lo garantiza quien llama: es un objeto.
+    // SAFETY: the caller guarantees it: it is an object.
     unsafe {
         match *(*name as *const *const ()) == (&raw const COMPOSITE).cast() {
             true => &Composite::at(*name).data.0,
@@ -59,16 +59,16 @@ pub unsafe fn parts(name: &u64) -> &[u64] {
     }
 }
 
-/// `MKSYS`: de qué clase es de las de Windows.
+/// `MKSYS`: which of the Windows classes it is.
 pub unsafe fn system_kind(name: u64) -> u32 {
     type IsSystem = unsafe extern "system" fn(u64, *mut u32) -> i32;
     let mut kind = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { method::<IsSystem>(name, 22)(name, &mut kind) };
     kind
 }
 
-/// Los junta. Uno que anula se lleva al que tenga delante.
+/// Joins them. One that cancels takes away the one in front of it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateGenericComposite(
     first: u64,
@@ -79,7 +79,7 @@ pub unsafe extern "system" fn CreateGenericComposite(
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut all: Vec<u64> = Vec::new();
         let given = [first, rest];
@@ -103,7 +103,7 @@ pub unsafe extern "system" fn CreateGenericComposite(
     S_OK
 }
 
-/// El de poner otro detrás, para todas las clases de aquí.
+/// The one for putting another behind, for all the classes here.
 pub unsafe extern "system" fn compose(
     this: u64,
     right: u64,
@@ -111,7 +111,7 @@ pub unsafe extern "system" fn compose(
     target: *mut u64,
 ) -> i32 {
     const NEEDS_GENERIC: i32 = 0x8004_01E2_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         if only_if_simple != 0 && right != 0 {
@@ -122,12 +122,12 @@ pub unsafe extern "system" fn compose(
 }
 
 unsafe extern "system" fn composite_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { query(this, id, target, &moniker::INTERFACES) }
 }
 
 unsafe extern "system" fn composite_class(_: u64, target: *mut Guid) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = interface(0x309).into() };
     S_OK
 }
@@ -136,9 +136,9 @@ extern "system" fn composite_is_dirty(_: u64) -> i32 {
     S_FALSE
 }
 
-/// Todos menos el último, y él, con una referencia más cada uno.
+/// All but the last, and the last, with one more reference each.
 unsafe fn split(this: u64) -> (u64, u64) {
-    // SAFETY: lo garantiza quien llama: hay al menos dos.
+    // SAFETY: the caller guarantees it: there are at least two.
     unsafe {
         let all = &Composite::at(this).data.0;
         let (last, left) = all.split_last().unwrap_unchecked();
@@ -156,7 +156,7 @@ unsafe fn split(this: u64) -> (u64, u64) {
 
 type Bind = unsafe extern "system" fn(u64, u64, u64, *const u8, *mut u64) -> i32;
 
-/// Lo encuentra el último, sabiendo lo que tiene a la izquierda.
+/// The last one finds it, knowing what it has on its left.
 unsafe fn bind_last(
     this: u64,
     context: u64,
@@ -165,7 +165,7 @@ unsafe fn bind_last(
     target: *mut u64,
     which: usize,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let (left, last) = split(this);
@@ -190,9 +190,9 @@ unsafe extern "system" fn composite_bind(
 ) -> i32 {
     type Find = unsafe extern "system" fn(u64, u64, *mut u64) -> i32;
     type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
-        // Puede estar en marcha con el nombre entero.
+        // It may be running under the whole name.
         let (mut table, mut object) = (0, 0);
         GetRunningObjectTable(0, &mut table);
         if before == 0 && method::<Find>(table, 6)(table, this, &mut object) == S_OK {
@@ -211,11 +211,11 @@ unsafe extern "system" fn composite_storage(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { bind_last(this, context, before, id, target, 9) }
 }
 
-/// Ya está lo más corto que se puede.
+/// It is already as short as it can be.
 unsafe extern "system" fn composite_reduce(
     this: u64,
     _context: u64,
@@ -224,7 +224,7 @@ unsafe extern "system" fn composite_reduce(
     target: *mut u64,
 ) -> i32 {
     const REDUCED_TO_SELF: i32 = 0x0004_01E2;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         add_reference(this);
         *target = this;
@@ -233,7 +233,7 @@ unsafe extern "system" fn composite_reduce(
 }
 
 unsafe extern "system" fn composite_parts(this: u64, forward: i32, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut all = Composite::at(this).data.0.clone();
         if forward == 0 {
@@ -249,7 +249,7 @@ unsafe extern "system" fn composite_is_equal(this: u64, other: u64) -> i32 {
     if other == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (own, others) = (&Composite::at(this).data.0, parts(&other));
         let mut pairs = own.iter().zip(others);
@@ -261,7 +261,7 @@ unsafe extern "system" fn composite_is_equal(this: u64, other: u64) -> i32 {
 
 unsafe extern "system" fn composite_hash(this: u64, target: *mut u32) -> i32 {
     type Hash = unsafe extern "system" fn(u64, *mut u32) -> i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut all = 0;
         for &part in &Composite::at(this).data.0 {
@@ -277,7 +277,7 @@ unsafe extern "system" fn composite_hash(this: u64, target: *mut u32) -> i32 {
 unsafe extern "system" fn composite_is_running(this: u64, _: u64, _: u64, _: u64) -> i32 {
     type Is = unsafe extern "system" fn(u64, u64) -> i32;
     let mut table = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         GetRunningObjectTable(0, &mut table);
         method::<Is>(table, 5)(table, this)
@@ -287,14 +287,14 @@ unsafe extern "system" fn composite_is_running(this: u64, _: u64, _: u64, _: u64
 unsafe extern "system" fn composite_changed(this: u64, _: u64, _: u64, target: *mut u64) -> i32 {
     type Changed = unsafe extern "system" fn(u64, u64, *mut u64) -> i32;
     let mut table = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         GetRunningObjectTable(0, &mut table);
         method::<Changed>(table, 8)(table, this, target)
     }
 }
 
-/// Los de todos, uno detrás de otro.
+/// Those of all of them, one after another.
 unsafe extern "system" fn composite_show(
     this: u64,
     context: u64,
@@ -302,7 +302,7 @@ unsafe extern "system" fn composite_show(
     target: *mut *mut u16,
 ) -> i32 {
     type Show = unsafe extern "system" fn(u64, u64, u64, *mut *mut u16) -> i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = core::ptr::null_mut();
         let mut all = Vec::new();
@@ -327,22 +327,22 @@ unsafe extern "system" fn composite_show(
 }
 
 unsafe extern "system" fn composite_is_system(_: u64, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 1 };
     S_OK
 }
 
-// --- Los demás ---
+// --- The others ---
 
-/// El de una clase, con el que se consigue su fábrica.
+/// That of a class, with which its factory is obtained.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateClassMoniker(id: *const Guid, target: *mut u64) -> i32 {
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
-        // `clsid:` y el identificador sin sus llaves.
+        // `clsid:` and the identifier without its braces.
         let written = crate::guid_text(&*id);
         let mut shown: Vec<u16> = "clsid:".encode_utf16().collect();
         shown.extend(&written[1..written.len() - 2]);
@@ -352,27 +352,27 @@ pub unsafe extern "system" fn CreateClassMoniker(id: *const Guid, target: *mut u
     S_OK
 }
 
-/// El que anula al que tenga delante.
+/// The one that cancels the one in front of it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateAntiMoniker(target: *mut u64) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = Name::create(Kind::Anti, "\\..".encode_utf16().collect()) };
     S_OK
 }
 
-/// Uno que es el propio objeto. Los programas los usan para pasarlo por donde se pide un
-/// nombre, y aquí no hay ningún sitio así.
+/// One that is the object itself. Programs use them to pass it through where a name is requested,
+/// and here there is no such place.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreatePointerMoniker(_object: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
 
-/// Se entienden una clase, `clsid:…`, y un archivo que exista.
+/// A class, `clsid:…`, and a file that exists are understood.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MkParseDisplayName(
     _context: u64,
@@ -385,7 +385,7 @@ pub unsafe extern "system" fn MkParseDisplayName(
     if shown.is_null() || eaten.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         (*eaten, *target) = (0, 0);
         let units = text(shown);
@@ -408,7 +408,7 @@ pub unsafe extern "system" fn MkParseDisplayName(
     }
 }
 
-/// El objeto de un nombre.
+/// The object of a name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BindMoniker(
     name: u64,
@@ -419,7 +419,7 @@ pub unsafe extern "system" fn BindMoniker(
     if name == 0 || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let mut context = 0;
@@ -433,8 +433,8 @@ pub unsafe extern "system" fn BindMoniker(
     }
 }
 
-/// Un objeto por su nombre escrito. Los de pedir permisos, como `Elevation:…`, no se
-/// entienden.
+/// An object by its written name. Those for requesting permissions, like `Elevation:…`, are not
+/// understood.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetObject(
     shown: *const u16,
@@ -445,7 +445,7 @@ pub unsafe extern "system" fn CoGetObject(
     if shown.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let (mut eaten, mut name) = (0, 0);

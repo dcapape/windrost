@@ -1,8 +1,8 @@
-//! Con qué programas se abre cada tipo de archivo: los que ofrece «Abrir con»
-//! (`IAssocHandler`), el que se usa siempre y lo que se contesta a `AssocQueryStringW`.
+//! Which programs open each type of file: those offered by "Open with" (`IAssocHandler`), the one
+//! that is always used and what is answered to `AssocQueryStringW`.
 //!
-//! Lo elige el usuario y se guarda en el registro, donde Windows. No hay lista de qué sabe
-//! abrir cada programa, así que se ofrecen todos los que tienen ventanas.
+//! The user chooses it and it is stored in the registry, where Windows does. There is no list of
+//! what each program can open, so all those with windows are offered.
 
 use crate::data::files_in;
 use crate::execute::{associated, class_command, launch, search};
@@ -19,10 +19,10 @@ use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 const QUOTE: u16 = b'"' as u16;
 const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001;
 const TEXT: u32 = 1;
-/// Los que se han elegido para ese tipo, del último al primero.
+/// Those that have been chosen for that type, from last to first.
 const CHOSEN: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\";
 const MOST_CHOSEN: usize = 8;
-/// Donde deja el gestor las órdenes de lo que instala.
+/// Where `gestor` leaves the commands of what it installs.
 const COMMANDS: &str = r"C:\Apps\bin\";
 
 #[link(name = "kernel32")]
@@ -55,13 +55,13 @@ lazy! { c"version.dll":
     fn VerQueryValueW(block: *const u8, path: *const u16, value: *mut *const u8, size: *mut u32) -> i32;
 }
 
-// --- El registro ---
+// --- The registry ---
 
 fn read(path: &[u16], name: &str) -> Option<Vec<u16>> {
     read_from(CURRENT_USER, path, name)
 }
 
-/// Un texto de una clase de archivos (`.txt`, `txtfile\DefaultIcon`…).
+/// A text of a class of files (`.txt`, `txtfile\DefaultIcon`…).
 pub fn class_value(class: &[u16], name: &str) -> Option<Vec<u16>> {
     const CLASSES: u64 = 0xFFFF_FFFF_8000_0000;
     read_from(CLASSES, class, name)
@@ -72,7 +72,7 @@ fn read_from(root: u64, path: &[u16], name: &str) -> Option<Vec<u16>> {
     let (path, name) = (terminated(path), terminated(&wide(name)));
     let mut text = alloc::vec![0; 1024];
     let mut size = size_of_val(&text[..]) as u32;
-    // SAFETY: los textos acaban en nulo y se dice cuánto cabe.
+    // SAFETY: the texts end in a null and the available room is stated.
     let status = unsafe {
         let (path, name, data) = (path.as_ptr(), name.as_ptr(), text.as_mut_ptr());
         RegGetValueW(root, path, name, TEXTS, null_mut(), data, &mut size)
@@ -85,7 +85,7 @@ fn read_from(root: u64, path: &[u16], name: &str) -> Option<Vec<u16>> {
 fn write(path: &[u16], name: &str, text: &[u16]) -> bool {
     let (path, name, text) = (terminated(path), terminated(&wide(name)), terminated(text));
     let size = size_of_val(&text[..]) as u32;
-    // SAFETY: los textos acaban en nulo y se dice cuánto miden.
+    // SAFETY: the texts end in a null and their size is given.
     unsafe {
         let (path, name, data) = (path.as_ptr(), name.as_ptr(), text.as_ptr().cast());
         RegSetKeyValueW(CURRENT_USER, path, name, TEXT, data, size) == 0
@@ -96,7 +96,7 @@ fn chosen_key(extension: &[u16]) -> Vec<u16> {
     [&wide(CHOSEN)[..], extension, &wide(r"\OpenWithList")].concat()
 }
 
-/// Cada uno tiene una letra, y `MRUList` las pone en orden.
+/// Each one has a letter, and `MRUList` puts them in order.
 fn letter(at: usize) -> alloc::string::String {
     char::from(b'a' + at as u8).into()
 }
@@ -125,7 +125,7 @@ fn remember(extension: &[u16], program: &[u16]) {
     write(&key, "MRUList", &order);
 }
 
-/// Que los archivos de ese tipo se abran siempre con ese programa.
+/// Makes files of that type always open with that program.
 fn make_default(extension: &[u16], program: &[u16]) -> bool {
     let Some((_, letters)) = extension.split_first().filter(|(_, rest)| !rest.is_empty()) else {
         return false;
@@ -137,14 +137,14 @@ fn make_default(extension: &[u16], program: &[u16]) -> bool {
     write(&command, "", &line) && write(&[&classes, extension].concat(), "", &class)
 }
 
-// --- Los programas ---
+// --- The programs ---
 
-/// El programa de verdad, si es uno de los lanzadores del gestor.
+/// The real program, if it is one of the launchers of `gestor`.
 fn real(path: Vec<u16>) -> Vec<u16> {
     launched(&path).unwrap_or(path)
 }
 
-/// El programa que abre una línea de órdenes.
+/// The program that a command line opens.
 fn program_of(line: &[u16]) -> Option<Vec<u16>> {
     let name = match line {
         [QUOTE, rest @ ..] => rest.split(|&c| c == QUOTE).next()?,
@@ -163,18 +163,18 @@ fn usual(extension: &[u16]) -> Option<Vec<u16>> {
     program_of(&associated(extension)?)
 }
 
-/// El bloc de notas que se usaría al escribir «notepad», sin pasar por esa orden.
+/// The notepad that would be used when typing "notepad", without going through that command.
 pub fn notepad() -> Option<Vec<u16>> {
     let known = ["notepad0", "notepad"].map(wide);
     known.iter().find_map(|name| search(None, name)).map(real)
 }
 
-/// Los que ha instalado el usuario y tienen ventanas.
+/// Those the user has installed and that have windows.
 fn installed() -> Vec<Vec<u16>> {
     const NOT_FOUND: u64 = u64::MAX;
     let (folder, mut found, mut programs) = (wide(COMMANDS), Found::new(), Vec::new());
     let pattern = terminated(&[&folder[..], &wide("*.exe")].concat());
-    // SAFETY: el texto acaba en nulo y la búsqueda se cierra al acabar.
+    // SAFETY: the text ends in a null and the search is closed at the end.
     unsafe {
         let search = FindFirstFileW(pattern.as_ptr(), &mut found);
         if search == NOT_FOUND {
@@ -192,8 +192,8 @@ fn installed() -> Vec<Vec<u16>> {
     programs
 }
 
-/// Los que se ofrecen para un tipo, sin repetir y con el de siempre delante. Los
-/// recomendados son ese y los que ya se han elegido alguna vez.
+/// Those offered for a type, without repeats and with the usual one first. The recommended ones are
+/// that one and those that have been chosen at some point.
 fn programs(extension: &[u16], only_recommended: bool) -> Vec<Vec<u16>> {
     let mut all: Vec<_> = usual(extension).into_iter().collect();
     all.extend(chosen(extension));
@@ -206,7 +206,7 @@ fn programs(extension: &[u16], only_recommended: bool) -> Vec<Vec<u16>> {
     let mut result: Vec<Vec<u16>> = Vec::new();
     for program in all {
         let is_new = !result.iter().any(|other| same(other, &program));
-        // Puede que ya no esté instalado.
+        // It may no longer be installed.
         if is_new && paths::exists(&program) {
             result.push(program);
         }
@@ -214,7 +214,7 @@ fn programs(extension: &[u16], only_recommended: bool) -> Vec<Vec<u16>> {
     result
 }
 
-/// Cómo se llama un programa: lo que dice él mismo o, si no dice nada, su archivo.
+/// The name of a program: what it says itself or, if it says nothing, its file.
 fn shown_name(program: &[u16]) -> Vec<u16> {
     described(program).unwrap_or_else(|| {
         let name = &program[paths::name_start(program)..];
@@ -225,7 +225,7 @@ fn shown_name(program: &[u16]) -> Vec<u16> {
 fn described(program: &[u16]) -> Option<Vec<u16>> {
     let path = terminated(program);
     let (mut value, mut size) = (null(), 0);
-    // SAFETY: los textos acaban en nulo, y lo que se encuentra está dentro de `block`.
+    // SAFETY: the texts end in a null, and what is found is inside `block`.
     unsafe {
         let length = GetFileVersionInfoSizeW(path.as_ptr(), null_mut());
         let mut block = alloc::vec![0; length as usize];
@@ -250,8 +250,8 @@ fn described(program: &[u16]) -> Option<Vec<u16>> {
     }
 }
 
-/// Lo abre y lo recuerda para la próxima vez. También lo usa el cuadro de elegir programa,
-/// que está en `comdlg32`. Sin `open`, solo lo deja puesto para siempre.
+/// Opens it and remembers it for the next time. It is also used by the dialog for choosing a
+/// program, which is in `comdlg32`. Without `open`, it only sets it for good.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OpenWithProgram(
     program: *const u16,
@@ -438,7 +438,7 @@ unsafe extern "system" fn list_next(
     }
 }
 
-/// Los programas con los que se puede abrir un tipo de archivo.
+/// The programs a type of file can be opened with.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHAssocEnumHandlers(
     extension: *const u16,
@@ -464,7 +464,7 @@ pub unsafe extern "system" fn SHAssocEnumHandlers(
 
 // --- Preguntas ---
 
-/// La clase de una extensión, o la que se da.
+/// The class of an extension, or the one given.
 pub fn class_of(name: &[u16]) -> Vec<u16> {
     match name.first() {
         Some(&c) if c == b'.' as u16 => class_value(name, "").unwrap_or(name.to_vec()),
@@ -472,7 +472,7 @@ pub fn class_of(name: &[u16]) -> Vec<u16> {
     }
 }
 
-/// De un tipo de archivo o de una clase, con qué se abre y lo que diga de él el registro.
+/// For a type of file or a class, what it is opened with and what the registry says about it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocQueryStringW(
     flags: u32,
@@ -503,7 +503,7 @@ pub unsafe extern "system" fn AssocQueryStringW(
     let class = class_of(name);
     let inside = |more: &str| [&class[..], &wide(more)].concat();
     let line = match name.first() {
-        // Imprimir, editar… solo si la clase dice cómo.
+        // Print, edit… only if the class says how.
         _ if !(verb.is_empty() || same(verb, &wide("open"))) => class_value(
             &[&inside(r"\shell\")[..], verb, &wide(r"\command")].concat(),
             "",

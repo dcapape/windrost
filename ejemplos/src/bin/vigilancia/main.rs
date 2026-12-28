@@ -1,9 +1,8 @@
-//! Lo que hace falta para vigilar y manejar otros programas, como un administrador de
-//! tareas: pararlos, darles prioridad, volcar su memoria, y saber sus conexiones y lo que
-//! trabaja el disco. También los temporizadores y las teclas fingidas.
+//! What it takes to watch and control other programs, like a task manager: stopping them, giving
+//! them priority, dumping their memory, and knowing their connections and how hard the disk works.
+//! Also timers and simulated keys.
 //!
-//! No está entre los que se pasan también en Windows: las teclas irían a parar a lo que
-//! hubiera abierto.
+//! It is not among those also run on Windows: the keys would end up in whatever was open.
 
 mod dump;
 mod launch;
@@ -57,11 +56,11 @@ fn finish(mut child: Child) {
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
-        Some("trabaja") => loop {
+        Some("work") => loop {
             std::hint::spin_loop();
         },
-        Some("espera") => {
-            // No debe estar tal cual en el ejecutable.
+        Some("wait") => {
+            // It must not be in the executable as is.
             let secret: String = dump::SECRET.chars().rev().collect();
             sleep(60_000);
             println!("{secret}");

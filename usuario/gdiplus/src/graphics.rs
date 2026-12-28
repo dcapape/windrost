@@ -1,4 +1,4 @@
-//! Donde se dibuja: un mapa de bits o un contexto de GDI, con su vista, su recorte y sus modos.
+//! Where things are drawn: a bitmap or a GDI context, with its view, its clip and its modes.
 
 use crate::bitmap::Image;
 use crate::brush::{Brush, Pen};
@@ -19,11 +19,11 @@ enum Target {
     Context(u64),
 }
 
-/// Lo que guarda `GdipSaveGraphics`.
+/// What `GdipSaveGraphics` saves.
 #[derive(Clone)]
 pub struct State {
     world: Matrix,
-    /// En píxeles.
+    /// In pixels.
     pub clip: Region,
     smoothing: i32,
     pub hint: i32,
@@ -40,16 +40,16 @@ pub struct Graphics {
     pub state: State,
     saved: Vec<State>,
     pub density: f32,
-    /// Donde se dibuja lo que va a un contexto, antes de pasarlo.
+    /// Where what goes to a context is drawn, before passing it on.
     canvas: Option<Canvas>,
-    /// El contexto que se ha dado al programa con `GdipGetDC`. Mientras lo tenga, no se puede
-    /// dibujar.
+    /// The context given to the program with `GdipGetDC`. While the program has it, drawing is not
+    /// possible.
     lent: Option<Lent>,
 }
 
 enum Lent {
     Same,
-    /// Una copia de la imagen, y los colores que tenía al darla.
+    /// A copy of the image, and the colors it had when it was given.
     Copy(Canvas, Vec<u32>),
 }
 
@@ -76,7 +76,7 @@ impl Graphics {
         }
     }
 
-    /// De las coordenadas del programa a píxeles.
+    /// From program coordinates to pixels.
     pub fn view(&self) -> Matrix {
         let State {
             world, unit, scale, ..
@@ -88,8 +88,8 @@ impl Graphics {
         }
     }
 
-    /// Lo que hay que sumar para que el centro del píxel (0, 0) esté en su sitio: por
-    /// defecto, en la coordenada cero; si no, en 0,5.
+    /// What has to be added for the center of pixel (0, 0) to be in its place: by default, at
+    /// coordinate zero; otherwise, at 0.5.
     pub fn half(&self) -> f32 {
         const HIGH_QUALITY: i32 = 2;
         const HALF: i32 = 4;
@@ -103,12 +103,12 @@ impl Graphics {
         matches!(self.state.smoothing, 2 | 4 | 5)
     }
 
-    /// Los píxeles que se pueden tocar.
+    /// The pixels that can be touched.
     fn limits(&self) -> Area {
         let all = match self.target {
-            // SAFETY: el programa no borra la imagen mientras dibuja en ella.
+            // SAFETY: the program does not delete the image while it draws on it.
             Target::Image(image) => unsafe { &*image }.area(),
-            // SAFETY: ni el contexto.
+            // SAFETY: nor the context.
             Target::Context(context) => unsafe { gdi::limits(context) },
         };
         match self.state.clip.is_everything() {
@@ -117,7 +117,7 @@ impl Graphics {
         }
     }
 
-    /// Dibuja en esos píxeles. Los de un contexto se copian, se cambian y se devuelven.
+    /// Draws on those pixels. Those of a context are copied, changed and returned.
     pub fn draw(&mut self, area: Area, paint: impl FnOnce(&Surface, &State, Area)) -> Result {
         if self.lent.is_some() {
             return Err(Failure::Busy);
@@ -128,7 +128,7 @@ impl Graphics {
         }
         match self.target {
             Target::Image(image) => {
-                // SAFETY: es la de este dibujo, y `area` cabe en ella.
+                // SAFETY: it is the one of this drawing, and `area` fits in it.
                 let surface = unsafe { &*image }.surface();
                 paint(&surface, &self.state, area);
             }
@@ -137,13 +137,13 @@ impl Graphics {
                 let canvas = match self.canvas.take() {
                     Some(canvas) if canvas.width >= width && canvas.height >= height => canvas,
                     old => {
-                        // Se redondea para no hacer otro por un píxel más.
+                        // It is rounded so as not to make another one for one more pixel.
                         let (wide, high) = old.map_or((0, 0), |old| (old.width, old.height));
                         let side = |new: i32, old: i32| (new.max(old) + 63) & !63;
                         Canvas::new(side(width, wide), side(height, high))?
                     }
                 };
-                // SAFETY: los contextos valen, y `area` cabe en el lienzo.
+                // SAFETY: the contexts are valid, and `area` fits in the canvas.
                 unsafe {
                     canvas.take(context, &area);
                     let surface = Surface {
@@ -162,7 +162,7 @@ impl Graphics {
         Ok(())
     }
 
-    /// Rellena polígonos que ya están en píxeles.
+    /// Fills polygons that are already in pixels.
     fn fill(
         &mut self,
         polygons: &[Vec<Point>],
@@ -174,7 +174,7 @@ impl Graphics {
             cover(polygons, mode == WINDING, is_smooth, &area, |y, mask| {
                 state.clip.clip(y, area.left, mask);
                 let color = |x: usize| brush.color(area.left + x as i32, y);
-                // SAFETY: la fila está dentro de `area`.
+                // SAFETY: the row is inside `area`.
                 unsafe { surface.paint(area.left, y, mask, state.mode, color) };
             });
         })
@@ -186,13 +186,13 @@ impl Graphics {
         self.fill(&path.polygons(&view), path.mode, self.is_smooth(), brush)
     }
 
-    /// Traza un camino con una pluma.
+    /// Strokes a path with a pen.
     pub fn stroke(&mut self, path: &Path, pen: &Pen) -> Result {
         let view = self.view();
         if pen.unit == 0 {
             return self.stroke_in(path, pen, pen.width, view);
         }
-        // El ancho no cambia con la escala del dibujo.
+        // The width does not change with the scale of the drawing.
         let mut placed = path.clone();
         placed.transform(&view);
         let width = pen.width * pixels(pen.unit, self.density);
@@ -203,7 +203,7 @@ impl Graphics {
         let scale = view.scale();
         let is_smooth = self.is_smooth();
         let is_thin = width * scale <= 1.0;
-        // Menos de un píxel no se ve: GDI+ traza siempre al menos uno.
+        // Less than one pixel is not visible: GDI+ always strokes at least one.
         let width = match is_thin && scale > 0.0 {
             true => 1.0 / scale,
             false => width,
@@ -222,7 +222,7 @@ impl Graphics {
         if is_thin && !is_smooth {
             let figures = from_segments(&line).flatten(&view, 0.25);
             let mut dots = Vec::new();
-            // De cada trazo no se ve el último píxel; si no, taparía el hueco.
+            // The last pixel of each dash is not shown; otherwise, it would cover the gap.
             let is_dashed = !pen.dashes().is_empty();
             for figure in figures {
                 let count = figure.points.len();
@@ -270,7 +270,7 @@ impl Graphics {
     }
 }
 
-/// Las rayas y los huecos van por parejas: una lista impar se repite.
+/// Dashes and gaps go in pairs: an odd list is repeated.
 fn even(mut dashes: Vec<f32>) -> Vec<f32> {
     if dashes.len() % 2 != 0 {
         dashes.extend_from_within(..);
@@ -278,7 +278,7 @@ fn even(mut dashes: Vec<f32>) -> Vec<f32> {
     dashes
 }
 
-/// Cuántos píxeles mide una unidad.
+/// How many pixels a unit measures.
 pub fn pixels(unit: i32, density: f32) -> f32 {
     match unit {
         3 => density / 72.0,
@@ -323,8 +323,8 @@ fn from_segments(path: &tiny_skia_path::Path) -> Path {
     result
 }
 
-/// Los píxeles de una línea de un píxel de ancho, como cuadrados. Tienen los dos extremos, salvo
-/// el último si es `is_open`.
+/// The pixels of a one-pixel-wide line, as squares. They include both ends, except the last one if
+/// it is `is_open`.
 fn thin_line(from: Point, to: Point, is_open: bool, dots: &mut Vec<Vec<Point>>) {
     let mut square = |left: i32, top: i32, right: i32, bottom: i32| {
         let [left, top, right, bottom] = [left, top, right, bottom].map(|edge| edge as f32);
@@ -335,16 +335,16 @@ fn thin_line(from: Point, to: Point, is_open: bool, dots: &mut Vec<Vec<Point>>) 
             Point::new(left, bottom),
         ]);
     };
-    /// Más allá no hay ningún mapa de bits.
+    /// There is no bitmap beyond this.
     const FAR: f32 = 32_768.0;
-    // En la mitad exacta gana el píxel menor.
+    // At the exact half, the lower pixel wins.
     let place = |value: f32| libm::ceilf(value.clamp(-FAR, FAR) - 0.5) as i32;
-    // Entre los extremos, el que esté del lado por donde se empieza: arriba o a la izquierda.
+    // Between the ends, the one on the side it starts from: top or left.
     let between = |value: f32, is_falling: bool| match is_falling {
         true => libm::floorf(value.clamp(-FAR, FAR) + 0.5) as i32,
         false => place(value),
     };
-    // Los píxeles de un extremo al otro.
+    // The pixels from one end to the other.
     let steps = |from: i32, to: i32| {
         let end = is_open as i32;
         match from <= to {
@@ -354,7 +354,7 @@ fn thin_line(from: Point, to: Point, is_open: bool, dots: &mut Vec<Vec<Point>>) 
     };
     let (x1, y1, x2, y2) = (place(from.x), place(from.y), place(to.x), place(to.y));
     if x1 == x2 && y1 == y2 {
-        // Un punto se ve aunque empiece y acabe en el mismo píxel.
+        // A point is visible even if it starts and ends in the same pixel.
         square(x1, y1, x1 + 1, y1 + 1);
         return;
     }
@@ -384,8 +384,8 @@ fn thin_line(from: Point, to: Point, is_open: bool, dots: &mut Vec<Vec<Point>>) 
     }
 }
 
-/// La misma línea suavizada. Su ancho se mide a lo alto o a lo ancho, no de través, así que en
-/// diagonal sale más fina; y sobresale un poco por los extremos.
+/// The same line, antialiased. Its width is measured vertically or horizontally, not across, so it
+/// comes out thinner on diagonals; and it sticks out a little at the ends.
 fn thin_smooth_line([from, to]: [Point; 2]) -> Vec<Point> {
     const HALF: f32 = 0.5;
     const BEYOND: f32 = 0.25;
@@ -450,7 +450,7 @@ unsafe fn whole(points: *const WholePoint, count: i32) -> Result<Vec<Point>> {
         .collect())
 }
 
-/// Una propiedad que se guarda y se lee tal cual.
+/// A property that is stored and read as is.
 macro_rules! modes {
     ($($set:ident $get:ident $field:ident: $kind:ty;)*) => { api! { $(
         fn $set(graphics: *mut Graphics, value: $kind) {
@@ -513,7 +513,7 @@ api! {
     }
 
     fn GdipSetPageUnit(graphics: *mut Graphics, unit: i32) {
-        // `UnitWorld` no vale aquí.
+        // `UnitWorld` is not valid here.
         if !(1..=6).contains(&unit) {
             return Err(Failure::InvalidParameter);
         }
@@ -525,7 +525,7 @@ api! {
     }
 
     fn GdipSetInterpolationMode(graphics: *mut Graphics, mode: i32) {
-        // Los tres primeros son nombres de otros.
+        // The first three are names for others.
         at(graphics)?.state.interpolation = match mode {
             0 | 1 => 3,
             2 => 7,
@@ -573,7 +573,7 @@ api! {
         put(target, graphics.saved.len() as u32)?;
     }
 
-    /// Vuelve a como estaba al guardar, y olvida lo que se haya guardado después.
+    /// Goes back to how it was when saved, and forgets whatever was saved afterwards.
     fn GdipRestoreGraphics(graphics: *mut Graphics, saved: u32) {
         let graphics = at(graphics)?;
         let index = (saved as usize).wrapping_sub(1);
@@ -591,7 +591,7 @@ api! {
             for y in area.top..area.bottom {
                 mask.fill(255);
                 state.clip.clip(y, area.left, &mut mask);
-                // SAFETY: la fila está dentro de `area`.
+                // SAFETY: the row is inside `area`.
                 unsafe { surface.paint(area.left, y, &mask, surface::COPY, |_| color) };
             }
         })?;
@@ -619,8 +619,8 @@ api! {
         graphics.lent = Some(lent);
     }
 
-    /// Lo que GDI haya cambiado en la copia pasa a la imagen. GDI no sabe de opacidad, así que
-    /// lo que toca queda opaco.
+    /// What GDI has changed in the copy goes to the image. GDI knows nothing about opacity, so what
+    /// it touches becomes opaque.
     fn GdipReleaseDC(graphics: *mut Graphics, _context: u64) {
         let graphics = at(graphics)?;
         let lent = graphics.lent.take().ok_or(Failure::InvalidParameter)?;

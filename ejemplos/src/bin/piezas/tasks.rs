@@ -1,10 +1,10 @@
-//! Cuadros de tareas con barra de progreso, detalles que se pliegan y dos páginas.
+//! Task dialogs with a progress bar, details that collapse and two pages.
 
 use crate::*;
 
 type Callback = unsafe extern "system" fn(Handle, u32, u64, u64, u64) -> i32;
 
-/// `TASKDIALOGCONFIG`, que va sin huecos.
+/// `TASKDIALOGCONFIG`, which has no padding.
 #[repr(C, packed)]
 struct Config {
     size: u32,
@@ -114,7 +114,7 @@ unsafe extern "system" fn told(window: Handle, what: u32, w: u64, _: u64, page: 
             println!("página {page}");
         }
         BUTTON if w == ID_RETRY && page == 0 => {
-            // En vez de cerrarse, un error y otra página.
+            // Instead of closing, an error and another page.
             dialog.send(SET_STATE, 2, 0);
             let content = wide("El disco se ha llenado a medias. Se vuelve a empezar.");
             dialog.send(SET_TEXT, 0, content.as_ptr() as u64);
@@ -141,8 +141,8 @@ pub fn run() {
     first.footer_icon = INFORMATION;
     let mut button = 0;
     let none = std::ptr::null_mut();
-    // SAFETY: todo lo que lleva el cuadro vive hasta el final.
+    // SAFETY: everything the dialog carries lives until the end.
     let result = unsafe { TaskDialogIndirect(&first, &mut button, none, none) };
     println!("cuadro cerrado: {result:#x} {button}");
-    finish();
+    finish("tareas");
 }

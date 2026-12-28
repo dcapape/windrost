@@ -1,10 +1,10 @@
-//! Lo justo para usar objetos COM: guardarlos y llamar a sus funciones por su número.
+//! Just enough to use COM objects: storing them and calling their functions by number.
 
 use super::Result;
 use std::ffi::c_void;
 use std::ptr;
 
-/// Llama a la función número `index` de un objeto, con el tipo de cada parámetro.
+/// Calls function number `index` of an object, with the type of each parameter.
 macro_rules! call {
     ($object:expr, $index:expr, ($($value:expr => $kind:ty),* $(,)?) $(-> $result:ty)?) => {{
         let object: &$crate::com::Object = &$object;
@@ -17,11 +17,11 @@ macro_rules! call {
 }
 pub(crate) use call;
 
-/// Un objeto, que se suelta solo.
+/// An object, which releases itself.
 pub struct Object(*mut c_void);
 
 impl Object {
-    /// Lo que devuelve una función que crea objetos: un resultado y un puntero.
+    /// What a function that creates objects returns: a result and a pointer.
     pub unsafe fn create(what: &str, create: impl FnOnce(*mut *mut c_void) -> i32) -> Result<Self> {
         let mut object = ptr::null_mut();
         check(what, create(&mut object))?;
@@ -35,7 +35,7 @@ impl Object {
         self.0
     }
 
-    /// La dirección de una de sus funciones.
+    /// The address of one of its functions.
     pub unsafe fn method(&self, index: usize) -> *const c_void {
         unsafe { *(*self.0.cast::<*const *const c_void>()).add(index) }
     }
@@ -43,7 +43,7 @@ impl Object {
 
 impl Drop for Object {
     fn drop(&mut self) {
-        // SAFETY: la tercera función de todos los objetos es `Release`.
+        // SAFETY: the third function of every object is `Release`.
         unsafe { call!(self, 2, () -> u32) };
     }
 }

@@ -1,4 +1,4 @@
-//! Los certificados: `CERT_CONTEXT` y lo que señala.
+//! Certificates: `CERT_CONTEXT` and what it points to.
 
 use crate::der::{self, Reader};
 use crate::layout::{Layout, give};
@@ -13,7 +13,7 @@ use core::ptr;
 use core::slice;
 use rustls::pki_types::CertificateDer;
 
-/// El único tipo de certificado que hay.
+/// The only type of certificate there is.
 pub const X509: u32 = 1;
 
 /// `CRYPT_ALGORITHM_IDENTIFIER`.
@@ -38,7 +38,7 @@ pub struct Extension {
     pub value: Blob,
 }
 
-/// `CERT_INFO`. Las fechas son `FILETIME`, que solo pide alineación de 4.
+/// `CERT_INFO`. The dates are `FILETIME`, which only requires an alignment of 4.
 #[repr(C)]
 pub struct Info {
     pub version: u32,
@@ -58,19 +58,19 @@ pub struct Info {
 
 const _: () = assert!(size_of::<Info>() == 208 && size_of::<Extension>() == 32);
 
-/// Un certificado ya troceado, que pueden compartir varios contextos. `info` señala a
-/// los demás campos, que no se mueven ni cambian.
+/// An already parsed certificate, which several contexts can share. `info` points to the other
+/// fields, which do not move or change.
 pub struct Data {
     der: Box<[u8]>,
     info: Info,
     _serial: Vec<u8>,
     _texts: Vec<String>,
     extensions: Vec<Extension>,
-    /// Lo que añade el programa. Lo ven todos los que comparten el certificado.
+    /// What the program adds. Everyone sharing the certificate sees it.
     pub properties: Properties,
 }
 
-// SAFETY: los punteros señalan a memoria suya, que nadie cambia.
+// SAFETY: the pointers point to its own memory, which nobody changes.
 unsafe impl Send for Data {}
 unsafe impl Sync for Data {}
 
@@ -83,7 +83,7 @@ fn algorithm(content: &[u8], texts: &mut Vec<String>) -> Option<Algorithm> {
     })
 }
 
-/// Guarda el texto de un identificador y dice dónde queda.
+/// Stores the text of an identifier and says where it ends up.
 fn keep(texts: &mut Vec<String>, oid: &[u8]) -> Option<*const u8> {
     texts.push(der::oid_to_text(oid)?);
     texts.last().map(|text| text.as_ptr())
@@ -103,7 +103,7 @@ fn file_time(units: i64) -> [u32; 2] {
 
 impl Data {
     pub fn parse(der: &[u8]) -> Option<Arc<Self>> {
-        // Puede haber algo detrás, que no forma parte del certificado.
+        // There may be something after it, which is not part of the certificate.
         let der: Box<[u8]> = Reader(der).expect(der::SEQUENCE)?.whole.into();
         let mut texts = Vec::new();
         let mut outer = Reader(Reader(&der).next()?.content);
@@ -118,7 +118,7 @@ impl Data {
                 .last()?,
             None => 0,
         };
-        // En Windows los números van del byte menos importante al más importante.
+        // In Windows numbers go from the least significant byte to the most significant.
         let mut serial = body.expect(der::INTEGER)?.content.to_vec();
         serial.reverse();
         body.expect(der::SEQUENCE)?;
@@ -181,7 +181,7 @@ impl Data {
     }
 
     fn field(&self, blob: Blob) -> &[u8] {
-        // SAFETY: los de `info` señalan a otros campos de `self`.
+        // SAFETY: those of `info` point to other fields of `self`.
         unsafe { slice::from_raw_parts(blob.data, blob.size as usize) }
     }
 
@@ -190,7 +190,7 @@ impl Data {
         (high as i64) << 32 | low as i64
     }
 
-    /// El emisor es él mismo, o eso dice: falta comprobar la firma.
+    /// The issuer is itself, or so it says: the signature is still to be checked.
     pub fn is_self_issued(&self) -> bool {
         self.field(self.info.issuer) == self.field(self.info.subject)
     }
@@ -203,10 +203,10 @@ impl Data {
         self.field(self.info.subject)
     }
 
-    /// El contenido de una extensión, por su identificador.
+    /// The contents of an extension, by its identifier.
     pub fn extension(&self, id: &str) -> Option<&[u8]> {
         let same = |extension: &&Extension| {
-            // SAFETY: es uno de los textos de `_texts`, que acaban en nulo.
+            // SAFETY: it is one of the texts of `_texts`, which end in a null.
             let own = unsafe { crate::ansi(extension.id) };
             own == id.as_bytes()
         };
@@ -218,9 +218,9 @@ impl Data {
         hash::of(algorithm, &[&self.der])
     }
 
-    /// Si el emisor y el número de serie son los de una `CERT_INFO` del programa.
+    /// Whether the issuer and the serial number are those of a `CERT_INFO` of the program.
     pub unsafe fn is_described_by(&self, info: *const Info) -> bool {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             let read = |blob: Blob| slice::from_raw_parts(blob.data, blob.size as usize);
             read((*info).issuer) == self.issuer()
@@ -228,7 +228,8 @@ impl Data {
         }
     }
 
-    /// Si es el de ese emisor con ese número, ya del byte menos importante al más.
+    /// Whether it is the one from that issuer with that number, already from the least significant
+    /// byte to the most.
     pub fn is_of(&self, issuer: &[u8], serial: &[u8]) -> bool {
         self.issuer() == issuer && self.field(self.info.serial) == serial
     }
@@ -237,7 +238,7 @@ impl Data {
         &self.info
     }
 
-    /// Un emisor no repite números de serie.
+    /// An issuer does not repeat serial numbers.
     pub fn is_same(&self, other: &Self) -> bool {
         let key = |data: &Self| (data.info.issuer, data.info.serial);
         let ((issuer, serial), (other_issuer, other_serial)) = (key(self), key(other));
@@ -246,14 +247,14 @@ impl Data {
     }
 }
 
-/// Una `CERT_INFO` en la que solo se sabe de qué certificado se habla.
+/// A `CERT_INFO` in which only which certificate it refers to is known.
 pub fn put_identity(layout: &mut Layout, issuer: &[u8], serial: &[u8]) {
     let at = layout.reserve(size_of::<Info>());
     layout.blob(at + core::mem::offset_of!(Info, serial), serial);
     layout.blob(at + core::mem::offset_of!(Info, issuer), issuer);
 }
 
-/// `CERT_CONTEXT`, y detrás lo que es solo de esta DLL.
+/// `CERT_CONTEXT`, and after it what belongs only to this DLL.
 #[repr(C)]
 pub struct Certificate {
     encoding: u32,
@@ -262,13 +263,13 @@ pub struct Certificate {
     info: *const Info,
     store_handle: *const Store,
     pub data: Arc<Data>,
-    /// El almacén en el que está, que no desaparece mientras quede uno de estos.
+    /// The store it is in, which does not go away while one of these remains.
     pub store: Option<Arc<Store>>,
-    /// Su número en él.
+    /// Its number in it.
     pub index: usize,
 }
 
-// SAFETY: como en `Data`.
+// SAFETY: as in `Data`.
 unsafe impl Send for Certificate {}
 unsafe impl Sync for Certificate {}
 
@@ -291,16 +292,16 @@ impl Certificate {
     }
 }
 
-/// Lee el certificado que da el programa.
+/// Reads the certificate given by the program.
 pub unsafe fn parse(encoding: u32, der: *const u8, size: u32) -> Result<Arc<Data>> {
-    // En los 16 bits altos va el formato de los mensajes, que aquí no importa.
+    // The high 16 bits hold the format of the messages, which does not matter here.
     if encoding & 0xFFFF != X509 {
         return Err(error::FILE_NOT_FOUND);
     }
     if der.is_null() {
         return Err(error::BAD_TAG);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let der = unsafe { slice::from_raw_parts(der, size as usize) };
     Data::parse(der).ok_or(error::BAD_TAG)
 }
@@ -311,7 +312,7 @@ pub unsafe extern "system" fn CertCreateCertificateContext(
     der: *const u8,
     size: u32,
 ) -> *const Certificate {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { parse(encoding, der, size) } {
         Ok(data) => Arc::into_raw(Certificate::new(data, None)),
         Err(error) => {
@@ -325,18 +326,18 @@ pub unsafe extern "system" fn CertCreateCertificateContext(
 pub unsafe extern "system" fn CertDuplicateCertificateContext(
     certificate: *const Certificate,
 ) -> *const Certificate {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { duplicate(certificate) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertFreeCertificateContext(certificate: *const Certificate) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { release(certificate) };
     1
 }
 
-/// Las que se calculan a partir del propio certificado.
+/// Those calculated from the certificate itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetCertificateContextProperty(
     certificate: *const Certificate,
@@ -348,13 +349,13 @@ pub unsafe extern "system" fn CertGetCertificateContextProperty(
     const MD5: u32 = 4;
     const KEY_ID: u32 = 20;
     const SHA256: u32 = 107;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(certificate) = (unsafe { certificate.as_ref() }) else {
         return finish(Err(error::INVALID_ARGUMENT));
     };
     let data = &certificate.data;
     if let Some(layout) = data.properties.get(property) {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         return unsafe { layout.give(target, size) };
     }
     let value = match property {
@@ -371,6 +372,6 @@ pub unsafe extern "system" fn CertGetCertificateContextProperty(
         }
         _ => return finish(Err(error::NOT_FOUND)),
     };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     finish(unsafe { give(&value, target, size) })
 }

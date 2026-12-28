@@ -1,5 +1,5 @@
-//! `PROPVARIANT`: un valor con su tipo, como `VARIANT`, pero también con listas sencillas,
-//! bloques de bytes y textos corrientes.
+//! `PROPVARIANT`: a value with its type, like `VARIANT`, but also with simple lists, blocks of
+//! bytes and ordinary texts.
 
 use crate::lazy::lazy;
 use crate::medium::new_block;
@@ -38,7 +38,7 @@ lazy! { c"oleaut32.dll":
     fn VariantCopy(target: *mut u8, source: *const u8) -> i32;
 }
 
-/// Lo que ocupa un elemento de una lista, o el valor suelto en el octavo byte.
+/// What an element of a list takes up, or the single value in the eighth byte.
 fn size_of_kind(kind: u16) -> Option<usize> {
     Some(match kind {
         0 | 1 => 0,
@@ -76,7 +76,7 @@ unsafe fn text_size<T: Copy + Default + PartialEq>(text: *const T) -> usize {
     (length + 1) * size_of::<T>()
 }
 
-/// Copia lo que tenga un valor que ya está copiado tal cual.
+/// Copies whatever is held by a value that has already been copied as is.
 unsafe fn own(kind: u16, value: *mut u8) -> Result<(), i32> {
     unsafe {
         let pointer = value.cast::<*mut u8>();
@@ -96,12 +96,12 @@ unsafe fn own(kind: u16, value: *mut u8) -> Result<(), i32> {
             {
                 add_reference(*pointer as u64);
             }
-            // Cuántos bytes son y dónde están.
+            // How many bytes there are and where they are.
             BLOB | BLOB_OBJECT => {
                 let size = value.cast::<u32>().read() as usize;
                 *pointer.add(1) = copy_bytes(*pointer.add(1), size)?;
             }
-            // Igual, pero contando los cuatro del formato, y con un puntero más.
+            // The same, but counting the four of the format, and with one more pointer.
             CLIPBOARD => {
                 let size = value.cast::<u32>().read().saturating_sub(4) as usize;
                 *pointer.add(1) = copy_bytes(*pointer.add(1), size)?;
@@ -155,7 +155,7 @@ pub unsafe extern "system" fn PropVariantCopy(target: *mut u8, source: *const u8
         } else if kind & VECTOR == 0 {
             match kind {
                 VARIANT => Err(BAD_KIND),
-                // Un identificador suelto va aparte.
+                // A single identifier goes separately.
                 CLASS => copy_bytes(value.cast::<*const u8>().read(), 16)
                     .map(|class| value.cast::<*mut u8>().write(class)),
                 BLOB | BLOB_OBJECT => own(kind, value),
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn FreePropVariantArray(count: u32, variants: *mut u8
     S_OK
 }
 
-/// Copia lo que se pone en el portapapeles, según de qué sea.
+/// Copies what is put in the clipboard, according to what it is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OleDuplicateData(source: u64, format: u16, _flags: u32) -> u64 {
     const BITMAP: u16 = 2;
@@ -267,9 +267,9 @@ pub unsafe extern "system" fn OleDuplicateData(source: u64, format: u16, _flags:
     unsafe {
         match format {
             BITMAP => CopyImage(source, 0, 0, 0, DEFAULT_SIZE),
-            // `gdi32` no tiene ni metarchivos ni paletas que copiar.
+            // `gdi32` has neither metafiles nor palettes to copy.
             METAFILE | PALETTE | ENHANCED_METAFILE => 0,
-            // Uno vacío también se copia.
+            // An empty one is also copied.
             _ => match crate::medium::copy_block(source) {
                 0 => new_block(&[]),
                 copy => copy,

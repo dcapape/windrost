@@ -1,4 +1,4 @@
-//! Las funciones con las que se abre una dirección y se lee lo que manda.
+//! The functions that open an address and read what it sends.
 
 use super::exchange::{self, Exchange, flag};
 use super::handles::{self, Kind, Request, Server, Thing};
@@ -14,7 +14,7 @@ pub unsafe fn text(text: *const u16) -> String {
     String::from_utf16_lossy(unsafe { units(text) })
 }
 
-/// Con longitud -1 llega hasta el nulo.
+/// With length -1 it goes up to the null.
 pub unsafe fn counted(text: *const u16, length: u32) -> String {
     match length {
         _ if text.is_null() => String::new(),
@@ -27,7 +27,7 @@ pub fn open(agent: String, access: u32, flags: u32) -> Result<u64> {
     const ASYNC: u32 = 0x1000_0000;
     const OFFLINE: u32 = 0x0100_0000;
     const WITH_PROXY: u32 = 3;
-    // Sin páginas guardadas no se puede trabajar sin conexión, ni por otro servidor.
+    // Without stored pages it is not possible to work offline, nor through another server.
     if flags & OFFLINE != 0 || access == WITH_PROXY {
         return Err(error::NOT_SUPPORTED);
     }
@@ -61,7 +61,7 @@ pub fn connect(
     if host.is_empty() {
         return Err(error::INVALID_PARAMETER);
     }
-    // Los otros dos son FTP y Gopher.
+    // The other two are FTP and Gopher.
     if service != HTTP {
         return Err(error::CANNOT_CONNECT);
     }
@@ -111,7 +111,7 @@ pub fn request(
         true => path,
         false => alloc::format!("/{path}"),
     };
-    // Los espacios no pueden ir en la primera línea, y cortarían la petición.
+    // Spaces cannot go in the first line, and would cut the request.
     let path = path.replace(' ', "%20").replace(['\r', '\n'], "");
     let mut exchange = Exchange::new(secure, server.host.clone(), port, verb, path);
     exchange.user = server.user.clone();
@@ -156,7 +156,7 @@ pub unsafe extern "system" fn HttpOpenRequestW(
     }
 }
 
-// --- Cabeceras de la petición ---
+// --- Request headers ---
 
 pub fn add_headers(handle: u64, text: &str, how: u32) -> Result {
     let thing = find(handle)?;
@@ -252,7 +252,7 @@ pub unsafe extern "system" fn HttpSendRequestW(
     }
 }
 
-/// `INTERNET_BUFFERSW` y `INTERNET_BUFFERSA`.
+/// `INTERNET_BUFFERSW` and `INTERNET_BUFFERSA`.
 #[repr(C)]
 pub struct Parts {
     size: u32,
@@ -266,7 +266,7 @@ pub struct Parts {
     offset: [u32; 2],
 }
 
-/// Manda el principio. Lo demás se escribe después con `InternetWriteFile`.
+/// Sends the beginning. The rest is written later with `InternetWriteFile`.
 pub unsafe fn send_start(handle: u64, headers: &str, parts: *const Parts) -> Result {
     if !headers.is_empty() {
         add_headers(handle, headers, ADD_OR_REPLACE)?;
@@ -347,7 +347,7 @@ pub extern "system" fn HttpEndRequestA(request: u64, out: u64, flags: u32, conte
     HttpEndRequestW(request, out, flags, context)
 }
 
-// --- De una vez ---
+// --- All at once ---
 
 pub fn open_url(session: u64, url: &[u16], headers: &str, flags: u32, context: u64) -> Result<u64> {
     let place = crate::crack::Place::parse(url)?;
@@ -362,10 +362,11 @@ pub fn open_url(session: u64, url: &[u16], headers: &str, flags: u32, context: u
     };
     let headers = headers.to_string();
     let own = parent.clone();
-    // El aviso de que está lista lo da la propia sesión, con el dato de esta llamada.
+    // The notification that it is ready is given by the session itself, with the value from this
+    // call.
     let before = context != 0 && parent.is_async && parent.callback().is_some();
     let job = move || {
-        // El servidor no se da a nadie: vive mientras viva la petición.
+        // The server is not given to anyone: it lives as long as the request does.
         let server = Arc::new(Thing::new(Kind::Server(server), Some(own), 0));
         let Kind::Server(place_of) = &server.kind else {
             return Err(error::INCORRECT_HANDLE_TYPE);
@@ -419,7 +420,8 @@ pub unsafe extern "system" fn InternetOpenUrlW(
 
 // --- Leer ---
 
-/// Un puntero del programa que se rellena en otro hilo: tiene que durar hasta el aviso.
+/// A pointer from the program that is filled in on another thread: it must last until the
+/// notification.
 struct Target(*mut u8, *mut u32);
 
 unsafe fn read(handle: u64, target: *mut u8, size: u32, done: *mut u32) -> Result {
@@ -436,7 +438,7 @@ unsafe fn read(handle: u64, target: *mut u8, size: u32, done: *mut u32) -> Resul
         let data = own
             .request()?
             .with(|exchange| exchange.read(size as usize))?;
-        // SAFETY: lo garantiza quien llama, y no se leen más de los que caben.
+        // SAFETY: the caller guarantees it, and no more is read than what fits.
         unsafe {
             place.0.copy_from_nonoverlapping(data.as_ptr(), data.len());
             *place.1 = data.len() as u32;
@@ -498,7 +500,7 @@ pub unsafe extern "system" fn InternetQueryDataAvailable(
             let place = place;
             let ready = own.request()?.with(Exchange::available)?;
             if !place.1.is_null() {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 unsafe { *place.1 = ready as u32 };
             }
             Ok(1)
@@ -507,7 +509,7 @@ pub unsafe extern "system" fn InternetQueryDataAvailable(
     finish(result.map(|_| ()))
 }
 
-/// No se puede volver atrás en lo que ya ha llegado.
+/// It is not possible to go back in what has already arrived.
 #[unsafe(no_mangle)]
 pub extern "system" fn InternetSetFilePointer(
     _request: u64,
@@ -521,9 +523,9 @@ pub extern "system" fn InternetSetFilePointer(
     u32::MAX
 }
 
-// --- Preguntar por la respuesta ---
+// --- Asking about the response ---
 
-/// Los nombres de las cabeceras que tienen número (`HTTP_QUERY_*`).
+/// The names of the headers that have a number (`HTTP_QUERY_*`).
 const NAMES: [(u32, &str); 42] = [
     (0, "MIME-Version"),
     (1, "Content-Type"),
@@ -569,16 +571,16 @@ const NAMES: [(u32, &str); 42] = [
     (67, "Vary"),
 ];
 
-/// Lo que se contesta.
+/// What is answered.
 pub enum Answer {
     Text(String),
-    /// Con nulos en medio.
+    /// With nulls in between.
     Lines(String),
     Number(u64, bool),
     Time(dates::SystemTime),
 }
 
-/// `custom` es el nombre de la cabecera si no tiene número.
+/// `custom` is the name of the header if it has no number.
 pub fn query(handle: u64, what: u32, custom: &str, index: *mut u32) -> Result<Answer> {
     let thing = find(handle)?;
     let request = thing.request()?;
@@ -593,7 +595,7 @@ pub fn query(handle: u64, what: u32, custom: &str, index: *mut u32) -> Result<An
 
 const OF_REQUEST: u32 = 0x8000_0000;
 
-/// `sent` son las cabeceras de la petición, si se pregunta por ellas.
+/// `sent` are the request headers, if they are what is being asked about.
 fn answer(
     exchange: &Exchange,
     sent: Option<String>,
@@ -647,14 +649,14 @@ fn answer(
                 }
                 None => &exchange.answer,
             };
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             let skipped = unsafe { index.as_ref() }.copied().unwrap_or(0);
             let mut found = headers
                 .iter()
                 .filter(|(key, _)| key.eq_ignore_ascii_case(name));
             let (_, value) = found.nth(skipped as usize).ok_or(error::HEADER_NOT_FOUND)?;
             if !index.is_null() {
-                // SAFETY: igual que arriba.
+                // SAFETY: same as above.
                 unsafe { *index = skipped + 1 };
             }
             value.clone()
@@ -669,8 +671,8 @@ fn answer(
     })
 }
 
-/// Lo copia y dice cuántos bytes mide: sin el nulo si cabe, y con él si no. `unit` es lo que
-/// ocupa cada letra.
+/// Copies it and says how many bytes long it is: without the null if it fits, and with it if not.
+/// `unit` is the size of each character.
 pub unsafe fn give(answer: Answer, target: *mut u8, size: *mut u32, wide: bool) -> Result {
     let unit = if wide { 2 } else { 1 };
     let (bytes, ending) = match answer {
@@ -684,7 +686,7 @@ pub unsafe fn give(answer: Answer, target: *mut u8, size: *mut u32, wide: bool) 
         Answer::Number(number, true) => (number.to_le_bytes().to_vec(), 0),
         Answer::Number(number, false) => ((number as u32).to_le_bytes().to_vec(), 0),
         Answer::Time(time) => {
-            // SAFETY: son ocho números seguidos.
+            // SAFETY: they are eight consecutive numbers.
             let bytes = unsafe { core::mem::transmute::<dates::SystemTime, [u8; 16]>(time) };
             (bytes.to_vec(), 0)
         }
@@ -704,7 +706,7 @@ pub unsafe fn give(answer: Answer, target: *mut u8, size: *mut u32, wide: bool) 
     Ok(())
 }
 
-/// Si se pide una cabecera sin número, su nombre viene donde va la respuesta.
+/// If a header without a number is requested, its name comes where the answer goes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn HttpQueryInfoW(
     request: u64,

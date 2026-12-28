@@ -1,7 +1,7 @@
-//! Reparte los párrafos en líneas y dice dónde queda cada letra.
+//! Lays out paragraphs in lines and says where each character ends up.
 //!
-//! Sirve para la ventana y para `EM_FORMATRANGE`, que mide para otro sitio: por eso los
-//! puntos por pulgada y el aumento van en `Fonts`.
+//! It serves the window and `EM_FORMATRANGE`, which measures for somewhere else: that is why the
+//! dots per inch and the zoom are in `Fonts`.
 
 use crate::document::{Document, END, LINE, TAB, is_high, is_low};
 use crate::draw::measure;
@@ -12,9 +12,9 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Veinteavos de punto que hay en una pulgada.
+/// Twentieths of a point in an inch.
 const TWIPS: i64 = 1440;
-/// Cada cuánto hay un tope de tabulación si el párrafo no dice otra cosa.
+/// How often there is a tab stop if the paragraph does not say otherwise.
 const USUAL_TAB: i32 = 720;
 const SOFT_HYPHEN: u16 = 0xAD;
 
@@ -26,19 +26,19 @@ struct Font {
     handle: u64,
     line: i32,
     ascent: i32,
-    /// De las letras más corrientes, o -1 si aún no se sabe.
+    /// Of the most common characters, or -1 if not known yet.
     widths: [i16; 128],
     others: BTreeMap<u16, i32>,
 }
 
-/// Las letras ya creadas, a un aumento.
+/// The fonts already created, at a given zoom.
 pub struct Fonts {
-    /// Para medir.
+    /// For measuring.
     context: u64,
     pub dpi: i32,
-    /// Aumento, como fracción.
+    /// Zoom, as a fraction.
     pub zoom: (i32, i32),
-    /// Cada cuánto para el tabulador si el párrafo no lo dice.
+    /// How often the tab stops if the paragraph does not say.
     pub tab: i32,
     list: Vec<Font>,
 }
@@ -46,16 +46,16 @@ pub struct Fonts {
 impl Drop for Fonts {
     fn drop(&mut self) {
         self.clear();
-        // SAFETY: el contexto se creó en `new`.
+        // SAFETY: the context was created in `new`.
         unsafe { DeleteDC(self.context) };
     }
 }
 
 impl Fonts {
-    /// Con el aspecto de un contexto, o de la pantalla.
+    /// With the look of a context, or of the screen.
     pub fn new(like: u64, dpi: i32) -> Self {
         Self {
-            // SAFETY: crea un contexto propio.
+            // SAFETY: it creates its own context.
             context: unsafe { CreateCompatibleDC(like) },
             dpi,
             zoom: (1, 1),
@@ -65,7 +65,7 @@ impl Fonts {
     }
 
     pub fn clear(&mut self) {
-        // SAFETY: las letras son de aquí, y se quita la que esté puesta.
+        // SAFETY: the fonts belong here, and the one in place is removed.
         unsafe {
             SelectObject(self.context, GetStockObject(DEFAULT_GUI_FONT));
             for font in self.list.drain(..) {
@@ -77,11 +77,11 @@ impl Fonts {
     pub fn pixels(&self, twips: i32) -> i32 {
         let above = twips as i64 * self.dpi as i64 * self.zoom.0 as i64;
         let below = TWIPS * self.zoom.1 as i64;
-        // Redondea al más cercano.
+        // Rounds to the nearest.
         (above + below / 2).div_euclid(below) as i32
     }
 
-    /// La que hace falta para un formato. `small` es la de las versalitas.
+    /// The one needed for a format. `small` is the one for small caps.
     pub fn find(&mut self, faces: &Faces, letter: &Letter, small: bool) -> usize {
         let mut height = self.pixels(letter.height).max(1);
         if letter.has(effect::RAISED) {
@@ -114,7 +114,7 @@ impl Fonts {
             name: *faces.name(letter.face),
         };
         let mut metrics = TextMetrics::default();
-        // SAFETY: los punteros son válidos durante cada llamada.
+        // SAFETY: the pointers are valid during each call.
         let handle = unsafe {
             let handle = CreateFontIndirectW(&log);
             SelectObject(self.context, handle);
@@ -148,11 +148,11 @@ impl Fonts {
         if let Some(&width) = font.others.get(&unit) {
             return width;
         }
-        // De un par, todo el ancho va en la primera mitad.
+        // Of a pair, all the width goes in the first half.
         let width = match unit {
             _ if is_low(unit) => 0,
             _ => {
-                // SAFETY: las dos cosas son de aquí.
+                // SAFETY: both things belong here.
                 unsafe { SelectObject(self.context, font.handle) };
                 let pair = [unit, 0xDC00];
                 let count = 1 + is_high(unit) as usize;
@@ -173,14 +173,14 @@ impl Fonts {
         text.iter().map(|&unit| self.width(font, unit)).sum()
     }
 
-    /// Alto de la línea y lo que sube desde la base.
+    /// Height of the line and how far it rises from the baseline.
     pub fn size(&mut self, faces: &Faces, letter: &Letter) -> (i32, i32) {
         let font = self.find(faces, letter, false);
         let font = &self.list[font];
         (font.line, font.ascent)
     }
 
-    /// Cuánto se levanta de la base.
+    /// How far it is raised from the baseline.
     fn raise(&mut self, faces: &Faces, letter: &Letter) -> i32 {
         let offset = self.pixels(letter.offset);
         let whole = Letter {
@@ -198,54 +198,54 @@ impl Fonts {
     }
 }
 
-/// Un trozo de una línea que se escribe de una vez.
+/// A piece of a line that is written in one go.
 pub struct Run {
     pub from: usize,
     pub to: usize,
     pub letter: Letter,
     pub font: u64,
-    /// Desde la base de la línea, y su alto.
+    /// From the baseline of the line, and its height.
     pub ascent: i32,
     pub height: i32,
-    /// Lo que se levanta de la base.
+    /// How far it is raised from the baseline.
     pub raise: i32,
 }
 
-/// Una línea ya colocada. Las distancias son desde la esquina del texto.
+/// A line already laid out. Distances are from the corner of the text.
 #[derive(Clone)]
 pub struct Line {
     pub start: usize,
-    /// Con su salto, si lo tiene.
+    /// Including its break, if it has one.
     pub end: usize,
     pub top: i32,
     pub height: i32,
-    /// De la parte de arriba a la base de las letras, con el hueco de antes del párrafo.
+    /// From the top to the baseline of the characters, including the space before the paragraph.
     pub ascent: i32,
-    /// El hueco de antes del párrafo.
+    /// The space before the paragraph.
     pub before: i32,
     pub left: i32,
     pub width: i32,
-    /// Lo que hay entre el número del párrafo y el texto.
+    /// What there is between the paragraph number and the text.
     pub hang: i32,
-    /// Lo que se añade en cada espacio para llegar al borde, en 256 partes de punto.
+    /// What is added to each space to reach the edge, in 256ths of a pixel.
     pub stretch: i32,
     pub is_first: bool,
     pub paragraph: usize,
 }
 
-/// El ancho en el que se escribe, y si las líneas se parten al llegar al borde.
+/// The width in which text is written, and whether lines are wrapped on reaching the edge.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Room {
     pub width: i32,
     pub wraps: bool,
 }
 
-/// Lo que hace falta para medir.
+/// What is needed for measuring.
 pub struct Measure<'a> {
     pub document: &'a Document,
     pub faces: &'a Faces,
     pub fonts: &'a mut Fonts,
-    /// Lo que tapa las letras de una contraseña, o cero.
+    /// What covers the characters of a password, or zero.
     pub password: u16,
 }
 
@@ -253,14 +253,14 @@ pub fn is_space(unit: u16) -> bool {
     matches!(unit, 0x20 | TAB | 0x2000..=0x2006 | 0x2008..=0x200A | 0x3000)
 }
 
-/// De las que se pueden separar por cualquier sitio.
+/// Of those that can be split anywhere.
 fn is_ideograph(unit: u16) -> bool {
     matches!(unit, 0x2E80..=0xA4CF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
 }
 
-/// Lo que se ve de una letra: `None` si no se ve.
+/// What is displayed of a character: `None` if it is not visible.
 pub fn shown(unit: u16, letter: &Letter, password: u16) -> Option<u16> {
-    /// Las de la letra Symbol y las de Wingdings van en una zona propia.
+    /// Those of the Symbol font and of the Wingdings ones go in a private area.
     const SYMBOL_BULLET: u16 = 0xF0B7;
     const SYMBOL_SQUARE: u16 = 0xF0A7;
     if letter.has(effect::HIDDEN) || matches!(unit, END | LINE | SOFT_HYPHEN | 0x0C) {
@@ -279,7 +279,7 @@ pub fn shown(unit: u16, letter: &Letter, password: u16) -> Option<u16> {
 
 pub fn upper(unit: u16) -> u16 {
     let mut text = [unit];
-    // SAFETY: cambia una letra en su sitio.
+    // SAFETY: it changes a character in place.
     unsafe { CharUpperBuffW(text.as_mut_ptr(), 1) };
     text[0]
 }
@@ -293,7 +293,7 @@ impl Measure<'_> {
         self.document.text()[at]
     }
 
-    /// Los trozos de una línea ya colocada, cada uno a su altura.
+    /// The pieces of a line already laid out, each at its height.
     pub fn runs_of(&mut self, line: &Line) -> Vec<Run> {
         const TOP: u8 = 1;
         const BOTTOM: u8 = 3;
@@ -320,7 +320,7 @@ impl Measure<'_> {
         runs
     }
 
-    /// Los trozos de una línea que se escriben igual.
+    /// The pieces of a line that are written the same way.
     pub fn runs(&mut self, from: usize, to: usize) -> Vec<Run> {
         let mut runs = Vec::new();
         for (from, to, letter) in self.document.letters(from, to) {
@@ -348,7 +348,7 @@ impl Measure<'_> {
         runs
     }
 
-    /// Lo que avanza una letra que no es una tabulación.
+    /// How far a character that is not a tab advances.
     fn advance(&mut self, at: usize, letter: &Letter) -> i32 {
         let unit = self.unit(at);
         let Some(seen) = shown(unit, letter, self.password) else {
@@ -362,13 +362,13 @@ impl Measure<'_> {
         (self.fonts.width(font, seen) + spacing).max(0)
     }
 
-    /// Hasta dónde lleva una tabulación que empieza en `x`, desde el borde del texto.
+    /// How far a tab that starts at `x` reaches, from the edge of the text.
     fn tab(&mut self, format: &Paragraph, x: i32, at: usize, end: usize) -> i32 {
         const PLACE: i32 = 0xFF_FFFF;
         const CENTER: i32 = 1;
         const RIGHT: i32 = 2;
         const DECIMAL: i32 = 3;
-        // Tras la primera línea, la sangría de las demás hace de tope.
+        // After the first line, the indent of the others acts as a tab stop.
         let hanging = self.fonts.pixels(format.start + format.offset);
         let mut found: Option<(i32, i32)> = None;
         for &tab in &format.tabs {
@@ -387,7 +387,7 @@ impl Measure<'_> {
         if !matches!(kind, CENTER | RIGHT | DECIMAL) {
             return place;
         }
-        // Lo que mide lo que va detrás, hasta la siguiente.
+        // The width of what comes after, up to the next one.
         let mut width = 0;
         let stops = |unit: u16| {
             let is_point = [b',' as u16, b'.' as u16].contains(&unit);
@@ -404,7 +404,7 @@ impl Measure<'_> {
         (place - back).max(x)
     }
 
-    /// Reparte un párrafo en líneas.
+    /// Lays out a paragraph in lines.
     pub fn arrange(&mut self, index: usize, room: Room, mut top: i32, to: &mut Vec<Line>) {
         let document = self.document;
         let format = document.paragraph(index).clone();
@@ -447,7 +447,7 @@ impl Measure<'_> {
         }
     }
 
-    /// Dónde empieza el texto de una línea.
+    /// Where the text of a line starts.
     fn indent(&mut self, format: &Paragraph, index: usize, is_first: bool) -> i32 {
         let first = self.fonts.pixels(format.start);
         let others = self.fonts.pixels(format.start + format.offset).max(0);
@@ -455,7 +455,7 @@ impl Measure<'_> {
             false => others,
             true if format.numbering == number::NONE => first.max(0),
             true => {
-                // El texto va detrás del número.
+                // The text goes after the number.
                 let text = number_text(self.document, index);
                 let letter = self.number_letter(index);
                 let width = self.fonts.text_width(self.faces, &letter, &text);
@@ -466,7 +466,7 @@ impl Measure<'_> {
         }
     }
 
-    /// Cómo se escribe el número: como el final de su párrafo.
+    /// How the number is written: like the end of its paragraph.
     pub fn number_letter(&self, index: usize) -> Letter {
         let mut letter = self.document.letter(self.document.paragraph_end(index) - 1);
         letter.set(
@@ -476,7 +476,7 @@ impl Measure<'_> {
         letter
     }
 
-    /// Hasta dónde llega una línea, y lo que miden sus letras sin los espacios del final.
+    /// How far a line reaches, and the width of its characters without the trailing spaces.
     fn fit(
         &mut self,
         format: &Paragraph,
@@ -486,9 +486,9 @@ impl Measure<'_> {
         limit: i32,
     ) -> (usize, i32) {
         let mut x = left;
-        // Lo último que no es un espacio.
+        // The last thing that is not a space.
         let mut used = left;
-        // Por donde se puede partir, y lo que mide hasta ahí.
+        // Where it can be split, and the width up to there.
         let mut cut: Option<(usize, i32)> = None;
         for (run_from, run_to, letter) in self.document.letters(from, end) {
             for at in run_from..run_to {
@@ -521,7 +521,7 @@ impl Measure<'_> {
 
     fn set_height(&mut self, line: &mut Line, format: &Paragraph, is_last: bool) {
         let (mut above, mut below) = (0, 0);
-        // El salto solo cuenta si no hay nada más.
+        // The break only counts if there is nothing else.
         let text = &self.document.text()[line.start..line.end];
         let is_break = matches!(text.last(), Some(&(END | LINE)));
         let end = match is_break && text.len() > 1 {
@@ -546,7 +546,7 @@ impl Measure<'_> {
             2 => usual * 2,
             3 => usual.max(asked),
             4 if asked > 0 => asked,
-            // En veinteavos de línea.
+            // In twentieths of a line.
             5 if format.line > 0 => (usual * format.line / 20).max(1),
             _ => usual,
         };
@@ -582,7 +582,7 @@ impl Measure<'_> {
         }
     }
 
-    /// Dónde empieza cada letra de una línea, y dónde acaba la última.
+    /// Where each character of a line starts, and where the last one ends.
     pub fn places(&mut self, line: &Line) -> Vec<i32> {
         let format = self.document.paragraph(line.paragraph).clone();
         let mut places = Vec::with_capacity(line.end - line.start + 1);
@@ -607,7 +607,7 @@ impl Measure<'_> {
     }
 }
 
-/// El número de un párrafo de una lista, con sus signos.
+/// The number of a paragraph in a list, with its signs.
 pub fn number_text(document: &Document, index: usize) -> Vec<u16> {
     let format = document.paragraph(index);
     if format.numbering == number::BULLET {
@@ -616,7 +616,7 @@ pub fn number_text(document: &Document, index: usize) -> Vec<u16> {
     if format.number_style & 0xF00 == number::HIDDEN {
         return Vec::new();
     }
-    // Sigue la cuenta de los de antes con la misma lista.
+    // Continues the count of the previous ones with the same list.
     let is_same = |other: &Paragraph| {
         (other.numbering, other.number_style, other.number_start)
             == (format.numbering, format.number_style, format.number_start)
@@ -672,12 +672,12 @@ fn roman(mut value: usize) -> String {
     text
 }
 
-// Todas las líneas.
+// All the lines.
 
-/// Las líneas de todo el texto.
+/// The lines of the whole text.
 pub struct Layout {
     pub lines: Vec<Line>,
-    /// Lo que mide la más larga.
+    /// The width of the longest one.
     pub width: i32,
 }
 
@@ -702,8 +702,8 @@ impl Layout {
         self.measure_width();
     }
 
-    /// Coloca solo unos párrafos. Había `old` y ahora hay `new`, y lo de detrás se ha movido
-    /// `moved` letras. Dice entre qué alturas hay que volver a dibujar.
+    /// Lays out only some paragraphs. There was `old` and now there is `new`, and what comes after
+    /// has moved by `moved` characters. Says between which heights it has to be redrawn.
     pub fn update(
         &mut self,
         measure: &mut Measure,
@@ -743,8 +743,8 @@ impl Layout {
         self.width = widths.max().unwrap_or(0);
     }
 
-    /// La línea de una posición. En el corte de una línea ajustada hay dos: `at_end` elige
-    /// la de arriba.
+    /// The line of a position. At the break of a wrapped line there are two: `at_end` chooses the
+    /// upper one.
     pub fn line_of(&self, at: usize, at_end: bool) -> usize {
         let line = self.lines.partition_point(|line| line.start <= at).max(1) - 1;
         match at_end && line > 0 && self.lines[line].start == at {
@@ -753,7 +753,7 @@ impl Layout {
         }
     }
 
-    /// La que hay a una altura, o la más cercana.
+    /// The one at a given height, or the closest.
     pub fn line_at(&self, y: i32) -> usize {
         self.lines.partition_point(|line| line.top <= y).max(1) - 1
     }

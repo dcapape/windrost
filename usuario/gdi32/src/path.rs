@@ -1,4 +1,4 @@
-//! Trayectos: rectas y curvas que se guardan para rellenarlas o pasarles el lápiz juntas.
+//! Paths: lines and curves that are stored to be filled or stroked with the pen together.
 
 use crate::matrix::{Matrix, Spot, spot, whole};
 use crate::objects::{Pen, Table, table};
@@ -13,19 +13,19 @@ const LINE: u8 = 2;
 const BEZIER: u8 = 4;
 const MOVE: u8 = 6;
 
-/// Con los tipos de `GetPath`. Las curvas van de tres en tres puntos.
+/// With the types of `GetPath`. Curves go in groups of three points.
 #[derive(Clone, Default)]
 pub struct Path {
     pub points: Vec<(Spot, u8)>,
 }
 
-/// Una figura ya sin curvas, y si está cerrada.
+/// A figure already without curves, and whether it is closed.
 pub struct Line {
     pub points: Vec<Spot>,
     pub closed: bool,
 }
 
-/// Las curvas se parten en rectas tan cortas que no se nota.
+/// Curves are split into straight lines so short that it is not noticeable.
 pub fn bezier(line: &mut Vec<Spot>, [a, b, c, d]: [Spot; 4]) {
     const TOLERANCE: f64 = 0.1;
     let away = |a: f64, b: f64, c: f64| libm::fabs(a - 2.0 * b + c);
@@ -45,7 +45,7 @@ pub fn bezier(line: &mut Vec<Spot>, [a, b, c, d]: [Spot; 4]) {
 
 impl Path {
     pub fn start(&mut self, at: Spot) {
-        // Dos seguidos: vale el último.
+        // Two in a row: the last one counts.
         if let Some(last) = self.points.last_mut()
             && last.1 == MOVE
         {
@@ -63,7 +63,7 @@ impl Path {
         self.points.extend(points.map(|point| (point, BEZIER)));
     }
 
-    /// Une el último punto con el primero de su figura.
+    /// Joins the last point with the first one of its figure.
     pub fn close(&mut self) {
         if let Some(last) = self.points.last_mut()
             && last.1 != MOVE
@@ -72,7 +72,7 @@ impl Path {
         }
     }
 
-    /// Une todos los puntos.
+    /// Joins all the points.
     pub fn lines(points: impl IntoIterator<Item = Spot>, closed: bool) -> Self {
         let mut path = Self::default();
         for (index, point) in points.into_iter().enumerate() {
@@ -87,14 +87,14 @@ impl Path {
         path
     }
 
-    /// Un arco de la elipse que llena `area`, en contra de las agujas del reloj si `sweep` es
-    /// positivo. Los ángulos, en radianes.
+    /// An arc of the ellipse that fills `area`, counterclockwise if `sweep` is positive. The
+    /// angles, in radians.
     pub fn arc(&mut self, area: &Rect, start: f64, sweep: f64, joined: bool) {
         use core::f64::consts::FRAC_PI_2;
         let (rx, ry) = (area.width() as f64 / 2.0, area.height() as f64 / 2.0);
         let (x, y) = (area.left as f64 + rx, area.top as f64 + ry);
         let at = |angle: f64, out: f64| {
-            // `out` se aparta por la tangente.
+            // `out` moves away along the tangent.
             let (sin, cos) = libm::sincos(angle);
             (x + rx * (cos - out * sin), y - ry * (sin + out * cos))
         };
@@ -120,7 +120,7 @@ impl Path {
 
     pub fn rectangle(area: &Rect) -> Self {
         let at = |x: i32, y: i32| (x as f64, y as f64);
-        // Empieza arriba a la derecha y va en contra de las agujas del reloj.
+        // It starts at the top right and goes counterclockwise.
         let corners = [
             at(area.right, area.top),
             at(area.left, area.top),
@@ -169,14 +169,14 @@ impl Path {
         }
     }
 
-    /// Las figuras, sin curvas.
+    /// The figures, without curves.
     pub fn flat(&self) -> Vec<Line> {
         let mut all: Vec<Line> = Vec::new();
         let mut curve = Vec::new();
         for &(point, kind) in &self.points {
             if kind == MOVE || all.last().is_none_or(|line| line.closed) {
                 let start = match (kind, all.last()) {
-                    // Tras cerrar una, sigue desde donde empezó.
+                    // After closing one, it continues from where it started.
                     (LINE.., Some(line)) if kind != MOVE => Some(line.points[0]),
                     _ => None,
                 };
@@ -208,17 +208,17 @@ impl Path {
         all
     }
 
-    /// Lo que encierra. Las figuras abiertas se cierran con una recta.
+    /// What it encloses. Open figures are closed with a straight line.
     pub fn region(&self, winding: bool, limit: &Rect) -> Region {
         let lines = self.flat();
         fill(lines.iter().map(|line| &line.points[..]), winding, limit)
     }
 }
 
-/// Los límites de las coordenadas del contexto, para lo que no se dibuja.
+/// The limits of context coordinates, for what is not drawn.
 pub const EVERYWHERE: Rect = Rect::new(-32768, -32768, 32767, 32767);
 
-/// Los píxeles que quedan dentro de unos polígonos, sin salir de `limit`.
+/// The pixels that are inside some polygons, without leaving `limit`.
 pub fn fill<'a>(polygons: impl Iterator<Item = &'a [Spot]>, winding: bool, limit: &Rect) -> Region {
     let edges: Vec<[Spot; 2]> = polygons
         .flat_map(|points| {
@@ -241,7 +241,7 @@ pub fn fill<'a>(polygons: impl Iterator<Item = &'a [Spot]>, winding: bool, limit
     if edges.is_empty() || top >= bottom {
         return Region::default();
     }
-    // En cada fila, dónde se cruza con cada lado y hacia dónde va.
+    // In each row, where it crosses each side and which way it goes.
     let mut rows: Vec<Vec<(i32, i32)>> = Vec::new();
     rows.resize_with((bottom - top) as usize, Vec::new);
     for [from, to] in edges {
@@ -252,13 +252,13 @@ pub fn fill<'a>(polygons: impl Iterator<Item = &'a [Spot]>, winding: bool, limit
         let slope = (lower.0 - upper.0) / (lower.1 - upper.1);
         for row in row_of(upper.1).max(top)..row_of(lower.1).min(bottom) {
             let x = upper.0 + (row as f64 - upper.1) * slope;
-            // Una pizca menos, para que el redondeo no quite un píxel entero.
+            // A tiny bit less, so that rounding does not remove a whole pixel.
             let x = libm::ceil(x - 1e-6).clamp(limit.left as f64, limit.right as f64);
             rows[(row - top) as usize].push((x as i32, direction));
         }
     }
     let mut areas: Vec<Rect> = Vec::new();
-    // Dónde empiezan los de la fila de arriba, para alargarlos si siguen igual.
+    // Where those of the row above start, to extend them if they stay the same.
     let mut above = 0;
     for (row, mut crossings) in (top..).zip(rows) {
         crossings.sort_unstable();
@@ -294,7 +294,7 @@ pub fn fill<'a>(polygons: impl Iterator<Item = &'a [Spot]>, winding: bool, limit
     Region(areas)
 }
 
-/// Lo que hay que hacer con una figura, ya en las coordenadas del mapa de bits.
+/// What has to be done with a figure, already in bitmap coordinates.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Paint {
     Fill,
@@ -302,7 +302,7 @@ pub enum Paint {
     Both,
 }
 
-/// Dibuja un trayecto que ya está en el mapa de bits.
+/// Draws a path that is already in the bitmap.
 pub fn paint(table: &mut Table, context: u64, path: &Path, how: Paint) {
     let Some(target) = table.context(context) else {
         return;
@@ -335,13 +335,13 @@ pub fn paint(table: &mut Table, context: u64, path: &Path, how: Paint) {
     }
 }
 
-/// Los píxeles que toca el lápiz.
+/// The pixels touched by the pen.
 fn outline(lines: &[Line], stroke: &Stroke, limit: &Rect) -> Region {
     let polygons: Vec<Vec<Spot>> = lines.iter().flat_map(|line| stroke.around(line)).collect();
     fill(polygons.iter().map(|polygon| &polygon[..]), true, limit)
 }
 
-/// Si se está haciendo un trayecto, le añade algo y no hay que dibujarlo.
+/// If a path is being built, adds something to it and it does not have to be drawn.
 pub fn capture(table: &mut Table, context: u64, make: impl FnOnce(&Matrix) -> Path) -> bool {
     let Some(target) = table.context(context) else {
         return false;
@@ -356,7 +356,7 @@ pub fn capture(table: &mut Table, context: u64, make: impl FnOnce(&Matrix) -> Pa
     true
 }
 
-/// Lo mismo, con una línea que sigue desde la posición actual.
+/// The same, with a line that continues from the current position.
 pub fn extend(
     table: &mut Table,
     context: u64,
@@ -372,7 +372,7 @@ pub fn extend(
     let place = |point: Point| matrix.apply(spot(point));
     let from = place(target.state.position);
     if let Some(path) = &mut target.path {
-        // Sigue la figura si el último punto es el de ahora.
+        // It continues the figure if the last point is the current one.
         let follows = path
             .points
             .last()
@@ -441,7 +441,7 @@ pub extern "system" fn CloseFigure(context: u64) -> Bool {
     }
 }
 
-/// Quita el trayecto terminado de un contexto, y la zona en la que está.
+/// Removes the finished path from a context, and the area it is in.
 fn take(table: &mut Table, context: u64) -> Result<Path, Bool> {
     let Some(context) = table.context(context) else {
         return Err(fail(INVALID_HANDLE));
@@ -482,7 +482,7 @@ pub extern "system" fn StrokeAndFillPath(context: u64) -> Bool {
     finish(context, Paint::Both)
 }
 
-/// Cambia el trayecto terminado por otro.
+/// Replaces the finished path with another.
 fn change(context: u64, make: impl FnOnce(&Path, Option<(Pen, f64, f32)>) -> Option<Path>) -> Bool {
     let mut table = table();
     let path = match take(&mut table, context) {
@@ -523,7 +523,7 @@ pub extern "system" fn WidenPath(context: u64) -> Bool {
     crate::record::simple(context, crate::record::WIDEN_PATH);
     change(context, |path, pen| {
         let (pen, growth, miter) = pen?;
-        // Con un lápiz de un píxel no hay nada que ensanchar.
+        // With a one-pixel pen there is nothing to widen.
         let stroke = Stroke::of(&pen, growth, miter)?;
         let lines = path.flat();
         let around = lines.iter().flat_map(|line| stroke.around(line));
@@ -556,7 +556,7 @@ pub extern "system" fn SelectClipPath(context: u64, mode: i32) -> Bool {
     (crate::region::combine_clip(context, region, mode) != 0) as Bool
 }
 
-/// Los puntos, en las coordenadas del programa.
+/// The points, in program coordinates.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPath(
     context: u64,

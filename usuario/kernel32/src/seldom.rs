@@ -1,5 +1,5 @@
-//! Funciones que piden muy pocos programas: versiones en letras de un byte, apagar el
-//! equipo, y consultas de cosas que mi-os no tiene.
+//! Functions that very few programs ask for: single-byte versions, shutting down the machine, and
+//! queries about things mi-os does not have.
 
 use crate::process::{CreateProcessA, ProcessInformation, StartupInfo};
 use crate::regions::{
@@ -45,7 +45,7 @@ pub unsafe extern "system" fn CreateProcessAsUserA(
     }
 }
 
-/// Apagar el equipo necesita un privilegio que nadie tiene (ver `AdjustTokenPrivileges`).
+/// Shutting down the machine needs a privilege that nobody has (see `AdjustTokenPrivileges`).
 const NO_PRIVILEGE: u32 = 5;
 
 #[unsafe(no_mangle)]
@@ -70,8 +70,8 @@ macro_rules! no_shutdown {
 
 no_shutdown! { InitiateSystemShutdownA InitiateSystemShutdownW }
 
-/// Las contraseñas y los datos de la autoridad de seguridad. `LsaOpenPolicy` nunca da un
-/// identificador, así que el que traigan no lo es.
+/// The passwords and data of the security authority. `LsaOpenPolicy` never gives a handle, so
+/// whatever they bring is not one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LsaQueryInformationPolicy(
     _policy: u64,
@@ -101,7 +101,7 @@ pub extern "system" fn LsaAddAccountRights(_: u64, _: u64, _: u64, _: u32) -> St
     Status::INVALID_HANDLE
 }
 
-/// Los privilegios no tienen número, así que ninguno tiene nombre.
+/// Privileges have no number, so none has a name.
 macro_rules! no_privileges {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -120,13 +120,13 @@ pub extern "system" fn IsTokenRestricted(_token: u64) -> Bool {
     FALSE
 }
 
-/// El disco es FAT: no hay archivos cifrados.
+/// The disk is FAT: there are no encrypted files.
 #[unsafe(no_mangle)]
 pub extern "system" fn DecryptFileW(_name: *const u16, _reserved: u32) -> Bool {
     fail(error::NOT_SUPPORTED)
 }
 
-/// Contadores que da el propio programa: no se le ha dejado empezar a darlos.
+/// Counters provided by the program itself: it has not been allowed to start providing them.
 #[unsafe(no_mangle)]
 pub extern "system" fn PerfCreateInstance(_: u64, _: u64, _: u64, _: u32) -> u64 {
     fail(error::NOT_SUPPORTED) as u64
@@ -178,7 +178,7 @@ pub extern "system" fn EnumUILanguagesW(
     flags: u32,
     context: u64,
 ) -> Bool {
-    /// Los nombres en vez de los números.
+    /// The names instead of the numbers.
     const NAMES: u32 = 8;
     let language = if flags & NAMES != 0 {
         "es-ES\0"
@@ -190,7 +190,7 @@ pub extern "system" fn EnumUILanguagesW(
     TRUE
 }
 
-/// Los idiomas que se escriben con las mismas letras: solo Europa occidental.
+/// The languages written with the same characters: only Western Europe.
 const WESTERN: u32 = 1;
 
 #[unsafe(no_mangle)]
@@ -244,7 +244,7 @@ pub unsafe extern "system" fn FindNLSString(
     }
 }
 
-/// Lo que da una función en letras de dos bytes, en letras de uno. Sin sitio, el tamaño.
+/// What a function gives in two-byte characters, in single-byte ones. Without room, the size.
 unsafe fn narrowed(
     value: *const u8,
     target: *mut u8,
@@ -271,7 +271,7 @@ unsafe fn narrowed(
     }
 }
 
-/// Los formatos propios llevan textos de un byte: solo se atiende el del idioma.
+/// Custom formats carry single-byte texts: only the language's own is handled.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumberFormatA(
     locale: u32,
@@ -308,15 +308,15 @@ pub unsafe extern "system" fn GetCurrencyFormatA(
     unsafe { narrowed(value, target, size, convert) }
 }
 
-// --- Lo demás ---
+// --- The rest ---
 
-/// La memoria de más de 64 KiB dejó de ser distinta con los 32 bits.
+/// Memory above 64 KiB stopped being different with 32 bits.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsBadHugeReadPtr(address: u64, size: usize) -> Bool {
     crate::remote::IsBadReadPtr(address, size)
 }
 
-/// Dónde se busca antes un archivo: siempre en las carpetas del sistema, que es lo seguro.
+/// Where a file is looked for first: always in the system folders, which is the safe choice.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetSearchPathMode(flags: u32) -> Bool {
     const SAFE: u32 = 1;
@@ -328,7 +328,7 @@ pub extern "system" fn SetSearchPathMode(flags: u32) -> Bool {
     }
 }
 
-/// Prepara un sitio para los registros de un hilo. Los de AVX no se guardan aparte.
+/// Prepares a place for the registers of a thread. The AVX ones are not saved separately.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeContext(
     buffer: *mut u8,
@@ -359,7 +359,7 @@ pub unsafe extern "system" fn InitializeContext(
     TRUE
 }
 
-/// Copia los grupos de registros que se piden.
+/// Copies the requested groups of registers.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CopyContext(
     target: *mut Context,
@@ -405,7 +405,7 @@ pub unsafe extern "system" fn CopyContext(
     TRUE
 }
 
-/// Dónde están los registros de AVX: en ningún sitio (ver `GetEnabledXStateFeatures`).
+/// Where the AVX registers are: nowhere (see `GetEnabledXStateFeatures`).
 #[unsafe(no_mangle)]
 pub extern "system" fn LocateXStateFeature(_context: u64, _feature: u32, _length: u64) -> u64 {
     0

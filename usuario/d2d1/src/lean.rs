@@ -1,12 +1,12 @@
-//! Las imágenes que se dibujan giradas, encogidas o en perspectiva: dónde acaba cada píxel y
-//! qué color le toca.
+//! Images that are drawn rotated, shrunk or in perspective: where each pixel ends up and what color
+//! it gets.
 
 use crate::brush;
 use crate::image::outer;
 use crate::picture::{CLEAR, Cells, Picture, Pixel, mix, scaled};
 use crate::types::{Matrix, Rect};
 
-/// Una transformación con perspectiva: lleva `(x, y, 1)` a `(x, y, w)`, por filas.
+/// A transformation with perspective: takes `(x, y, 1)` to `(x, y, w)`, by rows.
 #[derive(Clone, Copy)]
 pub struct Lean([[f32; 3]; 3]);
 
@@ -19,7 +19,7 @@ impl Lean {
         Self([[a, b, 0.0], [c, d, 0.0], [x, y, 1.0]])
     }
 
-    /// De una de cuatro por cuatro, para lo que está a altura cero.
+    /// From a four-by-four one, for what is at height zero.
     pub fn of(m: &[f32; 16]) -> Self {
         Self([
             [m[0], m[1], m[3]],
@@ -28,7 +28,7 @@ impl Lean {
         ])
     }
 
-    /// Primero esta y luego la otra.
+    /// First this one and then the other.
     pub fn then(&self, next: &Self) -> Self {
         Self(self.0.map(|row| {
             core::array::from_fn(|at| (0..3).map(|other| row[other] * next.0[other][at]).sum())
@@ -49,14 +49,14 @@ impl Lean {
         Some(Self(all.map(|row| row.map(|part| (part / value) as f32))))
     }
 
-    /// Dónde acaba un punto. Nada, si queda detrás de quien mira.
+    /// Where a point ends up. Nothing, if it is behind the viewer.
     pub fn place(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let part = |at: usize| x * self.0[0][at] + y * self.0[1][at] + self.0[2][at];
         let w = part(2);
         (w > 1e-6).then(|| (part(0) / w, part(1) / w))
     }
 
-    /// Lo que ocupa un rectángulo.
+    /// What a rectangle takes up.
     pub fn around(&self, rect: &Rect) -> Rect {
         let rect = rect.limited();
         let corners = [
@@ -75,8 +75,8 @@ impl Lean {
         Rect::of(&points)
     }
 
-    /// Una imagen transformada, en unos píxeles. `edges` es lo que se ve de ella, en los suyos.
-    /// Con `is_soft`, el borde se funde con el vacío; si no, se corta y se suaviza el corte.
+    /// A transformed image, in some pixels. `edges` is what is seen of it, in its own pixels. With
+    /// `is_soft`, the edge blends into the emptiness; otherwise, it is cut and the cut is smoothed.
     pub fn sampled(
         &self,
         source: &Picture,
@@ -99,7 +99,7 @@ impl Lean {
             let Some((u, v)) = back.place(x, y) else {
                 return CLEAR;
             };
-            // Lo que cambia de un píxel al siguiente.
+            // What changes from one pixel to the next.
             let step = |x: f32, y: f32| {
                 let (a, b) = back.place(x, y).unwrap_or((u, v));
                 (a - u, b - v)
@@ -126,7 +126,8 @@ impl Lean {
     }
 }
 
-/// El color de un punto que no cae justo en un píxel. Con `edges`, lo de fuera es como el borde.
+/// The color of a point that does not fall exactly on a pixel. With `edges`, what is outside is
+/// like the edge.
 pub fn pick(source: &Picture, u: f32, v: f32, how: u32, edges: Option<&Rect>) -> Pixel {
     let limits = edges.map(outer);
     let at = |x: i32, y: i32| match limits {
@@ -137,7 +138,7 @@ pub fn pick(source: &Picture, u: f32, v: f32, how: u32, edges: Option<&Rect>) ->
         _ => source.at(x, y),
     };
     if how == 0 {
-        // En el borde justo entre dos, el de la izquierda.
+        // Exactly on the edge between two, the one on the left.
         return at(libm::floorf(u) as i32, libm::floorf(v) as i32);
     }
     let (left, top) = (libm::floorf(u - 0.5), libm::floorf(v - 0.5));
@@ -153,7 +154,7 @@ pub fn pick(source: &Picture, u: f32, v: f32, how: u32, edges: Option<&Rect>) ->
     )
 }
 
-/// Con los dieciséis de alrededor, con la curva de Catmull y Rom.
+/// With the sixteen around it, with the Catmull-Rom curve.
 fn cubic(
     at: impl Fn(i32, i32) -> Pixel,
     (left, top): (i32, i32),
@@ -181,12 +182,12 @@ fn cubic(
     all
 }
 
-/// Cómo acaba la imagen (`D2D1_BORDER_MODE`).
+/// How the image ends (`D2D1_BORDER_MODE`).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Border {
-    /// Se funde con el vacío.
+    /// It blends into the emptiness.
     Soft,
-    /// Se corta, y el último píxel sigue igual hasta el corte.
+    /// It is cut, and the last pixel continues the same up to the cut.
     Hard,
 }
 
@@ -203,7 +204,7 @@ fn is_cubic(how: u32) -> bool {
     matches!(how, 2 | 5)
 }
 
-/// Los píxeles que ocupa algo ya transformado.
+/// The pixels taken up by something already transformed.
 pub fn placed(lean: &Lean, area: &Rect, how: u32, border: Border) -> Rect {
     if area.is_empty() {
         return Rect::default();
@@ -211,7 +212,7 @@ pub fn placed(lean: &Lean, area: &Rect, how: u32, border: Border) -> Rect {
     if area.left.is_infinite() || area.top.is_infinite() {
         return Rect::INFINITE;
     }
-    // Hasta dónde llega el último píxel al mezclarse.
+    // How far the last pixel reaches when blending.
     let reach = match border {
         Border::Hard => 0.0,
         Border::Soft if how == 0 => 0.0,
@@ -221,12 +222,12 @@ pub fn placed(lean: &Lean, area: &Rect, how: u32, border: Border) -> Rect {
     centers(&lean.around(&area.grown(reach, reach)), border)
 }
 
-/// Los píxeles que tienen el centro dentro.
+/// The pixels whose center is inside.
 ///
-/// El que cae justo en el borde de la izquierda cuenta si la imagen se corta ahí, y si se funde
-/// ya no tiene nada.
+/// One that falls exactly on the left edge counts if the image is cut there, and if it blends it no
+/// longer has anything.
 fn centers(rect: &Rect, border: Border) -> Rect {
-    /// Lo que falla la cuenta.
+    /// The error in the calculation.
     const LITTLE: f32 = 1e-3;
     let side = if border == Border::Hard {
         -LITTLE
@@ -241,7 +242,7 @@ fn centers(rect: &Rect, border: Border) -> Rect {
     }
 }
 
-/// Un trozo de algo transformado. `make` da un trozo de lo de antes, que ocupa `area`.
+/// A piece of something transformed. `make` gives a piece of the original, which takes up `area`.
 pub fn lean_with(
     make: &dyn Fn(Cells) -> Result<Picture, i32>,
     area: &Rect,
@@ -268,7 +269,7 @@ pub fn lean_with(
             return CLEAR;
         };
         if let Some(area) = limits {
-            /// Lo que falla la cuenta.
+            /// The error in the calculation.
             const LITTLE: f32 = 1e-3;
             let is_across = u > area.left - LITTLE && u < area.right - LITTLE;
             if !is_across || v < area.top - LITTLE || v > area.bottom - LITTLE {
@@ -279,7 +280,7 @@ pub fn lean_with(
         if how < 3 {
             return one(u, v);
         }
-        // Al encoger, se mira todo lo que cae en el píxel, y no solo el centro.
+        // When shrinking, everything that falls in the pixel is looked at, not just the center.
         let step = |x, y| {
             let (a, b) = back.place(x, y).unwrap_or((u, v));
             (a - u, b - v)

@@ -1,4 +1,4 @@
-//! Hilos: su memoria local (TLS y FLS), su principio y su final.
+//! Threads: their local storage (TLS and FLS), their start and their end.
 
 use crate::loader::{self, THREAD_ATTACH, THREAD_DETACH};
 use crate::sync::Lock;
@@ -8,14 +8,14 @@ use alloc::vec::Vec;
 use comun::nt::{CURRENT_PROCESS, CURRENT_THREAD, Status, Teb};
 use core::ptr;
 
-/// Módulos con TLS que caben en la tabla de cada hilo.
+/// Modules with TLS that fit in each thread's table.
 const MAX_MODULES: usize = 128;
 const TLS_SLOTS: usize = 64;
 const TLS_EXTRA: usize = 1024;
 const FLS_SLOTS: usize = 128;
 const NO_INDEX: u32 = u32::MAX;
 
-/// Lo que hay que copiar en cada hilo para un módulo con TLS.
+/// What has to be copied in each thread for a module with TLS.
 struct Template {
     start: *const u8,
     initialized: usize,
@@ -26,12 +26,12 @@ struct Template {
 type FlsCallback = unsafe extern "system" fn(u64);
 
 struct State {
-    /// Bloques de entorno de los hilos vivos.
+    /// Environment blocks of the live threads.
     threads: Vec<*mut Teb>,
     templates: Vec<Template>,
     tls_used: [bool; TLS_SLOTS + TLS_EXTRA],
     fls: [Option<Option<FlsCallback>>; FLS_SLOTS],
-    /// Tablas de FLS que existen: las de los hilos y las de las fibras paradas.
+    /// FLS tables that exist: those of the threads and those of the stopped fibers.
     fls_tables: Vec<*mut u64>,
 }
 
@@ -43,7 +43,7 @@ static STATE: Lock<State> = Lock::new(State {
     fls_tables: Vec::new(),
 });
 
-/// Bloque de un módulo para un hilo. Delante lleva la dirección que hay que liberar.
+/// Block of a module for a thread. In front it has the address to be freed.
 unsafe fn new_block(template: &Template) -> *mut u8 {
     let size = template.initialized + template.zeroed;
     let memory = crate::heap::allocate(size + template.align + 8);
@@ -60,7 +60,7 @@ unsafe fn new_block(template: &Template) -> *mut u8 {
     }
 }
 
-/// Da un índice a un módulo con TLS y prepara su bloque en todos los hilos.
+/// Gives an index to a module with TLS and prepares its block in all threads.
 pub unsafe fn add_template(
     start: *const u8,
     initialized: usize,
@@ -83,21 +83,21 @@ pub unsafe fn add_template(
     index as u32
 }
 
-/// Prepara la memoria local del hilo actual.
+/// Prepares the local storage of the current thread.
 pub fn attach() {
     let mut state = STATE.lock();
     let mut table: Vec<*mut u8> = alloc::vec![ptr::null_mut(); MAX_MODULES];
     for (entry, template) in table.iter_mut().zip(&state.templates) {
         *entry = unsafe { new_block(template) };
     }
-    // SAFETY: es el bloque de entorno de este hilo.
+    // SAFETY: it is the environment block of this thread.
     unsafe { (*teb()).tls_pointer = table.leak().as_mut_ptr() as u64 };
     state.threads.push(teb());
 }
 
-/// Libera la memoria local del hilo actual.
+/// Frees the local storage of the current thread.
 fn detach() {
-    // SAFETY: la tabla es de este hilo, que ya no la usa.
+    // SAFETY: the table belongs to this thread, which no longer uses it.
     unsafe {
         free_fls(
             field(teb(), Teb::FLS_SLOTS)
@@ -108,7 +108,7 @@ fn detach() {
     let mut state = STATE.lock();
     let current = teb();
     state.threads.retain(|&thread| thread != current);
-    // SAFETY: todo salió de `attach` y de `TlsSetValue`, y nadie más lo usa.
+    // SAFETY: everything came from `attach` and `TlsSetValue`, and nobody else uses it.
     unsafe {
         let table = (*current).tls_pointer as *mut *mut u8;
         for index in 0..state.templates.len() {
@@ -129,7 +129,7 @@ fn field(teb: *mut Teb, offset: usize) -> *mut u64 {
     teb.cast::<u8>().wrapping_add(offset).cast()
 }
 
-/// Tabla adicional de TLS, que se crea la primera vez que se usa.
+/// Additional TLS table, which is created the first time it is used.
 unsafe fn tls_table(teb: *mut Teb, create: bool) -> *mut u64 {
     let pointer = field(teb, Teb::TLS_EXPANSION).cast::<*mut u64>();
     unsafe {
@@ -140,7 +140,7 @@ unsafe fn tls_table(teb: *mut Teb, create: bool) -> *mut u64 {
     }
 }
 
-/// Ranura de TLS de un hilo, si existe.
+/// TLS slot of a thread, if it exists.
 unsafe fn tls_slot(teb: *mut Teb, index: usize, create: bool) -> Option<*mut u64> {
     if index < TLS_SLOTS {
         return Some(field(teb, Teb::TLS_SLOTS).wrapping_add(index));
@@ -153,7 +153,7 @@ unsafe fn tls_slot(teb: *mut Teb, index: usize, create: bool) -> Option<*mut u64
     (!table.is_null()).then(|| table.wrapping_add(extra))
 }
 
-/// Devuelve `u32::MAX` si no quedan ranuras.
+/// Returns `u32::MAX` if there are no slots left.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlTlsAlloc() -> u32 {
     let mut state = STATE.lock();
@@ -172,8 +172,8 @@ pub extern "system" fn RtlTlsFree(index: u32) -> u8 {
     };
     state.tls_used[index as usize] = false;
     for &thread in &state.threads {
-        // La próxima vez que se use la ranura debe valer cero en todos los hilos.
-        // SAFETY: los hilos de la lista siguen vivos.
+        // The next time the slot is used it must be zero in all threads. SAFETY: the threads in the
+        // list are still alive.
         unsafe {
             if let Some(slot) = tls_slot(thread, index as usize, false) {
                 *slot = 0;
@@ -183,7 +183,7 @@ pub extern "system" fn RtlTlsFree(index: u32) -> u8 {
     1
 }
 
-/// `None` si el índice no puede existir.
+/// `None` if the index cannot exist.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlTlsSetValue(index: u32, value: u64) -> u8 {
     match unsafe { tls_slot(teb(), index as usize, true) } {
@@ -205,17 +205,17 @@ pub unsafe extern "system" fn RtlTlsGetValue(index: u32, value: *mut u64) -> u8 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlFlsAlloc(callback: Option<FlsCallback>, index: *mut u32) -> Status {
     let mut state = STATE.lock();
-    // La ranura cero no se usa: hay programas que la toman por un error.
+    // Slot zero is not used: some programs take it for an error.
     let Some(free) = (1..FLS_SLOTS).find(|&i| state.fls[i].is_none()) else {
         return Status::NO_MEMORY;
     };
     state.fls[free] = Some(callback);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *index = free as u32 };
     Status::SUCCESS
 }
 
-/// Ranura de FLS de la fibra actual o, si el hilo no las usa, del hilo.
+/// FLS slot of the current fiber or, if the thread does not use them, of the thread.
 unsafe fn fls_slot(index: usize, create: bool) -> Option<*mut u64> {
     if index >= FLS_SLOTS {
         return None;
@@ -230,13 +230,13 @@ unsafe fn fls_slot(index: usize, create: bool) -> Option<*mut u64> {
     }
 }
 
-/// Libera una tabla de FLS, o nada si es nula.
+/// Frees an FLS table, or nothing if it is null.
 unsafe fn free_fls(table: *mut u64) {
     if table.is_null() {
         return;
     }
     STATE.lock().fls_tables.retain(|&other| other != table);
-    // SAFETY: salió de `fls_slot` y quien llama ya no la usa.
+    // SAFETY: it came from `fls_slot` and the caller no longer uses it.
     drop(unsafe { Vec::from_raw_parts(table, FLS_SLOTS, FLS_SLOTS) });
 }
 
@@ -252,7 +252,7 @@ pub unsafe extern "system" fn RtlFlsFree(index: u32) -> Status {
         };
         let mut values = Vec::new();
         for &table in &state.fls_tables {
-            // SAFETY: las tablas de la lista siguen vivas.
+            // SAFETY: the tables in the list are still alive.
             values.push(unsafe { core::mem::take(&mut *table.add(index as usize)) });
         }
         (callback, values)
@@ -286,14 +286,14 @@ pub unsafe extern "system" fn RtlFlsGetValue(index: u32, value: *mut u64) -> Sta
     Status::SUCCESS
 }
 
-/// Avisa a quien guardó algo en una tabla de FLS, y la vacía.
+/// Notifies whoever stored something in an FLS table, and empties it.
 unsafe fn run_fls_callbacks(table: *mut u64) {
     if table.is_null() {
         return;
     }
     for index in 1..FLS_SLOTS {
         let callback = STATE.lock().fls[index].flatten();
-        // SAFETY: la tabla la garantiza quien llama.
+        // SAFETY: the caller guarantees the table.
         unsafe {
             let value = core::mem::take(&mut *table.add(index));
             if value != 0
@@ -305,14 +305,14 @@ unsafe fn run_fls_callbacks(table: *mut u64) {
     }
 }
 
-/// La tabla de FLS en uso, que puede no existir.
+/// The FLS table in use, which may not exist.
 fn current_fls() -> *mut u64 {
-    // SAFETY: es el bloque de entorno de este hilo.
+    // SAFETY: it is the environment block of this thread.
     unsafe { *field(teb(), Teb::FLS_SLOTS).cast::<*mut u64>() }
 }
 
-/// Para quien borra una fibra: con 1 avisa a los dueños de lo que guarda su tabla, y con
-/// 2 la libera.
+/// For whoever deletes a fiber: with 1 it notifies the owners of what its table stores, and with 2
+/// it frees it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlProcessFlsData(table: *mut u64, flags: u32) {
     unsafe {
@@ -325,7 +325,7 @@ pub unsafe extern "system" fn RtlProcessFlsData(table: *mut u64, flags: u32) {
     }
 }
 
-/// Aquí empieza cualquier hilo que no sea el primero.
+/// Any thread other than the first starts here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUserThreadStart(
     start: extern "system" fn(u64) -> u32,
@@ -351,10 +351,10 @@ pub unsafe extern "system" fn RtlExitUserThread(status: u32) -> ! {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlExitUserProcess(status: u32) -> ! {
-    // Primero acaban los demás hilos: las DLL se despiden sin nadie más.
+    // First the other threads end: the DLLs say goodbye with nobody else around.
     unsafe { NtTerminateProcess(0, status) };
     sync::shut_down();
-    // Su memoria ya no está, y al despedirse muchas DLL sueltan sus ranuras de TLS.
+    // Its memory is gone, and when saying goodbye many DLLs release their TLS slots.
     let current = teb();
     STATE.lock().threads.retain(|&thread| thread == current);
     unsafe { run_fls_callbacks(current_fls()) };

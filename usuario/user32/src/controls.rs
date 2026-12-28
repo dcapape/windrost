@@ -1,4 +1,4 @@
-//! Botones, textos fijos y lo que comparten los controles.
+//! Buttons, static texts and what the controls share.
 
 use crate::class::{self, ClassEx};
 use crate::default::DefWindowProcW;
@@ -13,16 +13,16 @@ use crate::window::{self, GetClientRect, with};
 use crate::{Procedure, combo, dialog, edit, listbox, narrow, scroll};
 use alloc::vec::Vec;
 
-/// Mensajes de los botones.
+/// Button messages.
 pub const GET_CHECK: u32 = 0xF0;
 pub const SET_CHECK: u32 = 0xF1;
 pub const SET_STYLE: u32 = 0xF4;
 pub const CLICK: u32 = 0xF5;
 
-/// Las clases que siempre existen.
+/// The classes that always exist.
 pub fn register() {
     let module: Vec<u16> = "user32.dll\0".encode_utf16().collect();
-    // SAFETY: `inicio_user32` se ejecuta con el módulo ya cargado.
+    // SAFETY: `inicio_user32` runs with the module already loaded.
     let instance = unsafe { GetModuleHandleW(module.as_ptr()) };
     let add_with = |name: &str, procedure: Procedure, style: u32, extra: i32, shape: u32| {
         narrow::add_ours(procedure as usize as u64);
@@ -46,7 +46,7 @@ pub fn register() {
         add_with(name, procedure, style, extra, cursor::ARROW);
     };
     const REDRAW: u32 = class::style::HORIZONTAL_REDRAW | class::style::VERTICAL_REDRAW;
-    /// Los dos números que guardan los botones.
+    /// The two numbers that buttons store.
     const OWN: i32 = 16;
     const DOUBLE: u32 = class::style::DOUBLE_CLICKS;
     add("Button", button, REDRAW | class::style::GLOBAL, OWN);
@@ -84,7 +84,7 @@ pub fn register() {
     crate::menu::register(instance);
 }
 
-/// Estado de un control: dos números en lo que la clase le reserva.
+/// State of a control: two numbers in what the class reserves for it.
 fn get(window: u64, at: usize) -> u32 {
     with(window, |window| {
         let bytes = window.extra.get(at * 4..at * 4 + 4)?;
@@ -102,7 +102,7 @@ fn set(window: u64, at: usize, value: u32) {
     });
 }
 
-/// La que recibe los avisos de un control: la que lo contiene, o la dueña.
+/// The one that receives the notifications of a control: its parent, or its owner.
 pub fn notified(window: u64) -> u64 {
     info(window).map_or(0, |info| match info.parent {
         0 => info.owner,
@@ -120,7 +120,7 @@ pub fn is_enabled(window: u64) -> bool {
     info(window).is_some_and(|info| info.style & style::DISABLED == 0)
 }
 
-/// Punto de la pantalla de un mensaje del ratón.
+/// Screen point of a mouse message.
 pub fn to_screen(window: u64, lparam: u64) -> Point {
     let mut at = Point {
         x: low(lparam),
@@ -130,14 +130,14 @@ pub fn to_screen(window: u64, lparam: u64) -> Point {
     at
 }
 
-/// Líneas que pide la rueda, hacia arriba si son positivas.
+/// Lines requested by the wheel, upwards if they are positive.
 pub fn wheel_lines(wparam: u64) -> i32 {
     const NOTCH: i32 = 120;
     const LINES: i32 = 3;
     high(wparam) * LINES / NOTCH
 }
 
-/// Pregunta a la que lo contiene con qué colores dibujar.
+/// Asks its parent which colors to draw with.
 pub fn back_brush(window: u64, context: u64, message: u32) -> u64 {
     let parent = notified(window);
     let brush = send(parent, message, context, window);
@@ -148,14 +148,14 @@ pub fn back_brush(window: u64, context: u64, message: u32) -> u64 {
     }
 }
 
-/// Como `back_brush`, pero nada si el programa no ha elegido el color.
+/// Like `back_brush`, but nothing if the program has not chosen the color.
 pub fn control_brush(window: u64, context: u64, message: u32) -> Option<u64> {
     let brush = send(notified(window), message, context, window);
     let usual = graphics::control_color(message, 0);
     (brush != 0 && brush != usual).then_some(brush)
 }
 
-/// Fuente de un control, o la normal si no le han dado ninguna.
+/// Font of a control, or the normal one if it has not been given any.
 pub fn font_of(window: u64) -> u64 {
     match with(window, |window| window.font).unwrap_or(0) {
         0 => unsafe { GetStockObject(DEFAULT_GUI_FONT) },
@@ -163,8 +163,8 @@ pub fn font_of(window: u64) -> u64 {
     }
 }
 
-/// Dibuja un control con su fuente, dentro de `WM_PAINT`. Si el mensaje trae un
-/// contexto, se dibuja en él.
+/// Draws a control with its font, inside `WM_PAINT`. If the message carries a context, it is drawn
+/// in it.
 pub fn paint(window: u64, given: u64, draw: impl FnOnce(u64, &Rect)) {
     let mut paint = core::mem::MaybeUninit::uninit();
     let area = client(window);
@@ -184,7 +184,7 @@ pub fn paint(window: u64, given: u64, draw: impl FnOnce(u64, &Rect)) {
     }
 }
 
-/// Mide textos con la fuente de un control.
+/// Measures texts with the font of a control.
 pub fn measuring<T>(window: u64, action: impl FnOnce(u64) -> T) -> T {
     let context = GetDC(0);
     let result = unsafe {
@@ -197,7 +197,7 @@ pub fn measuring<T>(window: u64, action: impl FnOnce(u64) -> T) -> T {
     result
 }
 
-/// Lo que tienen en común los controles.
+/// What the controls have in common.
 pub fn common(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     match message {
         wm::SET_FONT => {
@@ -237,13 +237,13 @@ mod button_kind {
 const CHECKED: usize = 0;
 const PRESSED: usize = 1;
 
-/// Avisa a la ventana que contiene un control.
+/// Notifies the window that contains a control.
 pub fn notify(window: u64, code: u64) {
     let id = with(window, |window| window.id).unwrap_or(0) & 0xFFFF;
     send(notified(window), wm::COMMAND, code << 16 | id, window);
 }
 
-/// Marca o desmarca. El tabulador lleva al botón redondo que está marcado.
+/// Checks or unchecks. The Tab key goes to the radio button that is checked.
 fn check(window: u64, checked: u32) {
     use button_kind::*;
     let Some(info) = info(window) else {
@@ -273,7 +273,7 @@ fn click(window: u64) {
         AUTO_CHECK => set(window, CHECKED, (checked == 0) as u32),
         AUTO_THREE_STATES => set(window, CHECKED, (checked + 1) % 3),
         AUTO_RADIO => {
-            // Los demás de su grupo se desmarcan.
+            // The others in its group are unchecked.
             for (other, info) in dialog::group(window) {
                 if other != window && info.style & 0xF == AUTO_RADIO && is_button(other) {
                     send(other, SET_CHECK, 0, 0);
@@ -298,25 +298,25 @@ pub fn is_button(window: u64) -> bool {
     })
 }
 
-/// Color que no se ve en los controles que dejan ver lo que tienen detrás.
+/// Color that is not seen in the controls that let what is behind them show through.
 const SEE_THROUGH: u32 = 0xFE_01FE;
 
 fn set_see_through(window: u64, see_through: bool) {
-    // El color es igual al derecho y al revés.
+    // The color is the same forwards and backwards.
     let layer = if see_through { operation::LAYER_KEY } else { 0 };
     let asked = [255, SEE_THROUGH as u64, layer as u64, 0];
     let _ = request(operation::SET_LAYER, window, asked);
 }
 
-/// Un marco de grupo deja ver lo que tiene dentro, que suele ir detrás.
+/// A group box lets what it has inside show through, which usually comes after it.
 fn set_group(window: u64) {
     let is_group = info(window).is_some_and(|info| info.style & 0xF == button_kind::GROUP);
     set_see_through(window, is_group);
 }
 
-/// Lo que ocupan, dentro de un control, las hermanas que tiene detrás y que caben enteras en
-/// él. En Windows se ven porque se pintan después, salvo que lleven `WS_CLIPSIBLINGS`: hay
-/// programas que ponen así un texto vacío como marco de otro control.
+/// What is covered, inside a control, by the siblings that are behind it and fit entirely in it. In
+/// Windows they are visible because they are painted later, unless they have `WS_CLIPSIBLINGS`:
+/// some programs use an empty text this way as the frame of another control.
 fn covered(window: u64) -> Vec<Rect> {
     const NEXT: u32 = 2;
     let Some(own) = info(window) else {
@@ -494,7 +494,7 @@ unsafe extern "system" fn button(window: u64, message: u32, wparam: u64, lparam:
         }
         wm::SET_FOCUS => {
             invalidate(window, None, true);
-            // Con el teclado, llegar a un botón redondo es elegirlo.
+            // With the keyboard, reaching a radio button means selecting it.
             let kind = info(window).map_or(0, |info| info.style & 0xF);
             let is_radio = matches!(kind, button_kind::RADIO | button_kind::AUTO_RADIO);
             if is_radio && get(window, PRESSED) == 0 && get(window, CHECKED) == 0 {
@@ -561,7 +561,7 @@ unsafe extern "system" fn label(window: u64, message: u32, wparam: u64, lparam: 
     const GET_ICON: u32 = 0x171;
     const SET_IMAGE: u32 = 0x172;
     const GET_IMAGE: u32 = 0x173;
-    /// Si deja ver algo de lo que tiene detrás.
+    /// Whether it lets something behind it show through.
     const SEES_THROUGH: usize = 0;
     let icon = || with(window, |window| window.user_data).unwrap_or(0);
     match message {

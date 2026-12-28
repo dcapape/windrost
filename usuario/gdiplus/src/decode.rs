@@ -1,4 +1,4 @@
-//! De un archivo a una imagen: qué formato es y lo que tiene dentro.
+//! From a file to an image: which format it is and what it has inside.
 
 use crate::bitmap::{self, Image};
 use crate::codec::Kind;
@@ -10,7 +10,7 @@ use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
-/// El formato de un archivo, por sus primeros bytes.
+/// The format of a file, by its first bytes.
 pub fn kind(data: &[u8]) -> Option<Kind> {
     Some(match data {
         [b'B', b'M', ..] => Kind::Bmp,
@@ -22,7 +22,7 @@ pub fn kind(data: &[u8]) -> Option<Kind> {
     })
 }
 
-/// Cuántas imágenes tiene.
+/// How many images it has.
 pub fn count(kind: Kind, data: &[u8]) -> u32 {
     match kind {
         Kind::Gif => gif::File::new(data).map_or(0, |file| file.count()),
@@ -43,7 +43,7 @@ pub fn decode(kind: Kind, data: &[u8], index: u32) -> Result<Image> {
     }
 }
 
-/// El lado más largo que se admite.
+/// The longest side allowed.
 const LARGEST: usize = 1 << 16;
 
 fn read_png(data: &[u8]) -> Option<Image> {
@@ -51,7 +51,7 @@ fn read_png(data: &[u8]) -> Option<Image> {
     const GRAY_ALPHA: u8 = 4;
     let (width, height, colors) = png::decode(data, LARGEST)?;
     let (mut has_alpha, mut density) = (false, None);
-    // Tamaño, tipo, datos y una suma de comprobación, uno detrás de otro.
+    // Size, type, data and a checksum, one after another.
     let mut rest = data.get(png::SIGNATURE.len()..)?;
     while let Some((size, after)) = rest.split_first_chunk() {
         let size = u32::from_be_bytes(*size) as usize;
@@ -65,7 +65,7 @@ fn read_png(data: &[u8]) -> Option<Image> {
             }
             (b"tRNS", _) => has_alpha = true,
             (b"pHYs", &[a, b, c, d, e, f, g, h, 1]) => {
-                /// Metros en una pulgada.
+                /// Meters in an inch.
                 const INCH: f32 = 0.0254;
                 let per_inch = |bytes: [u8; 4]| u32::from_be_bytes(bytes) as f32 * INCH;
                 density = Some((per_inch([a, b, c, d]), per_inch([e, f, g, h])));
@@ -83,7 +83,7 @@ fn read_png(data: &[u8]) -> Option<Image> {
     Some(image)
 }
 
-/// Los trozos de un JPEG que van delante de la imagen: qué son y qué llevan.
+/// The segments of a JPEG that go before the image: what they are and what they carry.
 fn segments(data: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     const SCAN: u8 = 0xDA;
     let mut rest = data.get(2..).unwrap_or_default();
@@ -122,7 +122,7 @@ fn read_jpeg(data: &[u8]) -> Result<Image> {
     }
     for (kind, body) in segments(data) {
         match (kind, body) {
-            // El número de puntos, si dice en qué: 1, por pulgada; 2, por centímetro.
+            // The number of dots, if it says per what: 1, per inch; 2, per centimeter.
             (
                 0xE0,
                 &[
@@ -182,7 +182,7 @@ fn read_bmp(data: &[u8]) -> Result<Image> {
     if size < 40 || width <= 0 || height == 0 || height == i32::MIN || !is_deep || !is_known {
         return Err(broken);
     }
-    // Qué bits son de cada color, si lo dice.
+    // Which bits belong to each color, if it says so.
     let mut masks = match bits {
         16 => [0x7C00, 0x3E0, 0x1F, 0],
         _ => [0xFF_0000, 0xFF00, 0xFF, 0],
@@ -224,7 +224,7 @@ fn read_bmp(data: &[u8]) -> Result<Image> {
     image.palette = palette.clone();
     for (index, row) in rows.chunks(stride).take(high).enumerate() {
         let y = if height > 0 { high - 1 - index } else { index };
-        // La última puede venir cortada.
+        // The last one may come truncated.
         let byte = |at: usize| row.get(at).copied().unwrap_or(0) as u32;
         for x in 0..width as usize {
             let color = match bits {

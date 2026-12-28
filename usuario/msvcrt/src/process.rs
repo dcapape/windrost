@@ -1,4 +1,4 @@
-//! Hilos, señales y otros programas.
+//! Threads, signals and other programs.
 
 use crate::errno::{self, EINVAL, ENOENT};
 use crate::strings::{bytes, slice, wide};
@@ -11,7 +11,7 @@ use core::arch::global_asm;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-// Depende de quién la llama: la tabla de exportaciones remite a la de `ntdll`.
+// It depends on who calls it: the export table forwards to the one in `ntdll`.
 global_asm!(
     ".section .drectve,\"yn\"",
     ".ascii \" -export:__C_specific_handler=ntdll.__C_specific_handler\"",
@@ -22,7 +22,7 @@ static START: AtomicU64 = AtomicU64::new(0);
 
 pub fn init() {
     let mut now = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetSystemTimeAsFileTime(&mut now) };
     START.store(now as u64, Ordering::Relaxed);
 }
@@ -33,16 +33,16 @@ pub fn start_time() -> i64 {
 
 // --- Hilos ---
 
-/// Función y argumento de un hilo nuevo.
+/// Function and argument of a new thread.
 struct Start {
     function: u64,
     argument: u64,
 }
 
 extern "system" fn thread_start(start: u64) -> u32 {
-    // SAFETY: lo creó `_beginthreadex` para este hilo.
+    // SAFETY: `_beginthreadex` created it for this thread.
     let start = unsafe { alloc::boxed::Box::from_raw(start as *mut Start) };
-    // SAFETY: es la función que dio el programa.
+    // SAFETY: it is the function the program gave.
     let function: extern "system" fn(u64) -> u32 = unsafe { core::mem::transmute(start.function) };
     function(start.argument)
 }
@@ -61,10 +61,10 @@ fn begin(
     id: *mut u32,
 ) -> u64 {
     let start = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(start));
-    // SAFETY: el bloque es del hilo nuevo.
+    // SAFETY: the block belongs to the new thread.
     let thread = unsafe { CreateThread(security, stack as usize, entry, start as u64, flags, id) };
     if thread == 0 {
-        // SAFETY: el hilo no ha llegado a existir.
+        // SAFETY: the thread never came to exist.
         drop(unsafe { alloc::boxed::Box::from_raw(start) });
         errno::from_last();
     }
@@ -90,7 +90,7 @@ pub unsafe extern "C" fn _beginthreadex(
     begin(security, stack, thread_start, start, flags, id)
 }
 
-/// El identificador que devuelve se cierra solo al acabar el hilo.
+/// The handle it returns closes by itself when the thread ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn _beginthread(function: u64, stack: u32, argument: u64) -> u64 {
     const SUSPENDED: u32 = 4;
@@ -100,14 +100,14 @@ pub extern "C" fn _beginthread(function: u64, stack: u32, argument: u64) -> u64 
     if thread == 0 {
         return u64::MAX;
     }
-    // SAFETY: es el hilo recién creado.
+    // SAFETY: it is the newly created thread.
     unsafe { ResumeThread(thread) };
     thread
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _endthreadex(code: u32) -> ! {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitThread(code) }
 }
 
@@ -118,13 +118,13 @@ pub extern "C" fn _endthread() -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _getpid() -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetCurrentProcessId() as i32 }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _sleep(ms: u32) {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { Sleep(ms) };
 }
 
@@ -133,7 +133,7 @@ pub extern "C" fn _beep(_frequency: u32, ms: u32) {
     _sleep(ms);
 }
 
-// --- Señales ---
+// --- Signals ---
 
 const SIGINT: i32 = 2;
 const SIGILL: i32 = 4;
@@ -166,7 +166,7 @@ pub extern "C" fn signal(signal: i32, handler: u64) -> u64 {
     if matches!(signal, SIGINT | SIGBREAK) {
         static WATCHING: AtomicBool = AtomicBool::new(false);
         if !WATCHING.swap(true, Ordering::Relaxed) {
-            // SAFETY: la función sirve mientras dure el proceso.
+            // SAFETY: the function is valid as long as the process lasts.
             unsafe { SetConsoleCtrlHandler(interrupted, 1) };
         }
     }
@@ -178,7 +178,7 @@ unsafe extern "system" {
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
 }
 
-/// Convierte los avisos de la consola en señales. Llega en un hilo propio.
+/// Converts console notifications into signals. It arrives in a thread of its own.
 extern "system" fn interrupted(event: u32) -> i32 {
     match event {
         0 => deliver(SIGINT) as i32,
@@ -187,12 +187,12 @@ extern "system" fn interrupted(event: u32) -> i32 {
     }
 }
 
-/// Llama al programa si quiere enterarse. Devuelve si lo ha atendido.
+/// Calls the program if it wants to know. Returns whether it has handled it.
 fn deliver(signal: i32) -> bool {
     let Some(index) = signal_index(signal) else {
         return false;
     };
-    // Cada aviso quita al que lo atiende, que se vuelve a poner si quiere.
+    // Each notification removes its handler, which sets itself again if it wants.
     let mut handlers = HANDLERS.lock();
     let handler = handlers[index];
     if handler == SIG_IGN {
@@ -203,7 +203,7 @@ fn deliver(signal: i32) -> bool {
     if handler == SIG_DFL {
         return false;
     }
-    // SAFETY: es la función que dio el programa.
+    // SAFETY: it is the function the program gave.
     let handler: extern "C" fn(i32, i32) = unsafe { core::mem::transmute(handler) };
     handler(signal, 0);
     true
@@ -242,7 +242,7 @@ pub struct Pointers {
     context: u64,
 }
 
-/// Convierte una excepción en su señal. Es el filtro del arranque de los programas.
+/// Converts an exception into its signal. It is the filter of the programs' startup code.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _XcptFilter(code: u32, pointers: *const Pointers) -> i32 {
     const CONTINUE_EXECUTION: i32 = -1;
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn _seh_filter_dll(code: u32, pointers: *const Pointers) -
     unsafe { _XcptFilter(code, pointers) }
 }
 
-// --- Errores del programa ---
+// --- Program errors ---
 
 fn assertion(text: &[u8], file: &[u8], line: u32) -> ! {
     let line = alloc::format!("{line}");
@@ -319,19 +319,19 @@ static PURE_HANDLER: Global<u64> = Global::new(0);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _set_invalid_parameter_handler(handler: u64) -> u64 {
-    // SAFETY: es un entero.
+    // SAFETY: it is an integer.
     unsafe { core::mem::replace(&mut *INVALID_HANDLER.get(), handler) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _get_invalid_parameter_handler() -> u64 {
-    // SAFETY: es un entero.
+    // SAFETY: it is an integer.
     unsafe { *INVALID_HANDLER.get() }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _set_purecall_handler(handler: u64) -> u64 {
-    // SAFETY: es un entero.
+    // SAFETY: it is an integer.
     unsafe { core::mem::replace(&mut *PURE_HANDLER.get(), handler) }
 }
 
@@ -347,10 +347,10 @@ pub extern "C" fn _invalid_parameter(
 ) {
     let handler = _get_invalid_parameter_handler();
     if handler == 0 {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         unsafe { ExitProcess(STATUS_INVALID_CRUNTIME_PARAMETER) };
     }
-    // SAFETY: es la función que dio el programa.
+    // SAFETY: it is the function the program gave.
     let handler: extern "C" fn(u64, u64, u64, u32, u64) = unsafe { core::mem::transmute(handler) };
     handler(expression, function, file, line, reserved);
 }
@@ -360,7 +360,7 @@ pub extern "C" fn _invalid_parameter_noinfo() {
     _invalid_parameter(0, 0, 0, 0, 0);
 }
 
-/// Acaba el programa sin avisar a nadie.
+/// Ends the program without notifying anyone.
 #[unsafe(no_mangle)]
 pub extern "C" fn _invoke_watson(
     _expression: u64,
@@ -369,7 +369,7 @@ pub extern "C" fn _invoke_watson(
     _line: u32,
     _reserved: u64,
 ) -> ! {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitProcess(STATUS_INVALID_CRUNTIME_PARAMETER) }
 }
 
@@ -385,15 +385,15 @@ const P_WAIT: i32 = 0;
 const P_OVERLAY: i32 = 2;
 const P_DETACH: i32 = 4;
 
-/// Los argumentos se unen con espacios, sin comillas: así lo hace Windows.
+/// The arguments are joined with spaces, without quotes: that is how Windows does it.
 fn join(arguments: &[Vec<u16>]) -> Vec<u16> {
     let mut line = arguments.join(&(b' ' as u16));
     line.push(0);
     line
 }
 
-/// Rutas en las que buscar un programa: tal cual o en las carpetas de `PATH`, y con
-/// las extensiones habituales si no lleva ninguna.
+/// Paths in which to look for a program: as is or in the folders of `PATH`, and with the usual
+/// extensions if it has none.
 fn candidates(name: &[u16], search: bool) -> Vec<Vec<u16>> {
     let is_separator = |&c: &u16| c == b'\\' as u16 || c == b'/' as u16 || c == b':' as u16;
     let start = name.iter().rposition(is_separator).map_or(0, |at| at + 1);
@@ -421,7 +421,7 @@ fn candidates(name: &[u16], search: bool) -> Vec<Vec<u16>> {
     result
 }
 
-/// Crea un proceso con la entrada y la salida actuales, o con las que se digan.
+/// Creates a process with the current input and output, or with the ones given.
 fn create(
     program: Option<&[u16]>,
     line: &mut [u16],
@@ -438,7 +438,7 @@ fn create(
         ..StartupInfo::default()
     };
     let mut information = ProcessInformation::default();
-    // SAFETY: los textos acaban en nulo y los punteros son válidos en la llamada.
+    // SAFETY: the texts end in a null and the pointers are valid in the call.
     unsafe {
         let done = CreateProcessW(
             program.map_or(ptr::null(), <[u16]>::as_ptr),
@@ -461,10 +461,10 @@ fn create(
     Some(information.process)
 }
 
-/// Espera a que acabe un proceso y devuelve su código de salida.
+/// Waits for a process to end and returns its exit code.
 fn wait(process: u64) -> i32 {
     let mut code = 0;
-    // SAFETY: es un proceso creado aquí, y ya no se usa más.
+    // SAFETY: it is a process created here, and it is not used any more.
     unsafe {
         WaitForSingleObject(process, INFINITE);
         GetExitCodeProcess(process, &mut code);
@@ -480,7 +480,7 @@ fn spawn(
     environment: Option<Vec<u16>>,
     search: bool,
 ) -> i64 {
-    // SAFETY: las rutas acaban en nulo.
+    // SAFETY: the paths end in a null.
     let exists = |file: &Vec<u16>| unsafe { GetFileAttributesW(file.as_ptr()) } & 0x10 == 0;
     let Some(program) = candidates(name, search).into_iter().find(exists) else {
         errno::set(ENOENT);
@@ -492,10 +492,10 @@ fn spawn(
     };
     match mode {
         P_WAIT => wait(process) as i64,
-        // Windows no puede sustituir un proceso por otro: este termina ya.
+        // Windows cannot replace one process with another: this one ends now.
         P_OVERLAY => crate::start::_exit(0),
         P_DETACH => {
-            // SAFETY: es un proceso creado aquí.
+            // SAFETY: it is a process created here.
             unsafe { CloseHandle(process) };
             0
         }
@@ -503,7 +503,7 @@ fn spawn(
     }
 }
 
-/// Lista de punteros a texto que acaba en un puntero nulo.
+/// List of pointers to text that ends in a null pointer.
 unsafe fn list<T: Text>(mut at: *const *const T) -> Vec<Vec<u16>> {
     let mut result = Vec::new();
     unsafe {
@@ -528,7 +528,7 @@ unsafe fn environment_block<T: Text>(at: *const *const T) -> Option<Vec<u16>> {
     Some(block)
 }
 
-/// Las variantes con la lista de argumentos en una tabla y en la propia llamada.
+/// The variants with the argument list in a table and in the call itself.
 macro_rules! family {
     ($unit:ty, $run:ident $run_list:ident
      $spawnv:ident $spawnvp:ident $spawnve:ident $spawnvpe:ident
@@ -549,7 +549,7 @@ macro_rules! family {
             }
         }
 
-        /// Los argumentos de la llamada van seguidos en memoria, como en una tabla.
+        /// The arguments of the call are consecutive in memory, as in a table.
         unsafe fn $run_list(
             mode: i32,
             name: *const $unit,
@@ -690,7 +690,7 @@ fn popen(command: &[u16], mode: &[u16]) -> *mut streams::File {
     };
     const NOT_INHERITED: i32 = 0x80;
     let mut files = [0; 2];
-    // SAFETY: la tabla tiene sitio para los dos números.
+    // SAFETY: the table has room for the two numbers.
     if unsafe { crate::files::_pipe(files.as_mut_ptr(), 4096, kind | NOT_INHERITED) } < 0 {
         return ptr::null_mut();
     }
@@ -699,7 +699,7 @@ fn popen(command: &[u16], mode: &[u16]) -> *mut streams::File {
     } else {
         (files[1], files[0])
     };
-    // `_dup` da un duplicado que sí hereda el proceso.
+    // `_dup` gives a duplicate that the process does inherit.
     let inherited = crate::files::_dup(theirs);
     crate::files::_close(theirs);
     let mut standard = [0, 1, 2].map(crate::files::_get_osfhandle);

@@ -1,5 +1,5 @@
-//! Lo que se sabe de cada cosa de una carpeta, por columnas. Es lo que enseña la vista de
-//! detalles y lo que cuenta `IShellFolder2`.
+//! What is known about each thing in a folder, by columns. It is what the details view shows and
+//! what `IShellFolder2` reports.
 
 use crate::bin;
 use crate::info;
@@ -11,16 +11,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-/// Las columnas, por su número. En el equipo, la cuarta es lo que queda libre.
+/// The columns, by their number. In the computer, the fourth is the free space.
 pub const NAME: usize = 0;
 pub const SIZE: usize = 1;
 pub const KIND: usize = 2;
 pub const TIME: usize = 3;
-/// Solo en la papelera: de qué carpeta era cada cosa.
+/// Only in the Recycle Bin: which folder each thing was from.
 pub const ORIGIN: usize = 4;
 pub const COUNT: usize = 5;
 
-/// Dónde están las columnas.
+/// Where the columns are.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Folder,
@@ -42,7 +42,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Cómo se titula cada columna, sus letras de ancho y si va a la derecha.
+/// The title of each column, its width in letters and whether it is right-aligned.
 pub fn header(kind: Kind, column: usize) -> Option<(&'static str, i32, bool)> {
     Some(match (column, kind) {
         (NAME, _) => ("Nombre", 32, false),
@@ -61,10 +61,10 @@ pub fn header(kind: Kind, column: usize) -> Option<(&'static str, i32, bool)> {
 pub struct Facts {
     pub attributes: u32,
     pub size: u64,
-    /// La fecha, o lo que queda libre en una unidad. En la papelera, cuándo se borró.
+    /// The date, or the free space on a drive. In the Recycle Bin, when it was deleted.
     pub time: u64,
     is_drive: bool,
-    /// Dónde estaba lo de la papelera.
+    /// Where what is in the Recycle Bin was.
     pub origin: Option<Vec<u16>>,
 }
 
@@ -79,7 +79,7 @@ impl Facts {
         }
     }
 
-    /// Lo que se sabe de una ruta, si existe.
+    /// What is known about a path, if it exists.
     pub fn of(path: &[u16]) -> Option<Self> {
         if !matches!(path, [_, COLON] | [_, COLON, BACKSLASH]) {
             let facts = Self::new(&find(path)?);
@@ -94,7 +94,7 @@ impl Facts {
             });
         }
         let (mut size, mut free) = (0, 0);
-        // SAFETY: el texto acaba en nulo. Una unidad vacía deja los ceros.
+        // SAFETY: the text ends in a null. An empty drive leaves the zeros.
         unsafe {
             let path = terminated(path);
             GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut size, core::ptr::null_mut());
@@ -116,13 +116,13 @@ impl Facts {
         self.is_drive
     }
 
-    /// Lo que se lee en una columna que no es la del nombre.
+    /// What is read in a column that is not that of the name.
     pub fn text(&self, path: &[u16], column: usize) -> Vec<u16> {
         match column {
             KIND => info::kind_name(path, self.attributes),
             SIZE if self.is_drive => gigabytes(self.size),
             TIME if self.is_drive => gigabytes(self.time),
-            // De una carpeta borrada se apuntó lo que ocupaba.
+            // For a deleted folder, what it took up was recorded.
             SIZE if !self.is_folder() || self.origin.is_some() => kilobytes(self.size),
             TIME if self.time != 0 => date(self.time),
             ORIGIN => self.origin.clone().unwrap_or_default(),
@@ -133,11 +133,11 @@ impl Facts {
 
 pub fn by_name(a: &[u16], b: &[u16]) -> Ordering {
     let (a, b) = (terminated(a), terminated(b));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe { StrCmpLogicalW(a.as_ptr(), b.as_ptr()) }.cmp(&0)
 }
 
-/// Cuál va antes en una columna, sin mirar cuáles son carpetas. Si da igual, por el nombre.
+/// Which goes first in a column, without checking which ones are folders. If they tie, by name.
 pub fn compare(a: (&[u16], &Facts), b: (&[u16], &Facts), column: usize) -> Ordering {
     let order = match column {
         SIZE => a.1.size.cmp(&b.1.size),
@@ -148,10 +148,10 @@ pub fn compare(a: (&[u16], &Facts), b: (&[u16], &Facts), column: usize) -> Order
     order.then_with(|| by_name(a.0, b.0))
 }
 
-/// Una fecha del disco, en la hora de aquí.
+/// A date from disk, in local time.
 pub fn local(time: u64) -> SystemTime {
     let (mut local, mut parts) = (0, SystemTime::default());
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe {
         FileTimeToLocalFileTime(&time, &mut local);
         FileTimeToSystemTime(&local, &mut parts);
@@ -173,7 +173,7 @@ pub fn date(time: u64) -> Vec<u16> {
     ))
 }
 
-/// Un número con puntos cada tres cifras.
+/// A number with dots every three digits.
 fn grouped(number: u64) -> String {
     let digits = alloc::format!("{number}");
     let mut text = String::new();
@@ -186,12 +186,12 @@ fn grouped(number: u64) -> String {
     text
 }
 
-/// Hacia arriba, como los cuenta el explorador.
+/// Rounded up, as the explorer counts them.
 fn kilobytes(bytes: u64) -> Vec<u16> {
     wide(&(grouped(bytes.div_ceil(1024)) + " KB"))
 }
 
-/// Lo que ocupa algo, en lo que se lea mejor.
+/// What something takes up, in the most readable unit.
 pub fn size(bytes: u64) -> Vec<u16> {
     match bytes {
         0..1024 => wide(&alloc::format!("{bytes} bytes")),

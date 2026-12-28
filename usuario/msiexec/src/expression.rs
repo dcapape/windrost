@@ -1,16 +1,16 @@
-//! Las condiciones de los paquetes (`NOT Installed AND VersionNT >= 601`) y los textos con
-//! propiedades dentro (`[INSTALLFOLDER]app.exe`), como los describe Microsoft en «Conditional
-//! Statement Syntax» y en «Formatted».
+//! The conditions of packages (`NOT Installed AND VersionNT >= 601`) and the texts with properties
+//! inside (`[INSTALLFOLDER]app.exe`), as Microsoft describes them in "Conditional Statement Syntax"
+//! and in "Formatted".
 
-/// De dónde salen los valores.
+/// Where the values come from.
 pub trait Scope {
-    /// Una propiedad, o `None` si no está o está vacía.
+    /// A property, or `None` if it is missing or empty.
     fn property(&self, name: &str) -> Option<String>;
-    /// La ruta de un archivo del paquete, o la de la carpeta de un componente.
+    /// The path of a file of the package, or that of the folder of a component.
     fn file(&self, key: &str) -> Option<String>;
     fn component(&self, key: &str) -> Option<String>;
-    /// Lo que se va a hacer con un componente (`$`) o una característica (`&`), y cómo están
-    /// ahora (`?` y `!`).
+    /// What is going to be done with a component (`$`) or a feature (`&`), and how they are now
+    /// (`?` and `!`).
     fn state(&self, mark: char, name: &str) -> i64;
 }
 
@@ -20,7 +20,7 @@ fn environment(name: &str) -> Option<String> {
 
 // --- Textos ---
 
-/// Lo que hay hasta el cierre que corresponde, y lo que sigue.
+/// What there is up to the matching close, and what follows.
 fn enclosed(text: &str, open: char, close: char) -> Option<(&str, &str)> {
     let mut depth = 0;
     for (at, c) in text.char_indices() {
@@ -47,7 +47,7 @@ fn value(scope: &dyn Scope, name: &str) -> Option<String> {
     }
 }
 
-/// Pone los valores, y dice si había alguno y si ha faltado.
+/// Puts in the values, and says whether there were any and whether one was missing.
 fn expand(scope: &dyn Scope, text: &str, used: &mut bool, missing: &mut bool) -> String {
     let mut result = String::new();
     let mut rest = text;
@@ -56,7 +56,7 @@ fn expand(scope: &dyn Scope, text: &str, used: &mut bool, missing: &mut bool) ->
         let (open, after) = rest[at..].split_at(1);
         rest = after;
         if open == "[" {
-            // Con `[\[]` se escribe un corchete.
+            // With `[\[]` a bracket is written.
             let escaped = rest.strip_prefix('\\').and_then(|after| {
                 let c = after.chars().next()?;
                 Some((c, after[c.len_utf8()..].strip_prefix(']')?))
@@ -78,7 +78,7 @@ fn expand(scope: &dyn Scope, text: &str, used: &mut bool, missing: &mut bool) ->
         } else if let Some((group, after)) = enclosed(rest, '{', '}') {
             let (mut inner_used, mut inner_missing) = (false, false);
             let group = expand(scope, group, &mut inner_used, &mut inner_missing);
-            // Sin propiedades dentro son llaves corrientes, como las de un GUID.
+            // Without properties inside they are ordinary braces, like those of a GUID.
             if !inner_used {
                 result += &format!("{{{group}}}");
             } else if !inner_missing {
@@ -112,7 +112,7 @@ enum Value {
     Number(i64),
 }
 
-/// Los más largos, delante.
+/// The longest ones first.
 const SIGNS: [&str; 20] = [
     "~<>", "~<=", "~>=", "~><", "~<<", "~>>", "~=", "~<", "~>", "<>", "<=", ">=", "><", "<<", ">>",
     "=", "<", ">", "(", ")",
@@ -133,7 +133,7 @@ fn tokens(mut text: &str) -> Option<Vec<Token>> {
             tokens.push(Token::Sign(sign));
             text = &text[sign.len()..];
         } else {
-            // Delante puede llevar lo que dice de quién es: `%`, `$`, `?`, `&` o `!`.
+            // In front it may have what says whose it is: `%`, `$`, `?`, `&` or `!`.
             let after =
                 text[first.len_utf8()..].find(|c: char| !c.is_alphanumeric() && !"_.".contains(c));
             let (word, rest) = text.split_at(after.map_or(text.len(), |at| at + first.len_utf8()));
@@ -156,7 +156,7 @@ struct Parser<'a> {
 
 type Join = fn(bool, bool) -> bool;
 
-/// De la que menos une a la que más, detrás de las cuales va `NOT`.
+/// From the one that binds least to the one that binds most, after which comes `NOT`.
 const JOINS: [(&str, Join); 5] = [
     ("IMP", |a, b| !a || b),
     ("EQV", |a, b| a == b),
@@ -237,7 +237,7 @@ fn compare(left: Value, sign: &str, right: Value) -> bool {
         };
     }
     let sign = sign.trim_start_matches('~');
-    // Un número y algo que no lo es solo pueden ser distintos.
+    // A number and something that is not one can only be different.
     let (Some(a), Some(b)) = (number(&left), number(&right)) else {
         return sign == "<>";
     };
@@ -260,7 +260,7 @@ fn ordered(sign: &str, order: std::cmp::Ordering) -> bool {
     }
 }
 
-/// `None` si está mal escrita. Vacía, se cumple.
+/// `None` if it is badly written. Empty, it is met.
 pub fn condition(scope: &dyn Scope, text: &str) -> Option<bool> {
     let tokens = tokens(text)?;
     if tokens.is_empty() {
@@ -318,7 +318,7 @@ mod tests {
             ("A ~= \"UNO DOS\"", Some(true)),
             ("A = \"UNO DOS\"", Some(false)),
             ("A >< \"o d\" AND A << \"Uno\" AND A >> \"dos\"", Some(true)),
-            // `AND` une más que `OR`, y `NOT`, más que nada.
+            // `AND` binds tighter than `OR`, and `NOT`, tighter than anything.
             ("ALLUSERS OR Installed AND Installed", Some(true)),
             ("(ALLUSERS OR Installed) AND Installed", Some(false)),
             ("NOT ALLUSERS OR ALLUSERS", Some(true)),

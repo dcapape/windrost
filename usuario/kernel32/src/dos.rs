@@ -1,22 +1,22 @@
-//! Fechas como las guardaba MS-DOS, que son las de los archivos ZIP: dos números de 16
-//! bits, con los segundos de dos en dos y los años desde 1980.
+//! Dates as MS-DOS stored them, which are those of ZIP files: two 16-bit numbers, with the seconds
+//! two by two and the years since 1980.
 
 use crate::time::SystemTime;
 use crate::{Bool, FALSE, TRUE, error, fail};
 
 const FIRST_YEAR: u16 = 1980;
 const LAST_YEAR: u16 = FIRST_YEAR + 127;
-/// Dos segundos, en las unidades de Windows.
+/// Two seconds, in Windows units.
 const STEP: i64 = 20_000_000;
 
-/// Un segundo impar pasa al par siguiente.
+/// An odd second goes to the next even one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FileTimeToDosDateTime(
     time: *const i64,
     date: *mut u16,
     hour: *mut u16,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama. Un `FILETIME` puede no estar alineado a ocho.
+    // SAFETY: guaranteed by the caller. A `FILETIME` may not be aligned to eight.
     let units = unsafe { time.read_unaligned() };
     let rounded = match units.checked_add(STEP - 1) {
         Some(units) if units > 0 => units / STEP * STEP,
@@ -26,7 +26,7 @@ pub unsafe extern "system" fn FileTimeToDosDateTime(
     if !(FIRST_YEAR..=LAST_YEAR).contains(&time.year) {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *date = (time.year - FIRST_YEAR) << 9 | time.month << 5 | time.day;
         *hour = time.hour << 11 | time.minute << 5 | (time.second / 2);
@@ -48,7 +48,7 @@ pub unsafe extern "system" fn DosDateTimeToFileTime(date: u16, hour: u16, time: 
     };
     match found.to_units() {
         Some(units) => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { time.write_unaligned(units) };
             TRUE
         }

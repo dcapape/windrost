@@ -1,13 +1,13 @@
-//! La forma nueva de abrir y guardar: el objeto COM `IFileDialog`, con sus avisos y los
-//! controles que añade el programa (`IFileDialogCustomize`), y las cosas del explorador que
-//! devuelve (`IShellItem`).
+//! The new way of opening and saving: the COM object `IFileDialog`, with its notifications and the
+//! controls added by the program (`IFileDialogCustomize`), and the shell items it returns
+//! (`IShellItem`).
 
 use crate::files::{ANSWER, QUIET, STEPS, answer, base, clean, prepare, short};
 use crate::*;
 use std::cell::{Cell, RefCell};
 use std::ptr::null_mut;
 
-/// Un identificador, con los números en el orden en que se escriben.
+/// An identifier, with the numbers in the order in which they are written.
 type Id = u128;
 
 const OPEN: Id = 0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7;
@@ -68,11 +68,11 @@ fn guid(id: Id) -> [u8; 16] {
     bytes
 }
 
-/// Llama a la función número `$index` de un objeto.
+/// Calls function number `$index` of an object.
 macro_rules! call {
     ($object:expr, $index:expr $(, $value:expr => $kind:ty)*) => {{
         let object: u64 = $object;
-        // SAFETY: el objeto vive, y el número y los tipos son los de su interfaz.
+        // SAFETY: the object is alive, and the number and the types are those of its interface.
         unsafe {
             let table = *(object as *const *const u64);
             let function: unsafe extern "system" fn(u64 $(, $kind)*) -> i32 =
@@ -88,14 +88,14 @@ fn release(object: u64) {
     }
 }
 
-/// Otra interfaz del mismo objeto, o cero.
+/// Another interface of the same object, or zero.
 fn other(object: u64, id: Id) -> u64 {
     let mut found = 0;
     call!(object, 0, &guid(id) => *const [u8; 16], &mut found => *mut u64);
     found
 }
 
-/// Pide un texto que hay que soltar.
+/// Requests a text that has to be freed.
 macro_rules! text {
     ($object:expr, $index:expr $(, $value:expr => $kind:ty)*) => {{
         let mut text: *mut u16 = null_mut();
@@ -104,12 +104,12 @@ macro_rules! text {
     }};
 }
 
-/// El texto, o el error. Lo suelta.
+/// The text, or the error. Frees it.
 fn said(status: i32, text: *mut u16) -> String {
     if status != 0 || text.is_null() {
         return format!("{status:#x}");
     }
-    // SAFETY: es un texto que acaba en nulo, reservado para quien lo pide.
+    // SAFETY: it is a text that ends in a null, allocated for whoever requests it.
     unsafe {
         let length = (0..).take_while(|&at| *text.add(at) != 0).count();
         let found = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
@@ -118,7 +118,7 @@ fn said(status: i32, text: *mut u16) -> String {
     }
 }
 
-// Las cosas del explorador.
+// The shell items.
 
 mod form {
     pub const SHOWN: u32 = 0;
@@ -136,13 +136,13 @@ fn name_of(item: u64, form: u32) -> String {
 
 fn new_item(path: &str) -> Result<u64, i32> {
     let mut item = 0;
-    // SAFETY: el texto vive durante la llamada.
+    // SAFETY: the text lives during the call.
     let status =
         unsafe { SHCreateItemFromParsingName(wide(path).as_ptr(), 0, &guid(ITEM), &mut item) };
     if status == 0 { Ok(item) } else { Err(status) }
 }
 
-/// Cosa que da una función, o su error.
+/// Item given by a function, or its error.
 macro_rules! item {
     ($object:expr, $index:expr $(, $value:expr => $kind:ty)*) => {{
         let mut item = 0;
@@ -187,8 +187,8 @@ fn compare_items() {
             form::PATH,
             form::URL,
         ] {
-            // El nombre del disco es de cada uno, y las letras de más de una dirección
-            // dependen de la carpeta de pruebas.
+            // The name of the disk is particular to each one, and the letters of more than one
+            // address depend on the test folder.
             if is_drive && (form == form::SHOWN || form == form::EDITED) {
                 continue;
             }
@@ -198,7 +198,7 @@ fn compare_items() {
             }
             println!("  {form:#x} {name}");
         }
-        /// Copiar, mover, cambiar de nombre, borrar, carpeta, del disco y con flujo.
+        /// Copy, move, rename, delete, folder, from the disk and with a stream.
         const ASKED: u32 = 1 | 2 | 0x10 | 0x20 | 0x2000_0000 | 0x4000_0000 | 0x40_0000;
         for asked in [ASKED, 0x2000_0000, 0x4000_0000] {
             let mut attributes = 0;
@@ -223,12 +223,12 @@ fn compare_items() {
         }
     }
 
-    // De ida y vuelta por las listas de identificadores.
+    // There and back through identifier lists.
     let lists: Vec<u64> = items[1..4]
         .iter()
         .map(|&item| {
             let mut list = 0;
-            // SAFETY: la lista se suelta después.
+            // SAFETY: the list is freed afterwards.
             let status = unsafe { SHGetIDListFromObject(item, &mut list) };
             let mut text = null_mut();
             // SAFETY: igual.
@@ -238,7 +238,7 @@ fn compare_items() {
         })
         .collect();
     let (mut item, mut array) = (0, 0);
-    // SAFETY: las listas viven.
+    // SAFETY: the lists are alive.
     unsafe {
         let status = SHCreateItemFromIDList(lists[0], &guid(ITEM), &mut item);
         println!(" de la lista {status:#x} {}", name_of(item, form::PATH));
@@ -265,7 +265,7 @@ fn compare_items() {
     println!(" {count} {}", name_of(some[0], form::NAME));
     release(found);
     release(array);
-    // SAFETY: las ha dado `SHGetIDListFromObject`.
+    // SAFETY: they were given by `SHGetIDListFromObject`.
     lists.iter().for_each(|&list| unsafe { ILFree(list) });
     items.into_iter().for_each(release);
 }
@@ -282,9 +282,9 @@ fn show_array(array: u64) {
     }
 }
 
-// Los avisos.
+// The notifications.
 
-/// Los dos objetos que reciben avisos son el mismo, con una tabla cada uno.
+/// The two objects that receive notifications are the same one, with a table each.
 #[repr(C)]
 struct Listener {
     events: &'static [Address; 10],
@@ -294,7 +294,7 @@ struct Listener {
 #[derive(Clone, Copy)]
 struct Address(#[allow(dead_code)] *const ());
 
-// SAFETY: son direcciones de funciones, que no cambian.
+// SAFETY: they are addresses of functions, which do not change.
 unsafe impl Sync for Address {}
 
 static LISTENER: Listener = Listener {
@@ -324,20 +324,20 @@ static LISTENER: Listener = Listener {
 thread_local! {
     static SHOWN: Cell<u64> = const { Cell::new(0) };
     static HANDLE: Cell<Handle> = const { Cell::new(0) };
-    /// Con qué cierra el programa el cuadro al aceptar.
+    /// What the program closes the dialog box with on accepting.
     static CLOSED: Cell<Option<i32>> = const { Cell::new(None) };
     static REFUSED: Cell<u32> = const { Cell::new(0) };
     static ACTIONS: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
-    /// La carpeta ya se ha leído: Windows lo hace aparte.
+    /// The folder has already been read: Windows does it separately.
     static IS_READY: Cell<bool> = const { Cell::new(false) };
-    /// Se ha aceptado y no se ha visto el efecto: Windows también lo hace aparte.
+    /// It has been accepted and the effect has not been seen: Windows also does it separately.
     static IS_PENDING: Cell<bool> = const { Cell::new(false) };
-    /// El programa cambia unos controles al usar otros.
+    /// The program changes some controls when others are used.
     static IS_CHANGING: Cell<bool> = const { Cell::new(false) };
     static IS_QUIET: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Lo que se hace con el cuadro abierto, además de escribir nombres.
+/// What is done with the dialog box open, besides typing names.
 #[derive(Clone, Copy)]
 enum Action {
     Type(u32),
@@ -348,7 +348,7 @@ enum Action {
 }
 
 unsafe extern "system" fn listener_query(this: u64, id: *const [u8; 16], found: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let id = *id;
         let start = &raw const LISTENER as u64;
@@ -382,7 +382,7 @@ extern "system" fn on_accept(_: u64, dialog: u64) -> i32 {
     let chosen = item!(dialog, 20);
     note(&format!("aceptar {chosen} {}", text!(dialog, 16)));
     if IS_CHANGING.get() {
-        // Al cerrarse se pierde.
+        // It is lost on closing.
         let custom = other(dialog, CUSTOMIZE);
         println!("escrito {}", text!(custom, 15, 1 => u32));
         release(custom);
@@ -412,7 +412,7 @@ extern "system" fn on_folder(_: u64, dialog: u64) -> i32 {
     0
 }
 
-/// Llega cuando la lista se llena, y cuántas veces no está definido.
+/// It arrives when the list is filled, and how many times is not defined.
 extern "system" fn on_selection(_: u64, _dialog: u64) -> i32 {
     QUIET.set(0);
     0
@@ -425,11 +425,11 @@ extern "system" fn on_type(_: u64, dialog: u64) -> i32 {
     0
 }
 
-/// Otro programa lo está usando, o ya existe: que pregunte el cuadro.
+/// Another program is using it, or it already exists: let the dialog box ask.
 extern "system" fn on_question(_: u64, _dialog: u64, item: u64, response: *mut u32) -> i32 {
     note(&format!("¿se reemplaza {}?", name_of(item, form::PATH)));
     IS_PENDING.set(true);
-    // SAFETY: es un número de quien llama.
+    // SAFETY: it is one of the caller's numbers.
     unsafe { *response = 0 };
     0
 }
@@ -462,9 +462,9 @@ extern "system" fn on_opening(_: u64, custom: u64, control: u32) -> i32 {
     0
 }
 
-// Los cuadros.
+// The dialog boxes.
 
-/// Sin tipos, `SetFileTypes` no se llama.
+/// Without types, `SetFileTypes` is not called.
 const TYPES: [(&str, &str); 3] = [
     ("Textos", "*.txt"),
     ("Imágenes", "*.png;*.bmp"),
@@ -475,7 +475,7 @@ const TYPES: [(&str, &str); 3] = [
 struct Case {
     name: &'static str,
     save: bool,
-    /// Señales que se añaden y que se quitan.
+    /// Flags that are added and that are removed.
     add: u32,
     remove: u32,
     has_types: bool,
@@ -515,7 +515,7 @@ mod option {
 fn create(class: Id, id: Id) -> Result<u64, i32> {
     const IN_PROCESS: u32 = 1;
     let mut object = 0;
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     let status = unsafe { CoCreateInstance(&guid(class), 0, IN_PROCESS, &guid(id), &mut object) };
     if status == 0 { Ok(object) } else { Err(status) }
 }
@@ -529,11 +529,11 @@ fn set_types(dialog: u64) -> i32 {
     call!(dialog, 4, types.len() as u32 => u32, types.as_ptr() => *const [*const u16; 2])
 }
 
-/// El reloj: espera a que el cuadro esté quieto y hace lo siguiente.
+/// The timer: waits for the dialog box to be idle and does the next thing.
 unsafe extern "system" fn tick(_: Handle, _: u32, timer: u64, _: u32) {
     let shown = SHOWN.get();
     if shown == 0 {
-        // SAFETY: es el reloj de este hilo.
+        // SAFETY: it is this thread's timer.
         unsafe { KillTimer(0, timer) };
         return;
     }
@@ -549,9 +549,9 @@ unsafe extern "system" fn tick(_: Handle, _: u32, timer: u64, _: u32) {
     if HANDLE.replace(handle) != handle {
         hide(handle);
     }
-    // SAFETY: es la ventana del cuadro, de este hilo.
+    // SAFETY: it is the window of the dialog box, from this thread.
     unsafe { answer(handle) };
-    // Cuántas veces seguidas tiene que estar quieto. Puede que aceptar no tenga efecto.
+    // How many times in a row it has to be idle. Accepting may have no effect.
     let still = if IS_PENDING.get() { 30 } else { 5 };
     if !IS_READY.get() || QUIET.replace(QUIET.get() + 1) < still {
         return;
@@ -637,7 +637,7 @@ fn show(dialog: u64) -> i32 {
     IS_READY.set(false);
     IS_PENDING.set(false);
     SHOWN.set(dialog);
-    // SAFETY: el reloj se para cuando ya no hay cuadro.
+    // SAFETY: the timer stops when there is no dialog box any more.
     unsafe { SetTimer(0, 0, 40, tick as *const () as u64) };
     let status = call!(dialog, 3, 0 => u64);
     SHOWN.set(0);
@@ -709,7 +709,7 @@ fn try_case(case: &Case) {
     release(dialog);
 }
 
-/// Lo que contestan sin abrirse.
+/// What they reply without being opened.
 fn compare_closed() {
     for (name, class, id) in [("abrir", OPEN, OPEN_DIALOG), ("guardar", SAVE, SAVE_DIALOG)] {
         println!("{name}, sin abrirlo");
@@ -731,7 +731,7 @@ fn compare_closed() {
             ("IShellItem", ITEM),
         ] {
             let found = other(dialog, id);
-            // Todas llevan al mismo `IUnknown`.
+            // They all lead to the same `IUnknown`.
             let (one, same) = (
                 other(dialog, UNKNOWN),
                 match found {
@@ -803,7 +803,7 @@ fn compare_closed() {
     }
 }
 
-/// Los controles que añade el programa.
+/// The controls added by the program.
 fn add_controls(custom: u64) {
     let w = wide;
     let say = |what: &str, status: i32| println!("  {what} {status:#x}");
@@ -930,7 +930,7 @@ fn compare_controls() {
     );
     println!(" después");
     ask_controls(custom);
-    // Con el cuadro abierto.
+    // With the dialog box open.
     let folder = new_item(&base().display().to_string()).unwrap_or(0);
     call!(dialog, 12, folder => u64);
     release(folder);
@@ -947,7 +947,7 @@ fn compare_controls() {
     release(dialog);
 }
 
-/// Una de las partes, o todas. Se separan para poder pasarlas a la vez.
+/// One of the parts, or all of them. They are separated so that they can be run at the same time.
 pub fn compare(part: Option<&str>) {
     let is_wanted = |name| part.is_none_or(|part| part == name);
     const APARTMENT: u32 = 2;
@@ -961,12 +961,12 @@ pub fn compare(part: Option<&str>) {
     };
     println!("sin iniciar COM: {}", failed(missing, UNKNOWN));
     prepare();
-    // SAFETY: se cierra al final.
+    // SAFETY: it is closed at the end.
     unsafe { CoInitializeEx(0, APARTMENT) };
     println!("sin clase: {}", failed(missing, UNKNOWN));
     println!("sin interfaz: {}", failed(OPEN, ITEM));
     let mut factory = 0;
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     let status = unsafe { CoGetClassObject(&guid(OPEN), 1, 0, &guid(FACTORY), &mut factory) };
     println!("fábrica {status:#x}");
     if factory != 0 {
@@ -977,10 +977,10 @@ pub fn compare(part: Option<&str>) {
         release(object);
         release(factory);
     }
-    if is_wanted("cosas") {
+    if is_wanted("items") {
         compare_items();
     }
-    if is_wanted("cerrados") {
+    if is_wanted("closed") {
         compare_closed();
     }
     ANSWER.set(6);
@@ -1187,11 +1187,11 @@ pub fn compare(part: Option<&str>) {
             ..save
         },
     ] {
-        if is_wanted(if case.save { "guardar" } else { "abrir" }) {
+        if is_wanted(if case.save { "save" } else { "open" }) {
             try_case(&case);
         }
     }
-    if is_wanted("guardar") {
+    if is_wanted("save") {
         ANSWER.set(7);
         try_case(&Case {
             name: "no guardar encima",
@@ -1199,21 +1199,21 @@ pub fn compare(part: Option<&str>) {
             ..save
         });
     }
-    if is_wanted("controles") {
+    if is_wanted("controls") {
         compare_controls();
     }
-    // SAFETY: se inició arriba.
+    // SAFETY: it was initialized above.
     unsafe { CoUninitialize() };
     clean();
 }
 
-/// Lo abre para usarlo: `abrir`, `guardar`, `carpeta` o `cambios`.
+/// Opens it for use: `open`, `save`, `folder` or `changes`.
 pub fn interactive(arguments: &[&str]) {
-    // SAFETY: vale para todo el programa.
+    // SAFETY: it is valid for the whole program.
     unsafe { CoInitializeEx(0, 2) };
-    let kind = arguments.first().copied().unwrap_or("abrir");
+    let kind = arguments.first().copied().unwrap_or("open");
     let class = match kind {
-        "guardar" | "cambios" => SAVE,
+        "save" | "changes" => SAVE,
         _ => OPEN,
     };
     let dialog = match create(class, DIALOG) {
@@ -1223,17 +1223,17 @@ pub fn interactive(arguments: &[&str]) {
     let mut options = 0;
     call!(dialog, 10, &mut options => *mut u32);
     match kind {
-        "abrir" => options |= option::MULTIPLE,
-        "carpeta" => options |= option::FOLDERS,
+        "open" => options |= option::MULTIPLE,
+        "folder" => options |= option::FOLDERS,
         _ => {}
     }
     call!(dialog, 9, options => u32);
-    if kind != "carpeta" {
+    if kind != "folder" {
         set_types(dialog);
         call!(dialog, 22, wide("txt").as_ptr() => *const u16);
     }
     let custom = other(dialog, CUSTOMIZE);
-    if kind == "guardar" {
+    if kind == "save" {
         let w = wide;
         call!(custom, 26, 1 => u32, w("&Letras:").as_ptr() => *const u16);
         call!(custom, 6, 2 => u32);
@@ -1245,7 +1245,7 @@ pub fn interactive(arguments: &[&str]) {
         call!(custom, 8, 3 => u32, w("Con &copia").as_ptr() => *const u16, 1 => i32);
         call!(custom, 5, 4 => u32, w("&Opciones…").as_ptr() => *const u16);
     }
-    if kind == "cambios" {
+    if kind == "changes" {
         let w = wide;
         IS_CHANGING.set(true);
         call!(custom, 9, 1 => u32, w("").as_ptr() => *const u16);
@@ -1255,9 +1255,15 @@ pub fn interactive(arguments: &[&str]) {
     }
     let mut cookie = 0;
     call!(dialog, 7, &raw const LISTENER as u64 => u64, &mut cookie => *mut u32);
-    println!("cuadro nuevo de {kind}");
+    let name = match kind {
+        "save" => "guardar",
+        "folder" => "carpeta",
+        "changes" => "cambios",
+        _ => "abrir",
+    };
+    println!("cuadro nuevo de {name}");
     println!("{:#x}", call!(dialog, 3, 0 => u64));
-    if kind == "abrir" {
+    if kind == "open" {
         let mut array = 0;
         call!(dialog, 27, &mut array => *mut u64);
         show_array(array);
@@ -1265,13 +1271,13 @@ pub fn interactive(arguments: &[&str]) {
     } else {
         println!("{}", item!(dialog, 20));
     }
-    if kind == "guardar" {
+    if kind == "save" {
         let (mut item, mut checked) = (77, 77);
         call!(custom, 24, 2 => u32, &mut item => *mut u32);
         call!(custom, 17, 3 => u32, &mut checked => *mut i32);
         println!("letras {item}, copia {checked}");
     }
-    if kind == "cambios" {
+    if kind == "changes" {
         let mut item = 77;
         call!(custom, 24, 2 => u32, &mut item => *mut u32);
         println!("elegido {item}");

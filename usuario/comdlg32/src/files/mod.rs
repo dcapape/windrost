@@ -1,4 +1,4 @@
-//! Abrir y guardar: lo que pide el programa y lo que se le contesta.
+//! Open and save: what the program requests and what it is answered.
 
 mod folder;
 mod names;
@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 pub use names::is_within;
 use names::{extension_start, name_start, parent, same};
 
-/// `OPENFILENAMEW`. Con textos de un byte es igual, así que sirve para las dos formas.
+/// `OPENFILENAMEW`. It is the same with single-byte texts, so it serves for both forms.
 #[repr(C)]
 pub struct Asked {
     size: u32,
@@ -45,7 +45,7 @@ pub struct Asked {
     flags_ex: u32,
 }
 
-/// Lo que medía antes de Windows 2000, sin los tres últimos campos.
+/// Its size before Windows 2000, without the last three fields.
 const OLD_SIZE: usize = 136;
 
 mod flag {
@@ -68,7 +68,7 @@ mod flag {
     pub const SHOW_HIDDEN: u32 = 0x1000_0000;
 }
 
-/// Las señales de la forma nueva (`FOS_*`). Las que tienen las dos se escriben igual.
+/// The flags of the new form (`FOS_*`). Those that both have are written the same.
 pub mod option {
     use super::flag;
     pub const OVERWRITE: u32 = flag::OVERWRITE;
@@ -76,7 +76,7 @@ pub mod option {
     pub const PATH_EXISTS: u32 = flag::PATH_EXISTS;
     pub const FILE_EXISTS: u32 = flag::FILE_EXISTS;
     pub const NO_READ_ONLY: u32 = flag::NO_READ_ONLY;
-    /// Se eligen carpetas.
+    /// Folders are chosen.
     pub const FOLDERS: u32 = 0x20;
     pub const COMMON: u32 = OVERWRITE
         | KEEP_FOLDER
@@ -89,19 +89,19 @@ pub mod option {
         | flag::SHOW_HIDDEN;
 }
 
-/// La carpeta y el nombre de una ruta.
+/// The folder and the name of a path.
 pub fn divided(path: &[u16]) -> (Option<Vec<u16>>, Vec<u16>) {
     (parent(path), path[name_start(path)..].to_vec())
 }
 
-/// Una línea de la lista de tipos: cómo se llama y qué nombres deja ver.
+/// A line of the type list: what it is called and which names it lets through.
 #[derive(Clone)]
 pub struct Filter {
     pub label: Vec<u16>,
     pub patterns: Vec<u16>,
 }
 
-/// Lee parejas de textos hasta uno vacío, o hasta tener `most`.
+/// Reads pairs of texts up to an empty one, or until it has `most`.
 unsafe fn read_filters(mut at: u64, narrow: bool, most: usize) -> Vec<Filter> {
     let mut filters = Vec::new();
     let unit = if narrow { 1 } else { 2 };
@@ -110,7 +110,7 @@ unsafe fn read_filters(mut at: u64, narrow: bool, most: usize) -> Vec<Filter> {
     }
     let mut next = || unsafe {
         let text = read(at, narrow);
-        // Se avanza por lo que ocupa en la memoria del programa.
+        // It advances by what it takes up in the program's memory.
         at += match narrow {
             true => core::ffi::CStr::from_ptr(at as *const _).count_bytes() as u64 + 1,
             false => (text.len() as u64 + 1) * unit,
@@ -129,7 +129,7 @@ unsafe fn read_filters(mut at: u64, narrow: bool, most: usize) -> Vec<Filter> {
 }
 
 fn is_valid(asked: *const Asked) -> bool {
-    // SAFETY: si no es nulo, empieza por su tamaño.
+    // SAFETY: if it is not null, it starts with its size.
     let size = match unsafe { asked.as_ref() } {
         Some(asked) => asked.size as usize,
         None => return false,
@@ -157,12 +157,12 @@ unsafe fn run(asked: *mut Asked, saves: bool, narrow: bool) -> i32 {
     }
 }
 
-/// Escribe lo elegido donde lo espera el programa. Si no cabe, deja cuánto hace falta y
-/// devuelve que no.
+/// Writes the selection where the program expects it. If it does not fit, leaves how much is needed
+/// and returns no.
 unsafe fn fill(asked: &mut Asked, folder: &[u16], chosen: &[Vec<u16>], narrow: bool) -> bool {
     let is_explorer = asked.flags & flag::EXPLORER != 0;
     let length = |text: &[u16]| length_in(text, narrow);
-    // Las piezas, separadas por nulos, o por espacios en el cuadro de antes.
+    // The pieces, separated by nulls, or by spaces in the old dialog box.
     let mut content: Vec<u16> = Vec::new();
     match chosen {
         [path] => {
@@ -208,7 +208,7 @@ unsafe fn fill(asked: &mut Asked, folder: &[u16], chosen: &[Vec<u16>], narrow: b
     if needed > asked.file_size as usize {
         set(BUFFER_TOO_SMALL);
         if asked.file_size >= 2 {
-            // SAFETY: hay sitio para el número.
+            // SAFETY: there is space for the number.
             unsafe { (asked.file as *mut u16).write_unaligned(needed as u16) };
             if !narrow && asked.file_size >= 2 {
                 unsafe { (asked.file as *mut u16).add(1).write_unaligned(0) };
@@ -241,7 +241,7 @@ open_dialogs! {
     GetSaveFileNameA(true, true);
 }
 
-/// Pide un programa para el cuadro de «Abrir con».
+/// Requests a program for the "Abrir con" dialog box.
 pub fn choose_program(owner: u64) -> Option<Vec<u16>> {
     const MUST_EXIST: u32 = 0x1000;
     let mut path = [0u16; 1024];
@@ -273,12 +273,12 @@ pub fn choose_program(owner: u64) -> Option<Vec<u16>> {
         reserved_number: 0,
         flags_ex: 0,
     };
-    // SAFETY: todo lo que lleva vive hasta que se cierra.
+    // SAFETY: everything it carries lives until it is closed.
     let accepted = unsafe { GetOpenFileNameW(&mut asked) } != 0;
     accepted.then(|| crate::dialog::until_end(&path).to_vec())
 }
 
-/// El nombre de una ruta. Si no cabe, devuelve cuánto hace falta.
+/// The name of a path. If it does not fit, returns how much is needed.
 unsafe fn file_title(path: u64, target: u64, size: u16, narrow: bool) -> i16 {
     const NOT_VALID: i16 = -10;
     let path = unsafe { read(path, narrow) };
@@ -303,24 +303,24 @@ pub unsafe extern "system" fn GetFileTitleA(path: u64, target: u64, size: u16) -
     unsafe { file_title(path, target, size, true) }
 }
 
-/// La carpeta en la que está el programa.
+/// The folder the program is in.
 fn current_folder() -> Vec<u16> {
     let mut path = alloc::vec![0; 1024];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let count = unsafe { GetCurrentDirectoryW(1024, path.as_mut_ptr()) };
     path.truncate((count as usize).min(1024));
     path
 }
 
 fn enter_folder(path: &[u16]) {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { SetCurrentDirectoryW(ended(path).as_ptr()) };
 }
 
-/// Una carpeta del usuario, por su número (`CSIDL`).
+/// A folder of the user, by its number (`CSIDL`).
 fn known_folder(which: i32) -> Option<Vec<u16>> {
     let mut path = [0; 260];
-    // SAFETY: caben los 260 caracteres que pide la función.
+    // SAFETY: the 260 characters the function requires fit.
     let status = unsafe { SHGetFolderPathW(0, which, 0, 0, path.as_mut_ptr()) };
     let path = crate::dialog::until_end(&path);
     (status == 0 && !path.is_empty()).then(|| path.to_vec())

@@ -1,4 +1,4 @@
-//! Mapas de bits, propios o en la memoria del programa.
+//! Bitmaps, our own or in the program's memory.
 
 use crate::objects::{Object, table};
 use crate::{INVALID_PARAMETER, Point, fail};
@@ -9,20 +9,20 @@ use core::ops::Deref;
 const BI_RGB: u32 = 0;
 const BI_BITFIELDS: u32 = 3;
 
-/// Dónde y cómo están unos píxeles.
+/// Where some pixels are and what they are like.
 #[derive(Clone)]
 pub struct Surface {
     pub width: i32,
     pub height: i32,
     pub depth: u32,
     pub stride: usize,
-    /// La primera fila en memoria es la de arriba.
+    /// The first row in memory is the top one.
     pub top_down: bool,
     data: *mut u8,
-    /// Colores de los formatos de hasta 8 bits. Vacía en los de un bit que usan
-    /// los del contexto.
+    /// Colors of the formats of up to 8 bits. Empty in the one-bit ones that use those of the
+    /// context.
     palette: Vec<u32>,
-    /// Bits de cada color, si no son los de costumbre.
+    /// Bits of each color, if they are not the usual ones.
     masks: Option<[u32; 3]>,
 }
 
@@ -32,12 +32,12 @@ unsafe extern "system" {
     fn UnmapViewOfFile(address: *const u8) -> i32;
 }
 
-/// De dónde sale la memoria de los píxeles.
+/// Where the memory of the pixels comes from.
 enum Storage {
     Own {
         _pixels: Vec<u64>,
     },
-    /// Una parte de una sección que ha dado el programa.
+    /// A part of a section given by the program.
     Section {
         view: *mut u8,
         section: u64,
@@ -48,7 +48,7 @@ enum Storage {
 impl Drop for Storage {
     fn drop(&mut self) {
         if let Self::Section { view, .. } = *self {
-            // SAFETY: es una proyección propia, y el mapa de bits ya no existe.
+            // SAFETY: it is a mapping of our own, and the bitmap no longer exists.
             unsafe { UnmapViewOfFile(view) };
         }
     }
@@ -57,9 +57,9 @@ impl Drop for Storage {
 pub struct Bitmap {
     surface: Surface,
     storage: Storage,
-    /// Lo ha creado `CreateDIBSection`, así que el programa ve los píxeles.
+    /// `CreateDIBSection` created it, so the program sees the pixels.
     shared: bool,
-    /// `SetBitmapDimensionEx`: solo se guarda.
+    /// `SetBitmapDimensionEx`: it is only stored.
     pub dimension: Point,
 }
 
@@ -74,7 +74,7 @@ const fn dib_stride(width: i32, depth: u32) -> usize {
     (width as usize * depth as usize).div_ceil(32) * 4
 }
 
-/// Lleva un color de los bits de una máscara a 8, o al revés.
+/// Takes a color from the bits of a mask to 8, or the other way around.
 fn unpack(value: u32, mask: u32) -> u32 {
     if mask == 0 {
         return 0;
@@ -85,7 +85,7 @@ fn unpack(value: u32, mask: u32) -> u32 {
     if bits >= 8 {
         return level >> (bits - 8);
     }
-    // Repite los bits hasta llenar los ocho.
+    // Repeats the bits until all eight are filled.
     (0..8u32.div_ceil(bits) as i32).fold(0, |all, at| {
         let place = 8 - bits as i32 * (at + 1);
         all | if place >= 0 {
@@ -123,11 +123,11 @@ impl Surface {
         } else {
             self.height - 1 - y
         };
-        // SAFETY: quien llama pide una fila que existe.
+        // SAFETY: the caller asks for a row that exists.
         unsafe { self.data.add(row as usize * self.stride) }
     }
 
-    /// Una fila de un formato de 32 bits sin máscaras raras.
+    /// A row of a 32-bit format without unusual masks.
     pub fn direct(&self, y: i32) -> Option<*mut u32> {
         (self.depth == 32 && self.masks.is_none()).then(|| self.row(y).cast())
     }
@@ -139,10 +139,10 @@ impl Surface {
         })
     }
 
-    /// Un píxel, que debe existir. De los de un bit sin colores da 0 o 1.
+    /// A pixel, which must exist. For one-bit ones without colors it gives 0 or 1.
     pub fn read(&self, x: i32, y: i32) -> u32 {
         let (row, x) = (self.row(y), x as usize);
-        // SAFETY: el píxel está dentro.
+        // SAFETY: the pixel is inside.
         unsafe {
             let raw = match self.depth {
                 32 => row.cast::<u32>().add(x).read_unaligned(),
@@ -177,7 +177,7 @@ impl Surface {
                 | pack(color >> 8 & 0xFF, green)
                 | pack(color & 0xFF, blue)
         };
-        // SAFETY: el píxel está dentro.
+        // SAFETY: the pixel is inside.
         unsafe {
             match self.depth {
                 32 if self.masks.is_none() => row.cast::<u32>().add(x).write_unaligned(color),
@@ -239,9 +239,9 @@ pub struct InfoHeader {
 }
 
 impl Bitmap {
-    /// Uno propio, que no se comparte con el programa.
+    /// One of our own, which is not shared with the program.
     pub fn new(width: i32, height: i32, depth: u32) -> Option<Self> {
-        // Las filas de estos acaban en 16 bits, no en 32.
+        // The rows of these end on 16 bits, not on 32.
         let stride = (width as usize * depth as usize).div_ceil(16) * 2;
         Self::allocate(Surface {
             width,
@@ -273,11 +273,10 @@ impl Bitmap {
         })
     }
 
-    /// Con los píxeles en una sección, desde `offset`. Puede cerrarse antes que el mapa de
-    /// bits.
+    /// With the pixels in a section, from `offset`. It can be closed before the bitmap.
     fn in_section(mut surface: Surface, section: u64, offset: u32) -> Option<Self> {
         const WRITE: u32 = 2;
-        /// Solo se puede empezar a ver en un múltiplo de esto.
+        /// A view can only start at a multiple of this.
         const STEP: u32 = 0x1_0000;
         let start = offset % STEP;
         let size = surface.stride.checked_mul(surface.height as usize)?;
@@ -285,7 +284,7 @@ impl Bitmap {
         if size == 0 || !offset.is_multiple_of(4) {
             return None;
         }
-        // SAFETY: si la sección no vale o es más pequeña, da nulo.
+        // SAFETY: if the section is not valid or is smaller, it gives null.
         let view = unsafe { MapViewOfFile(section, WRITE, 0, offset - start, whole) };
         if view.is_null() {
             return None;
@@ -303,7 +302,7 @@ impl Bitmap {
         })
     }
 
-    /// `BITMAP`, o `DIBSECTION` si cabe y lo es.
+    /// `BITMAP`, or `DIBSECTION` if it fits and is one.
     pub unsafe fn describe(&self, target: *mut u8, size: i32) -> i32 {
         #[repr(C)]
         #[derive(Clone, Copy)]
@@ -381,9 +380,9 @@ impl Bitmap {
     }
 }
 
-/// Lo que ocupan la cabecera y los colores de un `BITMAPINFO`: detrás van los píxeles.
+/// What the header and the colors of a `BITMAPINFO` take up: the pixels go after them.
 pub unsafe fn bits_offset(info: *const InfoHeader) -> usize {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let header = unsafe { info.read_unaligned() };
     let colors = match (header.used, header.depth) {
         (0, 1..=8) => 1 << header.depth,
@@ -394,15 +393,15 @@ pub unsafe fn bits_offset(info: *const InfoHeader) -> usize {
     header.size as usize + colors * 4 + if masks { 12 } else { 0 }
 }
 
-/// Lo que ocupan los píxeles de un `BITMAPINFO` sin comprimir.
+/// What the pixels of an uncompressed `BITMAPINFO` take up.
 pub unsafe fn bits_size(info: *const InfoHeader) -> usize {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let header = unsafe { info.read_unaligned() };
     let stride = dib_stride(header.width.max(0), header.depth as u32);
     stride * header.height.unsigned_abs() as usize
 }
 
-/// Un mapa de bits con una copia de esos píxeles, o cero.
+/// A bitmap with a copy of those pixels, or zero.
 pub unsafe fn bitmap_of(info: *const InfoHeader, bits: *const u8) -> u64 {
     let Some(source) = (unsafe { dib(info, bits) }) else {
         return 0;
@@ -418,12 +417,12 @@ pub unsafe fn bitmap_of(info: *const InfoHeader, bits: *const u8) -> u64 {
     table().add(Object::Bitmap(bitmap))
 }
 
-/// Unos píxeles como un `BITMAPINFO` de 32 bits, con ellos detrás.
+/// Some pixels as a 32-bit `BITMAPINFO`, with them after it.
 pub fn packed(width: i32, height: i32, pixels: &[u32]) -> (InfoHeader, Vec<u8>) {
     let header = InfoHeader {
         size: size_of::<InfoHeader>() as u32,
         width,
-        // La primera fila es la de abajo.
+        // The first row is the bottom one.
         height,
         planes: 1,
         depth: 32,
@@ -435,7 +434,7 @@ pub fn packed(width: i32, height: i32, pixels: &[u32]) -> (InfoHeader, Vec<u8>) 
     (header, bytes.collect())
 }
 
-/// Interpreta un `BITMAPINFO` y los píxeles que describe.
+/// Interprets a `BITMAPINFO` and the pixels it describes.
 pub unsafe fn dib(info: *const InfoHeader, bits: *const u8) -> Option<Surface> {
     const HEADER: u32 = size_of::<InfoHeader>() as u32;
     let header = unsafe { info.read_unaligned() };
@@ -451,7 +450,7 @@ pub unsafe fn dib(info: *const InfoHeader, bits: *const u8) -> Option<Surface> {
     }
     let after = unsafe { info.cast::<u8>().add(header.size as usize).cast::<u32>() };
     let masks = (header.compression == BI_BITFIELDS && matches!(depth, 16 | 32)).then(|| {
-        // Las cabeceras largas las llevan dentro, justo detrás de la corta.
+        // The long headers carry them inside, right after the short one.
         let masks = unsafe { info.cast::<u8>().add(HEADER as usize).cast::<[u32; 3]>() };
         unsafe { masks.read_unaligned() }
     });
@@ -587,8 +586,7 @@ pub unsafe extern "system" fn CreateDIBitmap(
     bitmap
 }
 
-/// Filas de una imagen entera que corresponden a las líneas pedidas, que se cuentan
-/// desde abajo.
+/// Rows of a whole image that correspond to the requested lines, which are counted from the bottom.
 fn lines(height: i32, start: u32, count: u32) -> core::ops::Range<i32> {
     let start = start.min(height as u32) as i32;
     let end = (start as u32).saturating_add(count).min(height as u32) as i32;
@@ -615,7 +613,7 @@ pub unsafe extern "system" fn SetDIBits(
     let rows = lines(source.height, start, count);
     let copied = rows.len() as i32;
     let first = rows.start;
-    // Solo hay en memoria las líneas pedidas.
+    // Only the requested lines are in memory.
     source.height = copied;
     let offset = target.height - (first + copied) - start as i32;
     for y in 0..copied {
@@ -646,7 +644,7 @@ pub unsafe extern "system" fn GetDIBits(
     };
     let mut header = unsafe { info.read_unaligned() };
     if header.depth == 0 {
-        // Solo pregunta cómo es.
+        // It only asks what it is like.
         header = source.header();
         unsafe { info.write_unaligned(header) };
         return 1;
@@ -655,7 +653,7 @@ pub unsafe extern "system" fn GetDIBits(
         * header.height.unsigned_abs() as usize) as u32;
     unsafe { info.write_unaligned(header) };
     if header.depth <= 8 {
-        // Grises, o los colores del origen si tiene los mismos.
+        // Grays, or the colors of the source if it has the same ones.
         let count = 1usize << header.depth;
         let colors = unsafe { info.cast::<u8>().add(header.size as usize).cast::<u32>() };
         for index in 0..count {

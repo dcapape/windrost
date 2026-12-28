@@ -1,13 +1,12 @@
-//! Las estructuras con las que se describen los tipos (`TYPEATTR`, `FUNCDESC`, `VARDESC`,
-//! `TLIBATTR`). Cada una va en un bloque con todo lo que nombra dentro, y así se suelta de una
-//! vez.
+//! The structures that describe types (`TYPEATTR`, `FUNCDESC`, `VARDESC`, `TLIBATTR`). Each one
+//! goes in a block with everything it refers to inside, so it is freed at once.
 
 use super::library::free_text;
 use super::model::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// Lo que hay detrás de una de esas estructuras.
+/// What is behind one of those structures.
 #[derive(Default)]
 pub struct Parts {
     blocks: Vec<Box<[u64]>>,
@@ -17,7 +16,7 @@ pub struct Parts {
 impl Drop for Parts {
     fn drop(&mut self) {
         for &text in &self.texts {
-            // SAFETY: son de aquí, y ya no los usa nadie.
+            // SAFETY: they are from here, and nobody uses them any more.
             unsafe { free_text(text) };
         }
     }
@@ -36,7 +35,7 @@ pub struct KindPart {
 #[derive(Clone, Copy)]
 pub struct Element {
     pub kind: KindPart,
-    /// `PARAMDESCEX`, si tiene valor.
+    /// `PARAMDESCEX`, if it has a value.
     pub more: u64,
     pub flags: u16,
 }
@@ -88,7 +87,7 @@ pub struct TypePart {
     pub flags: u16,
     pub version: (u16, u16),
     pub alias: KindPart,
-    /// `IDLDESC`, que ya no dice nada.
+    /// `IDLDESC`, which no longer says anything.
     pub old: [u64; 2],
 }
 
@@ -105,7 +104,7 @@ struct LibraryPart {
 const _: () = assert!(size_of::<Element>() == 32 && size_of::<FunctionPart>() == 88);
 const _: () = assert!(size_of::<VariablePart>() == 64 && size_of::<TypePart>() == 96);
 
-/// Un bloque: delante de la estructura que se da va la función que lo suelta.
+/// A block: before the structure that is given goes the function that frees it.
 #[repr(C)]
 struct Held<T> {
     free: unsafe fn(u64),
@@ -118,7 +117,7 @@ const BEFORE: u64 = size_of::<u64>() as u64;
 fn hold<T>(part: T, parts: Parts) -> u64 {
     const { assert!(align_of::<T>() <= 8) };
     unsafe fn free<T>(start: u64) {
-        // SAFETY: es lo que se hizo más abajo.
+        // SAFETY: it is what was made further down.
         drop(unsafe { Box::from_raw(start as *mut Held<T>) });
     }
     let held = Held {
@@ -132,7 +131,7 @@ fn hold<T>(part: T, parts: Parts) -> u64 {
 pub unsafe fn release_block(block: u64) {
     if block != 0 {
         let start = block - BEFORE;
-        // SAFETY: quien llama da uno de los de `hold`.
+        // SAFETY: the caller gives one of those from `hold`.
         unsafe { (*(start as *const unsafe fn(u64)))(start) };
     }
 }
@@ -149,7 +148,7 @@ impl Parts {
         start
     }
 
-    /// `name` dice con qué número conoce quien pregunta cada tipo.
+    /// `name` says by which number whoever asks knows each type.
     fn kind(&mut self, kind: &Kind, name: &dyn Fn(u32) -> u32) -> KindPart {
         let simple = |kind| KindPart { inner: 0, kind };
         match kind {
@@ -172,7 +171,7 @@ impl Parts {
             }
             Kind::Table(inner, limits) => {
                 let inner = self.kind(inner, name);
-                // `ARRAYDESC`: el tipo, cuántas dimensiones y, desde el byte 20, cada una.
+                // `ARRAYDESC`: the type, how many dimensions and, from byte 20, each one.
                 let mut block = alloc::vec![inner.inner, inner.kind as u64];
                 let mut halves = alloc::vec![limits.len() as u32];
                 for &(count, low) in limits {
@@ -205,7 +204,7 @@ pub fn function(one: &Function, place: u16, name: &dyn Fn(u32) -> u32) -> u64 {
     for parameter in &one.parameters {
         let element = parts.element(&parameter.kind, name);
         let more = parameter.default.as_ref().map_or(0, |default| {
-            // `PARAMDESCEX`: su tamaño y el `VARIANT`.
+            // `PARAMDESCEX`: its size and the `VARIANT`.
             const SIZE: u64 = 32;
             let [first, second, third] = default.kept(&mut parts);
             parts.keep(alloc::vec![SIZE, first, second, third])
@@ -259,7 +258,7 @@ pub fn variable(one: &Variable, offset: u32, name: &dyn Fn(u32) -> u32) -> u64 {
     hold(part, parts)
 }
 
-/// `part` viene con todo menos el tipo al que equivale.
+/// `part` comes with everything except the type it is equivalent to.
 pub fn attributes(mut part: TypePart, alias: Option<&Kind>, name: &dyn Fn(u32) -> u32) -> u64 {
     let mut parts = Parts::default();
     if let Some(alias) = alias {

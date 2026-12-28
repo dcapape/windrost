@@ -1,6 +1,6 @@
-//! Las funciones que faltaban de `kernel32`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32` y
-//! `dbghelp`. Casi todas piden algo que mi-os no tiene (planes de energía, archivos INF,
-//! dominios, símbolos de Windows) y lo dicen con el error que les toca.
+//! The functions that were missing from `kernel32`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`
+//! and `dbghelp`. Almost all of them ask for something that mi-os does not have (power plans, INF
+//! files, domains, Windows symbols) and say so with the corresponding error.
 
 use crate::memory::{LocalAlloc, LocalReAlloc, LocalSize};
 use crate::processes::{K32EnumProcessModules, K32GetModuleBaseNameW, K32GetModuleInformation};
@@ -10,14 +10,14 @@ use core::ptr;
 
 // --- `kernel32` ---
 
-/// La capacidad la dan las tiendas de aplicaciones: nadie tiene ninguna.
+/// Capabilities are granted by app stores: nobody has any.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckTokenCapability(
     _token: u64,
     _capability: *const u8,
     has_it: *mut Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe { *has_it = FALSE };
     TRUE
 }
@@ -42,7 +42,7 @@ pub unsafe extern "system" fn GlobalAddAtomExA(name: *const u8, _flags: u32) -> 
     unsafe { crate::local_atoms::GlobalAddAtomA(name) }
 }
 
-/// Las esperas de un puerto. `TO=ON` y `TO=OFF`, de las órdenes de `mode`, no se miran.
+/// The timeouts of a port. `TO=ON` and `TO=OFF`, from the `mode` commands, are not looked at.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BuildCommDCBAndTimeoutsW(
     text: *const u16,
@@ -71,7 +71,7 @@ pub unsafe extern "system" fn BuildCommDCBAndTimeoutsA(
     }
 }
 
-/// `LOADPARMS32`: solo importan la línea y cómo se enseña la ventana.
+/// `LOADPARMS32`: only the line and how the window is shown matter.
 #[repr(C)]
 pub struct LoadWith {
     environment: *const u8,
@@ -79,7 +79,7 @@ pub struct LoadWith {
     show: *const [u16; 2],
 }
 
-/// La de antes de `CreateProcess`. La línea empieza por un byte con su longitud.
+/// The one from before `CreateProcess`. The line starts with a byte holding its length.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadModule(name: *const u8, with: *const LoadWith) -> u32 {
     unsafe {
@@ -102,7 +102,7 @@ pub unsafe extern "system" fn LoadModule(name: *const u8, with: *const LoadWith)
     }
 }
 
-/// Los países, por su nombre de dos letras.
+/// Countries, by their two-letter name.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumSystemGeoNames(
     class: u32,
@@ -122,7 +122,7 @@ pub extern "system" fn EnumSystemGeoNames(
     TRUE
 }
 
-/// Un procesador, en el primer grupo.
+/// One processor, in the first group.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumaNodeProcessorMask2(
     node: u16,
@@ -157,7 +157,7 @@ pub unsafe extern "system" fn QueryIdleProcessorCycleTimeEx(
     }
 }
 
-/// `TP_POOL_STACK_INFORMATION`: las de siempre.
+/// `TP_POOL_STACK_INFORMATION`: the usual ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QueryThreadpoolStackInformation(
     _pool: u64,
@@ -167,7 +167,7 @@ pub unsafe extern "system" fn QueryThreadpoolStackInformation(
     TRUE
 }
 
-/// Sin registros de AVX, solo están los de siempre: x87 y SSE.
+/// Without AVX registers, only the usual ones are there: x87 and SSE.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetXStateFeaturesMask(_context: u64, mask: *mut u64) -> Bool {
     unsafe { *mask = 0 };
@@ -179,7 +179,7 @@ pub extern "system" fn GetThreadEnabledXStateFeatures() -> u64 {
     crate::system::GetEnabledXStateFeatures()
 }
 
-/// Los registros tienen que ser los de quien llama: se salta, sin entrar.
+/// The registers have to be those of the caller: it jumps, without entering.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 pub extern "system" fn RtlCaptureContext2(_context: *mut u8) {
@@ -190,7 +190,8 @@ pub extern "system" fn RtlCaptureContext2(_context: *mut u8) {
     core::arch::naked_asm!("jmp {}", sym RtlCaptureContext)
 }
 
-/// No guarda qué páginas se han tocado: pide que se reserven así, y no se puede.
+/// It does not keep track of which pages have been touched: that requires reserving them that way,
+/// and it is not possible.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetWriteWatch() -> u32 {
     fail(error::INVALID_PARAMETER);
@@ -202,21 +203,21 @@ pub extern "system" fn ResetWriteWatch() -> u32 {
     GetWriteWatch()
 }
 
-/// Sin nadie apuntado para recuperarse.
+/// With nobody registered for recovery.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetApplicationRecoveryCallback() -> u32 {
     const NOT_IMPLEMENTED: u32 = 0x8000_4001;
     NOT_IMPLEMENTED
 }
 
-/// No hay programas de la tienda.
+/// There are no store programs.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckIsMSIXPackage(_name: *const u16, is_it: *mut Bool) -> u32 {
     unsafe { *is_it = FALSE };
     0
 }
 
-// --- `netapi32`: los bloques ---
+// --- `netapi32`: the blocks ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NetApiBufferAllocate(size: u32, target: *mut *mut u8) -> u32 {
@@ -236,7 +237,7 @@ pub unsafe extern "system" fn NetApiBufferReallocate(
     size: u32,
     target: *mut *mut u8,
 ) -> u32 {
-    /// `LMEM_MOVEABLE`: puede cambiar de sitio.
+    /// `LMEM_MOVEABLE`: it can be moved.
     const MOVES: u32 = 2;
     unsafe {
         if old.is_null() {
@@ -259,9 +260,9 @@ pub unsafe extern "system" fn NetApiBufferSize(block: *mut u8, size: *mut u32) -
     0
 }
 
-// --- `dbghelp`: las imágenes ---
+// --- `dbghelp`: the images ---
 
-/// Dónde empiezan las secciones y cuántas hay.
+/// Where the sections start and how many there are.
 unsafe fn sections(headers: *const u8) -> &'static [[u32; 10]] {
     unsafe {
         let count = headers.add(6).cast::<u16>().read_unaligned() as usize;
@@ -270,7 +271,7 @@ unsafe fn sections(headers: *const u8) -> &'static [[u32; 10]] {
     }
 }
 
-/// La sección donde cae una dirección de la imagen ya cargada.
+/// The section where an address of the already loaded image falls.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageRvaToSection(
     headers: *const u8,
@@ -278,14 +279,14 @@ pub unsafe extern "system" fn ImageRvaToSection(
     address: u32,
 ) -> *const [u32; 10] {
     let found = unsafe { sections(headers) }.iter().find(|section| {
-        // Tras el nombre: tamaño en memoria, dirección, tamaño en el archivo y dónde está.
+        // After the name: size in memory, address, size in the file and where it is.
         let [_, _, _, start, size, ..] = **section;
         (start..start + size).contains(&address)
     });
     found.map_or(ptr::null(), |section| section)
 }
 
-/// Lo mismo, en el archivo tal cual.
+/// The same, in the file as is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageRvaToVa(
     headers: *const u8,
@@ -333,7 +334,7 @@ pub extern "system" fn SymGetModuleBase(process: u64, address: u32) -> u32 {
 
 type OnModule = unsafe extern "system" fn(*const u16, u64, u32, u64) -> Bool;
 
-/// Las DLL de un proceso.
+/// The DLLs of a process.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumerateLoadedModulesW64(
     process: u64,
@@ -350,7 +351,7 @@ pub unsafe extern "system" fn EnumerateLoadedModulesW64(
         for &base in modules.iter().take(needed as usize / 8) {
             let mut name = [0u16; 260];
             K32GetModuleBaseNameW(process, base, name.as_mut_ptr(), name.len() as u32);
-            // `MODULEINFO`: dónde, cuánto ocupa y por dónde empieza.
+            // `MODULEINFO`: where, how big it is and where it starts.
             let mut information = [0u64; 3];
             let place = information.as_mut_ptr().cast();
             K32GetModuleInformation(process, base, place, 24);
@@ -379,7 +380,7 @@ pub unsafe extern "system" fn EnumerateLoadedModules64(
     each: OnNarrowModule,
     argument: u64,
 ) -> Bool {
-    /// A quién avisar, con qué.
+    /// Who to notify, and with what.
     struct Next(OnNarrowModule, u64);
     unsafe extern "system" fn narrow(name: *const u16, base: u64, size: u32, next: u64) -> Bool {
         unsafe {
@@ -401,9 +402,9 @@ pub unsafe extern "system" fn EnumerateLoadedModulesEx(
     unsafe { EnumerateLoadedModules64(process, each, argument) }
 }
 
-// --- `cfgmgr32` y `powrprof` ---
+// --- `cfgmgr32` and `powrprof` ---
 
-/// La 4.0, la única que ha habido.
+/// 4.0, the only one there has ever been.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_Get_Version() -> u16 {
     0x0400
@@ -424,13 +425,13 @@ pub extern "system" fn CM_Is_Version_Available_Ex(version: u16, _machine: u64) -
     CM_Is_Version_Available(version)
 }
 
-/// Se puede apagar, pero no dormir.
+/// It can be shut down, but not put to sleep.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsPwrShutdownAllowed() -> u8 {
     1
 }
 
-// --- Lo que no hay ---
+// --- What does not exist ---
 
 macro_rules! refusals {
     ($($error:expr => { $($name:ident)* })*) => { $($(
@@ -441,7 +442,7 @@ macro_rules! refusals {
     )*)* };
 }
 
-/// Lo que devuelve el error, o algo fijo.
+/// Those that return the error, or something fixed.
 macro_rules! answers {
     ($($answer:expr => $result:ty { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -461,12 +462,12 @@ macro_rules! nothing {
 const NOT_IMPLEMENTED: u32 = 0x8000_4001;
 /// `CR_CALL_NOT_IMPLEMENTED`.
 const NO_CALL: u32 = 0x20;
-/// `NERR_ServerNotStarted`: nadie comparte nada con otros equipos.
+/// `NERR_ServerNotStarted`: nobody shares anything with other machines.
 const NO_SERVER: u32 = 2114;
 /// `ERROR_NO_SUCH_DOMAIN`.
 const NO_DOMAIN: u32 = 1355;
 const NO_ACCOUNT: u32 = 0xC000_00BB;
-/// Se ha pulsado «Cancelar»: `DPROMPT_CANCEL`.
+/// "Cancel" has been pressed: `DPROMPT_CANCEL`.
 const CANCELLED: u32 = 1;
 /// `INVALID_HANDLE_VALUE`.
 const NONE: u64 = u64::MAX;
@@ -562,7 +563,7 @@ refusals! {
         SetupDiGetWizardPage SetupCreateDiskSpaceListA SetupCreateDiskSpaceListW
         SetupDuplicateDiskSpaceListA SetupDuplicateDiskSpaceListW
     }
-    // Los símbolos de Windows no están: se conocen las funciones que da cada DLL, y ya.
+    // The Windows symbols are not here: only the functions that each DLL exports are known.
     error::INVALID_ADDRESS => {
         DbgHelpCreateUserDump DbgHelpCreateUserDumpW EnumDirTree EnumDirTreeW
         EnumerateLoadedModules FindDebugInfoFile FindDebugInfoFileEx FindDebugInfoFileExW
@@ -778,7 +779,7 @@ nothing! {
     RangeMapFree RemoveInvalidModuleList SetCheckUserInterruptShared SetSymLoadError
 }
 
-/// Sin contadores propios no hay a quién preguntar.
+/// Without counters of its own there is nobody to ask.
 #[unsafe(no_mangle)]
 pub extern "system" fn PerfQueryInstance() -> u64 {
     fail(error::NOT_FOUND) as u64

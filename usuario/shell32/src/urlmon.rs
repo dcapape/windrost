@@ -1,6 +1,6 @@
-//! `urlmon.dll`: bajar un archivo con una sola llamada, y las direcciones de Internet como
-//! objetos (`IUri`). Lo demás era de Internet Explorer: páginas activas, zonas de seguridad y
-//! controles que se instalaban solos, que no hay.
+//! `urlmon.dll`: downloading a file with a single call, and Internet addresses as objects (`IUri`).
+//! The rest belonged to Internet Explorer: active pages, security zones and controls that installed
+//! themselves, which do not exist here.
 
 use crate::lazy::lazy;
 use crate::object::{Object, Table, add_reference, method, query, release};
@@ -13,7 +13,7 @@ use core::ptr;
 
 const E_ABORT: i32 = 0x8000_4004_u32 as i32;
 const NOT_ENOUGH_ROOM: i32 = 0x8000_4003_u32 as i32;
-/// Los errores propios (`INET_E_*`).
+/// Its own errors (`INET_E_*`).
 const INVALID_URL: i32 = 0x800C_0002_u32 as i32;
 const CANNOT_CONNECT: i32 = 0x800C_0004_u32 as i32;
 const RESOURCE_NOT_FOUND: i32 = 0x800C_0005_u32 as i32;
@@ -23,7 +23,7 @@ const TIMED_OUT: i32 = 0x800C_000B_u32 as i32;
 const SECURITY_PROBLEM: i32 = 0x800C_000E_u32 as i32;
 const DEFAULT_ACTION: i32 = 0x800C_0011_u32 as i32;
 
-/// Como se presentan a los servidores los programas de Internet Explorer.
+/// How Internet Explorer programs introduce themselves to servers.
 const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; Trident/7.0; rv:11.0) like Gecko";
 
 macro_rules! answers {
@@ -47,9 +47,9 @@ answers! {
         SetAccessForIEAppContainer SetSoftwareUpdateAdvertisementState URLOpenPullStreamA
         URLOpenPullStreamW
     }
-    // No hay una ventana de Internet Explorer que mover.
+    // There is no Internet Explorer window to move.
     E_FAIL => i32 { HlinkGoBack HlinkGoForward }
-    // Ninguna de las opciones de Internet Explorer está puesta, y ninguna se pone.
+    // None of the Internet Explorer options is set, and none gets set.
     S_FALSE => i32 {
         CoInternetIsFeatureEnabled CoInternetIsFeatureEnabledForIUri
         CoInternetIsFeatureEnabledForUrl CoInternetIsFeatureZoneElevationEnabled IsAsyncMoniker
@@ -61,7 +61,7 @@ answers! {
 
 // --- Bajar ---
 
-/// En qué va, para `IBindStatusCallback::OnProgress`.
+/// What it is doing, for `IBindStatusCallback::OnProgress`.
 mod step {
     pub const CONNECTING: u32 = 2;
     pub const BEGIN: u32 = 4;
@@ -69,21 +69,21 @@ mod step {
     pub const END: u32 = 6;
 }
 
-/// El objeto del programa que va viendo cuánto lleva. Puede no haberlo.
+/// The program's object that watches the progress. There may be none.
 #[derive(Clone, Copy)]
 struct Watcher(u64);
 
 impl Watcher {
-    /// `false` si quiere dejarlo.
+    /// `false` if it wants to stop.
     fn tell(self, done: usize, all: usize, step: u32, text: &[u16]) -> bool {
         type Progress = unsafe extern "system" fn(u64, u32, u32, u32, *const u16) -> i32;
-        /// Detrás de `IUnknown`, el cuarto.
+        /// After `IUnknown`, the fourth.
         const ON_PROGRESS: usize = 6;
         if self.0 == 0 {
             return true;
         }
         let text = terminated(text);
-        // SAFETY: lo garantiza quien ha llamado.
+        // SAFETY: guaranteed by the caller.
         let status = unsafe {
             let tell = method::<Progress>(self.0, ON_PROGRESS);
             tell(self.0, done as u32, all as u32, step, text.as_ptr())
@@ -129,7 +129,7 @@ unsafe extern "system" {
     fn WriteFile(file: u64, data: *const u8, size: u32, done: *mut u32, overlapped: u64) -> i32;
 }
 
-/// Un archivo o algo de Internet, que se cierra solo.
+/// A file or something from the Internet, which closes itself.
 enum Opened {
     File(u64),
     Request(u64, u64),
@@ -138,7 +138,7 @@ enum Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         match *self {
-            // SAFETY: lo ha abierto `open`.
+            // SAFETY: it was opened by `open`.
             Self::File(file) => unsafe { _ = CloseHandle(file) },
             Self::Request(session, request) => {
                 crate::wininet::InternetCloseHandle(request);
@@ -149,14 +149,14 @@ impl Drop for Opened {
 }
 
 impl Opened {
-    /// Abre una dirección, y dice cuánto mide si se sabe.
+    /// Opens an address, and says its size if known.
     fn new(url: &[u16]) -> Result<(Self, usize), i32> {
         const SKIP_CACHE: u32 = 0x8400_0000;
         const HAS_NUMBER: u32 = 0x2000_0000;
         const STATUS: u32 = 19;
         const LENGTH: u32 = 5;
         let url = terminated(url);
-        // SAFETY: los textos acaban en nulo y se dice cuánto cabe.
+        // SAFETY: the texts end in a null and the available room is stated.
         unsafe {
             if starts_with(&url, "file:") {
                 return Self::file(&url);
@@ -198,7 +198,7 @@ impl Opened {
         const OPEN_EXISTING: u32 = 3;
         let mut path = [0u16; MAX_PATH];
         let mut size = path.len() as u32;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             let place = path.as_mut_ptr();
             if crate::routes::PathCreateFromUrlW(url.as_ptr(), place, &mut size, 0) < 0 {
@@ -217,7 +217,7 @@ impl Opened {
     fn read(&self, block: &mut [u8]) -> Result<usize, i32> {
         let mut done = 0;
         let (place, size) = (block.as_mut_ptr(), block.len() as u32);
-        // SAFETY: se dice cuánto cabe.
+        // SAFETY: the available room is stated.
         let is_done = unsafe {
             match *self {
                 Self::File(file) => ReadFile(file, place, size, &mut done, 0),
@@ -227,14 +227,14 @@ impl Opened {
             }
         };
         match is_done {
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             0 => Err(status_of(unsafe { GetLastError() })),
             _ => Ok(done as usize),
         }
     }
 }
 
-/// Baja una dirección a trozos. `keep` dice si se ha podido guardar cada uno.
+/// Downloads an address in chunks. `keep` says whether each one could be stored.
 fn fetch(url: &[u16], watcher: Watcher, mut keep: impl FnMut(&[u8]) -> bool) -> Result<(), i32> {
     let mut block = alloc::vec![0u8; 0x1_0000];
     let stop = |goes_on: bool| if goes_on { Ok(()) } else { Err(E_ABORT) };
@@ -259,7 +259,7 @@ fn fetch(url: &[u16], watcher: Watcher, mut keep: impl FnMut(&[u8]) -> bool) -> 
     stop(watcher.tell(done, done, step::END, url))
 }
 
-/// Una dirección sin protocolo es una ruta.
+/// An address without a protocol is a path.
 fn address(text: &[u16]) -> Vec<u16> {
     let is_path = text.get(1) == Some(&COLON) || text.starts_with(&[BACKSLASH; 2]);
     if is_path {
@@ -282,9 +282,9 @@ pub unsafe extern "system" fn URLDownloadToFileW(
     if url.is_null() || path.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama. El archivo es de aquí.
+    // SAFETY: the caller guarantees it. The file belongs to this function.
     unsafe {
-        // Se crea con lo primero que llegue: si falla antes, no queda uno vacío.
+        // It is created when the first data arrives: if it fails earlier, no empty one is left.
         let mut file = 0;
         let open = || CreateFileW(path, WRITE, 0, 0, ALWAYS_NEW, 0, 0);
         let result = fetch(&address(units(url)), Watcher(callback), |data| {
@@ -330,7 +330,7 @@ pub unsafe extern "system" fn URLDownloadToFileA(
     }
 }
 
-/// A un archivo de los temporales, y dice cuál.
+/// To a temporary file, and says which one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn URLDownloadToCacheFileW(
     control: u64,
@@ -345,7 +345,7 @@ pub unsafe extern "system" fn URLDownloadToCacheFileW(
     }
     let (mut folder, mut path) = ([0u16; MAX_PATH], [0u16; MAX_PATH]);
     let prefix = terminated(&wide("url"));
-    // SAFETY: caben los de una ruta; lo demás lo garantiza quien llama.
+    // SAFETY: there is room for a path; the caller guarantees the rest.
     unsafe {
         GetTempPathW(MAX_PATH as u32, folder.as_mut_ptr());
         if GetTempFileNameW(folder.as_ptr(), prefix.as_ptr(), 0, path.as_mut_ptr()) == 0 {
@@ -389,7 +389,7 @@ pub unsafe extern "system" fn URLDownloadToCacheFileA(
     }
 }
 
-/// Todo de una vez, en memoria.
+/// Everything at once, in memory.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn URLOpenBlockingStreamW(
     _control: u64,
@@ -401,7 +401,7 @@ pub unsafe extern "system" fn URLOpenBlockingStreamW(
     if url.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let mut all = Vec::new();
@@ -433,7 +433,7 @@ pub unsafe extern "system" fn URLOpenBlockingStreamA(
     }
 }
 
-/// Se lo da al objeto del programa cuando ya está entero.
+/// Gives it to the program's object once it is complete.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn URLOpenStreamW(
     control: u64,
@@ -441,7 +441,7 @@ pub unsafe extern "system" fn URLOpenStreamW(
     reserved: u32,
     callback: u64,
 ) -> i32 {
-    /// `FORMATETC` y `STGMEDIUM`, que aquí es un `IStream`.
+    /// `FORMATETC` and `STGMEDIUM`, which here is an `IStream`.
     #[repr(C)]
     struct Format {
         format: u16,
@@ -461,7 +461,7 @@ pub unsafe extern "system" fn URLOpenStreamW(
         return E_INVALIDARG;
     }
     let mut stream = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let status = URLOpenBlockingStreamW(control, url, &mut stream, reserved, callback);
         if status == S_OK {
@@ -498,9 +498,9 @@ pub unsafe extern "system" fn URLOpenStreamA(
     }
 }
 
-// --- Las partes de una dirección ---
+// --- The parts of an address ---
 
-/// Dónde está cada parte. Lo que falta es `None`, que no es lo mismo que vacío.
+/// Where each part is. A missing one is `None`, which is not the same as empty.
 #[derive(Default)]
 struct Parts {
     raw: Vec<u16>,
@@ -515,7 +515,7 @@ struct Parts {
     fragment: Option<Vec<u16>>,
 }
 
-/// El número de `URL_SCHEME`, y su puerto.
+/// The `URL_SCHEME` number, and its port.
 const SCHEMES: [(&str, u32, u32); 12] = [
     ("ftp", 1, 21),
     ("http", 2, 80),
@@ -531,7 +531,7 @@ const SCHEMES: [(&str, u32, u32); 12] = [
     ("res", 18, 0),
 ];
 
-/// Los protocolos de dos letras para arriba, como manda la norma.
+/// Protocols of two letters or more, as the standard requires.
 fn scheme_end(text: &[u16]) -> Option<usize> {
     let end = text
         .iter()
@@ -600,7 +600,7 @@ impl Parts {
             self.user_info = Some(text[..at].to_vec());
         }
         let text = &text[at.map_or(0, |at| at + 1)..];
-        // Los dos puntos de una dirección larga van entre corchetes.
+        // The colons of a long address go inside brackets.
         let after = text.iter().rposition(|&c| c == b']' as u16).unwrap_or(0);
         let colon = text[after..].iter().position(|&c| c == COLON);
         let host = &text[..colon.map_or(text.len(), |at| after + at)];
@@ -627,7 +627,7 @@ impl Parts {
         self.known().map(|known| known.2) == self.port
     }
 
-    /// El usuario y la contraseña.
+    /// The user and the password.
     fn user(&self) -> (Option<Vec<u16>>, Option<Vec<u16>>) {
         let Some(info) = &self.user_info else {
             return (None, None);
@@ -638,7 +638,7 @@ impl Parts {
         }
     }
 
-    /// De qué forma es el equipo: un nombre, una dirección corta, una larga u otra cosa.
+    /// What form the host has: a name, a short address, a long one or something else.
     fn host_kind(&self) -> u32 {
         let Some(host) = &self.host else {
             return 0;
@@ -651,8 +651,8 @@ impl Parts {
         }
     }
 
-    /// `ejemplo.com` de `www.ejemplo.com`. Con un final de dos letras y uno corto delante, como
-    /// `co.uk`, son tres.
+    /// `ejemplo.com` from `www.ejemplo.com`. With a two-letter ending and a short one before it,
+    /// such as `co.uk`, it is three.
     fn domain(&self) -> Option<Vec<u16>> {
         if self.host_kind() != 1 {
             return None;
@@ -693,7 +693,7 @@ impl Parts {
             0 => full(&self.absolute),
             1 => self.authority(),
             2 => {
-                // La que se enseña no lleva el usuario ni la contraseña.
+                // The displayed one has neither the user nor the password.
                 let Some(info) = &self.user_info else {
                     return full(&self.absolute);
                 };
@@ -736,18 +736,18 @@ impl Parts {
             16 => self.port,
             17 if self.scheme.is_empty() => Some(INVALID),
             17 => Some(self.known().map_or(UNKNOWN, |known| known.1)),
-            // La zona la decide el gestor de seguridad, que no lo hay.
+            // The zone is decided by the security manager, which does not exist here.
             _ => None,
         }
     }
 }
 
-/// Con los caracteres raros escapados y sin `.` ni `..`.
+/// With unusual characters escaped and without `.` or `..`.
 fn canonical(url: &[u16]) -> Vec<u16> {
     let url = terminated(url);
     let mut size = 0x4000;
     let mut target = alloc::vec![0u16; size as usize];
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     unsafe {
         let status =
             crate::address::UrlCanonicalizeW(url.as_ptr(), target.as_mut_ptr(), &mut size, 0);
@@ -779,11 +779,11 @@ lazy! { c"oleaut32.dll":
 }
 
 unsafe extern "system" fn uri_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe { query(this, id, target, &[URI]) }
 }
 
-/// Un texto. El que falta se da vacío, con `S_FALSE`.
+/// A text. A missing one is returned empty, with `S_FALSE`.
 unsafe extern "system" fn uri_text(this: u64, property: i32, target: *mut u64, _flags: u32) -> i32 {
     if target.is_null() {
         return NOT_ENOUGH_ROOM;
@@ -826,7 +826,7 @@ unsafe extern "system" fn uri_number(this: u64, property: i32, target: *mut u32,
 
 fn has(parts: &Parts, property: u32) -> bool {
     match property {
-        // El puerto de siempre cuenta aunque no se escriba.
+        // The default port counts even if it is not written.
         15..=18 => parts.number(property).is_some(),
         _ => parts.text(property).is_some(),
     }
@@ -841,7 +841,7 @@ unsafe extern "system" fn uri_has(this: u64, property: i32, target: *mut i32) ->
     S_OK
 }
 
-/// Cada texto tiene también su método.
+/// Each text also has its method.
 unsafe extern "system" fn uri_own<const PROPERTY: i32>(this: u64, target: *mut u64) -> i32 {
     // SAFETY: igual.
     unsafe { uri_text(this, PROPERTY, target, 0) }
@@ -852,7 +852,7 @@ unsafe extern "system" fn uri_own_number<const PROPERTY: i32>(this: u64, target:
     unsafe { uri_number(this, PROPERTY, target, 0) }
 }
 
-/// Un bit por cada propiedad que tiene.
+/// One bit for each property it has.
 unsafe extern "system" fn uri_properties(this: u64, target: *mut u32) -> i32 {
     if target.is_null() {
         return NOT_ENOUGH_ROOM;
@@ -876,13 +876,13 @@ unsafe fn absolute(uri: u64) -> Option<Vec<u16>> {
         fn SysFreeString(text: u64) -> i32;
     }
     type Get = unsafe extern "system" fn(u64, *mut u64) -> i32;
-    /// `GetAbsoluteUri` va detrás de los cuatro de las propiedades.
+    /// `GetAbsoluteUri` comes after the four property ones.
     const ABSOLUTE: usize = 7;
     if uri == 0 {
         return None;
     }
     let mut text = 0;
-    // SAFETY: lo garantiza quien llama. El texto acaba en nulo y se suelta.
+    // SAFETY: the caller guarantees it. The text ends in a null and is freed.
     unsafe {
         if method::<Get>(uri, ABSOLUTE)(uri, &mut text) < 0 || text == 0 {
             return None;
@@ -946,7 +946,7 @@ fn create(text: &[u16], flags: u32, target: *mut u64) -> i32 {
         false => Parts::new(text, flags),
     };
     let uri = parts.map(|parts| Uri::create(&URI_TABLE, parts));
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = uri.unwrap_or(0) };
     if uri.is_some() { S_OK } else { E_INVALIDARG }
 }
@@ -958,7 +958,7 @@ pub unsafe extern "system" fn CreateUri(
     _reserved: u64,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     create(unsafe { units(text) }, flags, target)
 }
 
@@ -993,17 +993,17 @@ pub unsafe extern "system" fn CreateUriFromMultiByteString(
     _reserved: u64,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: igual. La página de códigos es UTF-8.
+    // SAFETY: same as above. The code page is UTF-8.
     let text = unsafe { crate::words::from_narrow(text) };
     create(&text, flags, target)
 }
 
-/// Una dirección relativa a otra.
+/// An address relative to another.
 fn combined(base: &[u16], relative: &[u16], flags: u32) -> Option<Vec<u16>> {
     let (base, relative) = (terminated(base), terminated(relative));
     let mut size = 0x4000;
     let mut target = alloc::vec![0u16; size as usize];
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     unsafe {
         let place = target.as_mut_ptr();
         let (base, relative) = (base.as_ptr(), relative.as_ptr());
@@ -1020,7 +1020,7 @@ pub unsafe extern "system" fn CoInternetCombineIUri(
     target: *mut u64,
     _reserved: u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (base, relative) = unsafe { (absolute(base), absolute(relative)) };
     match base
         .zip(relative)
@@ -1047,9 +1047,9 @@ pub unsafe extern "system" fn CoInternetCombineUrlEx(
     }
 }
 
-/// Copia un texto, y dice cuánto mide.
+/// Copies a text, and says its length.
 unsafe fn give(text: &[u16], target: *mut u16, room: u32, length: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let fits = !target.is_null() && text.len() < room as usize;
         if !length.is_null() {
@@ -1073,7 +1073,7 @@ pub unsafe extern "system" fn CoInternetCombineUrl(
     length: *mut u32,
     _reserved: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match combined(units(base), units(relative), flags) {
             Some(whole) => give(&whole, target, room, length),
@@ -1089,13 +1089,13 @@ pub unsafe extern "system" fn CoInternetCompareUrl(a: *const u16, b: *const u16,
     if a == b { S_OK } else { S_FALSE }
 }
 
-/// Lo que se pide de una dirección ya partida, o `None` si no es de lo que se sabe.
+/// What is requested from an already parsed address, or `None` if it is not something known.
 fn parsed(parts: &Parts, action: i32) -> Option<Vec<u16>> {
     match action {
-        // La normal, la que se enseña, la de seguridad y la que no se escapa.
+        // The normal one, the displayed one, the security one and the unescaped one.
         1 | 3 => Some(parts.absolute.clone()),
         2 => parts.text(2),
-        // Hasta el equipo.
+        // Up to the host.
         4 | 17 => {
             let host = parts.authority()?;
             Some([&parts.scheme[..], &wide("://"), &host].concat())
@@ -1109,7 +1109,7 @@ fn parsed(parts: &Parts, action: i32) -> Option<Vec<u16>> {
             let url = terminated(&parts.absolute);
             let mut path = [0u16; MAX_PATH];
             let mut size = path.len() as u32;
-            // SAFETY: se dice cuánto cabe.
+            // SAFETY: the available room is stated.
             unsafe {
                 let place = path.as_mut_ptr();
                 let status = crate::routes::PathCreateFromUrlW(url.as_ptr(), place, &mut size, 0);
@@ -1124,7 +1124,7 @@ fn parsed(parts: &Parts, action: i32) -> Option<Vec<u16>> {
         18 => Some(changed(&parts.raw, crate::escape::UrlEscapeW)),
         19 => {
             let unescape = |url, target, size, flags| {
-                // SAFETY: sin la opción de hacerlo en el sitio, el primero no cambia.
+                // SAFETY: without the option to do it in place, the first one does not change.
                 unsafe { crate::address::UrlUnescapeW(url, target, size, flags) }
             };
             let mut url = terminated(&parts.raw);
@@ -1142,10 +1142,10 @@ type Change = unsafe extern "system" fn(*const u16, *mut u16, *mut u32, u32) -> 
 
 fn changed(text: &[u16], change: Change) -> Vec<u16> {
     let text = terminated(text);
-    // Cada letra puede acabar siendo nueve.
+    // Each character can end up being nine.
     let mut size = text.len() as u32 * 9 + 1;
     let mut target = alloc::vec![0u16; size as usize];
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     unsafe {
         change(text.as_ptr(), target.as_mut_ptr(), &mut size, 0);
         units(target.as_ptr()).to_vec()
@@ -1166,7 +1166,7 @@ pub unsafe extern "system" fn CoInternetParseUrl(
     if url.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(parts) = Parts::new(units(url), FORGIVING) else {
             return E_FAIL;
@@ -1198,7 +1198,7 @@ pub unsafe extern "system" fn CoInternetParseIUri(
     }
 }
 
-/// La misma: ninguna lleva a otra dentro.
+/// The same one: none contains another.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoInternetGetSecurityUrl(
     url: *const u16,
@@ -1231,7 +1231,7 @@ pub unsafe extern "system" fn CoInternetGetSecurityUrlEx(
     S_OK
 }
 
-/// Preguntas de sí o no sobre un protocolo.
+/// Yes or no questions about a protocol.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoInternetQueryInfo(
     url: *const u16,
@@ -1257,7 +1257,7 @@ pub unsafe extern "system" fn CoInternetQueryInfo(
             USES_NETWORK => is("http:") || is("https:") || is("ftp:"),
             IS_SECURE => is("https:"),
             IS_SAFE => is("http:") || is("https:"),
-            // No se guarda nada de lo que se baja.
+            // Nothing that is downloaded gets stored.
             USES_CACHE | 9 | 10 | 11 | 15 | 16 => false,
             _ => return DEFAULT_ACTION,
         };
@@ -1285,7 +1285,7 @@ pub unsafe extern "system" fn IsValidURL(_context: u64, url: *const u16, _reserv
 
 // --- Opciones ---
 
-/// Quién dice ser el programa, si lo ha cambiado.
+/// Who the program claims to be, if it has changed it.
 static OWN_AGENT: comun::user::Lock<Option<String>> = comun::user::Lock::new(None);
 const USER_AGENT: u32 = 0x1000_0001;
 const USER_AGENT_REFRESH: u32 = 0x1000_0002;
@@ -1294,10 +1294,10 @@ fn agent() -> String {
     OWN_AGENT.lock().clone().unwrap_or(AGENT.into())
 }
 
-/// Copia un texto con su nulo. El tamaño lo cuenta.
+/// Copies a text with its null. The size includes it.
 unsafe fn give_agent(target: *mut u8, room: u32, needed: *mut u32) -> i32 {
     let text = agent() + "\0";
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !needed.is_null() {
             *needed = text.len() as u32;
@@ -1364,7 +1364,7 @@ pub unsafe extern "system" fn UrlMkSetSessionOption(
     }
 }
 
-/// Quién puede instalar cosas: el usuario, para él.
+/// Who can install things: the user, for themselves.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IEInstallScope(target: *mut u32) -> i32 {
     // SAFETY: igual.
@@ -1397,7 +1397,7 @@ pub unsafe extern "system" fn CompareSecurityIds(
 
 // --- Abrir ---
 
-/// Con el programa que toque.
+/// With the appropriate program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn HlinkNavigateString(_from: u64, to: *const u16) -> i32 {
     const SHOW: i32 = 1;
@@ -1430,14 +1430,14 @@ pub unsafe extern "system" fn HlinkSimpleNavigateToString(
     unsafe { HlinkNavigateString(from, to) }
 }
 
-// --- Lo que se pasan un programa y una descarga ---
+// --- What a program and a download pass to each other ---
 
 lazy! { c"combase.dll":
     fn CoTaskMemFree(block: u64) -> i32;
     fn ReleaseStgMedium(medium: *mut [u64; 3]) -> i32;
 }
 
-/// Otro igual, con su propia copia o su referencia.
+/// Another identical one, with its own copy or its reference.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CopyStgMedium(from: *const [u64; 3], to: *mut [u64; 3]) -> i32 {
     lazy! { c"combase.dll":
@@ -1450,7 +1450,7 @@ pub unsafe extern "system" fn CopyStgMedium(from: *const [u64; 3], to: *mut [u64
     if from.is_null() || to.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut copy = *from;
         match copy[0] as u32 {
@@ -1461,7 +1461,7 @@ pub unsafe extern "system" fn CopyStgMedium(from: *const [u64; 3], to: *mut [u64
                 if copy[1] == 0 {
                     return 0x8007_000E_u32 as i32;
                 }
-                // La copia se suelta sola, sin el objeto de la primera.
+                // The copy is freed on its own, without the first one's object.
                 copy[2] = 0;
             }
             _ => return 0x8004_0069_u32 as i32,
@@ -1495,14 +1495,14 @@ pub struct BindInfo {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CopyBindInfo(from: *const BindInfo, to: *mut BindInfo) -> i32 {
-    // SAFETY: lo garantiza quien llama. Solo se escribe lo que dice que mide.
+    // SAFETY: the caller guarantees it. Only the size it declares is written.
     unsafe {
         if from.is_null() || to.is_null() || (*from).size as usize != size_of::<BindInfo>() {
             return E_INVALIDARG;
         }
         let mut copy = ptr::read(from);
         (copy.extra, copy.custom_verb) = (ptr::null_mut(), ptr::null_mut());
-        // Los permisos no se heredan.
+        // Permissions are not inherited.
         copy.security = [0; 3];
         for (old, new) in [
             ((*from).extra, &mut copy.extra),

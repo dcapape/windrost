@@ -1,4 +1,4 @@
-//! `wsprintf`, que no es la de C: no tiene decimales ni `*`, y rellena a su manera.
+//! `wsprintf`, which is not the C one: it has no decimals or `*`, and pads in its own way.
 
 use crate::text::{give, give_narrow};
 use alloc::format;
@@ -6,15 +6,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{CStr, VaList};
 
-/// Lo que cabe como mucho en el destino, con el nulo.
+/// The most that fits in the destination, with the null.
 const MAXIMUM: usize = 1024;
 
-/// Argumentos variables: en x64 cada uno ocupa ocho bytes.
+/// Variable arguments: on x64 each one takes up eight bytes.
 struct Arguments(*const u64);
 
 impl Arguments {
     unsafe fn next(&mut self) -> u64 {
-        // SAFETY: quien llama garantiza que hay uno por cada orden del formato.
+        // SAFETY: the caller guarantees that there is one for each format specifier.
         unsafe {
             let value = self.0.read();
             self.0 = self.0.add(1);
@@ -102,7 +102,7 @@ impl Reader<'_> {
     }
 }
 
-/// Añade un texto, con blancos o ceros hasta el ancho pedido.
+/// Adds a text, with blanks or zeros up to the requested width.
 fn pad(output: &mut Vec<u16>, text: &[u16], options: Options) {
     let fill = if options.zero { '0' } else { ' ' } as u16;
     let missing = options.width.saturating_sub(text.len());
@@ -113,7 +113,7 @@ fn pad(output: &mut Vec<u16>, text: &[u16], options: Options) {
     }
 }
 
-/// El prefijo de los hexadecimales no cuenta en el ancho.
+/// The prefix of hexadecimals does not count in the width.
 fn number(output: &mut Vec<u16>, digits: &str, sign: &str, prefix: &str, options: Options) {
     let least = options.precision.unwrap_or(1);
     let digits = format!("{digits:0>least$}");
@@ -127,25 +127,25 @@ fn number(output: &mut Vec<u16>, digits: &str, sign: &str, prefix: &str, options
     output.extend(text.encode_utf16());
 }
 
-/// Texto UTF-16 o UTF-8, hasta el nulo o hasta la precisión.
+/// UTF-16 or UTF-8 text, up to the null or up to the precision.
 unsafe fn string(address: u64, narrow: bool, precision: Option<usize>) -> Vec<u16> {
     let limit = precision.unwrap_or(MAXIMUM);
     if address == 0 {
         return Vec::new();
     }
     if narrow {
-        // SAFETY: lo garantiza quien llama a `wsprintf`.
+        // SAFETY: the caller of `wsprintf` guarantees it.
         let text = unsafe { CStr::from_ptr(address as *const _) };
         let text = String::from_utf8_lossy(text.to_bytes());
         return text.encode_utf16().take(limit).collect();
     }
     let text = address as *const u16;
-    // SAFETY: igual que arriba; no se lee más allá de la precisión.
+    // SAFETY: same as above; nothing is read beyond the precision.
     let units = (0..limit).map(|index| unsafe { text.add(index).read_unaligned() });
     units.take_while(|&unit| unit != 0).collect()
 }
 
-/// `narrow` dice si los textos sin tipo son de un byte por letra.
+/// `narrow` says whether texts without a type have one byte per letter.
 unsafe fn print(pattern: &[u16], arguments: *const u64, narrow: bool) -> Vec<u16> {
     let mut arguments = Arguments(arguments);
     let mut reader = Reader { pattern, at: 0 };
@@ -167,7 +167,7 @@ unsafe fn print(pattern: &[u16], arguments: *const u64, narrow: bool) -> Vec<u16
             false => format!("{value:x}"),
         };
         let prefix = |text| if options.alternate { text } else { "" };
-        // SAFETY: lo que hay en los argumentos lo garantiza quien llama.
+        // SAFETY: the caller guarantees what is in the arguments.
         unsafe {
             match kind {
                 'd' | 'i' => {
@@ -203,8 +203,8 @@ unsafe fn print(pattern: &[u16], arguments: *const u64, narrow: bool) -> Vec<u16
                     };
                     number(&mut output, &digits, "", prefix("0X"), options);
                 }
-                // Lo que no dice de qué tipo es va como el propio formato, y las
-                // mayúsculas, al revés.
+                // What does not say its type goes like the format itself, and the uppercase ones,
+                // the other way around.
                 'c' | 'C' | 's' | 'S' => {
                     let narrow = match size {
                         Size::Short => true,
@@ -223,7 +223,7 @@ unsafe fn print(pattern: &[u16], arguments: *const u64, narrow: bool) -> Vec<u16
                     };
                     pad(&mut output, &text, options);
                 }
-                // También `%%`.
+                // Also `%%`.
                 _ => output.push(pattern[reader.at - 1]),
             }
         }
@@ -231,14 +231,14 @@ unsafe fn print(pattern: &[u16], arguments: *const u64, narrow: bool) -> Vec<u16
     output
 }
 
-/// Devuelve cuántos caracteres ha escrito, sin el nulo.
+/// Returns how many characters it has written, without the null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn wvsprintfW(
     target: *mut u16,
     pattern: *const u16,
     arguments: *const u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = print(crate::text::units(pattern), arguments, false);
         give(&text, target, MAXIMUM as i32)
@@ -251,7 +251,7 @@ pub unsafe extern "system" fn wvsprintfA(
     pattern: *const u8,
     arguments: *const u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut pattern = crate::text::wide(pattern);
         pattern.pop();
@@ -260,10 +260,10 @@ pub unsafe extern "system" fn wvsprintfA(
     }
 }
 
-/// En Windows, una lista de argumentos es solo un puntero.
+/// In Windows, an argument list is just a pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wsprintfW(target: *mut u16, pattern: *const u16, arguments: ...) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let arguments = core::mem::transmute::<VaList, *const u64>(arguments);
         wvsprintfW(target, pattern, arguments)
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn wsprintfW(target: *mut u16, pattern: *const u16, argume
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wsprintfA(target: *mut u8, pattern: *const u8, arguments: ...) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let arguments = core::mem::transmute::<VaList, *const u64>(arguments);
         wvsprintfA(target, pattern, arguments)

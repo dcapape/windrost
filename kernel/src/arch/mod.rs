@@ -1,4 +1,4 @@
-//! Todo lo específico de x86-64.
+//! Everything specific to x86-64.
 
 pub mod apic;
 pub mod cpu;

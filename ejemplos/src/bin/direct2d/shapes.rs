@@ -1,14 +1,14 @@
-//! Las cuentas con figuras. Lo que se imprime debe ser igual en Windows.
+//! The calculations with shapes. What is printed must be the same on Windows.
 
 use crate::com::*;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::null;
 
-/// Un `D2D1_TRIANGLE` son tres puntos, y una curva también.
+/// A `D2D1_TRIANGLE` is three points, and so is a curve.
 type Three = [Point; 3];
 
-// --- Un receptor propio, que apunta lo que le cuentan ---
+// --- A sink of our own, which records what it is told ---
 
 thread_local! {
     static HEARD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -18,7 +18,7 @@ fn hear(text: String) {
     HEARD.with_borrow_mut(|all| all.push(text));
 }
 
-/// Solo es lo que dice: un receptor de figuras o de triángulos.
+/// It is only what it says: a sink for shapes or for triangles.
 unsafe extern "system" fn same(this: u64, id: *const [u8; 16], target: *mut u64) -> i32 {
     const NO_INTERFACE: i32 = 0x8000_4002_u32 as i32;
     let known = [0x2CD9069E, 0x2CD9069F, 0x2CD906C1].map(own_id);
@@ -69,7 +69,7 @@ unsafe extern "system" fn curve(this: u64, curve: *const Three) {
     unsafe { curves(this, curve, 1) };
 }
 
-/// Windows cuenta las de un solo punto de control como son, y mi-os ya convertidas.
+/// Windows reports the ones with a single control point as they are, and mi-os already converted.
 unsafe extern "system" fn quadratic(this: u64, curve: *const [Point; 2]) {
     let [middle, to] = unsafe { *curve };
     let last = HEARD.with_borrow(|all| all.last().cloned().unwrap_or_default());
@@ -130,9 +130,9 @@ fn listen_triangles(run: impl FnOnce(u64) -> i32) -> (i32, Vec<String>) {
     (status, HEARD.take())
 }
 
-// --- Las figuras ---
+// --- The shapes ---
 
-/// `D2D1_FIGURE_BEGIN` y `D2D1_FIGURE_END`.
+/// `D2D1_FIGURE_BEGIN` and `D2D1_FIGURE_END`.
 const FILLED: u32 = 0;
 const HOLLOW: u32 = 1;
 const OPEN: u32 = 0;
@@ -146,7 +146,7 @@ pub fn ellipse(factory: Object, ellipse: [f32; 4]) -> Object {
     unsafe { make!(factory, 7, *const [f32; 4]: &ellipse) }
 }
 
-/// Un trayecto con lo que se le diga a su receptor.
+/// A path with whatever its sink is told.
 pub fn path(factory: Object, tell: impl FnOnce(Object)) -> Object {
     unsafe {
         let path = make!(factory, 10);
@@ -225,7 +225,7 @@ pub struct Stroke {
 
 pub fn style(factory: Object, stroke: &Stroke, dashes: &[f32]) -> Object {
     let count = dashes.len() as u32;
-    // Un puntero que no sea nulo, sin ningún tramo, es un error en Windows.
+    // A non-null pointer, without any segment, is an error on Windows.
     let given = if count == 0 { null() } else { dashes.as_ptr() };
     unsafe { make!(factory, 11, *const Stroke: stroke, *const f32: given, u32: count) }
 }
@@ -239,7 +239,7 @@ pub fn run(factory: Object) {
     let round = ellipse(factory, [50.0, 60.0, 40.0, 20.0]);
     describe("elipse", round);
 
-    // Una estrella que se cruza consigo misma, con sus dos rellenos.
+    // A star that crosses itself, with its two fills.
     let star = [
         [50.0, 0.0],
         [80.0, 90.0],
@@ -368,7 +368,7 @@ fn relations(rect: Object, round: Object, star: Object, factory: Object) {
     }
 }
 
-/// Lo que ocupa una combinación, y con cuántas figuras.
+/// What a combination takes up, and with how many figures.
 fn combined(rect: Object, factory: Object) {
     let other = rectangle(factory, [60.0, 0.0, 80.0, 200.0]);
     for (mode, name) in ["unión", "intersección", "o", "resta"].iter().enumerate() {
@@ -388,7 +388,7 @@ fn combined(rect: Object, factory: Object) {
     let told = listen_triangles(|sink| unsafe {
         call!(rect, 10, u64: 0, f32: TOLERANCE, u64: sink => i32)
     });
-    // En cuántas veces los cuenta es cosa de cada uno.
+    // In how many calls they are reported is up to each one.
     println!("en triángulos: {:#x} {}", told.0, !told.1.is_empty());
     release(other);
 }
@@ -494,7 +494,7 @@ fn walk(rect: Object, rounded: Object, round: Object) {
     }
 }
 
-/// Los grupos y las movidas, y las interfaces de cada cosa.
+/// The groups and the moved ones, and the interfaces of each thing.
 fn objects(factory: Object, rect: Object) {
     let inner = rectangle(factory, [30.0, 30.0, 60.0, 60.0]);
     let group = |mode: u32| unsafe {
@@ -523,7 +523,7 @@ fn objects(factory: Object, rect: Object) {
     unsafe { call!(rect, 3, *mut u64: &mut home => ()) };
     println!("fábrica: {}", home == factory);
     release(home);
-    // Recurso, figura, rectángulo, elipse, pincel.
+    // Resource, shape, rectangle, ellipse, brush.
     let known = [0x2CD90691, 0x2CD906A1, 0x2CD906A2, 0x2CD906A4, 0x2CD906A8];
     let known = known.map(|number| ask(rect, &own_id(number)).map(release).is_ok());
     println!("es: {known:?}");

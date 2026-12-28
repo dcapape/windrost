@@ -1,4 +1,4 @@
-//! Objetos a los que un proceso accede por un identificador (`HANDLE`).
+//! Objects that a process accesses through a handle (`HANDLE`).
 
 use crate::console::{Pseudo, Shared};
 use crate::fs::OpenFile;
@@ -18,25 +18,24 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::Status;
 
-/// Identificadores de la entrada, la salida y los errores en una consola nueva.
+/// Handles for input, output and errors in a new console.
 pub const STANDARD: [u64; 3] = [4, 8, 12];
 
 #[derive(Clone)]
 pub enum Object {
     ConsoleInput(Shared),
     ConsoleOutput(Shared),
-    /// Una consola virtual, para quien la enseña.
+    /// A virtual console, for whoever shows it.
     PseudoConsole(Arc<Pseudo>),
-    /// Lo que se escribe se pierde, y no hay nada que leer.
+    /// What is written is lost, and there is nothing to read.
     Null,
     Pipe(Arc<PipeEnd>),
-    /// La carpeta de las canalizaciones, desde la que se crean las que no tienen
-    /// nombre.
+    /// The pipe folder, from which unnamed ones are created.
     PipeFolder,
     File(Arc<OpenFile>),
-    /// Un ejecutable ya validado, listo para mapearlo.
+    /// An already validated executable, ready to be mapped.
     Image(Arc<Image>),
-    /// Memoria que se puede compartir.
+    /// Memory that can be shared.
     Section(Arc<Section>),
     Event(Arc<Event>),
     Mutant(Arc<Mutant>),
@@ -45,10 +44,10 @@ pub enum Object {
     Thread(Arc<UserThread>),
     Process(Arc<Process>),
     Socket(Arc<Socket>),
-    /// El controlador de la red, al que se le piden esperas por sockets.
+    /// The network driver, which is asked for waits on sockets.
     Afd(Arc<Afd>),
     Port(Arc<Port>),
-    /// La cola de mensajes de un hilo, para esperar por ella.
+    /// The message queue of a thread, to wait on it.
     Messages(Arc<Signal>),
     Job(Arc<job::Handle>),
 }
@@ -81,7 +80,7 @@ impl Object {
         })
     }
 
-    /// ¿Lo usa alguien más que la tabla de nombres?
+    /// Does anyone other than the name table use it?
     fn is_shared(&self) -> bool {
         match self {
             Self::Event(event) => Arc::strong_count(event) > 1,
@@ -97,13 +96,12 @@ impl Object {
     }
 }
 
-/// Objetos con nombre, que varios procesos pueden compartir. Un objeto deja de
-/// existir cuando se cierra su último identificador.
+/// Named objects, which several processes can share. An object ceases to exist when its last handle
+/// is closed.
 static NAMED: Mutex<BTreeMap<String, Object>> = Mutex::new(BTreeMap::new());
 
-/// Los que tienen algo que hacer en cuanto se cierra su último identificador, y que en la otra
-/// tabla no se cerrarían: un trabajo puede acabar con sus procesos, y una sección suelta su
-/// memoria.
+/// Those that have something to do as soon as their last handle is closed, and that in the other
+/// table would not be closed: a job may terminate its processes, and a section frees its memory.
 static NAMED_LIVE: Mutex<BTreeMap<String, Live>> = Mutex::new(BTreeMap::new());
 
 enum Live {
@@ -135,7 +133,7 @@ impl Live {
     }
 }
 
-/// Da nombre a un objeto o devuelve el que ya lo tuviera, y si existía.
+/// Names an object or returns the one that already had the name, and whether it existed.
 pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
     let mut named = NAMED.lock();
     named.retain(|_, object| object.is_shared());
@@ -167,7 +165,7 @@ pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
     }
 }
 
-/// Busca un objeto con nombre de un tipo de los de `comun::nt::object`.
+/// Looks up a named object of one of the types in `comun::nt::object`.
 pub fn find(name: &str, kind: u32) -> Result<Object, Status> {
     if matches!(kind, comun::nt::object::JOB | comun::nt::object::SECTION) {
         let found = NAMED_LIVE.lock().get(name).and_then(Live::open);
@@ -194,18 +192,18 @@ pub fn find(name: &str, kind: u32) -> Result<Object, Status> {
 #[derive(Clone)]
 struct Entry {
     object: Object,
-    /// Si lo reciben los procesos hijos.
+    /// Whether child processes receive it.
     inherit: bool,
 }
 
-/// Los identificadores son múltiplos de cuatro, como en NT.
+/// Handles are multiples of four, as in NT.
 pub struct HandleTable {
     entries: Vec<Option<Entry>>,
     closed: bool,
 }
 
 impl HandleTable {
-    /// Tabla con la entrada, la salida y los errores en la consola.
+    /// Table with input, output and errors on the console.
     pub fn with_console(interactive: bool) -> Self {
         let input = match interactive {
             true => Object::ConsoleInput(Shared::MAIN),
@@ -225,7 +223,7 @@ impl HandleTable {
         }
     }
 
-    /// Tabla de un proceso hijo: lo heredable, si se pide, y los tres estándar.
+    /// Table of a child process: what is inheritable, if requested, and the three standard ones.
     pub fn for_child(&self, inherit: bool, standard: &[u64; 3]) -> Self {
         let entries = self.entries.iter().enumerate().map(|(index, entry)| {
             let handle = (index as u64 + 1) * 4;
@@ -238,7 +236,7 @@ impl HandleTable {
         }
     }
 
-    /// Deja solo los que se digan, además de los tres estándar.
+    /// Leaves only the ones given, besides the three standard ones.
     pub fn keep(&mut self, handles: &[u64], standard: &[u64; 3]) {
         for (index, entry) in self.entries.iter_mut().enumerate() {
             let handle = (index as u64 + 1) * 4;
@@ -248,7 +246,7 @@ impl HandleTable {
         }
     }
 
-    /// ¿Va alguno de los tres estándar a una consola, o a ningún sitio?
+    /// Does any of the three standard ones go to a console, or nowhere?
     pub fn needs_console(&mut self, standard: &[u64; 3]) -> bool {
         standard.iter().any(|&handle| self.is_console(handle))
     }
@@ -260,7 +258,7 @@ impl HandleTable {
         )
     }
 
-    /// Lleva a otra consola los estándar que iban a alguna, o a ningún sitio.
+    /// Takes to another console the standard ones that went to one, or nowhere.
     pub fn use_console(&mut self, standard: &mut [u64; 3], console: &Shared) {
         for (index, handle) in standard.iter_mut().enumerate() {
             if !self.is_console(*handle) {
@@ -272,7 +270,7 @@ impl HandleTable {
             };
             match self.slot(*handle) {
                 Ok(Some(entry)) => entry.object = object,
-                // La tabla de un proceso nuevo está abierta: siempre cabe.
+                // The table of a new process is open: it always fits.
                 _ => *handle = self.insert(object, true).unwrap_or(0),
             }
         }
@@ -294,7 +292,7 @@ impl HandleTable {
     }
 
     fn slot(&mut self, handle: u64) -> Result<&mut Option<Entry>, Status> {
-        // Los dos bits bajos son del programa: NT no los mira.
+        // The two low bits belong to the program: NT does not look at them.
         (handle as usize / 4)
             .checked_sub(1)
             .and_then(|index| self.entries.get_mut(index))
@@ -306,7 +304,7 @@ impl HandleTable {
         Ok(entry.object.clone())
     }
 
-    /// Lee y, si se pide, cambia si es heredable.
+    /// Reads and, if requested, changes whether it is inheritable.
     pub fn inherit(&mut self, handle: u64, new: Option<bool>) -> Result<bool, Status> {
         let entry = self.slot(handle)?.as_mut().ok_or(Status::INVALID_HANDLE)?;
         if let Some(inherit) = new {
@@ -315,19 +313,19 @@ impl HandleTable {
         Ok(entry.inherit)
     }
 
-    /// Saca el objeto de la tabla; se cierra al soltarlo.
+    /// Takes the object out of the table; it is closed when dropped.
     pub fn remove(&mut self, handle: u64) -> Result<Object, Status> {
         let entry = self.slot(handle)?.take().ok_or(Status::INVALID_HANDLE)?;
         Ok(entry.object)
     }
 
-    /// Cuántos hay abiertos.
+    /// How many are open.
     pub fn count(&self) -> usize {
         self.entries.iter().flatten().count()
     }
 
-    /// La vacía y no admite nada más. Lo que tenía se cierra al soltar lo que devuelve: ya sin
-    /// el cerrojo, porque puede acabar con otros procesos.
+    /// Empties it, and it accepts nothing else. What it had is closed on dropping the returned
+    /// value: without the lock by then, because it may terminate other processes.
     #[must_use]
     pub fn close_all(&mut self) -> impl Drop + use<> {
         self.closed = true;

@@ -1,5 +1,5 @@
-//! El dibujo de `gdi32`: coordenadas transformadas, trayectos, recortes, paletas, letras y
-//! metarchivos. Se dibuja en un mapa de bits y se mira qué píxeles han cambiado.
+//! The drawing of `gdi32`: transformed coordinates, paths, clipping, palettes, fonts and metafiles.
+//! It draws on a bitmap and looks at which pixels have changed.
 
 use crate::own::check;
 use crate::wide;
@@ -169,7 +169,7 @@ const NULL_BRUSH: i32 = 5;
 const BLACK_BRUSH: i32 = 4;
 const NULL_PEN: i32 = 8;
 
-/// Un mapa de bits de 64 por 64 donde dibujar.
+/// A 64 by 64 bitmap to draw on.
 struct Canvas {
     context: u64,
     bitmap: u64,
@@ -180,7 +180,7 @@ impl Canvas {
     fn new() -> Self {
         let info = [40, SIDE, -SIDE, 32 << 16 | 1, 0, 0, 0, 0, 0, 0, 0];
         let mut bits = null_mut();
-        // SAFETY: la cabecera está entera.
+        // SAFETY: the header is complete.
         unsafe {
             let context = CreateCompatibleDC(0);
             let bitmap = CreateDIBSection(context, &info, 0, &mut bits, 0, 0);
@@ -197,16 +197,16 @@ impl Canvas {
     }
 
     fn clear(&self) {
-        // SAFETY: son los píxeles del mapa.
+        // SAFETY: they are the pixels of the bitmap.
         unsafe { std::slice::from_raw_parts_mut(self.bits, (SIDE * SIDE) as usize) }.fill(WHITE);
     }
 
     fn at(&self, x: i32, y: i32) -> u32 {
-        // SAFETY: está dentro.
+        // SAFETY: it is inside.
         unsafe { *self.bits.add((y * SIDE + x) as usize) & WHITE }
     }
 
-    /// Lo dibujado: el rectángulo que lo contiene y cuántos píxeles son.
+    /// What has been drawn: the rectangle that contains it and how many pixels it is.
     fn drawn(&self) -> (Area, i32) {
         let mut area = [SIDE, SIDE, 0, 0];
         let mut count = 0;
@@ -227,7 +227,7 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: son suyos.
+        // SAFETY: they are its own.
         unsafe {
             DeleteDC(self.context);
             DeleteObject(self.bitmap);
@@ -240,7 +240,7 @@ unsafe fn transforms() {
     let context = canvas.context;
     unsafe {
         SelectObject(context, GetStockObject(NULL_PEN));
-        // Anisótropo: diez unidades del programa son veinte píxeles.
+        // Anisotropic: ten units of the program are twenty pixels.
         SetMapMode(context, 8);
         SetWindowExtEx(context, 10, 10, null_mut());
         SetViewportExtEx(context, 20, 20, null_mut());
@@ -256,7 +256,7 @@ unsafe fn transforms() {
         SetMapMode(context, 1);
         SetViewportOrgEx(context, 0, 0, null_mut());
 
-        // Un cuarto de vuelta alrededor de (32, 32).
+        // A quarter turn around (32, 32).
         SaveDC(context);
         check("SetGraphicsMode", SetGraphicsMode(context, 2), 1);
         let turn = [0.0, 1.0, -1.0, 0.0, 32.0, 32.0];
@@ -296,7 +296,7 @@ unsafe fn paths() {
         check("se gasta", FillPath(context), 0);
         canvas.clear();
 
-        // Un trazo ancho, con los extremos planos.
+        // A wide stroke, with flat ends.
         const GEOMETRIC_FLAT_MITER: u32 = 0x1_2200;
         let brush = [0, 0, 0, 0];
         let pen = ExtCreatePen(GEOMETRIC_FLAT_MITER, 6, &brush, 0, null());
@@ -318,13 +318,13 @@ unsafe fn paths() {
         let region = PathToRegion(context);
         let mut area = [0; 4];
         GetRgnBox(region, &mut area);
-        // La esquina va en punta.
+        // The corner is pointed.
         check("PathToRegion", area, [10, 27, 43, 50]);
         DeleteObject(region);
         SelectObject(context, old);
         DeleteObject(pen);
 
-        // Dos cuadrados, uno dentro de otro: el de dentro queda hueco o no.
+        // Two squares, one inside the other: the inner one is left hollow or not.
         let points = [
             [10, 10],
             [40, 10],
@@ -348,7 +348,7 @@ unsafe fn paths() {
         check("PolyPolygon seguido", canvas.at(25, 25), 0);
         canvas.clear();
 
-        // Un recorte redondo.
+        // A round clip.
         BeginPath(context);
         SelectObject(context, GetStockObject(NULL_BRUSH));
         Ellipse(context, 10, 10, 50, 50);
@@ -369,12 +369,12 @@ unsafe fn paths() {
                 .all(|(a, b)| (a - b).abs() < 2),
             true,
         );
-        // La superficie de un círculo de radio veinte: 1257.
+        // The area of a circle of radius twenty: 1257.
         check("su superficie", (1180..1290).contains(&count), true);
         SelectClipRgn(context, 0);
         canvas.clear();
 
-        // Una curva pasa por sus extremos y no llega a los puntos de en medio.
+        // A curve passes through its ends and does not reach the points in between.
         let pen = CreatePen(0, 1, 0);
         SelectObject(context, pen);
         let points = [[5, 40], [5, 0], [55, 0], [55, 40]];
@@ -385,7 +385,7 @@ unsafe fn paths() {
         DeleteObject(pen);
         canvas.clear();
 
-        // Rellena hasta el borde.
+        // Fills up to the border.
         SelectObject(context, GetStockObject(7));
         SelectObject(context, GetStockObject(NULL_BRUSH));
         Rectangle(context, 10, 10, 30, 30);
@@ -404,7 +404,7 @@ unsafe fn pieces() {
     let context = canvas.context;
     let source = Canvas::new();
     unsafe {
-        // Una región va y vuelve de sus datos.
+        // A region goes to its data and back.
         let region = CreateRectRgn(3, 4, 20, 30);
         let size = GetRegionData(region, 0, null_mut());
         check("GetRegionData, tamaño", size, 48);
@@ -426,10 +426,10 @@ unsafe fn pieces() {
         DeleteObject(other);
         DeleteObject(region);
 
-        // Una máscara de cuatro columnas sí y cuatro no.
+        // A mask of four columns on and four off.
         PatBlt(source.context, 0, 0, SIDE, SIDE, 0x42);
         let mask = CreateBitmap(16, 2, 1, 1, [0xF0, 0xF0, 0xF0, 0xF0].as_ptr());
-        // Copia donde hay un uno, y deja lo que había donde no.
+        // Copies where there is a one, and leaves what was there where there is not.
         const COPY_OR_LEAVE: u32 = 0xAACC_0020;
         let from = source.context;
         MaskBlt(context, 8, 8, 16, 2, from, 0, 0, mask, 0, 0, COPY_OR_LEAVE);
@@ -446,7 +446,7 @@ unsafe fn pieces() {
             (WHITE, 0),
         );
 
-        // Una paleta de tres colores.
+        // A palette of three colors.
         let palette: [u8; 16] = [0, 3, 3, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0];
         let palette = CreatePalette(palette.as_ptr());
         let mut entries = [0; 3];
@@ -512,7 +512,7 @@ unsafe fn letters() {
         GetGlyphIndicesW(context, missing.as_ptr(), 1, glyphs.as_mut_ptr(), 1);
         check("la que falta", glyphs[0], 0xFFFF);
 
-        // La cabecera de la letra lleva un número fijo en el byte 12.
+        // The font header has a fixed number at byte 12.
         let head = u32::from_le_bytes(*b"head");
         let mut magic = [0; 4];
         GetFontData(context, head, 12, magic.as_mut_ptr(), 4);
@@ -529,7 +529,7 @@ unsafe fn letters() {
         let mut shape = [0; 5];
         let (letter, none) = ('H' as u32, null_mut());
         let bytes = GetGlyphOutlineW(context, letter, 6, &mut shape, 0, none, &SAME);
-        // Filas de un byte por píxel, redondeadas a cuatro.
+        // Rows of one byte per pixel, rounded to four.
         let row = (shape[0] + 3) & !3;
         check("GetGlyphOutlineW", bytes as i32, row * shape[1]);
         let mut gray = vec![0u8; bytes as usize];
@@ -546,7 +546,7 @@ unsafe fn letters() {
         let native = GetGlyphOutlineW(context, letter, 2, &mut shape, 0, none, &SAME);
         check("su contorno", native != u32::MAX && native >= 16, true);
 
-        // Tumbada y de pie ocupan lo mismo, cambiando el ancho por el alto.
+        // Lying down and upright it takes up the same, swapping width and height.
         TextOutW(context, 2, 10, text.as_ptr(), 4);
         let (flat, _) = canvas.drawn();
         canvas.clear();
@@ -560,7 +560,7 @@ unsafe fn letters() {
         check("de pie", turned, true);
         canvas.clear();
 
-        // El contorno de una letra en un trayecto.
+        // The outline of a letter in a path.
         SelectObject(context, font);
         BeginPath(context);
         TextOutW(context, 2, 10, text.as_ptr(), 4);
@@ -576,12 +576,12 @@ unsafe fn letters() {
 }
 
 extern "system" fn count_record(_: u64, _: u64, _: *const u32, _: i32, data: *mut u32) -> i32 {
-    // SAFETY: es el contador de quien llama.
+    // SAFETY: it is the caller's counter.
     unsafe { *data += 1 };
     1
 }
 
-/// Un cuadrado rojo sin borde y un texto.
+/// A red square without a border and a text.
 unsafe fn scene(context: u64) {
     unsafe {
         let red = CreateSolidBrush(0xFF);
@@ -614,7 +614,7 @@ unsafe fn metafiles() {
             (data[0], data[10], data[12]),
             (1, 0x464D_4520, size),
         );
-        // Lo dibujado, con los bordes incluidos.
+        // What has been drawn, with the borders included.
         check("límites", data[2..6].to_vec(), vec![0, 0, 49, 49]);
         let mut text = [0; 20];
         let count = GetEnhMetaFileDescriptionW(file, 20, text.as_mut_ptr());
@@ -630,7 +630,7 @@ unsafe fn metafiles() {
         EnumEnhMetaFile(0, file, count_record, &mut records, &area);
         check("EnumEnhMetaFile", records, data[13]);
 
-        // A su tamaño, y a la mitad.
+        // At its size, and at half.
         check("PlayEnhMetaFile", PlayEnhMetaFile(context, file, &area), 1);
         check(
             "el cuadro",
@@ -662,7 +662,7 @@ unsafe fn metafiles() {
         check("con basura", SetEnhMetaFileBits(40, [0u8; 40].as_ptr()), 0);
         DeleteEnhMetaFile(copy);
 
-        // Uno antiguo, hecho de este.
+        // An old one, made from this one.
         let size = GetWinMetaFileBits(file, 0, null_mut(), 8, 0);
         let mut old = vec![0u8; size as usize];
         check(
@@ -707,7 +707,7 @@ unsafe fn metafiles() {
 }
 
 pub fn run() {
-    // SAFETY: cada una pasa a las funciones lo que piden.
+    // SAFETY: each one passes to the functions what they ask for.
     unsafe {
         transforms();
         paths();

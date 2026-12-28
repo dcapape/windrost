@@ -1,4 +1,4 @@
-//! Direcciones `file:` de `shlwapi`.
+//! `shlwapi` `file:` addresses.
 
 use crate::text::*;
 use crate::{E_INVALIDARG, E_OUTOFMEMORY, S_FALSE, S_OK};
@@ -8,7 +8,7 @@ use core::ptr;
 
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 
-/// ¿Empieza por un esquema, como `http:`? Una sola letra es una unidad.
+/// Does it start with a scheme, such as `http:`? A single letter is a drive.
 pub fn has_scheme(text: &[u16]) -> bool {
     let is_scheme =
         |&c: &u16| u8::try_from(c).is_ok_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c));
@@ -16,15 +16,15 @@ pub fn has_scheme(text: &[u16]) -> bool {
     length > 1 && text.get(length) == Some(&COLON)
 }
 
-/// Las carpetas `.` y `..` llevan siempre su barra, también al final.
+/// The `.` and `..` folders always keep their slash, even at the end.
 fn ends_in_dots(path: &[u16]) -> bool {
     let is_bar = |&c: &u16| c == SLASH || c == BACKSLASH;
     let last = path.rsplit(is_bar).next();
     matches!(last, Some([DOT] | [DOT, DOT]))
 }
 
-/// Escribe `%XX` en lugar de lo que no puede ir en una dirección. Lo que no es ASCII va
-/// en UTF-8, que es la página de códigos de mi-os.
+/// Writes `%XX` in place of what cannot go in an address. What is not ASCII goes in UTF-8, which is
+/// the mi-os code page.
 pub fn from_path(path: &[u16]) -> String {
     const BLANK: u16 = b' ' as u16;
     let start = path.iter().position(|&c| c > BLANK).unwrap_or(path.len());
@@ -43,7 +43,7 @@ pub fn from_path(path: &[u16]) -> String {
     let mut url = String::from(match bars {
         0 if matches!(path[..], [letter, COLON, ..] if is_letter(letter)) => "file:///",
         0 => "file:",
-        // Dos barras son las de un equipo de la red.
+        // Two slashes are those of a network computer.
         _ if bars % 2 == 0 => "file://",
         _ => "file:///",
     });
@@ -65,7 +65,7 @@ pub fn from_path(path: &[u16]) -> String {
     url
 }
 
-/// `size` entra con lo que cabe y sale con lo escrito, sin contar el nulo.
+/// `size` goes in with what fits and comes out with what was written, not counting the null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlCreateFromPathW(
     path: *const u16,
@@ -77,7 +77,7 @@ pub unsafe extern "system" fn UrlCreateFromPathW(
         return E_INVALIDARG;
     }
     let path = unsafe { units(path) };
-    // Si ya es una dirección, se queda como está.
+    // If it is already an address, it is left as is.
     let (url, result) = match has_scheme(path) {
         true => (path.to_vec(), S_FALSE),
         false => (wide(&from_path(path)), S_OK),
@@ -93,7 +93,7 @@ pub unsafe extern "system" fn UrlCreateFromPathW(
     result
 }
 
-/// Deshace los `%XX`.
+/// Decodes the `%XX`.
 pub fn decode(text: &[u16]) -> Option<Vec<u16>> {
     let text = String::from_utf16_lossy(text).into_bytes();
     let mut bytes = Vec::new();
@@ -115,8 +115,8 @@ pub fn decode(text: &[u16]) -> Option<Vec<u16>> {
     Some(wide(&String::from_utf8_lossy(&bytes)))
 }
 
-/// Lo que va detrás de `#` solo es una parte del documento si es una página: también
-/// puede estar en el nombre de un archivo.
+/// What follows `#` is only a part of the document if it is a page: it can also be in the name of a
+/// file.
 fn fragment(url: &[u16]) -> Option<usize> {
     let at = url.iter().position(|&c| c == b'#' as u16)?;
     let is_page = [".htm", ".html"].iter().any(|extension| {
@@ -126,7 +126,7 @@ fn fragment(url: &[u16]) -> Option<usize> {
     is_page.then_some(at)
 }
 
-/// Ruta que indica una dirección `file:`.
+/// Path that a `file:` address refers to.
 pub fn to_path(url: &[u16]) -> Option<Vec<u16>> {
     if !starts_with(url, "file:") {
         return None;
@@ -149,7 +149,7 @@ pub fn to_path(url: &[u16]) -> Option<Vec<u16>> {
     let count_bars = |text: &[u16]| text.iter().take_while(|&&c| c == BACKSLASH).count();
     let mut bars = count_bars(&url);
     url.drain(..bars);
-    // Un número par de barras va delante de un equipo, y «localhost» es este.
+    // An even number of slashes goes before a computer, and "localhost" is this one.
     const LOCAL: &str = "localhost";
     if matches!(bars, 2 | 4..) && starts_with(&url, LOCAL) {
         let after = &url[LOCAL.len()..];

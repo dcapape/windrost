@@ -1,4 +1,4 @@
-//! Sistema de archivos: la unidad `C:` y los archivos abiertos.
+//! File system: the `C:` drive and the open files.
 
 mod ata;
 mod dma;
@@ -25,40 +25,40 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 const READ_ACCESS: u32 = file::READ_DATA;
 const WRITE_ACCESS: u32 = file::WRITE_DATA | file::APPEND_DATA;
-/// Permisos que se tienen en cuenta al compartir un archivo.
+/// Permissions that are taken into account when sharing a file.
 const SHARED_ACCESS: u32 = READ_ACCESS | WRITE_ACCESS | file::DELETE;
 
-/// Lo que ha trabajado el disco desde el arranque.
+/// How much the disk has worked since boot.
 pub fn disk_usage() -> DiskInformation {
     ata::USAGE.information()
 }
 
-/// Cada cuánto se guarda en el disco lo que haya cambiado.
+/// How often whatever has changed is saved to disk.
 const SAVE_EVERY_MS: u64 = 1000;
 
-/// Con qué se distingue cada vez que se abre un archivo.
+/// What tells apart each time a file is opened.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 static FILES: Mutex<Option<Files>> = Mutex::new(None);
 
 struct Files {
     volume: Volume,
-    /// Archivos abiertos; todos sus identificadores comparten estos datos.
+    /// Open files; all the handles of one share this data.
     open: Vec<Shared>,
-    /// Las carpetas de las que alguien quiere saber qué cambia.
+    /// The folders in which someone wants to know what changes.
     watches: Vec<Watch>,
-    /// Lo que hay que decirles en cuanto se suelte el disco.
+    /// What they have to be told as soon as the disk is released.
     ended: Vec<Ended>,
 }
 
 struct Shared {
     entry: Entry,
-    /// Ruta sin la unidad, con las mayúsculas que tiene en el disco.
+    /// Path without the drive, with the case it has on disk.
     path: String,
     handles: Vec<Handle>,
-    /// Se borrará al cerrar el último identificador.
+    /// It will be deleted when the last handle is closed.
     delete_pending: bool,
-    /// Lo que ven quienes lo tienen en su memoria.
+    /// What is seen by those who have it in their memory.
     mapped: Weak<Body>,
 }
 
@@ -66,11 +66,11 @@ struct Handle {
     id: u64,
     access: u32,
     share: u32,
-    /// Al cerrarlo, el archivo queda marcado para borrarse.
+    /// On closing it, the file is marked for deletion.
     delete_on_close: bool,
 }
 
-/// Archivo o carpeta abiertos. Se cierra al soltarlo.
+/// An open file or folder. It is closed when dropped.
 pub struct OpenFile {
     id: u64,
     access: u32,
@@ -79,13 +79,13 @@ pub struct OpenFile {
     pub link: Link,
 }
 
-/// Recorrido de una carpeta a medias.
+/// A folder enumeration in progress.
 pub struct Scan {
     entries: Vec<Entry>,
     next: usize,
 }
 
-/// Parámetros de `NtCreateFile`.
+/// Parameters of `NtCreateFile`.
 pub struct OpenOptions {
     pub access: u32,
     pub share: u32,
@@ -106,7 +106,7 @@ impl OpenOptions {
     }
 }
 
-/// Monta el disco. Devuelve su capacidad en bytes.
+/// Mounts the disk. Returns its capacity in bytes.
 pub fn init() -> Result<u64> {
     let disk = ata::Disk::detect().ok_or(Status::NO_SUCH_FILE)?;
     let volume = Volume::mount(disk)?;
@@ -116,7 +116,7 @@ pub fn init() -> Result<u64> {
     Ok(capacity)
 }
 
-/// Lo que cambia se guarda de una vez cada poco, y no en cada operación.
+/// Changes are saved all at once every so often, not on each operation.
 fn keep_saving() {
     let mut failing = false;
     loop {
@@ -131,27 +131,28 @@ fn keep_saving() {
     }
 }
 
-/// Guarda ya todo lo que haya cambiado. Cuando vuelve, no se pierde ni con un corte.
+/// Saves everything that has changed right now. Once it returns, nothing is lost even in a power
+/// cut.
 pub fn flush() -> Result {
     with_files(|files| files.volume.flush())
 }
 
-/// Lo que esté mal en el disco, para las pruebas.
+/// Whatever is wrong on the disk, for the tests.
 pub fn check() -> Result<Vec<String>> {
     with_files(|files| files.volume.check())
 }
 
-/// Vuelve a leerlo todo del disco, como al reiniciar.
+/// Reads everything from disk again, as after a reboot.
 pub fn remount() -> Result {
     remount_with(|_| {})
 }
 
-/// Como `remount`, y desde entonces la CPU mueve los datos. Para las medidas.
+/// Like `remount`, and from then on the CPU moves the data. For the benchmarks.
 pub fn remount_without_dma() -> Result {
     remount_with(ata::Disk::stop_dma)
 }
 
-/// Como `remount`, con un disco que deja de contestar por DMA. Para las pruebas.
+/// Like `remount`, with a disk that stops answering over DMA. For the tests.
 pub fn remount_silenced() -> Result {
     remount_with(ata::Disk::silence)
 }
@@ -167,9 +168,9 @@ fn remount_with(change: impl FnOnce(&mut ata::Disk)) -> Result {
     Ok(())
 }
 
-/// Guarda lo que quede por escribir y cierra el disco para siempre, justo antes de
-/// apagar: quien intente usarlo después se queda esperando. Si no se puede guardar,
-/// todo sigue como estaba.
+/// Saves whatever is left to write and closes the disk for good, just before powering off: anyone
+/// who tries to use it afterwards is left waiting. If it cannot be saved, everything stays as it
+/// was.
 pub fn shut_down() -> Result {
     let mut guard = FILES.lock();
     if let Some(files) = guard.as_mut() {
@@ -193,7 +194,7 @@ fn with_files<T>(action: impl FnOnce(&mut Files) -> Result<T>) -> Result<T> {
     result
 }
 
-/// Permisos concretos a los que equivalen los genéricos.
+/// Specific permissions the generic ones are equivalent to.
 fn expand_access(access: u32) -> u32 {
     let mut expanded = access;
     if access & (file::GENERIC_READ | file::GENERIC_ALL) != 0 {
@@ -208,14 +209,14 @@ fn expand_access(access: u32) -> u32 {
     expanded
 }
 
-/// ¿Permite `share` que otro tenga abierto el archivo con estos permisos?
+/// Does `share` allow someone else to have the file open with these permissions?
 fn allows(share: u32, access: u32) -> bool {
     (access & READ_ACCESS == 0 || share & file::SHARE_READ != 0)
         && (access & WRITE_ACCESS == 0 || share & file::SHARE_WRITE != 0)
         && (access & file::DELETE == 0 || share & file::SHARE_DELETE != 0)
 }
 
-/// Separa una ruta de NT (`\??\C:\a\b`) en sus partes.
+/// Splits an NT path (`\??\C:\a\b`) into its parts.
 fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
     let path = path
         .strip_prefix(r"\??\")
@@ -235,18 +236,18 @@ fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
         return Ok((Vec::new(), true));
     }
     let parts: Vec<&str> = rest.split('\\').collect();
-    // Los puntos ya los ha resuelto `ntdll`.
+    // `ntdll` has already resolved the dots.
     if parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
         return Err(Status::OBJECT_NAME_INVALID);
     }
     Ok((parts, needs_directory))
 }
 
-/// A dónde lleva un enlace, si lo que tiene dentro está bien.
+/// Where a link leads, if what it holds is correct.
 fn link_target(data: &[u8]) -> Result<String> {
     let invalid = Status::REPARSE_DATA_INVALID;
     let tag = data.first_chunk().ok_or(invalid)?;
-    // Los puntos de montaje no llevan opciones.
+    // Mount points carry no options.
     let length = match u32::from_le_bytes(*tag) {
         link::TAG => link::HEADER,
         link::MOUNT_TAG => link::MOUNT_HEADER,
@@ -267,11 +268,11 @@ fn link_target(data: &[u8]) -> Result<String> {
     }
 }
 
-/// La ruta que queda al seguir un enlace que está en `folder`, con lo que hubiera detrás.
+/// The path that results from following a link that is in `folder`, with whatever came after it.
 fn redirect(folder: &str, target: &str, rest: &[&str], slash: bool) -> String {
     let mut path = String::from(target);
     if !target.starts_with(r"\??\") {
-        // Desde la raíz, o desde la carpeta del enlace.
+        // From the root, or from the folder of the link.
         let folder = if target.starts_with('\\') { "" } else { folder };
         let mut parts: Vec<&str> = Vec::new();
         for part in folder.split('\\').chain(target.split('\\')) {
@@ -295,20 +296,20 @@ fn redirect(folder: &str, target: &str, rest: &[&str], slash: bool) -> String {
     path
 }
 
-/// Resultado de recorrer una ruta.
+/// Result of walking a path.
 struct Found {
     parent: Entry,
     existing: Option<Entry>,
     path: String,
-    /// La última parte, como se ha pedido. Vacía si es la raíz.
+    /// The last part, as requested. Empty if it is the root.
     name: String,
-    /// La ruta acaba en barra: tiene que ser una carpeta.
+    /// The path ends in a backslash: it has to be a folder.
     slash: bool,
 }
 
 enum Step {
     Found(Found),
-    /// Hay un enlace por el camino, y hay que seguir por esta otra ruta.
+    /// There is a link along the way, and this other path has to be followed.
     Elsewhere(String),
 }
 
@@ -322,14 +323,14 @@ impl Files {
         }
     }
 
-    /// Datos al día de un archivo, si está abierto.
+    /// Up-to-date data of a file, if it is open.
     fn shared(&mut self, id: u64) -> Result<&mut Shared> {
         let mut open = self.open.iter_mut();
         open.find(|shared| shared.handles.iter().any(|h| h.id == id))
             .ok_or(Status::INVALID_HANDLE)
     }
 
-    /// Devuelve el identificador interno y qué ha pasado: abierto, creado…
+    /// Returns the internal identifier and what has happened: opened, created…
     fn open(&mut self, path: &str, access: u32, request: &OpenOptions) -> Result<(u64, u64)> {
         let wants_directory = request.options & file::DIRECTORY_FILE != 0;
         if wants_directory && request.options & file::NON_DIRECTORY_FILE != 0 {
@@ -365,7 +366,7 @@ impl Files {
             };
         };
 
-        // Si ya está abierto, la copia de memoria es la que vale.
+        // If it is already open, the copy in memory is the valid one.
         let position = self
             .open
             .iter()
@@ -374,7 +375,7 @@ impl Files {
             if shared.delete_pending {
                 return Err(Status::DELETE_PENDING);
             }
-            // Quien solo mira los atributos no estorba a nadie.
+            // Whoever only looks at the attributes gets in nobody's way.
             let compatible = |h: &Handle| {
                 access & SHARED_ACCESS == 0
                     || h.access & SHARED_ACCESS == 0
@@ -430,10 +431,10 @@ impl Files {
         Ok((id, information))
     }
 
-    /// Recorre una ruta siguiendo los enlaces; el de la última parte, solo si se pide. Si solo
-    /// falta la última parte, `existing` queda vacío.
+    /// Walks a path following the links; the one in the last part, only if requested. If only the
+    /// last part is missing, `existing` is left empty.
     fn look_up(&mut self, path: &str, follow: bool) -> Result<Found> {
-        /// Los que sigue Windows. Si hay más, es que dan vueltas.
+        /// As many as Windows follows. If there are more, they go round in circles.
         const MAX_LINKS: usize = 63;
         let mut elsewhere = String::new();
         for _ in 0..=MAX_LINKS {
@@ -450,7 +451,7 @@ impl Files {
         Err(Status::REPARSE_POINT_NOT_RESOLVED)
     }
 
-    /// Recorre una ruta hasta el primer enlace que haya que seguir.
+    /// Walks a path up to the first link that has to be followed.
     fn walk(&mut self, path: &str, follow: bool) -> Result<Step> {
         let (parts, slash) = split_path(path)?;
         let mut parent = self.volume.root();
@@ -461,7 +462,7 @@ impl Files {
                 Some(entry) if entry.is_directory() => entry,
                 _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
             };
-            // Lo que se creara en una carpeta que se va a borrar se perdería.
+            // Anything created in a folder that is going to be deleted would be lost.
             let mut open = self.open.iter();
             if open.any(|s| s.delete_pending && s.entry.location == parent.location) {
                 return Err(Status::DELETE_PENDING);
@@ -504,7 +505,7 @@ impl Files {
         Ok(data)
     }
 
-    /// Cambia de sitio un archivo abierto.
+    /// Moves an open file somewhere else.
     fn rename(&mut self, id: u64, target: &str, replace: bool) -> Result {
         let shared = self.shared(id)?;
         let (entry, old_path) = (shared.entry.clone(), shared.path.clone());
@@ -512,7 +513,7 @@ impl Files {
             return Err(Status::ACCESS_DENIED);
         }
         let inside = alloc::format!("{old_path}\\");
-        // Quien tenga abierto algo de dentro perdería el camino.
+        // Whoever has something inside it open would lose the path.
         if entry.is_directory() && self.open.iter().any(|s| s.path.starts_with(&inside)) {
             return Err(Status::ACCESS_DENIED);
         }
@@ -522,7 +523,7 @@ impl Files {
             return Err(Status::OBJECT_NAME_INVALID);
         }
         if entry.is_directory() && alloc::format!("{}\\", found.path).starts_with(&inside) {
-            // Dentro de sí misma, o su mismo nombre.
+            // Inside itself, or its own name.
             if found.path != old_path {
                 return Err(Status::INVALID_PARAMETER);
             }
@@ -530,7 +531,7 @@ impl Files {
         let mut path = found.path;
         let mut replaced = None;
         if let Some(existing) = found.existing {
-            // Puede ser el mismo archivo, con otras mayúsculas.
+            // It may be the same file, with different case.
             path.truncate(path.len() - existing.name.len());
             path += name;
             if existing.location != entry.location {
@@ -583,17 +584,17 @@ impl Files {
     }
 
     fn remove(&mut self, entry: &Entry) -> Result {
-        // Entre que se marcó y ahora ha podido dejar de estar vacía.
+        // Between being marked and now it may have stopped being empty.
         if Volume::is_root(entry) || entry.is_directory() && !self.volume.is_empty(entry)? {
             return Err(Status::DIRECTORY_NOT_EMPTY);
         }
         self.volume.remove(entry)
     }
 
-    /// Borra lo que se habría borrado al cerrarse.
+    /// Deletes what would have been deleted on closing.
     fn remove_pending(&mut self) {
         let mut open = core::mem::take(&mut self.open);
-        // Lo de dentro de una carpeta, antes que ella.
+        // What is inside a folder, before the folder itself.
         open.sort_by_key(|shared| core::cmp::Reverse(shared.path.len()));
         for shared in open {
             let marked = shared.delete_pending || shared.handles.iter().any(|h| h.delete_on_close);
@@ -629,8 +630,9 @@ impl Files {
     }
 }
 
-/// Suelta el ejecutable que haya en una ruta, si está en uso, porque va a cambiar. De una
-/// carpeta, los de dentro, pero solo si puede irse ella: crear algo en ella no los cambia.
+/// Releases the executable at a path, if it is in use, because it is going to change. For a folder,
+/// the ones inside it, but only if the folder itself may go: creating something in it does not
+/// change them.
 fn detach_images(path: &str, follow: bool, with_folders: bool) {
     let Ok(found) = with_files(|files| files.look_up(path, follow)) else {
         return;
@@ -643,7 +645,7 @@ fn detach_images(path: &str, follow: bool, with_folders: bool) {
     }
 }
 
-/// Abre un archivo. El número indica qué ha pasado: abierto, creado…
+/// Opens a file. The number tells what has happened: opened, created…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
     let changes = access & (WRITE_ACCESS | file::DELETE) != 0
@@ -667,17 +669,17 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
 }
 
 impl OpenFile {
-    /// Datos al día del archivo.
+    /// Up-to-date data of the file.
     pub fn entry(&self) -> Result<Entry> {
         with_files(|files| Ok(files.shared(self.id)?.entry.clone()))
     }
 
-    /// Ruta sin la unidad.
+    /// Path without the drive.
     pub fn path(&self) -> Result<String> {
         with_files(|files| Ok(files.shared(self.id)?.path.clone()))
     }
 
-    /// Cambia el nombre o la carpeta. `target` es una ruta de NT.
+    /// Changes the name or the folder. `target` is an NT path.
     pub fn rename(&self, target: &str, replace: bool) -> Result {
         self.require(file::DELETE)?;
         if replace {
@@ -686,8 +688,8 @@ impl OpenFile {
         with_files(|files| files.rename(self.id, target, replace))
     }
 
-    /// El mismo archivo para una sección, que no estorba a quien quiera abrirlo aunque siga
-    /// ahí cuando se cierre este.
+    /// The same file for a section, which gets in nobody's way when opening it even if it is still
+    /// there when this one is closed.
     pub fn for_section(&self) -> Result<Self> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         with_files(|files| {
@@ -708,9 +710,9 @@ impl OpenFile {
         })
     }
 
-    /// Lo que ven quienes lo tienen en su memoria, o algo nuevo si no hay nadie.
+    /// What is seen by those who have it in their memory, or something new if there is nobody.
     pub fn body(&self, new: impl FnOnce() -> Arc<Body>) -> Result<Arc<Body>> {
-        // Fuera del cerrojo: soltarlo cierra un archivo.
+        // Outside the lock: dropping it closes a file.
         let new = new();
         with_files(|files| {
             let shared = files.shared(self.id)?;
@@ -762,10 +764,10 @@ impl OpenFile {
         })
     }
 
-    /// Escribe en `offset`, o al final si es `None`. Devuelve dónde ha escrito.
+    /// Writes at `offset`, or at the end if it is `None`. Returns where it has written.
     pub fn write(&self, offset: Option<u64>, data: &[u8]) -> Result<u64> {
         self.require(WRITE_ACCESS)?;
-        // Con solo permiso para añadir, la posición pedida no cuenta.
+        // With only append permission, the requested position does not count.
         let append = self.access & file::WRITE_DATA == 0;
         self.modify(|volume, entry| {
             let offset = match offset {
@@ -777,7 +779,7 @@ impl OpenFile {
         })
     }
 
-    /// Espera a que lo escrito esté en el disco.
+    /// Waits until what has been written is on disk.
     pub fn flush(&self) -> Result {
         self.require(WRITE_ACCESS)?;
         flush()
@@ -801,7 +803,7 @@ impl OpenFile {
         })
     }
 
-    /// Lo que guarda el enlace, tal como se le dio.
+    /// What the link stores, exactly as it was given.
     pub fn link_data(&self) -> Result<Vec<u8>> {
         with_files(|files| {
             let entry = files.shared(self.id)?.entry.clone();
@@ -809,7 +811,7 @@ impl OpenFile {
         })
     }
 
-    /// Convierte un archivo vacío en un enlace, o una carpeta vacía en uno a otra.
+    /// Turns an empty file into a link, or an empty folder into a link to another one.
     pub fn set_link(&self, data: &[u8]) -> Result {
         self.require(file::WRITE_DATA | file::WRITE_ATTRIBUTES)?;
         link_target(data)?;
@@ -831,9 +833,9 @@ impl OpenFile {
         })
     }
 
-    /// Cambia los atributos y las fechas; un cero deja el valor que hubiera.
+    /// Changes the attributes and the dates; a zero keeps the existing value.
     pub fn set_basic(&self, attributes: u32, created: i64, modified: i64) -> Result {
-        const SETTABLE: u32 = 0x27; // solo lectura, oculto, sistema y archivo
+        const SETTABLE: u32 = 0x27; // read-only, hidden, system and archive
         self.require(file::WRITE_ATTRIBUTES)?;
         with_files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
@@ -857,7 +859,7 @@ impl OpenFile {
         })
     }
 
-    /// Marca el archivo para borrarlo al cerrarse, o lo desmarca.
+    /// Marks the file to be deleted on closing, or unmarks it.
     pub fn set_delete(&self, delete: bool) -> Result {
         self.require(file::DELETE)?;
         with_files(|files| {
@@ -875,7 +877,7 @@ impl OpenFile {
         })
     }
 
-    /// Siguiente entrada de la carpeta. El patrón solo cuenta al empezar.
+    /// Next entry of the folder. The pattern only counts at the start.
     pub fn next_entry(&self, pattern: Option<&str>, restart: bool) -> Result<Entry> {
         let mut scan = self.scan.lock();
         let first = restart || scan.is_none();
@@ -886,7 +888,7 @@ impl OpenFile {
                     return Err(Status::INVALID_PARAMETER);
                 }
                 if directory.is_link() {
-                    // Abierto él mismo, un enlace es una carpeta vacía.
+                    // Opened itself, a link is an empty folder.
                     return Ok(directory.dots());
                 }
                 files.volume.list(&directory)
@@ -920,10 +922,10 @@ impl Drop for OpenFile {
     }
 }
 
-/// Compara un nombre con un patrón con `*` y `?`, sin distinguir mayúsculas.
+/// Matches a name against a pattern with `*` and `?`, case-insensitively.
 fn matches(pattern: &[char], name: &[char]) -> bool {
     let same = |a: char, b: char| a == b || a.to_uppercase().eq(b.to_uppercase());
-    // Tras un fallo se vuelve al último `*` y se le da un carácter más.
+    // After a mismatch, it goes back to the last `*` and gives it one more character.
     let (mut p, mut n) = (0, 0);
     let mut retry: Option<(usize, usize)> = None;
     while n < name.len() {
@@ -945,7 +947,7 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
     pattern[p..].iter().all(|&c| c == '*')
 }
 
-/// Lee un archivo entero.
+/// Reads a whole file.
 pub fn read_file(path: &str) -> Result<Vec<u8>> {
     const MAX_SIZE: u32 = 256 << 20;
     let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
@@ -961,13 +963,13 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// El lanzador del administrador de tareas, que ahora se abre directamente.
+/// The launcher of the task manager, which is now opened directly.
 const OLD_TASKS_LAUNCHER: &str = r"C:\Windows\Unix\taskman.exe";
 
-/// Carpetas que los programas dan por hechas: están en las variables de entorno.
+/// Folders that programs take for granted: they are in the environment variables.
 const FOLDERS: [&str; 2] = [r"C:\Temp", r"C:\Users\usuario"];
 const TESTS_FOLDER: &str = r"C:\Pruebas";
-/// Lo que las primeras versiones de mi-os ponían en la raíz del disco.
+/// What the first versions of mi-os put in the root of the disk.
 const ONCE_IN_ROOT: [&str; 20] = [
     "minimo.exe",
     "hola-nt.exe",
@@ -991,7 +993,7 @@ const ONCE_IN_ROOT: [&str; 20] = [
     "certificados.exe",
 ];
 
-/// Abre una carpeta, y la crea si no existe y se pide con `disposition`.
+/// Opens a folder, and creates it if it does not exist and `disposition` asks for it.
 fn open_folder(path: &str, disposition: u32) -> Result<(OpenFile, u64)> {
     open(
         &alloc::format!(r"\??\{path}"),
@@ -1005,7 +1007,7 @@ fn open_folder(path: &str, disposition: u32) -> Result<(OpenFile, u64)> {
     )
 }
 
-/// Crea una carpeta y las que la contienen, si no existen.
+/// Creates a folder and the ones that contain it, if they do not exist.
 fn create_folders(path: &str) -> Result {
     let parents = path.match_indices('\\').skip(1).map(|(at, _)| &path[..at]);
     for folder in parents.chain([path]) {
@@ -1014,12 +1016,12 @@ fn create_folders(path: &str) -> Result {
     Ok(())
 }
 
-/// Rustyard se actualiza a sí mismo, y en el otro archivo va la versión que trae la ISO.
+/// Rustyard updates itself, and the other file holds the version that the ISO brings.
 const UPDATED_PROGRAM: &str = r"C:\Windows\Rustyard\rustyard.exe";
 const UPDATED_ORIGIN: &str = r"C:\Windows\Rustyard\ORIGEN.txt";
 
-/// Borra de la raíz los programas de las versiones anteriores, que ahora van en otra
-/// carpeta. Solo la primera vez: lo que se ponga ahí después no es de mi-os.
+/// Deletes from the root the programs of previous versions, which now go in another folder. Only
+/// the first time: whatever is put there later does not belong to mi-os.
 fn clean_root() {
     if open_folder(TESTS_FOLDER, file::OPEN).is_ok() {
         return;
@@ -1029,7 +1031,7 @@ fn clean_root() {
     }
 }
 
-/// Borra un archivo de una versión anterior, si está.
+/// Deletes a file of a previous version, if it is there.
 fn erase(path: &str) {
     let options = OpenOptions {
         access: file::DELETE,
@@ -1044,8 +1046,8 @@ fn erase(path: &str) {
     }
 }
 
-/// Si un archivo contiene exactamente eso. Lo lee a trozos: el montón del núcleo no se
-/// encoge, y uno de 60 MB lo dejaría así de grande.
+/// Whether a file contains exactly that. It reads it in chunks: the kernel heap does not shrink,
+/// and a 60 MB file would leave it that large.
 fn holds(path: &str, data: &[u8]) -> Result<bool> {
     const CHUNK: usize = 1 << 20;
     let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
@@ -1063,21 +1065,21 @@ fn holds(path: &str, data: &[u8]) -> Result<bool> {
     Ok(true)
 }
 
-/// Si está en el disco, aunque no sea como el de la ISO.
+/// Whether it is on disk, even if it is not like the one in the ISO.
 fn exists(path: &str) -> bool {
     open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only()).is_ok()
 }
 
-/// Prepara las carpetas del disco y copia los archivos que vienen en la ISO, si han
-/// cambiado. Devuelve cuántos ha escrito.
+/// Prepares the folders of the disk and copies the files that come in the ISO, if they have
+/// changed. Returns how many it has written.
 pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
     clean_root();
     for folder in FOLDERS {
         create_folders(folder)?;
     }
     erase(OLD_TASKS_LAUNCHER);
-    // El que se actualiza solo se deja como esté mientras la ISO traiga la misma versión. Ese
-    // archivo se escribe después del programa, así que si es igual, el programa ya se puso.
+    // The one that updates itself is left as it is while the ISO brings the same version. That file
+    // is written after the program, so if it is the same, the program is already in place.
     let files: Vec<_> = files.collect();
     let mut origin = files.iter().filter(|file| file.0 == UPDATED_ORIGIN);
     let same_version = origin.any(|&(path, data)| holds(path, data).unwrap_or(false));
@@ -1105,17 +1107,17 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
     Ok(written)
 }
 
-/// Grupos libres del volumen.
+/// Free clusters of the volume.
 pub fn free_clusters() -> Result<u32> {
     with_files(|files| files.volume.free_clusters())
 }
 
-/// Grupos que tiene el volumen y sectores de cada uno.
+/// Clusters in the volume and sectors in each one.
 pub fn geometry() -> Result<(u32, u32)> {
     with_files(|files| Ok(files.volume.geometry()))
 }
 
-/// Nombres de una carpeta, para las pruebas.
+/// Names in a folder, for the tests.
 pub fn names(path: &str) -> Result<Vec<String>> {
     let options = OpenOptions {
         options: file::DIRECTORY_FILE,

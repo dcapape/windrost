@@ -1,5 +1,4 @@
-//! Prueba de la red con `ws2_32.dll` e `iphlpapi.dll`: nombres, TCP, UDP, errores y
-//! tarjetas de red.
+//! Network test with `ws2_32.dll` and `iphlpapi.dll`: names, TCP, UDP, errors and network cards.
 
 #![no_std]
 #![no_main]
@@ -77,7 +76,7 @@ unsafe extern "system" {
     ) -> u64;
 }
 
-/// Principio de `IP_ADAPTER_ADDRESSES_LH`, con lo que se mira aquí.
+/// Beginning of `IP_ADAPTER_ADDRESSES_LH`, with what is looked at here.
 #[repr(C)]
 struct Adapter {
     length: u32,
@@ -102,7 +101,7 @@ struct Adapter {
     luid: u64,
 }
 
-/// Principio común de las direcciones de una tarjeta y sus puertas de enlace.
+/// Common beginning of a card's addresses and its gateways.
 #[repr(C)]
 struct Unicast {
     length: u32,
@@ -131,12 +130,12 @@ const SIZE: i32 = size_of::<Address>() as i32;
 const HOST: &str = "github.com\0";
 
 fn check(name: &str, passed: bool) {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let error = unsafe { WSAGetLastError() };
     say!("{name}: {}", if passed { "sí" } else { "NO" });
     if !passed {
         say!("[fallo] red, error {error}");
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         unsafe { ExitProcess(1) }
     }
 }
@@ -150,7 +149,7 @@ fn address(address: [u8; 4], port: u16) -> Address {
     }
 }
 
-/// Pide una página por HTTP y comprueba la respuesta entera.
+/// Requests a page over HTTP and checks the whole response.
 unsafe fn exchange(server: &Address) {
     unsafe {
         let stream = socket(INET, STREAM, 0);
@@ -184,7 +183,7 @@ const NON_BLOCKING: u32 = 0x8004_667E;
 const WOULD_BLOCK: i32 = 10035;
 const IN_USE: i32 = 10048;
 
-/// Conexión sin espera: `connect` vuelve en el acto y `select` avisa.
+/// Non-blocking connection: `connect` returns immediately and `select` notifies.
 unsafe fn without_waiting(server: &Address) {
     unsafe {
         let stream = socket(INET, STREAM, 6);
@@ -232,9 +231,9 @@ unsafe fn failures() {
     }
 }
 
-/// Dos identificadores para el mismo socket, como hace `try_clone` en Rust.
+/// Two handles for the same socket, as `try_clone` does in Rust.
 unsafe fn duplicates() {
-    /// `FROM_PROTOCOL_INFO`: lo que diga la información.
+    /// `FROM_PROTOCOL_INFO`: whatever the information says.
     const KNOWN: i32 = -1;
     unsafe {
         let (one, other) = (socket(INET, DATAGRAM, 0), socket(INET, DATAGRAM, 0));
@@ -261,7 +260,7 @@ unsafe fn duplicates() {
     }
 }
 
-/// Tiene que haber una tarjeta con dirección y salida, y la del propio equipo.
+/// There must be a card with an address and a way out, and the one of the machine itself.
 unsafe fn adapters() {
     const INCLUDE_GATEWAYS: u32 = 0x80;
     const BUFFER_OVERFLOW: u32 = 111;
@@ -304,7 +303,7 @@ unsafe fn adapters() {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> ! {
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let mut data = [0; 64];
         check("empieza", WSAStartup(0x0202, data.as_mut_ptr()) == 0);

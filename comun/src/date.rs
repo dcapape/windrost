@@ -1,8 +1,8 @@
-//! Fechas y horas de Windows: intervalos de 100 ns desde el 1 de enero de 1601.
+//! Windows dates and times: 100 ns intervals since 1 January 1601.
 
 pub const UNITS_PER_SECOND: i64 = 10_000_000;
 pub const UNITS_PER_DAY: i64 = 86_400 * UNITS_PER_SECOND;
-/// Días entre el 1 de enero de 1601 y el de 1970.
+/// Days between 1 January 1601 and 1 January 1970.
 const DAYS_TO_1970: i64 = 134_774;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -15,8 +15,8 @@ pub struct Date {
     pub second: i64,
 }
 
-// Conversión entre fechas y días con años que empiezan en marzo: así el día
-// bisiesto queda al final.
+// Conversion between dates and days using years that start in March: that way the leap day comes
+// last.
 impl Date {
     pub fn to_units(self) -> i64 {
         let year = if self.month <= 2 {

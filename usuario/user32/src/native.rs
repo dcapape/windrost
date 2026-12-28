@@ -1,4 +1,4 @@
-//! Lo que se usa de las demás DLL y del núcleo, y las constantes de Windows.
+//! What is used from the other DLLs and from the kernel, and the Windows constants.
 
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -129,7 +129,7 @@ unsafe extern "system" {
     ) -> u64;
 }
 
-/// Lo que da `GetPixel` donde no se puede dibujar.
+/// What `GetPixel` gives where drawing is not possible.
 pub const INVALID_COLOR: u32 = u32::MAX;
 pub const SRCCOPY: u32 = 0x00CC_0020;
 pub const PATCOPY: u32 = 0x00F0_0021;
@@ -268,7 +268,7 @@ pub mod wm {
     pub const PRINT_CLIENT: u32 = 0x0318;
 }
 
-/// Teclas que atienden los controles.
+/// Keys handled by the controls.
 pub mod key {
     pub const TAB: u64 = 0x09;
     pub const RETURN: u64 = 0x0D;
@@ -288,7 +288,7 @@ pub mod key {
     pub const DOWN: u64 = 0x28;
 }
 
-/// Zonas de una ventana, las respuestas a `WM_NCHITTEST`.
+/// Areas of a window, the answers to `WM_NCHITTEST`.
 pub mod hit {
     pub const TRANSPARENT: i32 = -1;
     pub const NOWHERE: i32 = 0;
@@ -312,14 +312,14 @@ pub mod hit {
     pub const CLOSE: i32 = 20;
 }
 
-/// Pide algo al núcleo. Si falla, deja el error para `GetLastError`.
+/// Requests something from the kernel. If it fails, leaves the error for `GetLastError`.
 pub fn request(number: u32, window: u64, [a, b, c, d]: [u64; 4]) -> Result<(), Status> {
-    // SAFETY: el núcleo comprueba los punteros.
+    // SAFETY: the kernel checks the pointers.
     let status = unsafe { NtUserWindowControl(number, window, a, b, c, d) };
     if status.is_success() {
         return Ok(());
     }
-    // SAFETY: solo traduce y guarda un número.
+    // SAFETY: it only translates and stores a number.
     unsafe {
         SetLastError(match status {
             Status::INVALID_HANDLE => error::INVALID_WINDOW,
@@ -333,7 +333,7 @@ pub fn address<T>(value: &mut T) -> u64 {
     &raw mut *value as u64
 }
 
-/// Datos de una ventana, de cualquier proceso.
+/// Data of a window, of any process.
 pub fn info(window: u64) -> Option<WindowInfo> {
     let mut info = WindowInfo::default();
     request(operation::INFO, window, [address(&mut info), 0, 0, 0]).ok()?;
@@ -346,7 +346,7 @@ pub fn state() -> InputState {
     state
 }
 
-/// Ventanas que contiene otra, o las principales, de arriba abajo.
+/// Windows contained in another, or the top-level ones, from top to bottom.
 pub fn children(window: u64) -> Vec<u64> {
     let mut found = alloc::vec![0; 64];
     loop {
@@ -366,12 +366,12 @@ pub fn children(window: u64) -> Vec<u64> {
 }
 
 pub fn set_error(error: u32) {
-    // SAFETY: solo guarda un número.
+    // SAFETY: it only stores a number.
     unsafe { SetLastError(error) };
 }
 
 pub fn thread_id() -> u32 {
-    // SAFETY: solo lee el TEB.
+    // SAFETY: it only reads the TEB.
     unsafe { GetCurrentThreadId() }
 }
 

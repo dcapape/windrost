@@ -1,4 +1,4 @@
-//! Ventanas con forma, punteros propios y atajos para todo el sistema.
+//! Shaped windows, custom pointers and system-wide hotkeys.
 
 use crate::*;
 
@@ -69,7 +69,7 @@ unsafe extern "system" fn act(window: Handle, message: u32, w: u64, l: u64) -> u
     const PAINT: u32 = 0xF;
     const SET_CURSOR: u32 = 0x20;
     const HOT_KEY: u32 = 0x312;
-    // SAFETY: son los datos que han llegado, y lo que se empieza se acaba.
+    // SAFETY: it is the data that has arrived, and what is begun is ended.
     unsafe {
         match message {
             DESTROY => PostQuitMessage(0),
@@ -111,7 +111,8 @@ unsafe extern "system" fn act(window: Handle, message: u32, w: u64, l: u64) -> u
                     let corner = Point { x: 304, y: 154 };
                     check("la esquina es suya", WindowFromPoint(corner), window);
                     println!("forma quitada");
-                    // Se mueve aunque el programa no atienda: el segundo paso dura mucho.
+                    // It moves even if the program does not respond: the second step lasts a long
+                    // time.
                     let steps = [[0, 6], [1, 60 * 60]];
                     CURSOR.set(system::make_animated(&[0xE0_2020, 0x20_20E0], &steps));
                     SetCursor(CURSOR.get());
@@ -125,7 +126,7 @@ unsafe extern "system" fn act(window: Handle, message: u32, w: u64, l: u64) -> u
     0
 }
 
-/// Un anillo rojo medio transparente, con el punto activo en medio.
+/// A half-transparent red ring, with the hot spot in the middle.
 fn ring() -> Handle {
     const SIDE: i32 = 32;
     let pixel = |at: i32| {
@@ -137,7 +138,7 @@ fn ring() -> Handle {
         }
     };
     let pixels: Vec<u32> = (0..SIDE * SIDE).map(pixel).collect();
-    // SAFETY: hay tantos píxeles como se dice.
+    // SAFETY: there are as many pixels as stated.
     unsafe {
         let color = CreateBitmap(SIDE, SIDE, 1, 32, pixels.as_ptr());
         let mask = CreateBitmap(SIDE, SIDE, 1, 1, vec![0; 32].as_ptr());
@@ -158,7 +159,7 @@ pub fn run() {
     let name = wide("formas");
     CURSOR.set(ring());
     check("hay puntero", CURSOR.get() != 0, true);
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         RegisterClassW(&Class {
             style: 0,
@@ -201,5 +202,5 @@ pub fn run() {
             DispatchMessageW(&message);
         }
     }
-    finish();
+    finish("formas");
 }

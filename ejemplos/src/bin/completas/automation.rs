@@ -1,4 +1,4 @@
-//! `oleaut32`: valores con tipo, listas, fechas y errores.
+//! `oleaut32`: typed values, lists, dates and errors.
 
 use crate::{Hex, read, release, wide};
 use std::ptr::{null, null_mut};
@@ -75,7 +75,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Inglés, y sin lo que haya cambiado el usuario en su Windows.
+/// English, and without whatever the user has changed in their Windows.
 const ENGLISH: u32 = 0x409;
 const NO_OVERRIDE: u32 = 0x8000_0000;
 
@@ -107,7 +107,7 @@ fn text(text: &str) -> Variant {
     new(BSTR, unsafe { SysAllocString(wide(text).as_ptr()) } as u64)
 }
 
-/// Lee un valor. De los datos, solo los bytes de ese tipo.
+/// Reads a value. Of the data, only the bytes of that type.
 fn show(variant: &Variant) -> String {
     let data = variant.data[0];
     match variant.kind {
@@ -354,7 +354,7 @@ unsafe fn arrays() {
         let copied = SafeArrayCopy(array, &mut copy);
         let larger = SafeArrayRedim(array, &Bound { count: 3, first: 0 });
         println!("copia: {:?}, más grande: {:?}", Hex(copied), Hex(larger));
-        // Qué huecos quedan de verdad sin texto, en la lista y en una copia.
+        // Which slots are really left without text, in the list and in a copy.
         SafeArrayPutElement(array, &1, null());
         let mut second = 0;
         SafeArrayCopy(array, &mut second);
@@ -483,7 +483,7 @@ unsafe fn errors() {
     }
 }
 
-/// Los bytes de un identificador escrito como un número.
+/// The bytes of an identifier written as a number.
 pub fn guid(id: u128) -> [u8; 16] {
     let mut bytes = id.to_be_bytes();
     bytes[..4].reverse();

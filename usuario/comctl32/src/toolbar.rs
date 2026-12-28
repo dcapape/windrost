@@ -1,4 +1,4 @@
-//! `ToolbarWindow32`: botones con dibujo, con texto o con los dos.
+//! `ToolbarWindow32`: buttons with a picture, with text or with both.
 
 mod custom;
 mod messages;
@@ -23,7 +23,7 @@ pub mod style {
     pub const LIST: u32 = 0x1000;
     pub const CUSTOM_ERASE: u32 = 0x2000;
     pub const TRANSPARENT: u32 = 0x8000;
-    /// Los de colocación, que comparten con la barra de estado.
+    /// The placement ones, shared with the status bar.
     pub const TOP: u32 = 0x1;
     pub const BOTTOM: u32 = 0x3;
     pub const NO_RESIZE: u32 = 0x4;
@@ -66,18 +66,18 @@ mod tbn {
     pub const DROPDOWN: i32 = -710;
     pub const HOT_CHANGING: i32 = -713;
     pub const DELETING: i32 = -715;
-    /// Donde hay dos, la forma acabada en `A` y la acabada en `W`.
+    /// Where there are two, the form ending in `A` and the one ending in `W`.
     pub const GET_INFO: [i32; 2] = [-716, -717];
     pub const GET_TIP: [i32; 2] = [-718, -719];
 }
 
-/// Lo que ocupa la flecha de los botones que abren un menú.
+/// The space taken by the arrow of the buttons that open a menu.
 const ARROW: i32 = 15;
 const WHOLE_ARROW: i32 = 9;
 const SEPARATOR: i32 = 8;
-/// Entre el dibujo y el texto que va a su lado.
+/// Between the picture and the text beside it.
 const LIST_GAP: i32 = 4;
-/// Por encima y por debajo de los botones.
+/// Above and below the buttons.
 const DIVIDER: i32 = 2;
 
 /// `TBBUTTON`.
@@ -111,12 +111,12 @@ struct Button {
     state: u8,
     style: u8,
     data: u64,
-    /// Lo que dio el programa: el número de un texto de la barra o el suyo.
+    /// What the program gave: the number of a text of the bar or its own.
     given: i64,
     text: Option<Vec<u16>>,
-    /// Ancho que pide el programa.
+    /// Width requested by the program.
     asked: i32,
-    /// Ancho que le toca, sin contar los que igualan a los demás.
+    /// Width it gets, not counting those that match the others.
     own: i32,
     area: Rect,
 }
@@ -124,19 +124,19 @@ struct Button {
 pub struct Bar {
     buttons: Vec<Button>,
     strings: Vec<Vec<u16>>,
-    /// Listas de imágenes: las normales, las de debajo del ratón, las de los que no valen y
-    /// las de los pulsados. Cada una con el número que llevan los botones que la usan.
+    /// Image lists: the normal ones, those for under the mouse, those of the disabled ones and
+    /// those of the pressed ones. Each with the number carried by the buttons that use it.
     images: [Vec<(u32, u64)>; 4],
-    /// Las que se añaden con `TB_ADDBITMAP`.
+    /// Those added with `TB_ADDBITMAP`.
     bitmaps: u64,
-    /// Los que se han añadido con `TB_ADDBITMAP`, aunque alguno no se pudiera leer.
+    /// The ones that have been added with `TB_ADDBITMAP`, even if some could not be read.
     bitmap_count: i32,
     bitmap_size: Point,
     is_wide: bool,
     font: u64,
     target: u64,
     padding: Point,
-    /// Tamaño mínimo que pide el programa.
+    /// Minimum size requested by the program.
     asked: Point,
     width_limits: [i32; 2],
     size: Point,
@@ -147,19 +147,19 @@ pub struct Bar {
     extended: u32,
     hot: i32,
     pressed: i32,
-    /// Con el teclado sobre la barra, el botón resaltado no cambia al salir el ratón.
+    /// With the keyboard on the bar, the highlighted button does not change when the mouse leaves.
     keeps_hot: bool,
     tips: u64,
     owns_tips: bool,
-    /// Sitio de más por las flechas, de la última vez que se midió.
+    /// Extra space for the arrows, from the last time it was measured.
     arrow_room: Point,
     insert_mark: (i32, u32),
     mark_color: u32,
-    /// Al soltar un botón de menú solo se cuenta el clic.
+    /// On releasing a menu button only the click is reported.
     was_dropdown: bool,
-    /// Está cambiando de tamaño por su cuenta.
+    /// It is changing size on its own.
     is_sizing: bool,
-    /// Lo último que se ha dado a un aviso emergente.
+    /// The last thing given to a tooltip.
     tip_text: Vec<u16>,
 }
 
@@ -194,7 +194,7 @@ impl Button {
 }
 
 impl Bar {
-    /// También cuentan los separadores, que sirven de hueco para otros controles.
+    /// Separators also count, as they serve as a gap for other controls.
     fn index_of(&self, command: i32) -> Option<usize> {
         self.buttons
             .iter()
@@ -215,7 +215,7 @@ impl Bar {
         }
     }
 
-    /// El texto de un botón, si tiene.
+    /// The text of a button, if it has one.
     fn text_of(&self, button: &Button) -> Vec<u16> {
         if let Some(text) = &button.text {
             return text.clone();
@@ -225,7 +225,7 @@ impl Bar {
         shared.cloned().unwrap_or_default()
     }
 
-    /// El que se escribe en el botón: puede quedar solo para el aviso emergente.
+    /// The one written on the button: it may be only for the tooltip.
     fn shown_text(&self, button: &Button, style: u32) -> Vec<u16> {
         let is_mixed = self.extended & extended::MIXED != 0 && style & style::LIST != 0;
         if self.text_rows == 0 || is_mixed && !button.has(kind::SHOW_TEXT) {
@@ -240,9 +240,9 @@ impl Bar {
             .any(|button| !self.shown_text(button, style).is_empty())
     }
 
-    /// Lo que mide un botón por sí solo.
+    /// The size of a button on its own.
     fn measure(&self, button: &Button, style: u32) -> i32 {
-        /// Lo que se deja de más en los que se ajustan a su texto.
+        /// The extra space left in those that fit their text.
         const LOOSE: i32 = 4;
         if button.asked > 0 {
             return button.asked;
@@ -261,7 +261,7 @@ impl Bar {
         };
         let words = measuring(self.font, |context| measure(context, &clean).x);
         let has_words = !clean.is_empty();
-        // Con `I_IMAGENONE` no se deja sitio.
+        // With `I_IMAGENONE` no space is left.
         let image = match button.image {
             -2 => 0,
             _ => self.image_size().x,
@@ -287,7 +287,7 @@ impl Bar {
         } else {
             image.max(words + loose)
         };
-        // A los que se igualan se les añade al colocarlos.
+        // Those that are made equal get it added when placed.
         let arrow = if button.has(kind::WHOLE_DROPDOWN) {
             WHOLE_ARROW
         } else if is_auto && button.has(kind::DROPDOWN) && self.arrow_room.x > 0 {
@@ -298,7 +298,7 @@ impl Bar {
         content + self.padding.x + arrow
     }
 
-    /// Lo que crecen todos cuando hay flechas aparte y algún texto.
+    /// How much they all grow when there are separate arrows and some text.
     fn room(&self, style: u32) -> Point {
         const ROOM: Point = Point { x: 6, y: 8 };
         match self.extended & extended::ARROWS != 0 && self.has_text(style) {
@@ -307,7 +307,7 @@ impl Bar {
         }
     }
 
-    /// Vuelve a medir los botones y a colocarlos.
+    /// Measures the buttons again and places them.
     fn measure_all(&mut self, window: u64) {
         let style = style_of(window);
         self.arrow_room = self.room(style);
@@ -395,7 +395,7 @@ impl Bar {
         }
     }
 
-    /// Lo que ocupan todos los botones.
+    /// The space taken by all the buttons.
     fn whole(&self) -> Point {
         let mut whole = Point {
             x: 0,
@@ -408,7 +408,7 @@ impl Bar {
         whole
     }
 
-    /// Botón de un punto. Los separadores y lo que no es de ninguno salen en negativo.
+    /// Button at a point. Separators and what belongs to none come out negative.
     fn hit(&self, x: i32, y: i32) -> i32 {
         for (at, button) in (0..).zip(&self.buttons) {
             if !button.is(is::HIDDEN) && contains(&button.area, x, y) {
@@ -440,7 +440,7 @@ fn form(window: u64, codes: [i32; 2]) -> i32 {
     codes[is_wide as usize]
 }
 
-/// La ventana a la que se avisa, que puede no ser la que contiene la barra.
+/// The window that is notified, which may not be the one containing the bar.
 fn target_of(window: u64) -> u64 {
     match bar(window).map(|bar| bar.target) {
         Some(target) if target != 0 => target,
@@ -452,7 +452,7 @@ fn tell<T>(window: u64, code: i32, data: &mut T) -> u64 {
     crate::base::notify_to(target_of(window), window, code, data)
 }
 
-/// Avisa de algo de un botón.
+/// Notifies something about a button.
 fn tell_button(window: u64, code: i32, at: usize) -> u64 {
     let Some((bar, button)) = bar(window).and_then(|bar| {
         let button = bar.buttons.get(at)?;
@@ -483,7 +483,7 @@ fn tell_mouse(window: u64, code: i32, at: i32, place: Point) -> u64 {
 }
 
 fn set_hot(window: u64, at: i32, reason: u32) {
-    /// Entra y sale de la barra.
+    /// Entering and leaving the bar.
     const ENTERING: u32 = 0x10;
     const LEAVING: u32 = 0x20;
     let Some(found) = bar(window) else {
@@ -531,7 +531,7 @@ fn set_hot(window: u64, at: i32, reason: u32) {
 
 // Botones.
 
-/// Marca un botón, y desmarca a los de su grupo.
+/// Checks a button, and unchecks those of its group.
 fn check(window: u64, at: usize, checked: bool) {
     let Some(found) = bar(window) else {
         return;
@@ -564,7 +564,7 @@ fn delete(window: u64, at: usize) -> bool {
     let Some(found) = bar(window) else {
         return false;
     };
-    // El programa puede haber quitado botones al enterarse.
+    // The program may have removed buttons on being notified.
     if at >= found.buttons.len() {
         return false;
     }
@@ -578,7 +578,7 @@ fn delete(window: u64, at: usize) -> bool {
     true
 }
 
-/// Hace lo que haría un clic en un botón.
+/// Does what a click on a button would do.
 fn act(window: u64, at: usize) {
     let Some(button) = bar(window).and_then(|bar| bar.buttons.get(at)) else {
         return;
@@ -586,7 +586,7 @@ fn act(window: u64, at: usize) {
     let command = button.command;
     if button.has(kind::CHECK) {
         let is_checked = button.is(is::CHECKED);
-        // En un grupo siempre queda uno marcado.
+        // In a group there is always one left checked.
         if !button.has(kind::GROUP) || !is_checked {
             check(window, at, !is_checked);
         }
@@ -595,7 +595,7 @@ fn act(window: u64, at: usize) {
     send(target_of(window), wm::COMMAND, id, window);
 }
 
-/// Enseña los avisos emergentes la primera vez que hacen falta.
+/// Shows the tooltips the first time they are needed.
 fn ensure_tips(window: u64) {
     let Some(found) = bar(window) else {
         return;
@@ -625,7 +625,7 @@ fn ensure_tips(window: u64) {
     tell(window, TIPS_CREATED, &mut created);
 }
 
-// Ratón y teclado.
+// Mouse and keyboard.
 
 fn left_down(window: u64, w: u64, l: u64) {
     ensure_tips(window);
@@ -643,7 +643,7 @@ fn left_down(window: u64, w: u64, l: u64) {
         return;
     };
     let index = hit as usize;
-    // Con Mayús, o con Alt si lo pide el estilo, se mueven de sitio.
+    // With Shift, or with Alt if the style asks for it, they are moved around.
     if style_of(window) & style::ADJUSTABLE != 0 {
         const ALT: i32 = 0x12;
         let own = match style_of(window) & style::ALT_DRAG {
@@ -666,7 +666,7 @@ fn left_down(window: u64, w: u64, l: u64) {
         };
         button.state |= is::PRESSED;
         redraw(window);
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { UpdateWindow(window) };
         let result = tell_button(window, tbn::DROPDOWN, index);
         if let Some(found) = bar(window)
@@ -690,7 +690,7 @@ fn left_down(window: u64, w: u64, l: u64) {
     {
         button.state |= is::PRESSED;
     }
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { SetCapture(window) };
     redraw(window);
     tell_button(window, tbn::BEGIN_DRAG, index);
@@ -722,7 +722,7 @@ fn left_up(window: u64, w: u64, l: u64) {
         button.state &= !is::PRESSED;
     }
     redraw(window);
-    // SAFETY: suelta lo que se tomó al pulsar.
+    // SAFETY: it releases what was captured on pressing.
     unsafe { ReleaseCapture() };
     notify_target(window, nm::RELEASED);
     tell_button(window, tbn::END_DRAG, index);
@@ -732,7 +732,7 @@ fn left_up(window: u64, w: u64, l: u64) {
             .is_some_and(|button| button.is(is::ENABLED));
     if is_done {
         act(window, index);
-        // SAFETY: solo mira si sigue existiendo.
+        // SAFETY: it only checks whether it still exists.
         if unsafe { IsWindow(window) } != 0 {
             tell_mouse(window, nm::CLICK, hit, at);
         }
@@ -753,7 +753,7 @@ fn mouse_move(window: u64, w: u64, l: u64) {
     let hit = found.hit(low(l), high(l));
     watch_leave(window);
     if let Ok(index) = usize::try_from(found.pressed) {
-        // Al salirse con el botón pulsado, el dibujo vuelve a su sitio.
+        // On moving out with the button pressed, the picture goes back to its place.
         let is_over = hit == found.pressed;
         if let Some(button) = found.buttons.get_mut(index)
             && button.is(is::ENABLED)
@@ -809,9 +809,9 @@ fn key_down(window: u64, w: u64) -> bool {
     true
 }
 
-// Colocación.
+// Placement.
 
-/// Se pone en su lado de la ventana que la contiene, con el alto de sus botones.
+/// It is placed on its side of the window that contains it, with the height of its buttons.
 fn auto_size(window: u64) {
     let style = style_of(window);
     if style & style::NO_RESIZE != 0 {
@@ -1041,7 +1041,7 @@ fn draw_button(window: u64, context: u64, at: usize, style: u32, asked: u64, who
     };
     let (image, space) = if is_list && !clean.is_empty() {
         let used = size.x + gap + words.x;
-        // Los que se ajustan van centrados; los demás, a la izquierda.
+        // Those that autosize are centered; the others, on the left.
         let x = match button.has(kind::AUTO_SIZE) {
             true => inside.left + (inside.width() - used) / 2,
             false => inside.left + found.padding.x / 2,
@@ -1147,7 +1147,7 @@ fn draw_image(
     ImageList_Draw(images, index, context, at.x, at.y, ild::TRANSPARENT);
 }
 
-/// La imagen de un botón, que puede decir el programa cada vez.
+/// The image of a button, which the program can say each time.
 fn asked_image(window: u64, at: usize) -> i32 {
     const ASK: i32 = -1;
     const IMAGE: u32 = 1;
@@ -1225,7 +1225,7 @@ impl Control for Bar {
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { messages::handle(window, message, w, l) }
     }
 }

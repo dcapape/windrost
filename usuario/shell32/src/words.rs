@@ -1,4 +1,4 @@
-//! Textos de `shlwapi`: comparar, buscar, recortar, números y tamaños.
+//! `shlwapi` texts: comparing, searching, trimming, numbers and sizes.
 
 use crate::object::{Object, Table};
 use crate::text::*;
@@ -28,11 +28,11 @@ unsafe extern "system" {
 const USER_LOCALE: u32 = 0x400;
 const IGNORE_CASE: u32 = 1;
 
-/// Como lo ordena el idioma: negativo, cero o positivo.
+/// As the language sorts it: negative, zero or positive.
 fn compare(a: &[u16], b: &[u16], flags: u32) -> i32 {
     const EQUAL: i32 = 2;
     let (a_length, b_length) = (a.len() as i32, b.len() as i32);
-    // SAFETY: se dice cuánto mide cada uno.
+    // SAFETY: the size of each one is given.
     unsafe {
         CompareStringW(
             USER_LOCALE,
@@ -45,24 +45,24 @@ fn compare(a: &[u16], b: &[u16], flags: u32) -> i32 {
     }
 }
 
-/// Las primeras letras de un texto que puede acabar antes.
+/// The first characters of a text that may end earlier.
 unsafe fn first<'a, T: Copy + PartialEq + Default>(text: *const T, count: i32) -> &'a [T] {
     if text.is_null() {
         return &[];
     }
-    // SAFETY: no se pasa del nulo.
+    // SAFETY: it does not go past the null.
     unsafe {
         let length = (0..count.max(0) as usize).take_while(|&at| *text.add(at) != T::default());
         slice::from_raw_parts(text, length.count())
     }
 }
 
-/// Un byte por letra, para lo que solo mira el ASCII.
+/// One byte per character, for what only looks at ASCII.
 pub unsafe fn from_narrow(text: *const u8) -> Vec<u16> {
     if text.is_null() {
         return Vec::new();
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let bytes = unsafe { core::ffi::CStr::from_ptr(text.cast()) }.to_bytes();
     wide(&String::from_utf8_lossy(bytes))
 }
@@ -107,7 +107,7 @@ pub unsafe extern "system" fn StrCmpNIA(a: *const u8, b: *const u8, count: i32) 
     }
 }
 
-/// Las acabadas en `C` comparan los números de las letras, sin idioma.
+/// Those ending in `C` compare the character codes, without a language.
 fn order<T: Copy + Into<u32>>(a: &[T], b: &[T], ignore_case: bool) -> i32 {
     let value = |text: &[T], at: usize| {
         let c: u32 = text.get(at).map_or(0, |&c| c.into());
@@ -182,7 +182,7 @@ fn same_letter(a: u16, b: u16, ignore_case: bool) -> bool {
     a == b || ignore_case && same(&[a], &[b])
 }
 
-/// Un texto dentro de otro. El vacío no está en ninguno.
+/// A text inside another. The empty one is not in any.
 unsafe fn find<T: Copy + PartialEq>(
     text: *const T,
     all: &[T],
@@ -238,7 +238,7 @@ pub unsafe extern "system" fn StrStrNIW(
     }
 }
 
-/// Una letra, que en las de un byte puede ir en dos si es de las antiguas del este de Asia.
+/// A character, which in the single-byte ones may take two if it is one of the old East Asian ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrChrA(text: *const u8, wanted: u16) -> *const u8 {
     unsafe { find(text, first(text, ALL), &[wanted as u8], |a, b| a == b) }
@@ -262,13 +262,13 @@ pub unsafe extern "system" fn StrChrIW(text: *const u16, wanted: u16) -> *const 
     unsafe { find(text, units(text), &[wanted], same) }
 }
 
-/// La última. El final puede no ser el nulo.
+/// The last one. The end may not be the null.
 unsafe fn last<T: Copy + PartialEq + Default>(
     text: *const T,
     end: *const T,
     equal: impl Fn(T) -> bool,
 ) -> *const T {
-    // SAFETY: el final es del mismo texto.
+    // SAFETY: the end belongs to the same text.
     let all = unsafe {
         match end.is_null() || text.is_null() {
             true => first(text, ALL),
@@ -322,7 +322,7 @@ pub unsafe extern "system" fn StrPBrkA(text: *const u8, wanted: *const u8) -> *c
     }
 }
 
-/// Cuántas letras hay antes de una que sea, o no sea, del conjunto.
+/// How many characters there are before one that is, or is not, from the set.
 fn span<T: PartialEq>(all: &[T], set: &[T], inside: bool) -> i32 {
     let stop = all.iter().position(|c| set.contains(c) != inside);
     stop.unwrap_or(all.len()) as i32
@@ -348,7 +348,7 @@ pub unsafe extern "system" fn StrCSpnA(text: *const u8, set: *const u8) -> i32 {
     unsafe { span(first(text, ALL), first(set, ALL), false) }
 }
 
-// --- Copiar y recortar ---
+// --- Copying and trimming ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrCpyW(target: *mut u16, source: *const u16) -> *mut u16 {
@@ -378,7 +378,7 @@ pub unsafe extern "system" fn StrCatW(target: *mut u16, source: *const u16) -> *
     target
 }
 
-/// `size` es lo que cabe en total.
+/// `size` is what fits in total.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrCatBuffW(
     target: *mut u16,
@@ -415,7 +415,7 @@ pub unsafe extern "system" fn StrCatBuffA(
     target
 }
 
-/// La copia se suelta con `LocalFree`.
+/// The copy is freed with `LocalFree`.
 unsafe fn duplicate<T: Copy + PartialEq + Default>(text: *const T) -> *mut T {
     const ZEROED: u32 = 0x40;
     unsafe {
@@ -450,7 +450,7 @@ pub unsafe extern "system" fn SHStrDupA(text: *const u8, copy: *mut *mut u16) ->
     S_OK
 }
 
-/// Quita de los lados las letras del conjunto.
+/// Removes the characters of the set from both ends.
 unsafe fn trim<T: Copy + PartialEq + Default>(text: *mut T, set: *const T) -> Bool {
     if text.is_null() || set.is_null() {
         return 0;
@@ -482,9 +482,9 @@ pub unsafe extern "system" fn StrTrimA(text: *mut u8, set: *const u8) -> Bool {
     unsafe { trim(text, set) }
 }
 
-// --- Números ---
+// --- Numbers ---
 
-/// Con `hexadecimal`, también vale `0x`. Nada si no empieza por un número.
+/// With `hexadecimal`, `0x` is also valid. Nothing if it does not start with a number.
 fn parse(text: &[u16], hexadecimal: bool) -> Option<i64> {
     let is_blank = |&&c: &&u16| matches!(c, 9..=13 | 32);
     let text = &text[text.iter().take_while(is_blank).count()..];
@@ -565,7 +565,7 @@ pub unsafe extern "system" fn StrToInt64ExA(text: *const u8, flags: u32, target:
     unsafe { give_number(&from_narrow(text), flags, target, |value| value) }
 }
 
-// --- Tamaños ---
+// --- Sizes ---
 
 fn with_commas(value: u64) -> String {
     let digits = alloc::format!("{value}");
@@ -579,7 +579,7 @@ fn with_commas(value: u64) -> String {
     text
 }
 
-/// Tres cifras, sin redondear: `1.46 KB`, `14.6 KB`, `146 KB`.
+/// Three digits, without rounding: `1.46 KB`, `14.6 KB`, `146 KB`.
 fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["KB", "MB", "GB", "TB", "PB", "EB"];
     if bytes < 1024 {
@@ -601,7 +601,7 @@ fn size_text(bytes: u64) -> String {
     alloc::format!("{number} {}", UNITS[unit])
 }
 
-/// Siempre en miles, y hacia arriba.
+/// Always in thousands, and rounded up.
 fn thousands_text(bytes: u64) -> String {
     alloc::format!("{} KB", with_commas(bytes.div_ceil(1024)))
 }
@@ -681,7 +681,7 @@ pub unsafe extern "system" fn StrFormatKBSizeA(bytes: i64, target: *mut u8, size
     unsafe { give_narrow_text(&thousands_text(bytes.max(0) as u64), target, size) }
 }
 
-/// `2 hr 3 min 4 sec`, con las cifras que se pidan y ceros detrás.
+/// `2 hr 3 min 4 sec`, with the requested digits and zeros after them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrFromTimeIntervalW(
     target: *mut u16,
@@ -702,7 +702,7 @@ pub unsafe extern "system" fn StrFromTimeIntervalW(
             continue;
         }
         let figures = value.checked_ilog10().map_or(1, |log| log + 1);
-        // Lo que no cabe en las cifras pedidas se queda en cero.
+        // What does not fit in the requested digits becomes zero.
         let dropped = 10u64.pow(figures.saturating_sub(left));
         left = left.saturating_sub(figures);
         text.push_str(&alloc::format!(" {}{name}", value / dropped * dropped));
@@ -711,17 +711,17 @@ pub unsafe extern "system" fn StrFromTimeIntervalW(
     text.len() as i32
 }
 
-// --- Textos con huecos ---
+// --- Texts with placeholders ---
 
 crate::lazy::lazy! { c"user32.dll":
     fn wvsprintfW(target: *mut u16, pattern: *const u16, arguments: *const u64) -> i32;
     fn wvsprintfA(target: *mut u8, pattern: *const u8, arguments: *const u64) -> i32;
 }
 
-/// Lo más largo que hacen las de `user32`, que son las que saben.
+/// The longest text produced by those of `user32`, which are the ones that know how.
 const LONGEST: usize = 1025;
 
-/// Devuelve cuántas letras ha escrito, o un número negativo si no cabían.
+/// Returns how many characters it has written, or a negative number if they did not fit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn wvnsprintfW(
     target: *mut u16,
@@ -761,7 +761,7 @@ pub unsafe extern "system" fn wvnsprintfA(
     }
 }
 
-/// En Windows, una lista de argumentos es solo un puntero.
+/// In Windows, an argument list is just a pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wnsprintfW(
     target: *mut u16,
@@ -769,7 +769,7 @@ pub unsafe extern "C" fn wnsprintfW(
     pattern: *const u16,
     arguments: ...
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let arguments = core::mem::transmute::<VaList, *const u64>(arguments);
         wvnsprintfW(target, size, pattern, arguments)
@@ -783,7 +783,7 @@ pub unsafe extern "C" fn wnsprintfA(
     pattern: *const u8,
     arguments: ...
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let arguments = core::mem::transmute::<VaList, *const u64>(arguments);
         wvnsprintfA(target, size, pattern, arguments)
@@ -816,11 +816,11 @@ pub unsafe extern "system" fn StrRetToBufW(
     S_OK
 }
 
-// --- Con qué se abre algo, como objeto (`IQueryAssociations`) ---
+// --- What something is opened with, as an object (`IQueryAssociations`) ---
 
 const QUERY_ASSOCIATIONS: u128 = 0xC46CA590_3C3F_11D2_BEE6_0000F805CA57;
 
-/// El tipo o la clase por la que se pregunta.
+/// The type or class being asked about.
 type Asked = Object<comun::user::Lock<Vec<u16>>>;
 
 static ASKED_TABLE: Table<8> = Table([
@@ -863,13 +863,13 @@ unsafe extern "system" fn asked_text(
     }
 }
 
-/// Las claves y los datos, que no se guardan así.
+/// The keys and the data, which are not stored that way.
 extern "system" fn asked_nothing(_: u64, _: u32, _: u32, _: u64, _: u64) -> i32 {
     const NO_ASSOCIATION: i32 = 0x8007_0483_u32 as i32;
     NO_ASSOCIATION
 }
 
-/// El identificador de la clase va por valor, que son dieciséis bytes: un puntero.
+/// The class identifier is passed by value, which is sixteen bytes: a pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocCreate(
     class: *const u8,

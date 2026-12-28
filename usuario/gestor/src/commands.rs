@@ -1,6 +1,6 @@
-//! Las órdenes de las apps instaladas: `C:\Apps\bin` tiene un pequeño programa por
-//! cada una, y esa carpeta está en el `PATH`. También se ponen ahí las bibliotecas, porque
-//! es donde los programas las buscan al final.
+//! The commands of the installed apps: `C:\Apps\bin` has a small program for each one, and that
+//! folder is in the `PATH`. Libraries are put there too, because that is where programs look for
+//! them last.
 
 use crate::catalog::App;
 use crate::shortcut::{self, Target};
@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 const LAUNCHER: &str = "lanzador.exe";
 
-/// Programas que llevan dentro varias órdenes: la que se quiere es su primer argumento.
+/// Programs that contain several commands: the one wanted is their first argument.
 const MULTIPLE: [(&str, &str); 2] = [
     ("coreutils", shortcut::COREUTILS),
     ("diffutils", "cmp diff"),
@@ -21,7 +21,7 @@ fn folder() -> String {
     alloc::format!("{}\\bin", store::root())
 }
 
-/// Lo que abre una orden, si existe.
+/// What a command opens, if it exists.
 fn current(command: &str) -> Option<Target> {
     shortcut::target(&system::read(command).ok()?)
 }
@@ -32,8 +32,8 @@ fn belongs(target: &Target, app: &App) -> bool {
     program.is_some_and(|program| program.eq_ignore_ascii_case(start.as_bytes()))
 }
 
-/// Si un archivo de la app solo repite una de las órdenes que ya lleva dentro el programa
-/// principal. coreutils las trae todas también sueltas, y ocupan diez veces más.
+/// Whether a file of the app only repeats one of the commands the main program already contains.
+/// coreutils also ships them all as separate files, and they take up ten times more.
 pub fn is_repeated(app: &App, path: &str) -> bool {
     let name = path.rsplit('\\').next().unwrap_or_default();
     let inside = MULTIPLE.iter().find(|(id, _)| *id == app.id);
@@ -43,7 +43,7 @@ pub fn is_repeated(app: &App, path: &str) -> bool {
     })
 }
 
-/// Borra las repetidas de una app instalada antes de que el gestor dejara de guardarlas.
+/// Deletes the repeated ones of an app installed before `gestor` stopped keeping them.
 fn tidy(app: &App, installed: &Installed) -> Result {
     let main = &installed.program;
     let place = main.rsplit_once('\\').map_or("", |(place, _)| place);
@@ -61,7 +61,7 @@ fn tidy(app: &App, installed: &Installed) -> Result {
     Ok(())
 }
 
-/// El programa principal, los que vienen a su lado y las órdenes que lleva dentro.
+/// The main program, those that come next to it and the commands it contains.
 fn wanted(app: &App, installed: &Installed) -> Vec<(String, Target)> {
     let main = &installed.program;
     let place = main.rsplit_once('\\').map_or("", |(place, _)| place);
@@ -87,7 +87,7 @@ fn wanted(app: &App, installed: &Installed) -> Vec<(String, Target)> {
     wanted
 }
 
-/// La ruta de otro archivo de la misma carpeta.
+/// The path of another file in the same folder.
 pub fn beside(path: &str, name: &str) -> String {
     match path.rsplit_once('\\') {
         Some((folder, _)) => alloc::format!("{folder}\\{name}"),
@@ -95,8 +95,8 @@ pub fn beside(path: &str, name: &str) -> String {
     }
 }
 
-/// Pone las órdenes de una app que se acaba de instalar o que quizá no las tenga.
-/// Las que ya sean de otra app se respetan.
+/// Adds the commands of an app that has just been installed or that may not have them. Those that
+/// already belong to another app are respected.
 pub fn publish(app: &App, installed: &Installed) -> Result {
     if app.library.is_some() {
         let folder = folder();
@@ -129,7 +129,7 @@ pub fn publish(app: &App, installed: &Installed) -> Result {
             if old == data {
                 continue;
             }
-            // Las que han quedado sin app se pueden aprovechar.
+            // Those left without an app can be reused.
             let taken = |old: Target| !belongs(&old, app) && system::exists(&old.program);
             if shortcut::target(&old).is_some_and(taken) {
                 others.push(name);
@@ -144,7 +144,7 @@ pub fn publish(app: &App, installed: &Installed) -> Result {
     Ok(())
 }
 
-/// Quita las órdenes de una app.
+/// Removes the commands of an app.
 pub fn withdraw(app: &App) -> Result {
     let folder = folder();
     if app.library.is_some() {

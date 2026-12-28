@@ -1,11 +1,10 @@
-//! Prueba del registro. Solo en mi-os: en Windows termina sin tocar el suyo. Sin argumentos,
-//! escribe lo que está guardado en `xtask/src/registro.txt`, que es lo que respondía Windows.
-//! Solo usa la clave `ROOT`, y la borra al acabar: quien hace las pruebas es otro proceso,
-//! para poder borrarla aunque falle.
+//! Registry test. Only on mi-os: on Windows it ends without touching its registry. With no
+//! arguments, it prints what is stored in `xtask/src/registro.txt`, which is what Windows answered.
+//! It only uses the `ROOT` key, and deletes it at the end: another process runs the tests, so that
+//! it can delete it even if it fails.
 //!
-//! Con `reinicio` comprueba en tres arranques que el registro se conserva y que una
-//! escritura cortada no lo estropea. Con `corte` escribe sin parar hasta que
-//! `cargo xtask test` corta la corriente.
+//! With `reboot` it checks in three boots that the registry is preserved and that a cut write does
+//! not spoil it. With `cut` it writes nonstop until `cargo xtask test` cuts the power.
 
 use std::collections::HashSet;
 use std::process::{Command, ExitCode};
@@ -198,17 +197,17 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Un texto con su nulo, como se guarda.
+/// A text with its null, as it is saved.
 fn stored(text: &str) -> Vec<u8> {
     wide(text).into_iter().flat_map(u16::to_le_bytes).collect()
 }
 
-// Las funciones con las que se escriben las pruebas. Los punteros que dan siempre son
-// válidos durante la llamada, y los tamaños son los de sus búferes.
+// The functions the tests are written with. The pointers they give are always valid during the
+// call, and the sizes are those of their buffers.
 
 fn create(key: u64, path: &str, options: u32, access: u32) -> (u32, u64, u32) {
     let (mut result, mut disposition) = (0, 0);
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     let code = unsafe {
         let path = wide(path);
         let (result, disposition) = (&mut result, &mut disposition);
@@ -230,7 +229,7 @@ fn create(key: u64, path: &str, options: u32, access: u32) -> (u32, u64, u32) {
 
 fn open(key: u64, path: &str, access: u32) -> (u32, u64) {
     let mut result = 7;
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     let code = unsafe { RegOpenKeyExW(key, wide(path).as_ptr(), 0, access, &mut result) };
     (code, result)
 }
@@ -241,14 +240,14 @@ fn close(key: u64) -> u32 {
 }
 
 fn set(key: u64, name: &str, kind: u32, data: &[u8]) -> u32 {
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     unsafe {
         let size = data.len() as u32;
         RegSetValueExW(key, wide(name).as_ptr(), 0, kind, data.as_ptr(), size)
     }
 }
 
-/// Código, tipo, tamaño y datos. Sin sitio para ellos, solo pide el tamaño.
+/// Code, type, size and data. With no room for them, it only asks for the size.
 type Read = (u32, u32, u32, Vec<u8>);
 
 fn read(room: Option<u32>, ask: impl Fn(*mut u32, *mut u8, *mut u32) -> u32) -> Read {
@@ -264,7 +263,7 @@ fn read(room: Option<u32>, ask: impl Fn(*mut u32, *mut u8, *mut u32) -> u32) -> 
 fn query(key: u64, name: &str, room: Option<u32>) -> Read {
     let name = wide(name);
     read(room, |kind, data, size| unsafe {
-        // SAFETY: lo de arriba.
+        // SAFETY: the above.
         RegQueryValueExW(key, name.as_ptr(), null_mut(), kind, data, size)
     })
 }
@@ -272,7 +271,7 @@ fn query(key: u64, name: &str, room: Option<u32>) -> Read {
 fn query_narrow(key: u64, name: &str, room: Option<u32>) -> Read {
     let name = format!("{name}\0");
     read(room, |kind, data, size| unsafe {
-        // SAFETY: lo de arriba.
+        // SAFETY: the above.
         RegQueryValueExA(key, name.as_ptr(), null_mut(), kind, data, size)
     })
 }
@@ -280,7 +279,7 @@ fn query_narrow(key: u64, name: &str, room: Option<u32>) -> Read {
 fn get(key: u64, path: &str, name: &str, flags: u32, room: Option<u32>) -> Read {
     let (path, name) = (wide(path), wide(name));
     read(room, |kind, data, size| unsafe {
-        // SAFETY: lo de arriba.
+        // SAFETY: the above.
         RegGetValueW(key, path.as_ptr(), name.as_ptr(), flags, kind, data, size)
     })
 }
@@ -288,33 +287,33 @@ fn get(key: u64, path: &str, name: &str, flags: u32, room: Option<u32>) -> Read 
 fn get_narrow(key: u64, name: &str, flags: u32, room: Option<u32>) -> Read {
     let name = format!("{name}\0");
     read(room, |kind, data, size| unsafe {
-        // SAFETY: lo de arriba.
+        // SAFETY: the above.
         RegGetValueA(key, null(), name.as_ptr(), flags, kind, data, size)
     })
 }
 
 fn delete_tree(key: u64, path: &str) -> u32 {
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     unsafe { RegDeleteTreeW(key, wide(path).as_ptr()) }
 }
 
 fn delete_key(key: u64, path: &str) -> u32 {
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     unsafe { RegDeleteKeyW(key, wide(path).as_ptr()) }
 }
 
 fn delete_value(key: u64, name: &str) -> u32 {
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     unsafe { RegDeleteValueW(key, wide(name).as_ptr()) }
 }
 
-/// Los nombres de las claves de dentro, con el código que termina la lista.
+/// The names of the subkeys, with the code that ends the list.
 fn children(key: u64) -> (Vec<String>, u32) {
     let mut names = Vec::new();
     loop {
         let (mut name, mut size) = ([0; 300], 300);
         let nothing = null_mut();
-        // SAFETY: lo de arriba.
+        // SAFETY: the above.
         let code = unsafe {
             let (name, index) = (name.as_mut_ptr(), names.len() as u32);
             RegEnumKeyExW(
@@ -335,13 +334,13 @@ fn children(key: u64) -> (Vec<String>, u32) {
     }
 }
 
-/// Los valores, por orden alfabético: el que sigue Windows no está documentado.
+/// The values, in alphabetical order: the one Windows follows is not documented.
 fn values(key: u64) -> (Vec<(String, u32, u32)>, u32) {
     let mut found = Vec::new();
     loop {
         let (mut name, mut name_size) = ([0; 300], 300);
         let (mut kind, mut size) = (0, 0);
-        // SAFETY: lo de arriba.
+        // SAFETY: the above.
         let code = unsafe {
             RegEnumValueW(
                 key,
@@ -367,7 +366,7 @@ fn information(key: u64) -> (u32, [u32; 6]) {
     let mut found = [99; 6];
     let [children, child, class, values, value, data] = &mut found;
     let mut modified = 0;
-    // SAFETY: lo de arriba.
+    // SAFETY: the above.
     let code = unsafe {
         RegQueryInfoKeyW(
             key,
@@ -384,7 +383,7 @@ fn information(key: u64) -> (u32, [u32; 6]) {
             &mut modified,
         )
     };
-    // El más largo de los nombres, en Windows, no baja al borrar una clave.
+    // The longest of the names, on Windows, does not go down when a key is deleted.
     println!("  modificada: {}", modified != 0);
     (code, found)
 }
@@ -415,7 +414,7 @@ fn keys(root: u64) {
     println!("sin permisos: {:?}", open(root, "a", 0).0);
     println!("cerrada: {}", close(0x1234));
     println!("predefinida: {}", close(CURRENT_USER));
-    // La clave predefinida, con el signo extendido.
+    // The predefined key, sign-extended.
     let extended = CURRENT_USER as u32 as i32 as u64;
     let (code, key) = open(extended, "Software", READ);
     println!("con signo: {code} {}", close(key));
@@ -424,7 +423,7 @@ fn keys(root: u64) {
     println!("borrarla: {}", delete_key(root, &long(255)));
     println!("nombre de 300: {}", create(root, &long(300), 0, READ).0);
 
-    // SAFETY: los punteros son válidos, o nulos a propósito.
+    // SAFETY: the pointers are valid, or null on purpose.
     unsafe {
         let (path, mut key) = (wide("a"), 0);
         println!(
@@ -505,7 +504,7 @@ fn data(root: u64) {
     println!("no está: {:?}", query(key, "nada", None));
     println!("no está: {:?}", query(key, "nada", Some(64)));
 
-    // SAFETY: los punteros son válidos, o nulos a propósito.
+    // SAFETY: the pointers are valid, or null on purpose.
     unsafe {
         let name = wide("texto");
         let (name, nothing) = (name.as_ptr(), null_mut());
@@ -608,7 +607,7 @@ fn typed_values(root: u64) {
         println!("  {:x?}", get_narrow(key, "lista corta", LIST, room));
     }
     let mut buffer = [0xEE; 8];
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let code = unsafe {
         let (name, flags) = (wide("lista"), 0x2000_0000 | LIST);
         RegGetValueW(
@@ -638,7 +637,7 @@ fn lists(root: u64) {
         let (mut name, mut size) = ([0x2E_u16; 6], room);
         let (mut narrow, mut narrow_size) = ([0x2E_u8; 6], room);
         let nothing = null_mut();
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let codes = unsafe {
             let (name, narrow) = (name.as_mut_ptr(), narrow.as_mut_ptr());
             let (none, never) = (null_mut(), null_mut());
@@ -664,7 +663,7 @@ fn lists(root: u64) {
     for (room, data_room) in [(5, 64), (5, 0), (6, 10), (6, 4)] {
         let (mut name, mut size, mut kind) = ([0_u16; 6], room, 99);
         let (mut data, mut data_size) = ([0_u8; 64], data_room);
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let code = unsafe {
             let (name, data) = (name.as_mut_ptr(), data.as_mut_ptr());
             let (size, kind, data_size) = (&mut size, &mut kind, &mut data_size);
@@ -677,7 +676,7 @@ fn lists(root: u64) {
     }
     let (mut name, mut size, mut data) = ([0; 6], 6, [0; 5]);
     let (mut kind, mut data_size) = (0, 5);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let code = unsafe {
         let (name, data) = (name.as_mut_ptr(), data.as_mut_ptr());
         RegEnumValueA(
@@ -695,7 +694,7 @@ fn lists(root: u64) {
     for room in [3, 6] {
         let (mut class, mut size) = ([0; 8], room);
         let none = null_mut();
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let code = unsafe {
             let class = class.as_mut_ptr();
             RegQueryInfoKeyW(
@@ -721,7 +720,7 @@ fn lists(root: u64) {
     close(key);
 }
 
-/// Qué deja hacer una clave según los permisos con los que se abre.
+/// What a key allows depending on the permissions it is opened with.
 fn access(root: u64) {
     println!("-- permisos");
     const GENERIC_READ: u32 = 0x8000_0000;
@@ -738,7 +737,7 @@ fn access(root: u64) {
             delete_value(key, "nada"),
             create(key, "zeta", 0, READ).0,
         );
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let codes = unsafe {
             let (name, path) = (wide("valor"), wide("zeta"));
             let (name, path, data) = (name.as_ptr(), path.as_ptr(), text.as_ptr());
@@ -761,7 +760,7 @@ fn deletion(root: u64) {
         delete_key(root, "no"),
         delete_tree(root, "no")
     );
-    // SAFETY: los punteros son válidos, o nulos a propósito.
+    // SAFETY: the pointers are valid, or null on purpose.
     unsafe {
         println!("sin ruta: {}", RegDeleteKeyW(root, null()));
         let path = wide("a\\b\\c");
@@ -784,7 +783,7 @@ fn deletion(root: u64) {
         delete_value(other, "x"),
         delete_tree(other, ""),
     );
-    // Otra con el mismo nombre no es la misma.
+    // Another one with the same name is not the same one.
     let (_, new, disposition) = create(root, "a\\b", 0, ALL_ACCESS);
     println!(
         "de nuevo: {disposition} {} {}",
@@ -815,10 +814,10 @@ fn deletion(root: u64) {
     close(key);
 }
 
-/// Fecha del último cambio de una clave.
+/// Date of the last change of a key.
 fn modified(key: u64) -> i64 {
     let (mut time, no) = (0, null_mut());
-    // SAFETY: el puntero es válido durante la llamada, y los demás no interesan.
+    // SAFETY: the pointer is valid during the call, and the others are of no interest.
     unsafe {
         let skipped = null_mut();
         RegQueryInfoKeyW(key, skipped, no, no, no, no, no, no, no, no, no, &mut time)
@@ -826,7 +825,7 @@ fn modified(key: u64) -> i64 {
     time
 }
 
-/// Escribir lo que ya hay no cambia la fecha de la clave.
+/// Writing what is already there does not change the date of the key.
 fn rewritten(root: u64) {
     println!("-- lo mismo otra vez");
     let (_, key, _) = create(root, "fecha", 0, ALL_ACCESS);
@@ -852,7 +851,7 @@ fn renaming(root: u64) {
     close(create(key, "dos", 0, READ).1);
     let (_, one) = open(key, "uno", ALL_ACCESS);
     set(one, "y", SZ, &stored("uno"));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     let rename = |key, path: &str, name: &str| unsafe {
         RegRenameKey(key, wide(path).as_ptr(), wide(name).as_ptr())
     };
@@ -882,7 +881,7 @@ fn renaming(root: u64) {
     ] {
         println!("{path:?} a {name:?}: {}", rename(key, path, name));
     }
-    // SAFETY: es como dice Windows que se renombra la propia clave.
+    // SAFETY: this is how Windows says the key itself is renamed.
     let own = unsafe { RegRenameKey(one, null(), wide("cinco").as_ptr()) };
     println!("ella misma: {own} {:?} {:?}", children(key), children(one));
     println!("larga: {}", rename(key, "dos", &"n".repeat(300)));
@@ -937,7 +936,7 @@ fn notifications(root: u64) {
     delete_tree(writer, "hija");
     close(create(writer, "hija", 0, READ).1);
     watch("con lo de dentro", true, VALUES, LONG, &inside);
-    let other = || run_self("escribir");
+    let other = || run_self("write");
     watch("otro proceso", false, VALUES, LONG, &other);
     let nothing = &|| 0;
     watch("filtro desconocido", false, 0x100, 0, nothing);
@@ -962,7 +961,7 @@ fn notifications(root: u64) {
             WaitForSingleObject(event, LONG)
         );
         CloseHandle(event);
-        // Sin suceso, la función no vuelve hasta que otro hilo cambia algo.
+        // Without an event, the function does not return until another thread changes something.
         let (_, key) = open(root, "avisos", READ);
         let other = thread::spawn(move || {
             thread::sleep(Duration::from_millis(100));
@@ -982,7 +981,7 @@ fn notifications(root: u64) {
     close(writer);
 }
 
-/// Ejecuta este programa en otro proceso y devuelve con qué código termina.
+/// Runs this program in another process and returns the code it ends with.
 fn run_self(argument: &str) -> u32 {
     let program = env::current_exe().expect("la ruta del programa");
     let status = Command::new(program).arg(argument).status();
@@ -992,17 +991,14 @@ fn run_self(argument: &str) -> u32 {
 fn processes(root: u64) {
     println!("-- otro proceso");
     set(root, "para otro", SZ, &stored("¿lo ves?"));
-    println!("lee: {}", run_self("leer"));
+    println!("lee: {}", run_self("read"));
     println!("lo que ha escrito: {:x?}", query(root, "de otro", Some(64)));
     println!("lo que ha borrado: {}", query(root, "para otro", None).0);
-    // Varios a la vez: no se debe perder nada.
+    // Several at once: nothing must be lost.
     let program = env::current_exe().expect("la ruta del programa");
     let writers = ["1", "2", "3"].map(|number| {
         let mut command = Command::new(&program);
-        command
-            .args(["muchos", number])
-            .spawn()
-            .expect("no arranca")
+        command.args(["many", number]).spawn().expect("no arranca")
     });
     for mut writer in writers {
         println!("escritor: {:?}", writer.wait().expect("no termina").code());
@@ -1012,28 +1008,28 @@ fn processes(root: u64) {
     close(key);
 }
 
-/// Lo que hacen los procesos que lanza la prueba, que solo tienen lo que hay guardado.
+/// What the processes launched by the test do, which only have what is saved.
 fn child(argument: &str) -> u32 {
     let (code, root) = open(CURRENT_USER, ROOT, ALL_ACCESS);
     if code != 0 {
         return code;
     }
     match argument {
-        "contar" => {
+        "count" => {
             println!("en el disco: {}", values(root).0.len());
             0
         }
-        "leer" => {
+        "read" => {
             println!("  desde el otro: {:x?}", query(root, "para otro", Some(64)));
             delete_value(root, "para otro");
             set(root, "de otro", DWORD, &[1, 2, 3, 4])
         }
-        "escribir" => {
+        "write" => {
             let (_, key) = open(root, "avisos", WRITE);
             set(key, "de otro", DWORD, &[1, 2, 3, 4])
         }
         number => {
-            if let Some(number) = number.strip_prefix("tanda ") {
+            if let Some(number) = number.strip_prefix("round ") {
                 return round(root, number.parse().expect("un número"));
             }
             let (_, key, _) = create(root, "muchos", 0, WRITE);
@@ -1046,22 +1042,22 @@ fn child(argument: &str) -> u32 {
 const ROUNDS: usize = 24;
 const PER_ROUND: usize = 120;
 
-/// Otro proceso escribe muchos cambios seguidos y después este escribe uno: tiene que
-/// ponerse al día con todos, y se leen del disco en trozos. En cada tanda los trozos
-/// acaban en otro punto de los cambios.
+/// Another process writes many changes in a row and then this one writes one: it has to catch up
+/// with all of them, and they are read from disk in chunks. In each round the chunks end at a
+/// different point of the changes.
 fn rounds() -> u32 {
     delete_tree(CURRENT_USER, ROOT);
     let (_, root, _) = create(CURRENT_USER, ROOT, 0, ALL_ACCESS);
     for round in 0..ROUNDS {
-        let code = run_self(&format!("tanda {round}"));
+        let code = run_self(&format!("round {round}"));
         let own = set(root, &format!("propio {round}"), DWORD, &[0; 4]);
         if (code, own) != (0, 0) {
             println!("tanda {round}: {code} {own}");
         }
     }
     println!("en memoria: {}", values(root).0.len());
-    // Este lo lee todo del disco.
-    run_self("contar");
+    // This one reads it all from disk.
+    run_self("count");
     close(root);
     delete_tree(CURRENT_USER, ROOT)
 }
@@ -1073,9 +1069,9 @@ fn round(root: u64, number: usize) -> u32 {
 }
 
 fn compared() -> ExitCode {
-    // Restos de una ejecución interrumpida.
+    // Leftovers of an interrupted run.
     delete_tree(CURRENT_USER, ROOT);
-    let code = run_self("pruebas");
+    let code = run_self("tests");
     println!("limpieza: {}", delete_tree(CURRENT_USER, ROOT));
     println!("queda algo: {}", open(CURRENT_USER, ROOT, READ).0 == 0);
     ExitCode::from(code as u8)
@@ -1097,7 +1093,7 @@ fn tests() {
     println!("cerrar: {}", close(root));
 }
 
-// --- Lo propio de mi-os ---
+// --- Specific to mi-os ---
 
 const FILES: [&str; 2] = [
     r"C:\Windows\System32\config\registro.0",
@@ -1106,7 +1102,7 @@ const FILES: [&str; 2] = [
 const REBOOT: u32 = 2;
 const POWER_OFF: u32 = 8;
 
-/// El archivo que hay. Tiene que haber exactamente uno.
+/// The file there is. There must be exactly one.
 fn current_file() -> &'static str {
     let mut present = FILES
         .into_iter()
@@ -1116,23 +1112,23 @@ fn current_file() -> &'static str {
     file
 }
 
-/// Dónde termina lo último que se ha escrito.
+/// Where the last thing written ends.
 fn written(data: &[u8]) -> usize {
     data.iter().rposition(|&b| b != 0).map_or(0, |at| at + 1)
 }
 
 fn leave(flags: u32) {
-    // SAFETY: no recibe punteros. Si sale bien, no vuelve.
+    // SAFETY: it takes no pointers. If it goes well, it does not return.
     unsafe { ExitWindowsEx(flags, 0) };
     println!("sigue encendido: {}", io::Error::last_os_error());
 }
 
 const AUTHORS: &str = r"Software\mi-os-autoria";
-/// Otro programa, para que haya dos: una copia de este.
+/// Another program, so that there are two: a copy of this one.
 const OTHER: &str = r"C:\Pruebas\otro.exe";
 
-/// Enseña lo que dice la orden `autoria`, sin las fechas, que cambian cada vez, y lo
-/// devuelve.
+/// Shows what the command `autoria` says, without the dates, which change every time, and returns
+/// it.
 fn show_authors(arguments: &[&str]) -> Vec<String> {
     let output = Command::new("autoria").args(arguments).output();
     let output = output.expect("no hay autoria");
@@ -1145,7 +1141,7 @@ fn show_authors(arguments: &[&str]) -> Vec<String> {
             .find(|label| line.trim_start().starts_with(label));
         let rest = label.and_then(|label| line.trim_start().strip_prefix(label));
         let line = match (label, rest.map(str::trim_start)) {
-            // «27/12/2026  14:03», y dos espacios.
+            // "27/12/2026  14:03", and two spaces.
             (Some(label), Some(rest)) if rest.as_bytes().get(2) == Some(&b'/') => {
                 format!("{label} <{}> {}", &rest[6..10], &rest[19..])
             }
@@ -1158,7 +1154,7 @@ fn show_authors(arguments: &[&str]) -> Vec<String> {
     lines
 }
 
-/// Los programas que crearon y cambiaron lo que hizo `authors`.
+/// The programs that created and changed what `authors` did.
 fn right_authors() -> bool {
     let lines = show_authors(&["HKCU/Software/mi-os-autoria", "/s"]);
     let programs = |name: &str| {
@@ -1195,7 +1191,7 @@ fn right_authors() -> bool {
     })
 }
 
-/// Un registro de antes de que se apuntara de quién es cada cosa.
+/// A registry from before it was recorded whose each thing is.
 fn old_store() -> io::Result<()> {
     fn text(target: &mut Vec<u8>, text: &str) {
         let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -1209,7 +1205,7 @@ fn old_store() -> io::Result<()> {
     };
     const SOFTWARE: u64 = 5;
     const NEW: u64 = 16;
-    /// El 1 de julio de 2024.
+    /// July 1, 2024.
     const DATE: u64 = 133_642_656_000_000_000;
     let mut body = vec![2];
     body.extend([NEW, SOFTWARE].map(u64::to_le_bytes).concat());
@@ -1235,12 +1231,12 @@ fn old_store() -> io::Result<()> {
     file.resize(64 << 10, 0);
     fs::create_dir_all(r"C:\Windows\System32\config")?;
     fs::write(FILES[0], file)?;
-    println!("registro antiguo: {}", run_self("antiguo"));
-    // Este proceso no lo ha llegado a leer.
+    println!("registro antiguo: {}", run_self("old"));
+    // This process has not got to read it.
     fs::remove_file(current_file())
 }
 
-/// El proceso que lo lee y lo cambia.
+/// The process that reads it and changes it.
 fn upgrade() -> u32 {
     let version = || fs::read(current_file()).map(|data| data[15] as char).ok();
     show_authors(&["HKCU/Software/Antigua"]);
@@ -1252,7 +1248,7 @@ fn upgrade() -> u32 {
     code
 }
 
-/// Claves y valores de dos programas.
+/// Keys and values of two programs.
 fn authors() -> io::Result<()> {
     let (_, key, _) = create(CURRENT_USER, AUTHORS, 0, ALL_ACCESS);
     for name in ["intacto", "cambiado", "reescrito", ""] {
@@ -1263,7 +1259,7 @@ fn authors() -> io::Result<()> {
     close(old);
     close(key);
     fs::copy(env::current_exe()?, OTHER)?;
-    let status = Command::new(OTHER).arg("otro autor").status()?;
+    let status = Command::new(OTHER).arg("other author").status()?;
     println!("otro autor: {:?}", status.code());
     println!("autores al escribir: {}", right_authors());
     show_authors(&["HKCU/Software/mi-os-autoria", "/v", "cambiado"]);
@@ -1280,14 +1276,14 @@ fn other_author() -> u32 {
     set(key, "reescrito", SZ, &stored("hola"));
     set(key, "cambiado", SZ, &stored("adiós"));
     close(create(key, "suya", 0, READ).1);
-    // Al cambiar de nombre se conserva quién creó la clave y lo que tiene dentro.
-    // SAFETY: los textos acaban en nulo.
+    // Renaming preserves who created the key and what it has inside. SAFETY: the texts end in a
+    // null.
     let code = unsafe { RegRenameKey(key, wide("vieja").as_ptr(), wide("nueva").as_ptr()) };
     close(key);
     code
 }
 
-/// Las claves de los demás sitios, que en Windows no se tocan.
+/// The keys of the other places, which are not touched on Windows.
 fn other_roots() {
     println!(
         "vacías: {:?} {:?}",
@@ -1343,7 +1339,7 @@ fn other_roots() {
     views();
 }
 
-/// La vista de 32 bits. En Windows, para crear claves ahí hay que ser administrador.
+/// The 32-bit view. On Windows, creating keys there requires being an administrator.
 fn views() {
     const VIEW_64: u32 = 0x100;
     const VIEW_32: u32 = 0x200;
@@ -1375,7 +1371,7 @@ fn views() {
             "{path} {view:#x}"
         );
     }
-    // Desde una clave de la otra vista, y desde una de esta.
+    // From a key of the other view, and from one of this view.
     let (_, key, _) = create(LOCAL_MACHINE, r"Software\Vistas", 0, ALL_ACCESS);
     assert_eq!([0, VIEW_32].map(|view| exists(key, "dentro", view)), [2, 0]);
     close(key);
@@ -1385,15 +1381,15 @@ fn views() {
         [0, 0]
     );
     close(key);
-    // El valor, con los indicadores de `RegGetValue`, y borrarla.
+    // The value, with the flags of `RegGetValue`, and deleting it.
     let read = |view: u32| get(LOCAL_MACHINE, normal, "x", 2 | view << 8, None).0;
     assert_eq!([0, VIEW_64, VIEW_32].map(read), [2, 2, 0]);
     let path = wide(normal);
-    // SAFETY: el texto acaba en nulo y vive hasta el final.
+    // SAFETY: the text ends in a null and lives until the end.
     let delete = |view| unsafe { RegDeleteKeyExW(LOCAL_MACHINE, path.as_ptr(), view, 0) };
     assert_eq!([VIEW_64, VIEW_32].map(delete), [2, 0]);
     assert_eq!(exists(LOCAL_MACHINE, apart, 0), 2);
-    // Lo del usuario es lo mismo en las dos.
+    // What belongs to the user is the same in both.
     let (_, key, _) = create(CURRENT_USER, r"Software\Vistas", 0, ALL_ACCESS | VIEW_32);
     close(key);
     assert_eq!(exists(CURRENT_USER, r"Software\Vistas", VIEW_64), 0);
@@ -1407,13 +1403,13 @@ fn views() {
     println!("vistas: bien");
 }
 
-/// Termina a la fuerza a otros procesos mientras escriben. Lo que hubieran escrito tiene
-/// que estar, sin huecos, y el registro no se puede quedar tomado.
+/// Forcibly terminates other processes while they write. What they had written must be there,
+/// without gaps, and the registry cannot be left locked.
 fn killed_writers(root: u64) -> io::Result<()> {
     let program = env::current_exe()?;
     for number in 0..8_u64 {
         let mut writer = Command::new(&program)
-            .args(["muchos", &number.to_string()])
+            .args(["many", &number.to_string()])
             .spawn()?;
         thread::sleep(Duration::from_millis(40 + 13 * number));
         writer.kill()?;
@@ -1442,7 +1438,7 @@ fn reboot_test() -> io::Result<()> {
         other_roots();
         authors()?;
         let (_, root, _) = create(CURRENT_USER, ROOT, 0, ALL_ACCESS);
-        // Bastante para que haya que cambiar de archivo varias veces.
+        // Enough to make it change file several times.
         let (mut files, start) = (HashSet::new(), Instant::now());
         for number in 0..400_u32 {
             let data = vec![number as u8; 1000];
@@ -1481,7 +1477,7 @@ fn reboot_test() -> io::Result<()> {
             (code, size) == (0, 1000)
         });
         println!("está todo: {whole} {:?}", query(root, "último", None));
-        // Han pasado por varias copias del registro.
+        // They have gone through several copies of the registry.
         println!("autores tras reiniciar: {}", right_authors());
         delete_tree(CURRENT_USER, AUTHORS);
         println!(
@@ -1490,7 +1486,7 @@ fn reboot_test() -> io::Result<()> {
         );
 
         set(root, "segundo", DWORD, &[2, 0, 0, 0]);
-        // Como si se fuera la luz al escribir lo siguiente: falta el final.
+        // As if the power went out while writing the next thing: the end is missing.
         let (file, before) = (current_file(), fs::read(current_file())?);
         set(root, "cortado", SZ, &stored("esto no llega al disco"));
         let mut data = fs::read(file)?;
@@ -1498,11 +1494,11 @@ fn reboot_test() -> io::Result<()> {
         println!("ha crecido: {}", end > written(&before));
         data[end - 8..end].fill(0);
         fs::write(file, &data)?;
-        // Y como si se fuera al cambiar de archivo: el nuevo está a medias.
+        // And as if it went out while changing file: the new one is half done.
         let other = FILES[(file == FILES[0]) as usize];
         data[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
         fs::write(other, &data[..written(&before) / 2])?;
-        println!("otro proceso: {}", run_self("tras el corte"));
+        println!("otro proceso: {}", run_self("after the cut"));
         leave(REBOOT);
     } else {
         println!("tercera vez: {:?}", query(root, "tras el corte", None));
@@ -1519,7 +1515,7 @@ fn reboot_test() -> io::Result<()> {
     Ok(())
 }
 
-/// Un proceso nuevo, que no tiene en memoria lo que se ha estropeado en el disco.
+/// A new process, which does not have in memory what has been damaged on disk.
 fn after_cut() -> u32 {
     let (_, root) = open(CURRENT_USER, ROOT, ALL_ACCESS);
     println!("  segundo: {:x?}", query(root, "segundo", Some(4)));
@@ -1528,21 +1524,21 @@ fn after_cut() -> u32 {
     set(root, "tras el corte", SZ, &stored("se puede seguir"))
 }
 
-/// Lo que contiene la versión `number` del valor de `power_cuts`.
+/// What version `number` of the value of `power_cuts` contains.
 fn version(number: u64) -> Vec<u8> {
     let mut data = number.to_le_bytes().to_vec();
     data.extend((0..3000 + number * 7 % 1000).map(|at| (at * 31 + number) as u8));
     data
 }
 
-/// Un valor de cualquier tamaño. `None` si no existe.
+/// A value of any size. `None` if it does not exist.
 fn whole_value(key: u64, name: &str) -> Option<Vec<u8>> {
     let (code, _, mut size, _) = query(key, name, None);
     if code != 0 {
         return None;
     }
     let (name, mut data) = (wide(name), vec![0; size as usize]);
-    // SAFETY: los punteros son válidos durante la llamada, y el tamaño es el del búfer.
+    // SAFETY: the pointers are valid during the call, and the size is that of the buffer.
     let code = unsafe {
         let (name, data, nothing) = (name.as_ptr(), data.as_mut_ptr(), null_mut());
         RegQueryValueExW(key, name, nothing, null_mut(), data, &mut size)
@@ -1551,8 +1547,8 @@ fn whole_value(key: u64, name: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
-/// Cambia un valor sin parar, y el archivo del registro cada pocas veces. Al volver a
-/// encender, el valor tiene que estar entero y no ser anterior al último asegurado.
+/// Changes a value without stopping, and the registry file every few times. On powering back on,
+/// the value has to be whole and not older than the last one secured.
 fn power_cuts() -> ! {
     let (code, root, _) = create(CURRENT_USER, ROOT, 0, ALL_ACCESS);
     assert_eq!(code, 0);
@@ -1578,8 +1574,8 @@ fn power_cuts() -> ! {
 
 const EDITED: &str = r"Software\mi-os-regedit";
 
-/// Prepara unas claves, abre con ellas el editor del registro y, cuando se cierra, enseña lo
-/// que ha hecho. Lo que se pulsa lo dice `xtask`.
+/// Prepares some keys, opens the registry editor with them and, when it is closed, shows what it
+/// has done. What is pressed is decided by `xtask`.
 fn editor() -> io::Result<()> {
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -1616,7 +1612,7 @@ fn editor() -> io::Result<()> {
     set(key, "LastKey", SZ, &stored(&last));
     close(key);
     let mut editor = Command::new(EDITOR).spawn()?;
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     while unsafe { FindWindowW(wide("RegEdit_RegEdit").as_ptr(), null()) } == 0 {
         if let Some(status) = editor.try_wait()? {
             println!("el editor se ha cerrado: {status}");
@@ -1633,16 +1629,16 @@ fn editor() -> io::Result<()> {
         Ok(())
     };
     run(&["/s", "/e", FILE, &last])?;
-    // Está en UTF-16.
+    // It is in UTF-16.
     let units: Vec<u16> = fs::read(FILE)?
         .chunks(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
     print!("{}", String::from_utf16_lossy(&units[1..]));
     show_authors(&[&last, "/s"]);
-    // Se borra y se vuelve a poner con el archivo.
+    // It is deleted and put back with the file.
     let (_, key) = open(CURRENT_USER, "Software", ALL_ACCESS);
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let deleted = unsafe { RegDeleteTreeW(key, wide("mi-os-regedit").as_ptr()) };
     println!("borrada: {deleted}");
     run(&["/s", FILE])?;
@@ -1650,15 +1646,15 @@ fn editor() -> io::Result<()> {
     let all = children(edited);
     println!("de vuelta: {all:?} {:?}", values(edited));
     close(edited);
-    // Y otra vez, abriendo el archivo como un explorador: ahora pregunta.
-    // SAFETY: los textos acaban en nulo.
+    // And again, opening the file as an explorer does: now it asks. SAFETY: the texts end in a
+    // null.
     let opened = unsafe {
         RegDeleteTreeW(key, wide("mi-os-regedit").as_ptr());
         ShellExecuteW(0, null(), wide(FILE).as_ptr(), null(), null(), 1)
     };
     println!("abierto: {}", opened > 32);
     let title = wide("Editor del Registro");
-    // SAFETY: el título acaba en nulo.
+    // SAFETY: the title ends in a null.
     let is_asking = || unsafe { FindWindowW(null(), title.as_ptr()) } != 0;
     let start = Instant::now();
     while !is_asking() && start.elapsed() < Duration::from_secs(10) {
@@ -1667,7 +1663,7 @@ fn editor() -> io::Result<()> {
     thread::sleep(Duration::from_millis(300));
     println!("pregunta: {}", is_asking());
     let mut found = Vec::new();
-    // Van apareciendo una a una.
+    // They appear one by one.
     while found.len() < all.0.len() && start.elapsed() < Duration::from_secs(20) {
         let (_, edited) = open(key, "mi-os-regedit", READ);
         found = children(edited).0;
@@ -1680,7 +1676,7 @@ fn editor() -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
-    // Antes de nada: el registro de Windows no se toca, ni para leerlo.
+    // Before anything else: the Windows registry is not touched, not even to read it.
     if !is_mios() {
         eprintln!("Esta prueba solo se puede hacer en mi-os.");
         return ExitCode::from(2);
@@ -1689,33 +1685,33 @@ fn main() -> ExitCode {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let code = match arguments[..] {
         [] => return compared(),
-        ["pruebas"] => {
+        ["tests"] => {
             tests();
             0
         }
-        ["tandas"] => rounds(),
-        // Cambia archivos del sistema y apaga.
-        ["reinicio"] => {
+        ["rounds"] => rounds(),
+        // Changes system files and shuts down.
+        ["reboot"] => {
             reboot_test().expect("no se puede usar el disco");
             0
         }
-        ["corte"] => power_cuts(),
-        ["tras el corte"] => after_cut(),
-        ["antiguo"] => upgrade(),
-        ["otro autor"] => other_author(),
+        ["cut"] => power_cuts(),
+        ["after the cut"] => after_cut(),
+        ["old"] => upgrade(),
+        ["other author"] => other_author(),
         ["regedit"] => {
             editor().expect("no se puede probar el editor");
             0
         }
-        ["leer" | "escribir" | "contar"] => child(arguments[0]),
-        ["muchos", number] => child(number),
-        [number] if number.starts_with("tanda ") => child(number),
+        ["read" | "write" | "count"] => child(arguments[0]),
+        ["many", number] => child(number),
+        [number] if number.starts_with("round ") => child(number),
         _ => 2,
     };
     ExitCode::from(code as u8)
 }
 
-/// Mira un archivo que Windows no tiene, y no el registro.
+/// Looks at a file that Windows does not have, and not at the registry.
 fn is_mios() -> bool {
     cfg!(windows) && fs::exists(r"C:\Windows\System32\zonas.txt").unwrap_or(false)
 }

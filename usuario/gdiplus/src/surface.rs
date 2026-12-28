@@ -1,8 +1,8 @@
-//! Las formas de guardar un píxel, y cómo se mezcla un color con el que ya había.
+//! The ways of storing a pixel, and how a color is blended with the one already there.
 //!
-//! Aquí un color es siempre `0xAARRGGBB`, sin multiplicar por su opacidad.
+//! Here a color is always `0xAARRGGBB`, not multiplied by its opacity.
 
-/// `PixelFormat`: en el segundo byte, los bits de cada píxel.
+/// `PixelFormat`: in the second byte, the bits of each pixel.
 pub const BIT_1: i32 = 0x3_0101;
 pub const BIT_4: i32 = 0x3_0402;
 pub const BIT_8: i32 = 0x3_0803;
@@ -12,7 +12,7 @@ pub const ARGB_1555: i32 = 0x6_1007;
 pub const RGB_24: i32 = 0x2_1808;
 pub const RGB_32: i32 = 0x2_2009;
 pub const ARGB: i32 = 0x26_200A;
-/// Con los colores ya multiplicados por la opacidad.
+/// With the colors already multiplied by the opacity.
 pub const PREMULTIPLIED: i32 = 0xE_200B;
 
 const FORMATS: [i32; 10] = [
@@ -47,7 +47,7 @@ pub const fn has_alpha(format: i32) -> bool {
     format & HAS_ALPHA != 0
 }
 
-/// Bytes de una fila, que acaba en un múltiplo de cuatro.
+/// Bytes of a row, which ends at a multiple of four.
 pub const fn stride(width: i32, format: i32) -> i32 {
     ((width as i64 * bits(format) as i64 + 31) / 32 * 4) as i32
 }
@@ -85,13 +85,13 @@ pub fn divide(color: u32) -> u32 {
     }
 }
 
-/// Un valor de pocos bits, de 0 a 255.
+/// A value of a few bits, from 0 to 255.
 fn widen(value: u32, bits: u32) -> u32 {
     let value = value & ((1 << bits) - 1);
     value << (8 - bits) | value >> (2 * bits - 8)
 }
 
-/// El color de un píxel. `row` es el principio de su fila.
+/// The color of a pixel. `row` is the start of its row.
 pub unsafe fn read(format: i32, palette: &[u32], row: *const u8, x: usize) -> u32 {
     let entry = |index: u8| palette.get(index as usize).copied().unwrap_or(OPAQUE);
     unsafe {
@@ -124,7 +124,7 @@ pub unsafe fn read(format: i32, palette: &[u32], row: *const u8, x: usize) -> u3
     }
 }
 
-/// Cambia un píxel. En los que tienen paleta, pone el color de ella que más se parece.
+/// Changes a pixel. In those that have a palette, it sets the color in it that is most similar.
 pub unsafe fn write(format: i32, palette: &[u32], row: *mut u8, x: usize, color: u32) {
     let nearest = || {
         let away = |entry: &u32| {
@@ -163,10 +163,10 @@ pub unsafe fn write(format: i32, palette: &[u32], row: *mut u8, x: usize, color:
     }
 }
 
-/// `CompositingModeSourceCopy`: lo nuevo sustituye a lo que había, también si es transparente.
+/// `CompositingModeSourceCopy`: the new replaces what was there, even if it is transparent.
 pub const COPY: i32 = 1;
 
-/// El color que queda al poner `new` sobre `old`, tapando de 0 a 255.
+/// The color that results from putting `new` over `old`, covering from 0 to 255.
 fn mix(old: u32, new: u32, covered: u32, mode: i32) -> u32 {
     let (weight, rest) = match mode {
         COPY => (part(new >> 24, covered), 255 - covered),
@@ -187,9 +187,9 @@ fn mix(old: u32, new: u32, covered: u32, mode: i32) -> u32 {
     alpha << 24 | channel(16) | channel(8) | channel(0)
 }
 
-/// Un trozo de memoria donde se dibuja.
+/// A piece of memory that is drawn on.
 pub struct Surface {
-    /// El píxel de la esquina `(left, top)`.
+    /// The pixel at the corner `(left, top)`.
     pub data: *mut u8,
     pub stride: isize,
     pub format: i32,
@@ -198,8 +198,8 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// Pinta los píxeles de una fila a partir de `x`, cada uno con su color y lo que se tapa.
-    /// Quien llama ha comprobado que caben.
+    /// Paints the pixels of a row from `x` on, each one with its color and how much is covered. The
+    /// caller has checked that they fit.
     pub unsafe fn paint(
         &self,
         x: i32,
@@ -229,7 +229,7 @@ impl Surface {
     }
 }
 
-/// Un color encima de otro que no es transparente.
+/// A color on top of another that is not transparent.
 pub fn over(below: u32, color: u32) -> u32 {
     mix(below, color, 255, 0)
 }

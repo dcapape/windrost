@@ -193,7 +193,7 @@ There are 108, with the exact version pinned in `Cargo.lock`.
 
 ## Apps the manager installs
 
-They do not ship inside mi-os. `gestor instalar` downloads the latest version from the official repository, and `gestor novedades` and `gestor actualizar` keep them up to date.
+They do not ship inside mi-os. `gestor install` downloads the latest version from the official repository, and `gestor outdated` and `gestor update` keep them up to date.
 
 | Name | License | Purpose |
 |---|---|---|

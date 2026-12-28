@@ -1,5 +1,5 @@
-//! Los contextos de dispositivo (`ID2D1DeviceContext`): dibujan en la imagen que se les diga,
-//! en listas que se repiten, y ponen unas imágenes sobre otras de muchas maneras.
+//! Device contexts (`ID2D1DeviceContext`): they draw on the image they are told, in lists that are
+//! repeated, and put some images over others in many ways.
 
 use crate::com::*;
 use crate::paint::{BGRA, PREMULTIPLIED, Page};
@@ -34,7 +34,7 @@ struct Mapped {
     bits: *const u8,
 }
 
-/// Un contexto suelto, con una imagen donde dibuja y otra desde la que se lee.
+/// A standalone context, with an image where it draws and another one to read from.
 pub struct Board {
     pub context: Object,
     pub target: Object,
@@ -43,7 +43,7 @@ pub struct Board {
 }
 
 impl Board {
-    /// El dispositivo sale de un sitio corriente, que en Windows también lo tiene.
+    /// The device comes from an ordinary target, which on Windows has one too.
     pub fn new(factory: Object, width: u32, height: u32) -> Self {
         unsafe {
             let page = Page::new(factory, PREMULTIPLIED, 0);
@@ -71,7 +71,7 @@ impl Board {
         }
     }
 
-    /// Una imagen con esos píxeles, ya multiplicados por su opacidad.
+    /// An image with those pixels, already multiplied by their opacity.
     pub fn bitmap(&self, width: u32, height: u32, pixels: &[u32]) -> Object {
         assert_eq!(pixels.len(), (width * height) as usize);
         unsafe {
@@ -104,7 +104,7 @@ impl Board {
         }
     }
 
-    /// Dibuja algo sobre un fondo y dice cómo acaba.
+    /// Draws something over a background and says how it ends up.
     pub fn draw(&self, back: Color, paint: impl FnOnce(Object)) -> (i32, Vec<u32>) {
         unsafe {
             call!(self.context, 48 => ());
@@ -115,7 +115,7 @@ impl Board {
         }
     }
 
-    /// Lo mismo, y escribe unos píxeles.
+    /// The same, and writes some pixels.
     pub fn show(&self, name: &str, back: Color, spots: &[(u32, u32)], paint: impl FnOnce(Object)) {
         let (status, pixels) = self.draw(back, paint);
         let all: Vec<_> = spots
@@ -134,7 +134,7 @@ impl Drop for Board {
     }
 }
 
-/// El color y la opacidad, de 8 en 8.
+/// The color and the opacity, in steps of 8.
 pub fn rough(pixel: u32) -> String {
     let [alpha, red, green, blue] = pixel.to_be_bytes().map(|part| (part as u32 + 4) / 8);
     format!("{red}.{green}.{blue}/{alpha}")
@@ -198,7 +198,7 @@ unsafe fn told(context: Object, name: &str) {
 unsafe fn formats(context: Object) {
     unsafe {
         let all: Vec<u32> = (0..132)
-            // Sin las que van comprimidas (BC1, BC2 y BC3), que en mi-os faltan.
+            // Without the compressed ones (BC1, BC2 and BC3), which mi-os lacks.
             .filter(|format| ![71, 74, 77].contains(format))
             .filter(|&format| call!(context, 68, u32: format => i32) != 0)
             .collect();
@@ -326,7 +326,7 @@ unsafe fn blends(board: &Board) {
     }
 }
 
-/// Cuatro colores, uno por esquina.
+/// Four colors, one per corner.
 pub fn corners(board: &Board) -> Object {
     let colors = [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0x8040_2000];
     let pixels: Vec<u32> = (0..64)
@@ -354,7 +354,7 @@ unsafe fn images(board: &Board) {
         let back = [0.1, 0.2, 0.4, 0.5];
         bounds(board.context, "la imagen", bitmap);
         let spots = [(2, 2), (6, 2), (6, 6), (12, 6), (16, 14), (30, 20)];
-        // La 12, que da la vuelta a los colores, se queda con más color que opacidad.
+        // Number 12, which inverts the colors, ends up with more color than opacity.
         for mode in (0..14).filter(|&mode| mode != 12) {
             board.show(&format!("unir {mode}"), back, &spots, |context| {
                 image(context, bitmap, Some([1.0, 1.0]), None, 0, mode);

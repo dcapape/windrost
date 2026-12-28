@@ -1,27 +1,27 @@
-//! Números aleatorios, de la CPU si sabe darlos.
+//! Random numbers, from the CPU if it can provide them.
 
 use core::arch::asm;
 use core::arch::x86_64::{__cpuid, _rdtsc};
 use core::sync::atomic::{AtomicU64, Ordering};
 
-/// Solo de la CPU: es lo único que sirve para criptografía.
+/// From the CPU only: it is the only thing suitable for cryptography.
 pub fn hardware() -> Option<u64> {
     if __cpuid(1).ecx & 1 << 30 == 0 {
         return None;
     }
     (0..10).find_map(|_| {
         let (value, valid): (u64, u8);
-        // SAFETY: se acaba de comprobar que la instrucción existe.
+        // SAFETY: the instruction has just been checked to exist.
         unsafe { asm!("rdrand {}", "setc {}", out(reg) value, out(reg_byte) valid, options(nomem, nostack)) };
         (valid != 0).then_some(value)
     })
 }
 
-/// Sin generador en la CPU, mezcla el contador de ciclos. Sirve para repartir
-/// tablas, no para criptografía.
+/// With no generator in the CPU, mixes the cycle counter. Good for spreading tables, not for
+/// cryptography.
 fn software() -> u64 {
     static STATE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
-    // SAFETY: todas las CPU de 64 bits tienen este contador.
+    // SAFETY: all 64-bit CPUs have this counter.
     let clock = unsafe { _rdtsc() };
     let mut value = STATE.fetch_add(0x9E37_79B9_7F4A_7C15 ^ clock, Ordering::Relaxed) ^ clock;
     value = (value ^ value >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);

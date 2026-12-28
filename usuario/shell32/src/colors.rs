@@ -1,9 +1,9 @@
-//! Colores como tono, luminosidad y saturación, de 0 a 240 cada uno. Sigue el ejemplo
-//! que publicó Microsoft en su artículo 29240, todo con números enteros.
+//! Colors as hue, luminance and saturation, from 0 to 240 each. It follows the example Microsoft
+//! published in its article 29240, all with integers.
 
 const HLS: i32 = 240;
 const RGB: i32 = 255;
-/// El tono de los grises, que no tienen.
+/// The hue of grays, which have none.
 const UNDEFINED: i32 = HLS * 2 / 3;
 
 /// Divide redondeando.
@@ -40,7 +40,7 @@ fn to_hls(color: u32) -> (i32, i32, i32) {
 fn to_rgb(hue: i32, luminance: i32, saturation: i32) -> u32 {
     if saturation == 0 {
         if hue != UNDEFINED {
-            return 0; // los grises no tienen otro
+            return 0; // grays have no other
         }
         let gray = (luminance * RGB / HLS) as u8;
         return u32::from_le_bytes([gray, gray, gray, 0]);
@@ -91,8 +91,8 @@ pub extern "system" fn ColorHLSToRGB(hue: u16, luminance: u16, saturation: u16) 
     to_rgb(hue as i32, luminance as i32, saturation as i32)
 }
 
-/// Aclara u oscurece. `amount` va en milésimas: de lo que falta hasta el blanco o el
-/// negro si `scale`, o de toda la escala.
+/// Lightens or darkens. `amount` is in thousandths: of what is left up to white or black if
+/// `scale`, or of the whole scale.
 #[unsafe(no_mangle)]
 pub extern "system" fn ColorAdjustLuma(color: u32, amount: i32, scale: i32) -> u32 {
     if amount == 0 {

@@ -1,6 +1,6 @@
-//! Copiar, mover, renombrar y borrar con `IFileOperation`, como los exploradores de archivos
-//! de ahora, apuntando cada aviso que llega. En Windows escribe lo mismo. No abre ventanas, no
-//! usa la papelera y solo toca su carpeta, que borra al acabar.
+//! Copy, move, rename and delete with `IFileOperation`, like today's file explorers, noting each
+//! notification that arrives. On Windows it writes the same. It opens no windows, does not use the
+//! Recycle Bin and only touches its folder, which it deletes at the end.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ const OPERATION: u128 = 0xF8C9_6F83_F74B_D6B4_4C13_0A5C_947A_AB5F;
 const SINK: u128 = 0xE252_12A3_9642_E196_44BC_9490_04B0_F1A7;
 const ITEM: u128 = 0xFE7B_C361_E2A1_55BC_42EE_E718_4382_6D1E;
 
-/// Ni ventanas, ni preguntas, ni errores en pantalla.
+/// No windows, no questions, no errors on screen.
 const NO_UI: u32 = 0x614;
 const NO_CONFIRMATION: u32 = 0x10;
 const RENAME: u32 = 8;
@@ -57,7 +57,7 @@ unsafe fn text(units: *const u16) -> String {
 
 thread_local! {
     static ROOT: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
-    /// Lo que contestan los avisos de antes de cada cosa.
+    /// What the notifications before each thing answer.
     static ANSWER: RefCell<i32> = const { RefCell::new(0) };
 }
 
@@ -65,7 +65,7 @@ fn root() -> PathBuf {
     ROOT.with_borrow(Clone::clone)
 }
 
-/// La ruta de una cosa, desde la carpeta de la prueba.
+/// The path of an item, from the test folder.
 unsafe fn path_of(item: u64) -> String {
     const PATH: u32 = 0x8005_8000;
     if item == 0 {
@@ -88,7 +88,7 @@ unsafe fn path_of(item: u64) -> String {
     }
 }
 
-// --- Quien recibe los avisos ---
+// --- The receiver of the notifications ---
 
 unsafe extern "system" fn query(this: u64, id: *const u128, target: &mut u64) -> i32 {
     let is_own = [UNKNOWN, SINK].contains(&unsafe { id.read_unaligned() });
@@ -207,7 +207,7 @@ unsafe extern "system" fn created(
     0
 }
 
-/// Los números son de cada sistema.
+/// The numbers are specific to each system.
 extern "system" fn progress(_: u64, _total: u32, _done: u32) -> i32 {
     0
 }
@@ -218,7 +218,7 @@ extern "system" fn timer(_: u64) -> i32 {
 
 struct Functions(#[expect(dead_code, reason = "las usa quien llama")] [*const (); 19]);
 
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Functions {}
 
 static FUNCTIONS: Functions = Functions([
@@ -245,7 +245,7 @@ static FUNCTIONS: Functions = Functions([
 
 static SINK_OBJECT: &Functions = &FUNCTIONS;
 
-// --- Las operaciones ---
+// --- The operations ---
 
 fn item(path: &str) -> u64 {
     let path = wide(&root().join(path).display().to_string());
@@ -315,7 +315,7 @@ impl Operation {
         self.transfer(16, what, folder, name)
     }
 
-    /// Con una lista de cosas, que aquí es de una.
+    /// With a list of items, which here has just one.
     fn copy_many(self, what: &str, folder: &str) -> Self {
         const ARRAY: u128 = 0x8B85_FA9E_1548_9CA1_456F_1F85_B63E_A76D;
         let (what, folder, mut array) = (item(what), item(folder), 0);
@@ -466,7 +466,7 @@ fn main() {
         .delete("b.txt")
         .run();
 
-    // Algo que se va antes de empezar, con más cosas detrás.
+    // Something that goes away before starting, with more things behind it.
     let gone = |flags| {
         std::fs::write(folder.join("d.txt"), "d").unwrap();
         std::fs::write(folder.join("e.txt"), "e").unwrap();
@@ -482,7 +482,7 @@ fn main() {
     let _ = std::fs::remove_file(folder.join("e.txt"));
     copy.run();
 
-    // Quien recibe los avisos dice que no.
+    // The receiver of the notifications says no.
     for (what, answer) in [("cancelar", 0x8007_04C7_u32), ("negarse", 0x8007_0050)] {
         ANSWER.set(answer as i32);
         Operation::new(what, NO_CONFIRMATION)

@@ -1,4 +1,4 @@
-//! Cómo se coloca un texto: alineado, cortado, con qué margen.
+//! How a text is laid out: aligned, trimmed, with which margin.
 
 use crate::{Failure, api, at, discard, give, list, put};
 use alloc::boxed::Box;
@@ -31,15 +31,15 @@ pub struct Format {
     pub align: i32,
     pub line_align: i32,
     pub trimming: i32,
-    /// `HotkeyPrefix`: qué hacer con «&».
+    /// `HotkeyPrefix`: what to do with "&".
     pub hotkey: i32,
-    /// Lo que se separa el texto de los lados, por cada píxel que mide la letra.
+    /// How far the text is from the sides, for each pixel of font size.
     pub margin: f32,
-    /// Lo que se estira cada letra.
+    /// How much each letter is stretched.
     pub tracking: f32,
     first_tab: f32,
     pub tabs: Vec<f32>,
-    /// `CharacterRange`: el primero y cuántos.
+    /// `CharacterRange`: the first one and how many.
     pub ranges: Vec<[i32; 2]>,
     language: u16,
 }
@@ -61,7 +61,7 @@ impl Format {
         }
     }
 
-    /// Sin márgenes: el texto mide lo que sus letras.
+    /// Without margins: the text measures what its letters do.
     fn typographic() -> Self {
         Self {
             trimming: NO_TRIM,
@@ -72,7 +72,7 @@ impl Format {
     }
 }
 
-/// Las dos que da GDI+ hechas son siempre las mismas, y no se borran.
+/// The two that GDI+ provides ready-made are always the same, and are not deleted.
 static DEFAULT: AtomicPtr<Format> = AtomicPtr::new(null_mut());
 static TYPOGRAPHIC: AtomicPtr<Format> = AtomicPtr::new(null_mut());
 
@@ -85,14 +85,14 @@ fn shared(place: &AtomicPtr<Format>, make: fn() -> Format) -> *mut Format {
     match place.compare_exchange(null_mut(), new, AcqRel, Acquire) {
         Ok(_) => new,
         Err(old) => {
-            // SAFETY: otro hilo ha sido más rápido, y esta no la ha visto nadie.
+            // SAFETY: another thread has been faster, and nobody has seen this one.
             drop(unsafe { Box::from_raw(new) });
             old
         }
     }
 }
 
-/// Una propiedad que se guarda y se lee tal cual.
+/// A property that is stored and read as is.
 macro_rules! fields {
     ($($set:ident $get:ident $field:ident;)*) => { api! { $(
         fn $set(format: *mut Format, value: i32) {
@@ -139,7 +139,7 @@ api! {
     fn GdipSetStringFormatMeasurableCharacterRanges(
         format: *mut Format, count: i32, ranges: *const [i32; 2],
     ) {
-        /// No admite más.
+        /// It does not allow more.
         const MOST: i32 = 32;
         if count > MOST {
             return Err(Failure::Win32);

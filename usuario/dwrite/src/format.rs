@@ -1,5 +1,5 @@
-//! Cómo escribir un texto: letra, tamaño y colocación (`IDWriteTextFormat1`), y las
-//! opciones de las letras (`IDWriteTypography`).
+//! How to write a text: font, size and layout (`IDWriteTextFormat1`), and the typographic options
+//! (`IDWriteTypography`).
 
 use crate::object::{Object, Table, query};
 use crate::{E_INVALIDARG, Reference, S_OK, text};
@@ -12,11 +12,11 @@ pub const FORMAT_1: u128 = 0x5F174B49_0D8B_4CFB_8BCA_F1CCE9D06C67;
 pub const FORMAT_2: u128 = 0xF67E0EDD_9E3D_4ECC_8C32_4183253DFE70;
 const TYPOGRAPHY: u128 = 0x55F1112B_1DC2_4B3C_9541_F46894ED85B6;
 
-/// La letra de un trozo de texto.
+/// The font of a piece of text.
 #[derive(Clone, PartialEq)]
 pub struct Style {
     pub family: String,
-    /// `IDWriteFontCollection`, o cero para las del sistema.
+    /// `IDWriteFontCollection`, or zero for the system's.
     pub collection: Reference,
     pub weight: u32,
     pub style: u32,
@@ -37,7 +37,7 @@ pub struct Spacing {
 }
 
 impl Spacing {
-    /// Lo alto de una línea y dónde va su renglón, según lo que miden sus letras.
+    /// The height of a line and where its baseline goes, according to what its glyphs measure.
     pub fn apply(&self, ascent: f32, descent: f32) -> (f32, f32) {
         const UNIFORM: u32 = 1;
         const PROPORTIONAL: u32 = 2;
@@ -54,7 +54,7 @@ impl Spacing {
     }
 }
 
-/// Cómo se reparte un texto en su caja.
+/// How a text is arranged in its box.
 #[derive(Clone)]
 pub struct Paragraph {
     pub align: u32,
@@ -63,14 +63,14 @@ pub struct Paragraph {
     pub reading: u32,
     pub flow: u32,
     pub tab: f32,
-    /// Hasta dónde se recorta, y desde qué separador se guarda el final.
+    /// How far it is trimmed, and from which delimiter the end is kept.
     pub trimming: [u32; 3],
-    /// `IDWriteInlineObject` que dice que falta texto.
+    /// `IDWriteInlineObject` that says that text is missing.
     pub sign: Reference,
     pub spacing: Spacing,
-    /// Si la última línea que cabe también se parte.
+    /// Whether the last line that fits is also broken.
     pub last_wraps: bool,
-    /// Si en columnas se ponen de pie todas las letras que se pueda.
+    /// Whether in columns all the letters that can be are put upright.
     pub vertical: u32,
     optical: u32,
 }
@@ -81,12 +81,12 @@ pub struct FormatData {
     pub locale: String,
     pub fallback: Reference,
     pub paragraph: Paragraph,
-    /// Cuántas veces ha cambiado, para saber si lo ya colocado sigue valiendo.
+    /// How many times it has changed, to know whether what is already laid out is still valid.
     pub changes: u32,
 }
 
 impl Paragraph {
-    /// Si se escribe en columnas.
+    /// Whether writing is in columns.
     pub fn is_vertical(&self) -> bool {
         self.reading >= 2
     }
@@ -101,7 +101,7 @@ impl FormatData {
 
 pub type Format = Object<Lock<FormatData>>;
 
-/// Las funciones que comparten el formato y la colocación.
+/// The functions shared by the format and the layout.
 pub const COMMON: [*const (); 25] = [
     set_align as *const (),
     set_paragraph as *const (),
@@ -130,7 +130,7 @@ pub const COMMON: [*const (); 25] = [
     locale as *const (),
 ];
 
-/// Las de `IDWriteTextFormat1`, que también tiene la colocación.
+/// Those of `IDWriteTextFormat1`, which the layout also has.
 pub const MORE: [*const (); 8] = [
     set_vertical as *const (),
     vertical as *const (),
@@ -142,7 +142,7 @@ pub const MORE: [*const (); 8] = [
     fallback as *const (),
 ];
 
-/// Y las de `IDWriteTextFormat2`.
+/// And those of `IDWriteTextFormat2`.
 pub const SPACING: [*const (); 2] = [set_whole_spacing as *const (), whole_spacing as *const ()];
 
 static TABLE: Table<38> = {
@@ -189,7 +189,7 @@ pub fn create(style: Style, locale: String) -> u64 {
     Format::create(&TABLE, Lock::new(data))
 }
 
-/// Otro con la misma letra y lo demás como recién hecho, en una sola línea.
+/// Another one with the same font and the rest as if newly made, on a single line.
 pub unsafe fn plain(format: u64) -> u64 {
     let (style, locale) = {
         let data = unsafe { data(format) }.lock();
@@ -200,7 +200,7 @@ pub unsafe fn plain(format: u64) -> u64 {
     made
 }
 
-/// Vale para un formato y para una colocación, que empieza por el suyo.
+/// Valid for a format and for a layout, which starts with its own.
 pub unsafe fn data<'a>(this: u64) -> &'a Lock<FormatData> {
     unsafe { &Format::at(this).data }
 }
@@ -209,7 +209,7 @@ unsafe extern "system" fn query_format(this: u64, id: *const u8, target: *mut u6
     unsafe { query(this, id, target, &[FORMAT, FORMAT_1, FORMAT_2]) }
 }
 
-/// Las que guardan un número, hasta el mayor que vale, y las que lo dicen.
+/// The ones that store a number, up to the highest valid one, and the ones that say it.
 macro_rules! numbers {
     ($($set:ident $get:ident $field:ident $highest:expr;)*) => {$(
         unsafe extern "system" fn $set(this: u64, value: u32) -> i32 {
@@ -370,13 +370,13 @@ unsafe extern "system" fn fallback(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-// --- Opciones de las letras ---
+// --- Typographic options ---
 
 /// `DWRITE_FONT_FEATURE`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct Feature {
-    /// Sus cuatro letras.
+    /// Its four letters.
     name: [u8; 4],
     value: u32,
 }
@@ -396,7 +396,7 @@ pub fn typography() -> u64 {
     Typography::create(&TYPOGRAPHY_TABLE, Lock::new(Vec::new()))
 }
 
-/// Las opciones que pide, para todo el texto al que se le aplican.
+/// The options it requests, for all the text it is applied to.
 pub unsafe fn features(typography: u64) -> Vec<harfrust::Feature> {
     if typography == 0 {
         return Vec::new();
@@ -406,7 +406,7 @@ pub unsafe fn features(typography: u64) -> Vec<harfrust::Feature> {
 }
 
 impl Feature {
-    /// Solo para ese trozo del texto.
+    /// Only for that piece of the text.
     pub fn over(&self, range: core::ops::Range<usize>) -> harfrust::Feature {
         harfrust::Feature::new(harfrust::Tag::new(&self.name), self.value, range)
     }

@@ -1,4 +1,4 @@
-//! Un editor pequeño con botones, que cuenta lo que se hace con él.
+//! A small editor with buttons, which tells what is done with it.
 
 use crate::streams::{load, save};
 use crate::*;
@@ -15,7 +15,7 @@ const BUTTONS: [&str; 8] = [
     "Centro",
     "Guardar y leer",
 ];
-/// El identificador del primer botón.
+/// The identifier of the first button.
 const FIRST: u64 = 101;
 const RTF: u64 = 2;
 
@@ -35,13 +35,13 @@ thread_local! {
     static RICH: Cell<Handle> = const { Cell::new(0) };
 }
 
-/// El cuadro de la ventana, sin destruirlo al soltarlo.
+/// The text box of the window, without destroying it when dropped.
 fn with_rich<T>(action: impl FnOnce(&Rich) -> T) -> T {
     let rich = std::mem::ManuallyDrop::new(Rich(RICH.get()));
     action(&rich)
 }
 
-/// Pone o quita un efecto de lo elegido.
+/// Sets or removes an effect on the selection.
 fn toggle(rich: &Rich, effect: u32) {
     let old = rich.format(true);
     let is_on = old.mask & old.effects & effect != 0;
@@ -61,7 +61,7 @@ fn press(rich: &Rich, button: usize) {
             rich.send(em::SET_SIZE, 4, 0);
         }
         5 => {
-            // Viñetas, con sitio para ellas.
+            // Bullets, with room for them.
             let mut format = Paragraph::new(0x25);
             (format.numbering, format.start, format.offset) = (1, 0, 300);
             rich.set_paragraph(format);
@@ -88,7 +88,7 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
     const SELECTION: u32 = 0x702;
     const LINK: u32 = 0x70B;
     const LEFT_UP: u32 = 0x202;
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe {
         match message {
             // WM_SIZE.
@@ -131,9 +131,9 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
 }
 
 pub fn interactive() {
-    /// Con el borde y los botones de siempre, y sin dibujar debajo de los controles.
+    /// With the usual border and buttons, and without drawing under the controls.
     const STYLE: u32 = 0x00CF_0000 | 0x0200_0000;
-    /// Cambios de la selección y enlaces.
+    /// Selection changes and links.
     const EVENTS: u64 = 0x0408_0000;
     register("Editor", procedure);
     let area = [60, 40, 660, 500];
@@ -160,7 +160,7 @@ pub fn interactive() {
         load(rich, RTF, SAMPLE.as_bytes(), 1000);
         rich.send(em::SET_EVENTS, 0, EVENTS);
     });
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         ShowWindow(window, 5);
         SetFocus(rich);

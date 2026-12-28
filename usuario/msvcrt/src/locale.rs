@@ -1,4 +1,4 @@
-//! Solo existe el local «C», con sus textos de un byte o, si se pide, en UTF-8.
+//! Only the "C" locale exists, with its one-byte texts or, if requested, in UTF-8.
 
 use crate::Global;
 use crate::ctype::__mb_cur_max;
@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-/// 0 en el local «C»; 65001 si el programa ha pedido UTF-8.
+/// 0 in the "C" locale; 65001 if the program has asked for UTF-8.
 static CODE_PAGE: AtomicU32 = AtomicU32::new(0);
 
 pub fn is_utf8() -> bool {
@@ -43,7 +43,7 @@ pub extern "C" fn ___lc_collate_cp_func() -> u32 {
     CODE_PAGE.load(Ordering::Relaxed)
 }
 
-/// Devuelve si se admite ese local.
+/// Returns whether that locale is supported.
 fn select(name: &[u8]) -> bool {
     let ends = |suffix: &[u8]| {
         name.len() >= suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
@@ -53,7 +53,7 @@ fn select(name: &[u8]) -> bool {
         return false;
     }
     CODE_PAGE.store(if utf8 { CP_UTF8 } else { 0 }, Ordering::Relaxed);
-    // SAFETY: es un entero; como mucho, otro hilo lee el valor anterior.
+    // SAFETY: it is an integer; at most, another thread reads the previous value.
     unsafe { __mb_cur_max.get().write_volatile(___mb_cur_max_func()) };
     true
 }
@@ -85,10 +85,10 @@ pub unsafe extern "C" fn _wsetlocale(category: i32, name: *const u16) -> *const 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _configthreadlocale(_mode: i32) -> i32 {
-    2 // desactivado: un solo local para todo el proceso
+    2 // disabled: a single locale for the whole process
 }
 
-/// `lconv`: ocho textos, ocho números y, al final, los textos en UTF-16.
+/// `lconv`: eight texts, eight numbers and, at the end, the texts in UTF-16.
 #[repr(C)]
 pub struct Conventions {
     texts: [*const u8; 10],
@@ -153,14 +153,14 @@ pub extern "C" fn _getmbcp() -> i32 {
     0
 }
 
-/// Los cerrojos con número de la biblioteca de C.
+/// The numbered locks of the C library.
 const LOCKS: usize = 64;
 static LOCK_TABLE: Global<[CriticalSection; LOCKS]> =
     Global::new([const { CriticalSection([0; 40]) }; LOCKS]);
 
 pub fn init_locks() {
     for index in 0..LOCKS {
-        // SAFETY: se llama una vez, antes de que haya más hilos.
+        // SAFETY: it is called once, before there are more threads.
         unsafe {
             let section = LOCK_TABLE.get().cast::<CriticalSection>().add(index);
             crate::sys::InitializeCriticalSection(section);
@@ -171,7 +171,7 @@ pub fn init_locks() {
 #[unsafe(no_mangle)]
 pub extern "C" fn _lock(index: i32) {
     if (index as usize) < LOCKS {
-        // SAFETY: está dentro de la tabla, ya iniciada.
+        // SAFETY: it is inside the table, already initialized.
         unsafe {
             let section = LOCK_TABLE
                 .get()
@@ -185,7 +185,7 @@ pub extern "C" fn _lock(index: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn _unlock(index: i32) {
     if (index as usize) < LOCKS {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             let section = LOCK_TABLE
                 .get()
@@ -196,9 +196,9 @@ pub extern "C" fn _unlock(index: i32) {
     }
 }
 
-// --- Conversión entre bytes y UTF-16 ---
+// --- Conversion between bytes and UTF-16 ---
 
-/// Un carácter en bytes. En el local «C», los de un byte valen lo que ese byte.
+/// A character in bytes. In the "C" locale, one-byte characters have the value of that byte.
 pub fn encode(c: u32, output: &mut Vec<u8>) -> bool {
     if is_utf8() {
         let c = char::from_u32(c).unwrap_or('\u{FFFD}');
@@ -215,7 +215,7 @@ pub fn encode(c: u32, output: &mut Vec<u8>) -> bool {
     true
 }
 
-/// Bytes que ocupa el siguiente carácter y su valor; `None` si no es válido.
+/// Bytes the next character takes and its value; `None` if it is not valid.
 pub fn decode(text: &[u8]) -> Option<(usize, u32)> {
     let first = *text.first()?;
     if first < 0x80 || !is_utf8() {
@@ -231,7 +231,7 @@ pub fn decode(text: &[u8]) -> Option<(usize, u32)> {
     Some((size, text.chars().next()? as u32))
 }
 
-/// Convierte un texto entero a bytes; `None` si algún carácter no cabe.
+/// Converts a whole text to bytes; `None` if some character does not fit.
 pub fn to_bytes(text: &[u16]) -> Option<Vec<u8>> {
     let mut result = Vec::with_capacity(text.len());
     if is_utf8() {
@@ -312,8 +312,7 @@ pub unsafe extern "C" fn wctomb(target: *mut u8, c: u16) -> i32 {
     encoded.len() as i32
 }
 
-/// Copia hasta `size` elementos y termina en nulo si cabe. Devuelve la cuenta sin
-/// el nulo.
+/// Copies up to `size` elements and ends in a null if it fits. Returns the count without the null.
 unsafe fn copy_limited<T: Copy + Default>(text: &[T], target: *mut T, size: usize) -> usize {
     let count = text.len().min(size);
     unsafe {
@@ -347,7 +346,7 @@ pub unsafe extern "C" fn wcstombs(target: *mut u8, text: *const u16, size: usize
     unsafe { copy_limited(&converted, target, size) }
 }
 
-/// Parte común de las versiones con comprobaciones; `size` es el del destino.
+/// Common part of the versions with checks; `size` is that of the destination.
 unsafe fn checked<T: Copy + Default>(
     converted: Option<Vec<T>>,
     done: *mut usize,
@@ -400,8 +399,8 @@ pub unsafe extern "C" fn wcstombs_s(
     unsafe { checked(to_bytes(wide(text)), done, target, size, maximum) }
 }
 
-// Versiones con estado. Solo UTF-8 puede quedar a medias, y de eso no se guarda
-// nada: se pide el carácter entero.
+// Versions with state. Only UTF-8 can be left halfway, and nothing of that is stored: the whole
+// character is required.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mbrtowc(
@@ -464,14 +463,14 @@ pub unsafe extern "C" fn wcsrtombs(
     }
 }
 
-/// Solo hay un local y no se cambia, así que no hay que protegerlo.
+/// There is only one locale and it does not change, so it does not have to be protected.
 #[unsafe(no_mangle)]
 pub extern "C" fn _lock_locales() {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _unlock_locales() {}
 
-/// Lo que mide un texto, como mucho `size`.
+/// The length of a text, at most `size`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __strncnt(text: *const u8, size: usize) -> usize {
     (0..size)

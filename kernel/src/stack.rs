@@ -1,5 +1,5 @@
-//! Pilas de los hilos. Debajo de cada una hay una zona sin mapear: al
-//! desbordarse, la CPU da un fallo en lugar de pisar memoria ajena.
+//! Thread stacks. Below each one there is an unmapped area: on overflow, the CPU raises a fault
+//! instead of overwriting someone else's memory.
 
 use crate::memory::paging::{NO_EXECUTE, WRITE};
 use crate::memory::{OutOfMemory, PAGE_SIZE, STACKS_BASE, paging};
@@ -38,7 +38,7 @@ impl KernelStack {
                 None => return Err(OutOfMemory),
             }
         };
-        // Si falla a medias, `drop` libera las páginas ya mapeadas.
+        // If it fails halfway, `drop` frees the pages already mapped.
         let stack = Self { slot };
         for page in stack.pages() {
             paging::map_new(paging::current_root(), page, WRITE | NO_EXECUTE)?;
@@ -57,13 +57,13 @@ impl KernelStack {
 
 impl Drop for KernelStack {
     fn drop(&mut self) {
-        // SAFETY: el hilo ha terminado; nadie usa ya su pila.
+        // SAFETY: the thread has finished; nobody uses its stack any more.
         unsafe { paging::release(paging::current_root(), self.top() - SIZE..self.top()) };
         SLOTS.lock().free.push(self.slot);
     }
 }
 
-/// ¿Cae la dirección en la zona sin mapear de alguna pila?
+/// Does the address fall in the unmapped area of some stack?
 pub fn is_guard(address: u64) -> bool {
     (STACKS_BASE..STACKS_BASE + REGION).contains(&address)
         && (address - STACKS_BASE) % STRIDE < GUARD

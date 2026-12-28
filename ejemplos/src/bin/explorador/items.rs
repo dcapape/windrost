@@ -1,4 +1,4 @@
-//! Listas de identificadores (`ITEMIDLIST`), datos de los archivos y archivos soltados.
+//! Identifier lists (`ITEMIDLIST`), file data and dropped files.
 
 use crate::api::*;
 use crate::files::Folder;
@@ -25,7 +25,7 @@ unsafe fn path_of(list: u64) -> (i32, String) {
 
 unsafe fn lists(root: &Path) {
     let own = root.to_string_lossy().into_owned();
-    // La ruta temporal cambia de un sistema a otro.
+    // The temporary path changes from one system to another.
     let hide = |path: String| path.replace(&own, "<carpeta>");
     unsafe {
         for name in [
@@ -98,7 +98,7 @@ unsafe fn lists(root: &Path) {
         for list in [parent, folder, child, copy, whole, left, right, 0] {
             ILFree(list);
         }
-        // Una lista vacía es el escritorio.
+        // An empty list is the desktop.
         let empty = 0u16;
         let empty = &raw const empty as u64;
         println!(
@@ -156,7 +156,7 @@ unsafe fn describe(root: &Path) {
     const SMALL: u32 = 1;
     const BY_LIST: u32 = 8;
     const PRETEND: u32 = 0x10;
-    /// Copiar, mover, borrar…, archivo del disco, carpeta y datos.
+    /// Copy, move, delete…, file on the disk, folder and data.
     const COMPARED: u32 = 0x1 | 0x2 | 0x10 | 0x20 | 0x4000_0000 | 0x2000_0000 | 0x40_0000;
     let size = size_of::<FileInfo>() as u32;
     let own = root.to_string_lossy().into_owned();
@@ -239,7 +239,7 @@ unsafe fn stock() {
     }
 }
 
-/// Bloque como el que recibe un programa cuando le sueltan archivos (`DROPFILES`).
+/// Block like the one a program receives when files are dropped on it (`DROPFILES`).
 unsafe fn dropped(wide: bool, outside: u32) -> u64 {
     let files = "C:\\uno.txt\0C:\\carpeta larga\\dos.txt\0\0";
     let mut block: Vec<u8> = Vec::new();
@@ -299,7 +299,7 @@ unsafe fn others() {
         GetCurrentProcessExplicitAppUserModelID(&mut name);
         println!("puesto: {:?}", taken(name));
 
-        // Quitar un icono que no se ha puesto.
+        // Remove an icon that has not been added.
         let icon = NotifyIcon {
             size: size_of::<NotifyIcon>() as u32,
             window: 0,
@@ -312,7 +312,7 @@ unsafe fn others() {
             "icono encima: {}",
             SHGetIconOverlayIndexW(std::ptr::null(), 0) != 0
         );
-        // Avisa a otros programas y no devuelve nada.
+        // Notifies other programs and returns nothing.
         SHChangeNotify(0x2000, 5, w(r"C:\no existe").as_ptr() as u64, 0);
 
         const FAILED: i32 = 0x8007_0483_u32 as i32;
@@ -320,7 +320,8 @@ unsafe fn others() {
             let (mut target, mut size) = (room(""), 500);
             let (extension, none) = (w(".zzqq"), std::ptr::null());
             let (from, into) = (extension.as_ptr(), target.as_mut_ptr());
-            // Sin asociación, y sin conformarse con el programa que pregunta cuál usar.
+            // Without an association, and without settling for the program that asks which one to
+            // use.
             const IGNORE_UNKNOWN: u32 = 0x400;
             let status = AssocQueryStringW(IGNORE_UNKNOWN, kind, from, none, into, &mut size);
             println!("asociación {kind}: {}", status == FAILED);
@@ -334,7 +335,7 @@ pub fn run() {
     fs::create_dir(root.join("carpeta")).expect("crear");
     fs::write(root.join(r"carpeta\archivo.txt"), "datos").expect("escribir");
     fs::write(root.join("raro.zzqq"), "datos").expect("escribir");
-    // SAFETY: cada prueba pasa punteros válidos.
+    // SAFETY: each test passes valid pointers.
     unsafe {
         lists(root);
         known();

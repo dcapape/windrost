@@ -1,4 +1,4 @@
-//! Información del sistema y textos de los errores.
+//! System information and error texts.
 
 use crate::processes::{ask_process, ask_system};
 use crate::text::{copy_text, wide};
@@ -27,13 +27,13 @@ pub struct SystemInfo {
     revision: u16,
 }
 
-/// Cuántos procesadores hay.
+/// How many processors there are.
 pub fn processors() -> u32 {
-    // SAFETY: el bloque del proceso siempre es válido.
+    // SAFETY: the process block is always valid.
     unsafe { *(((*teb()).peb + Peb::PROCESSORS) as *const u32) }
 }
 
-/// Un bit por cada uno.
+/// One bit for each one.
 pub fn processor_mask() -> u64 {
     u64::MAX >> (64 - processors())
 }
@@ -70,7 +70,7 @@ pub extern "system" fn GetVersion() -> u32 {
     VERSION[0] | VERSION[1] << 8 | VERSION[2] << 16
 }
 
-/// `OSVERSIONINFO`; tras los campos numéricos va un texto, que queda vacío.
+/// `OSVERSIONINFO`; after the numeric fields comes a text, which is left empty.
 unsafe fn version(target: *mut u32) -> Bool {
     unsafe {
         let size = *target as usize;
@@ -102,26 +102,26 @@ pub extern "system" fn IsProcessorFeaturePresent(feature: u32) -> Bool {
         36 => basic.ecx & 1 << 9 != 0,            // SSSE3
         37 => basic.ecx & 1 << 19 != 0,           // SSE4.1
         38 => basic.ecx & 1 << 20 != 0,           // SSE4.2
-        // Ni AVX: el núcleo no guarda sus registros.
+        // Nor AVX: the kernel does not save its registers.
         _ => false,
     };
     present as Bool
 }
 
-/// Sin registros de AVX activos: solo x87 y SSE.
+/// Without active AVX registers: only x87 and SSE.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetEnabledXStateFeatures() -> u64 {
     3
 }
 
-/// Bytes aleatorios de la CPU o, si no sabe darlos, derivados del reloj.
+/// Random bytes from the CPU or, if it cannot provide them, derived from the clock.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemFunction036(buffer: *mut u8, length: u32) -> u8 {
     unsafe { comun::random::fill(core::slice::from_raw_parts_mut(buffer, length as usize)) };
     1
 }
 
-/// Copia un texto fijo en las dos variantes de una función.
+/// Copies a fixed text in both variants of a function.
 macro_rules! fixed_paths {
     ($($wide:ident $ansi:ident = $text:literal;)*) => { $(
         #[unsafe(no_mangle)]
@@ -174,7 +174,7 @@ pub unsafe extern "system" fn GetComputerNameA(buffer: *mut u8, size: *mut u32) 
     }
 }
 
-/// `kind` elige entre el nombre, el dominio y el nombre completo. No hay dominio.
+/// `kind` chooses between the name, the domain and the full name. There is no domain.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetComputerNameExW(
     kind: u32,
@@ -192,7 +192,7 @@ pub unsafe extern "system" fn GetComputerNameExW(
         _ => COMPUTER,
     };
     let text: Vec<u16> = name.encode_utf16().collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let length = copy_text(&text, buffer, *size);
         let fits = length < *size;
@@ -201,7 +201,7 @@ pub unsafe extern "system" fn GetComputerNameExW(
     }
 }
 
-/// Español de España.
+/// Spanish from Spain.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetUserDefaultLangID() -> u16 {
     0x0C0A
@@ -222,8 +222,8 @@ pub extern "system" fn GetUserDefaultUILanguage() -> u16 {
     0x0C0A
 }
 
-/// `MEMORYSTATUSEX`. No hay archivo de paginación: donde Windows lo cuenta va lo que se puede
-/// pedir, que es más que la memoria.
+/// `MEMORYSTATUSEX`. There is no page file: where Windows counts it goes what can be requested,
+/// which is more than the memory.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GlobalMemoryStatusEx(status: *mut u64) -> Bool {
     const SPACE: u64 = 0x7FFF_FFFE_0000;
@@ -244,7 +244,7 @@ pub unsafe extern "system" fn GlobalMemoryStatusEx(status: *mut u64) -> Bool {
     let left = limit.saturating_sub(committed);
     let used = (total - free) * 100 / total.max(1);
     unsafe {
-        // Tras el tamaño y el porcentaje de uso van siete cantidades.
+        // After the size and the usage percentage come seven amounts.
         *status = *status & 0xFFFF_FFFF | used << 32;
         let amounts = [total, free, limit, left, SPACE, SPACE - own.virtual_size, 0];
         status.add(1).copy_from_nonoverlapping(amounts.as_ptr(), 7);
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn GlobalMemoryStatusEx(status: *mut u64) -> Bool {
 }
 
 fn message(code: u32) -> Option<&'static str> {
-    /// Los errores de COM que son uno de estos.
+    /// The COM errors that are one of these.
     const FROM_WINDOWS: u32 = 0x8007_0000;
     let code = match code & 0xFFFF_0000 {
         FROM_WINDOWS => code & 0xFFFF,
@@ -295,7 +295,7 @@ fn message(code: u32) -> Option<&'static str> {
         1155 => "Ninguna aplicación está asociada a este tipo de archivo.",
         1223 => "El usuario ha cancelado la operación.",
         1460 => "Se agotó el tiempo de espera de la operación.",
-        // Los de los sockets.
+        // The socket ones.
         10014 => "La dirección de los datos no es válida.",
         10022 => "Se ha dado un argumento que no es válido.",
         10035 => "La operación del socket no puede acabar en este momento.",
@@ -329,7 +329,7 @@ const ALLOCATE_BUFFER: u32 = 0x100;
 const IGNORE_INSERTS: u32 = 0x200;
 const ARGUMENT_ARRAY: u32 = 0x2000;
 
-/// Sustituye `%1`…`%99` por los textos de `arguments`.
+/// Replaces `%1`…`%99` with the texts in `arguments`.
 unsafe fn expand(text: &[u16], arguments: *const *const u16, inserts: bool) -> Vec<u16> {
     let mut result = Vec::new();
     let mut rest = text.iter().copied().peekable();
@@ -347,7 +347,7 @@ unsafe fn expand(text: &[u16], arguments: *const *const u16, inserts: bool) -> V
                     number = number * 10 + next as usize - 48;
                     rest.next();
                 }
-                // Puede llevar detrás el formato, como en «%1!s!».
+                // It may be followed by the format, as in "%1!s!".
                 if rest.peek() == Some(&(b'!' as u16)) {
                     rest.next();
                     while rest.next().is_some_and(|c| c != b'!' as u16) {}
@@ -378,7 +378,7 @@ unsafe fn format(
     Some(text.encode_utf16().chain([13, 10]).collect())
 }
 
-/// Entrega el texto en la memoria indicada o en una nueva, según `flags`.
+/// Delivers the text in the given memory or in a new block, depending on `flags`.
 unsafe fn give<T: Copy + Default>(text: &[T], flags: u32, buffer: *mut T, size: u32) -> u32 {
     unsafe {
         if flags & ALLOCATE_BUFFER != 0 {
@@ -394,8 +394,8 @@ unsafe fn give<T: Copy + Default>(text: &[T], flags: u32, buffer: *mut T, size: 
     }
 }
 
-/// Dirección de los argumentos: una tabla o, si no, una lista `va_list`, que en x64
-/// apunta a otra tabla igual.
+/// Address of the arguments: a table or, otherwise, a `va_list` list, which on x64 points to
+/// another table just like it.
 unsafe fn argument_table(flags: u32, arguments: *const u64) -> *const u64 {
     if arguments.is_null() || flags & ARGUMENT_ARRAY != 0 {
         arguments
@@ -438,7 +438,7 @@ pub unsafe extern "system" fn FormatMessageA(
             .as_deref()
             .map(|text| text.strip_suffix(&[0]).unwrap_or(text));
         let table = argument_table(flags, arguments);
-        // Los textos de los argumentos también son de un byte.
+        // The texts of the arguments are also single-byte.
         let converted: Vec<Vec<u16>> = match (source, table.is_null()) {
             (Some(text), false) if flags & IGNORE_INSERTS == 0 => {
                 let is_insert = |pair: &[u16]| pair[0] == 37 && (49..=57).contains(&pair[1]);
@@ -462,7 +462,7 @@ pub unsafe extern "system" fn FormatMessageA(
     }
 }
 
-/// Función que existe pero no hace nada: solo indica que no se admite.
+/// A function that exists but does nothing: it only reports that it is not supported.
 macro_rules! unsupported {
     ($($name:ident($($kind:ty),*) -> $result:ty = $value:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -477,8 +477,8 @@ unsupported! {
     CreateHardLinkW(u64, u64, u64) -> Bool = FALSE;
 }
 
-/// Anota en `mask` con qué operador hay que comparar cada parte de la versión: tres
-/// bits por parte.
+/// Records in `mask` which operator each part of the version is to be compared with: three bits per
+/// part.
 #[unsafe(no_mangle)]
 pub extern "system" fn VerSetConditionMask(mask: u64, parts: u32, condition: u8) -> u64 {
     let first = parts.isolate_lowest_one();
@@ -488,8 +488,8 @@ pub extern "system" fn VerSetConditionMask(mask: u64, parts: u32, condition: u8)
     mask | (condition as u64 & 7) << (first.trailing_zeros() * 3)
 }
 
-/// Compara la versión con la que da el programa. `service_pack` es donde van sus
-/// números, que en la versión de texto estrecho están antes.
+/// Compares the version with the one given by the program. `service_pack` is where its numbers go,
+/// which come earlier in the narrow text version.
 unsafe fn verify(wanted: *const u32, service_pack: usize, parts: u32, mask: u64) -> Bool {
     const EQUAL: u64 = 1;
     const GREATER: u64 = 2;
@@ -505,7 +505,7 @@ unsafe fn verify(wanted: *const u32, service_pack: usize, parts: u32, mask: u64)
             .cast::<u16>()
             .add(index)
     };
-    // Bit de la parte, lo que hay y lo que se pide.
+    // Bit of the part, what there is and what is requested.
     let numbers = [
         (1, VERSION[0], field(1)),
         (0, VERSION[1], field(2)),
@@ -514,8 +514,8 @@ unsafe fn verify(wanted: *const u32, service_pack: usize, parts: u32, mask: u64)
         (4, 0, half(1) as u32),
     ];
     let condition = |bit: u32| mask >> (bit * 3) & 7;
-    // Los números se comparan como uno solo, del más al menos importante. Decide el
-    // primero que no sea igual.
+    // The numbers are compared as a single one, from most to least significant. The first one that
+    // is not equal decides.
     let mut answer = true;
     for (bit, have, want) in numbers {
         if parts & 1 << bit == 0 {
@@ -565,8 +565,8 @@ pub unsafe extern "system" fn VerifyVersionInfoA(
     unsafe { verify(wanted, 20 + 128, parts, mask) }
 }
 
-/// Una `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` por procesador. No se mira si algunos son
-/// del mismo núcleo.
+/// One `SYSTEM_LOGICAL_PROCESSOR_INFORMATION` per processor. Whether some belong to the same core
+/// is not checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLogicalProcessorInformation(
     target: *mut [u64; 4],
@@ -580,15 +580,15 @@ pub unsafe extern "system" fn GetLogicalProcessorInformation(
             return fail(error::INSUFFICIENT_BUFFER);
         }
         for index in 0..processors() as usize {
-            *target.add(index) = [1 << index, 0, 0, 0]; // qué CPU son, y que es un núcleo
+            *target.add(index) = [1 << index, 0, 0, 0]; // which CPU they are, and that it is a core
         }
     }
     TRUE
 }
 
-/// Una caché, como la describe el procesador.
+/// A cache, as the processor describes it.
 struct Cache {
-    /// 0, para todo; 1, instrucciones; 2, datos.
+    /// 0, for everything; 1, instructions; 2, data.
     kind: u32,
     level: u8,
     ways: u8,
@@ -596,7 +596,7 @@ struct Cache {
     size: u32,
 }
 
-/// Las del procesador, si es de los que las cuentan una a una.
+/// Those of the processor, if it is one that lists them one by one.
 fn caches() -> Vec<Cache> {
     const INTEL_LEAF: u32 = 4;
     const AMD_LEAF: u32 = 0x8000_001D;
@@ -630,8 +630,8 @@ fn caches() -> Vec<Cache> {
         .collect()
 }
 
-/// Lo mismo con más detalle: los núcleos, el nodo de memoria, las cachés, el procesador entero y
-/// el grupo. De las cachés, la última la comparten todos.
+/// The same in more detail: the cores, the memory node, the caches, the whole processor and the
+/// group. Of the caches, the last one is shared by all.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLogicalProcessorInformationEx(
     wanted: u32,
@@ -650,7 +650,7 @@ pub unsafe extern "system" fn GetLogicalProcessorInformationEx(
     let count = processors();
     let everyone = u64::MAX >> (64 - count.clamp(1, 64));
     let mut data = Vec::<u8>::new();
-    // Cada entrada: qué es, cuánto mide, lo suyo y a qué procesadores afecta.
+    // Each entry: what it is, how big it is, its own data and which processors it affects.
     let mut add = |kind: u32, own: &[u8], mask: u64| {
         if wanted != ALL && wanted != kind {
             return;
@@ -659,9 +659,9 @@ pub unsafe extern "system" fn GetLogicalProcessorInformationEx(
         data.extend((8 + own.len() as u32 + 16).to_le_bytes());
         data.extend(own);
         data.extend(mask.to_le_bytes());
-        data.extend([0; 8]); // el grupo 0
+        data.extend([0; 8]); // group 0
     };
-    // Al final de lo suyo va cuántos grupos hay.
+    // At the end of its own data goes how many groups there are.
     let mut plain = [0; 24];
     plain[22] = 1;
     for at in 0..count {
@@ -687,14 +687,15 @@ pub unsafe extern "system" fn GetLogicalProcessorInformationEx(
     if wanted == GROUP || wanted == ALL {
         data.extend(GROUP.to_le_bytes());
         data.extend(80u32.to_le_bytes());
-        // Cuántos puede haber y cuántos hay; del único, cuántos procesadores caben y tiene.
+        // How many there can be and how many there are; for the only one, how many processors fit
+        // and how many it has.
         data.extend([1, 0, 1, 0]);
         data.extend([0; 20]);
         data.extend([count as u8; 2]);
         data.extend([0; 38]);
         data.extend(everyone.to_le_bytes());
     }
-    // SAFETY: lo garantiza quien llama, y se mira que quepa.
+    // SAFETY: the caller guarantees it, and it is checked that it fits.
     unsafe {
         let room = size.replace(data.len() as u32);
         if target.is_null() || (room as usize) < data.len() {

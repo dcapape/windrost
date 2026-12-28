@@ -1,4 +1,4 @@
-//! `EM_FORMATRANGE`: el texto en páginas, para la impresora o para enseñarlo.
+//! `EM_FORMATRANGE`: the text in pages, for the printer or for display.
 
 use crate::layout::*;
 use crate::native::*;
@@ -11,26 +11,26 @@ use crate::view::{self, Look};
 #[derive(Clone, Copy)]
 pub struct Asked {
     context: u64,
-    /// El aparato para el que se mide.
+    /// The device it is measured for.
     target: u64,
     area: Rect,
     page: Rect,
     range: [i32; 2],
 }
 
-/// El texto colocado para una página, que vale de una a otra.
+/// The text laid out for a page, which is valid from one to the next.
 pub struct Printing {
     fonts: Fonts,
     layout: Layout,
     room: i32,
-    /// Lo último medido, para `EM_DISPLAYBAND`.
+    /// The last thing measured, for `EM_DISPLAYBAND`.
     band: (u64, core::ops::Range<usize>),
 }
 
 const TWIPS: i64 = 1440;
 
 impl Rich {
-    /// Mide lo que cabe en una página, y lo dibuja si se pide. Devuelve por dónde seguir.
+    /// Measures what fits on a page, and draws it if requested. Returns where to continue.
     pub fn format_range(&mut self, asked: &mut Asked, draws: bool) -> usize {
         const VERTICAL_DPI: i32 = 90;
         let target = if asked.target == 0 {
@@ -38,7 +38,7 @@ impl Rich {
         } else {
             asked.target
         };
-        // SAFETY: solo lee un número de un contexto del programa.
+        // SAFETY: it only reads a number from a context of the program's.
         let dpi = unsafe { GetDeviceCaps(target, VERTICAL_DPI) }.max(1);
         let pixels = |twips: i32| (twips as i64 * dpi as i64 / TWIPS) as i32;
         let room = pixels(asked.area.width()).max(1);
@@ -78,7 +78,7 @@ impl Rich {
         let top = lines[from].top;
         let height = pixels(asked.area.height());
         let fits = |line: &&Line| line.start < last && line.top + line.height - top <= height;
-        // Al menos una, o no se acabaría nunca.
+        // At least one, or it would never end.
         let count = lines[from..].iter().take_while(fits).count().max(1);
         let band = from..from + count;
         let bottom = &lines[band.end - 1];
@@ -99,7 +99,7 @@ impl Rich {
         next
     }
 
-    /// Dibuja lo último que se midió.
+    /// Draws the last thing that was measured.
     pub fn display_band(&mut self, area: &Rect) -> bool {
         let Some(mut printing) = self.printing.take() else {
             return false;
@@ -144,7 +144,7 @@ fn draw(asked: &Asked, dpi: i32, lines: &[Line], measure: &mut Measure, colors: 
         selection: None,
         colors,
     };
-    // SAFETY: lo que se cambia en el contexto se repone.
+    // SAFETY: what is changed in the context is restored.
     unsafe {
         let saved = SaveDC(asked.context);
         SetBkMode(asked.context, TRANSPARENT);

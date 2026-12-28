@@ -1,5 +1,5 @@
-//! DDE, la forma antigua de hablar entre programas, con la biblioteca que la lleva. Aquí no
-//! hay con quién hablar: empezar falla, y lo demás pide lo que daría al empezar.
+//! DDE, the old way for programs to talk to each other, with the library that handles it. Here
+//! there is nobody to talk to: starting fails, and the rest requires what starting would return.
 
 const SYSTEM_ERROR: u32 = 0x400F;
 const NOT_INITIALIZED: u32 = 0x4003;
@@ -37,7 +37,7 @@ unsafe extern "system" {
     fn GlobalUnlock(block: u64) -> i32;
 }
 
-/// Contesta a un mensaje con el mismo bloque con el que llegó, si los dos llevan uno.
+/// Answers a message with the same block it arrived with, if both carry one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ReuseDDElParam(
     packed: u64,
@@ -47,10 +47,10 @@ pub unsafe extern "system" fn ReuseDDElParam(
     high: u64,
 ) -> u64 {
     const EXECUTE: u32 = 0x3E8;
-    // WM_DDE_ADVISE, ACK, DATA y POKE.
+    // WM_DDE_ADVISE, ACK, DATA and POKE.
     let uses_block = |message: u32| matches!(message, 0x3E2 | 0x3E4 | 0x3E5 | 0x3E7);
     if uses_block(next) && uses_block(message) {
-        // SAFETY: es el bloque de un mensaje; de otra cosa no se puede leer.
+        // SAFETY: it is the block of a message; nothing else can be read from.
         unsafe {
             let target = GlobalLock(packed).cast::<[u64; 2]>();
             if target.is_null() {

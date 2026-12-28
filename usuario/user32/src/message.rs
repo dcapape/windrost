@@ -1,4 +1,4 @@
-//! Mensajes: recogerlos, repartirlos y mandarlos.
+//! Messages: retrieving, dispatching and sending them.
 
 use crate::native::*;
 use crate::window::with;
@@ -15,13 +15,13 @@ unsafe extern "system" {
     fn GetCurrentProcessId() -> u32;
 }
 
-/// Llama a la función de una ventana.
+/// Calls the function of a window.
 pub fn call(procedure: Procedure, window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: es la que ha dado el programa para esto.
+    // SAFETY: it is the one the program has given for this.
     unsafe { procedure(window, message, wparam, lparam) }
 }
 
-/// Entrega un mensaje a una ventana de este hilo.
+/// Delivers a message to a window of this thread.
 fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     match message {
         notice::PLACE => return window::place_packed(window, wparam, lparam) as u64,
@@ -32,12 +32,12 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     if procedure == 0 {
         return 0;
     }
-    // SAFETY: es la función con la que se registró la clase, o la que la sustituye.
+    // SAFETY: it is the function the class was registered with, or the one that replaces it.
     let procedure = unsafe { core::mem::transmute::<u64, Procedure>(procedure) };
     call(procedure, window, message, wparam, lparam)
 }
 
-/// Entrega un mensaje mandado, no recogido de la cola: también lo ven los ganchos.
+/// Delivers a message that was sent, not retrieved from the queue: the hooks see it too.
 pub fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
     let go = || deliver(window, message, wparam, lparam);
     match message {
@@ -46,7 +46,7 @@ pub fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_fore
     }
 }
 
-/// Atiende lo que mandan otros hilos.
+/// Handles what other threads send.
 fn answer(retrieved: &Retrieved) {
     let Message {
         window,
@@ -63,7 +63,7 @@ fn answer(retrieved: &Retrieved) {
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
 }
 
-/// Manda un mensaje y espera la respuesta, como mucho `ms`.
+/// Sends a message and waits for the answer, at most `ms`.
 fn send_within(
     window: u64,
     message: u32,
@@ -78,9 +78,9 @@ fn send_within(
     let Some(info) = info(window) else {
         return Err(Status::INVALID_HANDLE);
     };
-    // SAFETY: solo lee el TEB.
+    // SAFETY: it only reads the TEB.
     if info.process != unsafe { GetCurrentProcessId() } {
-        // Los punteros no valen en otro proceso.
+        // Pointers are not valid in another process.
         match message {
             wm::GET_TEXT_LENGTH => {
                 return Ok(window::kernel_text(window, false).map_or(0, |t| t.len() as u64));
@@ -252,14 +252,13 @@ pub extern "system" fn PostQuitMessage(code: i32) {
     let _ = request(operation::QUIT, 0, [code as u32 as u64, 0, 0, 0]);
 }
 
-/// Último mensaje recogido por cada hilo: `(momento, posición, respuesta pendiente)`.
+/// Last message retrieved by each thread: `(time, position, pending answer)`.
 static LAST: Lock<BTreeMap<u32, (u32, u64, u64)>> = Lock::new(BTreeMap::new());
 
-/// Recoge el siguiente mensaje para el programa. Lo que no es para él se atiende
-/// aquí.
+/// Retrieves the next message for the program. What is not for it is handled here.
 fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Message>, Status> {
     loop {
-        // SAFETY: solo pasa al núcleo lo ya dibujado.
+        // SAFETY: it only passes to the kernel what is already drawn.
         unsafe { GdiFlush() };
         let mut retrieved = Retrieved::default();
         let target = address(&mut retrieved);
@@ -284,7 +283,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                     message
                 }
                 _ if keep => {
-                    // No es para el programa: se quita y se mira el siguiente.
+                    // It is not for the program: it is removed and the next one is looked at.
                     let kind = retrieved.message.message as u64;
                     let asked = [target, kind, kind, 0];
                     let window = retrieved.message.window;
@@ -327,7 +326,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
     }
 }
 
-/// `-1` quiere decir solo los que no son para ninguna ventana.
+/// `-1` means only those that are not for any window.
 fn filter(window: u64) -> u64 {
     if window as i64 == -1 {
         u64::MAX
@@ -483,7 +482,7 @@ pub extern "system" fn ReplyMessage(_: u64) -> Bool {
     FALSE
 }
 
-/// Objeto por el que se espera a que lleguen mensajes a este hilo.
+/// Object used to wait for messages to reach this thread.
 fn queue() -> Option<u64> {
     static QUEUES: Lock<BTreeMap<u32, u64>> = Lock::new(BTreeMap::new());
     let mut queues = QUEUES.lock();
@@ -507,7 +506,7 @@ pub unsafe extern "system" fn MsgWaitForMultipleObjectsEx(
     const WAIT_ALL: u32 = 1;
     const ALERTABLE: u32 = 2;
     const FAILED: u32 = u32::MAX;
-    // SAFETY: solo pasa al núcleo lo ya dibujado.
+    // SAFETY: it only passes to the kernel what is already drawn.
     unsafe { GdiFlush() };
     let mut all: Vec<u64> = match count {
         0 => Vec::new(),
@@ -517,7 +516,7 @@ pub unsafe extern "system" fn MsgWaitForMultipleObjectsEx(
         return FAILED;
     };
     all.push(queue);
-    // En unidades de 100 ns, y en negativo por ser desde ahora.
+    // In units of 100 ns, and negative because it counts from now.
     let timeout = -(ms as i64 * 10_000);
     let timeout = match ms {
         u32::MAX => core::ptr::null(),

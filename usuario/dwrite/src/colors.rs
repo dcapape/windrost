@@ -1,5 +1,5 @@
-//! Las letras de colores. Las hay de tres clases: las que se pintan por capas, cada una de un
-//! color de la paleta; las que son un dibujo SVG, y las que son una imagen.
+//! Color glyphs. There are three kinds: the ones painted in layers, each in a color of the palette;
+//! the ones that are an SVG drawing, and the ones that are an image.
 
 use crate::analysis::GlyphRun;
 use crate::collection::member_font;
@@ -19,12 +19,12 @@ const LAYERS: u32 = 4;
 const SVG: u32 = 8;
 const PNG: u32 = 0x10;
 const PIXELS: u32 = 0x80;
-/// Las clases que se piden de una en una.
+/// The kinds that are requested one at a time.
 const IMAGES: [u32; 5] = [SVG, PNG, 0x20, 0x40, PIXELS];
 
-/// El color de la tinta del texto, en vez de uno de la paleta.
+/// The color of the text ink, instead of one from the palette.
 const INK: u16 = 0xFFFF;
-/// `ERROR_INVALID_STATE` como `HRESULT`.
+/// `ERROR_INVALID_STATE` as `HRESULT`.
 const FINISHED: i32 = 0x8007_139F_u32 as i32;
 
 /// `DWRITE_COLOR_F`.
@@ -42,7 +42,7 @@ fn long(data: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
-/// Las capas de una letra, de abajo arriba: qué letra se dibuja y con qué color.
+/// The layers of a glyph, from bottom to top: which glyph is drawn and in what color.
 fn layers(font: &Font, glyph: u16) -> Option<impl Iterator<Item = (u16, u16)>> {
     const ENTRY: usize = 6;
     let data = table(font, b"COLR")?;
@@ -64,7 +64,7 @@ fn layers(font: &Font, glyph: u16) -> Option<impl Iterator<Item = (u16, u16)>> {
     Some(entries.as_chunks().0.iter().map(pair))
 }
 
-/// Cuántas paletas hay, y cuántos colores en cada una.
+/// How many palettes there are, and how many colors in each one.
 fn palettes(font: &Font) -> [u32; 2] {
     let (Some(_), Some(data)) = (table(font, b"COLR"), table(font, b"CPAL")) else {
         return [0; 2];
@@ -84,7 +84,7 @@ fn color(font: &Font, palette: u16, entry: u16) -> Option<Color> {
     Some([red, green, blue, alpha].map(|part| part as f32 / 255.0))
 }
 
-/// La imagen de una letra: la menor que llegue a ese tamaño o, si no la hay, la mayor.
+/// The image of a glyph: the smallest that reaches that size or, if there is none, the largest.
 fn image(font: &Font, glyph: u16, size: u32) -> Option<RasterGlyphImage<'static>> {
     let size = size.clamp(1, u16::MAX as u32) as u16;
     let tables = font.face.tables();
@@ -112,7 +112,7 @@ fn drawing(font: &Font, glyph: u16) -> Option<&'static [u8]> {
     Some(found.data)
 }
 
-/// Las clases que tiene la letra entera, sin las de sus contornos.
+/// The kinds the whole font has, without those of its outlines.
 pub fn formats(font: &Font) -> u32 {
     let tables = font.face.tables();
     let mut formats = 0;
@@ -168,7 +168,7 @@ pub unsafe extern "system" fn entries(
     S_OK
 }
 
-/// De cada letra solo se cuentan los dibujos y las imágenes de esos tamaños.
+/// For each glyph only the drawings and the images of those sizes are counted.
 pub unsafe extern "system" fn glyph_formats(
     this: u64,
     glyph: u16,
@@ -191,8 +191,8 @@ pub unsafe extern "system" fn glyph_formats(
     S_OK
 }
 
-/// `DWRITE_GLYPH_IMAGE_DATA`. Los sitios son los de la pluma dentro de la imagen: a la
-/// izquierda, a la derecha, arriba y abajo.
+/// `DWRITE_GLYPH_IMAGE_DATA`. The positions are those of the pen within the image: on the left, on
+/// the right, at the top and at the bottom.
 #[repr(C)]
 #[derive(Default)]
 pub struct Picture {
@@ -204,7 +204,7 @@ pub struct Picture {
     places: [[i32; 2]; 4],
 }
 
-/// Los datos son los del propio archivo, así que no hay nada que soltar luego.
+/// The data is that of the file itself, so there is nothing to release later.
 pub unsafe extern "system" fn glyph_picture(
     this: u64,
     glyph: u16,
@@ -226,7 +226,7 @@ pub unsafe extern "system" fn glyph_picture(
         } else {
             let image = image(font, glyph, size).filter(|image| format(image) == wanted);
             image.map(|image| {
-                // La base, desde lo alto de la imagen.
+                // The base, from the top of the image.
                 let base = image.height as i32 + image.y as i32;
                 let pixels = [image.width as u32, image.height as u32];
                 let pen = [-(image.x as i32), base];
@@ -266,13 +266,13 @@ struct Layer {
     description: u64,
     origin: [f32; 2],
     color: Color,
-    /// Hasta donde acaba `DWRITE_COLOR_GLYPH_RUN`.
+    /// Up to where `DWRITE_COLOR_GLYPH_RUN` ends.
     palette: [u16; 4],
     format: u32,
     measuring: u32,
 }
 
-/// Las letras de un tramo, con el sitio de memoria al que apunta.
+/// The glyphs of a run, with the memory it points to.
 struct Part {
     glyphs: Vec<u16>,
     advances: Vec<f32>,
@@ -285,19 +285,19 @@ struct Part {
 }
 
 struct Data {
-    /// Los tramos, y el que se dio al empezar.
+    /// The runs, and the one given at the start.
     layers: Vec<Layer>,
     given: Layer,
-    /// A lo que apuntan los tramos.
+    /// What the runs point to.
     _parts: Vec<Part>,
-    /// El siguiente que toca.
+    /// The next one due.
     next: Lock<usize>,
     _face: Reference,
 }
 
-// SAFETY: las direcciones son de `_parts`, que no cambia.
+// SAFETY: the addresses are those of `_parts`, which does not change.
 unsafe impl Send for Data {}
-// SAFETY: y solo se leen.
+// SAFETY: and they are only read.
 unsafe impl Sync for Data {}
 
 type Layers = Object<Data>;
@@ -328,7 +328,7 @@ unsafe extern "system" fn advance(this: u64, has_more: *mut i32) -> i32 {
     S_OK
 }
 
-/// La primera versión de la interfaz solo mira el principio de cada tramo.
+/// The first version of the interface only looks at the start of each run.
 unsafe extern "system" fn current(this: u64, target: *mut *const Layer) -> i32 {
     unsafe {
         let data = &Layers::at(this).data;
@@ -342,14 +342,14 @@ unsafe extern "system" fn current(this: u64, target: *mut *const Layer) -> i32 {
     }
 }
 
-/// Una letra sin dibujo, que se pone donde va una de colores.
+/// A glyph without a drawing, which is put where a color one goes.
 fn blank(font: &Font) -> u16 {
     let all = 1..font.face.number_of_glyphs();
     let is_blank = |glyph: &u16| font.bounds(*glyph).is_none();
     all.clone().find(is_blank).unwrap_or(0)
 }
 
-/// Parte un tramo en otros de un solo color cada uno, con las clases que admite el programa.
+/// Splits a run into others of a single color each, with the kinds the program accepts.
 unsafe fn split(
     run: &GlyphRun,
     origin: [f32; 2],
@@ -375,7 +375,7 @@ unsafe fn split(
                 let mut own = alloc::vec![0; count];
                 let target = own.as_mut_ptr();
                 let (count, glyphs, turned) = (run.count, run.glyphs, run.is_sideways);
-                // Las otras formas de medir son las de GDI, en píxeles enteros.
+                // The other ways of measuring are the GDI ones, in whole pixels.
                 match measuring {
                     0 => face::advances(run.face, count, glyphs, target, turned),
                     _ => face::gdi_advances(
@@ -425,7 +425,7 @@ unsafe fn split(
                     ..part(glyph, wanted & (LAYERS | outline(font)))
                 }));
             } else if let Some(format) = image_format(glyph) {
-                // Las imágenes van juntas: las que faltan entre medias se saltan avanzando.
+                // Images go together: the missing ones in between are skipped by advancing.
                 match parts.last_mut() {
                     Some(last) if last.format == format => {
                         let end = last.start + last.advances.iter().sum::<f32>() * way;
@@ -446,8 +446,8 @@ unsafe fn split(
         if parts.is_empty() {
             return NO_COLOR;
         }
-        // En los de una sola letra, Windows pone lo que avanza la primera de todas. Da igual,
-        // que detrás no va ninguna.
+        // In those with a single glyph, Windows puts the advance of the very first one. It does not
+        // matter, since none comes after it.
         for part in parts.iter_mut().filter(|part| part.glyphs.len() == 1) {
             part.advances[0] = advances[0];
         }
@@ -509,7 +509,7 @@ unsafe fn split(
     S_OK
 }
 
-/// La clase de sus contornos.
+/// The kind of its outlines.
 pub fn outline(font: &Font) -> u32 {
     if font.face.tables().cff.is_some() {
         2
@@ -518,7 +518,7 @@ pub fn outline(font: &Font) -> u32 {
     }
 }
 
-/// `IDWriteFactory2::TranslateColorGlyphRun`: solo conoce las letras por capas.
+/// `IDWriteFactory2::TranslateColorGlyphRun`: it only knows layered glyphs.
 pub unsafe extern "system" fn translate(
     _: u64,
     x: f32,
@@ -536,7 +536,7 @@ pub unsafe extern "system" fn translate(
     }
 }
 
-/// La de `IDWriteFactory4`.
+/// The `IDWriteFactory4` one.
 pub unsafe extern "system" fn translate_all(
     _: u64,
     origin: u64,
@@ -548,7 +548,7 @@ pub unsafe extern "system" fn translate_all(
     palette: u32,
     target: *mut u64,
 ) -> i32 {
-    // Los dos números llegan juntos en un registro.
+    // The two numbers arrive together in one register.
     let origin = [origin as u32, (origin >> 32) as u32].map(f32::from_bits);
     unsafe { split(&*run, origin, wanted, measuring, matrix, palette, target) }
 }

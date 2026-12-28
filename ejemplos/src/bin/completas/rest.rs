@@ -1,5 +1,5 @@
-//! Las funciones que se han ido completando en las demás bibliotecas. Lo que se espera sale
-//! de la documentación de Microsoft.
+//! The functions that have been gradually completed in the other libraries. What is expected comes
+//! from Microsoft's documentation.
 
 use crate::own::check;
 use crate::{Hex, done, method, read, release, wide};
@@ -58,7 +58,7 @@ unsafe fn shown(moniker: u64) -> String {
     }
 }
 
-/// Da como fábrica un objeto cualquiera: el que hace de `IMarshal`.
+/// Gives any object as the factory: the one that acts as `IMarshal`.
 extern "system" fn factory(_name: u64, target: *mut u64) -> i32 {
     unsafe { CoCreateFreeThreadedMarshaler(0, target) }
 }
@@ -177,7 +177,7 @@ unsafe fn runtime() {
     }
 }
 
-// --- Permisos y registro ---
+// --- Permissions and registry ---
 
 #[repr(C)]
 struct Access {
@@ -289,7 +289,7 @@ unsafe fn permissions() {
         };
         let whole =
             "O:BAG:SYD:PAI(D;;FA;;;BG)(A;OICI;FRFX;;;BU)(A;;0x1301bf;;;AU)S:(AU;SAFA;GA;;;WD)";
-        // Los que son varios nombres juntos se escriben de una vez, o con su número.
+        // Those that are several names together are written at once, or with their number.
         let expected =
             "O:BAG:SYD:PAI(D;;FA;;;BG)(A;OICI;0x1200a9;;;BU)(A;;0x1301bf;;;AU)S:(AU;SAFA;GA;;;WD)";
         let mut descriptor = null_mut();
@@ -458,7 +458,7 @@ unsafe fn registry() {
     }
 }
 
-// --- `shlwapi`, `shell32` y `propsys` ---
+// --- `shlwapi`, `shell32` and `propsys` ---
 
 #[repr(C)]
 struct Offered {
@@ -803,7 +803,7 @@ unsafe fn certificates() {
     }
 }
 
-// --- `oleaut32`, `mfplat`, `user32`, `ntdll` y la red ---
+// --- `oleaut32`, `mfplat`, `user32`, `ntdll` and the network ---
 
 #[repr(C)]
 struct FontWanted {
@@ -1026,7 +1026,7 @@ unsafe fn network() {
         let address = list
             .as_ref()
             .map(|first| first.address.read()[..8].to_vec());
-        // Primero la de IPv6, como en Windows.
+        // The IPv6 one first, as on Windows.
         let expected = Some(vec![23, 0, 0, 80, 0, 0, 0, 0]);
         check("dirección de un nombre", (status, address), (0, expected));
         FreeAddrInfoExW(list);
@@ -1043,7 +1043,7 @@ unsafe fn network() {
         let status = GetBestInterface(u32::from_ne_bytes([1, 1, 1, 1]), &mut best);
         check("tarjetas", (interfaces, status, best > 0), (2, 0, true));
 
-        // La máquina virtual contesta por su puerta de enlace.
+        // The virtual machine replies for its gateway.
         let echo = IcmpCreateFile();
         let mut reply = [0u64; 32];
         let to = u32::from_ne_bytes([10, 0, 2, 2]);
@@ -1070,7 +1070,7 @@ pub fn run() {
     }
 }
 
-// --- Átomos y C ---
+// --- Atoms and C ---
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -1148,7 +1148,7 @@ unsafe extern "system" {
     fn InternetCloseHandle(handle: u64) -> i32;
 }
 
-/// Descarga una página corta con cifrado. Necesita salir a Internet.
+/// Downloads a short page with encryption. It needs Internet access.
 pub fn internet() {
     const STATUS: u32 = 19 | 0x2000_0000;
     unsafe {

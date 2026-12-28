@@ -1,16 +1,16 @@
-//! El recurso de versión por dentro (`VS_VERSIONINFO`): un árbol de bloques, cada uno
-//! con su nombre, su valor y los que lleva dentro.
+//! The version resource from the inside (`VS_VERSIONINFO`): a tree of blocks, each with its name,
+//! its value and those it carries inside.
 
-/// La cabecera de cada bloque: cuánto ocupa, cuánto su valor y si es texto.
+/// The header of each block: how much it takes up, how much its value does and whether it is text.
 const HEADER: usize = 6;
-/// Hasta aquí llega el número de versión, que es lo primero.
+/// The version number, which comes first, reaches up to here.
 pub const MINIMUM: usize = 92;
 
-/// Un valor dentro del recurso.
+/// A value inside the resource.
 pub struct Found {
-    /// Dónde empieza, en bytes.
+    /// Where it starts, in bytes.
     pub at: usize,
-    /// En caracteres, con su nulo, si es texto. Si no, en bytes.
+    /// In characters, with its null, if it is text. Otherwise, in bytes.
     pub length: usize,
     pub is_text: bool,
 }
@@ -18,7 +18,7 @@ pub struct Found {
 struct Block<'a> {
     name: &'a [u8],
     value: Found,
-    /// Dónde empiezan los de dentro, y dónde acaba.
+    /// Where the inner ones start, and where it ends.
     children: usize,
     end: usize,
 }
@@ -27,7 +27,7 @@ fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(*data.get(at..)?.first_chunk()?))
 }
 
-/// Lee el bloque que empieza en `at`. `limit` es donde acaba el que lo contiene.
+/// Reads the block that starts at `at`. `limit` is where the one that contains it ends.
 fn read(data: &[u8], at: usize, limit: usize) -> Option<Block<'_>> {
     let data = data.get(..limit)?;
     let end = (at + u16_at(data, at)? as usize).min(limit);
@@ -39,10 +39,10 @@ fn read(data: &[u8], at: usize, limit: usize) -> Option<Block<'_>> {
     let name = &data[start..name_end];
     let value_at = (name_end + 2).next_multiple_of(4);
     let unit = if is_text { 2 } else { 1 };
-    // Hay programas que cuentan el texto en bytes, y se saldría.
+    // Some programs count the text in bytes, and it would go out of bounds.
     let length = length.min(end.saturating_sub(value_at) / unit);
     if length == 0 {
-        // Como en Windows: el valor es un texto vacío, el nulo del nombre.
+        // As in Windows: the value is an empty text, the null of the name.
         let value = Found {
             at: name_end,
             length,
@@ -80,8 +80,8 @@ fn same_name(name: &[u8], wanted: &[u16]) -> bool {
     units.map(upper).eq(wanted.iter().map(|&unit| upper(unit)))
 }
 
-/// Busca por su ruta, como `\StringFileInfo\040904B0\ProductName`. La vacía es el propio
-/// recurso, que tiene por valor el número de versión.
+/// Searches by path, like `\StringFileInfo\040904B0\ProductName`. The empty one is the resource
+/// itself, whose value is the version number.
 pub fn find(data: &[u8], path: &[u16]) -> Option<Found> {
     let mut block = read(data, 0, data.len())?;
     let names = path.split(|&c| c == b'\\' as u16);
@@ -92,7 +92,7 @@ pub fn find(data: &[u8], path: &[u16]) -> Option<Found> {
             if same_name(child.name, name) {
                 break child;
             }
-            // Un bloque ocupa al menos su cabecera: siempre se avanza.
+            // A block takes up at least its header: it always advances.
             at = child.end.next_multiple_of(4);
         };
     }

@@ -1,9 +1,9 @@
-//! Las funciones más antiguas del registro, de cuando cada clave tenía un solo valor, y las
-//! que faltaban acabadas en `A`.
+//! The oldest registry functions, from when each key had a single value, and the missing ones
+//! ending in `A`.
 
 use super::*;
 
-/// Copia un nombre si cabe en ese sitio.
+/// Copies a name if it fits in that space.
 unsafe fn enumerate_old<T: Copy + Default>(
     key: u64,
     index: u32,
@@ -22,7 +22,7 @@ pub unsafe extern "system" fn RegEnumKeyA(key: u64, index: u32, name: *mut u8, s
     unsafe { enumerate_old(key, index, to_narrow, name, size) }
 }
 
-/// El valor predeterminado de una clave. Si no tiene, un texto vacío.
+/// The default value of a key. If it has none, an empty text.
 unsafe fn query_old(
     key: u64,
     path: Option<Vec<u16>>,
@@ -73,8 +73,8 @@ pub unsafe extern "system" fn RegQueryValueA(
     unsafe { query_old(key, narrow(path), data, size, true) }
 }
 
-/// Pone el valor predeterminado de una clave, que se crea si no está. Solo puede ser un
-/// texto, y llega hasta su nulo: el tamaño no se mira.
+/// Sets the default value of a key, which is created if it is not there. It can only be a text, and
+/// it reaches up to its null: the size is not looked at.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegSetValueW(
     key: u64,
@@ -124,7 +124,7 @@ pub unsafe extern "system" fn RegSetValueA(
     }
 }
 
-/// Como la acabada en `W`, con los tamaños en letras de un byte.
+/// Like the one ending in `W`, with the sizes in single-byte letters.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegQueryInfoKeyA(
     key: u64,
@@ -173,7 +173,7 @@ pub unsafe extern "system" fn RegQueryInfoKeyA(
         let (mut name, mut data) = (0, 0);
         for value in values(tree, &places) {
             name = name.max(to_narrow(&value.name).len());
-            // El texto puede ocupar más o menos que en UTF-16: con esto cabe siempre.
+            // The text may take more or less than in UTF-16: with this it always fits.
             data = data.max(value.data.len()).max(data_for(value, true).len());
         }
         let own = tree.get(places[0]).ok_or(KEY_DELETED)?;
@@ -188,13 +188,13 @@ pub unsafe extern "system" fn RegQueryInfoKeyA(
     }))
 }
 
-/// Las claves de `HKEY_CURRENT_USER` son siempre las del único usuario.
+/// The keys of `HKEY_CURRENT_USER` are always those of the only user.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegDisablePredefinedCache() -> u32 {
     0
 }
 
-/// Las claves no tienen permisos propios: son de todos.
+/// Keys do not have permissions of their own: they belong to everyone.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegGetKeySecurity(
     key: u64,

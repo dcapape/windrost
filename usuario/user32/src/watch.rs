@@ -1,11 +1,11 @@
-//! Los avisos que pide un programa sobre el equipo: que se suspende, que cambia la corriente
-//! o que se enchufa algo. mi-os no hace nada de eso, así que se apuntan y no llega ninguno.
-//! Tampoco hay más puntero que el ratón.
+//! The notifications a program requests about the computer: that it is suspended, that the power
+//! changes or that something is plugged in. mi-os does none of that, so they are registered and
+//! none arrives. There is no pointer other than the mouse either.
 
 use crate::native::set_error;
 use crate::{Bool, FALSE, TRUE};
 
-/// Lo que se da en lugar de un identificador: no hay nada que cerrar.
+/// What is given instead of a handle: there is nothing to close.
 const NOTHING: u64 = 1;
 
 const INVALID_PARAMETER: u32 = 87;
@@ -44,7 +44,7 @@ pub extern "system" fn UnregisterSuspendResumeNotification(_notification: u64) -
     TRUE
 }
 
-/// Los dedos y el lápiz. El ratón llega con sus mensajes de siempre, que no llevan número.
+/// Fingers and the pen. The mouse arrives with its usual messages, which carry no number.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetPointerInfo(_pointer: u32, _target: u64) -> Bool {
     set_error(INVALID_PARAMETER);

@@ -1,6 +1,6 @@
-//! Escribir valores con un formato, como hace `Format` en Visual Basic (`VarFormat`): `#,##0.00`,
-//! `dd-mmm-yy`, `(@@@) @@@`, `Long Date`… Los nombres de los meses y de los días y el orden de
-//! las fechas son los de Estados Unidos, el único idioma de mi-os.
+//! Writing values with a format, as `Format` does in Visual Basic (`VarFormat`): `#,##0.00`,
+//! `dd-mmm-yy`, `(@@@) @@@`, `Long Date`… The names of the months and days and the order of dates
+//! are those of the United States, the only language of mi-os.
 
 use crate::errors::put_text;
 use crate::value::{self, Value};
@@ -39,10 +39,10 @@ const DAYS: [&str; 7] = [
 ];
 const SHORT_NAME: usize = 3;
 
-/// Cómo cuenta las semanas quien llama.
+/// How the caller counts weeks.
 #[derive(Clone, Copy)]
 struct Weeks {
-    /// El primer día, desde el domingo, que es el cero.
+    /// The first day, counting from Sunday, which is zero.
     first_day: i64,
     first_week: i32,
 }
@@ -59,21 +59,21 @@ impl Weeks {
     }
 }
 
-// --- Leer el formato ---
+// --- Reading the format ---
 
-/// Un trozo del formato.
+/// A piece of the format.
 enum Part {
     Literal(char),
-    /// Una cifra, que si no hay se queda en cero (`0`) o en nada (`#`).
+    /// A digit, which if missing becomes a zero (`0`) or nothing (`#`).
     Digit(bool),
     Point,
-    /// Un exponente: su letra, si lleva siempre signo y sus cifras.
+    /// An exponent: its letter, whether it always has a sign and its digits.
     Exponent(char, bool, usize),
-    /// Una parte de la fecha y cuántas veces está su letra.
+    /// A part of the date and how many times its letter appears.
     Date(char, usize),
-    /// Mañana o tarde, escrito así.
+    /// Morning or afternoon, written like this.
     Half(&'static str, &'static str),
-    /// Una letra del texto, que si no hay se queda en un espacio (`@`) o en nada (`&`).
+    /// A letter of the text, which if missing becomes a space (`@`) or nothing (`&`).
     Letter(bool),
 }
 
@@ -88,9 +88,9 @@ enum What {
 #[derive(Default)]
 struct Section {
     parts: Vec<Part>,
-    /// Hay que separar los miles.
+    /// Thousands have to be separated.
     grouped: bool,
-    /// Por cuántas potencias de diez hay que multiplicar.
+    /// How many powers of ten to multiply by.
     scale: i32,
     lower: bool,
     upper: bool,
@@ -111,18 +111,18 @@ fn starts(rest: &[char], what: &str) -> bool {
             .all(|(own, wanted)| own.eq_ignore_ascii_case(&wanted))
 }
 
-/// Quita de un tramo los trozos que ya no caben y deja apuntado lo de los miles.
+/// Removes from a section the pieces that no longer fit and records the thousands setting.
 struct Reader {
     what: What,
     section: Section,
-    /// Comas desde la última cifra de la parte entera.
+    /// Commas since the last digit of the integer part.
     commas: i32,
     has_point: bool,
     is_scientific: bool,
 }
 
 impl Reader {
-    /// Las comas de detrás de la última cifra dividen entre mil.
+    /// The commas after the last digit divide by a thousand.
     fn end_whole(&mut self) {
         self.section.scale -= 3 * core::mem::take(&mut self.commas);
     }
@@ -131,7 +131,7 @@ impl Reader {
         self.section.parts.push(Part::Literal(letter));
     }
 
-    /// Lee lo que haya al principio y dice cuántas letras son.
+    /// Reads whatever is at the beginning and says how many letters it is.
     fn step(&mut self, rest: &[char]) -> usize {
         const HALVES: [(&str, &str, &str); 3] = [
             ("AM/PM", "AM", "PM"),
@@ -160,7 +160,7 @@ impl Reader {
                 inside.for_each(|&one| self.literal(one));
                 return count + 2;
             }
-            // Aquí no hay anchura que rellenar con la letra que sigue.
+            // Here there is no width to fill with the letter that follows.
             '*' => return 2,
             '0' | '#' if number => {
                 self.what = What::Number;
@@ -275,15 +275,15 @@ impl Format {
         }
     }
 
-    /// El tramo que hay para ese caso, si dice algo.
+    /// The section there is for that case, if it says anything.
     fn section(&self, at: usize) -> Option<&Section> {
         self.sections.get(at).filter(|one| !one.parts.is_empty())
     }
 }
 
-// --- Números ---
+// --- Numbers ---
 
-/// Las cifras de un número y cuántas van antes de la coma, que puede estar fuera de ellas.
+/// The digits of a number and how many go before the decimal point, which can be outside them.
 #[derive(Clone)]
 struct Number {
     negative: bool,
@@ -306,7 +306,7 @@ impl Number {
         self.digits.is_empty()
     }
 
-    /// Lo deja con esas cifras como mucho. A medio camino, hacia arriba.
+    /// Leaves it with at most that many digits. Halfway, it rounds up.
     fn keep(&mut self, count: i32) {
         let Ok(count) = usize::try_from(count) else {
             self.digits.clear();
@@ -338,7 +338,7 @@ impl Number {
         self.keep(self.whole.saturating_add(decimals as i32));
     }
 
-    /// La cifra que hay en un lugar: las negativas son las de detrás de la coma.
+    /// The digit at a place: the negative ones are those after the decimal point.
     fn digit(&self, place: i32) -> Option<u8> {
         let at = self.whole - 1 - place;
         usize::try_from(at)
@@ -348,7 +348,7 @@ impl Number {
     }
 }
 
-/// Escribe un número en un tramo. Dice también si ha quedado en cero.
+/// Writes a number in a section. Also says whether it ended up as zero.
 fn write_number(section: &Section, number: &Number) -> (String, bool) {
     let mut number = number.clone();
     number.whole = number.whole.saturating_add(section.scale);
@@ -361,7 +361,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
     let scientific = parts.iter().any(|one| matches!(one, Part::Exponent(..)));
     let mut power = 0;
     if scientific {
-        // Las cifras de delante se llenan siempre.
+        // The digits in front are always filled.
         if number.is_zero() {
             number.whole = places as i32;
         }
@@ -378,7 +378,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
         number.whole = 0;
     }
 
-    // Desde el primer cero, todos los lugares lo son.
+    // From the first zero on, all places are zeros.
     let first_zero = parts[..point]
         .iter()
         .filter(is_digit)
@@ -406,7 +406,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
         match part {
             Part::Literal(letter) => text.push(*letter),
             Part::Point => {
-                // Sin ningún lugar delante, van aquí.
+                // With no place in front, they go here.
                 if places == 0 {
                     (0..written)
                         .rev()
@@ -416,7 +416,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
             }
             Part::Digit(_) if at < point => {
                 let place = places as i32 - 1 - seen;
-                // Las que sobran van todas en el primer lugar.
+                // The extra ones all go in the first place.
                 if seen == 0 {
                     (places as i32..written)
                         .rev()
@@ -448,7 +448,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
     (text, has_digits && number.is_zero())
 }
 
-/// Con el tramo que le toque por su signo. Lo que se queda en cero ya no lo tiene.
+/// With the section that corresponds to its sign. What ends up as zero no longer has one.
 fn with_number(format: &Format, number: &Number) -> String {
     let (text, is_zero) = write_number(&format.sections[0], number);
     if number.is_zero() || is_zero {
@@ -477,7 +477,7 @@ struct Moment {
     value: f64,
 }
 
-/// El primer momento de un año.
+/// The first moment of a year.
 fn start_of(year: i64) -> i64 {
     Date {
         year,
@@ -491,13 +491,13 @@ fn start_of(year: i64) -> i64 {
     .div_euclid(UNITS_PER_DAY)
 }
 
-/// El día de la semana de un día, desde el que se cuente como primero.
+/// The weekday of a day, counting from the one taken as first.
 fn week_day(day: i64, weeks: Weeks) -> i64 {
-    // El 1 de enero de 1601 fue lunes.
+    // 1 January 1601 was a Monday.
     (day + 1 - weeks.first_day).rem_euclid(7)
 }
 
-/// Qué semana del año es.
+/// Which week of the year it is.
 fn week(day: i64, year: i64, weeks: Weeks) -> i64 {
     const FOUR_DAYS: i32 = 2;
     const WHOLE: i32 = 3;
@@ -510,7 +510,7 @@ fn week(day: i64, year: i64, weeks: Weeks) -> i64 {
         _ => start - before,
     };
     if day < first {
-        // Es aún la última del año anterior.
+        // It is still the last one of the previous year.
         return week(start - 1, year - 1, weeks);
     }
     let next = start_of(year + 1);
@@ -549,7 +549,7 @@ impl Moment {
             .iter()
             .any(|one| matches!(one, Part::Half(..)));
         let mut text = String::new();
-        // Detrás de la hora, la `m` son los minutos.
+        // After the hour, `m` is the minutes.
         let mut last = ' ';
         for part in &section.parts {
             let (letter, count) = match part {
@@ -637,7 +637,7 @@ fn write_text(section: &Section, text: &str) -> String {
         .iter()
         .filter(|one| matches!(one, Part::Letter(_)))
         .count();
-    // Lo que falta va delante; o detrás, y entonces lo que sobra se pierde por delante.
+    // What is missing goes in front; or after, and then what is left over is lost at the front.
     let missing = places.saturating_sub(letters.len());
     let (skipped, mut blank) = match section.from_left {
         true => (letters.len().saturating_sub(places), 0),
@@ -665,7 +665,7 @@ fn write_text(section: &Section, text: &str) -> String {
             _ => {}
         }
     }
-    // Las que sobran van al final.
+    // The extra ones go at the end.
     if !section.from_left {
         written.extend(letters);
     }
@@ -674,7 +674,7 @@ fn write_text(section: &Section, text: &str) -> String {
 
 // --- Todo junto ---
 
-/// Un formato con nombre: lo que quiere decir, o qué dos palabras elige.
+/// A named format: what it means, or which two words it chooses.
 fn named(name: &str) -> Option<(&'static str, Option<[&'static str; 2]>)> {
     const NAMES: [(&str, &str); 13] = [
         ("General Number", ""),
@@ -714,7 +714,7 @@ fn letters(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// `None` si no sale nada, ni siquiera un texto vacío.
+/// `None` if nothing comes out, not even an empty text.
 unsafe fn format(source: *const u8, wanted: &str, weeks: Weeks) -> Result<Option<String>> {
     let source = unsafe { follow(source) }?;
     let source = (&raw const source).cast::<u8>();
@@ -724,7 +724,7 @@ unsafe fn format(source: *const u8, wanted: &str, weeks: Weeks) -> Result<Option
     let format = Format::read(wanted);
     let is_empty = matches!(kind, kind::NULL | kind::EMPTY);
     if is_empty && format.what != What::Text {
-        // Un valor nulo tiene su propio tramo, y una fecha vacía es la primera.
+        // A null value has its own section, and an empty date is the first one.
         return match (kind, format.what) {
             (kind::EMPTY, What::Date) => {
                 Ok(Some(Moment::new(0.0)?.write(&format.sections[0], weeks)?))
@@ -754,7 +754,7 @@ unsafe fn format(source: *const u8, wanted: &str, weeks: Weeks) -> Result<Option
         };
     }
     if wanted.is_empty() {
-        // El número general es siempre un número, si puede serlo.
+        // The general number is always a number, if it can be one.
         return match (is_named, &value) {
             (true, Value::Bool(is)) => as_is(if *is { "-1" } else { "0" }.into()),
             (true, Value::Text(_)) => match value.real().or_else(|_| value.date()) {
@@ -844,8 +844,8 @@ pub unsafe extern "system" fn VarFormat(
     }
 }
 
-/// Lo que se guarda de un formato ya mirado: cuántos bytes son, el primer día y la primera
-/// semana. El texto lo vuelve a dar quien llama.
+/// What is stored of an already parsed format: how many bytes it is, the first day and the first
+/// week. The caller gives the text again.
 type Tokens = [u8; 3];
 
 pub unsafe extern "system" fn VarTokenizeFormatString(
@@ -906,7 +906,7 @@ pub unsafe extern "system" fn VarFormatDateTime(
     unsafe { VarFormat(value, wanted.as_ptr(), 0, 0, flags, target) }
 }
 
-/// Lo que se puede elegir al escribir un número: con -2, lo de siempre.
+/// What can be chosen when writing a number: with -2, the usual.
 struct Style {
     decimals: i32,
     leading_zero: i32,
@@ -914,7 +914,7 @@ struct Style {
     grouped: i32,
 }
 
-/// `before` y `after` van a los lados del número; los paréntesis son lo normal en el dinero.
+/// `before` and `after` go at the sides of the number; parentheses are the normal thing for money.
 unsafe fn styled(
     value: *const u8,
     style: Style,
@@ -947,7 +947,7 @@ unsafe fn styled(
     }
     let wanted = alloc::format!("{before}{wanted}{after}");
     let run = || {
-        // Lo que queda en cero al redondear ya no es negativo.
+        // What ends up as zero after rounding is no longer negative.
         let source = unsafe { follow(value) }?;
         let read = unsafe { read((&raw const source).cast()) }?;
         let mut number = Number::new(&read.text(false)?)?;

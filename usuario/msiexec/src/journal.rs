@@ -1,8 +1,8 @@
-//! Lo que ha puesto cada producto, para poder quitarlo. Windows guarda el paquete entero y
-//! vuelve a leerlo; aquí basta con una lista, que no ocupa 170 MB.
+//! What each product has put in place, so that it can be removed. Windows keeps the whole package
+//! and reads it again; here a list is enough, which does not take up 170 MB.
 //!
-//! Es un archivo de texto por producto en `C:\Windows\Installer`, con una cosa por línea y
-//! sus partes separadas por tabuladores.
+//! It is one text file per product in `C:\Windows\Installer`, with one item per line and its parts
+//! separated by tabs.
 
 use crate::{FAILED, Result, Stop};
 use ordenes::registry::{self, Path as Key, READ, WRITE};
@@ -16,28 +16,28 @@ const PRODUCTS: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 pub enum Item {
     Folder(String),
     File(String),
-    /// Al quitar el producto se borran de esa carpeta los archivos que encajen.
+    /// On removing the product, the files that match are deleted from that folder.
     Files(String, String),
-    /// Una clave, que se borra si está vacía. `u32` es la vista del registro.
+    /// A key, which is deleted if it is empty. `u32` is the registry view.
     Key(u32, String),
-    /// Una clave que se borra con lo que tenga dentro.
+    /// A key that is deleted with whatever it has inside.
     Tree(u32, String),
     Value(u32, String, String),
-    /// Parte de una variable de entorno: clave, nombre y lo que se le ha añadido.
+    /// Part of an environment variable: key, name and what has been added to it.
     Part(String, String, String),
 }
 
-/// Lo que se sabe de un producto y todo lo que ha puesto, en orden.
+/// What is known about a product and everything it has put in place, in order.
 #[derive(Clone, Default)]
 pub struct Journal {
     /// `{XXXXXXXX-…}`.
     pub product: String,
     pub name: String,
     pub version: String,
-    /// El que comparten todas sus versiones.
+    /// The one shared by all its versions.
     pub family: String,
     pub language: String,
-    /// Para todos los usuarios.
+    /// For all users.
     pub machine: bool,
     pub items: Vec<Item>,
 }
@@ -59,7 +59,7 @@ fn is_missing(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
 }
 
-/// Si un nombre encaja con uno que puede llevar `*` y `?`. Ya van en minúsculas.
+/// Whether a name matches one that may contain `*` and `?`. They are already in lowercase.
 pub fn matches(pattern: &[char], name: &[char]) -> bool {
     match (pattern, name) {
         ([], []) => true,
@@ -75,19 +75,19 @@ pub fn delete_files(folder: &str, pattern: &str) {
     let pattern = lower(if pattern == "*.*" { "*" } else { pattern });
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         if matches(&pattern, &lower(&entry.file_name().to_string_lossy())) {
-            // Las carpetas no son archivos, y con ellas falla.
+            // Folders are not files, and it fails with them.
             let _ = fs::remove_file(entry.path());
         }
     }
 }
 
-/// Las claves donde está lo de cada producto instalado.
+/// The keys where the data of each installed product is.
 pub fn product_key(machine: bool, product: &str) -> String {
     let root = if machine { "HKLM" } else { "HKCU" };
     format!(r"{root}\{PRODUCTS}\{product}")
 }
 
-/// Donde van los iconos de un producto.
+/// Where the icons of a product go.
 pub fn icon_folder(product: &str) -> String {
     format!(r"{FOLDER}\{product}")
 }
@@ -98,7 +98,7 @@ impl Journal {
     }
 
     pub fn load(product: &str) -> Option<Self> {
-        // Viene de la línea de órdenes, y es el nombre de un archivo.
+        // It comes from the command line, and it is the name of a file.
         let plain = |c: char| c.is_ascii_alphanumeric() || "{}-".contains(c);
         if product.is_empty() || !product.chars().all(plain) {
             return None;
@@ -134,7 +134,7 @@ impl Journal {
         Some(journal)
     }
 
-    /// Todos los productos instalados.
+    /// All the installed products.
     pub fn all() -> Vec<Self> {
         let entries = fs::read_dir(FOLDER).into_iter().flatten().flatten();
         let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
@@ -152,7 +152,7 @@ impl Journal {
         let mut text = parts.join("\t") + "\r\n";
         for item in &self.items {
             let line = list(item).join("\t");
-            // Con un salto de línea en un nombre no se podría volver a leer.
+            // With a line break in a name it could not be read back.
             if !line.contains(['\r', '\n']) {
                 text += &(line + "\r\n");
             }
@@ -171,12 +171,12 @@ impl Journal {
         }
     }
 
-    /// Quita todo, de lo último a lo primero, y devuelve los archivos que no ha podido.
+    /// Removes everything, from last to first, and returns the files it could not remove.
     pub fn undo(&self) -> Vec<String> {
         let mut left = Vec::new();
         for item in self.items.iter().rev() {
             match item {
-                // Solo si está vacía.
+                // Only if it is empty.
                 Item::Folder(path) => _ = fs::remove_dir(path),
                 Item::File(path) => {
                     if fs::remove_file(path).is_err_and(|error| !is_missing(&error)) {
@@ -202,7 +202,7 @@ impl Journal {
         left
     }
 
-    /// Quita el producto y lo olvida.
+    /// Removes the product and forgets it.
     pub fn remove(&self) -> Vec<String> {
         let left = self.undo();
         let _ = fs::remove_dir_all(icon_folder(&self.product));
@@ -235,7 +235,7 @@ fn remove_part(key: &str, name: &str, part: &str) {
     let same = |other: &str| other.eq_ignore_ascii_case(part);
     let rest: Vec<&str> = text.split(';').filter(|other| !same(other)).collect();
     let rest = rest.join(";");
-    // Sin nada más, la variable era solo suya.
+    // With nothing else in it, the variable was only its own.
     let _ = match rest.is_empty() {
         true => key.delete_value(name),
         false => key.set(name, value.kind, &registry::text_data(&rest)),

@@ -1,6 +1,6 @@
-//! Contextos de activación: qué versión de cada componente pide el manifiesto de un programa.
-//! En mi-os solo hay una versión de cada cosa (los controles, los nuevos), así que se crean,
-//! se ponen y se quitan, pero al buscar en ellos nunca hay nada.
+//! Activation contexts: which version of each component the manifest of a program asks for. In
+//! mi-os there is only one version of each thing (of the controls, the new ones), so they are
+//! created, activated and deactivated, but searching them never finds anything.
 
 use crate::file::GetFileAttributesW;
 use crate::text::{pointer, to_wide, wide};
@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// `ACTCTX`, igual con textos de los dos tamaños.
+/// `ACTCTX`, the same with texts of both sizes.
 #[repr(C)]
 pub struct Request<T> {
     size: u32,
@@ -41,7 +41,7 @@ unsafe fn create(request: &Request<u16>) -> u64 {
         return INVALID_HANDLE;
     }
     if has_source {
-        // Si es relativo y dice de qué carpeta, es de esa.
+        // If it is relative and says from which folder, it is from that one.
         let folder = match request.flags & HAS_FOLDER {
             0 => &[],
             _ => unsafe { wide(request.folder) },
@@ -55,7 +55,7 @@ unsafe fn create(request: &Request<u16>) -> u64 {
         }
         path.extend_from_slice(source);
         path.push(0);
-        // SAFETY: la ruta acaba en nulo.
+        // SAFETY: the path ends in a null.
         if unsafe { GetFileAttributesW(path.as_ptr()) } == u32::MAX {
             return INVALID_HANDLE;
         }
@@ -83,7 +83,7 @@ pub unsafe extern "system" fn CreateActCtxA(request: *const Request<u8>) -> u64 
         fail(error::INVALID_PARAMETER);
         return INVALID_HANDLE;
     };
-    // Solo se miran los que dicen las opciones: los demás pueden no estar puestos.
+    // Only those indicated by the options are looked at: the others may not be set.
     let folder = match request.flags & HAS_FOLDER {
         0 => Vec::new(),
         _ => unsafe { to_wide(request.folder) },
@@ -122,7 +122,7 @@ pub unsafe extern "system" fn ReleaseActCtx(handle: u64) {
     if let Some(context) = unsafe { context(handle) }
         && context.uses.fetch_sub(1, Ordering::AcqRel) == 1
     {
-        // SAFETY: era el último que lo usaba.
+        // SAFETY: it was the last one using it.
         drop(unsafe { Box::from_raw(handle as *mut Context) });
     }
 }
@@ -132,10 +132,10 @@ pub extern "system" fn ZombifyActCtx(_handle: u64) -> Bool {
     TRUE
 }
 
-/// Los puestos: el hilo, el número que se le dio y el contexto.
+/// The active ones: the thread, the number it was given and the context.
 static ACTIVE: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
 
-/// Da un número con el que luego se quita.
+/// Gives a number with which it is later deactivated.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ActivateActCtx(handle: u64, cookie: *mut u64) -> Bool {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -150,7 +150,7 @@ pub unsafe extern "system" fn ActivateActCtx(handle: u64, cookie: *mut u64) -> B
     TRUE
 }
 
-/// Se quitan también los que se hayan puesto después.
+/// Those activated afterwards are deactivated too.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeactivateActCtx(_flags: u32, cookie: u64) -> Bool {
     let thread = crate::thread::GetCurrentThreadId();
@@ -171,7 +171,7 @@ pub unsafe extern "system" fn DeactivateActCtx(_flags: u32, cookie: u64) -> Bool
     }
 }
 
-/// El último que haya puesto este hilo, o ninguno.
+/// The last one activated by this thread, or none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrentActCtx(target: *mut u64) -> Bool {
     if target.is_null() {
@@ -220,8 +220,8 @@ pub unsafe extern "system" fn QueryActCtxW(
     const BASIC: u32 = 1;
     const DETAILED: u32 = 2;
     const RUN_LEVEL: u32 = 5;
-    // Lo que ocupa cada respuesta: el contexto y sus opciones; lo que se sabe de él, con
-    // todo a cero y sin textos; y los permisos que pide, los de quien lo abre.
+    // The size of each answer: the context and its options; what is known of it, with everything
+    // zero and no texts; and the permissions it asks for, those of whoever opens it.
     let mut answer = [0; 88];
     let needed = match class {
         BASIC => 16,
@@ -232,7 +232,7 @@ pub unsafe extern "system" fn QueryActCtxW(
     if class == BASIC {
         let mut active = handle;
         if flags & USE_ACTIVE != 0 {
-            // SAFETY: el puntero es válido durante la llamada.
+            // SAFETY: the pointer is valid during the call.
             unsafe {
                 GetCurrentActCtx(&mut active);
                 ReleaseActCtx(active);
@@ -256,7 +256,7 @@ pub unsafe extern "system" fn QueryActCtxW(
     TRUE
 }
 
-/// Como si no hubiera ninguno puesto.
+/// As if there were none active.
 #[unsafe(no_mangle)]
 pub extern "system" fn QueryActCtxSettingsW(
     _flags: u32,

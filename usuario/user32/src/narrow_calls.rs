@@ -1,4 +1,4 @@
-//! Funciones acabadas en `A` que solo convierten los textos y llaman a las otras.
+//! Functions ending in `A` that only convert the texts and call the others.
 
 use crate::class::{ClassEx, GetClassInfoExW, GetClassInfoW, ShortClass, long_as};
 use crate::desktop::wide_name;
@@ -43,7 +43,7 @@ pub unsafe extern "system" fn GetClassInfoA(
     }
 }
 
-/// Lo mismo que las acabadas en `W`: los textos no salen por aquí.
+/// The same as those ending in `W`: the texts do not come out through here.
 macro_rules! class_longs {
     ($($get:ident, $set:ident, $type:ty;)*) => { $(
         #[unsafe(no_mangle)]
@@ -116,8 +116,8 @@ pub unsafe extern "system" fn FindWindowExA(
     }
 }
 
-/// Los mensajes de siempre que llevan textos los convierte `SendMessageA`; aquí solo se espera
-/// si la ventana es de otro hilo, y esos no los llevan.
+/// The usual messages that carry texts are converted by `SendMessageA`; here it only waits if the
+/// window belongs to another thread, and those do not carry them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SendMessageTimeoutA(
     window: u64,
@@ -133,7 +133,7 @@ pub unsafe extern "system" fn SendMessageTimeoutA(
         return unsafe { SendMessageTimeoutW(window, message, wparam, lparam, flags, ms, result) };
     }
     let answer = SendMessageA(window, message, wparam, lparam);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     if let Some(result) = unsafe { result.as_mut() } {
         *result = answer;
     }
@@ -168,7 +168,7 @@ pub unsafe extern "system" fn LoadMenuA(module: u64, name: u64) -> u64 {
     }
 }
 
-/// Los textos de un recurso son siempre de los anchos.
+/// The texts of a resource are always wide.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadMenuIndirectA(template: *const u8) -> u64 {
     unsafe { menu::LoadMenuIndirectW(template) }
@@ -211,11 +211,11 @@ pub unsafe extern "system" fn CreateAcceleratorTableA(
     unsafe { menu::CreateAcceleratorTableW(source, count) }
 }
 
-// Menús.
+// Menus.
 
-/// El texto de un elemento, si lo que se da es un texto.
+/// The text of an item, if what is given is a text.
 unsafe fn item_text(flags: u32, text: u64) -> (Vec<u16>, u64) {
-    /// Un dibujo, uno que dibuja el programa o una raya.
+    /// A bitmap, one drawn by the program or a separator.
     const NOT_TEXT: u32 = 0x4 | 0x100 | 0x800;
     if flags & NOT_TEXT != 0 || text == 0 {
         return (Vec::new(), text);
@@ -275,7 +275,7 @@ pub unsafe extern "system" fn GetMenuStringA(
     }
 }
 
-/// Una `MENUITEMINFOA`, que mide igual, con su texto convertido si lo lleva.
+/// A `MENUITEMINFOA`, which has the same size, with its text converted if it carries one.
 unsafe fn widened(info: *const ItemInfo) -> (ItemInfo, Vec<u16>) {
     unsafe {
         let mut info = info.read_unaligned();
@@ -359,7 +359,7 @@ pub extern "system" fn MapVirtualKeyExA(code: u32, kind: u32, _: u64) -> u32 {
     input::MapVirtualKeyW(code, kind)
 }
 
-/// Un byte solo es una letra si es de ASCII: la página del sistema es UTF-8.
+/// A byte is only a letter if it is ASCII: the system code page is UTF-8.
 #[unsafe(no_mangle)]
 pub extern "system" fn VkKeyScanA(letter: u8) -> i16 {
     match letter.is_ascii() {
@@ -400,7 +400,7 @@ pub unsafe extern "system" fn LoadKeyboardLayoutA(name: *const u8, flags: u32) -
     unsafe { crate::other::LoadKeyboardLayoutW(wide(name).as_ptr(), flags) }
 }
 
-// Lo demás.
+// The rest.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetClipboardFormatNameA(
@@ -441,7 +441,7 @@ pub struct BoxParameters {
     language: u32,
 }
 
-/// Un texto que también puede ser el número de uno de los recursos.
+/// A text that can also be the number of one of the resources.
 unsafe fn resource_text(instance: u64, text: u64) -> Option<Vec<u16>> {
     if text == 0 || !crate::text::is_number(text) {
         return None;
@@ -451,7 +451,7 @@ unsafe fn resource_text(instance: u64, text: u64) -> Option<Vec<u16>> {
     Some(found)
 }
 
-/// Sin icono propio ni botón de ayuda.
+/// Without its own icon or a help button.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MessageBoxIndirectW(parameters: *const BoxParameters) -> i32 {
     unsafe {

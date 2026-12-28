@@ -1,10 +1,10 @@
-//! `fma`: multiplicar y sumar redondeando una sola vez. Se hace con enteros de 128
-//! bits, donde el producto de dos `f64` cabe exacto.
+//! `fma`: multiply and add rounding only once. It is done with 128-bit integers, where the product
+//! of two `f64` fits exactly.
 
-/// Exponente del bit más bajo de un `f64`, el menor que se puede guardar.
+/// Exponent of the lowest bit of an `f64`, the smallest that can be stored.
 const LOWEST: i32 = -1074;
 
-/// El valor absoluto, como entero por una potencia de dos.
+/// The absolute value, as an integer times a power of two.
 fn split(x: f64) -> (u128, i32) {
     let bits = x.to_bits();
     let fraction = bits & ((1 << 52) - 1);
@@ -14,14 +14,14 @@ fn split(x: f64) -> (u128, i32) {
     }
 }
 
-/// Pone el bit más alto en el 125: queda sitio para el acarreo de una suma, y por
-/// debajo siempre sobran bits a cero.
+/// Puts the highest bit at 125: there is room for the carry of an addition, and there are always
+/// spare zero bits below.
 fn align((value, exponent): (u128, i32)) -> (u128, i32) {
     let shift = value.leading_zeros() as i32 - 2;
     (value << shift, exponent - shift)
 }
 
-/// Desplaza a la derecha; si se pierde algo, queda anotado en el bit más bajo.
+/// Shifts right; if anything is lost, it is recorded in the lowest bit.
 fn shift_right(value: u128, count: u32) -> u128 {
     match count {
         0 => value,
@@ -30,7 +30,7 @@ fn shift_right(value: u128, count: u32) -> u128 {
     }
 }
 
-/// `value · 2^exponent`, redondeado al más cercano y, en el medio, al par.
+/// `value · 2^exponent`, rounded to nearest and, at the midpoint, to even.
 fn round(value: u128, exponent: i32, negative: bool) -> f64 {
     let top = 127 - value.leading_zeros() as i32;
     let drop = (top - 52).max(LOWEST - exponent);
@@ -38,13 +38,13 @@ fn round(value: u128, exponent: i32, negative: bool) -> f64 {
     let bits = if biased > 0x7FE {
         f64::INFINITY.to_bits()
     } else {
-        // Dos bits de más: el del medio y el que dice si había algo debajo.
+        // Two extra bits: the midpoint one and the one that says whether there was anything below.
         let kept = match drop - 2 {
             left @ ..0 => value << -left,
             right => shift_right(value, right as u32),
         } as u64;
         let up = kept & 0b10 != 0 && kept & 0b101 != 0;
-        // El bit 52 suma uno al exponente, igual que un acarreo.
+        // Bit 52 adds one to the exponent, just like a carry.
         ((biased as u64 - 1) << 52) + (kept >> 2) + up as u64
     };
     f64::from_bits(bits | (negative as u64) << 63)
@@ -81,8 +81,8 @@ pub extern "C" fn fma(x: f64, y: f64, z: f64) -> f64 {
     }
 }
 
-/// El producto cabe exacto en un `f64`. Para no redondear dos veces, si la suma no es
-/// exacta se deja impar, y así el segundo redondeo sabe hacia dónde ir.
+/// The product fits exactly in an `f64`. To avoid rounding twice, if the sum is not exact it is
+/// left odd, so the second rounding knows which way to go.
 #[unsafe(no_mangle)]
 pub extern "C" fn fmaf(x: f32, y: f32, z: f32) -> f32 {
     let (product, z) = (x as f64 * y as f64, z as f64);

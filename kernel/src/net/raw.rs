@@ -1,12 +1,12 @@
-//! Los sockets que ven los paquetes enteros (`SOCK_RAW`). En IPv4 los reciben con su cabecera,
-//! y en IPv6 sin ella, como en Windows.
+//! The sockets that see whole packets (`SOCK_RAW`). In IPv4 they receive them with their header,
+//! and in IPv6 without it, as in Windows.
 
 use super::packet::{ICMP6, Packet};
 use super::{Class, Entry, Kind, Message, Result, Stack, discovery};
 use comun::nt::Status;
 use core::net::{IpAddr, SocketAddr};
 
-/// Lo que ve de un paquete.
+/// What it sees of a packet.
 fn message(packet: &Packet) -> Message {
     let data = match packet.to.is_ipv4() {
         true => packet.whole,
@@ -20,7 +20,7 @@ fn message(packet: &Packet) -> Message {
     }
 }
 
-/// ¿Le interesa ese protocolo?
+/// Is it interested in that protocol?
 fn wants(entry: &Entry, packet: &Packet) -> bool {
     let Kind::Udp { class, peer, .. } = &entry.kind else {
         return false;
@@ -33,7 +33,7 @@ fn wants(entry: &Entry, packet: &Packet) -> bool {
 }
 
 impl Stack {
-    /// Da un paquete que ha llegado a quien quiera verlo.
+    /// Gives a packet that has arrived to whoever wants to see it.
     pub fn deliver_raw(&mut self, packet: &Packet) {
         let is_for_all = !self.link.is_here(packet.to) && self.link.accepts(packet.to);
         for entry in self.sockets.values_mut() {
@@ -44,7 +44,7 @@ impl Stack {
         }
     }
 
-    /// Enseña lo que ha salido a quien vigila la tarjeta. Dice si había algo.
+    /// Shows what has gone out to whoever is watching the card. Tells whether there was anything.
     pub fn show_sent(&mut self) -> bool {
         let seen = core::mem::take(&mut self.link.seen);
         let packets = seen.iter().filter_map(|data| Packet::parse(data));
@@ -60,7 +60,7 @@ impl Stack {
         any
     }
 
-    /// Envía un paquete de un protocolo, o uno que ya trae su cabecera.
+    /// Sends a packet of a protocol, or one that already comes with its header.
     pub fn send_raw(&mut self, id: u64, protocol: u8, to: IpAddr, data: &[u8]) -> Result {
         let entry = self.entry(id).0;
         let (way, own) = (entry.way(to), entry.address);
@@ -74,7 +74,7 @@ impl Stack {
             true => self.link.source_for(to),
             false => own,
         };
-        // La suma del ICMP de IPv6 cuenta también las direcciones: la pone el sistema.
+        // The IPv6 ICMP checksum also covers the addresses: the system sets it.
         if protocol == ICMP6 && to.is_ipv6() && data.len() >= 4 {
             let (kind, code) = (data[0], data[1]);
             let message = discovery::message(from, to, kind, code, &[&data[4..]]);

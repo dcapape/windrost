@@ -1,5 +1,5 @@
-//! Avisar de los cambios de la red. Aquí solo hay uno: al arrancar, cuando llega la
-//! dirección. Si ya la hay, quien pide que le avisen se queda esperando.
+//! Notifying of network changes. Here there is only one: at startup, when the address arrives. If
+//! it is already there, whoever asks to be notified keeps waiting.
 
 use crate::routes::interface;
 use crate::{NO_WAIT, TYPE_LOOPBACK, cards, error, set_error};
@@ -35,11 +35,10 @@ fn is_ready() -> bool {
 }
 
 fn wait_until_ready() {
-    /// Cada cuánto se mira, en unidades de 100 ns.
+    /// How often it is checked, in units of 100 ns.
     const TURN: i64 = -60 * 10_000_000;
     while !cards(TURN).iter().any(|card| card.kind != TYPE_LOOPBACK) {
-        // Sin tarjeta contesta sin esperar.
-        // SAFETY: no tiene requisitos.
+        // Without a card it answers without waiting. SAFETY: it has no requirements.
         unsafe { Sleep(1000) };
     }
 }
@@ -47,18 +46,18 @@ fn wait_until_ready() {
 type Work = Box<dyn FnOnce() + Send>;
 
 unsafe extern "system" fn run(argument: *mut c_void) -> u32 {
-    // SAFETY: lo ha dejado `spawn`.
+    // SAFETY: `spawn` left it.
     let work = unsafe { Box::from_raw(argument.cast::<Work>()) };
     work();
     0
 }
 
-/// Lo hace en otro hilo. La DLL ya no se descarga: el hilo podría seguir en ella.
+/// Does it on another thread. The DLL is no longer unloaded: the thread could still be in it.
 pub fn spawn(work: Work) -> bool {
     const PIN: u32 = 1;
     const FROM_ADDRESS: u32 = 4;
     let argument = Box::into_raw(Box::new(work));
-    // SAFETY: el trabajo es del hilo nuevo, si se ha creado.
+    // SAFETY: the job belongs to the new thread, if it has been created.
     unsafe {
         let mut module = 0;
         GetModuleHandleExW(PIN | FROM_ADDRESS, run as *const c_void, &mut module);
@@ -72,7 +71,7 @@ pub fn spawn(work: Work) -> bool {
     true
 }
 
-// --- Con `OVERLAPPED` ---
+// --- With `OVERLAPPED` ---
 
 /// `OVERLAPPED`.
 #[repr(C)]
@@ -86,7 +85,7 @@ pub struct Overlapped {
 const PENDING: u64 = 0x103;
 const CANCELLED: u64 = 0xC000_0120;
 
-/// Los que esperan. Quien los quita de aquí es quien les avisa.
+/// Those waiting. Whoever removes them from here is who notifies them.
 static WAITING: Lock<Vec<u64>> = Lock::new(Vec::new());
 
 fn finish(overlapped: u64, status: u64) -> bool {
@@ -96,21 +95,21 @@ fn finish(overlapped: u64, status: u64) -> bool {
     };
     waiting.swap_remove(at);
     drop(waiting);
-    // SAFETY: estaba en la lista, así que el programa lo conserva.
+    // SAFETY: it was in the list, so the program keeps it.
     unsafe {
         let overlapped = overlapped as *mut Overlapped;
         (*overlapped).status = status;
-        // El bit de abajo pide que no se avise a ningún puerto.
+        // The low bit asks for no port to be notified.
         SetEvent((*overlapped).event & !1);
     }
     true
 }
 
 unsafe fn notify(handle: *mut u64, overlapped: *mut Overlapped) -> u32 {
-    /// El mismo para todos: solo sirve para pasarlo a `GetOverlappedResult`.
+    /// The same for everyone: it is only good for passing it to `GetOverlappedResult`.
     static HANDLE: AtomicU64 = AtomicU64::new(0);
     if overlapped.is_null() {
-        // Sin él se espera aquí mismo.
+        // Without it, the wait happens right here.
         match is_ready() {
             true => unsafe { Sleep(FOREVER) },
             false => wait_until_ready(),
@@ -120,7 +119,7 @@ unsafe fn notify(handle: *mut u64, overlapped: *mut Overlapped) -> u32 {
     if handle.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if HANDLE.load(Relaxed) == 0 {
             let new = CreateEventW(0, 1, 0, 0);
@@ -167,11 +166,11 @@ pub extern "system" fn CancelIPChangeNotify(overlapped: u64) -> i32 {
     found as i32
 }
 
-// --- Con una función ---
+// --- With a function ---
 
 type Callback = unsafe extern "system" fn(u64, *const c_void, u32);
 
-/// Lo que hay detrás del `HANDLE` que se da: si sigue queriéndolo.
+/// What is behind the given `HANDLE`: whether it is still wanted.
 struct Wanted(AtomicBool);
 
 unsafe fn call_on_change(
@@ -200,12 +199,12 @@ unsafe fn call_on_change(
                 } else {
                     ptr::null()
                 };
-                // SAFETY: el programa no lo ha cancelado.
+                // SAFETY: the program has not canceled it.
                 unsafe { callback(context, row, ADDED) };
             }
         }));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *handle = Arc::into_raw(wanted) as u64;
         if initial != 0 {
@@ -226,7 +225,8 @@ pub unsafe extern "system" fn NotifyIpInterfaceChange(
     unsafe { call_on_change(callback, context, initial, handle, true) }
 }
 
-/// La fila es de otra clase, y no darla solo dice que se mire todo otra vez.
+/// The row is of another kind, and not giving it only says that everything should be looked at
+/// again.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NotifyRouteChange2(
     _family: u16,
@@ -254,7 +254,7 @@ pub unsafe extern "system" fn CancelMibChangeNotify2(handle: *const c_void) -> u
     if handle.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: es de `call_on_change`, y no se usa más.
+    // SAFETY: it comes from `call_on_change`, and is not used any more.
     let wanted = unsafe { Arc::from_raw(handle.cast::<Wanted>()) };
     wanted.0.store(false, Relaxed);
     0

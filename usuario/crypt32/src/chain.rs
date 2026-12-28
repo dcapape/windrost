@@ -1,9 +1,9 @@
-//! La comprobación de un certificado: la cadena hasta una raíz conocida, con las
-//! firmas, las fechas y los usos, y después el nombre del servidor.
+//! The verification of a certificate: the chain up to a known root, with the signatures, the dates
+//! and the usages, and then the name of the server.
 //!
-//! La hace `webpki`, que se para en el primer fallo. Windows los cuenta todos, y deja
-//! que el programa perdone algunos: por eso, tras un fallo que se puede perdonar, se
-//! repite sin mirar eso, hasta saber si había algo más.
+//! It is done by `webpki`, which stops at the first failure. Windows reports them all, and lets the
+//! program forgive some: that is why, after a failure that can be forgiven, it is repeated without
+//! looking at that, until it is known whether there was anything else.
 
 use crate::certificate::{Certificate, Data};
 use crate::store::{self, Store};
@@ -21,7 +21,7 @@ use webpki::{
     RequiredEkuNotFoundContext, VerifiedPath, anchor_from_trusted_cert,
 };
 
-/// Lo que puede ir mal: `CERT_TRUST_*`.
+/// What can go wrong: `CERT_TRUST_*`.
 mod trust {
     pub const NOT_TIME_VALID: u32 = 0x1;
     pub const NOT_SIGNATURE_VALID: u32 = 0x8;
@@ -35,8 +35,8 @@ mod trust {
     pub const EXPLICIT_DISTRUST: u32 = 0x400_0000;
 }
 
-/// Un fallo, el código que da al comprobar solo la cadena y al hacerlo para TLS, y con
-/// qué opciones lo perdona un programa: las de `CERT_CHAIN_POLICY_PARA` y las de TLS.
+/// A failure, the code it gives when checking only the chain and when doing it for TLS, and with
+/// which options a program forgives it: those of `CERT_CHAIN_POLICY_PARA` and those of TLS.
 struct Policy {
     failure: u32,
     code: u32,
@@ -55,8 +55,8 @@ const fn policy(failure: u32, codes: [u32; 2], forgiven_by: [u32; 2]) -> Policy 
     }
 }
 
-/// Por orden de importancia. Solo se pueden perdonar los fallos tras los que se ha
-/// seguido comprobando lo demás.
+/// In order of importance. Only the failures after which the rest has still been checked can be
+/// forgiven.
 const POLICIES: [Policy; 10] = [
     policy(trust::EXPLICIT_DISTRUST, [0x800B_0111; 2], [0, 0]),
     policy(trust::NOT_SIGNATURE_VALID, [0x8009_6004; 2], [0, 0]),
@@ -71,10 +71,10 @@ const POLICIES: [Policy; 10] = [
     policy(trust::INVALID_NAME_CONSTRAINTS, [0x800B_0114; 2], [0, 0]),
     policy(trust::NOT_VALID_FOR_USAGE, [0x800B_0110; 2], [0x20, 0x200]),
     policy(trust::NOT_TIME_VALID, [0x800B_0101; 2], [0x1, 0x2000]),
-    // Las opciones que lo perdonan dependen de lo que se pidiera mirar.
+    // The options that forgive it depend on what was requested to be looked at.
     policy(trust::REVOCATION_UNKNOWN, [0x8009_2012; 2], [0, 0x80]),
 ];
-/// El certificado no es de ese servidor, y la opción de TLS que lo perdona.
+/// The certificate is not that server's, and the TLS option that forgives it.
 const NAME_MISMATCH: (u32, u32) = (0x800B_010F, 0x1000);
 
 const SERVER_AUTH: &str = "1.3.6.1.5.5.7.3.1";
@@ -130,7 +130,7 @@ const _: () = assert!(
     size_of::<Element>() == 56 && size_of::<SimpleChain>() == 40 && size_of::<Context>() == 72
 );
 
-/// Lo que se da al programa es `context`, que señala a los demás campos.
+/// What is given to the program is `context`, which points to the other fields.
 #[repr(C)]
 pub struct Chain {
     context: Context,
@@ -139,35 +139,35 @@ pub struct Chain {
     elements: Vec<Element>,
     element_pointers: Vec<*const Element>,
     _certificates: Vec<Arc<Certificate>>,
-    /// Lo que decide el veredicto, donde el programa no lo cambia.
+    /// What decides the verdict, where the program does not change it.
     certificate: Arc<Data>,
     errors: u32,
-    /// Con qué opciones se perdona no saber si se ha revocado.
+    /// With which options not knowing whether it has been revoked is forgiven.
     revocation_flags: u32,
 }
 
-/// Las raíces de un motor propio. Sin ellas se usan las de Mozilla.
+/// The roots of a custom engine. Without them Mozilla's are used.
 pub struct Engine {
     roots: Option<Arc<Store>>,
-    /// Vale como raíz cualquier certificado de `roots`, aunque lo firme otro.
+    /// Any certificate in `roots` is valid as a root, even if signed by another.
     any_root: bool,
     additional: Vec<Arc<Store>>,
 }
 
-/// Los motores 0, 1 y 2 son los del sistema.
+/// Engines 0, 1 and 2 are the system's.
 unsafe fn engine<'a>(engine: *const Engine) -> Option<&'a Engine> {
-    // SAFETY: quien llama da uno de esos o el puntero de `Arc::into_raw`.
+    // SAFETY: the caller gives one of those or the pointer from `Arc::into_raw`.
     (engine.addr() > 2).then(|| unsafe { &*engine })
 }
 
-/// Los usos que debe tener el certificado: todos, o con uno basta.
+/// The usages the certificate must have: all of them, or one is enough.
 struct Usages {
     wanted: Vec<Vec<u8>>,
     any: bool,
 }
 
 impl Usages {
-    /// Mozilla solo responde de sus raíces para los servidores de TLS.
+    /// Mozilla only vouches for its roots for TLS servers.
     fn only_servers(&self) -> bool {
         let server = der::oid_from_text(SERVER_AUTH);
         let is_server = |usage: &Vec<u8>| Some(usage) == server.as_ref();
@@ -189,11 +189,11 @@ impl ExtendedKeyUsageValidator for &Usages {
             true => self.wanted.iter().any(has),
             false => self.wanted.iter().all(has),
         };
-        // Un certificado que no dice sus usos vale para todos.
+        // A certificate that does not state its usages is valid for all of them.
         if found.is_empty() || self.wanted.is_empty() || enough {
             return Ok(());
         }
-        // Los detalles, que nadie va a leer, son obligatorios.
+        // The details, which nobody is going to read, are mandatory.
         let context = RequiredEkuNotFoundContext {
             required: KeyUsage::server_auth(),
             present: Vec::new(),
@@ -202,17 +202,17 @@ impl ExtendedKeyUsageValidator for &Usages {
     }
 }
 
-/// Lo que hace falta para comprobar un certificado.
+/// What is needed to verify a certificate.
 struct Request {
     certificate: Arc<Data>,
-    /// Los que puede haber en medio, en cualquier orden y aunque sobren.
+    /// Those that may be in between, in any order and even if there are extra ones.
     others: Vec<Arc<Data>>,
-    /// Si no son las de Mozilla.
+    /// If they are not Mozilla's.
     roots: Option<Vec<Arc<Data>>>,
     time: i64,
 }
 
-/// Los fallos, y los certificados desde el comprobado hasta la raíz.
+/// The failures, and the certificates from the verified one to the root.
 struct Outcome {
     errors: u32,
     path: Vec<Arc<Data>>,
@@ -224,7 +224,7 @@ fn unix_time(units: i64) -> UnixTime {
     UnixTime::since_unix_epoch(Duration::from_secs(seconds.max(0) as u64))
 }
 
-/// Los que no se entiendan no sirven de raíz.
+/// Those that are not understood do not serve as a root.
 fn anchors<'a>(certificates: &'a [CertificateDer<'a>]) -> Vec<TrustAnchor<'a>> {
     let anchors = certificates.iter();
     anchors
@@ -248,15 +248,15 @@ fn classify(error: &Error) -> u32 {
             trust::INVALID_NAME_CONSTRAINTS
         }
         Error::UnknownIssuer => trust::PARTIAL_CHAIN,
-        // Formatos que no entiende, incluidas las extensiones críticas. No se pueden
-        // perdonar: `webpki` se para en ellos sin haber mirado las firmas.
+        // Formats it does not understand, including critical extensions. They cannot be forgiven:
+        // `webpki` stops at them without having looked at the signatures.
         _ => trust::INVALID_EXTENSION,
     }
 }
 
 impl Request {
-    /// Sin fallos solo si la primera comprobación, la de verdad, sale bien: repetirla
-    /// con menos exigencias deja siempre apuntado por qué.
+    /// Without failures only if the first check, the real one, goes well: repeating it with fewer
+    /// requirements always leaves a record of why.
     fn check(&self, usages: &Usages) -> Outcome {
         let alone = |errors| Outcome {
             errors,
@@ -274,7 +274,7 @@ impl Request {
             .map(|roots| roots.iter().map(|root| root.der()).collect());
         let own = own.as_deref().map(anchors);
         let everything = || core::iter::once(&self.certificate).chain(&self.others);
-        // Firmados por ellos mismos: serían la raíz, pero nadie responde de ellos.
+        // Signed by themselves: they would be the root, but nobody vouches for them.
         let unknown: Vec<_> = everything()
             .filter(|data| data.is_self_issued())
             .map(|data| data.der())
@@ -309,7 +309,7 @@ impl Request {
                     let path = self.path(&path);
                     return Outcome { errors, path };
                 }
-                // `webpki` no pasa de aquí con una autoridad que es su propia raíz.
+                // `webpki` does not go past here with an authority that is its own root.
                 Err(Error::CaUsedAsEndEntity) if self.certificate.is_self_issued() => {
                     let root = self.roots.iter().flatten().any(|root| root.der() == der);
                     let unknown = if root { 0 } else { trust::UNTRUSTED_ROOT };
@@ -319,7 +319,7 @@ impl Request {
             };
             match error {
                 trust::NOT_TIME_VALID => match other_times.next() {
-                    // Si alguna vez valieron todos a la vez, fue al empezar uno de ellos.
+                    // If they were ever all valid at once, it was at the start of one of them.
                     Some(other) => time = other,
                     None => return alone(errors | error | trust::PARTIAL_CHAIN),
                 },
@@ -336,7 +336,7 @@ impl Request {
         }
     }
 
-    /// La raíz solo está si la tiene alguien: de las de Mozilla no hay certificado.
+    /// The root is only there if someone has it: there is no certificate for Mozilla's.
     fn path(&self, path: &VerifiedPath) -> Vec<Arc<Data>> {
         let known = || self.others.iter().chain(self.roots.iter().flatten());
         let mut found = Vec::from([self.certificate.clone()]);
@@ -354,19 +354,19 @@ impl Request {
                     && root.subject_public_key_info == anchor.subject_public_key_info
             })
         });
-        // Un certificado que se firma a sí mismo es toda la cadena.
+        // A certificate that signs itself is the whole chain.
         let root = root.filter(|root| root.der() != self.certificate.der());
         found.extend(root.cloned());
         found
     }
 }
 
-// SAFETY: los punteros señalan a memoria suya, que nadie cambia una vez creada.
+// SAFETY: the pointers point to its own memory, which nobody changes once created.
 unsafe impl Send for Chain {}
 unsafe impl Sync for Chain {}
 
 impl Chain {
-    /// El primero, que es del que se pregunta.
+    /// The first one, which is the one being asked about.
     pub fn certificate(&self) -> &Data {
         &self.certificate
     }
@@ -389,7 +389,8 @@ impl Chain {
         let element = |(index, certificate): (usize, &Arc<Certificate>)| Element {
             size: size_of::<Element>() as u32,
             certificate: Arc::as_ptr(certificate),
-            // No se sabe de cuál es cada fallo: se apuntan todos al primero.
+            // It is not known which one each failure belongs to: they are all recorded on the
+            // first.
             status: Status {
                 errors: if index == 0 { outcome.errors } else { 0 },
                 information: match certificate.data.is_self_issued() {
@@ -434,7 +435,7 @@ impl Chain {
             errors: outcome.errors,
             revocation_flags,
         });
-        // Ya no se mueve: puede señalarse a sí misma.
+        // It no longer moves: it can point to itself.
         if let Some(chain) = Arc::get_mut(&mut chain) {
             chain.simple_pointer = &chain.simple;
             chain.context.chains = &chain.simple_pointer;
@@ -442,7 +443,7 @@ impl Chain {
         chain
     }
 
-    /// El código que da Windows, o cero si todo está bien.
+    /// The code Windows gives, or zero if everything is fine.
     fn verdict(&self, flags: u32, tls: Option<&Tls>) -> u32 {
         let tls_flags = tls.map_or(0, |tls| tls.flags);
         for policy in POLICIES {
@@ -467,7 +468,7 @@ impl Chain {
     }
 
     fn is_for(&self, tls: &Tls) -> bool {
-        // Un cliente no tiene nombre que comprobar, y el programa puede no darlo.
+        // A client has no name to check, and the program may not give it.
         let Some(server) = tls.server.as_ref().filter(|_| !tls.is_client) else {
             return true;
         };
@@ -484,14 +485,14 @@ impl Chain {
     }
 }
 
-/// `SSL_EXTRA_CERT_CHAIN_POLICY_PARA`, ya leída.
+/// `SSL_EXTRA_CERT_CHAIN_POLICY_PARA`, already read.
 struct Tls {
     is_client: bool,
     flags: u32,
     server: Option<String>,
 }
 
-/// La estructura tal como la da el programa.
+/// The structure just as the program gives it.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TlsParameters {
@@ -511,7 +512,7 @@ impl Tls {
                 server: None,
             };
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let (parameters, server) = unsafe {
             let parameters = parameters.read_unaligned();
             let units = (0..).map(|i| parameters.server.add(i).read_unaligned());
@@ -566,7 +567,7 @@ struct UsageMatch {
     list: UsageList,
 }
 
-/// `CERT_CHAIN_PARA`, sin lo que no se usa.
+/// `CERT_CHAIN_PARA`, without what is not used.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ChainParameters {
@@ -575,7 +576,7 @@ pub struct ChainParameters {
     issuance: UsageMatch,
 }
 
-/// `CERT_CHAIN_ENGINE_CONFIG`. Las versiones antiguas acaban antes de `exclusive_root`.
+/// `CERT_CHAIN_ENGINE_CONFIG`. Old versions end before `exclusive_root`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EngineConfig {
@@ -597,10 +598,10 @@ const _: () = {
     assert!(size_of::<TlsParameters>() == 24 && size_of::<PolicyStatus>() == 24);
 };
 
-/// Copia una estructura de la que el programa dice cuánto ha rellenado; lo demás, ceros.
+/// Copies a structure of which the program says how much it has filled in; the rest, zeros.
 unsafe fn read_sized<T: Copy>(source: *const T) -> T {
-    // SAFETY: quien llama garantiza el tamaño, que va al principio, y que `T` admite
-    // ceros en todos sus campos.
+    // SAFETY: the caller guarantees the size, which goes at the beginning, and that `T` allows
+    // zeros in all its fields.
     unsafe {
         let mut value = core::mem::MaybeUninit::<T>::zeroed();
         let size = source.cast::<u32>().read_unaligned() as usize;
@@ -619,12 +620,13 @@ unsafe fn read_usages(parameters: *const ChainParameters) -> Result<Usages> {
     if parameters.is_null() {
         return Ok(usages);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let ChainParameters {
             usage, issuance, ..
         } = read_sized(parameters);
-        // Las políticas con las que se emitió no se comprueban, y no vale callárselo.
+        // The policies it was issued with are not checked, and keeping quiet about it is not
+        // acceptable.
         if issuance.list.count > 0 {
             return Err(error::NOT_SUPPORTED);
         }
@@ -640,7 +642,8 @@ unsafe fn read_usages(parameters: *const ChainParameters) -> Result<Usages> {
     Ok(usages)
 }
 
-/// Qué opciones perdonan no saber si se ha revocado, según lo que se pidió mirar.
+/// Which options forgive not knowing whether it has been revoked, depending on what was requested
+/// to be looked at.
 fn revocation_flags(flags: u32) -> u32 {
     const END_CERTIFICATE: u32 = 0x1000_0000;
     const CHAIN: u32 = 0x2000_0000;
@@ -667,7 +670,7 @@ pub unsafe extern "system" fn CertGetCertificateChain(
     _reserved: u64,
     target: *mut *const Chain,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let result = unsafe {
         let Some(certificate) = certificate.as_ref().filter(|_| !target.is_null()) else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -707,17 +710,18 @@ pub unsafe extern "system" fn CertGetCertificateChain(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertDuplicateCertificateChain(chain: *const Chain) -> *const Chain {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { duplicate(chain) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertFreeCertificateChain(chain: *const Chain) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { release(chain) }
 }
 
-/// Decide si la cadena vale para algo en concreto. Solo falla si no sabe decidirlo.
+/// Decides whether the chain is valid for something in particular. It only fails if it does not
+/// know how to decide.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifyCertificateChainPolicy(
     policy: *const u8,
@@ -731,7 +735,7 @@ pub unsafe extern "system" fn CertVerifyCertificateChainPolicy(
     if !matches!(kind, BASE | TLS) {
         return finish(Err(error::FILE_NOT_FOUND));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (Some(chain), Some(status)) = (chain.as_ref(), status.as_mut()) else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -745,7 +749,7 @@ pub unsafe extern "system" fn CertVerifyCertificateChainPolicy(
         };
         let tls = (kind == TLS).then(|| Tls::read(extra));
         status.error = chain.verdict(flags, tls.as_ref());
-        // A qué certificado se debe no se sabe.
+        // Which certificate is to blame is not known.
         (status.chain, status.element) = match status.error {
             0 => (0, 0),
             _ => (-1, -1),
@@ -763,10 +767,11 @@ pub unsafe extern "system" fn CertCreateCertificateChainEngine(
     if config.is_null() || target.is_null() {
         return finish(Err(error::INVALID_ARGUMENT));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let config = read_sized(config);
-        // Restringir las raíces del sistema no se sabe, y no vale callárselo.
+        // Restricting the system's roots is not supported, and keeping quiet about it is not
+        // acceptable.
         if config.restricted.iter().any(|store| !store.is_null()) {
             return finish(Err(error::NOT_SUPPORTED));
         }
@@ -787,7 +792,7 @@ pub unsafe extern "system" fn CertCreateCertificateChainEngine(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertFreeCertificateChainEngine(handle: *const Engine) {
-    // SAFETY: lo garantiza quien llama. Los del sistema no se sueltan.
+    // SAFETY: the caller guarantees it. The system's are not freed.
     unsafe {
         if engine(handle).is_some() {
             release(handle);
@@ -795,7 +800,7 @@ pub unsafe extern "system" fn CertFreeCertificateChainEngine(handle: *const Engi
     }
 }
 
-/// `CERT_CHAIN_FIND_BY_ISSUER_PARA`, hasta donde se mira.
+/// `CERT_CHAIN_FIND_BY_ISSUER_PARA`, as far as it is looked at.
 #[repr(C)]
 pub struct ByIssuer {
     size: u32,
@@ -806,8 +811,8 @@ pub struct ByIssuer {
     issuers: *const crate::Blob,
 }
 
-/// Las cadenas de los certificados con clave que avala alguna de esas autoridades: con lo
-/// que un programa se puede presentar a un servidor.
+/// The chains of the certificates with a key that one of those authorities vouches for: what a
+/// program can present itself to a server with.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertFindChainInStore(
     store: *const Store,
@@ -818,7 +823,7 @@ pub unsafe extern "system" fn CertFindChainInStore(
     previous: *const Chain,
 ) -> *const Chain {
     const BY_ISSUER: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let last = previous.as_ref().map(|chain| chain.certificate.clone());
         crate::release(previous);

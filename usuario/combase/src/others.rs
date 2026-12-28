@@ -1,6 +1,5 @@
-//! Lo que casi ningún programa llega a usar: objetos de otros equipos, versiones, tipos de
-//! documento guardados dentro de un archivo (MS-OLEDS) y las funciones de intermediarios
-//! entre programas, que aquí no hay.
+//! What almost no program ever uses: objects of other machines, versions, document types stored
+//! inside a file (MS-OLEDS) and the functions of proxies between programs, which do not exist here.
 
 use crate::create::{CoCreateInstance, CoGetClassObject};
 use crate::object::{method, release};
@@ -20,7 +19,7 @@ unsafe extern "system" {
     fn LoadLibraryExW(name: *const u16, file: u64, flags: u32) -> u64;
 }
 
-/// Las de los errores son de `oleaut32`.
+/// Those for errors belong to `oleaut32`.
 mod errors {
     crate::lazy::lazy! { c"oleaut32.dll":
         fn CreateErrorInfo(target: *mut u64) -> i32;
@@ -30,17 +29,17 @@ mod errors {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateErrorInfo(target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { errors::CreateErrorInfo(target) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetErrorInfo(reserved: u32, error: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { errors::SetErrorInfo(reserved, error) }
 }
 
-/// `MULTI_QI`: una interfaz que se pide de un objeto.
+/// `MULTI_QI`: an interface that is requested from an object.
 #[repr(C)]
 pub struct Asked {
     id: *const Guid,
@@ -50,7 +49,7 @@ pub struct Asked {
 
 type Query = unsafe extern "system" fn(u64, *const Guid, *mut u64) -> i32;
 
-/// Varias interfaces de una vez. En otro equipo no se crea nada.
+/// Several interfaces at once. Nothing is created on another machine.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoCreateInstanceEx(
     class: *const Guid,
@@ -67,7 +66,7 @@ pub unsafe extern "system" fn CoCreateInstanceEx(
         return E_INVALIDARG;
     }
     let unknown = Guid::from(crate::object::UNKNOWN);
-    // SAFETY: lo garantiza quien llama. El nombre del equipo va en el octavo byte.
+    // SAFETY: the caller guarantees it. The name of the machine goes in the eighth byte.
     unsafe {
         let asked = core::slice::from_raw_parts_mut(asked, count as usize);
         let mut object = 0;
@@ -96,7 +95,7 @@ pub unsafe extern "system" fn CoCreateInstanceEx(
     }
 }
 
-/// Solo las clases del propio sistema y del programa, como en cualquier otro caso.
+/// Only the classes of the system itself and of the program, as in any other case.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoCreateInstanceFromApp(
     class: *const Guid,
@@ -106,28 +105,28 @@ pub unsafe extern "system" fn CoCreateInstanceFromApp(
     count: u32,
     asked: *mut Asked,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoCreateInstanceEx(class, outer, context, server, count, asked) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoLoadLibrary(name: *const u16, _free: i32) -> u64 {
-    /// Lo que necesite se busca también en su carpeta.
+    /// Whatever it needs is also looked for in its folder.
     const FROM_ITS_FOLDER: u32 = 8;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { LoadLibraryExW(name, 0, FROM_ITS_FOLDER) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoFreeLibrary(module: u64) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { FreeLibrary(module) };
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CoFreeUnusedLibrariesEx(_ms: u32, _reserved: u32) {}
 
-/// La versión de la biblioteca de OLE, que no cambia desde hace mucho: 23.639.
+/// The version of the OLE library, which has not changed for a long time: 23.639.
 const VERSION: u32 = 23 << 16 | 639;
 
 #[unsafe(no_mangle)]
@@ -142,30 +141,30 @@ pub extern "system" fn OleBuildVersion() -> u32 {
 
 // --- Clases ---
 
-/// Ninguna tiene nombre.
+/// None has a name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ProgIDFromCLSID(class: *const Guid, target: *mut u64) -> i32 {
     if class.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     REGDB_E_CLASSNOTREG
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CLSIDFromProgIDEx(name: *const u16, target: *mut Guid) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::class::CLSIDFromProgID(name, target) }
 }
 
-/// La misma: ninguna hace de otra.
+/// The same one: none stands in for another.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetTreatAsClass(old: *const Guid, new: *mut Guid) -> i32 {
     if old.is_null() || new.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *new = *old };
     S_FALSE
 }
@@ -175,48 +174,48 @@ pub extern "system" fn CoIsOle1Class(_class: u64) -> i32 {
     0
 }
 
-/// Quién entiende los mensajes de una interfaz entre programas. Se acepta, y no hace falta.
+/// Who understands the messages of an interface between programs. It is accepted, and not needed.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoRegisterPSClsid(_interface: u64, _class: u64) -> i32 {
     S_OK
 }
 
-/// Con qué programa se abre un archivo guardado por otro.
+/// Which program opens a file saved by another.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetClassFile(_name: *const u16, target: *mut Guid) -> i32 {
     const BAD_EXTENSION: i32 = 0x8004_01E6_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = Guid::from(0) };
     BAD_EXTENSION
 }
 
-/// Nadie está atendiendo una llamada de otro programa.
+/// Nobody is handling a call from another program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetCallContext(_id: u64, target: *mut u64) -> i32 {
     const CALL_COMPLETE: i32 = 0x8001_0117_u32 as i32;
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     CALL_COMPLETE
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetCallerTID(target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     S_OK
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetInterceptor(_: u64, _: u64, _: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
 
-/// Dejar que otro cree los objetos de un proceso: no hay quien los pida desde fuera.
+/// Letting another create the objects of a process: there is nobody to request them from outside.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoRegisterSurrogate(_object: u64) -> i32 {
     S_OK
@@ -227,10 +226,10 @@ pub extern "system" fn CoRegisterActivationFilter(_filter: u64) -> i32 {
     S_OK
 }
 
-/// La fábrica de una clase, y con ella el objeto. Vale para `CreateClassMoniker`.
+/// The factory of a class, and with it the object. It works for `CreateClassMoniker`.
 pub unsafe fn factory(class: &Guid, id: *const u8, target: *mut u64) -> i32 {
     const ANYWHERE: u32 = 0x15;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoGetClassObject(class, ANYWHERE, 0, id.cast(), target) }
 }
 
@@ -242,11 +241,11 @@ pub unsafe extern "system" fn CoWaitForMultipleObjects(
     handles: *const u64,
     index: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::apartment::CoWaitForMultipleHandles(flags, ms, count, handles, index) }
 }
 
-// --- Documentos guardados dentro de otros ---
+// --- Documents stored inside others ---
 
 type OpenStream = unsafe extern "system" fn(u64, *const u16, u64, u32, u32, *mut u64) -> i32;
 type CreateStream = unsafe extern "system" fn(u64, *const u16, u32, u32, u32, *mut u64) -> i32;
@@ -255,12 +254,12 @@ type Transfer = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 const EXCLUSIVE: u32 = 0x10;
 const READ_FAULT: i32 = 0x8003_001E_u32 as i32;
 
-/// Una de las partes de un documento, entera.
+/// One of the parts of a document, whole.
 unsafe fn read_part(storage: u64, name: &str) -> Result<Vec<u8>, i32> {
-    /// Con esto sobra para las que se leen aquí.
+    /// This is more than enough for the ones read here.
     const LARGEST: usize = 0x1_0000;
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut stream = 0;
         let open = method::<OpenStream>(storage, 4);
@@ -282,10 +281,10 @@ unsafe fn read_part(storage: u64, name: &str) -> Result<Vec<u8>, i32> {
 }
 
 unsafe fn write_part(storage: u64, name: &str, mut data: Vec<u8>) -> i32 {
-    /// Nueva aunque ya estuviera, y para escribir.
+    /// New even if it was already there, and for writing.
     const MODE: u32 = 0x1000 | EXCLUSIVE | 1;
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut stream = 0;
         let create = method::<CreateStream>(storage, 3);
@@ -302,7 +301,7 @@ unsafe fn write_part(storage: u64, name: &str, mut data: Vec<u8>) -> i32 {
 }
 
 const DESCRIPTION: &str = "\u{1}CompObj";
-/// Lo que separa los textos de un byte de los de dos.
+/// What separates the one-byte texts from the two-byte ones.
 const WIDE_MARK: u32 = 0x71B2_39F4;
 
 lazy! { c"user32.dll":
@@ -310,21 +309,21 @@ lazy! { c"user32.dll":
     fn RegisterClipboardFormatW(name: *const u16) -> u32;
 }
 
-/// Cómo se llama el tipo del documento y en qué formato está.
+/// What the document type is called and what format it is in.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WriteFmtUserTypeStg(
     storage: u64,
     format: u16,
     name: *const u16,
 ) -> i32 {
-    /// Los que pone cada programa empiezan aquí.
+    /// The ones each program sets start here.
     const FIRST_NAMED: u16 = 0xC000;
     const STANDARD: u32 = u32::MAX;
     type Status = unsafe extern "system" fn(u64, *mut [u64; 10], u32) -> i32;
     if storage == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = String::from_utf16_lossy(&text(name));
         let mut own = [0u16; 256];
@@ -333,7 +332,7 @@ pub unsafe extern "system" fn WriteFmtUserTypeStg(
             false => 0,
         };
         let own = String::from_utf16_lossy(&own[..length.max(0) as usize]);
-        // `STATSTG`: la clase va casi al final.
+        // `STATSTG`: the class goes almost at the end.
         let mut status = [0u64; 10];
         const WITHOUT_NAME: u32 = 1;
         method::<Status>(storage, 17)(storage, &mut status, WITHOUT_NAME);
@@ -367,7 +366,7 @@ pub unsafe extern "system" fn WriteFmtUserTypeStg(
                 (_, false) => add(encode(&own)),
                 _ => add((STANDARD, (format as u32).to_le_bytes().to_vec())),
             }
-            // El nombre con el que se crea, que aquí no se sabe.
+            // The name it is created with, which is not known here.
             add((0, Vec::new()));
         }
         write_part(storage, DESCRIPTION, data)
@@ -387,7 +386,7 @@ impl<'a> Pieces<'a> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
 
-    /// Un texto, con su tamaño delante y su nulo detrás.
+    /// A text, with its size in front and its null behind.
     fn text(&mut self, is_wide: bool) -> Option<String> {
         let count = self.number()? as usize;
         self.text_of(count, is_wide)
@@ -405,7 +404,7 @@ impl<'a> Pieces<'a> {
         Some(text.trim_end_matches('\0').into())
     }
 
-    /// El formato: ninguno, uno de los de Windows o uno con nombre.
+    /// The format: none, one of those of Windows or one with a name.
     unsafe fn format(&mut self, is_wide: bool) -> Option<u16> {
         match self.number()? {
             0 => Some(0),
@@ -413,7 +412,7 @@ impl<'a> Pieces<'a> {
             count => {
                 let name = self.text_of(count as usize, is_wide)?;
                 let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-                // SAFETY: el nombre acaba en nulo.
+                // SAFETY: the name ends in a null.
                 Some(unsafe { RegisterClipboardFormatW(name.as_ptr()) } as u16)
             }
         }
@@ -430,7 +429,7 @@ pub unsafe extern "system" fn ReadFmtUserTypeStg(
     if storage == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = match read_part(storage, DESCRIPTION) {
             Ok(data) => data,
@@ -440,7 +439,7 @@ pub unsafe extern "system" fn ReadFmtUserTypeStg(
         let mut read = || {
             pieces.take(HEADER)?;
             let mut found = (pieces.text(false)?, pieces.format(false)?);
-            // Los de dos bytes por letra no siempre están; si están, son mejores.
+            // Those with two bytes per letter are not always there; if they are, they are better.
             let mut wide = || {
                 pieces.text(false)?;
                 (pieces.number()? == WIDE_MARK).then_some(())?;
@@ -470,7 +469,7 @@ pub unsafe extern "system" fn ReadFmtUserTypeStg(
 }
 
 const FLAGS_PART: &str = "\u{1}Ole";
-/// El documento es de otra clase, y hay que convertirlo.
+/// The document is of another class, and has to be converted.
 const CONVERT: u32 = 4;
 
 #[unsafe(no_mangle)]
@@ -480,7 +479,7 @@ pub unsafe extern "system" fn SetConvertStg(storage: u64, convert: i32) -> i32 {
     if storage == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let old = read_part(storage, FLAGS_PART).unwrap_or_default();
         let mut data = match old.len() {
@@ -499,13 +498,13 @@ pub unsafe extern "system" fn SetConvertStg(storage: u64, convert: i32) -> i32 {
     }
 }
 
-/// `S_OK` si hay que convertirlo.
+/// `S_OK` if it has to be converted.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetConvertStg(storage: u64) -> i32 {
     if storage == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { read_part(storage, FLAGS_PART) } {
         Ok(data) if data.get(4).is_some_and(|flags| flags & CONVERT as u8 != 0) => S_OK,
         Ok(_) => S_FALSE,
@@ -513,7 +512,7 @@ pub unsafe extern "system" fn GetConvertStg(storage: u64) -> i32 {
     }
 }
 
-/// Ninguna clase tiene otra a la que pasar.
+/// No class has another one to change to.
 #[unsafe(no_mangle)]
 pub extern "system" fn OleDoAutoConvert(_storage: u64, _new: u64) -> i32 {
     const KEY_MISSING: i32 = 0x8004_0152_u32 as i32;
@@ -525,7 +524,7 @@ pub extern "system" fn OleNoteObjectVisible(_object: u64, _is_visible: i32) -> i
     S_OK
 }
 
-/// Los documentos de OLE 1, los vínculos y sus iconos.
+/// OLE 1 documents, links and their icons.
 macro_rules! not_done {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -556,7 +555,7 @@ pub extern "system" fn OleMetafilePictFromIconAndLabel(
 
 // --- Entre programas ---
 
-/// Las rellena la tabla de cada intermediario, que solo hace falta con otros programas.
+/// They are filled in by the table of each proxy, which is only needed with other programs.
 macro_rules! no_proxies {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -577,7 +576,7 @@ ObjectStublessClient30 ObjectStublessClient31 NdrProxyForwardingFunction3
 NdrProxyForwardingFunction4 NdrProxyForwardingFunction5 NdrProxyForwardingFunction6
 NdrProxyForwardingFunction7 }
 
-/// Una ventana o un formato del portapapeles son un número: se escriben con una marca.
+/// A window or a clipboard format are a number: they are written with a mark.
 const NUMBER_MARK: u32 = u32::from_le_bytes(*b"WdtH");
 const NUMBER_SIZE: u32 = 8;
 
@@ -598,7 +597,7 @@ macro_rules! numbers {
             target: *mut u8,
             value: *const $type,
         ) -> *mut u8 {
-            // SAFETY: quien llama ha reservado lo que se le dijo.
+            // SAFETY: the caller has allocated what it was told.
             unsafe {
                 let target = aligned(target);
                 target.cast::<[u32; 2]>().write([NUMBER_MARK, *value as u32]);
@@ -612,7 +611,7 @@ macro_rules! numbers {
             source: *mut u8,
             value: *mut $type,
         ) -> *mut u8 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let source = aligned(source);
                 *value = source.cast::<[u32; 2]>().read()[1] as $type;

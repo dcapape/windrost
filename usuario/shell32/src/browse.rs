@@ -1,4 +1,4 @@
-//! `SHBrowseForFolderW`: elegir una carpeta. Abre el mismo cuadro que los programas de ahora.
+//! `SHBrowseForFolderW`: choosing a folder. It opens the same dialog as today's programs.
 
 use crate::items::SHSimpleIDListFromPath;
 use crate::object::{method, release};
@@ -19,8 +19,8 @@ unsafe extern "system" {
     fn CoUninitialize();
 }
 
-/// `BROWSEINFOW`. Lo que no se usa es la carpeta de la que no se puede salir y la función con
-/// la que el programa sigue lo que se va eligiendo.
+/// `BROWSEINFOW`. What is not used is the folder that cannot be left and the function with which
+/// the program follows what is being chosen.
 #[repr(C)]
 pub struct Asked {
     owner: u64,
@@ -33,24 +33,24 @@ pub struct Asked {
     image: i32,
 }
 
-/// `CLSID_FileOpenDialog` e `IID_IFileOpenDialog`, como están en memoria.
+/// `CLSID_FileOpenDialog` and `IID_IFileOpenDialog`, as they are in memory.
 const OPEN_DIALOG: [u8; 16] = *b"\x9C\x5A\x1C\xDC\x8A\xE8\xDE\x4D\xA5\xA1\x60\xF8\x2A\x20\xAE\xF7";
 const OPEN: [u8; 16] = *b"\x88\x72\x7C\xD5\xAD\xD4\x68\x47\xBE\x02\x9D\x96\x95\x32\xD9\x60";
 
 type Get = unsafe extern "system" fn(u64, *mut u64) -> i32;
 
-/// La carpeta elegida, o `None` si se cancela.
+/// The chosen folder, or `None` if it is canceled.
 unsafe fn choose(asked: &Asked) -> Option<*mut u16> {
     type Show = unsafe extern "system" fn(u64, u64) -> i32;
     type SetOptions = unsafe extern "system" fn(u64, u32) -> i32;
     type SetTitle = unsafe extern "system" fn(u64, *const u16) -> i32;
     type GetName = unsafe extern "system" fn(u64, u32, *mut *mut u16) -> i32;
     const IN_PROCESS: u32 = 1;
-    /// Elegir carpetas, y solo las del disco.
+    /// Choose folders, and only those on disk.
     const OPTIONS: u32 = 0x20 | 0x40;
     const PATH: u32 = 0x8005_8000;
     let (mut dialog, mut item, mut path) = (0, 0, null_mut());
-    // SAFETY: cada función está en ese puesto de su interfaz.
+    // SAFETY: each function is at that position in its interface.
     unsafe {
         let (class, interface) = (OPEN_DIALOG.as_ptr(), OPEN.as_ptr());
         if CoCreateInstance(class, 0, IN_PROCESS, interface, &mut dialog) < 0 {
@@ -69,13 +69,13 @@ unsafe fn choose(asked: &Asked) -> Option<*mut u16> {
     }
 }
 
-/// Da la lista de identificadores de la carpeta, que borra quien llama.
+/// Gives the identifier list of the folder, which the caller deletes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHBrowseForFolderW(asked: *mut Asked) -> *mut u8 {
     if asked.is_null() {
         return null_mut();
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let is_ready = CoInitialize(0) >= 0;
         let mut list = null_mut();
@@ -97,13 +97,13 @@ pub unsafe extern "system" fn SHBrowseForFolderW(asked: *mut Asked) -> *mut u8 {
     }
 }
 
-/// Lo mismo con los textos en letras de un byte. La estructura mide igual.
+/// The same with the texts in one-byte letters. The structure has the same size.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHBrowseForFolderA(asked: *mut Asked) -> *mut u8 {
     if asked.is_null() {
         return null_mut();
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut name = [0u16; MAX_PATH];
         let title = (*asked).title.cast::<u8>();

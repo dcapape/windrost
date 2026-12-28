@@ -1,9 +1,9 @@
-//! El dibujo con la tarjeta gráfica, que mi-os no tiene: `opengl32`.
+//! Drawing with the graphics card, which mi-os does not have: `opengl32`.
 //!
-//! OpenGL lo pone quien quiera con su `opengl32.dll`, como la de Mesa, que dibuja con la
-//! CPU. Como en Windows, el formato de los píxeles y el cambio de imagen se piden aquí, y
-//! se le pasan a ella. Si no está, todo contesta que no se puede, para que el programa
-//! dibuje de otra manera.
+//! OpenGL is provided by whoever wants it with their own `opengl32.dll`, such as the one from Mesa,
+//! which draws with the CPU. As in Windows, the pixel format and the buffer swap are requested
+//! here, and passed on to it. If it is not there, everything answers that it is not possible, so
+//! that the program draws some other way.
 
 use crate::{Bool, FALSE};
 use core::ffi::{CStr, c_char};
@@ -16,7 +16,7 @@ unsafe extern "system" {
     fn GetProcAddress(module: u64, name: *const c_char) -> u64;
 }
 
-/// Una función de `opengl32.dll`, que se carga la primera vez que hace falta.
+/// A function of `opengl32.dll`, which is loaded the first time it is needed.
 struct Function {
     name: &'static CStr,
     address: AtomicU64,
@@ -28,11 +28,11 @@ impl Function {
         Self { name, address }
     }
 
-    /// Si no está no se anota: el programa puede cargar la suya más tarde.
+    /// If it is missing, that is not recorded: the program may load its own later.
     fn find(&self) -> Option<u64> {
         let mut address = self.address.load(Relaxed);
         if address == 0 {
-            // SAFETY: los textos acaban en nulo.
+            // SAFETY: the texts end in a null.
             address = unsafe {
                 match LoadLibraryA(c"opengl32.dll".as_ptr()) {
                     0 => 0,
@@ -45,14 +45,14 @@ impl Function {
     }
 }
 
-/// Pasa cada función a la de `opengl32.dll` que la hace, o da cero.
+/// Passes each function to the one in `opengl32.dll` that does it, or gives zero.
 macro_rules! forward {
     ($($name:ident => $real:literal ($($value:ident: $kind:ty),*);)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($value: $kind),*) -> i32 {
             static REAL: Function = Function::new($real);
             match REAL.find() {
-                // SAFETY: tiene los mismos parámetros, y responde de ellos quien llama.
+                // SAFETY: it has the same parameters, and the caller is responsible for them.
                 Some(address) => unsafe {
                     transmute::<u64, unsafe extern "system" fn($($kind),*) -> i32>(address)(
                         $($value),*
@@ -73,7 +73,7 @@ forward! {
     SwapBuffers => c"wglSwapBuffers" (context: u64);
 }
 
-/// Lo que piden a `opengl32.dll` los programas que arrancan sin que esté.
+/// What programs that start without it ask of `opengl32.dll`.
 macro_rules! no_opengl {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -85,7 +85,7 @@ macro_rules! no_opengl {
 
 no_opengl! { wglMakeCurrent wglDeleteContext wglShareLists }
 
-/// Las que devuelven un identificador o una función.
+/// Those that return a handle or a function.
 macro_rules! nothing {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

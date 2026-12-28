@@ -2,7 +2,7 @@
 //!
 //! It puts six, says where each one is and what reaches it. A click on the first one shows a
 //! notice, one on the second changes its colour and its tip, and one on the last one ends it,
-//! without taking the icons away. With `solo`, there is no taskbar and everything has to fail.
+//! without taking the icons away. With `alone`, there is no taskbar and everything has to fail.
 
 use std::env;
 use std::ptr::null;
@@ -294,7 +294,7 @@ fn main() {
         RegisterClassW(&class);
         CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, 0, 0, 0, 0)
     };
-    if env::args().nth(1).as_deref() == Some("solo") {
+    if env::args().nth(1).as_deref() == Some("alone") {
         send("poner", ADD, &data(window, 1, MESSAGE));
         println!("sitio: {:#x}", place(window, 1).0);
         return;

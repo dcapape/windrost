@@ -1,17 +1,17 @@
-//! El texto con su formato, y los cambios que se pueden deshacer.
+//! The text with its formatting, and the changes that can be undone.
 //!
-//! Los párrafos acaban en un solo `\r`, también el último, que siempre está y no se puede
-//! borrar. El formato de las letras va en trozos seguidos, y el de los párrafos, en una
-//! lista con dónde empieza cada uno.
+//! Paragraphs end in a single `\r`, including the last one, which is always there and cannot be
+//! deleted. Character formatting goes in consecutive runs, and paragraph formatting, in a list with
+//! where each one starts.
 
 use crate::format::{Letter, Paragraph};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
-/// Final de un párrafo.
+/// End of a paragraph.
 pub const END: u16 = 0x0D;
 pub const FEED: u16 = 0x0A;
-/// Salto de línea dentro de un párrafo.
+/// Line break inside a paragraph.
 pub const LINE: u16 = 0x0B;
 pub const TAB: u16 = 0x09;
 
@@ -23,13 +23,13 @@ pub fn is_low(unit: u16) -> bool {
     (0xDC00..0xE000).contains(&unit)
 }
 
-/// Un trozo de texto suelto, con su formato.
+/// A loose piece of text, with its formatting.
 #[derive(Clone)]
 pub struct Piece {
     pub text: Vec<u16>,
-    /// Cuánto mide cada trozo de letras iguales.
+    /// How long each run of identical characters is.
     pub letters: Vec<(usize, Letter)>,
-    /// El de cada párrafo que toca, así que hay uno más que finales de párrafo.
+    /// That of each paragraph it touches, so there is one more than paragraph ends.
     pub paragraphs: Vec<Rc<Paragraph>>,
 }
 
@@ -54,12 +54,12 @@ impl Document {
         }
     }
 
-    /// Todo, con el último final de párrafo.
+    /// Everything, with the last paragraph end.
     pub fn text(&self) -> &[u16] {
         &self.text
     }
 
-    /// Lo que mide sin el último final de párrafo.
+    /// Its length without the last paragraph end.
     pub fn length(&self) -> usize {
         self.text.len() - 1
     }
@@ -74,7 +74,7 @@ impl Document {
         self.letters[self.run_of(at)].1
     }
 
-    /// El trozo de letras iguales en el que está un sitio.
+    /// The run of identical characters that a position is in.
     pub fn run(&self, at: usize) -> (usize, usize) {
         let index = self.run_of(at);
         let next = self.letters.get(index + 1);
@@ -84,7 +84,7 @@ impl Document {
         )
     }
 
-    /// Los trozos de letras iguales entre dos sitios.
+    /// The runs of identical characters between two positions.
     pub fn letters(
         &self,
         from: usize,
@@ -98,7 +98,7 @@ impl Document {
             .take_while(|run| run.0 < run.1)
     }
 
-    // Párrafos.
+    // Paragraphs.
 
     pub fn paragraph_count(&self) -> usize {
         self.paragraphs.len()
@@ -116,7 +116,7 @@ impl Document {
         self.paragraphs[index].0
     }
 
-    /// Dónde acaba, con su final.
+    /// Where it ends, including its end mark.
     pub fn paragraph_end(&self, index: usize) -> usize {
         let next = self.paragraphs.get(index + 1);
         next.map_or(self.text.len(), |next| next.0)
@@ -126,7 +126,7 @@ impl Document {
         at == 0 || self.text[at - 1] == END
     }
 
-    // Cambios. Cada uno devuelve lo que había.
+    // Changes. Each one returns what was there.
 
     pub fn piece(&self, from: usize, to: usize) -> Piece {
         let paragraphs = self.paragraph_of(from)..=self.paragraph_of(to);
@@ -140,7 +140,7 @@ impl Document {
         }
     }
 
-    /// Pone un trozo donde había otro.
+    /// Puts a piece where there was another.
     pub fn swap(&mut self, at: usize, length: usize, new: Piece) -> Piece {
         let end = at + length;
         let old = self.piece(at, end);
@@ -166,7 +166,7 @@ impl Document {
         old
     }
 
-    /// Cambia los trozos de letras de un sitio por otros, que pueden medir distinto.
+    /// Replaces the character runs of a place with others, which may have a different length.
     fn replace_letters(&mut self, at: usize, length: usize, new: Vec<(usize, Letter)>) {
         let end = at + length;
         let after = self.letter(end);
@@ -184,7 +184,7 @@ impl Document {
             run.0 = run.0 - end + place;
         }
         runs.push((place, after));
-        // Sin dos iguales seguidos.
+        // Without two identical ones in a row.
         let mut before = from.checked_sub(1).map(|index| self.letters[index].1);
         runs.retain(|run| before.replace(run.1) != Some(run.1));
         let is_repeated = self
@@ -198,7 +198,7 @@ impl Document {
         let length = new.iter().map(|run| run.0).sum::<usize>();
         let old = self.letters(at, at + length);
         let old = old.map(|(from, to, letter)| (to - from, letter)).collect();
-        // El último final de párrafo también tiene letra, y detrás no hay nada.
+        // The last paragraph end also has a character format, and there is nothing behind it.
         if at + length == self.text.len() {
             let from = self.letters.partition_point(|run| run.0 < at);
             let mut place = at;
@@ -215,7 +215,7 @@ impl Document {
         old
     }
 
-    /// Cambia las letras de un sitio con una función.
+    /// Changes the characters of a place with a function.
     pub fn change_letters(
         &mut self,
         from: usize,
@@ -248,7 +248,7 @@ impl Document {
         }
     }
 
-    /// Puede llegar detrás del último final de párrafo.
+    /// It may reach past the last paragraph end.
     pub fn after(&self, at: usize) -> usize {
         match self.text[at..] {
             [] => at,
@@ -266,9 +266,9 @@ impl Document {
 
 pub type Selection = (usize, usize);
 
-/// Un cambio, con lo que hay que volver a poner para quitarlo.
+/// A change, with what has to be put back to remove it.
 pub enum Change {
-    /// En `at` hay `length` unidades donde estaba el trozo.
+    /// At `at` there are `length` units where the piece was.
     Text {
         at: usize,
         length: usize,
@@ -285,7 +285,7 @@ pub enum Change {
 }
 
 impl Change {
-    /// Si cambia lo que mide el texto: dónde, lo que quita y lo que pone.
+    /// If it changes the length of the text: where, what it removes and what it puts in.
     pub fn moved(&self) -> Option<(usize, usize, usize)> {
         match self {
             Self::Text { at, length, piece } => Some((*at, *length, piece.text.len())),
@@ -293,7 +293,7 @@ impl Change {
         }
     }
 
-    /// Lo hace y devuelve el contrario.
+    /// Does it and returns the opposite.
     pub fn apply(self, document: &mut Document) -> Self {
         match self {
             Self::Text { at, length, piece } => {
@@ -314,7 +314,7 @@ impl Change {
     }
 }
 
-/// Qué se está haciendo. Lo seguido y del mismo tipo se deshace de una vez.
+/// What is being done. Consecutive actions of the same type are undone at once.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Typing,
@@ -322,7 +322,7 @@ pub enum Kind {
     Delete,
     Cut,
     Paste,
-    /// Texto que pone el programa sin quitar nada.
+    /// Text that the program puts in without removing anything.
     Insert,
     Other,
 }
@@ -343,16 +343,16 @@ impl Kind {
 pub struct Step {
     pub changes: Vec<Change>,
     pub kind: Kind,
-    /// Lo elegido antes y después.
+    /// The selection before and after.
     pub before: Selection,
     pub after: Selection,
 }
 
-/// Si se apunta lo que se hace.
+/// Whether what is done is recorded.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Keeping {
     On,
-    /// Un rato, mientras el programa hace lo suyo.
+    /// For a while, as the program does its own thing.
     Suspended,
     Off,
 }
@@ -362,9 +362,9 @@ pub struct History {
     future: Vec<Step>,
     limit: usize,
     pub keeping: Keeping,
-    /// Lo que se está juntando en un solo cambio, y si ya hay algo.
+    /// What is being joined into a single change, and whether there is already something.
     group: Option<bool>,
-    /// Lo siguiente se puede juntar con lo último.
+    /// The next one can be joined with the last one.
     open: bool,
 }
 
@@ -417,7 +417,7 @@ impl History {
         self.future.last().map_or(0, |step| step.kind.name())
     }
 
-    /// Lo que se haga hasta `end_group` se deshace de una vez.
+    /// Whatever is done until `end_group` is undone at once.
     pub fn start_group(&mut self) {
         self.group = Some(false);
         self.open = false;
@@ -428,7 +428,7 @@ impl History {
         self.open = false;
     }
 
-    /// Añade unos cambios a los últimos.
+    /// Adds some changes to the last ones.
     fn join(&mut self, step: Step) {
         self.open = false;
         if let Some(last) = self.past.last_mut() {
@@ -444,7 +444,7 @@ impl History {
             Keeping::On => {}
             Keeping::Off => return,
             Keeping::Suspended => {
-                // Va con lo último, que si no ya no encajaría con el texto.
+                // It goes with the last one, which otherwise would no longer match the text.
                 self.join(step);
                 return;
             }
@@ -511,7 +511,7 @@ impl Step {
         }
     }
 
-    /// Junta otro cambio de texto que va justo detrás, o justo delante si es de retroceso.
+    /// Joins another text change that goes right after, or right before if it is a backspace.
     fn join(&mut self, next: &Self) -> bool {
         let ([Change::Text { at, length, piece }], [new]) =
             (&mut self.changes[..], &next.changes[..])
@@ -533,7 +533,7 @@ impl Step {
             }
             Kind::Backspace if *new_length == 0 && *new_at + new_piece.text.len() == *at => {
                 let mut whole = new_piece.clone();
-                // El párrafo en el que se juntan es el que ya estaba guardado.
+                // The paragraph in which they join is the one that was already stored.
                 whole.paragraphs.pop();
                 whole.text.append(&mut piece.text);
                 whole.letters.append(&mut piece.letters);

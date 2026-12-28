@@ -1,5 +1,5 @@
-//! Las tablas de antes de Windows Vista, solo de la versión 4 y con las direcciones
-//! escritas con letras o en un número.
+//! The tables from before Windows Vista, only for version 4 and with the addresses written as
+//! letters or in a number.
 
 use crate::{Card, NO_WAIT, PATIENT, TYPE_LOOPBACK, cards, error, give_table};
 use alloc::string::ToString;
@@ -102,13 +102,13 @@ const _: () = {
     assert!(size_of::<Parameters>() == 600 && size_of::<PerAdapter>() == 64);
 };
 
-/// Escribe `rows` si caben, y dice cuánto hace falta.
+/// Writes `rows` if they fit, and says how much is needed.
 unsafe fn give<T: Copy>(rows: &[T], target: *mut T, size: *mut u32, short: u32) -> u32 {
     if size.is_null() {
         return error::INVALID_PARAMETER;
     }
     let needed = size_of_val(rows) as u32;
-    // SAFETY: lo garantiza quien llama, que dice cuánto le cabe.
+    // SAFETY: guaranteed by the caller, who says how much fits.
     unsafe {
         if ptr::replace(size, needed) < needed || target.is_null() {
             return short;
@@ -120,7 +120,7 @@ unsafe fn give<T: Copy>(rows: &[T], target: *mut T, size: *mut u32, short: u32) 
     0
 }
 
-/// Las de verdad: la propia de cada equipo no cuenta.
+/// The real ones: the one that every machine has for itself does not count.
 fn real_cards(limit: i64) -> Vec<Card> {
     let mut cards = cards(limit);
     cards.retain(|card| card.kind != TYPE_LOOPBACK);
@@ -155,7 +155,7 @@ pub unsafe extern "system" fn GetAdaptersInfo(target: *mut u8, size: *mut u32) -
             current: 0,
             addresses: AddressText::new(card.address, card.mask, card.index),
             gateways: AddressText::one(card.gateway),
-            // No se sabe quién dio la dirección.
+            // It is not known who gave the address.
             dhcp_server: AddressText::one(Some(NOBODY)),
             has_wins: 0,
             wins: [AddressText::NONE; 2],
@@ -182,11 +182,11 @@ impl Copy for PerAdapter {}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNetworkParams(target: *mut u8, size: *mut u32) -> u32 {
-    /// Los nombres se preguntan al que los sabe, sin gritar a toda la red.
+    /// Names are asked of whoever knows them, without shouting to the whole network.
     const HYBRID: u32 = 8;
     let mut host = [0; 132];
     let mut room = host.len() as u32;
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe { GetComputerNameA(host.as_mut_ptr(), &mut room) };
     let dns = real_cards(PATIENT).first().and_then(|card| card.dns);
     let row = Parameters {
@@ -250,13 +250,13 @@ pub unsafe extern "system" fn GetInterfaceInfo(target: *mut u32, size: *mut u32)
     unsafe { give_table(&rows, 4, target, size) }
 }
 
-/// La renueva sola el sistema antes de que caduque: basta con tenerla.
+/// The system renews it by itself before it expires: having it is enough.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IpRenewAddress(map: *const Map) -> u32 {
     if map.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let index = unsafe { (*map).index };
     match real_cards(PATIENT).iter().any(|card| card.index == index) {
         true => 0,
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn GetIpAddrTable(
     unsafe { give_table(&rows, 4, target, size) }
 }
 
-/// `MIB_IFROW`: lo mismo que `MIB_IF_ROW2` con números más cortos.
+/// `MIB_IFROW`: the same as `MIB_IF_ROW2` with shorter numbers.
 const ENTRY: usize = 860;
 const ENTRY_INDEX: usize = 512;
 
@@ -331,7 +331,7 @@ fn entry(card: &Card) -> Vec<u8> {
         card.text.len() as u64 + 1,
     ];
     for number in numbers {
-        // Dan la vuelta al llegar al máximo.
+        // They wrap around on reaching the maximum.
         row.extend((number as u32).to_le_bytes());
     }
     row.extend(card.text.bytes());
@@ -348,13 +348,13 @@ pub unsafe extern "system" fn GetIfTable(target: *mut u32, size: *mut u32, _sort
     unsafe { give_table(&rows, 4, target, size) }
 }
 
-/// La fila trae puesto el número de la tarjeta.
+/// The row comes with the number of the card already set.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIfEntry(row: *mut u8) -> u32 {
     if row.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let index = row.add(ENTRY_INDEX).cast::<u32>().read_unaligned();
         let cards = cards(NO_WAIT);
@@ -371,7 +371,7 @@ pub extern "system" fn GetNumberOfInterfaces(target: *mut u32) -> u32 {
     if target.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = cards(NO_WAIT).len() as u32 };
     0
 }

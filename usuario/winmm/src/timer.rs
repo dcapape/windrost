@@ -1,5 +1,5 @@
-//! La hora y los avisos. Como en Windows, un solo hilo del programa atiende todos los
-//! avisos y llama a sus funciones una tras otra.
+//! The time and the notifications. As in Windows, a single thread of the program serves all the
+//! notifications and calls their functions one after another.
 
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -10,7 +10,7 @@ const NO_ERROR: u32 = 0;
 /// `TIMERR_NOCANDO`.
 const CANNOT: u32 = 97;
 
-/// Lo más fino que espera el núcleo, que cuenta el tiempo cien veces por segundo.
+/// The finest wait of the kernel, which counts time a hundred times per second.
 const FINEST_PERIOD: u32 = 10;
 const LONGEST_PERIOD: u32 = 1_000_000;
 
@@ -38,7 +38,7 @@ unsafe extern "system" {
 }
 
 fn now() -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetTickCount64() }
 }
 
@@ -47,12 +47,12 @@ pub extern "system" fn timeGetTime() -> u32 {
     now() as u32
 }
 
-// --- Precisión ---
+// --- Precision ---
 
-/// Las que ha pedido el programa y no ha devuelto.
+/// Those the program has requested and has not given back.
 static PERIODS: Lock<Vec<u32>> = Lock::new(Vec::new());
 
-/// No se puede esperar con más precisión de la que ya hay, y se dice.
+/// It is not possible to wait with more precision than there already is, and it says so.
 #[unsafe(no_mangle)]
 pub extern "system" fn timeBeginPeriod(period: u32) -> u32 {
     if period < FINEST_PERIOD {
@@ -74,7 +74,7 @@ pub extern "system" fn timeEndPeriod(period: u32) -> u32 {
     }
 }
 
-/// `TIMECAPS`: la precisión más fina y la más gruesa.
+/// `TIMECAPS`: the finest and the coarsest precision.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn timeGetDevCaps(target: *mut [u32; 2], size: u32) -> u32 {
     if target.is_null() || (size as usize) < size_of::<[u32; 2]>() {
@@ -86,7 +86,7 @@ pub unsafe extern "system" fn timeGetDevCaps(target: *mut [u32; 2], size: u32) -
 
 // --- Avisos ---
 
-/// `TIMECALLBACK`: el aviso, dos valores sin uso y, en medio, el del programa.
+/// `TIMECALLBACK`: the notification, two unused values and, between them, that of the program.
 type Callback = unsafe extern "system" fn(u32, u32, u64, u64, u64);
 
 #[derive(Clone, Copy)]
@@ -98,19 +98,19 @@ enum Action {
 #[derive(Clone, Copy)]
 struct Timer {
     id: u32,
-    /// Cuándo toca, en milisegundos desde el arranque.
+    /// When it is due, in milliseconds since startup.
     due: u64,
-    /// Cero si es de una sola vez.
+    /// Zero if it happens only once.
     period: u32,
     action: Action,
-    /// `TIME_KILL_SYNCHRONOUS`: al quitarlo se espera a que acabe su función.
+    /// `TIME_KILL_SYNCHRONOUS`: removing it waits for its function to finish.
     synchronous: bool,
 }
 
 struct Timers {
     list: Vec<Timer>,
     last_id: u32,
-    /// Despierta al hilo cuando hay un aviso nuevo. Cero si el hilo no existe.
+    /// Wakes the thread when there is a new notification. Zero if the thread does not exist.
     changed: u64,
 }
 
@@ -120,19 +120,19 @@ static TIMERS: Lock<Timers> = Lock::new(Timers {
     changed: 0,
 });
 
-/// El aviso cuya función se está ejecutando, si hay que esperarla al quitarlo, o cero.
+/// The notification whose function is running, if removing it must wait for it, or zero.
 static RUNNING: AtomicU32 = AtomicU32::new(0);
-/// El hilo de los avisos.
+/// The thread of the notifications.
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
 impl Timers {
-    /// Crea el hilo la primera vez que hace falta.
+    /// Creates the thread the first time it is needed.
     fn start(&mut self) -> bool {
         const TIME_CRITICAL: i32 = 15;
         if self.changed != 0 {
             return true;
         }
-        // SAFETY: `run` recibe el evento, que ya no se cierra.
+        // SAFETY: `run` receives the event, which is never closed again.
         unsafe {
             let changed = CreateEventW(0, 0, 0, 0);
             if changed == 0 {
@@ -152,7 +152,7 @@ impl Timers {
         true
     }
 
-    /// El siguiente al que le toca. Si es periódico, lo deja para la próxima vez.
+    /// The next one due. If it is periodic, leaves it for the next time.
     fn take_due(&mut self, now: u64) -> Option<Timer> {
         let index = self.next()?;
         let timer = self.list[index];
@@ -162,7 +162,7 @@ impl Timers {
         if timer.period == 0 {
             self.list.remove(index);
         } else {
-            // Desde cuando tocaba: los que se retrasan se recuperan, y salen todos.
+            // Counted from when it was due: delayed ones are recovered, and all of them go out.
             self.list[index].due += timer.period as u64;
         }
         Some(timer)
@@ -180,15 +180,15 @@ unsafe extern "system" fn run(changed: u64) -> u32 {
         let Some(timer) = timers.take_due(now) else {
             let next = timers.next().map(|index| timers.list[index].due - now);
             drop(timers);
-            // SAFETY: el evento no se cierra nunca.
+            // SAFETY: the event is never closed.
             unsafe { WaitForSingleObject(changed, next.map_or(INFINITE, |ms| ms as u32)) };
             continue;
         };
-        // Con el cerrojo: después de `timeKillEvent` ya no puede empezar.
+        // With the lock: after `timeKillEvent` it can no longer start.
         let running = if timer.synchronous { timer.id } else { 0 };
         RUNNING.store(running, Ordering::Release);
         drop(timers);
-        // SAFETY: lo garantiza quien pidió el aviso.
+        // SAFETY: whoever requested the notification guarantees it.
         unsafe {
             match timer.action {
                 Action::Call(callback, user) => callback(timer.id, 0, user, 0, 0),
@@ -200,8 +200,8 @@ unsafe extern "system" fn run(changed: u64) -> u32 {
     }
 }
 
-/// Avisa pasado un tiempo, una vez o cada cierto tiempo. Devuelve el número del aviso, o
-/// cero si no puede.
+/// Notifies after some time, once or periodically. Returns the number of the notification, or zero
+/// if it cannot.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn timeSetEvent(
     delay: u32,
@@ -214,14 +214,14 @@ pub unsafe extern "system" fn timeSetEvent(
     const SET_EVENT: u32 = 0x10;
     const PULSE_EVENT: u32 = 0x20;
     const KILL_SYNCHRONOUS: u32 = 0x100;
-    // `PulseEvent` no está en mi-os.
+    // `PulseEvent` is not in mi-os.
     if target == 0 || !(1..=LONGEST_PERIOD).contains(&delay) || flags & PULSE_EVENT != 0 {
         return 0;
     }
     let action = if flags & SET_EVENT != 0 {
         Action::SetEvent(target)
     } else {
-        // SAFETY: sin esa opción, es la dirección de una función.
+        // SAFETY: without that option, it is the address of a function.
         Action::Call(
             unsafe { core::mem::transmute::<u64, Callback>(target) },
             user,
@@ -240,13 +240,13 @@ pub unsafe extern "system" fn timeSetEvent(
         action,
         synchronous: flags & KILL_SYNCHRONOUS != 0,
     });
-    // SAFETY: es el evento que ha creado `start`.
+    // SAFETY: it is the event `start` created.
     unsafe { SetEvent(timers.changed) };
     id
 }
 
-/// Un aviso quitado no vuelve a empezar. Si su función se está ejecutando, solo se espera
-/// cuando se pidió, y nunca si es ella la que llama.
+/// A removed notification does not start again. If its function is running, it only waits when that
+/// was requested, and never if that function is the caller.
 #[unsafe(no_mangle)]
 pub extern "system" fn timeKillEvent(id: u32) -> u32 {
     let found = {
@@ -254,10 +254,10 @@ pub extern "system" fn timeKillEvent(id: u32) -> u32 {
         let index = timers.list.iter().position(|timer| timer.id == id);
         index.map(|index| timers.list.remove(index)).is_some()
     };
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let own_thread = THREAD.load(Ordering::Relaxed) == unsafe { GetCurrentThreadId() };
     while !own_thread && id != 0 && RUNNING.load(Ordering::Acquire) == id {
-        // SAFETY: `RUNNING` y `id` valen durante la llamada.
+        // SAFETY: `RUNNING` and `id` are valid during the call.
         unsafe { WaitOnAddress(&RUNNING, ptr::from_ref(&id), size_of::<u32>(), INFINITE) };
     }
     if found { NO_ERROR } else { CANNOT }

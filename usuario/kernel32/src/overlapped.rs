@@ -1,4 +1,4 @@
-//! Lectura y escritura, también las que quedan pendientes (`OVERLAPPED`).
+//! Reading and writing, including operations left pending (`OVERLAPPED`).
 
 use crate::native::*;
 use crate::sync::WaitForSingleObject;
@@ -8,7 +8,7 @@ use core::ptr;
 
 const INFINITE: u32 = u32::MAX;
 
-/// Los dos primeros campos son el `IO_STATUS_BLOCK` de la operación.
+/// The first two fields are the `IO_STATUS_BLOCK` of the operation.
 #[repr(C)]
 pub struct Overlapped {
     internal: u64,
@@ -28,7 +28,7 @@ impl Overlapped {
     }
 }
 
-/// Cómo se pide una operación al núcleo.
+/// How an operation is requested from the kernel.
 pub struct Request {
     pub io: *mut IoStatus,
     pub event: u64,
@@ -37,8 +37,8 @@ pub struct Request {
     offset: *const i64,
 }
 
-/// Hace una operación con los argumentos de `ReadFile` y `WriteFile`. Sin `OVERLAPPED`
-/// espera a que acabe, y `handle` es por lo que se espera.
+/// Performs an operation with the arguments of `ReadFile` and `WriteFile`. Without `OVERLAPPED` it
+/// waits for it to finish, and `handle` is what it waits on.
 pub unsafe fn transfer(
     handle: u64,
     count: *mut u32,
@@ -56,9 +56,9 @@ pub unsafe fn transfer(
     if !overlapped.is_null() {
         request.io = overlapped.cast();
         let event = unsafe { (*overlapped).event };
-        // Si no hay nada más que ese bit, el núcleo dirá que no vale.
+        // If there is nothing but that bit, the kernel will say that it is not valid.
         request.event = if event == 1 { event } else { event & !1 };
-        // Con ese bit no se quiere aviso en el puerto del archivo.
+        // With that bit no notification is wanted on the port of the file.
         if event & 1 == 0 {
             request.context = overlapped as u64;
         }
@@ -80,10 +80,10 @@ pub unsafe fn transfer(
     }
 }
 
-/// Espera por el propio archivo a que acabe una operación, y dice cómo ha acabado. Si la
-/// espera termina por otra cosa, devuelve por cuál.
+/// Waits on the file itself for an operation to finish, and says how it has finished. If the wait
+/// ends for another reason, it returns which.
 unsafe fn wait_for(handle: u64, io: *const IoStatus, ms: u32, alertable: Bool) -> Status {
-    // El núcleo lo cambia desde fuera de este hilo.
+    // The kernel changes it from outside this thread.
     let status = || Status(unsafe { (&raw const (*io).status).read_volatile() } as u32);
     let start = crate::time::GetTickCount64();
     while status() == Status::PENDING {
@@ -97,8 +97,8 @@ unsafe fn wait_for(handle: u64, io: *const IoStatus, ms: u32, alertable: Bool) -
         if result == Status::USER_APC.0 {
             return Status::USER_APC;
         }
-        // Lo que ha acabado puede ser otra operación, o quizá por esto no se pueda
-        // esperar: entonces se mira de vez en cuando.
+        // What has finished may be another operation, or perhaps this cannot be waited on: then it
+        // is checked from time to time.
         if status() == Status::PENDING && result != Status::TIMEOUT.0 {
             crate::thread::SleepEx(1, FALSE);
         }
@@ -106,7 +106,7 @@ unsafe fn wait_for(handle: u64, io: *const IoStatus, ms: u32, alertable: Bool) -
     status()
 }
 
-/// Una operación pendiente no ha fallado, pero se anuncia como un error.
+/// A pending operation has not failed, but it is reported as an error.
 pub fn finish(status: Status) -> Bool {
     match status {
         Status::PENDING => fail(error::IO_PENDING),
@@ -149,11 +149,11 @@ pub unsafe extern "system" fn ReadFile(
             )
         })
     };
-    // El final del archivo no es un error: se leen cero bytes.
+    // The end of the file is not an error: zero bytes are read.
     if status == Status::END_OF_FILE && overlapped.is_null() {
         return TRUE;
     }
-    // Un Ctrl+C mientras se lee del teclado tampoco.
+    // Neither is a Ctrl+C while reading from the keyboard.
     if status == Status::CANCELLED {
         check(status);
         return TRUE;
@@ -163,11 +163,11 @@ pub unsafe extern "system" fn ReadFile(
 
 type Completed = extern "system" fn(u32, u32, *mut Overlapped);
 
-/// Lo que llama `ntdll` al terminar una operación de `ReadFileEx`.
+/// What `ntdll` calls when a `ReadFileEx` operation ends.
 extern "system" fn completed(routine: Completed, overlapped: *mut Overlapped, _: u64) {
-    // SAFETY: el programa la mantiene hasta que se llama a su función.
+    // SAFETY: the program keeps it until its function is called.
     let (status, count) = unsafe { ((*overlapped).internal, (*overlapped).transferred) };
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let error = unsafe { RtlNtStatusToDosError(Status(status as u32)) };
     routine(error, count as u32, overlapped);
 }
@@ -235,7 +235,7 @@ pub unsafe extern "system" fn GetOverlappedResultEx(
     alertable: Bool,
 ) -> Bool {
     const WAIT_FAILED: u32 = u32::MAX;
-    // El núcleo lo cambia desde fuera de este hilo.
+    // The kernel changes it from outside this thread.
     let status = || Status(unsafe { (&raw const (*overlapped).internal).read_volatile() } as u32);
     let event = unsafe { (*overlapped).event } & !1;
     let start = crate::time::GetTickCount64();
@@ -278,22 +278,22 @@ pub unsafe extern "system" fn GetOverlappedResult(
 #[unsafe(no_mangle)]
 pub extern "system" fn CancelIoEx(handle: u64, overlapped: *const Overlapped) -> Bool {
     let mut io = IoStatus::default();
-    // SAFETY: el núcleo solo compara la dirección de la operación.
+    // SAFETY: the kernel only compares the address of the operation.
     check(unsafe { NtCancelIoFileEx(handle, overlapped.cast(), &mut io) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CancelIo(handle: u64) -> Bool {
     let mut io = IoStatus::default();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     match unsafe { NtCancelIoFileEx(handle, ptr::null(), &mut io) } {
-        // No tener nada que anular no es un error.
+        // Having nothing to cancel is not an error.
         Status::NOT_FOUND => TRUE,
         status => check(status),
     }
 }
 
-/// Lo que llama `ntdll` para las de `QueueUserAPC`, que solo reciben un dato.
+/// What `ntdll` calls for those of `QueueUserAPC`, which only receive one value.
 extern "system" fn call(routine: extern "system" fn(u64), data: u64, _: u64) {
     routine(data);
 }
@@ -301,11 +301,11 @@ extern "system" fn call(routine: extern "system" fn(u64), data: u64, _: u64) {
 #[unsafe(no_mangle)]
 pub extern "system" fn QueueUserAPC(routine: u64, thread: u64, data: u64) -> u32 {
     let start = call as *const () as u64;
-    // SAFETY: la función la elige el programa.
+    // SAFETY: the program chooses the function.
     check(unsafe { NtQueueApcThread(thread, start, routine, data, 0) }) as u32
 }
 
-/// Espera a que se active un suceso después de activar otro objeto.
+/// Waits for an event to be set after setting another object.
 #[unsafe(no_mangle)]
 pub extern "system" fn SignalObjectAndWait(signal: u64, wait: u64, ms: u32, _: Bool) -> u32 {
     if crate::sync::SetEvent(signal) == FALSE {

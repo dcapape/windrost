@@ -1,6 +1,6 @@
-//! Objetos dentro de documentos. No hay programas registrados que pongan objetos en los
-//! documentos de otros, y contesta eso. Sí se puede trabajar con los objetos que haga el
-//! propio programa. Los documentos (`IStorage`) están en `storage.rs`.
+//! Objects inside documents. There are no registered programs that put objects in the documents of
+//! others, and that is what it answers. It is possible to work with the objects that the program
+//! itself makes. The documents (`IStorage`) are in `storage.rs`.
 
 use crate::block::Statistics;
 use crate::object::{interface, method, release};
@@ -10,7 +10,7 @@ use crate::{E_INVALIDARG, Guid, REGDB_E_CLASSNOTREG, S_FALSE, S_OK};
 const STG_E_FILENOTFOUND: i32 = 0x8003_0002_u32 as i32;
 const STG_E_READFAULT: i32 = 0x8003_001E_u32 as i32;
 
-/// Las que darían un objeto en su último argumento, que se deja vacío.
+/// Those that would give an object in their last argument, which is left empty.
 macro_rules! no_objects {
     ($status:expr; $($name:ident($($argument:ident),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -43,7 +43,7 @@ pub extern "system" fn OleRegEnumVerbs(_class: *const Guid, target: *mut u64) ->
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     OLEOBJ_E_NOVERBS
 }
@@ -66,7 +66,7 @@ pub extern "system" fn OleGetIconOfClass(_class: *const Guid, _label: *const u16
     0
 }
 
-/// Lo que haya en el portapapeles no se puede poner como objeto.
+/// What is in the clipboard cannot be put as an object.
 #[unsafe(no_mangle)]
 pub extern "system" fn OleQueryCreateFromData(_data: u64) -> i32 {
     S_FALSE
@@ -77,8 +77,8 @@ pub extern "system" fn OleQueryLinkFromData(_data: u64) -> i32 {
     S_FALSE
 }
 
-/// Usar los objetos de una clase como si fueran de otra se apunta en el registro, donde no
-/// hay clases.
+/// Using the objects of one class as if they were of another is recorded in the registry, where
+/// there are no classes.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoTreatAsClass(_old: *const Guid, _new: *const Guid) -> i32 {
     REGDB_E_CLASSNOTREG
@@ -86,7 +86,7 @@ pub extern "system" fn CoTreatAsClass(_old: *const Guid, _new: *const Guid) -> i
 
 // --- `IStorage` ---
 
-/// Si es un archivo de esos, por cómo empieza.
+/// Whether it is one of those files, by how it starts.
 fn is_storage(start: &[u8]) -> i32 {
     match start == crate::compound::SIGNATURE {
         true => S_OK,
@@ -202,7 +202,7 @@ pub unsafe extern "system" fn ReadClassStm(stream: u64, target: *mut Guid) -> i3
     }
 }
 
-/// Guarda un objeto detrás de su clase.
+/// Saves an object after its class.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OleSaveToStream(object: u64, stream: u64) -> i32 {
     type Save = unsafe extern "system" fn(u64, u64, i32) -> i32;
@@ -276,9 +276,9 @@ pub unsafe extern "system" fn OleSave(object: u64, storage: u64, same: i32) -> i
     }
 }
 
-// --- Objetos en marcha ---
+// --- Running objects ---
 
-/// Llama a `IRunnableObject`, si el objeto la tiene. Si no, está siempre en marcha.
+/// Calls `IRunnableObject`, if the object has it. If not, it is always running.
 unsafe fn runnable(object: u64, otherwise: i32, call: impl FnOnce(u64) -> i32) -> i32 {
     const RUNNABLE: u32 = 0x126;
     if object == 0 {
@@ -330,7 +330,7 @@ pub unsafe extern "system" fn OleSetContainedObject(object: u64, contained: i32)
     }
 }
 
-/// Dibuja un objeto en un rectángulo.
+/// Draws an object in a rectangle.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OleDraw(
     object: u64,
@@ -368,7 +368,7 @@ pub unsafe extern "system" fn OleDraw(
     }
 }
 
-// --- Menús y teclas de un objeto abierto dentro de una ventana ---
+// --- Menus and keys of an object open inside a window ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn OleCreateMenuDescriptor(_menu: u64, _widths: *const i32) -> u64 {
@@ -391,7 +391,7 @@ pub extern "system" fn OleSetMenuDescriptor(
     S_OK
 }
 
-/// Ninguna tecla es para él.
+/// No key is for it.
 #[unsafe(no_mangle)]
 pub extern "system" fn OleTranslateAccelerator(_frame: u64, _info: u64, _message: u64) -> i32 {
     S_FALSE

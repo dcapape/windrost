@@ -1,4 +1,4 @@
-//! Los contextos de dispositivo (`ID2D1DeviceContext`) y sus efectos.
+//! Device contexts (`ID2D1DeviceContext`) and their effects.
 
 use crate::com::*;
 use crate::context::{Board, CONTEXT, FACTORY_1, bounds, corners, image};
@@ -9,7 +9,7 @@ fn text(units: &[u16]) -> String {
     String::from_utf16_lossy(&units[..end.unwrap_or(units.len())])
 }
 
-/// Todas las propiedades de un objeto, con lo que valen.
+/// All the properties of an object, with their values.
 unsafe fn properties(object: Object, indent: &str) {
     unsafe {
         let count = call!(object, 3 => u32);
@@ -31,7 +31,7 @@ unsafe fn properties(object: Object, indent: &str) {
     }
 }
 
-/// Qué efectos hay, y qué se puede cambiar de cada uno.
+/// Which effects there are, and what can be changed in each one.
 pub fn list(factory: Object) {
     unsafe {
         let factory = ask(factory, &id(FACTORY_1)).expect("sin ID2D1Factory1");
@@ -58,7 +58,7 @@ pub fn list(factory: Object) {
     }
 }
 
-/// Lo que se le pone a una propiedad.
+/// What a property is set to.
 enum Value {
     Whole(u32),
     Parts(&'static [f32]),
@@ -66,10 +66,10 @@ enum Value {
 
 use Value::{Parts, Whole};
 
-/// Un efecto con lo que se le cambia, por el número de cada propiedad.
+/// An effect with what is changed in it, by the number of each property.
 type Case = (&'static str, u128, &'static [(u32, Value)]);
 
-/// Los que solo miran una imagen.
+/// The ones that only look at one image.
 const ALONE: &[Case] = &[
     (
         "Exposure",
@@ -231,7 +231,7 @@ const ALONE: &[Case] = &[
     ),
 ];
 
-/// Los que juntan dos.
+/// The ones that combine two.
 const PAIRS: &[Case] = &[
     (
         "Blend",
@@ -276,7 +276,7 @@ const PAIRS: &[Case] = &[
     ),
 ];
 
-/// Lo que dibujan los efectos.
+/// What the effects draw.
 pub fn draw(factory: Object) {
     const SPOTS: [(u32, u32); 7] = [
         (2, 2),
@@ -290,7 +290,7 @@ pub fn draw(factory: Object) {
     unsafe {
         let board = Board::new(factory, 32, 24);
         let first = corners(&board);
-        // Una rampa, para que haya de todos los tonos.
+        // A ramp, so that there are all the shades.
         let pixels: Vec<u32> = (0..256u32)
             .map(|at| 0xFF00_0000 | (at % 16 * 17) << 16 | (at / 16 * 17) << 8 | 0x40)
             .collect();
@@ -301,7 +301,7 @@ pub fn draw(factory: Object) {
         for ((name, own, values), inputs) in alone.chain(holes).chain(pairs) {
             let effect = make!(board.context, 63, *const [u8; 16]: &id(*own));
             for (at, input) in inputs.into_iter().enumerate() {
-                // El color liso y las nubes no miran nada.
+                // The solid color and the clouds do not look at anything.
                 if (at as u32) < call!(effect, 17 => u32) {
                     call!(effect, 14, u32: at as u32, u64: input, i32: 1 => ());
                 }

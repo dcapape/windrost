@@ -1,5 +1,5 @@
-//! Donde se dibuja (`ID2D1RenderTarget`): una ventana, un contexto de GDI, una imagen propia
-//! o una de WIC. Se dibuja siempre en memoria, y al acabar se lleva a su sitio.
+//! What is drawn on (`ID2D1RenderTarget`): a window, a GDI context, an image of its own or a WIC
+//! one. Drawing is always done in memory, and at the end it is taken to its place.
 
 use crate::bitmap::{self, Bitmap, Surface, in_units};
 use crate::brush::{self, BitmapProperties, LinearProperties, Mixing, RadialProperties, Stop};
@@ -23,7 +23,7 @@ use comun::window::Rect as Area;
 use core::ptr;
 use tiny_skia::{BlendMode, Mask, Pixmap, PixmapPaint, Transform};
 
-/// `BITMAPINFOHEADER`, sin colores detrás.
+/// `BITMAPINFOHEADER`, without colors after it.
 #[repr(C)]
 struct Header {
     size: u32,
@@ -91,7 +91,7 @@ fn header(size: Pixels) -> Header {
     Header {
         size: size_of::<Header>() as u32,
         width: size.width as i32,
-        // De arriba abajo.
+        // From top to bottom.
         height: -(size.height as i32),
         planes: 1,
         bits: 32,
@@ -99,7 +99,7 @@ fn header(size: Pixels) -> Header {
     }
 }
 
-/// Un contexto de GDI con su propia imagen.
+/// A GDI context with its own image.
 struct Canvas {
     context: u64,
     bitmap: u64,
@@ -111,7 +111,7 @@ struct Canvas {
 impl Canvas {
     fn new(size: Pixels) -> Option<Self> {
         let mut bits = ptr::null_mut();
-        // SAFETY: los punteros duran toda la llamada.
+        // SAFETY: the pointers last for the whole call.
         unsafe {
             let context = CreateCompatibleDC(0);
             let bitmap = CreateDIBSection(context, &header(size), 0, &mut bits, 0, 0);
@@ -132,14 +132,14 @@ impl Canvas {
 
     fn pixels(&mut self) -> &mut [u8] {
         let length = self.size.width as usize * self.size.height as usize * 4;
-        // SAFETY: es lo que ocupa la imagen, que vive tanto como esto.
+        // SAFETY: it is what the image takes up, and it lives as long as this.
         unsafe { core::slice::from_raw_parts_mut(self.bits, length) }
     }
 }
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: son los que se crearon.
+        // SAFETY: they are the ones that were created.
         unsafe {
             SelectObject(self.context, self.before);
             DeleteObject(self.bitmap);
@@ -150,22 +150,22 @@ impl Drop for Canvas {
 
 pub enum Kind {
     Window(u64),
-    /// El contexto y qué trozo, cuando ya se sabe.
+    /// The context and which piece, once it is known.
     Device(Option<(u64, Area)>),
     Memory,
-    /// Un `IWICBitmap`.
+    /// An `IWICBitmap`.
     Wic(Owned),
-    /// La imagen o la lista que se le diga a un contexto, o nada.
+    /// The bitmap or the list that a context is told, or nothing.
     Bound(Owned),
 }
 
-/// Lo que se ha puesto encima del dibujo y hay que quitar en orden.
+/// What has been put on top of the drawing and has to be removed in order.
 pub enum Entry {
     Clip(Option<Arc<Mask>>),
     Layer(Option<Arc<Mask>>, Option<Kept>),
 }
 
-/// Una capa que se dibuja aparte y se pone entera al acabarla.
+/// A layer that is drawn separately and put whole when it is finished.
 pub struct Kept {
     pub pixels: Pixmap,
     pub opacity: f32,
@@ -181,28 +181,28 @@ pub struct State {
     pub format: Format,
     pub drawing: Drawing,
     params: Owned,
-    /// Lo que se puede tocar. Sin nada, todo.
+    /// What can be touched. With nothing, everything.
     pub clip: Option<Arc<Mask>>,
     pub stack: Vec<Entry>,
     /// `D2D1_RENDERING_CONTROLS`.
     pub controls: [u32; 3],
     is_drawing: bool,
-    /// El primer error, con las marcas que había.
+    /// The first error, with the tags there were.
     failed: Option<(i32, [u64; 2])>,
     canvas: Option<Canvas>,
 }
 
-// SAFETY: los punteros y los objetos que guarda se usan siempre con el cerrojo echado.
+// SAFETY: the pointers and objects it keeps are always used with the lock held.
 unsafe impl Send for State {}
 
 pub struct Data {
     pub factory: Owned,
-    /// Si se le puede pedir un contexto de GDI.
+    /// Whether it can be asked for a GDI context.
     is_for_gdi: bool,
     state: Arc<Lock<State>>,
-    /// Si es solo el contexto de otro, ese otro: los dos dibujan en lo mismo.
+    /// If it is just the context of another one, that other one: both draw on the same thing.
     whole: Owned,
-    /// Si salió de un `ID2D1Device`, cuál.
+    /// If it came from an `ID2D1Device`, which one.
     pub device: Owned,
 }
 
@@ -321,7 +321,7 @@ pub fn create(
     let dpi = properties
         .dpi
         .map(|dpi| if dpi == 0.0 { 96.0 } else { dpi });
-    // El que ya dibuja en uno de GDI, siempre.
+    // The one that already draws on a GDI one, always.
     let is_for_gdi = matches!(kind, Kind::Device(_)) || properties.usage & FOR_GDI != 0;
     let state = State {
         kind,
@@ -331,15 +331,15 @@ pub fn create(
         format,
         ..State::empty()
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = made(factory, is_for_gdi, state, Owned(0)) };
     S_OK
 }
 
 impl State {
-    /// Un contexto sin nada donde dibujar.
+    /// A context with nothing to draw on.
     pub fn empty() -> Self {
-        // SAFETY: es una imagen de un píxel.
+        // SAFETY: it is an image of one pixel.
         let pixels = bitmap::empty(Pixels::default()).unwrap_or_else(|_| unreachable!());
         Self {
             kind: Kind::Bound(Owned(0)),
@@ -359,10 +359,10 @@ impl State {
     }
 }
 
-/// El sitio donde se dibuja de una superficie de Direct3D, que ya tiene su imagen.
+/// The target of a Direct3D surface, which already has its bitmap.
 pub unsafe fn on_bitmap(factory: &Owned, bitmap: u64, given: &TargetProperties) -> u64 {
     let mut state = State::empty();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         state.bind(bitmap);
         state.dpi = Bitmap::at(bitmap).data.dpi;
@@ -370,7 +370,7 @@ pub unsafe fn on_bitmap(factory: &Owned, bitmap: u64, given: &TargetProperties) 
     made(factory, given.usage & FOR_GDI != 0, state, Owned(0))
 }
 
-/// El objeto de un sitio donde se dibuja.
+/// The object of a target.
 pub fn made(factory: &Owned, is_for_gdi: bool, state: State, device: Owned) -> u64 {
     let table: *const Table<57> = match &state.kind {
         Kind::Window(_) => (&raw const WINDOW_TABLE).cast(),
@@ -385,20 +385,20 @@ pub fn made(factory: &Owned, is_for_gdi: bool, state: State, device: Owned) -> u
         whole: Owned(0),
         device,
     };
-    // SAFETY: todas las tablas empiezan por las comunes, y las suyas solo se piden por su
-    // interfaz.
+    // SAFETY: all the tables start with the common ones, and its own are only requested through its
+    // interface.
     unsafe { Target::create(&*table, data) }
 }
 
-/// Los píxeles de un sitio donde se dibuja, y lo que mide.
+/// The pixels of a target, and its size.
 pub unsafe fn surface(this: u64) -> (Surface, Pixels) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let state = unsafe { state(this) };
     (state.pixels.clone(), state.size)
 }
 
 pub unsafe fn state<'a>(this: u64) -> comun::user::Guard<'a, State> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { &Target::at(this).data }.state.lock()
 }
 
@@ -425,7 +425,8 @@ unsafe extern "system" fn query_target(this: u64, id: *const u8, target: *mut u6
             return S_OK;
         }
         if is_context && kind != CONTEXT && own.whole.0 == 0 {
-            // Todos se pueden usar como contexto: es otro objeto con lo mismo dentro.
+            // All of them can be used as a context: it is another object with the same thing
+            // inside.
             let data = Data {
                 factory: own.factory.clone(),
                 is_for_gdi: own.is_for_gdi,
@@ -450,11 +451,11 @@ unsafe extern "system" fn factory(this: u64, target: *mut u64) {
 }
 
 pub unsafe fn own_factory<'a>(this: u64) -> &'a Owned {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { &Target::at(this).data.factory }
 }
 
-// --- Lo que se crea ---
+// --- What is created ---
 
 unsafe extern "system" fn create_bitmap(
     this: u64,
@@ -492,7 +493,7 @@ unsafe extern "system" fn create_from_wic(
     }
 }
 
-/// Otra imagen con los mismos píxeles, o la de una superficie de Direct3D.
+/// Another bitmap with the same pixels, or that of a Direct3D surface.
 unsafe extern "system" fn create_shared(
     this: u64,
     id: *const u8,
@@ -605,7 +606,7 @@ unsafe extern "system" fn create_radial(
     S_OK
 }
 
-/// Una imagen donde dibujar, como esta si no se dice otra cosa.
+/// An image to draw on, like this one unless something else is stated.
 unsafe extern "system" fn create_compatible(
     this: u64,
     units: *const Size,
@@ -649,7 +650,7 @@ unsafe extern "system" fn create_compatible(
                 alpha: is_given(given.alpha, Format::PREMULTIPLIED),
             },
             dpi,
-            // Lo único que se puede pedir es que valga para GDI.
+            // The only thing that can be requested is that it work for GDI.
             usage: if options & 1 != 0 { FOR_GDI } else { 0 },
             level: 0,
         };
@@ -679,12 +680,12 @@ impl State {
         }
     }
 
-    /// El primer error que haya habido.
+    /// The first error there has been.
     pub fn failure(&self) -> Option<i32> {
         self.failed.map(|(status, _)| status)
     }
 
-    /// ¿Se está dibujando? Si no, es un error que se dirá al acabar.
+    /// Is drawing in progress? If not, it is an error that will be reported at the end.
     fn is_ready(&mut self) -> bool {
         if !self.is_drawing {
             self.fail(WRONG_STATE);
@@ -693,21 +694,21 @@ impl State {
         self.is_drawing && self.canvas.is_none() && !is_nowhere
     }
 
-    /// La lista donde se guarda lo que se dibuja, si es en una.
+    /// The list where what is drawn is stored, if drawing on one.
     pub fn list(&self) -> Option<Owned> {
         match &self.kind {
-            // SAFETY: el contexto la tiene viva.
+            // SAFETY: the context keeps it alive.
             Kind::Bound(target) if unsafe { list::is_one(target.0) } => Some(target.clone()),
             _ => None,
         }
     }
 
-    /// Cambia dónde se dibuja.
+    /// Changes what is drawn on.
     pub unsafe fn bind(&mut self, target: u64) {
         if !self.stack.is_empty() {
             self.fail(UNBALANCED);
         }
-        // Lo que se quita se suelta al final.
+        // What is removed is released at the end.
         let _left = (
             core::mem::replace(&mut self.kind, Kind::Bound(Owned(0))),
             core::mem::take(&mut self.stack),
@@ -715,7 +716,7 @@ impl State {
         self.clip = None;
         self.size = Pixels::default();
         self.format = Format::default();
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             if list::is_one(target) {
                 self.kind = Kind::Bound(Owned::new(target));
@@ -737,9 +738,9 @@ impl State {
     }
 }
 
-/// Hace algo si se está dibujando.
+/// Does something if drawing is in progress.
 pub unsafe fn draw(this: u64, make: impl FnOnce(&mut State)) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut state = unsafe { state(this) };
     if state.is_ready() {
         make(&mut state);
@@ -750,7 +751,7 @@ pub unsafe fn take(this: u64, op: Op) {
     unsafe { draw(this, |state| state.take(op)) }
 }
 
-/// Un contorno, con su pincel, su ancho y su estilo.
+/// An outline, with its brush, its width and its style.
 unsafe fn outline(this: u64, figure: Figure, brush: u64, width: f32, style: u64) {
     unsafe {
         let op = Op::Draw(figure, Owned::new(brush), width, Owned::new(style));
@@ -879,7 +880,7 @@ unsafe extern "system" fn draw_bitmap(
     }
 }
 
-// --- Cómo se dibuja ---
+// --- How to draw ---
 
 unsafe extern "system" fn set_matrix(this: u64, matrix: *const Matrix) {
     unsafe { state(this).drawing.matrix = matrix_at(matrix) }
@@ -920,7 +921,7 @@ unsafe extern "system" fn set_tags(this: u64, first: u64, second: u64) {
 unsafe fn put_tags(tags: [u64; 2], first: *mut u64, second: *mut u64) {
     for (target, tag) in [first, second].into_iter().zip(tags) {
         if !target.is_null() {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *target = tag };
         }
     }
@@ -964,7 +965,7 @@ pub struct LayerParameters {
     pub options: u32,
 }
 
-/// Las dos descripciones empiezan igual, y lo último solo es una ayuda.
+/// The two descriptions start the same, and the last part is only a hint.
 pub unsafe extern "system" fn push_layer(this: u64, given: *const LayerParameters, _layer: u64) {
     unsafe {
         let given = &*given;
@@ -996,13 +997,13 @@ unsafe extern "system" fn clear(this: u64, color: *const Color) {
     unsafe { take(this, Op::Clear(color.as_ref().copied())) }
 }
 
-// --- Empezar y acabar ---
+// --- Starting and finishing ---
 
 type LockBitmap = unsafe extern "system" fn(u64, u64, u32, *mut u64) -> i32;
 type Pitch = unsafe extern "system" fn(u64, *mut u32) -> i32;
 type Bits = unsafe extern "system" fn(u64, *mut u32, *mut *mut u8) -> i32;
 
-/// Las filas de un `IWICBitmap`, mientras dura la llamada.
+/// The rows of an `IWICBitmap`, for the duration of the call.
 unsafe fn with_wic(bitmap: u64, write: bool, make: impl FnOnce(*mut u8, usize)) -> i32 {
     const READ: u32 = 1;
     const WRITE: u32 = 2;
@@ -1028,7 +1029,7 @@ unsafe fn with_wic(bitmap: u64, write: bool, make: impl FnOnce(*mut u8, usize)) 
 }
 
 impl State {
-    /// Trae lo que ya había en el sitio.
+    /// Brings what was already in the place.
     unsafe fn bring(&mut self) -> i32 {
         let size = self.size;
         match &self.kind {
@@ -1039,7 +1040,7 @@ impl State {
                 };
                 let (width, height) = (size.width as i32, size.height as i32);
                 let (left, top) = (area.left, area.top);
-                // SAFETY: solo copia píxeles.
+                // SAFETY: it only copies pixels.
                 unsafe {
                     BitBlt(
                         canvas.context,
@@ -1065,7 +1066,7 @@ impl State {
                     right: size.width,
                     bottom: size.height,
                 };
-                // SAFETY: lo garantiza quien lo dio.
+                // SAFETY: whoever gave it guarantees it.
                 return unsafe {
                     with_wic(bitmap.0, false, |bits, pitch| {
                         bitmap::load(&mut pixels, &all, bits, pitch, format);
@@ -1073,7 +1074,7 @@ impl State {
                 };
             }
             Kind::Bound(target) => {
-                // SAFETY: el contexto lo tiene vivo.
+                // SAFETY: the context keeps it alive.
                 unsafe {
                     if bitmap::is_one(target.0) {
                         Bitmap::at(target.0).data.refresh();
@@ -1085,7 +1086,7 @@ impl State {
         S_OK
     }
 
-    /// Lo que viene de GDI trae cualquier opacidad.
+    /// What comes from GDI carries any opacity.
     fn tidy(&self, pixels: &mut Pixmap) {
         let is_opaque = self.format.alpha == Format::IGNORED;
         for pixel in pixels.data_mut().as_chunks_mut::<4>().0 {
@@ -1098,11 +1099,11 @@ impl State {
         }
     }
 
-    /// Lleva lo dibujado a su sitio.
+    /// Takes what has been drawn to its place.
     unsafe fn show(&mut self) -> i32 {
         let size = self.size;
         if let Kind::Bound(target) = &self.kind {
-            // SAFETY: el contexto lo tiene vivo.
+            // SAFETY: the context keeps it alive.
             unsafe {
                 if bitmap::is_one(target.0) {
                     Bitmap::at(target.0).data.send();
@@ -1115,7 +1116,7 @@ impl State {
         if width == 0 || height == 0 {
             return S_OK;
         }
-        // SAFETY: los píxeles son de este tamaño y duran toda la llamada.
+        // SAFETY: the pixels are of this size and last for the whole call.
         let put = |context: u64, area: &Area| unsafe {
             StretchDIBits(
                 context,
@@ -1133,7 +1134,7 @@ impl State {
                 COPY,
             );
         };
-        // SAFETY: los da el programa, y a lo sumo ya no existen.
+        // SAFETY: the program gives them, and at worst they no longer exist.
         unsafe {
             match &self.kind {
                 Kind::Window(window) => {
@@ -1206,8 +1207,8 @@ unsafe extern "system" fn end(this: u64, first: *mut u64, second: *mut u64) -> i
         let status = match state.failed.take() {
             Some((status, tags)) => {
                 put_tags(tags, first, second);
-                // Con un error no se lleva nada a su sitio, salvo en una ventana: más vale ver
-                // algo.
+                // With an error nothing is taken to its place, except in a window: it is better to
+                // see something.
                 if matches!(state.kind, Kind::Window(_)) {
                     state.show();
                 }
@@ -1224,7 +1225,7 @@ unsafe extern "system" fn end(this: u64, first: *mut u64, second: *mut u64) -> i
     }
 }
 
-// --- Lo que mide ---
+// --- What it measures ---
 
 unsafe extern "system" fn format(this: u64, target: *mut Format) -> *mut Format {
     unsafe { *target = state(this).format };
@@ -1250,7 +1251,7 @@ unsafe extern "system" fn size(this: u64, target: *mut Size) -> *mut Size {
     unsafe {
         let state = state(this);
         *target = match state.list() {
-            // Una lista no se acaba.
+            // A list never ends.
             Some(_) => Size {
                 width: f32::INFINITY,
                 height: f32::INFINITY,
@@ -1270,7 +1271,7 @@ extern "system" fn largest(_: u64) -> u32 {
     bitmap::MOST
 }
 
-/// Dibuja el procesador: a quien pida la tarjeta gráfica hay que decirle que no.
+/// The processor does the drawing: whoever asks for the graphics card has to be told no.
 unsafe extern "system" fn is_supported(_: u64, properties: *const TargetProperties) -> i32 {
     const HARDWARE: u32 = 2;
     let given = unsafe { &*properties };
@@ -1280,7 +1281,7 @@ unsafe extern "system" fn is_supported(_: u64, properties: *const TargetProperti
     (given.kind != HARDWARE && is_known) as i32
 }
 
-// --- Las ventanas ---
+// --- Windows ---
 
 unsafe extern "system" fn window(this: u64) -> u64 {
     match unsafe { state(this) }.kind {
@@ -1304,7 +1305,7 @@ unsafe extern "system" fn resize(this: u64, size: *const Pixels) -> i32 {
         if state.format.alpha == Format::IGNORED {
             made.lock().fill(tiny_skia::Color::BLACK);
         }
-        // Lo que ya había sigue en su sitio.
+        // What was already there stays in its place.
         {
             let (old, mut new) = (state.pixels.lock(), made.lock());
             let same = PixmapPaint {
@@ -1318,16 +1319,16 @@ unsafe extern "system" fn resize(this: u64, size: *const Pixels) -> i32 {
     S_OK
 }
 
-/// ¿Existe esa ventana?
+/// Does that window exist?
 pub fn is_window(window: u64) -> bool {
-    // SAFETY: solo mira un número.
+    // SAFETY: it only looks at a number.
     unsafe { IsWindow(window) != 0 }
 }
 
-/// Lo que mide por dentro.
+/// What it measures inside.
 pub fn inside(window: u64) -> Pixels {
     let mut area = Area::default();
-    // SAFETY: el rectángulo dura toda la llamada.
+    // SAFETY: the rectangle lasts for the whole call.
     unsafe { GetClientRect(window, &mut area) };
     Pixels {
         width: area.width().max(0) as u32,
@@ -1377,9 +1378,9 @@ unsafe extern "system" fn target_bitmap(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-// --- Con GDI ---
+// --- With GDI ---
 
-/// Un contexto de GDI con lo dibujado hasta ahora, o vacío.
+/// A GDI context with what has been drawn so far, or empty.
 unsafe extern "system" fn get_context(this: u64, is_empty: u32, target: *mut u64) -> i32 {
     unsafe {
         *target = 0;
@@ -1409,7 +1410,7 @@ unsafe extern "system" fn get_context(this: u64, is_empty: u32, target: *mut u64
     S_OK
 }
 
-/// Trae lo que GDI haya cambiado. Con un rectángulo, solo eso.
+/// Brings what GDI has changed. With a rectangle, only that.
 unsafe extern "system" fn release_context(this: u64, area: *const Area) -> i32 {
     unsafe {
         let mut state = state(Part::at(this).data.0);
@@ -1435,7 +1436,7 @@ unsafe extern "system" fn release_context(this: u64, area: *const Area) -> i32 {
     S_OK
 }
 
-/// Para quien guarde el objeto mientras dure algo.
+/// For whoever keeps the object while something lasts.
 pub unsafe fn keep(this: u64) -> Owned {
     unsafe { add_reference(this) };
     Owned(this)

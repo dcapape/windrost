@@ -1,5 +1,5 @@
-//! Las funciones del registro que hacen con una sola llamada lo que otras en varias, y las
-//! de guardar y cargar partes del registro como un archivo, que no se puede.
+//! The registry functions that do in a single call what others do in several, and those that save
+//! and load parts of the registry as a file, which is not possible.
 
 use super::*;
 use crate::environment::ExpandEnvironmentStringsW;
@@ -17,7 +17,7 @@ pub unsafe extern "system" fn RegOpenCurrentUser(access: u32, result: *mut u64) 
     unsafe { RegOpenKeyExW(CURRENT_USER, ptr::null(), 0, access, result) }
 }
 
-/// Solo está el registro de este equipo.
+/// Only the registry of this machine is here.
 unsafe fn connect(machine: Option<Vec<u16>>, key: u64, result: *mut u64) -> u32 {
     const BAD_NET_PATH: u32 = 53;
     if result.is_null() {
@@ -55,13 +55,13 @@ pub extern "system" fn RegDisablePredefinedCacheEx() -> u32 {
     0
 }
 
-/// Una clave por otra para todo el programa.
+/// One key for another for the whole program.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegOverridePredefKey(_key: u64, _new: u64) -> u32 {
     error::NOT_SUPPORTED
 }
 
-/// Hace falta un privilegio que nadie tiene, como en Windows sin ser administrador.
+/// It needs a privilege that nobody has, as in Windows without being an administrator.
 macro_rules! need_privilege {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -126,7 +126,7 @@ pub unsafe extern "system" fn RegSetKeyValueA(
     }
 }
 
-/// Copia los valores y las claves de dentro. Con las dos abiertas.
+/// Copies the values and the keys inside. With both open.
 unsafe fn copy_all(from: u64, to: u64) -> u32 {
     const LONGEST_VALUE: usize = 16_384;
     let none = ptr::null_mut();
@@ -162,7 +162,7 @@ unsafe fn copy_all(from: u64, to: u64) -> u32 {
                 return status;
             }
         }
-        // Todas las claves antes de crear ninguna: la copia puede estar dentro.
+        // All the keys before creating any: the copy may be inside.
         let mut children = Vec::new();
         for index in 0.. {
             let mut length = name.len() as u32;
@@ -217,7 +217,7 @@ pub unsafe extern "system" fn RegCopyTreeW(from: u64, path: *const u16, to: u64)
     }
 }
 
-/// Un texto de una biblioteca: van de 16 en 16, cada uno con su longitud delante.
+/// A text of a library: they go 16 by 16, each with its length in front.
 unsafe fn text_of(module: u64, number: u32) -> Option<Vec<u16>> {
     const TEXTS: u64 = 6;
     unsafe {
@@ -237,7 +237,7 @@ unsafe fn text_of(module: u64, number: u32) -> Option<Vec<u16>> {
     }
 }
 
-/// Un valor que puede estar en una biblioteca, para cada idioma: `@archivo,-número`.
+/// A value that may be in a library, for each language: `@archivo,-número`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegLoadMUIStringW(
     key: u64,
@@ -249,7 +249,7 @@ pub unsafe extern "system" fn RegLoadMUIStringW(
     folder: *const u16,
 ) -> u32 {
     const TRUNCATE: u32 = 1;
-    /// Las que llevan variables se dan ya cambiadas.
+    /// Those that have variables are given already replaced.
     const ANY_TEXT: u32 = 2;
     const MISSING_TEXT: u32 = 15_100;
     if target.is_null() && size > 0 {
@@ -273,7 +273,7 @@ pub unsafe extern "system" fn RegLoadMUIStringW(
         text.truncate(wide(text.as_ptr()).len());
         if let Some(place) = text.strip_prefix(&[b'@' as u16]) {
             let place = String::from_utf16_lossy(place);
-            // Detrás del número puede ir un comentario.
+            // A comment may follow the number.
             let place = place.split(';').next().unwrap_or_default();
             let Some((file, number)) = place.rsplit_once(",-") else {
                 return MISSING_TEXT;

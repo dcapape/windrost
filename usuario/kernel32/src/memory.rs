@@ -7,7 +7,7 @@ const HEAP_ZERO_MEMORY: u32 = 8;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetProcessHeap() -> u64 {
-    // SAFETY: `ntdll` rellena el campo antes de cargar esta DLL.
+    // SAFETY: `ntdll` fills in the field before loading this DLL.
     unsafe { (*peb()).process_heap }
 }
 
@@ -36,15 +36,14 @@ pub unsafe extern "system" fn HeapSize(heap: u64, flags: u32, block: *mut u8) ->
     unsafe { RtlSizeHeap(heap, flags, block) }
 }
 
-/// La memoria «movible» de Windows de 16 bits no se admite: el resultado siempre
-/// es un puntero.
+/// The "movable" memory of 16-bit Windows is not supported: the result is always a pointer.
 fn legacy_allocate(flags: u32, size: usize) -> *mut u8 {
     let zero = if flags & ZERO_INITIALIZED != 0 {
         HEAP_ZERO_MEMORY
     } else {
         0
     };
-    // SAFETY: el montón es el del proceso.
+    // SAFETY: the heap is that of the process.
     let block = unsafe { RtlAllocateHeap(GetProcessHeap(), zero, size) };
     if block.is_null() {
         fail(error::NOT_ENOUGH_MEMORY);
@@ -52,7 +51,7 @@ fn legacy_allocate(flags: u32, size: usize) -> *mut u8 {
     block
 }
 
-/// Devuelve nulo si todo va bien.
+/// Returns null if all goes well.
 unsafe fn legacy_free(block: *mut u8) -> *mut u8 {
     unsafe { RtlFreeHeap(GetProcessHeap(), 0, block) };
     core::ptr::null_mut()
@@ -89,7 +88,7 @@ pub unsafe extern "system" fn GlobalFree(block: *mut u8) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "system" fn VirtualAlloc(address: u64, size: u64, kind: u32, protection: u32) -> u64 {
     let (mut base, mut size) = (address, size);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         NtAllocateVirtualMemory(CURRENT_PROCESS, &mut base, 0, &mut size, kind, protection)
     };
@@ -133,19 +132,19 @@ pub unsafe extern "system" fn VirtualQuery(
     written as usize
 }
 
-/// Las cachés de instrucciones y datos son coherentes en x86.
+/// Instruction and data caches are coherent on x86.
 #[unsafe(no_mangle)]
 pub extern "system" fn FlushInstructionCache(_process: u64, _address: u64, _size: usize) -> Bool {
     TRUE
 }
 
-/// Todos los montones son el del proceso.
+/// All heaps are that of the process.
 #[unsafe(no_mangle)]
 pub extern "system" fn HeapCreate(_flags: u32, _initial: usize, _maximum: usize) -> u64 {
     GetProcessHeap()
 }
 
-/// Lo que quede sin liberar se devuelve al terminar el proceso.
+/// Whatever is left unfreed is given back when the process ends.
 #[unsafe(no_mangle)]
 pub extern "system" fn HeapDestroy(_heap: u64) -> Bool {
     TRUE
@@ -156,14 +155,14 @@ pub extern "system" fn HeapSetInformation(_: u64, _: u32, _: u64, _: usize) -> B
     TRUE
 }
 
-/// No hay páginas grandes.
+/// There are no large pages.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetLargePageMinimum() -> usize {
     0
 }
 
-/// Solo se puede preguntar de qué tipo es el montón. Los bloques pequeños se reutilizan
-/// por tamaños, como en el de Windows de baja fragmentación.
+/// It can only be asked what type the heap is. Small blocks are reused by size, as in the Windows
+/// low-fragmentation one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn HeapQueryInformation(
     _heap: u64,
@@ -189,7 +188,7 @@ pub unsafe extern "system" fn HeapQueryInformation(
     TRUE
 }
 
-/// El montón no sabe enumerar sus bloques.
+/// The heap cannot enumerate its blocks.
 #[unsafe(no_mangle)]
 pub extern "system" fn HeapWalk(_heap: u64, _entry: u64) -> Bool {
     fail(error::NOT_SUPPORTED)
@@ -205,7 +204,7 @@ pub extern "system" fn HeapCompact(_heap: u64, _flags: u32) -> usize {
     0
 }
 
-/// Cambia el tamaño, o reserva si no había bloque.
+/// Changes the size, or allocates if there was no block.
 unsafe fn legacy_resize(block: *mut u8, size: usize, flags: u32) -> *mut u8 {
     if block.is_null() {
         return legacy_allocate(flags, size);

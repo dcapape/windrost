@@ -1,5 +1,5 @@
-//! Lo de las ventanas: unas dentro de otras, la entrada directa, los textos de un byte, las
-//! hojas de propiedades y pintar aparte. Las ventanas se ven un momento.
+//! Window matters: some inside others, raw input, single-byte texts, property sheets and off-screen
+//! painting. The windows are seen for a moment.
 
 use crate::own::check;
 use crate::wide;
@@ -163,7 +163,7 @@ pub fn run() {
     }
 }
 
-/// Atiende los mensajes que haya.
+/// Handles whatever messages there are.
 unsafe fn pump() {
     let mut message = Message::default();
     unsafe {
@@ -311,7 +311,7 @@ unsafe fn documents() {
         let make = |title: &str| {
             let title = wide(title);
             const DEFAULT: u64 = 0x8000_0000_8000_0000;
-            // Clase, título, dueño, sitio, tamaño, estilo y dato.
+            // Class, title, owner, position, size, style and data.
             let given: [u64; 7] = [
                 inner.as_ptr() as u64,
                 title.as_ptr() as u64,
@@ -498,7 +498,7 @@ unsafe fn sounds() {
     }
 }
 
-// Hojas de propiedades.
+// Property sheets.
 
 #[repr(C)]
 struct PageData {
@@ -534,7 +534,7 @@ struct Notice {
     code: i32,
 }
 
-/// Una página que apunta los avisos que recibe, con su nombre por delante.
+/// A page that records the notifications it receives, prefixed with its name.
 unsafe extern "system" fn page(window: u64, message: u32, _wparam: u64, lparam: u64) -> i64 {
     const NAME: i32 = 16;
     unsafe {
@@ -582,7 +582,7 @@ unsafe fn sheets() {
     const OK: u64 = 3;
     const APPLY: u64 = 4;
     unsafe {
-        // Una plantilla con una etiqueta: estilo, opciones, cuántos, sitio y tamaño.
+        // A template with a label: style, options, how many, position and size.
         let mut template: Vec<u16> = vec![0, 0x90C8, 0, 0, 1, 0, 0, 180, 90, 0, 0];
         template.extend(wide("Plantilla"));
         if template.len() % 2 == 1 {
@@ -647,7 +647,7 @@ unsafe fn sheets() {
         DestroyWindow(sheet);
         seen();
 
-        // Un asistente, que espera: las órdenes van por delante, en la cola de una ventana.
+        // A wizard, which waits: the commands go ahead of it, in the queue of a window.
         data.flags = 8 | 0x20 | 0x100;
         data.rest[0] = pressing as unsafe extern "system" fn(u64, u32, u64) -> i32 as usize as u64;
         check("asistente", PropertySheetW(&data), 1);

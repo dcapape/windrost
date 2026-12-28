@@ -3,15 +3,15 @@ use std::path::Path;
 use std::{env, fs};
 
 const FONT: &str = "../third_party/cousine/Cousine-Regular.ttf";
-/// De donde salen los signos que no tiene.
+/// Where the symbols it lacks come from.
 const SYMBOLS: [&str; 2] = [
     "../third_party/notosanssymbols2/NotoSansSymbols2-Regular.ttf",
     "../third_party/notosanssymbols/NotoSansSymbols[wght].ttf",
 ];
-/// Celda de la consola, como en `console.rs`.
+/// Console cell, as in `console.rs`.
 const CELL_W: i32 = 8;
 const CELL_H: i32 = 16;
-/// Fila sobre la que se apoyan las letras.
+/// Row the letters rest on.
 const BASELINE: i32 = 12;
 
 fn main() {
@@ -25,8 +25,8 @@ fn main() {
     draw_letters();
 }
 
-/// Dibuja las letras de la consola: `letras.rs` tiene sus códigos en orden, y
-/// `letras.bin`, lo que tapa cada una de cada píxel de su celda, de 0 a 255.
+/// Draws the console letters: `letras.rs` has their codes in order, and `letras.bin`, how much each
+/// one covers of each pixel of its cell, from 0 to 255.
 fn draw_letters() {
     let load = |path| {
         let font = fs::read(path);
@@ -34,15 +34,14 @@ fn draw_letters() {
         Font::from_bytes(font, FontSettings::default()).unwrap()
     };
     let font = load(FONT);
-    // El tamaño con el que cada letra avanza justo una celda.
+    // The size at which each letter advances exactly one cell.
     let size = CELL_W as f32 / font.metrics('0', 1.0).advance_width;
-    // Los recuadros y bloques tienen que llegar al borde de la celda: esos los
-    // dibuja `comun::font`.
+    // Boxes and blocks have to reach the edge of the cell: those are drawn by `comun::font`.
     let by_hand = '\u{2500}'..='\u{259F}';
     let mut chars: Vec<char> = font.chars().keys().copied().collect();
     chars.retain(|c| !c.is_control() && !by_hand.contains(c));
     let mut chars: Vec<_> = chars.into_iter().map(|c| (c, &font, size)).collect();
-    // Flechas, signos técnicos, figuras y adornos. Son más anchos que una celda: se encogen.
+    // Arrows, technical symbols, shapes and dingbats. They are wider than a cell: they are shrunk.
     let symbols = SYMBOLS.map(load);
     for c in '\u{2190}'..='\u{2BFF}' {
         if by_hand.contains(&c) || font.lookup_glyph_index(c) != 0 {

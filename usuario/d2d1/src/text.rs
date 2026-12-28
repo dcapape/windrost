@@ -1,4 +1,4 @@
-//! Las letras: `dwrite.dll` dice cuáles, dónde y con qué contorno, y aquí se pintan.
+//! Glyphs: `dwrite.dll` says which ones, where and with what outline, and here they are painted.
 
 use crate::brush;
 use crate::lazy::lazy;
@@ -19,9 +19,9 @@ lazy! { c"dwrite.dll":
 const DWRITE: u128 = 0xB859EE5A_D838_4B5B_A2E8_1ADC7D93DB48;
 const SNAPPING: u128 = 0xEAF3A2DA_ECF4_4D24_B644_B34F6842024B;
 const RENDERER: u128 = 0xEF8A8135_5CC6_45FE_8825_C5A0724EB819;
-/// El que sabe de letras tumbadas.
+/// The one that knows about sideways glyphs.
 const RENDERER_1: u128 = 0xD3E0E934_22A0_427E_AAE4_7D9574B59DB1;
-/// `IDWriteFactory2`, que separa las letras de colores.
+/// `IDWriteFactory2`, which separates color glyphs.
 const DWRITE_2: u128 = 0x0439FC60_CA44_4994_8DEE_3A9AF7B732EC;
 
 /// `D2D1_DRAW_TEXT_OPTIONS`.
@@ -43,7 +43,7 @@ pub struct GlyphRun {
     level: u32,
 }
 
-/// Unas letras con sus propias copias de todo.
+/// Some glyphs with their own copies of everything.
 #[derive(Clone)]
 pub struct Run {
     face: Owned,
@@ -62,7 +62,7 @@ impl Run {
             return None;
         }
         let count = run.count as usize;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             let advances = !run.advances.is_null();
             let offsets = !run.offsets.is_null();
@@ -80,7 +80,7 @@ impl Run {
         }
     }
 
-    /// Las mismas, como las quieren los demás.
+    /// The same ones, the way the others want them.
     pub fn with<T>(&self, make: impl FnOnce(&GlyphRun) -> T) -> T {
         make(&GlyphRun {
             face: self.face.0,
@@ -100,7 +100,7 @@ impl Run {
         })
     }
 
-    /// Su contorno, desde el principio de la línea.
+    /// Their outline, from the start of the line.
     pub fn outline(&self) -> Option<Shape> {
         type Outline = unsafe extern "system" fn(
             u64,
@@ -115,7 +115,7 @@ impl Run {
         ) -> i32;
         let state = sink::Shared::default();
         let into = Owned(sink::create(&state));
-        // SAFETY: todo dura hasta que se acaba la llamada.
+        // SAFETY: everything lasts until the call ends.
         let status = self.with(|run| unsafe {
             method::<Outline>(run.face, 14)(
                 run.face,
@@ -152,7 +152,7 @@ pub unsafe extern "system" fn draw_text(
     unsafe {
         let area = &*area;
         let mut factory = 0;
-        // SAFETY: el identificador y el destino duran toda la llamada.
+        // SAFETY: the identifier and the target last for the whole call.
         if DWriteCreateFactory(0, id_bytes(DWRITE).as_ptr(), &mut factory) < 0 {
             return;
         }
@@ -215,7 +215,7 @@ pub unsafe extern "system" fn draw_glyphs(
     }
 }
 
-/// La de los contextos, a la que se le puede decir también de qué texto son.
+/// That of the contexts, which can also be told which text they belong to.
 pub unsafe extern "system" fn draw_described(
     this: u64,
     origin: Point,
@@ -237,7 +237,7 @@ struct ColorRun {
     palette: u16,
 }
 
-/// Dibuja unas letras de colores, capa a capa. Falso, si no los tienen.
+/// Draws some color glyphs, layer by layer. False, if they have none.
 unsafe fn draw_colors(
     this: u64,
     origin: Point,
@@ -258,11 +258,11 @@ unsafe fn draw_colors(
     ) -> i32;
     type Next = unsafe extern "system" fn(u64, *mut i32) -> i32;
     type Current = unsafe extern "system" fn(u64, *mut *const ColorRun) -> i32;
-    /// La capa va del color del texto.
+    /// The layer goes in the color of the text.
     const OWN: u16 = 0xFFFF;
     unsafe {
         let mut factory = 0;
-        // SAFETY: el identificador y el destino duran toda la llamada.
+        // SAFETY: the identifier and the target last for the whole call.
         if DWriteCreateFactory(0, id_bytes(DWRITE_2).as_ptr(), &mut factory) < 0 {
             return false;
         }
@@ -295,7 +295,7 @@ unsafe fn draw_colors(
     }
 }
 
-// --- El que recibe un texto ya colocado (`IDWriteTextRenderer`) ---
+// --- The one that receives a text already laid out (`IDWriteTextRenderer`) ---
 
 struct Data {
     target: Owned,
@@ -316,7 +316,7 @@ static TABLE: Table<14> = Table([
     line as *const (),
     line as *const (),
     object as *const (),
-    // Lo mismo, con hacia dónde va cada cosa (`IDWriteTextRenderer1`).
+    // The same, with which way each thing goes (`IDWriteTextRenderer1`).
     turned_glyphs as *const (),
     turned_line as *const (),
     turned_line as *const (),
@@ -352,7 +352,7 @@ unsafe extern "system" fn scale(this: u64, _context: u64, target: *mut f32) -> i
     S_OK
 }
 
-/// El pincel de un trozo, si el programa le ha puesto uno, o el de todo el texto.
+/// The brush of a piece, if the program has set one for it, or that of the whole text.
 unsafe fn brush_of(this: u64, effect: u64) -> Owned {
     unsafe {
         let own = || Renderer::at(this).data.brush.clone();
@@ -383,7 +383,8 @@ unsafe extern "system" fn glyphs(
     S_OK
 }
 
-/// Un subrayado o un tachado: los dos empiezan por el largo, el grueso y a qué altura.
+/// An underline or a strikethrough: both start with the length, the thickness and the height it is
+/// at.
 unsafe extern "system" fn line(
     this: u64,
     _context: u64,
@@ -436,9 +437,9 @@ unsafe extern "system" fn object(
     }
 }
 
-// --- Lo mismo, con hacia dónde va cada cosa ---
+// --- The same, with which way each thing goes ---
 
-/// Hace algo girado sobre un punto, en cuartos de vuelta (`DWRITE_GLYPH_ORIENTATION_ANGLE`).
+/// Does something rotated about a point, in quarter turns (`DWRITE_GLYPH_ORIENTATION_ANGLE`).
 unsafe fn turn(this: u64, angle: u32, x: f32, y: f32, make: impl FnOnce() -> i32) -> i32 {
     let turned = match angle {
         1 => [0.0, 1.0, -1.0, 0.0, x + y, y - x],
@@ -446,7 +447,7 @@ unsafe fn turn(this: u64, angle: u32, x: f32, y: f32, make: impl FnOnce() -> i32
         3 => [0.0, -1.0, 1.0, 0.0, x - y, y + x],
         _ => return make(),
     };
-    // SAFETY: lo garantiza quien llama. Entre una cosa y otra se suelta el cerrojo.
+    // SAFETY: the caller guarantees it. Between one thing and the next the lock is released.
     unsafe {
         let target = Renderer::at(this).data.target.0;
         let mut before = SAME;

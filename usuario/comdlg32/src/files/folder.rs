@@ -1,4 +1,4 @@
-//! Lo que hay en una carpeta, y cómo se enseña.
+//! What is in a folder, and how it is shown.
 
 use super::names::{extension, extension_start, join};
 use crate::dialog::{ended, lower, units, until_end};
@@ -14,18 +14,18 @@ pub struct Entry {
     pub is_folder: bool,
     pub size: u64,
     pub time: u64,
-    /// Su sitio en `Kinds`.
+    /// Its position in `Kinds`.
     pub kind: usize,
 }
 
-/// Una clase de archivo: su icono y cómo se llama.
+/// A kind of file: its icon and what it is called.
 struct Kind {
     key: Vec<u16>,
     image: i32,
     name: Vec<u16>,
 }
 
-/// Las clases que han salido, para no preguntar por cada archivo.
+/// The kinds that have come up, so as not to ask for each file.
 pub struct Kinds {
     known: Vec<Kind>,
     pub images: u64,
@@ -51,7 +51,7 @@ impl Kinds {
         &self.known[kind].name
     }
 
-    /// La clase de algo del disco. De un archivo basta la extensión.
+    /// The kind of something on the disk. For a file the extension is enough.
     pub fn of(&mut self, path: &[u16], is_folder: bool) -> usize {
         const SMALL_ICON: u32 = 0x100 | 1;
         const TYPE: u32 = 0x400;
@@ -76,7 +76,7 @@ impl Kinds {
         };
         let attributes = if is_folder { DIRECTORY } else { NORMAL };
         let (size, flags) = (size_of::<FileInfo>() as u32, SMALL_ICON | TYPE | PRETEND);
-        // SAFETY: el texto acaba en nulo, y el icono es de quien lo pide.
+        // SAFETY: the text ends in a null, and the icon belongs to whoever requests it.
         let image = unsafe {
             SHGetFileInfoW(path.as_ptr(), attributes, &mut info, size, flags);
             let image = ImageList_ReplaceIcon(self.images, -1, info.icon);
@@ -94,20 +94,20 @@ impl Kinds {
 
 impl Drop for Kinds {
     fn drop(&mut self) {
-        // SAFETY: la lista es de aquí.
+        // SAFETY: the list is ours.
         unsafe { ImageList_Destroy(self.images) };
     }
 }
 
 pub fn matches(name: &[u16], patterns: &[u16]) -> bool {
     let (name, patterns) = (ended(name), ended(patterns));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe { PathMatchSpecW(name.as_ptr(), patterns.as_ptr()) != 0 }
 }
 
-/// Las unidades que hay, como `C:\`.
+/// The drives there are, such as `C:\`.
 pub fn drives() -> Vec<Vec<u16>> {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let present = unsafe { GetLogicalDrives() };
     let letters = (0..26u16).filter(|at| present >> at & 1 != 0);
     letters
@@ -115,8 +115,8 @@ pub fn drives() -> Vec<Vec<u16>> {
         .collect()
 }
 
-/// Lo que se enseña de una carpeta, o nada si no se puede leer. La vacía es el equipo, con
-/// sus unidades.
+/// What is shown of a folder, or nothing if it cannot be read. The empty one is the computer, with
+/// its drives.
 pub fn list(
     folder: &[u16],
     patterns: &[u16],
@@ -136,12 +136,12 @@ pub fn list(
     }
     let search = ended(&join(folder, &units("*")));
     let mut entries = Vec::new();
-    // SAFETY: es un hueco para los datos, y el texto acaba en nulo.
+    // SAFETY: it is a slot for the data, and the text ends in a null.
     unsafe {
         let mut found: Found = core::mem::zeroed();
         let search = FindFirstFileW(search.as_ptr(), &mut found);
         if search == u64::MAX {
-            // Una unidad vacía no tiene ni `.`.
+            // An empty drive does not even have `.`.
             return super::names::is_folder(folder).then_some(entries);
         }
         loop {
@@ -175,11 +175,11 @@ pub mod column {
     pub const SIZE: i32 = 3;
 }
 
-/// Las carpetas van siempre delante.
+/// Folders always go first.
 pub fn sort(entries: &mut [Entry], kinds: &Kinds, column: i32, descending: bool) {
     let by_name = |a: &[u16], b: &[u16]| {
         let (a, b) = (ended(a), ended(b));
-        // SAFETY: los textos acaban en nulo.
+        // SAFETY: the texts end in a null.
         unsafe { StrCmpLogicalW(a.as_ptr(), b.as_ptr()) }.cmp(&0)
     };
     entries.sort_by(|a, b| {
@@ -196,7 +196,7 @@ pub fn sort(entries: &mut [Entry], kinds: &Kinds, column: i32, descending: bool)
 }
 
 impl Entry {
-    /// Lo que se lee en una columna.
+    /// What is read in a column.
     pub fn text(&self, kinds: &Kinds, column: i32) -> Vec<u16> {
         match column {
             column::NAME => self.name.clone(),
@@ -207,7 +207,7 @@ impl Entry {
         }
     }
 
-    /// Hasta dónde llega el nombre sin la extensión, que es lo que se marca al cambiarlo.
+    /// How far the name without the extension reaches, which is what is selected when changing it.
     pub fn stem(&self) -> usize {
         match extension_start(&self.name) {
             Some(at) if at > 1 && !self.is_folder => at - 1,
@@ -218,7 +218,7 @@ impl Entry {
 
 fn date(time: u64) -> Vec<u16> {
     let (mut local, mut parts) = (0, [0; 8]);
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe {
         FileTimeToLocalFileTime(&time, &mut local);
         FileTimeToSystemTime(&local, &mut parts);
@@ -229,7 +229,7 @@ fn date(time: u64) -> Vec<u16> {
     ))
 }
 
-/// En KB, hacia arriba y con puntos cada tres cifras.
+/// In KB, rounded up and with dots every three digits.
 fn size(bytes: u64) -> Vec<u16> {
     let digits = alloc::format!("{}", bytes.div_ceil(1024));
     let mut text = String::new();

@@ -1,8 +1,8 @@
-//! Comprueba certificados con `crypt32.dll`, como hacen los programas que usan los de
-//! Windows. Debe dar lo mismo en Windows y en mi-os.
+//! Checks certificates with `crypt32.dll`, as programs that use the Windows ones do. It must give
+//! the same on Windows and on mi-os.
 //!
-//! Los certificados están en `ejemplos/certificados`, y siempre se comprueban en una
-//! fecha fija: así el resultado no cambia con los años.
+//! The certificates are in `ejemplos/certificados`, and are always checked at a fixed date: that
+//! way the result does not change over the years.
 
 use std::ffi::{CStr, c_char};
 use std::io::{self, Read, Write};
@@ -37,7 +37,7 @@ const X509: u32 = 1;
 const SERVER_AUTH: &CStr = c"1.3.6.1.5.5.7.3.1";
 const CLIENT_AUTH: &CStr = c"1.3.6.1.5.5.7.3.2";
 
-/// Para que Windows no busque en Internet lo que falte.
+/// So that Windows does not look on the Internet for what is missing.
 const CACHE_ONLY: u32 = 0x4;
 const CHECK_REVOKED: u32 = 0x9000_0000;
 
@@ -99,7 +99,7 @@ struct Context {
     store: Handle,
 }
 
-/// Como `Blob`, con los campos al revés.
+/// Like `Blob`, with the fields the other way round.
 #[repr(C)]
 struct Blob2 {
     data: *const u8,
@@ -118,7 +118,7 @@ struct EngineConfig {
     exclusive_flags: u32,
 }
 
-/// Los usos van en una estructura aparte, alineada a 8.
+/// The usages go in a separate structure, aligned to 8.
 #[repr(C)]
 struct ChainParameters {
     size: u32,
@@ -265,12 +265,12 @@ unsafe fn memory_store(certificates: &[&[u8]]) -> Handle {
     }
 }
 
-/// Una comprobación. Lo que no se dice es lo que haría un navegador.
+/// A check. What is not specified is what a browser would do.
 struct Case<'a> {
     text: &'a str,
     certificate: &'a [u8],
     others: &'a [&'a [u8]],
-    /// `None`: las raíces del sistema.
+    /// `None`: the system roots.
     root: Option<&'a [u8]>,
     server: &'a str,
     time: u64,
@@ -333,7 +333,7 @@ impl Case<'_> {
                 0,
                 &mut chain,
             );
-            // La cadena se basta sola.
+            // The chain is self-sufficient.
             CertFreeCertificateContext(certificate);
             CertCloseStore(others, 0);
             CertFreeCertificateChainEngine(engine);
@@ -378,8 +378,7 @@ impl Case<'_> {
                 0 => "vale",
                 _ => "NO vale",
             };
-            // En una autoridad que se firma a sí misma, mi-os ve además que no puede ser
-            // un servidor.
+            // In an authority that signs itself, mi-os also sees that it cannot be a server.
             let mut errors = (*chain).errors;
             if errors & UNTRUSTED_ROOT != 0 {
                 errors &= !INVALID_BASIC_CONSTRAINTS;
@@ -388,7 +387,7 @@ impl Case<'_> {
                 "{}: {verdict} {error:#x}, sin nombre {base:#x}, cadena {errors:#x}",
                 self.text,
             );
-            // Hasta la raíz, si se conoce toda.
+            // Up to the root, if all of it is known.
             if error == 0 && self.root.is_some() {
                 let chain = &**(*chain).chains;
                 let elements = std::slice::from_raw_parts(chain.elements, chain.count as usize);
@@ -403,7 +402,7 @@ impl Case<'_> {
 }
 
 fn chains() {
-    // La firma está al final.
+    // The signature is at the end.
     let mut altered = GOOD.to_vec();
     *altered.last_mut().unwrap() ^= 1;
     let web = Case {
@@ -593,7 +592,7 @@ fn chains() {
         },
     ];
     for case in &cases {
-        // SAFETY: las estructuras son las de Windows y duran lo que cada llamada.
+        // SAFETY: the structures are the Windows ones and last as long as each call.
         unsafe { case.run() };
     }
 }
@@ -640,7 +639,7 @@ unsafe fn contexts() {
                 size: 3,
                 data: b"abc".as_ptr(),
             };
-            // La respuesta OCSP del servidor.
+            // The server's OCSP response.
             println!(
                 "propiedad: {}",
                 CertSetCertificateContextProperty(context, 70, 0, &note)
@@ -698,7 +697,7 @@ unsafe fn stores() {
                 kept = CertDuplicateCertificateContext(current);
             }
         }
-        // En qué orden los da Windows no está escrito.
+        // The order in which Windows gives them is not written anywhere.
         println!("final: {:#x}", last_error());
         sizes.sort();
         println!("hay {sizes:?}");
@@ -734,7 +733,7 @@ unsafe fn texts() {
         let (mut needed, mut size) = (0, target.len() as u32);
         let (mut skipped, mut found) = (0, 0);
         let (data, length) = (text.as_ptr(), text.len() as u32);
-        // SAFETY: igual que en las cadenas.
+        // SAFETY: same as in the chains.
         unsafe {
             let none = ptr::null_mut();
             let result = CryptStringToBinaryA(
@@ -777,7 +776,7 @@ unsafe fn texts() {
     }
 }
 
-/// Alguien que escucha y no contesta.
+/// Someone who listens and does not reply.
 struct Silent(Vec<u8>);
 
 impl Read for Silent {
@@ -796,7 +795,7 @@ impl Write for Silent {
     }
 }
 
-/// Empieza una conexión cifrada con Schannel, como los programas de Rust que la usan.
+/// Starts an encrypted connection with Schannel, like the Rust programs that use it.
 fn greeting() {
     use schannel::schannel_cred::{Direction, SchannelCred};
     use schannel::tls_stream::{Builder, HandshakeError};
@@ -815,7 +814,7 @@ fn greeting() {
 }
 
 fn main() {
-    // SAFETY: igual que en las cadenas.
+    // SAFETY: same as in the chains.
     unsafe {
         contexts();
         stores();

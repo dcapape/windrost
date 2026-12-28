@@ -1,4 +1,4 @@
-//! Flujos: `FILE` y las funciones de `stdio.h`.
+//! Streams: `FILE` and the functions of `stdio.h`.
 
 use crate::Global;
 use crate::convert::modern;
@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::ptr;
 
-/// `FILE` de `msvcrt`. Los programas compilados con sus macros miran `flags` y, al
-/// ver `count` a cero, llaman a `_filbuf` o a `_flsbuf`.
+/// `FILE` of `msvcrt`. Programs compiled with its macros look at `flags` and, on seeing `count` at
+/// zero, call `_filbuf` or `_flsbuf`.
 #[repr(C)]
 pub struct File {
     next: u64,
@@ -36,7 +36,7 @@ const BOTH: i32 = 0x80;
 #[derive(Clone, Copy, PartialEq)]
 enum Buffering {
     Full,
-    /// Se vacía al acabar cada llamada: consola y `stderr`.
+    /// It is flushed at the end of each call: console and `stderr`.
     Call,
 }
 
@@ -44,26 +44,26 @@ struct Stream {
     section: CriticalSection,
     buffering: Buffering,
     capacity: usize,
-    /// Bytes del archivo: por leer desde `at`, o por escribir.
+    /// Bytes of the file: to be read from `at`, or to be written.
     buffer: Vec<u8>,
     at: usize,
     writing: bool,
-    /// Lo devuelto con `ungetc`.
+    /// What was returned with `ungetc`.
     returned: Vec<u16>,
-    /// Segunda mitad de un carácter de UTF-16.
+    /// Second half of a UTF-16 character.
     half: Option<u16>,
-    /// Proceso de `_popen`.
+    /// Process of `_popen`.
     process: u64,
 }
 
 const CAPACITY: usize = 4096;
 const FIXED: usize = 20;
 
-/// Los tres primeros son `stdin`, `stdout` y `stderr`.
+/// The first three are `stdin`, `stdout` and `stderr`.
 #[unsafe(no_mangle)]
 pub static _iob: Global<[File; FIXED]> = Global::new([const { File::EMPTY }; FIXED]);
 
-/// Todos los flujos abiertos.
+/// All the open streams.
 struct Open(Vec<*mut File>);
 static OPEN: Lock<Open> = Lock::new(Open(Vec::new()));
 
@@ -91,7 +91,7 @@ fn attach(file: *mut File, number: i32, flags: i32, buffering: Buffering) {
         half: None,
         process: 0,
     });
-    // SAFETY: `file` es un bloque propio aún sin usar.
+    // SAFETY: `file` is an own block not used yet.
     unsafe {
         InitializeCriticalSection(&mut stream.section);
         *file = File {
@@ -146,10 +146,10 @@ pub extern "C" fn __acrt_iob_func(index: u32) -> *mut File {
     standard(index as usize)
 }
 
-/// Un flujo mientras lo usa un hilo.
+/// A stream while a thread uses it.
 pub struct Locked(*mut File);
 
-/// Bloquea el flujo hasta que se suelte el resultado.
+/// Locks the stream until the result is released.
 pub unsafe fn lock(file: *mut File) -> Locked {
     unsafe { _lock_file(file) };
     Locked(file)
@@ -157,7 +157,7 @@ pub unsafe fn lock(file: *mut File) -> Locked {
 
 impl Drop for Locked {
     fn drop(&mut self) {
-        // SAFETY: lo bloqueó este hilo.
+        // SAFETY: this thread locked it.
         unsafe { _unlock_file(self.0) };
     }
 }
@@ -182,13 +182,13 @@ pub unsafe extern "C" fn _unlock_file(file: *mut File) {
 
 impl Locked {
     fn file(&mut self) -> &mut File {
-        // SAFETY: el cerrojo da acceso exclusivo.
+        // SAFETY: the lock gives exclusive access.
         unsafe { &mut *self.0 }
     }
 
-    /// `None` si el flujo está cerrado.
+    /// `None` if the stream is closed.
     fn parts(&mut self) -> Option<(&mut File, &mut Stream, Entry)> {
-        // SAFETY: igual que arriba; el flujo es un bloque aparte.
+        // SAFETY: same as above; the stream is a separate block.
         let (file, stream) = unsafe {
             let file = &mut *self.0;
             (&mut *self.0, file.stream.as_mut()?)
@@ -200,7 +200,7 @@ impl Locked {
         Some((file, stream, entry?))
     }
 
-    /// Escribe lo pendiente.
+    /// Writes what is pending.
     fn flush(&mut self) -> bool {
         let Some((file, stream, entry)) = self.parts() else {
             return false;
@@ -217,7 +217,7 @@ impl Locked {
         done
     }
 
-    /// Prepara el flujo para escribir, olvidando lo leído de más.
+    /// Prepares the stream for writing, forgetting what was read ahead.
     fn start_writing(&mut self) -> bool {
         let Some((file, stream, entry)) = self.parts() else {
             return false;
@@ -262,7 +262,7 @@ impl Locked {
         true
     }
 
-    /// Asegura que haya un byte más por leer a partir de `ahead`.
+    /// Makes sure there is one more byte to read starting from `ahead`.
     fn fill(&mut self, ahead: usize) -> bool {
         let Some((file, stream, entry)) = self.parts() else {
             return false;
@@ -273,7 +273,7 @@ impl Locked {
         if file.flags & END != 0 && entry.device {
             return false;
         }
-        // Antes de esperar al teclado, se ve lo que ya se ha escrito.
+        // Before waiting for the keyboard, what has already been written is shown.
         if entry.device && file.file == 0 {
             // SAFETY: `stdout` existe siempre.
             unsafe { fflush(output()) };
@@ -292,7 +292,7 @@ impl Locked {
         false
     }
 
-    /// Siguiente byte, con los finales de línea ya traducidos.
+    /// Next byte, with line endings already translated.
     fn byte(&mut self) -> Option<u8> {
         if let Some((file, stream, _)) = self.parts()
             && let Some(c) = stream.returned.pop()
@@ -345,7 +345,7 @@ impl Locked {
             };
             let unit = u16::from_le_bytes([read()?, read()?]);
             if unit == b'\r' as u16 && entry.text {
-                // El salto de línea siguiente sale en la próxima lectura.
+                // The following line feed comes out in the next read.
                 let next = u16::from_le_bytes([read()?, read()?]);
                 if next == b'\n' as u16 {
                     return Some(next);
@@ -378,7 +378,7 @@ impl Locked {
         units.first().copied()
     }
 
-    /// Añade texto a lo pendiente de escribir.
+    /// Adds text to what is pending to be written.
     fn put(&mut self, data: &[u8]) -> bool {
         if !self.start_writing() {
             return false;
@@ -411,7 +411,7 @@ impl Locked {
         match to_bytes(text) {
             Some(bytes) => self.put(&bytes),
             None => {
-                // Lo de delante sí llega a escribirse.
+                // What comes before does get written.
                 let mut start = Vec::new();
                 for &c in text {
                     if !encode(c as u32, &mut start) {
@@ -462,13 +462,13 @@ impl Locked {
     }
 }
 
-// --- Abrir y cerrar ---
+// --- Opening and closing ---
 
 fn new_file() -> *mut File {
     let start = _iob.get().cast::<File>();
     let open = OPEN.lock();
     let mut fixed = (3..FIXED).map(|index| start.wrapping_add(index));
-    // SAFETY: son elementos de `_iob`, que solo se ocupan con este cerrojo.
+    // SAFETY: they are elements of `_iob`, which are only taken with this lock.
     let free = fixed.find(|&file| unsafe { (*file).stream.is_null() } && !open.0.contains(&file));
     drop(open);
     free.unwrap_or_else(|| Box::into_raw(Box::new(File::EMPTY)))
@@ -503,7 +503,7 @@ fn open(path: &[u16], mode: &[u16], share: i32) -> *mut File {
     open_number(number, reads, writes)
 }
 
-/// Vacía y cierra el flujo. Devuelve también el proceso de `_popen`.
+/// Flushes and closes the stream. Also returns the process of `_popen`.
 unsafe fn close(file: *mut File) -> (i32, u64) {
     unsafe {
         if file.is_null() || (*file).stream.is_null() {
@@ -619,7 +619,7 @@ macro_rules! open_family {
 open_family!(u8, fopen fopen_s _fsopen freopen freopen_s _fdopen);
 open_family!(u16, _wfopen _wfopen_s _wfsopen _wfreopen _wfreopen_s _wfdopen);
 
-/// Cambia el archivo de un flujo conservando su dirección y su número.
+/// Changes the file of a stream, keeping its address and its number.
 unsafe fn reopen(path: &[u16], mode: &[u16], file: *mut File) -> *mut File {
     let Some((flags, reads, writes)) = files::parse_mode(mode) else {
         errno::set(EINVAL);
@@ -654,22 +654,22 @@ unsafe fn reopen(path: &[u16], mode: &[u16], file: *mut File) -> *mut File {
 
 pub fn with_process(number: i32, reads: bool, process: u64) -> *mut File {
     let file = open_number(number, reads, !reads);
-    // SAFETY: se acaba de crear.
+    // SAFETY: it has just been created.
     unsafe { (*(*file).stream).process = process };
     file
 }
 
-/// Cierra el flujo y devuelve el proceso que había al otro lado.
+/// Closes the stream and returns the process there was at the other end.
 pub unsafe fn close_process(file: *mut File) -> Option<u64> {
     let (_, process) = unsafe { close(file) };
     (process != 0).then_some(process)
 }
 
-/// Vacía todos los flujos. Devuelve cuántos había.
+/// Flushes all the streams. Returns how many there were.
 pub fn flush_all() -> i32 {
     let open = OPEN.lock().0.clone();
     for &file in &open {
-        // SAFETY: la lista solo tiene flujos abiertos.
+        // SAFETY: the list only has open streams.
         unsafe { lock(file).flush() };
     }
     open.len() as i32
@@ -686,7 +686,7 @@ pub extern "C" fn _fcloseall() -> i32 {
     let mut closed = 0;
     for file in open {
         if (0..3).all(|i| file != standard(i)) {
-            // SAFETY: igual que arriba.
+            // SAFETY: same as above.
             unsafe { close(file) };
             closed += 1;
         }
@@ -735,7 +735,7 @@ pub unsafe extern "C" fn setbuf(file: *mut File, buffer: *mut u8) {
     unsafe { setvbuf(file, buffer, mode, 512) };
 }
 
-// --- Estado y posición ---
+// --- State and position ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _fileno(file: *mut File) -> i32 {
@@ -910,7 +910,7 @@ pub unsafe extern "C" fn ungetwc(c: u16, file: *mut File) -> u16 {
     c
 }
 
-/// Lee una línea en `target`; devuelve si hubo algo.
+/// Reads a line into `target`; returns whether there was anything.
 unsafe fn line<T: Copy + PartialEq + From<u8>>(
     target: *mut T,
     size: i32,
@@ -997,7 +997,7 @@ pub unsafe extern "C" fn fread(
     let mut file = unsafe { lock(file) };
     let mut done = 0;
     while done < total {
-        // Los archivos binarios se copian por bloques.
+        // Binary files are copied in blocks.
         if let Some((_, stream, entry)) = file.parts()
             && !entry.text
             && !stream.writing
@@ -1134,8 +1134,8 @@ pub extern "C" fn putwchar(c: u16) -> u16 {
     unsafe { fputwc(c, output()) }
 }
 
-/// Estas funciones devuelven cero en `msvcrt` y otro número en `ucrtbase` solo si
-/// el texto no está vacío; ningún programa debería mirar más que el signo.
+/// These functions return zero in `msvcrt` and another number in `ucrtbase` only if the text is not
+/// empty; no program should look at more than the sign.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fputs(text: *const u8, file: *mut File) -> i32 {
     unsafe { write(file, bytes(text)) }.min(0)
@@ -1213,8 +1213,8 @@ pub extern "C" fn _set_output_format(_format: u32) -> u32 {
     0
 }
 
-/// Dónde guarda un flujo lo que lleva leído, para que la biblioteca de C++ lo lea sin
-/// llamar. Aquí siempre parece vacío, y entonces lo pide de uno en uno.
+/// Where a stream stores what it has read, so that the C++ library can read it without calling.
+/// Here it always looks empty, and then it asks for them one at a time.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _get_stream_buffer_pointers(
     _file: *mut File,

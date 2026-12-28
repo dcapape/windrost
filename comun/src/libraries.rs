@@ -1,7 +1,7 @@
-//! Las DLL de Windows que en mi-os no están, y cuál tiene sus funciones. Lo usan el cargador
-//! y el gestor, que tiene que saber qué le falta a una app.
+//! The Windows DLLs that mi-os does not have, and which one has their functions. Used by the loader
+//! and by `gestor`, the package manager, which has to know what an app is missing.
 
-/// Solo valen para los programas que dicen en su archivo qué funciones van a usar.
+/// Only valid for programs that state in their file which functions they are going to use.
 pub const STAND_INS: [(&str, &str); 14] = [
     ("dbghelp.dll", "kernel32.dll"),
     ("lz32.dll", "kernel32.dll"),

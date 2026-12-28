@@ -1,6 +1,5 @@
-//! Las listas de COM (`SAFEARRAY`): cuántas dimensiones tienen, sus límites y sus elementos,
-//! que pueden ser números, textos, objetos, `VARIANT` o estructuras de una biblioteca de tipos
-//! (`VT_RECORD`).
+//! COM arrays (`SAFEARRAY`): how many dimensions they have, their bounds and their elements, which
+//! can be numbers, texts, objects, `VARIANT` or structures from a type library (`VT_RECORD`).
 
 use crate::object::{add_reference, method, release};
 use crate::variant::{self, VariantCopy, kind, record_function};
@@ -17,7 +16,7 @@ const BAD_INDEX: i32 = 0x8002_000B_u32 as i32;
 const IS_LOCKED: i32 = 0x8002_000D_u32 as i32;
 const E_UNEXPECTED: i32 = 0x8000_FFFF_u32 as i32;
 
-/// Quién ha reservado los datos: en estos casos no los suelta `SafeArrayDestroyData`.
+/// Who has allocated the data: in these cases `SafeArrayDestroyData` does not free it.
 const NOT_OWNED: u16 = 1 | 2 | 4;
 const FIXED_SIZE: u16 = 0x10;
 const RECORDS: u16 = 0x20;
@@ -36,7 +35,7 @@ pub struct Bound {
     first: i32,
 }
 
-/// `SAFEARRAY`. Detrás van los límites de las demás dimensiones, de la última a la primera.
+/// `SAFEARRAY`. The bounds of the other dimensions follow, from the last to the first.
 #[repr(C)]
 pub struct Array {
     dimensions: u16,
@@ -47,21 +46,21 @@ pub struct Array {
     bounds: [Bound; 1],
 }
 
-/// Delante va, en los últimos cuatro bytes, el tipo de los elementos o, si son objetos, los
-/// dieciséis del identificador de su interfaz. Si son estructuras, en los ocho últimos está el
-/// objeto que las describe (`IRecordInfo`).
+/// In front goes, in the last four bytes, the type of the elements or, if they are objects, the
+/// sixteen of the identifier of their interface. If they are structures, the last eight have the
+/// object that describes them (`IRecordInfo`).
 const BEFORE: usize = 16;
 
 unsafe fn record_place(array: *const Array) -> *mut u64 {
     unsafe { array.cast::<u64>().cast_mut().sub(1) }
 }
 
-/// Cuántos elementos hay y dónde empiezan.
+/// How many elements there are and where they start.
 pub unsafe fn elements(array: *const Array) -> (usize, *const u8) {
     unsafe { (total(bounds(array)).unwrap_or(0), (*array).data) }
 }
 
-/// Copia los elementos de una en otra que ya es igual de grande.
+/// Copies the elements of one into another that is already the same size.
 pub unsafe extern "system" fn SafeArrayCopyData(source: *mut Array, target: *mut Array) -> i32 {
     unsafe {
         if source.is_null() || target.is_null() {
@@ -84,7 +83,7 @@ pub unsafe extern "system" fn SafeArrayCopyData(source: *mut Array, target: *mut
     S_OK
 }
 
-/// La interfaz de los objetos de una lista.
+/// The interface of the objects in an array.
 pub unsafe extern "system" fn SafeArrayGetIID(array: *const Array, target: *mut [u8; 16]) -> i32 {
     const HAS_INTERFACE: u16 = 0x40;
     unsafe {
@@ -127,7 +126,7 @@ pub unsafe extern "system" fn SafeArraySetRecordInfo(array: *mut Array, informat
     S_OK
 }
 
-/// Lo que ocupa un elemento, si ese tipo puede estar en una lista.
+/// What an element takes, if that type can be in an array.
 fn element_size(kind: u16) -> Option<u32> {
     Some(match kind {
         kind::I1 | kind::UI1 => 1,
@@ -169,12 +168,12 @@ fn total(bounds: &[Bound]) -> Option<usize> {
     counts.try_fold(1usize, usize::checked_mul)
 }
 
-/// Cuántos bytes ocupan todos los elementos.
+/// How many bytes all the elements take.
 unsafe fn data_size(array: *const Array) -> Option<usize> {
     unsafe { total(bounds(array))?.checked_mul((*array).element as usize) }
 }
 
-/// Copia un elemento en un sitio sin nada que soltar.
+/// Copies an element to a place with nothing to release.
 unsafe fn copy_element(array: *const Array, source: *const u8, target: *mut u8) -> i32 {
     unsafe {
         let (features, size) = ((*array).features, (*array).element as usize);
@@ -208,7 +207,7 @@ unsafe fn copy_element(array: *const Array, source: *const u8, target: *mut u8) 
     S_OK
 }
 
-/// Suelta lo que tengan los elementos de un trozo de los datos y lo deja a cero.
+/// Releases what the elements of a piece of the data hold and leaves it zeroed.
 unsafe fn clear(array: *const Array, start: *mut u8, size: usize) {
     unsafe {
         let (features, element) = ((*array).features, (*array).element as usize);
@@ -231,7 +230,7 @@ unsafe fn clear(array: *const Array, start: *mut u8, size: usize) {
     }
 }
 
-// --- Crear y soltar ---
+// --- Creating and freeing ---
 
 pub unsafe extern "system" fn SafeArrayAllocDescriptor(
     dimensions: u32,
@@ -268,7 +267,7 @@ pub unsafe extern "system" fn SafeArrayAllocDescriptorEx(
         (*array).element = element_size(kind).unwrap_or(0);
         let before = array.cast::<u8>().sub(BEFORE);
         match kind {
-            // `IID_IUnknown` e `IID_IDispatch`, que solo cambian en el primer número.
+            // `IID_IUnknown` and `IID_IDispatch`, which only differ in the first number.
             kind::UNKNOWN | kind::DISPATCH => {
                 let first = if kind == kind::DISPATCH {
                     0x0002_0400
@@ -280,7 +279,7 @@ pub unsafe extern "system" fn SafeArrayAllocDescriptorEx(
                     .add(8)
                     .copy_from([0xC0, 0, 0, 0, 0, 0, 0, 0x46].as_ptr(), 8);
             }
-            // Lo que las describe se pone después.
+            // What describes them is set afterwards.
             kind::RECORD => {}
             _ => before.add(12).cast::<u32>().write(kind as u32),
         }
@@ -304,14 +303,14 @@ pub unsafe extern "system" fn SafeArrayAllocData(array: *mut Array) -> i32 {
     S_OK
 }
 
-/// Los límites van como los da el programa: de la primera dimensión a la última.
-/// `information` es lo que describe los elementos si son estructuras.
+/// The bounds go as the program gives them: from the first dimension to the last. `information` is
+/// what describes the elements if they are structures.
 unsafe fn create(kind: u16, given: &[Bound], information: u64) -> *mut Array {
     let size = match kind {
         kind::RECORD if information != 0 => {
             type GetSize = unsafe extern "system" fn(u64, *mut u32) -> i32;
             let mut size = 0;
-            // SAFETY: lo garantiza quien llama: es un `IRecordInfo`.
+            // SAFETY: the caller guarantees it: it is an `IRecordInfo`.
             let done = unsafe { method::<GetSize>(information, 8)(information, &mut size) };
             (done == S_OK).then_some(size)
         }
@@ -355,7 +354,7 @@ pub unsafe extern "system" fn SafeArrayCreate(
     }
 }
 
-/// Lo de más es la interfaz de los objetos, si no es la de siempre.
+/// The extra is the interface of the objects, if it is not the usual one.
 unsafe fn with_interface(array: *mut Array, id: *const u8) -> *mut Array {
     unsafe {
         if !array.is_null() && !id.is_null() && (*array).features & HAS_ID != 0 {
@@ -469,7 +468,7 @@ pub unsafe extern "system" fn SafeArrayCopy(array: *mut Array, target: *mut *mut
         }
         (*copy).features = (*array).features & !(NOT_OWNED | FIXED_SIZE);
         (*copy).element = (*array).element;
-        // Una lista hecha por el programa puede no tener nada delante.
+        // An array made by the program may have nothing in front.
         if (*array).features & (HAS_KIND | HAS_ID) != 0 {
             let from = array.cast::<u8>().sub(BEFORE);
             copy.cast::<u8>().sub(BEFORE).copy_from(from, BEFORE);
@@ -498,7 +497,7 @@ pub unsafe extern "system" fn SafeArrayCopy(array: *mut Array, target: *mut *mut
     S_OK
 }
 
-/// Cambia la última dimensión, conservando los elementos que sigan cabiendo.
+/// Changes the last dimension, keeping the elements that still fit.
 pub unsafe extern "system" fn SafeArrayRedim(array: *mut Array, new: *const Bound) -> i32 {
     unsafe {
         if array.is_null() || new.is_null() || (*array).features & FIXED_SIZE != 0 {
@@ -526,7 +525,7 @@ pub unsafe extern "system" fn SafeArrayRedim(array: *mut Array, new: *const Boun
         if !old.is_null() {
             let kept = old_size.min(new_size);
             clear(array, old.add(kept), old_size - kept);
-            // Los demás cambian de sitio, sin copiar lo que tengan.
+            // The rest change place, without copying what they hold.
             data.copy_from_nonoverlapping(old, kept);
             if (*array).features & NOT_OWNED == 0 {
                 HeapFree(process_heap(), 0, old);
@@ -554,7 +553,7 @@ pub unsafe extern "system" fn SafeArrayGetElemsize(array: *const Array) -> u32 {
     }
 }
 
-/// Los límites de una dimensión; la primera es la uno.
+/// The bounds of a dimension; the first is number one.
 unsafe fn dimension(array: *const Array, number: u32) -> Result<Bound, i32> {
     if array.is_null() {
         return Err(E_INVALIDARG);
@@ -618,7 +617,7 @@ pub unsafe extern "system" fn SafeArrayGetVartype(array: *const Array, target: *
     S_OK
 }
 
-// --- Los elementos ---
+// --- The elements ---
 
 pub unsafe extern "system" fn SafeArrayLock(array: *mut Array) -> i32 {
     if array.is_null() {
@@ -664,8 +663,8 @@ pub unsafe extern "system" fn SafeArrayUnaccessData(array: *mut Array) -> i32 {
     unsafe { SafeArrayUnlock(array) }
 }
 
-/// Dónde está un elemento. Los índices van de la primera dimensión, que es la que cambia
-/// más deprisa, a la última.
+/// Where an element is. The indices go from the first dimension, which is the one that changes
+/// fastest, to the last.
 unsafe fn place(array: *const Array, indices: *const i32) -> Result<*mut u8, i32> {
     if array.is_null() || indices.is_null() {
         return Err(E_INVALIDARG);
@@ -711,7 +710,7 @@ pub unsafe extern "system" fn SafeArrayGetElement(
     }
     unsafe {
         match place(array, indices) {
-            // Un texto que no está sale vacío, y no nulo.
+            // A text that is missing comes out empty, not null.
             Ok(place) if (*array).features & TEXTS != 0 && place.cast::<u64>().read() == 0 => {
                 let empty = SysAllocStringByteLen(ptr::null(), 0);
                 target.cast::<*mut u16>().write_unaligned(empty);
@@ -723,7 +722,7 @@ pub unsafe extern "system" fn SafeArrayGetElement(
     }
 }
 
-/// Un texto o un objeto se dan directamente; lo demás, con un puntero.
+/// A text or an object is given directly; the rest, with a pointer.
 pub unsafe extern "system" fn SafeArrayPutElement(
     array: *mut Array,
     indices: *const i32,
@@ -745,7 +744,7 @@ pub unsafe extern "system" fn SafeArrayPutElement(
         if (*array).features & RECORDS != 0 {
             return record_function::copy(*record_place(array), value, place);
         }
-        // Primero se copia: puede ser el mismo que se va a soltar.
+        // It is copied first: it can be the same one that is going to be released.
         let mut new = [0u64; variant::SIZE / 8];
         let new = new.as_mut_ptr().cast::<u8>();
         let status = copy_element(array, source, new);
@@ -768,13 +767,13 @@ pub unsafe extern "system" fn SafeArraySetIID(array: *mut Array, id: *const [u8;
     S_OK
 }
 
-// --- Retener listas y textos ---
+// --- Holding arrays and texts ---
 
-/// Lo que retiene un programa mientras llama a otro que puede soltarla: el bloque y cuántas
-/// veces. Soltarlo es cosa de `let_go`.
+/// What a program holds while it calls another that may free it: the block and how many times.
+/// Freeing it is up to `let_go`.
 static HELD: Lock<Vec<(u64, u32)>> = Lock::new(Vec::new());
 
-/// Si alguien ha retenido algo alguna vez: casi nunca, y así no hay que mirarlo.
+/// Whether anyone has ever held anything: almost never, and that way there is no need to look.
 static IS_USED: AtomicBool = AtomicBool::new(false);
 
 pub fn hold(block: u64) {
@@ -786,10 +785,10 @@ pub fn hold(block: u64) {
     }
 }
 
-/// Lo que se pide borrar estando retenido se borra al dejar de estarlo.
+/// What is asked to be deleted while held is deleted when it stops being held.
 static WAITING: Lock<Vec<u64>> = Lock::new(Vec::new());
 
-/// Contesta si hay que esperar para borrar un bloque.
+/// Answers whether deleting a block has to wait.
 pub fn is_held(block: *const u8) -> bool {
     if !IS_USED.load(Relaxed) {
         return false;
@@ -802,7 +801,7 @@ pub fn is_held(block: *const u8) -> bool {
     is_held
 }
 
-/// Una vez menos. Contesta si ya nadie lo retiene y habían pedido borrarlo.
+/// One time less. Answers whether nobody holds it any more and its deletion had been requested.
 pub fn let_go(block: u64) -> bool {
     let mut held = HELD.lock();
     let Some(at) = held.iter().position(|one| one.0 == block) else {
@@ -826,7 +825,7 @@ pub unsafe extern "system" fn SafeArrayAddRef(array: *mut Array, target: *mut *m
         *target = ptr::null_mut();
         if !array.is_null() {
             hold(array as u64);
-            // Los datos que son de otro no se retienen.
+            // Data that belongs to someone else is not held.
             if (*array).features & NOT_OWNED == 0 && !(*array).data.is_null() {
                 hold((*array).data as u64);
                 *target = (*array).data;
@@ -838,21 +837,21 @@ pub unsafe extern "system" fn SafeArrayAddRef(array: *mut Array, target: *mut *m
 
 pub unsafe extern "system" fn SafeArrayReleaseData(data: *mut u8) {
     if let_go(data as u64) {
-        // SAFETY: lo reservó `allocate`, y ya no lo tiene nadie.
+        // SAFETY: `allocate` allocated it, and nobody has it any more.
         unsafe { HeapFree(process_heap(), 0, data) };
     }
 }
 
 pub unsafe extern "system" fn SafeArrayReleaseDescriptor(array: *mut Array) {
     if let_go(array as u64) {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { HeapFree(process_heap(), 0, array.cast::<u8>().sub(BEFORE)) };
     }
 }
 
-// --- Textos y listas de bytes ---
+// --- Texts and byte arrays ---
 
-/// Los bytes de un texto, en una lista.
+/// The bytes of a text, in an array.
 pub unsafe extern "system" fn VectorFromBstr(text: *const u16, target: *mut *mut Array) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;

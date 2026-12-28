@@ -1,4 +1,4 @@
-//! Escribe todo lo que hay en una biblioteca de tipos.
+//! Writes everything there is in a type library.
 
 use crate::{call, field, null, release, take, wide};
 
@@ -47,7 +47,7 @@ unsafe fn value(variant: u64) -> String {
     }
 }
 
-/// Todos los datos propios que da una función, en orden: no siempre es el mismo.
+/// All the custom data given by a function, sorted: the order is not always the same.
 unsafe fn custom(ask: impl FnOnce(&mut [u64; 2]) -> i32) -> String {
     let mut data = [0_u64; 2];
     let done = ask(&mut data);
@@ -80,7 +80,7 @@ unsafe fn documentation(object: u64, index: usize, member: i32) -> String {
     }
 }
 
-/// El segundo tipo de documentación, con la biblioteca de sus textos.
+/// The second type of documentation, with the library of its texts.
 unsafe fn more_documentation(object: u64, index: usize, member: i32) -> String {
     let (mut text, mut library, mut context) = (null::<u16>(), null::<u16>(), 0_u32);
     unsafe {
@@ -118,7 +118,7 @@ unsafe fn reference(information: u64, number: u32) -> String {
     }
 }
 
-/// Un `TYPEDESC`.
+/// A `TYPEDESC`.
 unsafe fn kind(information: u64, address: u64) -> String {
     unsafe {
         let (inner, kind): (u64, u16) = (field(address, 0), field(address, 8));
@@ -142,7 +142,7 @@ unsafe fn kind(information: u64, address: u64) -> String {
     }
 }
 
-/// Un `ELEMDESC` de un parámetro.
+/// An `ELEMDESC` of a parameter.
 unsafe fn parameter(information: u64, address: u64) -> String {
     unsafe {
         let (more, flags): (u64, u16) = (field(address, 16), field(address, 24));
@@ -201,7 +201,7 @@ unsafe fn function(information: u64, at: u32) {
                 .map(|one| custom(|data| call!(information, 34, at, one, data)))
                 .collect::<String>()
         );
-        // Solo las de los módulos están en una biblioteca.
+        // Only those of modules are in a library.
         let (mut library, mut name, mut number) = (null::<u16>(), null::<u16>(), 0_u16);
         let entry = call!(
             information,
@@ -262,7 +262,7 @@ unsafe fn information(library: u64, at: u32) {
     }
 }
 
-/// Lo que dice un tipo de sí mismo, y su otra cara si la tiene.
+/// What a type says about itself, and its other side if it has one.
 unsafe fn content(library: u64, information: u64, at: u32, which: u32, is_first: bool) {
     let mut address = 0_u64;
     unsafe {
@@ -310,7 +310,7 @@ unsafe fn content(library: u64, information: u64, at: u32, which: u32, is_first:
                 custom(|data| call!(information, 36, at, data))
             );
         }
-        // La otra cara de una interfaz doble.
+        // The other side of a dual interface.
         let mut other = 0_u32;
         let done = call!(information, 8, u32::MAX, &mut other);
         println!("  otra cara: {done:#x} {}", {
@@ -341,7 +341,7 @@ unsafe fn content(library: u64, information: u64, at: u32, which: u32, is_first:
     }
 }
 
-/// Busca un nombre de las formas que hay.
+/// Looks up a name in the ways there are.
 unsafe fn search(library: u64, name: &str) {
     let mut text = wide(name);
     unsafe {
@@ -439,7 +439,7 @@ pub unsafe fn run(file: &str) {
             field::<[u16; 3]>(attributes, 24)
         );
         call!(library, 12, attributes);
-        // Dónde está la ayuda depende de dónde esté la biblioteca.
+        // Where the help is depends on where the library is.
         let mut texts = [null::<u16>(); 2];
         let mut context = 0_u32;
         let [name, text] = &mut texts;

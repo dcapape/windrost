@@ -1,5 +1,5 @@
-//! Las listas de iconos del sistema: las mismas imágenes en varios tamaños, con el mismo
-//! número en todas. Cada tamaño se hace cuando alguien lo pide.
+//! The system icon lists: the same images in several sizes, with the same number in all of them.
+//! Each size is built when someone requests it.
 
 use crate::icons::{self, Picture};
 use crate::lazy::lazy;
@@ -20,15 +20,15 @@ lazy! { c"user32.dll":
     fn DrawIconEx(context: u64, x: i32, y: i32, icon: u64, width: i32, height: i32, step: u32, brush: u64, flags: u32) -> i32;
 }
 
-/// De dónde sale un icono.
+/// Where an icon comes from.
 #[derive(Clone, PartialEq)]
 pub enum Source {
     Drawn(Picture),
-    /// Del archivo, que puede no tener ninguno: entonces es el dibujo.
+    /// From the file, which may have none: then it is the drawing.
     Own(Vec<u16>, Picture),
 }
 
-/// Los tamaños, por su número (`SHIL_*`). El cuarto es el pequeño otra vez.
+/// The sizes, by their number (`SHIL_*`). The fourth one is the small one again.
 pub mod side {
     pub const LARGE: usize = 0;
     pub const SMALL: usize = 1;
@@ -58,7 +58,7 @@ impl Images {
             0 => icons::drawn(*picture, side),
             icon => icon,
         };
-        // SAFETY: son un icono y una lista de aquí.
+        // SAFETY: they are an icon and a list from here.
         unsafe {
             ImageList_ReplaceIcon(list, -1, icon);
             DestroyIcon(icon);
@@ -80,12 +80,12 @@ impl Images {
     }
 }
 
-/// La lista de un tamaño, que dura siempre.
+/// The list of a size, which lasts forever.
 pub fn list(which: usize) -> u64 {
     IMAGES.lock().list(which)
 }
 
-/// El número de un icono en todas las listas.
+/// The number of an icon in all the lists.
 pub fn index(source: Source) -> i32 {
     let mut images = IMAGES.lock();
     let is_it = |known: &Source| match (known, &source) {
@@ -104,9 +104,9 @@ pub fn index(source: Source) -> i32 {
     images.sources.len() as i32 - 1
 }
 
-/// Una copia de un icono, para el programa.
+/// A copy of an icon, for the program.
 pub fn icon(index: i32, which: usize) -> u64 {
-    // SAFETY: la lista existe siempre.
+    // SAFETY: the list always exists.
     unsafe { ImageList_GetIcon(list(which), index, 0) }
 }
 
@@ -117,16 +117,16 @@ lazy! { c"gdi32.dll":
     fn SelectObject(context: u64, object: u64) -> u64;
 }
 
-/// Un mapa de bits de 32 con el icono centrado, del mayor tamaño que quepa. Cero si falla.
+/// A 32-bit bitmap with the icon centered, in the largest size that fits. Zero if it fails.
 pub fn bitmap(index: i32, width: i32, height: i32) -> u64 {
     const NORMAL: u32 = 3;
     let room = width.min(height);
     let which = [side::JUMBO, side::EXTRA_LARGE, side::LARGE, side::SMALL];
     let which = which.into_iter().find(|&which| SIDES[which] <= room);
-    // Uno más pequeño que el menor encoge el menor.
+    // One smaller than the smallest shrinks the smallest.
     let which = which.unwrap_or(side::SMALL);
     let shown = SIDES[which].min(room);
-    // De arriba abajo, con un color por entero.
+    // Top-down, with one color per integer.
     let info = [
         40,
         width as u32,
@@ -141,7 +141,7 @@ pub fn bitmap(index: i32, width: i32, height: i32) -> u64 {
         0,
     ];
     let mut bits = 0;
-    // SAFETY: lo que se crea se suelta aquí, menos el resultado.
+    // SAFETY: what is created is freed here, except the result.
     unsafe {
         let context = CreateCompatibleDC(0);
         let made = CreateDIBSection(context, &info, 0, &mut bits, 0, 0);
@@ -158,7 +158,7 @@ pub fn bitmap(index: i32, width: i32, height: i32) -> u64 {
     }
 }
 
-/// Una de las listas, como objeto (`IImageList`).
+/// One of the lists, as an object (`IImageList`).
 unsafe extern "system" fn SHGetImageList(which: i32, id: *const u8, target: *mut u64) -> i32 {
     if target.is_null() || id.is_null() {
         return E_INVALIDARG;
@@ -181,7 +181,7 @@ comun::numbered! {
     Shell_GetCachedImageIndexW: Shell_GetCachedImageIndexW = 72;
 }
 
-/// La de iconos grandes y la de pequeños.
+/// The one with large icons and the one with small ones.
 unsafe extern "system" fn Shell_GetImageLists(large: *mut u64, small: *mut u64) -> i32 {
     for (target, which) in [(large, side::LARGE), (small, side::SMALL)] {
         if !target.is_null() {
@@ -191,7 +191,7 @@ unsafe extern "system" fn Shell_GetImageLists(large: *mut u64, small: *mut u64) 
     1
 }
 
-/// El número del icono de un archivo. Solo el primero que lleve.
+/// The number of a file's icon. Only the first one it contains.
 unsafe extern "system" fn Shell_GetCachedImageIndexW(
     path: *const u16,
     index_in_file: i32,

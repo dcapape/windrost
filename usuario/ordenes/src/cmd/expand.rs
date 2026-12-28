@@ -1,4 +1,4 @@
-//! Los cambios que se hacen en los textos: `%VARIABLE%`, `!VARIABLE!` y las letras de `for`.
+//! The changes made to texts: `%VARIABLE%`, `!VARIABLE!` and the letters of `for`.
 
 use crate::batch::Batch;
 use crate::inside::real_case;
@@ -7,12 +7,12 @@ use std::env;
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
-/// Lo que necesitan las variables que calcula `cmd`.
+/// What the variables that `cmd` computes need.
 pub struct Values {
     pub error_level: i32,
-    /// La línea con la que se abrió.
+    /// The line it was opened with.
     pub line: String,
-    /// Los archivos por lotes en marcha. El último es el de ahora.
+    /// The running batch files. The last one is the current one.
     pub batches: Vec<Batch>,
 }
 
@@ -29,7 +29,7 @@ unsafe extern "system" {
 
 fn now() -> [u16; 8] {
     let mut now = [0; 8];
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetLocalTime(&mut now) };
     now
 }
@@ -45,7 +45,7 @@ pub fn time() -> String {
 }
 
 impl Values {
-    /// El valor de una variable. Las del entorno tapan a las calculadas.
+    /// The value of a variable. Those of the environment hide the computed ones.
     fn get(&self, name: &str) -> Option<String> {
         if name.is_empty() || name.contains(['\0', '=']) {
             return None;
@@ -58,7 +58,7 @@ impl Values {
             "DATE" => date(),
             "TIME" => time(),
             "RANDOM" => {
-                // SAFETY: no tiene requisitos.
+                // SAFETY: it has no requirements.
                 let ticks = unsafe { GetTickCount64() };
                 let mixed = (ticks ^ now()[7] as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
                 (mixed >> 49).to_string()
@@ -70,7 +70,7 @@ impl Values {
         })
     }
 
-    /// El valor de lo que hay entre dos marcas: un nombre y quizá `:~2,3` o `:a=b`.
+    /// The value of what is between two marks: a name and perhaps `:~2,3` or `:a=b`.
     fn resolve(&self, inside: &str) -> Option<String> {
         if let Some(value) = self.get(inside) {
             return Some(value);
@@ -86,8 +86,8 @@ impl Values {
         }
     }
 
-    /// Lo mismo en un archivo por lotes, donde lo que no existe desaparece. `text` empieza
-    /// tras la marca; devuelve el valor y lo que queda detrás.
+    /// The same in a batch file, where what does not exist disappears. `text` starts after the
+    /// mark; returns the value and what is left after it.
     fn resolve_in_batch<'a>(&self, text: &'a str, mark: char) -> (String, &'a str) {
         let nothing = (String::new(), text);
         let Some(end) = text.find([mark, ':']) else {
@@ -97,7 +97,7 @@ impl Values {
         if name.is_empty() {
             return nothing;
         }
-        // Los dos puntos justo antes de la marca son parte del nombre.
+        // A colon right before the mark is part of the name.
         let rest =
             rest.strip_prefix(':').map_or(
                 rest,
@@ -117,8 +117,8 @@ impl Values {
         changed.unwrap_or(nothing)
     }
 
-    /// Cambia `%UNO%` por su valor y, en un archivo por lotes, también `%1` y `%*`. Falla si
-    /// los modificadores de un argumento están mal.
+    /// Replaces `%UNO%` with its value and, in a batch file, also `%1` and `%*`. Fails if the
+    /// modifiers of an argument are wrong.
     pub fn percent(&self, text: &str) -> Result<String, String> {
         let Some(batch) = self.batches.last() else {
             return Ok(self.percent_outside(text));
@@ -154,7 +154,7 @@ impl Values {
         Ok(result + rest)
     }
 
-    /// Fuera de un archivo por lotes, lo que no existe se queda como está.
+    /// Outside a batch file, what does not exist stays as it is.
     fn percent_outside(&self, text: &str) -> String {
         let mut result = String::new();
         let mut rest = text;
@@ -175,7 +175,7 @@ impl Values {
         result + rest
     }
 
-    /// Cambia `!UNO!` por su valor, justo antes de usarlo. De paso quita los `^`.
+    /// Replaces `!UNO!` with its value, right before using it. Also removes the `^`.
     pub fn delayed(&self, text: &str) -> String {
         if !text.contains('!') {
             return text.to_owned();
@@ -213,7 +213,7 @@ impl Values {
     }
 }
 
-/// `inicio,cuántos`. Los negativos cuentan desde el final.
+/// `inicio,cuántos`. Negative ones count from the end.
 fn slice(value: &str, range: &str) -> String {
     let letters: Vec<char> = value.chars().collect();
     let size = letters.len() as i64;
@@ -233,8 +233,8 @@ fn slice(value: &str, range: &str) -> String {
         .collect()
 }
 
-/// Cambia un texto por otro, sin distinguir mayúsculas. Con `*` delante, se cambia
-/// también todo lo anterior.
+/// Replaces one text with another, ignoring case. With `*` in front, everything before it is
+/// replaced too.
 fn replace(value: &str, from: &str, to: &str) -> String {
     let (from, whole) = match from.strip_prefix('*') {
         Some(from) => (from, true),
@@ -264,14 +264,14 @@ fn replace(value: &str, from: &str, to: &str) -> String {
     result
 }
 
-/// Quita las comillas que rodean un texto.
+/// Removes the quotes that surround a text.
 pub fn unquoted(text: &str) -> &str {
     let text = text.strip_prefix('"').unwrap_or(text);
     text.strip_suffix('"').unwrap_or(text)
 }
 
-/// Cambia `%i` y `%~nxi` por el valor de esa letra. La última de la lista es la del `for`
-/// de más adentro.
+/// Replaces `%i` and `%~nxi` with the value of that letter. The last one in the list is that of the
+/// innermost `for`.
 pub fn letters(text: &str, variables: &[(char, String)]) -> String {
     let get = |name: char| {
         let found = variables.iter().rev().find(|(other, _)| *other == name);
@@ -297,8 +297,8 @@ pub fn letters(text: &str, variables: &[(char, String)]) -> String {
     result + rest
 }
 
-/// `~nxi`: devuelve el valor y lo que queda detrás. A `get` se le dice también si hay
-/// modificadores además de `~`.
+/// `~nxi`: returns the value and what is left after it. `get` is also told whether there are
+/// modifiers besides `~`.
 fn modified<'a, 'b>(
     text: &'a str,
     get: &impl Fn(char, bool) -> Option<&'b str>,
@@ -306,7 +306,7 @@ fn modified<'a, 'b>(
     let text = text.strip_prefix('~')?;
     let is_modifier = |c: char| "fdpnxsatz".contains(c.to_ascii_lowercase());
     let count = text.chars().take_while(|&c| is_modifier(c)).count();
-    // `~dp$PATH:i` busca el archivo en las carpetas de esa variable.
+    // `~dp$PATH:i` searches for the file in the folders of that variable.
     if let Some(after) = text[count..].strip_prefix('$') {
         let (path, after) = after.split_once(':')?;
         let mut left = after.chars();
@@ -320,7 +320,7 @@ fn modified<'a, 'b>(
         let value = found.map_or(String::new(), |path| describe(&path, modifiers));
         return Some((value, left.as_str()));
     }
-    // La letra puede ser también la de un modificador: vale la última que exista.
+    // The letter can also be that of a modifier: the last one that exists is used.
     (0..=count).rev().find_map(|count| {
         let mut left = text[count..].chars();
         let value = unquoted(get(left.next()?, count > 0)?);
@@ -328,7 +328,7 @@ fn modified<'a, 'b>(
     })
 }
 
-/// Las partes de una ruta que piden los modificadores.
+/// The parts of a path that the modifiers ask for.
 fn describe(value: &str, modifiers: &str) -> String {
     if modifiers.is_empty() || value.is_empty() {
         return value.to_owned();
@@ -366,7 +366,7 @@ fn describe(value: &str, modifiers: &str) -> String {
     if has('z') {
         parts.extend(data.as_ref().map(|data| data.len().to_string()));
     }
-    // Aquí no hay nombres cortos: el que se pide con `s` es el largo.
+    // There are no short names here: the one requested with `s` is the long one.
     let everything = has('f') || has('s') && !"dpnx".chars().any(has);
     let mut shown = String::new();
     for (option, part) in [('d', drive), ('p', folder), ('n', stem), ('x', extension)] {

@@ -1,7 +1,7 @@
-//! `lanzador.exe`: el gestor pone en `C:\Apps\bin` una copia por cada orden, con el
-//! nombre de la orden, para que se encuentre desde cualquier sitio. Al final de la
-//! copia va el programa que abre y, si hace falta, su primer argumento (`ls`). En
-//! `C:\Windows\System32` hay otras, con los nombres que tienen en Windows algunas órdenes.
+//! `lanzador.exe`: `gestor` puts a copy in `C:\Apps\bin` for each command, with the name of the
+//! command, so that it can be found from anywhere. The end of the copy holds the program it opens
+//! and, if needed, its first argument (`ls`). There are others in `C:\Windows\System32`, with the
+//! names some commands have in Windows.
 
 #![no_std]
 #![no_main]
@@ -41,15 +41,15 @@ pub fn reserve(size: usize) -> Result<Vec<u8>> {
     Ok(Vec::with_capacity(size))
 }
 
-/// Las interrupciones del teclado son para el programa que se abre.
+/// Keyboard interrupts are for the program being opened.
 extern "system" fn ignore(_event: u32) -> i32 {
     1
 }
 
-/// Avisa de un fallo, sin mezclarlo con la salida de la app.
+/// Reports a failure, without mixing it with the output of the app.
 fn complain(text: &str) {
     let text = alloc::format!("Error: {text}\r\n");
-    // SAFETY: el texto es válido durante la llamada.
+    // SAFETY: the text is valid during the call.
     unsafe {
         let errors = GetStdHandle(-12_i32 as u32);
         WriteFile(errors, text.as_ptr(), text.len() as u32, ptr::null_mut(), 0);
@@ -59,7 +59,7 @@ fn complain(text: &str) {
 fn run() -> Result<u32> {
     let own = system::read(&system::own_path())?;
     let target = shortcut::target(&own).ok_or("solo sirve copiado por el gestor de apps")?;
-    // SAFETY: la función está siempre disponible.
+    // SAFETY: the function is always available.
     unsafe { SetConsoleCtrlHandler(ignore, 1) };
     let line = system::command_line();
     let (_, typed) = system::split_word(&line);
@@ -76,7 +76,7 @@ extern "system" fn inicio() -> ! {
         Ok(code) => code,
         Err(error) => {
             complain(&error.0);
-            // Lo que devuelven los intérpretes cuando no encuentran una orden.
+            // What shells return when they cannot find a command.
             127
         }
     })

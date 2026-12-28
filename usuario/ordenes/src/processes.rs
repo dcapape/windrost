@@ -1,4 +1,4 @@
-//! `tasklist`, `taskkill` y la versión del sistema.
+//! `tasklist`, `taskkill` and the system version.
 
 use crate::folders::grouped;
 use crate::words::matches;
@@ -72,7 +72,7 @@ struct Process {
 fn processes() -> Result<Vec<Process>> {
     const PROCESSES: u32 = 2;
     let mut found = Vec::new();
-    // SAFETY: la estructura lleva su tamaño, y la instantánea se cierra al acabar.
+    // SAFETY: the structure carries its size, and the snapshot is closed at the end.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(PROCESSES, 0);
         if snapshot.addr() == usize::MAX {
@@ -95,11 +95,11 @@ fn processes() -> Result<Vec<Process>> {
     Ok(found)
 }
 
-/// Memoria que ocupa un proceso, en KB.
+/// Memory a process takes up, in KB.
 fn memory(id: u32) -> u64 {
     let mut counters = MemoryCounters::default();
     let size = size_of::<MemoryCounters>() as u32;
-    // SAFETY: el identificador se cierra al acabar, y la estructura es válida.
+    // SAFETY: the handle is closed at the end, and the structure is valid.
     unsafe {
         let process = OpenProcess(QUERY_LIMITED, 0, id);
         if !process.is_null() {
@@ -110,7 +110,7 @@ fn memory(id: u32) -> u64 {
     counters.working_set as u64 / 1024
 }
 
-/// Filtro de `/fi`, como `IMAGENAME eq hola.exe` o `PID gt 100`.
+/// Filter of `/fi`, such as `IMAGENAME eq hola.exe` or `PID gt 100`.
 struct Filter {
     field: String,
     operator: String,
@@ -160,7 +160,7 @@ fn bad(text: &str) -> Failure {
     failure(1, format!("ERROR: {text}."))
 }
 
-/// Las opciones van como en Windows: `/fi "pid eq 8"`, y también con guion.
+/// The options are as in Windows: `/fi "pid eq 8"`, and also with a hyphen.
 fn option(word: &str) -> Option<String> {
     word.strip_prefix(['/', '-']).map(str::to_lowercase)
 }
@@ -220,7 +220,7 @@ pub fn list(arguments: &[String]) -> Result {
         );
     }
     for Process { id, name, .. } in &found {
-        // En mi-os solo hay una sesión.
+        // In mi-os there is only one session.
         let memory = format!("{} KB", grouped(memory(*id)));
         match &format[..] {
             "csv" => say!("\"{name}\",\"{id}\",\"Console\",\"1\",\"{memory}\""),
@@ -257,7 +257,8 @@ pub fn kill(arguments: &[String]) -> Result {
             words.next().ok_or_else(missing)
         };
         match option(word).as_deref() {
-            // Sin `/f`, Windows se lo pide a las ventanas del programa. Aquí se cierra ya.
+            // Without `/f`, Windows asks the program's windows to do it. Here it is closed right
+            // away.
             Some("f") => {}
             Some("t") => children = true,
             Some("im") => names.push(value()?.clone()),
@@ -302,7 +303,7 @@ pub fn kill(arguments: &[String]) -> Result {
     }
     chosen.retain(|process| filters.iter().all(|filter| filter.accepts(process)));
     if children {
-        // La lista crece mientras se recorre: así entran también los nietos.
+        // The list grows as it is walked: that way grandchildren are included too.
         let mut index = 0;
         while let Some(parent) = chosen.get(index).map(|process| process.id) {
             index += 1;
@@ -313,11 +314,11 @@ pub fn kill(arguments: &[String]) -> Result {
             }
         }
     }
-    // Él mismo no cuenta: con un comodín se cerraría antes de acabar.
+    // It does not count itself: with a wildcard it would close before finishing.
     chosen.retain(|process| process.id != process::id());
     let mut failed = false;
     for Process { id, name, .. } in chosen {
-        // SAFETY: el identificador se cierra al acabar.
+        // SAFETY: the handle is closed at the end.
         let done = unsafe {
             let process = OpenProcess(TERMINATE, 0, *id);
             let done = !process.is_null() && TerminateProcess(process, 1) != 0;
@@ -348,7 +349,7 @@ pub fn version() -> (u32, u32, u32) {
         platform: 0,
         service_pack: [0; 128],
     };
-    // SAFETY: la estructura lleva su tamaño.
+    // SAFETY: the structure carries its size.
     unsafe { RtlGetVersion(&mut version) };
     let [major, minor, build] = version.numbers;
     (major, minor, build)

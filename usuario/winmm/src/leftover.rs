@@ -1,5 +1,5 @@
-//! Lo que solo usaban los controladores de sonido de antes, que aquí no los hay, y las tareas,
-//! que son hilos con otro nombre.
+//! What only the old sound drivers used, which do not exist here, and tasks, which are threads
+//! under another name.
 
 use core::ptr;
 
@@ -29,7 +29,7 @@ macro_rules! answers {
     )*)* };
 }
 
-/// `MMIOERR_CANNOTOPEN`: solo se leen archivos corrientes, sin quien los cambie por el camino.
+/// `MMIOERR_CANNOTOPEN`: only ordinary files are read, with nobody changing them along the way.
 const CANNOT: u32 = 256 + 2;
 const NOT_SUPPORTED: u32 = 8;
 
@@ -46,11 +46,11 @@ answers! {
     // `MCI_NO_COMMAND_TABLE`
     u32::MAX => u32 { mciLoadCommandResource }
     NOT_SUPPORTED => u32 { midiOutCacheDrumPatches midiOutCachePatches }
-    // `MMSYSERR_NOTSUPPORTED`, que es lo que contesta un archivo a un mensaje que no conoce.
+    // `MMSYSERR_NOTSUPPORTED`, which is what a file answers to a message it does not know.
     NOT_SUPPORTED as i64 => i64 { mmioSendMessage }
 }
 
-/// El tamaño del sitio intermedio lo elige `mmioOpen`: cambiarlo no hace falta.
+/// `mmioOpen` chooses the size of the intermediate buffer: there is no need to change it.
 #[unsafe(no_mangle)]
 pub extern "system" fn mmioSetBuffer(file: u64, _data: u64, _size: i32, _flags: u32) -> u32 {
     if file == 0 { crate::INVALID_HANDLE } else { 0 }
@@ -63,7 +63,7 @@ pub unsafe extern "system" fn mmioRenameW(
     _information: u64,
     _flags: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     if unsafe { MoveFileW(from, to) } != 0 {
         0
     } else {
@@ -78,7 +78,7 @@ pub unsafe extern "system" fn mmioRenameA(
     _information: u64,
     _flags: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     if unsafe { MoveFileA(from, to) } != 0 {
         0
     } else {
@@ -86,7 +86,7 @@ pub unsafe extern "system" fn mmioRenameA(
     }
 }
 
-/// `MMTIME` con los milisegundos desde que se encendió el equipo.
+/// `MMTIME` with the milliseconds since the computer was turned on.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn timeGetSystemTime(target: *mut u32, size: u32) -> u32 {
     const MILLISECONDS: u32 = 1;
@@ -94,7 +94,7 @@ pub unsafe extern "system" fn timeGetSystemTime(target: *mut u32, size: u32) -> 
     if target.is_null() || size < SIZE {
         return 129; // TIMERR_STRUCT
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         target.write_unaligned(MILLISECONDS);
         target.add(1).write_unaligned(GetTickCount());
@@ -106,7 +106,7 @@ pub unsafe extern "system" fn timeGetSystemTime(target: *mut u32, size: u32) -> 
 
 #[unsafe(no_mangle)]
 pub extern "system" fn mmGetCurrentTask() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetCurrentThreadId() }
 }
 
@@ -117,7 +117,7 @@ pub unsafe extern "system" fn mmTaskCreate(
     context: u64,
 ) -> u32 {
     const NO_MEMORY: u32 = 7;
-    // SAFETY: la función la garantiza quien llama.
+    // SAFETY: the caller guarantees the function.
     unsafe {
         let thread = CreateThread(0, 0, start, context, 0, ptr::null_mut());
         if thread == 0 {
@@ -141,25 +141,25 @@ unsafe extern "system" {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn mmTaskYield() {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { Sleep(0) };
 }
 
-/// El semáforo con el que se despierta a un hilo, que se llama como él.
+/// The semaphore a thread is woken with, which is named after it.
 unsafe fn semaphore(thread: u32) -> u64 {
     let mut name = *b"Local\\mmTask00000000\0";
     for (at, place) in name[12..20].iter_mut().enumerate() {
         *place = b"0123456789ABCDEF"[(thread >> (28 - 4 * at) & 15) as usize];
     }
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe { CreateSemaphoreA(0, 0, i32::MAX, name.as_ptr()) }
 }
 
-/// Espera a que lo despierten. El semáforo se queda abierto: así un aviso no se pierde aunque
-/// llegue entre una espera y otra.
+/// Waits to be woken. The semaphore stays open: this way a notification is not lost even if it
+/// arrives between one wait and another.
 #[unsafe(no_mangle)]
 pub extern "system" fn mmTaskBlock(thread: u32) {
-    // SAFETY: el semáforo es de aquí.
+    // SAFETY: the semaphore is from here.
     unsafe {
         let waited = semaphore(thread);
         WaitForSingleObject(waited, u32::MAX);

@@ -1,5 +1,5 @@
-//! Los textos de Windows Runtime (`HSTRING`) y sus errores. No cambian una vez hechos, así
-//! que copiarlos es contar una referencia más.
+//! The Windows Runtime texts (`HSTRING`) and their errors. They do not change once made, so copying
+//! them is counting one more reference.
 
 use crate::{E_INVALIDARG, S_FALSE, S_OK};
 use comun::user::process_heap;
@@ -12,11 +12,11 @@ const E_BOUNDS: i32 = 0x8000_000B_u32 as i32;
 const TOO_LONG: i32 = 0x8007_0216_u32 as i32;
 const BAD_BUFFER: i32 = 0x8007_010B_u32 as i32;
 
-/// Va delante de las letras, menos en los que solo apuntan a un texto del programa: esos
-/// están enteros en los 24 bytes que pone él.
+/// It goes before the letters, except in those that only point to a text of the program: those are
+/// entirely in the 24 bytes that it provides.
 #[repr(C)]
 struct Header {
-    /// Uno si las letras son de otro.
+    /// One if the letters belong to someone else.
     borrowed: u32,
     length: u32,
     references: AtomicU32,
@@ -30,7 +30,7 @@ unsafe fn header<'a>(string: u64) -> Option<&'a Header> {
     unsafe { (string as *const Header).as_ref() }
 }
 
-/// Las letras, sin el nulo. Un texto vacío es un puntero nulo.
+/// The letters, without the null. An empty text is a null pointer.
 pub unsafe fn units<'a>(string: u64) -> &'a [u16] {
     match unsafe { header(string) } {
         Some(header) => unsafe { slice::from_raw_parts(header.text, header.length as usize) },
@@ -38,7 +38,7 @@ pub unsafe fn units<'a>(string: u64) -> &'a [u16] {
     }
 }
 
-/// Uno nuevo, con sitio para tantas letras y su nulo.
+/// A new one, with room for that many letters and its null.
 unsafe fn reserve(length: u32) -> Result<*mut Header, i32> {
     const ZEROED: u32 = 8;
     let size = size_of::<Header>() + (length as usize + 1) * 2;
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn WindowsCreateString(
     unsafe { create(&[source], target) }
 }
 
-/// No copia nada: vale mientras vivan el texto y la cabecera que da el programa.
+/// Copies nothing: it is valid while the text and the header that the program gives live.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WindowsCreateStringReference(
     source: *const u16,
@@ -176,7 +176,7 @@ pub unsafe extern "system" fn WindowsGetStringLen(string: u64) -> u32 {
     unsafe { units(string) }.len() as u32
 }
 
-/// Nunca es nulo: el de un texto vacío apunta a un nulo.
+/// It is never null: that of an empty text points to a null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WindowsGetStringRawBuffer(
     string: u64,
@@ -249,7 +249,7 @@ pub unsafe extern "system" fn WindowsSubstringWithSpecifiedLength(
     }
 }
 
-// --- Textos que rellena el programa ---
+// --- Texts that the program fills in ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WindowsPreallocateStringBuffer(
@@ -304,7 +304,7 @@ pub unsafe extern "system" fn WindowsDeleteStringBuffer(buffer: u64) -> i32 {
     unsafe { WindowsDeleteString(buffer) }
 }
 
-/// Quita de un lado las letras que estén en `extra`.
+/// Removes from one side the letters that are in `extra`.
 unsafe fn trim(string: u64, extra: u64, target: *mut u64, from_start: bool) -> i32 {
     unsafe {
         let extra = units(extra);
@@ -351,7 +351,7 @@ pub unsafe extern "system" fn WindowsTrimStringEnd(
 
 // --- Errores ---
 
-/// Un error con su explicación, que no se guarda. Contesta que sí si es un error.
+/// An error with its explanation, which is not stored. Answers yes if it is an error.
 #[unsafe(no_mangle)]
 pub extern "system" fn RoOriginateError(error: i32, _message: u64) -> i32 {
     (error < 0) as i32
@@ -385,7 +385,7 @@ pub extern "system" fn SetRestrictedErrorInfo(_error: u64) -> i32 {
     S_OK
 }
 
-/// El programa ha decidido que no puede seguir.
+/// The program has decided that it cannot go on.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RoFailFastWithErrorContext(_error: i32) {
     #[link(name = "kernel32")]
@@ -395,7 +395,7 @@ pub unsafe extern "system" fn RoFailFastWithErrorContext(_error: i32) {
     unsafe { RaiseFailFastException(0, 0, 0) };
 }
 
-/// No se guarda de dónde salió cada error, así que no hay nada que contar.
+/// Where each error came from is not stored, so there is nothing to tell.
 #[unsafe(no_mangle)]
 pub extern "system" fn RoReportUnhandledError(_error: u64) -> i32 {
     S_OK
@@ -427,7 +427,7 @@ pub unsafe extern "system" fn RoGetMatchingRestrictedErrorInfo(
     unsafe { GetRestrictedErrorInfo(target) }
 }
 
-/// Cómo se avisa de los errores: siempre como si no se hubiera pedido nada.
+/// How errors are reported: always as if nothing had been requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RoGetErrorReportingFlags(target: *mut u32) -> i32 {
     if target.is_null() {
@@ -442,7 +442,7 @@ pub extern "system" fn RoSetErrorReportingFlags(_flags: u32) -> i32 {
     S_OK
 }
 
-/// Mandarlos a otro programa, que aquí no se hace.
+/// Sending them to another program, which is not done here.
 macro_rules! cannot_write {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

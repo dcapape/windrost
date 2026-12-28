@@ -1,4 +1,4 @@
-//! Resúmenes, con las funciones de `kernel32.dll`, que ya las tiene.
+//! Hashes, with the functions of `kernel32.dll`, which already has them.
 
 use alloc::vec::Vec;
 
@@ -16,7 +16,7 @@ pub const SHA256: u32 = 0x800C;
 const SHA384: u32 = 0x800D;
 const SHA512: u32 = 0x800E;
 
-/// El algoritmo de un identificador de los mensajes firmados.
+/// The algorithm of an identifier from signed messages.
 pub fn from_oid(oid: &str) -> Option<u32> {
     Some(match oid.trim_end_matches('\0') {
         "1.2.840.113549.2.5" => MD5,
@@ -28,15 +28,15 @@ pub fn from_oid(oid: &str) -> Option<u32> {
     })
 }
 
-/// El resumen de unos trozos seguidos.
+/// The hash of some consecutive pieces.
 pub fn of(algorithm: u32, parts: &[&[u8]]) -> Vec<u8> {
-    /// Cualquiera: todas las funciones las hace el mismo.
+    /// Any will do: the same one does all the functions.
     const PROVIDER: u64 = 1;
     const VALUE: u32 = 2;
     const LONGEST: u32 = 64;
     let mut result = alloc::vec![0; LONGEST as usize];
     let (mut hash, mut size) = (0, LONGEST);
-    // SAFETY: los punteros valen durante cada llamada, y las longitudes son las suyas.
+    // SAFETY: the pointers are valid during each call, and the lengths are their own.
     unsafe {
         CryptCreateHash(PROVIDER, algorithm, 0, 0, &mut hash);
         for part in parts {

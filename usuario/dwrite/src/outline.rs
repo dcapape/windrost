@@ -1,4 +1,4 @@
-//! El contorno de unas letras, contado a quien lo pide (`ID2D1SimplifiedGeometrySink`).
+//! The outline of some glyphs, told to whoever asks for it (`ID2D1SimplifiedGeometrySink`).
 
 use crate::analysis::{self, GlyphRun};
 use crate::bold;
@@ -17,7 +17,7 @@ const BEGIN: usize = 5;
 const LINES: usize = 6;
 const CURVES: usize = 7;
 const END: usize = 8;
-/// Dentro es donde el contorno da alguna vuelta.
+/// Inside is where the outline winds around at all.
 const WINDING: u32 = 1;
 const CLOSED: u32 = 1;
 
@@ -29,13 +29,13 @@ struct Teller {
     pen: [f32; 2],
     first: [f32; 2],
     last: [f32; 2],
-    /// La última recta. La que solo vuelve al principio no se cuenta.
+    /// The last straight line. One that only goes back to the start is not told.
     line: Option<[f32; 2]>,
     is_open: bool,
 }
 
 impl Teller {
-    /// El eje vertical va hacia abajo.
+    /// The vertical axis goes downwards.
     fn place(&self, x: f32, y: f32) -> [f32; 2] {
         let lean = floor(x * self.slant + 0.5) as f32 * self.scale;
         let (x, y) = (x * self.scale, y * self.scale);
@@ -47,14 +47,14 @@ impl Teller {
 
     fn finish_line(&mut self) {
         if let Some(end) = self.line.take() {
-            // SAFETY: como en `curve`.
+            // SAFETY: as in `curve`.
             unsafe { method::<Points>(self.sink, LINES)(self.sink, &end, 1) };
         }
     }
 
     fn curve(&mut self, points: [[f32; 2]; 3]) {
         self.finish_line();
-        // SAFETY: el objeto lo da quien llama, y los puntos duran toda la llamada.
+        // SAFETY: the caller gives the object, and the points last for the whole call.
         unsafe { method::<Points>(self.sink, CURVES)(self.sink, points.as_ptr(), 1) };
         self.last = points[2];
     }
@@ -65,7 +65,7 @@ impl OutlineBuilder for Teller {
         self.close();
         self.last = self.place(x, y);
         self.first = self.last;
-        // SAFETY: como en `curve`.
+        // SAFETY: as in `curve`.
         unsafe { method::<Begin>(self.sink, BEGIN)(self.sink, self.last, 0) };
         self.is_open = true;
     }
@@ -92,7 +92,7 @@ impl OutlineBuilder for Teller {
         }
         self.line = None;
         if self.is_open {
-            // SAFETY: como en `curve`.
+            // SAFETY: as in `curve`.
             unsafe { method::<Number>(self.sink, END)(self.sink, CLOSED) };
             self.is_open = false;
         }
@@ -130,7 +130,7 @@ pub unsafe extern "system" fn run_outline(
     S_OK
 }
 
-/// Cuenta un tramo entero, con la pluma en el origen.
+/// Tells a whole run, with the pen at the origin.
 pub unsafe fn tell(run: &GlyphRun, sink: u64) {
     unsafe {
         let font = font_of(run.face);

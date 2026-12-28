@@ -1,5 +1,5 @@
-//! Separar letras ya colocadas: una distancia fija entre ellas, o la que haga falta para
-//! llenar una línea.
+//! Spacing out glyphs already placed: a fixed distance between them, or whatever is needed to fill
+//! a line.
 
 use crate::analyzer::{Analysis, STARTS, is_flat, is_joined};
 use crate::{E_INVALIDARG, NO_ROOM, S_OK, face};
@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 use core::slice;
 
-/// Los grupos de letras que no se separan, por la primera de cada uno.
+/// The clusters of glyphs that are not separated, by the first one of each.
 unsafe fn groups(properties: *const u16, count: u32) -> Vec<Range<usize>> {
     let properties = unsafe { slice::from_raw_parts(properties, count as usize) };
     let mut groups: Vec<Range<usize>> = Vec::new();
@@ -47,7 +47,7 @@ pub unsafe extern "system" fn spacing(
         }
         for group in groups(properties, count) {
             let width: f32 = group.clone().map(|at| *advances.add(at)).sum();
-            // Lo que no ocupa sitio se queda como está.
+            // What takes up no space stays as it is.
             if width == 0.0 {
                 continue;
             }
@@ -70,14 +70,14 @@ pub struct Stretch {
     flags: u32,
 }
 
-/// Puede crecer aún más si no queda otra, y encoger igual.
+/// It can grow even more if there is no other way, and likewise shrink.
 const GROWS_ANYWAY: u32 = 1 << 16;
 const SHRINKS_ANYWAY: u32 = 1 << 17;
 const BEFORE: u32 = 1 << 18;
 const AFTER: u32 = 1 << 19;
 
 impl Stretch {
-    /// Primero los espacios y luego las letras; para encoger, todos a la vez.
+    /// First the spaces and then the letters; for shrinking, all at once.
     const SPACE: u32 = 0x0202 | GROWS_ANYWAY | AFTER;
     const LETTER: u32 = 0x0203;
 
@@ -128,7 +128,7 @@ pub unsafe extern "system" fn opportunities(
                     squeeze: (space / 2.0).min(size / 4.0),
                     flags: Stretch::SPACE,
                 },
-                // Las letras unidas no se pueden separar.
+                // Joined letters cannot be separated.
                 false if is_joined(analysis.script()) => continue,
                 false => Stretch {
                     least: 0.0,
@@ -152,8 +152,8 @@ pub unsafe extern "system" fn opportunities(
     S_OK
 }
 
-/// Reparte lo que falta, o lo que sobra, por orden de prioridad y según lo que admite cada
-/// una.
+/// Distributes what is missing, or what is left over, in order of priority and according to what
+/// each one allows.
 pub unsafe extern "system" fn justify(
     _: u64,
     width: f32,
@@ -211,7 +211,7 @@ pub unsafe extern "system" fn justify(
         for (at, [before, after]) in pads.into_iter().enumerate() {
             let (before, after) = (before * sign, after * sign);
             let [along, up] = *offsets.add(at);
-            // Lo que no se estira sigue junto a lo de antes.
+            // What is not stretched stays next to what comes before.
             let moved = if ways[at].flags == 0 { -last } else { before };
             *new_advances.add(at) = advances[at] + before + after;
             *new_offsets.add(at) = [along + moved, up];
@@ -223,7 +223,7 @@ pub unsafe extern "system" fn justify(
     S_OK
 }
 
-/// Las letras no cambian al llenar la línea: se dan las mismas con los avances nuevos.
+/// The glyphs do not change when filling the line: the same ones are given with the new advances.
 pub unsafe extern "system" fn justified(
     _: u64,
     face: u64,

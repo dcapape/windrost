@@ -1,7 +1,8 @@
-//! Las órdenes de Windows que no son un programa aparte (`dir`, `copy`, `cls`…) o que
-//! mi-os llama de otra manera, y alguna propia, como `autoria`. Las usan `ordenes.exe` y `cmd.exe`.
+//! The Windows commands that are not a separate program (`dir`, `copy`, `cls`…) or that mi-os names
+//! differently, and some of its own, such as `autoria`. They are used by `ordenes.exe` and
+//! `cmd.exe`.
 //!
-//! Admiten las opciones de Windows (`/s`, `/q`) y terminan con sus mismos códigos.
+//! They accept the Windows options (`/s`, `/q`) and end with the same codes.
 
 pub mod authors;
 mod files;
@@ -26,7 +27,8 @@ unsafe extern "system" {
     fn SetConsoleMode(console: usize, mode: u32) -> i32;
 }
 
-/// Escribe una línea. Si nadie la va a leer, como en `dir | head -1`, no hay más que hacer.
+/// Writes a line. If nobody is going to read it, as in `dir | head -1`, there is nothing more to
+/// do.
 #[macro_export]
 macro_rules! say {
     ($($arg:tt)*) => { $crate::print(format_args!("{}\r\n", format_args!($($arg)*))) };
@@ -43,7 +45,7 @@ pub fn print(text: fmt::Arguments) {
     }
 }
 
-/// Lo que falla y el código con el que termina la orden.
+/// What fails and the code the command ends with.
 pub struct Failure {
     pub text: String,
     pub code: u8,
@@ -65,13 +67,13 @@ pub fn failure(code: u8, text: impl fmt::Display) -> Failure {
     Failure { text, code }
 }
 
-/// Pregunta algo y devuelve la primera letra de la respuesta, en mayúscula. Si no hay quien
-/// conteste, es que no.
+/// Asks something and returns the first letter of the answer, in uppercase. If there is nobody to
+/// answer, it is a no.
 fn ask(question: &str) -> char {
     ask_letter(&format!("{question} "))
 }
 
-/// Lo mismo, sin añadir un espacio a la pregunta.
+/// The same, without adding a space to the question.
 pub fn ask_letter(question: &str) -> char {
     print(format_args!("{question}"));
     let answer = read_line().unwrap_or_default();
@@ -86,8 +88,8 @@ pub fn confirm(question: &str) -> bool {
     ask_letter(question) == 'S'
 }
 
-/// Lee una línea sin su final, o `None` si ya no hay más. No lee nada de lo que venga
-/// después: puede ser para el siguiente programa.
+/// Reads a line without its ending, or `None` if there are no more. It reads nothing of what comes
+/// after: it may be for the next program.
 pub fn read_line() -> Option<String> {
     let input = io::stdin();
     let mut line = Vec::new();
@@ -96,7 +98,7 @@ pub fn read_line() -> Option<String> {
         input.read_line(&mut text).ok()?;
         line = text.into_bytes();
     } else {
-        // SAFETY: es la entrada del proceso, que no se cierra al acabar.
+        // SAFETY: it is the input of the process, which is not closed at the end.
         let mut file = ManuallyDrop::new(unsafe { File::from_raw_handle(input.as_raw_handle()) });
         let mut byte = [0];
         while !line.ends_with(b"\n") && file.read(&mut byte).is_ok_and(|count| count > 0) {
@@ -110,16 +112,16 @@ pub fn read_line() -> Option<String> {
     Some(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-/// Borra la pantalla y lo que se haya ido por arriba.
+/// Clears the screen and whatever has scrolled off the top.
 fn clear() {
     const PROCESSED: u32 = 1;
     const TERMINAL: u32 = 4;
     let mut mode = 0;
-    // SAFETY: el puntero es válido durante la llamada. Si la salida no es una consola, no
-    // hacen nada.
+    // SAFETY: the pointer is valid during the call. If the output is not a console, they do
+    // nothing.
     let output = unsafe {
         let output = GetStdHandle(-11_i32 as u32);
-        // Sin pedirlo, la consola enseñaría estos códigos tal cual.
+        // Without requesting it, the console would show these codes as is.
         if GetConsoleMode(output, &mut mode) != 0 {
             SetConsoleMode(output, mode | PROCESSED | TERMINAL);
         }
@@ -127,13 +129,13 @@ fn clear() {
     };
     print(format_args!("\x1b[H\x1b[2J\x1b[3J"));
     if mode != 0 {
-        // SAFETY: la deja como estaba.
+        // SAFETY: it leaves it as it was.
         unsafe { SetConsoleMode(output, mode) };
     }
 }
 
-/// Un nombre de Windows para una app del gestor: la primera de `apps`, cada una con su
-/// programa, que esté instalada.
+/// A Windows name for a `gestor` app: the first of `apps`, each with its program, that is
+/// installed.
 fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
     for (_, program) in apps {
         match Command::new(program).args(arguments).status() {
@@ -143,14 +145,14 @@ fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
         }
     }
     let app = apps[0].0;
-    Err(format!("en mi-os, {name} abre {app}, que no está instalada: gestor instalar {app}").into())
+    Err(format!("en mi-os, {name} abre {app}, que no está instalada: gestor install {app}").into())
 }
 
-/// Hace una orden y devuelve su código.
+/// Runs a command and returns its code.
 pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
     match order {
         "autoria" => authors::list(arguments)?,
-        // Hacia un archivo, Windows escribe un salto de página.
+        // To a file, Windows writes a form feed.
         "cls" if !io::stdout().is_terminal() => print(format_args!("\x0c")),
         "cls" | "clear" | "limpiar" => clear(),
         "copy" => files::copy(arguments)?,
@@ -174,7 +176,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
                 order,
                 &[
                     ("taskman", "taskman"),
-                    // El que viene con mi-os, que no está en el `PATH`.
+                    // The one that comes with mi-os, which is not in `PATH`.
                     ("taskman", r"C:\Windows\Taskman\taskman.exe"),
                     ("bottom", "btm"),
                 ],
@@ -194,7 +196,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
     Ok(0)
 }
 
-/// Enseña el fallo, si lo hay, y devuelve el código.
+/// Shows the failure, if there is one, and returns the code.
 pub fn report(result: Result<u8>) -> u8 {
     result.unwrap_or_else(|failure| {
         if !failure.text.is_empty() {

@@ -1,6 +1,6 @@
-//! Lo que los programas de C++ preguntan de los tipos: `dynamic_cast`, `typeid` y los
-//! nombres. También las excepciones y las funciones de `new` y `delete` del `msvcrt.dll`
-//! antiguo, que las lleva con los nombres que les pone el compilador.
+//! What C++ programs ask about types: `dynamic_cast`, `typeid` and the names. Also the exceptions
+//! and the `new` and `delete` functions of the old `msvcrt.dll`, which has them with the names the
+//! compiler gives them.
 
 use crate::cxx::{ExceptionText, ThrowInfo, terminate};
 use crate::memory::malloc;
@@ -10,11 +10,11 @@ use core::ffi::CStr;
 use core::mem::offset_of;
 use core::ptr;
 
-/// `type_info`. El nombre, tal como lo escribe el compilador, sigue detrás.
+/// `type_info`. The name, as the compiler writes it, follows.
 #[repr(C)]
 pub struct TypeInfo {
     functions: u64,
-    /// El nombre ya leído, si alguien lo ha pedido.
+    /// The name already read, if someone has asked for it.
     readable: *mut u8,
     name: [u8; 1],
 }
@@ -30,14 +30,14 @@ impl TypeInfo {
     }
 }
 
-/// Lo que hay delante de la tabla de funciones de un objeto. Las direcciones son relativas a
-/// la imagen, y también su propio sitio, que dice dónde empieza esta.
+/// What comes before an object's function table. The addresses are relative to the image, and so is
+/// its own position, which tells where the image starts.
 #[repr(C)]
 struct Locator {
     signature: u32,
-    /// Dónde está esta tabla dentro del objeto entero.
+    /// Where this table is inside the whole object.
     offset: u32,
-    /// Dónde se guarda, antes de ella, un desplazamiento más, si no es cero.
+    /// Where one more offset is stored, before it, if not zero.
     extra: u32,
     kind: u32,
     hierarchy: u32,
@@ -52,22 +52,22 @@ struct Hierarchy {
     bases: u32,
 }
 
-/// Una clase base, o la propia clase, que es la primera. Detrás de cada una van las suyas.
+/// A base class, or the class itself, which is the first. Each one is followed by its own.
 #[repr(C)]
 struct Base {
     kind: u32,
     contained: u32,
-    /// Dónde está: directamente, o a través de una tabla de bases virtuales.
+    /// Where it is: directly, or through a table of virtual bases.
     offset: i32,
     table: i32,
     entry: i32,
     flags: u32,
 }
 
-/// No se ve desde la clase entera, o hay más de una igual.
+/// It is not visible from the whole class, or there is more than one alike.
 const HIDDEN: u32 = 1;
 const AMBIGUOUS: u32 = 2;
-/// Se hereda en privado, desde la clase entera o desde la que la contiene.
+/// It is inherited privately, from the whole class or from the one that contains it.
 const PRIVATE: u32 = 4;
 
 impl Base {
@@ -92,7 +92,7 @@ unsafe fn locator<'a>(object: u64) -> &'a Locator {
     }
 }
 
-/// Dónde empieza el objeto entero.
+/// Where the whole object starts.
 unsafe fn whole(object: u64, locator: &Locator) -> u64 {
     let mut start = object - locator.offset as u64;
     if locator.extra != 0 {
@@ -115,7 +115,7 @@ unsafe fn find(object: u64, delta: i32, source: &TypeInfo, target: &TypeInfo) ->
         let is = |index: usize, kind: &TypeInfo| {
             kind.is(&*((image + base(index).kind as u64) as *const TypeInfo))
         };
-        // La parte de la que se viene, dentro de la que se busca.
+        // The part one comes from, inside the one being looked for.
         let is_source = |index: usize| is(index, source) && base(index).place(start) == from;
         for outer in (0..bases.len()).filter(|&index| is(index, target)) {
             let inner = outer..=outer + base(outer).contained as usize;
@@ -127,7 +127,7 @@ unsafe fn find(object: u64, delta: i32, source: &TypeInfo, target: &TypeInfo) ->
                 return Some(base(outer).place(start));
             }
         }
-        // De un lado a otro del objeto: las dos tienen que verse desde la clase entera.
+        // From one side of the object to another: both have to be visible from the whole class.
         let is_public = |index: &usize| base(*index).flags & (HIDDEN | PRIVATE) == 0;
         let mut sources = (0..bases.len()).filter(is_public);
         if !sources.any(is_source) {
@@ -140,8 +140,8 @@ unsafe fn find(object: u64, delta: i32, source: &TypeInfo, target: &TypeInfo) ->
     }
 }
 
-/// `dynamic_cast` a otra clase. Con un puntero, si no se puede da nulo; con una referencia,
-/// lanza `std::bad_cast`.
+/// `dynamic_cast` to another class. With a pointer, gives null if it is not possible; with a
+/// reference, throws `std::bad_cast`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __RTDynamicCast(
     object: u64,
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn __RTDynamicCast(
     }
 }
 
-/// `dynamic_cast<void*>`: el objeto entero.
+/// `dynamic_cast<void*>`: the whole object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __RTCastToVoid(object: u64) -> u64 {
     if object == 0 {
@@ -181,17 +181,17 @@ pub unsafe extern "C" fn __RTtypeid(object: u64) -> u64 {
     }
 }
 
-// --- Lanzar las excepciones de la biblioteca ---
+// --- Throwing the library's exceptions ---
 
-/// Un objeto como los de `std::exception`.
+/// An object like those of `std::exception`.
 #[repr(C)]
 pub struct Exception {
     functions: *const Functions,
     text: ExceptionText,
 }
 
-/// Su tabla: cómo se destruye y `what`. Delante va lo que se sabe del tipo, que no hace
-/// falta para capturarla.
+/// Its table: how it is destroyed and `what`. What is known about the type goes in front, and is
+/// not needed to catch it.
 #[repr(C)]
 struct Functions {
     destroy: unsafe extern "C" fn(*mut Exception, u32) -> *mut Exception,
@@ -220,13 +220,13 @@ unsafe extern "C" fn what(object: *const Exception) -> *const u8 {
     }
 }
 
-/// Lanza una de esas, que se puede capturar también como `std::exception`. Las tablas que
-/// pondría el compilador se hacen aquí, con las direcciones relativas a su propio bloque.
+/// Throws one of those, which can also be caught as `std::exception`. The tables the compiler would
+/// put are made here, with the addresses relative to their own block.
 fn throw(kind: &[u8], message: &'static CStr) -> ! {
     const BASE: &[u8] = b".?AVexception@std@@";
     const ONLY_THIS_CLASS: [u32; 4] = [0, u32::MAX, 0, size_of::<Exception>() as u32];
     let mut block: Vec<u32> = Vec::new();
-    // Primero, los dos tipos: la tabla, el nombre leído y el nombre.
+    // First, the two types: the table, the name read and the name.
     let mut kinds = [0; 2];
     for (place, name) in kinds.iter_mut().zip([kind, BASE]) {
         *place = block.len() as u32 * 4;
@@ -240,7 +240,7 @@ fn throw(kind: &[u8], message: &'static CStr) -> ! {
             .map(|&word| u32::from_le_bytes(word));
         block.extend(words);
     }
-    // Con qué se puede capturar cada uno, la lista de los dos y lo que se lanza.
+    // What each one can be caught as, the list of both and what is thrown.
     let entries = kinds.map(|kind| {
         let place = block.len() as u32 * 4;
         block.extend([0, kind]);
@@ -252,7 +252,7 @@ fn throw(kind: &[u8], message: &'static CStr) -> ! {
     block.extend([2, entries[0], entries[1]]);
     let info = block.len() * 4;
     block.extend([0, 0, 0, list]);
-    // Tiene que durar tanto como la excepción, que no se sabe cuándo se suelta.
+    // It has to last as long as the exception, and it is not known when that is released.
     let image = block.leak().as_ptr() as u64;
     let object = alloc::boxed::Box::new(Exception {
         functions: &FUNCTIONS,
@@ -264,19 +264,19 @@ fn throw(kind: &[u8], message: &'static CStr) -> ! {
 
 // --- `type_info` ---
 //
-// Quien llama da la dirección del nombre leído, detrás de la tabla de funciones.
+// The caller gives the address of the name read, after the function table.
 
 unsafe fn info<'a>(data: *const u8) -> &'a TypeInfo {
     unsafe { &*data.sub(offset_of!(TypeInfo, readable)).cast() }
 }
 
-/// Cero si son el mismo tipo.
+/// Zero if they are the same type.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __std_type_info_compare(a: *const u8, b: *const u8) -> i32 {
     if a == b {
         return 0;
     }
-    // El punto con el que empiezan no cuenta.
+    // The dot they start with does not count.
     unsafe { info(a).name().to_bytes().cmp(info(b).name().to_bytes()) as i32 }
 }
 
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn __std_type_info_hash(data: *const u8) -> usize {
     (hash ^ hash >> 32) as usize
 }
 
-/// El nombre como se escribe en C++. Se lee la primera vez y se queda guardado.
+/// The name as written in C++. It is read the first time and kept.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __std_type_info_name(data: *mut u8, _list: u64) -> *const u8 {
     use core::sync::atomic::{AtomicPtr, Ordering};
@@ -319,14 +319,14 @@ pub unsafe extern "C" fn __std_type_info_name(data: *mut u8, _list: u64) -> *con
     }
 }
 
-/// Los nombres leídos duran lo que el programa.
+/// The names read last as long as the program.
 #[unsafe(no_mangle)]
 pub extern "C" fn __std_type_info_destroy_list(_list: u64) {}
 
 type Allocate = unsafe extern "C" fn(usize) -> *mut u8;
 
-/// Como se escribiría en C++ un nombre del compilador. Solo se leen los de tipos; los demás se
-/// quedan como están.
+/// How a compiler name would be written in C++. Only those of types are read; the others are left
+/// as they are.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __unDName(
     target: *mut u8,
@@ -339,7 +339,7 @@ pub unsafe extern "C" fn __unDName(
     if name.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = core::ffi::CStr::from_ptr(name.cast()).to_string_lossy();
         let dotted = alloc::format!(".{}", name.trim_start_matches('.'));
@@ -371,8 +371,8 @@ pub unsafe extern "C" fn __unDNameEx(
     unsafe { __unDName(target, name, size, allocate, release, flags as u16) }
 }
 
-/// Lee un nombre de tipo: los básicos, los punteros y referencias a otros, y las clases con
-/// sus espacios de nombres. Las plantillas se quedan sin leer.
+/// Reads a type name: the basic ones, pointers and references to others, and classes with their
+/// namespaces. Templates are left unread.
 fn readable_name(name: &str) -> Option<String> {
     let mut reader = Reader {
         rest: name.strip_prefix('.')?,
@@ -384,7 +384,7 @@ fn readable_name(name: &str) -> Option<String> {
 
 struct Reader<'a> {
     rest: &'a str,
-    /// Los nombres que ya han salido, a los que se puede volver con un número.
+    /// The names that have already come up, which can be referred back to with a number.
     seen: Vec<&'a str>,
 }
 
@@ -396,7 +396,7 @@ impl<'a> Reader<'a> {
     }
 
     fn kind(&mut self) -> Option<String> {
-        // Los tipos de los objetos que se lanzan llevan delante cómo se devuelven.
+        // The types of thrown objects have in front how they are returned.
         if self.take("?A") {
             return self.kind();
         }
@@ -453,7 +453,7 @@ impl<'a> Reader<'a> {
         None
     }
 
-    /// De dentro afuera, y acaba en `@`.
+    /// From the inside out, and ends in `@`.
     fn name(&mut self) -> Option<String> {
         let mut parts = Vec::new();
         while !self.take("@") {
@@ -482,7 +482,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-// --- Los nombres de `msvcrt.dll` ---
+// --- The names of `msvcrt.dll` ---
 
 macro_rules! decorated {
     ($($name:literal = $own:literal;)*) => {
@@ -511,7 +511,7 @@ decorated! {
 #[unsafe(no_mangle)]
 extern "C" fn mios_nothing() {}
 
-/// Con una copia del texto.
+/// With a copy of the text.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mios_exception_new(
     object: *mut Exception,
@@ -525,7 +525,7 @@ unsafe extern "C" fn mios_exception_new(
     object
 }
 
-/// Sin copiarlo.
+/// Without copying it.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mios_exception_borrow(
     object: *mut Exception,
@@ -564,9 +564,9 @@ unsafe extern "C" fn mios_exception_what(object: *const Exception) -> *const u8 
     unsafe { what(object) }
 }
 
-// --- Lo que queda pendiente ---
+// --- What is left pending ---
 
-/// Las excepciones lanzadas que aún nadie ha capturado.
+/// The thrown exceptions nobody has caught yet.
 #[unsafe(no_mangle)]
 pub extern "C" fn __uncaught_exceptions() -> i32 {
     crate::errno::thread_data().flying
@@ -582,7 +582,7 @@ pub extern "C" fn __processing_throw() -> *mut i32 {
     &raw mut crate::errno::thread_data().flying
 }
 
-/// Lo que haría una función que no puede lanzar lo que ha lanzado.
+/// What a function that cannot throw what it has thrown would do.
 #[unsafe(no_mangle)]
 pub extern "C" fn unexpected() -> ! {
     terminate()

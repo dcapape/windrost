@@ -1,4 +1,4 @@
-//! Lo que un archivo cuenta de su imagen: cómo estaba la cámara, cuánto dura cada cuadro…
+//! What a file tells about its image: how the camera was set, how long each frame lasts…
 
 use crate::bitmap::Image;
 use crate::tiff::{Directory, File};
@@ -12,7 +12,7 @@ pub struct Property {
     pub value: Vec<u8>,
 }
 
-/// Tipos de `PropertyItem`, los mismos que en TIFF.
+/// `PropertyItem` types, the same as in TIFF.
 pub const SHORT: u16 = 3;
 pub const LONG: u16 = 4;
 
@@ -27,12 +27,12 @@ pub struct Item {
 }
 
 impl Property {
-    /// Lo que ocupa con su cabecera.
+    /// What it takes up with its header.
     fn size(&self) -> u32 {
         (size_of::<Item>() + self.value.len()) as u32
     }
 
-    /// La escribe con la cabecera en un sitio y el valor en otro.
+    /// Writes it with the header in one place and the value in another.
     unsafe fn write(&self, item: *mut Item, value: *mut u8) -> Result {
         unsafe {
             put(
@@ -50,9 +50,9 @@ impl Property {
     }
 }
 
-/// Las de un archivo TIFF, o de lo que lleva un JPEG dentro con la misma forma.
+/// Those of a TIFF file, or of what a JPEG carries inside in the same form.
 pub fn read(file: &File, directory: &Directory) -> Vec<Property> {
-    /// Donde está el resto de lo que apunta una cámara.
+    /// Where the rest of what a camera records is.
     const EXIF: u16 = 0x8769;
     let mut properties = file.properties(directory);
     let more = directory
@@ -103,7 +103,7 @@ api! {
         put(count, properties.len() as u32)?;
     }
 
-    /// Primero todas las cabeceras, y detrás los valores.
+    /// First all the headers, and then the values.
     fn GdipGetAllPropertyItems(image: *mut Image, size: u32, count: u32, target: *mut Item) {
         let properties = &at(image)?.properties;
         let whole: u32 = properties.iter().map(Property::size).sum();

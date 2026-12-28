@@ -1,6 +1,6 @@
-//! Vídeo (`mfplat.dll`). Media Foundation no está: no hay con qué descodificar ni dónde
-//! sonar. Contesta como las ediciones de Windows sin ella, donde `MFStartup` y lo demás dan
-//! `E_NOTIMPL` y los programas usan lo suyo. Las cuentas sí se hacen.
+//! Video (`mfplat.dll`). Media Foundation is not there: there is nothing to decode with and nowhere
+//! to play sound. It answers like the Windows editions without it, where `MFStartup` and the rest
+//! give `E_NOTIMPL` and programs use their own. The calculations are done, though.
 
 use core::ptr;
 
@@ -14,7 +14,7 @@ unsafe extern "system" {
     fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
 }
 
-/// Lo que no da ningún objeto.
+/// What gives no object.
 macro_rules! absent {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -29,7 +29,7 @@ MFInitMediaTypeFromAMMediaType MFSerializeAttributesToStream MFInvokeCallback MF
 MFPutWorkItem2 MFPutWaitingWorkItem MFCancelWorkItem MFLockSharedWorkQueue MFTRegisterLocal
 MFTUnregisterLocal }
 
-/// Soltar o cerrar lo que nunca se ha dado.
+/// Releasing or closing what has never been given.
 macro_rules! nothing_to_undo {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -41,13 +41,14 @@ macro_rules! nothing_to_undo {
 
 nothing_to_undo! { MFShutdown MFUnlockDXGIDeviceManager MFUnlockWorkQueue }
 
-/// Lo que da un objeto: se deja un nulo donde iría, que en cada función está en un sitio.
+/// What gives an object: a null is left where it would go, which is in a different place in each
+/// function.
 macro_rules! no_objects {
     ($($name:ident($($argument:ident),*))*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($argument: u64,)* target: *mut u64) -> i32 {
             if !target.is_null() {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 unsafe { *target = 0 };
             }
             E_NOTIMPL
@@ -81,21 +82,21 @@ no_objects! {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFCreateAttributes(target: *mut u64, _count: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFCreateDXGIDeviceManager(token: *mut u32, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*token, *target) = (0, 0) };
     E_NOTIMPL
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFAllocateWorkQueue(target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
@@ -107,7 +108,7 @@ pub unsafe extern "system" fn MFCreateWaveFormatExFromMFMediaType(
     size: *mut u32,
     _flags: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         if !size.is_null() {
@@ -117,7 +118,7 @@ pub unsafe extern "system" fn MFCreateWaveFormatExFromMFMediaType(
     E_NOTIMPL
 }
 
-/// Qué descodificadores hay de una clase.
+/// Which decoders there are of a kind.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFTEnumEx(
     _category: u64,
@@ -127,7 +128,7 @@ pub unsafe extern "system" fn MFTEnumEx(
     target: *mut u64,
     count: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*target, *count) = (0, 0) };
     E_NOTIMPL
 }
@@ -142,21 +143,21 @@ pub unsafe extern "system" fn MFTEnum(
     target: *mut u64,
     count: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*target, *count) = (0, 0) };
     E_NOTIMPL
 }
 
 // --- Cuentas ---
 
-/// En cienmilésimas de milisegundo.
+/// In hundred-thousandths of a millisecond.
 const SECOND: u64 = 10_000_000;
 
-/// La hora del sistema, que solo sirve para medir.
+/// The system time, which is only useful for measuring.
 #[unsafe(no_mangle)]
 pub extern "system" fn MFGetSystemTime() -> i64 {
     let (mut count, mut frequency) = (0, 0);
-    // SAFETY: escriben dos números.
+    // SAFETY: they write two numbers.
     unsafe {
         QueryPerformanceCounter(&mut count);
         QueryPerformanceFrequency(&mut frequency);
@@ -164,14 +165,14 @@ pub extern "system" fn MFGetSystemTime() -> i64 {
     (count as i128 * SECOND as i128 / (frequency as i128).max(1)) as i64
 }
 
-/// Lo que dura cada imagen, en unidades de 100 ns.
+/// How long each image lasts, in units of 100 ns.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFFrameRateToAverageTimePerFrame(
     numerator: u32,
     denominator: u32,
     target: *mut u64,
 ) -> i32 {
-    /// Las más corrientes van redondeadas a mano: imágenes por segundo, en milésimas.
+    /// The most common ones are rounded by hand: images per second, in thousandths.
     const COMMON: [(u64, u64); 8] = [
         (59_940, 166_833),
         (29_970, 333_667),
@@ -188,19 +189,19 @@ pub unsafe extern "system" fn MFFrameRateToAverageTimePerFrame(
     let duration = match (numerator as u64, denominator as u64) {
         (0, _) | (_, 0) => 0,
         (numerator, denominator) => {
-            // Las de televisión van partidas por 1001.
+            // The television ones are divided by 1001.
             let rate = numerator * 1000 / denominator;
             let known = COMMON.iter().find(|(known, _)| *known == rate);
             let rounded = (SECOND * denominator + numerator / 2) / numerator;
             known.map_or(rounded, |&(_, duration)| duration)
         }
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = duration };
     S_OK
 }
 
-/// Los bits de cada punto de un formato de imagen, sin contar los que van en planos aparte.
+/// The bits of each pixel of an image format, not counting those that go in separate planes.
 fn bits(format: u32) -> Option<(u32, bool)> {
     const fn letters(name: &[u8; 4]) -> u32 {
         u32::from_le_bytes(*name)
@@ -214,7 +215,7 @@ fn bits(format: u32) -> Option<(u32, bool)> {
     const AYUV: u32 = letters(b"AYUV");
     const P010: u32 = letters(b"P010");
     const P016: u32 = letters(b"P016");
-    // El segundo dice si lleva además el color, con la mitad de puntos.
+    // The second says whether it also carries the color, with half the pixels.
     Some(match format {
         20 => (24, false),
         21 | 22 | 32 | 33 | 31 | 35 | AYUV => (32, false),
@@ -229,7 +230,7 @@ fn bits(format: u32) -> Option<(u32, bool)> {
 
 const BAD_FORMAT: i32 = 0xC00D_36B4_u32 as i32;
 
-/// Los bytes de una línea. Las de Windows acaban en múltiplo de cuatro.
+/// The bytes of a line. Those of Windows end on a multiple of four.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFGetStrideForBitmapInfoHeader(
     format: u32,
@@ -246,12 +247,12 @@ pub unsafe extern "system" fn MFGetStrideForBitmapInfoHeader(
     } else {
         line.next_multiple_of(4)
     } as i32;
-    // SAFETY: lo garantiza quien llama. Las de colores corrientes van de abajo arriba.
+    // SAFETY: the caller guarantees it. Those with ordinary colors go from bottom to top.
     unsafe { *target = if is_plain { -line } else { line } };
     S_OK
 }
 
-/// Lo que ocupa una imagen. El formato es un GUID que empieza por su número.
+/// What an image takes up. The format is a GUID that starts with its number.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFCalculateImageSize(
     format: *const u32,
@@ -259,7 +260,7 @@ pub unsafe extern "system" fn MFCalculateImageSize(
     height: u32,
     target: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some((bits, has_color)) = bits(*format) else {
             *target = 0;
@@ -278,7 +279,7 @@ pub unsafe extern "system" fn MFCalculateImageSize(
     S_OK
 }
 
-/// Copia una imagen línea a línea.
+/// Copies an image line by line.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MFCopyImage(
     target: *mut u8,
@@ -289,7 +290,7 @@ pub unsafe extern "system" fn MFCopyImage(
     lines: u32,
 ) -> i32 {
     for line in 0..lines as isize {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             ptr::copy_nonoverlapping(
                 source.offset(source_stride as isize * line),

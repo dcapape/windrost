@@ -1,9 +1,9 @@
-//! Los permisos y los identificadores (`SID`) escritos como texto, y `IsTextUnicode`.
+//! Permissions and identifiers (`SID`) written as text, and `IsTextUnicode`.
 //!
-//! El lenguaje de los permisos está en «Security Descriptor String Format», de la
-//! documentación de Microsoft. Se entiende todo menos las reglas que se refieren a un tipo
-//! de objeto (`OA`, `OD`…) o que llevan condiciones, que dan `ERROR_NOT_SUPPORTED`. En
-//! mi-os el resultado no se aplica a nada, pero los programas lo preparan igual.
+//! The permission language is in "Security Descriptor String Format", from Microsoft's
+//! documentation. Everything is understood except the rules that refer to an object type (`OA`,
+//! `OD`…) or that have conditions, which give `ERROR_NOT_SUPPORTED`. In mi-os the result is not
+//! applied to anything, but programs prepare it all the same.
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::security::{ConvertSidToStringSidW, IsValidSid};
@@ -19,7 +19,7 @@ const INVALID_DATATYPE: u32 = 1804;
 
 type Result<T> = core::result::Result<T, u32>;
 
-/// Deja una copia en un bloque que se suelta con `LocalFree`.
+/// Leaves a copy in a block that is freed with `LocalFree`.
 unsafe fn give(data: &[u8], target: *mut *mut u8) -> Bool {
     let block = LocalAlloc(0, data.len());
     if block.is_null() {
@@ -34,8 +34,8 @@ unsafe fn give(data: &[u8], target: *mut *mut u8) -> Bool {
 
 // --- Identificadores ---
 
-/// Los que tienen un nombre de dos letras: la autoridad y los números. Los de un dominio
-/// no están, porque aquí no hay ninguno; en Windows tampoco valen sin él.
+/// Those with a two-letter name: the authority and the numbers. Those of a domain are not here,
+/// because there is none; in Windows they are not valid without one either.
 const ALIASES: [(&str, u8, &[u32]); 52] = [
     ("AA", 5, &[32, 579]),
     ("AC", 15, &[2, 1]),
@@ -91,14 +91,14 @@ const ALIASES: [(&str, u8, &[u32]); 52] = [
     ("WR", 5, &[33]),
 ];
 
-/// Un número en decimal, en hexadecimal con `0x` o, si se pide, en octal con un cero.
+/// A number in decimal, in hexadecimal with `0x` or, if requested, in octal with a zero.
 fn number(text: &str, octal: bool) -> Option<u64> {
     let (digits, radix) = match text.strip_prefix("0x").or(text.strip_prefix("0X")) {
         Some(digits) => (digits, 16),
         None if octal && text.len() > 1 && text.starts_with('0') => (text, 8),
         None => (text, 10),
     };
-    // `from_str_radix` admitiría un signo.
+    // `from_str_radix` would accept a sign.
     let valid = !digits.is_empty() && digits.chars().all(|c| c.is_digit(radix));
     valid.then(|| u64::from_str_radix(digits, radix).unwrap_or(u64::MAX))
 }
@@ -172,7 +172,7 @@ pub unsafe extern "system" fn ConvertSidToStringSidA(sid: *const u8, target: *mu
 
 // --- Permisos ---
 
-/// Los permisos que se pueden nombrar con dos letras.
+/// The permissions that can be named with two letters.
 const RIGHTS: [(&str, u32); 29] = [
     ("GA", 0x1000_0000),
     ("GX", 0x2000_0000),
@@ -199,7 +199,7 @@ const RIGHTS: [(&str, u32); 29] = [
     ("KR", 0x2_0019),
     ("KW", 0x2_0006),
     ("KX", 0x2_0019),
-    // Los de las etiquetas de integridad.
+    // Those of the integrity labels.
     ("NW", 1),
     ("NR", 2),
     ("NX", 4),
@@ -216,7 +216,7 @@ const RULE_FLAGS: [(&str, u32); 7] = [
     ("FA", 0x80),
 ];
 
-/// Suma los valores de una lista de nombres de dos letras sin separación.
+/// Adds up the values of a list of two-letter names without separators.
 fn combine(text: &str, names: &[(&str, u32)]) -> Option<u32> {
     let letters = text.as_bytes().chunks(2);
     letters
@@ -228,7 +228,7 @@ fn combine(text: &str, names: &[(&str, u32)]) -> Option<u32> {
         .try_fold(0, |all, value| Some(all | value?))
 }
 
-/// Una regla, sin sus paréntesis: `tipo;opciones;permisos;objeto;objeto;a quién`.
+/// A rule, without its parentheses: `tipo;opciones;permisos;objeto;objeto;a quién`.
 fn parse_rule(text: &str) -> Result<Vec<u8>> {
     let fields: Vec<&str> = text.split(';').collect();
     let [kind, flags, rights, object, inherited, who] = fields[..] else {
@@ -264,8 +264,8 @@ fn parse_rule(text: &str) -> Result<Vec<u8>> {
     Ok(rule)
 }
 
-/// Una lista de reglas y sus opciones, como quedan en el campo de control. Sin lista
-/// quiere decir que todo está permitido.
+/// A list of rules and its options, as they end up in the control field. No list means that
+/// everything is allowed.
 struct List {
     control: u16,
     data: Option<Vec<u8>>,
@@ -319,13 +319,13 @@ fn parse_descriptor(text: &str) -> Result<Vec<u8>> {
     const HEADER: usize = 20;
     const SELF_RELATIVE: u16 = 0x8000;
     const LIST_PRESENT: u16 = 4;
-    // Las opciones de la lista de auditoría van un bit más arriba.
+    // The options of the audit list go one bit higher.
     const AUDIT_PRESENT: u16 = 0x10;
     let (mut owner, mut group, mut list, mut audit) = (None, None, None, None);
     let mut rest = text.trim_start();
     while !rest.is_empty() {
         let (part, value) = rest.split_once(':').ok_or(error::INVALID_PARAMETER)?;
-        // Llega hasta la letra que va delante de los dos puntos siguientes.
+        // Reaches up to the letter that precedes the next colon.
         let end = value
             .find(':')
             .map_or(value.len(), |at| at.saturating_sub(1));
@@ -409,9 +409,9 @@ pub unsafe extern "system" fn ConvertStringSecurityDescriptorToSecurityDescripto
     }
 }
 
-// --- Al revés: de datos a texto ---
+// --- The other way round: from data to text ---
 
-/// Con su nombre de dos letras, si tiene.
+/// With its two-letter name, if it has one.
 pub fn show_sid(sid: &[u8]) -> String {
     let own = |(_, authority, numbers): &&(&str, u8, &[u32])| {
         build_sid(*authority as u64, numbers) == sid
@@ -432,23 +432,23 @@ pub fn show_sid(sid: &[u8]) -> String {
     text
 }
 
-/// Las opciones de una lista, que están en el campo de control.
+/// The options of a list, which are in the control field.
 pub fn show_options(control: u16) -> String {
     let options = [("P", 0x1000), ("AR", 0x100), ("AI", 0x400)];
     let options = options.iter().filter(|(_, bit)| control & bit != 0);
     options.map(|(name, _)| *name).collect()
 }
 
-/// Los nombres que suman justo un valor.
+/// The names that add up to exactly a value.
 fn split(value: u32, names: &[(&str, u32)]) -> Option<String> {
     let used = names.iter().filter(|(_, bit)| value & bit != 0);
     let all = used.clone().fold(0, |all, (_, bit)| all | bit);
     (all == value).then(|| used.map(|(name, _)| *name).collect())
 }
 
-/// Una regla, con sus paréntesis.
+/// A rule, with its parentheses.
 pub fn show_rule(rule: &[u8]) -> Result<String> {
-    /// Los que son un solo permiso, los que son varios y los de las etiquetas.
+    /// Those that are a single permission, those that are several and those of the labels.
     const SINGLE: usize = 17;
     const SEVERAL: usize = 25;
     const LABEL: u8 = 0x11;
@@ -475,7 +475,7 @@ pub fn show_rule(rule: &[u8]) -> Result<String> {
     Ok(alloc::format!("({kind};{flags};{rights};;;{who})"))
 }
 
-// --- ¿Es UTF-16? ---
+// --- Is it UTF-16? ---
 
 const ASCII: u32 = 1;
 const STATISTICS: u32 = 2;
@@ -485,10 +485,10 @@ const REVERSE_SIGNATURE: u32 = 0x80;
 const ILLEGAL: u32 = 0x100;
 const ODD_LENGTH: u32 = 0x200;
 const NULL_BYTES: u32 = 0x1000;
-/// Lo que indica que no lo es, o que está al revés.
+/// What indicates that it is not, or that it is byte-swapped.
 const AGAINST: u32 = 0x0FF0;
 
-/// Lo que se ve en unos caracteres.
+/// What can be seen in some characters.
 fn examine(units: &[u16]) -> u32 {
     let mut found = 0;
     if units.iter().all(|&unit| (1..0x80).contains(&unit)) {
@@ -500,7 +500,7 @@ fn examine(units: &[u16]) -> u32 {
     {
         found |= CONTROLS;
     }
-    // En un texto, el byte alto cambia mucho menos que el bajo.
+    // In a text, the high byte changes much less than the low one.
     let change = |shift: u32| -> u32 {
         let bytes = units.iter().map(|unit| (unit >> shift) as u8);
         let pairs = bytes.clone().zip(bytes.skip(1));
@@ -512,11 +512,11 @@ fn examine(units: &[u16]) -> u32 {
     found
 }
 
-/// Supone si unos bytes son texto en UTF-16. Es una suposición también en Windows, con
-/// fallos conocidos. En `wanted` entra qué pruebas se quieren y salen las que cumple.
+/// Guesses whether some bytes are UTF-16 text. It is a guess in Windows too, with known failures.
+/// `wanted` comes in with the tests that are wanted and goes out with those that it passes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsTextUnicode(data: *const u8, size: i32, wanted: *mut u32) -> Bool {
-    /// Con el principio basta.
+    /// The beginning is enough.
     const LIMIT: usize = 512;
     let size = if data.is_null() {
         0
@@ -548,7 +548,7 @@ pub unsafe extern "system" fn IsTextUnicode(data: *const u8, size: i32, wanted: 
             seen => seen,
         };
     }
-    // El último es un fin de línea de un texto de un byte por carácter.
+    // The last one is a line ending of a text with one byte per character.
     if units
         .iter()
         .any(|unit| [0xFFFF, 0xFFFE, 0x0A0D].contains(unit))

@@ -1,5 +1,5 @@
-//! Recorre la API de `kernel32` y escribe lo que obtiene. El mismo ejecutable debe
-//! dar el mismo resultado en Windows y en mi-os: `cargo xtask test` lo comprueba.
+//! Goes through the `kernel32` API and writes what it gets. The same executable must give the same
+//! result on Windows and on mi-os: `cargo xtask test` checks it.
 
 #![no_std]
 #![no_main]
@@ -134,7 +134,7 @@ unsafe extern "system" {
     fn WriteFile(file: u64, data: *const u8, size: u32, written: *mut u32, overlapped: u64) -> i32;
 }
 
-/// Sin el atributo de no indexar, que en Windows se hereda de la carpeta.
+/// Without the not-indexed attribute, which on Windows is inherited from the folder.
 unsafe fn attributes_of(path: *const u16) -> u32 {
     match unsafe { GetFileAttributesW(path) } {
         u32::MAX => u32::MAX,
@@ -295,7 +295,7 @@ unsafe fn files() {
     }
 }
 
-/// Más grande que los trozos en los que copia el núcleo.
+/// Larger than the chunks in which the kernel copies.
 unsafe fn big_file() {
     static mut BLOCK: [u8; 100_000] = [0; 100_000];
     unsafe {
@@ -328,7 +328,7 @@ unsafe fn big_file() {
             GetFileTime(file, &mut created, &mut accessed, &mut written)
         );
         GetSystemTimeAsFileTime(&mut now);
-        // FAT guarda las fechas de dos en dos segundos.
+        // FAT stores dates in steps of two seconds.
         let recent = |time: i64| (now - time).abs() < 60 * 10_000_000;
         say!("recientes: {} {}", recent(created), recent(written));
         show!("cerrar", CloseHandle(file));
@@ -340,7 +340,7 @@ unsafe fn directories() {
     unsafe {
         say!("-- Carpetas");
         show!("crear", CreateDirectoryW(w("sub").ptr(), 0));
-        // En orden alfabético: NTFS los ordena, y FAT los deja como se crearon.
+        // In alphabetical order: NTFS sorts them, and FAT leaves them as they were created.
         let names = [
             "alfa.txt",
             "Beta larga con espacios.txt",
@@ -377,7 +377,7 @@ unsafe fn directories() {
                 continue;
             }
             loop {
-                // NTFS da un tamaño propio a las carpetas; en FAT es cero.
+                // NTFS gives folders a size of their own; in FAT it is zero.
                 let is_folder = data.attributes & 0x10 != 0;
                 let size = if is_folder { 0 } else { data.size[1] };
                 say!(
@@ -431,7 +431,7 @@ unsafe fn directories() {
     }
 }
 
-/// Crea un archivo con ese contenido.
+/// Creates a file with that content.
 unsafe fn create(path: &str, data: &[u8]) {
     unsafe {
         let file = open(path, GENERIC_WRITE, 0, CREATE_ALWAYS, 0);
@@ -559,7 +559,7 @@ unsafe fn moving() {
     }
 }
 
-/// Datos de un archivo sin abrirlo, por su nombre en una carpeta abierta.
+/// Data of a file without opening it, by its name in an open folder.
 unsafe fn by_name() {
     const STAT: u32 = 68;
     unsafe {
@@ -590,9 +590,9 @@ unsafe fn by_name() {
             let mut io = IoStatus::default();
             let mut data = [0; 9];
             let status = NtQueryInformationByName(&attributes, &mut io, &mut data, length, class);
-            // El tamaño, los atributos, los nombres que tiene y si hay número y fechas.
+            // The size, the attributes, the names it has and whether there are a number and dates.
             let known = data[..5].iter().all(|&value| value != 0);
-            // Como en `attributes_of`, sin contar si Windows indexa la carpeta.
+            // As in `attributes_of`, not counting whether Windows indexes the folder.
             let (attributes, links) = (data[7] as u32 & !0x2000, data[8] as u32);
             say!(
                 "{path}: {:#x} {} {attributes:#x} {links} {known}",
@@ -619,7 +619,7 @@ unsafe fn paths() {
             r"C:\a. .\b",
             r"C:\a\..",
             r"C:\a\...",
-            // Los dispositivos.
+            // The devices.
             "CONOUT$",
             "conin$ ",
             "NUL:",
@@ -733,7 +733,7 @@ unsafe fn heap_and_memory() {
         say!("nuevo a cero: {}", slice[100..].iter().all(|&b| b == 0));
         show!("tamaño", HeapSize(heap, 0, block));
         show!("liberar", HeapFree(heap, 0, block));
-        // Muchos bloques a la vez, sin que se pisen.
+        // Many blocks at once, without them overwriting each other.
         let mut blocks = [ptr::null_mut::<u8>(); 200];
         for round in 0..20_usize {
             for (i, slot) in blocks.iter_mut().enumerate() {
@@ -840,7 +840,7 @@ unsafe fn formats() {
         let none = ptr::null();
         let mut text = [0u16; 80];
         let to = text.as_mut_ptr();
-        // El día de la semana está mal a propósito.
+        // The day of the week is wrong on purpose.
         let date = [2024, 2, 1, 29, 0, 5, 9, 0];
         let night = [2024, 2, 1, 29, 23, 45, 6, 0];
         let long = w("dddd d 'de' MMMM, ddd dd MMM MM y yy yyyy 'l''a'");
@@ -923,7 +923,7 @@ unsafe fn times() {
         Sleep(60);
         QueryPerformanceCounter(&mut end);
         let ms = (end - start) * 1000 / frequency;
-        // Con el sistema cargado puede tardar bastante más, pero nunca menos.
+        // With the system under load it may take quite a bit longer, but never less.
         say!("dormir 60 ms: {}", (59..5000).contains(&ms));
         say!(
             "según los tics: {}",
@@ -947,7 +947,7 @@ fn recurse(depth: u64) -> u64 {
     }
 }
 
-/// Lo que va detrás del nombre del programa en la línea de órdenes.
+/// What follows the program's name on the command line.
 unsafe fn arguments<'a>() -> &'a [u16] {
     unsafe {
         let start = GetCommandLineW();
@@ -967,14 +967,14 @@ unsafe fn arguments<'a>() -> &'a [u16] {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> u32 {
-    // SAFETY: cada prueba pasa punteros válidos, salvo cuando busca un error.
+    // SAFETY: each test passes valid pointers, except when it seeks an error.
     unsafe {
-        // Que un fallo termine el proceso sin avisar a nadie.
+        // Makes a crash end the process without notifying anyone.
         SetErrorMode(3);
         let arguments = arguments();
         let is = |mode: &str| arguments.iter().copied().eq(mode.encode_utf16());
         match () {
-            _ if is("archivos") => {
+            _ if is("files") => {
                 files();
                 directories();
                 moving();
@@ -993,7 +993,7 @@ extern "system" fn inicio() -> u32 {
                     read(GetStdHandle(-10_i32 as u32), &mut data)
                 );
             }
-            _ if is("acceso") => {
+            _ if is("access") => {
                 say!("escribo en la dirección 16");
                 asm!("mov dword ptr [{}], 1", in(reg) 16_u64);
             }
@@ -1001,15 +1001,15 @@ extern "system" fn inicio() -> u32 {
                 say!("divido entre cero");
                 asm!("div {0:e}", in(reg) 0_u32, inout("eax") 1 => _, inout("edx") 0 => _);
             }
-            _ if is("pila") => {
+            _ if is("stack") => {
                 say!("agoto la pila");
                 say!("{}", recurse(0));
             }
-            _ if is("interrupcion") => {
+            _ if is("breakpoint") => {
                 say!("punto de interrupción");
                 asm!("int3");
             }
-            _ if is("instruccion") => {
+            _ if is("instruction") => {
                 say!("instrucción no válida");
                 asm!("ud2");
             }
@@ -1021,6 +1021,6 @@ extern "system" fn inicio() -> u32 {
             }
         }
     }
-    // Volver del punto de entrada también termina el proceso.
+    // Returning from the entry point also ends the process.
     33
 }

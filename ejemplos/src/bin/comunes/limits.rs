@@ -1,12 +1,12 @@
-//! Lo que un programa hace pocas veces, o hace mal: comparaciones sin sentido, cambiar el
-//! control mientras avisa, medidas que se salen.
+//! What a program does rarely, or does wrong: senseless comparisons, changing the control while it
+//! is notifying, sizes that go out of range.
 
 use crate::bars::{button, tb};
 use crate::lists::lvm;
 use crate::*;
 
 pub fn compare() {
-    // NM_CUSTOMDRAW depende de cuándo se dibuja.
+    // NM_CUSTOMDRAW depends on when it is drawn.
     quiet(&[-12]);
     let parent = parent();
     let shown = shown_parent();
@@ -18,14 +18,14 @@ pub fn compare() {
     pointers();
     images();
     quiet(&[]);
-    // SAFETY: son ventanas de aquí.
+    // SAFETY: they are windows from here.
     unsafe {
         DestroyWindow(shown);
         DestroyWindow(parent);
     }
 }
 
-/// Nunca dice que dos sean iguales, y no se pone de acuerdo consigo misma.
+/// It never says that two are equal, and does not agree with itself.
 unsafe extern "system" fn nonsense(one: u64, two: u64, _: u64) -> i32 {
     if (one ^ two).count_ones() % 2 == 0 {
         1
@@ -34,7 +34,7 @@ unsafe extern "system" fn nonsense(one: u64, two: u64, _: u64) -> i32 {
     }
 }
 
-/// Solo importa que sigan estando todos, no en qué orden.
+/// All that matters is that all of them are still there, not in what order.
 fn order(parent: Handle) {
     println!("orden sin sentido");
     const COUNT: i64 = 200;
@@ -50,7 +50,7 @@ fn order(parent: Handle) {
         .collect();
     names.sort_unstable();
     println!("  {}", names.into_iter().eq(0..COUNT));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(list.0) };
 }
 
@@ -80,11 +80,11 @@ fn columns(parent: Handle) {
         let done = list.with(SET_COLUMN, 1, &mut column);
         println!("  {mask:#x} {value}: {done} {:#x}", format());
     }
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(list.0) };
 }
 
-/// El cuadro de cambiar un nombre ya existe cuando se avisa.
+/// The box for changing a name already exists when the notification is sent.
 fn edits(parent: Handle) {
     const EDIT_LABELS: u32 = 0x200;
     for refuse in [false, true] {
@@ -98,14 +98,14 @@ fn edits(parent: Handle) {
         );
         lists::column(&list, 0, "A", 90, 0);
         lists::insert(&list, 0, "uno", 0);
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { SetFocus(list.0) };
         let window = list.0;
         ANSWER.set(Some(Box::new(move |code, _| {
             (code == -175).then(|| {
                 let edit = Control(window).send(lvm::EDIT_CONTROL, 0, 0) as u64;
                 println!("  existe {}", edit != 0);
-                // SAFETY: el texto es válido durante la llamada.
+                // SAFETY: the text is valid during the call.
                 unsafe { SetWindowTextW(edit, wide("del programa").as_ptr()) };
                 refuse as u64
             })
@@ -114,7 +114,7 @@ fn edits(parent: Handle) {
         println!("  {} «{}»", edit != 0, title(edit));
         println!("  {}", list.send(lvm::EDIT_CONTROL, 0, 0) != 0);
         ANSWER.set(None);
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { DestroyWindow(list.0) };
     }
 }
@@ -130,26 +130,26 @@ fn trees(parent: Handle) {
         parent,
         24,
     );
-    // SAFETY: son ventanas de aquí.
+    // SAFETY: they are windows from here.
     unsafe { SetFocus(other.0) };
     let first = trees::insert(&tree, 0, 0, "uno", 1);
     trees::insert(&tree, 0, 0, "dos", 2);
     const CARET: u64 = 9;
     let chosen = || trees::name(&tree, tree.send(trees::tvm::NEXT, CARET, 0) as u64);
     println!("  {}", chosen());
-    // SAFETY: lo mismo.
+    // SAFETY: the same.
     logged(|| unsafe { SetFocus(tree.0) });
     println!("  {}", chosen());
     tree.send(trees::tvm::DELETE, 0, first);
     println!("  {}", chosen());
-    // Un clic sin tener el teclado elige solo ese.
+    // A click without having the keyboard selects only that one.
     tree.send(trees::tvm::SELECT, CARET, 0);
     trees::insert(&tree, 0, 0, "tres", 3);
-    // SAFETY: lo mismo.
+    // SAFETY: the same.
     unsafe { SetFocus(other.0) };
     tree.click(45, 24, 0);
     println!("  {}", chosen());
-    // SAFETY: lo mismo.
+    // SAFETY: the same.
     unsafe {
         DestroyWindow(tree.0);
         DestroyWindow(other.0);
@@ -173,7 +173,7 @@ fn bars(parent: Handle) {
     let mut area = Rect::default();
     println!("  {}", bar.with(tb::RECT_OF, 20, &mut area));
     println!("  ancho {}", area.right - area.left);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(bar.0) };
 
     println!("quitar un botón mientras se quita otro");
@@ -192,7 +192,7 @@ fn bars(parent: Handle) {
     bar.send(tb::DELETE, 0, 0);
     ANSWER.set(None);
     println!("  quedan {}", bar.send(tb::COUNT, 0, 0));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(bar.0) };
 
     println!("marcas de un deslizador enorme");
@@ -202,7 +202,7 @@ fn bars(parent: Handle) {
     slider.send(0x414, 7, 0);
     println!("  {}", slider.send(0x410, 0, 0));
     println!("  {:?}", [0, 1, 141].map(|at| slider.send(0x403, at, 0)));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(slider.0) };
 }
 
@@ -235,7 +235,7 @@ fn pointers() {
         one
     }
     const END: i32 = i32::MAX;
-    // SAFETY: las listas se crean aquí.
+    // SAFETY: the lists are created here.
     unsafe {
         let filled = |items: &[u64]| {
             let list = DPA_Create(4);
@@ -244,7 +244,7 @@ fn pointers() {
             }
             list
         };
-        // Se lee así, con una macro.
+        // It is read like this, with a macro.
         let count = |list: Handle| *(list as *const i32);
         let all = |list| -> Vec<u64> {
             (0..count(list))
@@ -259,7 +259,7 @@ fn pointers() {
             DPA_Destroy(one);
             DPA_Destroy(two);
         }
-        // `DPA_FastDeleteLastPtr` solo baja la cuenta.
+        // `DPA_FastDeleteLastPtr` only lowers the count.
         let list = filled(&[1, 2, 3]);
         *(list as *mut i32) -= 1;
         DPA_InsertPtr(list, END, 9);
@@ -308,9 +308,9 @@ fn images() {
     }
     const NO_COLOR: u32 = u32::MAX;
     const TRANSPARENT: u32 = 1;
-    /// La superposición número 5, que nadie ha elegido.
+    /// Overlay number 5, which nobody has chosen.
     const OVERLAY: u32 = 5 << 8;
-    // SAFETY: todo se crea aquí, y los punteros son válidos.
+    // SAFETY: everything is created here, and the pointers are valid.
     unsafe {
         let list = images::sample(16, 2);
         let screen = GetDC(0);

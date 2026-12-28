@@ -1,5 +1,5 @@
-//! Lo que se sabe durante la instalación: las propiedades, dónde va cada carpeta y cada
-//! archivo, y qué partes del programa se instalan.
+//! What is known during the installation: the properties, where each folder and each file goes, and
+//! which parts of the program are installed.
 
 use crate::expression::{self, Scope};
 use crate::package::{Package, long_name};
@@ -10,9 +10,9 @@ use std::env;
 pub struct Component {
     pub folder: String,
     pub chosen: bool,
-    /// Vista del registro: la de 32 bits, o la de siempre.
+    /// Registry view: the 32-bit one, or the usual one.
     pub view: u32,
-    /// El archivo que lo representa, si es un archivo.
+    /// The file that represents it, if it is a file.
     pub key_file: String,
 }
 
@@ -23,7 +23,7 @@ struct Feature {
 
 struct Place {
     parent: String,
-    /// Su nombre en el disco y en el paquete. El segundo es para los archivos sueltos.
+    /// Its name on disk and in the package. The second is for loose files.
     target: String,
     source: String,
 }
@@ -32,14 +32,14 @@ struct Place {
 pub struct State {
     pub properties: BTreeMap<String, String>,
     pub components: HashMap<String, Component>,
-    /// Lo que hay que instalar.
+    /// What has to be installed.
     pub features: HashSet<String>,
-    /// La ruta de cada archivo.
+    /// The path of each file.
     pub files: HashMap<String, String>,
-    /// Las carpetas del paquete, acabadas en `\`.
+    /// The folders of the package, ending in `\`.
     pub sources: HashMap<String, String>,
     pub machine: bool,
-    /// Las propiedades que son carpetas calculadas aquí, y no puestas por nadie.
+    /// The properties that are folders computed here, and not set by anyone.
     computed: HashSet<String>,
 }
 
@@ -64,7 +64,7 @@ impl Scope for State {
         let chosen = match mark {
             '$' => self.components.get(name).map(|found| found.chosen),
             '&' => Some(self.features.contains(name)),
-            // Lo que hubiera antes ya se ha quitado.
+            // Whatever was there before has already been removed.
             _ => return ABSENT,
         };
         match chosen {
@@ -78,7 +78,7 @@ fn with_slash(path: &str) -> String {
     format!("{}\\", path.trim_end_matches(['\\', '/']))
 }
 
-/// Las carpetas de Windows, con el nombre que les dan los paquetes.
+/// The Windows folders, with the name packages give them.
 fn known_folders(machine: bool, redirected: bool) -> Vec<(&'static str, String)> {
     let profile = env::var("USERPROFILE").unwrap_or(r"C:\Users\Public".into());
     let (roaming, local) = (
@@ -94,7 +94,7 @@ fn known_folders(machine: bool, redirected: bool) -> Vec<(&'static str, String)>
     } else {
         &profile
     };
-    // Solo para un usuario, cada cosa tiene su sitio en su carpeta.
+    // For a single user, each thing has its place in their folder.
     let programs = |machine: &str, name: &str| match redirected {
         true => format!(r"{local}\Programs{name}"),
         false => machine.into(),
@@ -145,13 +145,13 @@ fn known_folders(machine: bool, redirected: bool) -> Vec<(&'static str, String)>
 }
 
 impl State {
-    /// Las propiedades del paquete, las de Windows y, por encima, las de quien lo instala.
+    /// The properties of the package, those of Windows and, on top, those of whoever installs it.
     pub fn new(package: &mut Package, given: &[(String, String)], level: &str) -> Result<Self> {
         let mut state = Self::default();
         let mut set = |name: &str, value: &str| {
             state.properties.insert(name.into(), value.into());
         };
-        // Lo que contesta Windows 10, que se queda en 8.1 para los paquetes.
+        // What Windows 10 answers, which stays at 8.1 for packages.
         for (name, value) in [
             ("VersionNT", "603"),
             ("VersionNT64", "603"),
@@ -215,7 +215,7 @@ impl State {
         let folders = known_folders(state.machine, redirected);
         for (name, path) in folders {
             let path = with_slash(&path);
-            // La línea de órdenes también puede cambiarlas.
+            // The command line can change them too.
             state.properties.entry(name.into()).or_insert(path);
         }
         Ok(state)
@@ -225,7 +225,7 @@ impl State {
         expression::text(self, text)
     }
 
-    /// Una que no se entiende no se cumple.
+    /// One that is not understood is not met.
     pub fn is(&self, condition: &str) -> bool {
         expression::condition(self, condition).unwrap_or(false)
     }
@@ -240,7 +240,7 @@ impl State {
             .is_some_and(|found| found.chosen)
     }
 
-    /// Decide qué se instala y dónde. Se repite si alguien cambia una carpeta.
+    /// Decides what is installed and where. It is repeated if someone changes a folder.
     pub fn resolve(&mut self, package: &mut Package) -> Result {
         self.resolve_folders(package)?;
         self.choose_features(package)?;
@@ -289,7 +289,7 @@ impl State {
         Ok(())
     }
 
-    /// Cambia una carpeta, y con ella las que tenga dentro.
+    /// Changes a folder, and with it the ones inside it.
     pub fn move_folder(&mut self, package: &mut Package, name: &str, path: &str) -> Result {
         self.properties.insert(name.into(), with_slash(path));
         self.computed.remove(name);
@@ -330,7 +330,7 @@ impl State {
         Ok(())
     }
 
-    /// Dónde está una carpeta en el disco y en el paquete.
+    /// Where a folder is on disk and in the package.
     fn locate(
         &self,
         name: &str,
@@ -376,7 +376,7 @@ impl State {
         };
         let (add, remove) = (self.get("ADDLOCAL"), self.get("REMOVE"));
         let picked = |name: &str, feature: &Feature| {
-            // Con nivel 0 no se puede instalar ni pidiéndola.
+            // With level 0 it cannot be installed even on request.
             let by_default = add.is_empty() && feature.level <= install_level;
             feature.level > 0 && (by_default || named(add, name)) && !named(remove, name)
         };
@@ -386,7 +386,7 @@ impl State {
                 chosen.insert(name.clone());
             }
         }
-        // Las que contienen a una elegida a mano también van, y una no va sin la que la tiene.
+        // Those that contain a manually chosen one go too, and one does not go without its parent.
         if !add.is_empty() {
             for name in chosen.clone() {
                 let mut at = features.get(&name);

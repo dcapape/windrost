@@ -1,25 +1,25 @@
-//! Las plantillas de los diálogos: cuánto miden, cómo se titulan y cómo se convierte la de
-//! un diálogo suelto en la de una página que va dentro de otro.
+//! Dialog templates: their size, their title and how that of a standalone dialog is converted into
+//! that of a page that goes inside another.
 
 use alloc::vec::Vec;
 
 const EXTENDED: u32 = 0xFFFF_0001;
 
-/// Va leyendo de dos en dos bytes.
+/// Reads two bytes at a time.
 struct Reader(*const u16, usize);
 
 impl Reader {
     unsafe fn next(&mut self) -> u16 {
-        // SAFETY: lo garantiza quien da la plantilla.
+        // SAFETY: whoever gives the template guarantees it.
         let unit = unsafe { self.0.add(self.1).read_unaligned() };
         self.1 += 1;
         unit
     }
 
-    /// Un texto acabado en nulo, o un número tras `0xFFFF`.
+    /// A text ending in a null, or a number after `0xFFFF`.
     unsafe fn text(&mut self) -> Vec<u16> {
         let mut text = Vec::new();
-        // SAFETY: lo garantiza quien da la plantilla.
+        // SAFETY: whoever gives the template guarantees it.
         unsafe {
             match self.next() {
                 0 => {}
@@ -40,7 +40,7 @@ impl Reader {
         text
     }
 
-    /// Cada control empieza en múltiplo de cuatro.
+    /// Each control starts at a multiple of four.
     fn align(&mut self) {
         self.1 = self.1.next_multiple_of(2);
     }
@@ -49,7 +49,7 @@ impl Reader {
 pub struct Template {
     data: Vec<u32>,
     pub title: Vec<u16>,
-    /// En las unidades de los diálogos.
+    /// In dialog units.
     pub width: i32,
     pub height: i32,
     is_extended: bool,
@@ -58,13 +58,13 @@ pub struct Template {
 impl Template {
     pub unsafe fn read(source: *const u16) -> Self {
         const HAS_FONT: u32 = 0x40;
-        // SAFETY: lo garantiza quien da la plantilla.
+        // SAFETY: whoever gives the template guarantees it.
         unsafe {
             let is_extended = source.cast::<u32>().read_unaligned() == EXTENDED;
             let word = |at: usize| source.add(at).read_unaligned();
             let style_at = if is_extended { 6 } else { 0 };
             let style = word(style_at) as u32 | (word(style_at + 1) as u32) << 16;
-            // Los controles, y luego el sitio y el tamaño.
+            // The controls, and then the position and the size.
             let count_at = if is_extended { 8 } else { 4 };
             let mut reader = Reader(source, count_at + 5);
             reader.text();
@@ -100,13 +100,13 @@ impl Template {
         }
     }
 
-    /// La misma, sin marco y para ir dentro de otra ventana.
+    /// The same one, without a frame and to go inside another window.
     pub fn into_page(mut self) -> Vec<u32> {
         const CHILD: u32 = 0x4000_0000;
         const CONTROL: u32 = 0x400;
         const CONTROL_PARENT: u32 = 0x1_0000;
-        /// Suelta, visible, minimizada, maximizada, apagada, con título, con menú, con
-        /// bordes y con botones.
+        /// Popup, visible, minimized, maximized, disabled, with a title, with a menu, with borders
+        /// and with buttons.
         const TAKEN: u32 = 0x8000_0000 | 0x3900_0000 | 0x00CF_0000 | 0x80;
         let (style, ex_style) = if self.is_extended { (3, 2) } else { (0, 1) };
         self.data[style] = self.data[style] & !TAKEN | CHILD | CONTROL;
@@ -115,7 +115,7 @@ impl Template {
     }
 }
 
-/// Una plantilla sin controles, con la letra de los diálogos.
+/// A template without controls, with the dialog font.
 pub fn empty(style: u32, title: &[u16]) -> Vec<u32> {
     const HAS_FONT: u32 = 0x40;
     let style = style | HAS_FONT;

@@ -1,4 +1,4 @@
-//! De `kernel32.dll`, `dbghelp.dll`, `sensapi.dll` y COM.
+//! From `kernel32.dll`, `dbghelp.dll`, `sensapi.dll` and COM.
 
 use crate::{clear_error, error, narrow, wide};
 use std::ffi::{CStr, c_char, c_void};
@@ -205,8 +205,8 @@ fn texts() {
     }
 }
 
-/// Los números de las claves de orden son cosa de cada sistema: solo cuenta que, al
-/// compararlas, den lo mismo que comparar los textos.
+/// The numbers in sort keys are specific to each system: all that counts is that comparing them
+/// gives the same as comparing the texts.
 fn keys(words: &[&str]) {
     const SORT_KEY: u32 = 0x400;
     const IGNORE_CASE: u32 = 1;
@@ -251,7 +251,7 @@ fn normalized() {
             clear_error();
             let (source, mut target) = (wide(text), [0u16; 80]);
             let place = target.as_mut_ptr();
-            // SAFETY: los punteros son válidos durante la llamada.
+            // SAFETY: the pointers are valid during the call.
             let size = unsafe { NormalizeString(form, source.as_ptr(), -1, place, 80) };
             let error = if size <= 0 { error() } else { 0 };
             let units = &target[..size.max(0) as usize];
@@ -261,12 +261,12 @@ fn normalized() {
     let broken = [0x61u16, 0x62, 0xD800, 0x63];
     let mut target = [0u16; 8];
     clear_error();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let size = unsafe { NormalizeString(1, broken.as_ptr(), 4, target.as_mut_ptr(), 8) };
     println!("NormalizeString de medio carácter: {size} {}", error());
 
     let (mut translated, mut native, mut length) = (9, 9, 0);
-    // SAFETY: los punteros son válidos durante cada llamada, y -1 es este proceso.
+    // SAFETY: the pointers are valid during each call, and -1 is this process.
     let (result, package) = unsafe {
         (
             IsWow64Process2(usize::MAX, &mut translated, &mut native),
@@ -351,7 +351,7 @@ fn national() {
         println!("número {kind:#x}: {size} {number}");
     }
 
-    // Jueves, 5 de marzo de 2026, a las 15:07:09.
+    // Thursday, March 5, 2026, at 15:07:09.
     let time = [2026u16, 3, 4, 5, 15, 7, 9, 0];
     let format = |date: bool, flags: u32, picture: Option<&str>, size: i32| {
         clear_error();
@@ -445,7 +445,7 @@ fn profile(folder: &Path) {
     }
 }
 
-/// Las veces que se ha hecho el trabajo.
+/// The number of times the work has been done.
 static DONE: AtomicU32 = AtomicU32::new(0);
 static LIBRARY: std::sync::OnceLock<Handle> = std::sync::OnceLock::new();
 
@@ -464,7 +464,7 @@ fn pool() {
     unsafe extern "system" fn add(_instance: Handle, context: Handle, _work: Handle) {
         DONE.fetch_add(context as u32, SeqCst);
     }
-    /// Solo acaba si hay otro hilo que haga el segundo.
+    /// It only finishes if there is another thread to do the second one.
     unsafe extern "system" fn meet(_instance: Handle, _context: Handle, _work: Handle) {
         DONE.fetch_add(1, SeqCst);
         wait_until(|| DONE.load(SeqCst) >= 302);
@@ -476,7 +476,7 @@ fn pool() {
     unsafe {
         let work = CreateThreadpoolWork(add, 3, 0);
         (0..100).for_each(|_| SubmitThreadpoolWork(work));
-        // Lo que ya se ha pedido se hace igual.
+        // What has already been requested is done anyway.
         CloseThreadpoolWork(work);
         let done = wait_until(|| DONE.load(SeqCst) == 300);
         println!("trabajos: {done} {}", DONE.load(SeqCst));
@@ -486,7 +486,7 @@ fn pool() {
         CloseThreadpoolWork(work);
         println!("a la vez: {}", wait_until(|| DONE.load(SeqCst) == 302));
 
-        // mi-os no quita las DLL de la memoria: solo se comprueba que el trabajo acaba.
+        // mi-os does not remove DLLs from memory: only that the work finishes is checked.
         LIBRARY
             .set(LoadLibraryW(wide("version.dll").as_ptr()))
             .unwrap();
@@ -507,7 +507,7 @@ fn restart() {
         } as u32;
         match result {
             0 => println!("reinicio: {size} {flags} {:?}", narrow(&target)),
-            // Lo que ocupa solo tiene sentido si falta sitio.
+            // The size it takes only makes sense if there is not enough room.
             0x8007_007A => println!("reinicio: {result:#x} {size}"),
             _ => println!("reinicio: {result:#x}"),
         }
@@ -527,7 +527,7 @@ fn restart() {
     }
 }
 
-/// Tabla de `IContextCallback`.
+/// Table of `IContextCallback`.
 #[repr(C)]
 struct ContextTable {
     query: usize,
@@ -573,7 +573,7 @@ fn context() {
     }
 }
 
-/// Un archivo en el sitio de otro.
+/// A file in the place of another.
 fn replaced(folder: &Path) {
     use std::fs;
     use std::os::windows::fs::MetadataExt;

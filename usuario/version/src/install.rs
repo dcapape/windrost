@@ -1,4 +1,5 @@
-//! `VerFindFile` y `VerInstallFile`: dónde poner un archivo, y ponerlo si no hay uno más nuevo.
+//! `VerFindFile` and `VerInstallFile`: where to put a file, and putting it there if there is no
+//! newer one.
 
 use crate::{file, to_wide, units};
 use alloc::string::String;
@@ -31,18 +32,18 @@ unsafe extern "system" {
     fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
 }
 
-/// El archivo no está donde se recomienda.
+/// The file is not where it is recommended.
 const CURRENT_IS_NOT_DESTINATION: u32 = 1;
 const FILE_IN_USE: u32 = 2;
 const BUFFER_TOO_SMALL: u32 = 4;
 
-/// Está ahí, pero se está usando.
+/// It is there, but it is being used.
 fn is_in_use(path: &str) -> bool {
     const READ_WRITE: u32 = 0xC000_0000;
     const OPEN_EXISTING: u32 = 3;
     const SHARING_VIOLATION: u32 = 32;
     let path = ended(path);
-    // SAFETY: el texto acaba en nulo, y el manejador es de aquí.
+    // SAFETY: the text ends in a null, and the handle is from here.
     unsafe {
         let handle = CreateFileW(path.as_ptr(), READ_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
         if handle == u64::MAX {
@@ -58,7 +59,7 @@ fn ended(text: &str) -> Vec<u16> {
 }
 
 fn exists(path: &str) -> bool {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { GetFileAttributesW(ended(path).as_ptr()) != u32::MAX }
 }
 
@@ -71,12 +72,12 @@ fn join(folder: &str, name: &str) -> String {
 
 fn folder(get: unsafe extern "system" fn(*mut u16, u32) -> u32) -> String {
     let mut text = [0; 260];
-    // SAFETY: el tamaño es el suyo.
+    // SAFETY: the size is its own.
     let length = unsafe { get(text.as_mut_ptr(), text.len() as u32) };
     String::from_utf16_lossy(&text[..(length as usize).min(text.len())])
 }
 
-/// Dónde está ahora y dónde debería ir.
+/// Where it is now and where it should go.
 fn find(flags: u32, name: &str, windows: &str, program: &str) -> (u32, String, String) {
     const IS_SHARED: u32 = 1;
     let system = folder(GetSystemDirectoryW);
@@ -108,7 +109,7 @@ fn find(flags: u32, name: &str, windows: &str, program: &str) -> (u32, String, S
 }
 
 unsafe fn give<T: Copy>(text: &[T], target: *mut T, size: *mut u32) -> bool {
-    // SAFETY: lo garantiza quien llama. El texto lleva su nulo.
+    // SAFETY: the caller guarantees it. The text carries its null.
     unsafe {
         if size.is_null() {
             return true;
@@ -121,7 +122,7 @@ unsafe fn give<T: Copy>(text: &[T], target: *mut T, size: *mut u32) -> bool {
     }
 }
 
-/// La versión fija de un archivo y su idioma.
+/// The fixed version of a file and its language.
 fn version(path: &str) -> Option<([u32; 2], u32, [u8; 4])> {
     let path = ended(path);
     let resource = file::version(&path[..path.len() - 1]).ok()?;
@@ -135,7 +136,7 @@ fn version(path: &str) -> Option<([u32; 2], u32, [u8; 4])> {
     let language = crate::find(&resource, &name);
     let language = language.and_then(|found| resource.get(found.at..found.at + 4));
     let language = language.and_then(|bytes| bytes.try_into().ok());
-    // La versión, la clase (de programa, de DLL…) y el idioma con su página de códigos.
+    // The version, the kind (program, DLL…) and the language with its code page.
     Some((
         [number(2)?, number(3)?],
         number(9)?,
@@ -188,7 +189,7 @@ fn install(
         }
     }
     let mut temporary = [0u16; 260];
-    // SAFETY: los textos acaban en nulo, y el sitio es de los 260 que hacen falta.
+    // SAFETY: the texts end in a null, and the space is the 260 that are needed.
     unsafe {
         let (folder, prefix) = (ended(to), ended("ver"));
         let made = GetTempFileNameW(folder.as_ptr(), prefix.as_ptr(), 0, temporary.as_mut_ptr());
@@ -210,7 +211,7 @@ fn install(
             DeleteFileW(temporary.as_ptr());
             return (result | error, String::new());
         }
-        // Quien ha llamado decide si lo pone de todas formas, con el nombre del temporal.
+        // The caller decides whether to put it there anyway, with the name of the temporary one.
         if result != 0 {
             return (result | TEMPORARY, name());
         }
@@ -229,7 +230,7 @@ fn install(
 unsafe fn text(text: *const u16) -> String {
     match text.is_null() {
         true => String::new(),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => String::from_utf16_lossy(unsafe { units(text) }),
     }
 }
@@ -237,7 +238,7 @@ unsafe fn text(text: *const u16) -> String {
 unsafe fn narrow_text(text: *const u8) -> String {
     match text.is_null() {
         true => String::new(),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => {
             let text = unsafe { to_wide(text) };
             String::from_utf16_lossy(&text[..text.len() - 1])
@@ -263,7 +264,7 @@ macro_rules! exports {
             destination: *mut $unit,
             destination_size: *mut u32,
         ) -> u32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let (name, windows, program) = ($read(name), $read(windows), $read(program));
                 let (mut result, now, best) = find(flags, &name, &windows, &program);
@@ -289,7 +290,7 @@ macro_rules! exports {
             temporary_size: *mut u32,
         ) -> u32 {
             const BUFFER_TOO_SMALL: u32 = 0x2_0000;
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let (source, destination) = ($read(source), $read(destination));
                 let (from, to, current) = ($read(from), $read(to), $read(current));

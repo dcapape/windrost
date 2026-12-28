@@ -1,4 +1,5 @@
-//! Lo que solo se prueba en mi-os. Si algo no es como debe, el programa termina con error.
+//! What is only tested on mi-os. If something is not as it should be, the program ends with an
+//! error.
 
 use crate::ventanas::{
     AppendMenuW, BarInfo, CreateBitmap, CreatePopupMenu, CreateWindowExW, DestroyMenu,
@@ -140,14 +141,14 @@ const CHANGE_CHAIN: u32 = 0x30D;
 const MOUSE: std::ops::RangeInclusive<u32> = 0x201..=0x20A;
 
 thread_local! {
-    /// La ventana, el mensaje y su primer dato.
+    /// The window, the message and its first parameter.
     static SEEN: RefCell<Vec<(Handle, u32, u64)>> = const { RefCell::new(Vec::new()) };
     static OLD: Cell<usize> = const { Cell::new(0) };
-    /// La ventana que sigue a cada una en la cadena del portapapeles.
+    /// The window that follows each one in the clipboard chain.
     static NEXT: RefCell<Vec<(Handle, Handle)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Hace lo que tiene que hacer una ventana de la cadena: pasar los avisos a la siguiente.
+/// Does what a window in the chain has to do: pass the messages on to the next one.
 unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64) -> i64 {
     if matches!(message, DRAW_CLIPBOARD | CHANGE_CHAIN) || MOUSE.contains(&message) {
         SEEN.with_borrow_mut(|seen| seen.push((window, message, w)));
@@ -215,12 +216,12 @@ fn clipboard() {
     messages();
     copy();
     assert_eq!(messages(), [(two, DRAW_CLIPBOARD), (one, DRAW_CLIPBOARD)]);
-    // Abrirlo sin cambiar nada no avisa.
+    // Opening it without changing anything does not notify.
     unsafe {
         OpenClipboard(0);
         CloseClipboard();
         assert_eq!(messages(), []);
-        // La primera se entera de que la otra se va, y ya no le pasa los avisos.
+        // The first one learns that the other is leaving, and no longer passes it the messages.
         assert_eq!(ChangeClipboardChain(one, 0), 0);
         assert_eq!(messages(), [(two, CHANGE_CHAIN)]);
         copy();
@@ -228,7 +229,7 @@ fn clipboard() {
         assert_eq!(ChangeClipboardChain(two, 0), 1);
         copy();
         assert_eq!(messages(), []);
-        // Una ventana que ya no está no puede seguir en la cadena.
+        // A window that no longer exists cannot remain in the chain.
         insert(one);
         DestroyWindow(one);
         assert_eq!(SetClipboardViewer(two), 0);
@@ -246,7 +247,7 @@ fn mouse() {
     const WHEEL: u32 = 0x800;
     const ABSOLUTE: u32 = 0x8000;
     const SHOW: i32 = 5;
-    /// Sin `SS_NOTIFY`, un rótulo deja pasar el ratón.
+    /// Without `SS_NOTIFY`, a label lets the mouse through.
     const NOTIFY: u32 = 0x100;
     let window = watched(OVERLAPPED | NOTIFY, 0);
     let place = || {
@@ -262,7 +263,8 @@ fn mouse() {
         assert!(area.right > 100 && area.bottom > 100);
         ClientToScreen(window, &mut point);
         let size = [GetSystemMetrics(0), GetSystemMetrics(1)];
-        // Un poco más, para que al repartir la pantalla en 65536 no se quede en el anterior.
+        // A little more, so that dividing the screen into 65536 does not leave it on the previous
+        // one.
         let [x, y] = [0, 1].map(|i| (point[i] * 65536 + size[i] - 1) / size[i]);
         mouse_event(MOVE | ABSOLUTE, x, y, 0, 0);
         assert_eq!(place(), point);
@@ -282,7 +284,7 @@ fn mouse() {
         ];
         assert_eq!(seen(), expected);
 
-        // La última que ha estado activa, entre las que dependen de una.
+        // The last one that has been active, among those that depend on one.
         const POPUP: u32 = 0x8000_0000;
         let popup = self::window(POPUP, window, 0);
         assert_eq!(GetLastActivePopup(window), window);
@@ -296,7 +298,7 @@ fn mouse() {
     println!("ratón fingido y última ventana activa: bien");
 }
 
-/// Una ventana con forma: solo recibe el ratón por donde se ve.
+/// A shaped window: it only receives the mouse where it is visible.
 fn shape() {
     const NO_BORDER: u32 = 0x8000_0000;
     const SIMPLE: i32 = 2;
@@ -325,7 +327,7 @@ fn shape() {
             (0, 0, 200, 100)
         );
 
-        // Por el hueco no se ve ni la ventana ni lo que tenga dentro.
+        // Neither the window nor what it has inside is visible through the hole.
         assert_ne!(SetWindowRgn(window, CreateRectRgn(50, 0, 60, 100), 1), 0);
         assert_eq!(
             [at(149, 150), at(150, 150), at(160, 150)],
@@ -340,7 +342,7 @@ fn shape() {
     println!("ventana con forma: bien");
 }
 
-/// El programa que lleva la ventana que manejará `another`.
+/// The program that owns the window `another` will drive.
 pub fn wait_with_window() -> ! {
     let window = window(OVERLAPPED, 0, 0);
     unsafe {
@@ -354,14 +356,14 @@ pub fn wait_with_window() -> ! {
     }
 }
 
-/// Minimiza, recupera y mueve la ventana de otro programa, como hace una barra de tareas.
+/// Minimizes, restores and moves another program's window, as a taskbar does.
 fn another() {
     const MINIMIZE: i32 = 6;
     const RESTORE: i32 = 9;
     const KEEP_ORDER: u32 = 4;
     const NO_ACTIVATE: u32 = 0x10;
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .arg("ventana")
+        .arg("window")
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -369,7 +371,7 @@ fn another() {
     let output = child.stdout.take().unwrap();
     BufReader::new(output).read_line(&mut line).unwrap();
     let window: Handle = line.trim().parse().unwrap();
-    // Las que no esperan tardan un poco.
+    // Those that do not wait take a little while.
     let soon = |done: &dyn Fn() -> bool| {
         (0..400).any(|_| {
             sleep(Duration::from_millis(5));
@@ -411,7 +413,7 @@ thread_local! {
 const GREEN: u32 = 0x00_C000;
 const BLUE: u32 = 0xC0_0000;
 
-/// Con el menú abierto, busca sus elementos y mira los colores de los dibujos.
+/// With the menu open, finds its items and looks at the colors of the images.
 unsafe extern "system" fn look(window: Handle, _message: u32, id: u64, _time: u32) {
     unsafe {
         KillTimer(window, id);
@@ -450,7 +452,7 @@ fn menu() {
     const SEPARATOR: u32 = 0x800;
     let window = window(OVERLAPPED, 0, 0);
     let bitmap = |color: u32| {
-        // En los mapas de bits, el rojo y el azul van al revés.
+        // In bitmaps, red and blue are swapped.
         let bits = [color.swap_bytes() >> 8; 100];
         unsafe { CreateBitmap(10, 10, 1, 32, bits.as_ptr().cast()) }
     };
@@ -474,9 +476,9 @@ fn menu() {
     println!("dibujos de los menús: bien");
 }
 
-/// Los atajos de `shlwapi` para el registro, que nunca se prueban en un Windows de verdad.
+/// The `shlwapi` shortcuts for the registry, which are never tested on a real Windows.
 fn registry() {
-    // Un archivo que Windows no tiene.
+    // A file that Windows does not have.
     if !std::fs::exists(r"C:\Windows\System32\zonas.txt").unwrap_or(false) {
         println!("atajos del registro: solo en mi-os");
         return;
@@ -517,7 +519,7 @@ fn registry() {
         };
         (error, kind, size, data[0])
     };
-    // La primera crea las dos claves.
+    // The first one creates both keys.
     assert_eq!(set(&inner, "n", TEXT, b"h\0\0\0"), 0);
     assert_eq!(set(&key, "d", NUMBER, &7u32.to_le_bytes()), 0);
     assert_eq!(get("d", 8), (0, NUMBER, 4, 7));
@@ -548,11 +550,11 @@ struct DrawItem {
     data: u64,
 }
 
-/// Lo que se pide dibujar: tres números y el sitio.
+/// What is requested to be drawn: three numbers and the position.
 type Drawn = (u32, u32, u32, [i32; 4]);
 
 thread_local! {
-    /// Clase de control, número, estado y sitio de lo que se ha pedido dibujar.
+    /// Control class, number, state and position of what has been requested to be drawn.
     static DRAWN: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
     static CLICKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
@@ -576,7 +578,7 @@ unsafe extern "system" fn painter(window: Handle, message: u32, w: u64, l: u64) 
     }
 }
 
-/// Se queda con los avisos de que se activa, sin que nadie más se entere.
+/// Keeps the activation messages, without anyone else learning of them.
 unsafe extern "system" fn deaf(window: Handle, message: u32, w: u64, l: u64) -> i64 {
     const ACTIVATE: u32 = 6;
     match message {
@@ -585,7 +587,7 @@ unsafe extern "system" fn deaf(window: Handle, message: u32, w: u64, l: u64) -> 
     }
 }
 
-/// El teclado va a la ventana activa, y no a la que pide no activarse.
+/// The keyboard goes to the active window, not to the one that asks not to be activated.
 fn keyboard() {
     const POPUP: u32 = 0x8000_0000;
     const NO_ACTIVATE: u32 = 0x0800_0000;
@@ -603,7 +605,7 @@ fn keyboard() {
         ShowWindow(quiet, SHOW);
         assert_eq!((GetActiveWindow(), GetFocus()), (second, second));
 
-        // AltGr es también Control, hasta que se suelta.
+        // AltGr is also Control, until it is released.
         const EXTENDED: u32 = 1;
         const UP: u32 = 2;
         for (flags, is_held) in [(EXTENDED, true), (EXTENDED | UP, false)] {
@@ -623,7 +625,7 @@ fn keyboard() {
     println!("teclado en la ventana activa: bien");
 }
 
-/// Un botón que dibuja el programa, y un texto con otro control detrás.
+/// A button drawn by the program, and a text with another control behind it.
 fn drawn_by_the_program() {
     const CHILD: u32 = 0x5000_0000;
     const OWNER_DRAWN: u32 = 0xB;
@@ -652,10 +654,10 @@ fn drawn_by_the_program() {
         SendMessageW(button, 0x202, 0, 0);
         assert!(CLICKS.take().contains(&77));
 
-        // El marco queda por encima y pinta de blanco; el cuadro de dentro se tiene que ver.
+        // The frame is on top and paints white; the box inside has to be visible.
         let frame = child("STATIC", 0, 100, 60, parent, 0);
         let edit = child("EDIT", 0, 110, 20, parent, 0);
-        // Las nuevas quedan debajo.
+        // The new ones go below.
         assert_eq!((GetWindow(button, 2), GetWindow(frame, 2)), (frame, edit));
         dispatch();
         let context = GetDC(frame);
@@ -663,7 +665,7 @@ fn drawn_by_the_program() {
         ReleaseDC(frame, context);
         assert_ne!(inside, outside, "el marco tapa lo que tiene detrás");
         DestroyWindow(edit);
-        // Al cambiar el texto se vuelve a pintar.
+        // Changing the text repaints it.
         SendMessageW(frame, SET_TEXT, 0, wide("").as_ptr() as u64);
         dispatch();
         let context = GetDC(frame);
@@ -674,7 +676,7 @@ fn drawn_by_the_program() {
     println!("dibujos del programa: bien");
 }
 
-/// En Windows hacen falta permisos especiales para crearlos.
+/// On Windows, special permissions are needed to create them.
 fn links(folder: &Path) {
     use std::fs;
     let (real, link) = (folder.join("real.txt"), folder.join("enlace.txt"));
@@ -703,13 +705,13 @@ fn links(folder: &Path) {
     );
     fs::remove_dir(&inside).unwrap();
 
-    // Al cambiarlo de nombre o borrarlo, el archivo sigue ahí.
+    // Renaming or deleting it leaves the file there.
     let other = folder.join("otro.txt");
     fs::rename(&link, &other).unwrap();
     fs::remove_file(&other).unwrap();
     assert!(real.exists() && !other.exists());
 
-    // Relativo, y a un programa.
+    // Relative, and to a program.
     symlink_file("real.txt", &link).unwrap();
     assert_eq!(fs::read_link(&link).unwrap(), Path::new("real.txt"));
     assert_eq!(

@@ -1,4 +1,4 @@
-//! Enlaces simbólicos a archivos y a carpetas. Los sigue el núcleo; aquí se crean y se leen.
+//! Symbolic links to files and folders. The kernel follows them; here they are created and read.
 
 use crate::file::{Request, open};
 use crate::native::*;
@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use comun::nt::{IoStatus, Status, UnicodeString, file, link};
 use core::ptr;
 
-/// La clase de punto de reanálisis que es algo con estos atributos.
+/// The kind of reparse point that something with these attributes is.
 pub fn tag(attributes: u32) -> u32 {
     match attributes & file::ATTRIBUTE_REPARSE_POINT {
         0 => 0,
@@ -16,7 +16,7 @@ pub fn tag(attributes: u32) -> u32 {
     }
 }
 
-/// `path` como la entiende el núcleo.
+/// `path` as the kernel understands it.
 fn to_nt(path: &[u16]) -> Result<Vec<u16>, Status> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut name = UnicodeString {
@@ -24,7 +24,7 @@ fn to_nt(path: &[u16]) -> Result<Vec<u16>, Status> {
         maximum_length: 0,
         buffer: ptr::null_mut(),
     };
-    // SAFETY: la ruta acaba en nulo, y el resultado se copia antes de liberarlo.
+    // SAFETY: the path ends in a null, and the result is copied before freeing it.
     unsafe {
         if RtlDosPathNameToNtPathName_U(path.as_ptr(), &mut name, ptr::null_mut(), 0) == 0 {
             return Err(Status::OBJECT_PATH_NOT_FOUND);
@@ -35,10 +35,10 @@ fn to_nt(path: &[u16]) -> Result<Vec<u16>, Status> {
     }
 }
 
-/// Lo que guarda un enlace a `shown`.
+/// What a link to `shown` stores.
 fn contents(shown: &[u16]) -> Result<Vec<u8>, Status> {
     let is = |at: usize, c: u8| shown.get(at) == Some(&(c as u16));
-    // Una ruta que empieza por una sola barra depende de la unidad en la que esté.
+    // A path that starts with a single backslash depends on the drive it is on.
     let absolute = is(1, b':') || is(0, b'\\') && is(1, b'\\');
     let target = if absolute {
         to_nt(shown)?
@@ -68,7 +68,7 @@ fn contents(shown: &[u16]) -> Result<Vec<u8>, Status> {
 
 fn control(handle: u64, order: u32, input: &[u8]) -> Result<(), Status> {
     let (mut io, size) = (IoStatus::default(), input.len() as u32);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         let data = input.as_ptr();
         NtFsControlFile(
@@ -103,7 +103,7 @@ unsafe fn create(path: *const u16, target: &[u16], to_folder: bool) -> Result<()
     };
     let (handle, _) = unsafe { open(path, &request) }?;
     control(handle.0, link::SET, &contents).inspect_err(|_| {
-        // No se deja algo vacío en su lugar.
+        // Nothing empty is left in its place.
         let _ = crate::file::set(handle.0, file::DISPOSITION_INFORMATION, 1_u8);
     })
 }
@@ -136,7 +136,7 @@ pub unsafe extern "system" fn CreateSymbolicLinkA(
     }
 }
 
-/// De las órdenes para el disco, solo están las de leer y poner enlaces.
+/// Of the commands for the disk, only those for reading and setting links are here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeviceIoControl(
     handle: u64,
@@ -152,7 +152,7 @@ pub unsafe extern "system" fn DeviceIoControl(
         return fail(error::NOT_SUPPORTED);
     }
     let mut io = IoStatus::default();
-    // SAFETY: los punteros son de quien llama, y el núcleo los comprueba.
+    // SAFETY: the pointers belong to the caller, and the kernel checks them.
     let status = unsafe {
         NtFsControlFile(
             handle,

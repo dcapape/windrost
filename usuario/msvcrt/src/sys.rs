@@ -1,4 +1,4 @@
-//! Lo que se usa de `kernel32`.
+//! What is used from `kernel32`.
 
 use crate::strings::{Unit, slice};
 use alloc::vec::Vec;
@@ -12,7 +12,7 @@ pub const INFINITE: u32 = u32::MAX;
 pub const GENERIC_READ: u32 = 0x8000_0000;
 pub const GENERIC_WRITE: u32 = 0x4000_0000;
 
-/// `CRITICAL_SECTION`; por dentro es cosa de `ntdll`.
+/// `CRITICAL_SECTION`; its internals are up to `ntdll`.
 #[repr(C, align(8))]
 pub struct CriticalSection(pub [u8; 40]);
 
@@ -194,14 +194,14 @@ unsafe extern "system" {
     -> i32;
 }
 
-/// Texto de Windows (rutas, entorno, órdenes) a partir de uno de bytes.
+/// Windows text (paths, environment, commands) from a byte text.
 pub fn widen(text: &[u8]) -> Vec<u16> {
     let size = text.len() as i32;
     if size == 0 {
         return Vec::new();
     }
     let mut result = alloc::vec![0; text.len()];
-    // SAFETY: cada byte da como mucho una unidad.
+    // SAFETY: each byte gives at most one unit.
     let count =
         unsafe { MultiByteToWideChar(CP_ACP, 0, text.as_ptr(), size, result.as_mut_ptr(), size) };
     result.truncate(count.max(0) as usize);
@@ -214,7 +214,7 @@ pub fn narrow(text: &[u16]) -> Vec<u8> {
     }
     let mut result = alloc::vec![0; text.len() * 3];
     let (size, room) = (text.len() as i32, result.len() as i32);
-    // SAFETY: cada unidad da como mucho tres bytes.
+    // SAFETY: each unit gives at most three bytes.
     let count = unsafe {
         WideCharToMultiByte(
             CP_ACP,
@@ -231,7 +231,7 @@ pub fn narrow(text: &[u16]) -> Vec<u8> {
     result
 }
 
-/// Unidad de texto que se sabe convertir a la de Windows y al revés.
+/// Text unit that can be converted to the Windows one and back.
 pub trait Text: Unit {
     fn to_wide(text: &[Self]) -> Vec<u16>;
     fn from_wide(text: &[u16]) -> Vec<Self>;
@@ -257,14 +257,14 @@ impl Text for u16 {
     }
 }
 
-/// Texto de Windows con el nulo final.
+/// Windows text with the final null.
 pub unsafe fn path<T: Text>(text: *const T) -> Vec<u16> {
     let mut result = T::to_wide(unsafe { slice(text) });
     result.push(0);
     result
 }
 
-/// Llama a una función de Windows que escribe un texto y devuelve su tamaño.
+/// Calls a Windows function that writes a text and returns its size.
 pub fn read_text(mut call: impl FnMut(u32, *mut u16) -> u32) -> Vec<u16> {
     let mut buffer = alloc::vec![0; 260];
     loop {

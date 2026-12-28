@@ -16,13 +16,13 @@ impl Write for Output {
     }
 }
 
-/// Lo que se usa, en el orden en que se numera.
+/// What is used, in the order in which it is numbered.
 struct Tables {
     fonts: Vec<(u16, u8, u8)>,
     colors: Vec<u32>,
 }
 
-/// En qué parte de un enlace se está escribiendo.
+/// Which part of a link is being written.
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
     None,
@@ -30,7 +30,7 @@ enum Field {
     Result,
 }
 
-/// Escribe el texto entre dos sitios.
+/// Writes the text between two positions.
 pub fn write(rich: &Rich, from: usize, to: usize) -> Vec<u8> {
     let document = &rich.document;
     let mut tables = Tables {
@@ -52,7 +52,7 @@ pub fn write(rich: &Rich, from: usize, to: usize) -> Vec<u8> {
         tables.font(&rich.normal);
     }
     let mut output = Output(Vec::new());
-    // Escribir en memoria no falla.
+    // Writing to memory does not fail.
     let _ = output.all(rich, &tables, from, to);
     output.0
 }
@@ -67,7 +67,7 @@ impl Tables {
         })
     }
 
-    /// Los colores empiezan por el 1: el cero es el de la ventana.
+    /// Colors start at 1: zero is that of the window.
     fn color(&self, color: u32) -> usize {
         let at = self.colors.iter().position(|&other| other == color);
         at.map_or(0, |at| at + 1)
@@ -117,8 +117,8 @@ impl Output {
             let end = document.paragraph_end(index).min(to);
             let format = document.paragraph(index);
             if format.numbering != number::NONE && document.starts_paragraph(place) {
-                // Para quien no entienda de listas. De aquí saca Windows cómo se escriben los
-                // números.
+                // For whoever does not understand lists. This is where Windows gets how the numbers
+                // are written.
                 write!(self, "{{\\pntext\\f0 ")?;
                 self.text(&number_text(document, index))?;
                 write!(self, "\\tab}}")?;
@@ -213,7 +213,7 @@ impl Output {
             let is_fixed = letter.has(effect::FIXED_LINK);
             let next = match (is_fixed, letter.has(effect::HIDDEN), field) {
                 (true, true, _) => Field::Instruction,
-                // Lo que se ve de un enlace a medias se queda en texto corriente.
+                // The visible part of a partial link is left as ordinary text.
                 (true, false, Field::Instruction | Field::Result) => Field::Result,
                 _ => Field::None,
             };
@@ -230,7 +230,7 @@ impl Output {
             }
             field = next;
             let text = &document.text()[from..to];
-            // El final del párrafo lo escribe quien llama.
+            // The end of the paragraph is written by the caller.
             let text = text.strip_suffix(&[END]).unwrap_or(text);
             if field == Field::Instruction {
                 self.text(text)?;
@@ -327,7 +327,7 @@ impl Output {
                 0x5C | 0x7B | 0x7D => write!(self, "\\{}", unit as u8 as char)?,
                 0x20..0x7F => self.0.push(unit as u8),
                 0..0x20 => {}
-                // Con un signo para quien no sepa leerlos.
+                // With a sign for whoever cannot read them.
                 _ => write!(self, "\\u{}?", unit as i16)?,
             }
         }

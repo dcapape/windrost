@@ -1,23 +1,23 @@
-//! Funciones matemáticas, con la unidad x87: trabaja con 64 bits de precisión, 11
-//! más que un `f64`, así que al redondear el resultado casi siempre es el exacto.
+//! Mathematical functions, with the x87 unit: it works with 64 bits of precision, 11 more than an
+//! `f64`, so after rounding the result is almost always the exact one.
 
 use crate::errno::{self, EDOM, ERANGE};
 use core::arch::asm;
 use core::arch::x86_64::{_mm_cvtsd_f64, _mm_set_sd, _mm_sqrt_sd};
 
-/// Número de 80 bits.
+/// 80-bit number.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 struct Wide([u8; 16]);
 
-/// Mientras existe, la x87 usa toda su precisión; Windows la deja en 53 bits.
+/// While it exists, the x87 uses its full precision; Windows leaves it at 53 bits.
 struct Precision(u16);
 
 impl Precision {
     fn full() -> Self {
         let mut old = 0_u16;
         let full = 0x37F_u16;
-        // SAFETY: cambia el modo de la x87 hasta que se suelta el valor.
+        // SAFETY: it changes the x87 mode until the value is released.
         unsafe {
             asm!("fnstcw [{}]", "fldcw [{}]", in(reg) &mut old, in(reg) &full, options(nostack));
         }
@@ -27,16 +27,16 @@ impl Precision {
 
 impl Drop for Precision {
     fn drop(&mut self) {
-        // SAFETY: restaura el modo anterior; las marcas pendientes no importan.
+        // SAFETY: it restores the previous mode; the pending flags do not matter.
         unsafe { asm!("fnclex", "fldcw [{}]", in(reg) &self.0, options(nostack)) };
     }
 }
 
-/// Operación con uno o dos números en la pila de la x87.
+/// Operation with one or two numbers on the x87 stack.
 macro_rules! x87 {
     ($a:expr, $($code:literal),+) => {{
         let mut result = Wide([0; 16]);
-        // SAFETY: deja la pila de la x87 como estaba y solo escribe el resultado.
+        // SAFETY: it leaves the x87 stack as it was and only writes the result.
         unsafe {
             asm!("fld tbyte ptr [{a}]", $($code,)+ "fstp tbyte ptr [{r}]",
                 a = in(reg) &$a, r = in(reg) &mut result, out("ax") _,
@@ -47,7 +47,7 @@ macro_rules! x87 {
     }};
     ($a:expr; $b:expr, $($code:literal),+) => {{
         let mut result = Wide([0; 16]);
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             asm!("fld tbyte ptr [{a}]", "fld tbyte ptr [{b}]", $($code,)+
                 "fstp tbyte ptr [{r}]",
@@ -62,7 +62,7 @@ macro_rules! x87 {
 impl Wide {
     fn new(value: f64) -> Self {
         let mut result = Self([0; 16]);
-        // SAFETY: solo lee `value` y escribe el resultado.
+        // SAFETY: it only reads `value` and writes the result.
         unsafe {
             asm!("fld qword ptr [{}]", "fstp tbyte ptr [{}]", in(reg) &value,
                 in(reg) &mut result, out("st(0)") _, options(nostack))
@@ -72,7 +72,7 @@ impl Wide {
 
     fn from_integer(value: i64) -> Self {
         let mut result = Self([0; 16]);
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             asm!("fild qword ptr [{}]", "fstp tbyte ptr [{}]", in(reg) &value,
                 in(reg) &mut result, out("st(0)") _, options(nostack))
@@ -82,7 +82,7 @@ impl Wide {
 
     fn get(self) -> f64 {
         let mut result = 0.0;
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             asm!("fld tbyte ptr [{}]", "fstp qword ptr [{}]", in(reg) &self,
                 in(reg) &mut result, out("st(0)") _, options(nostack))
@@ -118,12 +118,12 @@ impl Wide {
         x87!(self, "frndint")
     }
 
-    /// `self · 2^power`, con `power` entero.
+    /// `self · 2^power`, with an integer `power`.
     fn scale(self, power: Self) -> Self {
         x87!(power; self, "fscale", "fstp st(1)")
     }
 
-    /// `2^self - 1`, para valores entre -1 y 1.
+    /// `2^self - 1`, for values between -1 and 1.
     fn exp2_m1(self) -> Self {
         x87!(self, "f2xm1")
     }
@@ -132,7 +132,7 @@ impl Wide {
         x87!(Self([0; 16]), "fstp st(0)", "fldl2e")
     }
 
-    /// Logaritmo en la base cuyo `log(2)` es `factor`.
+    /// Logarithm in the base whose `log(2)` is `factor`.
     fn log(self, factor: Self) -> Self {
         x87!(factor; self, "fyl2x")
     }
@@ -145,19 +145,19 @@ impl Wide {
         x87!(Self([0; 16]), "fstp st(0)", "fldlg2")
     }
 
-    /// Ángulo de (`x`, `self`).
+    /// Angle of (`x`, `self`).
     fn atan2(self, x: Self) -> Self {
         x87!(self; x, "fpatan")
     }
 
-    /// `e^self - 1` con toda su precisión, para valores pequeños.
+    /// `e^self - 1` with full precision, for small values.
     fn small_exp_m1(self) -> Self {
         self.mul(Self::log2_e()).exp2_m1()
     }
 
-    /// `e^self`, sin desbordarse: el exponente de la x87 da para mucho más.
+    /// `e^self`, without overflowing: the x87 exponent allows for much more.
     fn exp(self) -> Self {
-        // El producto por la primera parte de ln 2 es exacto.
+        // The product with the first part of ln 2 is exact.
         const LN2_HIGH: f64 = f64::from_bits(0x3FE6_2E42_FEE0_0000);
         const LN2_LOW: f64 = 1.908_214_929_270_587_7e-10;
         let count = self.mul(Self::log2_e()).round();
@@ -193,7 +193,7 @@ impl Wide {
     }
 }
 
-/// Valor que da la CPU cuando una operación no tiene sentido.
+/// Value the CPU gives when an operation makes no sense.
 const INDEFINITE: f64 = f64::from_bits(0xFFF8_0000_0000_0000);
 
 fn domain() -> f64 {
@@ -201,7 +201,7 @@ fn domain() -> f64 {
     INDEFINITE
 }
 
-/// Anota si un resultado finito no cabe.
+/// Records whether a finite result does not fit.
 fn ranged(result: f64) -> f64 {
     if result.is_infinite() {
         errno::set(ERANGE);
@@ -209,10 +209,10 @@ fn ranged(result: f64) -> f64 {
     result
 }
 
-/// `mantissa · 2^exponent`, con un solo redondeo.
+/// `mantissa · 2^exponent`, with a single rounding.
 pub fn scale(mantissa: u64, exponent: i32) -> f64 {
     let _precision = Precision::full();
-    // Los 63 bits altos, con el último marcando si faltaba algo.
+    // The high 63 bits, with the last one marking whether anything was missing.
     let (mantissa, exponent) = if mantissa >> 63 != 0 {
         (mantissa >> 1 | mantissa & 1, exponent + 1)
     } else {
@@ -222,9 +222,9 @@ pub fn scale(mantissa: u64, exponent: i32) -> f64 {
     Wide::from_integer(mantissa as i64).scale(power).get()
 }
 
-// --- Trigonometría ---
+// --- Trigonometry ---
 
-/// Los primeros bits de 2/π.
+/// The first bits of 2/π.
 static TWO_OVER_PI: [u64; 20] = [
     0xA2F9_836E_4E44_1529,
     0xFC27_57D1_F534_DDC0,
@@ -248,7 +248,7 @@ static TWO_OVER_PI: [u64; 20] = [
     0xF0CF_BC20_9AF4_361D,
 ];
 
-/// Lleva un ángulo a [-π/4, π/4]. Devuelve también en qué cuarto estaba.
+/// Brings an angle to [-π/4, π/4]. Also returns which quarter it was in.
 fn reduce(x: f64) -> (Wide, u32) {
     if x.abs() <= core::f64::consts::FRAC_PI_4 {
         return (Wide::new(x), 0);
@@ -256,8 +256,8 @@ fn reduce(x: f64) -> (Wide, u32) {
     let bits = x.to_bits();
     let exponent = (bits >> 52 & 0x7FF) as i32 - 1075;
     let mantissa = (bits & ((1 << 52) - 1) | 1 << 52) as u128;
-    // De 2/π solo cuentan los bits que, por la mantisa, no dan múltiplos de 4.
-    // Se toman 256 a partir del primero de ellos.
+    // Of 2/π, only the bits that, because of the mantissa, do not give multiples of 4 count. 256
+    // are taken starting from the first of them.
     let start = exponent - 2;
     let word = |index: i32| {
         let index = usize::try_from(index).ok();
@@ -274,7 +274,7 @@ fn reduce(x: f64) -> (Wide, u32) {
         product[i] = partial as u64;
         carry = partial >> 64;
     }
-    // Los dos bits altos son la parte entera, módulo 4.
+    // The two high bits are the integer part, modulo 4.
     let mut quadrant = (product[0] >> 62) as u32;
     let high = (product[0] as u128) << 64 | product[1] as u128;
     let mut fraction = high << 2 | (product[2] >> 62) as u128;
@@ -401,7 +401,7 @@ pub extern "C" fn acos(x: f64) -> f64 {
     complement(wide).atan2(wide).get()
 }
 
-// --- Exponenciales y logaritmos ---
+// --- Exponentials and logarithms ---
 
 #[unsafe(no_mangle)]
 pub extern "C" fn exp(x: f64) -> f64 {
@@ -442,7 +442,7 @@ pub extern "C" fn expm1(x: f64) -> f64 {
     }
 }
 
-/// Logaritmo de `x + offset`, tras apartar los casos especiales.
+/// Logarithm of `x + offset`, after setting the special cases aside.
 fn logarithm(x: f64, offset: f64, compute: impl FnOnce(Wide) -> Wide) -> f64 {
     let value = x + offset;
     if x.is_nan() || x == f64::INFINITY {
@@ -540,7 +540,7 @@ pub extern "C" fn sqrt(x: f64) -> f64 {
     if x < 0.0 {
         return domain();
     }
-    // SAFETY: SSE2 está en todas las CPU de 64 bits.
+    // SAFETY: SSE2 is in all 64-bit CPUs.
     unsafe {
         let value = _mm_set_sd(x);
         _mm_cvtsd_f64(_mm_sqrt_sd(value, value))
@@ -556,7 +556,7 @@ pub extern "C" fn cbrt(x: f64) -> f64 {
     let third = Wide::new(1.0).div(Wide::new(3.0));
     let size = Wide::new(x.abs());
     let root = size.log(Wide::new(1.0)).mul(third).exp2();
-    // Un paso de Newton para dejarlo exacto.
+    // A Newton step to make it exact.
     let error = root.sub(size.div(root.mul(root))).mul(third);
     copysign(root.sub(error).get(), x)
 }
@@ -581,7 +581,7 @@ pub extern "C" fn _hypot(x: f64, y: f64) -> f64 {
     hypot(x, y)
 }
 
-// --- Hiperbólicas ---
+// --- Hyperbolics ---
 
 #[unsafe(no_mangle)]
 pub extern "C" fn sinh(x: f64) -> f64 {
@@ -592,7 +592,7 @@ pub extern "C" fn sinh(x: f64) -> f64 {
         return ranged(copysign(f64::INFINITY, x));
     }
     let _precision = Precision::full();
-    // (t + t/(t+1)) / 2, con t = e^|x| - 1, no pierde cifras cerca de cero.
+    // (t + t/(t+1)) / 2, with t = e^|x| - 1, does not lose digits near zero.
     let t = Wide::new(x.abs()).exp_m1();
     let sum = t.add(t.div(t.add(Wide::new(1.0))));
     ranged(copysign(sum.mul(Wide::new(0.5)).get(), x))
@@ -667,9 +667,9 @@ pub extern "C" fn atanh(x: f64) -> f64 {
     copysign(ratio.ln_1p().mul(Wide::new(0.5)).get(), x)
 }
 
-// --- Redondeo y restos ---
+// --- Rounding and remainders ---
 
-/// Por encima de aquí no hay decimales.
+/// Above this there are no decimals.
 const ALL_INTEGERS: f64 = 4_503_599_627_370_496.0;
 
 #[unsafe(no_mangle)]
@@ -707,7 +707,7 @@ pub extern "C" fn round(x: f64) -> f64 {
     }
 }
 
-/// Al par más cercano, que es el modo normal de la CPU.
+/// To the nearest even, which is the normal mode of the CPU.
 #[unsafe(no_mangle)]
 pub extern "C" fn rint(x: f64) -> f64 {
     if x.abs() >= ALL_INTEGERS || x.is_nan() {
@@ -784,7 +784,7 @@ pub unsafe extern "C" fn frexp(x: f64, exponent: *mut i32) -> f64 {
     mantissa
 }
 
-/// Mantisa en [0.5, 1) y exponente.
+/// Mantissa in [0.5, 1) and exponent.
 fn split(x: f64) -> (f64, i32) {
     if x == 0.0 || !x.is_finite() {
         return (x, 0);
@@ -897,7 +897,7 @@ pub extern "C" fn nextafter(x: f64, to: f64) -> f64 {
     if x == 0.0 {
         return copysign(f64::from_bits(1), to);
     }
-    // El siguiente número es el siguiente patrón de bits.
+    // The next number is the next bit pattern.
     let away = (to > x) == (x > 0.0);
     f64::from_bits(if away {
         x.to_bits() + 1
@@ -939,7 +939,7 @@ pub extern "C" fn _fpclass(x: f64) -> i32 {
     }
 }
 
-/// Clases de `math.h`: normal -1, subnormal -2, cero 0, infinito 1 y NaN 2.
+/// Classes of `math.h`: normal -1, subnormal -2, zero 0, infinity 1 and NaN 2.
 #[unsafe(no_mangle)]
 pub extern "C" fn _dclass(x: f64) -> i16 {
     use core::num::FpCategory::*;
@@ -974,7 +974,7 @@ pub extern "C" fn _fdsign(x: f32) -> i32 {
     (x.is_sign_negative() as i32) << 15
 }
 
-/// Versiones para `f32`.
+/// Versions for `f32`.
 macro_rules! single {
     ($($name:ident = $base:ident($($arg:ident),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -1037,7 +1037,7 @@ pub unsafe extern "C" fn frexpf(x: f32, exponent: *mut i32) -> f32 {
     unsafe { frexp(x as f64, exponent) as f32 }
 }
 
-/// La función error, sumando su serie: todos los términos son positivos.
+/// The error function, by summing its series: all terms are positive.
 fn error_series(x: f64) -> f64 {
     let (mut term, mut sum, mut n) = (x, x, 1.0);
     while term > sum * 1e-17 {
@@ -1048,7 +1048,7 @@ fn error_series(x: f64) -> f64 {
     core::f64::consts::FRAC_2_SQRT_PI * exp(-x * x) * sum
 }
 
-/// Lo que le falta para llegar a uno, con una fracción continua. Solo de 2 en adelante.
+/// What it lacks to reach one, with a continued fraction. Only from 2 upwards.
 fn error_rest(x: f64) -> f64 {
     let fraction = (1..=80).rev().fold(x, |all, n| x + n as f64 / 2.0 / all);
     core::f64::consts::FRAC_2_SQRT_PI / 2.0 * exp(-x * x) / fraction
@@ -1098,7 +1098,7 @@ pub extern "C" fn nextafterf(x: f32, to: f32) -> f32 {
         _ if x.is_nan() || to.is_nan() => x + to,
         _ if x == to => to,
         _ if x == 0.0 => f32::from_bits(1).copysign(to),
-        // Alejarse del cero es sumar uno a los bits, sea del signo que sea.
+        // Moving away from zero is adding one to the bits, whatever the sign.
         _ if (x < to) == (x > 0.0) => f32::from_bits(x.to_bits() + 1),
         _ => f32::from_bits(x.to_bits() - 1),
     }
@@ -1119,7 +1119,7 @@ pub extern "C" fn llrintf(x: f32) -> i64 {
     llrint(x as f64)
 }
 
-/// `long double` es aquí lo mismo que `double`.
+/// `long double` is the same as `double` here.
 #[unsafe(no_mangle)]
 pub extern "C" fn llroundl(x: f64) -> i64 {
     llround(x)
@@ -1255,7 +1255,7 @@ pub extern "C" fn _rotr64(value: u64, count: i32) -> u64 {
     value.rotate_right(count as u32 % 64)
 }
 
-/// El generador de siempre de Microsoft: la misma semilla da la misma serie.
+/// Microsoft's usual generator: the same seed gives the same series.
 #[unsafe(no_mangle)]
 pub extern "C" fn rand() -> i32 {
     let state = &mut errno::thread_data().random;
@@ -1274,12 +1274,12 @@ pub unsafe extern "C" fn rand_s(target: *mut u32) -> i32 {
     0
 }
 
-// --- Modo de cálculo ---
+// --- Calculation mode ---
 
-/// Excepciones sin avisar, redondeo al más cercano y 53 bits: el de Windows.
+/// Exceptions masked, rounding to nearest and 53 bits: the Windows one.
 const DEFAULT_CONTROL: u32 = 0x9_001F;
 
-/// El modo se acepta y se devuelve, pero no se cambia.
+/// The mode is accepted and returned, but not changed.
 #[unsafe(no_mangle)]
 pub extern "C" fn _controlfp(_new: u32, _mask: u32) -> u32 {
     DEFAULT_CONTROL
@@ -1310,7 +1310,7 @@ pub extern "C" fn _statusfp() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _fpreset() {
-    // SAFETY: deja la x87 como al empezar un hilo.
+    // SAFETY: it leaves the x87 as at the start of a thread.
     unsafe { asm!("fninit", options(nostack)) };
 }
 
@@ -1321,18 +1321,18 @@ pub extern "C" fn fegetround() -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fesetround(mode: i32) -> i32 {
-    mode // solo se admite el redondeo al más cercano, que es cero
+    mode // only rounding to nearest is supported, which is zero
 }
 
-/// Los avisos de error matemático se dan solo con `errno`.
+/// Math error notifications are given only through `errno`.
 #[unsafe(no_mangle)]
 pub extern "C" fn __setusermatherr(_handler: u64) {}
 
 #[unsafe(no_mangle)]
 pub static _HUGE: f64 = f64::INFINITY;
 
-/// Compara dos números: 1 si el primero es menor, 2 si son iguales y 4 si es mayor. Cero si
-/// alguno no es un número.
+/// Compares two numbers: 1 if the first is less, 2 if they are equal and 4 if it is greater. Zero
+/// if either is not a number.
 #[unsafe(no_mangle)]
 pub extern "C" fn _dpcomp(x: f64, y: f64) -> i32 {
     match x.partial_cmp(&y) {

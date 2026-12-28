@@ -1,4 +1,4 @@
-//! Copias de imágenes: del mismo tamaño, estiradas, transparentes y mezcladas.
+//! Image copies: at the same size, stretched, transparent and blended.
 
 use crate::bitmap::{InfoHeader, Surface, dib};
 use crate::context::image_copied;
@@ -13,8 +13,8 @@ use comun::window::Rect;
 const SRCCOPY: u32 = 0x00CC_0020;
 const HALFTONE: i32 = 4;
 
-/// Aplica una operación entre el pincel, el origen y el destino. El byte dice el
-/// resultado para cada combinación de un bit de cada uno.
+/// Applies an operation between the brush, the source and the destination. The byte gives the
+/// result for each combination of one bit of each.
 pub fn combine(rop: u8, pattern: u32, source: u32, target: u32) -> u32 {
     match rop {
         0xCC => source,
@@ -35,14 +35,14 @@ pub fn combine(rop: u8, pattern: u32, source: u32, target: u32) -> u32 {
     }
 }
 
-/// ¿Depende del origen, o del pincel?
+/// Does it depend on the source, or on the brush?
 fn uses(rop: u8) -> (bool, bool) {
     let source = (rop >> 2 & 0x33) != rop & 0x33;
     let pattern = rop >> 4 != rop & 0xF;
     (source, pattern)
 }
 
-/// Colores de un pincel según el píxel, en coordenadas del mapa de bits.
+/// Colors of a brush by pixel, in bitmap coordinates.
 pub fn pattern(
     table: &mut Table,
     context: u64,
@@ -83,22 +83,22 @@ pub fn pattern(
     })
 }
 
-/// Un origen ya preparado: sus píxeles y qué parte se copia.
+/// A source already prepared: its pixels and which part is copied.
 struct Source {
     surface: Surface,
-    /// Puede tener el ancho o el alto negativo, para darle la vuelta.
+    /// Its width or height may be negative, to flip it.
     left: i32,
     top: i32,
     width: i32,
     height: i32,
-    /// Colores que dan los de un bit.
+    /// Colors given by the one-bit ones.
     colors: [u32; 2],
-    /// Color que se convierte en un uno al copiar en uno de un bit.
+    /// Color that becomes a one when copying to a one-bit one.
     back: u32,
 }
 
 impl Source {
-    /// Los píxeles que se copian, para un metarchivo. Lo que se sale es negro.
+    /// The pixels that are copied, for a metafile. What falls outside is black.
     fn image(&self, target: (i32, i32, i32, i32)) -> Image {
         let (width, height) = (self.width.abs(), self.height.abs());
         let (left, top) = (
@@ -127,7 +127,7 @@ impl Source {
     }
 }
 
-/// Si el destino es un metarchivo, apunta la imagen en él.
+/// If the destination is a metafile, records the image in it.
 fn keep(
     context: u64,
     source: u64,
@@ -149,8 +149,7 @@ fn keep(
     })
 }
 
-/// Dónde cae una imagen, con el tamaño negativo si se le da la vuelta, o `None` si queda
-/// girada.
+/// Where an image falls, with a negative size if it is flipped, or `None` if it ends up rotated.
 fn stretched(
     context: &crate::context::Context,
     (x, y, width, height): (i32, i32, i32, i32),
@@ -166,7 +165,7 @@ fn stretched(
     let (from, to) = (at(x, y), at(x.wrapping_add(width), y.wrapping_add(height)));
     let (mut left, mut top) = (from.x, from.y);
     let (width, height) = (to.x - from.x, to.y - from.y);
-    // Con el tamaño negativo, la posición es la del píxel de después.
+    // With a negative size, the position is that of the pixel after it.
     if width < 0 {
         left -= 1;
     }
@@ -176,13 +175,13 @@ fn stretched(
     Some((left, top, width, height))
 }
 
-/// Copia una imagen en un paralelogramo: `place` lleva a él el cuadrado de lado uno.
+/// Copies an image into a parallelogram: `place` maps the unit square to it.
 fn skewed(
     table: &mut Table,
     context: u64,
     place: &Matrix,
     source: Source,
-    // Con la columna y la fila del origen, desde su esquina.
+    // With the column and row of the source, from its corner.
     allowed: impl Fn(i32, i32) -> bool,
     mix: impl Fn(i32, i32, u32, u32) -> Option<u32>,
 ) -> Bool {
@@ -230,8 +229,8 @@ fn skewed(
     TRUE
 }
 
-/// Recorre los píxeles del destino que se ven y el que les toca del origen.
-/// `mix` recibe la posición, el origen y el destino.
+/// Goes through the visible pixels of the destination and the source one that corresponds to each.
+/// `mix` receives the position, the source and the destination.
 fn transfer(
     table: &mut Table,
     context: u64,
@@ -247,7 +246,7 @@ fn transfer(
         return fail(INVALID_HANDLE);
     };
     let Some((x, y, width, height)) = stretched(target, (x, y, width, height)) else {
-        // Girado: cada píxel del destino busca el suyo.
+        // Rotated: each destination pixel looks up its own.
         let across = Matrix::scale(width as f64, height as f64);
         let place = across
             .then(&Matrix::shift(x as f64, y as f64))
@@ -257,16 +256,16 @@ fn transfer(
     if width == 0 || height == 0 {
         return TRUE;
     }
-    // Con el tamaño negativo, la posición es la del último píxel.
+    // With a negative size, the position is that of the last pixel.
     let first = |at: i32, size: i32| if size < 0 { at + size + 1 } else { at };
     let whole = Rect::sized(first(x, width), first(y, height), width.abs(), height.abs());
     let areas = target.visible();
     target.mark(&whole.intersect(&target.area));
     let bitmap = target.bitmap;
     let Some(target) = table.bitmap(bitmap) else {
-        return TRUE; // la pantalla entera: no se dibuja en ella
+        return TRUE; // the whole screen: it is not drawn on
     };
-    // Si uno de los dos va al revés, se copia dado la vuelta.
+    // If one of the two is reversed, it is copied flipped.
     let flip = (
         (width < 0) != (source.width < 0),
         (height < 0) != (source.height < 0),
@@ -279,7 +278,7 @@ fn transfer(
     );
     let surface = &source.surface;
     let inside = surface.bounds();
-    // Para copiar de un mapa de bits en sí mismo, primero se aparta.
+    // To copy from a bitmap onto itself, it is first set aside.
     let same = surface.pixels() == target.pixels();
     let common = from.intersect(&inside);
     let saved: Option<Vec<u32>> = same.then(|| {
@@ -304,12 +303,12 @@ fn transfer(
         }
     };
     let to_mono = target.is_mono();
-    // Primer píxel y siguiente al último del origen que tocan a uno del destino.
+    // First pixel, and the one after the last, of the source that touch one of the destination.
     let average = average && (whole.width() < from.width() || whole.height() < from.height());
     let span = |at: i32, to: i32, from: i32, flip: bool| {
         let (at, from, to) = (at as i64, from as i64, to as i64);
         if !average {
-            // El que cae en el centro.
+            // The one that falls in the center.
             let middle = (2 * at + 1) * from / (2 * to);
             let middle = if flip { from - 1 - middle } else { middle } as i32;
             return (middle, middle + 1);
@@ -352,7 +351,7 @@ fn transfer(
                     color = if mono {
                         surface.read(column, row)
                     } else {
-                        // Se compara también el byte que sobra, como hace Windows.
+                        // The spare byte is compared too, as Windows does.
                         (color == source.back) as u32
                     };
                     color = color.wrapping_neg();
@@ -366,7 +365,7 @@ fn transfer(
     TRUE
 }
 
-/// Copia directa, cuando no hay nada que convertir. Devuelve si ha podido.
+/// Direct copy, when there is nothing to convert. Returns whether it was possible.
 fn copy(
     table: &mut Table,
     context: u64,
@@ -380,7 +379,7 @@ fn copy(
     let Some(target) = table.context(context) else {
         return false;
     };
-    // Si se estira, no es una copia directa.
+    // If it is stretched, it is not a direct copy.
     let Some(origin) = target.plain() else {
         return false;
     };
@@ -407,7 +406,7 @@ fn copy(
             let (Some(to), Some(from)) = (target.direct(y), from.direct(y + dy)) else {
                 return false;
             };
-            // SAFETY: la zona cabe en los dos y no son la misma memoria.
+            // SAFETY: the area fits in both and they are not the same memory.
             unsafe {
                 core::ptr::copy_nonoverlapping(
                     from.add((area.left + dx) as usize),
@@ -449,7 +448,7 @@ fn blit(
     )
 }
 
-/// El origen que hay en otro contexto.
+/// The source found in another context.
 fn source_of(
     table: &mut Table,
     target: u64,
@@ -517,7 +516,7 @@ pub extern "system" fn BitBlt(
     source_y: i32,
     rop: u32,
 ) -> Bool {
-    // No importa que haya ventanas por capas: cada una tiene sus píxeles.
+    // It does not matter if there are layered windows: each one has its own pixels.
     const CAPTURE: u32 = 0x4000_0000;
     let rop = rop & !CAPTURE;
     if !uses((rop >> 16) as u8).0 {
@@ -599,7 +598,7 @@ pub unsafe extern "system" fn StretchDIBits(
     };
     let lines = surface.height;
     let source = Source {
-        // Las filas se cuentan desde abajo, también si la primera es la de arriba.
+        // Rows are counted from the bottom, even if the first one is the top one.
         top: surface.height - source_y - source_height,
         left: source_x,
         width: source_width,
@@ -636,7 +635,7 @@ pub unsafe extern "system" fn SetDIBitsToDevice(
         return fail(INVALID_PARAMETER);
     };
     let (width, height) = (width as i32, height as i32);
-    // En memoria solo están `count` líneas desde `start`, contadas desde abajo.
+    // Only `count` lines from `start` are in memory, counted from the bottom.
     let count = count.min(surface.height as u32) as i32;
     let above = surface.height - start as i32 - count;
     let top = surface.height - source_y - height - above;
@@ -665,7 +664,7 @@ pub unsafe extern "system" fn SetDIBitsToDevice(
     if result != 0 { count } else { 0 }
 }
 
-/// `AlphaBlend` de `msimg32`. La mezcla llega como cuatro bytes en un entero.
+/// `AlphaBlend` from `msimg32`. The blend arrives as four bytes in an integer.
 #[unsafe(no_mangle)]
 pub extern "system" fn GdiAlphaBlend(
     context: u64,
@@ -769,13 +768,13 @@ pub extern "system" fn GdiTransparentBlt(
 pub struct Vertex {
     x: i32,
     y: i32,
-    /// Rojo, verde, azul y opacidad, de 16 bits.
+    /// Red, green, blue and opacity, 16 bits each.
     color: [u16; 4],
 }
 
 const TRIANGLES: u32 = 2;
 
-/// Mezcla los colores de las tres esquinas.
+/// Blends the colors of the three corners.
 fn triangle(table: &mut Table, context: u64, areas: &[Rect], corners: [Vertex; 3]) {
     let spots = corners.map(|corner| (corner.x as f64, corner.y as f64));
     let Some(target) = table.context(context) else {
@@ -796,7 +795,7 @@ fn triangle(table: &mut Table, context: u64, areas: &[Rect], corners: [Vertex; 3
     for area in &region.0 {
         for y in area.top..area.bottom {
             for x in area.left..area.right {
-                // Cuánto pesa cada esquina.
+                // How much each corner weighs.
                 let (dx, dy) = (x as f64 - c.0, y as f64 - c.1);
                 let first = ((b.1 - c.1) * dx + (c.0 - b.0) * dy) / whole;
                 let second = ((c.1 - a.1) * dx + (a.0 - c.0) * dy) / whole;
@@ -812,7 +811,7 @@ fn triangle(table: &mut Table, context: u64, areas: &[Rect], corners: [Vertex; 3
     }
 }
 
-/// Rectángulos, en horizontal (0) o en vertical (1), o triángulos (2).
+/// Rectangles, horizontally (0) or vertically (1), or triangles (2).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GdiGradientFill(
     context: u64,
@@ -827,7 +826,7 @@ pub unsafe extern "system" fn GdiGradientFill(
     }
     if record::is_recording(context) {
         let corner = |index: usize| {
-            // SAFETY: quien llama garantiza que hay `count`.
+            // SAFETY: the caller guarantees that there are `count`.
             let vertex = unsafe { vertices.add(index).read_unaligned() };
             Point {
                 x: vertex.x,
@@ -836,7 +835,7 @@ pub unsafe extern "system" fn GdiGradientFill(
         };
         let corners: Vec<Point> = (0..count as usize).map(corner).collect();
         let per = if mode == TRIANGLES { 3 } else { 2 };
-        // SAFETY: los vértices son enteros, y las figuras van de dos en dos o de tres en tres.
+        // SAFETY: the vertices are integers, and the shapes go in twos or in threes.
         unsafe {
             let size = count as usize * size_of::<Vertex>();
             let vertices = core::slice::from_raw_parts(vertices.cast::<u8>(), size);
@@ -861,14 +860,14 @@ pub unsafe extern "system" fn GdiGradientFill(
         }
     };
     let placed: Vec<Vertex> = (0..count as usize)
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         .map(|index| place(target, unsafe { vertices.add(index).read_unaligned() }))
         .collect();
     let areas = target.visible();
     let bitmap = target.bitmap;
     if mode == TRIANGLES {
         for index in 0..meshes as usize {
-            // SAFETY: con este modo son tríos.
+            // SAFETY: with this mode they are triples.
             let corners = unsafe { mesh.cast::<[u32; 3]>().add(index).read_unaligned() };
             if corners.iter().any(|&vertex| vertex >= count) {
                 return FALSE;
@@ -902,7 +901,7 @@ pub unsafe extern "system" fn GdiGradientFill(
                     let at = [x - whole.left, y - whole.top][mode as usize] as i64;
                     let part = |i: usize| {
                         let (from, to) = (a.color[i] as i64, b.color[i] as i64);
-                        // Lo que cambia en cada píxel se redondea hacia abajo.
+                        // What changes in each pixel is rounded down.
                         let step = ((to - from) << 8).div_euclid(length as i64);
                         (((from << 8) + step * at) >> 16) as u32
                     };
@@ -964,7 +963,7 @@ pub extern "system" fn SetPixelV(context: u64, x: i32, y: i32, color: u32) -> Bo
     (SetPixel(context, x, y, color) != u32::MAX) as Bool
 }
 
-/// Dónde hay un uno en un mapa de bits de un bit, contando desde un punto.
+/// Where there is a one in a one-bit bitmap, counting from a point.
 fn mask_of(table: &Table, mask: u64, x: i32, y: i32) -> Option<impl Fn(i32, i32) -> bool + use<>> {
     let mask: Surface = (**table.bitmap(mask)?).clone();
     if !mask.is_mono() {
@@ -978,7 +977,7 @@ fn mask_of(table: &Table, mask: u64, x: i32, y: i32) -> Option<impl Fn(i32, i32)
     })
 }
 
-/// Dos operaciones a la vez: una donde la máscara tiene un uno, y otra donde un cero.
+/// Two operations at once: one where the mask has a one, and another where it has a zero.
 #[unsafe(no_mangle)]
 pub extern "system" fn MaskBlt(
     context: u64,
@@ -1035,7 +1034,7 @@ pub extern "system" fn MaskBlt(
     result
 }
 
-/// Copia una imagen en un paralelogramo, del que se dan tres esquinas.
+/// Copies an image into a parallelogram, of which three corners are given.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PlgBlt(
     context: u64,
@@ -1052,7 +1051,7 @@ pub unsafe extern "system" fn PlgBlt(
     if corners.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let [a, b, c] = unsafe { corners.read_unaligned() }.map(crate::matrix::spot);
     let result = {
         let mut table = table();

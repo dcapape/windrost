@@ -1,6 +1,6 @@
-//! `setupapi` y `cfgmgr32`: los aparatos del equipo y los controladores. mi-os lleva los
-//! suyos en el núcleo y no los enseña, así que las listas salen vacías, el árbol solo tiene
-//! la raíz y no se puede instalar nada.
+//! `setupapi` and `cfgmgr32`: the devices of the machine and the drivers. mi-os has its own in the
+//! kernel and does not show them, so the lists come out empty, the tree only has the root and
+//! nothing can be installed.
 
 use crate::text::copy_text;
 use crate::{Bool, TRUE, error, fail};
@@ -12,7 +12,7 @@ const NO_SUCH_INTERFACE: u32 = 0xE000_0225;
 const NO_SELECTED_DRIVER: u32 = 0xE000_0203;
 const NO_SUCH_CLASS: u32 = 0xE000_0206;
 
-/// Las funciones que siempre contestan con el mismo error.
+/// The functions that always answer with the same error.
 macro_rules! failing {
     ($($error:expr => $result:ty { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -52,7 +52,7 @@ failing! {
         SetupDiGetSelectedDriverW SetupDiGetDriverInstallParamsW
         SetupDiSetDriverInstallParamsW
     }
-    // Los controladores y sus archivos `.inf`: instalar uno es cosa de Windows.
+    // Drivers and their `.inf` files: installing one is up to Windows.
     error::NOT_SUPPORTED => Bool {
         SetupDiCreateDeviceInfoW SetupDiCreateDeviceInfoA SetupDiRegisterDeviceInfo
         SetupCopyOEMInfW SetupCopyOEMInfA SetupUninstallOEMInfW SetupDiGetINFClassW
@@ -66,7 +66,7 @@ failing! {
     }
 }
 
-/// Las que en vez de cero dan un identificador que no vale.
+/// Those that give an invalid handle instead of zero.
 macro_rules! no_handles {
     ($($error:expr => { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -85,7 +85,7 @@ no_handles! {
     error::NOT_SUPPORTED => { SetupOpenFileQueue }
 }
 
-/// Todas las listas son la misma, sin nada.
+/// All the lists are the same one, with nothing in it.
 macro_rules! empty_lists {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -117,7 +117,7 @@ pub extern "system" fn SetupCloseFileQueue(_queue: u64) -> Bool {
     TRUE
 }
 
-/// Lo que hay que hacer con cada archivo que se copie: seguir.
+/// What to do with each file that is copied: continue.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetupDefaultQueueCallbackW() -> u32 {
     const PROCEED: u32 = 1;
@@ -158,7 +158,7 @@ pub unsafe extern "system" fn SetupDiGetDeviceInfoListDetailW(
     TRUE
 }
 
-/// Las clases que se llaman de esa manera: ninguna.
+/// The classes with that name: none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetupDiClassGuidsFromNameW(
     _name: *const u16,
@@ -198,11 +198,11 @@ const NO_SUCH_REGISTRY_KEY: u32 = 46;
 const NO_SUCH_VALUE: u32 = 37;
 const NO_SUCH_DEVICE_INTERFACE: u32 = 55;
 
-/// El único aparato que hay: la raíz del árbol.
+/// The only device there is: the root of the tree.
 const ROOT: u32 = 1;
 const ROOT_NAME: &str = r"HTREE\ROOT\0";
 
-/// Sin nombre, la raíz.
+/// Without a name, the root.
 unsafe fn locate(device: *mut u32, is_root: bool) -> u32 {
     if device.is_null() {
         return INVALID_POINTER;
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn CM_Locate_DevNodeA(
 
 macro_rules! alone {
     ($($name:ident)*) => { $(
-        /// La raíz no tiene a nadie encima, debajo ni al lado.
+        /// The root has nobody above, below or beside it.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(found: *mut u32, _device: u32, _flags: u32) -> u32 {
             unsafe { *found = 0 };
@@ -277,7 +277,7 @@ unsafe fn give_name<T: Copy + Default>(
         return INVALID_POINTER;
     }
     let name: Vec<T> = ROOT_NAME.bytes().map(convert).collect();
-    // Aquí el tamaño puede no contar el nulo, que se pone si cabe.
+    // Here the size may not count the null, which is added if it fits.
     if (size as usize) < name.len() {
         return BUFFER_SMALL;
     }
@@ -335,7 +335,7 @@ pub unsafe extern "system" fn CM_Get_Device_ID_Size(
     SUCCESS
 }
 
-/// Está en marcha y sin problemas.
+/// It is running and has no problems.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CM_Get_DevNode_Status(
     status: *mut u32,
@@ -362,7 +362,7 @@ pub unsafe extern "system" fn CM_Get_DevNode_Status_Ex(
     unsafe { CM_Get_DevNode_Status(status, problem, device, flags) }
 }
 
-/// Las listas de textos vacías son un nulo suelto.
+/// Empty lists of texts are a lone null.
 macro_rules! empty_texts {
     ($($size:ident($($size_extra:ident: $size_kind:ty),*)
         $list:ident($($extra:ident: $kind:ty),*);)*) => { $(
@@ -434,7 +434,7 @@ pub unsafe extern "system" fn CM_Connect_MachineW(_name: *const u16, machine: *m
     SUCCESS
 }
 
-/// Avisos de que se enchufa o se quita algo. Se apuntan, y no llega ninguno.
+/// Notifications that something is plugged in or removed. They are registered, and none arrives.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CM_Register_Notification(
     _filter: u64,
@@ -446,7 +446,7 @@ pub unsafe extern "system" fn CM_Register_Notification(
     SUCCESS
 }
 
-/// El error de Windows que corresponde a uno de estos, o el que se diga si no hay.
+/// The Windows error that corresponds to one of these, or the given one if there is none.
 #[unsafe(no_mangle)]
 pub extern "system" fn CM_MapCrToWin32Err(result: u32, other: u32) -> u32 {
     match result {

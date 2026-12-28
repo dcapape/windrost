@@ -1,5 +1,5 @@
-//! Lo que hace cada paso de la instalación. El orden lo dice el paquete, en su tabla
-//! `InstallExecuteSequence`.
+//! What each step of the installation does. The order is given by the package, in its
+//! `InstallExecuteSequence` table.
 
 use crate::cab::Cabinet;
 use crate::journal::{self, Item, Journal};
@@ -29,12 +29,12 @@ pub struct Install<'a> {
     pub state: State,
     pub journal: Journal,
     pub progress: &'a Progress,
-    /// Los pasos del paquete que no se saben hacer.
+    /// The steps of the package that are not supported.
     pub skipped: Vec<String>,
     pub log: Vec<String>,
 }
 
-/// Lo que hacen otros instaladores y este no, y la tabla que lo dice.
+/// What other installers do and this one does not, and the table that says so.
 const UNKNOWN: [(&str, &str); 13] = [
     ("BindImage", "BindImage"),
     ("DuplicateFiles", "DuplicateFile"),
@@ -58,23 +58,23 @@ fn failed(what: &str, error: &dyn std::fmt::Display) -> Stop {
     }
 }
 
-/// Los números de una versión que cuentan, que son tres.
+/// The numbers of a version that count, which are three.
 fn version(text: &str) -> [u32; 3] {
     let mut parts = text.split('.').map(|part| part.trim().parse().unwrap_or(0));
     [0; 3].map(|_| parts.next().unwrap_or(0))
 }
 
 fn free_space(folder: &str) -> Option<u64> {
-    // Puede que aún no exista.
+    // It may not exist yet.
     let existing = Path::new(folder).ancestors().find(|path| path.is_dir())?;
     let folder = wide(existing.to_str()?);
     let (mut own, mut all, mut free) = (0, 0, 0);
-    // SAFETY: el texto acaba en nulo y los demás son números de aquí.
+    // SAFETY: the text ends in a null and the others are numbers from here.
     let done = unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut own, &mut all, &mut free) };
     (done != 0).then_some(own)
 }
 
-/// Donde guarda el registro las clases y los tipos de archivo de cada quien.
+/// Where the registry stores the classes and file types of each user.
 fn root(number: i32, machine: bool) -> &'static str {
     match (number, machine) {
         (0, true) => r"HKLM\Software\Classes\",
@@ -85,7 +85,7 @@ fn root(number: i32, machine: bool) -> &'static str {
     }
 }
 
-/// Escribe en un archivo avisando de cuánto lleva.
+/// Writes to a file reporting how far along it is.
 fn copy(
     from: &mut impl Read,
     to: &mut impl Write,
@@ -102,7 +102,7 @@ fn copy(
     }
 }
 
-/// Cuenta lo escrito, y corta si se ha cancelado.
+/// Counts what is written, and stops if it has been canceled.
 fn step(progress: &Progress, count: u64) -> io::Result<()> {
     progress.done.fetch_add(count, Relaxed);
     match progress.is_cancelled() {
@@ -116,7 +116,7 @@ impl Install<'_> {
         let mut steps = Vec::new();
         for row in self.package.rows("InstallExecuteSequence")? {
             let sequence = row.number("Sequence").unwrap_or(0);
-            // Los negativos son para cuando acaba, y el cero, para nunca.
+            // The negative ones are for when it ends, and zero, for never.
             if sequence > 0 {
                 let (name, condition) = (row.text("Action"), row.text("Condition"));
                 steps.push((sequence, name.to_string(), condition.to_string()));
@@ -177,7 +177,7 @@ impl Install<'_> {
         }
     }
 
-    // --- Acciones propias del paquete ---
+    // --- Custom actions of the package ---
 
     fn custom(&mut self, name: &str, action: &Row) -> Result {
         const CONTINUE: i32 = 0x40;
@@ -185,7 +185,7 @@ impl Install<'_> {
         const ROLLBACK: i32 = 0x100;
         let kind = action.number("Type").unwrap_or(0);
         if kind & ROLLBACK != 0 {
-            // Son para deshacer, y aquí se deshace de otra manera.
+            // They are for undoing, and here undoing is done another way.
             return Ok(());
         }
         let (source, target) = (action.text("Source"), action.text("Target"));
@@ -207,8 +207,8 @@ impl Install<'_> {
                     text: value,
                 });
             }
-            // Un programa que ya está en el disco: un archivo, en una carpeta o el que diga
-            // una propiedad.
+            // A program that is already on disk: a file, in a folder or the one given by a
+            // property.
             18 => Some(self.state.files.get(source).cloned().unwrap_or_default()),
             34 => None,
             50 => Some(self.state.get(source).to_string()),
@@ -247,9 +247,9 @@ impl Install<'_> {
         }
     }
 
-    // --- Antes de tocar nada ---
+    // --- Before touching anything ---
 
-    /// Busca en el registro y en el disco lo que hubiera de antes.
+    /// Looks in the registry and on disk for whatever was there before.
     fn search(&mut self) -> Result {
         let mut signatures = HashMap::new();
         for row in self.package.rows("Signature")? {
@@ -300,7 +300,7 @@ impl Install<'_> {
         })?;
         let text = || registry::until_null(&registry::units(&value.data));
         match kind & 0xF {
-            // El valor tal cual, con una marca si no es un texto.
+            // The value as is, with a mark if it is not a text.
             2 => Some(match value.kind {
                 registry::EXPAND_SZ => format!("#%{}", text()),
                 registry::DWORD => {
@@ -313,7 +313,7 @@ impl Install<'_> {
                 registry::SZ if text().starts_with('#') => format!("#{}", text()),
                 _ => text(),
             }),
-            // La ruta de una carpeta o de un archivo, que tiene que existir.
+            // The path of a folder or of a file, which has to exist.
             kind => {
                 let text = text();
                 let path = Path::new(text.trim_matches('"'));
@@ -363,7 +363,7 @@ impl Install<'_> {
         Ok(())
     }
 
-    /// Mira qué otras versiones del programa hay, y las quita si se pide.
+    /// Checks which other versions of the program there are, and removes them if requested.
     fn find_related(&mut self, remove: bool) -> Result {
         const ONLY_DETECT: i32 = 0x2;
         const MINIMUM_INCLUDED: i32 = 0x100;
@@ -407,7 +407,8 @@ impl Install<'_> {
                             &in_use(&left),
                         ));
                     }
-                    // Las carpetas que no ha borrado, por tener algo más, pasan a ser de esta.
+                    // The folders it has not deleted, because they hold something else, become this
+                    // one's.
                     for item in &product.items {
                         if matches!(item, Item::Folder(path) if Path::new(path).exists()) {
                             self.journal.add(item.clone());
@@ -423,7 +424,7 @@ impl Install<'_> {
         Ok(())
     }
 
-    /// Los archivos que hay que poner, cada uno con su fila.
+    /// The files that have to be put in place, each with its row.
     fn chosen_files(&mut self) -> Result<Vec<Row>> {
         let mut rows = self.package.rows("File")?;
         rows.retain(|row| self.state.chosen(row.text("Component_")));
@@ -432,7 +433,7 @@ impl Install<'_> {
     }
 
     fn check_space(&mut self) -> Result {
-        /// Para lo demás: carpetas, registro y lo que ocupan de más los archivos.
+        /// For the rest: folders, registry and the extra space files take up.
         const MARGIN: u64 = 8 << 20;
         let (mut size, mut replaced) = (0, 0);
         let mut folder = String::new();
@@ -459,7 +460,7 @@ impl Install<'_> {
 
     // --- Archivos ---
 
-    /// Crea una carpeta y apunta las que no estaban.
+    /// Creates a folder and records those that were not there.
     fn make_folder(&mut self, path: &str) -> Result {
         let path = Path::new(path.trim_end_matches('\\'));
         let mut missing: Vec<&Path> = path.ancestors().take_while(|path| !path.is_dir()).collect();
@@ -493,7 +494,7 @@ impl Install<'_> {
                 continue;
             }
             match long_name(row.text("FileName")) {
-                // La carpeta, si está vacía. De las creadas aquí ya se encarga el diario.
+                // The folder, if it is empty. The journal already takes care of those created here.
                 "" if mode & WHEN_INSTALLING != 0 => _ = fs::remove_dir(&folder),
                 "" => {}
                 pattern => {
@@ -510,7 +511,7 @@ impl Install<'_> {
     }
 
     fn install_files(&mut self) -> Result {
-        /// Donde están las DLL de mi-os, que un programa no puede cambiar por las suyas.
+        /// Where the DLLs of mi-os are, which a program cannot replace with its own.
         const SYSTEM: &str = r"c:\windows\";
         self.progress.say("Copiando los archivos…");
         let mut media = Vec::new();
@@ -572,7 +573,7 @@ impl Install<'_> {
         }
     }
 
-    /// Un archivo que va suelto junto al paquete.
+    /// A file that is loose next to the package.
     fn copy_loose(&mut self, row: &Row, target: &str) -> Result {
         let components = self.package.rows("Component")?;
         let mut components = components.iter();
@@ -588,9 +589,9 @@ impl Install<'_> {
         copied.map_err(|error| self.copy_failed(&source.to_string_lossy(), &error))
     }
 
-    // --- El registro ---
+    // --- The registry ---
 
-    /// Abre una clave para escribir en ella y apunta las que no estaban.
+    /// Opens a key to write in it and records those that were not there.
     fn make_key(&mut self, view: u32, path: &str) -> Result<registry::Key> {
         let wrong = |code: u32| {
             let error = io::Error::from_raw_os_error(code as i32);
@@ -670,7 +671,7 @@ impl Install<'_> {
             let root = root(row.number("Root").unwrap_or(-1), self.state.machine);
             let path = format!("{root}{}", self.state.text(row.text("Key")));
             let (view, name) = (self.view(component), self.state.text(row.text("Name")));
-            // Sin valor, estos nombres dicen qué hacer con la clave.
+            // Without a value, these names say what to do with the key.
             if row.text("Value").is_empty() && ["", "+", "-", "*"].contains(&name.as_str()) {
                 if name != "-" {
                     self.make_key(view, &path)?;
@@ -687,10 +688,11 @@ impl Install<'_> {
         Ok(())
     }
 
-    /// El tipo de un valor lo dice cómo empieza.
+    /// The type of a value is given by how it starts.
     fn registry_data(&self, view: u32, path: &str, name: &str, value: &str) -> (u32, Vec<u8>) {
         if value.contains('\0') {
-            // Varios textos. Con el separador delante o detrás, se añaden a los que hubiera.
+            // Several texts. With the separator before or after, they are added to any existing
+            // ones.
             let old = Key::parse(path).and_then(|key| key.open(READ | view).ok()?.value(name).ok());
             let old = old.map_or(Vec::new(), |old| registry::multi_texts(&old.data));
             let texts = value.split('\0').filter(|text| !text.is_empty());
@@ -735,7 +737,7 @@ impl Install<'_> {
             if !self.state.chosen(row.text("Component_")) {
                 continue;
             }
-            // Delante del nombre va qué hacer con ella.
+            // Before the name goes what to do with it.
             let name = row
                 .text("Name")
                 .trim_start_matches(['=', '+', '-', '!', '*']);
@@ -780,11 +782,11 @@ impl Install<'_> {
         Ok(())
     }
 
-    // --- Tipos de archivo y accesos directos ---
+    // --- File types and shortcuts ---
 
     fn write_programs(&mut self) -> Result {
         for row in self.package.rows("ProgId")? {
-            // Solo los de una extensión que se instale; los de objetos no se registran.
+            // Only those of an extension that is installed; object ones are not registered.
             let name = row.text("ProgId").to_string();
             let extensions = self.package.rows("Extension")?;
             let mut extensions = extensions.iter();
@@ -840,7 +842,7 @@ impl Install<'_> {
         Ok(())
     }
 
-    /// Saca un icono del paquete, y da su ruta.
+    /// Extracts an icon from the package, and gives its path.
     fn icon(&mut self, name: &str) -> Result<Option<String>> {
         if name.is_empty() {
             return Ok(None);
@@ -854,7 +856,7 @@ impl Install<'_> {
             let copied = source
                 .and_then(|mut source| copy(&mut source, &mut File::create(&path)?, |_| Ok(())));
             if let Err(error) = copied {
-                // Se puede usar sin él.
+                // It can be used without it.
                 self.log.push(format!("  Icono {name}: {error}"));
                 return Ok(None);
             }
@@ -869,8 +871,7 @@ impl Install<'_> {
             if !self.state.chosen(component) {
                 continue;
             }
-            // O una ruta, o el nombre de una característica: entonces es lo principal de su
-            // componente.
+            // Either a path, or the name of a feature: then it is the main item of its component.
             let target = if row.text("Target").contains('[') {
                 self.state.text(row.text("Target"))
             } else {
@@ -910,15 +911,15 @@ impl Install<'_> {
         Ok(())
     }
 
-    // --- Al final ---
+    // --- At the end ---
 
-    /// Lo apunta donde los demás programas miran qué hay instalado.
+    /// Records it where other programs look to see what is installed.
     fn register(&mut self) -> Result {
         self.journal.save()?;
         let icon = self.state.get("ARPPRODUCTICON").to_string();
         let icon = self.icon(&icon)?;
         let mut time = [0; 8];
-        // SAFETY: son los ocho números de `SYSTEMTIME`.
+        // SAFETY: they are the eight numbers of `SYSTEMTIME`.
         unsafe { GetLocalTime(&mut time) };
         let [year, month, _, day, ..] = time;
         let product = self.journal.product.clone();
@@ -969,7 +970,7 @@ impl Install<'_> {
     }
 }
 
-/// Los primeros de una lista de archivos que no se dejan borrar.
+/// The first ones of a list of files that cannot be deleted.
 pub fn in_use(files: &[String]) -> String {
     const SHOWN: usize = 3;
     let list = files[..files.len().min(SHOWN)].join("\n");
@@ -1000,7 +1001,7 @@ fn find_file(folder: &Path, name: &str, depth: i32) -> Option<std::path::PathBuf
     folders.find_map(|path| find_file(&path, name, depth - 1))
 }
 
-/// Saca de un `.cab` los archivos que se piden, y dice cuántos ha encontrado.
+/// Extracts from a `.cab` the requested files, and says how many it has found.
 fn extract(
     source: impl Read + Seek,
     files: HashMap<String, String>,
@@ -1014,7 +1015,7 @@ fn extract(
             };
             found += 1;
             let file = File::create(path);
-            // Cada bloque del paquete son 32 KB: se escriben muchos a la vez.
+            // Each block of the package is 32 KB: many are written at a time.
             file.map(|file| Some(io::BufWriter::with_capacity(1 << 20, file)))
                 .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
         },

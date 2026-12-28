@@ -1,6 +1,6 @@
-//! Lo que solo se puede probar en mi-os: las funciones del registro, y lo que aquí no hay y
-//! tiene que decirlo con el error que toca. Si algo no va como se espera, se dice y el
-//! programa acaba con un error.
+//! What can only be tested on mi-os: the registry functions, and what does not exist here and has
+//! to say so with the right error. If something does not go as expected, it says so and the program
+//! ends with an error.
 
 use crate::{done, read, wide};
 use std::cell::Cell;
@@ -235,7 +235,7 @@ unsafe fn registry() {
             none,
             null_mut(),
         );
-        // «vacía» ocupa seis bytes, y «propio» catorce con su nulo.
+        // "vacía" takes six bytes, and "propio" fourteen with its null.
         check(
             "información",
             [status, children, child, values, name, data],

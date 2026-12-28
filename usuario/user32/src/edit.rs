@@ -1,7 +1,7 @@
-//! `Edit`: cuadro de texto de una o de varias líneas.
+//! `Edit`: text box with one or several lines.
 //!
-//! El texto está en una sola lista de unidades UTF-16 y `lines` dice dónde empieza
-//! cada línea. El ancho de una línea es la suma del de sus letras, que se guarda.
+//! The text is in a single list of UTF-16 units and `lines` says where each line starts. The width
+//! of a line is the sum of those of its characters, which is stored.
 
 use crate::controls::{back_brush, common, is_enabled, measuring, notify, paint};
 use crate::graphics::{self, measure, theme};
@@ -19,7 +19,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
 
-/// Mensajes de los cuadros de texto.
+/// Text box messages.
 pub mod em {
     pub const GET_SELECTION: u32 = 0xB0;
     pub const SET_SELECTION: u32 = 0xB1;
@@ -55,7 +55,7 @@ pub mod em {
     pub const GET_LIMIT: u32 = 0xD5;
     pub const PLACE_OF: u32 = 0xD6;
     pub const FROM_POINT: u32 = 0xD7;
-    /// Texto de ayuda mientras está vacío.
+    /// Hint text while it is empty.
     pub const SET_CUE: u32 = 0x1501;
     pub const GET_CUE: u32 = 0x1502;
 }
@@ -96,13 +96,13 @@ pub const UNDO: u32 = 0x304;
 const CARRIAGE: u16 = 0x0D;
 const FEED: u16 = 0x0A;
 const TAB: u16 = 0x09;
-/// Lo que cabe si el programa no dice otra cosa.
+/// What fits if the program does not say otherwise.
 const LIMIT: usize = 30_000;
 const NO_LIMIT: usize = 0x7FFF_FFFE;
-/// El que desplaza el texto con el botón pulsado y el ratón fuera.
+/// The one that scrolls the text with the button pressed and the mouse outside.
 const DRAG_TIMER: u64 = 1;
 
-/// Qué se está haciendo. Lo seguido y del mismo tipo se deshace de una vez.
+/// What is being done. Consecutive actions of the same type are undone at once.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Typing,
@@ -111,7 +111,7 @@ enum Kind {
     Other,
 }
 
-/// Lo último que ha cambiado: en `at` hay `added` unidades donde estaba `removed`.
+/// The last thing that has changed: at `at` there are `added` units where `removed` used to be.
 struct Undo {
     at: usize,
     added: usize,
@@ -121,20 +121,20 @@ struct Undo {
 
 struct Edit {
     style: u32,
-    /// `ComboBox` del que es el campo, o cero.
+    /// `ComboBox` whose field it is, or zero.
     combo: u64,
     text: Vec<u16>,
-    /// Dónde empieza cada línea.
+    /// Where each line starts.
     lines: Vec<usize>,
-    /// Ancho de la línea más larga.
+    /// Width of the longest line.
     widest: i32,
-    /// Extremo fijo de la selección y el que se mueve, que es el cursor.
+    /// Fixed end of the selection and the moving one, which is the caret.
     anchor: usize,
     caret: usize,
-    /// Primera línea que se ve y lo desplazado de lado.
+    /// First visible line and the horizontal scroll.
     top: usize,
     x: i32,
-    /// Donde va el texto, y si lo ha elegido el programa.
+    /// Where the text goes, and whether the program has chosen it.
     area: Rect,
     given_area: bool,
     margins: (i32, i32),
@@ -145,13 +145,13 @@ struct Edit {
     soft_breaks: bool,
     cue: Vec<u16>,
     cue_with_focus: bool,
-    /// Medidas de la fuente.
+    /// Font measurements.
     height: i32,
     average: i32,
     widths: BTreeMap<u16, i32>,
     tabs: Vec<i32>,
     redraw: bool,
-    /// Copia del texto en un bloque de `LocalAlloc`, si el programa lo ha pedido así.
+    /// Copy of the text in a `LocalAlloc` block, if the program has requested it that way.
     block: u64,
 }
 
@@ -182,7 +182,7 @@ impl Edit {
         self.has(es::MULTILINE)
     }
 
-    /// Las líneas largas siguen en la de abajo.
+    /// Long lines continue on the one below.
     fn wraps(&self) -> bool {
         let slides = self.has(es::AUTO_HORIZONTAL | ws::HORIZONTAL_SCROLL);
         self.is_multiline() && (!slides || self.has(es::CENTER | es::RIGHT))
@@ -200,13 +200,13 @@ impl Edit {
         self.lines.len().saturating_sub(self.rows())
     }
 
-    // Líneas.
+    // Lines.
 
     fn line_of(&self, at: usize) -> usize {
         self.lines.partition_point(|&start| start <= at).max(1) - 1
     }
 
-    /// Fin de una línea, sin su salto.
+    /// End of a line, without its line break.
     fn line_end(&self, line: usize) -> usize {
         let Some(&next) = self.lines.get(line + 1) else {
             return self.text.len();
@@ -219,7 +219,7 @@ impl Edit {
 
     // Medidas.
 
-    /// Apunta el ancho de las letras que aún no se conocen.
+    /// Records the width of the characters not yet known.
     fn learn(&mut self, window: u64, from: usize, to: usize) {
         let missing = |unit: &&u16| !self.widths.contains_key(unit);
         let mut new: Vec<u16> = self.text[from..to]
@@ -237,7 +237,7 @@ impl Edit {
         }
         measuring(window, |context| {
             for unit in new {
-                // De un par, todo el ancho va en la primera mitad.
+                // Of a pair, all the width goes in the first half.
                 let width = match unit {
                     _ if is_low(unit) => 0,
                     _ if is_high(unit) => measure(context, &[unit, 0xDC00]).x,
@@ -271,7 +271,7 @@ impl Edit {
         units.fold(0, |x, &unit| x + self.advance(unit, x))
     }
 
-    /// Lo que se aparta una línea del borde izquierdo si va centrada o a la derecha.
+    /// How far a line is from the left edge if it is centered or right-aligned.
     fn indent(&self, line: usize) -> i32 {
         if !self.has(es::CENTER | es::RIGHT) {
             return 0;
@@ -281,7 +281,7 @@ impl Edit {
         if self.has(es::CENTER) { free / 2 } else { free }
     }
 
-    /// Dónde está una posición, respecto a la ventana.
+    /// Where a position is, relative to the window.
     fn place(&self, at: usize) -> (i32, i32) {
         let line = self.line_of(at);
         let end = at.min(self.line_end(line));
@@ -290,7 +290,7 @@ impl Edit {
         (self.area.left + x, self.area.top + y)
     }
 
-    /// La posición de una línea más cercana a una distancia del borde.
+    /// The position of a line closest to a distance from the edge.
     fn nearest(&self, line: usize, x: i32) -> usize {
         let (start, end) = (self.lines[line], self.line_end(line));
         let mut now = self.indent(line);
@@ -312,7 +312,7 @@ impl Edit {
         self.nearest(line as usize, x - self.area.left + self.x)
     }
 
-    /// Busca dónde empieza cada línea.
+    /// Finds where each line starts.
     fn arrange(&mut self, window: u64) {
         self.learn(window, 0, self.text.len());
         self.lines.clear();
@@ -328,7 +328,7 @@ impl Edit {
             false => i32::MAX,
         };
         let (mut start, mut x) = (0, 0);
-        // Después del último espacio, por donde se puede partir.
+        // After the last space, where it can be broken.
         let mut word = 0;
         let mut at = 0;
         while at < self.text.len() {
@@ -357,7 +357,7 @@ impl Edit {
         self.top = self.top.min(self.last_top());
     }
 
-    /// Cabe todo, si el cuadro no se desplaza.
+    /// Everything fits, if the box does not scroll.
     fn fits(&self) -> bool {
         if self.is_multiline() {
             let slides = self.has(es::AUTO_VERTICAL | ws::VERTICAL_SCROLL);
@@ -366,7 +366,7 @@ impl Edit {
         self.has(es::AUTO_HORIZONTAL) || self.widest < self.area.width()
     }
 
-    /// Desplaza lo justo para que se vea el cursor.
+    /// Scrolls just enough for the caret to be visible.
     fn show_caret(&mut self) {
         let line = self.line_of(self.caret);
         let rows = self.rows();
@@ -387,7 +387,7 @@ impl Edit {
         } else if x >= self.x + width {
             self.x = x - width + 1 + width / 3;
         }
-        // Sin dejar hueco al final.
+        // Without leaving a gap at the end.
         self.x = self.x.min((self.widest + 1 - width).max(0));
     }
 
@@ -431,7 +431,7 @@ impl Edit {
         at
     }
 
-    /// Mueve el cursor a otra línea, a la misma altura.
+    /// Moves the caret to another line, at the same horizontal position.
     fn move_lines(&self, lines: i32) -> usize {
         let line = self.line_of(self.caret);
         let start = self.lines[line];
@@ -442,7 +442,7 @@ impl Edit {
 
     // Cambios.
 
-    /// Cambia la selección por otro texto, sin mirar si cabe.
+    /// Replaces the selection with another text, without checking whether it fits.
     fn replace(&mut self, window: u64, new: &[u16], kind: Option<Kind>) {
         let (start, end) = self.selection();
         let removed: Vec<u16> = self.text.splice(start..end, new.iter().copied()).collect();
@@ -485,8 +485,7 @@ impl Edit {
         });
     }
 
-    /// Texto que se le da al programa, con los saltos que ha puesto el ajuste si los
-    /// ha pedido.
+    /// Text given to the program, with the line breaks added by word wrap if it has requested them.
     fn given_text(&self) -> Vec<u16> {
         if !self.soft_breaks || !self.wraps() {
             return self.text.clone();
@@ -503,11 +502,11 @@ impl Edit {
         text
     }
 
-    /// El bloque con el texto de ahora. Es del cuadro hasta que el programa le da otro.
+    /// The block with the current text. It belongs to the box until the program gives it another.
     fn fill_block(&mut self) -> u64 {
         let mut text = self.given_text();
         text.push(0);
-        // SAFETY: el bloque es de `LocalAlloc` y se mira que quepa el texto.
+        // SAFETY: the block is from `LocalAlloc` and it is checked that the text fits.
         unsafe {
             if self.block == 0 || LocalSize(self.block) < size_of_val(&text[..]) {
                 let new = LocalAlloc(0, size_of_val(&text[..]));
@@ -523,7 +522,7 @@ impl Edit {
     }
 }
 
-// Lo que lo rodea.
+// What surrounds it.
 
 fn tell(window: u64, code: u64) {
     match with_edit(window, |edit| edit.combo).unwrap_or(0) {
@@ -532,7 +531,7 @@ fn tell(window: u64, code: u64) {
     }
 }
 
-/// Mide la fuente y busca el sitio del texto.
+/// Measures the font and finds the place of the text.
 fn set_font(window: u64) {
     let (height, average) = measuring(window, |context| {
         let letters: Vec<u16> = ('A'..='Z').chain('a'..='z').map(|c| c as u16).collect();
@@ -542,13 +541,13 @@ fn set_font(window: u64) {
     with_edit(window, |edit| {
         edit.widths.clear();
         (edit.height, edit.average) = (height, average);
-        // Lo que sobresalen las letras.
+        // How far the characters stick out.
         edit.margins = (height / 5, height / 5);
     });
     place_text(window);
 }
 
-/// Calcula la zona del texto y vuelve a repartir las líneas.
+/// Computes the text area and lays out the lines again.
 fn place_text(window: u64) {
     let Some(info) = info(window) else {
         return;
@@ -556,7 +555,7 @@ fn place_text(window: u64) {
     let (width, height) = (info.client.width(), info.client.height());
     with_edit(window, |edit| {
         if !edit.given_area {
-            // Un punto entre el borde y el texto, si cabe.
+            // One pixel between the border and the text, if it fits.
             let has_border = info.frame.width() > width;
             let gap = has_border as i32;
             let top = if height >= edit.height + 2 * gap {
@@ -572,7 +571,7 @@ fn place_text(window: u64) {
             };
             edit.area = Rect::new(left, top, right, bottom);
             if edit.is_multiline() {
-                // Líneas enteras.
+                // Whole lines.
                 let rows = edit.rows() as i32;
                 edit.area.bottom = (top + rows * edit.height).min(height);
             }
@@ -589,7 +588,7 @@ fn place_caret(window: u64) {
     }
     let at = with_edit(window, |edit| {
         let (x, y) = edit.place(edit.caret);
-        // Al final de una línea ajustada se queda dentro.
+        // At the end of a wrapped line it stays inside.
         (x.min(edit.area.right - 1).max(edit.area.left - 1), y)
     });
     if let Some((x, y)) = at {
@@ -597,7 +596,7 @@ fn place_caret(window: u64) {
     }
 }
 
-/// Pone las barras y vuelve a dibujar.
+/// Sets the scroll bars and redraws.
 fn update(window: u64) {
     let measured = with_edit(window, |edit| {
         let info = |last: i32, page: i32, position: i32| ScrollInfo {
@@ -623,7 +622,7 @@ fn update(window: u64) {
             (scroll::HORIZONTAL, horizontal),
         ] {
             if let Some(info) = info {
-                // SAFETY: es una `SCROLLINFO` completa.
+                // SAFETY: it is a complete `SCROLLINFO`.
                 unsafe { SetScrollInfo(window, which, &info, TRUE) };
             }
         }
@@ -634,7 +633,7 @@ fn update(window: u64) {
     }
 }
 
-/// Enseña el cursor, vuelve a dibujar y avisa si se ha desplazado.
+/// Shows the caret, redraws and notifies if it has scrolled.
 fn follow(window: u64) {
     let moved = with_edit(window, |edit| {
         let before = (edit.top, edit.x);
@@ -654,17 +653,16 @@ fn follow(window: u64) {
     }
 }
 
-/// Tras cambiar el texto: avisa antes y después de dibujarlo.
+/// After changing the text: notifies before and after drawing it.
 fn changed(window: u64) {
     follow(window);
     tell(window, en::UPDATED);
     tell(window, en::CHANGED);
 }
 
-// Edición.
+// Editing.
 
-/// Pone un texto en lugar de la selección, lo que quepa. Con `None` no se puede
-/// deshacer.
+/// Puts a text in place of the selection, as much as fits. With `None` it cannot be undone.
 fn insert(window: u64, new: &[u16], kind: Option<Kind>) {
     let Some((new, cut, replaces)) = with_edit(window, |edit| {
         let (start, end) = edit.selection();
@@ -688,7 +686,7 @@ fn insert(window: u64, new: &[u16], kind: Option<Kind>) {
             false => !edit.has(es::AUTO_HORIZONTAL),
         };
         if limited && !new.is_empty() {
-            // Lo más largo que cabe, probando por mitades.
+            // The longest one that fits, by binary search.
             let (start, end) = edit.selection();
             let old = edit.text.clone();
             let attempt = |edit: &mut Edit, length: usize| {
@@ -731,7 +729,7 @@ fn insert(window: u64, new: &[u16], kind: Option<Kind>) {
 fn cased(style: u32, text: &[u16]) -> Vec<u16> {
     let mut text = text.to_vec();
     let count = text.len() as u32;
-    // SAFETY: cambia cada letra en su sitio.
+    // SAFETY: it changes each character in place.
     unsafe {
         if style & es::UPPER != 0 {
             CharUpperBuffW(text.as_mut_ptr(), count);
@@ -742,7 +740,7 @@ fn cased(style: u32, text: &[u16]) -> Vec<u16> {
     text
 }
 
-/// Borra la selección, o si no la hay hasta donde diga `reach`.
+/// Deletes the selection, or if there is none, up to where `reach` says.
 fn erase(window: u64, kind: Kind, reach: impl FnOnce(&Edit) -> usize) {
     let done = with_edit(window, |edit| {
         let mut kind = kind;
@@ -768,7 +766,7 @@ fn undo(window: u64) {
             return false;
         };
         (edit.anchor, edit.caret) = (last.at, last.at + last.added);
-        // Queda apuntado lo contrario, así que deshacer otra vez lo rehace.
+        // The opposite gets recorded, so undoing again redoes it.
         edit.replace(window, &last.removed, Some(Kind::Other));
         edit.anchor = last.at;
         true
@@ -790,7 +788,7 @@ fn copy(window: u64) -> bool {
         let (start, end) = edit.selection();
         match edit.password {
             0 => edit.text[start..end].to_vec(),
-            _ => Vec::new(), // las contraseñas no se copian
+            _ => Vec::new(), // passwords are not copied
         }
     });
     text.is_some_and(|text| !text.is_empty() && clipboard::put_text(window, &text))
@@ -802,7 +800,7 @@ fn paste(window: u64) {
     };
     let style = with_edit(window, |edit| edit.style).unwrap_or(0);
     if style & es::MULTILINE == 0 {
-        // Solo la primera línea.
+        // Only the first line.
         let end = text.iter().position(|unit| [CARRIAGE, FEED].contains(unit));
         text.truncate(end.unwrap_or(text.len()));
     }
@@ -817,7 +815,7 @@ fn is_read_only(window: u64) -> bool {
     with_edit(window, |edit| edit.has(es::READ_ONLY)) != Some(false)
 }
 
-/// Atiende las órdenes del portapapeles y del menú.
+/// Handles the clipboard and menu commands.
 fn command(window: u64, message: u32) {
     match message {
         COPY => {
@@ -862,7 +860,7 @@ fn show_menu(window: u64, lparam: u64) {
     ];
     let (mut x, mut y) = (low(lparam), high(lparam));
     if lparam as u32 == u32::MAX {
-        // Con el teclado, junto al cursor.
+        // With the keyboard, next to the caret.
         let origin = info(window).map_or((0, 0), |info| (info.client.left, info.client.top));
         let at = with_edit(window, |edit| edit.place(edit.caret)).unwrap_or_default();
         (x, y) = (origin.0 + at.0, origin.1 + at.1);
@@ -875,7 +873,7 @@ fn show_menu(window: u64, lparam: u64) {
             _ => 0,
         };
         let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-        // SAFETY: el texto es válido durante la llamada.
+        // SAFETY: the text is valid during the call.
         unsafe { menu::AppendMenuW(popup, flags, id as u64, text.as_ptr() as u64) };
     }
     // SAFETY: no recibe punteros.
@@ -894,7 +892,7 @@ fn show_menu(window: u64, lparam: u64) {
 
 // Desplazamiento.
 
-/// Desplaza líneas y puntos de lado. Devuelve las líneas que se ha movido.
+/// Scrolls lines and horizontal pixels. Returns the lines it has moved.
 fn scroll_by(window: u64, lines: i32, across: i32) -> i32 {
     let moved = with_edit(window, |edit| {
         let before = (edit.top as i32, edit.x);
@@ -928,7 +926,7 @@ fn scroll_order(window: u64, wparam: u64, vertical: bool) -> i32 {
     } else {
         scroll::HORIZONTAL
     };
-    // SAFETY: es una `SCROLLINFO` completa.
+    // SAFETY: it is a complete `SCROLLINFO`.
     unsafe { scroll::GetScrollInfo(window, which, &mut info) };
     let measured = with_edit(window, |edit| match vertical {
         true => (1, edit.rows() as i32, edit.top as i32),
@@ -953,13 +951,13 @@ fn scroll_order(window: u64, wparam: u64, vertical: bool) -> i32 {
     }
 }
 
-// Teclado y ratón.
+// Keyboard and mouse.
 
 fn is_down(key: u64) -> bool {
     GetKeyState(key as i32) < 0
 }
 
-/// Lleva el cursor a una posición, con Mayús sin mover el otro extremo.
+/// Takes the caret to a position, with Shift without moving the other end.
 fn go_to(window: u64, at: usize, extend: bool) {
     with_edit(window, |edit| {
         edit.caret = at.min(edit.text.len());
@@ -977,7 +975,7 @@ fn press_key(window: u64, key: u64) {
         key::DELETE if extend && !control => return command(window, CUT),
         key::DELETE if !read_only => {
             return erase(window, Kind::Delete, |edit| match control {
-                // Hasta el final de la línea.
+                // Up to the end of the line.
                 true => edit.line_end(edit.line_of(edit.caret)).max(edit.caret),
                 false => edit.after(edit.caret),
             });
@@ -993,7 +991,8 @@ fn press_key(window: u64, key: u64) {
             };
             let page = if key == key::PAGE_UP { -page } else { page };
             let moved = scroll_by(window, page, 0);
-            // El cursor va con el texto, y si ya no se desplaza, al principio o al final.
+            // The caret goes with the text, and if it can no longer scroll, to the beginning or the
+            // end.
             let lines = if moved == 0 { page } else { moved };
             if let Some(at) = with_edit(window, |edit| edit.move_lines(lines)) {
                 go_to(window, at, extend);
@@ -1019,7 +1018,7 @@ fn press_key(window: u64, key: u64) {
             key::END if control => edit.text.len(),
             key::HOME => edit.lines[line],
             key::END => {
-                // En una línea ajustada, antes de lo último: lo siguiente es de otra.
+                // In a wrapped line, before the last one: what follows belongs to another.
                 let end = edit.line_end(line);
                 match edit.lines.get(line + 1) {
                     Some(&next) if next == end => edit.before(end).max(at),
@@ -1037,7 +1036,7 @@ fn press_key(window: u64, key: u64) {
 fn type_unit(window: u64, unit: u16) {
     const BACKSPACE: u16 = 0x08;
     const WORD_BACKSPACE: u16 = 0x7F;
-    // Lo que escribe Ctrl con una letra.
+    // What Ctrl types with a letter.
     let control = |letter: u8| (letter & 0x1F) as u16;
     match unit {
         _ if unit == control(b'A') => {
@@ -1069,7 +1068,7 @@ fn type_unit(window: u64, unit: u16) {
     }
 }
 
-/// Sigue al ratón con el botón pulsado, y desplaza el texto si se sale.
+/// Follows the mouse with the button pressed, and scrolls the text if it goes outside.
 fn drag_to(window: u64, x: i32, y: i32) {
     let Some((at, outside)) = with_edit(window, |edit| {
         let area = edit.area;
@@ -1128,7 +1127,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             }
             return;
         }
-        // En un `ComboBox` solo se ve con el teclado, aunque tenga ese estilo.
+        // In a `ComboBox` it is only shown with the keyboard, even if it has that style.
         let shown = focused || edit.combo == 0 && edit.has(es::KEEP_SELECTION);
         let (first, last) = if shown { edit.selection() } else { (0, 0) };
         let bottom = (edit.top + edit.rows() + 1).min(edit.lines.len());
@@ -1136,7 +1135,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             let (start, end) = (edit.lines[line], edit.line_end(line));
             let left = area.left + edit.indent(line) - edit.x;
             let y = area.top + (line - edit.top) as i32 * edit.height;
-            // El salto de línea elegido se ve como un trozo más.
+            // The selected line break is shown as one more piece.
             let next = edit.lines.get(line + 1).copied().unwrap_or(end);
             let (from, to) = (first.clamp(start, end), last.clamp(start, end));
             let is_break_chosen = next > end && first <= end && last >= next;
@@ -1162,7 +1161,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
                 }
                 let mut run = from;
                 for at in from..to {
-                    // Las tabulaciones no se escriben: se salta lo que miden.
+                    // Tabs are not drawn: their width is skipped.
                     if edit.text[at] == TAB && edit.password == 0 {
                         write(x, y, &edit.text[run..at]);
                         x = left + edit.width(start, at + 1);
@@ -1186,14 +1185,14 @@ fn draw(window: u64, context: u64, whole: &Rect) {
 // Mensajes.
 
 fn create(window: u64, lparam: u64) {
-    const DOT: u16 = 0x25CF; // «●»
-    // SAFETY: es la `CREATESTRUCT` de `WM_NCCREATE`.
+    const DOT: u16 = 0x25CF; // "●"
+    // SAFETY: it is the `CREATESTRUCT` of `WM_NCCREATE`.
     let create = unsafe { &*(lparam as *const CreateStruct) };
     let mut style = create.style;
     if style & es::MULTILINE != 0 {
         style &= !es::PASSWORD;
     }
-    // Con barra para desplazarse, se desplaza.
+    // With a scroll bar, it scrolls.
     if style & ws::VERTICAL_SCROLL != 0 {
         style |= es::AUTO_VERTICAL;
     }
@@ -1243,14 +1242,15 @@ fn set_text(window: u64, text: &[u16]) {
     }
 }
 
-/// Cambia el texto por el de un bloque, que pasa a ser del cuadro. El de antes lo suelta
-/// el programa. No avisa a nadie ni mira el límite.
+/// Replaces the text with that of a block, which becomes the box's. The previous one is freed by
+/// the program. It does not notify anyone or check the limit.
 fn set_block(window: u64, block: u64) -> bool {
     let is_changed = with_edit(window, |edit| {
         if !edit.is_multiline() || block == 0 {
             return false;
         }
-        // SAFETY: quien manda el mensaje responde del bloque, y no se lee fuera de él.
+        // SAFETY: the sender of the message is responsible for the block, and nothing is read
+        // outside it.
         let text = unsafe {
             core::slice::from_raw_parts(block as *const u16, LocalSize(block) / size_of::<u16>())
         };
@@ -1283,7 +1283,7 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             for (target, value) in [(wparam, start), (lparam, end)] {
                 let target = target as *mut u32;
                 if !target.is_null() {
-                    // SAFETY: quien manda el mensaje responde de los dos sitios.
+                    // SAFETY: the sender of the message is responsible for both places.
                     unsafe { *target = value as u32 };
                 }
             }
@@ -1313,12 +1313,12 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
         }
         em::GET_AREA => {
             let area = with_edit(window, |edit| edit.area).unwrap_or_default();
-            // SAFETY: quien manda el mensaje responde del rectángulo.
+            // SAFETY: the sender of the message is responsible for the rectangle.
             unsafe { *(lparam as *mut Rect) = area };
             1
         }
         em::SET_AREA | em::SET_AREA_QUIETLY => {
-            // SAFETY: como arriba.
+            // SAFETY: as above.
             let given = unsafe { (lparam as *const Rect).as_ref() }.copied();
             let gap = info(window).is_some_and(|info| info.frame.width() > info.client.width());
             let gap = gap as i32;
@@ -1383,7 +1383,7 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             let length = |line: usize| edit.line_end(line) - edit.lines[line];
             match at {
                 _ if !edit.is_multiline() => edit.text.len() as i32,
-                // Lo que no está elegido de las líneas de la selección.
+                // What is not selected of the lines of the selection.
                 ..0 => {
                     let (start, end) = edit.selection();
                     let (first, last) = (edit.line_of(start), edit.line_of(end));
@@ -1394,14 +1394,14 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             }
         }),
         em::REPLACE => {
-            // SAFETY: quien manda el mensaje responde del texto.
+            // SAFETY: the sender of the message is responsible for the text.
             let new = unsafe { units(lparam as *const u16) }.to_vec();
             let kind = (wparam != 0).then_some(Kind::Other);
             let in_two = with_edit(window, |edit| {
                 edit.is_multiline() && edit.anchor != edit.caret && !new.is_empty()
             });
             if in_two == Some(true) {
-                // Con varias líneas, Windows avisa primero de lo borrado.
+                // With several lines, Windows first notifies about what was deleted.
                 let before = with_edit(window, |edit| {
                     edit.replace(window, &[], kind);
                     edit.undo.take()
@@ -1428,7 +1428,7 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
                 return 0;
             };
             let target = lparam as *mut u16;
-            // SAFETY: la primera unidad dice cuántas caben.
+            // SAFETY: the first unit says how many fit.
             unsafe {
                 let count = line.len().min(target.read_unaligned() as usize);
                 target.copy_from_nonoverlapping(line.as_ptr(), count);
@@ -1467,11 +1467,11 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             let count = wparam as usize;
             let stops: Vec<i32> = match lparam as *const i32 {
                 stops if stops.is_null() || count == 0 => Vec::new(),
-                // SAFETY: quien manda el mensaje dice cuántos hay.
+                // SAFETY: the sender of the message says how many there are.
                 stops => unsafe { core::slice::from_raw_parts(stops, count) }.to_vec(),
             };
             let done = with_edit(window, |edit| {
-                // En unidades de diálogo: cuatro son lo que mide una letra.
+                // In dialog units: four are the width of a character.
                 edit.tabs = stops.iter().map(|stop| stop * edit.average / 4).collect();
                 edit.arrange(window);
                 edit.is_multiline() as u64
@@ -1491,7 +1491,7 @@ fn edit_message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
         em::GET_PASSWORD => read(&|edit| edit.password as i32),
         em::FIRST_LINE => read(&|edit| match edit.is_multiline() {
             true => edit.top as i32,
-            // En una línea, la primera letra que se ve.
+            // With a single line, the first visible character.
             false => edit.nearest(0, edit.x) as i32,
         }),
         em::SET_READ_ONLY => {
@@ -1566,7 +1566,7 @@ pub unsafe extern "system" fn procedure(
     match message {
         em::GET_SELECTION..=em::FROM_POINT => edit_message(window, message, wparam, lparam),
         em::SET_CUE => {
-            // SAFETY: quien manda el mensaje responde del texto.
+            // SAFETY: the sender of the message is responsible for the text.
             let cue = unsafe { units(lparam as *const u16) }.to_vec();
             with_edit(window, |edit| {
                 (edit.cue, edit.cue_with_focus) = (cue, wparam != 0)
@@ -1576,13 +1576,13 @@ pub unsafe extern "system" fn procedure(
         }
         em::GET_CUE => {
             let cue = with_edit(window, |edit| edit.cue.clone()).unwrap_or_default();
-            // SAFETY: quien manda el mensaje dice cuánto cabe.
+            // SAFETY: the sender of the message says how much fits.
             unsafe { crate::text::give(&cue, wparam as *mut u16, lparam as i32) };
             1
         }
         wm::CREATE => {
             set_font(window);
-            // SAFETY: es la `CREATESTRUCT`, con el título como texto.
+            // SAFETY: it is the `CREATESTRUCT`, with the title as text.
             let text = unsafe { units((*(lparam as *const CreateStruct)).name as *const u16) };
             match text {
                 [] => update(window),
@@ -1592,7 +1592,7 @@ pub unsafe extern "system" fn procedure(
         }
         wm::NC_DESTROY => {
             let edit = EDITS.lock().remove(&window);
-            // SAFETY: el bloque es del cuadro, que ya no está.
+            // SAFETY: the block belongs to the box, which no longer exists.
             unsafe { LocalFree(edit.map_or(0, |edit| edit.block)) };
             common(window, message, wparam, lparam)
         }
@@ -1618,14 +1618,14 @@ pub unsafe extern "system" fn procedure(
             0
         }
         wm::SET_TEXT => {
-            // SAFETY: quien manda el mensaje responde del texto.
+            // SAFETY: the sender of the message is responsible for the text.
             let text = unsafe { units(lparam as *const u16) }.to_vec();
             set_text(window, &text);
             1
         }
         wm::GET_TEXT => {
             let text = with_edit(window, |edit| edit.given_text()).unwrap_or_default();
-            // SAFETY: quien manda el mensaje dice cuánto cabe.
+            // SAFETY: the sender of the message says how much fits.
             unsafe { crate::text::give(&text, lparam as *mut u16, wparam as i32) as u64 }
         }
         wm::GET_TEXT_LENGTH => {
@@ -1640,12 +1640,12 @@ pub unsafe extern "system" fn procedure(
             1
         }
         wm::GET_DIALOG_CODE => {
-            const CONTROL: u64 = 0x89; // flechas, letras y selección
+            const CONTROL: u64 = 0x89; // arrows, characters and selection
             const ALL_KEYS: u64 = 0x4;
             let closes = combo != 0
                 && [key::RETURN, key::ESCAPE].contains(&wparam)
                 && combo::is_dropped(combo);
-            // Con varias líneas, Intro solo es suyo si no hay botón por defecto.
+            // With several lines, Enter is only its own if there is no default button.
             let leaves = lparam != 0
                 && match wparam {
                     key::RETURN => style & es::WANT_RETURN == 0 && !is_down(key::CONTROL),
@@ -1681,7 +1681,7 @@ pub unsafe extern "system" fn procedure(
             0
         }
         wm::STYLE_CHANGED => {
-            // Lo que se puede cambiar después de crearlo.
+            // What can be changed after creating it.
             const CHANGING: u32 = es::UPPER | es::LOWER | es::NUMBER | es::WANT_RETURN;
             if let Some(info) = info(window) {
                 with_edit(window, |edit| {
@@ -1713,7 +1713,7 @@ pub unsafe extern "system" fn procedure(
             1
         }
         wm::LEFT_DOUBLE => {
-            // Elige la palabra, con los espacios que la siguen.
+            // Selects the word, with the spaces that follow it.
             SetFocus(window);
             SetCapture(window);
             with_edit(window, |edit| {

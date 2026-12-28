@@ -1,5 +1,5 @@
-//! Un nombre en varios idiomas (`IDWriteLocalizedStrings`), y listas de nombres sueltos
-//! (`IDWriteStringList`), que tienen las mismas funciones menos una.
+//! A name in several languages (`IDWriteLocalizedStrings`), and lists of plain names
+//! (`IDWriteStringList`), which have the same functions except one.
 
 use crate::object::{Object, Table, query};
 use crate::{E_INVALIDARG, S_OK, text};
@@ -10,7 +10,7 @@ const STRINGS: u128 = 0x08256209_099A_4B34_B86D_C22B110E7771;
 const LIST: u128 = 0xCFEE3140_1157_47CA_8B85_31BFCF3F2D0E;
 pub const ENGLISH: &str = "en-us";
 
-/// Un idioma y el nombre en él.
+/// A language and the name in it.
 pub type Named = (String, String);
 
 type Strings = Object<Vec<Named>>;

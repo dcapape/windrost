@@ -1,5 +1,5 @@
-//! Lo que quedaba de `ole32`: seguridad de las llamadas, que aquí son siempre del mismo
-//! usuario; avisos que cancelar; y formas largas de otras.
+//! What was left of `ole32`: security of calls, which here always come from the same user;
+//! notifications to cancel; and long forms of others.
 
 use crate::lazy::lazy;
 use crate::object::{add_reference, method, release};
@@ -22,8 +22,8 @@ macro_rules! answers {
 }
 
 answers! {
-    // No hay otros equipos, ni controles que se instalen solos, ni almacenes que se vayan
-    // llenando mientras se bajan.
+    // There are no other machines, nor controls that install themselves, nor storages that fill up
+    // while they are downloaded.
     E_NOTIMPL => {
         CoDecodeProxy CoGetInterceptorFromTypeInfo CoGetStandardMarshal CoGetStdMarshalEx
         CoGetSystemSecurityPermissions CoInstall CoQueryAuthenticationServices
@@ -39,7 +39,7 @@ answers! {
         CoAllowUnmarshalerCLSID CoDisconnectContext CoFreeAllLibraries
         CoInvalidateRemoteMachineBindings
     }
-    // Ninguna llamada espera a otro programa: no hay qué cancelar.
+    // No call waits for another program: there is nothing to cancel.
     NO_CALL => { CoGetCancelObject CoSetCancelObject CoTestCancel }
 }
 
@@ -59,7 +59,7 @@ pub unsafe extern "system" fn CoDosDateTimeToFileTime(
     time: u16,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe { DosDateTimeToFileTime(date, time, target) }
 }
 
@@ -72,7 +72,7 @@ pub unsafe extern "system" fn CoFileTimeToDosDateTime(
     unsafe { FileTimeToDosDateTime(from, date, time) }
 }
 
-/// Uno por cada hilo, que no cambia.
+/// One for each thread, which does not change.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetCurrentLogicalThreadId(target: *mut [u32; 4]) -> i32 {
     if target.is_null() {
@@ -85,9 +85,9 @@ pub unsafe extern "system" fn CoGetCurrentLogicalThreadId(target: *mut [u32; 4])
     S_OK
 }
 
-// --- La seguridad de las llamadas ---
+// --- The security of calls ---
 
-/// Dentro del mismo programa, un objeto se usa tal cual: su copia es él.
+/// Within the same program, an object is used as is: its copy is itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoCopyProxy(object: u64, target: *mut u64) -> i32 {
     if object == 0 || target.is_null() {
@@ -100,19 +100,19 @@ pub unsafe extern "system" fn CoCopyProxy(object: u64, target: *mut u64) -> i32 
     S_OK
 }
 
-/// Lo que se responde de un objeto que no pasa por la red: no es un intermediario.
+/// What is answered about an object that does not go over the network: it is not a proxy.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoQueryProxyBlanket(_object: u64) -> i32 {
     E_NOINTERFACE
 }
 
-/// Quién llama solo se sabe mientras se atiende a otro programa.
+/// Who is calling is only known while another program is being served.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoQueryClientBlanket() -> i32 {
     NO_CALL
 }
 
-/// El objeto que explica la llamada en curso. No hay ninguno que cambiar.
+/// The object that explains the call in progress. There is none to change.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoSwitchCallContext(_new: u64, old: *mut u64) -> i32 {
     if old.is_null() {
@@ -132,7 +132,7 @@ pub unsafe extern "system" fn CoGetPSClsid(_interface: *const u8, target: *mut [
     NOT_THERE
 }
 
-// --- Un objeto que ya abre su archivo ---
+// --- An object that already opens its file ---
 
 /// `MULTI_QI`.
 #[repr(C)]
@@ -144,7 +144,8 @@ pub struct Asked {
 
 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
 
-/// Crea uno de esa clase, lo deja cargar por la interfaz `loader` y da las que se piden.
+/// Creates one of that class, lets it load through the interface `loader` and gives the ones
+/// requested.
 unsafe fn loaded(
     class: *const [u8; 16],
     context: u32,
@@ -199,7 +200,7 @@ unsafe fn several<'a>(asked: *mut Asked, count: u32) -> &'a mut [Asked] {
     }
 }
 
-/// Sin clase, se busca por el archivo.
+/// Without a class, it is looked up by the file.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetInstanceFromFile(
     _server: u64,
@@ -212,7 +213,7 @@ pub unsafe extern "system" fn CoGetInstanceFromFile(
     asked: *mut Asked,
 ) -> i32 {
     type Load = unsafe extern "system" fn(u64, *const u16, u32) -> i32;
-    /// `IPersistFile` y su `Load`.
+    /// `IPersistFile` and its `Load`.
     const PERSIST_FILE: u32 = 0x10B;
     const LOAD: usize = 5;
     if path.is_null() || asked.is_null() {
@@ -243,7 +244,7 @@ pub unsafe extern "system" fn CoGetInstanceFromIStorage(
     asked: *mut Asked,
 ) -> i32 {
     type Load = unsafe extern "system" fn(u64, u64) -> i32;
-    /// `IPersistStorage` y su `Load`.
+    /// `IPersistStorage` and its `Load`.
     const PERSIST_STORAGE: u32 = 0x10A;
     const LOAD: usize = 6;
     if storage == 0 || asked.is_null() {
@@ -263,9 +264,9 @@ pub unsafe extern "system" fn CoGetInstanceFromIStorage(
     }
 }
 
-// --- Clases que sustituyen a otras ---
+// --- Classes that replace others ---
 
-/// `CLSID\{…}\AutoConvertTo` del registro.
+/// `CLSID\{…}\AutoConvertTo` in the registry.
 fn convert_key(class: &[u8; 16]) -> Vec<u16> {
     let number = unsafe { crate::object::guid(class.as_ptr()) };
     let part = |shift: u32, digits: u32| number >> shift & ((1 << (digits * 4)) - 1);
@@ -313,7 +314,7 @@ pub unsafe extern "system" fn OleGetAutoConvert(
     }
 }
 
-/// Con una clase de ceros, deja de convertirse.
+/// With a class of zeros, it stops being converted.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OleSetAutoConvert(old: *const [u8; 16], new: *const [u8; 16]) -> i32 {
     const TEXT: u32 = 1;
@@ -328,7 +329,7 @@ pub unsafe extern "system" fn OleSetAutoConvert(old: *const [u8; 16], new: *cons
             RegDeleteTreeW(CLASSES, path.as_ptr());
             return S_OK;
         }
-        // La misma clave lleva dentro el texto que hace falta.
+        // The same key holds the necessary text inside.
         let own = convert_key(&*new);
         let mut text = own[6..44].to_vec();
         text.push(0);
@@ -347,29 +348,29 @@ pub unsafe extern "system" fn OleSetAutoConvert(old: *const [u8; 16], new: *cons
     }
 }
 
-// --- Nombres de objetos ---
+// --- Names of objects ---
 
-/// Las partes de un nombre, y ellas mismas sumadas otra vez.
+/// The parts of a name, and those same parts added up again.
 struct Parts(Vec<u64>);
 
 impl Drop for Parts {
     fn drop(&mut self) {
         for &part in &self.0 {
-            // SAFETY: son suyas.
+            // SAFETY: they are its own.
             unsafe { release(part) };
         }
     }
 }
 
 impl Parts {
-    /// Uno que no está compuesto es su única parte.
+    /// One that is not composite is its only part.
     unsafe fn of(name: u64) -> Self {
         type Walk = unsafe extern "system" fn(u64, i32, *mut u64) -> i32;
         type Next = unsafe extern "system" fn(u64, u32, *mut u64, *mut u32) -> i32;
         const WALK: usize = 12;
         const NEXT: usize = 3;
         let (mut all, mut list) = (Self(Vec::new()), 0);
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             if method::<Walk>(name, WALK)(name, 1, &mut list) < 0 || list == 0 {
                 add_reference(name);
@@ -389,7 +390,7 @@ impl Parts {
         all
     }
 
-    /// Cuántas del principio son iguales.
+    /// How many from the beginning are equal.
     unsafe fn shared(&self, other: &Self) -> usize {
         type IsEqual = unsafe extern "system" fn(u64, u64) -> i32;
         const IS_EQUAL: usize = 13;
@@ -401,12 +402,12 @@ impl Parts {
     }
 }
 
-/// Las va sumando.
+/// Adds them up one by one.
 unsafe fn joined(parts: &[u64]) -> Result<u64, i32> {
     let mut whole = 0;
     for &part in parts {
         let mut new = 0;
-        // SAFETY: lo garantiza quien llama. El primero se copia solo.
+        // SAFETY: the caller guarantees it. The first one is just copied.
         unsafe {
             if whole == 0 {
                 add_reference(part);
@@ -425,12 +426,12 @@ unsafe fn joined(parts: &[u64]) -> Result<u64, i32> {
 }
 
 unsafe fn give(target: *mut u64, made: Result<u64, i32>, status: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = *made.as_ref().unwrap_or(&0) };
     made.err().unwrap_or(status)
 }
 
-/// Lo que tienen en común al principio. Dice si es uno de los dos entero.
+/// What they have in common at the beginning. Says whether it is one of the two whole.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MonikerCommonPrefixWith(
     this: u64,
@@ -459,8 +460,8 @@ pub unsafe extern "system" fn MonikerCommonPrefixWith(
     }
 }
 
-/// Lo que hay que sumarle al primero para llegar al segundo: deshacer lo que no comparten y
-/// seguir por el otro.
+/// What has to be added to the first to get to the second: undo what they do not share and go on
+/// along the other.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MonikerRelativePathTo(
     from: u64,

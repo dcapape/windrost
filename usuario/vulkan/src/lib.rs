@@ -1,12 +1,10 @@
-//! `vulkan-1.dll` de mi-os. En Windows busca los controladores de cada tarjeta gráfica y
-//! reparte el trabajo; aquí solo hay uno, lavapipe, la parte de Mesa que dibuja con la CPU, y
-//! casi todo pasa directamente a él. Lo que cambia son dos cosas suyas que no van bien, y que
-//! por eso no se ofrecen a los programas:
+//! `vulkan-1.dll` of mi-os. In Windows it finds the drivers of each graphics card and distributes
+//! the work; here there is only one, lavapipe, the part of Mesa that draws with the CPU, and almost
+//! everything goes directly to it. What changes is two things of its own that do not work well, and
+//! that are therefore not offered to programs:
 //!
-//! - Enseña con el rojo y el azul cambiados las ventanas de los formatos que empiezan por el
-//!   rojo. También en Windows.
-//! - `VK_EXT_graphics_pipeline_library`: con ella DXVK se queda esperando para siempre al
-//!   dibujar con Direct3D 9.
+//! - It shows windows of the formats that start with red with red and blue swapped. In Windows too.
+//! - `VK_EXT_graphics_pipeline_library`: with it DXVK waits forever when drawing with Direct3D 9.
 
 #![no_std]
 #![allow(non_snake_case, non_upper_case_globals)]
@@ -30,7 +28,7 @@ const INITIALIZATION_FAILED: i32 = -3;
 const LAYER_NOT_PRESENT: i32 = -6;
 const INCOMPATIBLE_DRIVER: i32 = -9;
 
-/// El controlador. Se busca como cualquier DLL: vale antes el que instale el gestor.
+/// The driver. It is searched for like any DLL: the one installed by `gestor` takes precedence.
 const DRIVER: &CStr = c"vulkan_lvp.dll";
 const HIDDEN_EXTENSION: &CStr = c"VK_EXT_graphics_pipeline_library";
 
@@ -68,12 +66,12 @@ pub struct Format2 {
     format: Format,
 }
 
-/// La función con la que el controlador da todas las demás.
+/// The function with which the driver gives all the others.
 fn driver() -> Option<Find> {
     static FOUND: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
     let mut found = FOUND.load(Relaxed);
     if found.is_null() {
-        // SAFETY: los textos acaban en nulo. Si dos hilos llegan a la vez, encuentran lo mismo.
+        // SAFETY: the texts end in a null. If two threads arrive at once, they find the same thing.
         found = unsafe {
             let library = LoadLibraryA(DRIVER.as_ptr());
             if library.is_null() {
@@ -83,26 +81,26 @@ fn driver() -> Option<Find> {
         };
         FOUND.store(found, Relaxed);
     }
-    // SAFETY: esa función tiene esta forma, y un puntero nulo es `None`.
+    // SAFETY: that function has this form, and a null pointer is `None`.
     unsafe { transmute::<Function, Option<Find>>(found) }
 }
 
-/// Una función del controlador, o nulo.
+/// A function of the driver, or null.
 unsafe fn find(instance: *mut c_void, name: &CStr) -> Function {
     driver().map_or(ptr::null_mut(), |find| unsafe {
         find(instance, name.as_ptr())
     })
 }
 
-/// Lo que hacen las funciones que lavapipe no tiene, o que se usan antes de tiempo.
+/// What the functions that lavapipe does not have, or that are used too early, do.
 extern "system" fn missing() -> i32 {
     INITIALIZATION_FAILED
 }
 
 const MISSING: Function = missing as extern "system" fn() -> i32 as Function;
 
-/// Funciones que saltan a las del controlador. Solo las da cuando ya hay una instancia, pero
-/// valen para todas: cada una mira de quién es el objeto que recibe.
+/// Functions that jump to those of the driver. It only gives them once there is an instance, but
+/// they work for all of them: each one checks whose object it receives.
 macro_rules! forwarded {
     ($($name:ident)*) => {
         #[repr(C)]
@@ -128,8 +126,8 @@ macro_rules! forwarded {
     };
 }
 
-/// Una instancia puede no tener las funciones de una extensión que no ha pedido: entonces se
-/// queda la que hubiera.
+/// An instance may lack the functions of an extension it has not requested: then the existing one
+/// stays.
 unsafe fn keep(place: &AtomicPtr<c_void>, instance: *mut c_void, name: &str) {
     let name = CStr::from_bytes_with_nul(name.as_bytes()).unwrap_or_default();
     let found = unsafe { find(instance, name) };
@@ -223,12 +221,13 @@ forwarded! {
     vkUpdateDescriptorSets vkWaitForFences vkWaitSemaphores
 }
 
-// Las del controlador que se corrigen aquí.
+// Those of the driver that are corrected here.
 static EXTENSIONS: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
 static FORMATS: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
 static FORMATS_2: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
 
-/// Pide una lista como en Vulkan, primero cuántos hay y luego cuáles, y quita los que sobran.
+/// Requests a list as in Vulkan, first how many there are and then which, and removes the unwanted
+/// ones.
 fn filtered<T: Clone>(
     empty: T,
     ask: impl Fn(&mut u32, *mut T) -> i32,
@@ -249,7 +248,7 @@ fn filtered<T: Clone>(
     Ok(items)
 }
 
-/// Contesta con una lista: cuántos hay, si no se da sitio, o los que quepan.
+/// Answers with a list: how many there are, if no space is given, or those that fit.
 unsafe fn answer<T, U>(
     items: Result<Vec<T>, i32>,
     count: *mut u32,
@@ -278,7 +277,7 @@ unsafe fn answer<T, U>(
     }
 }
 
-/// Si lavapipe enseña bien las ventanas de este formato.
+/// Whether lavapipe shows windows of this format properly.
 fn is_shown_well(format: &Format) -> bool {
     const B8G8R8A8_UNORM: u32 = 44;
     const B8G8R8A8_SRGB: u32 = 50;
@@ -298,7 +297,7 @@ pub unsafe extern "system" fn vkEnumerateDeviceExtensionProperties(
         name: [0; 256],
         version: 0,
     };
-    // SAFETY: es esa función del controlador, con los parámetros de quien llama.
+    // SAFETY: it is that function of the driver, with the caller's parameters.
     unsafe {
         let ask = transmute::<Function, Ask>(EXTENSIONS.load(Relaxed));
         let wanted = |extension: &Extension| {
@@ -321,7 +320,7 @@ pub unsafe extern "system" fn vkGetPhysicalDeviceSurfaceFormatsKHR(
     target: *mut Format,
 ) -> i32 {
     type Ask = unsafe extern "system" fn(*mut c_void, u64, *mut u32, *mut Format) -> i32;
-    // SAFETY: es esa función del controlador, con los parámetros de quien llama.
+    // SAFETY: it is that function of the driver, with the caller's parameters.
     unsafe {
         let ask = transmute::<Function, Ask>(FORMATS.load(Relaxed));
         let ask = |count: &mut u32, items| ask(device, surface, count, items);
@@ -344,12 +343,12 @@ pub unsafe extern "system" fn vkGetPhysicalDeviceSurfaceFormats2KHR(
         next: ptr::null_mut(),
         format: Format::default(),
     };
-    // SAFETY: es esa función del controlador, con los parámetros de quien llama.
+    // SAFETY: it is that function of the driver, with the caller's parameters.
     unsafe {
         let ask = transmute::<Function, Ask>(FORMATS_2.load(Relaxed));
         let ask = |count: &mut u32, items| ask(device, surface, count, items);
         let items = filtered(empty, ask, |item| is_shown_well(&item.format));
-        // El programa puede haber enlazado detrás otras estructuras suyas.
+        // The program may have linked other structures of its own after it.
         answer(items, count, target, |item, target| {
             target.format = item.format
         })
@@ -363,7 +362,7 @@ pub unsafe extern "system" fn vkCreateInstance(
     instance: *mut *mut c_void,
 ) -> i32 {
     type Create = unsafe extern "system" fn(*const c_void, *const c_void, *mut *mut c_void) -> i32;
-    // SAFETY: es esa función del controlador, con los parámetros de quien llama.
+    // SAFETY: it is that function of the driver, with the caller's parameters.
     unsafe {
         let create = find(ptr::null_mut(), c"vkCreateInstance");
         if create.is_null() {
@@ -389,7 +388,7 @@ pub unsafe extern "system" fn vkCreateInstance(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkEnumerateInstanceVersion(version: *mut u32) -> i32 {
     const VERSION_1_0: u32 = 1 << 22;
-    // SAFETY: es esa función del controlador, con los parámetros de quien llama.
+    // SAFETY: it is that function of the driver, with the caller's parameters.
     unsafe {
         let ask = find(ptr::null_mut(), c"vkEnumerateInstanceVersion");
         if ask.is_null() {
@@ -407,7 +406,7 @@ pub unsafe extern "system" fn vkEnumerateInstanceExtensionProperties(
     target: *mut Extension,
 ) -> i32 {
     type Ask = unsafe extern "system" fn(*const c_char, *mut u32, *mut Extension) -> i32;
-    // SAFETY: es esa función del controlador, con los parámetros de quien llama.
+    // SAFETY: it is that function of the driver, with the caller's parameters.
     unsafe {
         if !layer.is_null() {
             return LAYER_NOT_PRESENT;
@@ -421,7 +420,7 @@ pub unsafe extern "system" fn vkEnumerateInstanceExtensionProperties(
     }
 }
 
-/// Las capas se ponen entre el programa y el controlador, para depurar. No hay.
+/// Layers are placed between the program and the driver, for debugging. There are none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkEnumerateInstanceLayerProperties(
     count: *mut u32,
@@ -444,9 +443,9 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
             }
         };
     }
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let name = unsafe { CStr::from_ptr(name) };
-    // Estas se piden sin instancia, y están aunque no haya controlador.
+    // These are requested without an instance, and are there even if there is no driver.
     let global = own!(name.to_bytes();
         vkCreateInstance
         vkEnumerateInstanceExtensionProperties
@@ -463,7 +462,7 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
         vkGetPhysicalDeviceSurfaceFormats2KHR
         vkGetPhysicalDeviceSurfaceFormatsKHR
     );
-    // Si la instancia no la tiene, tampoco la corregida.
+    // If the instance does not have it, neither is the corrected one there.
     match found.is_null() || corrected.is_null() {
         true => found,
         false => corrected,

@@ -1,5 +1,5 @@
-//! `IRecordInfo`: qué hay en una estructura descrita en una biblioteca, para crearla,
-//! copiarla y usar sus campos por el nombre.
+//! `IRecordInfo`: what is in a structure described in a library, to create it, copy it and use its
+//! fields by name.
 
 use super::information::{self, Information, size_and_align};
 use super::library::{Place, again, index_of_id, model, resolve};
@@ -24,9 +24,9 @@ crate::lazy::lazy! { c"ole32.dll":
 
 const RECORD_INFORMATION: u128 = interface(0x2F);
 
-/// Lo que hay en un campo.
+/// What is in a field.
 enum Content {
-    /// Un número, que basta con copiar.
+    /// A number, which only needs copying.
     Plain(u16, u32),
     Text,
     Object(u16),
@@ -52,7 +52,7 @@ struct Record {
 
 impl Drop for Record {
     fn drop(&mut self) {
-        // SAFETY: es la referencia que se tomó al crearla.
+        // SAFETY: it is the reference taken when creating it.
         unsafe { release(self.place.owner) };
     }
 }
@@ -92,7 +92,7 @@ impl Content {
         }
     }
 
-    /// Copia en un sitio sin nada que soltar, que ya tiene los mismos bytes.
+    /// Copies into a place with nothing to release, which already has the same bytes.
     unsafe fn duplicate(&self, from: *const u8, at: *mut u8) -> Result<()> {
         unsafe {
             let whole = at.cast::<u64>();
@@ -136,7 +136,7 @@ impl Content {
         Ok(())
     }
 
-    /// El tipo con el que va en un `VARIANT`.
+    /// The type it goes with in a `VARIANT`.
     fn kind(&self) -> Option<u16> {
         Some(match self {
             Self::Plain(kind, _) => *kind,
@@ -217,7 +217,7 @@ unsafe fn fields(place: Place, one: &Type, depth: usize) -> Result<(Vec<Field>, 
         };
         let content = unsafe { content(place.owner, &variable.kind, depth) }?;
         let offset = offsets.as_ref().map_or(offset, |all| all[at]);
-        // Un archivo mal hecho no puede sacar un campo de su estructura.
+        // A malformed file cannot take a field out of its structure.
         let fits = |end: usize| end <= size as usize;
         if !(offset as usize)
             .checked_add(content.size())
@@ -234,7 +234,7 @@ unsafe fn fields(place: Place, one: &Type, depth: usize) -> Result<(Vec<Field>, 
     Ok((found, size))
 }
 
-/// El `IRecordInfo` de una estructura.
+/// The `IRecordInfo` of a structure.
 pub unsafe fn information(place: Place) -> Result<u64> {
     unsafe {
         let one = place.get()?;
@@ -257,7 +257,7 @@ pub unsafe fn information(place: Place) -> Result<u64> {
     }
 }
 
-/// Una estructura nueva, vacía.
+/// A new structure, empty.
 pub unsafe fn create(place: Place) -> Result<u64> {
     unsafe {
         let own = information(place)?;
@@ -310,7 +310,7 @@ pub unsafe extern "system" fn GetRecordInfoFromGuids(
     }
 }
 
-// --- El objeto ---
+// --- The object ---
 
 static TABLE: Table<19> = Table([
     query_interface as *const (),
@@ -339,7 +339,7 @@ unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut
 }
 
 unsafe fn at<'a>(this: u64) -> &'a Record {
-    // SAFETY: lo garantiza quien llama: es uno de estos objetos.
+    // SAFETY: the caller guarantees it: it is one of these objects.
     unsafe { &Object::<Record>::at(this).data }
 }
 
@@ -380,7 +380,7 @@ unsafe extern "system" fn copy(this: u64, from: *const u8, target: *mut u8) -> i
             if result.is_ok() {
                 result = one.content.duplicate(from.add(offset), target.add(offset));
             } else {
-                // Lo que ya no se copia es del otro: aquí no puede quedar.
+                // What is no longer copied belongs to the other one: it cannot stay here.
                 target.add(offset).write_bytes(0, one.content.size());
             }
         }
@@ -430,7 +430,7 @@ unsafe fn field<'a>(this: u64, name: *const u16) -> Result<&'a Field> {
     found.ok_or(NO_FIELD)
 }
 
-/// Un `VARIANT` que apunta a un campo.
+/// A `VARIANT` that points to a field.
 unsafe fn pointing(record: *mut u8, field: &Field) -> Result<[u64; 3]> {
     let kind = field.content.kind().ok_or(crate::TYPE_MISMATCH)?;
     let extra = match &field.content {
@@ -459,7 +459,7 @@ unsafe extern "system" fn get_field(
     status(run())
 }
 
-/// Da la dirección del campo, sin copiarlo.
+/// Gives the address of the field, without copying it.
 unsafe extern "system" fn get_field_in_place(
     this: u64,
     record: *mut u8,
@@ -526,7 +526,7 @@ unsafe extern "system" fn put_field(
     status(unsafe { put(this, record, name, value) })
 }
 
-/// Se queda con el valor, en vez de copiarlo.
+/// Takes the value, instead of copying it.
 unsafe extern "system" fn put_field_in_place(
     this: u64,
     _how: u32,

@@ -1,11 +1,11 @@
-//! `dwmapi.dll` de mi-os. En Windows habla con el compositor del escritorio, que pone los
-//! marcos con sombra, las transparencias y el modo oscuro del título. Aquí las ventanas
-//! las compone el núcleo y no tiene nada de eso: contesta como un Windows 7 con la
-//! composición apagada, y el programa se queda con el marco corriente.
+//! mi-os `dwmapi.dll`. In Windows it talks to the desktop compositor, which provides the frames
+//! with shadows, the transparencies and the dark mode of the title bar. Here the windows are
+//! composed by the kernel, which has none of that: it answers like a Windows 7 with composition
+//! turned off, and the program keeps the ordinary frame.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 comun::runtime!();
@@ -39,8 +39,8 @@ pub unsafe extern "system" fn DwmIsCompositionEnabled(enabled: *mut i32) -> i32 
     S_OK
 }
 
-/// Contesta lo que se sabe sin compositor: que no pinta el marco, que la ventana no está
-/// oculta por él y dónde está, que es lo mismo que dice `GetWindowRect`.
+/// Answers what is known without a compositor: that it does not paint the frame, that the window is
+/// not hidden by it and where it is, which is the same as what `GetWindowRect` says.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DwmGetWindowAttribute(
     window: u64,
@@ -73,7 +73,7 @@ pub unsafe extern "system" fn DwmGetWindowAttribute(
             FRAME => {
                 const STYLE: i32 = -16;
                 const CHILD: i32 = 0x4000_0000;
-                // El compositor solo conoce las ventanas de fuera.
+                // The compositor only knows the top-level windows.
                 if GetWindowLongW(window, STYLE) & CHILD != 0 {
                     return E_HANDLE;
                 }
@@ -89,7 +89,7 @@ pub unsafe extern "system" fn DwmGetWindowAttribute(
     S_OK
 }
 
-/// Lo demás lo haría el compositor.
+/// The compositor would do the rest.
 macro_rules! no_composition {
     ($($name:ident($($kind:ty),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -113,7 +113,7 @@ no_composition! {
     DwmShowContact(u32, u32);
 }
 
-/// Apagarla ya lo está.
+/// As for turning it off, it already is.
 pub extern "system" fn enable_composition(enable: u32) -> i32 {
     match enable {
         0 => S_OK,
@@ -125,7 +125,7 @@ comun::numbered! {
     DwmEnableComposition: enable_composition = 102;
 }
 
-/// Miniaturas de otras ventanas: también las dibuja el compositor.
+/// Thumbnails of other windows: the compositor draws those too.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DwmRegisterThumbnail(
     _target: u64,
@@ -154,7 +154,7 @@ no_thumbnail! {
     DwmUpdateThumbnailProperties(u64);
 }
 
-/// No atiende ningún mensaje: le toca al programa o a `DefWindowProc`.
+/// It handles no messages: that is up to the program or `DefWindowProc`.
 #[unsafe(no_mangle)]
 pub extern "system" fn DwmDefWindowProc(
     _window: u64,
@@ -180,10 +180,10 @@ no_composition! {
     DwmTransitionOwnedWindow(u64, u32);
 }
 
-/// Las ventanas no se juntan en pestañas: no hay nada que hacer antes de moverlas.
+/// Windows are not grouped into tabs: there is nothing to do before moving them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DwmGetUnmetTabRequirements(_window: u64, unmet: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match unmet.is_null() {
             true => E_INVALIDARG,

@@ -28,11 +28,11 @@ pub unsafe extern "system" fn RaiseException(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetUnhandledExceptionFilter(filter: u64) -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlSetUnhandledExceptionFilter(filter) }
 }
 
-/// Lo que haría Windows sin filtro: dejar que el proceso termine.
+/// What Windows would do without a filter: let the process end.
 #[unsafe(no_mangle)]
 pub extern "system" fn UnhandledExceptionFilter(_pointers: u64) -> i32 {
     0
@@ -40,30 +40,30 @@ pub extern "system" fn UnhandledExceptionFilter(_pointers: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn AddVectoredExceptionHandler(first: u32, handler: u64) -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlAddVectoredExceptionHandler(first, handler) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RemoveVectoredExceptionHandler(handler: u64) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlRemoveVectoredExceptionHandler(handler) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn AddVectoredContinueHandler(first: u32, handler: u64) -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlAddVectoredContinueHandler(first, handler) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RemoveVectoredContinueHandler(handler: u64) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlRemoveVectoredContinueHandler(handler) }
 }
 
-// Estas dependen de quién las llama, así que no pueden pasar por otra función: la
-// tabla de exportaciones remite a las de `ntdll`.
+// These depend on who calls them, so they cannot go through another function: the export table
+// forwards to those of `ntdll`.
 macro_rules! forward {
     ($($name:literal)*) => {
         global_asm!(
@@ -91,7 +91,7 @@ pub unsafe extern "system" fn OutputDebugStringA(_text: *const u8) {}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DebugBreak() {
-    // SAFETY: provoca una excepción, que es lo que se pide.
+    // SAFETY: it raises an exception, which is what is requested.
     unsafe { core::arch::asm!("int3") };
 }
 
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn RaiseFailFastException(
     _context: *const Context,
     _flags: u32,
 ) -> ! {
-    // SAFETY: es la forma de Windows de terminar en el acto (`__fastfail`).
+    // SAFETY: it is the Windows way of terminating on the spot (`__fastfail`).
     unsafe { core::arch::asm!("int 0x29", in("ecx") 7, options(noreturn)) }
 }
 

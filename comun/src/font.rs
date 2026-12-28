@@ -1,8 +1,8 @@
-//! Fuente de 8x8 basada en `font8x8_basic`, de Daniel Hepper (dominio público).
-//! Un byte por fila; el bit 0 es el píxel de la izquierda.
+//! 8x8 font based on `font8x8_basic`, by Daniel Hepper (public domain). One byte per row; bit 0 is
+//! the leftmost pixel.
 
 pub fn glyph(c: char) -> [u8; 8] {
-    // Las minúsculas dejan libres las dos filas de arriba para el acento.
+    // Lowercase letters leave the top two rows free for the accent.
     let accented = |base: char, top: [u8; 2]| {
         let mut glyph = glyph(base);
         glyph[..2].copy_from_slice(&top);
@@ -20,14 +20,14 @@ pub fn glyph(c: char) -> [u8; 8] {
         'ú' => accented('u', ACUTE),
         'ü' => accented('u', [0x33, 0x00]),
         'ñ' => accented('n', [0x6E, 0x3B]),
-        // En mayúscula no cabe el acento: se dibuja la letra sola.
+        // The accent does not fit on uppercase letters: the letter is drawn alone.
         'Á' => glyph('A'),
         'É' => glyph('E'),
         'Í' => glyph('I'),
         'Ó' => glyph('O'),
         'Ú' => glyph('U'),
         'Ñ' => glyph('N'),
-        // Los signos de apertura son los de cierre cabeza abajo.
+        // The opening marks are the closing ones upside down.
         '¡' => flipped('!'),
         '¿' => flipped('?'),
         '\u{2500}'..='\u{257F}' => lines(c),
@@ -40,7 +40,7 @@ pub fn glyph(c: char) -> [u8; 8] {
         }
         '▌' => [0x0F; 8],
         '▐' => [0xF0; 8],
-        // De siete octavos de ancho a uno.
+        // From seven eighths of the width down to one.
         '▉'..='▏' => [0xFF >> (c as u32 - '▉' as u32 + 1); 8],
         '▔' => [0xFF, 0, 0, 0, 0, 0, 0, 0],
         '▕' => [0x80; 8],
@@ -92,9 +92,9 @@ pub fn glyph(c: char) -> [u8; 8] {
     }
 }
 
-/// Un carácter hecho con cuartos de celda.
+/// A character made of quarters of a cell.
 fn quadrants(c: char) -> [u8; 8] {
-    // Los que están llenos: arriba a la izquierda, a la derecha, y lo mismo abajo.
+    // The filled ones: top left, top right, and the same at the bottom.
     const FULL: [u8; 10] = [
         0b0100, 0b1000, 0b0001, 0b1101, 0b1001, 0b0111, 0b1011, 0b0010, 0b0110, 0b1110,
     ];
@@ -105,15 +105,15 @@ fn quadrants(c: char) -> [u8; 8] {
     })
 }
 
-/// Una letra con un trazo en la fila de abajo, que está libre.
+/// A letter with a stroke in the bottom row, which is free.
 fn with_bottom(c: char, row: u8) -> [u8; 8] {
     let mut glyph = glyph(c);
     glyph[7] = row;
     glyph
 }
 
-/// Líneas y esquinas para dibujar recuadros. Las dobles, las gruesas y las curvas
-/// se dibujan como las normales.
+/// Lines and corners for drawing boxes. Double, thick and curved ones are drawn like the normal
+/// ones.
 fn lines(c: char) -> [u8; 8] {
     const UP: u8 = 1;
     const DOWN: u8 = 2;
@@ -152,9 +152,9 @@ fn lines(c: char) -> [u8; 8] {
     })
 }
 
-/// Los puntos del alfabeto braille, que algunos programas usan para dibujar.
+/// The dots of the braille alphabet, which some programs use for drawing.
 fn dots(pattern: u8) -> [u8; 8] {
-    // Columna y fila del punto de cada bit.
+    // Column and row of the dot of each bit.
     const PLACES: [(u8, usize); 8] = [
         (0, 0),
         (0, 1),
@@ -174,7 +174,7 @@ fn dots(pattern: u8) -> [u8; 8] {
     glyph
 }
 
-/// Gira el carácter 180 grados.
+/// Rotates the character 180 degrees.
 fn flipped(c: char) -> [u8; 8] {
     let mut glyph = glyph(c);
     glyph.reverse();

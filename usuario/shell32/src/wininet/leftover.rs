@@ -1,5 +1,5 @@
-//! El resto de `wininet`: formas que faltaban, y lo que era del Explorador de Internet (páginas
-//! guardadas, sitios con sus propias galletas, módem), que no hay.
+//! The rest of `wininet`: missing forms, and what belonged to Internet Explorer (stored pages,
+//! sites with their own cookies, modem), which does not exist here.
 
 use super::options::{InternetCreateUrlW, cookies_for, set_cookie};
 use super::requests::InternetWriteFile;
@@ -56,11 +56,11 @@ refusals! {
         FindP3PPolicySymbol InternalInternetGetCookie ShowClientAuthCerts ShowSecurityInfo
         ShowX509EncodedCertificate ResumeSuspendedDownload
     }
-    // Sin red que marcar, y sin perfiles.
+    // No network to dial, and no profiles.
     0 => { DoConnectoidsExist IsProfilesEnabled }
 }
 
-/// Las que dan el error ellas mismas.
+/// Those that return the error themselves.
 macro_rules! errors {
     ($($error:expr => { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -88,7 +88,7 @@ errors! {
         UrlCacheRetrieveEntryFile UrlCacheRetrieveEntryStream
     }
     error::NO_MORE_ITEMS => { UrlCacheFindNextEntry }
-    // No hay nada guardado que quitar, ni zonas que confirmar.
+    // There is nothing stored to remove, nor zones to confirm.
     0 => {
         DeleteWpadCacheForNetworks UrlCacheFreeGlobalSpace UrlCacheReloadSettings UrlCacheServer
         InternetConfirmZoneCrossing InternetConfirmZoneCrossingA InternetConfirmZoneCrossingW
@@ -121,9 +121,9 @@ nothing! {
     HttpIndicatePageLoadComplete UrlCacheCloseEntryHandle UrlCacheFreeEntryInfo
 }
 
-// --- Formas que faltaban ---
+// --- Missing forms ---
 
-/// `URL_COMPONENTSA` es como la otra: solo cambian los textos.
+/// `URL_COMPONENTSA` is like the other one: only the texts change.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetCreateUrlA(
     parts: *const [u64; 13],
@@ -134,11 +134,11 @@ pub unsafe extern "system" fn InternetCreateUrlA(
     if parts.is_null() || size.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe {
         let mut parts = parts.read();
         let mut texts: Vec<Vec<u16>> = Vec::new();
-        // El tamaño, y seis textos con su longitud y otro número.
+        // The size, and six texts with their length and another number.
         for at in (1..13).step_by(2) {
             let (text, length) = (parts[at] as *const u8, parts[at + 1] as u32 as usize);
             if text.is_null() {
@@ -184,7 +184,7 @@ pub unsafe extern "system" fn InternetSetOptionExA(
     unsafe { super::options::InternetSetOptionA(handle, what, data, size) }
 }
 
-/// `INTERNET_BUFFERS`, hasta los datos.
+/// `INTERNET_BUFFERS`, up to the data.
 #[repr(C)]
 pub struct Buffers {
     size: u32,
@@ -196,7 +196,7 @@ pub struct Buffers {
     data_size: u32,
 }
 
-/// Varios trozos, uno detrás de otro.
+/// Several pieces, one after another.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetWriteFileExW(
     request: u64,
@@ -236,7 +236,7 @@ pub unsafe extern "system" fn InternetGetConnectedStateEx(
     unsafe { super::narrow::InternetGetConnectedStateExA(flags, name, size, reserved) }
 }
 
-/// Lo bajado no va a un archivo: no hay nada que se pueda borrar mientras se usa.
+/// What is downloaded does not go to a file: there is nothing that could be deleted while in use.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetLockRequestFile(_request: u64, lock: *mut u64) -> i32 {
     if lock.is_null() {
@@ -251,7 +251,7 @@ pub extern "system" fn InternetUnlockRequestFile(_lock: u64) -> i32 {
     finish(Ok(()))
 }
 
-/// Una dirección tal como llega por la red, relativa a otra.
+/// An address just as it arrives from the network, relative to another.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetConvertUrlFromWireToWideChar(
     url: *const u8,
@@ -318,7 +318,7 @@ unsafe fn narrow_name(text: &str, target: *mut u8, size: *mut u32) -> i32 {
     finish(Ok(()))
 }
 
-/// Los números de `ALG_ID`.
+/// The `ALG_ID` numbers.
 fn algorithm(id: u32) -> Option<&'static str> {
     Some(match id {
         0x8003 => "MD5",
@@ -340,7 +340,7 @@ fn algorithm(id: u32) -> Option<&'static str> {
     })
 }
 
-/// Los de `SP_PROT_*`: el del servidor y el del cliente.
+/// Those of `SP_PROT_*`: the server's and the client's.
 fn protocol(id: u32) -> Option<&'static str> {
     Some(match id {
         0x4 | 0x8 => "SSL 2.0",
@@ -396,7 +396,7 @@ lazy! { c"combase.dll":
     fn CoTaskMemFree(block: u64) -> i32;
 }
 
-/// Las que se mandarían a esa dirección, con su nombre y su valor.
+/// Those that would be sent to that address, with their name and their value.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetGetCookieEx2(
     url: *const u16,
@@ -465,7 +465,7 @@ pub unsafe extern "system" fn InternetFreeCookies(list: *mut Cookie, count: u32)
     }
 }
 
-/// Lo que ha pasado con ella: aceptada o rechazada.
+/// What has happened to it: accepted or rejected.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetSetCookieEx2(
     url: *const u16,
@@ -509,7 +509,7 @@ pub unsafe extern "system" fn InternetSetCookieEx2(
     result.err().unwrap_or(0)
 }
 
-/// Un dominio entero, y no `com`: que sea el del sitio o uno de los de arriba con un punto.
+/// A whole domain, and not `com`: it must be the site's or one of its parents with a dot.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsDomainLegalCookieDomainW(
     domain: *const u16,
@@ -542,7 +542,7 @@ pub unsafe extern "system" fn IsDomainLegalCookieDomainA(
     }
 }
 
-/// Lo decidido para un sitio: nada.
+/// What has been decided for a site: nothing.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetGetPerSiteCookieDecisionW(
     _host: *const u16,
@@ -564,7 +564,7 @@ pub unsafe extern "system" fn InternetGetPerSiteCookieDecisionA(
     unsafe { InternetGetPerSiteCookieDecisionW(ptr::null(), decision) }
 }
 
-// --- El servidor intermedio ---
+// --- The proxy ---
 
 /// Siempre directo.
 #[unsafe(no_mangle)]
@@ -601,9 +601,9 @@ pub unsafe extern "system" fn HttpIsHostHstsEnabled(_url: *const u16, is_it: *mu
     0
 }
 
-// --- Páginas guardadas ---
+// --- Stored pages ---
 
-/// La que no está, está caducada.
+/// One that does not exist is expired.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsUrlCacheEntryExpiredW(
     _url: *const u16,
@@ -627,7 +627,7 @@ pub unsafe extern "system" fn IsUrlCacheEntryExpiredA(
     unsafe { IsUrlCacheEntryExpiredW(ptr::null(), flags, changed) }
 }
 
-/// Lo que ocupan y lo que pueden ocupar: nada.
+/// How much space they take up and how much they may take up: none.
 macro_rules! zero {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -639,14 +639,14 @@ macro_rules! zero {
 }
 zero!(UrlCacheGetGlobalCacheSize UrlCacheGetGlobalLimit);
 
-/// Con la cuota a cero: no se guarda nada.
+/// With the quota at zero: nothing is stored.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUrlCacheConfigInfoW(
     info: *mut u32,
     _size: *const u32,
     _fields: u32,
 ) -> i32 {
-    /// El tamaño, y detrás cinco números hasta cuántas carpetas hay.
+    /// The size, and after it five numbers up to how many folders there are.
     const FIELDS: usize = 7;
     unsafe {
         if info.is_null() {
@@ -666,7 +666,7 @@ pub unsafe extern "system" fn GetUrlCacheConfigInfoA(
     unsafe { GetUrlCacheConfigInfoW(info, size, fields) }
 }
 
-/// Lo que ocupa un trozo del disco, lo libre y el total.
+/// The size of a disk cluster, the free space and the total.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDiskInfoA(
     path: *const u8,

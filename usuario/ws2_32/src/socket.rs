@@ -1,4 +1,4 @@
-//! Sockets: conexión, escucha, envío, recepción y espera.
+//! Sockets: connecting, listening, sending, receiving and waiting.
 
 use crate::events::{self, ACCEPT, READ, WRITE};
 use crate::native::{self, milliseconds};
@@ -21,25 +21,25 @@ const RAW: i32 = 3;
 const PROTOCOL_TCP: i32 = 6;
 const PROTOCOL_UDP: i32 = 17;
 
-/// Lo que `ws2_32` recuerda de cada socket; lo demás lo sabe el núcleo.
+/// What `ws2_32` remembers about each socket; the kernel knows the rest.
 #[derive(Clone, Copy)]
 pub struct Options {
     pub family: i32,
-    /// `SOCK_STREAM`, `SOCK_DGRAM` o `SOCK_RAW`, y lo que lleva.
+    /// `SOCK_STREAM`, `SOCK_DGRAM` or `SOCK_RAW`, and what it carries.
     pub kind: i32,
     pub protocol: i32,
     pub stream: bool,
     pub blocking: bool,
-    /// Plazos en milisegundos; cero, sin plazo.
+    /// Timeouts in milliseconds; zero, no timeout.
     pub receive_timeout: u32,
     pub send_timeout: u32,
     receive_closed: bool,
-    /// Si se ha empezado a conectar sin esperar.
+    /// Whether it has started to connect without waiting.
     connecting: bool,
     pub listening: bool,
-    /// Tiene dirección, aunque no tenga puerto.
+    /// It has an address, even if it has no port.
     bound: bool,
-    /// Lo que se ha cambiado con `setsockopt`.
+    /// What has been changed with `setsockopt`.
     pub values: Values,
 }
 
@@ -62,15 +62,15 @@ impl Options {
     }
 }
 
-/// Los duplicados de un socket comparten sus opciones.
+/// The duplicates of a socket share its options.
 type Shared = Arc<Lock<Options>>;
 
 static SOCKETS: Lock<BTreeMap<u64, Shared>> = Lock::new(BTreeMap::new());
-/// Los que ha preparado `WSADuplicateSocketW` y aún no ha recogido `WSASocketW`.
+/// Those `WSADuplicateSocketW` has prepared and `WSASocketW` has not picked up yet.
 static DUPLICATES: Lock<BTreeMap<u64, Shared>> = Lock::new(BTreeMap::new());
 
 impl Options {
-    /// Plazo para el núcleo, si lo hay.
+    /// Timeout for the kernel, if any.
     fn limit(self, timeout: u32) -> Option<i64> {
         match (self.blocking, timeout) {
             (false, _) => Some(0),
@@ -79,7 +79,7 @@ impl Options {
         }
     }
 
-    /// Un plazo vencido es `TIMED_OUT` si el socket espera, y si no, `WOULD_BLOCK`.
+    /// An expired timeout is `TIMED_OUT` if the socket blocks, and otherwise `WOULD_BLOCK`.
     fn check(self, status: Status) -> Result {
         match status {
             Status::TIMEOUT if self.blocking => Err(error::TIMED_OUT),
@@ -102,12 +102,12 @@ pub fn change(socket: u64, action: impl FnOnce(&mut Options)) -> Result {
     Ok(())
 }
 
-/// ¿Es un socket?
+/// Is it a socket?
 pub fn check_socket(socket: u64) -> Result {
     shared(socket).map(drop)
 }
 
-/// Desde ahora ya no espera, porque le avisan. Dice si estaba conectándose.
+/// From now on it no longer blocks, because it is notified. Says whether it was connecting.
 pub fn stop_blocking(socket: u64) -> Result<bool> {
     let mut connecting = false;
     change(socket, |options| {
@@ -121,7 +121,7 @@ fn pointer(limit: &Option<i64>) -> *const i64 {
     limit.as_ref().map_or(ptr::null(), ptr::from_ref)
 }
 
-/// `sockaddr_in` o `sockaddr_in6`, que es más larga: de la otra solo cuenta el principio.
+/// `sockaddr_in` or `sockaddr_in6`, which is longer: of the other one only the beginning counts.
 #[repr(C, align(4))]
 #[derive(Clone, Copy)]
 pub struct Address {
@@ -134,7 +134,7 @@ const SHORT_SIZE: i32 = 16;
 const LONG_SIZE: i32 = 28;
 const _: () = assert!(size_of::<Address>() == LONG_SIZE as usize);
 
-/// Lo que ocupan las direcciones de una familia.
+/// What the addresses of a family take up.
 pub fn size_of_family(family: i32) -> i32 {
     match family {
         AF_INET6 => LONG_SIZE,
@@ -142,7 +142,7 @@ pub fn size_of_family(family: i32) -> i32 {
     }
 }
 
-/// Lo que ocupan las de un socket.
+/// What those of a socket take up.
 pub fn address_size(socket: u64) -> Result<i32> {
     Ok(size_of_family(options(socket)?.family))
 }
@@ -167,7 +167,7 @@ impl Address {
         size_of_family(self.family as i32)
     }
 
-    /// Como va en la memoria, sin lo que sobra en las cortas.
+    /// As it goes in memory, without what is left over in the short ones.
     pub fn bytes(&self) -> Vec<u8> {
         let port_and_rest = self.port.iter().chain(&self.rest).copied();
         let all = self.family.to_ne_bytes().into_iter().chain(port_and_rest);
@@ -182,7 +182,7 @@ impl Address {
         if pointer.is_null() || length < SHORT_SIZE {
             return Err(error::FAULT);
         }
-        // SAFETY: lo garantiza quien llama. No se lee más de lo que ocupa su familia.
+        // SAFETY: the caller guarantees it. No more is read than what its family takes up.
         let read = unsafe {
             let family = pointer.cast::<u16>().read_unaligned() as i32;
             if family != AF_INET && family != AF_INET6 {
@@ -215,7 +215,7 @@ impl Address {
 
     pub unsafe fn write(self, target: *mut Self, length: *mut i32) -> Result {
         let size = self.size();
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             if target.is_null() || length.is_null() || *length < size {
                 return Err(error::FAULT);
@@ -229,13 +229,13 @@ impl Address {
     }
 }
 
-/// Lee una dirección para un socket, que solo admite las de su familia.
+/// Reads an address for a socket, which only accepts those of its family.
 pub unsafe fn read_address(socket: u64, pointer: *const Address, length: i32) -> Result<Endpoint> {
     let family = options(socket)?.family;
     if length < size_of_family(family) {
         return Err(error::FAULT);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let endpoint = unsafe { Address::read(pointer, length)? };
     match endpoint.family as i32 == family {
         true => Ok(endpoint),
@@ -260,7 +260,7 @@ fn open(family: i32, kind: i32, protocol: i32, inherit: bool) -> u64 {
             _ => return Err(error::NO_SUCH_KIND),
         };
         let mut socket = 0;
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         check(unsafe { native::NtCreateSocket(&mut socket, native_kind, inherit as u32) })?;
         let protocol = match (kind, protocol) {
             (STREAM, _) => PROTOCOL_TCP,
@@ -274,7 +274,7 @@ fn open(family: i32, kind: i32, protocol: i32, inherit: bool) -> u64 {
     or_invalid(result)
 }
 
-/// Resultado de las funciones que devuelven un socket o `INVALID_SOCKET`.
+/// Result of the functions that return a socket or `INVALID_SOCKET`.
 fn or_invalid(result: Result<u64>) -> u64 {
     result.unwrap_or_else(|error| {
         WSASetLastError(error);
@@ -286,7 +286,7 @@ pub extern "system" fn socket(family: i32, kind: i32, protocol: i32) -> u64 {
     open(family, kind, protocol, true)
 }
 
-/// `WSAPROTOCOL_INFOW`. La de las funciones acabadas en `A` solo cambia en el nombre.
+/// `WSAPROTOCOL_INFOW`. The one of the functions ending in `A` only differs in the name.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ProtocolInformation {
@@ -305,18 +305,18 @@ pub struct ProtocolInformation {
     network_byte_order: i32,
     security_scheme: i32,
     message_size: u32,
-    /// Reservado para quien da el protocolo: aquí, el duplicado que espera.
+    /// Reserved for whoever provides the protocol: here, the duplicate that is waiting.
     reserved: u32,
     name: [u16; 256],
 }
 
 impl ProtocolInformation {
-    /// El identificador de quien los da.
+    /// The identifier of whoever provides them.
     pub const PROVIDER: [u32; 4] = [0xE70F_1AA0, 0x11CF_AB8B, 0x8000_A38C, 0x92A1_485F];
 
-    /// Como va en la memoria, con el nombre en letras de dos bytes o de uno.
+    /// As it goes in memory, with the name in two-byte or one-byte letters.
     pub fn bytes(&self, is_wide: bool) -> Vec<u8> {
-        // SAFETY: son números seguidos, sin huecos entre ellos.
+        // SAFETY: they are consecutive numbers, without gaps between them.
         let whole = unsafe {
             core::slice::from_raw_parts(ptr::from_ref(self).cast::<u8>(), size_of::<Self>())
         };
@@ -330,15 +330,15 @@ impl ProtocolInformation {
 
 const _: () = assert!(size_of::<ProtocolInformation>() == 628);
 
-/// Dónde está el nombre, que es lo último.
+/// Where the name is, which is the last thing.
 const NAME: usize = core::mem::offset_of!(ProtocolInformation, name);
 
-/// Hace un identificador nuevo para el mismo socket.
+/// Makes a new handle for the same socket.
 fn copy(socket: u64, inherit: bool, options: u32) -> Result<u64> {
     let attributes = if inherit { object::INHERIT } else { 0 };
     let process = CURRENT_PROCESS;
     let mut copy = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     check(unsafe {
         native::NtDuplicateObject(process, socket, process, &mut copy, 0, attributes, options)
     })?;
@@ -348,8 +348,8 @@ fn copy(socket: u64, inherit: bool, options: u32) -> Result<u64> {
 const SAME_ACCESS: u32 = 2;
 const CLOSE_SOURCE: u32 = 1;
 
-/// Prepara un duplicado del socket, que se recoge con `WSASocketW`. Solo para este
-/// mismo proceso: otro no conocería sus opciones.
+/// Prepares a duplicate of the socket, which is picked up with `WSASocketW`. Only for this same
+/// process: another one would not know its options.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSADuplicateSocketW(
     socket: u64,
@@ -372,7 +372,7 @@ pub unsafe extern "system" fn WSADuplicateSocketW(
         } = *shared.lock();
         let copy = copy(socket, false, SAME_ACCESS)?;
         DUPLICATES.lock().insert(copy, shared);
-        // SAFETY: lo garantiza quien llama. Todo ceros es un valor válido.
+        // SAFETY: the caller guarantees it. All zeros is a valid value.
         unsafe {
             information.write_unaligned(ProtocolInformation {
                 version: 2,
@@ -389,7 +389,7 @@ pub unsafe extern "system" fn WSADuplicateSocketW(
     })())
 }
 
-/// Igual: solo cambia el nombre del protocolo, que va vacío.
+/// The same: only the name of the protocol changes, which is empty.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSADuplicateSocketA(
     socket: u64,
@@ -399,7 +399,7 @@ pub unsafe extern "system" fn WSADuplicateSocketA(
     if information.is_null() {
         return finish(Err(error::FAULT));
     }
-    // SAFETY: todo ceros es un valor válido, y lo demás lo garantiza quien llama.
+    // SAFETY: all zeros is a valid value, and the caller guarantees the rest.
     unsafe {
         let mut wide: ProtocolInformation = core::mem::zeroed();
         let result = WSADuplicateSocketW(socket, process, &mut wide);
@@ -411,7 +411,7 @@ pub unsafe extern "system" fn WSADuplicateSocketA(
     }
 }
 
-/// Recoge un duplicado. Cada uno sirve una sola vez.
+/// Picks up a duplicate. Each one works only once.
 fn take_duplicate(prepared: u64, inherit: bool) -> Result<u64> {
     let shared = DUPLICATES.lock().remove(&prepared);
     let shared = shared.ok_or(error::INVALID)?;
@@ -435,7 +435,7 @@ pub unsafe extern "system" fn WSASocketW(
     if information.is_null() {
         return open(family, kind, protocol, inherit);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let prepared = unsafe { (&raw const (*information).reserved).read_unaligned() };
     or_invalid(take_duplicate(prepared as u64, inherit))
 }
@@ -449,7 +449,7 @@ pub unsafe extern "system" fn WSASocketA(
     group: u32,
     flags: u32,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama. No se llega a mirar el nombre.
+    // SAFETY: the caller guarantees it. The name is never looked at.
     unsafe { WSASocketW(family, kind, protocol, information, group, flags) }
 }
 
@@ -457,7 +457,7 @@ pub extern "system" fn closesocket(socket: u64) -> i32 {
     let known = SOCKETS.lock().remove(&socket);
     finish(known.ok_or(error::NOT_SOCKET).and_then(|_| {
         events::forget(socket);
-        // SAFETY: el identificador es nuestro y ya nadie lo encontrará.
+        // SAFETY: the handle is ours and nobody will find it any more.
         check(unsafe { native::NtClose(socket) })
     }))
 }
@@ -491,15 +491,15 @@ pub extern "system" fn listen(socket: u64, backlog: i32) -> i32 {
         if !options.stream {
             return Err(error::NOT_SUPPORTED);
         }
-        // `SOMAXCONN_HINT` da el número en negativo.
+        // `SOMAXCONN_HINT` gives the number as a negative.
         let most = backlog.unsigned_abs().max(1);
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         check(unsafe { native::NtListenSocket(socket, most) })?;
         change(socket, |options| options.listening = true)
     }))
 }
 
-/// Espera una conexión. La nueva empieza con las opciones del que escucha.
+/// Waits for a connection. The new one starts with the options of the one listening.
 fn accept_one(socket: u64) -> Result<(u64, Address)> {
     let options = options(socket)?;
     if !options.stream {
@@ -510,7 +510,7 @@ fn accept_one(socket: u64) -> Result<(u64, Address)> {
     }
     let limit = options.limit(0);
     let (mut accepted, mut peer) = (0, Endpoint::default());
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let result = options.check(unsafe {
         native::NtAcceptSocket(socket, &mut accepted, 1, &mut peer, pointer(&limit))
     });
@@ -523,7 +523,7 @@ fn accept_one(socket: u64) -> Result<(u64, Address)> {
     SOCKETS
         .lock()
         .insert(accepted, Arc::new(Lock::new(options)));
-    // También a quién se avisa.
+    // Also who is notified.
     events::inherit(socket, accepted);
     Ok((accepted, Address::new(peer)))
 }
@@ -532,7 +532,7 @@ pub unsafe extern "system" fn accept(socket: u64, address: *mut Address, length:
     unsafe { WSAAccept(socket, address, length, None, 0) }
 }
 
-/// A `AcceptEx` y `ConnectEx` les basta con que sea una conexión sin usar.
+/// For `AcceptEx` and `ConnectEx` it is enough that it is an unused connection.
 pub fn check_stream(socket: u64) -> Result {
     match options(socket)?.stream {
         true => Ok(()),
@@ -540,7 +540,7 @@ pub fn check_stream(socket: u64) -> Result {
     }
 }
 
-/// Ya no tiene conexión, y puede hacer otra.
+/// It no longer has a connection, and can make another.
 pub fn renew(socket: u64) -> Result {
     options(socket)?;
     // SAFETY: no lleva punteros.
@@ -551,14 +551,14 @@ pub fn renew(socket: u64) -> Result {
     })
 }
 
-/// Ha dejado de recibir.
+/// It has stopped receiving.
 pub fn is_receive_closed(socket: u64) -> Result<bool> {
     Ok(options(socket)?.receive_closed)
 }
 
 unsafe fn send_to(socket: u64, data: *const u8, size: u32, to: Option<Endpoint>) -> Result<u32> {
     let result = unsafe { send_now(socket, data, size, to) };
-    // Lo que no cabía tendrá que volver a enviarlo cuando haya sitio.
+    // What did not fit will have to be sent again when there is space.
     if result == Err(error::WOULD_BLOCK) || result.is_ok_and(|sent| sent < size) {
         events::again(socket, WRITE);
     }
@@ -572,18 +572,18 @@ unsafe fn send_now(socket: u64, data: *const u8, size: u32, to: Option<Endpoint>
     let mut total = 0;
     loop {
         let mut sent = 0;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let result = options.check(unsafe {
             let (data, left) = (data.add(total as usize), size - total);
             native::NtSendSocket(socket, data, left, to, &mut sent, pointer(&limit))
         });
         match result {
             Ok(()) => total += sent,
-            // Lo que ya ha salido cuenta.
+            // What has already gone out counts.
             Err(_) if total > 0 => return Ok(total),
             Err(error) => return Err(error),
         }
-        // Un socket que espera no vuelve hasta enviarlo todo.
+        // A blocking socket does not return until it has sent everything.
         if total >= size || !options.stream || !options.blocking {
             return Ok(total);
         }
@@ -624,7 +624,7 @@ unsafe fn receive_now(
     let mut total = 0;
     loop {
         let mut received = 0;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let result = options.check(unsafe {
             let (data, left) = (data.add(total as usize), size - total);
             let limit = pointer(&limit);
@@ -708,12 +708,12 @@ impl Buffer {
         Self { length, data }
     }
 
-    /// Deja en él unos datos, y cuántos son. Si no caben, no deja ninguno.
+    /// Leaves some data in it, and how much there is. If it does not fit, leaves none.
     pub unsafe fn fill(&mut self, data: &[u8]) -> bool {
         let fits = data.len() <= self.length as usize;
         self.length = if fits { data.len() as u32 } else { 0 };
         if self.length > 0 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 self.data
                     .copy_from_nonoverlapping(data.as_ptr(), data.len())
@@ -723,21 +723,21 @@ impl Buffer {
     }
 }
 
-/// Envía varias partes seguidas. En un datagrama van todas en el mismo.
+/// Sends several parts in a row. In a datagram they all go in the same one.
 unsafe fn send_parts(socket: u64, parts: &[Buffer], to: Option<Endpoint>) -> Result<u32> {
     if !options(socket)?.stream && parts.len() != 1 {
         let mut whole = Vec::new();
         for part in parts.iter().filter(|part| part.length > 0) {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             let part = unsafe { core::slice::from_raw_parts(part.data, part.length as usize) };
             whole.extend_from_slice(part);
         }
-        // SAFETY: es justo lo que se ha juntado.
+        // SAFETY: it is exactly what has been gathered.
         return unsafe { send_to(socket, whole.as_ptr(), whole.len() as u32, to) };
     }
     let mut total = 0;
     for part in parts {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         match unsafe { send_to(socket, part.data, part.length, to) } {
             Ok(sent) => {
                 total += sent;
@@ -745,7 +745,7 @@ unsafe fn send_parts(socket: u64, parts: &[Buffer], to: Option<Endpoint>) -> Res
                     break;
                 }
             }
-            // Lo que ya ha salido cuenta.
+            // What has already gone out counts.
             Err(_) if total > 0 => break,
             Err(error) => return Err(error),
         }
@@ -777,7 +777,7 @@ pub unsafe extern "system" fn WSASendTo(
             )
         });
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish((|| unsafe {
         let to = match to.is_null() {
             true => None,
@@ -813,14 +813,14 @@ pub unsafe extern "system" fn WSASend(
     }
 }
 
-/// Recibe en varias partes: cada una sigue donde se llena la anterior.
+/// Receives in several parts: each one continues where the previous one is filled.
 pub unsafe fn receive_parts(
     socket: u64,
     parts: &[Buffer],
     flags: i32,
     from: &mut Arrival,
 ) -> Result<u32> {
-    /// De una conexión se puede dar menos de lo que quepa, y un datagrama es más corto.
+    /// From a connection less than what fits can be given, and a datagram is shorter.
     const LIMIT: usize = 1 << 20;
     if let [only] = parts {
         return unsafe { receive_from(socket, only.data, only.length, flags, from) };
@@ -832,7 +832,7 @@ pub unsafe fn receive_parts(
     let mut rest = &all[..total as usize];
     for part in parts {
         let (now, after) = rest.split_at(rest.len().min(part.length as usize));
-        // SAFETY: cabe en esa parte.
+        // SAFETY: it fits in that part.
         unsafe { part.data.copy_from_nonoverlapping(now.as_ptr(), now.len()) };
         rest = after;
     }
@@ -861,7 +861,7 @@ pub unsafe extern "system" fn WSARecvFrom(
             )
         });
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish((|| unsafe {
         let parts = match count {
             0 => &[],
@@ -901,7 +901,7 @@ pub unsafe extern "system" fn WSARecv(
     }
 }
 
-/// Los datos que se mandarían al conectar y la calidad pedida no los usa TCP.
+/// TCP does not use the data that would be sent when connecting or the requested quality.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSAConnect(
     socket: u64,
@@ -915,7 +915,7 @@ pub unsafe extern "system" fn WSAConnect(
     unsafe { connect(socket, address, length) }
 }
 
-/// La función que decide si se acepta cada conexión.
+/// The function that decides whether each connection is accepted.
 type Condition = unsafe extern "system" fn(
     *const Buffer,
     *const Buffer,
@@ -975,7 +975,7 @@ pub extern "system" fn shutdown(socket: u64, how: i32) -> i32 {
             return Err(error::INVALID);
         }
         if how != RECEIVE && options.stream {
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             check(unsafe { native::NtFinishSocket(socket) })?;
         }
         if how != SEND {
@@ -988,7 +988,7 @@ pub extern "system" fn shutdown(socket: u64, how: i32) -> i32 {
 pub fn query(socket: u64) -> Result<SocketInformation> {
     options(socket)?;
     let mut information = SocketInformation::default();
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     check(unsafe { native::NtQuerySocket(socket, &mut information) })?;
     Ok(information)
 }
@@ -1022,12 +1022,12 @@ pub unsafe extern "system" fn getpeername(
     }))
 }
 
-/// Repite la comprobación hasta que dé algo distinto de cero o pasen esos
-/// milisegundos; sin límite, para siempre.
+/// Repeats the check until it gives something other than zero or those milliseconds pass; without a
+/// limit, forever.
 fn wait_until(limit: Option<u32>, mut attempt: impl FnMut() -> Result<u32>) -> Result<u32> {
     let now = || {
         let mut time = 0;
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         unsafe { native::NtQuerySystemTime(&mut time) };
         time
     };
@@ -1037,7 +1037,7 @@ fn wait_until(limit: Option<u32>, mut attempt: impl FnMut() -> Result<u32>) -> R
         if ready > 0 || end.is_some_and(|end| now() >= end) {
             return Ok(ready);
         }
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { native::NtDelayExecution(0, &milliseconds(1)) };
     }
 }
@@ -1079,7 +1079,7 @@ pub unsafe extern "system" fn select(
     failed: *mut Set,
     timeout: *const TimeValue,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (limit, wanted) = unsafe {
         let limit = timeout.as_ref().map(|time| {
             let rest = time.microseconds.max(0) as u32;
@@ -1114,7 +1114,7 @@ pub unsafe extern "system" fn select(
     if total.is_ok() {
         for (target, ready) in [readable, writable, failed].into_iter().zip(ready) {
             if !target.is_null() {
-                // SAFETY: igual que arriba.
+                // SAFETY: same as above.
                 unsafe { target.write(ready) };
             }
         }
@@ -1123,7 +1123,7 @@ pub unsafe extern "system" fn select(
 }
 
 pub unsafe extern "system" fn __WSAFDIsSet(socket: u64, set: *const Set) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*set).sockets().contains(&socket) as i32 }
 }
 
@@ -1145,11 +1145,11 @@ pub unsafe extern "system" fn WSAPoll(polls: *mut Poll, count: u32, timeout: i32
     if polls.is_null() || count == 0 {
         return finish(Err(error::INVALID));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let polls = unsafe { core::slice::from_raw_parts_mut(polls, count as usize) };
     let ready = wait_until(u32::try_from(timeout).ok(), || {
         for poll in polls.iter_mut() {
-            // Con el bit de signo, Windows no lo mira.
+            // With the sign bit set, Windows does not look at it.
             if poll.socket as i64 == -1 {
                 poll.result = 0;
                 continue;
@@ -1177,10 +1177,10 @@ pub unsafe extern "system" fn WSAPoll(polls: *mut Poll, count: u32, timeout: i32
 
 // --- Protocolos ---
 
-/// Los que hay: TCP, UDP y los paquetes enteros, con cada versión de IP, o solo los pedidos.
+/// Those there are: TCP, UDP and raw packets, with each version of IP, or only the requested ones.
 pub fn protocols(wanted: Option<&[i32]>) -> Vec<ProtocolInformation> {
     let is_wanted = |protocol: i32| wanted.is_none_or(|wanted| wanted.contains(&protocol));
-    // Lo que sabe hacer cada uno (`XP1_*`).
+    // What each one can do (`XP1_*`).
     const TCP_FLAGS: u32 = 0x2_0066;
     const UDP_FLAGS: u32 = 0x2_0609;
     const RAW_FLAGS: u32 = 0x2_0609;
@@ -1233,7 +1233,7 @@ pub fn protocols(wanted: Option<&[i32]>) -> Vec<ProtocolInformation> {
     found
 }
 
-/// Escribe los protocolos, cada uno en `size` bytes.
+/// Writes the protocols, each in `size` bytes.
 unsafe fn give_protocols(
     wanted: *const i32,
     target: *mut u8,
@@ -1244,9 +1244,9 @@ unsafe fn give_protocols(
     if space.is_null() {
         return finish(Err(error::FAULT));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
-        // La lista acaba en cero.
+        // The list ends in zero.
         let wanted = (!wanted.is_null()).then(|| {
             let count = (0..).take_while(|&at| *wanted.add(at) != 0).count();
             core::slice::from_raw_parts(wanted, count)
@@ -1270,7 +1270,7 @@ pub unsafe extern "system" fn WSAEnumProtocolsW(
     space: *mut u32,
 ) -> i32 {
     let size = size_of::<ProtocolInformation>();
-    // SAFETY: `give_protocols` ha comprobado que cabe.
+    // SAFETY: `give_protocols` has checked that it fits.
     let put = |information: &ProtocolInformation, target: *mut u8| unsafe {
         target
             .cast::<ProtocolInformation>()
@@ -1279,13 +1279,13 @@ pub unsafe extern "system" fn WSAEnumProtocolsW(
     unsafe { give_protocols(wanted, target, space, size, put) }
 }
 
-/// Igual, con el nombre en letras de un byte.
+/// The same, with the name in single-byte characters.
 pub unsafe extern "system" fn WSAEnumProtocolsA(
     wanted: *const i32,
     target: *mut u8,
     space: *mut u32,
 ) -> i32 {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     let put = |information: &ProtocolInformation, target: *mut u8| unsafe {
         target.copy_from_nonoverlapping(ptr::from_ref(information).cast(), NAME);
         for (at, unit) in information.name.iter().enumerate() {

@@ -1,5 +1,5 @@
-//! Crear objetos. No hay componentes instalados: solo están los de las DLL de mi-os y los que
-//! pone cada programa para sí mismo.
+//! Creating objects. There are no installed components: there are only those of the mi-os DLLs and
+//! those that each program sets for itself.
 
 use crate::object::{add_reference, guid, interface, method, release};
 use crate::{CO_E_NOTINITIALIZED, E_INVALIDARG, Guid, REGDB_E_CLASSNOTREG, S_OK, state};
@@ -11,21 +11,21 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 /// `IID_IClassFactory`.
 const FACTORY: u128 = interface(1);
 
-/// Cada clase y la DLL que la hace, que es la misma que en Windows menos en los gestos.
+/// Each class and the DLL that makes it, which is the same as in Windows except for gestures.
 const CLASSES: [(u128, &CStr); 8] = [
-    // Los accesos directos.
+    // Shortcuts.
     (0x00021401_0000_0000_C000_000000000046, c"shell32.dll"),
-    // La imagen de lo que se arrastra.
+    // The image of what is being dragged.
     (0x4657278A_411B_11D2_839A_00C04FD918D0, c"shell32.dll"),
-    // Copiar, mover y borrar archivos.
+    // Copying, moving and deleting files.
     (0x3AD05575_8857_4850_9277_11B85BDB8E09, c"shell32.dll"),
-    // Los gestos de un panel táctil.
+    // The gestures of a touchpad.
     (0x54E211B6_3650_4F75_8334_FA359598E1C5, c"shell32.dll"),
-    // El cuadro de «Abrir con».
+    // The "Open with" dialog.
     (0xE44E9428_BDBC_4987_A099_40DC8FD255E7, c"shell32.dll"),
-    // El explorador que se mete en una ventana.
+    // The explorer that is embedded in a window.
     (0x71F96385_DDD6_48D3_A0C1_AE06E8B055FB, c"shell32.dll"),
-    // Los cuadros de abrir y de guardar.
+    // The open and save dialogs.
     (0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7, c"comdlg32.dll"),
     (0xC0B4E2F3_BA21_4773_8DBA_335EC946EB8B, c"comdlg32.dll"),
 ];
@@ -36,10 +36,10 @@ unsafe extern "system" {
     fn LoadLibraryA(name: *const c_char) -> u64;
 }
 
-/// Las que ha puesto este programa: cuál, su fábrica y con qué número se quita.
+/// Those that this program has set: which one, its factory and the number used to remove it.
 static REGISTERED: Lock<Vec<(u128, u64, u32)>> = Lock::new(Vec::new());
 
-/// Pone una clase del programa, para él mismo: otros no pueden pedírsela.
+/// Sets a class of the program, for itself: others cannot ask it for that class.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoRegisterClassObject(
     class: *const Guid,
@@ -56,7 +56,7 @@ pub unsafe extern "system" fn CoRegisterClassObject(
         return CO_E_NOTINITIALIZED;
     }
     let number = NEXT.fetch_add(1, Relaxed);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         add_reference(factory);
         REGISTERED
@@ -74,18 +74,18 @@ pub extern "system" fn CoRevokeClassObject(cookie: u32) -> i32 {
         return E_INVALIDARG;
     };
     let (_, factory, _) = classes.remove(at);
-    // Puede llamar al programa.
+    // It may call the program.
     drop(classes);
-    // SAFETY: es la referencia que se guardó.
+    // SAFETY: it is the reference that was stored.
     unsafe { release(factory) };
     S_OK
 }
 
-/// La fábrica de una clase puesta por el programa, con una referencia más.
+/// The factory of a class set by the program, with one more reference.
 fn own_factory(wanted: u128) -> Option<u64> {
     let classes = REGISTERED.lock();
     let factory = classes.iter().find(|class| class.0 == wanted)?.1;
-    // SAFETY: sigue puesta, así que vive.
+    // SAFETY: it is still set, so it is alive.
     unsafe { add_reference(factory) };
     Some(factory)
 }
@@ -105,7 +105,7 @@ pub unsafe extern "system" fn CoGetClassObject(
     if object.is_null() || class.is_null() || id.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama; `DllGetClassObject` es la de una DLL de mi-os.
+    // SAFETY: the caller guarantees it; `DllGetClassObject` is that of a mi-os DLL.
     unsafe {
         *object = 0;
         if state() == 0 {
@@ -146,7 +146,7 @@ pub unsafe extern "system" fn CoCreateInstance(
         third: 0,
         rest: (FACTORY as u64).to_be_bytes(),
     };
-    // SAFETY: lo garantiza quien llama; la fábrica vive hasta que se suelta.
+    // SAFETY: the caller guarantees it; the factory lives until it is released.
     unsafe {
         *object = 0;
         let mut factory = 0;

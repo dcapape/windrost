@@ -1,4 +1,4 @@
-//! Lo que se pasa entre el programa y la DLL, y los identificadores de las interfaces.
+//! What is passed between the program and the DLL, and the identifiers of the interfaces.
 
 use tiny_skia::Transform;
 
@@ -44,7 +44,7 @@ impl Rect {
         !(self.left < self.right && self.top < self.bottom)
     }
 
-    /// Sin llegar al infinito, con el que no se pueden hacer cuentas.
+    /// Without reaching infinity, with which no calculations can be done.
     pub fn limited(&self) -> Self {
         self.map(|value| value.clamp(-1e6, 1e6))
     }
@@ -58,7 +58,7 @@ impl Rect {
         }
     }
 
-    /// Lo que tienen en común. Nada, si no se tocan.
+    /// What they have in common. Nothing, if they do not touch.
     pub fn within(&self, other: &Self) -> Self {
         let both = Self {
             left: self.left.max(other.left),
@@ -73,7 +73,7 @@ impl Rect {
         }
     }
 
-    /// Lo que ocupan los dos.
+    /// What both take up.
     pub fn joined(&self, other: &Self) -> Self {
         if self.is_empty() {
             return *other;
@@ -107,7 +107,7 @@ impl Rect {
         }
     }
 
-    /// Lo que ocupan unos puntos.
+    /// What some points take up.
     pub fn of(points: &[Point]) -> Self {
         let mut all = Self {
             left: f32::INFINITY,
@@ -160,10 +160,10 @@ pub struct Arc {
     pub is_large: u32,
 }
 
-/// Rojo, verde, azul y opacidad, sin multiplicar.
+/// Red, green, blue and opacity, not multiplied.
 pub type Color = [f32; 4];
 
-/// Los puntos son filas: `x' = x·m[0] + y·m[2] + m[4]`.
+/// Points are rows: `x' = x·m[0] + y·m[2] + m[4]`.
 pub type Matrix = [f32; 6];
 
 pub const SAME: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -173,7 +173,7 @@ pub fn transform(matrix: &Matrix) -> Transform {
     Transform::from_row(a, b, c, d, x, y)
 }
 
-/// Y al revés.
+/// And the other way round.
 pub fn matrix_of(transform: &Transform) -> Matrix {
     let Transform {
         sx,
@@ -186,18 +186,18 @@ pub fn matrix_of(transform: &Transform) -> Matrix {
     [sx, ky, kx, sy, tx, ty]
 }
 
-/// La que hace una y luego la otra.
+/// The one that does one and then the other.
 pub fn multiplied(first: &Matrix, second: &Matrix) -> Matrix {
     matrix_of(&transform(first).post_concat(transform(second)))
 }
 
-/// La matriz de un puntero, que puede ser nulo.
+/// The matrix of a pointer, which can be null.
 pub unsafe fn matrix_at(matrix: *const Matrix) -> Matrix {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { matrix.as_ref() }.copied().unwrap_or(SAME)
 }
 
-/// `D2D1_PIXEL_FORMAT`: el de DXGI y qué significa la opacidad.
+/// `D2D1_PIXEL_FORMAT`: the DXGI one and what the opacity means.
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Format {
@@ -216,14 +216,14 @@ impl Format {
     pub const RED: u32 = 61;
     pub const ALPHA_ONLY: u32 = 65;
     pub const BGRA: u32 = 87;
-    /// Sin opacidad.
+    /// Without opacity.
     pub const BGRX: u32 = 88;
     pub const BGRA_SRGB: u32 = 91;
 
     pub const PREMULTIPLIED: u32 = 1;
-    /// Sin multiplicar: ninguna imagen la admite.
+    /// Not multiplied: no image supports it.
     pub const STRAIGHT: u32 = 2;
-    /// Todo es opaco, diga lo que diga.
+    /// Everything is opaque, whatever it says.
     pub const IGNORED: u32 = 3;
 }
 
@@ -271,7 +271,7 @@ pub const MULTITHREAD: u128 = 0x31E6E7BC_E0FF_4D46_8C64_A0A8C41C15D3;
 pub const PROPERTIES: u128 = 0x483473D7_CD46_4F9D_9D3A_3112AA80159D;
 pub const EFFECT: u128 = 0x28211A43_7D89_476F_8181_2D6159B220AD;
 
-/// Las demás solo cambian en el primer número.
+/// The others only change in the first number.
 const fn own(number: u32) -> u128 {
     (number as u128) << 96 | 0x12E2_11DC_9FED_0011_43A0_55F9
 }

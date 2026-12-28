@@ -1,6 +1,5 @@
-//! Las fechas de COM (`DATE`): los días que han pasado desde el 30 de diciembre de 1899 y,
-//! como parte decimal, la hora. En las anteriores la hora no va en negativo: -1.25 son las
-//! seis de la mañana del día 29.
+//! COM dates (`DATE`): the days elapsed since 30 December 1899 and, as the decimal part, the time.
+//! In earlier ones the time is not negative: -1.25 is six in the morning of the 29th.
 
 use crate::{E_INVALIDARG, S_OK, TYPE_MISMATCH};
 use alloc::string::String;
@@ -8,14 +7,14 @@ use alloc::vec::Vec;
 use comun::date::{Date, UNITS_PER_DAY, UNITS_PER_SECOND};
 use comun::zone::{SystemTime, week_day};
 
-/// Días entre el 1 de enero de 1601 y el 30 de diciembre de 1899.
+/// Days between 1 January 1601 and 30 December 1899.
 const START: i64 = 109_205;
-/// Del 1 de enero del año 100 al 31 de diciembre de 9999.
+/// From 1 January of the year 100 to 31 December 9999.
 const FIRST: f64 = -657_434.0;
 const END: f64 = 2_958_466.0;
 const DAY: i64 = 86_400;
 
-/// Partes que no se quieren, al escribirla o al leerla.
+/// Parts that are not wanted, when writing it or reading it.
 const TIME_ONLY: u32 = 1;
 const DATE_ONLY: u32 = 2;
 
@@ -23,7 +22,7 @@ pub fn is_date(value: f64) -> bool {
     value > FIRST - 1.0 && value < END
 }
 
-/// La fecha en las unidades de Windows, redondeada al segundo.
+/// The date in Windows units, rounded to the second.
 pub fn units(value: f64) -> Option<i64> {
     if !is_date(value) {
         return None;
@@ -44,12 +43,12 @@ fn from_parts(date: Date) -> f64 {
     }
 }
 
-/// `None` si ese día no existe.
+/// `None` if that day does not exist.
 fn checked(date: Date) -> Option<Date> {
     in_range(date).filter(|date| Date::from_units(date.to_units()) == *date)
 }
 
-/// `None` si algún número no puede ser. El 30 de febrero vale: es el 1 o el 2 de marzo.
+/// `None` if some number is not possible. 30 February is valid: it is 1 or 2 March.
 fn in_range(date: Date) -> Option<Date> {
     let Date {
         year,
@@ -68,7 +67,7 @@ fn in_range(date: Date) -> Option<Date> {
     valid.then_some(date)
 }
 
-/// Los años de dos cifras: hasta el 49, de este siglo.
+/// Two-digit years: up to 49, of this century.
 fn whole_year(year: i64) -> i64 {
     match year {
         0..=49 => year + 2000,
@@ -86,7 +85,7 @@ pub fn text(value: f64, flags: u32) -> Result<String, i32> {
     let hour = (date.hour + 11) % 12 + 1;
     let day = alloc::format!("{}/{}/{}", date.month, date.day, date.year);
     let time = alloc::format!("{hour}:{:02}:{:02} {half}", date.minute, date.second);
-    // El día cero quiere decir que solo es una hora.
+    // Day zero means that it is only a time.
     let has_day = units.div_euclid(UNITS_PER_DAY) != START;
     let has_time = units.rem_euclid(UNITS_PER_DAY) != 0;
     Ok(match flags & (TIME_ONLY | DATE_ONLY) {
@@ -98,8 +97,8 @@ pub fn text(value: f64, flags: u32) -> Result<String, i32> {
     })
 }
 
-/// Lee una fecha, una hora o las dos, en cualquier orden: `12/31/2026`, `2026-12-31`,
-/// `31 Dec 2026`, `14:30`, `2:30:15 PM`…
+/// Reads a date, a time or both, in any order: `12/31/2026`, `2026-12-31`, `31 Dec 2026`, `14:30`,
+/// `2:30:15 PM`…
 pub fn parse(text: &str, flags: u32) -> Result<f64, i32> {
     let (mut day, mut time) = (None, None);
     read(text, &mut day, &mut time).ok_or(TYPE_MISMATCH)?;
@@ -175,7 +174,7 @@ fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Opti
     let mut at = 0;
     while at < pieces.len() {
         match &pieces[at..] {
-            // Una hora, con sus minutos y quizá los segundos.
+            // A time, with its minutes and perhaps the seconds.
             [
                 Piece::Number(hour, _),
                 Piece::Mark(':'),
@@ -208,7 +207,7 @@ fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Opti
                 }
                 at += 1;
             }
-            // Lo que separa la fecha de la hora en ISO 8601.
+            // What separates the date from the time in ISO 8601.
             [Piece::Word(word), ..] if word == "t" && !numbers.is_empty() => at += 1,
             [Piece::Word(word), ..] => {
                 let mut names = MONTHS.iter();
@@ -258,7 +257,7 @@ fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Opti
     Some(())
 }
 
-/// Primero va el mes, pero si no puede serlo es que es el día.
+/// The month goes first, but if it cannot be one then it is the day.
 fn fix_order(year: i64, month: i64, day: i64) -> (i64, i64, i64) {
     match month > 12 && day <= 12 {
         true => (year, day, month),
@@ -270,7 +269,7 @@ fn is_half(word: &str) -> bool {
     matches!(word, "am" | "pm" | "a" | "p")
 }
 
-// --- Fechas por partes ---
+// --- Dates in parts ---
 
 fn to_system(units: i64) -> SystemTime {
     let date = Date::from_units(units);
@@ -320,7 +319,7 @@ pub unsafe extern "system" fn VariantTimeToSystemTime(value: f64, target: *mut S
     }
 }
 
-/// `UDATE`: la fecha y qué día del año es.
+/// `UDATE`: the date and which day of the year it is.
 #[repr(C)]
 pub struct Parts {
     time: SystemTime,
@@ -372,7 +371,7 @@ pub unsafe extern "system" fn VarDateFromUdate(
     }
 }
 
-/// Las fechas de MS-DOS: años desde 1980 y segundos de dos en dos.
+/// MS-DOS dates: years since 1980 and seconds in steps of two.
 pub unsafe extern "system" fn DosDateTimeToVariantTime(
     day: u16,
     time: u16,

@@ -1,5 +1,5 @@
-//! Los nombres de las propiedades (`System.Size`) y sus claves. En `known.txt` va cada conjunto
-//! con sus números: son los de `propkey.h`, sin los de aparatos y sensores.
+//! The names of the properties (`System.Size`) and their keys. `known.txt` has each set with its
+//! numbers: they are those of `propkey.h`, without the ones for devices and sensors.
 
 use crate::conversions::read_class;
 use crate::properties::{
@@ -15,7 +15,7 @@ const PREFIX: &str = "System.";
 
 impl Key {
     pub fn new(set: [u8; 16], number: u32) -> Self {
-        // SAFETY: son los mismos dieciséis bytes.
+        // SAFETY: they are the same sixteen bytes.
         let set = unsafe { core::mem::transmute::<[u8; 16], [u32; 4]>(set) };
         Self { set, number }
     }
@@ -26,7 +26,7 @@ impl Key {
     }
 }
 
-/// Recorre los nombres: el conjunto, el número y el nombre sin `System.`.
+/// Goes through the names: the set, the number and the name without `System.`.
 fn known() -> impl Iterator<Item = (&'static str, u32, &'static str)> {
     let mut set = "";
     KNOWN.lines().filter_map(move |line| {
@@ -58,7 +58,7 @@ pub fn key_of(name: &str) -> Option<Key> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSGetPropertyKeyFromName(name: *const u16, target: *mut Key) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe {
         match key_of(&String::from_utf16_lossy(text(name))) {
             Some(key) => {
@@ -92,7 +92,7 @@ pub fn key_text(key: Key) -> Vec<u16> {
     [key.set_text(), number.encode_utf16().collect()].concat()
 }
 
-/// `{B725F130-47EF-101A-A5F1-02608C9EEBAC} 12`, con una coma o sin ella.
+/// `{B725F130-47EF-101A-A5F1-02608C9EEBAC} 12`, with or without a comma.
 pub fn read_key(text: &[u16]) -> Option<Key> {
     let end = text.iter().position(|&c| c == b'}' as u16)? + 1;
     let number = String::from_utf16(&text[end..]).ok()?;
@@ -100,7 +100,7 @@ pub fn read_key(text: &[u16]) -> Option<Key> {
     Some(Key::new(read_class(&text[..end])?, number.parse().ok()?))
 }
 
-/// Tiene que haber sitio para la más larga.
+/// There has to be room for the longest one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSStringFromPropertyKey(
     key: *const Key,
@@ -131,7 +131,7 @@ pub unsafe extern "system" fn PSPropertyKeyFromString(name: *const u16, target: 
     }
 }
 
-// --- Enseñar un valor ---
+// --- Showing a value ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSFormatForDisplayAlloc(

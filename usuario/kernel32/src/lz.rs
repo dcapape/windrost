@@ -1,5 +1,5 @@
-//! `lz32`: los archivos que comprimía `COMPRESS.EXE`, de nombre acabado en `_`. Los que no
-//! están comprimidos se leen tal cual.
+//! `lz32`: the files that `COMPRESS.EXE` compressed, with names ending in `_`. Those that are not
+//! compressed are read as is.
 
 use crate::file::GetFileSizeEx;
 use crate::misc::{_lclose, _llseek, _lread, _lwrite, OpenFile, OpenedFile};
@@ -12,15 +12,15 @@ const BAD_HANDLE: i32 = -1;
 const CANNOT_READ: i32 = -3;
 const CANNOT_WRITE: i32 = -4;
 const BAD_VALUE: i32 = -7;
-/// Los números de aquí empiezan en este, para no confundirlos con los archivos.
+/// The numbers from here start at this one, so as not to confuse them with files.
 const FIRST: i32 = 0x400;
 const MOST: usize = 0x400;
 
-/// Las dos firmas, y la letra que le falta al nombre.
+/// The two signatures, and the letter missing from the name.
 const SIGNATURE: [u8; 9] = *b"SZDD\x88\xF0\x27\x33\x41";
 const HEADER: usize = 14;
 
-/// Uno abierto, ya descomprimido: son de cuando los archivos cabían en un disquete.
+/// An open one, already decompressed: they are from when files fit on a floppy disk.
 struct Opened {
     file: i32,
     content: Vec<u8>,
@@ -31,7 +31,7 @@ static OPENED: Lock<Vec<Option<Opened>>> = Lock::new(Vec::new());
 
 fn read_all(file: i32) -> Option<Vec<u8>> {
     let mut size = 0;
-    // SAFETY: los destinos son válidos.
+    // SAFETY: the destinations are valid.
     unsafe {
         if GetFileSizeEx(file as u32 as u64, &mut size) == 0 {
             return None;
@@ -44,8 +44,8 @@ fn read_all(file: i32) -> Option<Vec<u8>> {
     }
 }
 
-/// Grupos de ocho piezas: un byte dice cuáles son letras sueltas y cuáles, trozos de lo último
-/// que ha salido, con su sitio y su longitud en dos bytes.
+/// Groups of eight pieces: one byte says which are single letters and which are chunks of the
+/// latest output, with their position and length in two bytes.
 fn unpack(packed: &[u8], size: usize) -> Option<Vec<u8>> {
     const WINDOW: usize = 0x1000;
     let mut window = [b' '; WINDOW];
@@ -83,7 +83,7 @@ fn unpack(packed: &[u8], size: usize) -> Option<Vec<u8>> {
     Some(plain)
 }
 
-/// El número con el que se lee. Es el mismo del archivo si no está comprimido.
+/// The number with which it is read. It is the same as that of the file if it is not compressed.
 #[unsafe(no_mangle)]
 pub extern "system" fn LZInit(file: i32) -> i32 {
     let Some(content) = read_all(file) else {
@@ -133,7 +133,7 @@ pub unsafe extern "system" fn LZRead(number: i32, target: *mut u8, size: i32) ->
     let read = with(number, |opened| {
         let rest = opened.content.get(opened.at..).unwrap_or_default();
         let count = rest.len().min(wanted);
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { target.copy_from_nonoverlapping(rest.as_ptr(), count) };
         opened.at += count;
         count as i32
@@ -172,10 +172,10 @@ pub extern "system" fn LZClose(number: i32) {
     _lclose(opened.map_or(number, |opened| opened.file));
 }
 
-/// Copia un archivo entero, descomprimiéndolo si hace falta. Devuelve su tamaño.
+/// Copies a whole file, decompressing it if needed. Returns its size.
 #[unsafe(no_mangle)]
 pub extern "system" fn LZCopy(source: i32, target: i32) -> i32 {
-    // Vale también uno que aún no ha pasado por `LZInit`.
+    // One that has not gone through `LZInit` yet is also valid.
     let own = match with(source, |_| ()) {
         Some(()) => source,
         None => LZInit(source),
@@ -186,7 +186,7 @@ pub extern "system" fn LZCopy(source: i32, target: i32) -> i32 {
     let mut buffer = alloc::vec![0; 0x8000];
     let mut total = 0;
     let result = loop {
-        // SAFETY: el sitio mide lo que se dice.
+        // SAFETY: the space is as large as stated.
         unsafe {
             match LZRead(own, buffer.as_mut_ptr(), buffer.len() as i32) {
                 0 => break total,
@@ -199,7 +199,7 @@ pub extern "system" fn LZCopy(source: i32, target: i32) -> i32 {
         }
     };
     if own != source {
-        // El archivo es del programa: solo se olvida lo de aquí.
+        // The file belongs to the program: only what is here is forgotten.
         OPENED.lock()[(own - FIRST) as usize] = None;
     }
     result
@@ -210,7 +210,7 @@ pub extern "system" fn CopyLZFile(source: i32, target: i32) -> i32 {
     LZCopy(source, target)
 }
 
-/// Eran para reservar la memoria antes de copiar varios.
+/// They were for reserving the memory before copying several.
 #[unsafe(no_mangle)]
 pub extern "system" fn LZStart() -> i32 {
     1
@@ -219,7 +219,7 @@ pub extern "system" fn LZStart() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn LZDone() {}
 
-/// Los modos de `OpenFile` que no leen: crear, borrar y preguntar si está.
+/// The `OpenFile` modes that do not read: create, delete and ask whether it is there.
 const NOT_READING: u32 = 0x1000 | 0x200 | 0x4000 | 0x100 | 1 | 2;
 
 #[unsafe(no_mangle)]
@@ -228,11 +228,11 @@ pub unsafe extern "system" fn LZOpenFileA(
     opened: *mut OpenedFile,
     mode: u16,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut file = OpenFile(name, opened, mode as u32);
         if file == -1 && mode as u32 & NOT_READING == 0 {
-            // Puede estar comprimido, con la última letra cambiada por `_`.
+            // It may be compressed, with the last letter changed to `_`.
             let mut other: Vec<u8> = core::ffi::CStr::from_ptr(name.cast()).to_bytes().into();
             let start = other.iter().rposition(|c| b"\\/:".contains(c));
             let dot = other.iter().rposition(|&c| c == b'.');
@@ -259,16 +259,16 @@ pub unsafe extern "system" fn LZOpenFileW(
     opened: *mut OpenedFile,
     mode: u16,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = String::from_utf16_lossy(wide(name)) + "\0";
         LZOpenFileA(name.as_ptr(), opened, mode)
     }
 }
 
-/// El nombre que tenía antes de comprimirlo: la letra que falta va dentro del archivo.
+/// The name it had before being compressed: the missing letter is inside the file.
 unsafe fn expanded(name: *const u8) -> Result<String, i32> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let file = unsafe {
         let mut opened = core::mem::zeroed::<OpenedFile>();
         OpenFile(name, &mut opened, 0)
@@ -295,7 +295,7 @@ unsafe fn expanded(name: *const u8) -> Result<String, i32> {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetExpandedNameA(name: *const u8, target: *mut u8) -> i32 {
     const MAX_PATH: u32 = 260;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match expanded(name) {
             Ok(name) => {
@@ -310,7 +310,7 @@ pub unsafe extern "system" fn GetExpandedNameA(name: *const u8, target: *mut u8)
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetExpandedNameW(name: *const u16, target: *mut u16) -> i32 {
     const MAX_PATH: u32 = 260;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = String::from_utf16_lossy(wide(name)) + "\0";
         match expanded(name.as_ptr()) {

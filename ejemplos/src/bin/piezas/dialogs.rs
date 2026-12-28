@@ -1,4 +1,4 @@
-//! Los cuadros de siempre con plantillas del programa, y `IFileDialog2`.
+//! The usual dialogs with templates from the program, and `IFileDialog2`.
 
 use crate::*;
 
@@ -87,7 +87,7 @@ const COMMAND: u32 = 0x111;
 const FIRST: u32 = 0x110;
 const MINE: i32 = 900;
 
-/// Un diálogo con esos controles: clase, texto, estilo, sitio y número.
+/// A dialog with those controls: class, text, style, position and number.
 fn template(title: &str, size: [i16; 2], controls: &[(&str, &str, u32, [i16; 4], u16)]) -> u64 {
     const STYLE: u32 = 0x80C8_0000 | 0x40 | 0x800;
     const CHILD: u32 = 0x5000_0000;
@@ -112,7 +112,7 @@ fn template(title: &str, size: [i16; 2], controls: &[(&str, &str, u32, [i16; 4],
         data.extend(wide(text));
         data.push(0);
     }
-    // SAFETY: se reserva justo lo que se copia.
+    // SAFETY: exactly what is copied is allocated.
     unsafe {
         let block = GlobalAlloc(2, data.len() * 2);
         let at = GlobalLock(block);
@@ -124,14 +124,14 @@ fn template(title: &str, size: [i16; 2], controls: &[(&str, &str, u32, [i16; 4],
 
 fn text_of(window: Handle) -> String {
     let mut text = [0u16; 100];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe { GetWindowTextW(window, text.as_mut_ptr(), 100) };
     narrow(&text)
 }
 
-/// Comprueba al abrirse que son los controles del programa.
+/// Checks on opening that they are the program's controls.
 unsafe extern "system" fn color_hook(dialog: Handle, message: u32, w: u64, l: u64) -> u64 {
-    // SAFETY: es una ventana del diálogo.
+    // SAFETY: it is a window of the dialog.
     unsafe {
         if message == FIRST {
             check("el título es suyo", text_of(dialog), "Mis colores".into());
@@ -178,20 +178,20 @@ fn color() {
         instance: block,
         result: 0x0000FF,
         custom: &mut custom,
-        // Con un color puesto, una función propia y una plantilla en la memoria.
+        // With a color set, a function of its own and a template in memory.
         flags: 0x1 | 0x10 | 0x40,
         data: 0,
         hook: Some(color_hook),
         template: null(),
     };
-    // SAFETY: la estructura es válida.
+    // SAFETY: the structure is valid.
     let chosen = unsafe { ChooseColorW(&mut asked) };
     println!("color elegido: {chosen} {:06x}", asked.result);
 }
 
 unsafe extern "system" fn font_hook(dialog: Handle, message: u32, _: u64, _: u64) -> u64 {
     if message == FIRST {
-        // SAFETY: es una ventana del diálogo.
+        // SAFETY: it is a window of the dialog.
         unsafe {
             check(
                 "letra",
@@ -240,7 +240,7 @@ fn font() {
         least: 0,
         most: 0,
     };
-    // SAFETY: la estructura es válida.
+    // SAFETY: the structure is valid.
     let chosen = unsafe { ChooseFontW(&mut asked) };
     check("letra aceptada", (chosen, asked.points), (1, 120));
 }
@@ -269,7 +269,7 @@ fn find(owner: Handle) {
         hook: None,
         template: null(),
     };
-    // SAFETY: la estructura vive hasta que se cierra el cuadro.
+    // SAFETY: the structure lives until the dialog is closed.
     unsafe {
         let dialog = FindTextW(&mut asked);
         check("se abre el de buscar", dialog != 0, true);
@@ -295,5 +295,5 @@ pub fn run() {
     color();
     println!("cuadro nuevo");
     files::second_dialog();
-    finish();
+    finish("cuadros");
 }

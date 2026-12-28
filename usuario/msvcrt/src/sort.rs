@@ -11,7 +11,7 @@ unsafe fn sort(
     if count < 2 || size == 0 {
         return;
     }
-    // SAFETY: los índices no pasan de `count`.
+    // SAFETY: the indices do not exceed `count`.
     unsafe {
         let at = |index: usize| base.add(index * size).cast_const();
         let mut order = alloc::vec![0; count];

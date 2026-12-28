@@ -1,10 +1,10 @@
-//! El registro de `advapi32`: `HKEY_LOCAL_MACHINE`, `HKEY_USERS`, `HKEY_CURRENT_USER` y
-//! `HKEY_CLASSES_ROOT`. El núcleo no sabe nada de él: son archivos que las DLL de cada
-//! proceso leen y escriben por turnos (ver `store.rs`).
+//! The registry of `advapi32`: `HKEY_LOCAL_MACHINE`, `HKEY_USERS`, `HKEY_CURRENT_USER` and
+//! `HKEY_CLASSES_ROOT`. The kernel knows nothing about it: it is files that the DLLs of each
+//! process read and write in turns (see `store.rs`).
 //!
-//! Diferencias con Windows: no hay más permisos que los que se piden al abrir la clave,
-//! ni enlaces entre claves; las dos vistas, la de 32 bits y la de 64, comparten las clases
-//! enteras; y no existen `HKEY_CURRENT_CONFIG` ni los datos de rendimiento.
+//! Differences from Windows: there are no permissions other than those requested when opening the
+//! key, nor links between keys; the two views, the 32-bit and the 64-bit one, share the classes
+//! entirely; and neither `HKEY_CURRENT_CONFIG` nor the performance data exist.
 
 mod former;
 pub mod more;
@@ -27,7 +27,7 @@ use store::{Store, with};
 use tree::{Change, Id, Key, Tree, Value};
 pub use zone::{read_zone, save_zone};
 
-/// Un error de Win32, que es lo que devuelven todas estas funciones.
+/// A Win32 error, which is what all these functions return.
 type Result<T = ()> = core::result::Result<T, u32>;
 
 const UNKNOWN_KEY: u32 = 1010; // ERROR_BADKEY
@@ -46,7 +46,7 @@ const DWORD: u32 = 4;
 const MULTI_SZ: u32 = 7;
 const QWORD: u32 = 11;
 
-/// Permisos con los que se abre una clave.
+/// Permissions with which a key is opened.
 const QUERY_VALUE: u32 = 1;
 const SET_VALUE: u32 = 2;
 const ENUMERATE: u32 = 8;
@@ -55,17 +55,17 @@ const DELETE: u32 = 0x1_0000;
 const READ: u32 = 0x2_0019;
 const WRITE: u32 = 0x2_0006;
 const ALL_ACCESS: u32 = 0xF_003F;
-/// Vistas de 64 y de 32 bits.
+/// 64-bit and 32-bit views.
 const VIEWS: u32 = 0x300;
 const VIEW_32: u32 = 0x200;
 
 const MAX_KEY_NAME: usize = 256;
 const MAX_VALUE_NAME: usize = 16383;
 
-/// Una clave abierta.
+/// An open key.
 struct Open {
-    /// Dónde está: las de `HKEY_CLASSES_ROOT` pueden estar en dos sitios, primero el del
-    /// usuario y después el del equipo.
+    /// Where it is: those of `HKEY_CLASSES_ROOT` can be in two places, first that of the user and
+    /// then that of the machine.
     places: Vec<Id>,
     access: u32,
     watches: Vec<Arc<notify::Watch>>,
@@ -76,8 +76,8 @@ struct Handles {
     next: u64,
 }
 
-/// Se parecen a los de Windows en que son múltiplos de cuatro. Empiezan lejos de los del
-/// núcleo, y por debajo de las claves predefinidas.
+/// They resemble those of Windows in that they are multiples of four. They start far from those of
+/// the kernel, and below the predefined keys.
 static HANDLES: Lock<Handles> = Lock::new(Handles {
     open: BTreeMap::new(),
     next: 0x1000_0000,
@@ -87,7 +87,7 @@ fn finish(result: Result) -> u32 {
     result.err().unwrap_or(0)
 }
 
-/// Lee como UTF-16 unos datos cualesquiera. Si sobra un byte, se completa con un cero.
+/// Reads arbitrary data as UTF-16. If there is an extra byte, it is completed with a zero.
 pub fn units(data: &[u8]) -> Vec<u16> {
     let unit = |pair: &[u8]| u16::from_le_bytes([pair[0], *pair.get(1).unwrap_or(&0)]);
     data.chunks(2).map(unit).collect()
@@ -97,7 +97,7 @@ fn to_bytes(text: &[u16]) -> Vec<u8> {
     text.iter().flat_map(|unit| unit.to_le_bytes()).collect()
 }
 
-/// Argumento de texto de una función terminada en `A`.
+/// Text argument of a function ending in `A`.
 unsafe fn narrow(text: *const u8) -> Option<Vec<u16>> {
     if text.is_null() {
         return None;
@@ -107,7 +107,7 @@ unsafe fn narrow(text: *const u8) -> Option<Vec<u16>> {
     Some(text)
 }
 
-/// Y de una terminada en `W`.
+/// And of one ending in `W`.
 unsafe fn given(text: *const u16) -> Option<Vec<u16>> {
     (!text.is_null()).then(|| unsafe { wide(text) }.to_vec())
 }
@@ -122,8 +122,7 @@ fn is_text(kind: u32) -> bool {
 
 // --- Claves abiertas ---
 
-/// Dónde está una clave predefinida. En los programas de 64 bits pueden venir con el
-/// signo extendido o sin él.
+/// Where a predefined key is. In 64-bit programs they may come sign-extended or not.
 fn predefined(key: u64) -> Option<Result<Vec<Id>>> {
     if !matches!(key >> 32, 0 | 0xFFFF_FFFF) {
         return None;
@@ -133,7 +132,7 @@ fn predefined(key: u64) -> Option<Result<Vec<Id>>> {
         0x8000_0001 => alloc::vec![tree::USER],
         0x8000_0002 => alloc::vec![tree::MACHINE],
         0x8000_0003 => alloc::vec![tree::USERS],
-        // Los datos de rendimiento y la configuración actual.
+        // The performance data and the current configuration.
         0x8000_0004 | 0x8000_0005 | 0x8000_0050 | 0x8000_0060 => {
             return Some(Err(error::FILE_NOT_FOUND));
         }
@@ -141,7 +140,7 @@ fn predefined(key: u64) -> Option<Result<Vec<Id>>> {
     }))
 }
 
-/// Sitios en los que está una clave, si se abrió con estos permisos.
+/// Places where a key is, if it was opened with these permissions.
 fn places(tree: &Tree, key: u64, access: u32) -> Result<Vec<Id>> {
     let places = match predefined(key) {
         Some(found) => found?,
@@ -164,14 +163,14 @@ fn places(tree: &Tree, key: u64, access: u32) -> Result<Vec<Id>> {
     Ok(places)
 }
 
-/// Permisos concretos a los que equivalen los genéricos.
+/// Specific permissions the generic ones are equivalent to.
 fn expand_access(access: u32) -> u32 {
     let generic = [
         (0x8000_0000, READ),
         (0x4000_0000, WRITE),
         (0x2000_0000, READ),
         (0x1000_0000, ALL_ACCESS),
-        // El máximo permitido.
+        // The maximum allowed.
         (0x0200_0000, ALL_ACCESS),
     ];
     let given = generic.iter().filter(|(bit, _)| access & bit != 0);
@@ -191,7 +190,7 @@ fn new_handle(places: Vec<Id>, access: u32) -> u64 {
     key
 }
 
-/// Separa una ruta. Se admiten barras repetidas y al final, pero no al principio.
+/// Splits a path. Repeated and trailing backslashes are accepted, but not leading ones.
 fn split(path: &[u16]) -> Result<Vec<&[u16]>> {
     const SLASH: u16 = b'\\' as u16;
     if path.first() == Some(&SLASH) {
@@ -213,7 +212,7 @@ fn walk(tree: &Tree, start: Id, parts: &[&[u16]]) -> Option<Id> {
         .try_fold(start, |id, part| tree.child(id, part))
 }
 
-/// Sitios en los que está una clave de dentro de otra.
+/// Places where a key inside another one is.
 fn find(tree: &Tree, places: &[Id], path: &[u16]) -> Result<Vec<Id>> {
     let parts = split(path)?;
     let found: Vec<Id> = places
@@ -226,9 +225,9 @@ fn find(tree: &Tree, places: &[Id], path: &[u16]) -> Result<Vec<Id>> {
     Ok(found)
 }
 
-/// Dónde empieza a buscarse una ruta, y cuál es, según la vista que se pida. Como en Windows,
-/// lo que un programa de 32 bits tendría en `HKLM\SOFTWARE` está en `WOW6432Node`, aunque se
-/// parta de una clave de la otra vista. Sin pedir la de 32 bits no cambia nada.
+/// Where a path starts to be looked for, and which one it is, according to the requested view. As
+/// in Windows, what a 32-bit program would have in `HKLM\SOFTWARE` is in `WOW6432Node`, even when
+/// starting from a key of the other view. Without requesting the 32-bit one nothing changes.
 fn in_view(tree: &Tree, places: Vec<Id>, path: Vec<u16>, view: u32) -> Result<(Vec<Id>, Vec<u16>)> {
     match view & VIEWS {
         VIEWS => return Err(error::INVALID_PARAMETER),
@@ -240,7 +239,7 @@ fn in_view(tree: &Tree, places: Vec<Id>, path: Vec<u16>, view: u32) -> Result<(V
     };
     let mut parts = split(&path)?;
     let mut top = start;
-    // Los nombres desde la raíz.
+    // The names from the root.
     while let Some(parent) = tree.parent(top) {
         if let Some(key) = tree.get(top) {
             parts.insert(0, &key.name);
@@ -259,7 +258,7 @@ fn in_view(tree: &Tree, places: Vec<Id>, path: Vec<u16>, view: u32) -> Result<(V
     Ok((alloc::vec![tree::SOFTWARE_32], path))
 }
 
-// --- Abrir, crear y cerrar ---
+// --- Opening, creating and closing ---
 
 unsafe fn open_key(key: u64, path: Option<Vec<u16>>, access: u32, result: *mut u64) -> u32 {
     if result.is_null() {
@@ -269,7 +268,7 @@ unsafe fn open_key(key: u64, path: Option<Vec<u16>>, access: u32, result: *mut u
         let places = places(&store.tree, key, 0)?;
         let (places, path) = in_view(&store.tree, places, path.unwrap_or_default(), access)?;
         let found = find(&store.tree, &places, &path)?;
-        // Sin pedir ningún permiso no se abre.
+        // Without requesting any permission it is not opened.
         if expand_access(access) == 0 {
             return Err(error::ACCESS_DENIED);
         }
@@ -303,7 +302,7 @@ pub unsafe extern "system" fn RegOpenKeyExA(
 
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 
-/// Las antiguas, sin ruta, devuelven la misma clave que reciben.
+/// The old ones, without a path, return the same key they receive.
 unsafe fn open_old(key: u64, path: Option<Vec<u16>>, result: *mut u64) -> u32 {
     if path.as_ref().is_none_or(Vec::is_empty) && !result.is_null() {
         unsafe { *result = key };
@@ -326,7 +325,7 @@ const OPTION_VOLATILE: u32 = 1;
 const OPTION_CREATE_LINK: u32 = 2;
 const KNOWN_OPTIONS: u32 = 0x1F;
 
-/// Crea una clave y las que la contengan que falten. Devuelve sus sitios y si es nueva.
+/// Creates a key and any missing ones that contain it. Returns its places and whether it is new.
 fn create(
     store: &mut Store,
     places: Vec<Id>,
@@ -338,7 +337,7 @@ fn create(
         Err(error::FILE_NOT_FOUND) => {}
         found => return Ok((found?, false)),
     }
-    // Lo nuevo de `HKEY_CLASSES_ROOT` es para todo el equipo.
+    // Anything new in `HKEY_CLASSES_ROOT` is for the whole machine.
     let mut current = places[places.len() - 1];
     let mut parts = split(path)?.into_iter().peekable();
     while let Some(next) = parts
@@ -370,7 +369,7 @@ fn create(
     Ok((alloc::vec![current], true))
 }
 
-/// Lo que piden las funciones que crean una clave.
+/// What the functions that create a key ask for.
 struct Creation {
     path: Option<Vec<u16>>,
     reserved: u32,
@@ -480,13 +479,13 @@ pub extern "system" fn RegCloseKey(key: u64) -> u32 {
             open.watches.iter().for_each(|watch| watch.key_closed());
             0
         }
-        // También las predefinidas, como en Windows.
+        // Also the predefined ones, as in Windows.
         None => error::INVALID_HANDLE,
     }
 }
 
-/// Los demás procesos ven lo escrito en el acto, pero el núcleo tarda hasta un segundo en
-/// asegurarlo en el disco. Esto no vuelve hasta que lo está.
+/// The other processes see what is written at once, but the kernel takes up to a second to secure
+/// it on disk. This does not return until it is.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegFlushKey(key: u64) -> u32 {
     finish(with(|store| {
@@ -497,15 +496,15 @@ pub extern "system" fn RegFlushKey(key: u64) -> u32 {
 
 // --- Leer valores ---
 
-/// Un valor, del primer sitio que lo tenga.
+/// A value, from the first place that has it.
 fn value<'a>(tree: &'a Tree, places: &[Id], name: &[u16]) -> Result<&'a Value> {
     let mut keys = places.iter().filter_map(|&id| tree.get(id));
     keys.find_map(|key| key.value(name))
         .ok_or(error::FILE_NOT_FOUND)
 }
 
-/// Entrega unos datos con el tamaño en `size`, que entra y sale. Sin sitio para ellos,
-/// solo el tamaño.
+/// Hands over some data with the size in `size`, which comes in and goes out. Without room for it,
+/// only the size.
 unsafe fn give(data: &[u8], target: *mut u8, size: *mut u32) -> Result {
     if size.is_null() {
         return Ok(());
@@ -527,7 +526,7 @@ unsafe fn put<T>(target: *mut T, value: T) {
     }
 }
 
-/// Los datos de un valor, tal como los da una función `W` o una `A`.
+/// The data of a value, as given by a `W` function or an `A` one.
 fn data_for(value: &Value, ansi: bool) -> Vec<u8> {
     if ansi && is_text(value.kind) {
         to_narrow(&units(&value.data))
@@ -590,7 +589,7 @@ pub unsafe extern "system" fn RegQueryValueExA(
     unsafe { query(key, narrow(name), reserved, kind, data, size, true) }
 }
 
-/// Los tipos que se admiten en `RegGetValue` y lo que se quiere además.
+/// The types that are accepted in `RegGetValue` and what else is wanted.
 const ALLOWED_TYPES: u32 = 0xFFFF;
 const ALLOW_DWORD: u32 = 0x18;
 const ALLOW_QWORD: u32 = 0x48;
@@ -601,7 +600,7 @@ fn allows(flags: u32, kind: u32) -> bool {
     let allowed = flags & ALLOWED_TYPES;
     allowed == ALLOWED_TYPES
         || match kind {
-            // De `REG_NONE` a `REG_DWORD` van seguidos.
+            // From `REG_NONE` to `REG_DWORD` they are consecutive.
             0..=4 => allowed & 1 << kind != 0,
             MULTI_SZ => allowed & 0x20 != 0,
             QWORD => allowed & 0x40 != 0,
@@ -609,7 +608,7 @@ fn allows(flags: u32, kind: u32) -> bool {
         }
 }
 
-/// Pone al final los nulos que falten: uno en los textos y dos en las listas.
+/// Adds any missing nulls at the end: one in texts and two in lists.
 fn terminate(data: &mut Vec<u8>, kind: u32, unit: usize) {
     if !data.len().is_multiple_of(unit) {
         data.push(0);
@@ -624,11 +623,11 @@ fn terminate(data: &mut Vec<u8>, kind: u32, unit: usize) {
     );
 }
 
-/// Sustituye las variables de un texto con su nulo.
+/// Replaces the variables of a text with its null.
 fn expand(data: &[u8]) -> Vec<u8> {
     let mut text = units(data);
     text.push(0);
-    // SAFETY: acaba en nulo, y se le da el sitio que pide.
+    // SAFETY: it ends in a null, and it is given the space it asks for.
     let expand =
         |target: *mut u16, size| unsafe { ExpandEnvironmentStringsW(text.as_ptr(), target, size) };
     let mut expanded = alloc::vec![0; expand(core::ptr::null_mut(), 0) as usize];
@@ -636,7 +635,7 @@ fn expand(data: &[u8]) -> Vec<u8> {
     to_bytes(&expanded)
 }
 
-/// Cuánto hay que bajar los indicadores de `RegGetValue` para tener las vistas.
+/// How far the flags of `RegGetValue` have to be shifted down to get the views.
 const PATH_VIEWS: u32 = 8;
 
 struct Wanted {
@@ -661,7 +660,7 @@ unsafe fn get_value(
     let found = with(|store| {
         let name = wanted.name.unwrap_or_default();
         let found = match wanted.path.filter(|path| !path.is_empty()) {
-            // La abre la propia función, así que los permisos de esta no cuentan.
+            // The function itself opens it, so the permissions of this one do not count.
             Some(path) => {
                 let places = places(&store.tree, key, 0)?;
                 let (places, path) = in_view(&store.tree, places, path, flags >> PATH_VIEWS)?;
@@ -686,7 +685,8 @@ unsafe fn get_value(
         }
         let unit = if wanted.ansi { 1 } else { 2 };
         let mut data = data_for(&value, wanted.ansi);
-        // Windows no mira el texto si no cabe, así que cuenta con que le falten los nulos.
+        // Windows does not look at the text if it does not fit, so it assumes that its nulls are
+        // missing.
         let unseen = target.is_null() || (room as usize) < data.len();
         if is_text(value.kind) {
             if unseen && !data.is_empty() {
@@ -759,13 +759,13 @@ pub unsafe extern "system" fn RegGetValueA(
 
 // --- Enumerar ---
 
-/// Las claves de dentro. Si está en dos sitios, la del usuario tapa a la del equipo.
+/// The keys inside. If it is in two places, the user's one hides the machine's one.
 fn children(tree: &Tree, places: &[Id]) -> Vec<Id> {
     let keys = places.iter().filter_map(|&id| tree.get(id));
     let mut all: Vec<Id> = keys.flat_map(|key| key.children.iter().copied()).collect();
     if places.len() > 1 {
         let name = |id: &Id| tree.get(*id).map_or(&[][..], |key| &key.name);
-        // Es un orden estable: de dos iguales, queda la primera.
+        // It is a stable sort: of two equal ones, the first remains.
         all.sort_by(|a, b| tree::compare(name(a), name(b)));
         all.dedup_by(|b, a| tree::same(name(a), name(b)));
     }
@@ -788,8 +788,8 @@ fn values<'a>(tree: &'a Tree, places: &[Id]) -> Vec<&'a Value> {
     all
 }
 
-/// Copia un nombre y su nulo. El tamaño entra contando el nulo y sale sin él; si no
-/// cabe, no cambia.
+/// Copies a name and its null. The size comes in counting the null and goes out without it; if it
+/// does not fit, it does not change.
 unsafe fn give_name<T: Copy + Default>(name: &[T], target: *mut T, size: *mut u32) -> Result {
     if size.is_null() {
         return Err(error::INVALID_PARAMETER);
@@ -803,7 +803,7 @@ unsafe fn give_name<T: Copy + Default>(name: &[T], target: *mut T, size: *mut u3
     Ok(())
 }
 
-/// La clase de una clave, que casi nadie usa.
+/// The class of a key, which almost nobody uses.
 unsafe fn give_class<T: Copy + Default>(class: &[T], target: *mut T, size: *mut u32) -> Result {
     unsafe {
         if target.is_null() || size.is_null() {
@@ -828,7 +828,7 @@ unsafe fn give_class<T: Copy + Default>(class: &[T], target: *mut T, size: *mut 
     }
 }
 
-/// Nombre, clase y fecha de una de las claves de dentro.
+/// Name, class and date of one of the keys inside.
 fn child_at(key: u64, index: u32) -> Result<(Vec<u16>, Vec<u16>, i64)> {
     with(|store| {
         let places = places(&store.tree, key, ENUMERATE)?;
@@ -955,7 +955,7 @@ pub unsafe extern "system" fn RegEnumValueA(
     }))
 }
 
-/// Cuántas claves y valores tiene, y los tamaños que hacen falta para enumerarlos.
+/// How many keys and values it has, and the sizes needed to enumerate them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegQueryInfoKeyW(
     key: u64,
@@ -1004,7 +1004,7 @@ pub unsafe extern "system" fn RegQueryInfoKeyW(
                 longest_data,
                 longest(&mut values.iter().map(|v| v.data.len())),
             );
-            // Las claves no tienen permisos propios.
+            // Keys do not have permissions of their own.
             put(security, 0);
             put(modified, own.trace.modified.time);
         }
@@ -1012,13 +1012,14 @@ pub unsafe extern "system" fn RegQueryInfoKeyW(
     }))
 }
 
-/// Quién y cuándo creó y cambió una clave (sin `name`) o uno de sus valores (el
-/// predeterminado se llama ""). No es de Windows: la usa la orden `autoria`.
+/// Who created and changed a key (without `name`) or one of its values (the default one is called
+/// ""), and when. It is not from Windows: the `autoria` command uses it.
 ///
-/// En `times` van la fecha de creación y la del último cambio, a cero si no se saben. En
-/// `texts`, seguidos y cada uno con su nulo: el programa que lo creó, el que lo cambió, el
-/// usuario que lo creó y el que lo cambió (su SID). Los que no se saben, vacíos. El tamaño
-/// entra y sale en caracteres; si no cabe, da `ERROR_MORE_DATA`.
+/// `times` receives the creation date and that of the last change, zero if not known. `texts`
+/// receives, one after another and each with its null: the program that created it, the one that
+/// changed it, the user who created it and the one who changed it (their SID). Those not known,
+/// empty. The size comes in and goes out in characters; if it does not fit, it gives
+/// `ERROR_MORE_DATA`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosRegQueryAuthors(
     key: u64,
@@ -1063,8 +1064,8 @@ pub unsafe extern "system" fn MiosRegQueryAuthors(
 
 // --- Escribir valores ---
 
-/// Los datos que da un programa. A un texto se le añade el nulo si el programa se ha
-/// olvidado de contarlo, pero está justo detrás: Windows también lo hace.
+/// The data given by a program. The null is added to a text if the program has forgotten to count
+/// it, but it is right after it: Windows also does this.
 unsafe fn received(kind: u32, data: *const u8, size: u32, unit: usize) -> Result<Vec<u8>> {
     const PAGE: usize = 4096;
     let size = size as usize;
@@ -1077,12 +1078,12 @@ unsafe fn received(kind: u32, data: *const u8, size: u32, unit: usize) -> Result
     }
     let mut copy = unsafe { slice::from_raw_parts(data, size) }.to_vec();
     let ends_in_null = copy.len() < unit || copy[size - unit..].iter().all(|&b| b == 0);
-    // Lo de detrás no es de los datos: solo se mira si está en la misma página que el
-    // último byte, que se acaba de leer.
+    // What follows does not belong to the data: it is only looked at if it is in the same page as
+    // the last byte, which has just been read.
     let readable =
         !(data.addr() + size).is_multiple_of(PAGE) && (data.addr() + size) % PAGE + unit <= PAGE;
     if is_text(kind) && size.is_multiple_of(unit) && !ends_in_null && readable {
-        // SAFETY: la página existe. Son `volatile` porque no se sabe de quién son.
+        // SAFETY: the page exists. They are `volatile` because it is not known whose they are.
         let null = (0..unit).all(|at| unsafe { data.add(size + at).read_volatile() } == 0);
         if null {
             copy.resize(size + unit, 0);
@@ -1097,7 +1098,8 @@ fn set_value(store: &mut Store, places: &[Id], value: Value) -> Result {
     }
     let id = places[0];
     let old = store.tree.get(id).and_then(|key| key.value(&value.name));
-    // Si ya estaba así, en Windows tampoco cambia la fecha de la clave ni se avisa a nadie.
+    // If it was already like that, in Windows the date of the key does not change either and nobody
+    // is notified.
     if old.is_some_and(|old| old.holds(&value)) {
         return Ok(());
     }
@@ -1150,7 +1152,7 @@ pub unsafe extern "system" fn RegSetValueExA(
     }))
 }
 
-/// Como `RegSetValueExW`, pero crea la clave si falta.
+/// Like `RegSetValueExW`, but creates the key if it is missing.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegSetKeyValueW(
     key: u64,
@@ -1205,7 +1207,7 @@ pub unsafe extern "system" fn RegDeleteValueA(key: u64, name: *const u8) -> u32 
     unsafe { RegDeleteValueW(key, crate::text::pointer(&name)) }
 }
 
-/// Borra una clave. Si tiene otras dentro, solo si se dice.
+/// Deletes a key. If it has others inside, only if told to.
 unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, view: u32, with_children: bool) -> u32 {
     let Some(path) = path else {
         return error::INVALID_PARAMETER;
@@ -1249,7 +1251,7 @@ pub unsafe extern "system" fn RegDeleteKeyExW(
     unsafe { delete_key(key, given(path), view, false) }
 }
 
-/// Borra una clave con todo lo que tiene dentro. Sin ruta, la vacía pero la deja.
+/// Deletes a key with everything inside it. Without a path, it empties it but leaves it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 {
     let path = unsafe { given(path) }.filter(|path| !path.is_empty());
@@ -1279,7 +1281,7 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
     }))
 }
 
-/// Da otro nombre a una clave, que sigue en el mismo sitio.
+/// Gives another name to a key, which stays in the same place.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *const u16) -> u32 {
     let (path, name) = unsafe { (given(path).unwrap_or_default(), given(name)) };
@@ -1293,7 +1295,8 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
         let places = places(&store.tree, key, 0)?;
         let id = find(&store.tree, &places, &path)?[0];
         let parent = store.tree.parent(id).ok_or(error::ACCESS_DENIED)?;
-        // Tampoco vale el que ya tiene, ni para cambiarle las mayúsculas: Windows no deja.
+        // The one it already has is not valid either, not even to change its case: Windows does not
+        // allow it.
         if !store.tree.can_delete(id) || store.tree.child(parent, &name).is_some() {
             return Err(error::ACCESS_DENIED);
         }
@@ -1306,8 +1309,8 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
 
 // --- Avisos ---
 
-/// Avisa del siguiente cambio de una clave: con un suceso o, si no es asíncrona, no
-/// volviendo hasta entonces.
+/// Notifies of the next change of a key: with an event or, if it is not asynchronous, by not
+/// returning until then.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegNotifyChangeKeyValue(
     key: u64,
@@ -1324,7 +1327,8 @@ pub extern "system" fn RegNotifyChangeKeyValue(
     finish(notify::start(key, subtree != FALSE, filter, event))
 }
 
-/// No hay transacciones: un cambio en el registro vale desde que se hace. Devuelven el error.
+/// There are no transactions: a change in the registry is valid from the moment it is made. They
+/// return the error.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegCreateKeyTransactedW() -> u32 {
     error::NOT_SUPPORTED

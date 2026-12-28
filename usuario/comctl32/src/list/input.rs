@@ -1,4 +1,4 @@
-//! Ratón y teclado de la lista.
+//! Mouse and keyboard of the list.
 
 use super::{
     Column, List, change_state, deselect_all, edit, ensure_visible, extended, find, form, groups,
@@ -44,7 +44,7 @@ struct Activate {
 }
 
 impl List {
-    /// El elemento de un punto, y en qué parte.
+    /// The item at a point, and in which part.
     pub fn hit(&self, window: u64, x: i32, y: i32) -> (i32, u32) {
         let area = client(window);
         let is_inside = contains(&area, x, y);
@@ -78,7 +78,7 @@ impl List {
         }
         let (first, last) = self.visible();
         for at in first..last {
-            // Medir el nombre cuesta: solo los de esa altura.
+            // Measuring the name is expensive: only those at that height.
             let top = self.cell_at(at).y - self.scroll.y;
             if self.layout.is_some() && (top > y || top + 2 * self.place.cell.y < y) {
                 continue;
@@ -114,7 +114,7 @@ impl List {
         nothing
     }
 
-    /// Fila y columna de un punto en los detalles.
+    /// Row and column of a point in the details.
     pub fn hit_cell(&self, window: u64, x: i32, y: i32) -> HitTest {
         let (item, flags) = self.hit(window, x, y);
         let mut found = HitTest {
@@ -155,7 +155,7 @@ fn point(l: u64) -> Point {
     }
 }
 
-/// Avisa de un clic, con lo que hay debajo.
+/// Notifies a click, with what is under it.
 fn tell_click(window: u64, code: i32, at: Point, keys: u64) -> u64 {
     const SHIFT: u64 = 4;
     const CONTROL: u64 = 8;
@@ -187,7 +187,7 @@ fn activate(window: u64, item: i32, keys: u32) {
     notify_with(window, lvn::ACTIVATE, &mut activate);
 }
 
-/// Lo que se elige al pulsar en un elemento.
+/// What is selected when pressing on an item.
 fn choose(window: u64, item: i32, keys: u64) {
     const SHIFT: u64 = 4;
     const CONTROL: u64 = 8;
@@ -209,7 +209,7 @@ fn choose(window: u64, item: i32, keys: u64) {
         change_state(window, item, is::FOCUSED, is::FOCUSED);
         set_mark(window, item);
     } else {
-        // Si ya es el único elegido no hay nada que cambiar.
+        // If it is already the only one selected there is nothing to change.
         let is_done =
             found.focus == item && found.is_selected(item) && found.selected().take(2).count() == 1;
         if !is_done {
@@ -236,7 +236,7 @@ pub fn left_down(window: u64, w: u64, l: u64) {
     found.waiting = -1;
     let had_focus = found.has_focus;
     let (item, part) = found.hit(window, at.x, at.y);
-    // Un segundo clic en el nombre del que ya estaba elegido sirve para cambiarlo.
+    // A second click on the name of the one that was already selected is for changing it.
     let was_ready = item >= 0
         && had_focus
         && part == hit::LABEL
@@ -284,7 +284,7 @@ pub fn left_down(window: u64, w: u64, l: u64) {
     if was_ready && let Some(found) = list(window) {
         const WAIT_MS: u32 = 500;
         found.waiting = item;
-        // SAFETY: el reloj es de esta ventana.
+        // SAFETY: the timer belongs to this window.
         unsafe { SetTimer(window, EDIT_TIMER, WAIT_MS, 0) };
     }
 }
@@ -293,7 +293,7 @@ pub fn timer(window: u64, id: u64) {
     if id != EDIT_TIMER {
         return;
     }
-    // SAFETY: es el reloj de aquí.
+    // SAFETY: it is our timer.
     unsafe { KillTimer(window, EDIT_TIMER) };
     if let Some(found) = list(window) {
         let item = core::mem::replace(&mut found.waiting, -1);
@@ -304,7 +304,7 @@ pub fn timer(window: u64, id: u64) {
 }
 
 fn take_focus(window: u64) {
-    // SAFETY: es una ventana que existe.
+    // SAFETY: it is a window that exists.
     unsafe {
         if IsWindow(window) != 0 && GetFocus() != window {
             SetFocus(window);
@@ -365,7 +365,7 @@ pub fn right_down(window: u64, w: u64, l: u64) {
     }
 }
 
-/// Elige los que quedan dentro de un rectángulo que se estira con el ratón.
+/// Selects those that fall inside a rectangle stretched with the mouse.
 fn rubber_band(window: u64, start: Point, keys: u64) {
     const CONTROL: u64 = 8;
     if notify(window, lvn::MARQUEE) != 0 {
@@ -377,18 +377,18 @@ fn rubber_band(window: u64, start: Point, keys: u64) {
     let Some(found) = list(window) else {
         return;
     };
-    // En lo que se desplaza, para que el rectángulo siga donde empezó.
+    // In scrolled coordinates, so that the rectangle stays where it started.
     let from = Point {
         x: start.x + found.scroll.x,
         y: start.y + found.scroll.y,
     };
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         SetCapture(window);
         let mut message = Message::default();
         while GetCapture() == window {
             match GetMessageW(&mut message, 0, 0, 0) {
-                // El programa se cierra: que lo vea también su bucle.
+                // The program is closing: let its loop see it too.
                 0 => {
                     PostQuitMessage(message.wparam as i32);
                     break;
@@ -473,7 +473,7 @@ fn stretch_band(window: u64, from: Point, at: Point) {
 }
 
 pub fn key_down(window: u64, w: u64) {
-    // `NMLVKEYDOWN`, que va sin huecos.
+    // `NMLVKEYDOWN`, which has no padding.
     #[repr(C)]
     struct Pressed {
         header: Notice,
@@ -515,7 +515,7 @@ pub fn key_down(window: u64, w: u64) {
             }
             return;
         }
-        // Todas las columnas a su medida.
+        // All the columns to their size.
         key::ADD if control => {
             for column in 0..found.columns.len() as i32 {
                 super::set_column_width(window, column, -1);
@@ -539,10 +539,10 @@ pub fn key_down(window: u64, w: u64) {
         key::UP | key::DOWN | key::LEFT | key::RIGHT => found.neighbour(focus, w),
         key::HOME => found.at_position(0),
         key::END => found.at_position(count - 1),
-        // Con grupos, de página en página por el orden en que se ven.
+        // With groups, page by page in the order in which they are seen.
         key::PAGE_DOWN if found.layout.is_some() => found.at_position(found.position(focus) + page),
         key::PAGE_UP if found.layout.is_some() => found.at_position(found.position(focus) - page),
-        // Primero al borde de lo que se ve, y luego de página en página.
+        // First to the edge of what is visible, and then page by page.
         key::PAGE_DOWN if focus < top + page => (top + page).min(count - 1),
         key::PAGE_DOWN => (focus + page).min(count - 1),
         key::PAGE_UP if focus > top => top,
@@ -555,7 +555,7 @@ pub fn key_down(window: u64, w: u64) {
     ensure_visible(window, to, false);
 }
 
-/// Lleva el teclado a otro elemento.
+/// Takes the keyboard to another item.
 fn go(window: u64, to: i32, control: bool, shift: bool) {
     if shift {
         select_range(window, to);
@@ -570,9 +570,9 @@ fn go(window: u64, to: i32, control: bool, shift: bool) {
     set_mark(window, to);
 }
 
-/// Busca con las letras que se escriben.
+/// Searches with the characters that are typed.
 pub fn typed(window: u64, unit: u16) {
-    /// Que busque la lista, o que no busque nadie.
+    /// Let the list search, or let nobody search.
     const NORMAL: i64 = -1;
     const NOTHING: i64 = -2;
     let Some(found) = list(window) else {
@@ -642,7 +642,7 @@ pub fn scroll(window: u64, w: u64, vertical: bool) {
         (false, view::LIST) => (step_x, found.place.width / step_x * step_x, found.scroll.x),
         (false, _) => (8, found.place.width, found.scroll.x),
     };
-    // La posición de la barra puede ir en filas o en columnas.
+    // The position of the bar can be in rows or in columns.
     let unit = match (vertical, found.view) {
         (true, view::REPORT) => step_y,
         (false, view::LIST) => step_x,
@@ -659,7 +659,7 @@ pub fn scroll(window: u64, w: u64, vertical: bool) {
                 mask: TRACK,
                 ..ScrollInfo::default()
             };
-            // SAFETY: el puntero es válido.
+            // SAFETY: the pointer is valid.
             unsafe { GetScrollInfo(window, vertical as i32, &mut info) };
             info.tracked.saturating_mul(unit) - now
         }
@@ -685,7 +685,7 @@ pub fn wheel(window: u64, w: u64) {
     }
 }
 
-/// Menú con el teclado: sale junto al elemento que lo tiene.
+/// Menu with the keyboard: it appears next to the item that has it.
 pub fn menu_place(window: u64) -> Point {
     let found = list(window);
     let area = found.and_then(|list| list.parts(window, list.focus));
@@ -695,7 +695,7 @@ pub fn menu_place(window: u64) -> Point {
     }
 }
 
-/// El elemento que hay bajo el ratón, para el cursor de los de un solo clic.
+/// The item under the mouse, for the cursor of the single-click ones.
 pub fn hovered(window: u64) -> i32 {
     let at = pointer_in(window);
     list(window).map_or(-1, |list| list.hit(window, at.x, at.y).0)

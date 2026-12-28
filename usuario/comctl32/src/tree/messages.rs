@@ -1,4 +1,4 @@
-//! Mensajes del árbol.
+//! Messages of the tree.
 
 use super::view::{self, arrange};
 use super::*;
@@ -52,7 +52,7 @@ mod tvm {
     pub const SELECTED_COUNT: u32 = 0x1146;
 }
 
-/// Qué elemento se pide a partir de otro.
+/// Which item is requested starting from another.
 mod which {
     pub const FIRST: u32 = 0;
     pub const NEXT: u32 = 1;
@@ -97,7 +97,7 @@ fn related(window: u64, which: u32, item: u64) -> u64 {
     }
 }
 
-/// La misma letra en negrita, para los elementos que la piden.
+/// The same font in bold, for the items that ask for it.
 pub fn bold_of(font: u64) -> u64 {
     const BOLD: i32 = 700;
     let mut description = LogFont {
@@ -114,7 +114,7 @@ pub fn bold_of(font: u64) -> u64 {
         name: [0; 32],
     };
     let size = size_of::<LogFont>() as i32;
-    // SAFETY: cabe la descripción entera.
+    // SAFETY: the whole description fits.
     unsafe {
         GetObjectW(
             crate::draw::font_or_default(font),
@@ -126,7 +126,7 @@ pub fn bold_of(font: u64) -> u64 {
     }
 }
 
-/// Alto de las filas, si el programa no ha dicho otro.
+/// Height of the rows, if the program has not said another.
 fn update_height(found: &mut Tree) {
     if !found.has_own_height {
         let image = size_of_images(found.images[0]).map_or(0, |size| size.1);
@@ -190,7 +190,8 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             wm::SET_FOCUS | wm::KILL_FOCUS => {
                 found.has_focus = message == wm::SET_FOCUS;
                 redraw(window);
-                // Al llegar el teclado siempre hay uno elegido, salvo que se esté arrastrando otro.
+                // When the keyboard arrives there is always one selected, unless another is being
+                // dragged.
                 const LEFT_BUTTON: i32 = 1;
                 if let Some(found) = tree(window)
                     && found.has_focus
@@ -344,7 +345,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             tvm::SET_ITEM_A | tvm::SET_ITEM_W => {
                 set_item(window, &*(l as *const Raw), message == tvm::SET_ITEM_A) as u64
             }
-            // Como en Windows, sin quitar lo que no se ha pedido.
+            // As in Windows, without removing what was not requested.
             tvm::STATE => found.state_of(w) as u64,
             tvm::EDIT_A | tvm::EDIT_W => {
                 let text = match w {

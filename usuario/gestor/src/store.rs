@@ -1,5 +1,5 @@
-//! Apps instaladas. Cada una ocupa una carpeta, con una ficha que se escribe lo
-//! último: sin ella, la instalación no llegó a terminar.
+//! Installed apps. Each one takes up a folder, with a record that is written last: without it, the
+//! installation did not finish.
 
 use crate::catalog::App;
 use crate::{Asset, Release, Result, system};
@@ -7,18 +7,18 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 const RECORD: &str = "gestor.txt";
-/// Lo que GitHub ha dicho de cada versión, para no gastar otra consulta.
+/// What GitHub has said about each version, so as not to spend another query.
 const VERSIONS: &str = "versiones.txt";
 
 pub struct Installed {
     pub version: String,
     pub asset: String,
     pub hash: String,
-    /// Ruta completa del ejecutable.
+    /// Full path of the executable.
     pub program: String,
 }
 
-/// Carpeta de las apps. Para probar el gestor fuera de mi-os se puede cambiar.
+/// Folder of the apps. It can be changed to test `gestor` outside mi-os.
 pub fn root() -> String {
     system::variable("GESTOR_CARPETA").unwrap_or_else(|| "C:\\Apps".into())
 }
@@ -48,7 +48,7 @@ pub fn installed(app: &App) -> Option<Installed> {
     })
 }
 
-/// Escribe la ficha en `folder`. `program` es relativo a ella.
+/// Writes the record in `folder`. `program` is relative to it.
 pub fn record(
     app: &App,
     folder: &str,
@@ -66,13 +66,13 @@ pub fn record(
     system::write(&alloc::format!("{folder}\\{RECORD}"), text.as_bytes())
 }
 
-/// Borra una app, o los restos de una instalación a medias.
+/// Deletes an app, or the remains of a half-done installation.
 pub fn remove(app: &App) -> Result {
     let folder = folder(app);
     if !system::exists(&folder) {
         return Ok(());
     }
-    // La ficha, lo primero: si se corta, no parecerá instalada.
+    // The record goes first: if it is interrupted, it will not look installed.
     let record = alloc::format!("{folder}\\{RECORD}");
     if system::exists(&record) {
         system::delete_file(&record)?;
@@ -89,7 +89,7 @@ fn versions() -> String {
     String::from_utf8(data).unwrap_or_default()
 }
 
-/// Principio de la línea de una versión.
+/// Start of the line of a version.
 fn key(app: &App, version: &str) -> String {
     alloc::format!("{}|{version}|", app.repository)
 }
@@ -100,7 +100,7 @@ pub fn remembered(app: &App, version: &str) -> Option<Release> {
     let [date, name, size, hash, url] = line.splitn(5, '|').collect::<Vec<_>>()[..] else {
         return None;
     };
-    // El catálogo puede pedir ahora otro archivo.
+    // The catalog may now ask for another file.
     crate::catalog::choose(app, [name].into_iter())?;
     Some(Release {
         version: version.to_string(),

@@ -1,4 +1,4 @@
-//! Conjuntos con lo que dice el programa de cada letra, en vez de lo que dice su archivo.
+//! Sets with what the program says about each font, instead of what its file says.
 
 use super::*;
 use crate::made::glyphs;
@@ -11,12 +11,12 @@ struct Property {
     locale: *const u16,
 }
 
-/// Los de una lista `IDWriteStringList`, o los de un `IDWriteLocalizedStrings`.
+/// Those of an `IDWriteStringList`, or those of an `IDWriteLocalizedStrings`.
 pub unsafe fn list(strings: Object, is_list: bool) -> Vec<String> {
     if strings.is_null() {
         return Vec::new();
     }
-    // La segunda tiene delante la función que busca un idioma.
+    // The second one has the function that looks up a language before them.
     let first = if is_list { 3 } else { 4 };
     unsafe {
         let count = call!(strings, 3, => u32);
@@ -134,7 +134,7 @@ unsafe fn families(factory: Object, set: Object) {
     }
 }
 
-/// Qué se finge en una familia de una sola letra, según lo que diga el programa de ella.
+/// What is simulated in a family with a single font, depending on what the program says about it.
 unsafe fn simulated(factory: Object, reference: Object) {
     let look = |weight: u32, stretch: u32, style: u32| {
         [

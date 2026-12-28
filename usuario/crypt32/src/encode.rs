@@ -1,5 +1,5 @@
-//! `CryptEncodeObject`: al revés, de las estructuras de Windows a como se escriben en un
-//! certificado.
+//! `CryptEncodeObject`: the other way round, from the Windows structures to the way they are
+//! written in a certificate.
 
 use crate::certificate::{Algorithm, Bits, Extension};
 use crate::decode::{kind, kind_of};
@@ -17,14 +17,14 @@ unsafe fn id(text: *const u8) -> Option<Vec<u8>> {
     if text.is_null() {
         return None;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = str::from_utf8(unsafe { ansi(text) }).ok()?;
     Some(item(der::OID, &[&der::oid_from_text(text)?]))
 }
 
 pub unsafe fn algorithm(algorithm: &Algorithm) -> Option<Vec<u8>> {
     const NULL: &[u8] = &[5, 0];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let parameters = match algorithm.parameters.bytes() {
             [] => NULL,
@@ -35,7 +35,7 @@ pub unsafe fn algorithm(algorithm: &Algorithm) -> Option<Vec<u8>> {
 }
 
 pub unsafe fn bits(bits: &Bits) -> Vec<u8> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let data = unsafe { bits.data.bytes() };
     item(der::BIT_STRING, &[&[bits.unused as u8], data])
 }
@@ -43,12 +43,12 @@ pub unsafe fn bits(bits: &Bits) -> Vec<u8> {
 unsafe fn list<'a, T>(count: u32, list: *const T) -> &'a [T] {
     match list.is_null() {
         true => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { slice::from_raw_parts(list, count as usize) },
     }
 }
 
-/// Cuántos y dónde: así empiezan casi todas las listas.
+/// How many and where: almost all lists start like this.
 #[repr(C)]
 struct List<T> {
     count: u32,
@@ -57,7 +57,7 @@ struct List<T> {
 
 impl<T> List<T> {
     unsafe fn items(&self) -> &[T] {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { list(self.count, self.items) }
     }
 }
@@ -67,7 +67,7 @@ fn joined(tag: u8, parts: &[Vec<u8>]) -> Vec<u8> {
 }
 
 unsafe fn wide(text: *const u16) -> String {
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let units = (0..).map(|at| unsafe { text.add(at).read_unaligned() });
     char::decode_utf16(units.take_while(|&unit| unit != 0))
         .map(|c| c.unwrap_or('\u{FFFD}'))
@@ -87,9 +87,9 @@ unsafe fn alternative(entry: &Alternative) -> Option<Vec<u8>> {
     const ADDRESS: u32 = 8;
     const IDENTIFIER: u32 = 9;
     let tag = der::CONTEXT | entry.choice.checked_sub(1)? as u8;
-    // En los que son un texto, lo primero de la unión es el puntero.
+    // In those that are a text, the first thing in the union is the pointer.
     let pointer = unsafe { (&raw const entry.value).cast::<*const u8>().read() };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         Some(match entry.choice {
             2 | 3 | 7 => item(tag, &[wide(pointer.cast()).as_bytes()]),
@@ -110,7 +110,7 @@ unsafe fn alternative(entry: &Alternative) -> Option<Vec<u8>> {
 }
 
 unsafe fn alternatives(tag: u8, names: &List<Alternative>) -> Option<Vec<u8>> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let parts = unsafe { names.items() }
         .iter()
         .map(|entry| unsafe { alternative(entry) });
@@ -118,7 +118,7 @@ unsafe fn alternatives(tag: u8, names: &List<Alternative>) -> Option<Vec<u8>> {
 }
 
 unsafe fn name(name: &NameInfo, is_wide: bool) -> Option<Vec<u8>> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let groups = list(name.count, name.groups).iter().map(|group| {
             let parts = list(group.count, group.parts).iter().map(|part| {
@@ -126,7 +126,7 @@ unsafe fn name(name: &NameInfo, is_wide: bool) -> Option<Vec<u8>> {
                     true => {
                         let units = part.value.bytes().as_chunks().0.iter();
                         let units: Vec<u16> = units.map(|&u| u16::from_le_bytes(u)).collect();
-                        // Sin decir cuánto mide, llega hasta el nulo.
+                        // Without a stated length, it runs up to the null.
                         let text = match part.value.size {
                             0 if !part.value.data.is_null() => wide(part.value.data.cast()),
                             _ => String::from_utf16_lossy(&units),
@@ -138,7 +138,7 @@ unsafe fn name(name: &NameInfo, is_wide: bool) -> Option<Vec<u8>> {
                 Some(item(der::SEQUENCE, &[&id(part.id)?, &value]))
             });
             let mut parts = parts.collect::<Option<Vec<_>>>()?;
-            // Los conjuntos van ordenados.
+            // Sets are sorted.
             parts.sort();
             Some(joined(der::SET, &parts))
         });
@@ -146,10 +146,10 @@ unsafe fn name(name: &NameInfo, is_wide: bool) -> Option<Vec<u8>> {
     }
 }
 
-/// Un número de Windows, del byte menos importante al más importante.
+/// A Windows number, from the least significant byte to the most significant.
 fn number(bytes: &[u8]) -> Vec<u8> {
     let mut number = reversed(bytes);
-    // Sobran los bytes que solo repiten el signo.
+    // Bytes that only repeat the sign are superfluous.
     while let [first, second, ..] = number[..]
         && (first == 0 && second < 0x80 || first == 0xFF && second >= 0x80)
     {
@@ -165,10 +165,10 @@ fn small(value: i32) -> Vec<u8> {
     number(&value.to_le_bytes())
 }
 
-/// `PUBLICKEYBLOB` y `PRIVATEKEYBLOB`.
+/// `PUBLICKEYBLOB` and `PRIVATEKEYBLOB`.
 unsafe fn rsa_key(blob: *const u8, is_private: bool) -> Option<Vec<u8>> {
     const HEADER: usize = 20;
-    // SAFETY: lo garantiza quien llama: la cabecera dice lo que mide lo demás.
+    // SAFETY: the caller guarantees it: the header says how long the rest is.
     unsafe {
         let head = slice::from_raw_parts(blob, HEADER);
         let magic: &[u8] = if is_private { b"RSA2" } else { b"RSA1" };
@@ -206,9 +206,9 @@ unsafe fn rsa_key(blob: *const u8, is_private: bool) -> Option<Vec<u8>> {
     }
 }
 
-/// `Err` si es de una clase que no se conoce.
+/// `Err` if it is of an unknown kind.
 unsafe fn encode(wanted: u32, source: *const u8) -> Result<Option<Vec<u8>>> {
-    // SAFETY: quien llama da la estructura de esa clase.
+    // SAFETY: the caller gives the structure of that kind.
     let encoded = unsafe {
         match wanted {
             kind::EXTENSIONS => {
@@ -351,7 +351,7 @@ pub unsafe extern "system" fn CryptEncodeObjectEx(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let kind = match memory::name(kind) {
             Name::Number(number) => Some(number),
@@ -382,6 +382,6 @@ pub unsafe extern "system" fn CryptEncodeObject(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CryptEncodeObjectEx(encoding, kind, source, 0, core::ptr::null(), target, size) }
 }

@@ -1,5 +1,5 @@
-//! Calendario (`SysMonthCal32`): uno o varios meses, con el día o los días elegidos. Al pulsar
-//! en el título se pasa a ver el año, la década y el siglo.
+//! Calendar (`SysMonthCal32`): one or several months, with the selected day or days. Clicking on
+//! the title switches to viewing the year, the decade and the century.
 
 use crate::base::{
     Control, Header, client, contains, dispatch, has_focus, is_enabled, is_pressed, notify_to,
@@ -68,17 +68,17 @@ pub mod mcn {
     pub const VIEW_CHANGED: i32 = -750;
 }
 
-/// Límites de un intervalo (`GDTR_MIN` y `GDTR_MAX`).
+/// Limits of a range (`GDTR_MIN` and `GDTR_MAX`).
 pub const LIMITED_BELOW: u32 = 1;
 pub const LIMITED_ABOVE: u32 = 2;
 
-/// Los que caben como mucho.
+/// Those that fit at most.
 const MOST_PANELS: i32 = 12;
-/// Filas de semanas de un mes.
+/// Rows of weeks in a month.
 const WEEKS: i32 = 6;
 const REPEAT: u64 = 1;
 
-/// Lo que se ve de una vez.
+/// What is shown at once.
 #[derive(Clone, Copy, PartialEq)]
 enum View {
     Month,
@@ -94,7 +94,7 @@ impl View {
             .nth(number as usize)
     }
 
-    /// Los meses que se avanzan al pasar de página.
+    /// The months moved forward on changing page.
     fn months(self) -> i32 {
         match self {
             Self::Month => 1,
@@ -105,7 +105,7 @@ impl View {
     }
 }
 
-/// Los colores que se pueden cambiar, en su orden.
+/// The colors that can be changed, in their order.
 const COLORS: [u32; 6] = [
     theme::WINDOW,
     theme::TEXT,
@@ -116,41 +116,41 @@ const COLORS: [u32; 6] = [
 ];
 
 struct Calendar {
-    /// A quién se avisa. Si el calendario es una ventana suelta no es la que la contiene.
+    /// Who is notified. If the calendar is a standalone window, it is not the one that contains it.
     target: u64,
     font: u64,
-    /// La misma letra, en negrita. Es del control.
+    /// The same font, in bold. It belongs to the control.
     bold: u64,
-    /// De 0, lunes, a 6; y si lo ha puesto el programa.
+    /// From 0, Monday, to 6; and whether the program has set it.
     first_weekday: i32,
     is_own_first: bool,
-    /// El día de hoy, si lo ha puesto el programa.
+    /// Today's date, if the program has set it.
     today: Option<i32>,
     lowest: Option<i32>,
     highest: Option<i32>,
-    /// Lo elegido, los dos días incluidos.
+    /// The selection, both days included.
     start: i32,
     end: i32,
-    /// Por dónde se empezó a elegir.
+    /// Where the selection started.
     anchor: i32,
     most: i32,
-    /// El primer mes que se ve: `año * 12 + mes - 1`.
+    /// The first month shown: `year * 12 + month - 1`.
     month: i32,
     view: View,
-    /// Cuántos meses se avanzan, o cero para los que se vean.
+    /// How many months it moves forward, or zero for those that are shown.
     delta: i32,
     colors: [u32; 6],
-    /// Los días en negrita de cada mes que se ve, un bit por día.
+    /// The bold days of each month shown, one bit per day.
     states: Vec<u32>,
     id: u32,
     border: i32,
     hot: Hit,
-    /// La flecha pulsada, si es la de avanzar.
+    /// The pressed arrow, whether it is the forward one.
     pressed: Option<bool>,
     is_dragging: bool,
 }
 
-/// Qué hay en un punto.
+/// What there is at a point.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Nowhere,
@@ -158,26 +158,26 @@ enum Hit {
     Previous,
     Next,
     Title(i32),
-    /// Un día y su mes, contado desde el que se ve primero.
+    /// A day and its month, counted from the first one shown.
     Day(i32, i32),
-    /// Un mes, un año o una década: el mes por el que empieza.
+    /// A month, a year or a decade: the month it starts with.
     Group(i32),
     Weekday(i32),
-    /// El primer día de la semana.
+    /// The first day of the week.
     Week(i32),
     Today,
 }
 
-/// Medidas, que dependen de la letra.
+/// Measurements, which depend on the font.
 #[derive(Clone, Copy)]
 struct Sizes {
     cell: Point,
     title: i32,
-    /// La columna de los números de semana, si está.
+    /// The column of week numbers, if it is there.
     weeks: i32,
-    /// La línea de hoy, si está.
+    /// The today line, if it is there.
     today: i32,
-    /// Un mes entero.
+    /// A whole month.
     panel: Point,
     border: i32,
 }
@@ -207,7 +207,7 @@ struct Viewed {
     new: u32,
 }
 
-/// `MCHITTESTINFO`. Los programas antiguos no conocen el final.
+/// `MCHITTESTINFO`. Old programs do not know the end.
 #[repr(C)]
 struct HitInfo {
     size: u32,
@@ -246,7 +246,7 @@ fn month_of(day: i32) -> i32 {
     year * 12 + month - 1
 }
 
-/// El primer día de un mes contado como `month`.
+/// The first day of a month counted like `month`.
 fn month_start(month: i32) -> i32 {
     day_of(month.div_euclid(12), month.rem_euclid(12) + 1, 1)
 }
@@ -311,17 +311,17 @@ impl Calendar {
         })
     }
 
-    /// Cuántos meses caben, a lo ancho y a lo alto.
+    /// How many months fit, across and down.
     fn shape(&self, area: &Rect, sizes: &Sizes) -> (i32, i32) {
         let across = (area.width() / sizes.panel.x).clamp(1, MOST_PANELS);
         let down = (area.height() - sizes.today) / sizes.panel.y;
         (across, down.clamp(1, (MOST_PANELS / across).max(1)))
     }
 
-    /// El sitio de un mes, sin el borde.
+    /// The place of a month, without the border.
     fn panel(&self, area: &Rect, sizes: &Sizes, at: i32) -> Rect {
         let (across, _) = self.shape(area, sizes);
-        // Todos juntos van en medio.
+        // All together they go in the middle.
         let left = ((area.width() - across * sizes.panel.x) / 2).max(0);
         Rect::sized(
             left + at % across * sizes.panel.x + sizes.border,
@@ -331,21 +331,21 @@ impl Calendar {
         )
     }
 
-    /// El mes por el que empieza lo que se ve en un sitio.
+    /// The month with which what is shown in a place starts.
     fn first_of(&self, at: i32) -> i32 {
         let step = self.view.months();
         self.month.div_euclid(step) * step + at * step
     }
 
-    /// El día de la primera casilla de un mes.
+    /// The day of the first cell of a month.
     fn grid_start(&self, month: i32) -> i32 {
         let first = month_start(month);
         first - (weekday(first) - self.first_weekday).rem_euclid(7)
     }
 
-    /// Si el programa quiere el día en negrita.
+    /// Whether the program wants the day in bold.
     fn is_bold(&self, day: i32) -> bool {
-        // La lista empieza por el mes anterior al primero que se ve, que asoma.
+        // The list starts with the month before the first one shown, which peeks in.
         let at = month_of(day) - self.month + 1;
         let (_, _, date) = date_of(day);
         let bits = usize::try_from(at).ok().and_then(|at| self.states.get(at));
@@ -361,7 +361,7 @@ fn weekday_name(day: i32, style: u32) -> Vec<u16> {
     dates::info(kind + day as u32)
 }
 
-/// Cuántos meses se ven.
+/// How many months are shown.
 fn count_panels(window: u64) -> i32 {
     state::<Calendar>(window).map_or(1, |calendar| {
         let sizes = calendar.sizes(style_of(window));
@@ -370,7 +370,7 @@ fn count_panels(window: u64) -> i32 {
     })
 }
 
-/// La flecha de retroceder y la de avanzar, en las esquinas de arriba.
+/// The back arrow and the forward one, in the top corners.
 fn arrow_places(calendar: &Calendar, area: &Rect, sizes: &Sizes) -> [Rect; 2] {
     let (across, _) = calendar.shape(area, sizes);
     let (first, last) = (
@@ -392,7 +392,7 @@ fn day_place(panel: &Rect, sizes: &Sizes, row: i32, column: i32) -> Rect {
     )
 }
 
-/// Un mes, un año o una década, en una rejilla de cuatro por tres.
+/// A month, a year or a decade, in a grid of four by three.
 fn group_place(panel: &Rect, sizes: &Sizes, at: i32) -> Rect {
     let top = panel.top + sizes.title;
     let (width, height) = (panel.width() / 4, (panel.bottom - top) / 3);
@@ -400,11 +400,12 @@ fn group_place(panel: &Rect, sizes: &Sizes, at: i32) -> Rect {
     Rect::sized(left, top, width, height)
 }
 
-/// El mes por el que empieza una de las doce casillas, y si es de las que asoman.
+/// The month with which one of the twelve cells starts, and whether it is one of those that peek
+/// in.
 fn group_month(view: View, first: i32, at: i32) -> (i32, bool) {
     match view {
         View::Month | View::Year => (first + at, false),
-        // Una de antes y otra de después.
+        // One before and another after.
         _ => {
             let unit = view.months() / 10;
             (first + (at - 1) * unit, at == 0 || at == 11)
@@ -412,7 +413,7 @@ fn group_month(view: View, first: i32, at: i32) -> (i32, bool) {
     }
 }
 
-/// El sitio de la línea de hoy.
+/// The place of the today line.
 fn today_place(calendar: &Calendar, area: &Rect, sizes: &Sizes) -> Rect {
     let (_, down) = calendar.shape(area, sizes);
     let top = down * sizes.panel.y;
@@ -469,8 +470,8 @@ fn hit(window: u64, x: i32, y: i32) -> Hit {
     }
 }
 
-/// Si un día se ve en un mes: los de otros solo asoman por delante del primero y por detrás
-/// del último.
+/// Whether a day is shown in a month: those of others only peek in before the first and after the
+/// last.
 fn shown_day(style: u32, at: i32, count: i32, month: i32, day: i32) -> bool {
     if !(FIRST_DAY..=LAST_DAY).contains(&day) {
         return false;
@@ -483,7 +484,7 @@ fn shown_day(style: u32, at: i32, count: i32, month: i32, day: i32) -> bool {
     }
 }
 
-/// Avisa a quien usa el calendario.
+/// Notifies whoever uses the calendar.
 fn tell<T>(window: u64, code: i32, data: &mut T) {
     if let Some(target) = state::<Calendar>(window).map(|calendar| calendar.target) {
         notify_to(target, window, code, data);
@@ -505,7 +506,7 @@ fn tell_selection(window: u64, code: i32) {
     tell(window, code, &mut selected);
 }
 
-/// Pregunta qué días van en negrita.
+/// Asks which days go in bold.
 fn ask_states(window: u64) {
     if style_of(window) & style::DAY_STATES == 0 {
         return;
@@ -524,12 +525,13 @@ fn ask_states(window: u64) {
     tell(window, mcn::GET_STATES, &mut states);
     let given = states.months;
     if let Some(calendar) = state::<Calendar>(window) {
-        // SAFETY: el programa los pone en la lista o da otra suya, igual de larga.
+        // SAFETY: the program puts them in the list or gives another one of its own, of the same
+        // length.
         calendar.states = unsafe { core::slice::from_raw_parts(given, count as usize) }.to_vec();
     }
 }
 
-/// Pasa a que el primer mes sea otro.
+/// Makes another month the first one.
 fn show_month(window: u64, month: i32) {
     let Some(calendar) = state::<Calendar>(window) else {
         return;
@@ -544,7 +546,7 @@ fn show_month(window: u64, month: i32) {
     redraw(window);
 }
 
-/// Avanza o retrocede los meses que haga falta para que se vea un día.
+/// Moves forward or back as many months as needed for a day to be shown.
 fn reveal(window: u64, day: i32) {
     let count = count_panels(window);
     let Some(first) = state::<Calendar>(window).map(|calendar| calendar.month) else {
@@ -558,7 +560,7 @@ fn reveal(window: u64, day: i32) {
     }
 }
 
-/// Cambia lo elegido. Dice si era otra cosa.
+/// Changes the selection. Says whether it was something else.
 fn select(window: u64, start: i32, end: i32) -> bool {
     let Some(calendar) = state::<Calendar>(window) else {
         return false;
@@ -571,7 +573,7 @@ fn select(window: u64, start: i32, end: i32) -> bool {
     is_changed
 }
 
-/// El usuario elige un día, o hasta un día si está extendiendo.
+/// The user selects a day, or up to a day if extending.
 fn pick(window: u64, day: i32, extends: bool) {
     let Some(calendar) = state::<Calendar>(window) else {
         return;
@@ -579,7 +581,7 @@ fn pick(window: u64, day: i32, extends: bool) {
     let day = calendar.clamped(day);
     let (start, end) = match extends && style_of(window) & style::MULTIPLE != 0 {
         true => {
-            // Como mucho, los que diga el programa.
+            // At most, as many as the program says.
             let reach = calendar.most - 1;
             let day = day.clamp(calendar.anchor - reach, calendar.anchor + reach);
             (day.min(calendar.anchor), day.max(calendar.anchor))
@@ -595,7 +597,7 @@ fn pick(window: u64, day: i32, extends: bool) {
     }
 }
 
-/// El mismo día, unos meses después.
+/// The same day, some months later.
 fn add_months(day: i32, months: i32) -> i32 {
     let (_, _, date) = date_of(day);
     let month = (month_of(day) + months).clamp(month_of(FIRST_DAY), month_of(LAST_DAY));
@@ -604,7 +606,7 @@ fn add_months(day: i32, months: i32) -> i32 {
     day.clamp(FIRST_DAY, LAST_DAY)
 }
 
-/// Una de las flechas.
+/// One of the arrows.
 fn turn(window: u64, forward: bool) {
     let count = count_panels(window);
     let style = style_of(window);
@@ -619,7 +621,7 @@ fn turn(window: u64, forward: bool) {
     let amount = if forward { amount } else { -amount };
     let (start, end, is_days) = (calendar.start, calendar.end, calendar.view == View::Month);
     show_month(window, calendar.month + amount);
-    // Lo elegido va con el mes, si el programa no pide que se quede.
+    // The selection goes with the month, unless the program asks for it to stay.
     if is_days && style & style::QUIET_MOVES == 0 {
         let Some(calendar) = state::<Calendar>(window) else {
             return;
@@ -701,7 +703,7 @@ fn press_key(window: u64, key: u64) {
     let Some(calendar) = state::<Calendar>(window) else {
         return;
     };
-    // El extremo que se mueve al extender.
+    // The end that moves when extending.
     let day = match calendar.anchor == calendar.start {
         true => calendar.end,
         false => calendar.start,
@@ -741,11 +743,11 @@ fn press_key(window: u64, key: u64) {
     pick(window, new, extends);
 }
 
-/// El número de una semana, según lo que diga el idioma.
+/// The number of a week, according to what the language says.
 fn week_number(start: i32) -> i32 {
     let week_start = |day: i32| day - (day - start).rem_euclid(7);
     let (first, year_of) = match dates::digit(locale::FIRST_WEEK) {
-        // La primera entera, la primera con cuatro días o la que tenga el 1 de enero.
+        // The first whole one, the first with four days or the one that has January 1.
         1 => (7, start),
         2 => (4, start + 3),
         _ => (1, start + 6),
@@ -830,7 +832,7 @@ fn draw_days(window: u64, context: u64, panel: &Rect, sizes: &Sizes, at: i32, co
             };
             let number = wide_text(&alloc::format!("{}", date_of(day).2));
             let is_bold = calendar.is_bold(day) && calendar.bold != 0;
-            // SAFETY: son letras que existen, y se vuelve a la de antes.
+            // SAFETY: they are fonts that exist, and the previous one is restored.
             unsafe {
                 let old = match is_bold {
                     true => SelectObject(context, calendar.bold),
@@ -886,7 +888,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
             let mut inside = place;
             let mut options = CENTERED;
             if calendar.view == View::Century {
-                // Son dos líneas, y solo una se centra sola.
+                // They are two lines, and only a single one is centered by itself.
                 let used = 2 * (sizes.cell.y - 4);
                 inside.top += (place.height() - used).max(0) / 2;
                 options = format::CENTER | format::NO_PREFIX;
@@ -922,7 +924,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     }
 }
 
-/// Contesta qué hay en un punto, y con su sitio si el programa lo espera.
+/// Answers what there is at a point, and with its place if the program expects it.
 fn describe(window: u64, info: &mut HitInfo) -> u32 {
     const TITLE: u32 = 0x1_0000;
     const TITLE_MONTH: u32 = 0x1_0001;
@@ -998,7 +1000,7 @@ fn describe(window: u64, info: &mut HitInfo) -> u32 {
     info.hit
 }
 
-/// `MCM_GETCALENDARGRIDINFO`: dónde está una parte, qué fechas tiene y cómo se llama.
+/// `MCM_GETCALENDARGRIDINFO`: where a part is, what dates it has and what it is called.
 unsafe fn describe_grid(window: u64, grid: &mut Grid) -> bool {
     const WHOLE: u32 = 0;
     const NEXT: u32 = 1;
@@ -1038,7 +1040,7 @@ unsafe fn describe_grid(window: u64, grid: &mut Grid) -> bool {
         true => calendar.grid_start(first) + row * 7 + column,
         false => month_start(group_month(calendar.view, first, row * 4 + column).0),
     };
-    // Hasta cuándo dura una casilla.
+    // Until when a cell lasts.
     let last_at = |row: i32, column: i32| match calendar.view {
         View::Month => day_at(row, column),
         View::Year => month_start(month_of(day_at(row, column)) + 1) - 1,
@@ -1107,7 +1109,7 @@ unsafe fn describe_grid(window: u64, grid: &mut Grid) -> bool {
             CELL => group_name(calendar.view, month_of(start)),
             _ => Vec::new(),
         };
-        // SAFETY: cabe lo que se dice.
+        // SAFETY: what is stated fits.
         unsafe {
             crate::base::give_text(&name, grid.name as u64, grid.name_size as i32, false);
         }
@@ -1115,7 +1117,7 @@ unsafe fn describe_grid(window: u64, grid: &mut Grid) -> bool {
     true
 }
 
-/// Lo que ocupan unos cuantos meses enteros, con el borde y la línea de hoy.
+/// What a number of whole months take up, with the border and the today line.
 fn minimum(calendar: &Calendar, style: u32, (across, down): (i32, i32)) -> Rect {
     let sizes = calendar.sizes(style);
     Rect::sized(
@@ -1126,27 +1128,27 @@ fn minimum(calendar: &Calendar, style: u32, (across, down): (i32, i32)) -> Rect 
     )
 }
 
-/// Con el marco que le pone el estilo a la ventana.
+/// With the frame that the style gives the window.
 fn with_border(style: u32, area: Rect) -> Rect {
     let edge = if style & ws::BORDER != 0 { 2 } else { 0 };
     Rect::sized(0, 0, area.width() + edge, area.height() + edge)
 }
 
 unsafe fn read_time(address: u64) -> Option<SystemTime> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (address as *const SystemTime).as_ref() }.copied()
 }
 
-/// Un día de los que admite el control.
+/// A day among those the control accepts.
 fn valid_day(time: &SystemTime) -> Option<i32> {
     let is_date = dates::is_valid(&[time[0], time[1], 0, time[3], 0, 0, 0, 0]);
     let day = is_date.then(|| day_in(time));
     day.filter(|day| (FIRST_DAY..=LAST_DAY).contains(day))
 }
 
-/// Los límites que da un programa, según cuáles diga que valen.
+/// The limits a program gives, according to which ones it says are valid.
 pub unsafe fn read_range(which: u32, address: u64) -> Option<[Option<SystemTime>; 2]> {
-    // SAFETY: son dos fechas.
+    // SAFETY: they are two dates.
     let given = unsafe { *(address as *const [SystemTime; 2]) };
     let mut limits = [None; 2];
     for (at, flag) in [LIMITED_BELOW, LIMITED_ABOVE].into_iter().enumerate() {
@@ -1200,7 +1202,7 @@ impl Control for Calendar {
                 0
             }
             wm::DESTROY => {
-                // SAFETY: la letra es de aquí.
+                // SAFETY: the font is from here.
                 unsafe { DeleteObject(core::mem::take(&mut calendar.bold)) };
                 0
             }
@@ -1209,12 +1211,12 @@ impl Control for Calendar {
                 if is_multiple || target.is_null() {
                     return 0;
                 }
-                // SAFETY: es una fecha.
+                // SAFETY: it is a date.
                 unsafe { *target = from_day(calendar.start) };
                 1
             }
             mcm::SET_CURRENT => {
-                // SAFETY: es una fecha, o nada.
+                // SAFETY: it is a date, or nothing.
                 let day = unsafe { read_time(l) }.and_then(|time| valid_day(&time));
                 match day {
                     Some(day) if !is_multiple && calendar.range().contains(&day) => {
@@ -1240,7 +1242,7 @@ impl Control for Calendar {
                 if !is_multiple || target.is_null() {
                     return 0;
                 }
-                // SAFETY: son dos fechas.
+                // SAFETY: they are two dates.
                 unsafe { *target = [from_day(calendar.start), from_day(calendar.end)] };
                 1
             }
@@ -1248,7 +1250,7 @@ impl Control for Calendar {
                 if !is_multiple || l == 0 {
                     return 0;
                 }
-                // SAFETY: son dos fechas.
+                // SAFETY: they are two dates.
                 let days = unsafe { *(l as *const [SystemTime; 2]) }.map(|time| valid_day(&time));
                 let [Some(one), Some(other)] = days else {
                     return 0;
@@ -1265,12 +1267,12 @@ impl Control for Calendar {
                 1
             }
             mcm::GET_MONTHS => {
-                /// También los que asoman.
+                /// Also those that peek in.
                 const PARTIAL: u64 = 1;
                 let extra = (w == PARTIAL) as i32;
                 let count = count_panels(window);
                 let (first, last) = (calendar.month - extra, calendar.month + count + extra);
-                // SAFETY: son dos fechas, o nada.
+                // SAFETY: they are two dates, or nothing.
                 if let Some(target) = unsafe { (l as *mut [SystemTime; 2]).as_mut() } {
                     *target = [
                         from_day(month_start(first)),
@@ -1283,14 +1285,14 @@ impl Control for Calendar {
                 if style & style::DAY_STATES == 0 || w as i32 != count_panels(window) + 2 {
                     return 0;
                 }
-                // SAFETY: son tantos como se dice.
+                // SAFETY: there are as many as stated.
                 let months = unsafe { core::slice::from_raw_parts(l as *const u32, w as usize) };
                 calendar.states = months.to_vec();
                 redraw(window);
                 1
             }
             mcm::GET_MINIMUM => {
-                // SAFETY: es un rectángulo, o nada.
+                // SAFETY: it is a rectangle, or nothing.
                 let Some(target) = (unsafe { (l as *mut Rect).as_mut() }) else {
                     return 0;
                 };
@@ -1298,7 +1300,7 @@ impl Control for Calendar {
                 1
             }
             mcm::SIZE_TO_MINIMUM => {
-                // SAFETY: es un rectángulo, o nada.
+                // SAFETY: it is a rectangle, or nothing.
                 let Some(target) = (unsafe { (l as *mut Rect).as_mut() }) else {
                     return 0;
                 };
@@ -1323,13 +1325,13 @@ impl Control for Calendar {
                 old as u64
             }
             mcm::SET_TODAY => {
-                // SAFETY: es una fecha, o nada para volver a la del equipo.
+                // SAFETY: it is a date, or nothing to go back to the machine's.
                 calendar.today = unsafe { read_time(l) }.and_then(|time| valid_day(&time));
                 redraw(window);
                 0
             }
             mcm::GET_TODAY => {
-                // SAFETY: es una fecha, o nada.
+                // SAFETY: it is a date, or nothing.
                 let Some(target) = (unsafe { (l as *mut SystemTime).as_mut() }) else {
                     return 0;
                 };
@@ -1337,7 +1339,7 @@ impl Control for Calendar {
                 1
             }
             mcm::HIT_TEST => {
-                // SAFETY: es una `MCHITTESTINFO`, o nada.
+                // SAFETY: it is a `MCHITTESTINFO`, or nothing.
                 match unsafe { (l as *mut HitInfo).as_mut() } {
                     Some(info) => describe(window, info) as u64,
                     None => 0,
@@ -1356,7 +1358,7 @@ impl Control for Calendar {
             mcm::GET_FIRST_WEEKDAY => pack(calendar.first_weekday, calendar.is_own_first as i32),
             mcm::GET_RANGE => {
                 let limits = [calendar.lowest, calendar.highest];
-                // SAFETY: son dos fechas, o nada.
+                // SAFETY: they are two dates, or nothing.
                 if let Some(target) = unsafe { (l as *mut [SystemTime; 2]).as_mut() } {
                     *target = limits.map(|day| day.map_or([0; 8], from_day));
                 }
@@ -1364,7 +1366,7 @@ impl Control for Calendar {
                 (below | limits[1].map_or(0, |_| LIMITED_ABOVE)) as u64
             }
             mcm::SET_RANGE => {
-                // SAFETY: son dos fechas.
+                // SAFETY: they are two dates.
                 let Some(limits) = (unsafe { read_range(w as u32, l) }) else {
                     return 0;
                 };
@@ -1400,15 +1402,15 @@ impl Control for Calendar {
             },
             mcm::GET_COUNT => count_panels(window) as u64,
             mcm::GET_GRID => {
-                // SAFETY: es una `MCGRIDINFO`, o nada.
+                // SAFETY: it is a `MCGRIDINFO`, or nothing.
                 match unsafe { (l as *mut Grid).as_mut() } {
-                    // SAFETY: el nombre cabe donde dice quien llama.
+                    // SAFETY: the name fits where the caller says.
                     Some(grid) => unsafe { describe_grid(window, grid) as u64 },
                     None => 0,
                 }
             }
             mcm::GET_ID => calendar.id as u64,
-            // Solo se usa el gregoriano, pero se recuerda cuál ha pedido.
+            // Only the Gregorian one is used, but which one it requested is remembered.
             mcm::SET_ID => {
                 calendar.id = w as u32;
                 0
@@ -1506,7 +1508,7 @@ impl Control for Calendar {
                 redraw(window);
                 0
             }
-            // Las flechas y las letras.
+            // The arrows and the letters.
             wm::GET_DIALOG_CODE => 0x81,
             wm::ERASE_BACKGROUND => 1,
             wm::PAINT | wm::PRINT_CLIENT => {
@@ -1521,12 +1523,12 @@ impl Control for Calendar {
     }
 }
 
-/// Prepara la negrita de una letra.
+/// Prepares the bold version of a font.
 fn set_bold(window: u64, font: u64) {
     const BOLD: i32 = 700;
     let mut data = core::mem::MaybeUninit::<LogFont>::uninit();
     let size = size_of::<LogFont>() as i32;
-    // SAFETY: cabe la descripción de la letra, y solo se lee si se ha dado entera.
+    // SAFETY: the description of the font fits, and it is only read if it has been given whole.
     let bold = unsafe {
         if GetObjectW(font_or_default(font), size, data.as_mut_ptr().cast()) != size {
             return;
@@ -1537,13 +1539,13 @@ fn set_bold(window: u64, font: u64) {
     };
     if let Some(calendar) = state::<Calendar>(window) {
         let old = core::mem::replace(&mut calendar.bold, bold);
-        // SAFETY: la de antes era de aquí.
+        // SAFETY: the previous one was from here.
         unsafe { DeleteObject(old) };
     }
 }
 
-/// A quién avisa un calendario suelto: quien lo abre no es una ventana principal, y la dueña
-/// de una ventana suelta siempre lo es.
+/// Who a standalone calendar notifies: whoever opens it is not a main window, and the owner of a
+/// standalone window always is.
 pub fn set_target(calendar: u64, target: u64) {
     if let Some(calendar) = state::<Calendar>(calendar) {
         calendar.target = target;

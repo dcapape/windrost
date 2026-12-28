@@ -1,5 +1,5 @@
-//! Las galletas que mandan los servidores, mientras dure el programa: no se guardan en el
-//! disco, así que se olvidan como las de sesión.
+//! The cookies that servers send, for as long as the program lasts: they are not stored on the
+//! disk, so they are forgotten like session ones.
 
 use super::dates;
 use alloc::string::{String, ToString};
@@ -10,12 +10,12 @@ struct Cookie {
     name: String,
     value: String,
     domain: String,
-    /// Vale también para los servidores de dentro del dominio.
+    /// Also valid for the servers inside the domain.
     inside: bool,
     path: String,
     secure: bool,
     only_http: bool,
-    /// En unidades de `FILETIME`.
+    /// In `FILETIME` units.
     expires: Option<u64>,
 }
 
@@ -31,7 +31,7 @@ fn in_path(path: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || folder.ends_with('/') || rest.starts_with('/'))
 }
 
-/// Apunta una, escrita como en la cabecera `Set-Cookie` (RFC 6265).
+/// Records one, written as in the `Set-Cookie` header (RFC 6265).
 pub fn store(host: &str, path: &str, text: &str) -> bool {
     let mut parts = text.split(';');
     let first = parts.next().unwrap_or("");
@@ -64,7 +64,7 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
         match key.trim().to_ascii_lowercase().as_str() {
             "domain" if !value.is_empty() => {
                 let domain = value.trim_start_matches('.').to_ascii_lowercase();
-                // Nadie las pone para otros, ni para todo un `.com`.
+                // Nobody sets them for others, nor for a whole `.com`.
                 if !in_domain(&host, &domain) || !domain.contains('.') && domain != host {
                     return false;
                 }
@@ -96,8 +96,8 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
     true
 }
 
-/// Las que van a esa dirección, como en la cabecera `Cookie`. A los programas no se les
-/// enseñan las que son solo de HTTP.
+/// Those that go to that address, as in the `Cookie` header. Programs are not shown the ones that
+/// are HTTP only.
 pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Option<String> {
     let host = host.to_ascii_lowercase();
     let now = dates::now();
@@ -116,7 +116,7 @@ pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Opti
                 && cookie.expires.is_none_or(|end| end > now)
         })
         .collect();
-    // Primero las de carpetas más concretas.
+    // Those with more specific folders first.
     found.sort_by_key(|cookie| core::cmp::Reverse(cookie.path.len()));
     let texts: Vec<String> = found
         .iter()

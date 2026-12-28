@@ -1,5 +1,5 @@
-//! Hilos, sincronización, memoria por hilo y excepciones estructuradas. Como con
-//! `pruebas.exe`, el resultado debe ser el mismo en Windows y en mi-os.
+//! Threads, synchronization, thread-local storage and structured exceptions. As with `pruebas.exe`,
+//! the result must be the same on Windows and on mi-os.
 
 #![no_std]
 #![no_main]
@@ -94,13 +94,13 @@ struct Record {
     arguments: [u64; 15],
 }
 
-/// Posición de RIP en `CONTEXT`.
+/// Position of RIP in `CONTEXT`.
 const RIP: usize = 0xF8;
 
-/// Datos que comparten los hilos con sus propios cerrojos.
+/// Data that the threads share with their own locks.
 struct Shared<T>(UnsafeCell<T>);
 
-// SAFETY: cada prueba se encarga de no usarlos a la vez.
+// SAFETY: each test takes care not to use them at the same time.
 unsafe impl<T> Sync for Shared<T> {}
 
 impl<T> Shared<T> {
@@ -128,7 +128,7 @@ unsafe fn spawn(function: Start, argument: u64) -> u64 {
     unsafe { CreateThread(0, 0, function, argument, 0, ptr::null_mut()) }
 }
 
-/// Espera a que acaben los hilos y devuelve sus códigos.
+/// Waits for the threads to end and returns their codes.
 unsafe fn join<const N: usize>(threads: [u64; N]) -> [u32; N] {
     unsafe {
         let waited = WaitForMultipleObjects(N as u32, threads.as_ptr(), 1, 20_000);
@@ -147,13 +147,13 @@ extern "system" fn double(value: u64) -> u32 {
 }
 
 extern "system" fn exits(value: u64) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitThread(value as u32 + 1) }
 }
 
 extern "system" fn aligned(_: u64) -> u32 {
     let rsp: u64;
-    // SAFETY: solo lee un registro.
+    // SAFETY: it only reads a register.
     unsafe { asm!("mov {}, rsp", out(reg) rsp) };
     (rsp % 16) as u32
 }
@@ -180,7 +180,7 @@ unsafe fn threads() {
         show!("arrancar acabado", ResumeThread(thread));
         CloseHandle(thread);
         show!("esperar cerrado", WaitForSingleObject(thread, 0));
-        // Muchos hilos, uno tras otro, para que se reutilicen sus pilas.
+        // Many threads, one after another, so that their stacks are reused.
         let total: u32 = (0..60)
             .map(|i| {
                 join([spawn(double, i), spawn(double, 1)])
@@ -193,17 +193,17 @@ unsafe fn threads() {
 }
 
 extern "system" fn wait_object(value: u64) -> u32 {
-    // SAFETY: el identificador vale mientras dura la prueba.
+    // SAFETY: the handle is valid while the test lasts.
     unsafe { WaitForSingleObject(OBJECT.load(SeqCst), value as u32) }
 }
 
 extern "system" fn abandon(mutex: u64) -> u32 {
-    // SAFETY: el identificador vale mientras dura la prueba.
+    // SAFETY: the handle is valid while the test lasts.
     unsafe { WaitForSingleObject(mutex, INFINITE) }
 }
 
 extern "system" fn release(mutex: u64) -> u32 {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         let released = ReleaseMutex(mutex);
         released as u32 * 1000 + GetLastError()
@@ -302,7 +302,7 @@ const ROUNDS: u64 = 20_000;
 
 extern "system" fn with_section(_: u64) -> u32 {
     for _ in 0..ROUNDS {
-        // SAFETY: la sección protege el contador.
+        // SAFETY: the section protects the counter.
         unsafe {
             EnterCriticalSection(SECTION.get());
             EnterCriticalSection(SECTION.get());
@@ -315,14 +315,14 @@ extern "system" fn with_section(_: u64) -> u32 {
 }
 
 extern "system" fn try_section(_: u64) -> u32 {
-    // SAFETY: la sección está iniciada.
+    // SAFETY: the section is initialized.
     unsafe { TryEnterCriticalSection(SECTION.get()) as u32 }
 }
 
 extern "system" fn with_lock(index: u64) -> u32 {
     let mut mismatches = 0;
     for round in 0..ROUNDS {
-        // SAFETY: el cerrojo protege las dos variables.
+        // SAFETY: the lock protects the two variables.
         unsafe {
             if (round + index).is_multiple_of(4) {
                 AcquireSRWLockExclusive(LOCK.get());
@@ -340,11 +340,11 @@ extern "system" fn with_lock(index: u64) -> u32 {
     mismatches
 }
 
-/// Pasa números de uno en uno a través de `COUNTER`; cero es que está vacío.
+/// Passes numbers one by one through `COUNTER`; zero means it is empty.
 extern "system" fn consume(_: u64) -> u32 {
     let mut total = 0;
     loop {
-        // SAFETY: el cerrojo protege la variable.
+        // SAFETY: the lock protects the variable.
         let value = unsafe {
             AcquireSRWLockExclusive(LOCK.get());
             while *COUNTER.get() == 0 {
@@ -364,7 +364,7 @@ extern "system" fn consume(_: u64) -> u32 {
 
 extern "system" fn once(_: *mut u64, argument: u64, context: *mut u64) -> i32 {
     ATOMIC.fetch_add(1, SeqCst);
-    // SAFETY: `InitOnceExecuteOnce` pasa un puntero válido.
+    // SAFETY: `InitOnceExecuteOnce` passes a valid pointer.
     unsafe { *context = argument * 16 };
     1
 }
@@ -415,7 +415,7 @@ static INDEX: AtomicU32 = AtomicU32::new(0);
 
 extern "system" fn uses_tls(value: u64) -> u32 {
     let index = INDEX.load(SeqCst);
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe {
         let before = TlsGetValue(index);
         TlsSetValue(index, value);
@@ -429,7 +429,7 @@ extern "system" fn fls_callback(value: u64) {
 }
 
 extern "system" fn uses_fls(value: u64) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe {
         FlsSetValue(INDEX.load(SeqCst), value);
         FlsGetValue(INDEX.load(SeqCst)) as u32
@@ -449,7 +449,7 @@ unsafe fn storage() {
         show!("la de este", TlsGetValue(index));
         show!("liberar", TlsFree(index));
         show!("fuera de rango", TlsSetValue(5000, 1));
-        // Más de 64 usan la tabla adicional.
+        // More than 64 use the additional table.
         let mut indices = [0; 200];
         for (i, slot) in indices.iter_mut().enumerate() {
             *slot = TlsAlloc();
@@ -476,17 +476,17 @@ unsafe fn storage() {
 
 static MAIN: AtomicU64 = AtomicU64::new(0);
 
-/// La fibra en marcha y su dato, como los leen las macros de `winnt.h`.
+/// The running fiber and its data, as read by the macros in `winnt.h`.
 fn fiber() -> (u64, u64) {
     let (fiber, data): (u64, u64);
-    // SAFETY: solo se llama desde una fibra.
+    // SAFETY: it is only called from a fiber.
     unsafe {
         asm!("mov {0}, gs:[0x20]", "mov {1}, [{0}]", out(reg) fiber, out(reg) data);
     }
     (fiber, data)
 }
 
-/// Gasta pila de verdad, para que tenga que crecer.
+/// Really uses up stack, so that it has to grow.
 #[inline(never)]
 fn deep(level: u64) -> u64 {
     let mut space = [level; 256];
@@ -501,12 +501,12 @@ extern "system" fn counts(data: u64) {
     let (mut total, mut round) = (0.5, 0);
     loop {
         round += 1;
-        // SAFETY: la fibra principal espera en `SwitchToFiber`.
+        // SAFETY: the main fiber waits in `SwitchToFiber`.
         unsafe {
             let index = INDEX.load(SeqCst);
             let before = FlsGetValue(index);
             FlsSetValue(index, before + data);
-            // Un decimal que cruza el cambio en un registro que hay que conservar.
+            // A floating-point number that crosses the switch in a register that must be preserved.
             total += data as f64;
             let (rsp, low, high): (u64, u64, u64);
             asm!(
@@ -526,7 +526,7 @@ extern "system" fn counts(data: u64) {
 }
 
 extern "system" fn catches(_: u64) {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         say!("excepción en una fibra: {:#x}", guarded(raise, 0xE000_0001));
         SwitchToFiber(MAIN.load(SeqCst));
@@ -535,9 +535,9 @@ extern "system" fn catches(_: u64) {
 
 extern "system" fn returns(_: u64) {}
 
-/// Un hilo que pasa a una fibra cuya función vuelve: termina con ella.
+/// A thread that switches to a fiber whose function returns: it ends with it.
 extern "system" fn ends_in_fiber(_: u64) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe {
         ConvertThreadToFiberEx(0, 0);
         SwitchToFiber(CreateFiberEx(0, 0, 0, returns, 0));
@@ -573,7 +573,7 @@ unsafe fn fibers() {
         let other = CreateFiberEx(0, 0, 0, catches, 0);
         SwitchToFiber(other);
         DeleteFiber(other);
-        // Muchas a la vez: la memoria se da según se usa.
+        // Many at once: memory is given as it is used.
         let many = [0; 200].map(|_| CreateFiberEx(0, 0x20_0000, 0, returns, 0));
         say!("muchas: {}", many.iter().all(|&fiber| fiber != 0));
         many.into_iter().for_each(|fiber| DeleteFiber(fiber));
@@ -583,10 +583,9 @@ unsafe fn fibers() {
     }
 }
 
-// Funciones con `__try`, `__except` y `__finally`, escritas como las genera un
-// compilador de C.
+// Functions with `__try`, `__except` and `__finally`, written the way a C compiler generates them.
 global_asm!(
-    // u64 guarded(u64 (*f)(u64), u64 x): x protegido con `filter`.
+    // u64 guarded(u64 (*f)(u64), u64 x): x protected with `filter`.
     ".globl guarded",
     ".seh_proc guarded",
     "guarded:",
@@ -603,7 +602,7 @@ global_asm!(
     "nop",
     "guarded_end:",
     "jmp 5f",
-    // Tras la excepción, RAX trae su código, y RBX debe seguir como estaba.
+    // After the exception, RAX holds its code, and RBX must remain as it was.
     "guarded_except:",
     "mov eax, eax",
     "shl rbx, 32",
@@ -618,7 +617,7 @@ global_asm!(
     ".rva guarded_try, guarded_end, filter, guarded_except",
     ".text",
     ".seh_endproc",
-    // u64 with_finally(u64 (*f)(u64), u64 x): al salir llama a `finally`.
+    // u64 with_finally(u64 (*f)(u64), u64 x): on exit it calls `finally`.
     ".globl with_finally",
     ".seh_proc with_finally",
     "with_finally:",
@@ -651,12 +650,12 @@ unsafe extern "system" {
     fn with_finally(function: extern "system" fn(u64) -> u64, argument: u64) -> u64;
 }
 
-/// Decide según el código: 1 la atiende aquí, 0 deja que siga buscando.
+/// Decides according to the code: 1 handles it here, 0 lets the search go on.
 #[unsafe(no_mangle)]
 extern "system" fn filter(pointers: *mut Pointers, _frame: u64) -> i32 {
-    // SAFETY: el sistema pasa punteros válidos.
+    // SAFETY: the system passes valid pointers.
     let record = unsafe { &*(*pointers).record };
-    // Al agotar la pila, la dirección cambia de una vez para otra.
+    // When the stack runs out, the address changes from one time to the next.
     let count = if record.code == 0xC000_00FD {
         0
     } else {
@@ -677,37 +676,37 @@ extern "system" fn finally(abnormal: u8, _frame: u64) {
 }
 
 extern "system" fn raise(code: u64) -> u64 {
-    // SAFETY: los argumentos son válidos durante la llamada.
+    // SAFETY: the arguments are valid during the call.
     unsafe { RaiseException(code as u32, 0, 2, [7, 8].as_ptr()) };
     code & 0xFF
 }
 
 extern "system" fn write_to(address: u64) -> u64 {
-    // SAFETY: la excepción que pueda haber es lo que se prueba.
+    // SAFETY: the exception there may be is what is being tested.
     unsafe { asm!("mov byte ptr [{}], 1", in(reg) address) };
     5
 }
 
 extern "system" fn divide(by: u64) -> u64 {
     let result: u64;
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { asm!("div {}", in(reg) by, inout("rax") 100_u64 => result, inout("rdx") 0_u64 => _) };
     result
 }
 
 extern "system" fn nested(code: u64) -> u64 {
-    // SAFETY: todas las funciones cumplen lo que esperan estas.
+    // SAFETY: all the functions meet what these expect.
     unsafe { with_finally(raise, code) }
 }
 
 extern "system" fn nested_twice(code: u64) -> u64 {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { guarded(nested, code) + 1 }
 }
 
-/// Salta una instrucción `div` de tres bytes, o arregla una página protegida.
+/// Skips a three-byte `div` instruction, or fixes a protected page.
 extern "system" fn vectored(pointers: *mut Pointers) -> i32 {
-    // SAFETY: el sistema pasa punteros válidos.
+    // SAFETY: the system passes valid pointers.
     unsafe {
         let record = &*(*pointers).record;
         say!("  primero: {:#x}", record.code);
@@ -728,7 +727,7 @@ extern "system" fn vectored(pointers: *mut Pointers) -> i32 {
 }
 
 extern "system" fn in_thread(code: u64) -> u32 {
-    // SAFETY: igual que en `nested`.
+    // SAFETY: same as in `nested`.
     unsafe { guarded(raise, code) as u32 }
 }
 
@@ -752,8 +751,8 @@ unsafe fn exceptions() {
         say!("lanzada: {:#x}", guarded(raise, 0xE000_0001));
         say!("con finally: {:#x}", guarded(nested, 0xE000_0001));
         say!("finally sin fallo: {:#x}", with_finally(divide, 5));
-        // El filtro interior la rechaza la primera vez; no hay otro que la acepte
-        // hasta el de fuera, que tampoco, así que se usa otro código.
+        // The inner filter rejects it the first time; there is no other that accepts it until the
+        // outer one, which does not either, so another code is used.
         say!("dos niveles: {:#x}", guarded(nested_twice, 0xE000_0001));
         say!("en otro hilo: {:x?}", join([spawn(in_thread, 0xE000_0001)]));
 
@@ -766,7 +765,7 @@ unsafe fn exceptions() {
         VirtualFree(page, 0, 0x8000);
         show!("quitar", RemoveVectoredExceptionHandler(handler));
         show!("quitar otra vez", RemoveVectoredExceptionHandler(handler));
-        // Sin la marca de no continuable, se puede seguir después de lanzarla.
+        // Without the noncontinuable flag, it is possible to go on after raising it.
         for _ in 0..200 {
             assert!(guarded(silent, 3) == 3);
         }
@@ -780,7 +779,7 @@ extern "system" fn silent(value: u64) -> u64 {
 }
 
 extern "system" fn last_filter(pointers: *mut Pointers) -> i32 {
-    // SAFETY: el sistema pasa punteros válidos.
+    // SAFETY: the system passes valid pointers.
     say!("  último filtro: {:#x}", unsafe {
         (*(*pointers).record).code
     });
@@ -789,7 +788,7 @@ extern "system" fn last_filter(pointers: *mut Pointers) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> u32 {
-    // SAFETY: cada prueba cumple lo que pide cada función.
+    // SAFETY: each test meets what each function requires.
     unsafe {
         SetErrorMode(3);
         threads();
@@ -798,7 +797,7 @@ extern "system" fn inicio() -> u32 {
         storage();
         fibers();
         exceptions();
-        // Termina el proceso con el código de la excepción.
+        // Ends the process with the exception's code.
         SetUnhandledExceptionFilter(Some(last_filter));
         raise(0xE123_4567);
     }

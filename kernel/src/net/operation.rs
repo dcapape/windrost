@@ -1,5 +1,5 @@
-//! Lo que un programa deja pendiente en un socket (`OVERLAPPED`): recibir, enviar, aceptar una
-//! conexión o hacerla. Su final se anuncia como el de cualquier otra operación.
+//! What a program leaves pending on a socket (`OVERLAPPED`): receiving, sending, accepting a
+//! connection or making it. Its end is announced like that of any other operation.
 
 use super::tcp::SEND_CAPACITY;
 use super::{Kind, LARGEST_LONG_DATAGRAM, STACK, Socket, Stack, clean};
@@ -11,7 +11,7 @@ use core::net::SocketAddr;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-/// Un trozo de la memoria del programa: dónde está y cuánto mide.
+/// A piece of the memory of the program: where it is and how large it is.
 pub type Part = (u64, usize);
 
 pub enum Work {
@@ -22,12 +22,12 @@ pub enum Work {
         to: Option<SocketAddr>,
         sent: usize,
     },
-    /// Con `is_done`, ya está en el otro socket y solo faltan sus primeros datos.
+    /// With `is_done`, it is already in the other socket and only its first data is missing.
     Accept {
         into: u64,
         is_done: bool,
     },
-    /// Al conectar se pueden enviar ya unos datos.
+    /// Some data can already be sent on connecting.
     Connect {
         to: SocketAddr,
         is_done: bool,
@@ -43,7 +43,7 @@ pub struct Operation {
     request: SocketRequest,
 }
 
-/// `sockaddr_in` o, si es de IPv6, `sockaddr_in6`.
+/// `sockaddr_in` or, if it is IPv6, `sockaddr_in6`.
 fn raw(endpoint: Endpoint) -> Vec<u8> {
     let mut raw = Vec::with_capacity(28);
     raw.extend(endpoint.family.to_le_bytes());
@@ -59,7 +59,7 @@ fn raw(endpoint: Endpoint) -> Vec<u8> {
     raw
 }
 
-/// Cómo ha acabado y cuántos bytes ha movido, o nada si sigue pendiente.
+/// How it has ended and how many bytes it has moved, or nothing if it is still pending.
 type Progress = Result<Option<(Status, usize)>>;
 
 const DONE: Status = Status::SUCCESS;
@@ -69,7 +69,7 @@ impl Operation {
         self.socket
     }
 
-    /// Las que se estorban: van por orden.
+    /// Those that get in each other's way: they go in order.
     fn lane(&self) -> (u64, bool) {
         let is_out = matches!(self.work, Work::Send { .. } | Work::Connect { .. });
         (self.socket, is_out)
@@ -79,7 +79,7 @@ impl Operation {
         self.parts.iter().map(|part| part.1).sum()
     }
 
-    /// Lee lo que toca enviar, sin pasar de `most`.
+    /// Reads what is to be sent, without exceeding `most`.
     fn gather(&self, skipped: usize, most: usize) -> Result<Vec<u8>> {
         let space = self.completion.process.space.lock();
         let mut skipped = skipped;
@@ -94,7 +94,7 @@ impl Operation {
         Ok(data)
     }
 
-    /// Reparte lo recibido.
+    /// Distributes what has been received.
     fn scatter(&self, mut data: &[u8]) -> Result {
         let space = self.completion.process.space.lock();
         for &(address, size) in &self.parts {
@@ -105,7 +105,7 @@ impl Operation {
         Ok(())
     }
 
-    /// Lee de un socket en los trozos del programa, sin pasar de `most`.
+    /// Reads from a socket into the pieces of the program, without exceeding `most`.
     fn receive(&self, stack: &mut Stack, from: u64, most: usize, peek: bool) -> Progress {
         const LIMIT: usize = 256 * 1024;
         let mut data = alloc::vec![0; most.min(LIMIT)];
@@ -131,7 +131,7 @@ impl Operation {
         Ok(Some((status, received.count)))
     }
 
-    /// Deja los datos de control donde dice un `WSABUF`, con lo que ocupan.
+    /// Leaves the control data where a `WSABUF` says, with its size.
     fn give_control(&self, control: &[u8]) -> Result {
         let space = self.completion.process.space.lock();
         let mut place = [0; 16];
@@ -148,11 +148,11 @@ impl Operation {
         space.write_value(self.request.control, &(count as u32))
     }
 
-    /// Envía lo que quepa desde `sent`. Dice si ya está todo.
+    /// Sends whatever fits from `sent` on. Tells whether it is all done.
     fn send(&self, stack: &mut Stack, to: Option<SocketAddr>, sent: &mut usize) -> Result<bool> {
         let total = self.total();
         let room = match &stack.entry(self.socket).0.kind {
-            // Un mensaje va entero, y si no cabe lo dirá el envío.
+            // A message goes whole, and if it does not fit the send will say so.
             Kind::Udp { .. } => LARGEST_LONG_DATAGRAM + network::ECHO_HEADER + 1,
             Kind::Tcp(tcp) => tcp.send_room(),
             _ => SEND_CAPACITY,
@@ -168,7 +168,7 @@ impl Operation {
         Ok(*sent >= total)
     }
 
-    /// Deja las dos direcciones detrás de los datos.
+    /// Leaves both addresses after the data.
     fn write_addresses(&self, stack: &mut Stack, into: u64) -> Result {
         let entry = stack.entry(into).0;
         let Kind::Tcp(tcp) = &entry.kind else {
@@ -186,7 +186,7 @@ impl Operation {
             let Some(at) = stack.arrived(self.socket) else {
                 return Ok(None);
             };
-            // Mientras tanto lo han cerrado o usado para otra cosa.
+            // In the meantime it has been closed or used for something else.
             let entry = stack.sockets.get(&into);
             if !entry.is_some_and(|entry| matches!(entry.kind, Kind::Idle)) {
                 return Err(Status::INVALID_PARAMETER);
@@ -202,9 +202,9 @@ impl Operation {
         }
     }
 
-    /// Avanza lo que pueda.
+    /// Makes as much progress as it can.
     fn advance(&mut self, stack: &mut Stack) -> Progress {
-        // Lo que cambia sale un momento, para poder usar lo demás.
+        // What changes is taken out for a moment, to be able to use the rest.
         let nothing = Work::Receive { peek: false };
         let mut work = core::mem::replace(&mut self.work, nothing);
         let progress = match &mut work {
@@ -226,13 +226,13 @@ impl Operation {
     }
 
     fn finish(self, status: Status, count: usize) {
-        // Si el proceso ya no existe o ha liberado la memoria, no hay a quién avisar.
+        // If the process no longer exists or has freed the memory, there is nobody to notify.
         let _ = self.completion.finish(status, count as u64);
     }
 }
 
 impl Stack {
-    /// Termina las que ya puedan. En cada socket, por orden.
+    /// Finishes those that already can. On each socket, in order.
     pub fn finish_operations(&mut self) {
         let operations = core::mem::take(&mut self.operations);
         let mut blocked = Vec::new();
@@ -253,7 +253,7 @@ impl Stack {
         }
     }
 
-    /// Anula las elegidas y dice si había alguna.
+    /// Cancels the chosen ones and tells whether there was any.
     pub fn cancel_operations(&mut self, chosen: impl Fn(&Operation) -> bool) -> bool {
         let gone: Vec<_> = self
             .operations
@@ -268,7 +268,7 @@ impl Stack {
 }
 
 impl Socket {
-    /// Empieza una operación: si no puede terminar ya, queda pendiente.
+    /// Starts an operation: if it cannot finish now, it stays pending.
     pub fn start(
         &self,
         completion: Completion,
@@ -280,7 +280,7 @@ impl Socket {
     ) -> Result<Status> {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
-        // Quizá ya haya llegado, sin esperar al siguiente tic.
+        // It may have arrived already, without waiting for the next tick.
         stack.poll();
         let to = to.map(clean);
         let entry = stack.entry(self.id).0;
@@ -290,7 +290,8 @@ impl Socket {
             },
             network::SEND => Work::Send { to, sent: 0 },
             network::FINISHED => {
-                // La ha hecho ya el programa: solo falta decirlo, a quien sea que espere.
+                // The program has already done it: it only remains to say so, to whoever is
+                // waiting.
                 let count = request.data_length as u64;
                 completion.finish(Status(request.local_length), count)?;
                 return Ok(DONE);
@@ -347,8 +348,8 @@ impl Socket {
         Ok(status)
     }
 
-    /// Anula lo que un proceso tenga pendiente, o solo lo que tenga ese `IO_STATUS_BLOCK`.
-    /// Dice si había algo.
+    /// Cancels what a process has pending, or only what has that `IO_STATUS_BLOCK`. Tells whether
+    /// there was anything.
     pub fn cancel(&self, process: &Process, io_status: u64) -> bool {
         let mut stack = STACK.lock();
         let Some(stack) = stack.as_mut() else {

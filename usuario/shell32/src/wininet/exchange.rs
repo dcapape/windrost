@@ -1,4 +1,4 @@
-//! Una petición HTTP (RFC 9112) y su respuesta.
+//! An HTTP request (RFC 9112) and its response.
 
 use super::channel::{Channel, host_header};
 use super::handles::{Thing, event};
@@ -10,24 +10,24 @@ use core::sync::atomic::Ordering::Relaxed;
 const MAX_REDIRECTS: u32 = 10;
 const MAX_HEADERS: usize = 256 * 1024;
 
-/// Opciones de una petición (`INTERNET_FLAG_*`).
+/// Request options (`INTERNET_FLAG_*`).
 pub mod flag {
     pub const SECURE: u32 = 0x0080_0000;
     pub const NO_REDIRECT: u32 = 0x0020_0000;
     pub const NO_COOKIES: u32 = 0x0008_0000;
     pub const RELOAD: u32 = 0x8000_0000;
     pub const PRAGMA_NO_CACHE: u32 = 0x0000_0100;
-    /// Se escriben igual que los fallos de certificado que perdonan.
+    /// They are written the same as the certificate errors they forgive.
     pub const IGNORE_CERTIFICATE: u32 = 0x3000;
 }
 
-/// Lo que falta por leer del cuerpo.
+/// What is left to read of the body.
 enum Body {
-    /// Se sabe cuánto.
+    /// The amount is known.
     Counted(u64),
-    /// A trozos, y lo que queda del que se está leyendo.
+    /// In chunks, and what is left of the one being read.
     Chunks(u64),
-    /// Hasta que el servidor corte.
+    /// Until the server closes the connection.
     ToEnd,
     Finished,
 }
@@ -38,18 +38,18 @@ pub struct Exchange {
     pub port: u16,
     pub verb: String,
     pub path: String,
-    /// Las del programa.
+    /// The program's.
     pub headers: Vec<(String, String)>,
     pub user: Option<(String, String)>,
     channel: Option<Channel>,
-    /// La respuesta: su primera línea y las demás.
+    /// The response: its first line and the others.
     pub status: u16,
     pub status_line: String,
     pub answer: Vec<(String, String)>,
-    /// Lo recibido y sin leer.
+    /// What has been received and not yet read.
     raw: Vec<u8>,
     body: Body,
-    /// Ya sin las marcas de los trozos.
+    /// With the chunk markers already removed.
     ready: Vec<u8>,
 }
 
@@ -66,7 +66,7 @@ pub fn find<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> 
     headers.iter().find(same).map(|(_, value)| value.as_str())
 }
 
-/// Las tres letras de cada cuatro (RFC 4648), para el usuario y su contraseña.
+/// Three bytes in every four characters (RFC 4648), for the user and their password.
 fn base64(data: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::new();
@@ -109,7 +109,7 @@ impl Exchange {
         alloc::format!("{scheme}://{host}{}", self.path)
     }
 
-    /// Lo que se manda, sin el cuerpo.
+    /// What is sent, without the body.
     pub fn request_text(&self, thing: &Thing, flags: u32, size: Option<u64>) -> String {
         let mut text = alloc::format!("{} {} HTTP/1.1\r\n", self.verb, self.path);
         let mut add = |name: &str, value: &str| {
@@ -156,7 +156,7 @@ impl Exchange {
         text
     }
 
-    /// Conecta y manda la petición, con lo que haya ya del cuerpo.
+    /// Connects and sends the request, with whatever there already is of the body.
     pub fn start(
         &mut self,
         handle: u64,
@@ -181,7 +181,7 @@ impl Exchange {
         Ok(())
     }
 
-    /// Más cuerpo de la petición.
+    /// More body of the request.
     pub fn write(&mut self, data: &[u8]) -> Result {
         let channel = self.channel.as_mut();
         channel.ok_or(error::INCORRECT_HANDLE_STATE)?.send(data)
@@ -194,7 +194,7 @@ impl Exchange {
         }
     }
 
-    /// Espera a la respuesta y lee sus cabeceras.
+    /// Waits for the response and reads its headers.
     pub fn finish(&mut self, handle: u64, thing: &Thing, flags: u32) -> Result {
         thing.notify(handle, event::RECEIVING_RESPONSE, &[]);
         loop {
@@ -224,7 +224,7 @@ impl Exchange {
                 _ => return Err(error::INVALID_RESPONSE),
             };
             (self.status_line, self.answer) = (line.into(), split_headers(rest));
-            // Los «sigue mandando» no son la respuesta.
+            // The "keep sending" ones are not the response.
             if self.status >= 200 || self.status == 101 {
                 break;
             }
@@ -248,7 +248,7 @@ impl Exchange {
         Ok(())
     }
 
-    /// Manda la petición entera y espera la respuesta, siguiendo las redirecciones.
+    /// Sends the whole request and waits for the response, following redirections.
     pub fn send(&mut self, handle: u64, thing: &Thing, flags: u32, data: &[u8]) -> Result {
         let mut data = data;
         for _ in 0..=MAX_REDIRECTS {
@@ -269,7 +269,7 @@ impl Exchange {
             let Ok(place) = crate::crack::Place::parse(&whole) else {
                 return Ok(());
             };
-            // De una conexión cifrada no se pasa a otra que no lo esté.
+            // An encrypted connection does not move on to one that is not.
             if self.secure && !place.secure {
                 return Err(error::REDIRECT_FAILED);
             }
@@ -280,7 +280,7 @@ impl Exchange {
                     .retain(|(name, _)| !name.to_ascii_lowercase().starts_with("content-"));
             }
             if !place.host.eq_ignore_ascii_case(&self.host) {
-                // Lo de identificarse era para el otro servidor.
+                // The credentials were for the other server.
                 self.user = None;
                 self.headers.retain(|(name, _)| {
                     !["host", "authorization", "cookie"]
@@ -302,7 +302,7 @@ impl Exchange {
         Err(error::REDIRECT_FAILED)
     }
 
-    /// Trae más cuerpo a `ready`. `false` si ya no hay más.
+    /// Brings more body into `ready`. `false` if there is no more.
     fn more(&mut self) -> Result<bool> {
         loop {
             match self.body {
@@ -313,7 +313,7 @@ impl Exchange {
                 }
                 Body::Counted(left) | Body::Chunks(left) if left > 0 => {
                     if self.raw.is_empty() && !self.fill()? {
-                        // El servidor ha cortado antes de acabar.
+                        // The server closed the connection before finishing.
                         return Err(error::CONNECTION_ABORTED);
                     }
                     let count = left.min(self.raw.len() as u64);
@@ -321,7 +321,7 @@ impl Exchange {
                     let left = left - count;
                     self.body = match self.body {
                         Body::Counted(_) => Body::Counted(left),
-                        // Detrás de cada trozo va un salto de línea.
+                        // Each chunk is followed by a line break.
                         _ if left == 0 => {
                             while self.raw.len() < 2 {
                                 if !self.fill()? {
@@ -365,20 +365,20 @@ impl Exchange {
         }
     }
 
-    /// Lo que se puede leer sin esperar, después de haber esperado a que haya algo.
+    /// What can be read without waiting, after having waited for something to arrive.
     pub fn available(&mut self) -> Result<usize> {
         while self.ready.is_empty() && self.more()? {}
         Ok(self.ready.len())
     }
 
-    /// Llena `size` bytes, salvo que se acabe antes.
+    /// Fills `size` bytes, unless it ends earlier.
     pub fn read(&mut self, size: usize) -> Result<Vec<u8>> {
         while self.ready.len() < size && self.more()? {}
         let count = size.min(self.ready.len());
         Ok(self.ready.drain(..count).collect())
     }
 
-    /// La respuesta tal como ha llegado, con `end` detrás de cada línea.
+    /// The response just as it arrived, with `end` after each line.
     pub fn answer_text(&self, end: &str) -> String {
         let mut text = alloc::format!("{}{end}", self.status_line);
         for (name, value) in &self.answer {

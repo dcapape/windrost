@@ -1,4 +1,4 @@
-//! Clases de caracteres. En el local «C» solo las tiene el ASCII.
+//! Character classes. In the "C" locale only ASCII has them.
 
 use crate::Global;
 
@@ -29,7 +29,7 @@ const fn class(c: u8) -> u16 {
     }
 }
 
-/// La primera entrada es la de EOF.
+/// The first entry is the one for EOF.
 static TABLE: [u16; 257] = {
     let mut table = [0; 257];
     let mut c = 0;
@@ -43,7 +43,7 @@ static TABLE: [u16; 257] = {
 #[repr(transparent)]
 pub struct Table(*const u16);
 
-// SAFETY: apunta a una tabla constante.
+// SAFETY: it points to a constant table.
 unsafe impl Sync for Table {}
 
 #[unsafe(no_mangle)]
@@ -112,7 +112,7 @@ pub extern "C" fn _iswctype_l(c: u16, mask: u16, _locale: u64) -> i32 {
     iswctype(c, mask)
 }
 
-/// La máscara de una clase por su nombre, para `iswctype`.
+/// The mask of a class by its name, for `iswctype`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wctype(name: *const core::ffi::c_char) -> u16 {
     match unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes() {
@@ -237,7 +237,7 @@ pub extern "C" fn _toupper_l(c: i32, _locale: u64) -> i32 {
     toupper(c)
 }
 
-/// Un carácter que al cambiar se convierte en varios, se queda como está.
+/// A character that becomes several when converted stays as it is.
 fn single(c: u16, mut changed: impl Iterator<Item = char>) -> u16 {
     match (changed.next(), changed.next()) {
         (Some(new), None) => u16::try_from(new as u32).unwrap_or(c),
@@ -265,7 +265,7 @@ pub extern "C" fn _towupper_l(c: u16, _locale: u64) -> u16 {
     towupper(c)
 }
 
-/// Primer byte de un carácter de dos: solo en las páginas de códigos asiáticas.
+/// First byte of a two-byte character: only in Asian code pages.
 #[unsafe(no_mangle)]
 pub extern "C" fn _ismbblead(_c: u32) -> i32 {
     0

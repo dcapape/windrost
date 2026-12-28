@@ -1,25 +1,25 @@
-//! Mensajes firmados (PKCS #7): los de un archivo aparte y los que llevan dentro los
-//! programas. Aquí solo se trocean.
+//! Signed messages (PKCS #7): those in a separate file and those that programs carry inside. Here
+//! they are only split up.
 
 use crate::der::{self, Item, Reader};
 use alloc::vec::Vec;
 
 const SIGNED_DATA: &str = "1.2.840.113549.1.7.2\0";
 const PLAIN_DATA: &str = "1.2.840.113549.1.7.1\0";
-/// Los campos opcionales, y el contenido, que va dentro de uno.
+/// The optional fields, and the content, which goes inside one.
 const FIRST: u8 = 0xA0;
 const SECOND: u8 = 0xA1;
 const SET: u8 = 0x31;
 
 pub struct Signed<'a> {
-    /// Qué es lo firmado: su identificador, sin traducir.
+    /// What is signed: its identifier, untranslated.
     pub kind: &'a [u8],
     pub content: Option<Item<'a>>,
     pub certificates: Vec<&'a [u8]>,
     pub signers: Vec<Signer<'a>>,
 }
 
-/// Quien firma: su certificado se reconoce por el emisor y el número de serie.
+/// The signer: its certificate is recognized by the issuer and the serial number.
 pub struct Signer<'a> {
     pub whole: &'a [u8],
     pub version: u8,
@@ -29,7 +29,7 @@ pub struct Signer<'a> {
     pub encryption: Algorithm<'a>,
     pub signature: &'a [u8],
     pub signed: Vec<Attribute<'a>>,
-    /// Los mismos sin trocear, que es lo que se firma.
+    /// The same ones without splitting, which is what is signed.
     pub signed_whole: Option<&'a [u8]>,
     pub unsigned: Vec<Attribute<'a>>,
 }
@@ -44,7 +44,7 @@ pub struct Attribute<'a> {
     pub values: Vec<&'a [u8]>,
 }
 
-/// Todos los elementos de una lista.
+/// All the elements of a list.
 fn elements(list: &[u8]) -> Option<Vec<Item<'_>>> {
     let mut reader = Reader(list);
     let mut found = Vec::new();
@@ -59,7 +59,7 @@ impl<'a> Algorithm<'a> {
         const NULL: &[u8] = &[5, 0];
         let mut reader = Reader(content);
         let id = reader.expect(der::OID)?.content;
-        // Windows no da los que no dicen nada.
+        // Windows does not give the ones that say nothing.
         let parameters = if reader.0 == NULL { &[] } else { reader.0 };
         Some(Self { id, parameters })
     }
@@ -72,7 +72,7 @@ fn attributes(list: Option<Item>) -> Option<Vec<Attribute>> {
     elements(list.content)?.into_iter().map(attribute).collect()
 }
 
-/// Los que hay en una lista, sin la cabecera de esta.
+/// The ones in a list, without the list's header.
 pub fn attribute_list(content: &[u8]) -> Option<Vec<Attribute<'_>>> {
     elements(content)?.into_iter().map(attribute).collect()
 }
@@ -136,7 +136,7 @@ impl<'a> Signed<'a> {
         })
     }
 
-    /// Lo firmado, sin el envoltorio que tienen los datos sin más.
+    /// What is signed, without the wrapper that plain data has.
     pub fn payload(&self) -> &'a [u8] {
         match self.content {
             Some(item) if der::oid_to_text(self.kind).as_deref() == Some(PLAIN_DATA) => {
@@ -149,21 +149,21 @@ impl<'a> Signed<'a> {
 }
 
 impl<'a> Signed<'a> {
-    /// Lo que entra en el resumen: el contenido sin su cabecera, sea de la clase que sea.
+    /// What goes into the hash: the content without its header, whatever its kind.
     pub fn hashed(&self) -> &'a [u8] {
         self.content.map_or(&[], |item| item.content)
     }
 }
 
-/// La firma que lleva dentro un programa, y lo que se ha firmado de él: todo menos la
-/// propia firma y los números que cambian al añadirla.
+/// The signature a program carries inside, and what has been signed of it: everything except the
+/// signature itself and the numbers that change when it is added.
 pub struct Embedded<'a> {
     pub message: &'a [u8],
     pub hashed: [&'a [u8]; 4],
 }
 
-/// Dónde están en un programa las dos cosas que cambian al firmarlo: la suma de
-/// comprobación y la entrada que dice dónde está la firma.
+/// Where in a program the two things that change when signing it are: the checksum and the entry
+/// that says where the signature is.
 fn places(file: &[u8]) -> Option<(usize, usize)> {
     const OPTIONAL_HEADER: usize = 24;
     const CHECKSUM: usize = OPTIONAL_HEADER + 64;
@@ -192,7 +192,7 @@ fn word(file: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
-/// Lo que se firmaría de un programa que no lo está.
+/// What would be signed of a program that is not signed.
 pub fn unsigned_parts(file: &[u8]) -> [&[u8]; 3] {
     match places(file) {
         Some((checksum, entry)) => [
@@ -204,9 +204,9 @@ pub fn unsigned_parts(file: &[u8]) -> [&[u8]; 3] {
     }
 }
 
-/// Si es un programa, con su firma, si la tiene.
+/// If it is a program, with its signature, if it has one.
 pub fn embedded(file: &[u8]) -> Option<Option<Embedded<'_>>> {
-    /// Longitud, versión y tipo, antes del mensaje.
+    /// Length, version and type, before the message.
     const WRAPPER: usize = 8;
     const PKCS7: u32 = 2;
     let (checksum, entry) = places(file)?;

@@ -1,5 +1,5 @@
-//! Lo que casi nadie pide: contextos de información, los límites de lo dibujado y otras
-//! maneras de copiar imágenes.
+//! What hardly anyone asks for: information contexts, the bounds of what is drawn and other ways of
+//! copying images.
 
 use crate::bitmap::InfoHeader;
 use crate::context::CreateDCW;
@@ -25,7 +25,7 @@ pub unsafe extern "system" fn CreateICA(a: u64, b: u64, c: u64, d: u64) -> u64 {
     unsafe { CreateDCW(a, b, c, d) }
 }
 
-/// Solo cambia algo en una impresora.
+/// It only changes something on a printer.
 #[unsafe(no_mangle)]
 pub extern "system" fn ResetDCW(_: u64, _: u64) -> u64 {
     fail(INVALID_HANDLE) as u64
@@ -52,13 +52,13 @@ pub extern "system" fn StartDocA(context: u64, _document: u64) -> i32 {
     FAILED
 }
 
-/// Solo sirve mientras se imprime.
+/// It is only useful while printing.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetAbortProc(_: u64, _: u64) -> i32 {
     FAILED
 }
 
-/// Peticiones al controlador. Cero es que no la conoce, y no conoce ninguna.
+/// Requests to the driver. Zero means it does not know the request, and it knows none.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExtEscape(_: u64, _: i32, _: i32, _: u64, _: i32, _: u64) -> i32 {
     0
@@ -79,7 +79,7 @@ const DCB_ACCUMULATE: u32 = 2;
 const DCB_ENABLE: u32 = 4;
 const DCB_DISABLE: u32 = 8;
 
-/// Por dónde se ha dibujado desde la última vez.
+/// Where it has been drawn on since the last time.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetBoundsRect(context: u64, target: *mut Rect, flags: u32) -> u32 {
     let mut table = table();
@@ -89,7 +89,7 @@ pub unsafe extern "system" fn GetBoundsRect(context: u64, target: *mut Rect, fla
     let bounds = context.bounds;
     if !target.is_null() {
         let (x, y) = (context.area.left, context.area.top);
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { target.write_unaligned(context.back(&bounds.offset(x, y))) };
     }
     if flags & DCB_RESET != 0 {
@@ -122,7 +122,7 @@ pub unsafe extern "system" fn SetBoundsRect(context: u64, area: *const Rect, fla
         context.bounds = Rect::default();
     }
     if flags & DCB_ACCUMULATE != 0 && !area.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let area = context.place_area(unsafe { &*area });
         let area = area.offset(-context.area.left, -context.area.top);
         context.bounds = context.bounds.union(&area);
@@ -136,7 +136,7 @@ pub unsafe extern "system" fn SetBoundsRect(context: u64, area: *const Rect, fla
     before
 }
 
-/// Lo que se reparte entre los espacios de una línea.
+/// What is distributed among the spaces of a line.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetTextJustification(context: u64, extra: i32, breaks: i32) -> Bool {
     crate::record::point(
@@ -154,7 +154,7 @@ pub extern "system" fn SetTextJustification(context: u64, extra: i32, breaks: i3
     }
 }
 
-/// Qué fuentes de puntos valen. No hay ninguna, así que solo se guarda.
+/// Which bitmap fonts are valid. There are none, so it is only stored.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetMapperFlags(context: u64, flags: u32) -> u32 {
     crate::record::number(context, crate::record::SET_MAPPER_FLAGS, flags);
@@ -172,7 +172,7 @@ pub unsafe extern "system" fn GetAspectRatioFilterEx(context: u64, target: *mut 
     if table().context(context).is_none() || target.is_null() {
         return fail(INVALID_HANDLE);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write_unaligned(Point::default()) };
     TRUE
 }
@@ -190,7 +190,7 @@ pub unsafe extern "system" fn SetBitmapDimensionEx(
     };
     let before = core::mem::replace(&mut bitmap.dimension, Point { x, y });
     if !old.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { old.write_unaligned(before) };
     }
     TRUE
@@ -200,7 +200,7 @@ pub unsafe extern "system" fn SetBitmapDimensionEx(
 pub unsafe extern "system" fn GetBitmapDimensionEx(bitmap: u64, target: *mut Point) -> Bool {
     match table().bitmap(bitmap) {
         Some(bitmap) if !target.is_null() => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { target.write_unaligned(bitmap.dimension) };
             TRUE
         }
@@ -208,7 +208,7 @@ pub unsafe extern "system" fn GetBitmapDimensionEx(bitmap: u64, target: *mut Poi
     }
 }
 
-/// Un pincel con la imagen de un DIB: la cabecera, los colores y los píxeles van seguidos.
+/// A brush with the image of a DIB: the header, the colors and the pixels are contiguous.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateDIBPatternBrushPt(info: *const InfoHeader, usage: u32) -> u64 {
     const FROM_PALETTE: u32 = 1;
@@ -235,7 +235,7 @@ unsafe extern "system" {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateDIBPatternBrush(block: u64, usage: u32) -> u64 {
-    // SAFETY: si no es un bloque da nulo, y se comprueba.
+    // SAFETY: if it is not a block it gives null, and that is checked.
     unsafe {
         let info = GlobalLock(block);
         let brush = CreateDIBPatternBrushPt(info.cast(), usage);
@@ -259,21 +259,21 @@ pub struct PolyText {
 }
 
 impl PolyText {
-    /// Uno con el texto en bytes, que está en el mismo sitio.
+    /// One with the text in bytes, which is in the same place.
     ///
     /// # Safety
     ///
-    /// El texto tiene que ser de ese largo.
+    /// The text must have that length.
     pub unsafe fn narrow(&self) -> (&Self, &[u8]) {
         let bytes = match self.text.is_null() {
             true => &[][..],
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             false => unsafe { core::slice::from_raw_parts(self.text.cast(), self.count as usize) },
         };
         (self, bytes)
     }
 
-    /// El mismo con otro texto, que tiene que durar lo que se use.
+    /// The same one with another text, which must last as long as it is used.
     pub fn with(&self, text: &[u16], has_spacing: bool) -> Self {
         Self {
             count: text.len() as u32,
@@ -292,7 +292,7 @@ impl PolyText {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PolyTextOutW(context: u64, all: *const PolyText, count: i32) -> Bool {
     for index in 0..count.max(0) as usize {
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         let done = unsafe {
             let one = &*all.add(index);
             ExtTextOutW(
@@ -313,7 +313,7 @@ pub unsafe extern "system" fn PolyTextOutW(context: u64, all: *const PolyText, c
     TRUE
 }
 
-/// Rellena desde un punto lo que tiene ese color, o hasta llegar a él.
+/// Fills from a point whatever has that color, or until reaching it.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExtFloodFill(context: u64, x: i32, y: i32, color: u32, kind: u32) -> Bool {
     const SURFACE: u32 = 1;
@@ -336,7 +336,7 @@ pub extern "system" fn ExtFloodFill(context: u64, x: i32, y: i32, color: u32, ki
     if !visible.contains(start.x, start.y) || !inside(start.x, start.y) {
         return FALSE;
     }
-    // Por filas: de cada tramo se miran el de encima y el de debajo.
+    // By rows: for each run, the one above and the one below are looked at.
     let width = bounds.width() as usize;
     let mut done = alloc::vec![false; width * bounds.height() as usize];
     let at = |x: i32, y: i32| (y - bounds.top) as usize * width + (x - bounds.left) as usize;
@@ -379,13 +379,13 @@ pub extern "system" fn FloodFill(context: u64, x: i32, y: i32, color: u32) -> Bo
     ExtFloodFill(context, x, y, color, 0)
 }
 
-/// Datos del programa en un metarchivo. En otro contexto no hay dónde ponerlos.
+/// Program data in a metafile. In any other context there is nowhere to put it.
 #[unsafe(no_mangle)]
 pub extern "system" fn GdiComment(context: u64, size: u32, data: *const u8) -> Bool {
     if data.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: quien llama garantiza el tamaño.
+    // SAFETY: the caller guarantees the size.
     let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
     match crate::record::comment(context, data) {
         true => TRUE,
@@ -393,7 +393,7 @@ pub extern "system" fn GdiComment(context: u64, size: u32, data: *const u8) -> B
     }
 }
 
-/// Que nadie dibuja en una pantalla tapada: aquí no pasa.
+/// That nobody draws on an occluded screen: that does not happen here.
 #[unsafe(no_mangle)]
 pub extern "system" fn D3DKMTCheckOcclusion(_: u64) -> u32 {
     0

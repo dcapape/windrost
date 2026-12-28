@@ -5,10 +5,10 @@ use comun::date::UNITS_PER_SECOND;
 pub use comun::zone::SystemTime;
 use comun::zone::{UNITS_PER_MS, week_day};
 
-/// Unidades de 100 ns desde el arranque.
+/// Units of 100 ns since boot.
 pub fn uptime() -> i64 {
     let (mut counter, mut frequency) = (0, 1);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtQueryPerformanceCounter(&mut counter, &mut frequency) };
     (counter as i128 * UNITS_PER_SECOND as i128 / frequency as i128) as i64
 }
@@ -36,12 +36,12 @@ pub unsafe extern "system" fn QueryPerformanceFrequency(frequency: *mut i64) -> 
 
 pub fn now() -> i64 {
     let mut time = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { NtQuerySystemTime(&mut time) };
     time
 }
 
-/// `FILETIME` solo está alineado a cuatro bytes.
+/// `FILETIME` is only aligned to four bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimeAsFileTime(time: *mut i64) {
     unsafe { time.write_unaligned(now()) };
@@ -57,7 +57,7 @@ pub unsafe extern "system" fn CompareFileTime(a: *const i64, b: *const i64) -> i
     unsafe { a.read_unaligned().cmp(&b.read_unaligned()) as i32 }
 }
 
-/// El tiempo del núcleo incluye el de descanso.
+/// Kernel time includes idle time.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimes(
     idle: *mut i64,
@@ -80,7 +80,7 @@ pub unsafe extern "system" fn GetSystemTimes(
     TRUE
 }
 
-/// Día de la semana de una fecha válida.
+/// Day of the week of a valid date.
 pub fn day_of_week(time: &SystemTime) -> u16 {
     time.to_units().map_or(0, week_day)
 }

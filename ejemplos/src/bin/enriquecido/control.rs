@@ -1,4 +1,4 @@
-//! Lo que comparten las pruebas: el control, sus estructuras y los avisos que manda.
+//! What the tests share: the control, its structures and the notifications it sends.
 
 use std::cell::Cell;
 use std::ptr::null;
@@ -93,7 +93,7 @@ pub const BORDER: u32 = 0x0080_0000;
 pub const VERTICAL: u32 = 0x0020_0000;
 pub const HORIZONTAL: u32 = 0x0010_0000;
 
-/// Estilos del control.
+/// Control styles.
 pub mod es {
     pub const MULTILINE: u32 = 0x4;
     pub const PASSWORD: u32 = 0x20;
@@ -112,7 +112,7 @@ pub const KEY_DOWN: u32 = 0x100;
 pub const CHARACTER: u32 = 0x102;
 pub const COMMAND: u32 = 0x111;
 
-/// Mensajes de los cuadros de texto.
+/// Text box messages.
 pub mod em {
     pub const GET_SELECTION: u32 = 0xB0;
     pub const SET_SELECTION: u32 = 0xB1;
@@ -135,7 +135,7 @@ pub mod em {
     pub const SCROLL_LINES: u32 = 0xB6;
     pub const FIRST_LINE: u32 = 0xCE;
     pub const SET_MARGINS: u32 = 0xD3;
-    // Los del cuadro con formato.
+    // Those of the rich text box.
     pub const GET_RANGE: u32 = 0x434;
     pub const SET_LONG_LIMIT: u32 = 0x435;
     pub const LONG_LINE_OF: u32 = 0x436;
@@ -185,16 +185,16 @@ pub fn wide(text: &str) -> Vec<u16> {
 }
 
 pub fn error() -> u32 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetLastError() }
 }
 
-/// Lee un campo de una estructura que da Windows.
+/// Reads a field of a structure given by Windows.
 ///
 /// # Safety
-/// La dirección es de una estructura que tiene ese campo.
+/// The address is that of a structure that has that field.
 pub unsafe fn field<T: Copy>(address: u64, at: usize) -> T {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { ((address as usize + at) as *const T).read_unaligned() }
 }
 
@@ -211,7 +211,7 @@ pub struct Format {
     pub charset: u8,
     pub pitch: u8,
     pub face: [u16; 32],
-    /// El que deja C++ detrás de `CHARFORMATW`.
+    /// The one that C++ leaves after `CHARFORMATW`.
     pub gap: u16,
     pub weight: u16,
     pub spacing: i16,
@@ -279,7 +279,7 @@ pub struct Paragraph {
 
 impl Paragraph {
     pub fn new(mask: u32) -> Self {
-        // SAFETY: todos sus campos son números.
+        // SAFETY: all its fields are numbers.
         let empty: Self = unsafe { std::mem::zeroed() };
         Self {
             size: size_of::<Self>() as u32,
@@ -291,13 +291,13 @@ impl Paragraph {
 
 thread_local! {
     pub static LOGGING: Cell<bool> = const { Cell::new(false) };
-    /// Lo que se contesta a `EN_PROTECTED`.
+    /// What is replied to `EN_PROTECTED`.
     pub static FORBID: Cell<bool> = const { Cell::new(false) };
-    /// Para escribir el rectángulo de `EN_REQUESTRESIZE`.
+    /// To write the rectangle of `EN_REQUESTRESIZE`.
     pub static REQUESTED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Escribe los avisos mientras dura una acción.
+/// Writes the notifications while an action lasts.
 pub fn logged<T>(action: impl FnOnce() -> T) -> T {
     LOGGING.set(true);
     let result = action();
@@ -305,9 +305,9 @@ pub fn logged<T>(action: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Escribe los avisos del control que contiene.
+/// Writes the notifications of the control it contains.
 pub unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: u64) -> u64 {
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe {
         match message {
             NOTIFY => {
@@ -338,7 +338,7 @@ pub unsafe extern "system" fn listener(window: Handle, message: u32, w: u64, l: 
 
 pub fn register(name: &str, procedure: Procedure) {
     let name = wide(name);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         RegisterClassW(&Class {
             style: 3,
@@ -364,7 +364,7 @@ pub fn create(
     id: u64,
 ) -> Handle {
     let (class, title) = (wide(class), wide(title));
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         let instance = GetModuleHandleW(null());
         let (class, title) = (class.as_ptr(), title.as_ptr());
@@ -375,7 +375,7 @@ pub fn create(
 pub struct Rich(pub Handle);
 
 impl Rich {
-    /// Uno de varias líneas, dentro de una ventana que no se ve.
+    /// A multiline one, inside a window that is not seen.
     pub fn new() -> Self {
         Self::with_style(es::MULTILINE | es::AUTO_VERTICAL | es::WANT_RETURN | VERTICAL)
     }
@@ -394,16 +394,16 @@ impl Rich {
     }
 
     pub fn send(&self, message: u32, w: u64, l: u64) -> i64 {
-        // SAFETY: quien llama da punteros válidos si el mensaje los necesita.
+        // SAFETY: the caller gives valid pointers if the message needs them.
         unsafe { SendMessageW(self.0, message, w, l) as i64 }
     }
 
-    /// Manda un mensaje que recibe o devuelve una estructura.
+    /// Sends a message that receives or returns a structure.
     pub fn with<T: ?Sized>(&self, message: u32, w: u64, data: &mut T) -> i64 {
         self.send(message, w, (&raw mut *data).cast::<u8>() as u64)
     }
 
-    /// Manda y escribe lo que contesta, con los avisos.
+    /// Sends and writes the reply, with the notifications.
     pub fn ask(&self, name: &str, message: u32, w: u64, l: u64) -> i64 {
         let answer = logged(|| self.send(message, w, l));
         println!("  {name}: {answer}");
@@ -438,7 +438,7 @@ impl Rich {
         println!("  {name}: {:?} {:?}", self.text(), self.selection());
     }
 
-    /// El formato de lo elegido, o el normal.
+    /// The format of the selection, or the default one.
     pub fn format(&self, chosen: bool) -> Format {
         let mut format = Format::new(0, 0);
         self.with(em::GET_FORMAT, chosen as u64, &mut format);
@@ -471,7 +471,7 @@ impl Rich {
         }
     }
 
-    /// El texto como lo guarda, sin cambiar los saltos.
+    /// The text as it stores it, without changing the line breaks.
     pub fn raw(&self) -> String {
         let mut text = vec![0u16; 5000];
         let asked = [10000u32, 0, 1200, 0, 0, 0, 0];
@@ -480,9 +480,9 @@ impl Rich {
         String::from_utf16_lossy(&text[..count as usize])
     }
 
-    /// Pulsa una tecla con otras ya pulsadas.
+    /// Presses a key with others already pressed.
     pub fn key(&self, code: u64, held: &[usize]) {
-        // SAFETY: los punteros son válidos.
+        // SAFETY: the pointers are valid.
         unsafe {
             let mut keys = [0; 256];
             GetKeyboardState(&mut keys);
@@ -497,14 +497,14 @@ impl Rich {
     }
 
     pub fn style(&self) -> u32 {
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         unsafe { GetWindowLongPtrW(self.0, -16) as u32 }
     }
 }
 
 impl Drop for Rich {
     fn drop(&mut self) {
-        // SAFETY: solo lleva una ventana.
+        // SAFETY: it only carries a window.
         unsafe { DestroyWindow(self.0) };
     }
 }

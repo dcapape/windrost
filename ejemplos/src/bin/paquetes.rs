@@ -1,5 +1,5 @@
-//! Prueba de `msiexec.exe`: hace unos paquetes `.msi` pequeños, los instala, los actualiza y
-//! los quita. Solo en mi-os, porque instalar escribe en el registro.
+//! Test of `msiexec.exe`: it makes some small `.msi` packages, installs them, updates them and
+//! removes them. Only on mi-os, because installing writes to the registry.
 
 use msi::{Column, Insert, Package, PackageType, Value};
 use ordenes::registry::{self, READ};
@@ -15,8 +15,8 @@ const FAMILY: &str = "{11111111-2222-3333-4444-5555555555FF}";
 const FOLDER: &str = r"C:\Users\usuario\AppData\Local\Programs\Prueba de paquetes";
 const KEY: &str = r"HKCU\Software\mi-os-paquetes";
 
-/// Añade una tabla. En las columnas, `*` es que son la clave y `#`, que son números. En las
-/// filas, los campos van separados por `|`, y uno vacío no tiene nada.
+/// Adds a table. In the columns, `*` means they are the key and `#`, that they are numbers. In the
+/// rows, fields are separated by `|`, and an empty one has nothing.
 fn table(package: &mut Package<File>, name: &str, columns: &str, rows: &[&str]) {
     let columns: Vec<&str> = columns.split(' ').collect();
     let build = |text: &&str| {
@@ -61,7 +61,7 @@ fn cabinet(how: cab::CompressionType, files: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
-/// Algo que ocupa varios bloques y no es todo igual.
+/// Something that takes up several blocks and is not all the same.
 fn large() -> Vec<u8> {
     (0..20_000_u32)
         .flat_map(|n| format!("{} ", n.wrapping_mul(2_654_435_761)).into_bytes())
@@ -237,7 +237,7 @@ fn create(folder: &Path, version: &str) -> PathBuf {
         "InstallFinalize||90".into(),
     ];
     if version == "3.0.0" {
-        // La última falla cuando ya está todo puesto, y hay que deshacerlo.
+        // The last one fails when everything is already in place, and it has to be undone.
         steps.push("Falla||85".into());
         table(
             p,
@@ -266,7 +266,7 @@ fn create(folder: &Path, version: &str) -> PathBuf {
     package.flush().unwrap();
     let outside = cabinet(cab::CompressionType::None, &[("dos", b"dos")]);
     fs::write(folder.join("fuera.cab"), outside).unwrap();
-    // Lo que va suelto está en las mismas carpetas que tendrá una vez instalado.
+    // What is loose is in the same folders it will have once installed.
     let loose = folder.join(r"PFiles\Prueba de paquetes");
     fs::create_dir_all(&loose).unwrap();
     fs::write(loose.join("suelto.txt"), "suelto").unwrap();
@@ -379,7 +379,7 @@ fn main() {
     println!("acción: {:?}", action.unwrap_or_default().trim());
     let lines = fs::read_to_string(log).unwrap_or_default();
     println!("diario: {}", lines.contains("Se quita Prueba 1.0.0"));
-    // No es del paquete, y se quedaría.
+    // It is not from the package, and would remain.
     let _ = fs::remove_file(Path::new(FOLDER).join("accion.txt"));
     println!("quitar: {}", run(&[&format!("/X{SECOND}"), "/qn"]));
     describe("quitado");

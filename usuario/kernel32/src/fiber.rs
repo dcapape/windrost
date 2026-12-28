@@ -1,4 +1,4 @@
-//! Fibras: varias pilas que se turnan en un mismo hilo, solo cuando el programa lo pide.
+//! Fibers: several stacks that take turns on the same thread, only when the program asks for it.
 
 use crate::native::*;
 use crate::thread::{ExitThread, teb};
@@ -8,29 +8,29 @@ use comun::nt::{CURRENT_PROCESS, Teb, memory};
 use core::arch::global_asm;
 use core::ptr;
 
-/// El identificador de una fibra es su dirección. `GetFiberData` lee directamente el
-/// primer campo, y `switch` usa la posición de los demás.
+/// The identifier of a fiber is its address. `GetFiberData` reads the first field directly, and
+/// `switch` uses the position of the others.
 #[repr(C)]
 pub struct Fiber {
     data: u64,
-    /// Cima de la pila mientras está parada, con sus registros encima.
+    /// Top of the stack while it is stopped, with its registers on it.
     rsp: u64,
     exception_list: u64,
     stack_base: u64,
     stack_limit: u64,
-    /// Tabla de FLS: cada fibra tiene la suya.
+    /// FLS table: each fiber has its own.
     fls: u64,
-    /// Reserva que hay que liberar con ella. Cero si es la pila de un hilo.
+    /// Reservation that has to be freed with it. Zero if it is the stack of a thread.
     stack: u64,
     start: Option<extern "system" fn(u64)>,
 }
 
-/// Registros que guarda `switch`: de XMM6 a XMM15, los de control de coma flotante, los
-/// ocho enteros y la dirección de vuelta.
+/// Registers saved by `switch`: XMM6 to XMM15, the floating-point control ones, the eight integer
+/// ones and the return address.
 const SAVED: u64 = 10 * 16 + 8 + 8 * 8 + 8;
 
 unsafe extern "system" {
-    /// Guarda la fibra actual en `from` y continúa en `to`.
+    /// Saves the current fiber in `from` and continues in `to`.
     fn mi_os_switch(from: *mut Fiber, to: *const Fiber);
 }
 
@@ -58,7 +58,7 @@ global_asm!(
     "movups [rsp + 144], xmm15",
     "stmxcsr [rsp + 160]",
     "fnstcw [rsp + 164]",
-    // Lo que el bloque de entorno dice de la pila cambia con ella.
+    // What the environment block says about the stack changes with it.
     "mov rax, gs:[0x30]",
     "mov [rcx + 8], rsp",
     "mov r8, [rax]",
@@ -109,18 +109,18 @@ fn field(offset: usize) -> *mut u64 {
     teb().cast::<u8>().wrapping_add(offset).cast()
 }
 
-/// La fibra en marcha, o nulo si el hilo no es una.
+/// The running fiber, or null if the thread is not one.
 fn current() -> *mut Fiber {
-    // SAFETY: es el bloque de entorno de este hilo.
+    // SAFETY: it is the environment block of this thread.
     match unsafe { *field(Teb::FIBER) } {
         0 | Teb::NO_FIBER => ptr::null_mut(),
         fiber => fiber as *mut Fiber,
     }
 }
 
-/// Aquí empieza cada fibra. Cuando vuelve su función, termina el hilo.
+/// Each fiber starts here. When its function returns, the thread ends.
 extern "system" fn begin() -> ! {
-    // SAFETY: `mi_os_switch` acaba de poner la fibra en el bloque de entorno.
+    // SAFETY: `mi_os_switch` has just set the fiber in the environment block.
     let fiber = unsafe { &*current() };
     if let Some(start) = fiber.start {
         start(fiber.data);
@@ -128,8 +128,8 @@ extern "system" fn begin() -> ! {
     ExitThread(0)
 }
 
-/// La memoria de la pila se da según se usa, así que `commit` no hace falta. Los registros
-/// de coma flotante se guardan siempre, lo pidan o no las opciones.
+/// Stack memory is provided as it is used, so `commit` is not needed. The floating-point registers
+/// are always saved, whether or not the options ask for it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateFiberEx(
     commit: usize,
@@ -145,7 +145,7 @@ pub extern "system" fn CreateFiberEx(
     };
     let (mut stack, mut size) = (0, size as u64);
     let kind = memory::RESERVE | memory::STACK;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         NtAllocateVirtualMemory(
             CURRENT_PROCESS,
@@ -160,10 +160,10 @@ pub extern "system" fn CreateFiberEx(
         return 0;
     }
     let top = stack + size;
-    // `begin` espera la pila como tras un `call`: 32 bytes para sus argumentos y una
-    // dirección de vuelta, que es cero para que nadie busque más allá.
+    // `begin` expects the stack as after a `call`: 32 bytes for its arguments and a return address,
+    // which is zero so that nobody looks further.
     let rsp = top - 64 - 8 - SAVED;
-    // SAFETY: la pila es nueva y nadie más la usa. El resto está a cero.
+    // SAFETY: the stack is new and nobody else uses it. The rest is zero.
     unsafe {
         const DEFAULT_MXCSR: u32 = 0x1F80;
         const DEFAULT_CONTROL: u32 = 0x27F;
@@ -191,14 +191,14 @@ pub extern "system" fn CreateFiber(
     CreateFiberEx(size, 0, 0, start, data)
 }
 
-/// Borrar la fibra en marcha termina el hilo.
+/// Deleting the running fiber ends the thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeleteFiber(fiber: *mut Fiber) {
     if fiber == current() {
         ExitThread(1);
     }
     const NOTIFY_AND_FREE: u32 = 3;
-    // SAFETY: lo garantiza quien llama: la fibra está parada y no se volverá a usar.
+    // SAFETY: guaranteed by the caller: the fiber is stopped and will not be used again.
     unsafe {
         let fiber = Box::from_raw(fiber);
         RtlProcessFlsData(fiber.fls, NOTIFY_AND_FREE);
@@ -222,7 +222,7 @@ pub extern "system" fn ConvertThreadToFiberEx(data: u64, _flags: u32) -> u64 {
     if !current().is_null() {
         return fail(error::ALREADY_FIBER) as u64;
     }
-    // Lo demás se anota al pasar a otra.
+    // The rest is recorded when switching to another.
     let fiber = Box::into_raw(Box::new(Fiber {
         data,
         rsp: 0,
@@ -233,7 +233,7 @@ pub extern "system" fn ConvertThreadToFiberEx(data: u64, _flags: u32) -> u64 {
         stack: 0,
         start: None,
     })) as u64;
-    // SAFETY: es el bloque de entorno de este hilo.
+    // SAFETY: it is the environment block of this thread.
     unsafe { *field(Teb::FIBER) = fiber };
     fiber
 }
@@ -243,14 +243,14 @@ pub extern "system" fn ConvertThreadToFiber(data: u64) -> u64 {
     ConvertThreadToFiberEx(data, 0)
 }
 
-/// El hilo sigue en la pila en la que esté y con su memoria local.
+/// The thread continues on whatever stack it is on and with its local memory.
 #[unsafe(no_mangle)]
 pub extern "system" fn ConvertFiberToThread() -> Bool {
     let fiber = current();
     if fiber.is_null() {
         return fail(error::ALREADY_THREAD);
     }
-    // SAFETY: es la fibra en marcha, a la que ya no se puede volver.
+    // SAFETY: it is the running fiber, which can no longer be returned to.
     unsafe {
         *field(Teb::FIBER) = Teb::NO_FIBER;
         drop(Box::from_raw(fiber));

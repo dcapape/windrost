@@ -1,4 +1,4 @@
-//! Memoria de otros procesos, y lo que se puede saber de sus páginas.
+//! Memory of other processes, and what can be known about their pages.
 
 use crate::memory::VirtualProtect;
 use crate::native::*;
@@ -22,13 +22,13 @@ pub extern "system" fn VirtualAllocEx(
     protection: u32,
 ) -> u64 {
     let (mut base, mut size) = (address, size);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status =
         unsafe { NtAllocateVirtualMemory(process, &mut base, 0, &mut size, kind, protection) };
     if check(status) == FALSE { 0 } else { base }
 }
 
-/// Toda la memoria está igual de cerca de todos los procesadores.
+/// All memory is equally close to all processors.
 #[unsafe(no_mangle)]
 pub extern "system" fn VirtualAllocExNuma(
     process: u64,
@@ -73,15 +73,15 @@ pub unsafe extern "system" fn VirtualProtectEx(
 fn query(process: u64, address: u64) -> Option<MemoryBasicInformation> {
     let mut found = MaybeUninit::zeroed();
     let size = size_of::<MemoryBasicInformation>();
-    // SAFETY: es una estructura de enteros con ese tamaño.
+    // SAFETY: it is a structure of integers with that size.
     unsafe {
         (VirtualQueryEx(process, address, found.as_mut_ptr(), size) != 0)
             .then(|| found.assume_init())
     }
 }
 
-/// Como en Windows, el código se puede cambiar aunque no se pudiera escribir en él: se le
-/// quita la protección mientras tanto.
+/// As in Windows, code can be changed even if it was not writable: its protection is removed in the
+/// meantime.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WriteProcessMemory(
     process: u64,
@@ -111,7 +111,7 @@ pub unsafe extern "system" fn WriteProcessMemory(
     }
 }
 
-/// No hay depuradores.
+/// There are no debuggers.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckRemoteDebuggerPresent(process: u64, target: *mut Bool) -> Bool {
     if process == 0 || target.is_null() {
@@ -121,14 +121,14 @@ pub unsafe extern "system" fn CheckRemoteDebuggerPresent(process: u64, target: *
     TRUE
 }
 
-/// `PSAPI_WORKING_SET_EX_INFORMATION`: una dirección, y lo que se dice de su página.
+/// `PSAPI_WORKING_SET_EX_INFORMATION`: an address, and what is said about its page.
 #[repr(C)]
 pub struct PageInformation {
     address: u64,
     attributes: u64,
 }
 
-/// La memoria nunca sale al disco: está toda la que se haya pedido.
+/// Memory never goes out to disk: everything that has been requested is there.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn K32QueryWorkingSetEx(
     process: u64,
@@ -141,7 +141,7 @@ pub unsafe extern "system" fn K32QueryWorkingSetEx(
     const USED_ONCE: u64 = 1 << 1;
     const SHARED: u64 = 1 << 15;
     for index in 0..size as usize / size_of::<PageInformation>() {
-        // SAFETY: caben tantas como dice el tamaño.
+        // SAFETY: as many fit as the size says.
         let page = unsafe { &mut *pages.add(index) };
         page.attributes = match query(process, page.address) {
             Some(found) if found.state == COMMITTED => {
@@ -154,7 +154,7 @@ pub unsafe extern "system" fn K32QueryWorkingSetEx(
     TRUE
 }
 
-/// Todas las páginas que se han pedido, con su protección en los bits bajos.
+/// All the pages that have been requested, with their protection in the low bits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn K32QueryWorkingSet(
     process: u64,
@@ -169,7 +169,7 @@ pub unsafe extern "system" fn K32QueryWorkingSet(
             for page in 0..found.size / PAGE {
                 if count < room {
                     let entry = (found.base + page * PAGE) | found.protection as u64 & 0x1F;
-                    // SAFETY: se ha comprobado que cabe.
+                    // SAFETY: it has been checked that it fits.
                     unsafe { *target.add(count + 1) = entry };
                 }
                 count += 1;
@@ -187,7 +187,7 @@ pub unsafe extern "system" fn K32QueryWorkingSet(
     }
 }
 
-/// Lo que tuviera ya no importa. Se vacía, para que no siga ocupando sitio.
+/// What it held no longer matters. It is emptied so that it stops taking up space.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DiscardVirtualMemory(address: u64, size: usize) -> u32 {
     if !address.is_multiple_of(PAGE) || size == 0 || !(size as u64).is_multiple_of(PAGE) {
@@ -198,7 +198,7 @@ pub unsafe extern "system" fn DiscardVirtualMemory(address: u64, size: usize) ->
         return error::INVALID_PARAMETER;
     };
     let (mut base, mut length) = (address, size as u64);
-    // SAFETY: el programa ha dicho que no necesita lo que hay ahí.
+    // SAFETY: the program has said that it does not need what is there.
     let status = unsafe { NtFreeVirtualMemory(process, &mut base, &mut length, memory::DECOMMIT) };
     if !status.is_success() {
         return error::INVALID_PARAMETER;
@@ -215,7 +215,7 @@ pub unsafe extern "system" fn DiscardVirtualMemory(address: u64, size: usize) ->
     }
 }
 
-/// Las rutas como las ve el núcleo.
+/// Paths as the kernel sees them.
 fn device_path(path: &[u16]) -> Vec<u16> {
     const DEVICE: &str = r"\Device\HarddiskVolume1";
     let rest = path.get(2..).unwrap_or_default();
@@ -242,7 +242,7 @@ pub unsafe extern "system" fn K32GetProcessImageFileNameW(
     unsafe { give(image_path(process), target, size) }
 }
 
-/// De los archivos que hay en la memoria solo se sabe cuáles son los programas y las DLL.
+/// Of the files in memory, only the programs and DLLs are known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn K32GetMappedFileNameW(
     process: u64,
@@ -259,7 +259,7 @@ pub unsafe extern "system" fn K32GetMappedFileNameW(
     unsafe { give(found, target, size) }
 }
 
-/// Los controladores están dentro del núcleo, que no dice dónde.
+/// Drivers are inside the kernel, which does not say where.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn K32EnumDeviceDrivers(
     _target: *mut u64,
@@ -301,13 +301,13 @@ no_drivers! {
     K32GetDeviceDriverFileNameW: u16;
 }
 
-// --- Punteros que quizá no valgan ---
+// --- Pointers that may not be valid ---
 
-/// Si se puede usar toda esa memoria. Puede cambiar en cualquier momento: por eso Microsoft
-/// recomienda no preguntarlo.
+/// Whether all that memory can be used. It can change at any time: that is why Microsoft recommends
+/// not asking.
 fn is_usable(address: u64, size: u64, writing: bool) -> bool {
     const COMMITTED: u32 = 0x1000;
-    /// Las que dejan leer, y las que además dejan escribir.
+    /// The ones that allow reading, and the ones that also allow writing.
     const READABLE: u32 = 0xEE;
     const WRITABLE: u32 = 0xCC;
     const GUARD: u32 = 0x100;
@@ -346,7 +346,7 @@ pub extern "system" fn IsBadCodePtr(address: u64) -> Bool {
     !is_usable(address, 1, false) as Bool
 }
 
-/// Hasta el nulo o hasta `size` caracteres.
+/// Up to the null or up to `size` characters.
 fn is_bad_text<T: Copy + Default + PartialEq>(text: *const T, size: usize) -> Bool {
     for index in 0..size {
         let at = text.wrapping_add(index);
@@ -354,7 +354,7 @@ fn is_bad_text<T: Copy + Default + PartialEq>(text: *const T, size: usize) -> Bo
         if starts_page && !is_usable(at as u64, size_of::<T>() as u64, false) {
             return TRUE;
         }
-        // SAFETY: se ha comprobado su página.
+        // SAFETY: its page has been checked.
         if unsafe { at.read() } == T::default() {
             break;
         }
@@ -372,7 +372,7 @@ pub extern "system" fn IsBadStringPtrW(text: *const u16, size: usize) -> Bool {
     is_bad_text(text, size)
 }
 
-// --- Funciones que se buscan al usarlas ---
+// --- Functions looked up when they are used ---
 
 /// `IMAGE_DELAYLOAD_DESCRIPTOR`.
 #[repr(C)]
@@ -387,7 +387,7 @@ pub struct DelayedLibrary {
     time: u32,
 }
 
-/// `DELAYLOAD_INFO`: lo que se cuenta cuando no se encuentra algo.
+/// `DELAYLOAD_INFO`: what is reported when something is not found.
 #[repr(C)]
 pub struct DelayedFailure {
     size: u32,
@@ -404,7 +404,7 @@ pub struct DelayedFailure {
 type FailureHook = extern "system" fn(u32, *const DelayedFailure) -> u64;
 type SystemFailureHook = extern "system" fn(*const u8, *const u8) -> u64;
 
-/// Busca la función, la apunta en la tabla para la próxima vez y devuelve su dirección.
+/// Looks up the function, records it in the table for next time and returns its address.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ResolveDelayLoadedAPI(
     base: u64,
@@ -423,7 +423,7 @@ pub unsafe extern "system" fn ResolveDelayLoadedAPI(
         let name = (base + description.name as u64) as *const u8;
         let index = (slot as u64 - base - description.addresses as u64) / 8;
         let wanted = *((base + description.names as u64) as *const u64).add(index as usize);
-        // Delante del nombre va una pista de dónde está.
+        // Before the name there is a hint of where it is.
         let function = match wanted & BY_NUMBER {
             0 => base + wanted + 2,
             _ => wanted & 0xFFFF,
@@ -467,7 +467,7 @@ pub unsafe extern "system" fn ResolveDelayLoadedAPI(
     }
 }
 
-/// Sin nadie que lo remedie, usar una función que no está termina en una excepción.
+/// If nobody handles it, using a function that is missing ends in an exception.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DelayLoadFailureHook(library: *const u8, _name: *const u8) -> u64 {
     const NO_LIBRARY: u32 = 0xC06D_007E;

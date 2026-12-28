@@ -1,4 +1,4 @@
-//! Los que juntan dos imágenes o más.
+//! The ones that join two or more images.
 
 use super::{Call, Plan, gray, multiplied, straight, unit};
 use crate::image::outer;
@@ -6,7 +6,7 @@ use crate::lean::{Border, Lean, lean_with, placed};
 use crate::picture::{Cells, Picture, Pixel, composite, mix, scaled};
 use crate::types::Rect;
 
-/// Junta las dos que entran, píxel a píxel.
+/// Joins the two inputs, pixel by pixel.
 fn both<'a>(call: &'a Call, bounds: Rect, join: impl Fn(Pixel, Pixel) -> Pixel + 'a) -> Plan<'a> {
     Plan::new(bounds, move |cells| {
         let mut made = call.pixels(0, cells)?;
@@ -54,10 +54,10 @@ pub fn arithmetic_composite<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Lo que queda de lo que hay y de lo que se pone encima.
+/// What remains of what is there and of what is put on top.
 fn left_of(mode: u32, under: &Rect, over: &Rect) -> Rect {
     match mode {
-        // Solo donde están los dos.
+        // Only where both are.
         2 | 3 => under.within(over),
         4 | 7 | 10 => *over,
         5 | 6 => *under,
@@ -66,7 +66,7 @@ fn left_of(mode: u32, under: &Rect, over: &Rect) -> Rect {
 }
 
 pub fn composite_all<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
-    /// Lo de fuera de la imagen no se toca.
+    /// What is outside the image is not touched.
     const BOUNDED_COPY: u32 = crate::picture::BOUNDED_COPY;
     let mode = call.number(0);
     let mut bounds = call.area(0)?;
@@ -91,10 +91,10 @@ pub fn composite_all<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-// --- Las mezclas de colores ---
+// --- Color blends ---
 
 pub fn blend<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
-    /// Deja unos píxeles sí y otros no.
+    /// Keeps some pixels and not others.
     const DISSOLVE: u32 = 4;
     let mode = call.number(0);
     let [under, over] = areas(call)?;
@@ -122,7 +122,7 @@ pub fn blend<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Un número de cero a uno que parece al azar, siempre el mismo para cada píxel.
+/// A number from zero to one that looks random, always the same for each pixel.
 fn chance(x: i32, y: i32) -> f32 {
     let mut value = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
     value = (value ^ (value >> 15)).wrapping_mul(0x2C1B_3C6D);
@@ -130,7 +130,7 @@ fn chance(x: i32, y: i32) -> f32 {
     (value ^ (value >> 15)) as f32 / u32::MAX as f32
 }
 
-/// `D2D1_BLEND_MODE`: el color que sale donde están los dos.
+/// `D2D1_BLEND_MODE`: the color that results where both are.
 fn blended(mode: u32, below: &Pixel, above: &Pixel) -> Pixel {
     let light = |color: &Pixel| 0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2];
     match mode {
@@ -219,7 +219,7 @@ fn range(color: &Pixel) -> f32 {
     red.max(green).max(blue) - red.min(green).min(blue)
 }
 
-/// Un color igual de vivo que otro.
+/// A color as vivid as another.
 fn spread(color: &Pixel, wide: f32) -> Pixel {
     let own = range(color);
     let least = color[0].min(color[1]).min(color[2]);
@@ -232,7 +232,7 @@ fn spread(color: &Pixel, wide: f32) -> Pixel {
     })
 }
 
-/// Un color igual de claro que otro, sin salirse.
+/// A color as light as another, without going out of range.
 fn lit(color: Pixel, light: f32) -> Pixel {
     let weigh = |color: &Pixel| 0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2];
     let add = light - weigh(&color);
@@ -250,10 +250,10 @@ fn lit(color: Pixel, light: f32) -> Pixel {
     color
 }
 
-/// La claridad por un lado y los colores por otro, que pueden venir a la mitad de tamaño.
+/// The lightness on one side and the colors on the other, which may come at half size.
 pub fn ycb_cr<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let [light, tone] = areas(call)?;
-    // Si no se dice cuánto más pequeños son los colores, se ve por el tamaño.
+    // If it is not stated how much smaller the colors are, the size tells.
     let times = |own: f32, other: f32| {
         if other * 2.0 - own < 1.5 && other < own {
             2.0
@@ -274,7 +274,7 @@ pub fn ycb_cr<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
         };
         let mut made = call.pixels(0, cells)?;
         for (pixel, tone) in made.data.iter_mut().zip(tones.data) {
-            /// El cero de los colores, que va en bytes.
+            /// The zero of the colors, which goes in bytes.
             const MIDDLE: f32 = 128.0 / 255.0;
             let light = pixel[0];
             let [blue, red] = [tone[0], tone[1]].map(|part| part - MIDDLE);
@@ -300,7 +300,7 @@ pub fn ycb_cr<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Un gris hecho con los tres colores.
+/// A gray made from the three colors.
 pub fn gray_of(pixel: Pixel) -> f32 {
     gray(&straight(pixel))
 }

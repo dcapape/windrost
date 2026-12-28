@@ -1,9 +1,9 @@
-//! `winmm.dll` de mi-os: la hora en milisegundos, los avisos periódicos (`timer`) y el
-//! sonido, que contesta como un Windows sin tarjeta.
+//! `winmm.dll` of mi-os: the time in milliseconds, the periodic notifications (`timer`) and sound,
+//! which answers like a Windows without a sound card.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -39,7 +39,7 @@ pub extern "system" fn waveInGetNumDevs() -> u32 {
     0
 }
 
-/// No existe la tarjeta pedida, ni hay una por defecto.
+/// The requested card does not exist, nor is there a default one.
 #[unsafe(no_mangle)]
 pub extern "system" fn waveOutOpen(
     _device: u64,
@@ -58,7 +58,7 @@ pub extern "system" fn waveOutOpen(
     }
 }
 
-/// Sin sonido, callarse sí se puede: es lo que se pide sin nombre.
+/// Without sound, going silent is possible: it is what is requested without a name.
 fn play(sound: u64) -> i32 {
     (sound == 0) as i32
 }
@@ -83,8 +83,8 @@ pub extern "system" fn sndPlaySoundA(sound: u64, _flags: u32) -> i32 {
     play(sound)
 }
 
-/// Órdenes de texto como `open musica.mp3 alias m`. No hay controladores, así que no se
-/// abre nada, y las demás órdenes van a algo que no está abierto.
+/// Text commands like `open musica.mp3 alias m`. There are no drivers, so nothing is opened, and
+/// the other commands go to something that is not open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mciSendStringW(
     command: *const u16,
@@ -96,7 +96,7 @@ pub unsafe extern "system" fn mciSendStringW(
     const CANNOT_LOAD_DRIVER: u32 = 266;
     const MISSING_COMMAND: u32 = 267;
     const MISSING_DEVICE_NAME: u32 = 292;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let command = unsafe {
         if !answer.is_null() && size > 0 {
             *answer = 0;
@@ -116,7 +116,7 @@ pub unsafe extern "system" fn mciSendStringW(
         (None, _) => MISSING_COMMAND,
         (_, None) => MISSING_DEVICE_NAME,
         (Some(order), _) if is(order, "open") => CANNOT_LOAD_DRIVER,
-        // Ya está todo cerrado.
+        // Everything is already closed.
         (Some(order), Some(device)) if is(order, "close") && is(device, "all") => 0,
         _ => INVALID_DEVICE_NAME,
     }

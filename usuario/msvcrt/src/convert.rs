@@ -1,4 +1,4 @@
-//! Números a texto y al revés.
+//! Numbers to text and back.
 
 use crate::errno::{self, EINVAL, ERANGE};
 use crate::strings::{Unit, put};
@@ -15,16 +15,16 @@ fn digit(code: u32) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-/// Número entero leído de un texto.
+/// Integer read from a text.
 pub struct Integer {
     pub magnitude: u64,
     pub negative: bool,
     pub overflow: bool,
-    /// Unidades leídas; cero si no hay número.
+    /// Units read; zero if there is no number.
     pub used: usize,
 }
 
-/// `next` da la unidad en cada posición, y cero al acabar.
+/// `next` gives the unit at each position, and zero at the end.
 pub fn parse_integer(next: impl Fn(usize) -> u32, mut base: u32) -> Integer {
     let mut at = 0;
     while is_space(next(at)) {
@@ -34,7 +34,7 @@ pub fn parse_integer(next: impl Fn(usize) -> u32, mut base: u32) -> Integer {
     if negative || next(at) == '+' as u32 {
         at += 1;
     }
-    // Windows no lee ni el cero si detrás de «0x» no hay cifras.
+    // Windows does not even read the zero if there are no digits after "0x".
     let has_prefix = next(at) == '0' as u32 && next(at + 1) | 0x20 == 'x' as u32;
     if base == 0 {
         base = match next(at) == '0' as u32 {
@@ -110,7 +110,7 @@ unsafe fn unsigned<T: Unit>(text: *const T, end: *mut *const T, base: i32, maxim
     };
     if found.overflow || found.magnitude > maximum {
         errno::set(ERANGE);
-        // Hasta el máximo cambia de signo.
+        // Up to the maximum, it changes sign.
         return if found.negative { 1 } else { maximum };
     }
     if found.negative {
@@ -120,7 +120,7 @@ unsafe fn unsigned<T: Unit>(text: *const T, end: *mut *const T, base: i32, maxim
     }
 }
 
-/// Lo que se ha leído de un número con decimales.
+/// What has been read of a number with decimals.
 pub struct Float {
     pub value: f64,
     pub used: usize,
@@ -132,7 +132,7 @@ fn matches_word(next: &impl Fn(usize) -> u32, at: usize, word: &str) -> bool {
     letters.all(|(i, c)| next(at + i) | 0x20 == c as u32)
 }
 
-/// Con `modern` admite además hexadecimales, infinito y NaN, como `ucrtbase`.
+/// With `modern` it also accepts hexadecimals, infinity and NaN, like `ucrtbase`.
 pub fn parse_float(next: impl Fn(usize) -> u32, modern: bool) -> Float {
     let mut at = 0;
     while is_space(next(at)) {
@@ -183,7 +183,7 @@ pub fn parse_float(next: impl Fn(usize) -> u32, modern: bool) -> Float {
     if digits == 0 {
         return finish(0.0, 0, false);
     }
-    // Las versiones antiguas admiten «d» por la costumbre de Fortran.
+    // The old versions accept "d" out of Fortran custom.
     if matches!(char::from_u32(next(at) | 0x20), Some('e' | 'd')) {
         let sign = matches!(char::from_u32(next(at + 1)), Some('+' | '-')) as usize;
         if digit(next(at + 1 + sign)) < 10 {
@@ -219,7 +219,7 @@ fn parse_hexadecimal(next: &impl Fn(usize) -> u32, mut at: usize) -> Option<(f64
                 mantissa = mantissa << 4 | digit(c) as u64;
                 exponent -= if has_point { 4 } else { 0 };
             } else {
-                // Los que no caben solo cuentan para redondear.
+                // Those that do not fit only count for rounding.
                 mantissa |= (digit(c) != 0) as u64;
                 exponent += if has_point { 0 } else { 4 };
             }
@@ -262,7 +262,7 @@ unsafe fn float<T: Unit>(text: *const T, end: *mut *const T, modern: bool) -> f6
     found.value
 }
 
-/// Cifras de un número en una base, sin signo.
+/// Digits of a number in a base, without sign.
 pub fn digits(mut value: u64, base: u32, upper: bool) -> Vec<u8> {
     let mut result = Vec::new();
     loop {
@@ -286,7 +286,7 @@ unsafe fn write<T: Unit>(magnitude: u64, negative: bool, target: *mut T, base: i
     target
 }
 
-/// El signo solo se escribe en base diez.
+/// The sign is only written in base ten.
 fn split(value: i64, base: i32, mask: u64) -> (u64, bool) {
     if base == 10 && value < 0 {
         (value.unsigned_abs(), true)
@@ -471,8 +471,8 @@ family!(u16, wcstol wcstoul _wcstoi64 _wcstoui64 wcstoll wcstoull wcstoimax wcst
     wcstod _wcstod_l wcstof _wcstof_l _wtof
     _itow _ltow _ultow _i64tow _ui64tow _itow_s _ltow_s _ultow_s _i64tow_s _ui64tow_s);
 
-/// ¿Se ha iniciado el proceso como los de `ucrtbase`? Las dos bibliotecas de
-/// Windows difieren en algunos detalles.
+/// Has the process been started like those of `ucrtbase`? The two Windows libraries differ in some
+/// details.
 pub fn modern() -> bool {
     crate::start::is_modern()
 }

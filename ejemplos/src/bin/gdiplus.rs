@@ -1,8 +1,8 @@
-//! Dibuja, mide textos y abre y guarda imágenes con `gdiplus.dll`, como SumatraPDF.
+//! Draws, measures texts and opens and saves images with `gdiplus.dll`, like SumatraPDF.
 //!
-//! `gdiplus.exe <carpeta> [dll]` usa las fuentes de mi-os que haya en esa carpeta. Solo escribe
-//! lo que debe dar exactamente lo mismo en Windows y en mi-os: los bordes suavizados y los
-//! tamaños con decimales cambian un poco, y de ellos solo se mira que estén cerca.
+//! `gdiplus.exe <carpeta> [dll]` uses the mi-os fonts found in that folder. It only writes what
+//! must give exactly the same on Windows and on mi-os: smoothed edges and fractional sizes change a
+//! little, and for those it only checks that they are close.
 
 use std::ffi::c_void;
 use std::process::ExitCode;
@@ -30,13 +30,13 @@ static LIBRARY: OnceLock<usize> = OnceLock::new();
 
 fn function(name: &str) -> *const c_void {
     let module = *LIBRARY.get().expect("sin DLL") as Object;
-    // SAFETY: el nombre acaba en cero.
+    // SAFETY: the name ends in zero.
     let found = unsafe { GetProcAddress(module, format!("{name}\0").as_ptr()) };
     assert!(!found.is_null(), "falta {name}");
     found
 }
 
-/// Llama a una función de GDI+ y da su respuesta.
+/// Calls a GDI+ function and gives its reply.
 macro_rules! call {
     ($name:ident $(, $kind:ty: $value:expr)* $(,)?) => {{
         type Function = unsafe extern "system" fn($($kind),*) -> i32;
@@ -45,7 +45,7 @@ macro_rules! call {
     }};
 }
 
-/// Lo mismo, si tiene que ir bien.
+/// The same, if it has to go well.
 macro_rules! run {
     ($name:ident $($rest:tt)*) => {{
         let status = call!($name $($rest)*);
@@ -53,7 +53,7 @@ macro_rules! run {
     }};
 }
 
-/// Lo mismo, con las que dan algo en el último puntero.
+/// The same, for those that give something in the last pointer.
 macro_rules! get {
     ($result:ty, $name:ident $(, $kind:ty: $value:expr)* $(,)?) => {{
         let mut result: $result = mem::zeroed();
@@ -98,7 +98,7 @@ unsafe fn size(image: Object) -> (u32, u32) {
     }
 }
 
-/// Un dibujo en letras: cada píxel, según lo que tape.
+/// A drawing in letters: each pixel, according to how much it covers.
 unsafe fn show(image: Object) {
     unsafe {
         let (width, height) = size(image);
@@ -169,7 +169,7 @@ unsafe fn shapes() {
             println!("puntos: {}", get!(i32, GdipGetPointCount, Object: path));
         });
 
-        // Suavizado, en un sitio donde el resultado es exacto.
+        // Smoothed, in a place where the result is exact.
         let image = bitmap(8, 8, ARGB);
         let graphics = get!(Object, GdipGetImageGraphicsContext, Object: image);
         run!(GdipSetSmoothingMode, Object: graphics, i32: 4);
@@ -187,7 +187,7 @@ unsafe fn shapes() {
             i32: 4, i32: 4);
         println!("sustituye: {:#x}", pixel(image, 1, 1));
 
-        // GDI dibuja en la imagen a través de un contexto prestado.
+        // GDI draws on the image through a borrowed context.
         let context = get!(Object, GdipGetDC, Object: graphics);
         let busy = call!(GdipFillRectangleI, Object: graphics, Object: red, i32: 0, i32: 0,
             i32: 1, i32: 1);
@@ -241,7 +241,7 @@ unsafe fn matrices() {
     }
 }
 
-/// Las fuentes de mi-os, sacadas de sus archivos.
+/// The mi-os fonts, taken from their files.
 unsafe fn collection(folder: &str) -> Object {
     unsafe {
         let collection = get!(Object, GdipNewPrivateFontCollection);
@@ -328,7 +328,7 @@ unsafe fn texts(folder: &str) {
     }
 }
 
-/// Escalar sin suavizar, dar la vuelta y leer los píxeles en otro formato.
+/// Scale without smoothing, flip and read the pixels in another format.
 unsafe fn images() {
     #[repr(C)]
     struct Data {
@@ -385,7 +385,7 @@ unsafe fn images() {
         run!(GdipBitmapUnlockBits, Object: small, *mut Data: &mut data);
         println!("cambiada: {:#x}", pixel(small, 1, 0));
 
-        // A GDI y de vuelta, con fondo donde es transparente.
+        // To GDI and back, with a background where it is transparent.
         let faint = bitmap(2, 1, ARGB);
         run!(GdipBitmapSetPixel, Object: faint, i32: 0, i32: 0, u32: 0xFF10_2030);
         let mut handle: Object = ptr::null_mut();
@@ -406,7 +406,7 @@ unsafe fn images() {
     }
 }
 
-/// Un `IStream` que guarda en memoria lo que se escribe, y lo da desde donde se diga.
+/// An `IStream` that keeps in memory what is written, and gives it from wherever it is told.
 #[repr(C)]
 struct Memory {
     table: *const [*const c_void; 14],
@@ -422,7 +422,7 @@ mod stream {
         interface: *const u32,
         target: *mut Object,
     ) -> i32 {
-        /// `IUnknown` e `IStream`, por el principio de su identificador.
+        /// `IUnknown` and `IStream`, by the beginning of their identifier.
         const KNOWN: [u32; 2] = [0, 0xC];
         const NO_INTERFACE: i32 = 0x8000_4002_u32 as i32;
         unsafe {
@@ -497,13 +497,13 @@ mod stream {
         0
     }
 
-    /// Lo demás no hace falta, y contesta que no lo tiene.
+    /// The rest is not needed, and it replies that it does not have it.
     unsafe extern "system" fn nothing() -> i32 {
         const NOT_IMPLEMENTED: i32 = 0x8000_4001_u32 as i32;
         NOT_IMPLEMENTED
     }
 
-    /// `STATSTG`: 80 bytes, con el tamaño en el 16.
+    /// `STATSTG`: 80 bytes, with the size at 16.
     unsafe extern "system" fn describe(this: *mut Memory, target: *mut u64, _: u32) -> i32 {
         unsafe {
             target.write_bytes(0, 10);
@@ -527,13 +527,13 @@ mod stream {
     }
 }
 
-/// Un GIF de 2 por 1 con dos cuadros: rojo y azul, y luego azul y rojo.
+/// A 2 by 1 GIF with two frames: red and blue, and then blue and red.
 const GIF: [u8; 73] = [
     b'G', b'I', b'F', b'8', b'9', b'a', 2, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 0, 255, //
     0x21, 0xFF, 11, b'N', b'E', b'T', b'S', b'C', b'A', b'P', b'E', b'2', b'.', b'0', 3, 1, 5, 0,
     0, //
     0x21, 0xF9, 4, 0, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 2, 0, 1, 0, 0, //
-    // Los códigos, de tres bits: borrar, 0, 1 y fin.
+    // The codes, three bits each: clear, 0, 1 and end.
     2, 2, 0x44, 0x0A, 0, //
     0x21, 0xF9, 4, 0, 20, 0, 0, 0, 0x2C, 0, 0, 0,
 ];
@@ -543,7 +543,7 @@ const TIME: [u8; 16] = [
     0x6D, 0xBD, 0xED, 0x6A, 0xB5, 0x3F, 0x8A, 0x41, 0x83, 0xA6, 0x7F, 0x45, 0x22, 0x9D, 0xC8, 0x72,
 ];
 
-/// El `CLSID` de los formatos solo cambia en un byte.
+/// The `CLSID` of the formats only changes in one byte.
 const fn encoder(number: u8) -> [u8; 16] {
     [
         number, 0xF4, 0x7C, 0x55, 0x04, 0x1A, 0xD3, 0x11, 0x9A, 0x73, 0, 0, 0xF8, 0x1E, 0xF3, 0x2E,
@@ -570,7 +570,7 @@ unsafe fn files() {
             let same = (0..20).filter(|at| {
                 let (x, y) = (at % 5, at / 5);
                 let (one, other) = (pixel(image, x, y), pixel(again, x, y));
-                // Lo del todo transparente no tiene color.
+                // What is fully transparent has no color.
                 one == other || one >> 24 == 0 && other >> 24 == 0
             });
             let across = get!(f32, GdipGetImageHorizontalResolution, Object: again);
@@ -581,7 +581,7 @@ unsafe fn files() {
                     same.count()
                 );
             } else {
-                // El de Windows guarda la opacidad, pero no la lee.
+                // The Windows one saves the opacity, but does not read it.
                 println!("{name}: {:?}, {across:.0} {down:.0} ppp", size(again));
             }
             run!(GdipDisposeImage, Object: again);
@@ -634,7 +634,7 @@ fn main() -> ExitCode {
         .first()
         .map_or(r"C:\Windows\Fonts", String::as_str);
     let library = arguments.get(1).map_or("gdiplus.dll", String::as_str);
-    // SAFETY: las llamadas llevan los argumentos que dice la documentación de GDI+.
+    // SAFETY: the calls carry the arguments stated in the GDI+ documentation.
     unsafe {
         let module = LoadLibraryW(wide(library).as_ptr());
         if module.is_null() {

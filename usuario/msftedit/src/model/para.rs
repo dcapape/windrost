@@ -1,4 +1,4 @@
-//! `ITextPara`: el formato de los párrafos que toca un trozo.
+//! `ITextPara`: the formatting of the paragraphs a range touches.
 
 mod second;
 
@@ -12,11 +12,11 @@ use crate::object::*;
 const PARAGRAPH: u128 = text_interface(4);
 const PARAGRAPH_2: u128 = second_interface(4);
 
-/// En un tabulador, detrás de su sitio van cómo se alinea y con qué se rellena.
+/// In a tab stop, after its position go how it is aligned and what it is filled with.
 const PLACE: i32 = 0xFF_FFFF;
 const MOST_TABS: usize = 63;
 
-/// Efectos de un párrafo, como en `PARAFORMAT`.
+/// Effects of a paragraph, as in `PARAFORMAT`.
 mod effect {
     pub const KEEP: u16 = 0x2;
     pub const KEEP_NEXT: u16 = 0x4;
@@ -26,7 +26,7 @@ mod effect {
     pub const WIDOWS: u16 = 0x20;
 }
 
-/// Un formato que no es de ningún sitio, con lo que se sabe de él.
+/// A format that does not belong anywhere, with what is known about it.
 #[derive(Clone)]
 struct Own {
     mask: u32,
@@ -51,7 +51,7 @@ pub fn create(span: Span) -> u64 {
 }
 
 fn para<'a>(this: u64) -> &'a Para {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Held::at(this) }.data
 }
 
@@ -234,8 +234,8 @@ unsafe fn take<T>(
     }
 }
 
-/// Los que son un sí o un no. En la máscara van en la mitad alta. `OFF` es que el efecto
-/// quiere decir que no.
+/// The ones that are a yes or a no. In the mask they go in the high half. `OFF` is that the effect
+/// means no.
 unsafe extern "system" fn effect<const BIT: u16, const OFF: bool>(
     this: u64,
     target: *mut i32,
@@ -265,7 +265,7 @@ extern "system" fn set_effect<const BIT: u16, const OFF: bool>(this: u64, value:
     })
 }
 
-/// Los que son un número.
+/// The ones that are a number.
 trait Number {
     const MASK: u32;
     fn is_valid(value: i32) -> bool;
@@ -304,7 +304,7 @@ impl Number for Style {
 
 struct Alignment;
 impl Alignment {
-    /// En los mensajes, el orden es otro.
+    /// In the messages, the order is different.
     const KINDS: [u16; 6] = [
         align::LEFT,
         align::CENTER,
@@ -328,7 +328,7 @@ impl Number for Alignment {
     }
 }
 
-/// Cómo se alinea el número de una lista, en lo bajo de su estilo.
+/// How the number of a list is aligned, in the low part of its style.
 struct ListAlignment;
 impl Number for ListAlignment {
     const MASK: u32 = part::NUMBER_STYLE;
@@ -378,7 +378,7 @@ impl Number for ListStart {
     }
 }
 
-/// Qué lleva delante: el tipo, y en la mitad alta, con qué signos.
+/// What it has in front: the type, and in the high half, with which signs.
 struct ListKind;
 impl ListKind {
     const SIGNS: u16 = 0xF00;
@@ -401,7 +401,7 @@ impl Number for ListKind {
     }
 }
 
-// Las medidas.
+// The measurements.
 
 unsafe extern "system" fn first_line(this: u64, target: *mut f32) -> i32 {
     unsafe {
@@ -530,7 +530,7 @@ impl Real for Before {
     }
 }
 
-// Los tabuladores.
+// The tab stops.
 
 unsafe extern "system" fn tab_count(this: u64, target: *mut i32) -> i32 {
     unsafe {
@@ -541,7 +541,7 @@ unsafe extern "system" fn tab_count(this: u64, target: *mut i32) -> i32 {
 }
 
 extern "system" fn add_tab(this: u64, place: f32, alignment: i32, leader: i32) -> i32 {
-    /// A la izquierda, al centro, a la derecha, por la coma y una barra.
+    /// Left, center, right, by the decimal point and a bar.
     const ALIGNMENTS: i32 = 5;
     const LEADERS: i32 = 6;
     let at = as_twips(place);
@@ -589,7 +589,7 @@ unsafe extern "system" fn tab(
     alignment: *mut i32,
     leader: *mut i32,
 ) -> i32 {
-    /// En vez de un número: el que está en el sitio que se da, el siguiente o el de antes.
+    /// Instead of a number: the one at the given position, the next one or the previous one.
     const HERE: i32 = -1;
     const NEXT: i32 = -2;
     const BACK: i32 = -3;

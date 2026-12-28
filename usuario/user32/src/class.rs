@@ -1,4 +1,4 @@
-//! Clases de ventana.
+//! Window classes.
 
 use crate::native::{SetLastError, error};
 use crate::text::{self, is_number, lower, units, wide};
@@ -29,13 +29,13 @@ pub struct Class {
     pub small_icon: AtomicU64,
     pub cursor: AtomicU64,
     pub background: AtomicU64,
-    /// La han registrado con una función acabada en `A`.
+    /// It was registered with a function ending in `A`.
     pub narrow: bool,
     pub menu: u64,
 }
 
 impl Class {
-    /// Su función espera los textos de las funciones acabadas en `A`.
+    /// Its function expects the texts of the functions ending in `A`.
     pub fn is_narrow(&self) -> bool {
         self.narrow && !crate::narrow::is_ours(self.procedure.load(Relaxed))
     }
@@ -51,7 +51,7 @@ static CLASSES: Lock<Classes> = Lock::new(Classes {
     next: 0xC010,
 });
 
-/// `WNDCLASSEXW`. La corta es igual, sin el primer campo ni el último.
+/// `WNDCLASSEXW`. The short one is the same, without the first field or the last.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ClassEx {
@@ -112,24 +112,24 @@ pub unsafe fn find(name: u64) -> Option<Arc<Class>> {
         classes.list.iter().find(|class| lower(&class.name) == name)
     };
     if found.is_none() {
-        // SAFETY: solo guarda un número.
+        // SAFETY: it only stores a number.
         unsafe { SetLastError(error::CLASS_NOT_FOUND) };
     }
     found.cloned()
 }
 
-/// Añade una clase con el nombre ya convertido.
+/// Adds a class with the name already converted.
 pub fn add(class: &ClassEx, name: Vec<u16>, narrow: bool) -> u16 {
     let mut classes = CLASSES.lock();
     let lowered = lower(&name);
-    // Un programa puede tener una clase con el nombre de un control: vale la suya.
+    // A program may have a class with the name of a control: its own is used.
     let same = |old: &Arc<Class>| {
         let replaces =
             old.instance != class.instance && crate::narrow::is_ours(old.procedure.load(Relaxed));
         lower(&old.name) == lowered && !replaces
     };
     if classes.list.iter().any(same) {
-        // SAFETY: solo guarda un número.
+        // SAFETY: it only stores a number.
         unsafe { SetLastError(error::CLASS_EXISTS) };
         return 0;
     }
@@ -151,7 +151,7 @@ pub fn add(class: &ClassEx, name: Vec<u16>, narrow: bool) -> u16 {
         narrow,
         menu: class.menu,
     });
-    // Delante, para que se encuentre antes que la nuestra.
+    // At the front, so that it is found before ours.
     classes.list.insert(0, new);
     atom
 }
@@ -193,7 +193,7 @@ pub unsafe extern "system" fn UnregisterClassW(name: u64, _: u64) -> Bool {
         return FALSE;
     };
     let mut classes = CLASSES.lock();
-    // La lista, esta variable y las ventanas que la usen.
+    // The list, this variable and the windows that use it.
     if Arc::strong_count(&class) > 2 {
         unsafe { SetLastError(error::CLASS_IN_USE) };
         return FALSE;
@@ -221,7 +221,7 @@ pub unsafe extern "system" fn GetClassInfoExW(_: u64, name: u64, target: *mut Cl
     *target = ClassEx {
         size: target.size,
         style: class.style,
-        // SAFETY: es la función con la que se registró, o ninguna.
+        // SAFETY: it is the function it was registered with, or none.
         procedure: unsafe { core::mem::transmute::<u64, Option<Procedure>>(procedure) },
         class_extra: class.class_extra.len() as i32 * 8,
         window_extra: class.window_extra as i32,
@@ -264,7 +264,7 @@ pub unsafe extern "system" fn GetClassInfoW(
     found
 }
 
-/// Lee y, si se pide, cambia un dato de la clase de una ventana.
+/// Reads and, if requested, changes a value of a window's class.
 pub fn long_as(window: u64, index: i32, new: Option<u64>) -> u64 {
     let Some(class) = crate::window::with(window, |window| window.class.clone()) else {
         return 0;
@@ -332,8 +332,8 @@ pub unsafe extern "system" fn GetClassNameA(window: u64, target: *mut u8, capaci
     }
 }
 
-/// Número común a todos los programas para un nombre. Sale del propio nombre, así
-/// que no hace falta que nadie los guarde.
+/// Number common to all programs for a name. It is derived from the name itself, so nobody needs to
+/// store them.
 pub fn registered(name: &[u16]) -> u32 {
     let hash = lower(name).iter().fold(0x811C_9DC5u32, |hash, &unit| {
         (hash ^ unit as u32).wrapping_mul(0x0100_0193)

@@ -1,5 +1,5 @@
-//! Claves nuevas y acuerdos de clave (ECDH), qué algoritmos hay, y la configuración, que aquí
-//! no se cambia.
+//! New keys and key agreements (ECDH), which algorithms there are, and the configuration, which
+//! here is not changed.
 
 use super::derive::Parameters;
 use super::digest::{Kind, keyed};
@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use comun::nt::Status;
 use core::ptr;
 
-/// Crea la clave ya: acabarla después no tiene nada que hacer.
+/// Creates the key right away: finishing it later has nothing to do.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptGenerateKeyPair(
     algorithm: u64,
@@ -24,7 +24,7 @@ pub unsafe extern "system" fn BCryptGenerateKeyPair(
     if result.is_null() {
         return INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     status(unsafe {
         let pair = with_provider(algorithm, |provider| match provider.algorithm {
             Algorithm::Rsa { can_encrypt } => Pair::new_rsa(bits, can_encrypt),
@@ -38,7 +38,7 @@ pub unsafe extern "system" fn BCryptGenerateKeyPair(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptFinalizeKeyPair(key: u64, _flags: u32) -> Status {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { object(key) } {
         Ok(Object::Pair(_)) => Status::SUCCESS,
         _ => Status::INVALID_HANDLE,
@@ -52,7 +52,7 @@ pub unsafe extern "system" fn BCryptSecretAgreement(
     result: *mut u64,
     _flags: u32,
 ) -> Status {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let agree = || unsafe {
         let (Object::Pair(own), Object::Pair(other)) = (object(private)?, object(public)?) else {
             return Err(Status::INVALID_HANDLE);
@@ -65,7 +65,7 @@ pub unsafe extern "system" fn BCryptSecretAgreement(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptDestroySecret(secret: u64) -> Status {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match object(secret) {
             Ok(Object::Agreed(_)) => drop(Box::from_raw(secret as *mut Object)),
@@ -77,7 +77,7 @@ pub unsafe extern "system" fn BCryptDestroySecret(secret: u64) -> Status {
 
 const USE_SECRET_AS_KEY: u32 = 1;
 
-/// Una clave a partir de lo acordado: `kind` dice cómo.
+/// A key from what was agreed: `kind` says how.
 unsafe fn derive(
     secret: u64,
     kind: &[u16],
@@ -89,9 +89,9 @@ unsafe fn derive(
     const PREPEND: u32 = 1;
     const APPEND: u32 = 2;
     const KEY: u32 = 3;
-    // Lo que dice NIST SP 800-56A: el algoritmo, las dos partes y lo que quieran añadir.
+    // What NIST SP 800-56A says: the algorithm, the two parties and whatever they want to add.
     const DETAILS: core::ops::RangeInclusive<u32> = 8..=12;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Object::Agreed(secret) = (unsafe { object(secret)? }) else {
         return Err(Status::INVALID_HANDLE);
     };
@@ -117,7 +117,7 @@ unsafe fn derive(
         return Ok(keyed(named()?, key, &[part(PREPEND), secret, part(APPEND)]));
     }
     if same(kind, "TRUNCATE") {
-        // Tal cual, con el byte más bajo primero.
+        // As is, with the lowest byte first.
         return Ok(secret.iter().rev().copied().collect());
     }
     if same(kind, "SP800_56A_CONCAT") {
@@ -141,7 +141,7 @@ unsafe fn derive(
     Err(NOT_SUPPORTED)
 }
 
-/// Da lo que quepa: quien quiere menos bytes pide menos.
+/// Gives as much as fits: whoever wants fewer bytes asks for fewer.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptDeriveKey(
     secret: u64,
@@ -155,7 +155,7 @@ pub unsafe extern "system" fn BCryptDeriveKey(
     if kind.is_null() || size.is_null() {
         return INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     status(unsafe {
         let wanted = (!target.is_null()).then_some(room as usize);
         let derived = derive(secret, wide(kind), parameters.as_ref(), wanted, flags);
@@ -168,7 +168,7 @@ pub unsafe extern "system" fn BCryptDeriveKey(
     })
 }
 
-/// Como `CryptDeriveKey`: el resumen, o dos resúmenes de él si hace falta más.
+/// Like `CryptDeriveKey`: the hash, or two hashes of it if more is needed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptDeriveKeyCapi(
     source: u64,
@@ -178,7 +178,7 @@ pub unsafe extern "system" fn BCryptDeriveKeyCapi(
     _flags: u32,
 ) -> Status {
     const BLOCK: usize = 64;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let derive = || unsafe {
         let hash = hash(source)?;
         let kind = hash.kind;
@@ -205,7 +205,7 @@ pub unsafe extern "system" fn BCryptDeriveKeyCapi(
     status(derive())
 }
 
-// --- Qué hay ---
+// --- What there is ---
 
 /// `BCRYPT_ALGORITHM_IDENTIFIER`.
 #[repr(C)]
@@ -235,8 +235,8 @@ fn class_of(algorithm: Algorithm) -> u32 {
     }
 }
 
-/// Un bloque que se suelta con `BCryptFreeBuffer`: el principio, a cero, y detrás los textos.
-/// Devuelve también dónde queda cada texto.
+/// A block that is freed with `BCryptFreeBuffer`: the beginning, zeroed, and the texts after it.
+/// Also returns where each text ends up.
 unsafe fn block(start: usize, texts: &[&str]) -> Option<(*mut u8, Vec<*const u16>)> {
     let texts = texts.iter().map(|text| super::text(text));
     let texts: Vec<Vec<u8>> = texts.collect();
@@ -272,7 +272,7 @@ pub unsafe extern "system" fn BCryptEnumAlgorithms(
         .filter(|(_, algorithm)| is_wanted(*algorithm));
     let found: Vec<_> = found.collect();
     let names: Vec<&str> = found.iter().map(|(name, _)| *name).collect();
-    // SAFETY: el bloque empieza con sitio para todos.
+    // SAFETY: the block starts with space for all of them.
     unsafe {
         let Some((block, places)) = block(found.len() * size_of::<Identifier>(), &names) else {
             return Status::NO_MEMORY;
@@ -291,7 +291,7 @@ pub unsafe extern "system" fn BCryptEnumAlgorithms(
 
 const PROVIDER: &str = "Microsoft Primitive Provider";
 
-/// Quién hace un algoritmo: siempre el mismo.
+/// Who provides an algorithm: always the same one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptEnumProviders(
     name: *const u16,
@@ -302,7 +302,7 @@ pub unsafe extern "system" fn BCryptEnumProviders(
     if name.is_null() || count.is_null() || result.is_null() {
         return INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama; el bloque empieza con sitio para el puntero.
+    // SAFETY: the caller guarantees it; the block starts with space for the pointer.
     unsafe {
         let name = wide(name);
         if !ALGORITHMS.iter().any(|(known, _)| same(name, known)) {
@@ -317,19 +317,19 @@ pub unsafe extern "system" fn BCryptEnumProviders(
     Status::SUCCESS
 }
 
-/// Lo que se ha dado en un bloque, y con su tamaño (`CRYPT_PROVIDERS`: cuántos y cuáles).
+/// What has been given in a block, and with its size (`CRYPT_PROVIDERS`: how many and which).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptEnumRegisteredProviders(
     size: *mut u32,
     result: *mut *mut u8,
 ) -> Status {
-    /// Cuántos y un puntero a la lista, que va detrás.
+    /// How many and a pointer to the list, which goes after it.
     const START: usize = 24;
     if size.is_null() || result.is_null() {
         return INVALID_PARAMETER;
     }
     let needed = (START + (PROVIDER.len() + 1) * 2) as u32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = size.replace(needed);
         let is_given = !(*result).is_null();
@@ -353,7 +353,7 @@ pub unsafe extern "system" fn BCryptEnumRegisteredProviders(
     Status::SUCCESS
 }
 
-// --- La configuración ---
+// --- The configuration ---
 
 macro_rules! answers {
     ($($answer:expr => { $($name:ident)* })*) => { $($(
@@ -376,7 +376,7 @@ answers! {
         BCryptRegisterProvider BCryptUnregisterProvider BCryptRemoveContextFunction
         BCryptRemoveContextFunctionProvider BCryptSetContextFunctionProperty
     }
-    // Varios resúmenes a la vez: quien los usa pregunta antes si los hay.
+    // Several hashes at once: whoever uses them asks first whether they are available.
     NOT_SUPPORTED => {
         BCryptCreateMultiHash BCryptProcessMultiOperations BCryptRegisterConfigChangeNotify
         BCryptUnregisterConfigChangeNotify

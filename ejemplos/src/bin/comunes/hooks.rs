@@ -1,4 +1,4 @@
-//! Ganchos del propio hilo: en qué orden se llaman y qué pueden cambiar.
+//! Hooks of the thread itself: in what order they are called and what they can change.
 
 use crate::*;
 
@@ -29,9 +29,9 @@ const ANSWERED: i32 = 12;
 const FIRST: u32 = 0x8001;
 const LAST: u32 = 0x8010;
 
-/// Cuenta los mensajes de esta prueba. Los demás los manda el sistema cuando quiere.
+/// Counts the messages of this test. The others are sent by the system whenever it wants.
 unsafe fn told(name: &str, code: i32, wparam: u64, lparam: u64) {
-    // SAFETY: es lo que recibe un gancho de este tipo.
+    // SAFETY: it is what a hook of this type receives.
     let message = unsafe { &*(lparam as *const Message) };
     if (FIRST..=LAST).contains(&message.message) {
         println!(
@@ -42,16 +42,16 @@ unsafe fn told(name: &str, code: i32, wparam: u64, lparam: u64) {
 }
 
 unsafe extern "system" fn older(code: i32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: como arriba.
+    // SAFETY: as above.
     unsafe {
         told("el primero", code, wparam, lparam);
         CallNextHookEx(0, code, wparam, lparam)
     }
 }
 
-/// Suma cien a lo que lleva el mensaje antes de pasarlo.
+/// Adds one hundred to what the message carries before passing it on.
 unsafe extern "system" fn newer(code: i32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: como arriba.
+    // SAFETY: as above.
     unsafe {
         told("el segundo", code, wparam, lparam);
         let message = &mut *(lparam as *mut Message);
@@ -64,13 +64,13 @@ unsafe extern "system" fn newer(code: i32, wparam: u64, lparam: u64) -> u64 {
 
 unsafe extern "system" fn mouse(code: i32, wparam: u64, lparam: u64) -> u64 {
     println!("  ratón {code} {wparam:#x}");
-    // SAFETY: se pasa lo recibido.
+    // SAFETY: what was received is passed on.
     unsafe { CallNextHookEx(0, code, wparam, lparam) }
 }
 
-/// `CWPSTRUCT`: `lParam`, `wParam`, mensaje y ventana.
+/// `CWPSTRUCT`: `lParam`, `wParam`, message and window.
 unsafe extern "system" fn sent(code: i32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: es lo que recibe un gancho de este tipo.
+    // SAFETY: it is what a hook of this type receives.
     unsafe {
         let data = *(lparam as *const [u64; 4]);
         println!(
@@ -85,9 +85,9 @@ unsafe extern "system" fn sent(code: i32, wparam: u64, lparam: u64) -> u64 {
     }
 }
 
-/// `CWPRETSTRUCT`: la respuesta y, detrás, lo mismo.
+/// `CWPRETSTRUCT`: the reply and, after it, the same.
 unsafe extern "system" fn answered(code: i32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: como arriba.
+    // SAFETY: as above.
     unsafe {
         let data = *(lparam as *const [u64; 5]);
         println!("  contestado {code} {:#x} {}", data[3] as u32, data[0]);
@@ -97,7 +97,7 @@ unsafe extern "system" fn answered(code: i32, wparam: u64, lparam: u64) -> u64 {
 
 fn take(kind: u32, how: u32) {
     let mut message = Message::default();
-    // SAFETY: el mensaje vive durante la llamada.
+    // SAFETY: the message lives during the call.
     let found = unsafe { PeekMessageW(&mut message, 0, kind, kind, how) };
     println!(
         "  recogido {found} {:#x} {}",
@@ -107,7 +107,7 @@ fn take(kind: u32, how: u32) {
 
 pub fn compare() {
     let class = wide("Static");
-    // SAFETY: los ganchos son funciones de este programa, para su propio hilo.
+    // SAFETY: the hooks are functions of this program, for its own thread.
     unsafe {
         let window = CreateWindowExW(0, class.as_ptr(), null(), 0, 0, 0, 9, 9, 0, 0, 0, 0);
         let thread = GetCurrentThreadId();
@@ -130,7 +130,7 @@ pub fn compare() {
         take(FIRST, 1);
         println!("otra vez {}", UnhookWindowsHookEx(first));
         println!("error {}", error());
-        // Lo que manda un programa no pasa por el gancho del ratón.
+        // What a program sends does not go through the mouse hook.
         let hook = SetWindowsHookExW(MOUSE, Some(mouse), 0, thread);
         PostMessageW(window, 0x201, 1, 0);
         take(0x201, 1);

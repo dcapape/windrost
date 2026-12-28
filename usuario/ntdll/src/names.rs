@@ -1,5 +1,5 @@
-//! Los objetos con nombre que se abren sin crearlos, las direcciones de Internet escritas y
-//! otras funciones que solo cambian la forma de llamar a algo que ya está.
+//! Named objects that are opened without creating them, Internet addresses in written form and
+//! other functions that only change the way of calling something that already exists.
 
 use crate::syscalls::{NtCancelIoFileEx, NtOpenNamedObject, NtResetEvent};
 use alloc::format;
@@ -28,13 +28,13 @@ open! {
     NtOpenSection: object::SECTION;
 }
 
-/// Como `NtResetEvent`, sin decir cómo estaba.
+/// Like `NtResetEvent`, without saying what state it was in.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtClearEvent(event: u64) -> Status {
     unsafe { NtResetEvent(event, ptr::null_mut()) }
 }
 
-/// Lo que hay pendiente en un archivo. No haber nada no es un error.
+/// What is pending in a file. Having nothing is not an error.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtCancelIoFile(file: u64, io: *mut IoStatus) -> Status {
     match unsafe { NtCancelIoFileEx(file, ptr::null(), io) } {
@@ -48,7 +48,7 @@ pub unsafe extern "system" fn RtlFillMemory(target: *mut u8, size: usize, value:
     unsafe { target.write_bytes(value, size) };
 }
 
-/// Un `SID` con sus números como argumentos sueltos.
+/// A `SID` with its numbers as separate arguments.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlInitializeSidEx(
     sid: *mut u8,
@@ -70,7 +70,7 @@ pub unsafe extern "system" fn RtlInitializeSidEx(
     n14: u32,
     n15: u32,
 ) -> Status {
-    // Los que no se han pasado son restos de la pila, y no se copian.
+    // Those that have not been passed are leftovers on the stack, and are not copied.
     let numbers = [
         n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15,
     ];
@@ -88,11 +88,11 @@ pub unsafe extern "system" fn RtlInitializeSidEx(
     Status::SUCCESS
 }
 
-/// Los manifiestos no se guardan aquí, sino en `kernel32`.
+/// Manifests are not kept here, but in `kernel32`.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlReleaseActivationContext(_context: u64) {}
 
-/// Trazas para otro programa, que nadie recoge.
+/// Traces for another program, which nobody collects.
 #[unsafe(no_mangle)]
 pub extern "system" fn EtwTraceMessage() -> u32 {
     const INVALID_HANDLE: u32 = 6;
@@ -101,7 +101,7 @@ pub extern "system" fn EtwTraceMessage() -> u32 {
 
 // --- Direcciones ---
 
-/// `[dirección%ámbito]:puerto`, con lo que haga falta.
+/// `[dirección%ámbito]:puerto`, with whatever is needed.
 fn show_ipv6(address: Ipv6Addr, scope: u32, port: u16) -> String {
     let scope = match scope {
         0 => String::new(),
@@ -120,7 +120,7 @@ fn show_ipv4(address: Ipv4Addr, port: u16) -> String {
     }
 }
 
-/// Copia un texto con su nulo. El tamaño entra y sale por `size`, y lo cuenta.
+/// Copies a text with its null. The size goes in and out through `size`, and includes it.
 unsafe fn give<T: From<u8>>(text: &str, target: *mut T, size: *mut u32) -> Status {
     if size.is_null() {
         return Status::INVALID_PARAMETER;
@@ -135,7 +135,7 @@ unsafe fn give<T: From<u8>>(text: &str, target: *mut T, size: *mut u32) -> Statu
     Status::SUCCESS
 }
 
-/// Lo copia sin mirar el sitio. Devuelve dónde ha quedado el nulo.
+/// Copies it without checking the space. Returns where the null ended up.
 pub unsafe fn put<T: From<u8>>(text: &str, target: *mut T) -> *mut T {
     for (at, byte) in text.bytes().chain([0]).enumerate() {
         unsafe { target.add(at).write(byte.into()) };
@@ -150,7 +150,7 @@ macro_rules! addresses {
             unsafe { put(&show_ipv4(Ipv4Addr::from(*address), 0), target) }
         }
 
-        /// El puerto va en el orden de la red.
+        /// The port is in network order.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $ipv4_port(
             address: *const [u8; 4],
@@ -188,7 +188,7 @@ addresses! {
         RtlIpv6AddressToStringExW;
 }
 
-// --- Manifiestos: no hay más contexto que el del propio programa ---
+// --- Manifests: there is no context other than that of the program itself ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlActivateActivationContextUnsafeFast(frame: u64, _context: u64) -> u64 {
@@ -200,7 +200,7 @@ pub extern "system" fn RtlDeactivateActivationContextUnsafeFast(frame: u64) -> u
     frame
 }
 
-/// Qué contexto hay puesto, y sus opciones: el de serie.
+/// Which context is set, and its options: the default one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlQueryInformationActiveActivationContext(
     class: u32,
@@ -213,7 +213,7 @@ pub unsafe extern "system" fn RtlQueryInformationActiveActivationContext(
     if class != BASIC {
         return Status::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !returned.is_null() {
             *returned = NEEDED;

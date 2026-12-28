@@ -1,4 +1,4 @@
-//! Lo que hay en una carpeta (`IEnumIDList`), elemento a elemento.
+//! What is in a folder (`IEnumIDList`), item by item.
 
 use crate::items::{COMPUTER, Found, Place, element, give, look};
 use crate::object::{Object, Table, interface, query};
@@ -11,7 +11,7 @@ use core::ptr;
 
 const ENUMERATOR: u128 = interface(0x214F2);
 
-/// Qué se pide (`SHCONTF_*`).
+/// What is requested (`SHCONTF_*`).
 const FOLDERS: u32 = 0x20;
 const FILES: u32 = 0x40;
 const HIDDEN: u32 = 0x80;
@@ -64,7 +64,7 @@ fn in_folder(path: &[u16], wanted: u32) -> Result<Vec<Vec<u8>>, i32> {
 }
 
 fn drives() -> Vec<Vec<u8>> {
-    // SAFETY: solo devuelve un número.
+    // SAFETY: it only returns a number.
     let present = unsafe { GetLogicalDrives() };
     let letters = (0..26u16).filter(|at| present >> at & 1 != 0);
     letters
@@ -72,7 +72,7 @@ fn drives() -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Los elementos que hay en un sitio, lo que se haya pedido.
+/// The items in a place, of the requested kinds.
 pub fn elements(place: &Place, wanted: u32) -> Result<Vec<Vec<u8>>, i32> {
     Ok(match place {
         Place::Path(path) => in_folder(path, wanted)?,
@@ -97,12 +97,12 @@ pub fn elements(place: &Place, wanted: u32) -> Result<Vec<Vec<u8>>, i32> {
     })
 }
 
-/// Lo mismo, como objeto.
+/// The same, as an object.
 pub fn of(place: &Place, wanted: u32) -> Result<u64, i32> {
     Ok(listed(elements(place, wanted)?))
 }
 
-/// Unos elementos ya sabidos, como objeto.
+/// Some items already known, as an object.
 pub fn listed(elements: Vec<Vec<u8>>) -> u64 {
     let at = Lock::new(0);
     This::create(&TABLE, List { elements, at })

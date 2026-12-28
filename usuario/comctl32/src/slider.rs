@@ -1,4 +1,4 @@
-//! Deslizador: un botón que se mueve por una raya.
+//! Slider: a thumb that moves along a line.
 
 use crate::base::{
     Control, client, dispatch, has_focus, is_enabled, nm, notify, parent_of, redraw, send, shared,
@@ -8,16 +8,16 @@ use crate::draw::{fill, focus, frame, paint, parent_back, theme};
 use crate::native::*;
 use alloc::vec::Vec;
 
-/// Medidas del botón: a lo largo y a lo ancho de la raya.
+/// Measurements of the thumb: along and across the line.
 const THUMB: i32 = 11;
 const THUMB_DEPTH: i32 = 19;
-/// De la raya a los bordes.
+/// From the line to the edges.
 const MARGIN: i32 = 8;
 
 mod style {
     pub const AUTO_TICKS: u32 = 0x1;
     pub const VERTICAL: u32 = 0x2;
-    /// Marcas arriba o a la izquierda.
+    /// Marks at the top or on the left.
     pub const TOP: u32 = 0x4;
     pub const BOTH: u32 = 0x8;
     pub const NO_TICKS: u32 = 0x10;
@@ -57,7 +57,7 @@ mod tbm {
     pub const BUDDY: u32 = 0x421;
 }
 
-/// Qué ha pasado, en el aviso de desplazamiento.
+/// What has happened, in the scroll notification.
 mod what {
     pub const LINE_UP: i32 = 0;
     pub const LINE_DOWN: i32 = 1;
@@ -76,15 +76,15 @@ struct Slider {
     position: i32,
     page: Option<i32>,
     line: i32,
-    /// De cuánto en cuánto se ponen solas las marcas.
+    /// The interval at which marks are placed automatically.
     frequency: i32,
     ticks: Vec<i32>,
     selection: (i32, i32),
     thumb_length: i32,
     buddies: [u64; 2],
-    /// Distancia del ratón al centro del botón al arrastrarlo.
+    /// Distance from the mouse to the center of the thumb when dragging it.
     dragging: Option<i32>,
-    /// Hacia dónde se salta mientras se pulsa en la raya.
+    /// Which way it jumps while the line is being pressed.
     paging: Option<bool>,
     is_hot: bool,
 }
@@ -103,7 +103,7 @@ impl Slider {
             .unwrap_or(((self.maximum - self.minimum) / 5).max(1))
     }
 
-    /// Dónde empieza el botón, a lo ancho de la raya.
+    /// Where the thumb starts, across the line.
     fn depth(style: u32) -> i32 {
         match style & (style::TOP | style::BOTH) {
             0 => 2,
@@ -111,7 +111,7 @@ impl Slider {
         }
     }
 
-    /// Centro del botón para una posición, a lo largo.
+    /// Center of the thumb for a position, along the line.
     fn place_of(&self, position: i32, length: i32) -> i32 {
         let room = (length - 2 * MARGIN - THUMB).max(0) as i64;
         let range = (self.maximum as i64 - self.minimum as i64).max(1);
@@ -141,7 +141,7 @@ impl Slider {
         }
     }
 
-    /// La raya, siempre como si fuera horizontal: así la da Windows.
+    /// The line, always as if it were horizontal: that is how Windows gives it.
     fn channel(&self, area: &Rect, style: u32) -> Rect {
         let length = match style & style::VERTICAL {
             0 => area.width(),
@@ -155,7 +155,7 @@ impl Slider {
         style & style::AUTO_TICKS != 0 && self.frequency > 0
     }
 
-    /// Cuántas marcas hay en medio. Con las automáticas pueden ser muchísimas.
+    /// How many marks there are in between. With the automatic ones there can be a great many.
     fn tick_count(&self, style: u32) -> usize {
         if !self.has_auto_ticks(style) {
             return self.ticks.len();
@@ -172,8 +172,8 @@ impl Slider {
         is_there.then(|| (self.minimum as i64 + (at as i64 + 1) * self.frequency as i64) as i32)
     }
 
-    /// Lo que se contesta de una marca. De las automáticas, Windows dice dónde estarían si
-    /// fueran de una en una.
+    /// What is answered about a mark. For the automatic ones, Windows says where they would be if
+    /// they went one by one.
     fn told_tick(&self, style: u32, at: usize) -> Option<i32> {
         let real = self.tick(style, at)?;
         match self.has_auto_ticks(style) {
@@ -183,7 +183,7 @@ impl Slider {
     }
 }
 
-/// Avisa a la ventana que lo contiene.
+/// Notifies the window that contains it.
 fn tell(window: u64, what: i32, position: i32) {
     let message = match style_of(window) & style::VERTICAL {
         0 => wm::HORIZONTAL_SCROLL,
@@ -208,7 +208,7 @@ fn go(window: u64, position: i32, what: i32) {
     tell(window, what, told);
 }
 
-/// Coloca los textos de los extremos.
+/// Places the texts at the ends.
 fn place_buddies(window: u64) {
     let Some(slider) = state::<Slider>(window) else {
         return;
@@ -263,7 +263,7 @@ impl Control for Slider {
         let style = style_of(window);
         let area = client(window);
         let is_vertical = style & style::VERTICAL != 0;
-        // Lo que cuenta de un punto es lo que está a lo largo.
+        // What counts of a point is its position along the line.
         let (along, length) = match is_vertical {
             true => (high(l), area.height()),
             false => (low(l), area.width()),
@@ -343,7 +343,7 @@ impl Control for Slider {
                     tbm::THUMB_RECT => slider.thumb(&area, style),
                     _ => slider.channel(&area, style),
                 };
-                // SAFETY: es un `RECT`, por lo que dice el mensaje.
+                // SAFETY: it is a `RECT`, according to the message.
                 unsafe { *(l as *mut Rect) = found };
                 return 0;
             }
@@ -467,7 +467,7 @@ impl Control for Slider {
     }
 }
 
-/// Salta hacia donde está el ratón, sin pasarse.
+/// Jumps towards where the mouse is, without going past it.
 fn turn_page(window: u64) {
     let Some(slider) = state::<Slider>(window) else {
         return;
@@ -506,7 +506,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     parent_back(window, context, area);
     let style = style_of(window);
     let is_vertical = style & style::VERTICAL != 0;
-    // Gira lo que se dibuja si va de arriba abajo.
+    // Rotates what is drawn if it goes from top to bottom.
     let turned = |area: Rect| match is_vertical {
         true => Rect::new(area.top, area.left, area.bottom, area.right),
         false => area,
@@ -528,7 +528,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     if style & style::NO_TICKS == 0 {
         let depth = Slider::depth(style);
         let ends = [(slider.minimum, 4), (slider.maximum, 4)];
-        // Si hay más de una por píxel, no hace falta dibujarlas todas.
+        // If there is more than one per pixel, there is no need to draw them all.
         let count = slider.tick_count(style);
         let step = (count / length.max(1) as usize).max(1);
         let inner = (0..count).step_by(step);

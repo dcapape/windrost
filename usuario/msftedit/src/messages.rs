@@ -1,4 +1,4 @@
-//! Los mensajes que atiende el control.
+//! The messages the control handles.
 
 use crate::base::*;
 use crate::clipboard::{self, with_feeds};
@@ -18,7 +18,7 @@ use crate::words;
 use crate::{object, ole};
 use alloc::vec::Vec;
 
-/// Los que no están en `native.rs`.
+/// Those that are not in `native.rs`.
 mod more {
     pub const SET_REDRAW: u32 = 0x000B;
     pub const GET_TEXT: u32 = 0x000D;
@@ -35,7 +35,7 @@ mod more {
     pub const MOUSE_WHEEL_SIDE: u32 = 0x020E;
 }
 
-/// Los de los cuadros de texto, y los que añade este.
+/// Those of text boxes, and those this one adds.
 mod em {
     pub const GET_SEL: u32 = 0xB0;
     pub const SET_SEL: u32 = 0xB1;
@@ -139,14 +139,15 @@ impl Control for Rich {
             return answer;
         }
         let (message, wparam, lparam) = given;
-        // SAFETY: los datos son los que manda el programa con cada mensaje.
+        // SAFETY: the data are those the program sends with each message.
         let result = unsafe {
             match filter(window, message, wparam, lparam) {
                 true => 0,
                 false => handle(window, message, wparam, lparam),
             }
         };
-        // Mientras se mide el marco no se puede cambiar: al crearla llega antes que nada.
+        // While the frame is being measured it cannot be changed: on creation this arrives before
+        // anything else.
         if message != more::NC_CALC_SIZE {
             settle(window);
         }
@@ -154,7 +155,7 @@ impl Control for Rich {
     }
 }
 
-/// `EN_MSGFILTER`: el programa puede quedarse con las teclas y el ratón.
+/// `EN_MSGFILTER`: the program can keep the keys and the mouse for itself.
 fn filter(window: u64, message: u32, wparam: u64, lparam: u64) -> bool {
     const LAST_KEY: u32 = 0x109;
     let event = match message {
@@ -164,7 +165,7 @@ fn filter(window: u64, message: u32, wparam: u64, lparam: u64) -> bool {
         _ => return false,
     };
     let wants = rich(window).is_some_and(|rich| rich.events & event != 0);
-    // Los de desplazar tienen su propio aviso.
+    // The scrolling ones have their own notification.
     wants
         && event != event::SCROLL
         && notify_about(window, en::FILTER, (message, wparam, lparam), (0, 0))
@@ -174,13 +175,13 @@ unsafe fn text_at(address: u64) -> Vec<u16> {
     unsafe { read_text(address, false) }
 }
 
-/// Copia un texto, con su nulo si cabe. Devuelve cuántas letras.
+/// Copies a text, with its null if it fits. Returns how many characters.
 unsafe fn give(text: &[u16], target: u64, room: usize) -> u64 {
     if target == 0 || room == 0 {
         return 0;
     }
     let mut count = text.len().min(room - 1);
-    // Un salto no se parte.
+    // A break is not split.
     if count > 0 && count < text.len() && text[count - 1] == END && text[count] == 0x0A {
         count -= 1;
     }
@@ -234,7 +235,7 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
                 let all = if is_multiline { ALL } else { 0 };
                 return ARROWS | TAB | SELECTS | CHARS | all;
             }
-            // Ratón.
+            // Mouse.
             wm::LEFT_DOWN | wm::LEFT_DOUBLE => {
                 if !input::notify_link(window, whole, x, y) {
                     input::mouse_down(window, x, y, message == wm::LEFT_DOUBLE);
@@ -395,9 +396,9 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     }
 }
 
-/// Los de los cuadros de texto.
+/// Those of text boxes.
 unsafe fn edit(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
-    // Los que pueden llamar al programa no tienen prestado el estado.
+    // Those that can call the program do not have the state borrowed.
     unsafe {
         match message {
             em::REPLACE_SEL => {
@@ -452,7 +453,7 @@ fn scroll_bar(window: u64, is_vertical: bool, wparam: u64) {
         mask: TRACKED,
         ..ScrollInfo::default()
     };
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     match host(window) {
         Some(_) => info.tracked = high(wparam) & 0xFFFF,
         None => _ = unsafe { GetScrollInfo(window, is_vertical as i32, &mut info) },
@@ -485,12 +486,12 @@ fn scroll_bar(window: u64, is_vertical: bool, wparam: u64) {
     }
 }
 
-/// `WM_SETFONT`: vale para todo el texto.
+/// `WM_SETFONT`: applies to the whole text.
 fn set_font(window: u64, font: u64) {
     const ITALIC: usize = 20;
     const WEIGHT: usize = 16;
     let mut data = [0u8; size_of::<LogFont>()];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let size = unsafe {
         let font = crate::draw::font_or_default(font);
         GetObjectW(font, data.len() as i32, data.as_mut_ptr())
@@ -543,7 +544,7 @@ unsafe fn set_letters(window: u64, scope: u64, lparam: u64) -> u64 {
         return 1;
     }
     if scope & SELECTION == 0 {
-        // También cambia lo que estaba con el formato normal.
+        // What had the default format also changes.
         let old = rich.normal;
         asked.apply(&mut rich.normal);
         let new = rich.normal;
@@ -567,7 +568,7 @@ unsafe fn set_letters(window: u64, scope: u64, lparam: u64) -> u64 {
     if from == to && scope & WORD != 0 {
         let text = rich.document.text();
         let (start, end) = words::around(text, from.min(rich.document.length()));
-        // Solo si se está dentro de ella.
+        // Only if the position is inside it.
         if start < from && words::classify(text[start]) == words::class::LETTER {
             (from, to) = (start, end);
         }
@@ -580,7 +581,7 @@ unsafe fn set_letters(window: u64, scope: u64, lparam: u64) -> u64 {
     } else {
         rich.format_letters(from, to, |letter| asked.apply(letter));
     }
-    // Lo elegido es lo mismo, pero ya no es igual.
+    // The selection is the same, but it no longer looks the same.
     rich.todo.selection = true;
     1
 }
@@ -613,7 +614,7 @@ struct TextAsked {
 const UNICODE: u32 = 1200;
 
 impl Rich {
-    /// Pone un texto que puede ser RTF.
+    /// Sets a text that may be RTF.
     fn put_any(&mut self, text: &[u16], is_chosen: bool, keep: bool) {
         let head = text.iter().take(16).map(|&unit| unit as u8);
         if rtf::is_rtf(&head.collect::<Vec<u8>>()) {
@@ -627,14 +628,14 @@ impl Rich {
         }
     }
 
-    /// Desplaza como pide una barra.
+    /// Scrolls as a scroll bar asks.
     fn scroll_by(&mut self, code: u64, tracked: i32) {
         let (x, y) = (self.scroll.x, self.scroll.y);
         let line = self.layout.line_at(y);
         let lines = &self.layout.lines;
         match code {
             0 => {
-                // Hasta el principio de esta, o de la anterior.
+                // To the start of this one, or of the previous one.
                 let is_cut = lines[line].top < y;
                 let top = lines[line.saturating_sub(!is_cut as usize)].top;
                 let height = lines[line].height;
@@ -650,11 +651,11 @@ impl Rich {
         }
     }
 
-    /// Elige con las posiciones de `EM_SETSEL`. Devuelve dónde acaba.
+    /// Selects with the positions of `EM_SETSEL`. Returns where it ends.
     fn choose(&mut self, first: i32, last: i32) -> u64 {
         let length = self.document.length();
         let (first, last) = match first {
-            // Se queda en el cursor.
+            // It stays at the caret.
             -1 => (self.caret as i64, self.caret as i64),
             _ => {
                 let place = |at: i32| if at < 0 { i64::MAX } else { at as i64 };
@@ -667,7 +668,7 @@ impl Rich {
             false if to > length as i64 => (from as usize, length + 1),
             false => (from as usize, to as usize),
         };
-        // Al revés, el cursor se queda delante.
+        // In reverse, the caret stays in front.
         match first > last {
             true => self.select(to, from),
             false => self.select(from, to),
@@ -676,7 +677,7 @@ impl Rich {
         to as u64
     }
 
-    /// La línea de un número que puede ser -1.
+    /// The line of a number that may be -1.
     fn line_number(&self, wparam: u64) -> usize {
         match wparam as i32 {
             -1 => self.layout.line_of(self.caret, self.at_end),
@@ -697,7 +698,7 @@ impl Rich {
         let length = self.document.length();
         unsafe {
             match message {
-                // Selección.
+                // Selection.
                 em::GET_SEL => {
                     let (from, to) = self.range();
                     for (target, value) in [(wparam, from), (lparam, to)] {
@@ -731,7 +732,7 @@ impl Rich {
                     give(text, lparam, usize::MAX)
                 }
 
-                // Líneas y sitios.
+                // Lines and positions.
                 em::LINE_COUNT => self.layout.lines.len() as u64,
                 em::LINE_INDEX => {
                     let line = self.line_number(wparam);
@@ -746,7 +747,7 @@ impl Rich {
                         (line.start, line.end - has_end as usize)
                     };
                     if wparam as i32 == -1 {
-                        // Lo que no está elegido de las líneas de la selección.
+                        // What is not selected of the lines of the selection.
                         let (from, to) = self.range();
                         let first = visible(self.layout.line_of(from, false));
                         let last = visible(self.layout.line_of(to, false));
@@ -786,7 +787,7 @@ impl Rich {
                 }
                 em::FIRST_LINE => self.layout.line_at(self.scroll.y) as u64,
                 em::POS_FROM_CHAR => {
-                    // El punto va delante, menos en la forma antigua, que lo devuelve.
+                    // The point goes first, except in the old form, which returns it.
                     let is_new = wparam > 0xFFFF_FFFF || lparam < wparam;
                     let at = if is_new { lparam } else { wparam };
                     let at = (at as u32 as usize).min(length);
@@ -831,7 +832,7 @@ impl Rich {
                 }
                 em::LINE_SCROLL => {
                     let first = self.layout.line_at(self.scroll.y);
-                    // Una cortada por arriba ya no cuenta.
+                    // One cut off at the top no longer counts.
                     let is_cut = self.layout.lines[first].top < self.scroll.y;
                     let line = first as i64 + is_cut as i64 + lparam as i32 as i64;
                     let line = line.clamp(0, self.layout.lines.len() as i64 - 1) as usize;
@@ -902,7 +903,7 @@ impl Rich {
                         0 => text.len(),
                         _ => with_feeds(text).len(),
                     };
-                    // Sin decir en qué, son letras.
+                    // Without saying in what, they are characters.
                     if flags == 0 || flags & LETTERS != 0 {
                         return count as u64;
                     }
@@ -1013,7 +1014,7 @@ impl Rich {
                             letter = other;
                         }
                         if letter.has(effect::FIXED_LINK) {
-                            // La orden del enlace no se ve, pero no se dice.
+                            // The link command is not visible, but that is not reported.
                             letter.set(effect::HIDDEN, false);
                         }
                     }
@@ -1071,7 +1072,7 @@ impl Rich {
                     is_good as u64
                 }
 
-                // Cómo se porta.
+                // How it behaves.
                 em::GET_EVENT_MASK => self.events as u64,
                 em::SET_EVENT_MASK => core::mem::replace(&mut self.events, lparam as u32) as u64,
                 em::GET_OPTIONS => self.options as u64,
@@ -1110,7 +1111,7 @@ impl Rich {
                     0
                 }
                 em::GET_TEXT_MODE => {
-                    // Con varios pasos que deshacer, y con todas las letras.
+                    // With several undo steps, and with all characters.
                     const USUAL: u64 = 0x28;
                     USUAL | if self.is_plain { 1 } else { 2 }
                 }
@@ -1120,7 +1121,7 @@ impl Rich {
                 }
                 em::GET_AUTO_URL_DETECT => self.finds_links as u64,
                 em::SET_TARGET_DEVICE => {
-                    // Solo cuenta si se ajusta: lo demás es para imprimir.
+                    // All that counts is whether it wraps: the rest is for printing.
                     self.wraps = self.is_multiline && lparam == 0;
                     self.arrange();
                     1
@@ -1143,7 +1144,7 @@ impl Rich {
                     1
                 }
 
-                // Márgenes.
+                // Margins.
                 em::GET_RECT => {
                     *(lparam as *mut Rect) = self.area();
                     0
@@ -1176,7 +1177,7 @@ impl Rich {
                     0
                 }
 
-                // Impresora y objetos.
+                // Printer and objects.
                 em::FORMAT_RANGE => {
                     if lparam == 0 {
                         self.printing = None;
@@ -1260,7 +1261,7 @@ impl Rich {
             return 0;
         }
         let mut count = bytes.len().min(room - 1);
-        // Una letra no se parte.
+        // A character is not split.
         let is_middle =
             |at: usize| page == pages::UTF8 && bytes.get(at).is_some_and(|b| b >> 6 == 2);
         while count > 0 && is_middle(count) {
@@ -1275,7 +1276,7 @@ impl Rich {
     }
 }
 
-/// `EM_SETFONTSIZE`: suma unos puntos y pasa al tamaño de los corrientes que sigue.
+/// `EM_SETFONTSIZE`: adds some points and moves to the next of the common sizes.
 fn resized(height: i32, change: i32) -> i32 {
     const POINT: i32 = 20;
     const MOST: i32 = 1638;
@@ -1284,11 +1285,11 @@ fn resized(height: i32, change: i32) -> i32 {
     let is_up = change > 0;
     let size = match size {
         ..=12 => size,
-        // Los pares.
+        // The even ones.
         13..=28 => size + if is_up { size % 2 } else { -(size % 2) },
         29..=80 if is_up => BIG.into_iter().find(|&big| big >= size).unwrap_or(size),
         29..=80 => BIG.into_iter().rfind(|&big| big <= size).unwrap_or(size),
-        // Y las decenas.
+        // And the tens.
         _ if is_up => (size + 9) / 10 * 10,
         _ => size / 10 * 10,
     };

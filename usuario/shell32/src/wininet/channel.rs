@@ -1,4 +1,4 @@
-//! La conexión con el servidor: un socket y, si es HTTPS, el cifrado de `secur32.dll`.
+//! The connection to the server: a socket and, if it is HTTPS, the encryption from `secur32.dll`.
 
 use super::{Result, error};
 use crate::text::wide;
@@ -44,7 +44,7 @@ pub struct Address {
     next: u64,
 }
 
-/// `CredHandle` y `CtxtHandle`.
+/// `CredHandle` and `CtxtHandle`.
 #[repr(C)]
 #[derive(Default)]
 pub struct Handle([u64; 2]);
@@ -102,14 +102,14 @@ struct Socket(u64);
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        // SAFETY: es suyo.
+        // SAFETY: it is its own.
         unsafe { closesocket(self.0) };
     }
 }
 
 fn network_error() -> u32 {
     const TIMED_OUT: i32 = 10060;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     match unsafe { WSAGetLastError() } {
         TIMED_OUT => error::TIMEOUT,
         _ => error::CONNECTION_ABORTED,
@@ -124,7 +124,7 @@ impl Socket {
         const OPTIONS: i32 = 0xFFFF;
         const SEND_TIMEOUT: i32 = 0x1005;
         const RECEIVE_TIMEOUT: i32 = 0x1006;
-        // Las direcciones de la versión 6 van entre corchetes solo en los textos.
+        // Version 6 addresses go in brackets only in texts.
         let host = host.trim_start_matches('[').trim_end_matches(']');
         let name: Vec<u16> = host.encode_utf16().chain([0]).collect();
         let service: Vec<u16> = alloc::format!("{port}\0").encode_utf16().collect();
@@ -133,7 +133,7 @@ impl Socket {
             protocol: TCP,
             ..Address::default()
         };
-        // SAFETY: los textos acaban en nulo, y la lista se suelta al acabar.
+        // SAFETY: the texts end in a null, and the list is freed when finished.
         unsafe {
             let mut data = [0u8; 512];
             WSAStartup(VERSION, data.as_mut_ptr());
@@ -167,7 +167,7 @@ impl Socket {
     fn send(&self, mut data: &[u8]) -> Result {
         while !data.is_empty() {
             let size = data.len().min(1 << 20) as i32;
-            // SAFETY: se dice cuánto mide.
+            // SAFETY: it is told how much it measures.
             match unsafe { send(self.0, data.as_ptr(), size, 0) } {
                 ..=0 => return Err(network_error()),
                 sent => data = &data[sent as usize..],
@@ -176,12 +176,12 @@ impl Socket {
         Ok(())
     }
 
-    /// Añade lo que llegue. `false` si no va a llegar más.
+    /// Appends whatever arrives. `false` if nothing more is going to arrive.
     fn receive(&self, target: &mut Vec<u8>) -> Result<bool> {
         const PIECE: usize = 16 * 1024;
         let start = target.len();
         target.resize(start + PIECE, 0);
-        // SAFETY: se dice cuánto cabe.
+        // SAFETY: the available room is stated.
         let count = unsafe { recv(self.0, target[start..].as_mut_ptr(), PIECE as i32, 0) };
         target.truncate(start + count.max(0) as usize);
         match count {
@@ -194,13 +194,13 @@ impl Socket {
 struct Secure {
     credential: Handle,
     context: Handle,
-    /// Lo que ha llegado sin descifrar.
+    /// What has arrived, still encrypted.
     incoming: Vec<u8>,
 }
 
 impl Drop for Secure {
     fn drop(&mut self) {
-        // SAFETY: son suyos. Los que no llegaron a abrirse se rechazan sin más.
+        // SAFETY: they are its own. Those that never got opened are simply rejected.
         unsafe {
             DeleteSecurityContext(&mut self.context);
             FreeCredentialsHandle(&mut self.credential);
@@ -213,7 +213,7 @@ pub struct Channel {
     secure: Option<Secure>,
 }
 
-/// El fallo del certificado como lo dice esta DLL.
+/// The certificate error the way this DLL reports it.
 fn certificate_error(status: u32) -> u32 {
     match status {
         0x800B_0101 => error::CERTIFICATE_DATE,
@@ -223,7 +223,7 @@ fn certificate_error(status: u32) -> u32 {
 }
 
 impl Channel {
-    /// `ignored` son los fallos del certificado que se perdonan.
+    /// `ignored` are the certificate errors that are forgiven.
     pub fn open(
         host: &str,
         port: u16,
@@ -244,7 +244,7 @@ impl Channel {
     fn present(&mut self, host: &str, ignored: u32) -> Result {
         const OUTGOING: u32 = 2;
         const VERSION: u32 = 4;
-        /// El certificado se mira aquí, que sabe lo que se perdona.
+        /// The certificate is checked here, where it is known what is forgiven.
         const MANUAL: u32 = 8;
         const ALLOCATE: u32 = 0x100;
         const STREAM: u32 = 0x8000;
@@ -262,7 +262,7 @@ impl Channel {
             incoming: Vec::new(),
         };
         let mut expires = 0;
-        // SAFETY: todo dura hasta el final de cada llamada.
+        // SAFETY: everything lasts until the end of each call.
         unsafe {
             let status = AcquireCredentialsHandleW(
                 ptr::null(),
@@ -383,7 +383,7 @@ impl Channel {
                 part(EMPTY, 0, 0),
             ];
             let mut buffers = Buffers::new(&mut parts);
-            // SAFETY: los tres huecos están dentro de `message`.
+            // SAFETY: the three slots are inside `message`.
             if unsafe { EncryptMessage(&secure.context, 0, &mut buffers, 0) } != 0 {
                 return Err(error::SECURITY_CHANNEL);
             }
@@ -393,7 +393,7 @@ impl Channel {
         Ok(())
     }
 
-    /// Añade lo que llegue. `false` si no va a llegar más.
+    /// Appends whatever arrives. `false` if nothing more is going to arrive.
     pub fn receive(&mut self, target: &mut Vec<u8>) -> Result<bool> {
         let Some(secure) = &mut self.secure else {
             return self.socket.receive(target);
@@ -411,7 +411,7 @@ impl Channel {
             };
             let mut parts = [whole, none, none, none];
             let mut buffers = Buffers::new(&mut parts);
-            // SAFETY: se descifra en su sitio.
+            // SAFETY: it is decrypted in place.
             let status =
                 unsafe { DecryptMessage(&secure.context, &mut buffers, 0, ptr::null_mut()) };
             match status {
@@ -419,7 +419,7 @@ impl Channel {
                 CONTEXT_EXPIRED => return Ok(false),
                 INCOMPLETE_MESSAGE => {
                     if !self.socket.receive(&mut secure.incoming)? {
-                        // Se ha cortado sin despedirse: lo sabe quien mira el tamaño.
+                        // It was cut off without saying goodbye: whoever checks the size knows.
                         return Ok(false);
                     }
                     continue;
@@ -430,7 +430,7 @@ impl Channel {
             let mut left = 0;
             for part in &parts {
                 match part.kind {
-                    // SAFETY: está dentro de `incoming`.
+                    // SAFETY: it is inside `incoming`.
                     DATA => target.extend_from_slice(unsafe {
                         core::slice::from_raw_parts(part.data, part.size as usize)
                     }),
@@ -453,12 +453,12 @@ crate::lazy::lazy! { c"crypt32.dll":
     fn CertVerifyCertificateChainPolicy(policy: usize, chain: u64, parameters: *const [u64; 2], status: *mut [u32; 6]) -> i32;
 }
 
-/// Cero si el certificado del servidor vale, quitando lo que se perdona.
+/// Zero if the server's certificate is valid, leaving aside what is forgiven.
 fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
     const REMOTE_CERTIFICATE: u32 = 0x53;
     const TLS_POLICY: usize = 4;
     const NOT_TRUSTED: u32 = 0x800B_010A;
-    /// `CERT_CONTEXT`, hasta el almacén en el que está.
+    /// `CERT_CONTEXT`, up to the store it is in.
     const STORE: usize = 32;
     /// `HTTPSPolicyCallbackData`.
     #[repr(C)]
@@ -475,11 +475,11 @@ fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
         ignored,
         name: name.as_ptr(),
     };
-    // Las estructuras llevan su tamaño delante; lo demás se queda en cero.
+    // The structures start with their size; the rest stays at zero.
     let wanted = [32u64, 0, 0, 0];
     let parameters = [16u64, &raw const tls as u64];
     let mut status = [24u32, NOT_TRUSTED, 0, 0, 0, 0];
-    // SAFETY: todo dura hasta el final, y se suelta lo que se ha pedido.
+    // SAFETY: everything lasts until the end, and what has been requested is freed.
     unsafe {
         let (mut certificate, mut chain) = (0u64, 0u64);
         let target = (&raw mut certificate).cast();
@@ -496,7 +496,7 @@ fn certificate_problem(context: &Handle, name: &[u16], ignored: u32) -> u32 {
     status[1]
 }
 
-/// El servidor como se escribe en la cabecera `Host`.
+/// The server as written in the `Host` header.
 pub fn host_header(host: &str, port: u16, secure: bool) -> String {
     let usual = if secure { 443 } else { 80 };
     match port == usual {

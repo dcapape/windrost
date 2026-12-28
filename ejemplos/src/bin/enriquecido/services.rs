@@ -1,5 +1,5 @@
-//! El control sin ventana (`CreateTextServices`): la prueba hace de anfitrión. Con
-//! `ENRIQUECIDO_DETALLE`, escribe también todo lo que se le pide a ella.
+//! The windowless control (`CreateTextServices`): the test acts as the host. With
+//! `ENRIQUECIDO_DETALLE`, it also writes everything that is asked of it.
 
 use crate::control::*;
 use std::cell::{Cell, RefCell};
@@ -7,7 +7,7 @@ use std::ptr::{self, null, null_mut};
 
 type Object = unsafe extern "system" fn(u64, &[u8; 16], *mut u64) -> i32;
 
-/// Una función de un objeto, por su lugar en la tabla.
+/// A function of an object, by its place in the table.
 unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     unsafe {
         let table = *(object as *const *const u64);
@@ -41,7 +41,7 @@ unsafe extern "system" {
     fn GetProcAddress(module: u64, name: *const u8) -> u64;
 }
 
-/// `CHARFORMATW`, que es la mitad de la que usa `EM_SETCHARFORMAT`.
+/// `CHARFORMATW`, which is half of the one used by `EM_SETCHARFORMAT`.
 #[repr(C)]
 struct Letter {
     size: u32,
@@ -82,7 +82,7 @@ struct Host {
     bars: Cell<u32>,
     is_clear: Cell<i32>,
     area: Cell<Rect>,
-    /// Lo que se le ha pedido desde la última vez.
+    /// What has been asked of it since the last time.
     calls: RefCell<Vec<String>>,
 }
 
@@ -215,7 +215,7 @@ unsafe extern "system" fn client(this: u64, area: *mut Rect) -> i32 {
     OK
 }
 unsafe extern "system" fn inset(_: u64, area: *mut Rect) -> i32 {
-    // Dos puntos de pantalla, en centésimas de milímetro.
+    // Two screen points, in hundredths of a millimetre.
     let inset = Rect {
         left: 53,
         top: 53,
@@ -280,7 +280,7 @@ unsafe extern "system" fn notify(this: u64, code: u32, data: *const u8) -> i32 {
     const SELECTION: u32 = 0x702;
     const FILTER: u32 = 0x700;
     let more = match code {
-        // `SELCHANGE` y `MSGFILTER`, detrás de su cabecera.
+        // `SELCHANGE` and `MSGFILTER`, after their header.
         SELECTION => format!(" {:?}", unsafe {
             data.add(24).cast::<[i32; 2]>().read_unaligned()
         }),
@@ -402,7 +402,7 @@ impl Services {
         unsafe { method(self.object, index) }
     }
 
-    /// `TxSendMessage`: si la atiende, y lo que contesta.
+    /// `TxSendMessage`: whether it handles it, and what it replies.
     fn send(&self, message: u32, wparam: u64, lparam: u64) -> (String, u64) {
         let mut answer = 0;
         let result = unsafe {
@@ -412,19 +412,19 @@ impl Services {
         (format!("{result:#x}"), answer)
     }
 
-    /// Lo que ha llegado al anfitrión. De lo que no es un aviso, solo si se pide el detalle.
+    /// What has reached the host. What is not a notification, only if the detail is requested.
     fn told(&self, title: &str) {
         let calls = self.host.calls.take();
         if std::env::var_os("ENRIQUECIDO_DETALLE").is_some() {
             println!("    {title}: {calls:?}");
         }
-        // `EN_UPDATE` avisa de cada dibujo, y cada uno dibuja a su manera.
+        // `EN_UPDATE` notifies of each drawing, and each one draws in its own way.
         let kept = ["aviso", "captura", "foco"];
         let is_kept = |call: &&String| {
             kept.iter().any(|kept| call.starts_with(kept)) && !call.starts_with("aviso 0x400")
         };
         let mut told: Vec<_> = calls.iter().filter(is_kept).collect();
-        // Del cursor, solo dónde acaba.
+        // Of the caret, only where it ends up.
         told.extend(calls.iter().rfind(|call| call.starts_with("cursor en")));
         println!("  {title}: {told:?}");
     }
@@ -465,7 +465,8 @@ impl Services {
         }
     }
 
-    /// Dibuja, y dice qué colores hay de fondo y si hay letras en cada cuarto.
+    /// Draws, and says which background colors there are and whether there are letters in each
+    /// quarter.
     fn draw(&self, title: &str, bounds: Option<Rect>) {
         const SIZE: usize = 200;
         let header = [
@@ -511,7 +512,7 @@ impl Services {
             );
             GdiFlush();
             let color = |x: usize, y: usize| pixels[y * SIZE + x] & 0xFF_FFFF;
-            // Dónde hay algo que no es fondo.
+            // Where there is something that is not background.
             let back = [0x00_FF00, 0xFF_FFF0];
             let mut ink = [SIZE, SIZE, 0, 0];
             for y in 0..SIZE {
@@ -559,7 +560,7 @@ impl Services {
         println!("  {title}: {result:#x} {width} {height}");
     }
 
-    /// La base de la primera línea, y a qué distancia sube y baja el cursor.
+    /// The baseline of the first line, and how far the caret goes up and down.
     fn numbers(&self) {
         for (title, index) in [("base", 16), ("columna", 15)] {
             let mut value = -7;
@@ -719,7 +720,7 @@ pub fn compare() {
     println!("  uno que no es suyo: {:?}", services.send(0x7123, 0, 0));
     println!("  dibujar por mensaje: {:?}", services.send(PAINT, 0, 0).1);
 
-    // Sin activar se dibuja donde se diga.
+    // When not activated, it is drawn wherever it is told.
     let place = Rect {
         left: 40,
         top: 50,
@@ -731,7 +732,7 @@ pub fn compare() {
     services.natural("con poco ancho", 1, 60);
     services.natural("líneas enteras", 2, 160);
 
-    // Activo, en el sitio del anfitrión.
+    // Active, in the host's place.
     let area = services.host.area.get();
     let result = unsafe {
         let activate: unsafe extern "system" fn(u64, *const Rect) -> i32 = services.method(9);
@@ -759,7 +760,7 @@ pub fn compare() {
         services.send(MOUSE_MOVE, 1, at(165, 26))
     );
     println!("  soltar: {:?}", services.send(LEFT_UP, 0, at(165, 26)));
-    // Windows no elige nada si el botón no está pulsado de verdad.
+    // Windows does not select anything if the button is not really pressed.
     let mut calls = services.host.calls.borrow_mut();
     calls.retain(|call| !call.starts_with("aviso 0x702"));
     drop(calls);
@@ -823,7 +824,7 @@ pub fn compare() {
         services.call(10)
     );
 
-    // El modelo de objetos es otra cara del mismo objeto.
+    // The object model is another face of the same object.
     unsafe {
         let mut document = 0;
         let query: Object = method(services.object, 0);

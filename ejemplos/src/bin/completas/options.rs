@@ -1,5 +1,5 @@
-//! Las opciones de los sockets, los datagramas grandes o que no llegan, y el envío de archivos.
-//! Todo dentro del propio equipo.
+//! Socket options, datagrams that are large or do not arrive, and sending files. All within the
+//! machine itself.
 
 use crate::hex;
 use std::ffi::c_void;
@@ -159,7 +159,7 @@ fn extension(socket: u64, id: [u32; 4]) -> u64 {
 }
 
 pub fn run() {
-    // La biblioteca de Rust pone en marcha los sockets al usar el primero.
+    // The Rust library starts up the sockets when the first one is used.
     drop(pair());
     values();
     datagrams();
@@ -169,7 +169,7 @@ pub fn run() {
     raw();
 }
 
-/// Lo que valen sin tocarlas, y si se pueden cambiar.
+/// Their values when untouched, and whether they can be changed.
 fn values() {
     let options = [
         ("SO_REUSEADDR", SOCKET, 4),
@@ -199,12 +199,12 @@ fn values() {
         ("IPV6_V6ONLY", LONG, 27),
         ("una que no hay", SOCKET, 0x7777),
     ];
-    // De TCP y UDP, con cada versión de IP.
+    // For TCP and UDP, with each version of IP.
     for (family, kind) in [(2, 1), (2, 2), (23, 1), (23, 2)] {
         println!("socket {family} {kind}");
         let one = unsafe { socket(family, kind, 0) };
         for (name, level, option) in options {
-            // Windows contesta de otra forma a las que no son de esa versión.
+            // Windows replies differently to those that do not belong to that version.
             if family == 23 && level == SHORT || family == 2 && level == LONG {
                 continue;
             }
@@ -238,7 +238,7 @@ fn datagrams() {
     let long: Vec<u8> = (0..65507u32).map(|at| (at * 5 / 3) as u8).collect();
     println!("  envía: {:?}", one.send_to(&long, to));
     let mut available = 0;
-    // El tamaño lo dice sin leerlo.
+    // It gives the size without reading it.
     std::thread::sleep(Duration::from_millis(100));
     let answer = unsafe { ioctlsocket(two.as_raw_socket(), 0x4004_667F, &mut available) };
     println!("  por leer: {} {available}", result(answer));
@@ -253,7 +253,7 @@ fn datagrams() {
     let count = unsafe { WSARecvEx(two.as_raw_socket(), read.as_mut_ptr(), 3, &mut flags) };
     println!("  no cabe: {count} {flags:#x}");
 
-    // Donde ya no atiende nadie.
+    // Where nobody is listening any more.
     let (one, two) = pair();
     let to = two.local_addr().unwrap();
     drop(two);
@@ -271,7 +271,7 @@ fn datagrams() {
     println!("  nadie: {:?}", error(answer));
 }
 
-/// Lo que se puede saber de cada datagrama.
+/// What can be known about each datagram.
 fn details() {
     const RECEIVE_MESSAGE: [u32; 4] = [0xF689_D7C8, 0x436B_6F1F, 0x4FE5_538A, 0x22C3_51E3];
     println!("detalles");
@@ -326,13 +326,13 @@ fn details() {
         if room < 100 {
             continue;
         }
-        // Cada detalle: su tamaño, de qué nivel es, cuál y lo que lleva.
+        // Each detail: its size, which level it belongs to, which one it is and what it carries.
         let (mut at, mut all) = (0, Vec::new());
         while at + 16 <= message.control.size as usize {
             let number = |at: usize| i32::from_ne_bytes(details[at..at + 4].try_into().unwrap());
             let size = number(at) as usize;
             let (level, kind) = (number(at + 8), number(at + 12));
-            // De una dirección, sin el número de la tarjeta.
+            // Of an address, without the number of the network card.
             let end = if kind == 19 { at + 20 } else { at + size };
             all.push((kind, level, size, hex(&details[at + 16..end])));
             at += size.next_multiple_of(8);
@@ -348,7 +348,7 @@ fn connected() -> (TcpStream, TcpStream) {
     (one, listener.accept().unwrap().0)
 }
 
-/// Lee hasta que el otro se despida.
+/// Reads until the other one says goodbye.
 fn rest(mut stream: TcpStream) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut all = Vec::new();
@@ -385,7 +385,7 @@ fn files() {
     let is_same = read == [b"antes", &data[..], b"luego"].concat();
     println!("  recibe: {} {is_same}", read.len());
 
-    // Una parte, sin esperar.
+    // A part, without waiting.
     let (one, two) = connected();
     let (socket, reader) = (one.as_raw_socket(), rest(two));
     let mut overlapped = Overlapped {
@@ -405,7 +405,7 @@ fn files() {
     let read = reader.join().unwrap();
     println!("  recibe: {} {}", read.len(), read == data[1000..6000]);
 
-    // Trozos de la memoria y de un archivo.
+    // Pieces of memory and of a file.
     let (one, two) = connected();
     let (socket, reader) = (one.as_raw_socket(), rest(two));
     let found = extension(socket, TRANSMIT_PACKETS);
@@ -434,7 +434,7 @@ fn files() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Un socket que se despide y se queda para otra conexión.
+/// A socket that says goodbye and is kept for another connection.
 fn again() {
     const FIND: [u32; 4] = [0x7FDA_2E11, 0x436F_8630, 0x36F5_31A0, 0x57C1_EEA6];
     const REUSE: u32 = 2;
@@ -447,7 +447,7 @@ fn again() {
     let answer = unsafe { disconnect(socket, ptr::null_mut(), REUSE, 0) };
     println!("  se despide: {}", answer != 0);
     println!("  recibe: {:?}", reader.join().unwrap());
-    // Sigue en el mismo puerto.
+    // It is still on the same port.
     const CONNECT: [u32; 4] = [0x25A2_07B9, 0x4660_DDF3, 0xE576_E98E, 0x3E06_748C];
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_be_bytes();
@@ -477,8 +477,8 @@ fn again() {
     println!("  recibe: {}", String::from_utf8_lossy(&read));
 }
 
-/// Los paquetes enteros solo los puede usar quien administra el equipo, así que en Windows
-/// solo se mira qué contesta con un protocolo que no existe.
+/// Only whoever administers the machine can use whole packets, so on Windows it only looks at what
+/// is replied with a protocol that does not exist.
 fn raw() {
     println!("otros");
     for (family, kind, protocol) in [(2, 1, 17), (2, 2, 6), (2, 9, 0), (99, 1, 0)] {
@@ -490,7 +490,7 @@ fn raw() {
     }
 }
 
-/// Lo que solo se prueba en mi-os: los paquetes enteros.
+/// What is only tested on mi-os: whole packets.
 pub fn own() {
     const HEADER: usize = 20;
     println!("paquetes enteros");
@@ -516,7 +516,7 @@ pub fn own() {
     unsafe { setsockopt(icmp, SOCKET, 0x1006, limit.as_ptr(), 4) };
     let sent = unsafe { sendto(icmp, echo.as_ptr(), 8, 0, &to, 16) };
     println!("  envía: {sent}");
-    // Se ven la petición y la respuesta, con sus cabeceras.
+    // The request and the reply are seen, with their headers.
     let mut kinds = Vec::new();
     while kinds.last() != Some(&0) && kinds.len() < 4 {
         let mut data = [0; 100];

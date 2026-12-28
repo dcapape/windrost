@@ -1,6 +1,5 @@
-//! Muchos hilos y procesos a la vez con la biblioteca estándar de Rust: cerrojos, montón,
-//! memoria, archivos, procesos hijos y reparto entre procesadores. Todo lo que comprueba
-//! debe cumplirse también en Windows.
+//! Many threads and processes at once with the Rust standard library: locks, heap, memory, files,
+//! child processes and sharing among processors. Everything it checks must hold on Windows too.
 
 use std::collections::VecDeque;
 use std::fs::{self, File};
@@ -28,7 +27,7 @@ unsafe extern "system" {
     fn VirtualProtect(address: *mut u8, size: usize, protection: u32, old: *mut u32) -> i32;
 }
 
-/// Números al azar, siempre los mismos.
+/// Random numbers, always the same ones.
 struct Random(u64);
 
 impl Random {
@@ -40,7 +39,7 @@ impl Random {
     }
 }
 
-/// Lanza hilos que reciben su número y espera a que acaben.
+/// Launches threads that receive their number and waits for them to finish.
 fn together(count: usize, work: impl Fn(usize) + Sync) {
     let work = &work;
     thread::scope(|scope| {
@@ -83,7 +82,7 @@ fn main() {
 
 fn affinity() -> (u64, u64) {
     let (mut own, mut system) = (0, 0);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     assert!(unsafe { GetProcessAffinityMask(CURRENT_PROCESS, &mut own, &mut system) } != 0);
     (own, system)
 }
@@ -93,7 +92,7 @@ fn processors() {
     let (own, system) = affinity();
     assert_eq!(own, system);
     assert_eq!(own.count_ones() as usize, count);
-    // SAFETY: ninguna tiene requisitos.
+    // SAFETY: none has requirements.
     unsafe {
         for index in (0..64).filter(|index| own >> index & 1 != 0) {
             assert!(SetThreadAffinityMask(CURRENT_THREAD, 1 << index) != 0);
@@ -107,31 +106,31 @@ fn processors() {
         const INVALID_PARAMETER: u32 = 87;
         assert_eq!(SetThreadAffinityMask(CURRENT_THREAD, 0), 0);
         assert_eq!(GetLastError(), INVALID_PARAMETER);
-        // Lo del proceso vale para todos sus hilos, también para los nuevos.
+        // What is set for the process applies to all its threads, including new ones.
         assert!(SetProcessAffinityMask(CURRENT_PROCESS, 1) != 0);
         assert_eq!(affinity(), (1, system));
         assert_eq!(GetCurrentProcessorNumber(), 0);
         together(4, |_| assert_eq!(GetCurrentProcessorNumber(), 0));
-        // Y los programas que abra.
+        // And the programs it opens.
         let program = std::env::current_exe().unwrap();
-        let status = Command::new(program).args(["1", "de", "hijo"]).status();
+        let status = Command::new(program).args(["1", "as", "child"]).status();
         assert!(status.unwrap().success());
         assert!(SetProcessAffinityMask(CURRENT_PROCESS, system) != 0);
     }
     assert_eq!(affinity(), (system, system));
 }
 
-/// Unidades de 100 ns que ha gastado el proceso.
+/// 100 ns units that the process has spent.
 fn spent() -> u64 {
     let (mut created, mut exited, mut kernel, mut user) = (0, 0, 0, 0);
     let times = [&mut created, &mut exited, &mut kernel, &mut user].map(|t| &raw mut *t);
     let [created, exited, kernel_at, user_at] = times;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { GetProcessTimes(CURRENT_PROCESS, created, exited, kernel_at, user_at) };
     kernel + user
 }
 
-/// Si trabajan varios procesadores a la vez, el proceso gasta más tiempo del que pasa.
+/// If several processors work at once, the process spends more time than goes by.
 fn cpu_time() {
     let count = thread::available_parallelism().unwrap().get().min(4);
     let (before, start) = (spent(), Instant::now());
@@ -187,7 +186,7 @@ fn queues() {
     let queue = Mutex::new(VecDeque::new());
     let (filled, emptied) = (Condvar::new(), Condvar::new());
     let sum = AtomicU64::new(0);
-    // La mitad mete números y la otra mitad los saca.
+    // Half of them put numbers in and the other half take them out.
     together(THREADS, |index| {
         for item in 1..=ITEMS / 10 {
             if index % 2 == 0 {
@@ -207,7 +206,7 @@ fn queues() {
     let each = ITEMS / 10;
     assert_eq!(sum.into_inner(), THREADS as u64 / 2 * each * (each + 1) / 2);
 
-    // Un corro: cada hilo espera al anterior.
+    // A ring: each thread waits for the previous one.
     let (senders, receivers): (Vec<_>, Vec<_>) = (0..THREADS).map(|_| mpsc::channel()).unzip();
     let receivers = Mutex::new(receivers.into_iter().map(Some).collect::<Vec<_>>());
     senders[0].send(0_u64).unwrap();
@@ -226,7 +225,7 @@ fn queues() {
     });
 }
 
-/// Bloques de todos los tamaños, que muchas veces libera un hilo distinto del que los pide.
+/// Blocks of all sizes, often freed by a different thread from the one that requests them.
 fn heap() {
     let shared: Vec<Mutex<Vec<u8>>> = (0..64).map(|_| Mutex::new(Vec::new())).collect();
     together(THREADS, |index| {
@@ -244,7 +243,7 @@ fn heap() {
     });
 }
 
-/// Cada hilo pide, protege y suelta páginas: otros procesadores no deben recordarlas.
+/// Each thread requests, protects and frees pages: other processors must not remember them.
 fn memory() {
     const COMMIT: u32 = 0x3000;
     const RELEASE: u32 = 0x8000;
@@ -257,8 +256,8 @@ fn memory() {
         let mut random = Random(index as u64 + 7);
         for round in 0..150_u64 {
             let pages = 1 + random.next(40) as usize;
-            // SAFETY: cada zona la escribe solo quien la ha pedido, y la suelta cuando los
-            // demás ya la han leído.
+            // SAFETY: each region is written only by whoever requested it, and is freed when the
+            // others have already read it.
             unsafe {
                 let base = VirtualAlloc(0, pages * PAGE, COMMIT, READ_WRITE);
                 assert!(!base.is_null());
@@ -282,7 +281,7 @@ fn memory() {
     });
 }
 
-/// Gasta pila, que crece según se usa.
+/// Uses up stack, which grows as it is used.
 fn deep(level: u64) -> u64 {
     let block = black_box([level; 100]);
     match level {
@@ -341,14 +340,14 @@ fn processes() {
     });
 }
 
-/// Deja varios hilos creando otros sin parar.
+/// Leaves several threads creating others non-stop.
 fn keep_creating() {
     let started = Barrier::new(5);
     let started: &'static Barrier = Box::leak(Box::new(started));
     for _ in 0..4 {
         thread::spawn(|| {
             started.wait();
-            // Cuando el programa termina, puede que ya no se pueda.
+            // When the program is ending, it may no longer be possible.
             while let Ok(other) = thread::Builder::new().spawn(|| black_box(deep(3))) {
                 let _ = other.join();
             }
@@ -358,13 +357,13 @@ fn keep_creating() {
     thread::sleep(Duration::from_millis(1));
 }
 
-/// Un programa puede terminar mientras sus hilos crean otros.
+/// A program can end while its threads are creating others.
 fn hasty_exits() {
     let program = std::env::current_exe().unwrap();
     together(3, |index| {
         for round in 0..30 {
             let number = (100 * index + round + 1).to_string();
-            let output = Command::new(&program).args([&number, "crea"]).output();
+            let output = Command::new(&program).args([&number, "create"]).output();
             let output = output.unwrap();
             let errors = String::from_utf8_lossy(&output.stderr);
             assert_eq!(

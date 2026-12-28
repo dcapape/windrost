@@ -1,6 +1,6 @@
-//! `\\Device\\Afd`: el controlador al que `mio`, y con él `tokio`, le pide que avise
-//! cuando se pueda leer de un socket o escribir en él. La espera queda pendiente y su
-//! final se anuncia como el de cualquier otra operación, normalmente en un puerto.
+//! `\\Device\\Afd`: the driver that `mio`, and with it `tokio`, asks to be notified when a socket
+//! can be read from or written to. The wait stays pending and its end is announced like that of any
+//! other operation, normally on a port.
 
 use super::{Entry, Kind, STACK, Socket, Stack};
 use crate::pipe::Completion;
@@ -10,10 +10,10 @@ use crate::scheduler::ticks;
 use comun::nt::{AfdPollInfo, Status, afd};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-/// Lo que ocupa la respuesta cuando no ha pasado nada: solo la cabecera.
+/// What the answer takes up when nothing has happened: only the header.
 const HEADER: u64 = core::mem::offset_of!(AfdPollInfo, socket) as u64;
 
-/// El controlador abierto. Al cerrarlo se anulan sus esperas.
+/// The open driver. Closing it cancels its waits.
 pub struct Afd {
     id: u64,
     pub link: Link,
@@ -21,24 +21,24 @@ pub struct Afd {
 
 pub struct Poll {
     completion: Completion,
-    /// Con qué `Afd` se pidió.
+    /// Which `Afd` it was requested with.
     afd: u64,
     socket: u64,
     info: AfdPollInfo,
-    /// Dónde se deja la respuesta.
+    /// Where the answer is left.
     output: u64,
     until: Option<u64>,
 }
 
 impl Entry {
-    /// Los sucesos que se ven ahora mismo y, si no se ha podido conectar, por qué.
+    /// The events that can be seen right now and, if it could not connect, why.
     fn events(&self, network_ready: bool) -> (u32, Status) {
         match &self.kind {
             Kind::Idle | Kind::Waiting(_) | Kind::Listening(_) => (0, Status::SUCCESS),
             Kind::Tcp(tcp) => tcp.events(),
             Kind::Udp { queue, .. } => {
                 let receive = if queue.is_empty() { 0 } else { afd::RECEIVE };
-                // Sin dirección no se puede enviar nada.
+                // Without an address nothing can be sent.
                 let send = if network_ready { afd::SEND } else { 0 };
                 (receive | send, Status::SUCCESS)
             }
@@ -47,7 +47,7 @@ impl Entry {
 }
 
 impl Poll {
-    /// Escribe lo que ha pasado y devuelve cuánto ocupa.
+    /// Writes what has happened and returns how much it takes up.
     fn answer(&self, events: u32, status: Status) -> Result<u64, Status> {
         let info = AfdPollInfo {
             count: 1,
@@ -60,7 +60,7 @@ impl Poll {
         Ok(size_of::<AfdPollInfo>() as u64)
     }
 
-    /// Si el proceso ya no existe o ha liberado la memoria, no hay a quién avisar.
+    /// If the process no longer exists or has freed the memory, there is nobody to notify.
     fn finish(self, events: u32, status: Status) {
         let _ = match self.answer(events, status) {
             Ok(size) => self.completion.finish(Status::SUCCESS, size),
@@ -70,7 +70,7 @@ impl Poll {
 }
 
 impl Stack {
-    /// De lo que espera, lo que ya ha pasado.
+    /// Of what it waits for, what has already happened.
     fn seen(&self, poll: &Poll) -> Option<(u32, Status)> {
         let Some(entry) = self.sockets.get(&poll.socket) else {
             return Some((afd::LOCAL_CLOSE, Status::SUCCESS));
@@ -83,8 +83,8 @@ impl Stack {
         (events != 0).then_some((events, status))
     }
 
-    /// Termina las esperas a las que les ha llegado la hora y, si hay novedades, las
-    /// que ya tienen lo que esperaban.
+    /// Finishes the waits whose time has come and, if there is news, those that already have what
+    /// they were waiting for.
     pub fn finish_polls(&mut self, news: bool) {
         let now = ticks();
         let mut index = 0;
@@ -101,7 +101,7 @@ impl Stack {
         }
     }
 
-    /// Anula las esperas elegidas y devuelve si había alguna.
+    /// Cancels the chosen waits and returns whether there was any.
     fn cancel_polls(&mut self, chosen: impl Fn(&Poll) -> bool) -> bool {
         let mut any = false;
         for poll in self.polls.extract_if(.., |poll| chosen(poll)) {
@@ -113,7 +113,7 @@ impl Stack {
 }
 
 impl Afd {
-    /// Cada programa añade detrás el nombre que quiere, que no significa nada.
+    /// Each program appends the name it wants, which means nothing.
     pub fn is_path(path: &str) -> bool {
         const DEVICE: &str = r"\Device\Afd";
         path.split_at_checked(DEVICE.len())
@@ -130,8 +130,8 @@ impl Afd {
         }
     }
 
-    /// Espera por un socket: termina ya si ha pasado algo de lo pedido o si no se
-    /// quiere esperar, y si no queda pendiente.
+    /// Waits on a socket: it finishes now if something requested has happened or if no waiting is
+    /// wanted, and otherwise it stays pending.
     pub fn start_poll(
         &self,
         completion: Completion,
@@ -142,7 +142,7 @@ impl Afd {
     ) -> Result<Status, Status> {
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
-        // Quizá ya haya llegado, sin esperar al siguiente tic.
+        // It may have arrived already, without waiting for the next tick.
         stack.poll();
         let poll = Poll {
             completion,
@@ -170,8 +170,8 @@ impl Afd {
         Ok(Status::PENDING)
     }
 
-    /// Anula las esperas de un proceso, o solo la que tenga ese `IO_STATUS_BLOCK`.
-    /// Devuelve si había alguna.
+    /// Cancels the waits of a process, or only the one with that `IO_STATUS_BLOCK`. Returns whether
+    /// there was any.
     pub fn cancel(&self, process: &Process, io_status: u64) -> bool {
         self.cancel_where(|poll| {
             let owner = &poll.completion;

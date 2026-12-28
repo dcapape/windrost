@@ -1,4 +1,4 @@
-//! Las funciones de `propsys.dll` para sacar un número o un texto de un `PROPVARIANT`.
+//! The functions of `propsys.dll` to get a number or a text out of a `PROPVARIANT`.
 
 use crate::array::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
 use crate::variant::{VariantInit, kind, write_array};
@@ -7,17 +7,17 @@ use crate::{E_OUTOFMEMORY, S_OK, SysAllocString, TYPE_MISMATCH};
 /// `ERROR_ARITHMETIC_OVERFLOW`: no cabe.
 const TOO_BIG: i32 = 0x8007_0216_u32 as i32;
 
-/// El número que contiene. Los tipos son los de `VARENUM`.
+/// The number it contains. The types are those of `VARENUM`.
 unsafe fn number(value: *const u8) -> Result<i128, i32> {
-    // SAFETY: lo garantiza quien llama; el valor va en el byte 8.
+    // SAFETY: the caller guarantees it; the value goes at byte 8.
     unsafe {
         let data = value.add(8);
         Ok(match value.cast::<u16>().read() {
-            // Vacío.
+            // Empty.
             0 => 0,
             2 => data.cast::<i16>().read() as i128,
             3 | 22 | 10 => data.cast::<i32>().read() as i128,
-            // Verdadero es -1.
+            // True is -1.
             11 => (data.cast::<i16>().read() != 0) as i128,
             16 => data.cast::<i8>().read() as i128,
             17 => data.read() as i128,
@@ -25,7 +25,7 @@ unsafe fn number(value: *const u8) -> Result<i128, i32> {
             19 | 23 => data.cast::<u32>().read() as i128,
             20 => data.cast::<i64>().read() as i128,
             21 => data.cast::<u64>().read() as i128,
-            // Los que llevan decimales, y los escritos.
+            // Those with decimals, and the written ones.
             4..=8 | 30 | 31 => {
                 return crate::properties::integer(value).map(i128::from);
             }
@@ -35,13 +35,13 @@ unsafe fn number(value: *const u8) -> Result<i128, i32> {
 }
 
 pub unsafe fn convert<T: TryFrom<i128> + Default>(value: *const u8, target: *mut T) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (answer, status) = match unsafe { number(value) }.map(T::try_from) {
         Ok(Ok(number)) => (number, S_OK),
         Ok(Err(_)) => (T::default(), TOO_BIG),
         Err(status) => (T::default(), status),
     };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { target.write(answer) };
     status
 }
@@ -72,7 +72,7 @@ numbers! {
     PropVariantToInt64: i64;
 }
 
-/// También se entienden los textos que dicen verdadero o falso.
+/// Texts that say true or false are also understood.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToBoolean(value: *const u8, target: *mut i32) -> i32 {
     unsafe {
@@ -82,13 +82,13 @@ pub unsafe extern "system" fn PropVariantToBoolean(value: *const u8, target: *mu
     }
 }
 
-/// Solo copia los que ya son textos.
+/// Only copies those that are already texts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToBSTR(value: *const u8, target: *mut *mut u16) -> i32 {
     const EMPTY: u16 = 0;
     const BSTR: u16 = 8;
     const WIDE: u16 = 31;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = core::ptr::null_mut();
         let text = match value.cast::<u16>().read() {
@@ -105,7 +105,7 @@ pub unsafe extern "system" fn PropVariantToBSTR(value: *const u8, target: *mut *
     }
 }
 
-/// Una lista con esos bytes.
+/// A list with those bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitVariantFromBuffer(
     data: *const u8,

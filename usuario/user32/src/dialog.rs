@@ -1,5 +1,5 @@
-//! Diálogos: los que se describen en los recursos de un programa, el orden de sus
-//! controles y las teclas con las que se manejan. `MessageBox` también es uno.
+//! Dialogs: those described in the resources of a program, the order of their controls and the keys
+//! that operate them. `MessageBox` is one too.
 
 use crate::controls::{self, CLICK, GET_CHECK, SET_CHECK, SET_STYLE, is_button};
 use crate::default::DefWindowProcW;
@@ -20,23 +20,23 @@ use crate::window::{
 use crate::{Bool, FALSE, Procedure, TRUE, icon, menu};
 use alloc::vec::Vec;
 
-/// Lo que se guarda de un diálogo además de lo de cualquier ventana.
+/// What is stored for a dialog besides what any window has.
 pub struct Dialog {
-    /// Lo que miden cuatro unidades a lo ancho y ocho a lo alto.
+    /// The size of four units horizontally and eight vertically.
     base: (i32, i32),
-    /// La fuente que se creó para él.
+    /// The font that was created for it.
     font: u64,
-    /// Identificador del botón que se pulsa con Intro, o cero.
+    /// Identifier of the button that is pressed with Enter, or zero.
     default: u32,
-    /// Con qué ha terminado, si ha terminado.
+    /// What it has ended with, if it has ended.
     result: Option<i64>,
-    /// Quién tenía el teclado al dejar de estar activo.
+    /// Which one had the keyboard when it stopped being active.
     focus: u64,
-    /// La dueña, si se ha bloqueado al abrirlo.
+    /// The owner, if it was disabled when opening it.
     blocked: u64,
 }
 
-/// La letra del sistema en Windows, con la que se mide si el diálogo no dice otra.
+/// The system font in Windows, used for measuring if the dialog does not name another.
 const SYSTEM_BASE: (i32, i32) = (8, 16);
 
 impl Dialog {
@@ -52,11 +52,11 @@ impl Dialog {
     }
 }
 
-/// Bytes que reserva la clase, y qué hay en ellos.
+/// Bytes that the class reserves, and what is in them.
 pub const EXTRA: i32 = 30;
 const RESULT: i32 = 0;
 const PROCEDURE: i32 = 8;
-/// Para el programa.
+/// For the program.
 pub const USER: i32 = 16;
 
 pub const OK: u64 = 1;
@@ -64,10 +64,10 @@ pub const CANCEL: u64 = 2;
 
 /// `DM_SETDEFID`.
 pub const SET_DEFAULT: u32 = 0x0401;
-/// `DS_NOIDLEMSG`: no se avisa a la dueña cuando no queda nada por hacer.
+/// `DS_NOIDLEMSG`: the owner is not notified when there is nothing left to do.
 pub const NO_IDLE: u32 = 0x100;
 
-/// Mensajes de los diálogos.
+/// Dialog messages.
 mod dm {
     pub const INIT_DIALOG: u32 = 0x0110;
     pub const NEXT_CONTROL: u32 = 0x0028;
@@ -76,7 +76,7 @@ mod dm {
     pub const HAS_DEFAULT: u64 = 0x534B;
 }
 
-/// Lo que un control responde a `WM_GETDLGCODE`.
+/// What a control answers to `WM_GETDLGCODE`.
 mod code {
     pub const WANT_ARROWS: u64 = 0x1;
     pub const WANT_TAB: u64 = 0x2;
@@ -94,7 +94,7 @@ fn with_dialog<T>(window: u64, action: impl FnOnce(&mut Dialog) -> T) -> Option<
     with(window, |window| window.dialog.as_mut().map(action)).flatten()
 }
 
-/// Los programas también hacen diálogos con clases suyas.
+/// Programs also make dialogs with classes of their own.
 fn make_dialog(window: u64) {
     with(window, |window| {
         window.dialog.get_or_insert_with(Dialog::new);
@@ -113,7 +113,7 @@ fn dialog_code(control: u64) -> u64 {
     send(control, wm::GET_DIALOG_CODE, 0, 0)
 }
 
-// Orden de los controles.
+// Order of the controls.
 
 fn is_usable(info: &WindowInfo) -> bool {
     info.style & (style::VISIBLE | style::DISABLED) == style::VISIBLE
@@ -123,7 +123,7 @@ fn is_container(info: &WindowInfo) -> bool {
     info.ex_style & ws::EX_CONTROL_PARENT != 0
 }
 
-/// Los controles de un diálogo, y los de los paneles que lo permiten.
+/// The controls of a dialog, and those of the panels that allow it.
 fn flat(window: u64) -> Vec<(u64, WindowInfo)> {
     let mut all = Vec::new();
     for child in children(window) {
@@ -139,7 +139,7 @@ fn flat(window: u64) -> Vec<(u64, WindowInfo)> {
     all
 }
 
-/// El control que está en la lista y es `window` o lo contiene.
+/// The control that is in the list and is `window` or contains it.
 fn place_of(all: &[(u64, WindowInfo)], dialog: u64, window: u64) -> Option<usize> {
     let mut window = window;
     while window != 0 && window != dialog {
@@ -151,7 +151,7 @@ fn place_of(all: &[(u64, WindowInfo)], dialog: u64, window: u64) -> Option<usize
     None
 }
 
-/// Puestos de una lista que hay tras uno, dando la vuelta, y al final él mismo.
+/// Positions in a list after a given one, wrapping around, and finally itself.
 fn around(count: usize, from: Option<usize>, backwards: bool) -> impl Iterator<Item = usize> {
     let start = from.unwrap_or(if backwards { 0 } else { count.max(1) - 1 });
     (1..=count).map(move |step| match backwards {
@@ -169,7 +169,7 @@ pub extern "system" fn GetNextDlgTabItem(dialog: u64, control: u64, previous: Bo
         return 0;
     }
     if control == 0 && previous != 0 {
-        return 0; // como Windows: hacia atrás hay que decir desde dónde
+        return 0; // like Windows: going backwards requires saying from where
     }
     let all = flat(dialog);
     let from = place_of(&all, dialog, control);
@@ -178,7 +178,7 @@ pub extern "system" fn GetNextDlgTabItem(dialog: u64, control: u64, previous: Bo
         .map_or(control, |at| all[at].0)
 }
 
-/// Los del mismo grupo: desde el que tiene `WS_GROUP` hasta el siguiente que lo tiene.
+/// Those of the same group: from the one with `WS_GROUP` to the next one that has it.
 pub fn group(control: u64) -> Vec<(u64, WindowInfo)> {
     let parent = info(control).map_or(0, |info| info.parent);
     let siblings = children(parent).into_iter();
@@ -186,7 +186,7 @@ pub fn group(control: u64) -> Vec<(u64, WindowInfo)> {
     let Some(at) = siblings.iter().position(|&(other, _)| other == control) else {
         return Vec::new();
     };
-    // Los de antes del primer grupo siguen al último.
+    // Those before the first group follow the last one.
     let starts = |at: &usize| siblings[*at].1.style & ws::GROUP != 0;
     let count = siblings.len();
     let first = (0..count).map(|back| (at + count - back) % count);
@@ -220,7 +220,7 @@ pub extern "system" fn GetNextDlgGroupItem(dialog: u64, control: u64, previous: 
         .map_or(control, |at| all[at].0)
 }
 
-// Botón que se pulsa con Intro.
+// Button that is pressed with Enter.
 
 fn set_default_look(button: u64, default: bool) {
     let wanted = match default {
@@ -240,8 +240,8 @@ fn default_button(dialog: u64) -> u64 {
         .unwrap_or(0)
 }
 
-/// El botón con el teclado es el que se pulsa con Intro; si no es un botón, vuelve a
-/// serlo el del diálogo.
+/// The button with the keyboard is the one pressed with Enter; if it is not a button, it is the
+/// dialog's again.
 fn mark_default(dialog: u64, focused: u64) {
     const PUSH: u64 = code::DEFAULT_BUTTON | code::PUSH_BUTTON;
     let next = match dialog_code(focused) & PUSH {
@@ -272,7 +272,7 @@ fn set_default(dialog: u64, id: u32) {
     with_dialog(dialog, |dialog| dialog.default = id);
 }
 
-/// Lleva el teclado a un control. Los de texto quedan seleccionados.
+/// Takes the keyboard to a control. Text ones end up selected.
 fn focus_on(dialog: u64, control: u64) {
     const SELECT: u32 = 0xB1;
     if control == 0 {
@@ -285,14 +285,14 @@ fn focus_on(dialog: u64, control: u64) {
     mark_default(dialog, control);
 }
 
-// La función de la clase.
+// The class function.
 
-/// La función del programa.
+/// The program's function.
 fn ask(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     match GetWindowLongPtrW(window, PROCEDURE) as u64 {
         0 => 0,
         procedure => {
-            // SAFETY: es la que ha dado el programa para esto.
+            // SAFETY: it is the one the program has given for this.
             let procedure = unsafe { core::mem::transmute::<u64, Procedure>(procedure) };
             message::call(procedure, window, message, wparam, lparam)
         }
@@ -414,7 +414,7 @@ pub extern "system" fn DefDlgProcW(window: u64, message: u32, wparam: u64, lpara
         return answer;
     }
     match message {
-        // Lo que devuelve la función del programa es la respuesta, sin más.
+        // What the program's function returns is the answer as is.
         wm::CONTROL_COLOR_FIRST..=wm::CONTROL_COLOR_STATIC
         | wm::COMPARE_ITEM
         | wm::KEY_TO_ITEM
@@ -445,7 +445,7 @@ pub unsafe extern "system" fn procedure(
 
 // Teclas.
 
-/// Los controles con esa letra subrayada, a partir del que tiene el teclado.
+/// The controls with that letter underlined, starting from the one with the keyboard.
 fn with_letter(dialog: u64, unit: u16) -> Option<(usize, Vec<(u64, WindowInfo)>)> {
     let all = flat(dialog);
     let from = place_of(&all, dialog, state().focus);
@@ -466,7 +466,7 @@ fn with_letter(dialog: u64, unit: u16) -> Option<(usize, Vec<(u64, WindowInfo)>)
     Some((found, all))
 }
 
-/// Alt más la letra de un control lo pulsa, o lleva al que nombra un texto.
+/// Alt plus the letter of a control presses it, or goes to the one that a text names.
 fn letter(dialog: u64, unit: u16) -> bool {
     let Some((at, all)) = with_letter(dialog, unit) else {
         return false;
@@ -487,7 +487,7 @@ fn letter(dialog: u64, unit: u16) -> bool {
     true
 }
 
-/// Tabulador, flechas, Intro, Escape y letras. Devuelve si no hay que hacer más.
+/// Tab, arrows, Enter, Escape and letters. Returns whether there is nothing more to do.
 fn dialog_key(dialog: u64, message: &Message) -> bool {
     let wanted = match message.message {
         wm::KEY_DOWN | wm::CHAR | wm::SYSTEM_CHAR => {
@@ -499,7 +499,7 @@ fn dialog_key(dialog: u64, message: &Message) -> bool {
     let wants = |what: u64| wanted & (what | code::WANT_ALL) != 0;
     match message.message {
         wm::CHAR if !wants(code::WANT_CHARACTERS) => {
-            // Las de las teclas que atiende el diálogo no llegan al control.
+            // Those of the keys that the dialog handles do not reach the control.
             let handled = matches!(message.wparam, key::TAB | key::RETURN | key::ESCAPE);
             return letter(dialog, message.wparam as u16) || handled;
         }
@@ -530,7 +530,7 @@ fn dialog_key(dialog: u64, message: &Message) -> bool {
             const AUTO_RADIO: u32 = 9;
             let is_radio = dialog_code(next) & code::RADIO != 0
                 && info(next).is_some_and(|info| info.style & 0xF == AUTO_RADIO);
-            // Ya se ha marcado al recibir el teclado, y Windows avisa otra vez.
+            // It was already checked when it received the keyboard, and Windows notifies again.
             if is_radio && !checked {
                 send(next, CLICK, 0, 0);
             }
@@ -561,9 +561,9 @@ pub unsafe extern "system" fn IsDialogMessageW(dialog: u64, message: *const Mess
     if message.window != dialog && IsChild(dialog, message.window) == 0 {
         return FALSE;
     }
-    // `MSGF_DIALOGBOX`. Recibe una copia: el de quien llama no se cambia.
+    // `MSGF_DIALOGBOX`. It receives a copy: the caller's is not changed.
     let mut shown = *message;
-    // SAFETY: es un mensaje de aquí.
+    // SAFETY: it is a local message.
     if unsafe { crate::hooks::filter(&mut shown, 0) } {
         return TRUE;
     }
@@ -588,10 +588,10 @@ pub unsafe extern "system" fn IsDialogMessage(dialog: u64, message: *const Messa
 
 // Plantillas.
 
-/// Recorre una plantilla: números de dos bytes, textos y saltos a la alineación.
+/// Goes through a template: two-byte numbers, texts and jumps to the alignment.
 struct Reader(*const u16);
 
-/// Clase, título o menú de una plantilla.
+/// Class, title or menu of a template.
 enum Name {
     None,
     Number(u16),
@@ -599,7 +599,7 @@ enum Name {
 }
 
 impl Name {
-    /// Como lo esperan las funciones de Windows.
+    /// The way Windows functions expect it.
     fn argument(&self) -> u64 {
         match *self {
             Self::None => 0,
@@ -611,7 +611,7 @@ impl Name {
 
 impl Reader {
     fn unit(&mut self) -> u16 {
-        // SAFETY: quien da la plantilla responde de que esté completa.
+        // SAFETY: whoever gives the template is responsible for it being complete.
         unsafe {
             let unit = self.0.read_unaligned();
             self.0 = self.0.add(1);
@@ -645,7 +645,7 @@ impl Reader {
     }
 }
 
-/// `DLGTEMPLATE` o `DLGTEMPLATEEX`, sin los controles.
+/// `DLGTEMPLATE` or `DLGTEMPLATEEX`, without the controls.
 struct Template {
     extended: bool,
     style: u32,
@@ -655,11 +655,11 @@ struct Template {
     menu: Name,
     class: Name,
     title: Name,
-    /// Tamaño en puntos, grosor, cursiva y nombre.
+    /// Size in points, weight, italic and name.
     font: Option<(u16, u16, bool, *const u16)>,
 }
 
-/// Estilos propios de los diálogos.
+/// Styles specific to dialogs.
 mod ds {
     pub const ABSOLUTE: u32 = 0x01;
     pub const SET_FONT: u32 = 0x40;
@@ -670,7 +670,7 @@ mod ds {
     pub const CENTER_MOUSE: u32 = 0x1000;
 }
 
-/// Un control de una plantilla.
+/// A control of a template.
 struct Item {
     style: u32,
     ex_style: u32,
@@ -678,7 +678,7 @@ struct Item {
     id: u32,
     class: Name,
     title: Name,
-    /// Datos que se le pasan al crearlo.
+    /// Data passed to it when creating it.
     data: u64,
 }
 
@@ -688,7 +688,7 @@ fn read_template(reader: &mut Reader) -> Template {
     let extended = (reader.unit(), reader.unit()) == (1, SIGNATURE);
     let (style, ex_style);
     if extended {
-        reader.long(); // número para la ayuda
+        reader.long(); // help number
         ex_style = reader.long();
         style = reader.long();
     } else {
@@ -745,7 +745,7 @@ fn read_item(reader: &mut Reader, extended: bool) -> Item {
     if extended {
         reader.0 = reader.0.wrapping_add(size.div_ceil(2));
     } else if size != 0 {
-        // Aquí el tamaño se cuenta a sí mismo.
+        // Here the size includes itself.
         reader.0 = data.wrapping_add(size.div_ceil(2));
     }
     Item {
@@ -763,7 +763,7 @@ fn scale(value: i32, base: i32, units: i32) -> i32 {
     (value * base + units / 2) / units
 }
 
-/// Letra de un diálogo y lo que mide su unidad.
+/// Font of a dialog and the size of its unit.
 fn create_font((points, weight, italic, face): (u16, u16, bool, *const u16)) -> (u64, (i32, i32)) {
     const DPI: i32 = 96;
     const ANY_CHARSET: u32 = 1;
@@ -792,12 +792,12 @@ fn create_font((points, weight, italic, face): (u16, u16, bool, *const u16)) -> 
         let size = measure(context, &letters);
         SelectObject(context, old);
         ReleaseDC(0, context);
-        // La media, redondeada.
+        // The average, rounded.
         (font, ((size.x / 26 + 1) / 2, size.y))
     }
 }
 
-/// Dónde se pone un diálogo que mide eso con el marco.
+/// Where a dialog of that size, including the frame, is placed.
 fn position(template: &Template, base: (i32, i32), owner: u64, frame: &Rect) -> (i32, i32) {
     const DEFAULT: i32 = i16::MIN as i32;
     let [x, y, ..] = template.place;
@@ -867,7 +867,8 @@ fn create_controls(dialog: u64, reader: &mut Reader, template: &Template, instan
             _ => numbered.as_ptr(),
         };
         let [x, y, width, height] = item.place;
-        // Entre los controles hay dos sitios para lo mismo, y manda el estilo.
+        // Among the controls there are two places for the same thing, and the style takes
+        // precedence.
         let mut style = item.style | style::CHILD;
         style &= !ws::POPUP;
         let control = unsafe {
@@ -896,14 +897,14 @@ fn create_controls(dialog: u64, reader: &mut Reader, template: &Template, instan
             send(control, wm::SET_FONT, font, 0);
         }
         if dialog_code(control) & code::DEFAULT_BUTTON != 0 {
-            // Si hay varios, vale el último.
+            // If there are several, the last one is used.
             set_default(dialog, item.id);
         }
     }
     true
 }
 
-/// Crea un diálogo. Si se va a esperar por él, bloquea antes a la dueña.
+/// Creates a dialog. If it is going to be waited for, disables the owner first.
 unsafe fn create(
     instance: u64,
     template: *const u16,
@@ -921,7 +922,7 @@ unsafe fn create(
     };
     let mut reader = Reader(template);
     let template = read_template(&mut reader);
-    // Windows lo pone siempre (`DS_3DLOOK`).
+    // Windows always sets it (`DS_3DLOOK`).
     const COLORS: u32 = 4;
     let (mut style, mut ex_style) = (template.style | COLORS, template.ex_style);
     if style & ds::MODAL_FRAME != 0 {
@@ -1004,7 +1005,7 @@ unsafe fn create(
         activate(window::root(dialog), false);
     }
     if wants_focus && (style & ds::CONTROL == 0 || style & style::VISIBLE != 0) {
-        // Puede haber cambiado al prepararse.
+        // It may have changed while initializing.
         match GetNextDlgTabItem(dialog, 0, FALSE) {
             0 => {
                 SetFocus(dialog);
@@ -1018,25 +1019,26 @@ unsafe fn create(
     dialog
 }
 
-// Diálogos por los que se espera.
+// Dialogs that are waited for.
 
-/// Impide usar la dueña mientras tanto.
+/// Prevents the owner from being used in the meantime.
 pub fn block(dialog: u64, owner: u64) {
-    // Quien tuviera el ratón deja lo que estaba haciendo: si no, el diálogo no lo recibiría.
+    // Whoever had the mouse drops what it was doing: otherwise, the dialog would not receive it.
     let holder = notice::GetCapture();
     if holder != 0 {
         send(holder, wm::CANCEL_MODE, 0, 0);
         notice::ReleaseCapture();
     }
     let owner = window::root(owner);
-    // Al quedar sin uso pierde el teclado: si es otro diálogo, luego vuelve donde estaba.
+    // When disabled it loses the keyboard: if it is another dialog, it later returns to where it
+    // was.
     save_focus(owner);
     if owner != 0 && EnableWindow(owner, FALSE) == 0 {
         with_dialog(dialog, |dialog| dialog.blocked = owner);
     }
 }
 
-/// Deja usar la dueña, y le devuelve el teclado si lo tenía el diálogo.
+/// Lets the owner be used, and gives it back the keyboard if the dialog had it.
 fn unblock(dialog: u64) {
     let owner = with_dialog(dialog, |dialog| core::mem::take(&mut dialog.blocked)).unwrap_or(0);
     if owner != 0 {
@@ -1047,8 +1049,8 @@ fn unblock(dialog: u64) {
     }
 }
 
-/// Atiende un diálogo hasta que termina, y lo destruye. Si el programa se cierra
-/// mientras tanto, no hay respuesta.
+/// Runs a dialog until it ends, and destroys it. If the program closes in the meantime, there is no
+/// answer.
 pub fn run(dialog: u64) -> Option<i64> {
     const DIALOG_IDLE: u64 = 0;
     let owner = info(dialog).map_or(0, |info| info.owner);
@@ -1057,7 +1059,7 @@ pub fn run(dialog: u64) -> Option<i64> {
     let mut result = None;
     loop {
         match with_dialog(dialog, |dialog| dialog.result) {
-            None => break, // lo han destruido
+            None => break, // it has been destroyed
             Some(Some(answer)) => {
                 result = Some(answer);
                 break;
@@ -1066,7 +1068,7 @@ pub fn run(dialog: u64) -> Option<i64> {
         }
         let mut message = Message::default();
         if unsafe { PeekMessageW(&mut message, 0, 0, 0, 0) } == 0 {
-            // Se muestra cuando no queda nada por hacer.
+            // It is shown when there is nothing left to do.
             if !core::mem::replace(&mut shown, true) && window::IsWindowVisible(dialog) == 0 {
                 ShowWindow(dialog, 1);
                 UpdateWindow(dialog);
@@ -1081,7 +1083,7 @@ pub fn run(dialog: u64) -> Option<i64> {
             break;
         }
         unsafe {
-            // También puede ser para otra ventana del programa.
+            // It may also be for another window of the program.
             if IsDialogMessageW(dialog, &message) == 0 {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
@@ -1103,7 +1105,7 @@ pub extern "system" fn EndDialog(dialog: u64, result: i64) -> Bool {
     unblock(dialog);
     const HIDE: u32 = swp::HIDE | swp::NO_SIZE | swp::NO_MOVE | swp::NO_ORDER | swp::NO_ACTIVATE;
     SetWindowPos(dialog, 0, 0, 0, 0, 0, HIDE);
-    // Despierta a quien espera por él.
+    // Wakes up whoever is waiting for it.
     post(dialog, 0, 0, 0);
     TRUE
 }
@@ -1138,7 +1140,7 @@ pub unsafe extern "system" fn DialogBoxIndirectParamW(
     }
 }
 
-/// Plantilla de los recursos de un programa.
+/// Template from the resources of a program.
 unsafe fn find(instance: u64, name: u64) -> *const u16 {
     const DIALOG: u64 = 5;
     unsafe { icon::resource(instance, DIALOG, name) }
@@ -1173,7 +1175,7 @@ pub unsafe extern "system" fn DialogBoxParamW(
     }
 }
 
-/// Las mismas, con el nombre del recurso en UTF-8.
+/// The same ones, with the resource name in UTF-8.
 macro_rules! narrow {
     ($($narrow:ident, $wide:ident, $result:ty;)*) => { $(
         #[unsafe(no_mangle)]
@@ -1243,7 +1245,7 @@ pub unsafe extern "system" fn MapDialogRect(dialog: u64, area: *mut Rect) -> Boo
     TRUE
 }
 
-// Controles de un diálogo, por su identificador.
+// Controls of a dialog, by their identifier.
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CheckDlgButton(dialog: u64, id: i32, checked: u32) -> Bool {
@@ -1281,7 +1283,7 @@ pub extern "system" fn SetDlgItemInt(dialog: u64, id: i32, value: u32, signed: B
     unsafe { window::SetDlgItemTextW(dialog, id, text.as_ptr()) }
 }
 
-/// Número que hay al principio de un texto, y si no hay nada más que él.
+/// Number at the beginning of a text, and whether there is nothing else besides it.
 fn parse(text: &[u16], signed: bool) -> (u32, bool) {
     let mut digits = text.iter().skip_while(|&&unit| unit == ' ' as u16);
     let negative = signed && digits.clone().next() == Some(&('-' as u16));

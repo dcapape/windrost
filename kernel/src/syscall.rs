@@ -1,5 +1,5 @@
-//! Llamadas al sistema. Siguen el convenio de NT: el número en RAX, los cuatro
-//! primeros argumentos en R10, RDX, R8 y R9, y los demás en la pila.
+//! System calls. They follow the NT convention: the number in RAX, the first four arguments in R10,
+//! RDX, R8 and R9, and the rest on the stack.
 
 use crate::arch::interrupts::TrapFrame;
 use crate::arch::processor;
@@ -29,7 +29,7 @@ use comun::nt::{
 };
 use core::net::SocketAddr;
 
-/// Trozo máximo que se copia de una vez entre el proceso y el núcleo.
+/// Largest chunk copied at once between the process and the kernel.
 const CHUNK: usize = 64 * 1024;
 
 mod pipes;
@@ -56,7 +56,7 @@ pub fn dispatch(frame: &mut TrapFrame) {
             frame,
         };
         if frame.rax as u32 == syscall::CONTINUE {
-            // Sustituye todos los registros, también el del resultado.
+            // Replaces all the registers, including the one for the result.
             let resumed = call
                 .read::<Context>(frame.r10)
                 .and_then(|context| exception::resume(frame, &context));
@@ -64,7 +64,7 @@ pub fn dispatch(frame: &mut TrapFrame) {
                 frame.rax = error.0 as u64;
             }
         } else if frame.rax as u32 == syscall::RAISE_EXCEPTION {
-            // `ntdll` solo la usa cuando nadie ha atendido la excepción.
+            // `ntdll` only uses it when nobody has handled the exception.
             let record = call.read(frame.r10).unwrap_or(ExceptionRecord {
                 code: Status::ACCESS_VIOLATION.0,
                 ..ExceptionRecord::default()
@@ -78,7 +78,7 @@ pub fn dispatch(frame: &mut TrapFrame) {
         thread.park();
         thread.is_doomed()
     };
-    // Aquí ya no queda nada por liberar en la pila de este hilo.
+    // At this point there is nothing left to free on this thread's stack.
     if doomed {
         process::exit_thread();
     }
@@ -195,21 +195,21 @@ impl Call<'_> {
         }
     }
 
-    /// Argumento número `index`, empezando en cero.
+    /// Argument number `index`, starting at zero.
     fn arg(&self, index: u64) -> Result<u64> {
         Ok(match index {
             0 => self.frame.r10,
             1 => self.frame.rdx,
             2 => self.frame.r8,
             3 => self.frame.r9,
-            // Encima de la dirección de vuelta y de los 32 bytes que el convenio
-            // de Windows reserva para los cuatro primeros.
+            // Above the return address and the 32 bytes that the Windows convention reserves for
+            // the first four.
             _ => self.read(self.frame.rsp + 8 + 8 * index)?,
         })
     }
 
     fn read<T: Copy>(&self, address: u64) -> Result<T> {
-        // SAFETY: solo se usa con enteros y estructuras de enteros y punteros.
+        // SAFETY: it is only used with integers and structures of integers and pointers.
         unsafe { self.process.space.lock().read_value(address) }
     }
 
@@ -234,7 +234,7 @@ impl Call<'_> {
             .collect())
     }
 
-    /// Las operaciones con memoria solo admiten el proceso actual.
+    /// Memory operations only accept the current process.
     fn check_process(&self, index: u64) -> Result {
         match Arc::ptr_eq(&self.process_arg(index)?, self.process) {
             true => Ok(()),
@@ -262,7 +262,7 @@ impl Call<'_> {
         }
     }
 
-    /// Objeto de un argumento, que también puede ser un seudoidentificador.
+    /// Object of an argument, which can also be a pseudo-handle.
     fn object_arg(&self, index: u64) -> Result<Object> {
         Ok(match self.arg(index)? {
             CURRENT_PROCESS => Object::Process(self.process.clone()),
@@ -278,7 +278,7 @@ impl Call<'_> {
     fn terminate_process(&self) -> Result<Status> {
         let status = Status(self.arg(1)? as u32);
         if self.arg(0)? == 0 {
-            // Los demás hilos del proceso; este sigue, para acabar con orden.
+            // The other threads of the process; this one goes on, to finish in order.
             self.process.finish_others(self.thread, status);
         } else {
             self.process_arg(0)?.finish(status);
@@ -304,19 +304,19 @@ impl Call<'_> {
         }
     }
 
-    // NtCreateFile(*archivo, acceso, *atributos, *estado, *reserva, atributos del
-    // archivo, compartir, disposición, opciones, *extendidos, tamaño)
+    // NtCreateFile(*file, access, *attributes, *status, *allocation, file attributes, share,
+    // disposition, options, *extended, size)
     fn create_file(&self) -> Result<Status> {
         let (handle_at, io_status) = (self.arg(0)?, self.arg(3)?);
         let attributes: ObjectAttributes = self.read(self.arg(2)?)?;
         let mut path = self.read_string(attributes.object_name as u64)?;
         if attributes.root_directory != 0 {
-            // La ruta es relativa a una carpeta abierta.
+            // The path is relative to an open folder.
             let folder = self.process.handles.lock().get(attributes.root_directory)?;
             let folder = match folder {
                 Object::File(folder) => folder,
                 Object::Pipe(pipe) if path.is_empty() => {
-                    // Sin nombre, abre el otro extremo de esa tubería.
+                    // Without a name, it opens the other end of that pipe.
                     let other = pipe.connect(self.pipe_access(self.arg(8)?)?, self.process.id)?;
                     let object = Object::Pipe(Arc::new(other));
                     self.insert(handle_at, object, attributes.attributes)?;
@@ -325,7 +325,7 @@ impl Call<'_> {
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
             let folder = folder.path()?;
-            // La raíz ya acaba en barra.
+            // The root already ends in a slash.
             let separator = match path.is_empty() || folder.ends_with('\\') {
                 true => "",
                 false => "\\",
@@ -362,17 +362,17 @@ impl Call<'_> {
         self.finish_io(io_status, information)
     }
 
-    /// Da un identificador al objeto y lo escribe en el proceso.
+    /// Gives the object a handle and writes it in the process.
     fn insert(&self, handle_at: u64, object: Object, attributes: u32) -> Result {
         let inherit = attributes & nt::object::INHERIT != 0;
         let handle = self.process.handles.lock().insert(object, inherit)?;
         self.write(handle_at, handle).inspect_err(|_| {
-            // Nadie llegaría a conocer el identificador.
+            // Nobody would ever get to know the handle.
             let _ = self.process.handles.lock().remove(handle);
         })
     }
 
-    /// Posición pedida al leer o escribir: `None` es la actual del archivo.
+    /// Position requested when reading or writing: `None` is the file's current one.
     fn offset(&self) -> Result<Option<i64>> {
         match self.arg(7)? {
             0 => Ok(None),
@@ -383,7 +383,7 @@ impl Call<'_> {
         }
     }
 
-    // NtWriteFile(archivo, evento, rutina, contexto, estado, datos, tamaño, posición, clave)
+    // NtWriteFile(file, event, routine, context, status, data, size, position, key)
     fn write_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
@@ -425,7 +425,7 @@ impl Call<'_> {
         self.complete_io(link, io_status, done)
     }
 
-    // NtReadFile: los mismos argumentos que NtWriteFile.
+    // NtReadFile: the same arguments as NtWriteFile.
     fn read_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let (io_status, buffer, length) = (self.arg(4)?, self.arg(5)?, self.arg(6)? as u32);
@@ -475,8 +475,8 @@ impl Call<'_> {
         self.complete_io(Some(&opened.link), io_status, done)
     }
 
-    /// Cómo quiere enterarse de que la operación ha terminado quien ha llamado a
-    /// `NtReadFile` o a `NtWriteFile`.
+    /// How the caller of `NtReadFile` or `NtWriteFile` wants to learn that the operation has
+    /// finished.
     fn completion(&self, link: Option<&Link>) -> Result<Completion> {
         let event = match self.arg(1)? {
             0 => None,
@@ -486,7 +486,7 @@ impl Call<'_> {
         Completion::new(self.thread, event, link, rest)
     }
 
-    /// Termina una lectura o una escritura que ya se ha hecho entera.
+    /// Finishes a read or a write that has already been done in full.
     fn complete_io(&self, link: Option<&Link>, io_status: u64, information: u64) -> Result<Status> {
         if self.arg(1)? == 0 && self.arg(2)? == 0 && link.is_none() {
             return self.finish_io(io_status, information);
@@ -505,7 +505,7 @@ impl Call<'_> {
         self.finish_io(self.arg(1)?, 0)
     }
 
-    // NtQueryInformationFile(archivo, estado, datos, tamaño, clase)
+    // NtQueryInformationFile(file, status, data, size, class)
     fn query_file(&self) -> Result<Status> {
         if let Object::Pipe(pipe) = self.object(0)? {
             return self.query_pipe(&pipe);
@@ -548,8 +548,7 @@ impl Call<'_> {
         }
     }
 
-    /// Escribe el resultado de una consulta con los argumentos de
-    /// `NtQueryInformationFile`.
+    /// Writes the result of a query with the arguments of `NtQueryInformationFile`.
     fn answer<T: Copy>(&self, value: T) -> Result<Status> {
         if (self.arg(3)? as u32 as usize) < size_of::<T>() {
             return Err(Status::INFO_LENGTH_MISMATCH);
@@ -558,7 +557,7 @@ impl Call<'_> {
         self.finish_io(self.arg(1)?, size_of::<T>() as u64)
     }
 
-    /// Lee los datos de `NtSetInformationFile`.
+    /// Reads the data of `NtSetInformationFile`.
     fn question<T: Copy>(&self) -> Result<T> {
         if (self.arg(3)? as u32 as usize) < size_of::<T>() {
             return Err(Status::INFO_LENGTH_MISMATCH);
@@ -566,8 +565,8 @@ impl Call<'_> {
         self.read(self.arg(2)?)
     }
 
-    /// Lo que cambia `NtSetInformationFile` sobre el puerto de un archivo o de una
-    /// canalización. Devuelve si era eso.
+    /// What `NtSetInformationFile` changes about the port of a file or of a pipe. Returns whether
+    /// it was that.
     fn set_link(&self) -> Result<bool> {
         let class = self.arg(4)? as u32;
         if class != file::COMPLETION_INFORMATION
@@ -595,7 +594,7 @@ impl Call<'_> {
         Ok(true)
     }
 
-    // NtSetInformationFile(archivo, estado, datos, tamaño, clase)
+    // NtSetInformationFile(file, status, data, size, class)
     fn set_file(&self) -> Result<Status> {
         if self.set_link()? {
             return self.finish_io(self.arg(1)?, 0);
@@ -643,8 +642,8 @@ impl Call<'_> {
         self.finish_io(self.arg(1)?, 0)
     }
 
-    // NtQueryDirectoryFile(archivo, evento, rutina, contexto, estado, datos,
-    // tamaño, clase, una sola, *patrón, reiniciar)
+    // NtQueryDirectoryFile(file, event, routine, context, status, data, size, class, only one,
+    // *pattern, restart)
     fn query_directory(&self) -> Result<Status> {
         const MAX_NAME_BYTES: usize = 255 * 2;
         let opened = self.file(0)?;
@@ -652,7 +651,7 @@ impl Call<'_> {
         if self.arg(7)? as u32 != file::DIRECTORY_INFORMATION {
             return Err(Status::INVALID_INFO_CLASS);
         }
-        // Con sitio para cualquier nombre no hay que devolverlos a medias.
+        // With room for any name, none has to be returned halfway.
         let header_size = size_of::<FileDirectoryInformation>();
         if (length as usize) < header_size + MAX_NAME_BYTES {
             return Err(Status::INFO_LENGTH_MISMATCH);
@@ -662,7 +661,7 @@ impl Call<'_> {
             address => Some(self.read_string(address)?),
         };
         let restart = self.arg(10)? as u8 != 0;
-        // Siempre de una en una: es válido aunque se pidan varias.
+        // Always one at a time: that is valid even if several are requested.
         let entry = opened.next_entry(pattern.as_deref(), restart)?;
         let name: Vec<u8> = entry
             .name
@@ -686,8 +685,8 @@ impl Call<'_> {
         self.finish_io(io_status, data.len() as u64)
     }
 
-    // NtNotifyChangeDirectoryFile(carpeta, evento, rutina, contexto, estado, datos, tamaño,
-    // qué cambios, con lo de dentro)
+    // NtNotifyChangeDirectoryFile(folder, event, routine, context, status, data, size, which
+    // changes, with what is inside)
     fn watch_directory(&self) -> Result<Status> {
         let opened = self.file(0)?;
         let completion = self.completion(Some(&opened.link))?;
@@ -697,7 +696,7 @@ impl Call<'_> {
         Ok(Status::PENDING)
     }
 
-    // NtQueryVolumeInformationFile(archivo, estado, datos, tamaño, clase)
+    // NtQueryVolumeInformationFile(file, status, data, size, class)
     fn query_volume(&self) -> Result<Status> {
         let device_type = match self.object(0)? {
             Object::ConsoleInput(_) | Object::ConsoleOutput(_) => file::DEVICE_CONSOLE,
@@ -724,7 +723,7 @@ impl Call<'_> {
         }
     }
 
-    // NtCreateSection(*sección, acceso, atributos, *tamaño, protección, tipo, archivo)
+    // NtCreateSection(*section, access, attributes, *size, protection, type, file)
     fn create_section(&self) -> Result<Status> {
         let kind = self.arg(5)? as u32;
         if kind & memory::SEC_IMAGE == 0 {
@@ -744,8 +743,8 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtMapViewOfSection(sección, proceso, *inicio, ceros, reserva, *posición,
-    // *tamaño, herencia, tipo, protección)
+    // NtMapViewOfSection(section, process, *start, zeros, commit, *position, *size, inheritance,
+    // type, protection)
     fn map_view(&self) -> Result<Status> {
         let image = match self.object(0)? {
             Object::Image(image) => image,
@@ -755,7 +754,7 @@ impl Call<'_> {
         self.check_process(1)?;
         let (base_at, size_at) = (self.arg(2)?, self.arg(6)?);
         if self.read::<u64>(base_at)? != 0 {
-            return Err(Status::NOT_SUPPORTED); // solo donde diga la imagen
+            return Err(Status::NOT_SUPPORTED); // only where the image says
         }
         let mapped = image.map(&mut self.process.space.lock())?;
         let written = self
@@ -772,7 +771,7 @@ impl Call<'_> {
         })
     }
 
-    /// Un trozo de una sección que no es un ejecutable, en este proceso o en otro.
+    /// A piece of a section that is not an executable, in this process or in another.
     fn map_section(&self, section: &Section) -> Result<Status> {
         let process = self.memory_owner(1)?;
         let (base_at, offset_at, size_at) = (self.arg(2)?, self.arg(5)?, self.arg(6)?);
@@ -799,7 +798,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtFlushVirtualMemory(proceso, *inicio, *tamaño, *resultado)
+    // NtFlushVirtualMemory(process, *start, *size, *result)
     fn flush_memory(&self) -> Result<Status> {
         let process = self.memory_owner(0)?;
         let address = self.read::<u64>(self.arg(1)?)?;
@@ -808,7 +807,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtUnmapViewOfSection(proceso, dirección)
+    // NtUnmapViewOfSection(process, address)
     fn unmap_view(&self) -> Result<Status> {
         let process = self.memory_owner(0)?;
         let address = self.arg(1)?;
@@ -818,7 +817,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtDelayExecution(avisable, *plazo): negativo si cuenta desde ahora.
+    // NtDelayExecution(alertable, *timeout): negative if it counts from now.
     fn delay(&self) -> Result<Status> {
         let until = self.deadline(self.arg(1)?)?;
         let expired = until.is_some_and(|until| until <= scheduler::ticks());
@@ -861,7 +860,7 @@ impl Call<'_> {
         Ok(status)
     }
 
-    /// El proceso cuya memoria se va a cambiar. Si ya ha acabado, no tiene.
+    /// The process whose memory is going to be changed. If it has already ended, it has none.
     fn memory_owner(&self, index: u64) -> Result<Arc<Process>> {
         let process = self.process_arg(index)?;
         match process.is_finished() {
@@ -870,7 +869,7 @@ impl Call<'_> {
         }
     }
 
-    // NtAllocateVirtualMemory(proceso, *inicio, ceros, *tamaño, tipo, protección)
+    // NtAllocateVirtualMemory(process, *start, zeros, *size, type, protection)
     fn allocate_memory(&self) -> Result<Status> {
         let process = self.memory_owner(0)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(3)?);
@@ -904,7 +903,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtFreeVirtualMemory(proceso, *inicio, *tamaño, tipo)
+    // NtFreeVirtualMemory(process, *start, *size, type)
     fn free_memory(&self) -> Result<Status> {
         let process = self.memory_owner(0)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
@@ -922,7 +921,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtProtectVirtualMemory(proceso, *inicio, *tamaño, nueva, *anterior)
+    // NtProtectVirtualMemory(process, *start, *size, new, *previous)
     fn protect_memory(&self) -> Result<Status> {
         let process = self.memory_owner(0)?;
         let (base_at, size_at) = (self.arg(1)?, self.arg(2)?);
@@ -936,7 +935,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtQueryVirtualMemory(proceso, dirección, clase, datos, tamaño, *escrito)
+    // NtQueryVirtualMemory(process, address, class, data, size, *written)
     fn query_memory(&self) -> Result<Status> {
         let process = self.process_arg(0)?;
         if self.arg(2)? as u32 != 0 {
@@ -946,7 +945,7 @@ impl Call<'_> {
         self.describe(information)
     }
 
-    // NtReadVirtualMemory(proceso, dirección, *copia, tamaño, *leído)
+    // NtReadVirtualMemory(process, address, *copy, size, *read)
     fn read_memory(&self) -> Result<Status> {
         let process = self.process_arg(0)?;
         let (from, to, size) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
@@ -954,7 +953,7 @@ impl Call<'_> {
         let mut status = Status::SUCCESS;
         while done < size {
             let mut chunk = alloc::vec![0; CHUNK.min((size - done) as usize)];
-            // Uno después de otro: los dos cerrojos nunca se tienen a la vez.
+            // One after the other: the two locks are never held at once.
             let source = from.checked_add(done).ok_or(Status::ACCESS_VIOLATION)?;
             let read = process.space.lock().read(source, &mut chunk);
             if read.is_err() {
@@ -968,7 +967,7 @@ impl Call<'_> {
         Ok(status)
     }
 
-    // NtWriteVirtualMemory(proceso, dirección, *datos, tamaño, *escrito)
+    // NtWriteVirtualMemory(process, address, *data, size, *written)
     fn write_memory(&self) -> Result<Status> {
         let process = self.memory_owner(0)?;
         let (to, from, size) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
@@ -976,7 +975,7 @@ impl Call<'_> {
         let mut status = Status::SUCCESS;
         while done < size {
             let mut chunk = alloc::vec![0; CHUNK.min((size - done) as usize)];
-            // Como al leer: un cerrojo después del otro.
+            // As when reading: one lock after the other.
             self.process.space.lock().read(from + done, &mut chunk)?;
             let target = to.checked_add(done).ok_or(Status::ACCESS_VIOLATION)?;
             if process.space.lock().write(target, &chunk).is_err() {
@@ -989,8 +988,8 @@ impl Call<'_> {
         Ok(status)
     }
 
-    // NtOpenProcess(*proceso, acceso, *atributos, *quién). Aquí nadie tiene menos
-    // permisos que otro.
+    // NtOpenProcess(*process, access, *attributes, *who). Here nobody has fewer permissions than
+    // anyone else.
     fn open_process(&self) -> Result<Status> {
         let attributes = match self.arg(2)? {
             0 => 0,
@@ -1005,7 +1004,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtOpenThread(*hilo, acceso, *atributos, *quién)
+    // NtOpenThread(*thread, access, *attributes, *who)
     fn open_thread(&self) -> Result<Status> {
         let attributes = match self.arg(2)? {
             0 => 0,
@@ -1019,7 +1018,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtQuerySystemInformation(clase, datos, tamaño, *escrito)
+    // NtQuerySystemInformation(class, data, size, *written)
     fn query_system(&self) -> Result<Status> {
         let class = self.arg(0)? as u32;
         if class == nt::system::PROCESS_IMAGE_NAME {
@@ -1029,8 +1028,8 @@ impl Call<'_> {
         self.give(1, &answer)
     }
 
-    /// Quien pregunta trae el sitio para el texto, que se da sin su nulo. Si no le cabe, se le
-    /// dice cuánto ocupa.
+    /// The caller brings the space for the text, which is given without its null. If it does not
+    /// fit, the caller is told how much it takes.
     fn query_image_name(&self) -> Result<Status> {
         const SIZE: usize = size_of::<nt::ProcessImageName>();
         if self.arg(2)? as u32 as usize != SIZE {
@@ -1056,8 +1055,8 @@ impl Call<'_> {
         }
     }
 
-    /// Escribe una respuesta de cualquier tamaño en los argumentos (…, datos, tamaño,
-    /// *escrito), que empiezan en `first`. Si no cabe, dice cuánto ocupa.
+    /// Writes an answer of any size into the arguments (…, data, size, *written), which start at
+    /// `first`. If it does not fit, says how much it takes.
     fn give(&self, first: u64, answer: &[u8]) -> Result<Status> {
         let fits = self.arg(first + 1)? as u32 as usize >= answer.len();
         if fits {
@@ -1071,8 +1070,8 @@ impl Call<'_> {
         }
     }
 
-    /// Escribe el resultado de las consultas de argumentos (…, datos, tamaño,
-    /// *escrito), donde los datos son el tercero o el cuarto.
+    /// Writes the result of queries with arguments (…, data, size, *written), where the data is the
+    /// third or the fourth.
     fn describe<T: Copy>(&self, value: T) -> Result<Status> {
         let first = match self.frame.rax as u32 {
             syscall::QUERY_VIRTUAL_MEMORY => 3,
@@ -1093,8 +1092,8 @@ impl Call<'_> {
         self.write(address, value)
     }
 
-    // NtCreateThreadEx(*hilo, acceso, *atributos, proceso, función, argumento,
-    // opciones, ceros, pila inicial, pila máxima, *lista)
+    // NtCreateThreadEx(*thread, access, *attributes, process, function, argument, options, zeros,
+    // initial stack, maximum stack, *list)
     fn create_thread(&self) -> Result<Status> {
         const SUSPENDED: u32 = 1;
         const DEFAULT_STACK: u64 = 1 << 20;
@@ -1112,7 +1111,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtTerminateThread(hilo, código)
+    // NtTerminateThread(thread, code)
     fn terminate_thread(&self) -> Result<Status> {
         let thread = match self.arg(0)? {
             0 => self.thread.clone(),
@@ -1123,14 +1122,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtResumeThread(hilo, *veces que estaba parado)
+    // NtResumeThread(thread, *times it was suspended)
     fn resume_thread(&self) -> Result<Status> {
         let before = self.thread_arg(0)?.resume();
         self.write_optional(self.arg(1)?, before)?;
         Ok(Status::SUCCESS)
     }
 
-    // NtSuspendThread(hilo, *veces que estaba parado)
+    // NtSuspendThread(thread, *times it was suspended)
     fn suspend_thread(&self) -> Result<Status> {
         let before = self.thread_arg(0)?.suspend()?;
         self.write_optional(self.arg(1)?, before)?;
@@ -1143,14 +1142,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtGetContextThread(hilo, *registros). Se dan siempre todos.
+    // NtGetContextThread(thread, *registers). All of them are always given.
     fn thread_context(&self) -> Result<Status> {
         let thread = self.thread_arg(0)?;
         if thread.id == self.thread.id {
             self.write(self.arg(1)?, exception::current_context(self.frame))?;
             return Ok(Status::SUCCESS);
         }
-        // Uno que esté en marcha no da tiempo a mirarlo.
+        // One that is running gives no time to look at it.
         let stopped = thread.suspend().is_ok();
         let context = loop {
             match scheduler::context(&thread) {
@@ -1173,7 +1172,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtQueryInformationThread(hilo, clase, datos, tamaño, *escrito)
+    // NtQueryInformationThread(thread, class, data, size, *written)
     fn query_thread(&self) -> Result<Status> {
         const TIMES: u32 = 1;
         let thread = self.thread_arg(0)?;
@@ -1193,8 +1192,8 @@ impl Call<'_> {
         })
     }
 
-    /// Los procesadores que piden las dos llamadas siguientes: al menos uno, y todos entre
-    /// los permitidos.
+    /// The processors requested by the next two calls: at least one, and all among the allowed
+    /// ones.
     fn affinity_arg(&self, allowed: u64) -> Result<u64> {
         if self.arg(3)? as u32 as usize != size_of::<u64>() {
             return Err(Status::INFO_LENGTH_MISMATCH);
@@ -1206,7 +1205,7 @@ impl Call<'_> {
         }
     }
 
-    // NtSetInformationThread(hilo, clase, datos, tamaño)
+    // NtSetInformationThread(thread, class, data, size)
     fn set_thread(&self) -> Result<Status> {
         let thread = self.thread_arg(0)?;
         match self.arg(1)? as u32 {
@@ -1225,7 +1224,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtSetInformationProcess(proceso, clase, datos, tamaño)
+    // NtSetInformationProcess(process, class, data, size)
     fn set_process(&self) -> Result<Status> {
         let process = self.process_arg(0)?;
         match self.arg(1)? as u32 {
@@ -1242,12 +1241,12 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtQueryInformationProcess: los mismos argumentos.
+    // NtQueryInformationProcess: the same arguments.
     fn query_process(&self) -> Result<Status> {
         let process = self.process_arg(0)?;
         let class = self.arg(1)? as u32;
         let mut answer = information::process(&process, class, self.arg(2)?)?;
-        // `VM_COUNTERS` es lo mismo sin el último campo.
+        // `VM_COUNTERS` is the same without the last field.
         let length = self.arg(3)? as u32 as usize;
         if class == nt::process::MEMORY && length == answer.len() - 8 {
             answer.truncate(length);
@@ -1255,7 +1254,7 @@ impl Call<'_> {
         self.give(2, &answer)
     }
 
-    /// Tic en el que vence un plazo, como el de `NtDelayExecution`.
+    /// Tick at which a timeout expires, like the one of `NtDelayExecution`.
     fn deadline(&self, address: u64) -> Result<Option<u64>> {
         const UNITS_PER_MS: u64 = 10_000;
         if address == 0 {
@@ -1286,7 +1285,7 @@ impl Call<'_> {
         ))
     }
 
-    // NtWaitForMultipleObjects(cuántos, *objetos, uno solo, avisable, *plazo)
+    // NtWaitForMultipleObjects(how many, *objects, only one, alertable, *timeout)
     fn wait_for_many(&self) -> Result<Status> {
         const MAXIMUM: u64 = 64;
         let count = self.arg(0)? as u32 as u64;
@@ -1313,7 +1312,7 @@ impl Call<'_> {
         ))
     }
 
-    /// Nombre y atributos de unos `OBJECT_ATTRIBUTES`, que pueden faltar.
+    /// Name and attributes of some `OBJECT_ATTRIBUTES`, which may be missing.
     fn object_name(&self, address: u64) -> Result<(Option<String>, u32)> {
         if address == 0 {
             return Ok((None, 0));
@@ -1326,8 +1325,8 @@ impl Call<'_> {
         Ok((name, attributes.attributes))
     }
 
-    /// Da identificador, y nombre si lo pide, a un objeto recién creado. Los
-    /// argumentos son siempre (*identificador, acceso, *atributos, …).
+    /// Gives a handle, and a name if requested, to a newly created object. The arguments are always
+    /// (*handle, access, *attributes, …).
     fn create_object(&self, object: Object) -> Result<Status> {
         let (name, attributes) = self.object_name(self.arg(2)?)?;
         let (object, existed) = match name {
@@ -1341,7 +1340,7 @@ impl Call<'_> {
         })
     }
 
-    // Propia de mi-os: (*identificador, acceso, *atributos, tipo)
+    // Specific to mi-os: (*handle, access, *attributes, type)
     fn open_object(&self) -> Result<Status> {
         let (name, attributes) = self.object_name(self.arg(2)?)?;
         let name = name.ok_or(Status::INVALID_PARAMETER)?;
@@ -1357,7 +1356,7 @@ impl Call<'_> {
         self.create_object(Object::Event(Arc::new(event)))
     }
 
-    // NtSetEvent y NtResetEvent(suceso, *estado anterior)
+    // NtSetEvent and NtResetEvent(event, *previous state)
     fn change_event(&self, signaled: bool) -> Result<Status> {
         let Object::Event(event) = self.object(0)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
@@ -1367,13 +1366,13 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtCreateMutant(*exclusión, acceso, *atributos, ya tomada)
+    // NtCreateMutant(*mutant, access, *attributes, already held)
     fn create_mutant(&self) -> Result<Status> {
         let mutant = Mutant::new((self.arg(3)? as u8 != 0).then_some(self.thread));
         self.create_object(Object::Mutant(mutant))
     }
 
-    // NtReleaseMutant(exclusión, *cuenta anterior)
+    // NtReleaseMutant(mutant, *previous count)
     fn release_mutant(&self) -> Result<Status> {
         let Object::Mutant(mutant) = self.object(0)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
@@ -1383,13 +1382,13 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtCreateSemaphore(*semáforo, acceso, *atributos, cuenta, máximo)
+    // NtCreateSemaphore(*semaphore, access, *attributes, count, maximum)
     fn create_semaphore(&self) -> Result<Status> {
         let semaphore = Semaphore::new(self.arg(3)? as i32, self.arg(4)? as i32)?;
         self.create_object(Object::Semaphore(Arc::new(semaphore)))
     }
 
-    // NtReleaseSemaphore(semáforo, cuánto, *cuenta anterior)
+    // NtReleaseSemaphore(semaphore, how much, *previous count)
     fn release_semaphore(&self) -> Result<Status> {
         let Object::Semaphore(semaphore) = self.object(0)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
@@ -1412,11 +1411,11 @@ impl Call<'_> {
         }
     }
 
-    // NtSetTimer(temporizador, *hora, rutina, contexto, despertar el equipo, período en ms,
-    // *si estaba activo)
+    // NtSetTimer(timer, *time, routine, context, wake the machine, period in ms, *whether it was
+    // active)
     fn set_timer(&self) -> Result<Status> {
         if self.arg(2)? != 0 {
-            return Err(Status::NOT_SUPPORTED); // aún no llama a nadie: hay que esperarlo
+            return Err(Status::NOT_SUPPORTED); // it does not call anyone yet: it has to be waited for
         }
         let timer = self.timer()?;
         let due = self.deadline(self.arg(1)?)?;
@@ -1430,14 +1429,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtCancelTimer(temporizador, *si estaba activo)
+    // NtCancelTimer(timer, *whether it was active)
     fn cancel_timer(&self) -> Result<Status> {
         let signaled = self.timer()?.cancel();
         self.write_optional(self.arg(1)?, signaled as u8)?;
         Ok(Status::SUCCESS)
     }
 
-    // NtCreateIoCompletion(*puerto, acceso, *atributos, hilos a la vez)
+    // NtCreateIoCompletion(*port, access, *attributes, threads at once)
     fn create_port(&self) -> Result<Status> {
         let object = Object::Port(Arc::new(Port::new()));
         self.insert(self.arg(0)?, object, 0)?;
@@ -1458,7 +1457,7 @@ impl Call<'_> {
         }
     }
 
-    /// Falla si uno de los trabajos del proceso no le deja hacer eso.
+    /// Fails if one of the process's jobs does not let it do that.
     fn check_job(&self, what: u32) -> Result {
         match job::is_forbidden(self.process, what) {
             true => Err(Status::ACCESS_DENIED),
@@ -1466,7 +1465,7 @@ impl Call<'_> {
         }
     }
 
-    // NtSetInformationJobObject(trabajo, clase, *datos, tamaño)
+    // NtSetInformationJobObject(job, class, *data, size)
     fn set_job(&self) -> Result<Status> {
         use nt::job::*;
         let job = self.job(0)?;
@@ -1487,7 +1486,7 @@ impl Call<'_> {
                     .space
                     .lock()
                     .read(data, &mut bytes[..expected])?;
-                // SAFETY: `Limits` son solo enteros y mide lo mismo.
+                // SAFETY: `Limits` is only integers and has the same size.
                 let limits: Limits = unsafe { core::mem::transmute(bytes) };
                 if limits.flags & !flags != 0 {
                     return Err(Status::INVALID_PARAMETER);
@@ -1527,8 +1526,8 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtQueryInformationJobObject(trabajo, clase, *datos, tamaño, *escrito). Sin trabajo es el
-    // de quien pregunta.
+    // NtQueryInformationJobObject(job, class, *data, size, *written). Without a job, it is the
+    // caller's.
     fn query_job(&self) -> Result<Status> {
         let job = match self.arg(0)? {
             0 => {
@@ -1539,7 +1538,7 @@ impl Call<'_> {
         };
         let (class, room) = (self.arg(1)? as u32, self.arg(3)? as u32 as usize);
         let answer = job.query(class, room)?;
-        // La lista de procesos se da hasta donde quepa.
+        // The list of processes is given as far as it fits.
         let is_list = class == nt::job::PROCESSES;
         const FIRST_ID: usize = 16;
         if room < answer.len() || is_list && room < FIRST_ID || !is_list && room != answer.len() {
@@ -1567,7 +1566,7 @@ impl Call<'_> {
         })
     }
 
-    // NtSetIoCompletion(puerto, clave, contexto, estado, información)
+    // NtSetIoCompletion(port, key, context, status, information)
     fn post_to_port(&self) -> Result<Status> {
         self.port()?.post(CompletionPacket {
             key: self.arg(1)?,
@@ -1578,7 +1577,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtRemoveIoCompletionEx(puerto, *avisos, cuántos caben, *cuántos, *plazo, avisable)
+    // NtRemoveIoCompletionEx(port, *notifications, how many fit, *how many, *timeout, alertable)
     fn take_from_port(&self) -> Result<Status> {
         let maximum = self.arg(2)? as u32 as usize;
         if maximum == 0 {
@@ -1624,7 +1623,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Propia de mi-os: (objeto, heredable o 2 para no cambiarlo, *estado)
+    // Specific to mi-os: (object, inheritable or 2 to leave it unchanged, *state)
     fn set_object(&self) -> Result<Status> {
         let new = match self.arg(1)? as u32 {
             2 => None,
@@ -1635,14 +1634,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    /// Clave de espera de una dirección de este proceso. Que coincida con otra
-    /// solo despertaría a alguien de más.
+    /// Wait key of an address of this process. If it matched another one, it would only wake
+    /// someone unnecessarily.
     fn address_key(&self, address: u64) -> usize {
         (Arc::as_ptr(self.process) as usize).wrapping_add(address as usize)
     }
 
-    // Propia de mi-os: (*valor, *valor no deseado, tamaño, *plazo). Se bloquea
-    // mientras los dos sean iguales. Puede volver antes de tiempo.
+    // Specific to mi-os: (*value, *undesired value, size, *timeout). Blocks while the two are
+    // equal. It may return early.
     fn wait_on_address(&self) -> Result<Status> {
         let (address, size) = (self.arg(0)?, self.arg(2)? as usize);
         let root = self.process.root;
@@ -1651,7 +1650,7 @@ impl Call<'_> {
             let target = bytes.get_mut(..size).ok_or(Status::INVALID_PARAMETER)?;
             let space = self.process.space.lock();
             space.read(self.arg(1)?, target)?;
-            // Mirarla da su memoria a la dirección, si aún no la tenía.
+            // Looking at it gives the address its memory, if it did not have it yet.
             space.read(address, &mut [0; 8][..size])?;
             u64::from_le_bytes(bytes)
         };
@@ -1672,7 +1671,7 @@ impl Call<'_> {
         })
     }
 
-    // Propia de mi-os: (dirección, a todos)
+    // Specific to mi-os: (address, to all)
     fn wake_by_address(&self) -> Result<Status> {
         let key = self.address_key(self.arg(0)?);
         match self.arg(1)? {
@@ -1682,7 +1681,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Propia de mi-os: (archivo, *estado de la operación o cero para todas)
+    // Specific to mi-os: (file, *status of the operation or zero for all)
     fn cancel_io(&self) -> Result<Status> {
         let any = match self.object(0)? {
             Object::Pipe(pipe) => pipe.cancel(self.process, self.arg(1)?),
@@ -1699,7 +1698,7 @@ impl Call<'_> {
         }
     }
 
-    // NtCancelSynchronousIoFile(hilo, *cuál, *estado)
+    // NtCancelSynchronousIoFile(thread, *which, *status)
     fn cancel_thread_io(&self) -> Result<Status> {
         let Object::Thread(thread) = self.object(0)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
@@ -1710,8 +1709,8 @@ impl Call<'_> {
         }
     }
 
-    // NtDeviceIoControlFile(archivo, evento, rutina, contexto, estado, orden, datos,
-    // tamaño, respuesta, tamaño). Solo la espera por un socket.
+    // NtDeviceIoControlFile(file, event, routine, context, status, command, data, size, response,
+    // size). Only the wait for a socket.
     fn control_device(&self) -> Result<Status> {
         let Object::Afd(afd) = self.object(0)? else {
             return Err(Status::INVALID_DEVICE_REQUEST);
@@ -1733,13 +1732,13 @@ impl Call<'_> {
         let Object::Socket(socket) = self.process.handles.lock().get(info.socket)? else {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         };
-        // El plazo es lo primero de la petición.
+        // The timeout is the first thing in the request.
         let until = self.deadline(input)?;
         let completion = self.completion(Some(&afd.link))?;
         afd.start_poll(completion, &socket, info, output, until)
     }
 
-    // NtQueueApcThread(hilo, función, tres argumentos)
+    // NtQueueApcThread(thread, function, three arguments)
     fn queue_apc(&self) -> Result<Status> {
         self.thread_arg(0)?.queue_apc(Apc {
             routine: self.arg(1)?,
@@ -1748,7 +1747,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Propia de mi-os: (*función y sus tres argumentos)
+    // Specific to mi-os: (*function and its three arguments)
     fn take_apc(&self) -> Result<Status> {
         let apc = self.thread.take_apc().ok_or(Status::NOT_FOUND)?;
         let [a, b, c] = apc.arguments;
@@ -1756,13 +1755,13 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Propia de mi-os: (operación, consola, cuatro argumentos)
+    // Specific to mi-os: (operation, console, four arguments)
     fn console_control(&self) -> Result<Status> {
         use nt::console::*;
         const MAXIMUM: u64 = 1 << 20;
         let operation = self.arg(0)? as u32;
         let (a, b, c, d) = (self.arg(2)?, self.arg(3)?, self.arg(4)?, self.arg(5)?);
-        // Sin identificador es la del proceso, para lo que no sea leer ni escribir.
+        // Without a handle it is the process's own, for anything other than reading or writing.
         let is_general = matches!(
             operation,
             GET_TITLE
@@ -1887,7 +1886,7 @@ impl Call<'_> {
                 if !done {
                     return Err(match a as u32 {
                         DETACH => Status::INVALID_HANDLE,
-                        _ => Status::ACCESS_DENIED, // ya tiene una
+                        _ => Status::ACCESS_DENIED, // it already has one
                     });
                 }
             }
@@ -1941,7 +1940,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    /// Lo que puede hacer con una consola virtual quien la enseña.
+    /// What whoever displays a virtual console can do with it.
     fn pseudo_control(&self, operation: u32, pseudo: &Pseudo) -> Result<Status> {
         use nt::console::*;
         const MOST: usize = 64 << 10;
@@ -1955,7 +1954,7 @@ impl Call<'_> {
                 self.write(c, bytes.len() as u32)?;
             }
             CLOSE_PSEUDO => pseudo.close(a as u32 != 0),
-            // Como si se teclearan, para que Ctrl+C interrumpa.
+            // As if they were typed, so that Ctrl+C interrupts.
             WRITE_RECORDS => {
                 let records = self.read_many::<InputRecord>(a, count)?;
                 records.iter().for_each(|&record| console.push(record));
@@ -1973,7 +1972,7 @@ impl Call<'_> {
         let mut values = alloc::vec![T::default(); count];
         let space = self.process.space.lock();
         for (index, value) in values.iter_mut().enumerate() {
-            // SAFETY: solo se usa con enteros y estructuras de enteros.
+            // SAFETY: it is only used with integers and structures of integers.
             *value = unsafe { space.read_value(address + (index * size_of::<T>()) as u64)? };
         }
         Ok(values)
@@ -1987,7 +1986,7 @@ impl Call<'_> {
         Ok(())
     }
 
-    // Propia de mi-os: (*NewProcess)
+    // Specific to mi-os: (*NewProcess)
     fn create_process(&self) -> Result<Status> {
         const MAX_ENVIRONMENT: u64 = 32767;
         let request = self.arg(0)?;
@@ -2080,8 +2079,8 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // Las llamadas de red son propias de mi-os. Los plazos son como los de
-    // `NtDelayExecution`; sin plazo, esperan lo que haga falta.
+    // The network calls are specific to mi-os. The timeouts are like those of `NtDelayExecution`;
+    // without a timeout, they wait as long as necessary.
 
     fn socket(&self) -> Result<Arc<Socket>> {
         match self.object(0)? {
@@ -2098,7 +2097,7 @@ impl Call<'_> {
         Ok(Some(endpoint.socket()))
     }
 
-    // (*información, *plazo)
+    // (*information, *timeout)
     fn network_information(&self) -> Result<Status> {
         let until = self.deadline(self.arg(1)?)?;
         self.write(self.arg(0)?, net::information(self.thread, until)?)?;
@@ -2124,7 +2123,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // (socket, cuántas conexiones pueden esperar)
+    // (socket, how many connections can wait)
     fn listen_socket(&self) -> Result<Status> {
         self.socket()?.listen(self.arg(1)? as u32 as usize)?;
         Ok(Status::SUCCESS)
@@ -2143,7 +2142,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    /// Lee o escribe en un socket como si fuera un archivo.
+    /// Reads or writes on a socket as if it were a file.
     fn use_socket(&self, socket: &Socket, kind: u32) -> Result<Status> {
         let parts = alloc::vec![(self.arg(5)?, self.arg(6)? as u32 as usize)];
         let completion = self.completion(Some(&socket.link))?;
@@ -2151,7 +2150,7 @@ impl Call<'_> {
         socket.start(completion, kind, parts, request, None, None)
     }
 
-    // (socket, evento, rutina, contexto, estado, clase, *petición)
+    // (socket, event, routine, context, status, class, *request)
     fn start_socket(&self) -> Result<Status> {
         const MOST: u32 = 1024;
         let socket = self.socket()?;
@@ -2161,7 +2160,7 @@ impl Call<'_> {
         }
         let mut parts = alloc::vec::Vec::with_capacity(request.count as usize);
         for at in 0..request.count as u64 {
-            // Un `WSABUF`.
+            // A `WSABUF`.
             let [size, address]: [u64; 2] = self.read(request.buffers + at * 16)?;
             parts.push((address, size as u32 as usize));
         }
@@ -2187,7 +2186,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // (socket, datos, tamaño, *extremo, *enviado, *plazo)
+    // (socket, data, size, *endpoint, *sent, *timeout)
     fn send_socket(&self) -> Result<Status> {
         let socket = self.socket()?;
         let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
@@ -2199,7 +2198,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // (socket, datos, tamaño, opciones, *extremo, *recibido, *plazo)
+    // (socket, data, size, options, *endpoint, *received, *timeout)
     fn receive_socket(&self) -> Result<Status> {
         let socket = self.socket()?;
         let mut data = alloc::vec![0; CHUNK.min(self.arg(2)? as u32 as usize)];
@@ -2237,7 +2236,7 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // (socket, qué, un número o *extremo)
+    // (socket, what, a number or *endpoint)
     fn set_socket(&self) -> Result<Status> {
         let (socket, value) = (self.socket()?, self.arg(2)?);
         match self.arg(1)? as u32 {
@@ -2251,14 +2250,14 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // (socket, *información)
+    // (socket, *information)
     fn query_socket(&self) -> Result<Status> {
         self.write(self.arg(1)?, self.socket()?.query()?)?;
         Ok(Status::SUCCESS)
     }
 }
 
-/// Atributos de Win32 de un archivo.
+/// Win32 attributes of a file.
 fn attributes(entry: &fs::Entry) -> u32 {
     match entry.attributes as u32 {
         _ if entry.is_link() => {

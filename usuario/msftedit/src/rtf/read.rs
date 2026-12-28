@@ -1,7 +1,7 @@
-//! Lee RTF.
+//! Reads RTF.
 //!
-//! El RTF es un árbol de grupos entre llaves. Lo que se cambia en un grupo se acaba con él,
-//! así que se guarda una copia del estado al abrirlo.
+//! RTF is a tree of groups in braces. What is changed in a group ends with it, so a copy of the
+//! state is saved on opening it.
 
 use crate::document::{END, LINE, Piece, TAB};
 use crate::format::{Face, Letter, Paragraph, align, effect, number};
@@ -10,28 +10,28 @@ use crate::rich::Rich;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
-/// Lo que se ha leído.
+/// What has been read.
 pub struct Read {
     pub piece: Piece,
-    /// El formato con el que acaba.
+    /// The format it ends with.
     pub last: Letter,
-    /// Si acaba como tiene que acabar.
+    /// Whether it ends as it should.
     pub is_closed: bool,
 }
 
-/// A dónde va el texto de un grupo.
+/// Where the text of a group goes.
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
     Body,
-    /// No se usa.
+    /// Not used.
     Nowhere,
     Fonts,
     Colors,
-    /// La orden de un campo.
+    /// The command of a field.
     Instruction,
-    /// Un objeto, del que solo vale cómo se ve.
+    /// An object, of which only how it looks matters.
     Object,
-    /// La numeración antigua, con lo que va delante y detrás del número.
+    /// The old numbering, with what goes before and after the number.
     Numbering,
     Before,
     After,
@@ -40,23 +40,23 @@ enum Place {
     Overrides,
 }
 
-/// Lo que se recupera al cerrar un grupo.
+/// What is restored on closing a group.
 #[derive(Clone)]
 struct State {
     place: Place,
     letter: Letter,
     paragraph: Paragraph,
-    /// Sangría de todas las líneas, y lo que se aparta la primera.
+    /// Indent of all the lines, and how far the first one is offset.
     left: i32,
     first: i32,
-    /// Interlineado, y si es un múltiplo.
+    /// Line spacing, and whether it is a multiple.
     line: i32,
     is_multiple: bool,
-    /// De qué clase es el próximo tope de tabulación.
+    /// What kind the next tab stop is.
     tab: i32,
-    /// La lista del párrafo y su nivel.
+    /// The list of the paragraph and its level.
     list: (i32, usize),
-    /// Cuántas letras sustituyen a cada `\u`.
+    /// How many characters stand in for each `\u`.
     fallback: usize,
     is_link: bool,
     is_field: bool,
@@ -70,7 +70,7 @@ struct Font {
     pitch: u8,
 }
 
-/// Un nivel de una lista.
+/// A level of a list.
 #[derive(Clone, Copy, Default)]
 struct Level {
     numbering: u16,
@@ -90,38 +90,38 @@ struct Reader<'a> {
     at: usize,
     state: State,
     stack: Vec<State>,
-    /// La página del documento.
+    /// The code page of the document.
     page: u32,
-    /// El formato al que vuelve `\plain`, y su letra si la dice.
+    /// The format `\plain` goes back to, and its font if it says so.
     plain: Letter,
     default_font: Option<i32>,
     fonts: Vec<Font>,
-    /// `None` es el color de la ventana.
+    /// `None` is the color of the window.
     colors: Vec<Option<u32>>,
     color: Option<[u8; 3]>,
     lists: Vec<List>,
-    /// Qué lista usa cada `\ls`.
+    /// Which list each `\ls` uses.
     overrides: Vec<(i32, i32)>,
-    /// Bytes por pasar a Unicode.
+    /// Bytes still to be converted to Unicode.
     pending: Vec<u8>,
-    /// Letras que hay que saltar detrás de un `\u`.
+    /// Characters to skip after a `\u`.
     skipped: usize,
-    /// Ha pasado un `\*`: si lo que sigue no se conoce, no se lee.
+    /// A `\*` has gone by: if what follows is unknown, it is not read.
     is_optional: bool,
     instruction: Vec<u16>,
     has_link: bool,
-    /// Lo que va delante y detrás del número.
+    /// What goes before and after the number.
     around: (bool, u16),
     level_text: Vec<u16>,
-    /// Falta el tabulador entre dos celdas.
+    /// The tab between two cells is missing.
     is_cell: bool,
     piece: Piece,
 }
 
-/// Lo que miden las letras si no se dice.
+/// The size of the characters if none is given.
 const USUAL_SIZE: i32 = 240;
 
-/// Lee un texto. `None` si no es RTF.
+/// Reads a text. `None` if it is not RTF.
 pub fn read(data: &[u8], rich: &mut Rich) -> Option<Read> {
     if !super::is_rtf(data) {
         return None;
@@ -182,7 +182,7 @@ pub fn read(data: &[u8], rich: &mut Rich) -> Option<Read> {
 }
 
 impl Reader<'_> {
-    /// Lee hasta que se cierra el primer grupo. Dice si se ha cerrado.
+    /// Reads until the first group is closed. Says whether it was closed.
     fn run(&mut self) -> bool {
         while let Some(&byte) = self.data.get(self.at) {
             self.at += 1;
@@ -215,7 +215,7 @@ impl Reader<'_> {
         false
     }
 
-    /// Un grupo que se acaba de cerrar.
+    /// A group that has just been closed.
     fn close(&mut self, ended: &State) {
         let now = self.state.place;
         let is_over = |place| ended.place == place && now != place;
@@ -229,7 +229,7 @@ impl Reader<'_> {
             self.end_fonts();
         }
         if is_over(Place::Numbering) && self.state.place == Place::Body {
-            // Lo de dentro es del párrafo en el que está.
+            // What is inside belongs to the paragraph it is in.
             let (from, to) = (&ended.paragraph, &mut self.state.paragraph);
             to.numbering = from.numbering;
             to.number_start = from.number_start;
@@ -246,7 +246,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Lo que sigue a una barra.
+    /// What follows a backslash.
     fn control(&mut self) {
         let Some(&byte) = self.data.get(self.at) else {
             return;
@@ -267,7 +267,7 @@ impl Reader<'_> {
             });
             let value = if is_negative { -value } else { value };
             at += digits;
-            // El espacio que separa no es del texto.
+            // The separating space is not part of the text.
             at += (rest.get(at) == Some(&b' ')) as usize;
             self.at += at;
             if word == b"bin" {
@@ -299,7 +299,7 @@ impl Reader<'_> {
             b'\\' | b'{' | b'}' => self.byte(byte),
             b'\r' | b'\n' => {
                 self.flush();
-                // Un salto escapado es un párrafo.
+                // An escaped line break is a paragraph.
                 self.at += (byte == b'\r' && self.data.get(self.at) == Some(&b'\n')) as usize;
                 self.unit(END);
             }
@@ -325,7 +325,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Pasa a Unicode los bytes que haya, con la página de la letra que se usa.
+    /// Converts to Unicode any pending bytes, with the code page of the font in use.
     fn flush(&mut self) {
         if self.pending.is_empty() {
             return;
@@ -340,14 +340,14 @@ impl Reader<'_> {
                 .and_then(|font| pages::of_charset(font.charset)),
             _ => None,
         };
-        // El nombre de una letra de dibujos está escrito con las corrientes.
+        // The name of a symbol font is written with ordinary characters.
         let page = page.filter(|&page| page != pages::SYMBOL || self.state.place == Place::Body);
         for unit in pages::decode(page.unwrap_or(self.page), &bytes) {
             self.unit(unit);
         }
     }
 
-    /// Una letra, que va a donde diga el grupo.
+    /// A character, which goes wherever the group says.
     fn unit(&mut self, unit: u16) {
         const SEMICOLON: u16 = b';' as u16;
         match self.state.place {
@@ -398,7 +398,7 @@ impl Reader<'_> {
         }
     }
 
-    /// El formato del párrafo, con lo que RTF dice de otra manera.
+    /// The paragraph formatting, with what RTF says in another way.
     fn format(&self) -> Paragraph {
         const SINGLE: i32 = 240;
         let state = &self.state;
@@ -407,7 +407,7 @@ impl Reader<'_> {
         format.offset = -state.first;
         (format.line, format.rule) = match (state.line, state.is_multiple) {
             (0, _) | (SINGLE, true) => (0, 0),
-            // En veinteavos de línea.
+            // In twentieths of a line.
             (line, true) => (line.abs() / 12, 5),
             (line @ 1.., false) => (line, 3),
             (line, false) => (-line, 4),
@@ -498,7 +498,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Lo que cambia de sitio el texto de un grupo. Dice si la palabra era de esas.
+    /// What changes where the text of a group goes. Says whether the word was one of those.
     fn destination(&mut self, word: &[u8]) -> bool {
         let place = match word {
             b"fonttbl" => Place::Fonts,
@@ -601,7 +601,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Las palabras que son una letra.
+    /// The words that are a character.
     fn sign_word(&mut self, word: &[u8]) -> bool {
         let unit = match word {
             b"par" | b"sect" | b"page" => END,
@@ -648,7 +648,7 @@ impl Reader<'_> {
         const EMBOSS: u32 = 0x800;
         const IMPRINT: u32 = 0x1000;
         let number = value.unwrap_or(0);
-        // Sin número es que sí.
+        // Without a number it means yes.
         let on = value != Some(0);
         let mut letter = self.state.letter;
         let underline = |kind: u8| if on { kind } else { 0 };
@@ -676,7 +676,7 @@ impl Reader<'_> {
                 letter.set(effect::SUBSCRIPT, on);
             }
             b"nosupersub" => letter.set(effect::RAISED, false),
-            // En medios puntos.
+            // In half points.
             b"up" => letter.offset = value.unwrap_or(6) * 10,
             b"dn" => letter.offset = value.unwrap_or(6) * -10,
             b"ul" => letter.set_underline(underline(1)),
@@ -827,7 +827,7 @@ impl Reader<'_> {
     }
 }
 
-/// Cómo se escribe un número según lo que lleva detrás.
+/// How a number is written depending on what follows it.
 fn style_of(sign: u16) -> u16 {
     match char::from_u32(sign as u32) {
         Some(')') => number::PARENTHESIS,

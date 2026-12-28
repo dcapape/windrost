@@ -1,5 +1,5 @@
-//! «Hola mundo» con la API nativa: solo importa `ntdll.dll`, y funciona igual en
-//! Windows y en mi-os.
+//! "Hello world" with the native API: it only imports `ntdll.dll`, and works the same on Windows
+//! and on mi-os.
 
 #![no_std]
 #![no_main]
@@ -29,7 +29,7 @@ unsafe extern "system" {
 extern "system" fn inicio() -> ! {
     let text = "Hola, mundo, desde ntdll.dll\r\n";
     let mut io = IoStatus::default();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let output = (*(*RtlGetCurrentPeb()).parameters).standard_output;
         let (data, length) = (text.as_ptr(), text.len() as u32);

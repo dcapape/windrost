@@ -1,5 +1,5 @@
-//! Memoria y listas que usan muchos programas, casi siempre por su número: `DPA` guarda
-//! punteros y `DSA`, elementos de un tamaño fijo.
+//! Memory and lists that many programs use, almost always by number: `DPA` holds pointers and
+//! `DSA`, items of a fixed size.
 
 use crate::base::{read_text, sorted};
 use crate::native::*;
@@ -13,7 +13,7 @@ const MOVEABLE: u32 = 2;
 // Memoria.
 
 extern "system" fn Alloc(size: u32) -> *mut u8 {
-    // SAFETY: solo pide memoria.
+    // SAFETY: it only requests memory.
     unsafe { LocalAlloc(ZERO, size as usize) }
 }
 
@@ -34,7 +34,7 @@ unsafe extern "system" fn GetSize(block: *mut u8) -> usize {
 
 // Textos.
 
-/// Copia un texto en lo que quepa. Sin sitio, dice cuánto hace falta.
+/// Copies a text into whatever fits. With no space, says how much is needed.
 unsafe extern "system" fn Str_GetPtrW(text: u64, target: *mut u16, room: i32) -> i32 {
     unsafe {
         let mut text = read_text(text, false);
@@ -66,7 +66,7 @@ unsafe extern "system" fn Str_GetPtrA(text: *const u8, target: *mut u8, room: i3
     }
 }
 
-/// Cambia un texto guardado por una copia de otro.
+/// Replaces a stored text with a copy of another.
 unsafe fn set_text<T: Copy>(place: *mut *mut T, text: Option<&[T]>) -> Bool {
     unsafe {
         let copy = match text {
@@ -104,9 +104,9 @@ unsafe extern "system" fn Str_SetPtrA(place: *mut *mut u8, text: *const u8) -> B
     }
 }
 
-// Listas de punteros.
+// Pointer lists.
 
-/// Los programas leen los dos primeros campos sin preguntar.
+/// Programs read the first two fields without asking.
 #[repr(C)]
 pub struct Pointers {
     count: i32,
@@ -118,23 +118,23 @@ type Order = unsafe extern "system" fn(u64, u64, u64) -> i32;
 type Visit = unsafe extern "system" fn(u64, u64) -> i32;
 
 impl Pointers {
-    /// Deja los campos que se leen desde fuera como la lista.
+    /// Leaves the fields that are read from outside matching the list.
     fn sync(&mut self) {
         self.count = self.list.len() as i32;
         self.items = self.list.as_mut_ptr();
     }
 
-    /// Los que hay, para recorrerlos aunque quien los recibe cambie la lista.
+    /// The ones there are, to walk through them even if whoever receives them changes the list.
     ///
     /// # Safety
     ///
-    /// Tiene que ser una lista.
+    /// It has to be a list.
     pub unsafe fn items(list: *const Self) -> Vec<u64> {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { Self::open(list) }.map_or(Vec::new(), |list| list.list.clone())
     }
 
-    /// La lista para usarla. Los programas quitan los últimos bajando ellos mismos la cuenta.
+    /// The list, to use it. Programs remove the last ones by lowering the count themselves.
     unsafe fn open<'a>(list: *const Self) -> Option<&'a mut Self> {
         let list = unsafe { list.cast_mut().as_mut() }?;
         list.list.truncate(list.count.max(0) as usize);
@@ -288,7 +288,7 @@ unsafe extern "system" fn DPA_Search(
         let found = (start..list.list.len()).find(|&at| compare(list.list[at]) == 0);
         return found.map_or(-1, |at| at as i32);
     }
-    // La primera que no va delante de la que se busca.
+    // The first one that does not go before the one being searched for.
     let at = list.list.partition_point(|&item| compare(item) > 0);
     let is_same = list.list.get(at).is_some_and(|&item| compare(item) == 0);
     match is_same || options & (INSERT_BEFORE | INSERT_AFTER) != 0 {
@@ -323,7 +323,7 @@ unsafe extern "system" fn DPA_GetSize(list: *const Pointers) -> u64 {
     }
 }
 
-/// Junta dos listas en la primera.
+/// Merges two lists into the first.
 unsafe extern "system" fn DPA_Merge(
     target: *mut Pointers,
     source: *mut Pointers,
@@ -333,7 +333,7 @@ unsafe extern "system" fn DPA_Merge(
     data: u64,
 ) -> Bool {
     const SORTED: u32 = 1;
-    /// Se quedan todos los de las dos, o solo los que están en las dos.
+    /// All those of both are kept, or only those that are in both.
     const UNION: u32 = 4;
     const INTERSECT: u32 = 8;
     const MERGE: u32 = 1;
@@ -350,8 +350,8 @@ unsafe extern "system" fn DPA_Merge(
             DPA_Sort(source, order, data);
         }
         let (old, new) = (core::mem::take(&mut (*target).list), (*source).list.clone());
-        // Desde el final, como Windows: se nota en los avisos y, al quedarse con los comunes,
-        // en que no se quitan los que van antes que todos los de la segunda.
+        // From the end, like Windows: it shows in the notifications and, when keeping the common
+        // ones, in that those that go before all of the second list's are not removed.
         let (mut one, mut two) = (
             old.into_iter().rev().peekable(),
             new.into_iter().rev().peekable(),
@@ -391,21 +391,21 @@ unsafe extern "system" fn DPA_Merge(
     }
 }
 
-// Listas de elementos.
+// Item lists.
 
-/// También aquí los programas leen la cuenta sin preguntar.
+/// Here too programs read the count without asking.
 #[repr(C)]
 pub struct Items {
     count: i32,
     size: usize,
-    /// En palabras de 8 bytes, para que cualquier elemento quede alineado.
+    /// In 8-byte words, so that any item is aligned.
     data: Vec<u64>,
 }
 
 impl Items {
-    /// Dónde está un elemento, que puede ser el que va detrás del último.
+    /// Where an item is, which can be the one after the last.
     fn address(&self, at: usize) -> *mut u8 {
-        // SAFETY: `make_room` se ocupa de que quepan todos.
+        // SAFETY: `make_room` makes sure they all fit.
         unsafe {
             self.data
                 .as_ptr()
@@ -572,13 +572,13 @@ unsafe extern "system" fn DSA_Sort(list: *mut Items, order: Order, data: u64) ->
     TRUE
 }
 
-/// Vigila cuándo sale el ratón. Ya lo hace `user32`.
+/// Watches for the mouse leaving. `user32` already does it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _TrackMouseEvent(track: *mut Track) -> Bool {
     unsafe { TrackMouseEvent(track) }
 }
 
-/// Avisa a otra ventana como lo haría un control.
+/// Notifies another window as a control would.
 unsafe extern "system" fn SendNotify(target: u64, from: u64, code: i32, data: u64) -> u64 {
     use crate::base::{Header, notify_to};
     unsafe {
@@ -595,7 +595,7 @@ unsafe extern "system" fn SendNotify(target: u64, from: u64, code: i32, data: u6
     }
 }
 
-/// Las listas de lo último usado, que aquí están siempre vacías.
+/// The most-recently-used lists, which here are always empty.
 extern "system" fn CreateMRUListW(_: u64) -> u64 {
     0
 }

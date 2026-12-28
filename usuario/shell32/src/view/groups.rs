@@ -1,4 +1,4 @@
-//! Los elementos de una vista por grupos: los de la misma letra, de la misma semana…
+//! The items of a view in groups: those with the same letter, from the same week…
 
 use super::State;
 use super::entries::Entry;
@@ -10,18 +10,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-/// Unos elementos seguidos con el mismo título.
+/// Some consecutive items with the same title.
 pub struct Group {
     title: String,
     first: usize,
     count: usize,
 }
 
-/// De qué grupo es algo: su orden y su título.
+/// Which group something belongs to: its order and its title.
 #[derive(Clone, PartialEq)]
 struct Key(u32, Vec<u16>);
 
-/// Lo que no dice nada va siempre al final.
+/// What says nothing always goes at the end.
 const UNKNOWN: u32 = u32::MAX;
 
 #[link(name = "kernel32")]
@@ -29,19 +29,19 @@ unsafe extern "system" {
     fn GetSystemTimeAsFileTime(target: *mut u64);
 }
 
-/// Los pone por grupos, sin cambiar el orden dentro de cada uno.
+/// Puts them in groups, without changing the order within each one.
 pub fn arrange(this: &State, entries: &mut Vec<Entry>) -> Vec<Group> {
     let Some(column) = this.group.get() else {
         return Vec::new();
     };
     let is_down = this.groups_descending.get();
     let mut now = 0;
-    // SAFETY: el destino es válido.
+    // SAFETY: the destination is valid.
     unsafe { GetSystemTimeAsFileTime(&mut now) };
     let today = columns::local(now);
     let mut all: Vec<(Key, Entry)> = core::mem::take(entries)
         .into_iter()
-        // SAFETY: la carpeta es la de la vista.
+        // SAFETY: the folder is that of the view.
         .map(|entry| (unsafe { key(this, &entry, column, &today) }, entry))
         .collect();
     all.sort_by(|(one, _), (other, _)| {
@@ -83,8 +83,7 @@ unsafe fn key(this: &State, entry: &Entry, column: usize, today: &SystemTime) ->
             by_date(facts, today)
         }
         (columns::SIZE | columns::TIME, Some(_)) => named(UNKNOWN, "Sin especificar"),
-        // Lo demás, por lo que se lee en la columna.
-        // SAFETY: lo garantiza quien llama.
+        // The rest, by what is read in the column. SAFETY: the caller guarantees it.
         _ => match unsafe { super::entries::text(this.folder.0, entry, column) } {
             text if text.is_empty() => named(UNKNOWN, "Sin especificar"),
             text => Key(0, text),
@@ -95,7 +94,7 @@ unsafe fn key(this: &State, entry: &Entry, column: usize, today: &SystemTime) ->
 fn by_letter(name: &[u16]) -> Key {
     let first = name.first().copied().unwrap_or(0);
     let first = char::from_u32(first as u32).unwrap_or(' ');
-    // Las letras con tilde van con las suyas.
+    // Accented letters go with their plain ones.
     let plain = match first.to_lowercase().next().unwrap_or(' ') {
         'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' | 'æ' | 'ç' | 'é' | 'è' | 'ë' | 'ê' => 'a',
         'í' | 'ì' | 'ï' | 'î' | 'ñ' | 'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'ø' => 'i',
@@ -128,10 +127,10 @@ fn by_size(size: u64) -> Key {
     Key(order, wide(title))
 }
 
-/// Los días desde un principio, para restarlos.
+/// The days since a starting point, to subtract them.
 fn day(date: &SystemTime) -> i64 {
     let (year, month) = (date.year as i64, date.month as i64);
-    // El año empieza en marzo, y así el día de más queda al final.
+    // The year starts in March, so the extra day ends up at the end.
     let (year, month) = match month {
         ..=2 => (year - 1, month + 9),
         _ => (year, month - 3),
@@ -143,11 +142,11 @@ fn day(date: &SystemTime) -> i64 {
 fn by_date(facts: &Facts, today: &SystemTime) -> Key {
     let date = columns::local(facts.time);
     let (now, then) = (day(today), day(&date));
-    // La semana empieza en lunes, y aquí el domingo es el cero.
+    // The week starts on Monday, and here Sunday is zero.
     let monday = now - (today.week_day as i64 + 6) % 7;
     let month = |date: &SystemTime| date.year as i64 * 12 + date.month as i64;
     let months = month(today) - month(&date);
-    // De lo más antiguo a lo más nuevo.
+    // From oldest to newest.
     let (order, title) = match now - then {
         ..0 => (9, "Más adelante"),
         0 => (8, "Hoy"),
@@ -162,7 +161,7 @@ fn by_date(facts: &Facts, today: &SystemTime) -> Key {
     Key(order, wide(title))
 }
 
-/// Pone los títulos en la lista, que ya sabe cuántos elementos hay.
+/// Puts the titles in the list, which already knows how many items there are.
 pub fn show(this: &State, groups: &[Group]) {
     /// `LVGROUP`.
     #[repr(C)]
@@ -178,7 +177,7 @@ pub fn show(this: &State, groups: &[Group]) {
         state_mask: u32,
         state: u32,
         align: u32,
-        /// Los otros tres textos, con su hueco.
+        /// The other three texts, with their room.
         texts: [u64; 6],
         below: u64,
         below_room: i32,
@@ -218,12 +217,12 @@ pub fn show(this: &State, groups: &[Group]) {
     this.send(list::USE_GROUPS, 1, 0);
 }
 
-/// Cambia por qué columna van. Sin ninguna, dejan de ir en grupos.
+/// Changes which column they are grouped by. Without any, they are no longer grouped.
 pub unsafe fn set(this: &State, column: Option<usize>, descending: bool) {
     this.group.set(column);
     this.groups_descending.set(descending);
     if this.control.get() != 0 {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { super::reload(this) };
     }
 }

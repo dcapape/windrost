@@ -1,4 +1,4 @@
-//! Los píxeles que tapa un tramo de letras (`IDWriteGlyphRunAnalysis`).
+//! The pixels covered by a glyph run (`IDWriteGlyphRunAnalysis`).
 
 use crate::object::{Object, Table, query};
 use crate::raster::SLANT;
@@ -9,7 +9,7 @@ use core::slice;
 
 const ANALYSIS: u128 = 0x7D97DBF7_E085_42D4_81E3_6A883BDED118;
 
-/// `DWRITE_TEXTURE_CLEARTYPE_3x1`: rojo, verde y azul de cada píxel por separado.
+/// `DWRITE_TEXTURE_CLEARTYPE_3x1`: red, green and blue of each pixel separately.
 const THREE: u32 = 1;
 
 /// `DWRITE_GLYPH_RUN`.
@@ -19,12 +19,12 @@ pub struct GlyphRun {
     pub size: f32,
     pub count: u32,
     pub glyphs: *const u16,
-    /// Lo que avanza la pluma con cada una. Si es nulo, lo que diga la letra.
+    /// How far the pen advances with each one. If it is null, whatever the font says.
     pub advances: *const f32,
-    /// Lo que se aparta cada una de la pluma, hacia delante y hacia arriba. Puede ser nulo.
+    /// How far each one is moved from the pen, forwards and upwards. It can be null.
     pub offsets: *const [f32; 2],
     pub is_sideways: i32,
-    /// Si es impar, se escribe hacia la izquierda.
+    /// If it is odd, writing goes to the left.
     pub level: u32,
 }
 
@@ -39,8 +39,8 @@ static TABLE: Table<6> = Table([
     blending as *const (),
 ]);
 
-/// Dónde va cada letra y cuál es, con el tamaño ya aplicado. Tumbada, la pluma va por la
-/// mitad de lo ancho de la letra, y avanza lo que mide a lo alto.
+/// Where each glyph goes and which one it is, with the size already applied. Sideways, the pen goes
+/// along the middle of the glyph's width, and advances by its height.
 pub unsafe fn places(run: &GlyphRun, origin: (f32, f32), mut place: impl FnMut(u16, (f32, f32))) {
     unsafe {
         let font = face::font_of(run.face);
@@ -53,7 +53,7 @@ pub unsafe fn places(run: &GlyphRun, origin: (f32, f32), mut place: impl FnMut(u
                 0 => (width, 0.0, 0.0),
                 _ => {
                     let [height, origin] = font.heights(glyph).map(|side| side as f32 * scale);
-                    // La cursiva fingida gira sobre el medio de la letra.
+                    // Simulated italics turn about the middle of the glyph.
                     let half = font.advance(glyph) as f32 / 2.0;
                     let moved = if font.is_simulated {
                         (half * SLANT) as i32
@@ -71,7 +71,7 @@ pub unsafe fn places(run: &GlyphRun, origin: (f32, f32), mut place: impl FnMut(u
                 true => [0.0; 2],
                 false => *run.offsets.add(at),
             };
-            // Hacia la izquierda, cada letra acaba donde está la pluma.
+            // To the left, each glyph ends where the pen is.
             if run.level % 2 == 1 {
                 place(glyph, (x - own + start - along, origin.1 + down - up));
                 x -= advance;
@@ -83,7 +83,7 @@ pub unsafe fn places(run: &GlyphRun, origin: (f32, f32), mut place: impl FnMut(u
     }
 }
 
-/// El contorno de todo el tramo, en píxeles.
+/// The outline of the whole run, in pixels.
 pub unsafe fn outline(
     run: &GlyphRun,
     ratio: f32,
@@ -116,7 +116,7 @@ pub unsafe fn create(
     unsafe {
         *target = 0;
         let [m11, m12, m21, m22, dx, dy] = matrix.as_ref().copied().unwrap_or(SAME);
-        // Lo que mueve la matriz ya va en píxeles.
+        // What the matrix moves is already in pixels.
         let matrix = [m11, m12, m21, m22, dx / scale, dy / scale];
         match outline(&*run, scale, &matrix, origin) {
             Ok(outline) => *target = Analysis::create(&TABLE, outline),
@@ -126,10 +126,10 @@ pub unsafe fn create(
     S_OK
 }
 
-/// Lo que se tapa del rojo, el verde y el azul de cada píxel.
+/// How much of the red, green and blue of each pixel is covered.
 pub fn colors(outline: &Outline, [left, top, right, bottom]: [i32; 4]) -> Vec<[f32; 3]> {
-    // Un píxel más a cada lado, para que cada color cuente a sus vecinos: así la letra no
-    // sale con los bordes de colores.
+    // One more pixel on each side, so that each color takes its neighbors into account: that way
+    // the glyph does not come out with colored edges.
     let covered = outline.cover([left - 1, top, right + 1, bottom], 3);
     let width = (right - left) as usize;
     let rows = covered.chunks_exact(width * 3 + 6);
@@ -151,7 +151,7 @@ unsafe extern "system" fn query_analysis(this: u64, id: *const u8, target: *mut 
 unsafe extern "system" fn bounds(this: u64, kind: u32, target: *mut [i32; 4]) -> i32 {
     unsafe {
         let mut area = Analysis::at(this).data.bounds();
-        // Al repartir los colores se tocan también los píxeles de los lados.
+        // When spreading the colors, the pixels at the sides are touched too.
         if kind == THREE && area != [0; 4] {
             area[0] -= 1;
             area[2] += 1;
@@ -199,7 +199,7 @@ unsafe extern "system" fn texture(
     S_OK
 }
 
-/// Lo que hay que corregir los colores al pintar, según los ajustes que se den.
+/// How much the colors have to be corrected when painting, according to the given settings.
 unsafe extern "system" fn blending(
     _: u64,
     parameters: u64,

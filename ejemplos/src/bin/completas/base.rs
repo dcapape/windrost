@@ -1,6 +1,5 @@
-//! Lo último de `kernel32`, `ntdll` y la biblioteca de C, y el cifrado de `bcrypt`, con
-//! resultados que se saben de antemano: los ejemplos de las normas y los de la
-//! documentación.
+//! The last of `kernel32`, `ntdll` and the C library, and the encryption of `bcrypt`, with results
+//! known in advance: the examples from the standards and those from the documentation.
 
 use crate::own::check;
 use crate::{done, hex, read, wide};
@@ -233,7 +232,7 @@ fn bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Lo que cuentan los avisos: qué ha pasado y con qué archivo.
+/// What the notifications tell: what has happened and to which file.
 fn changes(data: &[u8]) -> Vec<(u32, String)> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -313,7 +312,7 @@ unsafe fn watches() {
             changes(&data[..count as usize]),
             vec![(1, r"dentro\dos".to_string())],
         );
-        // Lo que pasa sin que nadie mire se guarda.
+        // What happens while nobody is looking is kept.
         std::fs::rename(format!(r"{folder}\uno"), format!(r"{folder}\tres")).unwrap();
         std::fs::remove_file(format!(r"{folder}\tres")).unwrap();
         check("la siguiente", ask(&mut state, &mut data), Ok(()));
@@ -404,7 +403,7 @@ unsafe fn system() {
         PathCchRemoveFileSpec(target.as_mut_ptr(), 64);
         check("la carpeta", read(target.as_ptr()), r"C:\uno".into());
 
-        // Una DLL que solo se encuentra si se añade su carpeta.
+        // A DLL that is only found if its folder is added.
         let folder = r"C:\Pruebas\biblioteca";
         std::fs::create_dir_all(folder).unwrap();
         let from = r"C:\Windows\System32\version.dll";
@@ -452,7 +451,7 @@ unsafe fn native() {
         let mut value = 0;
         let status = RtlUnicodeStringToInteger(&number, 0, &mut value);
         check("un número", (status, value), (0, 31));
-        // Con ese modo, el patrón tiene que ir en mayúsculas.
+        // With that mode, the pattern has to be in uppercase.
         let upper = wide("*.T?T");
         let upper = make(&upper);
         check("patrón", RtlIsNameInExpression(&upper, &name, 1, 0), 1);
@@ -565,7 +564,7 @@ unsafe fn cipher() {
         let status = BCryptOpenAlgorithmProvider(&mut nothing, unknown.as_ptr(), null(), 0);
         check("uno que no hay", status, 0xC000_0225);
 
-        // Los de la norma SP 800-38A.
+        // Those of the SP 800-38A standard.
         let aes = open("AES", 0);
         let secret = bytes("2b7e151628aed2a6abf7158809cf4f3c");
         let cbc = key(aes, &secret);
@@ -608,7 +607,7 @@ unsafe fn cipher() {
         );
         BCryptDestroyKey(cbc);
 
-        // El cuarto ejemplo de la especificación de GCM.
+        // The fourth example of the GCM specification.
         let mode = wide("ChainingModeGCM");
         let name = wide("ChainingMode");
         BCryptSetProperty(aes, name.as_ptr(), mode.as_ptr().cast(), 32, 0);
@@ -680,7 +679,7 @@ unsafe fn cipher() {
 
 unsafe fn signatures() {
     unsafe {
-        // El ejemplo de P-256 con SHA-256 y «sample» del RFC 6979.
+        // The example of P-256 with SHA-256 and "sample" from RFC 6979.
         let point = concat!(
             "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
             "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"

@@ -1,5 +1,5 @@
-//! Lo que quedaba de `shell32`: carpetas, elementos, iconos de un archivo, propiedades y
-//! lo que en mi-os no hay.
+//! What was left of `shell32`: folders, items, icons of a file, properties and what does not exist
+//! in mi-os.
 
 use crate::items::{content, elements, from_path, give};
 use crate::object::guid;
@@ -53,9 +53,9 @@ comun::numbered! {
     SHPropStgWriteMultiple: SHPropStgWriteMultiple = 689;
 }
 
-// --- Listas de identificadores ---
+// --- Identifier lists ---
 
-/// Quita el último de la lista en su sitio.
+/// Removes the last one from the list in place.
 unsafe extern "system" fn ILRemoveLastID(list: *mut u8) -> i32 {
     if list.is_null() {
         return 0;
@@ -71,7 +71,7 @@ unsafe extern "system" fn ILRemoveLastID(list: *mut u8) -> i32 {
     1
 }
 
-/// Lo que queda de `child` quitando `parent`, si está dentro.
+/// What remains of `child` after removing `parent`, if it is inside.
 unsafe extern "system" fn ILFindChild(parent: *const u8, child: *const u8) -> *const u8 {
     if parent.is_null() || child.is_null() {
         return ptr::null();
@@ -125,7 +125,7 @@ pub unsafe extern "system" fn SHGetPathFromIDListEx(
     }
 }
 
-/// Como `SHGetSpecialFolderLocation`, con los argumentos de las nuevas.
+/// Like `SHGetSpecialFolderLocation`, with the arguments of the new ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetFolderLocation(
     window: u64,
@@ -139,7 +139,7 @@ pub unsafe extern "system" fn SHGetFolderLocation(
 
 // --- Carpetas ---
 
-/// Crea la carpeta con todas las que le falten por delante.
+/// Creates the folder with all its missing parents.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateDirectoryExW(
     _window: u64,
@@ -162,7 +162,7 @@ pub unsafe extern "system" fn SHCreateDirectoryExW(
     }
     let make = |path: &[u16]| {
         let path = terminated(path);
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         unsafe {
             match CreateDirectoryW(path.as_ptr(), security) {
                 0 => GetLastError() as i32,
@@ -183,7 +183,7 @@ pub unsafe extern "system" fn SHCreateDirectoryExW(
     make(&path)
 }
 
-/// Una carpeta de las conocidas y otra dentro, que se crea si se pide.
+/// A known folder and another one inside it, which is created if requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetFolderPathAndSubDirW(
     window: u64,
@@ -213,7 +213,7 @@ pub unsafe extern "system" fn SHGetFolderPathAndSubDirW(
     }
 }
 
-/// Las carpetas del usuario tienen un sitio fijo.
+/// The user's folders have a fixed place.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHSetKnownFolderPath(_id: u64, _flags: u32, _token: u64, _path: u64) -> i32 {
     ACCESS_DENIED
@@ -224,7 +224,7 @@ pub extern "system" fn SHSetFolderPathW(_which: i32, _token: u64, _flags: u32, _
     ACCESS_DENIED
 }
 
-/// Los nombres traducidos se guardan en `desktop.ini`, que aquí no se mira.
+/// Translated names are stored in `desktop.ini`, which is not looked at here.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHSetLocalizedName(_path: u64, _library: u64, _id: i32) -> i32 {
     NOT_SUPPORTED
@@ -232,14 +232,14 @@ pub extern "system" fn SHSetLocalizedName(_path: u64, _library: u64, _id: i32) -
 
 extern "system" fn SHFlushSFCache() {}
 
-/// Quien usa mi-os puede con todo.
+/// Whoever uses mi-os can do everything.
 extern "system" fn IsUserAnAdmin() -> i32 {
     1
 }
 
 // --- Elementos ---
 
-/// Uno por su lista: entera, o la de su carpeta y la suya.
+/// One by its list: absolute, or its folder's and its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateShellItem(
     parent: *const u8,
@@ -285,7 +285,7 @@ pub unsafe extern "system" fn SHCreateItemInKnownFolder(
             return FILE_NOT_FOUND;
         };
         let mut path = place(folder, true);
-        path.pop(); // el nulo
+        path.pop(); // the null
         let name = units(name);
         if !name.is_empty() {
             path = [&path[..], &[BACKSLASH], name].concat();
@@ -297,13 +297,13 @@ pub unsafe extern "system" fn SHCreateItemInKnownFolder(
     }
 }
 
-/// No hay dónde guardar propiedades mientras se abre algo.
+/// There is nowhere to keep properties while something is being opened.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHSetTemporaryPropertyForItem(_item: u64, _key: u64, _value: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// Dice los programas que quien lo pide ofrece para unas clases: no se ofrece ninguno.
+/// Tells which programs the requester offers for some classes: none is offered.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocCreateForClasses(
     _classes: u64,
@@ -320,7 +320,7 @@ pub unsafe extern "system" fn AssocCreateForClasses(
 
 // --- Programas e iconos ---
 
-/// Con qué programa se abre un archivo. Más de 32 si lo sabe.
+/// Which program a file is opened with. More than 32 if it knows.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindExecutableW(
     file: *const u16,
@@ -365,8 +365,7 @@ pub unsafe extern "system" fn FindExecutableW(
     FOUND
 }
 
-/// El icono con el que se ve un archivo: el suyo o el de su tipo. En `path` se deja de
-/// dónde ha salido.
+/// The icon a file is shown with: its own or that of its type. `path` receives where it came from.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExtractAssociatedIconW(
     module: u64,
@@ -412,7 +411,7 @@ pub unsafe extern "system" fn DuplicateIcon(_module: u64, icon: u64) -> u64 {
     unsafe { CopyIcon(icon) }
 }
 
-/// Quien da el icono de un archivo, que puede no existir: basta con lo que se diga de él.
+/// Provides the icon of a file, which may not exist: what is said about it is enough.
 unsafe extern "system" fn SHCreateFileExtractIconW(
     path: *const u16,
     attributes: u32,
@@ -428,25 +427,25 @@ unsafe extern "system" fn SHCreateFileExtractIconW(
     }
 }
 
-/// No hay marcas que poner encima de los iconos.
+/// There are no overlays to put on icons.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHLoadNonloadedIconOverlayIdentifiers() -> i32 {
     S_OK
 }
 
-/// No hay archivos de la red guardados para cuando no la haya.
+/// There are no network files stored for when the network is unavailable.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHIsFileAvailableOffline(_path: u64, _status: u64) -> i32 {
     E_FAIL
 }
 
-/// Las borra `SHFileOperationW` antes de volver: nunca se dan.
+/// `SHFileOperationW` deletes them before returning: they are never handed out.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHFreeNameMappings(_mappings: u64) {}
 
-// --- Cómo se ven los archivos ---
+// --- How files are shown ---
 
-/// Se ven las extensiones, y lo oculto no. Va todo en bits.
+/// Extensions are shown, and hidden files are not. It is all in bits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetSettings(target: *mut u32, mask: u32) {
     const SHOW_EXTENSIONS: u32 = 2;
@@ -462,7 +461,7 @@ pub unsafe extern "system" fn SHGetSetSettings(target: *mut u32, mask: u32, set:
     }
 }
 
-/// No hay ventanas del explorador a las que mandar nada.
+/// There are no Explorer windows to send anything to.
 extern "system" fn SHShellFolderView_Message(_window: u64, _message: u32, _value: u64) -> usize {
     0
 }
@@ -473,7 +472,7 @@ unsafe extern "system" fn SHCLSIDFromString(text: *const u16, target: *mut u8) -
     unsafe { CLSIDFromString(text, target) }
 }
 
-/// La clase puede venir escrita.
+/// The class may be given in writing.
 unsafe extern "system" fn SHCoCreateInstance(
     text: *const u16,
     class: *const u8,
@@ -494,11 +493,11 @@ unsafe extern "system" fn SHCoCreateInstance(
     }
 }
 
-// --- Conjuntos de propiedades (`IPropertyStorage`) ---
+// --- Property sets (`IPropertyStorage`) ---
 
 type Method = unsafe extern "system" fn(u64, u32, u64, u64) -> i32;
 
-/// Lee varias propiedades de un conjunto del programa y pone la página de códigos que falte.
+/// Reads several properties from a set of the program and fills in the code page if missing.
 unsafe extern "system" fn SHPropStgReadMultiple(
     storage: u64,
     _page: u32,
@@ -527,7 +526,7 @@ unsafe extern "system" fn SHPropStgWriteMultiple(
     unsafe { crate::object::method::<Write>(storage, 4)(storage, count, which, values, first) }
 }
 
-/// Lo abre, o lo crea si se deja.
+/// Opens it, or creates it if allowed.
 unsafe extern "system" fn SHPropStgCreate(
     set: u64,
     id: *const u8,
@@ -561,7 +560,7 @@ unsafe extern "system" fn SHPropStgCreate(
     }
 }
 
-/// Vacía varios valores de golpe.
+/// Clears several values at once.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHClearPropVariantArray(values: u64, count: u32) -> i32 {
     /// `PROPVARIANT`.
@@ -572,14 +571,14 @@ pub unsafe extern "system" fn SHClearPropVariantArray(values: u64, count: u32) -
     S_OK
 }
 
-// --- Varias de `shlwapi` ---
+// --- Several from `shlwapi` ---
 
 comun::numbered! {
     IsOS: IsOS = 437;
     SHCreateThreadWithHandle: SHCreateThreadWithHandle = 615;
 }
 
-/// Qué Windows es: uno moderno de 64 bits, para una persona.
+/// Which Windows it is: a modern 64-bit one, for one person.
 extern "system" fn IsOS(which: u32) -> i32 {
     const NT: u32 = 1;
     const TWO_THOUSAND_OR_LATER: [u32; 3] = [7, 8, 18];
@@ -619,7 +618,7 @@ const APARTMENT: u32 = 2;
 
 struct Start {
     routine: Option<Routine>,
-    /// Se ejecuta en el hilo nuevo mientras el que lo crea espera.
+    /// Runs on the new thread while the creating one waits.
     before: Option<Routine>,
     argument: u64,
     flags: u32,
@@ -644,7 +643,7 @@ unsafe extern "system" fn started(argument: u64) -> u32 {
     }
 }
 
-/// Si se pide el hilo, hay que cerrarlo.
+/// If the thread is requested, it must be closed.
 unsafe extern "system" fn SHCreateThreadWithHandle(
     routine: Option<Routine>,
     argument: u64,
@@ -693,14 +692,13 @@ pub unsafe extern "system" fn SHCreateThread(
     unsafe { SHCreateThreadWithHandle(routine, argument, flags, before, ptr::null_mut()) }
 }
 
-/// Completa lo que se escribe con nombres de archivos: no hay lista que ofrecer, y la caja
-/// se queda como estaba.
+/// Completes what is typed with file names: there is no list to offer, and the box stays as it was.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHAutoComplete(window: u64, _flags: u32) -> i32 {
     if window == 0 { E_INVALIDARG } else { S_OK }
 }
 
-/// Los tipos que pueden hacer algo al abrirlos.
+/// The types that can do something when opened.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocIsDangerous(name: *const u16) -> i32 {
     const DANGEROUS: [&str; 24] = [
@@ -714,7 +712,7 @@ pub unsafe extern "system" fn AssocIsDangerous(name: *const u16) -> i32 {
     DANGEROUS.iter().any(|kind| is_dangerous(kind)) as i32
 }
 
-/// Las preguntas por una clave ya abierta: solo se sabe su orden.
+/// The queries on an already open key: only their order is known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocQueryStringByKeyW(
     _flags: u32,
@@ -759,7 +757,7 @@ pub unsafe extern "system" fn AssocQueryStringByKeyW(
     }
 }
 
-/// Lo que mide en total lo que hay en una carpeta. La usan los instaladores.
+/// The total size of what is in a folder. Installers use it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetDiskFreeSpaceExW(
     path: *const u16,
@@ -779,8 +777,8 @@ pub unsafe extern "system" fn SHGetDiskFreeSpaceExW(
     unsafe { GetDiskFreeSpaceExW(path, available, total, free) }
 }
 
-/// Registra programas para tipos de archivo (`IApplicationAssociationRegistration`): aquí lo
-/// elige siempre el usuario.
+/// Registers programs for file types (`IApplicationAssociationRegistration`): here the user always
+/// chooses.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateAssociationRegistration(
     _id: *const u8,

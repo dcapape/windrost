@@ -1,4 +1,4 @@
-//! Letras que se bajan de un servidor. El servidor es este mismo programa, en `127.0.0.1`.
+//! Fonts downloaded from a server. The server is this same program, on `127.0.0.1`.
 
 use super::*;
 use std::io::{BufRead, BufReader, Write};
@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-/// Da los archivos de la carpeta, enteros o el trozo que se pida.
+/// Gives the files of the folder, whole or the piece requested.
 fn answer(stream: TcpStream, folder: &str) -> std::io::Result<()> {
     let mut lines = BufReader::new(stream.try_clone()?).lines();
     let mut stream = stream;
@@ -73,7 +73,7 @@ fn answer(stream: TcpStream, folder: &str) -> std::io::Result<()> {
 
 type Told = (Object, i32);
 struct Shared<T>(T);
-// SAFETY: los punteros solo se comparan.
+// SAFETY: the pointers are only compared.
 unsafe impl<T> Send for Shared<T> {}
 static TOLD: Mutex<Option<Sender<Shared<Told>>>> = Mutex::new(None);
 
@@ -94,7 +94,7 @@ unsafe extern "system" fn completed(_: Object, _queue: Object, context: Object, 
 
 #[allow(dead_code)]
 struct Table([*const (); 4]);
-// SAFETY: son funciones.
+// SAFETY: they are functions.
 unsafe impl Sync for Table {}
 static LISTENER: Table = Table([
     itself as *const (),
@@ -103,13 +103,13 @@ static LISTENER: Table = Table([
     completed as *const (),
 ]);
 
-/// Todos los avisos, hasta que pase un rato sin ninguno.
+/// All the notifications, until a while goes by without any.
 unsafe extern "system" fn refuses(_: Object, _: *const c_void, target: *mut Object) -> i32 {
     unsafe { *target = ptr::null_mut() };
     0x8000_4002_u32 as i32
 }
 
-/// Algo que no sirve para avisar.
+/// Something that is no use for notifying.
 static CONTEXT: Table = Table([
     refuses as *const (),
     counted as *const (),

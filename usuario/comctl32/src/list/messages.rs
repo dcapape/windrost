@@ -1,4 +1,4 @@
-//! Mensajes de la lista.
+//! Messages of the list.
 
 use super::input::{self, HitTest};
 use super::*;
@@ -94,7 +94,7 @@ pub mod lvm {
 
 const NOTHING: u64 = u64::MAX;
 
-/// Partes de un elemento que se pueden pedir.
+/// Parts of an item that can be requested.
 mod part {
     pub const ICON: i32 = 1;
     pub const LABEL: i32 = 2;
@@ -289,7 +289,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             lvm::SET_COUNT => {
                 const KEEP_SCROLL: u64 = 2;
                 if style_of(window) & style::OWNER_DATA == 0 {
-                    // Solo es para ir reservando sitio: si no lo hay, da igual.
+                    // It is only to reserve space in advance: if there is none, it does not matter.
                     _ = found.items.try_reserve(index.max(0) as usize);
                     return 1;
                 }
@@ -442,7 +442,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 (first..last).contains(&index) as u64
             }
             lvm::SCROLL => {
-                // En la vista de lista se cuenta en columnas.
+                // In the list view it is counted in columns.
                 let dx = match found.view {
                     view::LIST => index.saturating_mul(found.steps().0),
                     _ => index,
@@ -538,7 +538,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 result
             }
 
-            // La cuarta es la de los títulos de los grupos.
+            // The fourth is that of the group titles.
             lvm::IMAGES if index == 3 => found.groups.images,
             lvm::IMAGES => found.images.get(w as usize).copied().unwrap_or(0),
             lvm::SET_IMAGES => {
@@ -660,7 +660,7 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
     }
 }
 
-/// Alto de las filas que dibuja el programa: lo dice él.
+/// Height of the rows drawn by the program: the program says it.
 fn measure_rows(window: u64) -> Option<i32> {
     #[repr(C)]
     struct Measure {
@@ -698,7 +698,7 @@ fn set_view(window: u64, new: u32) {
     found.view = new;
     found.scroll = Point::default();
     let how = if new == view::REPORT { 8 } else { 0 };
-    // SAFETY: es la cabecera de esta lista.
+    // SAFETY: it is the header of this list.
     unsafe { ShowWindow(found.header, how) };
     found.arrange(window);
     redraw(window);

@@ -1,4 +1,4 @@
-//! El punto de entrada: `IDWriteFactory5`.
+//! The entry point: `IDWriteFactory5`.
 
 use crate::analysis::GlyphRun;
 use crate::fonts::{self, Alias, Font};
@@ -126,7 +126,7 @@ unsafe extern "system" fn memory_loader(_: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Las letras que se dibuja uno mismo: no hay ninguna.
+/// The characters users draw themselves: there are none.
 unsafe extern "system" fn own_characters(_: u64, target: *mut u64, _is_checked: i32) -> i32 {
     unsafe { *target = collection::collection(&[]) };
     S_OK
@@ -148,7 +148,7 @@ unsafe extern "system" fn remove_file_loader(_: u64, loader: u64) -> i32 {
     files::FILES.remove(loader)
 }
 
-/// Da lo que se ha hecho, o por qué no.
+/// Gives what has been made, or why not.
 unsafe fn give(made: Result<u64, i32>, target: *mut u64) -> i32 {
     let status = made.err().unwrap_or(S_OK);
     unsafe { *target = made.unwrap_or(0) };
@@ -187,7 +187,7 @@ unsafe extern "system" fn custom_file(
     unsafe { give(files::custom_file(face::bytes(key, size), loader), target) }
 }
 
-/// La letra de un archivo, con lo que se pida fingir.
+/// The font of a file, with whatever is requested to be simulated.
 unsafe fn font(
     file: u64,
     index: u32,
@@ -233,7 +233,7 @@ unsafe extern "system" fn face_reference(
     unsafe {
         let made = font(file, index, simulations, true).or_else(|status| {
             let how = face::wanted(simulations).ok_or(E_INVALIDARG)?;
-            // Se puede hablar de una letra antes de bajarla.
+            // A font can be talked about before downloading it.
             let made = match status {
                 remote::REMOTE => Font::one(files::File::distant(file), index, how, Alias::Own),
                 _ => None,
@@ -357,7 +357,7 @@ unsafe fn laid(
     S_OK
 }
 
-/// Con las letras en píxeles enteros, como las coloca GDI.
+/// With the glyphs on whole pixels, the way GDI places them.
 unsafe extern "system" fn gdi_layout(
     _: u64,
     text: *const u16,
@@ -370,7 +370,7 @@ unsafe extern "system" fn gdi_layout(
     is_natural: i32,
     target: *mut u64,
 ) -> i32 {
-    // `DWRITE_MEASURING_MODE_GDI_CLASSIC` y `DWRITE_MEASURING_MODE_GDI_NATURAL`.
+    // `DWRITE_MEASURING_MODE_GDI_CLASSIC` and `DWRITE_MEASURING_MODE_GDI_NATURAL`.
     let measuring = if is_natural != 0 { 2 } else { 1 };
     if density <= 0.0 {
         return E_INVALIDARG;
@@ -407,7 +407,7 @@ unsafe extern "system" fn analysis(
     unsafe { analysis::create(run, scale, matrix, (x, y), target) }
 }
 
-/// También es la de `IDWriteFactory3`, que solo cambia los nombres de los modos.
+/// It is also the `IDWriteFactory3` one, which only changes the names of the modes.
 #[allow(clippy::too_many_arguments)]
 unsafe extern "system" fn analysis_2(
     _: u64,
@@ -432,7 +432,7 @@ struct Point {
     y: f32,
 }
 
-/// Dónde se pone cada letra de un tramo.
+/// Where each glyph of a run is put.
 unsafe extern "system" fn origins(
     _: u64,
     run: *const GlyphRun,

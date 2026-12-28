@@ -1,5 +1,5 @@
-//! `RegisterWaitForSingleObject`: llama a una función cuando se activa un objeto. Cada
-//! espera tiene su propio hilo.
+//! `RegisterWaitForSingleObject`: calls a function when an object is signaled. Each wait has its
+//! own thread.
 
 use crate::file::CloseHandle;
 use crate::sync::{
@@ -19,16 +19,16 @@ struct Waiter {
     context: u64,
     ms: u32,
     once: bool,
-    /// Se activa para que el hilo deje de esperar.
+    /// It is set so that the thread stops waiting.
     stop: u64,
-    /// Lo activa el hilo al terminar.
+    /// The thread signals it when it finishes.
     done: u64,
     ending: Lock<Ending>,
 }
 
 struct Ending {
     finished: bool,
-    /// Suceso del programa que hay que activar al terminar, o cero.
+    /// Event of the program that has to be signaled at the end, or zero.
     notify: u64,
 }
 
@@ -46,13 +46,13 @@ impl Waiter {
         const TIMEOUT: u32 = 258;
         let objects = [self.stop, self.object];
         loop {
-            // SAFETY: los dos identificadores están en `objects`.
+            // SAFETY: both handles are in `objects`.
             let result =
                 unsafe { WaitForMultipleObjectsEx(2, objects.as_ptr(), FALSE, self.ms, TRUE) };
             match result {
                 STOPPED => return,
                 SIGNALED | TIMEOUT => (self.callback)(self.context, (result == TIMEOUT) as u8),
-                // El objeto ya no existe.
+                // The object no longer exists.
                 u32::MAX => return,
                 _ => continue,
             }
@@ -64,7 +64,7 @@ impl Waiter {
 }
 
 extern "system" fn start(waiter: *const Waiter) -> u32 {
-    // SAFETY: `RegisterWaitForSingleObject` cede una referencia a este hilo.
+    // SAFETY: `RegisterWaitForSingleObject` hands over a reference to this thread.
     let waiter = unsafe { Arc::from_raw(waiter) };
     waiter.run();
     let mut ending = waiter.ending.lock();
@@ -100,12 +100,12 @@ pub unsafe extern "system" fn RegisterWaitForSingleObject(
             notify: 0,
         }),
     });
-    // Una referencia es del hilo y otra, del identificador.
+    // One reference belongs to the thread and the other to the handle.
     let shared = Arc::into_raw(waiter.clone());
     let entry = start as *const () as u64;
     let thread = unsafe { CreateThread(ptr::null(), 0, entry, shared as u64, 0, ptr::null_mut()) };
     if thread == 0 {
-        // SAFETY: el hilo no ha llegado a existir.
+        // SAFETY: the thread never came to exist.
         drop(unsafe { Arc::from_raw(shared) });
         return FALSE;
     }
@@ -114,14 +114,14 @@ pub unsafe extern "system" fn RegisterWaitForSingleObject(
     TRUE
 }
 
-/// Con `INVALID_HANDLE` espera a que acabe la función, si está en marcha. Con un
-/// suceso, lo activa entonces.
+/// With `INVALID_HANDLE` it waits for the function to end, if it is running. With an event, it
+/// signals it then.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UnregisterWaitEx(waiter: u64, event: u64) -> Bool {
     if waiter == 0 {
         return fail(error::INVALID_HANDLE);
     }
-    // SAFETY: el programa lo da una sola vez, y nadie más tiene esa referencia.
+    // SAFETY: the program gives it only once, and nobody else has that reference.
     let waiter = unsafe { Arc::from_raw(waiter as *const Waiter) };
     SetEvent(waiter.stop);
     if event == INVALID_HANDLE {

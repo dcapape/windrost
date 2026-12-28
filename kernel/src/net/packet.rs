@@ -1,6 +1,5 @@
-//! Lo común a todos los protocolos: enteros en orden de red, sumas de
-//! comprobación y el envío de paquetes IP sobre Ethernet, con ARP. De los vecinos en IPv6 se
-//! ocupa `discovery`.
+//! What is common to all the protocols: integers in network order, checksums and the sending of IP
+//! packets over Ethernet, with ARP. Neighbors in IPv6 are handled by `discovery`.
 
 use super::discovery::{self, Discovery};
 use super::fragments::{seal, split};
@@ -18,33 +17,33 @@ pub const ETHERTYPE_IP: u16 = 0x0800;
 pub const ETHERTYPE_ARP: u16 = 0x0806;
 pub const ETHERTYPE_LONG: u16 = 0x86DD;
 
-/// Las opciones para todos los equipos por los que se pasa, en IPv6.
+/// The options for all the machines passed through, in IPv6.
 pub const HOP_BY_HOP: u8 = 0;
 pub const ICMP: u8 = 1;
 pub const IGMP: u8 = 2;
 pub const TCP: u8 = 6;
 pub const UDP: u8 = 17;
-/// El ICMP de IPv6.
+/// The IPv6 ICMP.
 pub const ICMP6: u8 = 58;
 
 const IP_HEADER: usize = 20;
 pub const LONG_HEADER: usize = 40;
-/// Lo que cabe en una trama Ethernet.
+/// What fits in an Ethernet frame.
 pub const LARGEST: usize = 1500;
-/// Por cuántos equipos puede pasar, como en Windows, si no se dice otra cosa.
+/// How many machines it can go through, as in Windows, if nothing else is said.
 pub const TIME_TO_LIVE: u8 = 128;
-/// Lo menos que admite una red de IPv4, por los pocos equipos que no dicen cuánto cabe.
+/// The least that an IPv4 network accepts, for the few machines that do not say how much fits.
 const SMALLEST: usize = 576;
 const DO_NOT_FRAGMENT: u16 = 0x4000;
 
-/// Cómo se envía un paquete.
+/// How a packet is sent.
 #[derive(Clone, Copy)]
 pub struct Way {
-    /// Por cuántos equipos puede pasar.
+    /// How many machines it can go through.
     pub hops: u8,
-    /// No se puede partir por el camino.
+    /// It cannot be split along the way.
     pub whole: bool,
-    /// Si va a un grupo, llega también a los de este equipo.
+    /// If it goes to a group, it also reaches those on this machine.
     pub returns: bool,
 }
 
@@ -60,9 +59,9 @@ impl Way {
     }
 }
 
-/// Vecinos cuya dirección se recuerda.
+/// Neighbors whose address is remembered.
 const NEIGHBORS: usize = 16;
-/// Paquetes que esperan a conocer la dirección de su vecino.
+/// Packets waiting for the address of their neighbor to be known.
 const WAITING: usize = 64;
 
 pub fn u16_at(data: &[u8], at: usize) -> u16 {
@@ -77,8 +76,8 @@ pub fn address_at(data: &[u8], at: usize) -> Ipv4Addr {
     Ipv4Addr::from_bits(u32_at(data, at))
 }
 
-/// Suma de comprobación de Internet (RFC 1071). Solo la última parte puede tener
-/// un número impar de bytes. Vale cero al comprobar unos datos correctos.
+/// Internet checksum (RFC 1071). Only the last part can have an odd number of bytes. It is zero
+/// when verifying correct data.
 pub fn checksum(parts: &[&[u8]]) -> u16 {
     let mut sum = 0u64;
     for part in parts {
@@ -97,8 +96,8 @@ pub fn checksum(parts: &[&[u8]]) -> u16 {
     !(sum as u16)
 }
 
-/// Cabecera ficticia que entra en la suma de TCP y UDP. La de IPv4 es más corta, y lo que
-/// sobra no cambia la suma.
+/// Pseudo-header that is included in the TCP and UDP checksum. The IPv4 one is shorter, and what is
+/// left over does not change the sum.
 pub fn pseudo_header(from: IpAddr, to: IpAddr, protocol: u8, length: usize) -> [u8; 40] {
     let mut header = [0; 40];
     match (from, to) {
@@ -117,15 +116,15 @@ pub fn pseudo_header(from: IpAddr, to: IpAddr, protocol: u8, length: usize) -> [
     header
 }
 
-/// Paquete recibido, ya comprobado.
+/// Received packet, already verified.
 pub struct Packet<'a> {
     pub from: IpAddr,
     pub to: IpAddr,
     pub protocol: u8,
-    /// Por cuántos equipos más podía pasar.
+    /// How many more machines it could go through.
     pub hops: u8,
     pub data: &'a [u8],
-    /// Con su cabecera.
+    /// With its header.
     pub whole: &'a [u8],
 }
 
@@ -143,12 +142,12 @@ impl<'a> Packet<'a> {
             return None;
         }
         let header = (data[0] & 0xF) as usize * 4;
-        // Ethernet rellena las tramas cortas: manda el tamaño de la cabecera.
+        // Ethernet pads short frames: the size in the header decides.
         let total = u16_at(data, 2) as usize;
         if header < IP_HEADER || total < header || total > data.len() {
             return None;
         }
-        // Los trozos ya los ha juntado `fragments`.
+        // `fragments` has already joined the pieces.
         let fragment = u16_at(data, 6) & 0x3FFF != 0;
         if fragment || checksum(&[&data[..header]]) != 0 {
             return None;
@@ -171,7 +170,7 @@ impl<'a> Packet<'a> {
         }
         let total = LONG_HEADER + u16_at(data, 4) as usize;
         let (from, to) = (long_address_at(data, 8), long_address_at(data, 24));
-        // Las de IPv4 escritas como de IPv6 no viajan por la red.
+        // IPv4 addresses written as IPv6 do not travel over the network.
         let is_mixed = from.to_ipv4_mapped().is_some() || to.to_ipv4_mapped().is_some();
         if total > data.len() || is_mixed || from.is_multicast() {
             return None;
@@ -179,7 +178,7 @@ impl<'a> Packet<'a> {
         let (mut protocol, mut at) = (data[6], LONG_HEADER);
         while matches!(protocol, HOP_BY_HOP | ROUTING | FOR_TARGET) {
             let header = data[..total].get(at..at + 8)?;
-            // Aún tendría que pasar por otros equipos.
+            // It would still have to go through other machines.
             if protocol == ROUTING && header[3] != 0 {
                 return None;
             }
@@ -196,7 +195,7 @@ impl<'a> Packet<'a> {
         })
     }
 
-    /// Comprueba la suma de un segmento TCP o UDP, o de un mensaje ICMP de IPv6.
+    /// Verifies the checksum of a TCP or UDP segment, or of an IPv6 ICMP message.
     pub fn is_intact(&self) -> bool {
         let pseudo = pseudo_header(self.from, self.to, self.protocol, self.data.len());
         checksum(&[&pseudo, self.data]) == 0
@@ -228,48 +227,49 @@ impl Config {
         !self.address.is_unspecified()
     }
 
-    /// Dirección de difusión de la red local.
+    /// Broadcast address of the local network.
     fn broadcast(&self) -> Ipv4Addr {
         self.address | !self.mask
     }
 
-    /// ¿Va dirigido a este equipo?
+    /// Is it addressed to this machine?
     pub fn accepts(&self, to: Ipv4Addr) -> bool {
         self.is_ready() && (to == self.address || to.is_broadcast() || to == self.broadcast())
     }
 }
 
-/// Lo que se le pide a una tarjeta.
+/// What is asked of a card.
 pub trait Nic: Send {
     fn mac(&self) -> Mac;
     fn traffic(&self) -> Traffic;
-    /// Copia en `target` la siguiente trama recibida, si la hay.
+    /// Copies into `target` the next received frame, if any.
     fn receive(&mut self, target: &mut Vec<u8>) -> bool;
     fn send(&mut self, frame: &[u8]);
 }
 
-/// La tarjeta, si la hay, y lo que hace falta para enviar paquetes por ella.
+/// The card, if there is one, and what is needed to send packets through it.
 pub struct Link {
     pub nic: Option<Box<dyn Nic>>,
     pub config: Config,
     pub discovery: Discovery,
     neighbors: Vec<(IpAddr, Mac)>,
     waiting: Vec<(IpAddr, Vec<u8>)>,
-    /// Los grupos de los que algún programa quiere recibir, y cuántas veces lo han pedido.
+    /// The groups from which some program wants to receive, and how many times it has been
+    /// requested.
     groups: Vec<(IpAddr, usize)>,
-    /// Los paquetes para este mismo equipo, que no llegan a salir.
+    /// The packets for this very machine, which never go out.
     pub local: VecDeque<Vec<u8>>,
-    /// Hasta algunos equipos caben paquetes más pequeños. Los de IPv6 los sabe `discovery`.
+    /// Smaller packets fit on the way to some machines. `discovery` knows the IPv6 ones.
     paths: Vec<(Ipv4Addr, usize)>,
-    /// Algún programa quiere ver todo lo que sale, y lo que falta por enseñarle.
+    /// Some program wants to see everything that goes out, and what is yet to be shown to it.
     pub is_watched: bool,
     pub seen: Vec<Vec<u8>>,
     identifier: u16,
 }
 
-/// A quién se le da un paquete.
+/// Who a packet is given to.
 enum Hop {
-    /// A varios, con una dirección física que sale de la suya.
+    /// To several, with a physical address that comes from theirs.
     Many(Mac),
     One(IpAddr),
 }
@@ -291,12 +291,12 @@ impl Link {
         }
     }
 
-    /// La dirección física, o ceros si no hay tarjeta.
+    /// The physical address, or zeros if there is no card.
     pub fn mac(&self) -> Mac {
         self.nic.as_ref().map_or([0; 6], |nic| nic.mac())
     }
 
-    /// ¿Es una dirección de este equipo?
+    /// Is it an address of this machine?
     pub fn is_here(&self, address: IpAddr) -> bool {
         address.is_loopback()
             || match address {
@@ -305,7 +305,7 @@ impl Link {
             }
     }
 
-    /// ¿Va dirigido a este equipo, solo o con otros?
+    /// Is it addressed to this machine, alone or with others?
     pub fn accepts(&self, to: IpAddr) -> bool {
         self.is_here(to)
             || self.is_member(to)
@@ -315,7 +315,7 @@ impl Link {
             }
     }
 
-    /// ¿Se puede llegar ya? A este mismo equipo, siempre.
+    /// Can it be reached yet? This very machine, always.
     pub fn reaches(&self, to: IpAddr) -> Result<bool, Status> {
         match (to, &self.nic) {
             _ if to.is_loopback() => Ok(true),
@@ -325,7 +325,7 @@ impl Link {
         }
     }
 
-    /// Con qué dirección se habla con otra.
+    /// Which address is used to talk to another one.
     pub fn source_for(&self, to: IpAddr) -> IpAddr {
         match to {
             IpAddr::V4(to) if to.is_loopback() => Ipv4Addr::LOCALHOST.into(),
@@ -338,7 +338,7 @@ impl Link {
         }
     }
 
-    /// Lo que cabe en cada paquete hasta ese equipo.
+    /// What fits in each packet to that machine.
     pub fn largest(&self, to: IpAddr) -> usize {
         match to {
             IpAddr::V4(to) => {
@@ -349,14 +349,14 @@ impl Link {
         }
     }
 
-    /// Los datos de TCP que caben en cada paquete hasta ese equipo.
+    /// The TCP data that fits in each packet to that machine.
     pub fn segment(&self, to: IpAddr) -> usize {
         const HEADER: usize = 20;
         let header = if to.is_ipv4() { IP_HEADER } else { LONG_HEADER };
         self.largest(to) - header - HEADER
     }
 
-    /// Por el camino a ese equipo solo caben paquetes de ese tamaño.
+    /// Only packets of that size fit along the way to that machine.
     pub fn narrow(&mut self, to: IpAddr, size: usize) {
         let to = match to {
             IpAddr::V4(to) => to,
@@ -384,7 +384,7 @@ impl Link {
         self.transmit(to, kind, packet);
     }
 
-    /// Envía un paquete. `parts` son los trozos consecutivos de su contenido.
+    /// Sends a packet. `parts` are the consecutive pieces of its contents.
     pub fn send(&mut self, from: IpAddr, to: IpAddr, protocol: u8, way: Way, parts: &[&[u8]]) {
         let mut packet = match (from, to) {
             (IpAddr::V4(from), IpAddr::V4(to)) => {
@@ -399,8 +399,8 @@ impl Link {
         self.send_packet(to, packet, way);
     }
 
-    /// Envía un paquete con la cabecera que ha hecho un programa, menos lo que rellena el
-    /// sistema: el tamaño, la suma y, si van a cero, el número y quién lo envía.
+    /// Sends a packet with the header that a program has made, except what the system fills in: the
+    /// size, the checksum and, if they are zero, the number and who sends it.
     pub fn send_own(&mut self, to: Ipv4Addr, mut packet: Vec<u8>, way: Way) -> Result<(), Status> {
         let header = packet.first().map_or(0, |first| (first & 0xF) as usize * 4);
         let is_short = packet.first().is_some_and(|first| first >> 4 == 4);
@@ -416,7 +416,7 @@ impl Link {
             self.identifier = self.identifier.wrapping_add(1);
             packet[4..6].copy_from_slice(&self.identifier.to_be_bytes());
         }
-        // Pide que no se parta, o ya es un trozo de otro.
+        // It asks not to be split, or it is already a piece of another one.
         let whole = way.whole || u16_at(&packet, 6) != 0;
         if packet[12..16] == [0; 4]
             && let IpAddr::V4(own) = self.source_for(to.into())
@@ -446,7 +446,7 @@ impl Link {
         if packet.len() <= largest {
             return self.forward(to, packet);
         }
-        // Quien no quiere que se parta ya ha recibido un error, o lo repetirá más corto.
+        // Whoever does not want it split has already received an error, or will repeat it shorter.
         if !way.whole {
             for piece in split(&packet, largest, random::next() as u32) {
                 self.forward(to, piece);
@@ -454,7 +454,7 @@ impl Link {
         }
     }
 
-    /// `options` debe ocupar un múltiplo de cuatro bytes.
+    /// `options` must take up a multiple of four bytes.
     fn short_header(
         &mut self,
         from: Ipv4Addr,
@@ -503,7 +503,7 @@ impl Link {
         }
     }
 
-    /// Fuera de la red local, todo pasa por la puerta de enlace.
+    /// Outside the local network, everything goes through the gateway.
     fn hop(&self, to: IpAddr) -> Option<Hop> {
         Some(match to {
             IpAddr::V4(to) if to.is_broadcast() || to == self.config.broadcast() => {
@@ -533,7 +533,7 @@ impl Link {
         header[4..6].copy_from_slice(&(length as u16).to_be_bytes());
         let from = self.source_for(to.ip());
         let pseudo = pseudo_header(from, to.ip(), UDP, length);
-        // Un cero significaría que no hay suma.
+        // A zero would mean that there is no checksum.
         let sum = match checksum(&[&pseudo, &header, data]) {
             0 => 0xFFFF,
             sum => sum,
@@ -544,7 +544,7 @@ impl Link {
 
     fn send_arp(&mut self, operation: u16, to: Mac, target: Mac, address: Ipv4Addr) {
         let mut message = Vec::with_capacity(28);
-        message.extend([0, 1, 8, 0, 6, 4]); // Ethernet e IPv4, con sus tamaños
+        message.extend([0, 1, 8, 0, 6, 4]); // Ethernet and IPv4, with their sizes
         message.extend(operation.to_be_bytes());
         message.extend(self.mac());
         message.extend(self.config.address.octets());
@@ -568,7 +568,7 @@ impl Link {
         self.learn(from.into(), mac);
     }
 
-    /// Recuerda dónde está un vecino y le envía lo que esperaba a saberlo.
+    /// Remembers where a neighbor is and sends it what was waiting to know that.
     pub fn learn(&mut self, from: IpAddr, mac: Mac) {
         self.neighbors.retain(|(address, _)| *address != from);
         if self.neighbors.len() == NEIGHBORS {
@@ -584,13 +584,13 @@ impl Link {
         }
     }
 
-    /// Se le conoce, o se está preguntando por él.
+    /// It is known, or it is being asked for.
     pub fn is_neighbor(&self, address: IpAddr) -> bool {
         let known = self.neighbors.iter().any(|one| one.0 == address);
         known || self.waiting.iter().any(|one| one.0 == address)
     }
 
-    /// Con otra configuración, los vecinos conocidos ya no valen.
+    /// With another configuration, the known neighbors are no longer valid.
     pub fn configure(&mut self, config: Config) {
         if config.address != self.config.address {
             self.neighbors.retain(|(address, _)| address.is_ipv6());
@@ -619,7 +619,7 @@ impl Link {
         }
     }
 
-    /// Los encaminadores se dan cuenta solos de que ya no se quiere.
+    /// Routers realize on their own that it is no longer wanted.
     pub fn leave(&mut self, group: IpAddr) {
         self.groups.retain_mut(|one| {
             one.1 -= (one.0 == group) as usize;
@@ -627,7 +627,7 @@ impl Link {
         });
     }
 
-    /// Repite de qué grupos se quiere recibir, los de una versión.
+    /// Repeats from which groups traffic is wanted, those of one version.
     pub fn report_groups(&mut self, is_long: bool) {
         for (group, _) in self.groups.clone() {
             if group.is_ipv6() == is_long {
@@ -636,10 +636,10 @@ impl Link {
         }
     }
 
-    /// Dice a la red que se quiere recibir lo de un grupo.
+    /// Tells the network that traffic for a group is wanted.
     fn report(&mut self, group: IpAddr) {
         const REPORT: u8 = 0x16;
-        /// Que lo miren todos los equipos por los que pase.
+        /// All the machines it passes through should look at it.
         const ALERT: [u8; 4] = [0x94, 4, 0, 0];
         match group {
             IpAddr::V6(group) => discovery::report(self, group),

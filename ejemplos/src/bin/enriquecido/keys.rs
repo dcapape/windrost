@@ -30,7 +30,7 @@ pub fn compare() {
                 (31, 31),
                 (33, 33),
             ] {
-                // Con Mayús, Windows a veces añade también el último salto.
+                // With Shift, Windows sometimes adds the last line break too.
                 if held.contains(&SHIFT) && last > 28 {
                     continue;
                 }

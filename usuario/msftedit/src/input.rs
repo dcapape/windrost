@@ -1,4 +1,4 @@
-//! Teclado y ratón.
+//! Keyboard and mouse.
 
 use crate::base::*;
 use crate::clipboard;
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 const DELETE: u64 = 0x2E;
 const INSERT: u64 = 0x2D;
 
-/// De cuánto en cuánto se elige arrastrando.
+/// How often the selection is extended while dragging.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Unit {
     #[default]
@@ -26,15 +26,15 @@ pub enum Unit {
     Line,
 }
 
-/// Lo que se está haciendo con el ratón, y el alto del cursor que está puesto.
+/// What is being done with the mouse, and the height of the caret currently set.
 #[derive(Default)]
 pub struct Drag {
     pub caret: Option<i32>,
     is_on: bool,
     unit: Unit,
-    /// Lo que se eligió al pulsar.
+    /// What was selected on pressing.
     base: (usize, usize),
-    /// Cuándo y dónde se pulsó dos veces, por si son tres.
+    /// When and where it was double-clicked, in case it turns out to be three.
     double: Option<(u32, Point)>,
 }
 
@@ -48,7 +48,7 @@ fn is_control() -> bool {
 
 // Teclado.
 
-/// Atiende una tecla. Dice si no hay que hacer nada más con ella.
+/// Handles a key. Says whether nothing more has to be done with it.
 pub fn press(window: u64, code: u64, lparam: u64) -> bool {
     const ALT: i32 = 0x12;
     let message = (wm::KEY_DOWN, code, lparam);
@@ -81,7 +81,7 @@ pub fn press(window: u64, code: u64, lparam: u64) -> bool {
                 false => rich.document.after(from),
             };
             if control {
-                // Quita la palabra que empieza donde lo elegido.
+                // Removes the word that starts where the selection does.
                 rich.select(from, from);
             }
             erase(window, message, (from, end), Kind::Delete);
@@ -105,7 +105,7 @@ pub fn press(window: u64, code: u64, lparam: u64) -> bool {
     true
 }
 
-/// Las letras con Control.
+/// The letters with Control.
 fn command(window: u64, message: (u32, u64, u64)) -> bool {
     let Some(rich) = rich(window) else {
         return true;
@@ -145,7 +145,7 @@ fn command(window: u64, message: (u32, u64, u64)) -> bool {
     true
 }
 
-/// Borra lo elegido, o un trozo si no hay nada elegido.
+/// Deletes the selection, or a piece if nothing is selected.
 fn erase(window: u64, message: (u32, u64, u64), (from, to): (usize, usize), kind: Kind) {
     let is_free = rich(window).is_some_and(|rich| !rich.is_read_only());
     if !is_free {
@@ -162,7 +162,7 @@ fn erase(window: u64, message: (u32, u64, u64), (from, to): (usize, usize), kind
     rich.replace_range(kind, from, to, Vec::new(), true);
 }
 
-/// Una letra que llega del teclado.
+/// A character that arrives from the keyboard.
 pub fn write(window: u64, message: (u32, u64, u64)) {
     const RUBOUT: u16 = 0x7F;
     let unit = message.1 as u16;
@@ -193,7 +193,7 @@ fn put(window: u64, message: (u32, u64, u64), unit: u16) {
 }
 
 impl Rich {
-    /// Quita el párrafo de su lista. Dice si estaba en una.
+    /// Removes the paragraph from its list. Says whether it was in one.
     fn leave_list(&mut self) -> bool {
         let index = self.document.paragraph_of(self.caret);
         let old = self.document.paragraph(index);
@@ -215,11 +215,11 @@ impl Rich {
         true
     }
 
-    /// Mueve el cursor con una tecla.
+    /// Moves the caret with a key.
     pub fn travel(&mut self, code: u64, shift: bool, control: bool) {
         let (from, to) = self.range();
         let length = self.document.length();
-        // Hasta dónde se llega: eligiendo, también detrás del último final.
+        // How far it reaches: when selecting, also past the last end.
         let most = if shift { length + 1 } else { length };
         let is_chosen = from < to;
         let text = self.document.text();
@@ -252,7 +252,7 @@ impl Rich {
                 let end = self.layout.lines[line].end;
                 match text[end - 1] {
                     END | LINE if !shift => (end - 1, false),
-                    // Se queda en la suya, aunque la posición sea también de la siguiente.
+                    // It stays on its own, even if the position also belongs to the next one.
                     _ => (end, true),
                 }
             }
@@ -309,7 +309,7 @@ impl Rich {
                 self.turn_page(is_down);
                 match self.scroll.y - old {
                     0 => {
-                        // Ya no hay más páginas.
+                        // There are no more pages.
                         goal = None;
                         (if is_down { most } else { 0 }, false)
                     }
@@ -327,13 +327,13 @@ impl Rich {
         self.todo.show = true;
     }
 
-    /// Si un sitio cuenta como el final de una línea y no como el principio de la otra.
+    /// Whether a position counts as the end of one line and not as the start of the other.
     fn closes_line(&self, at: usize, shift: bool) -> bool {
         let ends = at > 0 && matches!(self.document.text()[at - 1], END | LINE);
         self.at_end && at == self.caret || !shift && !self.is_empty() && ends
     }
 
-    /// La letra de al lado, sin pararse en lo que no se ve.
+    /// The adjacent character, without stopping at what is not visible.
     fn beside(&self, forward: bool) -> usize {
         let document = &self.document;
         let mut at = self.caret;
@@ -350,7 +350,7 @@ impl Rich {
         }
     }
 
-    /// Una página, en líneas enteras.
+    /// A page, in whole lines.
     pub fn turn_page(&mut self, is_down: bool) {
         let line = &self.layout.lines[self.layout.line_at(self.scroll.y)];
         let line = line.height.max(1);
@@ -361,20 +361,20 @@ impl Rich {
     }
 }
 
-// Ratón.
+// Mouse.
 
 const DRAG_TIMER: u64 = 0x5E1;
 
-/// Pulsa el botón. `is_double` es si es la segunda vez.
+/// Presses the button. `is_double` is whether it is the second time.
 pub fn mouse_down(window: u64, x: i32, y: i32, is_double: bool) {
     const NEAR: i32 = 4;
-    // Mandan mensajes, así que nadie tiene prestado el estado.
+    // They send messages, so nobody has the state borrowed.
     if !has_focus(window) {
         host::take_focus(window);
     }
     host::capture(window, true);
     let Some(rich) = rich(window) else { return };
-    // SAFETY: solo leen números.
+    // SAFETY: they only read numbers.
     let (now, pause) = unsafe { (GetTickCount(), GetDoubleClickTime()) };
     let is_triple = rich.drag.double.take().is_some_and(|(when, at)| {
         let is_near = (at.x - x).abs() <= NEAR && (at.y - y).abs() <= NEAR;
@@ -413,12 +413,12 @@ pub fn mouse_move(window: u64, x: i32, y: i32) {
     }
     let area = rich.area();
     let is_out = y < area.top || y >= area.bottom || x < area.left || x >= area.right;
-    // Fuera se sigue moviendo aunque el ratón esté quieto.
+    // Outside it keeps moving even if the mouse is still.
     host::timer(window, DRAG_TIMER, is_out.then_some(PACE_MS));
     rich.extend(x, y);
 }
 
-/// El ratón sigue fuera con el botón pulsado.
+/// The mouse is still outside with the button pressed.
 pub fn tick(window: u64, timer: u64) -> bool {
     if timer != DRAG_TIMER {
         return false;
@@ -431,13 +431,13 @@ pub fn tick(window: u64, timer: u64) -> bool {
 pub fn mouse_up(window: u64) {
     let Some(rich) = rich(window) else { return };
     if core::mem::take(&mut rich.drag.is_on) {
-        // El estado no se vuelve a usar.
+        // The state is not used again.
         host::timer(window, DRAG_TIMER, None);
         host::capture(window, false);
     }
 }
 
-/// Otra ventana se queda con el ratón.
+/// Another window takes the mouse.
 pub fn lose_capture(window: u64) {
     if let Some(rich) = rich(window) {
         rich.drag.is_on = false;
@@ -445,10 +445,10 @@ pub fn lose_capture(window: u64) {
     }
 }
 
-/// Pulsar con el derecho fuera de lo elegido mueve el cursor.
+/// Right-clicking outside the selection moves the caret.
 pub fn right_down(window: u64, x: i32, y: i32) {
     if !has_focus(window) {
-        // Nadie tiene prestado el estado.
+        // Nobody has the state borrowed.
         host::take_focus(window);
     }
     let Some(rich) = rich(window) else { return };
@@ -481,14 +481,14 @@ impl Rich {
         self.arrange();
     }
 
-    /// La palabra, el párrafo o la línea de un sitio.
+    /// The word, paragraph or line at a position.
     pub fn unit_at(&self, unit: Unit, at: usize, at_end: bool) -> (usize, usize) {
         let document = &self.document;
         match unit {
             Unit::Letter => (at, at),
             Unit::Word => {
                 let text = document.text();
-                // Los espacios van con la palabra de delante, si es del mismo párrafo.
+                // Spaces go with the word before them, if it is in the same paragraph.
                 let (start, _) = words::around(text, at);
                 let is_space = words::is_white(text[start]);
                 let has_word = start > 0 && !matches!(text[start - 1], END | 0x0B | 0x0C);
@@ -512,7 +512,7 @@ impl Rich {
         }
     }
 
-    /// Lleva lo elegido hasta donde está el ratón.
+    /// Extends the selection to where the mouse is.
     fn extend(&mut self, x: i32, y: i32) {
         let (at, at_end) = self.at_point(x, y);
         let base = self.drag.base;
@@ -524,7 +524,7 @@ impl Rich {
         self.todo.show = true;
     }
 
-    /// La letra que hay justo en un punto.
+    /// The character that is right at a point.
     fn letter_at(&mut self, x: i32, y: i32) -> Option<usize> {
         let origin = self.origin();
         let (x, y) = (x - origin.x, y - origin.y);
@@ -549,7 +549,7 @@ impl Rich {
     }
 }
 
-/// Avisa de lo que hace el ratón sobre un enlace. Dice si el programa se encarga.
+/// Notifies of what the mouse does over a link. Says whether the program takes care of it.
 pub fn notify_link(window: u64, message: (u32, u64, u64), x: i32, y: i32) -> bool {
     let Some(rich) = rich(window) else {
         return false;
@@ -563,12 +563,12 @@ pub fn notify_link(window: u64, message: (u32, u64, u64), x: i32, y: i32) -> boo
     }
 }
 
-/// Pone el puntero que toca. Devuelve si lo ha puesto.
+/// Sets the appropriate pointer. Returns whether it has set it.
 pub fn set_cursor(window: u64) -> bool {
     set_cursor_at(window, pointer_in(window))
 }
 
-/// Lo mismo, con el puntero en un sitio.
+/// The same, with the pointer at a position.
 pub fn set_cursor_at(window: u64, at: Point) -> bool {
     const ARROW: u64 = 32512;
     const TEXT: u64 = 32513;
@@ -581,7 +581,7 @@ pub fn set_cursor_at(window: u64, at: Point) -> bool {
         None if at.x < rich.area().left + rich.bar() && rich.bar() > 0 => ARROW,
         None => TEXT,
     };
-    // SAFETY: son punteros del sistema.
+    // SAFETY: they are system pointers.
     let cursor = unsafe { LoadCursorW(0, shape) };
     host::set_cursor(window, cursor, shape == TEXT);
     true

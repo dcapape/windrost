@@ -1,4 +1,4 @@
-//! Cabecera de columnas, sola o encima de una lista.
+//! Column header, alone or on top of a list.
 
 use crate::base::{
     Control, Given, Header as Notice, client, contains, dispatch, give_text, nm, notify,
@@ -12,9 +12,9 @@ use crate::images::{ImageList_Draw, size_of_images};
 use crate::native::*;
 use alloc::vec::Vec;
 
-/// Alto que se añade al de la letra.
+/// Height added to that of the font.
 const PADDING: i32 = 4;
-/// Distancia a la raya desde la que se cambia el ancho.
+/// Distance to the line from which the width is changed.
 const GRAB: i32 = 8;
 
 pub mod style {
@@ -25,7 +25,7 @@ pub mod style {
     pub const NO_SIZING: u32 = 0x800;
 }
 
-/// Formato de una columna.
+/// Format of a column.
 pub mod fmt {
     pub const RIGHT: i32 = 1;
     pub const CENTER: i32 = 2;
@@ -41,7 +41,7 @@ pub mod fmt {
     pub const SPLIT: i32 = 0x100_0000;
 }
 
-/// Qué campos lleva un `HDITEM`.
+/// Which fields an `HDITEM` carries.
 pub mod mask {
     pub const WIDTH: u32 = 0x1;
     pub const TEXT: u32 = 0x2;
@@ -79,7 +79,7 @@ pub mod hdm {
     pub const SET_FOCUSED: u32 = 0x121C;
 }
 
-/// Avisos, en la forma acabada en `W`. Los acabados en `A` valen 20 más.
+/// Notifications, in the form ending in `W`. Those ending in `A` are worth 20 more.
 pub mod hdn {
     pub const CHANGING: i32 = -320;
     pub const CHANGED: i32 = -321;
@@ -156,24 +156,24 @@ struct Column {
 
 #[derive(Clone, Copy)]
 enum Action {
-    /// Pulsada una columna, aún sin mover el ratón.
+    /// A column pressed, still without moving the mouse.
     Pressed { column: usize, x: i32 },
-    /// Cambiando un ancho.
+    /// Changing a width.
     Sizing { column: usize, x: i32, width: i32 },
-    /// Llevándose una columna a otro sitio.
+    /// Taking a column to another place.
     Moving { column: usize, x: i32 },
 }
 
 struct Header {
     columns: Vec<Column>,
-    /// Qué columna hay en cada sitio.
+    /// Which column there is in each place.
     order: Vec<usize>,
     font: u64,
     images: u64,
     is_wide: bool,
     action: Option<Action>,
     hot: Option<usize>,
-    /// Raya que marca dónde caerá una columna.
+    /// Line that marks where a column will land.
     divider: Option<usize>,
     margin: i32,
     focused: i32,
@@ -183,9 +183,9 @@ pub unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u6
     unsafe { dispatch::<Header>(window, message, w, l) }
 }
 
-/// Alto de una cabecera con una letra.
+/// Height of a header with a font.
 pub fn height(font: u64) -> i32 {
-    /// También con letras pequeñas.
+    /// Also with small fonts.
     const LEAST: i32 = 24;
     (line_height(font) + PADDING).max(LEAST)
 }
@@ -211,7 +211,7 @@ impl Header {
         self.order.insert(place.min(self.order.len()), column);
     }
 
-    /// Qué hay en un punto.
+    /// What there is at a point.
     fn at(&self, area: &Rect, x: i32, y: i32) -> (i32, u32) {
         let mut outside = 0;
         for (is_out, flag) in [
@@ -230,7 +230,7 @@ impl Header {
         let areas = self.areas(area.bottom);
         for (place, &column) in self.order.iter().enumerate() {
             let own = areas[column];
-            // En las estrechas queda sitio para pulsar en medio.
+            // In narrow ones there is room left to click in the middle.
             let grab = GRAB.min(own.width() / 4);
             if x >= own.left && x < own.left + grab && place > 0 {
                 let before = self.order[place - 1];
@@ -261,7 +261,7 @@ impl Header {
     }
 }
 
-/// Avisa de algo de una columna. Devuelve si el programa no quiere.
+/// Notifies something about a column. Returns whether the program refuses.
 fn tell(window: u64, code: i32, column: usize, item: Option<Raw>) -> bool {
     let Some(header) = state::<Header>(window) else {
         return true;
@@ -299,7 +299,7 @@ fn width_change(width: i32) -> Option<Raw> {
     })
 }
 
-/// Cambia un ancho si el programa no lo impide.
+/// Changes a width if the program does not prevent it.
 fn set_width(window: u64, column: usize, width: i32) {
     let width = width.max(0);
     if tell(window, hdn::CHANGING, column, width_change(width)) {
@@ -321,7 +321,7 @@ fn insert(window: u64, at: i32, raw: &Raw, is_narrow: bool) -> i32 {
     }
     let at = (at as usize).min(header.columns.len());
     let mut column = Column::default();
-    // SAFETY: los campos que valen los dice `mask`.
+    // SAFETY: `mask` says which fields are valid.
     unsafe { column.read(raw, is_narrow) };
     header.columns.insert(at, column);
     for other in &mut header.order {
@@ -380,7 +380,7 @@ fn set(window: u64, at: usize, raw: &Raw, is_narrow: bool) -> bool {
         return false;
     };
     if let Some(column) = header.columns.get_mut(at) {
-        // SAFETY: los campos que valen los dice `mask`.
+        // SAFETY: `mask` says which fields are valid.
         unsafe { column.read(raw, is_narrow) };
         if raw.mask & mask::ORDER != 0 {
             header.move_to(at, raw.order.max(0) as usize);
@@ -422,7 +422,7 @@ unsafe fn get(header: &Header, at: usize, raw: &mut Raw, is_narrow: bool) -> boo
     true
 }
 
-/// Ratón.
+/// Mouse.
 fn pressed(window: u64, x: i32, y: i32) {
     let Some(header) = state::<Header>(window) else {
         return;
@@ -503,7 +503,7 @@ fn moved(window: u64, x: i32, y: i32) {
             }
         }
         Some(Action::Moving { .. }) => {
-            // Cae detrás de las columnas cuya mitad queda a la izquierda.
+            // It lands behind the columns whose middle is to the left.
             let areas = header.areas(area.bottom);
             let place = header
                 .order
@@ -545,7 +545,7 @@ fn released(window: u64, x: i32, y: i32) {
         }
         Action::Moving { column, x: from } => {
             let place = divider.unwrap_or(header.place_of(column));
-            // Quitar la columna de su sitio adelanta las siguientes.
+            // Removing the column from its place moves the following ones forward.
             let place = place - (header.place_of(column) < place) as usize;
             let order = Raw {
                 mask: mask::ORDER,
@@ -584,7 +584,7 @@ impl Control for Header {
         let Some(header) = state::<Self>(window) else {
             return 0;
         };
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe {
             match message {
                 hdm::COUNT => header.columns.len() as u64,
@@ -823,16 +823,16 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             data: column.data,
             ..Custom::default()
         };
-        // SAFETY: lo guardado se recupera al acabar la columna.
+        // SAFETY: what is saved is restored when the column is finished.
         let saved = unsafe { SaveDC(context) };
         let answer = match asked & answer::EACH_ITEM {
             0 => 0,
             _ => ask(window, &mut custom),
         };
         if answer & answer::SKIP == 0 {
-            // SAFETY: el contexto es el de este dibujo.
+            // SAFETY: the context is that of this drawing.
             let color = unsafe { SetTextColor(context, 0) };
-            // Si el programa ha puesto un color, vale el suyo.
+            // If the program has set a color, its own is used.
             let color = if color == 0 { 0x4C_4C4C } else { color };
             column.draw(
                 window,
@@ -843,7 +843,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
                 color,
             );
         }
-        // SAFETY: es lo que se acaba de guardar.
+        // SAFETY: it is what has just been saved.
         unsafe { RestoreDC(context, saved) };
         if answer & answer::AFTER != 0 {
             custom.stage = stage::ITEM | stage::AFTER;
@@ -951,12 +951,12 @@ impl Column {
     }
 }
 
-/// Ancho que necesita el título de una columna.
+/// Width needed by the title of a column.
 pub fn title_width(font: u64, title: &[u16]) -> i32 {
     measuring(font, |context| crate::draw::measure(context, title).x) + 12
 }
 
-/// Sitio y formato de cada columna, para la lista que tiene debajo.
+/// Place and format of each column, for the list below it.
 pub fn columns(window: u64) -> Vec<(Rect, i32)> {
     let Some(header) = state::<Header>(window) else {
         return Vec::new();

@@ -1,5 +1,5 @@
-//! Cómo se está dibujando, guardado para volver a ello (`ID2D1DrawingStateBlock`), y la capa
-//! (`ID2D1Layer`), que aquí no guarda nada: la memoria la pone quien dibuja.
+//! The drawing state, saved so as to return to it (`ID2D1DrawingStateBlock`), and the layer
+//! (`ID2D1Layer`), which keeps nothing here: the memory is provided by whoever draws.
 
 use crate::give;
 use crate::object::{Object, Table, query};
@@ -7,22 +7,22 @@ use crate::owned::Owned;
 use crate::types::{LAYER, Matrix, RESOURCE, SAME, STATE, STATE_1, Size};
 use comun::user::Lock;
 
-/// `D2D1_DRAWING_STATE_DESCRIPTION1`. La de antes acaba en la matriz.
+/// `D2D1_DRAWING_STATE_DESCRIPTION1`. The old one ends at the matrix.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Drawing {
-    /// 0 si se suavizan los bordes, y 1 si no.
+    /// 0 if the edges are smoothed, and 1 if not.
     pub is_rough: u32,
     pub text_mode: u32,
     pub tags: [u64; 2],
     pub matrix: Matrix,
     /// `D2D1_PRIMITIVE_BLEND`.
     pub blend: u32,
-    /// 0 si el programa habla en unidades, y 1 si en píxeles.
+    /// 0 if the program talks in units, and 1 if in pixels.
     pub in_pixels: u32,
 }
 
-/// Lo que ocupa la descripción de antes.
+/// What the old description takes up.
 const SHORT: usize = core::mem::offset_of!(Drawing, blend);
 
 pub const USUAL: Drawing = Drawing {
@@ -49,9 +49,9 @@ static TABLE: Table<10> = Table([
     set_whole_description as *const (),
 ]);
 
-/// Copia una descripción, entera o de las de antes.
+/// Copies a description, whole or one of the old ones.
 unsafe fn copy(from: *const Drawing, to: *mut Drawing, size: usize) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { core::ptr::copy_nonoverlapping(from.cast::<u8>(), to.cast::<u8>(), size) }
 }
 
@@ -61,7 +61,7 @@ pub unsafe fn new_block(
     is_whole: bool,
     params: u64,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut drawing = USUAL;
         if !given.is_null() {

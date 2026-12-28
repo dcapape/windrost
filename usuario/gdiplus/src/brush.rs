@@ -1,4 +1,4 @@
-//! Con qué se rellena y con qué se traza.
+//! What to fill with and what to stroke with.
 
 use crate::surface::{divide, multiply};
 use crate::{Failure, api, at, discard, give, list, put};
@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 #[derive(Clone)]
 pub enum Brush {
     Solid(u32),
-    /// Una trama de 8 por 8 píxeles, que no se mueve con el dibujo.
+    /// A hatch of 8 by 8 pixels, which does not move with the drawing.
     Hatch {
         style: i32,
         front: u32,
@@ -15,7 +15,7 @@ pub enum Brush {
     },
 }
 
-/// Las tramas que hay, de las 53 de GDI+: las seis que también tiene GDI.
+/// The hatches available, out of the 53 of GDI+: the six that GDI also has.
 const HATCHES: i32 = 6;
 
 impl Brush {
@@ -23,7 +23,7 @@ impl Brush {
         match *self {
             Self::Solid(color) => color,
             Self::Hatch { style, front, back } => {
-                /// Las diagonales van suavizadas: lo que tapan en su sitio y al lado.
+                /// The diagonal ones are antialiased: what they cover in place and beside it.
                 const SLANTED: [u32; 8] = [232, 63, 0, 0, 0, 0, 0, 63];
                 let slanted = |away: i32| SLANTED[(away & 7) as usize];
                 let straight = |at: i32| if at & 7 == 0 { 255 } else { 0 };
@@ -40,13 +40,13 @@ impl Brush {
         }
     }
 
-    /// Un número de `BrushType`.
+    /// A `BrushType` number.
     fn kind(&self) -> i32 {
         matches!(self, Self::Hatch { .. }) as i32
     }
 }
 
-/// Un color entre otros dos: con 0, el primero; con 255, el segundo.
+/// A color between two others: with 0, the first; with 255, the second.
 fn between(one: u32, other: u32, covered: u32) -> u32 {
     let (one, other) = (multiply(one), multiply(other));
     let mix = |shift: u32| {
@@ -61,16 +61,16 @@ pub struct Pen {
     pub brush: Brush,
     pub width: f32,
     pub unit: i32,
-    /// `DashStyle`; el 5 es el que da el programa.
+    /// `DashStyle`; 5 is the one given by the program.
     style: i32,
-    /// Lo que mide cada raya y cada hueco, en anchos de la pluma.
+    /// What each dash and each gap measures, in pen widths.
     dashes: Vec<f32>,
     pub offset: f32,
     pub start: i32,
     pub end: i32,
     pub join: i32,
     pub miter: f32,
-    /// `PenAlignment`: se guarda, pero siempre se traza centrada.
+    /// `PenAlignment`: it is stored, but it is always stroked centered.
     alignment: i32,
 }
 
@@ -91,7 +91,7 @@ impl Pen {
         }
     }
 
-    /// Rayas y huecos, si los tiene.
+    /// Dashes and gaps, if it has them.
     pub fn dashes(&self) -> &[f32] {
         match self.style {
             1 => &[3.0, 1.0],

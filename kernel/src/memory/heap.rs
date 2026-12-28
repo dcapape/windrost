@@ -1,4 +1,4 @@
-//! Montón del núcleo. Crece bajo demanda.
+//! Kernel heap. It grows on demand.
 
 use super::paging::{self, NO_EXECUTE, WRITE};
 use super::{HEAP_BASE, PAGE_SIZE};
@@ -25,7 +25,7 @@ static HEAP: KernelHeap = KernelHeap(SpinLock::new(Heap {
     used: 0,
 }));
 
-/// Bytes ocupados y bytes mapeados.
+/// Bytes in use and bytes mapped.
 pub fn stats() -> (usize, usize) {
     let heap = HEAP.0.lock();
     (heap.used, heap.size)
@@ -35,7 +35,7 @@ fn rounded_size(layout: Layout) -> usize {
     layout.size().max(UNIT).next_multiple_of(UNIT)
 }
 
-// SAFETY: devuelve bloques disjuntos, alineados y del tamaño pedido.
+// SAFETY: it returns disjoint blocks, aligned and of the requested size.
 unsafe impl GlobalAlloc for KernelHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let align = layout.align().max(UNIT);
@@ -59,14 +59,14 @@ unsafe impl GlobalAlloc for KernelHeap {
         let size = rounded_size(layout);
         let mut heap = self.0.lock();
         heap.used -= size;
-        // SAFETY: el bloque salió de `alloc` con este mismo tamaño.
+        // SAFETY: the block came from `alloc` with this same size.
         unsafe { heap.holes.insert(block as usize, size) };
     }
 }
 
 impl Heap {
-    /// Añade al menos `wanted` bytes, si hay memoria. Si se acaba a medias, se
-    /// queda con lo que haya podido mapear.
+    /// Adds at least `wanted` bytes, if there is memory. If it runs out halfway, it keeps whatever
+    /// it has been able to map.
     fn grow(&mut self, wanted: usize) {
         let size = wanted.max(GROWTH).next_multiple_of(PAGE_SIZE as usize);
         if self.size + size > MAX_SIZE {
@@ -82,7 +82,7 @@ impl Heap {
             * PAGE_SIZE as usize;
         if mapped > 0 {
             self.size += mapped;
-            // SAFETY: es memoria recién mapeada.
+            // SAFETY: it is newly mapped memory.
             unsafe { self.holes.insert(start, mapped) };
         }
     }

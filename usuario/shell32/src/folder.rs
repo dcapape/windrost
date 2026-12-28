@@ -1,6 +1,6 @@
-//! Una carpeta como objeto (`IShellFolder`) y el menú de lo que hay en ella
-//! (`IContextMenu`). Los exploradores enseñan ese menú con lo suyo delante, así que solo
-//! lleva lo que no pueden saber hacer ellos: abrir y elegir con qué.
+//! A folder as an object (`IShellFolder`) and the menu of what is in it (`IContextMenu`). Explorers
+//! show that menu with their own entries first, so it only has what they cannot know how to do:
+//! opening and choosing what with.
 
 use crate::columns::{self, Facts};
 use crate::data::{DATA_OBJECT, of_files};
@@ -37,7 +37,7 @@ lazy! { c"user32.dll":
     fn SetMenuDefaultItem(menu: u64, item: u32, by_position: u32) -> i32;
 }
 
-/// Una carpeta, con su lista de identificadores.
+/// A folder, with its identifier list.
 type Folder = Object<Vec<u8>>;
 
 static FOLDER_TABLE: Table<20> = Table([
@@ -63,7 +63,7 @@ static FOLDER_TABLE: Table<20> = Table([
     column_property as *const (),
 ]);
 
-/// La carpeta como `IPersistFolder2`, que dice cuál es. Guarda la carpeta.
+/// The folder as `IPersistFolder2`, which says which one it is. It holds the folder.
 static PERSIST_TABLE: Table<6> = Table([
     part_query as *const (),
     Part::add_reference as *const (),
@@ -91,7 +91,7 @@ unsafe extern "system" fn folder_query(this: u64, id: *const u8, target: *mut u6
 
 unsafe extern "system" fn persist_class(this: u64, target: *mut u128) -> i32 {
     const DESKTOP: u128 = interface(0x21400);
-    // `CLSID_MyComputer` y `CLSID_ShellFSFolder`.
+    // `CLSID_MyComputer` and `CLSID_ShellFSFolder`.
     const COMPUTER: u128 = 0x20D04FE0_3AEA_1069_A2D8_08002B30309D;
     const ON_DISK: u128 = 0xF3364BA0_65B9_11CE_A9BA_00AA004AE837;
     unsafe {
@@ -106,7 +106,7 @@ unsafe extern "system" fn persist_class(this: u64, target: *mut u128) -> i32 {
     S_OK
 }
 
-/// Ya sabe cuál es.
+/// It already knows which one it is.
 extern "system" fn persist_begin(_: u64, _list: *const u8) -> i32 {
     E_NOTIMPL
 }
@@ -115,7 +115,7 @@ unsafe extern "system" fn persist_list(this: u64, target: *mut *mut u8) -> i32 {
     unsafe { give(target, &Folder::at(Part::at(this).data.0).data) }
 }
 
-/// La lista de una carpeta, sin los ceros del final, si sabe decirla. Puede ser del programa.
+/// The list of a folder, without the zeros at the end, if it can tell it. It may be the program's.
 pub unsafe fn list_of(folder: u64) -> Option<Vec<u8>> {
     type List = unsafe extern "system" fn(u64, *mut *mut u8) -> i32;
     unsafe {
@@ -131,12 +131,12 @@ pub unsafe fn list_of(folder: u64) -> Option<Vec<u8>> {
     }
 }
 
-/// La carpeta que nombra una lista entera, sin los ceros del final.
+/// The folder that a whole list names, without the zeros at the end.
 pub fn of_list(list: &[u8]) -> u64 {
     new_folder(list)
 }
 
-/// Solo la ruta de algo de la carpeta, o de ella misma, si está en el disco.
+/// Only the path of something in the folder, or of the folder itself, if it is on disk.
 unsafe fn path_in(this: u64, child: *const u8) -> Option<Vec<u16>> {
     match unsafe { place_in(this, child) } {
         Some(Place::Path(path)) => Some(path),
@@ -144,7 +144,7 @@ unsafe fn path_in(this: u64, child: *const u8) -> Option<Vec<u16>> {
     }
 }
 
-// --- Las columnas (`IShellFolder2`) ---
+// --- The columns (`IShellFolder2`) ---
 
 extern "system" fn default_search(_: u64, _target: u64) -> i32 {
     E_NOTIMPL
@@ -155,7 +155,7 @@ unsafe extern "system" fn searches(_: u64, target: *mut u64) -> i32 {
     E_NOTIMPL
 }
 
-/// Se ordena por el nombre, y es también lo que se enseña.
+/// It is sorted by name, and that is also what is shown.
 unsafe extern "system" fn default_column(
     _: u64,
     _reserved: u32,
@@ -185,10 +185,10 @@ unsafe extern "system" fn column_state(_: u64, column: u32, target: *mut u32) ->
     S_OK
 }
 
-/// `SHCOLUMNID` de cada columna: la propiedad y su número.
+/// `SHCOLUMNID` of each column: the property and its number.
 const STORAGE: u128 = 0xB725F130_47EF_101A_A5F1_02608C9EEBAC;
 const PROPERTIES: [u32; 4] = [10, 12, 4, 14];
-/// Las de lo que está en la papelera: de dónde era y cuándo se borró.
+/// Those of what is in the Recycle Bin: where it was from and when it was deleted.
 const DELETED: u128 = 0x9B174B33_40FF_11D2_A27E_00C04FC30871;
 const DELETED_FROM: u32 = 2;
 const DELETED_ON: u32 = 3;
@@ -224,7 +224,7 @@ pub fn column_of(property: &Property) -> Option<usize> {
     (property.group == id_bytes(STORAGE)).then_some(column)
 }
 
-/// Si es la papelera.
+/// Whether it is the Recycle Bin.
 unsafe fn is_bin(this: u64) -> bool {
     matches!(
         unsafe { place_in(this, core::ptr::null()) },
@@ -247,7 +247,7 @@ lazy! { c"oleaut32.dll":
     fn SystemTimeToVariantTime(parts: *const SystemTime, target: *mut f64) -> i32;
 }
 
-/// Una propiedad de algo, como valor.
+/// A property of something, as a value.
 unsafe extern "system" fn detail(
     this: u64,
     child: *const u8,
@@ -305,12 +305,12 @@ unsafe extern "system" fn detail(
 #[repr(C)]
 pub struct Details {
     pub format: i32,
-    /// El ancho, en letras.
+    /// The width, in letters.
     pub width: i32,
     pub text: StrRet,
 }
 
-/// El texto de una columna o, sin nada de la carpeta, su título.
+/// The text of a column or, without anything from the folder, its title.
 unsafe extern "system" fn detail_text(
     this: u64,
     child: *const u8,
@@ -357,7 +357,7 @@ unsafe extern "system" fn detail_text(
     S_OK
 }
 
-/// Qué nombra una lista que empieza en esta carpeta.
+/// What a list that starts in this folder names.
 unsafe fn place_in(this: u64, child: *const u8) -> Option<Place> {
     let own = &unsafe { Folder::at(this) }.data[..];
     let list = [own, unsafe { content(child) }, &[0, 0]].concat();
@@ -451,7 +451,7 @@ unsafe extern "system" fn folder_open(
     }
 }
 
-/// Un archivo, para leerlo.
+/// A file, to read it.
 unsafe extern "system" fn folder_storage(
     this: u64,
     child: *const u8,
@@ -474,8 +474,8 @@ unsafe extern "system" fn folder_storage(
     }
 }
 
-/// Cuál va antes: menos de cero, cero o más de cero en la mitad baja. Las carpetas van
-/// delante, si no se pide solo saber si son la misma.
+/// Which goes first: less than zero, zero or more than zero in the low half. Folders go first,
+/// unless it is only asked whether they are the same one.
 unsafe extern "system" fn folder_compare(
     this: u64,
     how: u64,
@@ -502,13 +502,13 @@ unsafe extern "system" fn folder_compare(
             (None, Some(_)) => break Ordering::Less,
             (Some(_), None) => break Ordering::Greater,
             (Some(left), Some(right)) => match (items::name_of(left), items::name_of(right)) {
-                // Lo de la papelera, por el nombre que tenía.
+                // What is in the Recycle Bin, by the name it had.
                 (Some(left), Some(right)) => match [&left, &right].map(|path| bin::holds(path)) {
                     [true, true] => order(&bin::shown_name(&left), &bin::shown_name(&right))
                         .then_with(|| order(&left, &right)),
                     _ => order(&left, &right),
                 },
-                // «Este equipo» va antes que los nombres.
+                // "Este equipo" goes before the names.
                 (left_name, right_name) => {
                     let by_kind = left_name.is_some().cmp(&right_name.is_some());
                     by_kind.then_with(|| left.cmp(right))
@@ -532,8 +532,8 @@ unsafe extern "system" fn folder_compare(
     order as i16 as u16 as i32
 }
 
-/// Lo que es de la carpeta entera: la vista de lo que hay en ella, dónde se suelta algo y su
-/// menú, en el que aquí no hay nada.
+/// What belongs to the whole folder: the view of what is in it, where something is dropped and its
+/// menu, which here has nothing.
 unsafe extern "system" fn folder_view(
     this: u64,
     owner: u64,
@@ -556,7 +556,7 @@ unsafe extern "system" fn folder_view(
     S_OK
 }
 
-/// De lo que se pregunta, lo que tienen todos. Sin ninguno, la propia carpeta.
+/// Of what is asked, what they all have. Without any, the folder itself.
 unsafe extern "system" fn folder_attributes(
     this: u64,
     count: u32,
@@ -582,7 +582,7 @@ unsafe extern "system" fn folder_attributes(
     S_OK
 }
 
-/// Varias cosas de la carpeta, como datos o con su menú.
+/// Several things in the folder, as data or with their menu.
 unsafe extern "system" fn folder_object(
     this: u64,
     owner: u64,
@@ -645,7 +645,7 @@ unsafe extern "system" fn folder_name(
     S_OK
 }
 
-/// Cambia el nombre de verdad, y da el elemento nuevo.
+/// Really changes the name, and gives the new item.
 unsafe extern "system" fn folder_rename(
     this: u64,
     _owner: u64,
@@ -682,12 +682,12 @@ unsafe extern "system" fn folder_rename(
     }
 }
 
-// --- El icono (`IExtractIconW`) ---
+// --- The icon (`IExtractIconW`) ---
 
-/// La ruta y, si no hace falta que exista, sus atributos.
+/// The path and, if it does not need to exist, its attributes.
 type Extractor = Object<(Vec<u16>, Option<u32>)>;
 
-/// Un objeto que da el icono de un archivo.
+/// An object that gives the icon of a file.
 pub unsafe fn icon_of(
     path: &[u16],
     attributes: Option<u32>,
@@ -720,8 +720,8 @@ unsafe extern "system" fn extract_query(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &[EXTRACT]) }
 }
 
-/// El nombre es el del archivo, aunque no siempre lleve él el icono: por eso se dice que no
-/// se saque de ahí, sino con `Extract`.
+/// The name is that of the file, although it does not always hold the icon itself: that is why it
+/// is said not to take it from there, but with `Extract`.
 unsafe extern "system" fn icon_place(
     this: u64,
     _asked: u32,
@@ -760,9 +760,9 @@ unsafe extern "system" fn icon_extract(
     S_OK
 }
 
-// --- El menú ---
+// --- The menu ---
 
-/// Aquello sobre lo que se ha abierto: unos archivos, o la papelera entera.
+/// What it was opened on: some files, or the whole Recycle Bin.
 enum Files {
     Some(Vec<Vec<u16>>),
     Bin,
@@ -779,13 +779,13 @@ static MENU_TABLE: Table<6> = Table([
     menu_describe as *const (),
 ]);
 
-/// Cómo se llama cada cosa del menú, para el programa y para el usuario.
+/// The name of each menu entry, for the program and for the user.
 const OPEN: (&str, &str) = ("open", "&Abrir");
 const OPEN_WITH: (&str, &str) = ("openas", "Abrir co&n…");
 
 const RESTORE: (&str, &str) = ("undelete", "&Restaurar");
 const EMPTY: (&str, &str) = ("empty", "&Vaciar papelera de reciclaje");
-/// Lo saben hacer si se pide por su nombre, pero el menú lo pone el explorador.
+/// They know how to do it if asked by name, but the explorer puts it in the menu.
 const DELETE: (&str, &str) = ("delete", "&Eliminar");
 const PROPERTIES_OF: (&str, &str) = ("properties", "P&ropiedades");
 
@@ -797,7 +797,7 @@ fn commands(files: &Files) -> &'static [(&'static str, &'static str)] {
     if !files.is_empty() && files.iter().all(|file| bin::holds(file)) {
         return &[RESTORE];
     }
-    // Una carpeta la abre el propio explorador.
+    // A folder is opened by the explorer itself.
     if files.is_empty() || files.iter().any(|file| paths::is_folder(file)) {
         return &[];
     }
@@ -812,7 +812,7 @@ fn commands(files: &Files) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// Hace una orden del menú.
+/// Runs a command from the menu.
 fn run_command(owner: u64, verb: &str, files: &Files) -> i32 {
     let files = match files {
         Files::Bin => {
@@ -836,10 +836,10 @@ fn run_command(owner: u64, verb: &str, files: &Files) -> i32 {
         true => bin::restore(owner, file),
         false => open_file(owner, verb, file),
     });
-    // Los demás se abren aunque falle uno.
+    // The rest are opened even if one fails.
     let failed: Vec<_> = results.filter_map(Result::err).collect();
     failed.first().map_or(S_OK, |&error| match error {
-        // Ya es un `HRESULT`.
+        // It is already an `HRESULT`.
         0x8000_0000.. => error as i32,
         _ => (0x8007_0000 | error) as i32,
     })
@@ -849,7 +849,7 @@ unsafe extern "system" fn menu_query(this: u64, id: *const u8, target: *mut u64)
     unsafe { query(this, id, target, &[MENU]) }
 }
 
-/// Devuelve cuántos números ha gastado.
+/// Returns how many numbers it has used.
 unsafe extern "system" fn menu_fill(
     this: u64,
     menu: u64,
@@ -869,7 +869,7 @@ unsafe extern "system" fn menu_fill(
     for (index, (_, text)) in commands.iter().enumerate() {
         let index = index as u32;
         let text = terminated(&wide(text));
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         unsafe {
             InsertMenuW(
                 menu,
@@ -886,13 +886,13 @@ unsafe extern "system" fn menu_fill(
     commands.len() as i32
 }
 
-/// `CMINVOKECOMMANDINFO`, sin lo que no se usa.
+/// `CMINVOKECOMMANDINFO`, without what is not used.
 #[repr(C)]
 struct Asked {
     size: u32,
     mask: u32,
     owner: u64,
-    /// El texto de la orden, o su número si no puede ser una dirección.
+    /// The text of the command, or its number if it cannot be an address.
     verb: u64,
 }
 
@@ -905,7 +905,7 @@ unsafe extern "system" fn menu_run(this: u64, asked: *const Asked) -> i32 {
     let command = if verb < 0x1_0000 {
         commands.get(verb as usize)
     } else {
-        // SAFETY: es un texto del programa.
+        // SAFETY: it is a text of the program.
         let verb = unsafe { core::ffi::CStr::from_ptr(verb as *const _) }.to_bytes();
         let own: &[_] = match files {
             Files::Some(files) if !files.is_empty() => &[DELETE, PROPERTIES_OF],
@@ -944,9 +944,9 @@ unsafe extern "system" fn menu_describe(
     }
 }
 
-// --- Las funciones ---
+// --- The functions ---
 
-/// El escritorio, donde empiezan todas las listas.
+/// The desktop, where all the lists start.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetDesktopFolder(target: *mut u64) -> i32 {
     if target.is_null() {
@@ -956,7 +956,7 @@ pub unsafe extern "system" fn SHGetDesktopFolder(target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Una carpeta que está dentro de otra, o del escritorio.
+/// A folder that is inside another, or on the desktop.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHBindToObject(
     folder: u64,
@@ -978,7 +978,7 @@ pub unsafe extern "system" fn SHBindToObject(
     }
 }
 
-/// Lo que se sabe del archivo que nombra un elemento de una carpeta.
+/// What is known about the file that an item of a folder names.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetDataFromIDListW(
     folder: u64,
@@ -1009,7 +1009,7 @@ pub unsafe extern "system" fn SHGetDataFromIDListW(
     S_OK
 }
 
-/// Varias cosas de una carpeta, como datos. Lo que lleve otro objeto se copia si son archivos.
+/// Several things in a folder, as data. What another object carries is copied if it is files.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateDataObject(
     folder: *const u8,
@@ -1038,7 +1038,7 @@ pub unsafe extern "system" fn SHCreateDataObject(
     }
 }
 
-/// La carpeta en la que está algo y, si se pide, dónde empieza su nombre en la lista.
+/// The folder something is in and, if requested, where its name starts in the list.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHBindToParent(
     list: *const u8,

@@ -1,5 +1,5 @@
-//! Las luces: la opacidad de la imagen se toma como un relieve, y se ve cómo le da la luz.
-//! Son las cuentas de `feDiffuseLighting` y `feSpecularLighting`.
+//! Lights: the opacity of the image is taken as a relief, and it is seen how the light falls on it.
+//! These are the `feDiffuseLighting` and `feSpecularLighting` calculations.
 
 use super::{Call, Grid, Plan};
 use crate::image::outer;
@@ -12,7 +12,7 @@ fn dot(a: &Vector, b: &Vector) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Con longitud uno.
+/// With length one.
 fn even(vector: Vector) -> Vector {
     let size = libm::sqrtf(dot(&vector, &vector));
     if size > 0.0 {
@@ -22,14 +22,14 @@ fn even(vector: Vector) -> Vector {
     }
 }
 
-/// Hacia dónde mira el relieve en un píxel. En los bordes solo cuenta lo que hay dentro.
+/// Which way the relief faces at a pixel. At the edges only what is inside counts.
 pub fn normal(
     high: impl Fn(i32, i32) -> f32,
     area: &Cells,
     (x, y): (i32, i32),
     scale: f32,
 ) -> Vector {
-    // Un paso a cada lado, si cabe, a lo largo de un eje y con los de los lados del otro.
+    // One step to each side, if it fits, along one axis and with those at the sides of the other.
     let slope = |at: &dyn Fn(i32, i32) -> f32, along: (i32, i32, i32), sides: (i32, i32, i32)| {
         let (own, first, last) = along;
         let (before, after) = ((own - 1).max(first), (own + 1).min(last - 1));
@@ -54,12 +54,12 @@ pub fn normal(
     even([-scale * across, -scale * along, 1.0])
 }
 
-/// De dónde viene la luz.
+/// Where the light comes from.
 enum Lamp {
-    /// De muy lejos, siempre del mismo lado.
+    /// From very far away, always from the same side.
     Distant(Vector),
     Point(Vector),
-    /// Con un foco que apunta a un sitio, y lo que se cierra.
+    /// With a spotlight that points at a place, and how narrow it is.
     Spot {
         at: Vector,
         to: Vector,
@@ -69,7 +69,7 @@ enum Lamp {
 }
 
 impl Lamp {
-    /// Hacia dónde queda la luz desde un punto, y cuánta llega.
+    /// Which way the light is from a point, and how much arrives.
     fn from(&self, place: &Vector) -> (Vector, f32) {
         let toward = |at: &Vector| even(core::array::from_fn(|part| at[part] - place[part]));
         match self {
@@ -84,7 +84,7 @@ impl Lamp {
                 let light = toward(at);
                 let axis = even(core::array::from_fn(|part| to[part] - at[part]));
                 let near = -dot(&light, &axis);
-                // El borde del foco se apaga en un pelo, no de golpe.
+                // The edge of the spotlight fades within a hair, not abruptly.
                 const EDGE: f32 = 0.016;
                 let inside = super::unit((near - *least) / EDGE + 1.0);
                 let share = match near > 0.0 {
@@ -97,7 +97,7 @@ impl Lamp {
     }
 }
 
-/// Un punto, en píxeles. La altura va con el ancho.
+/// A point, in pixels. The height goes with the width.
 fn place(call: &Call, index: usize, unit: [f32; 2]) -> Vector {
     let [x, y, z] = call.some::<3>(index);
     let [right, down] = call.scene.scale;
@@ -127,9 +127,10 @@ fn spot(call: &Call, unit: [f32; 2]) -> Lamp {
     }
 }
 
-/// Las propiedades van en el mismo orden en todas: detrás de las de la luz, las del brillo.
+/// The properties go in the same order in all of them: after those of the light, those of the
+/// shine.
 struct Surface {
-    /// Cuánto se concentra el brillo. Sin él, la superficie es mate.
+    /// How concentrated the shine is. Without it, the surface is matte.
     shine: Option<f32>,
     much: f32,
     scale: f32,
@@ -171,7 +172,7 @@ fn lit<'a>(
                 let [red, green, blue] = surface.color.map(|part| super::unit(part * much));
                 return [red, green, blue, 1.0];
             };
-            // A medio camino entre la luz y quien mira, que está justo encima.
+            // Halfway between the light and the viewer, who is right above.
             let half = even([light[0], light[1], light[2] + 1.0]);
             let near = dot(&normal, &half).max(0.0);
             let much = surface.much * share * libm::powf(near, shine);

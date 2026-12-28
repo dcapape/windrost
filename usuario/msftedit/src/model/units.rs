@@ -1,11 +1,11 @@
-//! Moverse por el texto de unidad en unidad: letras, palabras, frases, párrafos, líneas…
+//! Moving through the text unit by unit: characters, words, sentences, paragraphs, lines…
 
 use super::{E_INVALIDARG, E_NOTIMPL};
 use crate::input::Unit;
 use crate::rich::Rich;
 use crate::words;
 
-/// `tomCharacter` y las demás.
+/// `tomCharacter` and the rest.
 pub mod unit {
     pub const CHARACTER: i32 = 1;
     pub const WORD: i32 = 2;
@@ -18,7 +18,7 @@ pub mod unit {
     pub const LETTERS: i32 = 13;
     pub const PARAGRAPHS: i32 = 14;
 }
-/// Lo que el control no tiene: filas, celdas, tablas y objetos.
+/// What the control does not have: rows, cells, tables and objects.
 const MISSING: [i32; 4] = [10, 12, 15, 16];
 
 fn is_space(unit: u16) -> bool {
@@ -26,14 +26,14 @@ fn is_space(unit: u16) -> bool {
 }
 
 impl Rich {
-    /// Dónde empieza y acaba la unidad en la que está una letra. `None` si no hay ninguna.
+    /// Where the unit that a character is in starts and ends. `None` if there is none.
     pub fn unit(&self, unit: i32, at: usize) -> Result<Option<(usize, usize)>, i32> {
         let document = &self.document;
         let text = document.text();
         let whole = (0, text.len());
         Ok(Some(match unit {
             unit::CHARACTER => {
-                // Las dos mitades de una letra van juntas.
+                // The two halves of a character go together.
                 let start = document.before((at + 1).min(text.len()));
                 (start, document.after(start))
             }
@@ -59,7 +59,7 @@ impl Rich {
         }))
     }
 
-    /// Una frase acaba en un punto, o en `?` o `!`, con los blancos que lleve detrás.
+    /// A sentence ends in a period, or in `?` or `!`, with any whitespace that follows.
     fn sentence(&self, at: usize) -> (usize, usize) {
         let text = self.document.text();
         let is_start = |place: usize| {
@@ -75,15 +75,15 @@ impl Rich {
         (start.unwrap_or(0), end.unwrap_or(text.len()))
     }
 
-    /// Si lo de antes de una letra acaba en un punto. Con `?` y `!` no se pone mayúscula.
+    /// Whether what comes before a character ends in a period. With `?` and `!` no capital is used.
     pub fn follows_stop(&self, at: usize) -> bool {
         let before = self.document.text()[..at].iter().rev();
         let last = before.copied().find(|&unit| !is_space(unit));
         last.is_none_or(|last| last == u16::from(b'.'))
     }
 
-    /// Avanza o retrocede unas unidades, sin pasar de un sitio. Dice hasta dónde llega y
-    /// cuántas ha pasado.
+    /// Moves forward or back a number of units, without going past a position. Says how far it gets
+    /// and how many it has passed.
     pub fn walk(
         &self,
         unit: i32,
@@ -104,7 +104,7 @@ impl Rich {
                 passed += 1;
             } else {
                 if at == 0 {
-                    // Aunque no haya sitio, dice si la unidad no se conoce.
+                    // Even if there is no room, it says whether the unit is unknown.
                     self.unit(unit, 0)?;
                     break;
                 }
@@ -118,7 +118,7 @@ impl Rich {
         Ok((at, passed))
     }
 
-    /// Si en un sitio empieza una unidad.
+    /// Whether a unit starts at a position.
     pub fn starts_unit(&self, unit: i32, at: usize) -> Result<bool, i32> {
         Ok(match self.unit(unit, at.min(self.document.length()))? {
             Some((start, end)) => at == start || at == end,
@@ -126,7 +126,7 @@ impl Rich {
         })
     }
 
-    /// Qué número tiene la unidad en la que está una letra, desde uno.
+    /// Which number the unit that a character is in has, starting from one.
     pub fn unit_number(&self, unit: i32, at: usize) -> Result<i32, i32> {
         if unit == unit::CHARACTER {
             return Ok(at as i32 + 1);
@@ -141,7 +141,7 @@ impl Rich {
         Ok(number)
     }
 
-    /// La unidad de un número. Los negativos cuentan desde el final.
+    /// The unit with a given number. Negative ones count from the end.
     pub fn unit_of_number(&self, unit: i32, index: i32) -> Result<(usize, usize), i32> {
         let last = self.document.length();
         if index == 0 {
@@ -155,7 +155,7 @@ impl Rich {
             },
         };
         let (at, passed) = self.walk(unit, start, wanted, last)?;
-        // Lo que hay detrás de la última no es otra.
+        // What comes after the last one is not another.
         let is_last = passed > 0 && self.unit(unit, at)?.is_none_or(|(from, _)| from != at);
         if passed != wanted || is_last {
             return Err(E_INVALIDARG);

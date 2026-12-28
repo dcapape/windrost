@@ -1,4 +1,4 @@
-//! Lo que se usa de `ntdll.dll` y `kernel32.dll`.
+//! What is used from `ntdll.dll` and `kernel32.dll`.
 
 pub use comun::nt::CompletionPacket;
 use comun::nt::{
@@ -139,15 +139,15 @@ unsafe extern "system" {
     ) -> u32;
 }
 
-/// Plazo relativo para las llamadas del núcleo, que cuentan en unidades de 100 ns.
+/// Relative timeout for the kernel calls, which count in units of 100 ns.
 pub fn milliseconds(count: u32) -> i64 {
     -(count as i64 * 10_000)
 }
 
-/// Identificador de este proceso.
+/// Handle of this process.
 pub fn process_id() -> u32 {
     let id: u64;
-    // SAFETY: GS apunta siempre al bloque de entorno del hilo.
+    // SAFETY: GS always points to the thread environment block.
     unsafe {
         asm!("mov {}, gs:[{}]", out(reg) id, const offset_of!(Teb, process_id),
             options(nostack, readonly, preserves_flags));

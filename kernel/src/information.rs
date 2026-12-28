@@ -1,5 +1,5 @@
-//! Lo que se puede preguntar de los procesos y del sistema, con las estructuras de
-//! `NtQuerySystemInformation` y `NtQueryInformationProcess`.
+//! What can be queried about the processes and the system, with the structures of
+//! `NtQuerySystemInformation` and `NtQueryInformationProcess`.
 
 use crate::arch::processor;
 use crate::memory::PAGE_SIZE;
@@ -21,8 +21,7 @@ use core::mem::{offset_of, size_of};
 
 const PRIORITY: u64 = scheduler::NORMAL as u64;
 
-/// `at` es dónde quedará la respuesta en el proceso que pregunta, para los punteros que
-/// lleve dentro.
+/// `at` is where the answer will end up in the process that asks, for the pointers it contains.
 pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
     Ok(match class {
         system::BASIC => bytes_of(&basic()).to_vec(),
@@ -37,7 +36,7 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             .to_vec()
         }
         system::PROCESSES => processes(at),
-        // Uno detrás de otro.
+        // One after another.
         system::PROCESSOR_PERFORMANCE => {
             let all = scheduler::processor_usage();
             all.iter().flat_map(bytes_of).copied().collect()
@@ -70,7 +69,7 @@ fn basic() -> SystemBasicInformation {
 
 fn performance() -> SystemPerformanceInformation {
     let (free, _) = frames::stats();
-    // Lo pedido por los programas y lo que ocupa el núcleo.
+    // What the programs have requested and what the kernel takes up.
     let (committed, limit) = commitment();
     let kernel = (heap::stats().1 as u64 / PAGE_SIZE) as u32;
     let committed = committed as u32 + kernel;
@@ -104,7 +103,7 @@ fn performance() -> SystemPerformanceInformation {
     }
 }
 
-/// Todos los procesos, uno detrás de otro: cada uno con sus hilos y su nombre.
+/// All the processes, one after another: each one with its threads and its name.
 fn processes(at: u64) -> Vec<u8> {
     let threads = scheduler::threads();
     let mut list = Vec::new();
@@ -128,7 +127,7 @@ fn processes(at: u64) -> Vec<u8> {
         for thread in own() {
             list.extend_from_slice(bytes_of(thread));
         }
-        // El nombre acaba en nulo, y el siguiente proceso empieza alineado.
+        // The name ends in a null, and the next process starts aligned.
         list.extend(name.iter().chain([&0]).flat_map(|unit| unit.to_le_bytes()));
         list.resize(list.len().next_multiple_of(8), 0);
         if start != 0 {
@@ -236,7 +235,7 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
     use nt::process as class_of;
     Ok(match class {
         class_of::BASIC => {
-            // Mientras le queden hilos no ha terminado del todo.
+            // While it has threads left, it has not completely finished.
             let status = match process.has_ended() {
                 true => process.exit_status(),
                 false => STILL_ACTIVE,
@@ -259,7 +258,7 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
             .to_le_bytes()
             .to_vec(),
         class_of::SESSION => SESSION.to_le_bytes().to_vec(),
-        // No hay programas de 32 bits.
+        // There are no 32-bit programs.
         class_of::WOW64 => 0u64.to_le_bytes().to_vec(),
         class_of::WIN32_IMAGE_NAME => {
             let units: Vec<u16> = process.path.encode_utf16().collect();
@@ -270,7 +269,7 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
     })
 }
 
-/// Un `UNICODE_STRING` con su texto detrás.
+/// A `UNICODE_STRING` with its text after it.
 fn text(units: &[u16], at: u64) -> Vec<u8> {
     let length = units.len() as u16 * 2;
     let string = UnicodeString {
@@ -283,12 +282,12 @@ fn text(units: &[u16], at: u64) -> Vec<u8> {
     answer
 }
 
-/// La que tiene en su memoria, que es donde la buscan también los programas.
+/// The one it has in its memory, which is where programs look for it too.
 fn command_line(process: &Process) -> Result<Vec<u16>, Status> {
     let space = process.space.lock();
-    // SAFETY: son estructuras de enteros y punteros.
+    // SAFETY: they are structures of integers and pointers.
     let peb: Peb = unsafe { space.read_value(process.peb)? };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     let parameters: ProcessParameters = unsafe { space.read_value(peb.parameters as u64)? };
     let mut bytes = alloc::vec![0; parameters.command_line.length as usize & !1];
     space.read(parameters.command_line.buffer as u64, &mut bytes)?;

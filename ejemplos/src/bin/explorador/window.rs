@@ -1,4 +1,4 @@
-//! Lo que se prueba con una ventana: arrastrar con el ratón, el portapapeles y los iconos.
+//! What is tested with a window: dragging with the mouse, the clipboard and the icons.
 
 use crate::api::*;
 use crate::com::{add_reference, create, drop_reference, query};
@@ -16,13 +16,13 @@ const DRAG_CANCEL: i32 = 0x0004_0101;
 const DEFAULT_CURSORS: i32 = 0x0004_0102;
 
 const UNICODE_TEXT: u16 = 13;
-/// Uno propio, que se da en un `IStream`.
+/// One of our own, which is given in an `IStream`.
 const OWN_FORMAT: u16 = 0xC123;
 const MEMORY: u32 = 1;
 const STREAM: u32 = 4;
 const COPY: u32 = 1;
 
-// --- Los datos ---
+// --- The data ---
 
 const FORMATS: [Format; 2] = [format(UNICODE_TEXT, MEMORY), format(OWN_FORMAT, STREAM)];
 
@@ -63,7 +63,7 @@ extern "system" fn missing() -> i32 {
     E_NOTIMPL
 }
 
-/// Por cuál va la lista de formatos. Solo se usa una a la vez.
+/// How far the list of formats has got. Only one is used at a time.
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn list(_: u64, _: u32, target: *mut u64) -> i32 {
@@ -138,7 +138,7 @@ unsafe fn read(data: u64, wanted: u16) -> String {
     }
 }
 
-// --- El portapapeles ---
+// --- The clipboard ---
 
 unsafe fn clipboard() {
     type List = unsafe extern "system" fn(u64, u32, *mut u64) -> i32;
@@ -179,7 +179,7 @@ unsafe fn clipboard() {
 
 // --- Arrastrar ---
 
-/// Arrastres empezados. El tercero lo cancela el origen.
+/// Drags started. The third one is canceled by the source.
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn keep_going(_: u64, escape: i32, keys: u32) -> i32 {
@@ -221,7 +221,7 @@ extern "system" fn leave(_: u64) -> i32 {
 
 unsafe extern "system" fn dropped(_: u64, data: u64, _: u32, point: u64, effect: *mut u32) -> i32 {
     unsafe {
-        // Las dos coordenadas llegan juntas.
+        // The two coordinates arrive together.
         let (x, y) = (point as u32, point >> 32);
         println!("suelta: «{}» en [{x}, {y}]", read(data, UNICODE_TEXT));
         *effect = COPY;
@@ -249,7 +249,7 @@ unsafe fn drag() {
 
 // --- Preguntas ---
 
-/// Copiar encima de otro archivo y borrar, sin decir que no se pregunte.
+/// Copy over another file and delete, without saying not to ask.
 unsafe fn questions() {
     const COPY_FILES: u32 = 2;
     const DELETE: u32 = 3;
@@ -282,7 +282,7 @@ unsafe fn questions() {
     }
 }
 
-// --- La ventana ---
+// --- The window ---
 
 static RIGHT: AtomicU64 = AtomicU64::new(0);
 
@@ -335,11 +335,11 @@ pub fn run() {
     const VISIBLE_WINDOW: u32 = 0x10CF_0000;
     const VISIBLE_CHILD: u32 = 0x5080_0000;
     const WINDOW_COLOR: u64 = 6;
-    // SAFETY: los punteros duran toda la llamada, y los objetos, todo el programa.
+    // SAFETY: the pointers last for the whole call, and the objects, for the whole program.
     unsafe {
         println!("iniciar: {:#x}", OleInitialize(0));
         clipboard();
-        // No hay lista de documentos recientes. En Windows la cambiaría.
+        // There is no list of recent documents. On Windows it would change it.
         SHAddToRecentDocs(3, w(r"C:\no existe").as_ptr() as u64);
 
         let (module, name, title) = (GetModuleHandleW(0), w("Explorador"), w("Arrastrar"));

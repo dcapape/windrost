@@ -1,10 +1,10 @@
-//! Las llamadas que tratan con tuberías.
+//! The calls that deal with pipes.
 
 use super::*;
 use comun::nt::link;
 use comun::nt::pipe::{self as nt_pipe, WAIT_NAME};
 
-/// Nombre de la tubería de una ruta. Vacío si es la carpeta de todas.
+/// Name of the pipe in a path. Empty if it is the folder of all of them.
 pub fn name(path: &str) -> Option<&str> {
     let after = |start: &str| {
         let head = path.get(..start.len())?;
@@ -14,7 +14,7 @@ pub fn name(path: &str) -> Option<&str> {
     after(nt_pipe::FOLDER).or_else(|| after(r"\??\pipe\"))
 }
 
-/// Reserva sitio para lo que manda un programa, que puede pedir demasiado.
+/// Reserves space for what a program sends, which may ask for too much.
 fn buffer(size: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     data.try_reserve_exact(size)
@@ -30,7 +30,7 @@ impl Call<'_> {
         Ok(data)
     }
 
-    /// Lo que se puede hacer con un extremo, según el segundo argumento de la llamada.
+    /// What can be done with an end, according to the second argument of the call.
     pub fn pipe_access(&self, options: u64) -> Result<Access> {
         let access = self.arg(1)? as u32;
         let any = |rights: u32| access & (rights | file::GENERIC_ALL) != 0;
@@ -43,7 +43,7 @@ impl Call<'_> {
         })
     }
 
-    /// Lo que abre `NtCreateFile` con el nombre de una tubería.
+    /// What `NtCreateFile` opens with the name of a pipe.
     pub fn open_pipe(&self, name: &str) -> Result<Object> {
         if name.is_empty() {
             return Ok(Object::PipeFolder);
@@ -53,7 +53,7 @@ impl Call<'_> {
         Ok(Object::Pipe(Arc::new(end)))
     }
 
-    // Propia de mi-os: (*lectura, *escritura, heredables)
+    // Specific to mi-os: (*read, *write, inheritable)
     pub fn create_pipe(&self) -> Result<Status> {
         let attributes = match self.arg(2)? {
             0 => 0,
@@ -65,9 +65,8 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
-    // NtCreateNamedPipeFile(*identificador, acceso, *atributos, *estado, compartir,
-    // disposición, opciones, mensajes, leer mensajes, no esperar, instancias, sitio de
-    // entrada, sitio de salida, *plazo)
+    // NtCreateNamedPipeFile(*handle, access, *attributes, *status, share, disposition, options,
+    // messages, read messages, do not wait, instances, input space, output space, *timeout)
     pub fn create_named_pipe(&self) -> Result<Status> {
         const UNITS_PER_MS: u64 = 10_000;
         const DEFAULT_TIMEOUT: u64 = 50;
@@ -111,8 +110,7 @@ impl Call<'_> {
         self.finish_io(self.arg(3)?, file::CREATED)
     }
 
-    /// Hace una operación de las que pueden esperar, con los primeros argumentos de
-    /// `NtReadFile`.
+    /// Does one of the operations that can wait, with the first arguments of `NtReadFile`.
     pub fn operate_pipe(
         &self,
         pipe: &PipeEnd,
@@ -139,7 +137,7 @@ impl Call<'_> {
             let data = self.read_bytes(from, length)?;
             return self.operate_pipe(pipe, Operation::Write(data), 0);
         }
-        // Los bytes sueltos se pueden pasar poco a poco.
+        // Loose bytes can be passed little by little.
         let mut done = 0;
         while done < length {
             let data = self.read_bytes(from + done as u64, CHUNK.min(length - done))?;
@@ -148,8 +146,7 @@ impl Call<'_> {
         self.complete_io(None, self.arg(4)?, done as u64)
     }
 
-    // NtFsControlFile(archivo, evento, rutina, contexto, *estado, orden, datos, tamaño,
-    // respuesta, tamaño)
+    // NtFsControlFile(file, event, routine, context, *status, command, data, size, response, size)
     pub fn control_file(&self) -> Result<Status> {
         let object = self.object(0)?;
         let order = self.arg(5)? as u32;
@@ -218,7 +215,7 @@ impl Call<'_> {
         let name = self.read_bytes(input + WAIT_NAME as u64, request.name_length as usize)?;
         let units = name.as_chunks().0.iter();
         let units: Vec<u16> = units.map(|&pair| u16::from_le_bytes(pair)).collect();
-        // El plazo es lo primero de la petición.
+        // The timeout is the first thing in the request.
         let until = match request.has_timeout {
             0 => None,
             _ => self.deadline(input)?,
@@ -227,7 +224,7 @@ impl Call<'_> {
         self.finish_io(self.arg(4)?, 0)
     }
 
-    // Los argumentos de estas dos son los de `NtQueryInformationFile`.
+    // The arguments of these two are those of `NtQueryInformationFile`.
 
     pub fn query_pipe(&self, pipe: &PipeEnd) -> Result<Status> {
         match self.arg(4)? as u32 {

@@ -1,4 +1,4 @@
-//! Grupos en la lista.
+//! Groups in the list.
 
 use crate::*;
 
@@ -108,7 +108,7 @@ pub fn told(code: i32, l: u64) -> u64 {
     if !READY.get() {
         return 0;
     }
-    // SAFETY: es la estructura de cada aviso.
+    // SAFETY: it is the structure of each notification.
     unsafe {
         match code {
             -184 => println!(
@@ -209,7 +209,7 @@ pub fn build(window: Handle) {
     check("cuántos", list.send(GROUP_COUNT, 0, 0), 3);
     check("está el 5", list.send(HAS_GROUP, 5, 0), 1);
     check("no está el 4", list.send(HAS_GROUP, 4, 0), 0);
-    // Alternados, para que el orden no sea el de los números.
+    // Alternating, so that the order is not that of the numbers.
     for (name, size, group) in [
         ("notas.txt", "4 KB", 3),
         ("cmd.exe", "120 KB", 7),
@@ -251,7 +251,7 @@ pub fn build(window: Handle) {
         header.top >= area(list, 3).bottom && header.bottom <= tops[0],
         true,
     );
-    // El teclado sigue el orden que se ve.
+    // The keyboard follows the visible order.
     let mut focus = Item {
         state: [3, 3],
         ..Item::default()
@@ -279,7 +279,7 @@ pub fn build(window: Handle) {
     group.state = 0;
     list.with(SET_GROUP, 7, &mut group);
     check("y vuelve", area(list, 0).top, tops[0]);
-    // Cambiar de grupo, ordenarlos y quitar uno.
+    // Changing group, sorting them and removing one.
     item.group = 3;
     list.with(SET_ITEM, 0, &mut item);
     check("pasa al otro", area(list, 1).top > tops[3], true);
@@ -288,7 +288,7 @@ pub fn build(window: Handle) {
     list.send(SORT_GROUPS, by_number as *const () as u64, 0);
     check("ordenados", area(list, 0).top < area(list, 1).top, true);
     check("quitar", list.send(REMOVE_GROUP, 5, 0), 1);
-    // Con iconos.
+    // With icons.
     list.send(SET_VIEW, 0, 0);
     let areas = [0, 2, 4, 1].map(|at| area(list, at));
     check("en la misma fila", areas[0].top, areas[1].top);
@@ -299,7 +299,7 @@ pub fn build(window: Handle) {
     );
     check("desde la izquierda", areas[3].left, areas[0].left);
     list.send(SET_VIEW, 1, 0);
-    // Sin grupos, el orden de siempre.
+    // Without groups, the usual order.
     list.send(ENABLE_GROUPS, 0, 0);
     check("sin grupos", area(list, 0).top < area(list, 1).top, true);
     list.send(ENABLE_GROUPS, 1, 0);

@@ -1,8 +1,9 @@
-//! Prueba de apagar y reiniciar, en tres arranques. En el primero deja archivos a
-//! medias y reinicia; en el segundo comprueba que no se ha perdido nada y reinicia con
-//! la orden; en el tercero apaga.
+//! Test of shutting down and restarting, in three boots. In the first one it leaves files half done
+//! and restarts; in the second one it checks that nothing has been lost and restarts with the
+//! command; in the third one it shuts down.
 //!
-//! Solo usa órdenes que Windows no tiene: ejecutada ahí por error, no apaga nada.
+//! It only uses commands that Windows does not have: if run there by mistake, it does not shut
+//! anything down.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -15,7 +16,7 @@ const TEMPORARY: &str = r"C:\Temp\temporal.txt";
 const CHECKED: &str = r"C:\Temp\comprobado.txt";
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
 const REBOOT: u32 = 2;
-/// Ocupa varios sectores de la tabla de archivos.
+/// Takes up several sectors of the file table.
 const SIZE: u32 = 5_000_000;
 
 #[link(name = "user32")]
@@ -36,10 +37,11 @@ fn main() -> io::Result<()> {
             .open(TEMPORARY)?;
         temporary.write_all(b"no debe quedar")?;
         println!("hay un temporal: {}", Path::new(TEMPORARY).exists());
-        // Lo último antes de reiniciar: abrir o cerrar otro archivo ya guardaría este.
+        // The last thing before restarting: opening or closing another file would already save this
+        // one.
         let mut open = File::create(OPEN)?;
         open.write_all(&data())?;
-        // SAFETY: no recibe punteros. Si sale bien, no vuelve.
+        // SAFETY: it takes no pointers. If it goes well, it does not return.
         unsafe { ExitWindowsEx(REBOOT, 0) };
         println!("no ha reiniciado: {}", io::Error::last_os_error());
         drop((open, temporary));

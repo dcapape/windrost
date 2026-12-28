@@ -1,13 +1,13 @@
-//! De una línea a lo que hay que hacer: textos entre comillas, `^`, redirecciones, `&`, `|`,
-//! paréntesis, `if` y `for`. Las variables entre `%` ya vienen cambiadas por su valor.
+//! From a line to what has to be done: quoted texts, `^`, redirections, `&`, `|`, parentheses, `if`
+//! and `for`. Variables between `%` come already replaced with their value.
 
-/// Lo que se manda a otro sitio, como `2>&1`.
+/// What is sent somewhere else, such as `2>&1`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Redirection {
-    /// 0 es la entrada; 1, la salida, y 2, los errores.
+    /// 0 is the input; 1, the output, and 2, the errors.
     pub from: usize,
     pub kind: Kind,
-    /// Un archivo o, si es `Same`, otro número.
+    /// A file or, if it is `Same`, another number.
     pub target: String,
 }
 
@@ -30,15 +30,15 @@ pub enum Test {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Loop {
-    /// Una lista de palabras y de archivos.
+    /// A list of words and files.
     Plain,
-    /// `/d`: con los comodines salen carpetas.
+    /// `/d`: wildcards give folders.
     Folders,
-    /// `/r`: en una carpeta y en todas las de dentro.
+    /// `/r`: in a folder and in all those inside it.
     Tree,
-    /// `/l`: una cuenta.
+    /// `/l`: a count.
     Count,
-    /// `/f`: líneas de un archivo o de una orden.
+    /// `/f`: lines of a file or of a command.
     Lines,
 }
 
@@ -47,12 +47,12 @@ pub enum Node {
     Nothing,
     Simple(String, Vec<Redirection>),
     Remark(String),
-    /// Con `@` delante: no se enseña antes de hacerlo.
+    /// With `@` in front: it is not shown before running it.
     Quiet(Box<Node>),
     Block(Box<Node>, Vec<Redirection>),
-    /// `uno & dos`, y lo mismo con `&&`, `||` y `|`.
+    /// `uno & dos`, and the same with `&&`, `||` and `|`.
     Both(Box<Node>, Box<Node>),
-    /// Dos líneas de un paréntesis.
+    /// Two lines of a parenthesis.
     Lines(Box<Node>, Box<Node>),
     And(Box<Node>, Box<Node>),
     Or(Box<Node>, Box<Node>),
@@ -66,7 +66,7 @@ pub enum Node {
     },
     For {
         kind: Loop,
-        /// Las opciones de `/f` o la carpeta de `/r`.
+        /// The options of `/f` or the folder of `/r`.
         options: String,
         variable: char,
         set: String,
@@ -76,20 +76,20 @@ pub enum Node {
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
-    /// Sobra o falta algo: lo que se ha encontrado.
+    /// Something is extra or missing: what was found.
     Unexpected(String),
-    /// Falta cerrar un paréntesis, o la línea sigue en la siguiente.
+    /// A closing parenthesis is missing, or the line continues on the next one.
     Unfinished,
 }
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// Lo que separa palabras, además del final de la línea.
+/// What separates words, besides the end of the line.
 pub fn is_separator(c: char) -> bool {
     matches!(c, ' ' | '\t' | ',' | ';' | '=' | '\x0b' | '\x0c' | '\u{a0}')
 }
 
-/// Cada número va a un solo sitio: el último que se ha dicho.
+/// Each number goes to a single place: the last one given.
 fn add(list: &mut Vec<Redirection>, new: Redirection) {
     list.retain(|other| other.from != new.from);
     list.push(new);
@@ -98,9 +98,9 @@ fn add(list: &mut Vec<Redirection>, new: Redirection) {
 struct Parser {
     text: Vec<char>,
     at: usize,
-    /// Cuántos paréntesis hay abiertos.
+    /// How many parentheses are open.
     depth: usize,
-    /// Si un `^` ha juntado la última línea con otra que no está.
+    /// Whether a `^` has joined the last line with another that is not there.
     is_cut: bool,
 }
 
@@ -108,7 +108,7 @@ pub fn parse(text: &str) -> Result<Node> {
     parse_part(text, true)
 }
 
-/// Si no está todo, un `^` al final pide otra línea.
+/// If it is not complete, a `^` at the end asks for another line.
 pub fn parse_part(text: &str, is_whole: bool) -> Result<Node> {
     let mut parser = Parser {
         text: text.chars().filter(|&c| c != '\r').collect(),
@@ -127,7 +127,7 @@ impl Parser {
     fn whole(&mut self) -> Result<Node> {
         let parser = self;
         parser.skip_lines();
-        // Un paréntesis de cierre sin abrir hace que no se mire el resto.
+        // A closing parenthesis that was not opened makes the rest be ignored.
         if matches!(parser.peek(), None | Some(')')) {
             return Ok(Node::Nothing);
         }
@@ -147,7 +147,7 @@ impl Parser {
         self.text.get(self.at + distance).copied()
     }
 
-    /// Los separadores no cuentan antes de una orden.
+    /// Separators do not count before a command.
     fn skip(&mut self) {
         while self.peek().is_some_and(is_separator) {
             self.at += 1;
@@ -160,7 +160,7 @@ impl Parser {
         }
     }
 
-    /// Lo que no encaja: un operador o una palabra.
+    /// What does not fit: an operator or a word.
     fn unexpected(&mut self) -> Error {
         let start = self.at;
         match self.peek() {
@@ -175,7 +175,7 @@ impl Parser {
         Error::Unexpected(self.text[start..self.at].iter().collect())
     }
 
-    /// Mira si viene una palabra, sin distinguir mayúsculas, y la pasa.
+    /// Checks whether a word comes next, ignoring case, and skips it.
     fn keyword(&mut self, word: &str) -> bool {
         let end = self.at + word.len();
         let is_there = self.text.get(self.at..end).is_some_and(|found| {
@@ -190,7 +190,7 @@ impl Parser {
         is_there
     }
 
-    /// Las líneas de un paréntesis o, fuera de él, una sola.
+    /// The lines of a parenthesis or, outside it, a single one.
     fn sequence(&mut self) -> Result<Node> {
         let left = self.line()?;
         self.skip();
@@ -204,7 +204,7 @@ impl Parser {
         Ok(Node::Lines(Box::new(left), Box::new(self.sequence()?)))
     }
 
-    /// Órdenes unidas por `&`, que es lo que menos une, `||`, `&&` y `|`.
+    /// Commands joined by `&`, which binds the least, `||`, `&&` and `|`.
     fn line(&mut self) -> Result<Node> {
         self.skip();
         if self.peek() == Some('@') {
@@ -226,7 +226,7 @@ impl Parser {
         Ok(Node::Both(Box::new(left), Box::new(self.line()?)))
     }
 
-    /// Si viene ese operador doble, lo pasa.
+    /// If that double operator comes next, skips it.
     fn double(&mut self, operator: char) -> bool {
         self.skip();
         let is_there = self.peek() == Some(operator) && self.ahead(1) == Some(operator);
@@ -268,7 +268,7 @@ impl Parser {
                 return Ok(Node::Quiet(Box::new(self.command()?)));
             }
             Some('(') => return self.block(Vec::new()),
-            // Las redirecciones de un paréntesis también pueden ir delante.
+            // The redirections of a parenthesis can also go before it.
             Some(c) if "<>0123456789".contains(c) => {
                 let start = self.at;
                 let mut redirections = Vec::new();
@@ -313,7 +313,7 @@ impl Parser {
         Ok(Node::Block(Box::new(inside), redirections))
     }
 
-    /// Las redirecciones que haya seguidas.
+    /// The redirections that follow one another.
     fn more_redirections(&mut self, list: &mut Vec<Redirection>) -> Result<()> {
         while self.skip_to_redirection() {
             let from = self.peek().and_then(|c| c.to_digit(10));
@@ -323,7 +323,7 @@ impl Parser {
         Ok(())
     }
 
-    /// Si después de unos separadores hay otra redirección, los pasa.
+    /// If there is another redirection after some separators, skips them.
     fn skip_to_redirection(&mut self) -> bool {
         let start = self.at;
         self.skip();
@@ -335,7 +335,7 @@ impl Parser {
         found
     }
 
-    /// Un carácter tras `^`. Al final de la línea, `^` la junta con la siguiente.
+    /// A character after `^`. At the end of the line, `^` joins it with the next one.
     fn escaped(&mut self) -> Option<char> {
         self.at += 1;
         if self.peek() == Some('\n') {
@@ -344,12 +344,12 @@ impl Parser {
         }
         let c = self.peek()?;
         self.at += 1;
-        // Un final de línea también puede ser ese carácter, y entonces la orden sigue.
+        // An end of line can also be that character, and then the command continues.
         self.is_cut |= c == '\n' && self.peek().is_none();
         Some(c)
     }
 
-    /// Una orden corriente: su texto, sin los `^`, y a dónde va.
+    /// An ordinary command: its text, without the `^`, and where it goes.
     fn simple(&mut self) -> Result<Node> {
         let mut text = String::new();
         let mut redirections = Vec::new();
@@ -366,7 +366,7 @@ impl Parser {
                 '&' | '|' => break,
                 ')' if self.depth > 0 => break,
                 '<' | '>' => {
-                    // El número va pegado, y separado de lo de antes.
+                    // The number is attached, and separated from what comes before.
                     let mut before = text.chars().rev();
                     let from = before.next().and_then(|c| c.to_digit(10));
                     let from = from.filter(|_| before.next().is_none_or(is_separator));
@@ -408,7 +408,7 @@ impl Parser {
         Ok(Redirection { from, kind, target })
     }
 
-    /// Una palabra, con sus comillas.
+    /// A word, with its quotes.
     fn word(&mut self) -> Result<String> {
         let mut word = String::new();
         let mut quoted = false;
@@ -473,7 +473,7 @@ impl Parser {
         let is_block = self.peek() == Some('(');
         let then = Box::new(self.line()?);
         self.skip();
-        // Sin paréntesis, `else` es parte de la orden.
+        // Without parentheses, `else` is part of the command.
         let otherwise = match is_block && self.keyword("else") {
             true => Some(Box::new(self.line()?)),
             false => None,
@@ -554,7 +554,7 @@ impl Parser {
     }
 }
 
-/// Vuelve a escribir unas redirecciones, con un espacio delante de cada una.
+/// Writes some redirections again, with a space before each one.
 pub fn write_redirections(list: &[Redirection], change: &mut dyn FnMut(&str) -> String) -> String {
     let mut text = String::new();
     for Redirection { from, kind, target } in list {
@@ -570,8 +570,8 @@ pub fn write_redirections(list: &[Redirection], change: &mut dyn FnMut(&str) -> 
     text
 }
 
-/// Vuelve a escribir una orden, como hace Windows para enseñarla o para dársela a otro
-/// `cmd`. `change` cambia cada texto. Si es para enseñarla, no sale lo que lleva `@`.
+/// Writes a command again, as Windows does to show it or to give it to another `cmd`. `change`
+/// changes each text. If it is to show it, what has `@` does not appear.
 pub fn write(node: &Node, shown: bool, change: &mut dyn FnMut(&str) -> String) -> String {
     match node {
         Node::Nothing => String::new(),
@@ -580,7 +580,7 @@ pub fn write(node: &Node, shown: bool, change: &mut dyn FnMut(&str) -> String) -
         Node::Simple(text, redirections) => {
             let mut text = change(text);
             let redirections = write_redirections(redirections, change);
-            // Una orden sin nada detrás se enseña sin el espacio.
+            // A command with nothing after it is shown without the space.
             if shown {
                 text = text.trim_start_matches(is_separator).to_owned();
             }
@@ -588,7 +588,7 @@ pub fn write(node: &Node, shown: bool, change: &mut dyn FnMut(&str) -> String) -
                 let space = if redirections.is_empty() { "" } else { " " };
                 return format!("{text}{}{space}", redirections.trim_start());
             }
-            // Para dársela a otro no se repite un espacio, que `echo` escribiría.
+            // To give it to another one, a space is not repeated, as `echo` would write it.
             if !shown && text.ends_with(' ') {
                 text.pop();
             }
@@ -600,7 +600,7 @@ pub fn write(node: &Node, shown: bool, change: &mut dyn FnMut(&str) -> String) -
         Node::Remark(text) if shown && text.is_empty() => "rem".to_owned(),
         Node::Remark(text) => format!("rem{} ", change(text)),
         Node::Block(inside, redirections) => {
-            // Windows solo las separa si la primera línea es una sola orden.
+            // Windows only separates them if the first line is a single command.
             let has_lines = shown
                 && matches!(&**inside, Node::Lines(first, _) if !matches!(**first, Node::Both(..)));
             let line = if has_lines { "\r\n" } else { "" };
@@ -677,7 +677,7 @@ pub fn write(node: &Node, shown: bool, change: &mut dyn FnMut(&str) -> String) -
                 Loop::Lines => set,
                 _ => words(&set).join(" "),
             };
-            // Aquí sí se enseña lo que lleva `@`.
+            // Here what has `@` is shown.
             let body = match &**body {
                 Node::Quiet(inside) => format!("@{}", write(inside, shown, change)),
                 _ => write(body, shown, change),
@@ -687,7 +687,7 @@ pub fn write(node: &Node, shown: bool, change: &mut dyn FnMut(&str) -> String) -
     }
 }
 
-/// Las palabras de una lista, con sus comillas.
+/// The words of a list, with their quotes.
 pub fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();

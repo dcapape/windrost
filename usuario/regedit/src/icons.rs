@@ -1,4 +1,4 @@
-//! Los iconos, dibujados punto a punto: planos, como los de Windows 10.
+//! The icons, drawn pixel by pixel: flat, like those of Windows 10.
 
 use crate::native;
 

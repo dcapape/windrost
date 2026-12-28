@@ -1,6 +1,5 @@
-//! Dibuja con GDI en un mapa de bits de la memoria y escribe el resultado, para
-//! compararlo píxel a píxel con el de Windows. No dibuja texto: cada sistema tiene
-//! sus fuentes.
+//! Draws with GDI on an in-memory bitmap and writes the result, to compare it pixel by pixel with
+//! that of Windows. It does not draw text: each system has its own fonts.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -24,7 +23,7 @@ struct Rect {
     bottom: i32,
 }
 
-/// `BITMAPINFO`, con sitio para las máscaras o dos colores.
+/// `BITMAPINFO`, with room for the masks or two colors.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 struct Info {
@@ -255,7 +254,7 @@ fn info(width: i32, height: i32, bits: u16) -> Info {
     }
 }
 
-/// Un contexto con su mapa de bits, de arriba abajo.
+/// A context with its bitmap, top-down.
 struct Canvas {
     context: Handle,
     bitmap: Handle,
@@ -265,7 +264,7 @@ struct Canvas {
 impl Canvas {
     fn new() -> Self {
         let mut pixels = std::ptr::null_mut();
-        // SAFETY: la descripción es válida.
+        // SAFETY: the description is valid.
         unsafe {
             let context = CreateCompatibleDC(0);
             let bitmap = CreateDIBSection(context, &info(W, -H, 32), 0, &mut pixels, 0, 0);
@@ -279,14 +278,14 @@ impl Canvas {
     }
 
     fn pixels(&mut self) -> &mut [u32] {
-        // SAFETY: el mapa de bits mide eso y vive tanto como `self`.
+        // SAFETY: the bitmap has that size and lives as long as `self`.
         unsafe {
             GdiFlush();
             std::slice::from_raw_parts_mut(self.pixels, (W * H) as usize)
         }
     }
 
-    /// Escribe el dibujo, con una letra por color, y lo borra.
+    /// Writes the drawing, with one letter per color, and erases it.
     fn show(&mut self, title: &str) {
         println!("{title}:");
         let colors: std::collections::HashSet<u32> = self.pixels().iter().copied().collect();
@@ -315,7 +314,7 @@ impl Canvas {
         self.pixels().fill(0);
     }
 
-    /// Lo llena con un dibujo en el que cada píxel es distinto.
+    /// Fills it with a drawing in which every pixel is different.
     fn pattern(&mut self) {
         for (at, pixel) in self.pixels().iter_mut().enumerate() {
             let (x, y) = (at as u32 % W as u32, at as u32 / W as u32);
@@ -326,7 +325,7 @@ impl Canvas {
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        // SAFETY: los creó `new`.
+        // SAFETY: they were created by `new`.
         unsafe {
             DeleteDC(self.context);
             DeleteObject(self.bitmap);
@@ -337,7 +336,7 @@ impl Drop for Canvas {
 fn main() {
     let mut canvas = Canvas::new();
     let mut other = Canvas::new();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         fills(&mut canvas);
         lines(&mut canvas);
@@ -355,7 +354,7 @@ unsafe fn fills(canvas: &mut Canvas) {
     unsafe {
         let brush = CreateSolidBrush(0x30_2010);
         FillRect(dc, &rect(2, 2, 10, 6), brush);
-        FillRect(dc, &rect(14, 8, 12, 3), brush); // al revés
+        FillRect(dc, &rect(14, 8, 12, 3), brush); // reversed
         FillRect(dc, &rect(20, -3, 40, 3), brush);
         FrameRect(dc, &rect(1, 7, 9, 11), brush);
         canvas.show("FillRect");
@@ -491,7 +490,7 @@ unsafe fn copies(canvas: &mut Canvas, other: &mut Canvas) {
     other.pattern();
     unsafe {
         BitBlt(dc, 1, 1, 8, 5, from, 3, 2, COPY);
-        BitBlt(dc, 12, 1, 8, 5, from, 20, 9, COPY); // se sale por abajo
+        BitBlt(dc, 12, 1, 8, 5, from, 20, 9, COPY); // goes out at the bottom
         BitBlt(dc, 2, 7, 6, 4, from, 1, 1, NOT_COPY);
         BitBlt(dc, 10, 7, 6, 4, from, 1, 1, XOR);
         canvas.show("BitBlt");
@@ -509,7 +508,7 @@ unsafe fn copies(canvas: &mut Canvas, other: &mut Canvas) {
         StretchBlt(dc, 1, 6, 8, 4, from, 9, 2, -8, 4, COPY);
         canvas.show("StretchBlt en espejo");
 
-        // De un mapa de un bit por píxel y a él.
+        // From a bitmap of one bit per pixel and to it.
         let bits: [u16; 4] = [0xF0, 0xCC, 0xAA, 0x0F];
         let mono = CreateBitmap(8, 4, 1, 1, bits.as_ptr().cast());
         let mono_dc = CreateCompatibleDC(0);
@@ -554,7 +553,7 @@ unsafe fn dibs(canvas: &mut Canvas) {
         StretchDIBits(dc, 15, 0, 4, 3, 3, 0, -4, 3, bits, &up, 0, COPY);
         canvas.show("StretchDIBits en espejo");
 
-        // 24, 16, 8 y 1 bits.
+        // 24, 16, 8 and 1 bits.
         let bytes: Vec<u8> = (0..64).map(|at| at * 4).collect();
         let bits = bytes.as_ptr().cast();
         SetDIBitsToDevice(dc, 0, 0, 5, 3, 0, 0, 0, 3, bits, &info(5, -3, 24), 0);
@@ -606,7 +605,7 @@ unsafe fn blends(canvas: &mut Canvas, other: &mut Canvas) {
     canvas.pattern();
     for (at, pixel) in other.pixels().iter_mut().enumerate() {
         let alpha = at as u32 * 7 % 256;
-        // Los colores van ya multiplicados por la opacidad.
+        // The colors are already multiplied by the opacity.
         *pixel = alpha << 24 | alpha << 16 | (alpha / 2) << 8 | (alpha / 3);
     }
     unsafe {

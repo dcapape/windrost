@@ -1,10 +1,9 @@
-//! Lo que no hay: FTP y Gopher, las páginas guardadas en el disco y los cuadros que
-//! preguntan al usuario.
+//! What does not exist: FTP and Gopher, pages stored on the disk and the boxes that ask the user.
 
 use super::{error, finish};
 use core::ptr;
 
-/// Piden un servidor de FTP o de Gopher, y `InternetConnectW` nunca da ninguno.
+/// They request an FTP or Gopher server, and `InternetConnectW` never returns one.
 macro_rules! wrong_kind {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -26,7 +25,7 @@ wrong_kind! {
     InternetFindNextFileW
 }
 
-/// Buscan una página guardada: no hay ninguna.
+/// They look for a stored page: there is none.
 macro_rules! not_found {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -44,7 +43,7 @@ not_found! {
     UnlockUrlCacheEntryFileA UnlockUrlCacheEntryFileW
 }
 
-/// Recorren las que hay.
+/// They enumerate the existing ones.
 macro_rules! no_more {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -66,7 +65,7 @@ pub extern "system" fn FindCloseUrlCache(_search: u64) -> i32 {
     finish(Ok(()))
 }
 
-/// Guardar una no se puede.
+/// Storing one is not possible.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -81,7 +80,7 @@ unsupported! {
     CreateUrlCacheGroup DetectAutoProxyUrl
 }
 
-/// Con conexión no hay a quién llamar por teléfono.
+/// With a connection there is nobody to dial.
 #[unsafe(no_mangle)]
 pub extern "system" fn InternetAutodial(_flags: u32, _window: u64) -> i32 {
     finish(Ok(()))
@@ -97,7 +96,7 @@ pub extern "system" fn InternetGoOnlineW(_url: u64, _window: u64, _flags: u32) -
     finish(Ok(()))
 }
 
-/// No pregunta: el fallo se queda como estaba, y es como si se cancelara.
+/// It does not ask: the error stays as it was, and it is as if it had been canceled.
 #[unsafe(no_mangle)]
 pub extern "system" fn InternetErrorDlg(
     _window: u64,
@@ -110,7 +109,7 @@ pub extern "system" fn InternetErrorDlg(
     CANCELLED
 }
 
-/// Lo que contestó el último servidor de FTP: nada.
+/// What the last FTP server answered: nothing.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetGetLastResponseInfoW(
     code: *mut u32,

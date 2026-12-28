@@ -1,5 +1,5 @@
-//! Lo que `ITextRange2` añade a un trozo. Ni las tablas, ni las imágenes, ni las fórmulas
-//! están hechas en el control, así que lo que va de eso dice que no.
+//! What `ITextRange2` adds to a range. Neither tables, nor images, nor formulas are implemented in
+//! the control, so whatever concerns them says no.
 
 use super::*;
 use crate::clipboard::Taken;
@@ -14,7 +14,7 @@ lazy! { c"kernel32.dll":
     fn LCIDToLocaleName(id: u32, name: *mut u16, count: i32, flags: u32) -> i32;
 }
 
-/// Cómo se lee o se escribe el texto.
+/// How the text is read or written.
 mod how {
     pub const CRLF: i32 = 0x2;
     pub const ALLOW_LAST: i32 = 0x8;
@@ -31,18 +31,18 @@ pub extern "system" fn absent(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// No hay de eso en el trozo.
+/// There is none of that in the range.
 pub extern "system" fn missing(_: u64) -> i32 {
     E_FAIL
 }
 
-/// Un trozo suelto siempre crece por el principio, y lo que se escribe en él lo sustituye.
+/// A loose range always grows from the start, and what is typed in it replaces it.
 pub unsafe extern "system" fn range_flags(_: u64, target: *mut i32) -> i32 {
     unsafe { *target = flag::START_ACTIVE | flag::REPLACES };
     S_OK
 }
 
-/// Lo que mide, negativo si crece por el principio.
+/// Its length, negative if it grows from the start.
 pub unsafe extern "system" fn signed_length(this: u64, target: *mut i32) -> i32 {
     let span = span(this);
     span.model.with(|rich| {
@@ -54,7 +54,7 @@ pub unsafe extern "system" fn signed_length(this: u64, target: *mut i32) -> i32 
     })
 }
 
-/// De cuántos trozos separados se compone: siempre uno.
+/// How many separate ranges it is made of: always one.
 pub unsafe extern "system" fn count(_: u64, target: *mut i32) -> i32 {
     unsafe { *target = 1 };
     S_OK
@@ -87,7 +87,7 @@ pub unsafe extern "system" fn gravity(this: u64, target: *mut i32) -> i32 {
     S_OK
 }
 
-/// Solo se guarda: tampoco en Windows cambia hacia dónde se va el trozo.
+/// It is only stored: in Windows it does not change which way the range goes either.
 pub extern "system" fn set_gravity(this: u64, value: i32) -> i32 {
     const OUTSIDE: i32 = 4;
     if !(0..=OUTSIDE).contains(&value) {
@@ -107,7 +107,7 @@ pub unsafe extern "system" fn paragraph_start(this: u64, target: *mut i32) -> i3
     })
 }
 
-/// Una letra, contada desde el final del trozo.
+/// A character, counted from the end of the range.
 pub unsafe extern "system" fn char_at(this: u64, target: *mut i32, offset: i32) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -135,7 +135,7 @@ pub unsafe extern "system" fn property(_: u64, _kind: i32, target: *mut i32) -> 
     E_NOTIMPL
 }
 
-/// El rectángulo que lo contiene entero.
+/// The rectangle that contains all of it.
 pub unsafe extern "system" fn rectangle(
     this: u64,
     kind: i32,
@@ -176,7 +176,7 @@ pub unsafe extern "system" fn rectangle(
     })
 }
 
-/// Busca lo que dice otro trozo.
+/// Searches for what another range says.
 pub unsafe extern "system" fn find(
     this: u64,
     wanted: u64,
@@ -200,20 +200,20 @@ pub unsafe extern "system" fn find(
     unsafe { find_units(this, &text, count, flags, target, Side::Both) }
 }
 
-// El texto.
+// The text.
 
-/// El nombre de una lengua, con su cero.
+/// The name of a language, with its zero.
 fn language_name(id: u32) -> Vec<u16> {
     const LONGEST: usize = 85;
     const USER_DEFAULT: u32 = 0x400;
     let mut name = [0; LONGEST];
     let id = if id == 0 { USER_DEFAULT } else { id };
-    // SAFETY: el sitio tiene el tamaño que se dice.
+    // SAFETY: the place has the stated size.
     let count = unsafe { LCIDToLocaleName(id, name.as_mut_ptr(), LONGEST as i32, 0) };
     name[..count.max(0) as usize].to_vec()
 }
 
-/// Un texto para el programa con lo que hay entre dos sitios.
+/// A text for the program with what is between two positions.
 fn read(rich: &Rich, (from, to): (usize, usize), flags: i32) -> u64 {
     let document = &rich.document;
     if flags & how::LANGUAGE != 0 {
@@ -221,12 +221,12 @@ fn read(rich: &Rich, (from, to): (usize, usize), flags: i32) -> u64 {
     }
     if flags & how::RTF != 0 {
         let data = crate::rtf::write::write(rich, from, to);
-        // SAFETY: son válidos durante la llamada.
+        // SAFETY: they are valid during the call.
         return unsafe { SysAllocStringByteLen(data.as_ptr(), data.len() as u32) };
     }
     let is_crlf = flags & how::CRLF != 0;
     let to = match is_crlf && flags & how::ALLOW_LAST == 0 {
-        // El último final de párrafo lo pone el control.
+        // The last paragraph end is put in by the control.
         true => to.min(document.length()).max(from),
         false => to,
     };
@@ -254,7 +254,7 @@ fn read(rich: &Rich, (from, to): (usize, usize), flags: i32) -> u64 {
     dispatch::text(&text)
 }
 
-/// El texto que da el programa, que en RTF puede venir con una letra por byte.
+/// The text given by the program, which in RTF may come with one character per byte.
 unsafe fn rtf_bytes(text: u64) -> Vec<u8> {
     if text == 0 {
         return Vec::new();
@@ -275,7 +275,7 @@ pub fn read_span(span: &Span, flags: i32, target: *mut u64) -> i32 {
         return E_INVALIDARG;
     }
     span.model.with(|rich| {
-        // SAFETY: el destino es del programa.
+        // SAFETY: the destination belongs to the program.
         unsafe { *target = read(rich, span.get(rich), flags) };
         S_OK
     })
@@ -324,7 +324,8 @@ pub unsafe extern "system" fn set_text_with(this: u64, flags: i32, text: u64) ->
     unsafe { write_span(span(this), flags, text) }
 }
 
-/// El número que acaba donde el trozo, o que es el trozo, pasa a ser la letra de ese número.
+/// The number that ends where the range does, or that is the range, becomes the character with that
+/// number.
 pub extern "system" fn from_number(this: u64) -> i32 {
     const MOST_DIGITS: usize = 6;
     let span = span(this);
@@ -357,7 +358,7 @@ pub extern "system" fn from_number(this: u64) -> i32 {
     })
 }
 
-/// La letra que acaba donde el trozo pasa a ser su número.
+/// The character that ends where the range does becomes its number.
 pub extern "system" fn to_number(this: u64) -> i32 {
     let span = span(this);
     span.change(|rich, (_, to)| {
@@ -378,11 +379,11 @@ pub extern "system" fn to_number(this: u64) -> i32 {
     })
 }
 
-// Los enlaces con su dirección aparte: delante de lo que se ve va una orden oculta.
+// Links with their address kept apart: before what is visible goes a hidden command.
 
 const QUOTE: u16 = b'"' as u16;
 
-/// De dónde a dónde va el enlace de un sitio, y dónde empieza lo que se ve.
+/// From where to where the link at a position goes, and where the visible part starts.
 fn link_at(rich: &Rich, at: usize) -> Option<(usize, usize, usize)> {
     let document = &rich.document;
     let is_link = |at: usize| document.letter(at).has(effect::FIXED_LINK);
@@ -390,7 +391,7 @@ fn link_at(rich: &Rich, at: usize) -> Option<(usize, usize, usize)> {
         return None;
     }
     let mut start = at;
-    // Una orden detrás de lo que se ve es de otro enlace.
+    // A command after what is visible belongs to another link.
     while start > 0
         && is_link(start - 1)
         && (document.is_hidden(start - 1) || !document.is_hidden(start))
@@ -408,7 +409,7 @@ fn link_at(rich: &Rich, at: usize) -> Option<(usize, usize, usize)> {
     Some((start, seen, end))
 }
 
-/// La dirección, entre comillas.
+/// The address, in quotes.
 pub unsafe extern "system" fn address(this: u64, target: *mut u64) -> i32 {
     let span = span(this);
     span.model.with(|rich| {
@@ -417,7 +418,7 @@ pub unsafe extern "system" fn address(this: u64, target: *mut u64) -> i32 {
             let first = order.iter().position(|&unit| unit == QUOTE)?;
             Some(dispatch::text(&order[first..]))
         });
-        // SAFETY: el destino es del programa.
+        // SAFETY: the destination belongs to the program.
         unsafe { *target = text.unwrap_or(0) };
         done(text.is_some())
     })
@@ -439,7 +440,7 @@ pub unsafe extern "system" fn set_address(this: u64, text: u64) -> i32 {
         }
         rich.history.start_group();
         if let Some((start, seen, end)) = link_at(rich, from) {
-            // Se quita el que hubiera.
+            // Any existing one is removed.
             rich.format_letters(seen, end, |letter: &mut Letter| letter.set(LINK, false));
             let letter = rich.document.letter(start);
             rich.put_letters(start, seen, Vec::new(), letter);

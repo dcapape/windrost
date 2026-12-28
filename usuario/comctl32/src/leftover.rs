@@ -1,5 +1,5 @@
-//! Lo antiguo que aún usan algunos programas: leer y guardar listas en un `IStream`, listas
-//! cuyos elementos se arrastran, barras de botones hechas de una vez y texto con sombra.
+//! Old things that some programs still use: reading and saving lists in an `IStream`, lists whose
+//! items are dragged, button bars made in one go and text with a shadow.
 
 use crate::images::*;
 use crate::native::*;
@@ -17,10 +17,10 @@ const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 
 type Move = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 
-/// Lee (3) o escribe (4) todo lo que se pida.
+/// Reads (3) or writes (4) everything requested.
 unsafe fn transfer(stream: u64, method: usize, data: *mut u8, size: usize) -> bool {
     let mut done = 0;
-    // SAFETY: es un `IStream`, y su tabla empieza por `IUnknown`.
+    // SAFETY: it is an `IStream`, and its table starts with `IUnknown`.
     let status = unsafe {
         let table = *(stream as *const *const Move);
         (*table.add(method))(stream, data, size as u32, &mut done)
@@ -29,18 +29,18 @@ unsafe fn transfer(stream: u64, method: usize, data: *mut u8, size: usize) -> bo
 }
 
 unsafe fn read(stream: u64, size: usize) -> Option<Vec<u8>> {
-    /// Más no es una lista de verdad.
+    /// More than this is not a real list.
     const MOST: usize = 64 << 20;
     if stream == 0 || size > MOST {
         return None;
     }
     let mut data = alloc::vec![0; size];
-    // SAFETY: caben los que se piden.
+    // SAFETY: the requested ones fit.
     unsafe { transfer(stream, 3, data.as_mut_ptr(), size) }.then_some(data)
 }
 
 unsafe fn write(stream: u64, data: &[u8]) -> bool {
-    // SAFETY: al escribir no se cambia.
+    // SAFETY: it is not changed when writing.
     stream != 0 && unsafe { transfer(stream, 4, data.as_ptr().cast_mut(), data.len()) }
 }
 
@@ -52,14 +52,14 @@ fn word(data: &[u8], at: usize) -> i32 {
     half(data, at) & 0xFFFF | half(data, at + 2) << 16
 }
 
-// --- Listas de imágenes guardadas ---
+// --- Saved image lists ---
 
-/// `ILFILEHEADER`: «IL», la versión, cuántas hay, cuántas caben, de cuántas en cuántas crece,
-/// su tamaño, el fondo, las opciones y las cuatro que se ponen encima.
+/// `ILFILEHEADER`: "IL", the version, how many there are, how many fit, by how many it grows, their
+/// size, the background, the options and the four overlays.
 const LIST_HEADER: usize = 28;
 const LIST_MAGIC: i32 = 0x4C49;
 const LIST_VERSION: i32 = 0x0101;
-/// Las imágenes van en filas de cuatro.
+/// The images go in rows of four.
 const ACROSS: i32 = 4;
 const FILE_HEADER: usize = 14;
 const INFO_HEADER: usize = 40;
@@ -68,13 +68,13 @@ struct Picture {
     width: i32,
     height: i32,
     depth: i32,
-    /// De arriba abajo, con el rojo en medio.
+    /// Top to bottom, with red in the middle.
     pixels: Vec<u32>,
 }
 
-/// Lee un archivo `.bmp` sin comprimir, y nada de lo que venga detrás.
+/// Reads an uncompressed `.bmp` file, and nothing of what comes after it.
 unsafe fn read_picture(stream: u64) -> Option<Picture> {
-    // SAFETY: es el `IStream` de quien llama.
+    // SAFETY: it is the caller's `IStream`.
     unsafe {
         let head = read(stream, FILE_HEADER + INFO_HEADER)?;
         let info = &head[FILE_HEADER..];
@@ -130,7 +130,7 @@ unsafe fn read_picture(stream: u64) -> Option<Picture> {
     }
 }
 
-/// Un `.bmp` con una cuadrícula, de 32 bits por píxel o de uno.
+/// A `.bmp` with a grid, of 32 bits per pixel or of one.
 fn picture(width: i32, height: i32, pixels: &[u32], is_mask: bool) -> Vec<u8> {
     let depth = if is_mask { 1 } else { 32 };
     let row = (width as usize * depth).div_ceil(32) * 4;
@@ -180,7 +180,7 @@ fn picture(width: i32, height: i32, pixels: &[u32], is_mask: bool) -> Vec<u8> {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageList_Read(stream: u64) -> u64 {
     const HAS_MASK: u32 = 1;
-    // SAFETY: es el `IStream` de quien llama.
+    // SAFETY: it is the caller's `IStream`.
     unsafe {
         let Some(head) = read(stream, LIST_HEADER) else {
             return 0;
@@ -208,7 +208,7 @@ pub unsafe extern "system" fn ImageList_Read(stream: u64) -> u64 {
         }
         let list = ImageList_Create(width, height, flags & 0xFFFF, count, 4);
         ImageList_SetBkColor(list, word(&head, 14) as u32);
-        // Con opacidad si la trae: en las antiguas esa parte va a cero.
+        // With opacity if it has it: in the old ones that part is zero.
         let has_alpha = colors.depth == 32 && colors.pixels.iter().any(|pixel| pixel >> 24 != 0);
         for at in 0..count {
             let (left, top) = (at % across * width, at / across * height);
@@ -275,7 +275,7 @@ pub unsafe extern "system" fn ImageList_Write(list: u64, stream: u64) -> Bool {
     for overlay in 1..=4 {
         put(overlay_of(list, overlay).unwrap_or(-1));
     }
-    // SAFETY: es el `IStream` de quien llama.
+    // SAFETY: it is the caller's `IStream`.
     let done = unsafe {
         write(stream, &head)
             && write(stream, &picture(all_width, all_height, &colors, false))
@@ -284,7 +284,7 @@ pub unsafe extern "system" fn ImageList_Write(list: u64, stream: u64) -> Bool {
     done as Bool
 }
 
-/// Quita a los colores la opacidad con la que van multiplicados.
+/// Removes from the colors the opacity they are multiplied by.
 fn divided(pixel: u32) -> u32 {
     let alpha = pixel >> 24;
     if alpha == 0 {
@@ -294,7 +294,7 @@ fn divided(pixel: u32) -> u32 {
     alpha << 24 | part(16) | part(8) | part(0)
 }
 
-/// La interfaz es la misma dirección que la lista.
+/// The interface is the same address as the list.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageList_ReadEx(
     _flags: u32,
@@ -302,7 +302,7 @@ pub unsafe extern "system" fn ImageList_ReadEx(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         match ImageList_Read(stream) {
@@ -318,28 +318,28 @@ pub unsafe extern "system" fn ImageList_ReadEx(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageList_WriteEx(list: u64, _flags: u32, stream: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { ImageList_Write(list, stream) } {
         FALSE => E_FAIL,
         _ => S_OK,
     }
 }
 
-// --- Listas de punteros guardadas ---
+// --- Saved pointer lists ---
 
-/// `DPASTREAMINFO`: el sitio y el elemento.
+/// `DPASTREAMINFO`: the position and the item.
 #[repr(C)]
 pub struct Saved {
     at: i32,
     item: u64,
 }
 
-/// La función del programa que lee o escribe un elemento.
+/// The program's function that reads or writes an item.
 type Transfer = unsafe extern "system" fn(*mut Saved, u64, u64) -> i32;
 
 const POINTERS_VERSION: i32 = 1;
 
-/// Delante van lo que ocupa todo, la versión y cuántos hay.
+/// In front go the total size, the version and how many there are.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DPA_LoadStream(
     target: *mut *mut Pointers,
@@ -350,7 +350,7 @@ pub unsafe extern "system" fn DPA_LoadStream(
     if target.is_null() || stream == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = core::ptr::null_mut();
         let Some(head) = read(stream, 12) else {
@@ -365,7 +365,7 @@ pub unsafe extern "system" fn DPA_LoadStream(
             let mut saved = Saved { at, item: 0 };
             status = load(&mut saved, stream, data);
             if status != S_OK {
-                // Puede parar antes de tiempo sin que sea un error.
+                // It can stop early without it being an error.
                 break;
             }
             DPA_InsertPtr(list, i32::MAX, saved.item);
@@ -389,7 +389,7 @@ pub unsafe extern "system" fn DPA_SaveStream(
     if list.is_null() || stream == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama. `Seek` va detrás de leer y escribir.
+    // SAFETY: the caller guarantees it. `Seek` comes after read and write.
     unsafe {
         let seek = (*(stream as *const *const Seek)).add(5);
         let place = |by: i64, how: u32| {
@@ -400,7 +400,7 @@ pub unsafe extern "system" fn DPA_SaveStream(
         let Some(start) = place(0, FROM_HERE) else {
             return E_FAIL;
         };
-        // Se rellena al final, cuando se sabe cuánto ha ocupado.
+        // Filled in at the end, when it is known how much it took.
         if !write(stream, &[0; 12]) {
             return E_FAIL;
         }
@@ -413,7 +413,7 @@ pub unsafe extern "system" fn DPA_SaveStream(
             status = save(&mut saved, stream, data);
             match status {
                 S_OK => count += 1,
-                // Este no se guarda, pero los demás sí.
+                // This one is not saved, but the others are.
                 1.. => {}
                 _ => break,
             }
@@ -438,7 +438,7 @@ pub unsafe extern "system" fn DPA_SaveStream(
 
 // --- Idioma ---
 
-/// El de los textos propios, que es uno.
+/// That of our own texts, which is one.
 #[unsafe(no_mangle)]
 pub extern "system" fn InitMUILanguage(_language: u16) {}
 
@@ -447,9 +447,9 @@ pub extern "system" fn GetMUILanguage() -> u16 {
     0
 }
 
-// --- Mapas de bits y barras ---
+// --- Bitmaps and bars ---
 
-/// `COLORMAP`: uno por otro.
+/// `COLORMAP`: one for another.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Mapped {
@@ -457,8 +457,8 @@ pub struct Mapped {
     to: u32,
 }
 
-/// Un mapa de bits de un programa con unos colores cambiados por otros. Sin decir cuáles,
-/// los cuatro de los botones por los del sistema.
+/// A bitmap of a program with some colors replaced by others. If not told which, the four of the
+/// buttons by those of the system.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateMappedBitmap(
     module: u64,
@@ -472,7 +472,7 @@ pub unsafe extern "system" fn CreateMappedBitmap(
         fn GetSysColor(index: i32) -> u32;
     }
     const MASKED: u32 = 2;
-    // El texto, la sombra, la cara y el brillo de un botón.
+    // The text, the shadow, the face and the highlight of a button.
     const BUTTON: [(u32, i32); 4] = [
         (0x00_0000, 18),
         (0x80_8080, 16),
@@ -482,7 +482,7 @@ pub unsafe extern "system" fn CreateMappedBitmap(
     if flags & MASKED != 0 {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let own;
         let map = match map.is_null() {
@@ -510,7 +510,7 @@ pub unsafe extern "system" fn CreateMappedBitmap(
     }
 }
 
-/// Una barra con sus dibujos y sus botones, de una vez.
+/// A bar with its pictures and its buttons, in one go.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateToolbarEx(
     parent: u64,
@@ -534,7 +534,7 @@ pub unsafe extern "system" fn CreateToolbarEx(
     const ADD_BUTTONS: u32 = 0x444;
     const CHILD: u32 = 0x4000_0000;
     let class: Vec<u16> = "ToolbarWindow32\0".encode_utf16().collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let bar = CreateWindowExW(
             0,
@@ -571,9 +571,9 @@ pub unsafe extern "system" fn CreateToolbarEx(
     }
 }
 
-// --- Texto con sombra ---
+// --- Text with a shadow ---
 
-/// La sombra es el mismo texto un poco más allá, a media tinta.
+/// The shadow is the same text a little further on, in half tone.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DrawShadowText(
     context: u64,
@@ -591,7 +591,7 @@ pub unsafe extern "system" fn DrawShadowText(
     if area.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let area = &*area;
         let count = i32::try_from(count).unwrap_or(-1);
@@ -615,9 +615,9 @@ pub unsafe extern "system" fn DrawShadowText(
     }
 }
 
-// --- Listas cuyos elementos se arrastran ---
+// --- Lists whose items are dragged ---
 
-/// `DRAGLISTINFO`, lo que se cuenta al padre.
+/// `DRAGLISTINFO`, what the parent is told.
 #[repr(C)]
 struct Dragged {
     what: u32,
@@ -630,28 +630,28 @@ mod dragged {
     pub const MOVING: u32 = 0x486;
     pub const DROPPED: u32 = 0x487;
     pub const CANCELED: u32 = 0x488;
-    /// Lo que contesta el padre: qué puntero poner.
+    /// What the parent answers: which pointer to set.
     pub const STOP: u64 = 1;
     pub const COPY: u64 = 2;
     pub const MOVE: u64 = 3;
 }
 
-/// El número con el que se pone la función. Su dato es si se está arrastrando.
+/// The number the function is set with. Its data is whether something is being dragged.
 const DRAGS: u64 = 0x6472_6167;
 
-/// El mensaje con el que se avisa al padre.
+/// The message used to notify the parent.
 fn message_number() -> u32 {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn RegisterWindowMessageW(name: *const u16) -> u32;
     }
     let name: Vec<u16> = "commctrl_DragListMsg\0".encode_utf16().collect();
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe { RegisterWindowMessageW(name.as_ptr()) }
 }
 
 fn tell(list: u64, what: u32) -> u64 {
-    // SAFETY: el aviso vive mientras se manda.
+    // SAFETY: the notification lives while it is being sent.
     unsafe {
         let mut cursor = Point { x: 0, y: 0 };
         GetCursorPos(&mut cursor);
@@ -683,7 +683,7 @@ unsafe extern "system" fn drags(
     const LOST: u32 = 0x215;
     const DESTROYED: u32 = 0x82;
     const TIMER: u32 = 0x113;
-    // SAFETY: es la lista a la que se le puso esta función.
+    // SAFETY: it is the list this function was set on.
     unsafe {
         let set = |on: bool| SetWindowSubclass(list, Some(drags), DRAGS, on as u64);
         let stop = |what: u32| {
@@ -700,7 +700,7 @@ unsafe extern "system" fn drags(
                 if LBItemFromPt(list, at, FALSE) >= 0 && tell(list, dragged::BEGIN) != 0 {
                     set(true);
                     SetCapture(list);
-                    // Para que la lista corra aunque el ratón esté quieto en un borde.
+                    // So that the list scrolls even if the mouse is still at an edge.
                     SetTimer(list, DRAGS, 50, 0);
                 }
                 return result;
@@ -740,19 +740,18 @@ unsafe extern "system" fn drags(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MakeDragList(list: u64) -> Bool {
-    // SAFETY: lo comprueba `SetWindowSubclass`.
+    // SAFETY: `SetWindowSubclass` checks it.
     unsafe { SetWindowSubclass(list, Some(drags), DRAGS, 0) }
 }
 
-/// El elemento que hay en un sitio de la pantalla. Si está encima o debajo de la lista,
-/// puede correrla.
+/// The item at a position on the screen. If it is above or below the list, it can scroll it.
 #[unsafe(no_mangle)]
 pub extern "system" fn LBItemFromPt(list: u64, at: Point, scroll: Bool) -> i32 {
     const TOP: u32 = 0x18E;
     const SET_TOP: u32 = 0x197;
     const ITEM_AREA: u32 = 0x198;
     const COUNT: u32 = 0x18B;
-    // SAFETY: las estructuras viven mientras dura.
+    // SAFETY: the structures live for as long as it lasts.
     unsafe {
         let mut at = at;
         MapWindowPoints(0, list, &mut at, 1);
@@ -783,12 +782,13 @@ pub extern "system" fn LBItemFromPt(list: u64, at: Point, scroll: Bool) -> i32 {
     -1
 }
 
-/// La flecha que dice, a la izquierda de la lista, delante de cuál caerá. Es de su padre.
+/// The arrow that shows, to the left of the list, which item it will drop in front of. It belongs
+/// to its parent.
 #[unsafe(no_mangle)]
 pub extern "system" fn DrawInsert(parent: u64, list: u64, item: i32) {
     const ITEM_AREA: u32 = 0x198;
     const WIDTH: i32 = 6;
-    /// Dónde está puesta, para borrarla.
+    /// Where it is placed, to erase it.
     static SHOWN: comun::user::Lock<Option<(u64, i32, i32)>> = comun::user::Lock::new(None);
     let place = |x: i32, y: i32| Rect {
         left: x - WIDTH - 2,
@@ -796,7 +796,7 @@ pub extern "system" fn DrawInsert(parent: u64, list: u64, item: i32) {
         right: x - 1,
         bottom: y + WIDTH + 1,
     };
-    // SAFETY: las estructuras viven mientras dura.
+    // SAFETY: the structures live for as long as it lasts.
     unsafe {
         let new = (item >= 0).then(|| {
             let mut area = Rect::default();

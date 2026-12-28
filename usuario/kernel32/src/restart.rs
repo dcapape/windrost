@@ -1,12 +1,12 @@
-//! Con qué orden quiere un programa que lo vuelvan a abrir si se cierra de golpe. En
-//! mi-os nadie lo hace todavía: solo se guarda para quien lo pregunte.
+//! The command with which a program wants to be reopened if it closes abruptly. In mi-os nobody
+//! does it yet: it is only kept for whoever asks.
 
 use crate::text::{copy_text, wide};
 use alloc::vec::Vec;
 use comun::nt::CURRENT_PROCESS;
 use comun::user::Lock;
 
-/// Los resultados son `HRESULT`.
+/// The results are `HRESULT`.
 const S_OK: i32 = 0;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const E_NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
@@ -21,7 +21,7 @@ static RESTART: Lock<Option<Restart>> = Lock::new(None);
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterApplicationRestart(command: *const u16, flags: u32) -> i32 {
-    /// Contando el nulo.
+    /// Counting the null.
     const MAXIMUM: usize = 1024;
     let command = unsafe { wide(command) };
     if command.len() >= MAXIMUM {
@@ -40,7 +40,7 @@ pub extern "system" fn UnregisterApplicationRestart() -> i32 {
     S_OK
 }
 
-/// Solo se sabe lo del propio proceso.
+/// Only what concerns the process itself is known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetApplicationRestartSettings(
     process: u64,

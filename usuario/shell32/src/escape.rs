@@ -1,4 +1,4 @@
-//! `UrlEscapeW`: escribe `%XX` en lugar de lo que no puede ir en una dirección.
+//! `UrlEscapeW`: writes `%XX` in place of what cannot go in an address.
 
 use crate::text::*;
 use crate::{E_INVALIDARG, S_OK};
@@ -6,18 +6,18 @@ use alloc::vec::Vec;
 
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 
-/// También los `%` que ya haya.
+/// Also any `%` already there.
 const PERCENT: u32 = 0x1000;
-/// Es solo un trozo: `/`, `?` y `#` no separan nada.
+/// It is only a segment: `/`, `?` and `#` separate nothing.
 const SEGMENT: u32 = 0x2000;
-/// Lo que no es ASCII, byte a byte de su UTF-8.
+/// What is not ASCII, byte by byte of its UTF-8.
 const UTF8: u32 = 0x4_0000;
-/// Solo se queda lo que no significa nada en ninguna dirección.
+/// Only what has no meaning in any address stays.
 const COMPONENT: u32 = 0x8_0000;
 const ONLY_SPACES: u32 = 0x400_0000;
 
 const PLAIN: &[u8] = b"-._~";
-/// Esto además vale en cualquier trozo.
+/// This is also valid in any segment.
 const IN_SEGMENT: &[u8] = b"!$'()*+,:;=@";
 
 fn escape(byte: u8, result: &mut Vec<u16>) {
@@ -25,7 +25,7 @@ fn escape(byte: u8, result: &mut Vec<u16>) {
     result.extend([b'%' as u16, digit(byte >> 4), digit(byte & 15)]);
 }
 
-/// Escribe un trozo. `also` son los separadores que se dejan.
+/// Writes a segment. `also` are the separators that are left.
 fn write(text: &[u16], flags: u32, also: &[u8], result: &mut Vec<u16>) {
     for c in char::decode_utf16(text.iter().copied()) {
         let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
@@ -52,7 +52,7 @@ fn write(text: &[u16], flags: u32, also: &[u8], result: &mut Vec<u16>) {
     }
 }
 
-/// Lo que mide el esquema, sin los dos puntos. Una sola letra es una unidad.
+/// The length of the scheme, without the colon. A single letter is a drive.
 fn scheme_length(text: &[u16]) -> usize {
     let is_scheme = |c: &&u16| {
         u8::try_from(**c).is_ok_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c))
@@ -92,7 +92,7 @@ fn escaped(text: &[u16], flags: u32) -> Vec<u16> {
     }
     let is_bar = |c: u16| c == SLASH || c == BACKSLASH && (has_server || is_file);
     if has_server && rest.len() > 1 && is_bar(rest[0]) && is_bar(rest[1]) {
-        // El nombre del servidor se queda como esté.
+        // The name of the server stays as it is.
         let ends = |&c: &u16| is_bar(c) || c == b'?' as u16 || c == b'#' as u16;
         let end = rest[2..].iter().position(ends);
         let end = end.map_or(rest.len(), |end| end + 2);
@@ -103,10 +103,10 @@ fn escaped(text: &[u16], flags: u32) -> Vec<u16> {
             result.push(SLASH);
         }
     }
-    // Sin barra al principio, lo de detrás de un esquema no es una ruta.
+    // Without a slash at the beginning, what goes after a scheme is not a path.
     let is_opaque = length > 0 && !is_file && !has_server && !starts_with(rest, "//");
-    // Lo de detrás de `?` y de `#` ya es cosa del servidor. En un archivo, `#` es parte del
-    // nombre, y en una dirección de correo lo son los dos.
+    // What goes after `?` and `#` is up to the server. In a file, `#` is part of the name, and in a
+    // mail address both are.
     let ends = |&c: &u16| match () {
         () if is("mailto") => false,
         () if is_file => c == b'?' as u16,
@@ -123,7 +123,7 @@ fn escaped(text: &[u16], flags: u32) -> Vec<u16> {
     result
 }
 
-/// El tamaño que hace falta, si no cabe, cuenta el nulo.
+/// The size needed, if it does not fit, counts the null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlEscapeW(
     url: *const u16,

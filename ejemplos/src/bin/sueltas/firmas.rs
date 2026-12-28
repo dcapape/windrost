@@ -1,4 +1,4 @@
-//! Certificados, programas firmados y nombres, de `crypt32.dll` y `wintrust.dll`.
+//! Certificates, signed programs and names, from `crypt32.dll` and `wintrust.dll`.
 
 use crate::{error, hex, wide};
 use std::ffi::{CStr, c_char, c_void};
@@ -219,7 +219,7 @@ fn open(what: &str, kind: u32, object: *const c_void, kinds: u32) -> Opened {
     opened
 }
 
-/// El bloque, alineado a 8 como piden las estructuras.
+/// The block, aligned to 8 as the structures require.
 fn parameter(message: Handle, kind: u32, index: u32) -> Result<(Vec<u64>, usize), u32> {
     let mut size = 0;
     unsafe {
@@ -371,7 +371,7 @@ fn certificate(store: Handle, context: *const Context) {
     find("su emisor", 0xC_0000, context.cast());
 }
 
-/// Los nombres se montan aquí para probar todas las clases de texto.
+/// The names are built here to test all the kinds of text.
 fn names() {
     fn item(tag: u8, content: &[u8]) -> Vec<u8> {
         assert!(content.len() < 128);
@@ -482,11 +482,11 @@ pub fn run(folder: &Path) {
         path
     };
     let signed = write("firmado.exe", SIGNED);
-    // El resumen cambia con cualquier byte que no sea de la firma.
+    // The hash changes with any byte that is not part of the signature.
     let mut changed = SIGNED.to_vec();
     changed[0x400] ^= 1;
     let changed = write("cambiado.exe", &changed);
-    // Sin la entrada que dice dónde está la firma, y sin ella.
+    // Without the entry that says where the signature is, and without the signature.
     let start = u32::from_le_bytes(SIGNED[0x3C..0x40].try_into().unwrap()) as usize;
     let entry = start + 24 + 112 + 4 * 8;
     let table = u32::from_le_bytes(SIGNED[entry..entry + 4].try_into().unwrap()) as usize;

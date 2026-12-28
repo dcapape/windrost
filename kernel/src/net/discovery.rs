@@ -1,8 +1,9 @@
-//! Lo que un equipo averigua por su cuenta en IPv6: qué direcciones se pone, por dónde se sale y
-//! dónde está cada vecino (RFC 4861, 4862 y 8106).
+//! What a machine finds out on its own in IPv6: which addresses it takes, which way is out and
+//! where each neighbor is (RFC 4861, 4862 and 8106).
 //!
-//! La primera dirección sale de la tarjeta y solo vale en esta red. Las demás las permite el
-//! encaminador, si lo hay, al anunciar su red, o las da un servidor (`long_dhcp`).
+//! The first address comes from the card and is only valid on this network. The others are allowed
+//! by the router, if there is one, when it advertises its network, or are given by a server
+//! (`long_dhcp`).
 
 use super::packet::{
     HOP_BY_HOP, ICMP6, LARGEST, Link, Mac, Packet, Way, checksum, long_address_at, pseudo_header,
@@ -13,7 +14,7 @@ use alloc::vec::Vec;
 use comun::nt::{LongAddress, LongInformation, Status};
 use core::net::{IpAddr, Ipv6Addr};
 
-/// Mensajes de ICMP que se entienden aquí.
+/// ICMP messages understood here.
 pub const GROUP_QUERY: u8 = 130;
 const ROUTER_SOLICITATION: u8 = 133;
 const ROUTER_ADVERTISEMENT: u8 = 134;
@@ -21,7 +22,7 @@ const NEIGHBOR_SOLICITATION: u8 = 135;
 const NEIGHBOR_ADVERTISEMENT: u8 = 136;
 const GROUP_REPORT: u8 = 143;
 
-/// Las opciones que llevan.
+/// The options they carry.
 const SOURCE_MAC: u8 = 1;
 const TARGET_MAC: u8 = 2;
 const PREFIX: u8 = 3;
@@ -32,26 +33,26 @@ const ALL: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 1);
 const ROUTERS: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 2);
 const REPORTS: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 0x16);
 
-/// Con otro número habría pasado por algún encaminador.
+/// With another number it would have gone through some router.
 const NOT_FORWARDED: u8 = 255;
-/// Lo que tienen los demás para decir que una dirección ya es suya.
+/// How long the others have to say that an address is already theirs.
 const CHECK: u64 = TICKS_PER_SECOND;
-/// Cada cuánto se pregunta por un encaminador, y cuántas veces.
+/// How often a router is asked for, and how many times.
 const RETRY: u64 = 4 * TICKS_PER_SECOND;
 const ATTEMPTS: u32 = 3;
-/// Lo que se espera al primero antes de dar por hecho que no hay.
+/// How long to wait for the first one before assuming there is none.
 const PATIENCE: u64 = 3 * TICKS_PER_SECOND;
 /// Ninguna red admite menos.
 const SMALLEST: usize = 1280;
-/// Más de esto solo lo manda alguien que quiere molestar.
+/// More than this is only sent by someone who wants to cause trouble.
 const MOST: usize = 8;
 
-/// Una dirección de este equipo.
+/// An address of this machine.
 struct Own {
     address: Ipv6Addr,
-    /// Cuántos bits son de la red.
+    /// How many bits belong to the network.
     length: u8,
-    /// Hasta entonces se está mirando si ya es de otro.
+    /// Until then it is being checked whether it already belongs to someone else.
     ready: u64,
     preferred: u64,
     valid: u64,
@@ -63,7 +64,7 @@ impl Own {
     }
 }
 
-/// Una red cuyos equipos están aquí mismo.
+/// A network whose machines are right here.
 struct Network {
     address: Ipv6Addr,
     length: u8,
@@ -71,25 +72,26 @@ struct Network {
 }
 
 pub struct Discovery {
-    /// La primera, si no es de otro, es la que solo vale en esta red.
+    /// The first one, unless it belongs to someone else, is the one that is only valid on this
+    /// network.
     own: Vec<Own>,
     networks: Vec<Network>,
-    /// Cada uno, y hasta cuándo.
+    /// Each one, and until when.
     gateway: Option<(Ipv6Addr, u64)>,
     dns: Option<(Ipv6Addr, u64)>,
-    /// Lo que cabe en un paquete por esta red.
+    /// What fits in a packet over this network.
     largest: usize,
-    /// Y hasta algunos equipos, si por el camino cabe menos.
+    /// And to some machines, if less fits along the way.
     paths: Vec<(Ipv6Addr, usize)>,
     asked: u32,
     next: u64,
     patience: u64,
     has_started: bool,
-    /// Lo que dice el encaminador que hay que pedir por DHCPv6: todo, o solo los nombres.
+    /// What the router says has to be requested over DHCPv6: everything, or only the names.
     dhcp: (bool, bool),
 }
 
-/// El tic en el que habrán pasado esos segundos. El mayor número es para siempre.
+/// The tick at which those seconds will have passed. The highest number means forever.
 fn after(seconds: u32) -> u64 {
     match seconds {
         u32::MAX => u64::MAX,
@@ -109,19 +111,19 @@ fn same_network(a: Ipv6Addr, b: Ipv6Addr, length: u8) -> bool {
     (a.to_bits() ^ b.to_bits()) & mask == 0
 }
 
-/// Solo vale en esta red, sea de un equipo o de varios.
+/// Only valid on this network, whether for one machine or several.
 pub fn is_near(address: Ipv6Addr) -> bool {
     let scope = address.octets()[1] & 0xF;
     address.is_unicast_link_local() || address.is_multicast() && scope <= 2
 }
 
-/// El grupo en el que se pregunta por una dirección.
+/// The group in which an address is asked about.
 fn group_of(address: Ipv6Addr) -> Ipv6Addr {
     let [.., a, b] = address.segments();
     Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 1, 0xFF00 | a & 0xFF, b)
 }
 
-/// Los 64 bits de la derecha, que salen de la dirección física.
+/// The 64 bits on the right, which come from the physical address.
 fn identifier(mac: Mac) -> u128 {
     let [a, b, c, d, e, f] = mac;
     u64::from_be_bytes([a ^ 2, b, c, 0xFF, 0xFE, d, e, f]) as u128
@@ -144,12 +146,12 @@ impl Discovery {
         }
     }
 
-    /// ¿Hay que pedir algo por DHCPv6? Todo, o solo los nombres.
+    /// Does anything have to be requested over DHCPv6? Everything, or only the names.
     pub fn wants_dhcp(&self) -> (bool, bool) {
         self.dhcp
     }
 
-    /// A quién preguntar los nombres, y hasta cuándo.
+    /// Whom to ask for names, and until when.
     pub fn set_names(&mut self, server: Ipv6Addr, until: u64) {
         self.dns = Some((server, until));
     }
@@ -159,12 +161,12 @@ impl Discovery {
         own.any(|own| own.address == address && own.is_ready())
     }
 
-    /// ¿Es uno de los grupos en los que hay que estar?
+    /// Is it one of the groups that must be joined?
     pub fn hears(&self, to: Ipv6Addr) -> bool {
         to == ALL || self.own.iter().any(|own| group_of(own.address) == to)
     }
 
-    /// Con qué dirección se habla con otra, si hay alguna que sirva.
+    /// Which address is used to talk to another one, if any will do.
     pub fn source(&self, to: Ipv6Addr) -> Option<Ipv6Addr> {
         let near = is_near(to);
         let now = ticks();
@@ -172,7 +174,7 @@ impl Discovery {
             .own
             .iter()
             .filter(|own| own.is_ready() && own.address.is_unicast_link_local() == near);
-        // La de su misma red si puede ser, y mejor una a la que le quede tiempo.
+        // The one on its same network if possible, and preferably one with time left.
         let best = fitting.max_by_key(|own| {
             let together = same_network(own.address, to, own.length);
             (own.preferred > now, together)
@@ -180,7 +182,7 @@ impl Discovery {
         best.map(|own| own.address)
     }
 
-    /// A quién se le da lo que va a ese equipo.
+    /// Who is given what goes to that machine.
     pub fn hop(&self, to: Ipv6Addr) -> Option<Ipv6Addr> {
         let is_here = |network: &Network| same_network(network.address, to, network.length);
         match is_near(to) || self.networks.iter().any(is_here) {
@@ -206,7 +208,7 @@ impl Discovery {
         path.map_or(self.largest, |path| path.1.min(self.largest))
     }
 
-    /// Por el camino a ese equipo solo caben paquetes de ese tamaño.
+    /// Only packets of that size fit along the way to that machine.
     pub fn narrow(&mut self, to: Ipv6Addr, size: usize) {
         self.paths.retain(|path| path.0 != to);
         if self.paths.len() == MOST {
@@ -237,7 +239,7 @@ impl Discovery {
         found
     }
 
-    /// Quita lo que ya no vale.
+    /// Removes what is no longer valid.
     fn forget(&mut self) {
         let now = ticks();
         self.own.retain(|own| own.valid > now);
@@ -247,7 +249,7 @@ impl Discovery {
     }
 }
 
-/// Lo que toca hacer en cada tic.
+/// What has to be done on each tick.
 pub fn tick(link: &mut Link) {
     let now = ticks();
     if !link.discovery.has_started {
@@ -279,7 +281,7 @@ fn option(kind: u8, mac: Mac) -> [u8; 8] {
     [kind, 1, a, b, c, d, e, f]
 }
 
-/// Envía un mensaje que no saldrá de esta red.
+/// Sends a message that will not leave this network.
 fn send(link: &mut Link, from: Ipv6Addr, to: Ipv6Addr, kind: u8, code: u8, parts: &[&[u8]]) {
     let message = message(from.into(), to.into(), kind, code, parts);
     link.send(
@@ -291,7 +293,7 @@ fn send(link: &mut Link, from: Ipv6Addr, to: Ipv6Addr, kind: u8, code: u8, parts
     );
 }
 
-/// Un mensaje con su suma.
+/// A message with its checksum.
 pub fn message(from: IpAddr, to: IpAddr, kind: u8, code: u8, parts: &[&[u8]]) -> Vec<u8> {
     let mut message = [&[kind, code, 0, 0], parts.concat().as_slice()].concat();
     let pseudo = pseudo_header(from, to, ICMP6, message.len());
@@ -300,7 +302,7 @@ pub fn message(from: IpAddr, to: IpAddr, kind: u8, code: u8, parts: &[&[u8]]) ->
     message
 }
 
-/// Se pone una dirección, y pregunta si ya es de alguien.
+/// Takes an address, and asks whether it already belongs to someone.
 fn add(link: &mut Link, address: Ipv6Addr, length: u8, preferred: u64, valid: u64) {
     link.discovery.own.push(Own {
         address,
@@ -316,18 +318,18 @@ fn add(link: &mut Link, address: Ipv6Addr, length: u8, preferred: u64, valid: u6
     send(link, nobody, group, NEIGHBOR_SOLICITATION, 0, &body);
 }
 
-/// Se pone la dirección que le ha dado un servidor, o alarga sus plazos, que van en segundos.
+/// Takes the address that a server has given it, or extends its lifetimes, which are in seconds.
 pub fn set_address(link: &mut Link, address: Ipv6Addr, preferred: u32, valid: u32) {
     let (preferred, valid) = (after(preferred), after(valid));
     let mut own = link.discovery.own.iter_mut();
     match own.find(|own| own.address == address) {
         Some(own) => (own.preferred, own.valid) = (preferred, valid),
-        // Solo se sabe que esa es suya, no qué más hay en la red.
+        // It is only known that this one is its own, not what else is on the network.
         None => add(link, address, 128, preferred, valid),
     }
 }
 
-/// Pregunta dónde está un vecino.
+/// Asks where a neighbor is.
 pub fn solicit(link: &mut Link, address: Ipv6Addr) {
     let Some(from) = link.discovery.source(address) else {
         return;
@@ -338,11 +340,11 @@ pub fn solicit(link: &mut Link, address: Ipv6Addr) {
     send(link, from, group, NEIGHBOR_SOLICITATION, 0, &body);
 }
 
-/// Dice a la red que se quiere recibir lo de un grupo (RFC 3810).
+/// Tells the network that traffic for a group is wanted (RFC 3810).
 pub fn report(link: &mut Link, group: Ipv6Addr) {
-    /// De cualquiera que lo mande.
+    /// From anyone who sends it.
     const FROM_ANYONE: u8 = 4;
-    /// Que lo miren todos los equipos por los que pase.
+    /// All the machines it passes through should look at it.
     const ALERT: [u8; 8] = [ICMP6, 0, 5, 2, 0, 0, 1, 0];
     let from = link.discovery.source(REPORTS);
     let (from, to) = (from.unwrap_or(Ipv6Addr::UNSPECIFIED).into(), REPORTS.into());
@@ -351,7 +353,7 @@ pub fn report(link: &mut Link, group: Ipv6Addr) {
     link.send(from, to, HOP_BY_HOP, Way::with_hops(1), &[&ALERT, &message]);
 }
 
-/// Cada opción de un mensaje: su clase y lo que lleva, contando los dos primeros bytes.
+/// Each option of a message: its type and what it carries, counting the first two bytes.
 fn options(mut data: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     core::iter::from_fn(move || {
         let (kind, length) = (*data.first()?, *data.get(1)? as usize * 8);
@@ -369,7 +371,7 @@ fn mac_in(data: &[u8], wanted: u8) -> Option<Mac> {
     option[2..8].try_into().ok()
 }
 
-/// Atiende un mensaje cuya suma ya se ha comprobado.
+/// Handles a message whose checksum has already been verified.
 pub fn receive(link: &mut Link, packet: &Packet) {
     let data = packet.data;
     let IpAddr::V6(from) = packet.from else {
@@ -397,7 +399,7 @@ pub fn receive(link: &mut Link, packet: &Packet) {
     }
 }
 
-/// Renuncia a una dirección que se estaba mirando, porque ya la tiene otro.
+/// Gives up an address that was being checked, because someone else already has it.
 fn give_up(link: &mut Link, address: Ipv6Addr) -> bool {
     let own = &mut link.discovery.own;
     let is_taken = |own: &Own| own.address == address && !own.is_ready();
@@ -406,7 +408,7 @@ fn give_up(link: &mut Link, address: Ipv6Addr) -> bool {
     any
 }
 
-/// Alguien pregunta por una dirección, que puede ser de aquí.
+/// Someone asks about an address, which may be from here.
 fn receive_question(link: &mut Link, from: Ipv6Addr, data: &[u8]) {
     const ASKED: u8 = 0x40;
     const REPLACES: u8 = 0x20;
@@ -414,7 +416,7 @@ fn receive_question(link: &mut Link, from: Ipv6Addr, data: &[u8]) {
     if from.is_unspecified() && give_up(link, target) || !link.discovery.has(target) {
         return;
     }
-    // Quien pregunta sin dirección quiere ponerse esa misma: que lo oigan todos.
+    // Whoever asks without an address wants to take that same one: let everyone hear it.
     let (to, flags) = match from.is_unspecified() {
         true => (ALL, REPLACES),
         false => (from, ASKED | REPLACES),
@@ -429,7 +431,7 @@ fn receive_question(link: &mut Link, from: Ipv6Addr, data: &[u8]) {
     send(link, target, to, NEIGHBOR_ADVERTISEMENT, 0, &body);
 }
 
-/// Lo que anuncia un encaminador: él mismo, las redes que hay y a quién preguntar los nombres.
+/// What a router advertises: itself, the networks there are and whom to ask for names.
 fn receive_router(link: &mut Link, from: Ipv6Addr, data: &[u8]) {
     const MANAGED: u8 = 0x80;
     const OTHER: u8 = 0x40;
@@ -437,7 +439,7 @@ fn receive_router(link: &mut Link, from: Ipv6Addr, data: &[u8]) {
     let known = &mut link.discovery;
     known.dhcp = (data[5] & MANAGED != 0, data[5] & OTHER != 0);
     match known.gateway {
-        // Mientras valga el primero, no se cambia por otro.
+        // While the first one is valid, it is not changed for another.
         Some((gateway, _)) if gateway != from => {}
         _ if lifetime == 0 => known.gateway = None,
         _ => known.gateway = Some((from, after(lifetime))),
@@ -467,7 +469,7 @@ fn receive_router(link: &mut Link, from: Ipv6Addr, data: &[u8]) {
 fn receive_prefix(link: &mut Link, option: &[u8]) {
     const IS_HERE: u8 = 0x80;
     const FOR_ADDRESSES: u8 = 0x40;
-    /// Nadie puede quitar una dirección antes, por si el anuncio es falso.
+    /// Nobody can remove an address sooner, in case the advertisement is fake.
     const LEAST: u32 = 2 * 60 * 60;
     let (length, flags) = (option[2], option[3]);
     let (valid, preferred) = (u32_at(option, 4), u32_at(option, 8));
@@ -490,7 +492,7 @@ fn receive_prefix(link: &mut Link, option: &[u8]) {
     if flags & FOR_ADDRESSES == 0 || length != 64 {
         return;
     }
-    // Las que ha dado un servidor no salen de aquí.
+    // Those given by a server do not come from here.
     let is_same =
         |own: &&mut Own| own.length == length && same_network(own.address, prefix, length);
     if let Some(own) = known.own.iter_mut().find(is_same) {

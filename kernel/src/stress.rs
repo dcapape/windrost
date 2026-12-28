@@ -1,5 +1,5 @@
-//! Pruebas con muchos hilos y procesos a la vez: `prueba=esfuerzo`. Buscan lo que solo
-//! falla cuando dos procesadores coinciden, así que repiten mucho cosas pequeñas.
+//! Tests with many threads and processes at once: `prueba=esfuerzo`. They look for what only fails
+//! when two processors coincide, so they repeat small things many times.
 
 use crate::arch::{cpu, processor};
 use crate::code;
@@ -26,7 +26,7 @@ pub const TESTS: [Test; 10] = [
     ("programa con muchos hilos", busy_program),
 ];
 
-/// Lanza hilos que reciben su número y espera a que acaben.
+/// Launches threads that receive their number and waits for them to finish.
 fn together(count: usize, work: impl Fn(usize) + Copy + Send + 'static) {
     let threads: Vec<ThreadId> = (0..count)
         .map(|index| spawn("esfuerzo", NORMAL, move || work(index)).unwrap())
@@ -34,14 +34,14 @@ fn together(count: usize, work: impl Fn(usize) + Copy + Send + 'static) {
     threads.into_iter().for_each(scheduler::join);
 }
 
-/// Los registros que deciden qué permite cada procesador son los mismos en todos.
+/// The registers that decide what each processor allows are the same on all of them.
 fn same_setup() {
     const EFER: u32 = 0xC000_0080;
     const CACHING: u32 = 0x277;
     let read = |index: usize| {
         let before = scheduler::set_current_affinity(1 << index);
         let (cr0, cr4): (u64, u64);
-        // SAFETY: solo se leen registros que existen en cualquier CPU de 64 bits.
+        // SAFETY: only registers that exist on any 64-bit CPU are read.
         let registers = unsafe {
             asm!("mov {}, cr0", "mov {}, cr4", out(reg) cr0, out(reg) cr4);
             [cr0, cr4, cpu::read_msr(EFER), cpu::read_msr(CACHING)]
@@ -58,7 +58,7 @@ fn same_setup() {
     }
 }
 
-/// Un hilo corre donde se le dice, y varios se reparten entre todos los procesadores.
+/// A thread runs where it is told, and several are spread among all the processors.
 fn spreading() {
     let count = processor::count();
     for _ in 0..50 {
@@ -78,7 +78,7 @@ fn spreading() {
     });
 }
 
-/// La hora no retrocede al mirarla desde otro procesador.
+/// The time does not go backwards when looked at from another processor.
 fn same_time() {
     static LATEST: AtomicI64 = AtomicI64::new(0);
     together(2 * processor::count(), |_| {
@@ -121,7 +121,7 @@ fn locks() {
     assert_eq!(*QUICK.lock(), expected);
 }
 
-/// Parejas que se pasan el turno. Si un aviso se pierde, se quedan esperando.
+/// Pairs that pass the turn to each other. If a notification is lost, they are left waiting.
 fn ping_pong() {
     const PAIRS: usize = 6;
     const ROUNDS: u64 = 4000;
@@ -140,8 +140,8 @@ fn ping_pong() {
     });
 }
 
-/// Una dirección cambia de memoria mientras la leen todos los procesadores. Ninguno puede
-/// seguir viendo la de antes.
+/// An address changes memory while all the processors read it. None may keep seeing the previous
+/// one.
 fn changing_pages() {
     const ROUNDS: usize = 3000;
     static ROUND: AtomicUsize = AtomicUsize::new(0);
@@ -154,7 +154,7 @@ fn changing_pages() {
     let readers = processor::count();
     let marked = [1, 2].map(|mark| {
         let frame = frames::allocate().unwrap();
-        // SAFETY: el marco es nuestro.
+        // SAFETY: the frame is ours.
         unsafe { phys_to_virt::<u64>(frame).write(mark) };
         frame
     });
@@ -165,7 +165,7 @@ fn changing_pages() {
             DONE.store(0, Ordering::Release);
             ROUND.store(round, Ordering::Release);
             wait(&DONE, readers);
-            // SAFETY: los demás esperan a la vuelta siguiente.
+            // SAFETY: the others wait for the next round.
             unsafe { paging::unmap(root, SCRATCH_BASE) };
         }
     });
@@ -173,7 +173,7 @@ fn changing_pages() {
         scheduler::set_current_affinity(1 << index);
         for round in 1..=ROUNDS {
             wait(&ROUND, round);
-            // SAFETY: está mapeada hasta que hayan leído todos.
+            // SAFETY: it is mapped until all of them have read.
             let found = unsafe { (SCRATCH_BASE as *const u64).read_volatile() };
             assert_eq!(
                 found,
@@ -185,21 +185,21 @@ fn changing_pages() {
     });
     scheduler::join(writer.unwrap());
     for frame in marked {
-        // SAFETY: ya no está en ninguna tabla.
+        // SAFETY: it is no longer in any table.
         unsafe { frames::free(frame) };
     }
 }
 
-/// Repite algo hasta que ya no gaste memoria nueva, y comprueba que no se pierde.
+/// Repeats something until it no longer uses new memory, and checks that none is lost.
 fn without_leaks(action: impl Fn()) {
-    // Según cómo coincidan los hilos hacen falta más o menos tablas de páginas, que se
-    // conservan. Lo que se pierda de verdad se pierde en todas las vueltas.
+    // Depending on how the threads coincide, more or fewer page tables are needed, and they are
+    // kept. What is really lost is lost in every round.
     let mut measures: Vec<(usize, usize)> = Vec::with_capacity(6);
     while measures.len() < measures.capacity() {
         action();
-        // Lo de los últimos hilos se libera cuando algún procesador no tiene nada que hacer.
+        // What belongs to the last threads is freed when some processor has nothing to do.
         scheduler::sleep_ms(50);
-        drop(process::all()); // olvida los terminados
+        drop(process::all()); // forgets the finished ones
         let now = (available_frames(), heap::stats().0);
         if measures.iter().any(|old| now.0 >= old.0 && now.1 <= old.1) {
             return;
@@ -221,7 +221,7 @@ fn brief_threads() {
     });
 }
 
-/// Programas que no acaban nunca ni llaman al sistema: hay que pararlos desde fuera.
+/// Programs that never end or call the system: they have to be stopped from outside.
 fn killing() {
     without_leaks(|| {
         for round in 0..15 {

@@ -1,5 +1,5 @@
-//! Lo que se puede dibujar, y cómo queda en los píxeles. Cada cosa es un `Op`, que se hace al
-//! momento o se guarda en una lista (`ID2D1CommandList`).
+//! What can be drawn, and how it ends up in the pixels. Each thing is an `Op`, which is done right
+//! away or stored in a list (`ID2D1CommandList`).
 
 use crate::bitmap::{self, Bitmap, in_units};
 use crate::error::{CANNOT_DRAW, POP_DID_NOT_MATCH, UNBALANCED, WRONG_BRUSH, WRONG_STATE};
@@ -38,16 +38,16 @@ impl Figure {
             Self::Rectangle(rect) => Shape::rectangle(rect),
             Self::Rounded(rounded) => Shape::rounded(rounded),
             Self::Ellipse(ellipse) => Shape::ellipse(ellipse),
-            // SAFETY: los objetos están vivos mientras lo esté la figura.
+            // SAFETY: the objects are alive for as long as the figure is.
             Self::Geometry(geometry) => unsafe { geometry::shape(geometry.0) }?,
             Self::Mesh(mesh) if mesh.0 == 0 => return Err(E_INVALIDARG),
-            // SAFETY: lo mismo.
+            // SAFETY: the same.
             Self::Mesh(mesh) => unsafe { geometry::mesh_shape(mesh.0) },
         })
     }
 }
 
-/// `D2D1_LAYER_PARAMETERS`, con sus objetos.
+/// `D2D1_LAYER_PARAMETERS`, with its objects.
 #[derive(Clone)]
 pub struct Layer {
     pub bounds: Rect,
@@ -61,11 +61,11 @@ pub struct Layer {
 #[derive(Clone)]
 pub enum Op {
     Clear(Option<Color>),
-    /// El pincel y, si no es cero, el de la opacidad.
+    /// The brush and, if it is not zero, the opacity one.
     Fill(Figure, Owned, Owned),
-    /// El pincel, el ancho y el estilo.
+    /// The brush, the width and the style.
     Draw(Figure, Owned, f32, Owned),
-    /// La imagen que dice cuánto se pinta, el pincel, dónde y qué trozo.
+    /// The bitmap that says how much is painted, the brush, where and which piece.
     Mask(Owned, Owned, Option<Rect>, Option<Rect>),
     Bitmap {
         bitmap: Owned,
@@ -76,7 +76,7 @@ pub enum Op {
         lean: Option<[f32; 16]>,
     },
     Glyphs(text::Run, Point, Owned),
-    /// Un subrayado, que se pinta como las letras.
+    /// An underline, which is painted like the glyphs.
     Bar(Rect, Point, Owned),
     Image {
         image: Owned,
@@ -92,9 +92,9 @@ pub enum Op {
 }
 
 impl Op {
-    /// La misma con los pinceles como están ahora: luego el programa los puede cambiar.
+    /// The same one with the brushes as they are now: the program can change them later.
     pub fn frozen(self) -> Self {
-        // SAFETY: los pinceles están vivos mientras lo esté la operación.
+        // SAFETY: the brushes are alive for as long as the operation is.
         let own = |brush: Owned| unsafe { brush::copy(&brush) };
         match self {
             Self::Fill(figure, brush, opacity) => Self::Fill(figure, own(brush), own(opacity)),
@@ -111,7 +111,7 @@ impl Op {
     }
 }
 
-/// Una operación guardada, con cómo se estaba dibujando.
+/// A stored operation, with the drawing state at the time.
 #[derive(Clone)]
 pub struct Step {
     pub drawing: Drawing,
@@ -129,7 +129,7 @@ fn rule(shape: &Shape) -> FillRule {
     }
 }
 
-/// Pinta toda una imagen.
+/// Paints a whole image.
 fn fill_all(pixels: &mut Pixmap, shader: Shader, how: BlendMode, mask: Option<&Mask>) {
     let (width, height) = (pixels.width() as f32, pixels.height() as f32);
     let paint = Paint {
@@ -143,7 +143,7 @@ fn fill_all(pixels: &mut Pixmap, shader: Shader, how: BlendMode, mask: Option<&M
     }
 }
 
-/// `D2D1_PRIMITIVE_BLEND`: cómo se pone una figura sobre lo que hay.
+/// `D2D1_PRIMITIVE_BLEND`: how a figure is put over what is there.
 mod blend {
     pub const OVER: u32 = 0;
     pub const COPY: u32 = 1;
@@ -151,19 +151,19 @@ mod blend {
     pub const ADD: u32 = 3;
 }
 
-/// Mezcla dos bytes según cuánto se tapa.
+/// Blends two bytes according to how much is covered.
 fn blended(how: u32, source: &[u8; 4], target: &[u8; 4], covered: u32) -> [u8; 4] {
     let over = |a: u32, b: u32| (a * b + 127) / 255;
     core::array::from_fn(|part| {
         let (own, before) = (source[part] as u32, target[part] as u32);
         let made = match how {
             blend::OVER => {
-                // Lo tapado cuenta como opacidad.
+                // Coverage counts as opacity.
                 let left = 255 - over(source[3] as u32, covered);
                 return (over(own, covered) + over(before, left)).min(255) as u8;
             }
             blend::COPY => own,
-            // Lo que falta de opacidad no cuenta.
+            // The missing opacity does not count.
             blend::LEAST => {
                 let left = 255 - over(source[3] as u32, covered);
                 return (over(own, covered) + left).min(before) as u8;
@@ -176,13 +176,13 @@ fn blended(how: u32, source: &[u8; 4], target: &[u8; 4], covered: u32) -> [u8; 4
 }
 
 impl State {
-    /// De las unidades del programa a los píxeles.
+    /// From the program's units to pixels.
     pub fn place(&self) -> Transform {
         let [x, y] = self.scale();
         transform(&self.drawing.matrix).post_scale(x, y)
     }
 
-    /// Los píxeles que hay en cada unidad.
+    /// The pixels in each unit.
     pub fn scale(&self) -> [f32; 2] {
         match self.drawing.in_pixels {
             0 => self.dpi.map(|dpi| dpi / 96.0),
@@ -190,12 +190,12 @@ impl State {
         }
     }
 
-    /// Lo que miden los píxeles que hay de verdad.
+    /// The size of the pixels that really exist.
     pub fn room(&self) -> (u32, u32) {
         (self.size.width.max(1), self.size.height.max(1))
     }
 
-    /// Hace una cosa, o la guarda si se dibuja en una lista.
+    /// Does one thing, or stores it if drawing on a list.
     pub fn take(&mut self, op: Op) {
         let Some(list) = self.list() else {
             self.run(&op);
@@ -208,7 +208,7 @@ impl State {
             Op::PopLayer => self.pop_layer(),
             _ => {}
         }
-        // SAFETY: la lista está viva mientras se dibuja en ella.
+        // SAFETY: the list is alive while it is being drawn on.
         unsafe {
             list::add(
                 list.0,
@@ -221,7 +221,7 @@ impl State {
     }
 
     fn run(&mut self, op: &Op) {
-        // SAFETY: los objetos están vivos mientras lo esté la operación.
+        // SAFETY: the objects are alive for as long as the operation is.
         unsafe {
             match op {
                 Op::Clear(color) => self.clear(*color),
@@ -299,10 +299,10 @@ impl State {
         }
     }
 
-    /// Repite una lista desde como se está dibujando ahora.
+    /// Repeats a list starting from the current drawing state.
     pub fn repeat(&mut self, steps: &[Step]) {
         let outer = self.drawing;
-        // Lo de la lista ya está en sus unidades.
+        // What is in the list is already in its units.
         for step in steps {
             self.drawing = Drawing {
                 matrix: multiplied(&step.drawing.matrix, &outer.matrix),
@@ -315,7 +315,7 @@ impl State {
         self.drawing = outer;
     }
 
-    /// Donde se dibuja ahora: la última capa que tenga imagen propia, o la de siempre.
+    /// Where drawing goes now: the last layer that has an image of its own, or the usual one.
     fn on_pixels<T>(&mut self, make: impl FnOnce(&mut Pixmap, Option<&Mask>) -> T) -> T {
         let layers = self.stack.iter_mut().rev();
         let mut kept = layers.filter_map(|entry| match entry {
@@ -334,7 +334,7 @@ impl State {
         let same = Transform::identity();
         let blend_mode = match self.drawing.blend {
             blend::OVER => BlendMode::SourceOver,
-            // Lo demás no lo sabe hacer `tiny-skia` cuando el borde tapa a medias.
+            // `tiny-skia` cannot do the rest when the edge covers partially.
             _ => {
                 let (width, height) = self.room();
                 let made = (Mask::new(width, height), Pixmap::new(width, height));
@@ -357,7 +357,7 @@ impl State {
         self.on_pixels(|pixels, mask| pixels.fill_path(path, &paint, rule, same, mask));
     }
 
-    /// Pone unos colores según lo tapado de cada píxel de un trozo.
+    /// Puts some colors according to the coverage of each pixel of a piece.
     fn blend(&mut self, area: &Area, colors: &Pixmap, covered: impl Fn(usize) -> u32) {
         let (width, all) = (area.width() as usize, self.room().0 as usize);
         let how = self.drawing.blend;
@@ -377,11 +377,11 @@ impl State {
         });
     }
 
-    /// Rellena un trayecto que ya está en píxeles.
+    /// Fills a path that is already in pixels.
     unsafe fn fill(&mut self, path: &Path, rule: FillRule, brush: u64) {
         let (place, own) = (self.place(), self.pixels.clone());
         let (room, scale) = (self.room(), self.scale());
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let status = unsafe {
             brush::with_shader(brush, place, room, scale, &own, |shader| {
                 self.fill_with(path, rule, shader);
@@ -398,13 +398,13 @@ impl State {
     }
 
     unsafe fn draw_shape(&mut self, shape: &Shape, brush: u64, width: f32, style: u64) {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let style = unsafe { stroke::of(style) };
         let place = self.place();
         let scale = tiny_skia::PathStroker::compute_resolution_scale(&place);
         let path = match style.properties.scaling {
             0 => {
-                // Sin suavizar, lo más fino es un píxel.
+                // Without smoothing, the thinnest is one pixel.
                 let least = if self.drawing.is_rough != 0 {
                     1.0 / scale
                 } else {
@@ -414,7 +414,7 @@ impl State {
                 path.and_then(|path| path.transform(place))
             }
             how => {
-                // El ancho no sigue a la transformación, solo a los puntos por pulgada.
+                // The width does not follow the transformation, only the dots per inch.
                 let width = if how == 1 {
                     width * self.scale()[0]
                 } else {
@@ -429,7 +429,7 @@ impl State {
         }
     }
 
-    /// Pinta unas letras, o algo que va con ellas.
+    /// Paints some glyphs, or something that goes with them.
     unsafe fn cover(&mut self, shape: Shape, origin: Point, brush: u64) {
         /// `D2D1_TEXT_ANTIALIAS_MODE_ALIASED`.
         const ROUGH: u32 = 3;
@@ -452,11 +452,11 @@ impl State {
                 *part = if *part >= 0.5 { 1.0 } else { 0.0 };
             }
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { self.paint(&area, &covered, brush) };
     }
 
-    /// Pinta con un pincel según lo tapado de cada píxel de un trozo.
+    /// Paints with a brush according to the coverage of each pixel of a piece.
     unsafe fn paint(&mut self, area: &Area, covered: &[f32], brush: u64) {
         let (width, height) = (area.width() as u32, area.height() as u32);
         let place = self.place();
@@ -465,7 +465,7 @@ impl State {
             return;
         };
         let (own, scale) = (self.pixels.clone(), self.scale());
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let status = unsafe {
             brush::with_shader(brush, place, (width, height), scale, &own, |shader| {
                 fill_all(&mut colors, shader, BlendMode::Source, None);
@@ -475,7 +475,7 @@ impl State {
         self.blend(area, &colors, |at| (covered[at] * 255.0 + 0.5) as u32);
     }
 
-    /// Dibuja algo aparte y hace otra cosa con lo que salga.
+    /// Draws something separately and does something else with the result.
     fn apart(&mut self, draw: impl FnOnce(&mut Self)) -> Option<Pixmap> {
         let (width, height) = self.room();
         let kept = Kept {
@@ -499,7 +499,7 @@ impl State {
         }
     }
 
-    /// Dibuja algo aparte, deja solo lo que diga otra cosa y lo pone encima.
+    /// Draws something separately, keeps only what something else says and puts it on top.
     fn masked(&mut self, draw: impl FnOnce(&mut Self), keep: impl FnOnce(&mut Self, &mut Pixmap)) {
         if let Some(mut pixels) = self.apart(draw) {
             keep(self, &mut pixels);
@@ -507,7 +507,7 @@ impl State {
         }
     }
 
-    /// Pone encima una imagen que mide lo mismo.
+    /// Puts an image of the same size on top.
     fn put(&mut self, image: &Pixmap, opacity: f32) {
         let paint = PixmapPaint {
             opacity,
@@ -518,7 +518,7 @@ impl State {
         });
     }
 
-    /// Lo que se puede tocar, si además no se sale de un trayecto que ya está en píxeles.
+    /// What can be touched, if it also has to stay within a path that is already in pixels.
     fn clipped(&self, path: Option<Path>, rule: FillRule, is_rough: bool) -> Option<Arc<Mask>> {
         let (width, height) = self.room();
         let mut mask = Mask::new(width, height)?;
@@ -533,8 +533,8 @@ impl State {
         Some(Arc::new(mask))
     }
 
-    /// Lo mismo con un rectángulo del programa, que si gira cuenta con lo que ocupa. Uno que
-    /// lo coge todo no cambia nada.
+    /// The same with a rectangle of the program, which, if rotated, counts by what it takes up. One
+    /// that covers everything changes nothing.
     fn clipped_rect(&self, rect: &Rect, is_rough: bool) -> Option<Arc<Mask>> {
         let around = around(rect, &matrix_of(&self.place()));
         let (width, height) = self.room();
@@ -581,7 +581,7 @@ impl State {
         let before = self.clip.clone();
         self.clip = self.clipped_rect(&given.bounds, is_rough);
         if given.mask.0 != 0 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             match unsafe { geometry::shape(given.mask.0) } {
                 Ok(shape) => {
                     let place = transform(&given.matrix).post_concat(self.place());
@@ -591,7 +591,7 @@ impl State {
                 Err(status) => self.fail(status),
             }
         }
-        // Si no hay que dar transparencia al conjunto, basta con lo que tapa.
+        // If the whole does not need transparency, what it covers is enough.
         let (width, height) = self.room();
         let needs_own = given.opacity < 1.0 || given.brush.0 != 0;
         let pixels = needs_own.then(|| Pixmap::new(width, height)).flatten();
@@ -609,11 +609,11 @@ impl State {
             Some(Entry::Layer(before, kept)) => {
                 if let Some(mut kept) = kept {
                     if kept.brush.0 != 0 {
-                        // SAFETY: el pincel está vivo mientras lo esté la capa.
+                        // SAFETY: the brush is alive for as long as the layer is.
                         unsafe { self.keep_brush(&mut kept.pixels, kept.brush.0, kept.place) };
                     }
-                    // Ya se ha dibujado sin salirse: aquí cuenta lo que había antes, para no
-                    // aplicar el borde dos veces.
+                    // It has already been drawn without going outside: what counts here is what was
+                    // there before, so as not to apply the edge twice.
                     self.clip = None;
                     self.put(&kept.pixels, kept.opacity);
                 }
@@ -639,10 +639,10 @@ impl State {
         });
     }
 
-    /// Deja de una imagen lo que diga la opacidad de un pincel.
+    /// Keeps of an image what the opacity of a brush says.
     unsafe fn keep_brush(&mut self, pixels: &mut Pixmap, brush: u64, place: Transform) {
         let (own, scale) = (self.pixels.clone(), self.scale());
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let status = unsafe {
             brush::with_shader(brush, place, self.room(), scale, &own, |shader| {
                 fill_all(pixels, shader, BlendMode::DestinationIn, None);
@@ -651,13 +651,13 @@ impl State {
         self.fail(status);
     }
 
-    /// La imagen, si se puede usar ahora.
+    /// The bitmap, if it can be used now.
     unsafe fn usable<'a>(&mut self, bitmap: u64) -> Option<&'a bitmap::Data> {
         if bitmap == 0 {
             self.fail(E_INVALIDARG);
             return None;
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let bitmap = unsafe { &Bitmap::at(bitmap).data };
         if Arc::ptr_eq(&bitmap.pixels, &self.pixels) {
             self.fail(WRONG_STATE);
@@ -671,7 +671,7 @@ impl State {
         Some(bitmap)
     }
 
-    /// Una imagen, o un trozo, estirada hasta llenar un rectángulo.
+    /// A bitmap, or a piece, stretched to fill a rectangle.
     unsafe fn with_bitmap(
         &mut self,
         bitmap: u64,
@@ -680,7 +680,7 @@ impl State {
         (opacity, how): (f32, u32),
         draw: impl FnOnce(&mut Self, &Path, Shader),
     ) {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let Some(bitmap) = (unsafe { self.usable(bitmap) }) else {
             return;
         };
@@ -701,7 +701,7 @@ impl State {
         draw(self, &path, shader);
     }
 
-    /// Una imagen vista de lado, con una matriz de cuatro por cuatro.
+    /// A bitmap seen at an angle, with a four-by-four matrix.
     unsafe fn leaning(
         &mut self,
         bitmap: u64,
@@ -710,7 +710,7 @@ impl State {
         (opacity, how): (f32, u32),
         lean: &[f32; 16],
     ) {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let Some(bitmap) = (unsafe { self.usable(bitmap) }) else {
             return;
         };
@@ -723,7 +723,7 @@ impl State {
             let all = Cells::new(0, 0, pixels.width() as i32, pixels.height() as i32);
             Picture::from_pixmap(&pixels, all)
         };
-        // Lo que se ve de ella, en sus píxeles.
+        // What is seen of it, in its pixels.
         let Some(back) = place.invert() else {
             return;
         };
@@ -750,7 +750,7 @@ impl State {
         if how > brush::BEST || !picture::is_mode(mode) {
             return E_INVALIDARG;
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let Some(own) = (unsafe { Image::of(object) }) else {
             return E_INVALIDARG;
         };
@@ -767,7 +767,7 @@ impl State {
         };
         let shown = part.map_or(bounds, |part| part.within(&bounds));
         let at = at.unwrap_or_default();
-        // La esquina del trozo va al sitio que se dice.
+        // The corner of the piece goes to the stated place.
         let corner = part.map_or(Point::default(), |part| Point {
             x: part.left,
             y: part.top,
@@ -786,7 +786,7 @@ impl State {
         status
     }
 
-    /// Una lista se repite a su tamaño, sin píxeles de por medio.
+    /// A list is repeated at its own size, with no pixels in between.
     fn repeat_list(&mut self, list: &list::Data, shown: &Rect, mode: u32) {
         let steps = list.steps();
         let draw = |state: &mut Self| {
@@ -801,7 +801,7 @@ impl State {
         }
     }
 
-    /// Una imagen o lo que sale de un efecto. El borde se funde con lo de alrededor.
+    /// An image or the output of an effect. The edge blends with what is around it.
     fn put_image(
         &mut self,
         own: &Image,
@@ -812,7 +812,7 @@ impl State {
         mode: u32,
     ) -> i32 {
         let place = matrix_of(&self.place());
-        // De los píxeles de la imagen a los de aquí.
+        // From the image's pixels to the ones here.
         let [x, y] = scene.scale;
         let lean = Lean::flat(&[1.0 / x, 0.0, 0.0, 1.0 / y, 0.0, 0.0]).then(&Lean::flat(&place));
         let area = image::in_cells(shown, scene);
@@ -824,7 +824,7 @@ impl State {
             Ok(made) => made,
             Err(status) => return status,
         };
-        // Si es un trozo, lo de fuera no se toca.
+        // If it is a piece, what is outside is not touched.
         let bounds = part
             .filter(|_| mode == picture::BOUNDED_COPY)
             .map(|part| image::outer(&around(&part, &place)));
@@ -832,7 +832,7 @@ impl State {
         S_OK
     }
 
-    /// Lo que se ve, en píxeles.
+    /// What is seen, in pixels.
     fn visible(&self) -> Rect {
         let (width, height) = self.room();
         Rect {
@@ -843,7 +843,7 @@ impl State {
         }
     }
 
-    /// Pone una imagen de una de las maneras de `D2D1_COMPOSITE_MODE`.
+    /// Puts an image in one of the `D2D1_COMPOSITE_MODE` ways.
     fn compose(&mut self, image: &Picture, mode: u32, bounds: Option<Cells>) {
         let width = self.room().0 as usize;
         let is_opaque = self.format.alpha == Format::IGNORED;
@@ -856,7 +856,7 @@ impl State {
                     continue;
                 }
                 let source = image.at(x, y);
-                // Encima, lo vacío no cambia nada.
+                // On top, emptiness changes nothing.
                 if mode == picture::OVER && source == picture::CLEAR {
                     continue;
                 }
@@ -871,7 +871,7 @@ impl State {
     }
 }
 
-/// Dónde se pone una imagen, y lo que lleva de sus píxeles a las unidades del programa.
+/// Where a bitmap is put, and what goes from its pixels to the program's units.
 fn laid(bitmap: &bitmap::Data, area: Option<&Rect>, part: Option<&Rect>) -> (Rect, Transform) {
     let size = in_units(bitmap.size, bitmap.dpi);
     let whole = Rect {
@@ -893,9 +893,9 @@ fn laid(bitmap: &bitmap::Data, area: Option<&Rect>, part: Option<&Rect>) -> (Rec
     (area, place)
 }
 
-/// El rectángulo que ocupa otro después de una matriz.
+/// The rectangle that another one takes up after a matrix.
 pub fn around(rect: &Rect, matrix: &Matrix) -> Rect {
-    // Sin llegar al infinito, que no se puede girar.
+    // Without reaching infinity, which cannot be rotated.
     let rect = rect.limited();
     if *matrix == SAME {
         return rect;

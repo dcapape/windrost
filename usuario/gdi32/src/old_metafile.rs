@@ -1,5 +1,5 @@
-//! Los metarchivos antiguos (WMF), con números de 16 bits. Al hacerlos se apuntan como los
-//! modernos y se convierten al cerrarlos; repetirlos se hace registro a registro.
+//! The old metafiles (WMF), with 16-bit numbers. When made, they are recorded like the modern ones
+//! and converted on closing; they are played record by record.
 
 use crate::bitmap::InfoHeader;
 use crate::metafile::{self, add, data_of, drop_all, finish, give, half, new_context, word};
@@ -9,7 +9,7 @@ use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, Point, TRUE, fail};
 use alloc::vec::Vec;
 use comun::window::Rect;
 
-/// Los números de los registros. El byte de arriba dice cuántos datos llevan.
+/// The numbers of the records. The high byte says how much data they carry.
 macro_rules! kinds {
     ($($name:ident = $value:literal;)*) => { $( const $name: u16 = $value; )* };
 }
@@ -59,12 +59,12 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Los textos van en la página de códigos occidental, que es la de casi todos.
+/// The texts are in the Western code page, which is that of almost all of them.
 const PAGE: u32 = 1252;
 
 fn to_wide(text: &[u8]) -> Vec<u16> {
     let mut units = alloc::vec![0; text.len()];
-    // SAFETY: cada byte da una unidad como mucho.
+    // SAFETY: each byte gives one unit at most.
     let count = unsafe {
         let (start, size) = (units.as_mut_ptr(), units.len() as i32);
         MultiByteToWideChar(PAGE, 0, text.as_ptr(), text.len() as i32, start, size)
@@ -75,7 +75,7 @@ fn to_wide(text: &[u8]) -> Vec<u16> {
 
 fn to_bytes(units: &[u16]) -> Vec<u8> {
     let mut text = alloc::vec![0; units.len()];
-    // SAFETY: en esta página cada unidad da un byte como mucho.
+    // SAFETY: in this code page each unit gives one byte at most.
     let count = unsafe {
         let (start, size) = (text.as_mut_ptr(), text.len() as i32);
         let none = core::ptr::null_mut();
@@ -99,7 +99,7 @@ fn to_bytes(units: &[u16]) -> Vec<u8> {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateMetaFileW(name: *const u16) -> u64 {
     let path = (!name.is_null()).then(|| {
-        // SAFETY: acaba en nulo.
+        // SAFETY: it ends in a null.
         unsafe {
             let length = (0..).take_while(|&at| *name.add(at) != 0).count();
             core::slice::from_raw_parts(name, length + 1).to_vec()
@@ -113,7 +113,7 @@ pub unsafe extern "system" fn CreateMetaFileA(name: *const u8) -> u64 {
     if name.is_null() {
         return unsafe { CreateMetaFileW(core::ptr::null()) };
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let mut path = crate::wide(name, core::ffi::CStr::from_ptr(name.cast()).count_bytes());
         path.push(0);
@@ -153,7 +153,7 @@ pub unsafe extern "system" fn CopyMetaFileA(metafile: u64, name: *const u8) -> u
     if name.is_null() {
         return unsafe { CopyMetaFileW(metafile, core::ptr::null()) };
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let mut path = crate::wide(name, core::ffi::CStr::from_ptr(name.cast()).count_bytes());
         path.push(0);
@@ -170,7 +170,8 @@ pub unsafe extern "system" fn GetMetaFileBitsEx(metafile: u64, size: u32, target
     }
 }
 
-/// Quita la cabecera de los que se guardan con su sitio, si la llevan, y mira que valga.
+/// Removes the header of those that are saved with their placement, if they have it, and checks
+/// that it is valid.
 fn accepted(data: &[u8]) -> Option<&[u8]> {
     const PLACEABLE: u32 = 0x9AC6_CDD7;
     const PLACEABLE_SIZE: usize = 22;
@@ -187,7 +188,7 @@ pub unsafe extern "system" fn SetMetaFileBitsEx(size: u32, data: *const u8) -> u
     if data.is_null() {
         return fail(INVALID_PARAMETER) as u64;
     }
-    // SAFETY: quien llama garantiza el tamaño.
+    // SAFETY: the caller guarantees the size.
     let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
     match accepted(data) {
         Some(data) => add(false, data.to_vec()),
@@ -200,7 +201,7 @@ pub unsafe extern "system" fn GetMetaFileW(name: *const u16) -> u64 {
     if name.is_null() {
         return fail(INVALID_PARAMETER) as u64;
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let path = unsafe {
         let length = (0..).take_while(|&at| *name.add(at) != 0).count();
         core::slice::from_raw_parts(name, length + 1)
@@ -212,7 +213,7 @@ pub unsafe extern "system" fn GetMetaFileW(name: *const u16) -> u64 {
     }
 }
 
-/// Los registros, uno a uno: su tamaño va en palabras de 16 bits.
+/// The records, one by one: their size is in 16-bit words.
 fn records(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut at = HEADER;
     core::iter::from_fn(move || {
@@ -238,7 +239,7 @@ pub extern "system" fn PlayMetaFile(context: u64, metafile: u64) -> Bool {
         return fail(INVALID_HANDLE);
     }
     let mut handles = alloc::vec![0u64; object_count(&data)];
-    // Los objetos que tenía puestos vuelven al acabar; lo demás queda como lo deje el dibujo.
+    // The objects it had selected come back at the end; the rest stays as the drawing leaves it.
     let before = [1, 2, 6].map(|kind| crate::objects::GetCurrentObject(context, kind));
     for record in records(&data) {
         play(context, record, &mut handles);
@@ -269,7 +270,7 @@ pub unsafe extern "system" fn EnumMetaFile(
     for record in records(&data) {
         copy.clear();
         copy.resize(record.len().div_ceil(8), 0);
-        // SAFETY: cabe el registro, y la función es del programa.
+        // SAFETY: the record fits, and the function belongs to the program.
         result = unsafe {
             let start = copy.as_mut_ptr().cast::<u8>();
             start.copy_from_nonoverlapping(record.as_ptr(), record.len());
@@ -299,7 +300,7 @@ pub unsafe extern "system" fn PlayMetaFileRecord(
     if record.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: el registro dice cuánto ocupa, y hay `count` objetos.
+    // SAFETY: the record says how much it takes up, and there are `count` objects.
     unsafe {
         let size = record.cast::<u32>().read_unaligned() as usize * 2;
         let record = core::slice::from_raw_parts(record, size.max(6));
@@ -312,13 +313,13 @@ pub unsafe extern "system" fn PlayMetaFileRecord(
     TRUE
 }
 
-/// Una imagen que empieza en `at`: su cabecera y sus píxeles van seguidos.
+/// An image that starts at `at`: its header and its pixels are contiguous.
 fn image_at(record: &[u8], at: usize) -> Option<(*const InfoHeader, *const u8)> {
     let data = record
         .get(at..)
         .filter(|data| data.len() >= size_of::<InfoHeader>())?;
     let start = data.as_ptr().cast();
-    // SAFETY: se comprueba que está entera.
+    // SAFETY: it is checked that it is complete.
     unsafe {
         let bits = crate::bitmap::bits_offset(start);
         let whole = bits.checked_add(crate::bitmap::bits_size(start))?;
@@ -326,14 +327,14 @@ fn image_at(record: &[u8], at: usize) -> Option<(*const InfoHeader, *const u8)> 
     }
 }
 
-/// Hace lo que dice un registro. Los datos van al revés que en la función.
+/// Does what a record says. The data goes in the reverse order of the function.
 fn play(context: u64, record: &[u8], handles: &mut [u64]) {
     use crate::{blit, colors, context as at, draw, matrix, more, objects, region, text};
     let short = |index: usize| half(record, 6 + index * 2);
     let long = |index: usize| word(record, 6 + index * 2) as u32;
     let none = core::ptr::null_mut();
     let mut keep = |handle: u64| {
-        // Va al primer sitio libre.
+        // It goes in the first free place.
         if let Some(slot) = handles.iter_mut().find(|slot| **slot == 0) {
             *slot = handle;
         }
@@ -343,12 +344,12 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) {
             x: short(start + index * 2),
             y: short(start + index * 2 + 1),
         };
-        // Los que se salen no cuentan.
+        // Those that fall outside do not count.
         let fits = (record.len() / 2).saturating_sub(3 + start) / 2;
         (0..count.min(fits)).map(one).collect()
     };
     let kind = half(record, 4) as u16;
-    // SAFETY: todo lo que se pasa sale del registro, comprobado, o es nulo donde se puede.
+    // SAFETY: everything passed comes from the record, checked, or is null where allowed.
     unsafe {
         match kind {
             SAVE_DC => {
@@ -521,7 +522,7 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) {
                 ));
             }
             CREATE_REGION => {
-                // Los rectángulos van por franjas: cuántos números, arriba, abajo y los lados.
+                // The rectangles go by bands: how many numbers, top, bottom and the sides.
                 let count = short(5).max(0) as usize;
                 let mut all = crate::region::Region::default();
                 let mut place = 11;
@@ -603,14 +604,15 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) {
                 blit::PatBlt(context, short(5), short(4), width, height, long(0));
             }
             DIB_BIT_BLT => {
-                // Sin imagen, lleva un número más.
+                // Without an image, it carries one more number.
                 let has_image = record.len() / 2 > (kind >> 8) as usize + 3;
                 let skip = !has_image as usize;
                 let (height, width) = (short(4 + skip), short(5 + skip));
                 let (x, y) = (short(7 + skip), short(6 + skip));
                 match image_at(record, 22) {
                     Some((info, bits)) if has_image => {
-                        // El origen se cuenta desde arriba, y el de esta función desde abajo.
+                        // The source is counted from the top, and that of this function from the
+                        // bottom.
                         let from_y = image_height(info) - short(2) - height;
                         blit::StretchDIBits(
                             context,
@@ -708,7 +710,7 @@ fn play(context: u64, record: &[u8], handles: &mut [u64]) {
 }
 
 unsafe fn image_height(info: *const InfoHeader) -> i32 {
-    // SAFETY: es una cabecera entera, sin alinear.
+    // SAFETY: it is a whole header, unaligned.
     unsafe { info.cast::<i32>().add(2).read_unaligned() }.abs()
 }
 
@@ -740,20 +742,20 @@ unsafe fn play_text(context: u64, record: &[u8]) {
         false => spacing.as_ptr(),
     };
     let (text, count) = (units.as_ptr(), units.len() as u32);
-    // SAFETY: todo vive hasta que vuelve.
+    // SAFETY: everything lives until it returns.
     unsafe {
         crate::text::ExtTextOutW(context, x, y, options as u32, &area, text, count, spacing);
     }
 }
 
-// De los registros modernos a los antiguos.
+// From modern records to old ones.
 
-/// Hace la lista de registros antiguos.
+/// Builds the list of old records.
 struct Writer {
     data: Vec<u8>,
-    /// El tamaño del mayor, en palabras.
+    /// The size of the largest one, in words.
     largest: usize,
-    /// Qué objeto moderno hay en cada sitio.
+    /// Which modern object is in each place.
     handles: Vec<i32>,
     most_handles: usize,
 }
@@ -778,7 +780,7 @@ impl Writer {
         }
     }
 
-    /// Crea un objeto en el primer sitio libre, que es donde lo pondrá quien lo repita.
+    /// Creates an object in the first free place, which is where whoever plays it will put it.
     fn create(&mut self, index: i32, kind: u16, body: &[u8]) {
         match self.handles.iter_mut().find(|slot| **slot == 0) {
             Some(slot) => *slot = index,
@@ -789,7 +791,7 @@ impl Writer {
     }
 
     fn select(&mut self, index: i32) {
-        /// Los de siempre también hay que crearlos: se numeran aparte.
+        /// Stock ones have to be created too: they are numbered separately.
         const STOCK: i32 = 0x8000_0000_u32 as i32;
         if index & STOCK != 0 && !self.handles.contains(&index) {
             let object = crate::objects::GetStockObject(index & !STOCK);
@@ -826,8 +828,8 @@ fn short_bytes(words: &[i32]) -> Vec<u8> {
         .collect()
 }
 
-/// Convierte los registros de un metarchivo moderno en uno antiguo entero. Lo que no existía
-/// entonces se queda fuera.
+/// Converts the records of a modern metafile into a whole old one. What did not exist back then is
+/// left out.
 fn convert(data: &[u8]) -> Vec<u8> {
     let mut writer = Writer {
         data: Vec::new(),
@@ -857,7 +859,7 @@ fn convert(data: &[u8]) -> Vec<u8> {
 fn convert_one(writer: &mut Writer, record: &[u8]) {
     let at = |index: usize| word(record, 8 + index * 4);
     let kind = word(record, 0) as u32;
-    // Los que llevan un número, o dos al revés.
+    // Those that carry one number, or two in reverse.
     let one = |writer: &mut Writer, kind: u16| writer.put(kind, &[at(0)]);
     let two = |writer: &mut Writer, kind: u16| writer.put(kind, &[at(1), at(0)]);
     let color = |writer: &mut Writer, kind: u16| writer.put(kind, &[at(0), at(0) >> 16]);
@@ -882,7 +884,7 @@ fn convert_one(writer: &mut Writer, record: &[u8]) {
         record::LINE_TO => two(writer, LINE_TO),
         record::EXCLUDE_CLIP_RECT => writer.put(EXCLUDE_CLIP, &[at(3), at(2), at(1), at(0)]),
         record::INTERSECT_CLIP_RECT => writer.put(INTERSECT_CLIP, &[at(3), at(2), at(1), at(0)]),
-        // En los modernos el borde derecho y el de abajo van incluidos.
+        // In the modern ones the right and bottom edges are included.
         record::RECTANGLE | record::ELLIPSE => {
             let kind = if kind == record::RECTANGLE {
                 RECTANGLE
@@ -949,7 +951,7 @@ fn convert_one(writer: &mut Writer, record: &[u8]) {
             }
         }
         record::POLY_BEZIER => {
-            // No había curvas: se dan con rectas.
+            // There were no curves: they are given with straight lines.
             let spot = |index: usize| (at(5 + index * 2) as f64, at(6 + index * 2) as f64);
             let mut line = alloc::vec![spot(0)];
             for curve in 0..at(4).max(1) as usize / 3 {
@@ -1007,7 +1009,7 @@ fn convert_one(writer: &mut Writer, record: &[u8]) {
         }
         record::EXT_TEXT_OUT_W => convert_text(writer, record),
         record::STRETCH_DIBITS => {
-            // La cabecera y los píxeles van seguidos, y así se apuntan.
+            // The header and the pixels are contiguous, and are recorded that way.
             let (rop, start) = (at(15), at(10) as usize);
             let words = [
                 rop,
@@ -1075,7 +1077,7 @@ fn convert_text(writer: &mut Writer, record: &[u8]) {
         words.extend([56, 60, 64, 68].map(|at| word(record, at)));
     }
     let mut body = short_bytes(&words);
-    // Las distancias solo valen si a cada letra le toca un byte.
+    // The distances are only valid if each letter takes one byte.
     let has_steps = bytes.len() == count;
     bytes.resize(bytes.len().next_multiple_of(2), 0);
     body.extend(bytes);
@@ -1086,7 +1088,7 @@ fn convert_text(writer: &mut Writer, record: &[u8]) {
     writer.put_bytes(EXT_TEXT_OUT, &body);
 }
 
-/// `METAFILEPICT`: el modo y el tamaño con el que se piensa repetir.
+/// `METAFILEPICT`: the mode and the size it is meant to be played with.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Picture {
@@ -1096,7 +1098,7 @@ pub struct Picture {
     metafile: u64,
 }
 
-/// Uno moderno que dibuja lo mismo que uno antiguo.
+/// A modern one that draws the same as an old one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWinMetaFileBits(
     size: u32,
@@ -1109,13 +1111,13 @@ pub unsafe extern "system" fn SetWinMetaFileBits(
     if old == 0 {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let picture = unsafe { picture.as_ref() }.copied();
     let (mode, width, height) = match picture {
         Some(picture) => (picture.mode, picture.width, picture.height),
         None => (ANISOTROPIC, 0, 0),
     };
-    // El tamaño va en centésimas de milímetro; sin él, el de la pantalla.
+    // The size is in hundredths of a millimeter; without it, that of the screen.
     let screen = crate::context::screen_size();
     let pixels = |size: i32| (size as i64 * 96 / 2540) as i32;
     let whole = match (width, height) {
@@ -1125,7 +1127,7 @@ pub unsafe extern "system" fn SetWinMetaFileBits(
     let frame = (width > 0 && height > 0 && mode >= 7).then(|| Rect::new(0, 0, width, height));
     let context = new_context(Recorder::new(true, frame, Vec::new(), None));
     let none = core::ptr::null_mut();
-    // SAFETY: el contexto es propio.
+    // SAFETY: the context is our own.
     unsafe {
         crate::matrix::SetMapMode(context, mode);
         crate::matrix::SetViewportExtEx(context, whole.0.max(1), whole.1.max(1), none);
@@ -1136,7 +1138,7 @@ pub unsafe extern "system" fn SetWinMetaFileBits(
     metafile::CloseEnhMetaFile(context)
 }
 
-/// Al revés: uno antiguo que dibuja lo mismo que uno moderno.
+/// The other way around: an old one that draws the same as a modern one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWinMetaFileBits(
     metafile: u64,
@@ -1148,21 +1150,21 @@ pub unsafe extern "system" fn GetWinMetaFileBits(
     let Some(data) = data_of(metafile, true) else {
         return fail(INVALID_HANDLE) as u32;
     };
-    // El marco, de centésimas de milímetro a píxeles.
+    // The frame, from hundredths of a millimeter to pixels.
     let frame = [24, 28, 32, 36].map(|at| word(&data, at));
     let pixels = |size: i32| ((size as i64 * 96 / 2540) as i32).max(1);
     let (width, height) = (pixels(frame[2] - frame[0]), pixels(frame[3] - frame[1]));
     let recorder = Recorder::new(false, None, Vec::new(), None);
     let context = new_context(recorder);
     let none = core::ptr::null_mut();
-    // SAFETY: el contexto es propio.
+    // SAFETY: the context is our own.
     unsafe {
         crate::matrix::SetMapMode(context, mode);
         crate::context::SetWindowOrgEx(context, 0, 0, none);
         crate::matrix::SetWindowExtEx(context, width, height, none);
     }
     let area = Rect::new(0, 0, width, height);
-    // Se apunta ya colocado: los registros antiguos no saben de transformaciones.
+    // It is recorded already placed: the old records know nothing of transforms.
     let done = unsafe { metafile::PlayEnhMetaFile(context, metafile, &area) };
     let old = CloseMetaFile(context);
     if done == FALSE && old == 0 {

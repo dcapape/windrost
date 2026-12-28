@@ -1,5 +1,5 @@
-//! La entrada directa: lo que hacen el ratón y el teclado, sin puntero ni letras. Se saca de
-//! los mensajes corrientes que recoge el programa, y le llega como `WM_INPUT`.
+//! Raw input: what the mouse and the keyboard do, without pointer or letters. It is taken from the
+//! ordinary messages the program retrieves, and reaches it as `WM_INPUT`.
 
 use crate::message::post;
 use crate::native::*;
@@ -13,11 +13,11 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 const INPUT: u32 = 0xFF;
 const MOUSE: u32 = 0;
 const KEYBOARD: u32 = 1;
-/// Los identificadores de los dos aparatos.
+/// The handles of the two devices.
 const MOUSE_DEVICE: u64 = 0x1_0041;
 const KEYBOARD_DEVICE: u64 = 0x1_0043;
 
-/// `RAWINPUTDEVICE`: qué clase de aparato se quiere, y a qué ventana avisar.
+/// `RAWINPUTDEVICE`: which kind of device is wanted, and which window to notify.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Wanted {
@@ -32,7 +32,7 @@ const MOUSE_USAGE: u16 = 2;
 const KEYBOARD_USAGE: u16 = 6;
 const REMOVE: u32 = 1;
 const PAGE_ONLY: u32 = 0x20;
-/// Sin los mensajes de siempre.
+/// Without the usual messages.
 const NO_LEGACY: u32 = 0x30;
 
 struct Entry {
@@ -55,7 +55,7 @@ static STATE: Lock<State> = Lock::new(State {
     next: 1,
     last: None,
 });
-/// Para no mirar nada en los programas que no la usan.
+/// To avoid checking anything in programs that do not use it.
 static USED: AtomicBool = AtomicBool::new(false);
 
 const HEADER: usize = 24;
@@ -69,9 +69,9 @@ fn header(kind: u32, size: usize, device: u64) -> Vec<u8> {
     data
 }
 
-/// Guarda lo que ha pasado y avisa. Devuelve si no se quieren los mensajes de siempre.
+/// Stores what has happened and notifies. Returns whether the usual messages are not wanted.
 fn note(usage: u16, window: u64, make: impl FnOnce(&mut State) -> Vec<u8>) -> bool {
-    /// Los que se guardan para quien tarda en leerlos.
+    /// Those kept for whoever takes a while to read them.
     const MOST: usize = 1024;
     let (target, id, no_legacy) = {
         let mut state = STATE.lock();
@@ -106,14 +106,14 @@ fn note(usage: u16, window: u64, make: impl FnOnce(&mut State) -> Vec<u8>) -> bo
     no_legacy
 }
 
-/// El programa recoge algo del ratón, todavía en coordenadas de la pantalla. Devuelve si no
-/// quiere el mensaje.
+/// The program retrieves something from the mouse, still in screen coordinates. Returns whether it
+/// does not want the message.
 pub fn mouse(message: &Message) -> bool {
     if !USED.load(Relaxed) {
         return false;
     }
     let (x, y) = (low(message.lparam), high(message.lparam));
-    // Los botones, contando desde el izquierdo, y dos opciones por cada uno.
+    // The buttons, counting from the left one, and two options for each.
     let (buttons, data) = match message.message {
         wm::LEFT_DOWN => (0x1, 0),
         wm::LEFT_UP => (0x2, 0),
@@ -123,7 +123,7 @@ pub fn mouse(message: &Message) -> bool {
         0x208 => (0x20, 0),
         wm::WHEEL => (0x400, message.wparam >> 16 & 0xFFFF),
         0x20E => (0x800, message.wparam >> 16 & 0xFFFF),
-        // Los de los lados: el número va en lo de arriba.
+        // The side ones: the number goes in the high part.
         0x20B => ([0x40, 0x100][(message.wparam >> 17 & 1) as usize], 0),
         0x20C => ([0x80, 0x200][(message.wparam >> 17 & 1) as usize], 0),
         _ => (0, 0),
@@ -146,14 +146,14 @@ pub fn mouse(message: &Message) -> bool {
     })
 }
 
-/// El programa ha puesto el puntero en otro sitio: no lo ha movido el ratón.
+/// The program has put the pointer elsewhere: the mouse has not moved it.
 pub fn placed(x: i32, y: i32) {
     if USED.load(Relaxed) {
         STATE.lock().last = Some((x, y));
     }
 }
 
-/// El programa recoge una tecla. Devuelve si no quiere el mensaje.
+/// The program retrieves a key. Returns whether it does not want the message.
 pub fn key(message: &Message) -> bool {
     let is_key = matches!(
         message.message,
@@ -179,7 +179,7 @@ pub fn key(message: &Message) -> bool {
     })
 }
 
-/// De otras clases de aparato se puede pedir, pero no hay ninguno que avise.
+/// Other kinds of device can be requested, but there is none that notifies.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterRawInputDevices(
     wanted: *const Wanted,
@@ -192,7 +192,7 @@ pub unsafe extern "system" fn RegisterRawInputDevices(
     }
     let mut state = STATE.lock();
     for index in 0..count as usize {
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         let new = unsafe { wanted.add(index).read_unaligned() };
         if new.flags & REMOVE != 0 && new.window != 0 {
             set_error(error::INVALID_PARAMETER);
@@ -219,7 +219,7 @@ pub unsafe extern "system" fn GetRegisteredRawInputDevices(
         return u32::MAX;
     }
     let state = STATE.lock();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = count.replace(state.wanted.len() as u32) as usize;
         if target.is_null() {
@@ -263,7 +263,7 @@ pub unsafe extern "system" fn GetRawInputData(
             return u32::MAX;
         }
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if target.is_null() {
             *size = data.len() as u32;
@@ -280,7 +280,7 @@ pub unsafe extern "system" fn GetRawInputData(
     count
 }
 
-/// Todo lo que este hilo tenga sin leer, seguido. Devuelve cuántos.
+/// Everything this thread has unread, one after another. Returns how many.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetRawInputBuffer(
     target: *mut u8,
@@ -298,7 +298,7 @@ pub unsafe extern "system" fn GetRawInputBuffer(
         .iter_mut()
         .filter(|entry| entry.thread == thread && !entry.read)
         .peekable();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if target.is_null() {
             *size = waiting.peek().map_or(0, |entry| entry.data.len() as u32);
@@ -321,7 +321,7 @@ pub unsafe extern "system" fn GetRawInputBuffer(
     }
 }
 
-/// Lo que no quiere el programa, sin más.
+/// What the program does not want, nothing more.
 #[unsafe(no_mangle)]
 pub extern "system" fn DefRawInputProc(_inputs: u64, _count: i32, header_size: u32) -> u64 {
     match header_size as usize {
@@ -348,7 +348,7 @@ pub unsafe extern "system" fn GetRawInputDeviceList(
         set_error(error::INVALID_PARAMETER);
         return u32::MAX;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = count.replace(ALL.len() as u32) as usize;
         if target.is_null() {
@@ -370,7 +370,7 @@ const DEVICE_INFO: u32 = 0x2000_000B;
 
 fn device_name(device: u64) -> Option<&'static str> {
     match device {
-        // Los nombres que tienen en Windows los que van por PS/2.
+        // The names that PS/2 ones have in Windows.
         MOUSE_DEVICE => Some("\\\\?\\ACPI#PNP0F03#4&1&0#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"),
         KEYBOARD_DEVICE => Some("\\\\?\\ACPI#PNP0303#4&1&0#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}"),
         _ => None,
@@ -389,11 +389,11 @@ unsafe fn device_info(
         return u32::MAX;
     };
     let is_mouse = device == MOUSE_DEVICE;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = *size as usize;
         match command {
-            // El tamaño va en letras, con el nulo.
+            // The size is in letters, with the null.
             DEVICE_NAME => {
                 let needed = name.len() + 1;
                 *size = needed as u32;
@@ -419,8 +419,8 @@ unsafe fn device_info(
                 if room < SIZE {
                     return u32::MAX;
                 }
-                // El ratón: número, botones y cuántas veces por segundo avisa. El teclado: de
-                // qué clase es, y sus teclas de función, luces y teclas.
+                // The mouse: number, buttons and how many times per second it reports. The
+                // keyboard: which kind it is, and its function keys, lights and keys.
                 let info: [u32; 8] = match is_mouse {
                     true => [SIZE as u32, MOUSE, 256, 5, 100, 0, 0, 0],
                     false => [SIZE as u32, KEYBOARD, 4, 0, 1, 12, 3, 102],
@@ -428,7 +428,7 @@ unsafe fn device_info(
                 target.cast::<[u32; 8]>().write_unaligned(info);
                 SIZE as u32
             }
-            // Lo de los aparatos que no son ni ratón ni teclado.
+            // That of the devices that are neither mouse nor keyboard.
             _ => {
                 *size = 0;
                 0

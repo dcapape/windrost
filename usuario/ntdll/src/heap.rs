@@ -1,8 +1,7 @@
-//! Montón del proceso. Delante de cada bloque va su tamaño, porque quien libera
-//! no lo indica.
+//! Process heap. Each block is preceded by its size, because whoever frees it does not give it.
 //!
-//! Los bloques pequeños se reutilizan por tamaños, los medianos salen de una lista
-//! de huecos y los grandes se piden directamente al núcleo.
+//! Small blocks are reused by size, medium ones come from a list of gaps and large ones are
+//! requested directly from the kernel.
 
 use crate::sync::Lock;
 use crate::syscalls::{NtAllocateVirtualMemory, NtFreeVirtualMemory};
@@ -15,16 +14,16 @@ const ZERO_MEMORY: u32 = 8;
 const IN_PLACE_ONLY: u32 = 0x10;
 const GROWTH: usize = 1024 * 1024;
 const HEADER: usize = UNIT;
-/// Distinguen un bloque válido de cualquier otra cosa.
+/// They distinguish a valid block from anything else.
 const IN_USE: usize = 0x4F_434F_4C42;
 const IN_USE_LARGE: usize = 0x4C_434F_4C42;
-/// Tamaños, con la cabecera, hasta los que se usa cada método.
+/// Sizes, with the header, up to which each method is used.
 const SMALL: usize = 1024;
 const LARGE: usize = 512 * 1024;
 
 struct Heap {
     holes: HoleList,
-    /// Bloques libres de cada tamaño pequeño, enlazados entre sí.
+    /// Free blocks of each small size, linked to each other.
     small: [*mut u8; SMALL / UNIT + 1],
 }
 
@@ -33,7 +32,7 @@ static HEAP: Lock<Heap> = Lock::new(Heap {
     small: [ptr::null_mut(); SMALL / UNIT + 1],
 });
 
-/// Identificador del único montón que hay.
+/// Handle of the only heap there is.
 pub fn handle() -> u64 {
     &raw const HEAP as u64
 }
@@ -42,11 +41,11 @@ fn block_size(size: usize) -> Option<usize> {
     size.checked_add(HEADER)?.checked_next_multiple_of(UNIT)
 }
 
-/// Memoria nueva del núcleo, llena de ceros.
+/// New memory from the kernel, filled with zeros.
 fn map(size: usize) -> Option<(usize, usize)> {
     let (mut base, mut length) = (0, size as u64);
     let kind = memory::RESERVE | memory::COMMIT;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         NtAllocateVirtualMemory(
             CURRENT_PROCESS,
@@ -68,7 +67,7 @@ impl Heap {
             let first = &mut self.small[total / UNIT];
             if !first.is_null() {
                 let block = *first;
-                // SAFETY: un bloque libre empieza con el puntero al siguiente.
+                // SAFETY: a free block starts with the pointer to the next one.
                 *first = unsafe { *block.cast::<*mut u8>() };
                 return block;
             }
@@ -77,11 +76,11 @@ impl Heap {
         if !block.is_null() {
             return block;
         }
-        // Con poca memoria, se conforma con lo justo.
+        // With little memory, it settles for just enough.
         let Some((base, length)) = map(total.max(GROWTH)).or_else(|| map(total)) else {
             return ptr::null_mut();
         };
-        // SAFETY: la memoria nueva no la usa nadie.
+        // SAFETY: nobody uses the new memory.
         unsafe { self.holes.insert(base, length) };
         self.holes.take(total, UNIT)
     }
@@ -112,14 +111,14 @@ pub fn allocate(size: usize) -> *mut u8 {
     if block.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: el bloque empieza con sitio para la cabecera.
+    // SAFETY: the block starts with room for the header.
     unsafe {
         block.cast::<[usize; 2]>().write([size, mark]);
         block.add(HEADER)
     }
 }
 
-/// Cabecera de un bloque en uso.
+/// Header of a block in use.
 unsafe fn header(block: *mut u8) -> *mut [usize; 2] {
     let header = unsafe { block.sub(HEADER) }.cast::<[usize; 2]>();
     let mark = unsafe { (*header)[1] };
@@ -133,7 +132,7 @@ pub unsafe fn free(block: *mut u8) {
         let total = block_size((*header)[0]).expect("bloque dañado");
         let is_large = (*header)[1] == IN_USE_LARGE;
         (*header)[1] = 0;
-        // SAFETY: el bloque salió de `allocate` con ese tamaño.
+        // SAFETY: the block came from `allocate` with that size.
         if is_large {
             let (mut base, mut size) = (header as u64, 0);
             NtFreeVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, memory::RELEASE);
@@ -170,7 +169,7 @@ pub unsafe extern "system" fn RtlReAllocateHeap(
     unsafe {
         let header = header(block);
         let old_size = (*header)[0];
-        // Si ocupa lo mismo, basta con anotar el tamaño.
+        // If it takes the same space, recording the size is enough.
         if block_size(old_size) == block_size(size) {
             (*header)[0] = size;
             if flags & ZERO_MEMORY != 0 && size > old_size {

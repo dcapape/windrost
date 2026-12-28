@@ -1,4 +1,4 @@
-//! Matrices: giran, estiran y mueven puntos.
+//! Matrices: they rotate, stretch and move points.
 
 use crate::{Failure, Point, WholePoint, api, at, discard, give, list, put};
 
@@ -6,7 +6,7 @@ use crate::{Failure, Point, WholePoint, api, at, discard, give, list, put};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Matrix(pub [f32; 6]);
 
-/// `MatrixOrderAppend`: lo nuevo se hace después de lo que ya hacía la matriz.
+/// `MatrixOrderAppend`: the new part is done after what the matrix already did.
 const APPEND: i32 = 1;
 
 impl Matrix {
@@ -21,7 +21,7 @@ impl Matrix {
     }
 
     pub fn turning(degrees: f32) -> Self {
-        // Los cuartos de vuelta, exactos: si no, una página girada saldría borrosa.
+        // Quarter turns, exact: otherwise, a rotated page would come out blurry.
         let quarters = degrees / 90.0;
         let (sin, cos) = if quarters == quarters as i32 as f32 {
             [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)]
@@ -33,7 +33,7 @@ impl Matrix {
         Self([cos, sin, -sin, cos, 0.0, 0.0])
     }
 
-    /// Hacer esta, y después la otra.
+    /// Do this one, and then the other.
     pub fn then(&self, other: &Self) -> Self {
         let [a, b, c, d, x, y] = self.0;
         let [e, f, g, h, dx, dy] = other.0;
@@ -83,19 +83,19 @@ impl Matrix {
         ]))
     }
 
-    /// Lo que crece una medida, de media.
+    /// How much a measurement grows, on average.
     pub fn scale(&self) -> f32 {
         libm::sqrtf(self.determinant().abs())
     }
 
-    /// Los lados rectos siguen siendo horizontales y verticales.
+    /// Straight sides are still horizontal and vertical.
     pub fn is_square(&self) -> bool {
         let [a, b, c, d, ..] = self.0;
         b == 0.0 && c == 0.0 || a == 0.0 && d == 0.0
     }
 }
 
-/// La de un programa. Sin ella, la que no hace nada.
+/// That of a program. Without one, the one that does nothing.
 pub unsafe fn or_same(matrix: *const Matrix) -> Matrix {
     unsafe { matrix.as_ref() }.copied().unwrap_or(Matrix::SAME)
 }
@@ -184,7 +184,7 @@ api! {
         }
     }
 
-    /// Como la anterior, sin mover: sirve para distancias.
+    /// Like the previous one, without moving: it is for distances.
     fn GdipVectorTransformMatrixPoints(matrix: *mut Matrix, points: *mut Point, count: i32) {
         let [a, b, c, d, ..] = at(matrix)?.0;
         let matrix = Matrix([a, b, c, d, 0.0, 0.0]);
@@ -195,7 +195,7 @@ api! {
     }
 }
 
-/// Al entero más cercano; los medios, hacia arriba.
+/// To the nearest integer; halves, up.
 pub fn round(value: f32) -> i32 {
     libm::floorf(value + 0.5) as i32
 }

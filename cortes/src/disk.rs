@@ -1,5 +1,5 @@
-//! Un disco en memoria que apunta todo lo que se le pide, para poder cortarle la
-//! corriente en cualquier punto.
+//! An in-memory disk that records everything it is asked to do, so that its power can be cut at any
+//! point.
 
 use comun::nt::Status;
 use std::cell::RefCell;
@@ -8,12 +8,12 @@ use std::rc::Rc;
 
 pub const SECTOR: usize = 512;
 
-/// Solo los sectores que no están a cero.
+/// Only the sectors that are not zero.
 pub type Image = HashMap<u32, [u8; SECTOR]>;
 
 pub enum Event {
     Write(u32, Box<[u8; SECTOR]>),
-    /// Lo escrito hasta aquí ya no se pierde.
+    /// What has been written up to here can no longer be lost.
     Flush,
 }
 

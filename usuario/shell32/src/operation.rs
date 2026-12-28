@@ -1,5 +1,5 @@
-//! Copiar, mover, renombrar y borrar archivos y carpetas (`SHFileOperationW`), con las
-//! preguntas que haga falta hacer, y crear carpetas.
+//! Copying, moving, renaming and deleting files and folders (`SHFileOperationW`), asking the
+//! questions that are needed, and creating folders.
 
 use crate::bin;
 use crate::items::Found;
@@ -37,7 +37,7 @@ comun::numbered! {
 const READ_ONLY: u32 = 1;
 pub const DIRECTORY: u32 = 0x10;
 const NORMAL: u32 = 0x80;
-/// Un enlace: se borra él, no lo que hay al otro lado.
+/// A link: the link itself is deleted, not what is on the other side.
 pub const REPARSE: u32 = 0x400;
 
 pub const FILE_NOT_FOUND: u32 = 2;
@@ -51,7 +51,7 @@ const BAD_PATH: u32 = 161;
 const ALREADY_EXISTS: u32 = 183;
 pub const CANCELLED: u32 = 1223;
 
-// Los propios de esta función, que están documentados con ella.
+// Those specific to this function, which are documented with it.
 pub const SAME_FILE: u32 = 0x71;
 const MANY_TO_ONE: u32 = 0x72;
 const DIFFERENT_FOLDER: u32 = 0x73;
@@ -77,7 +77,7 @@ pub struct FileOperation {
 pub type Done<T = ()> = Result<T, u32>;
 
 pub fn last_error() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetLastError() }
 }
 
@@ -90,7 +90,7 @@ fn check(result: i32) -> Done {
 }
 
 pub fn attributes(path: &[u16]) -> Option<u32> {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     let found = unsafe { GetFileAttributesW(terminated(path).as_ptr()) };
     (found != u32::MAX).then_some(found)
 }
@@ -111,7 +111,7 @@ pub fn within(folder: &[u16], name: &[u16]) -> Vec<u16> {
     [folder, separator, name].concat()
 }
 
-/// La carpeta en la que está, y su nombre.
+/// The folder it is in, and its name.
 pub fn split(path: &[u16]) -> (&[u16], &[u16]) {
     match path.iter().rposition(|&c| c == BACKSLASH) {
         Some(at) => (&path[..at], &path[at + 1..]),
@@ -119,10 +119,10 @@ pub fn split(path: &[u16]) -> (&[u16], &[u16]) {
     }
 }
 
-/// Ruta completa, sin barra al final.
+/// Full path, without a trailing backslash.
 pub fn full(path: &[u16]) -> Done<Vec<u16>> {
     let path = terminated(path);
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     unsafe {
         let size = GetFullPathNameW(
             path.as_ptr(),
@@ -144,7 +144,7 @@ pub fn full(path: &[u16]) -> Done<Vec<u16>> {
     }
 }
 
-/// Rutas separadas por nulos y acabadas en dos.
+/// Paths separated by nulls and ending in two.
 unsafe fn list(mut start: *const u16) -> Vec<Vec<u16>> {
     let mut all = Vec::new();
     loop {
@@ -157,11 +157,11 @@ unsafe fn list(mut start: *const u16) -> Vec<Vec<u16>> {
     }
 }
 
-/// Nombre y atributos de lo que coincide con un modelo.
+/// Name and attributes of what matches a pattern.
 fn search(pattern: &[u16]) -> Done<Vec<(Vec<u16>, u32)>> {
     let mut all = Vec::new();
     let mut found = Found::new();
-    // SAFETY: el texto acaba en nulo y `found` tiene el tamaño de la estructura.
+    // SAFETY: the text ends in a null and `found` has the size of the structure.
     unsafe {
         let search = FindFirstFileW(terminated(pattern).as_ptr(), &mut found);
         if search == u64::MAX {
@@ -181,7 +181,7 @@ fn search(pattern: &[u16]) -> Done<Vec<(Vec<u16>, u32)>> {
         }
         let error = last_error();
         FindClose(search);
-        // Una lista a medias no vale: con ella se perderían archivos al mover.
+        // A partial list is no good: files would be lost when moving with it.
         if error == NO_MORE_FILES {
             Ok(all)
         } else {
@@ -194,7 +194,7 @@ pub fn children(folder: &[u16]) -> Done<Vec<(Vec<u16>, u32)>> {
     search(&within(folder, &[b'*' as u16]))
 }
 
-/// Crea una carpeta y las que le falten por encima.
+/// Creates a folder and any missing parents.
 pub fn create_folders(path: &[u16]) -> Done {
     if path.is_empty() || is_root(path) || is_folder(path) {
         return Ok(());
@@ -209,12 +209,12 @@ fn allow_changes(path: &[u16], found: u32) {
             0 => NORMAL,
             rest => rest,
         };
-        // SAFETY: el texto acaba en nulo. Si no se puede, fallará lo que venga después.
+        // SAFETY: the text ends in a null. If it cannot be done, whatever comes next will fail.
         unsafe { SetFileAttributesW(terminated(path).as_ptr(), rest) };
     }
 }
 
-/// Otro nombre que no esté ocupado, como los que pone el explorador al copiar y mover.
+/// Another name that is not taken, like the ones Explorer gives when copying and moving.
 pub fn free_name(path: &[u16]) -> Vec<u16> {
     another_name(path, |number| match number {
         1 => String::from(" - copia"),
@@ -222,7 +222,7 @@ pub fn free_name(path: &[u16]) -> Vec<u16> {
     })
 }
 
-/// Lo mismo al crear y renombrar.
+/// The same when creating and renaming.
 pub fn numbered_name(path: &[u16]) -> Vec<u16> {
     another_name(path, |number| format!(" ({})", number + 1))
 }
@@ -240,7 +240,7 @@ fn another_name(path: &[u16], suffix: impl Fn(u64) -> String) -> Vec<u16> {
     unreachable!()
 }
 
-/// La ruta de algo con ese nombre en una carpeta. El nombre no puede llevar a otra.
+/// The path of something with that name in a folder. The name cannot lead to another one.
 pub fn target_in(folder: &[u16], name: &[u16]) -> Done<Vec<u16>> {
     let is_bad = |&c: &u16| c < 32 || "\\/:*?\"<>|".encode_utf16().any(|bad| bad == c);
     if name.is_empty() || name.iter().any(is_bad) {
@@ -250,7 +250,7 @@ pub fn target_in(folder: &[u16], name: &[u16]) -> Done<Vec<u16>> {
 }
 
 pub fn create_folder(path: &[u16]) -> Done {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     check(unsafe { CreateDirectoryW(terminated(path).as_ptr(), 0) })
 }
 
@@ -258,12 +258,12 @@ pub struct Operation<'a> {
     window: u64,
     title: &'a [u16],
     flags: u16,
-    /// Se ha dejado algo sin hacer porque lo ha dicho el usuario.
+    /// Something has been left undone because the user said so.
     pub aborted: bool,
 }
 
 impl Operation<'static> {
-    /// Con las opciones de `SHFILEOPSTRUCTW`, y las de `IFileOperation` por encima.
+    /// With the `SHFILEOPSTRUCTW` flags, and the `IFileOperation` ones above them.
     pub fn new(window: u64, flags: u32) -> Self {
         const RECYCLE: u32 = 0x8_0000;
         let undoes = match flags & RECYCLE {
@@ -299,11 +299,11 @@ impl Operation<'_> {
             title => title,
         };
         let (text, title) = (terminated(text), terminated(title));
-        // SAFETY: los dos textos acaban en nulo.
+        // SAFETY: both texts end in a null.
         unsafe { MessageBoxW(self.window, text.as_ptr(), title.as_ptr(), kind) }
     }
 
-    /// Pregunta antes de escribir encima. Falso si hay que dejarlo como está.
+    /// Asks before overwriting. False if it must be left as it is.
     fn may_replace(&mut self, path: &[u16]) -> Done<bool> {
         const YES_NO_CANCEL: u32 = 3;
         const WARNING: u32 = 0x30;
@@ -335,7 +335,7 @@ impl Operation<'_> {
         }
     }
 
-    /// Deja el destino listo para escribir en él. Falso si hay que dejarlo como está.
+    /// Leaves the destination ready to be written to. False if it must be left as it is.
     fn clear(&mut self, folder: bool, target: &[u16], existing: Option<u32>) -> Done<bool> {
         match existing {
             Some(existing) if folder && existing & DIRECTORY == 0 => Err(TARGET_IS_FILE),
@@ -351,8 +351,8 @@ impl Operation<'_> {
         }
     }
 
-    /// Copia un archivo, o crea una carpeta como otra pero vacía. Devuelve dónde ha quedado, o
-    /// nada si el usuario no quiere escribir encima.
+    /// Copies a file, or creates a folder like another one but empty. Returns where it ended up, or
+    /// nothing if the user does not want to overwrite.
     pub fn copy_one(
         &mut self,
         source: &[u16],
@@ -373,7 +373,7 @@ impl Operation<'_> {
         }
         if !is_folder {
             let (from, to) = (terminated(source), terminated(&target));
-            // SAFETY: los dos textos acaban en nulo.
+            // SAFETY: both texts end in a null.
             check(unsafe { CopyFileW(from.as_ptr(), to.as_ptr(), 0) })?;
         } else if existing.is_none() {
             create_folder(&target)?;
@@ -381,8 +381,8 @@ impl Operation<'_> {
         Ok(Some(target))
     }
 
-    /// Cambia algo de carpeta, de nombre o de las dos cosas. Devuelve lo mismo que `copy_one`.
-    /// `other_name` es para cuando el suyo está ocupado y se le puede cambiar.
+    /// Changes the folder of something, its name or both. Returns the same as `copy_one`.
+    /// `other_name` is for when its own name is taken and it may be given another.
     pub fn relocate(
         &mut self,
         source: &[u16],
@@ -395,9 +395,9 @@ impl Operation<'_> {
         }
         let mut target = target_in(folder, name)?;
         if same(source, &target) {
-            // Pueden cambiar las mayúsculas.
+            // The case may change.
             let (from, to) = (terminated(source), terminated(&target));
-            // SAFETY: los dos textos acaban en nulo.
+            // SAFETY: both texts end in a null.
             check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) })?;
             return Ok(Some(target));
         }
@@ -409,8 +409,8 @@ impl Operation<'_> {
         Ok(whole.then_some(target))
     }
 
-    /// Copia o mueve una cosa. `target` es su nombre definitivo. Falso si se ha dejado
-    /// algo donde estaba.
+    /// Copies or moves one thing. `target` is its final name. False if something has been left
+    /// where it was.
     fn transfer(&mut self, source: &[u16], target: &[u16], keep_source: bool) -> Done<bool> {
         let Some(found) = attributes(source) else {
             return Err(FILE_NOT_FOUND);
@@ -418,7 +418,7 @@ impl Operation<'_> {
         let existing = attributes(target);
         let (from, to) = (terminated(source), terminated(target));
         if !keep_source && existing.is_none() {
-            // SAFETY: los dos textos acaban en nulo.
+            // SAFETY: both texts end in a null.
             match check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) }) {
                 Err(NOT_SAME_DEVICE) => {}
                 result => return result.map(|()| true),
@@ -429,14 +429,14 @@ impl Operation<'_> {
             return Ok(false);
         }
         if !folder {
-            // SAFETY: los dos textos acaban en nulo.
+            // SAFETY: both texts end in a null.
             check(unsafe { CopyFileW(from.as_ptr(), to.as_ptr(), 0) })?;
             if !keep_source {
                 remove(source, found)?;
             }
             return Ok(true);
         }
-        // Se mira antes de crear nada, para no copiar lo que se va creando.
+        // This is checked before creating anything, so as not to copy what is being created.
         let inside = children(source)?;
         if existing.is_none() {
             create_folder(target)?;
@@ -448,13 +448,13 @@ impl Operation<'_> {
         }
         if !keep_source && whole {
             allow_changes(source, found);
-            // SAFETY: el texto acaba en nulo. Solo borra la carpeta si está vacía.
+            // SAFETY: the text ends in a null. It only deletes the folder if it is empty.
             check(unsafe { RemoveDirectoryW(from.as_ptr()) })?;
         }
         Ok(whole)
     }
 
-    /// Mira que se pueda, busca otro nombre si hace falta y lo hace.
+    /// Checks that it can be done, finds another name if needed and does it.
     fn put(&mut self, source: &[u16], mut target: Vec<u16>, keep_source: bool) -> Done {
         if attributes(source).is_none() {
             return Err(FILE_NOT_FOUND);
@@ -466,12 +466,12 @@ impl Operation<'_> {
             target = free_name(&target);
         }
         if same(source, &target) {
-            // Cambiar solo las mayúsculas del nombre sí es hacer algo.
+            // Changing only the case of the name does count as doing something.
             if keep_source || source == target {
                 return Err(SAME_FILE);
             }
             let (from, to) = (terminated(source), terminated(&target));
-            // SAFETY: los dos textos acaban en nulo.
+            // SAFETY: both texts end in a null.
             return check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) });
         }
         let itself = within(source, &[]);
@@ -487,8 +487,8 @@ impl Operation<'_> {
         Ok(())
     }
 
-    /// Lo que dice el programa, con los modelos cambiados por lo que hay. Dice también si
-    /// había alguno.
+    /// What the program says, with the patterns replaced by what there is. Also says whether there
+    /// were any.
     fn sources(&self, from: &[Vec<u16>]) -> Done<(Vec<Vec<u16>>, bool)> {
         let (mut all, mut patterns) = (Vec::new(), false);
         for path in from {
@@ -544,12 +544,12 @@ impl Operation<'_> {
         self.put(source, target, false)
     }
 
-    /// Si algo va a la papelera en lugar de borrarse del todo.
+    /// Whether something goes to the Recycle Bin instead of being deleted for good.
     pub fn recycles(&self, path: &[u16]) -> bool {
         self.has(Self::ALLOW_UNDO) && bin::accepts(path)
     }
 
-    /// Pregunta antes de borrar, si hay que preguntar. De lo que va a la papelera, no.
+    /// Asks before deleting, if it must ask. It does not for what goes to the Recycle Bin.
     pub fn may_delete(&mut self, paths: &[&[u16]]) -> bool {
         const YES_NO: u32 = 4;
         const WARNING: u32 = 0x30;
@@ -574,7 +574,7 @@ impl Operation<'_> {
         accepted
     }
 
-    /// Dice por qué no se ha podido, si el programa no lo dice él.
+    /// Says why it could not be done, if the program does not say so itself.
     pub fn show_error(&self, error: u32) {
         const OK_ERROR: u32 = 0x10;
         if error != CANCELLED && !self.has(Self::NO_ERRORS) {
@@ -595,7 +595,7 @@ impl Operation<'_> {
             return Err(CANCELLED);
         }
         for path in &sources {
-            // Puede haberse ido ya con una carpeta de las anteriores.
+            // It may already have gone with one of the previous folders.
             if let Some(found) = attributes(path) {
                 match self.recycles(path) {
                     true => _ = bin::put(path)?,
@@ -607,7 +607,7 @@ impl Operation<'_> {
     }
 }
 
-/// Borra del todo algo, con lo que tenga dentro.
+/// Deletes something for good, with everything inside it.
 pub fn remove(path: &[u16], found: u32) -> Done {
     remove_all(path, found)?;
     bin::forget(path);
@@ -618,7 +618,7 @@ fn remove_all(path: &[u16], found: u32) -> Done {
     allow_changes(path, found);
     let name = terminated(path);
     if found & DIRECTORY == 0 {
-        // SAFETY: el texto acaba en nulo.
+        // SAFETY: the text ends in a null.
         return check(unsafe { DeleteFileW(name.as_ptr()) });
     }
     if found & REPARSE == 0 {
@@ -626,7 +626,7 @@ fn remove_all(path: &[u16], found: u32) -> Done {
             remove_all(&within(path, &name), found)?;
         }
     }
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     check(unsafe { RemoveDirectoryW(name.as_ptr()) })
 }
 
@@ -692,7 +692,7 @@ pub unsafe extern "system" fn SHFileOperationW(request: *mut FileOperation) -> i
     }
 }
 
-/// Crea también las carpetas que falten por encima. Devuelve el error, no un sí o no.
+/// Also creates any missing parent folders. Returns the error, not a yes or no.
 unsafe extern "system" fn SHCreateDirectory(_window: u64, path: *const u16) -> i32 {
     let path = unsafe { units(path) };
     if !matches!(path, [_, COLON, BACKSLASH, ..] | [BACKSLASH, BACKSLASH, ..]) {

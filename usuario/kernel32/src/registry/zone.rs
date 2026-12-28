@@ -1,4 +1,4 @@
-//! La zona horaria tal como la guarda Windows, en `HKEY_LOCAL_MACHINE\SYSTEM\
+//! The time zone as Windows stores it, in `HKEY_LOCAL_MACHINE\SYSTEM\
 //! CurrentControlSet\Control\TimeZoneInformation`.
 
 use super::store::with;
@@ -9,7 +9,7 @@ use crate::time;
 use alloc::vec::Vec;
 use comun::zone::{DynamicZone, SystemTime, ZoneInformation, until_null};
 
-/// Un cambio de hora, con los campos en el orden de `TIME_FIELDS`.
+/// A clock change, with the fields in the order of `TIME_FIELDS`.
 fn put_change(change: &SystemTime) -> Vec<u8> {
     let fields = [
         change.year,
@@ -47,7 +47,7 @@ fn parse_change(data: &[u8]) -> Option<SystemTime> {
     })
 }
 
-/// Los cambios que ponen una zona en el registro.
+/// The changes that set a zone in the registry.
 pub fn changes(zone: &DynamicZone) -> Vec<Change> {
     let set = |name: &str, kind: u32, data: Vec<u8>| {
         let name = name.encode_utf16().collect();
@@ -72,7 +72,7 @@ pub fn changes(zone: &DynamicZone) -> Vec<Change> {
     ]
 }
 
-/// Lo que falte se queda a cero, como si no hubiera cambios de hora.
+/// Whatever is missing stays at zero, as if there were no clock changes.
 fn parse(tree: &Tree) -> DynamicZone {
     let value = |name: &str| {
         let name: Vec<u16> = name.encode_utf16().collect();
@@ -109,7 +109,7 @@ fn parse(tree: &Tree) -> DynamicZone {
     }
 }
 
-/// La zona elegida y un suceso que avisa del siguiente cambio del registro.
+/// The chosen zone and an event that signals the next change to the registry.
 pub fn read_zone() -> Result<(DynamicZone, Handle)> {
     with(|store| Ok((parse(&store.tree), store.next_change()?)))
 }

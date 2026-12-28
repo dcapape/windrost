@@ -1,9 +1,9 @@
-//! Funciones de `oleaut32`, `ole32`, `ws2_32` y `advapi32` que piden muchos programas. Con
-//! `comparar` y la dirección de `sockets.exe servidor`, escribe lo que hacen para compararlo
-//! con Windows; ahí no se usa el registro. Con `propias`, prueba lo que mi-os hace a su
-//! manera y las del registro: solo se deja en mi-os.
+//! Functions of `oleaut32`, `ole32`, `ws2_32` and `advapi32` that many programs ask for. With
+//! `compare` and the address of `sockets.exe server`, it writes what they do to compare them with
+//! Windows; the registry is not used there. With `own`, it tests what mi-os does its own way and
+//! the registry ones: it only runs on mi-os.
 
-// Tiene sus propias estructuras, distintas de las de los demás.
+// It has its own structures, different from those of the others.
 #[allow(clashing_extern_declarations)]
 mod added;
 mod automation;
@@ -11,19 +11,19 @@ mod base;
 mod com;
 mod drawing;
 mod last;
-// Tiene sus propias estructuras, distintas de las de `network`.
+// It has its own structures, different from those of `network`.
 #[allow(clashing_extern_declarations)]
 mod long;
-// Lo mismo: aquí las direcciones son solo de IPv4.
+// The same: here the addresses are IPv4 only.
 #[allow(clashing_extern_declarations)]
 mod network;
-// Lo mismo.
+// The same.
 #[allow(clashing_extern_declarations)]
 mod options;
 mod own;
 mod rest;
 mod security;
-// Tiene sus propias estructuras, distintas de las de `network`.
+// It has its own structures, different from those of `network`.
 #[allow(clashing_extern_declarations)]
 mod servers;
 mod shared;
@@ -37,7 +37,7 @@ unsafe extern "system" {
     fn GetProcAddress(module: u64, name: *const u8) -> u64;
 }
 
-/// Lo que devuelve una función que da cero cuando falla: `Ok`, o el error.
+/// What a function that gives zero on failure returns: `Ok`, or the error.
 fn done(result: i32) -> Result<(), u32> {
     match result {
         0 => Err(unsafe { GetLastError() }),
@@ -45,7 +45,7 @@ fn done(result: i32) -> Result<(), u32> {
     }
 }
 
-/// Un resultado de COM.
+/// A COM result.
 struct Hex(i32);
 
 impl std::fmt::Debug for Hex {
@@ -72,7 +72,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Una función de un objeto de COM, por su lugar en la tabla.
+/// A function of a COM object, by its place in the table.
 unsafe fn method(object: u64, index: usize) -> u64 {
     unsafe { *(*(object as *const *const u64)).add(index) }
 }
@@ -84,7 +84,7 @@ unsafe fn release(object: u64) -> u32 {
     }
 }
 
-/// Esta función solo la tiene la `advapi32` de mi-os.
+/// Only the `advapi32` of mi-os has this function.
 fn is_mi_os() -> bool {
     unsafe {
         let library = GetModuleHandleW(wide("advapi32.dll").as_ptr());
@@ -95,7 +95,7 @@ fn is_mi_os() -> bool {
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match &arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["comparar", server] => {
+        ["compare", server] => {
             println!("--- oleaut32");
             automation::run();
             println!("--- ole32");
@@ -111,20 +111,20 @@ fn main() {
             println!("--- advapi32");
             security::run();
         }
-        ["documentos"] => storage::compare(),
-        ["seis"] => long::run(),
-        ["opciones"] => options::run(),
-        ["servidores"] => servers::compare(),
-        ["propias"] if is_mi_os() => {
+        ["documents"] => storage::compare(),
+        ["six"] => long::run(),
+        ["options"] => options::run(),
+        ["servers"] => servers::compare(),
+        ["own"] if is_mi_os() => {
             long::everywhere();
             options::own();
             own::run();
         }
-        ["propias"] => println!("Esto usa el registro: solo se prueba en mi-os."),
-        ["compartir"] => std::process::exit(shared::child()),
+        ["own"] => println!("Esto usa el registro: solo se prueba en mi-os."),
+        ["share"] => std::process::exit(shared::child()),
         ["internet"] => rest::internet(),
         _ => println!(
-            "Uso: completas.exe comparar <dirección>:<puerto> | documentos | servidores | seis | opciones | propias | internet"
+            "Uso: completas.exe compare <dirección>:<puerto> | documents | servers | six | options | own | internet"
         ),
     }
 }

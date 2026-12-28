@@ -1,4 +1,4 @@
-//! Ratón y teclado.
+//! Mouse and keyboard.
 
 use crate::message::send;
 use crate::native::*;
@@ -11,7 +11,7 @@ use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 const DOUBLE_CLICK_MS: u32 = 500;
-/// Cuánto se puede mover el ratón entre los dos clics.
+/// How far the mouse can move between the two clicks.
 const DOUBLE_CLICK_DISTANCE: i32 = 2;
 
 struct Click {
@@ -24,17 +24,17 @@ struct Click {
 
 static LAST_CLICK: Lock<Option<Click>> = Lock::new(None);
 
-/// Lo que ha puesto un hilo con `SetKeyboardState`.
+/// What a thread has set with `SetKeyboardState`.
 struct Chosen {
     thread: u32,
     keys: [u8; 256],
-    /// Cómo estaban de verdad: en cuanto una cambia, deja de valer lo puesto.
+    /// How they really were: as soon as one changes, what was set is no longer valid.
     before: [u8; 256],
 }
 
 static CHOSEN: Lock<Vec<Chosen>> = Lock::new(Vec::new());
 
-/// Las teclas según el núcleo: ahora mismo, o hasta el último mensaje.
+/// The keys according to the kernel: right now, or up to the last message.
 fn real_keys(now: bool) -> [u8; 256] {
     let mut keys = [0; 256];
     let _ = request(operation::KEYS, 0, [address(&mut keys), now as u64, 0, 0]);
@@ -60,7 +60,7 @@ fn keys(now: bool) -> [u8; 256] {
     keys
 }
 
-/// Botones y teclas pulsados, como van en los mensajes del ratón.
+/// Pressed buttons and keys, as they go in mouse messages.
 fn pressed() -> u64 {
     let keys = keys(false);
     let bits = [(0x01, 1), (0x02, 2), (0x10, 4), (0x11, 8), (0x04, 0x10)];
@@ -72,7 +72,7 @@ fn is_button_down(message: u32) -> bool {
     matches!(message, wm::LEFT_DOWN | wm::RIGHT_DOWN | wm::MIDDLE_DOWN)
 }
 
-/// ¿Es el segundo clic de uno doble?
+/// Is it the second click of a double one?
 fn is_double(message: &Message) -> bool {
     let mut last = LAST_CLICK.lock();
     let near = |a: i32, b: i32| (a - b).abs() <= DOUBLE_CLICK_DISTANCE;
@@ -82,7 +82,7 @@ fn is_double(message: &Message) -> bool {
             && near(last.x, message.x)
             && near(last.y, message.y)
     });
-    // Tras uno doble se vuelve a empezar.
+    // After a double one it starts over.
     *last = (!double).then_some(Click {
         window: message.window,
         message: message.message,
@@ -93,8 +93,8 @@ fn is_double(message: &Message) -> bool {
     double
 }
 
-/// Averigua sobre qué parte de una ventana está el ratón y completa el mensaje.
-/// Devuelve `None` si el programa no lo debe ver. Con `keep` no cambia nada.
+/// Finds out which part of a window the mouse is over and completes the message. Returns `None` if
+/// the program must not see it. With `keep` it changes nothing.
 pub fn locate(message: Message, keep: bool) -> Option<Message> {
     let mut message = message;
     let at = message.lparam;
@@ -119,7 +119,7 @@ pub fn locate(message: Message, keep: bool) -> Option<Message> {
             if zone != hit::TRANSPARENT {
                 break;
             }
-            // Deja pasar: es para la que tiene debajo.
+            // Lets it through: it is for the one underneath.
             message.window = window.parent;
         }
         if !keep {
@@ -153,7 +153,7 @@ pub fn locate(message: Message, keep: bool) -> Option<Message> {
     Some(message)
 }
 
-/// Un clic activa la ventana. Devuelve si el programa debe recibirlo.
+/// A click activates the window. Returns whether the program must receive it.
 fn activate_by_click(window: u64, parameter: u64) -> bool {
     const ACTIVATE_AND_EAT: u64 = 2;
     const NO_ACTIVATE: u64 = 3;
@@ -213,7 +213,7 @@ pub unsafe extern "system" fn SetKeyboardState(keys: *const [u8; 256]) -> Bool {
     TRUE
 }
 
-/// Teclas por su posición en un teclado de PC, del código 1 en adelante.
+/// Keys by their position on a PC keyboard, from code 1 onwards.
 const KEYS: [u8; 0x58] = [
     0x1B, b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0', 0xDB, 0xDD, 0x08, 0x09, b'Q',
     b'W', b'E', b'R', b'T', b'Y', b'U', b'I', b'O', b'P', 0xBA, 0xBB, 0x0D, 0x11, b'A', b'S', b'D',
@@ -264,7 +264,7 @@ pub extern "system" fn MapVirtualKeyW(code: u32, kind: u32) -> u32 {
             (0x6D, _) => b'-' as u32,
             (0x6E, _) => b'.' as u32,
             (0x6F, _) => b'/' as u32,
-            // Los acentos que esperan a la letra llevan una marca.
+            // The accents that wait for the letter carry a mark.
             (_, Some([plain, ..])) => match waiting(plain) {
                 Some(accent) => 1 << 31 | accent as u32,
                 None => plain.to_ascii_uppercase() as u32,
@@ -325,19 +325,19 @@ pub unsafe extern "system" fn GetKeyNameTextW(lparam: i32, target: *mut u16, siz
     unsafe { text::give(&units, target, size) }
 }
 
-/// Lo que da una tecla sola, con mayúsculas y con AltGr.
+/// What a key gives on its own, with Shift and with AltGr.
 fn layout(key: u32) -> Option<[char; 3]> {
     let found = LAYOUT.iter().find(|(_, other, _)| *other as u32 == key);
     found.map(|&(_, _, characters)| characters)
 }
 
-/// El acento, si es uno de los que esperan a la letra siguiente.
+/// The accent, if it is one of those that wait for the next letter.
 fn waiting(character: char) -> Option<char> {
     const ACCENTS: [char; 5] = ['`', '^', '´', '¨', '~'];
     ACCENTS.into_iter().find(|&c| dead(c) == character)
 }
 
-/// La tecla de un carácter, y en el byte alto lo que hay que pulsar con ella.
+/// The key of a character, and in the high byte what must be pressed with it.
 #[unsafe(no_mangle)]
 pub extern "system" fn VkKeyScanW(unit: u16) -> i16 {
     const SHIFT: i16 = 0x100;
@@ -362,9 +362,9 @@ pub extern "system" fn VkKeyScanW(unit: u16) -> i16 {
     found.unwrap_or(-1)
 }
 
-/// Lo que daría una tecla con las que diga `state`, o -1 y el acento si se queda esperando a
-/// la letra. No recuerda acentos de una llamada a otra: lo que se teclea llega ya traducido
-/// con `TranslateMessage`.
+/// What a key would give with the ones `state` says, or -1 and the accent if it stays waiting for
+/// the letter. It does not remember accents from one call to another: what is typed arrives already
+/// translated with `TranslateMessage`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ToUnicode(
     key: u32,
@@ -379,7 +379,7 @@ pub unsafe extern "system" fn ToUnicode(
     if target.is_null() || size < 1 {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let state = unsafe { state.as_ref() };
     let held = |key: usize| state.is_some_and(|state| state[key] & 0x80 != 0);
     let (shift, control, alt) = (held(0x10), held(0x11), held(0x12));
@@ -390,7 +390,7 @@ pub unsafe extern "system" fn ToUnicode(
             0x08 => Some('\x7F'),
             0x0D => Some('\n'),
             0x1B | 0x20 => char::from_u32(key),
-            // Los del código ASCII que hay detrás de las letras, repartidos por los signos.
+            // Those of the ASCII code that come after the letters, spread among the symbols.
             0xBA => Some('\x1B'),
             0xBB => Some('\x1D'),
             0xBF | 0xE2 => Some('\x1C'),
@@ -406,7 +406,7 @@ pub unsafe extern "system" fn ToUnicode(
             };
             Some(characters[column]).filter(|&c| c != NONE)
         }
-        // El teclado numérico con mayúsculas mueve el cursor.
+        // The numeric keypad with Shift moves the cursor.
         (false, None) if control || shift && NUMBERS.contains(&key) => None,
         (false, None) => char::from_u32(MapVirtualKeyW(key, 2)).filter(|&c| c != NONE),
     };
@@ -414,7 +414,7 @@ pub unsafe extern "system" fn ToUnicode(
         return 0;
     };
     let accent = waiting(character);
-    // SAFETY: cabe al menos uno.
+    // SAFETY: at least one fits.
     unsafe { *target = accent.unwrap_or(character) as u16 };
     if accent.is_some() { -1 } else { 1 }
 }
@@ -432,13 +432,13 @@ pub unsafe extern "system" fn ToUnicodeEx(
     unsafe { ToUnicode(key, scan, state, target, size, flags) }
 }
 
-/// Español de España, con el teclado español.
+/// Spanish from Spain, with the Spanish keyboard.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetKeyboardLayout(_: u32) -> u64 {
     0x0C0A_0C0A
 }
 
-/// El teclado español, con el nombre que tiene en Windows.
+/// The Spanish keyboard, with the name it has in Windows.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetKeyboardLayoutNameW(target: *mut u16) -> Bool {
     let name: [u16; 9] = *b"0000040A\0"
@@ -446,7 +446,7 @@ pub unsafe extern "system" fn GetKeyboardLayoutNameW(target: *mut u16) -> Bool {
         .map(|&c| c as u16)
         .first_chunk()
         .unwrap();
-    // SAFETY: caben los nueve que dice Windows.
+    // SAFETY: the nine that Windows states fit.
     unsafe { target.cast::<[u16; 9]>().write_unaligned(name) };
     TRUE
 }
@@ -472,7 +472,7 @@ pub unsafe extern "system" fn GetCursorPos(point: *mut Point) -> Bool {
     TRUE
 }
 
-/// En mi-os un punto de la pantalla es siempre un píxel.
+/// In mi-os a screen point is always a pixel.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPhysicalCursorPos(point: *mut Point) -> Bool {
     unsafe { GetCursorPos(point) }
@@ -485,7 +485,7 @@ pub extern "system" fn SetCursorPos(x: i32, y: i32) -> Bool {
     request(operation::MOVE_CURSOR, 0, asked).is_ok() as Bool
 }
 
-/// No se limita por dónde va el puntero.
+/// Where the pointer goes is not limited.
 #[unsafe(no_mangle)]
 pub extern "system" fn ClipCursor(area: u64) -> Bool {
     (area == 0) as Bool
@@ -527,7 +527,7 @@ pub unsafe extern "system" fn TrackMouseEvent(track: *mut Track) -> Bool {
     watch_leave(track.window, on) as Bool
 }
 
-/// Pide o deja de pedir `WM_MOUSELEAVE` para una ventana.
+/// Requests or stops requesting `WM_MOUSELEAVE` for a window.
 pub fn watch_leave(window: u64, on: bool) -> bool {
     with(window, |window| window.tracking = on);
     request(operation::TRACK, window, [on as u64, 0, 0, 0]).is_ok()
@@ -538,7 +538,7 @@ pub extern "system" fn SetTimer(window: u64, id: u64, ms: u32, function: u64) ->
     static NEXT: AtomicU64 = AtomicU64::new(0x7000);
     const MINIMUM: u32 = 10;
     const MAXIMUM: u32 = 0x7FFF_FFFF;
-    // Sin ventana, el número lo pone el sistema.
+    // Without a window, the system chooses the number.
     let id = match window {
         0 if id == 0 => NEXT.fetch_add(1, Relaxed),
         _ => id,
@@ -578,7 +578,7 @@ pub unsafe extern "system" fn GetLastInputInfo(target: *mut LastInput) -> Bool {
     TRUE
 }
 
-/// Un atajo que vale esté donde esté el teclado. Llega como `WM_HOTKEY`.
+/// A shortcut that works wherever the keyboard is. It arrives as `WM_HOTKEY`.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegisterHotKey(window: u64, id: i32, with: u32, key: u32) -> Bool {
     const ALREADY_THERE: u32 = 1409;
@@ -612,7 +612,7 @@ pub extern "system" fn UnregisterHotKey(window: u64, id: i32) -> Bool {
     }
 }
 
-/// Veces que se ha pedido ver el puntero menos las que se ha pedido esconderlo.
+/// Times that showing the pointer has been requested minus those that hiding it has.
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 static CURRENT: AtomicU64 = AtomicU64::new(crate::icon::cursor(cursor::ARROW));
 
@@ -653,8 +653,8 @@ pub extern "system" fn ShowCursor(show: Bool) -> i32 {
     count as i32
 }
 
-/// Como `ToUnicode`, en la página de códigos del sistema, que es UTF-8: una letra
-/// acentuada son dos caracteres, y más no caben.
+/// Like `ToUnicode`, in the system code page, which is UTF-8: an accented letter is two characters,
+/// and more do not fit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ToAscii(
     key: u32,
@@ -683,13 +683,13 @@ pub unsafe extern "system" fn ToAscii(
     }
 }
 
-/// `INPUT`: un movimiento del ratón o una tecla que se fingen.
+/// `INPUT`: a mouse movement or a key that is simulated.
 #[repr(C)]
 pub struct Input {
     kind: u32,
     _reserved: u32,
-    /// En el ratón, dónde y la rueda; en el teclado, la tecla y su código en el primero y las
-    /// opciones en el segundo.
+    /// For the mouse, where and the wheel; for the keyboard, the key and its code in the first one
+    /// and the options in the second.
     values: [i32; 3],
     flags: u32,
     time: u32,
@@ -698,7 +698,7 @@ pub struct Input {
 
 const _: () = assert!(size_of::<Input>() == 40);
 
-/// Código en el teclado de una tecla virtual, y si es de las ampliadas.
+/// Keyboard code of a virtual key, and whether it is one of the extended ones.
 fn scan_of(key: u16) -> Option<(u32, bool)> {
     Some(match key {
         0x21..=0x28 | 0x2D | 0x2E => (MapVirtualKeyW(key as u32, 0), true),
@@ -719,7 +719,7 @@ fn scan_of(key: u16) -> Option<(u32, bool)> {
     })
 }
 
-/// Finge una tecla. Devuelve si el teclado que se imita la tiene.
+/// Simulates a key. Returns whether the emulated keyboard has it.
 fn press(key: u16, scan: u16, flags: u32) -> bool {
     use pretended::{CHARACTER, EXTENDED, SCAN};
     let mut flags = flags;
@@ -738,7 +738,7 @@ fn press(key: u16, scan: u16, flags: u32) -> bool {
     request(operation::KEY, 0, asked).is_ok()
 }
 
-/// Finge teclas y movimientos del ratón. Devuelve cuántos se han aceptado.
+/// Simulates keys and mouse movements. Returns how many have been accepted.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32 {
     const MOUSE: u32 = 0;
@@ -748,7 +748,7 @@ pub unsafe extern "system" fn SendInput(count: u32, inputs: *const Input, size: 
         return 0;
     }
     let mut accepted = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     for input in unsafe { core::slice::from_raw_parts(inputs, count as usize) } {
         let [first, second, third] = input.values;
         accepted += match input.kind {
@@ -756,7 +756,7 @@ pub unsafe extern "system" fn SendInput(count: u32, inputs: *const Input, size: 
                 mouse_event(input.flags, first, second, third, 0);
                 1
             }
-            // La estructura del teclado es más corta: las opciones van detrás de la tecla.
+            // The keyboard structure is shorter: the options go after the key.
             KEYBOARD => press(first as u16, (first >> 16) as u16, second as u32) as u32,
             _ => 0,
         };
@@ -767,7 +767,7 @@ pub unsafe extern "system" fn SendInput(count: u32, inputs: *const Input, size: 
     accepted
 }
 
-/// La forma antigua de fingir una tecla.
+/// The old way of simulating a key.
 #[unsafe(no_mangle)]
 pub extern "system" fn keybd_event(key: u8, scan: u8, flags: u32, _extra: u64) {
     press(
@@ -777,7 +777,7 @@ pub extern "system" fn keybd_event(key: u8, scan: u8, flags: u32, _extra: u64) {
     );
 }
 
-/// Hace como si se hubiera movido o pulsado el ratón. No lleva la cuenta de `_extra`.
+/// Acts as if the mouse had been moved or pressed. It does not keep track of `_extra`.
 #[unsafe(no_mangle)]
 pub extern "system" fn mouse_event(flags: u32, x: i32, y: i32, data: i32, _extra: u64) {
     let place = [x as u32 as u64, y as u32 as u64];

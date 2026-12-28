@@ -1,5 +1,5 @@
-//! Cómo son el equipo y sus procesadores, el tiempo que gastan los programas y lo que
-//! Windows recuerda de cada uno.
+//! What the machine and its processors are like, the time programs spend and what Windows remembers
+//! about each one.
 
 use crate::machine::processor_speed;
 use crate::memory::GetProcessHeap;
@@ -12,7 +12,7 @@ use crate::time::uptime;
 use crate::{Bool, FALSE, TRUE, error, fail};
 use core::sync::atomic::{AtomicU32, Ordering};
 
-// --- Procesadores: un solo grupo y un solo nodo ---
+// --- Processors: a single group and a single node ---
 
 /// `GROUP_AFFINITY`.
 #[repr(C)]
@@ -44,7 +44,7 @@ pub extern "system" fn GetMaximumProcessorGroupCount() -> u16 {
 
 const ALL_GROUPS: u16 = 0xFFFF;
 
-/// No se pueden añadir con el equipo encendido: son los que hay.
+/// They cannot be added while the machine is on: these are the ones there are.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetMaximumProcessorCount(group: u16) -> u32 {
     match group {
@@ -106,10 +106,10 @@ pub unsafe extern "system" fn GetCurrentProcessorNumberEx(target: *mut Processor
     };
 }
 
-/// Es una preferencia: aquí los hilos van al primero que quede libre. Dice el que tenía.
+/// It is a preference: here threads go to the first one that becomes free. Returns the one it had.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadIdealProcessor(_thread: u64, processor: u32) -> u32 {
-    /// Con este número solo se pregunta.
+    /// With this number it is only a query.
     const MAXIMUM: u32 = 64;
     if processor > MAXIMUM {
         fail(error::INVALID_PARAMETER);
@@ -188,7 +188,7 @@ pub unsafe extern "system" fn GetNumaProcessorNodeEx(
     }
 }
 
-// --- El equipo ---
+// --- The machine ---
 
 /// `MEMORYSTATUS`.
 #[repr(C)]
@@ -198,10 +198,10 @@ pub struct OldMemoryStatus {
     numbers: [u64; 6],
 }
 
-/// La nueva, `MEMORYSTATUSEX`: el tamaño y lo que está en uso, y siete cantidades.
+/// The new one, `MEMORYSTATUSEX`: the size and what is in use, and seven amounts.
 fn memory() -> [u64; 8] {
     let mut status = [0; 8];
-    // SAFETY: mide lo que la estructura.
+    // SAFETY: it is as big as the structure.
     unsafe { GlobalMemoryStatusEx(status.as_mut_ptr()) };
     status
 }
@@ -220,14 +220,14 @@ pub unsafe extern "system" fn GlobalMemoryStatus(target: *mut OldMemoryStatus) {
     }
 }
 
-/// En kilobytes.
+/// In kilobytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPhysicallyInstalledSystemMemory(target: *mut u64) -> Bool {
     unsafe { *target = memory()[1] / 1024 };
     TRUE
 }
 
-/// La edición: Windows 10 Pro.
+/// The edition: Windows 10 Pro.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProductInfo(
     _major: u32,
@@ -249,7 +249,7 @@ pub extern "system" fn IsSystemResumeAutomatic() -> Bool {
     FALSE
 }
 
-/// No hay programas de 32 bits: su carpeta no existe.
+/// There are no 32-bit programs: their folder does not exist.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemWow64DirectoryW(_target: *mut u16, _size: u32) -> u32 {
     const NOT_IMPLEMENTED: u32 = 120;
@@ -263,7 +263,7 @@ pub extern "system" fn GetSystemWow64DirectoryA(_target: *mut u8, _size: u32) ->
 
 macro_rules! only_translated {
     ($($name:ident)*) => { $(
-        /// Solo es para los programas de 32 bits.
+        /// It is only for 32-bit programs.
         #[unsafe(no_mangle)]
         pub extern "system" fn $name() -> Bool {
             const INVALID_FUNCTION: u32 = 1;
@@ -284,7 +284,7 @@ pub extern "system" fn Wow64EnableWow64FsRedirection(_enable: u8) -> u8 {
 
 // --- Tiempo ---
 
-/// El equipo no se suspende: es el tiempo que lleva encendido.
+/// The machine does not suspend: it is the time it has been on.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QueryUnbiasedInterruptTime(target: *mut u64) -> Bool {
     if target.is_null() {
@@ -305,7 +305,7 @@ macro_rules! uptimes {
 
 uptimes! { QueryUnbiasedInterruptTimePrecise QueryInterruptTime QueryInterruptTimePrecise }
 
-/// La hora va sola: se adelanta lo mismo que dura cada tic, 15,625 ms.
+/// The time runs on its own: it advances by exactly the length of each tick, 15.625 ms.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemTimeAdjustment(
     adjustment: *mut u32,
@@ -317,14 +317,14 @@ pub unsafe extern "system" fn GetSystemTimeAdjustment(
     TRUE
 }
 
-/// Salen del tiempo que ha corrido, que es lo que mide el núcleo.
+/// They come from the time elapsed, which is what the kernel measures.
 fn cycles(times: impl FnOnce(&mut [i64; 4]) -> Bool, target: *mut u64) -> Bool {
     let mut found = [0; 4];
     if times(&mut found) == FALSE {
         return FALSE;
     }
     let units = (found[2] + found[3]) as u64;
-    // SAFETY: lo da el programa para eso.
+    // SAFETY: the program provides it for that.
     unsafe { *target = units * processor_speed() as u64 / 10 };
     TRUE
 }
@@ -349,7 +349,7 @@ pub unsafe extern "system" fn QueryThreadCycleTime(thread: u64, target: *mut u64
     )
 }
 
-/// Lo que ha descansado cada procesador. Sin búfer, solo dice cuánto ocupa.
+/// How long each processor has been idle. Without a buffer, it only says how much it takes up.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QueryIdleProcessorCycleTime(
     size: *mut u32,
@@ -372,12 +372,13 @@ pub unsafe extern "system" fn QueryIdleProcessorCycleTime(
     TRUE
 }
 
-// --- Lo que se recuerda del proceso ---
+// --- What is remembered about the process ---
 
-/// En qué orden acaba al apagar el equipo, y con qué opciones. Es el que trae Windows.
+/// In what order it ends when the machine shuts down, and with which options. It is the Windows
+/// default.
 static SHUTDOWN: [AtomicU32; 2] = [AtomicU32::new(0x280), AtomicU32::new(0)];
 
-/// Se apunta, pero al apagar acaban todos a la vez.
+/// It is recorded, but on shutdown they all end at once.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessShutdownParameters(level: u32, flags: u32) -> Bool {
     const HIGHEST: u32 = 0x4FF;
@@ -403,7 +404,7 @@ pub unsafe extern "system" fn GetProcessShutdownParameters(
 
 macro_rules! no_boost {
     ($($name:ident)*) => { $(
-        /// Nunca se les sube la prioridad al despertar.
+        /// Their priority is never raised on waking.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(_of: u64, disabled: *mut Bool) -> Bool {
             unsafe { *disabled = TRUE };
@@ -444,7 +445,7 @@ pub extern "system" fn SetProcessWorkingSetSize(
     TRUE
 }
 
-/// En 64 bits siempre está puesta la protección que no deja ejecutar los datos.
+/// On 64 bits, the protection that prevents data from being executed is always on.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessDEPPolicy(_flags: u32) -> Bool {
     fail(error::NOT_SUPPORTED)
@@ -455,20 +456,20 @@ pub extern "system" fn SetProcessMitigationPolicy(_kind: u32, _policy: u64, _siz
     fail(error::NOT_SUPPORTED)
 }
 
-/// Para qué versión de Windows es el programa.
+/// Which version of Windows the program is for.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetProcessVersion(_id: u32) -> u32 {
     const SIX_ZERO: u32 = 0x6_0000;
     SIX_ZERO
 }
 
-/// Ya no limita nada, pero hay que contestar lo que se pide.
+/// It no longer limits anything, but what is asked has to be answered.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetHandleCount(count: u32) -> u32 {
     count
 }
 
-// --- Avisos de errores a Microsoft, que no hay ---
+// --- Error reports to Microsoft, which do not exist ---
 
 macro_rules! reports {
     ($($name:ident)*) => { $(
@@ -504,7 +505,7 @@ pub unsafe extern "system" fn ApplicationRecoveryInProgress(cancelled: *mut Bool
 
 // --- Montones ---
 
-/// Solo hay uno, y ya se protege él mismo: no hace falta pararlo para nada.
+/// There is only one, and it already protects itself: there is no need to stop it for anything.
 #[unsafe(no_mangle)]
 pub extern "system" fn HeapLock(_heap: u64) -> Bool {
     TRUE
@@ -523,7 +524,7 @@ pub unsafe extern "system" fn GetProcessHeaps(room: u32, target: *mut u64) -> u3
     1
 }
 
-/// El identificador es la dirección.
+/// The handle is the address.
 #[unsafe(no_mangle)]
 pub extern "system" fn GlobalHandle(block: *const u8) -> *const u8 {
     block
@@ -534,7 +535,7 @@ pub extern "system" fn LocalHandle(block: *const u8) -> *const u8 {
     block
 }
 
-/// Sin bloquear y sin descartar.
+/// Not locked and not discarded.
 #[unsafe(no_mangle)]
 pub extern "system" fn GlobalFlags(_block: *const u8) -> u32 {
     0
@@ -545,7 +546,7 @@ pub extern "system" fn LocalFlags(_block: *const u8) -> u32 {
     0
 }
 
-/// Se cuentan en el momento.
+/// They are counted on the spot.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QueryDepthSList(list: *mut ListHeader) -> u16 {
     unsafe {
@@ -561,7 +562,7 @@ pub unsafe extern "system" fn QueryDepthSList(list: *mut ListHeader) -> u16 {
     }
 }
 
-/// Páginas físicas que reparte el propio programa: no se dejan.
+/// Physical pages handed out by the program itself: not allowed.
 macro_rules! no_physical_pages {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -574,7 +575,7 @@ macro_rules! no_physical_pages {
 
 no_physical_pages! { AllocateUserPhysicalPages FreeUserPhysicalPages MapUserPhysicalPages }
 
-/// Como `memmove`.
+/// Like `memmove`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlMoveMemory(target: *mut u8, source: *const u8, size: usize) {
     unsafe { target.copy_from(source, size) };

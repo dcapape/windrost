@@ -1,8 +1,8 @@
-//! Lo que se usa de las demás DLL, y las constantes de Windows.
+//! What is used from the other DLLs, and the Windows constants.
 
 pub use comun::window::{Message, Rect};
 
-/// Función de una ventana.
+/// Function of a window.
 pub type Procedure = unsafe extern "system" fn(u64, u32, u64, u64) -> u64;
 
 #[repr(C)]
@@ -115,7 +115,7 @@ pub struct LogFont {
     pub name: [u16; 32],
 }
 
-/// Principio de `TEXTMETRICW`.
+/// Beginning of `TEXTMETRICW`.
 #[repr(C)]
 #[derive(Default)]
 pub struct TextMetrics {
@@ -378,7 +378,7 @@ pub mod ws {
     pub const EX_NO_ACTIVATE: u32 = 0x0800_0000;
 }
 
-/// Opciones de `SetWindowPos`.
+/// Options of `SetWindowPos`.
 pub mod swp {
     pub const NO_SIZE: u32 = 1;
     pub const NO_MOVE: u32 = 2;
@@ -435,7 +435,7 @@ pub mod wm {
     pub const CAPTURE_CHANGED: u32 = 0x0215;
     pub const MOUSE_LEAVE: u32 = 0x02A3;
     pub const PRINT_CLIENT: u32 = 0x0318;
-    /// Los que comparten todos los controles comunes.
+    /// Those shared by all the common controls.
     pub const SET_BACK_COLOR: u32 = 0x2001;
     pub const SET_UNICODE: u32 = 0x2005;
     pub const GET_UNICODE: u32 = 0x2006;

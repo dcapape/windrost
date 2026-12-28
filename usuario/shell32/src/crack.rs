@@ -1,4 +1,4 @@
-//! `InternetCrackUrl`, de `wininet.dll`: separa las partes de una dirección.
+//! `InternetCrackUrl`, from `wininet.dll`: separates the parts of an address.
 
 use crate::text::{put, units};
 use alloc::string::String;
@@ -15,8 +15,8 @@ const INSUFFICIENT_BUFFER: u32 = 122;
 const INVALID_URL: u32 = 12005;
 const UNRECOGNIZED_SCHEME: u32 = 12006;
 
-/// Un texto que se pide: dónde copiarlo o, sin sitio, dónde está dentro de la dirección.
-/// Si la longitud también es cero, no interesa. En el hueco de detrás va otro dato.
+/// A requested text: where to copy it or, without a buffer, where it is inside the address. If the
+/// length is also zero, it is of no interest. The gap after it holds another piece of data.
 #[repr(C)]
 struct Field<T> {
     text: *mut u16,
@@ -28,9 +28,9 @@ struct Field<T> {
 #[repr(C)]
 pub struct Components {
     size: u32,
-    /// Con su número.
+    /// With its number.
     scheme: Field<i32>,
-    /// Con el puerto.
+    /// With the port.
     host: Field<u16>,
     user: Field<()>,
     password: Field<()>,
@@ -47,14 +47,14 @@ struct Scheme {
     shape: Shape,
 }
 
-/// Lo que va detrás de los dos puntos.
+/// What goes after the colon.
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
     /// `//servidor/ruta`
     Server,
     /// `//ruta`
     File,
-    /// `usuario@servidor`, sin barras.
+    /// `usuario@servidor`, without slashes.
     Address,
     /// Cualquier cosa.
     Text,
@@ -84,7 +84,7 @@ const SCHEMES: [Scheme; 11] = [
 ];
 const UNKNOWN: i32 = -1;
 
-/// Las partes, que son trozos de la dirección. Las que pueden faltar son opcionales.
+/// The parts, which are slices of the address. The ones that may be missing are optional.
 struct Parts<'a> {
     scheme: &'a [u16],
     kind: i32,
@@ -137,7 +137,7 @@ fn split(url: &[u16]) -> Result<Parts<'_>, u32> {
                 None => parts.user = Some(who),
             }
         }
-        // Las direcciones de la versión 6 llevan dos puntos entre corchetes.
+        // Version 6 addresses have colons between brackets.
         let closed = find(place, b"]").unwrap_or(0);
         if let Some(at) = find(&place[closed..], b":").map(|at| at + closed) {
             let digits = place[at + 1..].iter();
@@ -169,7 +169,7 @@ impl<T> Field<T> {
         self.text.is_null() && self.length != 0
     }
 
-    /// Con `decoded`, deshace los `%XX`; solo si se copia.
+    /// With `decoded`, undoes the `%XX`; only if it is copied.
     unsafe fn set(&mut self, part: Option<&[u16]>, decoded: bool) -> Result<(), u32> {
         if self.text.is_null() {
             if self.length != 0 {
@@ -185,13 +185,13 @@ impl<T> Field<T> {
             return Err(INSUFFICIENT_BUFFER);
         }
         self.length = part.len() as u32;
-        // SAFETY: cabe con su nulo.
+        // SAFETY: it fits with its null.
         unsafe { put(self.text, part) };
         Ok(())
     }
 }
 
-/// Con longitud cero, la dirección llega hasta su nulo.
+/// With length zero, the address goes up to its null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetCrackUrlW(
     url: *const u16,
@@ -202,11 +202,11 @@ pub unsafe extern "system" fn InternetCrackUrlW(
     const DECODE: u32 = 0x1000_0000;
     const ESCAPE: u32 = 0x8000_0000;
     if url.is_null() || target.is_null() {
-        // SAFETY: solo cambia el error del hilo.
+        // SAFETY: it only changes the thread's error.
         unsafe { SetLastError(INVALID_PARAMETER) };
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (url, target) = unsafe {
         let all = match length {
             0 => units(url),
@@ -220,13 +220,13 @@ pub unsafe extern "system" fn InternetCrackUrlW(
     let result = (|| {
         let decoded = flags & (DECODE | ESCAPE) != 0;
         let changing = [&target.user, &target.password, &target.path, &target.extra];
-        // Lo que se señala no se puede cambiar.
+        // What is pointed to cannot be changed.
         if decoded && changing.into_iter().any(Field::asks_place) {
             return Err(INVALID_PARAMETER);
         }
         let parts = split(url)?;
         (target.scheme.other, target.host.other) = (parts.kind, parts.port);
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             target.scheme.set(Some(parts.scheme), false)?;
             target.host.set(parts.host, false)?;
@@ -237,19 +237,19 @@ pub unsafe extern "system" fn InternetCrackUrlW(
         }
     })();
     if let Err(error) = result {
-        // SAFETY: solo cambia el error del hilo.
+        // SAFETY: it only changes the thread's error.
         unsafe { SetLastError(error) };
     }
     result.is_ok() as i32
 }
 
-/// Una dirección de HTTP con sus partes, para pedirla.
+/// An HTTP address with its parts, to request it.
 pub struct Place {
     pub secure: bool,
     pub host: String,
     pub port: u16,
     pub user: Option<(String, String)>,
-    /// Con lo que vaya detrás del `?`, y sin lo de detrás del `#`.
+    /// With whatever goes after the `?`, and without what goes after the `#`.
     pub path: String,
 }
 
@@ -281,9 +281,9 @@ impl Place {
 }
 
 impl<T> Field<T> {
-    /// Con longitud cero, el texto llega hasta su nulo.
+    /// With length zero, the text goes up to its null.
     unsafe fn given(&self) -> Option<&[u16]> {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             match self.length {
                 _ if self.text.is_null() => None,
@@ -295,9 +295,9 @@ impl<T> Field<T> {
 }
 
 impl Components {
-    /// La dirección entera. Nada si le falta el esquema.
+    /// The whole address. Nothing if it lacks the scheme.
     pub unsafe fn join(&self) -> Option<Vec<u16>> {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             let known = SCHEMES.iter().find(|known| known.kind == self.scheme.other);
             let mut url = match self.scheme.given() {
@@ -328,7 +328,7 @@ impl Components {
     }
 }
 
-/// La misma estructura, con los textos de un byte.
+/// The same structure, with one-byte texts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetCrackUrlA(
     url: *const u8,
@@ -337,11 +337,11 @@ pub unsafe extern "system" fn InternetCrackUrlA(
     target: *mut Components,
 ) -> i32 {
     if url.is_null() || target.is_null() {
-        // SAFETY: solo cambia el error del hilo.
+        // SAFETY: it only changes the thread's error.
         unsafe { SetLastError(INVALID_PARAMETER) };
         return 0;
     }
-    /// Lo que se pide de una parte, y dónde está en la dirección.
+    /// What is requested of a part, and where it is in the address.
     unsafe fn give<T>(
         field: &mut Field<T>,
         part: Option<&[u16]>,
@@ -384,7 +384,7 @@ pub unsafe extern "system" fn InternetCrackUrlA(
     const DECODE: u32 = 0x1000_0000;
     const ESCAPE: u32 = 0x8000_0000;
     let decoded = flags & (DECODE | ESCAPE) != 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let result = unsafe {
         let bytes = match length {
             0 => core::ffi::CStr::from_ptr(url.cast()).to_bytes(),
@@ -406,7 +406,7 @@ pub unsafe extern "system" fn InternetCrackUrlA(
         })
     };
     if let Err(error) = result {
-        // SAFETY: solo cambia el error del hilo.
+        // SAFETY: it only changes the thread's error.
         unsafe { SetLastError(error) };
     }
     result.is_ok() as i32

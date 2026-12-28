@@ -1,6 +1,6 @@
-//! Un canal cifrado con TLS del lado del programa que llama. El protocolo es de `rustls`;
-//! aquí solo se le van dando los datos que el programa recibe y se le devuelven los que
-//! tiene que mandar.
+//! A channel encrypted with TLS on the side of the calling program. The protocol belongs to
+//! `rustls`; here it is only given the data the program receives, and the data it has to send is
+//! returned.
 
 use crate::trust;
 use alloc::string::{String, ToString};
@@ -19,13 +19,13 @@ use rustls::{
     SupportedProtocolVersion, version,
 };
 
-/// Las claves salen siempre del generador de la CPU: si no lo tiene, no hay TLS.
+/// Keys always come from the CPU generator: if it has none, there is no TLS.
 #[unsafe(no_mangle)]
 unsafe extern "Rust" fn __getrandom_v03_custom(
     target: *mut u8,
     size: usize,
 ) -> core::result::Result<(), getrandom::Error> {
-    // SAFETY: `getrandom` pasa un bloque válido.
+    // SAFETY: `getrandom` passes a valid block.
     let target = unsafe {
         target.write_bytes(0, size);
         core::slice::from_raw_parts_mut(target, size)
@@ -46,27 +46,27 @@ impl TimeProvider for Clock {
         unsafe extern "system" {
             fn GetSystemTimeAsFileTime(time: *mut u64);
         }
-        /// De 1601 a 1970.
+        /// From 1601 to 1970.
         const EPOCH: u64 = 11_644_473_600;
         let mut now = 0;
-        // SAFETY: escribe un número.
+        // SAFETY: it writes a number.
         unsafe { GetSystemTimeAsFileTime(&mut now) };
         let now = Duration::from_secs((now / 10_000_000).saturating_sub(EPOCH));
         Some(UnixTime::since_unix_epoch(now))
     }
 }
 
-/// Lo que un programa pide para todas sus conexiones.
+/// What a program asks for all its connections.
 #[derive(Clone)]
 pub struct Options {
     pub tls12: bool,
     pub tls13: bool,
-    /// Si no, lo mira el programa.
+    /// Otherwise, the program checks it.
     pub checks_certificate: bool,
     pub ignored: u32,
 }
 
-/// Mira el certificado, si toca, y apunta qué le pasa.
+/// Checks the certificate, if due, and records what is wrong with it.
 #[derive(Debug)]
 struct Verifier {
     provider: Arc<CryptoProvider>,
@@ -125,37 +125,37 @@ impl ServerCertVerifier for Verifier {
     }
 }
 
-/// Lo que el servidor ha elegido.
+/// What the server has chosen.
 pub struct Chosen {
     pub is_tls13: bool,
-    /// El número del cifrado.
+    /// The number of the cipher.
     pub suite: u16,
     pub name: String,
     pub protocol: Option<Vec<u8>>,
 }
 
-/// Cómo ha quedado tras dar un paso.
+/// How it is after taking a step.
 #[derive(Clone, Copy, PartialEq)]
 pub enum State {
-    /// Falta algo del servidor para acabar de presentarse.
+    /// Something from the server is missing to finish the handshake.
     Waiting,
     Ready,
-    /// El servidor se ha despedido.
+    /// The server has said goodbye.
     Closed,
 }
 
 pub struct Channel {
     connection: UnbufferedClientConnection,
     incoming: Vec<u8>,
-    /// Para mandar al servidor.
+    /// To send to the server.
     pub outgoing: Vec<u8>,
-    /// Recibido y ya descifrado.
+    /// Received and already decrypted.
     pub plain: Vec<u8>,
     problem: Arc<AtomicU32>,
     pub state: State,
 }
 
-/// Repite una escritura con más sitio si no cabía.
+/// Repeats a write with more room if it did not fit.
 fn encode<E>(
     buffer: &mut Vec<u8>,
     mut action: impl FnMut(&mut [u8]) -> Result<usize, E>,
@@ -188,7 +188,7 @@ fn missing(error: &EncryptError) -> Option<usize> {
 }
 
 impl Channel {
-    /// `protocols` son los que se ofrecen para hablar por encima, como `h2`.
+    /// `protocols` are the ones offered to talk on top, such as `h2`.
     pub fn new(options: &Options, name: &str, protocols: Vec<Vec<u8>>) -> Result<Self, Error> {
         const IGNORE_NAME: u32 = 0x1000;
         let provider = Arc::new(rustls_rustcrypto::provider());
@@ -196,7 +196,7 @@ impl Channel {
         let verifier = Verifier {
             provider: provider.clone(),
             checks: options.checks_certificate,
-            // Sin nombre no hay con qué compararlo.
+            // Without a name there is nothing to compare it with.
             ignored: options.ignored | if name.is_empty() { IGNORE_NAME } else { 0 },
             name: name.into(),
             problem: problem.clone(),
@@ -214,7 +214,7 @@ impl Channel {
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth();
         config.alpn_protocols = protocols;
-        // Sin nombre no se le puede decir al servidor por cuál se pregunta.
+        // Without a name the server cannot be told which one is being asked for.
         config.enable_sni = !name.is_empty();
         let name = if name.is_empty() { "localhost" } else { name };
         let name = name.strip_suffix('.').unwrap_or(name).to_string();
@@ -229,12 +229,12 @@ impl Channel {
         })
     }
 
-    /// Qué le pasa al certificado del servidor, si es eso lo que ha fallado.
+    /// What is wrong with the server's certificate, if that is what failed.
     pub fn problem(&self) -> u32 {
         self.problem.load(Relaxed)
     }
 
-    /// Procesa lo recibido hasta que haga falta más.
+    /// Processes what was received until more is needed.
     pub fn advance(&mut self, input: &[u8]) -> Result<State, Error> {
         self.incoming.extend_from_slice(input);
         let mut used = 0;
@@ -288,7 +288,7 @@ impl Channel {
         Ok(self.state)
     }
 
-    /// Cifra unos datos detrás de lo que quede por mandar.
+    /// Encrypts some data after whatever is left to send.
     pub fn encrypt(&mut self, data: &[u8]) -> Result<(), Error> {
         let mut out = core::mem::take(&mut self.outgoing);
         let status = self.connection.process_tls_records(&mut []);
@@ -303,19 +303,19 @@ impl Channel {
         result
     }
 
-    /// Escribe la despedida.
+    /// Writes the goodbye.
     pub fn close(&mut self) {
         let mut out = core::mem::take(&mut self.outgoing);
         if let Ok(ConnectionState::WriteTraffic(mut traffic)) =
             self.connection.process_tls_records(&mut []).state
         {
-            // Si no se puede, se cierra sin ella.
+            // If it cannot be done, it is closed without it.
             _ = encode(&mut out, |to| traffic.queue_close_notify(to), missing);
         }
         self.outgoing = out;
     }
 
-    /// Los certificados que ha enseñado el servidor, el suyo primero.
+    /// The certificates the server has shown, its own first.
     pub fn certificates(&self) -> Vec<Vec<u8>> {
         let chain = self.connection.peer_certificates().unwrap_or_default();
         chain.iter().map(|der| der.to_vec()).collect()

@@ -219,13 +219,13 @@ const WATCHING: &str = "watching";
 /// What is compared with Windows, of the functions that complete several DLLs. Kept apart from
 /// `COMPARED` so it can be tried on its own.
 const COMPLETED: &str = "completed";
-const COMPLETED_LINE: &str = "completas.exe comparar <servidor>";
+const COMPLETED_LINE: &str = "completas.exe compare <server>";
 /// The registry test. It only runs in mi-os, and is compared with `REGISTRY_OUTPUT`.
 const REGISTRY: &str = "registry";
 /// What Windows used to answer. It is no longer asked: testing the real registry can
 /// break it, and one of those tests coincided with a blue screen.
 const REGISTRY_OUTPUT: &str = include_str!("registro.txt");
-/// The `oleaut32.dll` one. Compared with what Windows answered to `tipos.exe todo`, with the
+/// The `oleaut32.dll` one. Compared with what Windows answered to `tipos.exe all`, with the
 /// numbers in US English.
 const TYPES: &str = "types";
 const TYPES_OUTPUT: &str = include_str!("tipos.txt");
@@ -263,13 +263,13 @@ const COMPARED: [&str; 38] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
-    "pruebas.exe archivos",
+    "pruebas.exe files",
     "pruebas.exe api",
-    "pruebas.exe acceso",
+    "pruebas.exe access",
     "pruebas.exe division",
-    "pruebas.exe pila",
-    "pruebas.exe interrupcion",
-    "pruebas.exe instruccion",
+    "pruebas.exe stack",
+    "pruebas.exe breakpoint",
+    "pruebas.exe instruction",
     "excepciones.exe",
     "com.exe",
     "hilos.exe",
@@ -278,22 +278,22 @@ const COMPARED: [&str; 38] = [
     "procesos.exe",
     "monitor.exe",
     "dibujo.exe",
-    "ventanas.exe comparar",
-    "controles.exe comparar",
-    "comunes.exe comparar",
-    "enriquecido.exe comparar",
-    "cuadros.exe comparar",
-    "letras.exe medir",
+    "ventanas.exe compare",
+    "controles.exe compare",
+    "comunes.exe compare",
+    "enriquecido.exe compare",
+    "cuadros.exe compare",
+    "letras.exe measure",
     "puertos.exe",
-    "sockets.exe <servidor>",
+    "sockets.exe <server>",
     "certificados.exe",
-    "extras.exe comparar",
+    "extras.exe compare",
     "explorador.exe",
     "permisos.exe",
     "nombres.exe",
     "interprete.exe",
     "lotes.exe",
-    "sueltas.exe comparar",
+    "sueltas.exe compare",
     "zona.exe",
     "tuberias.exe",
     "tuberias_asincronas.exe",
@@ -314,7 +314,7 @@ const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone
 "#;
 /// In a command line, the address of a `LocalServer`, which is not the same from mi-os
 /// as from here.
-const SERVER: &str = "<servidor>";
+const SERVER: &str = "<server>";
 /// With which VirtualBox reaches this Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
 
@@ -804,7 +804,7 @@ fn execute(program: &str, arguments: &[&str]) -> Result<String> {
     if program.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
         return Err("spaces in the name and «;» are not supported yet".into());
     }
-    let line = format!("ejecutar={program} {}", arguments.join(" "));
+    let line = format!("run={program} {}", arguments.join(" "));
     Ok(line.trim_end().into())
 }
 
@@ -994,7 +994,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\registro.exe;C:\Pruebas\registro.exe tandas",
+        command_line: r"run=C:\Pruebas\registro.exe;C:\Pruebas\registro.exe rounds",
         disk: true,
         network: false,
         keys: &[],
@@ -1004,7 +1004,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: TYPES,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\tipos.exe todo",
+        command_line: r"run=C:\Pruebas\tipos.exe all",
         disk: true,
         network: false,
         keys: &[],
@@ -1018,7 +1018,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: JOBS,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\trabajos.exe",
+        command_line: r"run=C:\Pruebas\trabajos.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -1028,7 +1028,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: MODEL,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\enriquecido.exe comparar modelo;C:\Pruebas\enriquecido.exe comparar modelo2;C:\Pruebas\enriquecido.exe comparar servicios",
+        command_line: r"run=C:\Pruebas\enriquecido.exe compare modelo;C:\Pruebas\enriquecido.exe compare modelo2;C:\Pruebas\enriquecido.exe compare servicios",
         disk: true,
         network: false,
         keys: &[],
@@ -1037,7 +1037,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "reg",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Windows\System32\reg.exe add HKCU\Software\prueba\uno /v n /t REG_DWORD /d 42;C:\Windows\System32\reg.exe add HKCU\Software\prueba /v v /t REG_MULTI_SZ /d a\0b;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /z;C:\Windows\System32\reg.exe export HKCU\Software\prueba C:\Pruebas\p.reg;C:\Windows\System32\reg.exe delete HKCU\Software\prueba /f;C:\Windows\System32\reg.exe query HKCU\Software\prueba;C:\Windows\System32\reg.exe import C:\Pruebas\p.reg;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /f 42;C:\Windows\System32\reg.exe copy HKCU\Software\prueba HKCU\Software\otra;C:\Windows\System32\reg.exe compare HKCU\Software\prueba HKCU\Software\otra /s",
+        command_line: r"run=C:\Windows\System32\reg.exe add HKCU\Software\prueba\uno /v n /t REG_DWORD /d 42;C:\Windows\System32\reg.exe add HKCU\Software\prueba /v v /t REG_MULTI_SZ /d a\0b;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /z;C:\Windows\System32\reg.exe export HKCU\Software\prueba C:\Pruebas\p.reg;C:\Windows\System32\reg.exe delete HKCU\Software\prueba /f;C:\Windows\System32\reg.exe query HKCU\Software\prueba;C:\Windows\System32\reg.exe import C:\Pruebas\p.reg;C:\Windows\System32\reg.exe query HKCU\Software\prueba /s /f 42;C:\Windows\System32\reg.exe copy HKCU\Software\prueba HKCU\Software\otra;C:\Windows\System32\reg.exe compare HKCU\Software\prueba HKCU\Software\otra /s",
         disk: true,
         network: false,
         keys: &[],
@@ -1055,7 +1055,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "regedit",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\registro.exe regedit",
+        command_line: r"run=C:\Pruebas\registro.exe regedit",
         disk: true,
         network: false,
         keys: &[
@@ -1080,7 +1080,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "packages",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\paquetes.exe",
+        command_line: r"run=C:\Pruebas\paquetes.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -1121,7 +1121,7 @@ const SCENARIOS: [Scenario; 63] = [
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
         // `env` looks the others up in the `PATH`, and `where` says where they are.
-        command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
+        command_line: r"run=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe list coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe list notepad0;C:\Windows\System32\gestor.exe list taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe list pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe list rustyard;C:\Windows\Unix\rustyard.exe --version",
         disk: true,
         network: false,
         keys: &[],
@@ -1150,7 +1150,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "common",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\comunes.exe",
+        command_line: r"run=C:\Pruebas\comunes.exe",
         disk: true,
         network: false,
         keys: &[
@@ -1182,7 +1182,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "rich",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\enriquecido.exe",
+        command_line: r"run=C:\Pruebas\enriquecido.exe",
         disk: true,
         network: false,
         keys: &[
@@ -1221,7 +1221,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "common-bars",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\comunes.exe",
+        command_line: r"run=C:\Pruebas\comunes.exe",
         disk: true,
         network: false,
         keys: &[
@@ -1241,7 +1241,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "common-others",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\comunes.exe otros",
+        command_line: r"run=C:\Pruebas\comunes.exe others",
         disk: true,
         network: false,
         keys: &[
@@ -1282,11 +1282,11 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "parts",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\piezas.exe;C:\Pruebas\piezas.exe tareas;C:\Pruebas\piezas.exe formas;C:\Pruebas\piezas.exe cuadros;C:\Pruebas\piezas.exe sistema;C:\Pruebas\piezas.exe consola",
+        command_line: r"run=C:\Pruebas\piezas.exe;C:\Pruebas\piezas.exe tasks;C:\Pruebas\piezas.exe shapes;C:\Pruebas\piezas.exe dialogs;C:\Pruebas\piezas.exe system;C:\Pruebas\piezas.exe console",
         disk: true,
         network: false,
         keys: &[
-            // Put «Paste» before «Copy» and remove «Save».
+            // Put "Paste" before "Copy" and remove "Save".
             (
                 "ventana lista",
                 "<foto piezas-ventana><ir 400,85><doble><foto piezas-elegir><ir 140,238><clic><ir 470,238><clic><ir 363,303><clic><ir 470,310><clic><ir 363,335><clic><foto piezas-elegidos><ir 688,214><clic>",
@@ -1329,7 +1329,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "dialogs",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\cuadros.exe guardar;C:\Pruebas\cuadros.exe abrir",
+        command_line: r"run=C:\Pruebas\cuadros.exe save;C:\Pruebas\cuadros.exe open",
         disk: true,
         network: false,
         keys: &[
@@ -1351,7 +1351,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "dialogs-new",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\cuadros.exe nuevo guardar;C:\Pruebas\cuadros.exe nuevo abrir;C:\Pruebas\cuadros.exe nuevo carpeta;C:\Pruebas\cuadros.exe nuevo cambios",
+        command_line: r"run=C:\Pruebas\cuadros.exe new save;C:\Pruebas\cuadros.exe new open;C:\Pruebas\cuadros.exe new folder;C:\Pruebas\cuadros.exe new changes",
         disk: true,
         network: false,
         keys: &[
@@ -1388,7 +1388,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "dialogs-others",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar;C:\Pruebas\cuadros.exe tareas",
+        command_line: r"run=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe font;C:\Pruebas\cuadros.exe find;C:\Pruebas\cuadros.exe replace;C:\Pruebas\cuadros.exe tasks",
         disk: true,
         network: false,
         keys: &[
@@ -1402,7 +1402,7 @@ const SCENARIOS: [Scenario; 63] = [
                 "cuadro de reemplazar",
                 "casa<tab>nido<foto cuadros-reemplazar><intro><esc>",
             ),
-            // The first time «Save» is pressed, the program will not let it close.
+            // The first time "Save" is pressed, the program will not let it close.
             (
                 "cuadro de tareas",
                 "<foto cuadros-tareas><alt+o><alt+v><alt+g><foto cuadros-tareas-elegido><alt+g>",
@@ -1426,7 +1426,7 @@ const SCENARIOS: [Scenario; 63] = [
         keys: &[],
         expected: &[
             "¡Hola, mundo, desde kernel32.dll!",
-            "cargo xtask gestor instalar brush",
+            "cargo xtask gestor install brush",
             PROGRAMS_DONE,
         ],
     },
@@ -1600,7 +1600,7 @@ const SCENARIOS: [Scenario; 63] = [
             "abierto: 3",
             "respuesta: true",
             "se ha cerrado sin leer ninguna tecla: no se vuelve a abrir",
-            "cargo xtask gestor instalar brush",
+            "cargo xtask gestor install brush",
         ],
     },
     Scenario {
@@ -1615,7 +1615,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "extras",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\extras.exe",
+        command_line: r"run=C:\Pruebas\extras.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -1649,7 +1649,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "loose",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\sueltas.exe",
+        command_line: r"run=C:\Pruebas\sueltas.exe",
         disk: true,
         network: true,
         keys: &[],
@@ -1674,7 +1674,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: COMPLETED,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\completas.exe comparar <servidor> <nul;C:\Pruebas\completas.exe propias",
+        command_line: r"run=C:\Pruebas\completas.exe compare <server> <nul;C:\Pruebas\completas.exe own",
         disk: true,
         network: true,
         keys: &[],
@@ -1684,7 +1684,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: WATCHING,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\vigilancia.exe <servidor>",
+        command_line: r"run=C:\Pruebas\vigilancia.exe <server>",
         disk: true,
         network: true,
         keys: &[],
@@ -1710,7 +1710,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "keyboard",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\teclado.exe",
+        command_line: r"run=C:\Pruebas\teclado.exe",
         disk: true,
         network: false,
         keys: &[
@@ -1745,7 +1745,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: DIRECTWRITE,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\directwrite.exe medir C:\Windows\Fonts;C:\Pruebas\directwrite.exe;C:\Pruebas\directwrite.exe colocar C:\Windows\Fonts;C:\Pruebas\directwrite.exe analizar C:\Windows\Fonts",
+        command_line: r"run=C:\Pruebas\directwrite.exe measure C:\Windows\Fonts;C:\Pruebas\directwrite.exe;C:\Pruebas\directwrite.exe layout C:\Windows\Fonts;C:\Pruebas\directwrite.exe analyze C:\Windows\Fonts",
         disk: true,
         network: false,
         keys: &[],
@@ -1762,7 +1762,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "gdiplus",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\gdiplus.exe",
+        command_line: r"run=C:\Pruebas\gdiplus.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -1798,7 +1798,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: LETTERS,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\directwrite.exe vertical C:\Windows\Fonts;C:\Pruebas\directwrite.exe colores C:\Windows\Fonts;C:\Pruebas\directwrite.exe woff2 C:\Windows\Fonts;C:\Pruebas\directwrite.exe conjuntos C:\Windows\Fonts;C:\Pruebas\directwrite.exe remotas C:\Windows\Fonts",
+        command_line: r"run=C:\Pruebas\directwrite.exe vertical C:\Windows\Fonts;C:\Pruebas\directwrite.exe colors C:\Windows\Fonts;C:\Pruebas\directwrite.exe woff2 C:\Windows\Fonts;C:\Pruebas\directwrite.exe sets C:\Windows\Fonts;C:\Pruebas\directwrite.exe remote C:\Windows\Fonts",
         disk: true,
         network: false,
         keys: &[],
@@ -1811,7 +1811,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "modern",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\moderno.exe",
+        command_line: r"run=C:\Pruebas\moderno.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -1846,7 +1846,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "operations",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\operaciones.exe",
+        command_line: r"run=C:\Pruebas\operaciones.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -1859,7 +1859,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "letters",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\letras.exe",
+        command_line: r"run=C:\Pruebas\letras.exe",
         disk: true,
         network: false,
         keys: &[("letras dibujadas", "<foto letras-ventana><alt+f4>")],
@@ -1868,7 +1868,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "windows",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\ventanas.exe",
+        command_line: r"run=C:\Pruebas\ventanas.exe",
         disk: true,
         network: false,
         // The drawing area starts at (58, 101), after the frame, title and menu.
@@ -1925,7 +1925,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "view",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\explorador.exe vista",
+        command_line: r"run=C:\Pruebas\explorador.exe view",
         disk: true,
         network: false,
         keys: &[(
@@ -1958,7 +1958,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: DIRECT2D,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\direct2d.exe cuentas;C:\Pruebas\direct2d.exe pintar;C:\Pruebas\direct2d.exe contextos;C:\Pruebas\direct2d.exe dibujos;C:\Pruebas\direct2d.exe",
+        command_line: r"run=C:\Pruebas\direct2d.exe counts;C:\Pruebas\direct2d.exe paint;C:\Pruebas\direct2d.exe contexts;C:\Pruebas\direct2d.exe drawings;C:\Pruebas\direct2d.exe",
         disk: true,
         network: false,
         keys: &[("dibujado: 0x0", "<foto direct2d-ventana><alt+f4>")],
@@ -1967,7 +1967,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "recycle-bin",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\explorador.exe papelera",
+        command_line: r"run=C:\Pruebas\explorador.exe recycle-bin",
         disk: true,
         network: false,
         keys: &[
@@ -1999,7 +1999,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "drag",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\explorador.exe arrastrar",
+        command_line: r"run=C:\Pruebas\explorador.exe drag",
         disk: true,
         network: false,
         // To the zone that accepts data, to one that does not, and one that is cancelled.
@@ -2039,7 +2039,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "controls",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\controles.exe",
+        command_line: r"run=C:\Pruebas\controles.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2114,7 +2114,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\direct3d.exe comparar <nul;C:\Pruebas\direct3d.exe superficie;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2129,7 +2129,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: VULKAN,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\vulkan.exe comparar <nul;C:\Pruebas\vulkan.exe",
+        command_line: r"run=C:\Pruebas\vulkan.exe compare <nul;C:\Pruebas\vulkan.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2144,7 +2144,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: OPENGL,
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\opengl.exe comparar <nul;C:\Pruebas\opengl.exe",
+        command_line: r"run=C:\Pruebas\opengl.exe compare <nul;C:\Pruebas\opengl.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2159,7 +2159,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: SHUTDOWN[0],
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\apagado.exe",
+        command_line: r"run=C:\Pruebas\apagado.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -2168,7 +2168,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: SHUTDOWN[1],
         firmware: Firmware::Efi,
-        command_line: r"ejecutar=C:\Pruebas\apagado.exe",
+        command_line: r"run=C:\Pruebas\apagado.exe",
         disk: true,
         network: false,
         keys: &[],
@@ -2177,7 +2177,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: SHUTDOWN[2],
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\registro.exe reinicio",
+        command_line: r"run=C:\Pruebas\registro.exe reboot",
         disk: true,
         network: false,
         keys: &[],
@@ -2220,7 +2220,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: SHUTDOWN[3],
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\zona.exe reinicio",
+        command_line: r"run=C:\Pruebas\zona.exe reboot",
         disk: true,
         network: false,
         keys: &[],
@@ -2337,7 +2337,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: POWER_CUTS[1],
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\registro.exe corte",
+        command_line: r"run=C:\Pruebas\registro.exe cut",
         disk: true,
         network: false,
         keys: &[],
@@ -2387,7 +2387,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "network",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet",
+        command_line: r"run=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet",
         disk: true,
         network: true,
         keys: &[],
@@ -2396,7 +2396,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "manager",
         firmware: Firmware::Bios,
-        command_line: r"ejecutar=C:\Windows\System32\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\Windows\System32\gestor.exe novedades;C:\Windows\System32\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
+        command_line: r"run=C:\Windows\System32\gestor.exe run ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\Windows\System32\gestor.exe outdated;C:\Windows\System32\gestor.exe remove ripgrep;C:\Apps\bin\rg.exe",
         disk: true,
         network: true,
         keys: &[],
@@ -2462,7 +2462,7 @@ struct LocalServer {
 impl LocalServer {
     fn start() -> Result<Self> {
         let mut process = Command::new(programs_dir().join("sockets.exe"))
-            .arg("servidor")
+            .arg("server")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -2584,7 +2584,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         compare_saved(folder, REGISTRY, "registro.exe", REGISTRY_OUTPUT)?;
     }
     if scenario.name == TYPES {
-        compare_saved(folder, TYPES, "tipos.exe todo", TYPES_OUTPUT)?;
+        compare_saved(folder, TYPES, "tipos.exe all", TYPES_OUTPUT)?;
     }
     if scenario.name == JOBS {
         compare_saved(folder, JOBS, "trabajos.exe", JOBS_OUTPUT)?;
@@ -2593,27 +2593,27 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         compare_saved(
             folder,
             MODEL,
-            "enriquecido.exe comparar modelo",
+            "enriquecido.exe compare modelo",
             MODEL_OUTPUT,
         )?;
         for (line, saved) in [
-            ("enriquecido.exe comparar modelo2", MODEL_2_OUTPUT),
-            ("enriquecido.exe comparar servicios", SERVICES_OUTPUT),
+            ("enriquecido.exe compare modelo2", MODEL_2_OUTPUT),
+            ("enriquecido.exe compare servicios", SERVICES_OUTPUT),
         ] {
             compare_saved(folder, MODEL, line, saved)?;
         }
     }
     let letters: &[(&str, &str)] = match scenario.name {
         DIRECTWRITE => &[
-            ("colocar", DIRECTWRITE_LAID),
-            ("analizar", DIRECTWRITE_ANALYZED),
+            ("layout", DIRECTWRITE_LAID),
+            ("analyze", DIRECTWRITE_ANALYZED),
         ],
         LETTERS => &[
             ("vertical", DIRECTWRITE_VERTICAL),
-            ("colores", DIRECTWRITE_COLORS),
+            ("colors", DIRECTWRITE_COLORS),
             ("woff2", DIRECTWRITE_WOFF2),
-            ("conjuntos", DIRECTWRITE_SETS),
-            ("remotas", DIRECTWRITE_REMOTE),
+            ("sets", DIRECTWRITE_SETS),
+            ("remote", DIRECTWRITE_REMOTE),
         ],
         _ => &[],
     };
@@ -2627,18 +2627,13 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             .split_once(end)
             .ok_or("Direct2D's saved output is missing its ending")?;
         let shapes = format!("{shapes}{end}");
-        compare_saved(folder, DIRECT2D, "direct2d.exe cuentas", &shapes)?;
-        compare_saved(folder, DIRECT2D, "direct2d.exe pintar", colors)?;
-        compare_saved(
-            folder,
-            DIRECT2D,
-            "direct2d.exe contextos",
-            DIRECT2D_CONTEXTS,
-        )?;
-        compare_saved(folder, DIRECT2D, "direct2d.exe dibujos", DIRECT2D_EFFECTS)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe counts", &shapes)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe paint", colors)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe contexts", DIRECT2D_CONTEXTS)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe drawings", DIRECT2D_EFFECTS)?;
     }
     if scenario.name == DIRECT3D {
-        compare_saved(folder, DIRECT3D, "direct3d.exe superficie", SURFACE_OUTPUT)?;
+        compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
     }
     if scenario.name == COMPLETED {
         let programs = windows_programs(&folder.join(scenario.name))?;
@@ -2662,7 +2657,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         }
         let (built, name) = VULKAN_LIBRARY;
         fs::copy(programs_dir().join(built), programs.join(name))?;
-        let line = format!("{}.exe comparar", scenario.name);
+        let line = format!("{}.exe compare", scenario.name);
         compare_with_windows(scenario, folder, &programs, &[&line], None)?;
     }
     Ok(())
@@ -2672,7 +2667,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
     let lines = COMPARED.map(|line| format!("{TESTS}\\{} <nul", server.fill(line, HOST_FROM_VM)));
-    let command_line = format!("ejecutar={}", lines.join(";"));
+    let command_line = format!("run={}", lines.join(";"));
     let scenario = &Scenario {
         command_line: &command_line,
         ..*scenario

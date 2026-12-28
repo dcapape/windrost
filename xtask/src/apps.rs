@@ -65,7 +65,7 @@ fn parse(list: &str) -> Result<Vec<App>> {
             } else if let Some(order) = arguments.strip_prefix("gestor ") {
                 format!("{MANAGER} {order}")
             } else {
-                format!("{MANAGER} ejecutar {id} {arguments}")
+                format!("{MANAGER} run {id} {arguments}")
             };
             Order {
                 line: line.trim_end().to_owned(),
@@ -253,7 +253,7 @@ fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
     let scenario = Scenario {
         name: &app.id,
         firmware: Firmware::Bios,
-        command_line: &format!("ejecutar={commands};{MANAGER} revisar {}", app.id),
+        command_line: &format!("run={commands};{MANAGER} check {}", app.id),
         disk: true,
         network: true,
         keys: &[],
@@ -367,7 +367,7 @@ mod tests {
         let app = apps.unwrap().remove(0);
         assert_eq!(app.keys, [("lista".to_owned(), "q<intro>".to_owned())]);
         let log = |first: &str, last: &str, code: &str| {
-            let run = format!("{MANAGER} ejecutar uno");
+            let run = format!("{MANAGER} run uno");
             format!(
                 "> {run} -a\n{first}\n[código de salida: 0x0]\n> C:\\b.exe\n\
                  [código de salida: 0xc0000005]\n> {run} -c\n{last}\n[código de salida: {code}]\n"

@@ -1,4 +1,4 @@
-//! Ventanas del proceso: crearlas, colocarlas, preguntar por ellas y destruirlas.
+//! Windows of the process: creating them, placing them, asking about them and destroying them.
 
 use crate::class::{self, Class};
 use crate::dialog::Dialog;
@@ -15,50 +15,50 @@ use comun::user::{Guard, Lock};
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
-/// Lo que `user32` sabe de una ventana y el núcleo no.
+/// What `user32` knows about a window and the kernel does not.
 pub struct Window {
     pub class: Arc<Class>,
     pub procedure: u64,
-    /// Su función espera los textos de las funciones acabadas en `A`.
+    /// Its function expects the texts of the functions ending in `A`.
     pub narrow: bool,
     pub thread: u32,
     pub instance: u64,
-    /// Identificador de las hijas, o menú de las principales.
+    /// Identifier of the child ones, or menu of the top-level ones.
     pub id: u64,
     pub user_data: u64,
     pub extra: Vec<u8>,
     pub font: u64,
     pub icons: [u64; 2],
     pub properties: Vec<(Vec<u16>, u64)>,
-    /// Lo dibujado, con el marco.
+    /// What is drawn, with the frame.
     pub bitmap: u64,
     pub size: (i32, i32),
-    /// Zona de dibujo dentro de la ventana.
+    /// Client area inside the window.
     pub client: Rect,
-    /// Contextos prestados, y si son de la ventana entera.
+    /// Contexts lent out, and whether they are of the whole window.
     pub contexts: Vec<(u64, bool)>,
     pub own_context: u64,
-    /// Sitio cuando no está ni maximizada ni minimizada.
+    /// Place when it is neither maximized nor minimized.
     pub normal: Rect,
     pub was_maximized: bool,
-    /// Se ha pintado como activa.
+    /// It has been painted as active.
     pub active: bool,
     pub system_menu: u64,
     pub layer: Option<(u32, u8, u32)>,
-    /// Lo que se ve de ella si tiene forma, como lo da `GetRegionData`.
+    /// What is seen of it if it has a shape, as given by `GetRegionData`.
     pub region: Option<Vec<u32>>,
-    /// Barras de desplazamiento: horizontal, vertical y la del control `ScrollBar`.
+    /// Scroll bars: horizontal, vertical and that of the `ScrollBar` control.
     pub bars: [Bar; 3],
     pub dialog: Option<Dialog>,
-    /// Control con el borde fino de los cuadros de texto y las listas.
+    /// Control with the thin border of text boxes and lists.
     pub flat: bool,
-    /// El ratón está encima. Solo se mira en los de borde fino.
+    /// The mouse is over it. Only checked in those with a thin border.
     pub hot: bool,
-    /// El programa ha pedido saber cuándo se va el ratón.
+    /// The program has asked to know when the mouse leaves.
     pub tracking: bool,
-    /// Está destruyéndose.
+    /// It is being destroyed.
     pub dying: bool,
-    /// Falta decirle su tamaño y su sitio.
+    /// It still has to be told its size and its place.
     pub unplaced: bool,
 }
 
@@ -68,7 +68,7 @@ pub fn windows() -> Guard<'static, BTreeMap<u64, Window>> {
     WINDOWS.lock()
 }
 
-/// Hace algo con una ventana del proceso. No se puede llamar a su función dentro.
+/// Does something with a window of the process. Its function cannot be called inside.
 pub fn with<T>(window: u64, action: impl FnOnce(&mut Window) -> T) -> Option<T> {
     let mut windows = WINDOWS.lock();
     let found = windows.get_mut(&window).map(action);
@@ -79,7 +79,7 @@ pub fn with<T>(window: u64, action: impl FnOnce(&mut Window) -> T) -> Option<T> 
     found
 }
 
-/// La ventana que contiene a todas.
+/// The window that contains all of them.
 pub const DESKTOP: u64 = 0x1_0000;
 
 pub fn screen() -> Rect {
@@ -87,7 +87,7 @@ pub fn screen() -> Rect {
     Rect::new(0, 0, state.width as i32, state.height as i32)
 }
 
-/// Lo que dejan libre las barras.
+/// What the bars leave free.
 pub fn work_area() -> Rect {
     let mut area = Rect::default();
     match request(operation::WORK_AREA, 0, [address(&mut area), 0, 0, 0]) {
@@ -106,7 +106,7 @@ pub fn root(window: u64) -> u64 {
     window
 }
 
-/// Título o clase que guarda el núcleo.
+/// Title or class kept by the kernel.
 pub fn kernel_text(window: u64, class: bool) -> Option<Vec<u16>> {
     let mut buffer = alloc::vec![0u16; 256];
     loop {
@@ -132,7 +132,7 @@ pub fn set_title(window: u64, title: &[u16]) -> bool {
     request(operation::SET_TITLE, window, asked).is_ok()
 }
 
-/// `CREATESTRUCTW` y `CREATESTRUCTA`.
+/// `CREATESTRUCTW` and `CREATESTRUCTA`.
 #[repr(C)]
 pub struct CreateStruct {
     pub parameter: u64,
@@ -152,14 +152,14 @@ pub struct CreateStruct {
 const USE_DEFAULT: i32 = i32::MIN;
 const MESSAGE_ONLY: u64 = -3i64 as u64;
 
-/// Dónde se pone una ventana que no dice dónde: en escalera.
+/// Where a window that does not say where is placed: cascading.
 fn default_position() -> (i32, i32) {
     static NEXT: AtomicI32 = AtomicI32::new(0);
     let at = 26 * (1 + NEXT.fetch_add(1, Relaxed) % 8);
     (at, at)
 }
 
-/// Bordes de una ventana con esos estilos.
+/// Borders of a window with those styles.
 fn fix_styles(style: u32, ex_style: u32) -> (u32, u32) {
     let (mut style, mut ex_style) = (style, ex_style);
     if style & style::CHILD == 0 {
@@ -195,7 +195,7 @@ pub unsafe extern "system" fn CreateWindowExW(
     let Some(class) = (unsafe { class::find(class) }) else {
         return 0;
     };
-    // Un título que empieza por 0xFFFF es el número de un recurso.
+    // A title that starts with 0xFFFF is the number of a resource.
     let title = match unsafe { units(title) } {
         [0xFFFF, ..] => &[],
         title => title,
@@ -340,7 +340,7 @@ pub unsafe extern "system" fn CreateWindowExW(
         discard(window);
         return 0;
     }
-    // Aquí el sitio va respecto a la pantalla, también en una hija.
+    // Here the place is relative to the screen, also in a child one.
     let origin = info(parent).map_or((0, 0), |parent| (parent.client.left, parent.client.top));
     let client = client_for(window, &frame.offset(origin.0, origin.1), None);
     move_to(window, &frame, &client);
@@ -348,12 +348,12 @@ pub unsafe extern "system" fn CreateWindowExW(
         DestroyWindow(window);
         return 0;
     }
-    // Puede haberse destruido al crearse.
+    // It may have been destroyed while being created.
     if with(window, |_| ()).is_none() {
         return 0;
     }
     if style & (style::CHILD | ws::POPUP) == 0 {
-        // Lo sabrá al mostrarse.
+        // It will know when it is shown.
         with(window, |window| window.unplaced = true);
     } else {
         notice::sized(window, 0);
@@ -417,7 +417,7 @@ pub unsafe extern "system" fn CreateWindowExA(
     }
 }
 
-/// Quita una ventana de todas partes, sin avisarla.
+/// Removes a window from everywhere, without notifying it.
 fn discard(window: u64) {
     let Some(old) = windows().remove(&window) else {
         return;
@@ -450,9 +450,9 @@ fn destroy_tree(window: u64) {
     discard(window);
 }
 
-/// A cuál pasa el teclado cuando la activa se cierra o se oculta: a su dueña o a la siguiente
-/// ventana normal, sea del programa que sea. Las auxiliares, como una barra de tareas, solo si
-/// son del mismo hilo y no queda otra.
+/// Which one the keyboard moves to when the active one is closed or hidden: its owner or the next
+/// normal window, whichever program it belongs to. Auxiliary ones, such as a taskbar, only if they
+/// belong to the same thread and there is no other left.
 fn next_active(window: u64, owner: u64) -> Option<u64> {
     let usable = |other: u64| {
         let info = info(other).filter(|_| other != window)?;
@@ -489,7 +489,7 @@ pub extern "system" fn DestroyWindow(window: u64) -> Bool {
     let Some(description) = info(window) else {
         return FALSE;
     };
-    // Primero, las que le pertenecen.
+    // First, those it owns.
     for other in children(0) {
         if info(other).is_some_and(|other| other.owner == window) {
             DestroyWindow(other);
@@ -505,7 +505,7 @@ pub extern "system" fn DestroyWindow(window: u64) -> Bool {
         match next_active(window, description.owner) {
             Some(next) => {
                 if info(next).is_some_and(|next| next.thread != thread_id()) {
-                    // El aviso del núcleo llegaría cuando ya no existe.
+                    // The kernel notification would arrive when it no longer exists.
                     notice::deactivated(window, next);
                 }
                 notice::activate(next, false);
@@ -525,7 +525,7 @@ pub extern "system" fn DestroyWindow(window: u64) -> Bool {
     TRUE
 }
 
-/// Una ventana de dentro de otra que acaba de aparecer se dibuja entera.
+/// A window inside another that has just appeared is drawn whole.
 fn expose(window: u64) {
     if info(window).is_none_or(|info| info.style & style::VISIBLE == 0) {
         return;
@@ -549,7 +549,7 @@ pub struct Position {
     pub flags: u32,
 }
 
-/// Opciones de `SetWindowPos`.
+/// Options of `SetWindowPos`.
 pub mod swp {
     pub const NO_SIZE: u32 = 0x1;
     pub const NO_MOVE: u32 = 0x2;
@@ -560,11 +560,11 @@ pub mod swp {
     pub const SHOW: u32 = 0x40;
     pub const HIDE: u32 = 0x80;
     pub const NO_CHANGING: u32 = 0x400;
-    /// Propia: cambia el estado de maximizada o minimizada.
+    /// Own: changes the maximized or minimized state.
     pub const STATE_CHANGED: u32 = 0x8000;
 }
 
-/// Sitio respecto a la zona de dibujo de la madre, o a la pantalla.
+/// Place relative to the client area of the parent, or to the screen.
 pub fn relative_frame(info: &WindowInfo) -> Rect {
     match self::info(info.parent) {
         Some(parent) => info.frame.offset(-parent.client.left, -parent.client.top),
@@ -572,7 +572,7 @@ pub fn relative_frame(info: &WindowInfo) -> Rect {
     }
 }
 
-/// Pregunta a la ventana cuál será su zona de dibujo, respecto a su esquina.
+/// Asks the window what its client area will be, relative to its corner.
 fn client_for(window: u64, frame: &Rect, position: Option<(&mut Position, Rect, Rect)>) -> Rect {
     #[repr(C)]
     struct Parameters {
@@ -603,7 +603,7 @@ fn client_for(window: u64, frame: &Rect, position: Option<(&mut Position, Rect, 
     client.offset(-frame.left, -frame.top)
 }
 
-/// Lleva al núcleo el sitio nuevo y prepara dónde dibujar.
+/// Takes the new place to the kernel and prepares where to draw.
 fn move_to(window: u64, frame: &Rect, client: &Rect) {
     paint::resize(window, (frame.width(), frame.height()), client);
     let placement = Placement {
@@ -629,7 +629,7 @@ pub fn set_styles(window: u64, style: u32, ex_style: u32) {
     );
 }
 
-/// Pide al hilo dueño que coloque una ventana, como en Windows.
+/// Asks the owner thread to place a window, as in Windows.
 fn ask_to_place(window: u64, after: u64, area: [i32; 4], flags: u32) -> Bool {
     let short = |value: i32| value.clamp(i16::MIN.into(), i16::MAX.into()) as i16 as u16;
     let area = area
@@ -639,10 +639,10 @@ fn ask_to_place(window: u64, after: u64, area: [i32; 4], flags: u32) -> Bool {
     send(window, notice::PLACE, after << 32 | flags as u64, area) as Bool
 }
 
-/// Hace lo que pide `ask_to_place`.
+/// Does what `ask_to_place` requests.
 pub fn place_packed(window: u64, order: u64, area: u64) -> Bool {
     let [x, y, width, height] = [0, 16, 32, 48].map(|at| (area >> at) as i16 as i32);
-    // Con su signo: algunos sitios son números negativos.
+    // With its sign: some places are negative numbers.
     let after = (order as i64 >> 32) as u64;
     SetWindowPos(window, after, x, y, width, height, order as u32)
 }
@@ -810,7 +810,7 @@ pub extern "system" fn MoveWindow(
     SetWindowPos(window, 0, x, y, width, height, flags | redraw)
 }
 
-/// Un grupo de cambios. Se hacen según se piden.
+/// A group of changes. They are made as they are requested.
 #[unsafe(no_mangle)]
 pub extern "system" fn BeginDeferWindowPos(_: i32) -> u64 {
     1
@@ -849,12 +849,12 @@ pub struct MinMax {
     pub maximum: Point,
 }
 
-/// ¿Se le preguntan los límites cada vez que cambia de tamaño?
+/// Is it asked for the limits every time it changes size?
 pub fn is_sizable(style: u32) -> bool {
     style & ws::THICK_FRAME != 0 || style & (style::CHILD | ws::POPUP) == 0
 }
 
-/// Límites de tamaño, que la ventana puede cambiar.
+/// Size limits, which the window can change.
 pub fn limits(window: u64) -> MinMax {
     let style = info(window).map_or(0, |info| info.style);
     let border = match style & (ws::THICK_FRAME | ws::CAPTION) {
@@ -866,7 +866,7 @@ pub fn limits(window: u64) -> MinMax {
         x: area.width() + 2 * border,
         y: area.height() + 2 * border,
     };
-    // Las que no tienen título, como un juego, tapan también las barras.
+    // Those without a title, like a game, also cover the bars.
     let is_plain = style & ws::CAPTION == ws::CAPTION || style & (style::CHILD | ws::POPUP) == 0;
     let work = if is_plain { work_area() } else { screen };
     let mut limits = MinMax {
@@ -912,7 +912,7 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
     if showing != was_visible {
         send(window, wm::SHOW_WINDOW, showing as u64, 0);
         if is_child && IsWindowVisible(before.parent) == 0 {
-            // No se ve ninguna de las dos: basta con apuntarlo.
+            // Neither of the two is visible: recording it is enough.
             set_styles(window, before.style ^ style::VISIBLE, before.ex_style);
             return was_visible as Bool;
         }
@@ -962,14 +962,14 @@ pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
                 set(0, Rect::default(), swp::SHOW | keep_place | quiet);
             }
         }
-        // Mostrar como esté.
+        // Show as it is.
         5 => set(0, Rect::default(), swp::SHOW | keep_place | quiet),
         8 => {
-            // Una hija se queda en su sitio entre las demás, también al crearla.
+            // A child stays in its place among the others, also when created.
             let quiet = keep_active | quiet;
             set(0, Rect::default(), swp::SHOW | keep_place | quiet);
         }
-        // Devolver a su tamaño.
+        // Restore to its size.
         _ => {
             let quiet = if command == 4 { keep_active } else { quiet };
             if !minimized && !maximized {
@@ -998,7 +998,7 @@ pub extern "system" fn ShowWindowAsync(window: u64, command: i32) -> Bool {
     if info.thread == thread_id() {
         return ShowWindow(window, command);
     }
-    // Sin esperar, por si el otro hilo está atascado.
+    // Without waiting, in case the other thread is stuck.
     post(window, notice::SHOW, command as u64, 0);
     (info.style & style::VISIBLE != 0) as Bool
 }
@@ -1101,7 +1101,7 @@ pub extern "system" fn EnableWindow(window: u64, enable: Bool) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn IsWindow(window: u64) -> Bool {
-    // No es un error que no exista.
+    // It not existing is not an error.
     let error = unsafe { GetLastError() };
     let exists = window == DESKTOP || info(window).is_some();
     set_error(error);
@@ -1110,7 +1110,7 @@ pub extern "system" fn IsWindow(window: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn IsWindowVisible(window: u64) -> Bool {
-    // Una minimizada cuenta como visible.
+    // A minimized one counts as visible.
     let mut window = window;
     loop {
         match info(window) {
@@ -1178,7 +1178,7 @@ pub unsafe extern "system" fn GetClientRect(window: u64, area: *mut Rect) -> Boo
     let found = match window {
         DESKTOP => screen(),
         window => match info(window) {
-            // Minimizada no tiene.
+            // Minimized, it has none.
             Some(info) if info.style & style::MINIMIZED != 0 => Rect::default(),
             Some(info) => Rect::new(0, 0, info.client.width(), info.client.height()),
             None => return FALSE,
@@ -1188,7 +1188,7 @@ pub unsafe extern "system" fn GetClientRect(window: u64, area: *mut Rect) -> Boo
     TRUE
 }
 
-/// Esquina de la zona de dibujo en la pantalla.
+/// Corner of the client area on the screen.
 fn origin(window: u64) -> Option<(i32, i32)> {
     match window {
         0 | DESKTOP => Some((0, 0)),
@@ -1357,8 +1357,8 @@ pub extern "system" fn GetWindow(window: u64, relation: u32) -> u64 {
     found.unwrap_or(0)
 }
 
-/// La última que ha estado activa entre una ventana y las que dependen de ella. Al
-/// activarse, una ventana pasa delante de las demás: es la que está más arriba.
+/// The last one that has been active among a window and those that depend on it. When activated, a
+/// window moves in front of the others: it is the topmost one.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetLastActivePopup(window: u64) -> u64 {
     let Some(description) = info(window) else {
@@ -1515,7 +1515,7 @@ const STYLE: i32 = -16;
 const EX_STYLE: i32 = -20;
 const USER_DATA: i32 = -21;
 
-/// Lee `size` bytes de los que la clase reserva para cada ventana.
+/// Reads `size` bytes of those the class reserves for each window.
 fn extra(window: &Window, index: i32, size: usize) -> Option<u64> {
     let start = usize::try_from(index).ok()?;
     let bytes = window.extra.get(start..start + size)?;
@@ -1547,7 +1547,7 @@ fn get_long(window: u64, index: i32, size: usize) -> u64 {
 }
 
 fn set_long(window: u64, index: i32, new: u64, size: usize, narrow: bool) -> u64 {
-    // Que cero sea un valor y no un error.
+    // So that zero is a value and not an error.
     set_error(0);
     match index {
         STYLE | EX_STYLE => {
@@ -1604,7 +1604,7 @@ fn set_long(window: u64, index: i32, new: u64, size: usize, narrow: bool) -> u64
     }
 }
 
-/// Las cuatro formas de leer y de cambiar un dato.
+/// The four ways of reading and changing a value.
 macro_rules! longs {
     ($($get:ident, $set:ident, $type:ty, $size:expr, $narrow:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -1658,9 +1658,9 @@ pub unsafe extern "system" fn CallWindowProcA(
     }
 }
 
-// Títulos.
+// Titles.
 
-/// La ventana es de este proceso y espera textos de las funciones acabadas en `W`.
+/// The window belongs to this process and expects texts of the functions ending in `W`.
 pub fn is_wide(window: u64) -> Option<bool> {
     windows().get(&window).map(|window| !window.narrow)
 }
@@ -1702,7 +1702,7 @@ pub unsafe extern "system" fn GetWindowTextW(window: u64, target: *mut u16, size
     unsafe { text::give(&title, target, size) }
 }
 
-/// Sin preguntar a la ventana.
+/// Without asking the window.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternalGetWindowText(
     window: u64,
@@ -1734,12 +1734,12 @@ pub extern "system" fn GetWindowTextLengthW(window: u64) -> i32 {
 pub extern "system" fn GetWindowTextLengthA(window: u64) -> i32 {
     match is_wide(window) {
         Some(_) => SendMessageA(window, wm::GET_TEXT_LENGTH, 0, 0) as i32,
-        // Como mucho: un carácter ocupa hasta tres bytes por unidad.
+        // At most: a character takes up to three bytes per unit.
         None => kernel_text(window, false).map_or(0, |title| title.len() as i32 * 3),
     }
 }
 
-// Propiedades: datos con nombre que cualquiera cuelga de una ventana.
+// Properties: named data that anyone attaches to a window.
 
 unsafe fn property_name(name: u64) -> Vec<u16> {
     match is_number(name) {
@@ -1748,8 +1748,8 @@ unsafe fn property_name(name: u64) -> Vec<u16> {
     }
 }
 
-/// Si `EnableThemeDialogTexture` ha dicho que un diálogo va dentro de una pestaña: tiene
-/// el mismo fondo blanco. Lo apunta `uxtheme.dll` con esta propiedad.
+/// Whether `EnableThemeDialogTexture` has said that a dialog goes inside a tab: it has the same
+/// white background. `uxtheme.dll` records it with this property.
 pub fn is_page(window: u64) -> bool {
     let name = "mi-os: en una pestaña".encode_utf16();
     let is_it =
@@ -1787,12 +1787,12 @@ pub unsafe extern "system" fn RemovePropW(window: u64, name: u64) -> u64 {
     old
 }
 
-/// Todas las de una ventana. Un nombre que empieza por cero es un número.
+/// All those of a window. A name that starts with zero is a number.
 pub fn properties(window: u64) -> Option<Vec<(Vec<u16>, u64)>> {
     with(window, |window| window.properties.clone())
 }
 
-// Las que contiene un diálogo.
+// Those a dialog contains.
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetDlgItem(window: u64, id: i32) -> u64 {
@@ -1850,7 +1850,7 @@ pub extern "system" fn SetLayeredWindowAttributes(
     if flags & BY_ALPHA != 0 {
         layer |= operation::LAYER_ALPHA;
     }
-    // El núcleo tiene los colores en el orden de la pantalla.
+    // The kernel has the colors in screen order.
     let pixel = (key & 0xFF) << 16 | key & 0xFF00 | key >> 16 & 0xFF;
     let asked = [alpha as u64, pixel as u64, layer as u64, 0];
     if request(operation::SET_LAYER, window, asked).is_err() {
@@ -1885,7 +1885,7 @@ pub unsafe extern "system" fn GetLayeredWindowAttributes(
     TRUE
 }
 
-/// Cambia de una vez el sitio, el tamaño y los píxeles de una ventana transparente.
+/// Changes at once the place, the size and the pixels of a transparent window.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UpdateLayeredWindow(
     window: u64,
@@ -1947,7 +1947,7 @@ pub unsafe extern "system" fn UpdateLayeredWindow(
     .is_ok() as Bool
 }
 
-/// Ninguna se esconde de las capturas de pantalla.
+/// None hides from screen captures.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWindowDisplayAffinity(window: u64, affinity: *mut u32) -> Bool {
     if info(window).is_none() {
@@ -1970,27 +1970,27 @@ pub struct Composition {
     size: usize,
 }
 
-/// Una función sin documentar que usan casi todos los programas con esquinas redondeadas o
-/// sombras propias. De todo lo que admite, solo cómo se mezcla la ventana con lo de detrás.
+/// An undocumented function used by almost all programs with rounded corners or their own shadows.
+/// Of all it accepts, only how the window blends with what is behind.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWindowCompositionAttribute(
     window: u64,
     given: *const Composition,
 ) -> Bool {
     const ACCENT: u32 = 19;
-    /// Los cuatro números de `ACCENT_POLICY`; el primero es el modo.
+    /// The four numbers of `ACCENT_POLICY`; the first is the mode.
     const POLICY: usize = 16;
-    // Un color, un color con transparencia, desenfocado y desenfocado con color.
+    // A color, a color with transparency, blurred and blurred with color.
     const TRANSPARENT: core::ops::RangeInclusive<u32> = 1..=4;
     let given = unsafe { given.as_ref() };
     let Some(given) = given.filter(|given| given.which == ACCENT && given.size >= POLICY) else {
         return FALSE;
     };
-    // Con otra transparencia puesta manda esa.
+    // With another transparency set, that one rules.
     if with(window, |window| window.layer).flatten().is_some() {
         return TRUE;
     }
-    // No se desenfoca: se ve lo de detrás tal cual.
+    // It is not blurred: what is behind is seen as is.
     let layer = match TRANSPARENT.contains(&unsafe { *given.data }) {
         true => operation::LAYER_PIXELS,
         false => 0,
@@ -1998,16 +1998,16 @@ pub unsafe extern "system" fn SetWindowCompositionAttribute(
     request(operation::SET_LAYER, window, [255, 0, layer as u64, 0]).is_ok() as Bool
 }
 
-/// Lo que ocupa `RGNDATAHEADER`, en números de 32 bits. El tercero es cuántos rectángulos van
-/// detrás.
+/// What `RGNDATAHEADER` takes up, in 32-bit numbers. The third is how many rectangles come after
+/// it.
 const REGION_HEADER: usize = 8;
 
-/// Si sale bien, la región es del sistema: el programa ya no la usa ni la borra.
+/// If it succeeds, the region belongs to the system: the program no longer uses or deletes it.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWindowRgn(window: u64, region: u64, redraw: Bool) -> i32 {
     let mut data = Vec::new();
     if region != 0 {
-        // SAFETY: sin destino solo dice cuánto ocupa, y luego cabe entera.
+        // SAFETY: without a destination it only says how much it takes up, and then it fits whole.
         unsafe {
             let size = GetRegionData(region, 0, null_mut());
             data.resize(size as usize / 4, 0u32);
@@ -2033,21 +2033,22 @@ pub extern "system" fn SetWindowRgn(window: u64, region: u64, redraw: Bool) -> i
         unsafe { DeleteObject(region) };
     }
     if redraw != 0 {
-        /// Ni moverla, ni cambiar su tamaño, su sitio en la pila o la activa, y rehacer el marco.
+        /// Without moving it, or changing its size, its place in the stack or the active one, and
+        /// redoing the frame.
         const KEEP: u32 = 1 | 2 | 4 | 0x10 | 0x20;
         SetWindowPos(window, 0, 0, 0, 0, 0, KEEP);
     }
     TRUE
 }
 
-/// Copia en `target` la forma de una ventana de este programa.
+/// Copies into `target` the shape of a window of this program.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetWindowRgn(window: u64, target: u64) -> i32 {
     const COPY: i32 = 5;
     let Some(data) = with(window, |window| window.region.clone()).flatten() else {
         return 0;
     };
-    // SAFETY: son datos que dio `GetRegionData`.
+    // SAFETY: it is data that `GetRegionData` gave.
     unsafe {
         let copy = ExtCreateRegion(null(), data.len() as u32 * 4, data.as_ptr());
         let kind = CombineRgn(target, copy, 0, COPY);
@@ -2056,10 +2057,10 @@ pub extern "system" fn GetWindowRgn(window: u64, target: u64) -> i32 {
     }
 }
 
-/// El rectángulo que ocupa la forma de una ventana.
+/// The rectangle the shape of a window takes up.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWindowRgnBox(window: u64, area: *mut Rect) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let copy = CreateRectRgn(0, 0, 0, 0);
         let kind = GetWindowRgn(window, copy);

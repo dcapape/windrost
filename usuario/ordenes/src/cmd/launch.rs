@@ -1,4 +1,4 @@
-//! Abrir programas y repartir la entrada y las salidas.
+//! Opening programs and distributing the input and the outputs.
 
 use crate::expand::unquoted;
 use crate::parse::{Kind, Redirection};
@@ -90,21 +90,21 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// El número de la entrada, la salida y los errores para `GetStdHandle`.
+/// The number of the input, the output and the errors for `GetStdHandle`.
 fn slot(number: usize) -> u32 {
     (-10 - number as i32) as u32
 }
 
-/// La entrada o una salida de ahora.
+/// The current input or an output.
 pub fn standard(number: usize) -> Handle {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetStdHandle(slot(number)) }
 }
 
 fn duplicate(handle: Handle, inherit: bool) -> Option<OwnedHandle> {
     const SAME_ACCESS: u32 = 2;
     let mut copy = ptr::null_mut();
-    // SAFETY: `copy` es válido durante la llamada, y si sale bien es solo nuestro.
+    // SAFETY: `copy` is valid during the call, and if it succeeds it is ours alone.
     unsafe {
         let own = GetCurrentProcess();
         let done = DuplicateHandle(own, handle, own, &mut copy, 0, inherit as i32, SAME_ACCESS);
@@ -112,11 +112,11 @@ fn duplicate(handle: Handle, inherit: bool) -> Option<OwnedHandle> {
     }
 }
 
-/// Mientras exista, la entrada o las salidas son otras.
+/// While it exists, the input or the outputs are different ones.
 #[derive(Default)]
 pub struct Redirected {
     before: Vec<(usize, Handle)>,
-    /// Lo que se ha abierto y hay que cerrar.
+    /// What has been opened and has to be closed.
     opened: Vec<OwnedHandle>,
 }
 
@@ -124,7 +124,7 @@ impl Redirected {
     pub fn set(&mut self, number: usize, handle: OwnedHandle) {
         let _ = io::stdout().flush();
         self.before.push((number, standard(number)));
-        // SAFETY: el identificador sigue abierto hasta que se ponga el de antes.
+        // SAFETY: the handle stays open until the previous one is set.
         unsafe { SetStdHandle(slot(number), handle.as_raw_handle()) };
         self.opened.push(handle);
     }
@@ -134,16 +134,16 @@ impl Drop for Redirected {
     fn drop(&mut self) {
         let _ = io::stdout().flush();
         for &(number, handle) in self.before.iter().rev() {
-            // SAFETY: es el que había.
+            // SAFETY: it is the one that was there.
             unsafe { SetStdHandle(slot(number), handle) };
         }
     }
 }
 
-/// Abre lo que piden las redirecciones, de izquierda a derecha.
+/// Opens what the redirections ask for, from left to right.
 pub fn redirect(list: &[Redirection]) -> Result<Redirected, String> {
     let mut redirected = Redirected::default();
-    // Del 3 al 9 no son de nadie, pero sirven para guardar otro: `3>&1 1>&2 2>&3`.
+    // 3 to 9 belong to nobody, but they serve to save another one: `3>&1 1>&2 2>&3`.
     let mut others: [Option<OwnedHandle>; 10] = Default::default();
     for Redirection { from, kind, target } in list {
         let handle = match kind {
@@ -190,10 +190,10 @@ fn explain(error: &io::Error) -> String {
     }
 }
 
-/// Los dos extremos de una canalización: por donde se lee y por donde se escribe.
+/// The two ends of a pipe: the one to read from and the one to write to.
 pub fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     let (mut reader, mut writer) = (ptr::null_mut(), ptr::null_mut());
-    // SAFETY: los punteros son válidos, y lo que se abre es solo nuestro.
+    // SAFETY: the pointers are valid, and what is opened is ours alone.
     unsafe {
         if CreatePipe(&mut reader, &mut writer, 0, 0) == 0 {
             return Err(io::Error::last_os_error());
@@ -211,8 +211,7 @@ pub fn read_all(reader: OwnedHandle) -> String {
     String::from_utf8_lossy(&data).into_owned()
 }
 
-/// Un programa en marcha.
-/// Al abrir un acceso directo a un documento puede no haber ninguno nuevo.
+/// A running program. When opening a shortcut to a document there may be no new one.
 pub struct Child(Option<OwnedHandle>);
 
 impl Child {
@@ -221,7 +220,7 @@ impl Child {
             return 0;
         };
         let mut code = 0;
-        // SAFETY: el identificador es válido mientras exista `process`.
+        // SAFETY: the handle is valid as long as `process` exists.
         unsafe {
             WaitForSingleObject(process.as_raw_handle(), u32::MAX);
             GetExitCodeProcess(process.as_raw_handle(), &mut code);
@@ -230,15 +229,15 @@ impl Child {
     }
 }
 
-/// Abre un programa con esa línea de órdenes, tal cual, y la entrada y salidas de ahora.
+/// Opens a program with that command line, as is, and the current input and outputs.
 pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, String> {
     const USE_STANDARD: u32 = 0x100;
     let _ = io::stdout().flush();
     let program = wide(&program.display().to_string());
     let folder = folder.map(wide);
     let mut line = wide(line);
-    // Solo se heredan estas copias, y solo mientras se abre: si otro programa se quedara con
-    // un extremo de una canalización, no se sabría cuándo acaba.
+    // Only these copies are inherited, and only while it is being opened: if another program kept
+    // one end of a pipe, there would be no way to know when it ends.
     let copies = [0, 1, 2].map(|number| duplicate(standard(number), true));
     let mut created = Created {
         process: ptr::null_mut(),
@@ -261,7 +260,7 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
                 .map_or(ptr::null_mut(), |copy| copy.as_raw_handle())
         }),
     };
-    // SAFETY: los textos acaban en nulo y todos los punteros son válidos en la llamada.
+    // SAFETY: the texts end in a null and all the pointers are valid in the call.
     unsafe {
         let done = CreateProcessW(
             program.as_ptr(),
@@ -285,12 +284,12 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
     }
 }
 
-/// Abre un acceso directo, que no es un programa: sabe seguirlo `shell32.dll`, que solo se
-/// carga si hace falta.
+/// Opens a shortcut, which is not a program: `shell32.dll` knows how to follow it, and is only
+/// loaded if needed.
 pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Child, String> {
     type Open = unsafe extern "system" fn(*mut Information) -> i32;
     const KEEP_PROCESS: u32 = 0x40;
-    /// Si es de consola, que use esta, como los demás programas.
+    /// If it is a console one, it should use this one, like the other programs.
     const SAME_CONSOLE: u32 = 0x8000;
     const NORMAL: i32 = 1;
     let _ = io::stdout().flush();
@@ -313,7 +312,8 @@ pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Chil
         icon: 0,
         process: ptr::null_mut(),
     };
-    // SAFETY: la función es la de ese nombre, y los textos acaban en nulo y duran la llamada.
+    // SAFETY: the function is the one with that name, and the texts end in a null and outlive the
+    // call.
     unsafe {
         let shell = LoadLibraryW(wide("shell32.dll").as_ptr());
         let open = GetProcAddress(shell, c"ShellExecuteExW".as_ptr());
@@ -326,8 +326,8 @@ pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Chil
     }
 }
 
-/// Dónde está un programa, si está: en la carpeta actual o en las del `PATH`, con su
-/// extensión o sin ella.
+/// Where a program is, if it is there: in the current folder or in those of `PATH`, with its
+/// extension or without it.
 pub fn find(name: &str) -> Option<PathBuf> {
     let name = name.replace('"', "");
     if name.trim_matches(['.', '\\', ' ']).is_empty() {
@@ -361,7 +361,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
     folders.find_map(|folder| look(Path::new(unquoted(folder))))
 }
 
-/// Deja una canalización como salida de `action` y devuelve lo que ha escrito.
+/// Sets a pipe as the output of `action` and returns what it has written.
 pub fn capture(action: impl FnOnce() -> Result<Child, String>) -> Result<(String, i32), String> {
     let (reader, writer) = pipe().map_err(|error| error.to_string())?;
     let child = {

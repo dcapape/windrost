@@ -1,5 +1,5 @@
-//! Los formatos de Visual Basic (`VarFormat`) y las conversiones de un tipo a otro
-//! (`VarI2FromR8` y las demás), que son una función para cada pareja.
+//! The Visual Basic formats (`VarFormat`) and the conversions from one type to another
+//! (`VarI2FromR8` and the rest), which are one function for each pair.
 
 use crate::{ENGLISH, null_mut, take, wide};
 
@@ -79,7 +79,7 @@ unsafe extern "system" {
 
 type Value = [u64; 3];
 
-/// Para números.
+/// For numbers.
 const NUMBERS: [&str; 63] = [
     "",
     "0",
@@ -145,7 +145,7 @@ const NUMBERS: [&str; 63] = [
     "€0",
     "ñ0",
 ];
-/// Los que tienen nombre.
+/// The named ones.
 const NAMED: [&str; 18] = [
     "General Number",
     "Currency",
@@ -166,7 +166,7 @@ const NAMED: [&str; 18] = [
     "general number",
     "FIXED",
 ];
-/// Para fechas.
+/// For dates.
 const DATES: [&str; 71] = [
     "c",
     "d",
@@ -240,7 +240,7 @@ const DATES: [&str; 71] = [
     "d@",
     "d0",
 ];
-/// Para textos.
+/// For texts.
 const TEXTS: [&str; 23] = [
     "@",
     "@@@@@",
@@ -280,7 +280,7 @@ fn whole(value: i32) -> Value {
 }
 
 fn text(value: &str) -> Value {
-    // SAFETY: acaba en nulo. No se suelta: son pocos.
+    // SAFETY: it ends in a null. It is not freed: there are few.
     [8, unsafe { SysAllocString(wide(value).as_ptr()) } as u64, 0]
 }
 
@@ -288,7 +288,7 @@ const EMPTY: Value = [0; 3];
 const NULL: Value = [1, 0, 0];
 const TRUE: Value = [11, 0xFFFF, 0];
 
-/// Lo que ha dejado una de estas funciones.
+/// What one of these functions has left.
 unsafe fn shown(status: i32, result: *mut u16) -> String {
     match unsafe { take(result) } {
         Some(text) => format!("«{text}»"),
@@ -435,13 +435,13 @@ unsafe fn styles() {
     }
 }
 
-/// Los tipos que se convierten entre sí.
+/// The types that are converted between each other.
 const KINDS: [&str; 14] = [
     "I1", "UI1", "I2", "UI2", "I4", "UI4", "I8", "UI8", "R4", "R8", "Cy", "Date", "Bool", "Dec",
 ];
 
-/// Cada función, con unos cuantos valores: los enteros van en un registro, los reales en otro
-/// y los decimales por su dirección.
+/// Each function, with a few values: integers go in one register, reals in another and decimals by
+/// their address.
 unsafe fn conversions() {
     let wholes = [
         0_i64,
@@ -490,7 +490,7 @@ unsafe fn conversions() {
                     match to {
                         "R4" => format!("{}", f32::from_bits(target[0] as u32)),
                         "R8" | "Date" => format!("{}", f64::from_bits(target[0])),
-                        // Los dos primeros bytes no dicen nada.
+                        // The first two bytes say nothing.
                         "Dec" => format!(
                             "{}/{}/{:X}",
                             target[1],
@@ -552,13 +552,13 @@ unsafe fn conversions() {
                     }
                     _ => {
                         for value in wholes {
-                            // Windows redondea mal este: -0,0001 le da -1.
+                            // Windows rounds this one wrong: -0,0001 gives it -1.
                             if (from, value) == ("Cy", -1) {
                                 continue;
                             }
 
                             let mut target = [0_u64; 2];
-                            // Un sí o no solo es eso.
+                            // A yes or no is just that.
                             let value = if from == "Bool" { -(value & 1) } else { value };
                             let own: unsafe extern "system" fn(i64, *mut [u64; 2]) -> i32 =
                                 std::mem::transmute(address);
@@ -647,8 +647,8 @@ unsafe fn sums() {
     }
 }
 
-/// Estos los escriben como se diga en la configuración de Windows, así que solo se pueden
-/// comparar con uno en inglés de Estados Unidos.
+/// These write them as set in the Windows configuration, so they can only be compared with one in
+/// United States English.
 pub unsafe fn run_local() {
     unsafe { styles() };
 }

@@ -1,4 +1,4 @@
-//! Las cifras de cada idioma (`IDWriteNumberSubstitution`).
+//! The digits of each language (`IDWriteNumberSubstitution`).
 
 use crate::object::{Object, Table, query};
 use crate::{E_INVALIDARG, S_OK, text};
@@ -6,7 +6,7 @@ use unicode_script::{Script, UnicodeScript};
 
 const NUMBERS: u128 = 0x14885CC9_BAB0_4F90_B6ED_5C366A2CD03D;
 
-/// El cero propio de cada idioma. Las demás cifras le siguen.
+/// The zero of each language's own. The other digits follow it.
 const ZEROS: [(&str, u32); 21] = [
     ("ar", 0x660),
     ("fa", 0x6F0),
@@ -31,28 +31,28 @@ const ZEROS: [(&str, u32); 21] = [
     ("km", 0x17E0),
 ];
 
-/// Los que separan los decimales con una coma y los miles con un punto.
+/// The ones that separate decimals with a comma and thousands with a point.
 const COMMAS: [&str; 19] = [
     "es", "de", "it", "pt-br", "nl", "id", "tr", "da", "el", "hr", "sl", "sr", "bs", "ro", "is",
     "vi", "ca", "gl", "eu",
 ];
-/// Y con un punto, aunque su idioma suela hacerlo con una coma.
+/// And with a point, even though their language usually does it with a comma.
 const POINTS: [&str; 10] = [
     "es-mx", "es-us", "es-gt", "es-hn", "es-sv", "es-ni", "es-pa", "es-do", "es-pr", "de-ch",
 ];
-/// Los que separan los miles con un espacio.
+/// The ones that separate thousands with a space.
 const SPACES: [&str; 17] = [
     "fr", "ru", "pl", "cs", "sk", "uk", "sv", "nb", "nn", "fi", "hu", "bg", "lt", "lv", "et", "pt",
     "be",
 ];
 
 pub struct Numbers {
-    /// Si solo cambian las que van tras una letra árabe.
+    /// Whether only the ones after an Arabic letter change.
     pub is_contextual: bool,
-    /// Si no cambian nunca.
+    /// Whether they never change.
     pub is_none: bool,
     zero: u32,
-    /// Lo que sustituye a `.`, `,` y `%`.
+    /// What replaces `.`, `,` and `%`.
     signs: [char; 3],
 }
 
@@ -130,8 +130,8 @@ unsafe extern "system" fn query_numbers(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &[NUMBERS]) }
 }
 
-/// Dónde hay números: las cifras, con los signos que lleven dentro y el tanto por ciento.
-/// Con `is_contextual`, solo los que siguen a una letra árabe.
+/// Where there are numbers: the digits, with the signs they have inside and the percent sign. With
+/// `is_contextual`, only the ones that follow an Arabic letter.
 pub fn runs(
     text: &[u16],
     is_contextual: bool,

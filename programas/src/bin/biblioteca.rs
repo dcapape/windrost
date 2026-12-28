@@ -1,5 +1,5 @@
-//! La biblioteca de C (`msvcrt.dll`): el resultado debe ser el mismo en Windows y en
-//! mi-os. Escribe todo con su propio `printf`.
+//! The C library (`msvcrt.dll`): the result must be the same on Windows and on mi-os. It writes
+//! everything with its own `printf`.
 
 #![no_std]
 #![no_main]
@@ -183,14 +183,14 @@ struct Found {
     name: [i8; 260],
 }
 
-/// `printf` con el patrón como literal.
+/// `printf` with the pattern as a literal.
 macro_rules! p {
     ($pattern:literal $(, $arg:expr)*) => {
         printf($pattern.as_ptr() $(, $arg)*)
     };
 }
 
-/// Da formato y escribe el resultado entre corchetes, con la longitud.
+/// Formats and writes the result in brackets, with the length.
 macro_rules! f {
     ($pattern:literal $(, $arg:expr)*) => {{
         let mut text = [0_u8; 600];
@@ -840,7 +840,7 @@ unsafe fn dates() {
             );
             p!(c"%d %s\n", count as i32, text.as_ptr());
             p!(c"%s", asctime(&date));
-            date.0[3] += 40; // el día se pasa del mes
+            date.0[3] += 40; // the day is past the end of the month
             p!(c"%I64d", _mkgmtime64(&mut date));
             p!(c" %d-%d-%d\n", date.0[5], date.0[4], date.0[3]);
         }
@@ -864,7 +864,7 @@ extern "system" fn in_thread(argument: u64) -> u32 {
 }
 
 #[repr(align(16))]
-#[allow(dead_code)] // solo lo usa `setjmp`
+#[allow(dead_code)] // only `setjmp` uses it
 struct Buffer([u64; 32]);
 static mut BUFFER: Buffer = Buffer([0; 32]);
 
@@ -872,7 +872,7 @@ extern "C" fn jump() -> ! {
     unsafe { longjmp((&raw const BUFFER).cast(), 7) }
 }
 
-// `setjmp` vuelve dos veces, y eso Rust no sabe expresarlo.
+// `setjmp` returns twice, and Rust has no way to express that.
 global_asm!(
     ".def probar_salto; .scl 2; .type 32; .endef",
     ".seh_proc probar_salto",
@@ -896,7 +896,7 @@ global_asm!(
 );
 
 unsafe extern "C" {
-    /// Con cero, el salto es directo. Con -1, pasa por los `__finally` del camino.
+    /// With zero, the jump is direct. With -1, it goes through the `__finally` blocks on the way.
     fn probar_salto(mask: i64) -> i32;
 }
 
@@ -927,7 +927,7 @@ unsafe fn others() {
             (feof(__iob_func()) != 0) as i32
         );
         fflush(output);
-        // La salida cambiada a un archivo, y leída después.
+        // The output redirected to a file, and read afterwards.
         let file = freopen(
             c"salida.tmp".as_ptr(),
             c"w".as_ptr(),
@@ -952,7 +952,7 @@ extern "C" fn second() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn inicio() -> ! {
-    // SAFETY: las llamadas siguen la documentación de cada función.
+    // SAFETY: the calls follow the documentation of each function.
     unsafe {
         let (mut count, mut arguments, mut environment) = (0, ptr::null_mut(), ptr::null_mut());
         __getmainargs(&mut count, &mut arguments, &mut environment, 0, &0);

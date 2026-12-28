@@ -1,4 +1,4 @@
-//! Las clases de objetos que hace `shell32` y su fábrica. Las usa `CoCreateInstance`.
+//! The classes of objects that `shell32` makes and their factory. `CoCreateInstance` uses them.
 
 use crate::object::{Table, UNKNOWN, guid, interface};
 use crate::{E_INVALIDARG, S_OK, drag_image, engine, explorer, gestures, results, shortcut, view};
@@ -6,7 +6,7 @@ use crate::{E_INVALIDARG, S_OK, drag_image, engine, explorer, gestures, results,
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const FACTORY: u128 = interface(1);
 
-/// Da un objeto de la clase: su `QueryInterface`, sin mirar de cuál.
+/// Gives an object of the class: its `QueryInterface`, without checking which one.
 type Create = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
 
 #[repr(C)]
@@ -46,7 +46,7 @@ static FACTORIES: [Factory; 7] = [
     },
     Factory {
         table: &TABLE,
-        // El cuadro de «Abrir con», que en Windows es de `OpenWith.exe`.
+        // The "Open with" dialog, which in Windows belongs to `OpenWith.exe`.
         class: 0xE44E9428_BDBC_4987_A099_40DC8FD255E7,
         create: explorer::launcher_query,
     },
@@ -70,17 +70,17 @@ static FACTORIES: [Factory; 7] = [
     },
 ];
 
-/// `AddRef` y `Release` de lo que dura siempre.
+/// `AddRef` and `Release` of what lasts forever.
 pub extern "system" fn keep(_: u64) -> u32 {
     1
 }
 
-/// Una función que no tiene nada que hacer.
+/// A function that has nothing to do.
 pub extern "system" fn done(_: u64) -> i32 {
     S_OK
 }
 
-/// Acaba un `QueryInterface`.
+/// Finishes a `QueryInterface`.
 pub unsafe fn give(found: Option<u64>, target: *mut u64) -> i32 {
     unsafe { *target = found.unwrap_or(0) };
     if found.is_some() { S_OK } else { E_NOINTERFACE }
@@ -97,12 +97,12 @@ unsafe extern "system" fn query(this: u64, id: *const u8, target: *mut u64) -> i
 }
 
 unsafe extern "system" fn create(this: u64, outer: u64, id: *const u8, target: *mut u64) -> i32 {
-    /// No puede ser parte de otro objeto.
+    /// It cannot be part of another object.
     const NO_AGGREGATION: i32 = 0x8004_0110_u32 as i32;
     if outer != 0 {
         return NO_AGGREGATION;
     }
-    // SAFETY: `this` es una de `FACTORIES`.
+    // SAFETY: `this` is one of `FACTORIES`.
     unsafe { ((*(this as *const Factory)).create)(0, id, target) }
 }
 

@@ -1,7 +1,7 @@
-//! La forma nueva de abrir y guardar (`IFileDialog`): un objeto que se prepara, se enseña y
-//! dice qué se ha elegido. La ventana es la misma que la de `GetOpenFileName`.
+//! The new way of opening and saving (`IFileDialog`): an object that is prepared, shown and says
+//! what has been chosen. The window is the same as that of `GetOpenFileName`.
 //!
-//! Lo que contesta cada función se ha mirado en Windows 10 con `cuadros.exe comparar nuevos`.
+//! What each function answers was checked on Windows 10 with `cuadros.exe compare new`.
 
 pub mod custom;
 mod shell;
@@ -22,7 +22,7 @@ const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_UNEXPECTED: i32 = 0x8000_FFFF_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
-/// El usuario lo ha dejado (`ERROR_CANCELLED`).
+/// The user has canceled it (`ERROR_CANCELLED`).
 const CANCELLED: i32 = 0x8007_04C7_u32 as i32;
 
 const OPEN_CLASS: u128 = 0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7;
@@ -37,18 +37,18 @@ const SAVE_DIALOG: u128 = 0x84BCCD23_5FDE_4CDB_AEA4_AF64B83D78AB;
 /// `IFileDialog2`.
 const SECOND_DIALOG: u128 = 0x61744FC7_85B5_4791_A9B0_272276309B13;
 const CUSTOMIZE: u128 = 0xE6FDD21A_163F_4975_9C8C_A69F1BA37034;
-/// `IFileDialogControlEvents`, como la espera `QueryInterface`.
+/// `IFileDialogControlEvents`, as `QueryInterface` expects it.
 const CONTROL_EVENTS: [u8; 16] = [
     0x42, 0x66, 0x11, 0x36, 0x13, 0xD7, 0x97, 0x4B, 0x9B, 0x83, 0x74, 0x84, 0xA9, 0xD0, 0x04, 0x33,
 ];
 
-// El objeto.
+// The object.
 
-/// Alguien a quien se avisa.
+/// Someone who is notified.
 struct Listener {
     cookie: u32,
     object: u64,
-    /// Si también atiende a los controles, para eso; si no, cero.
+    /// If it also handles the controls, for that; if not, zero.
     controls: u64,
 }
 
@@ -56,7 +56,7 @@ pub struct Data {
     saves: bool,
     options: u32,
     types: Vec<Filter>,
-    /// Desde uno. Cero es que no se ha puesto.
+    /// Starting from one. Zero is that it has not been set.
     index: u32,
     name: Option<Vec<u16>>,
     extension: Option<Vec<u16>>,
@@ -65,18 +65,18 @@ pub struct Data {
     name_label: Vec<u16>,
     folder: Option<Vec<u16>>,
     default_folder: Option<Vec<u16>>,
-    /// Sitios que añade el programa, y si van los primeros.
+    /// Places added by the program, and whether they go first.
     places: Vec<(Vec<u16>, bool)>,
     results: Vec<Vec<u16>>,
     listeners: Vec<Listener>,
     last_cookie: u32,
-    /// Se está enseñando, y en qué ventana.
+    /// It is being shown, and in which window.
     is_shown: bool,
     was_shown: bool,
     window: u64,
-    /// Cuántos avisos hay a medias.
+    /// How many notifications are in progress.
     telling: u32,
-    /// Con qué lo cierra el programa.
+    /// What the program closes it with.
     closing: Option<i32>,
     controls: Vec<custom::Control>,
     group: Option<u32>,
@@ -88,7 +88,7 @@ pub struct Data {
 impl Drop for Data {
     fn drop(&mut self) {
         for listener in &self.listeners {
-            // SAFETY: esas referencias son de aquí.
+            // SAFETY: those references are ours.
             unsafe {
                 release(listener.controls);
                 release(listener.object);
@@ -97,8 +97,8 @@ impl Drop for Data {
     }
 }
 
-/// Tras lo común a todos los objetos van las tablas de las otras interfaces. Un puntero a
-/// una de ellas es la dirección de su tabla.
+/// After what is common to all objects go the tables of the other interfaces. A pointer to one of
+/// them is the address of its table.
 #[repr(C)]
 struct Dialog {
     customize: *const (),
@@ -114,10 +114,10 @@ const OLE_WINDOW_AT: u64 = (offset_of!(Shared, data) + offset_of!(Dialog, ole_wi
 
 const SECOND_AT: u64 = (offset_of!(Shared, data) + offset_of!(Dialog, second)) as u64;
 
-/// Lo que se sabe de un cuadro. Como el estado de los diálogos, no se puede conservar al
-/// llamar al programa, que puede volver a usar el objeto.
+/// What is known about a dialog box. Like the state of the dialogs, it cannot be kept across calls
+/// to the program, which can use the object again.
 pub fn data<'a>(object: u64) -> &'a mut Data {
-    // SAFETY: es un objeto de aquí y de un solo hilo.
+    // SAFETY: it is one of our objects and belongs to a single thread.
     unsafe { &mut *Shared::at(object).data.data.get() }
 }
 
@@ -258,7 +258,7 @@ macro_rules! other_interface {
 other_interface! { CUSTOMIZE_AT; custom_query, custom_keep, custom_release }
 other_interface! { OLE_WINDOW_AT; window_query, window_keep, window_release }
 
-/// `IOleWindow`, por la que el programa sabe cuál es la ventana.
+/// `IOleWindow`, through which the program knows which window it is.
 static WINDOW_TABLE: Table<5> = Table([
     window_query as *const (),
     window_keep as *const (),
@@ -279,7 +279,7 @@ extern "system" fn context_help(_: u64, _enter: i32) -> i32 {
     E_NOTIMPL
 }
 
-/// `IFileDialog2`: lo mismo que `IFileDialog`, y dos funciones más.
+/// `IFileDialog2`: the same as `IFileDialog`, and two more functions.
 macro_rules! second_dialog {
     ($($name:ident($($value:ident: $kind:ty),*);)*) => {
         mod second {
@@ -341,7 +341,7 @@ unsafe extern "system" fn set_cancel_label(this: u64, label: u64) -> i32 {
     S_OK
 }
 
-/// La carpeta de la que no se puede salir.
+/// The folder that cannot be left.
 unsafe extern "system" fn set_root(this: u64, item: u64) -> i32 {
     if item == 0 {
         return E_INVALIDARG;
@@ -353,9 +353,9 @@ unsafe extern "system" fn set_root(this: u64, item: u64) -> i32 {
     S_OK
 }
 
-// Lo que se da al programa.
+// What is given to the program.
 
-/// Un texto que suelta el programa.
+/// A text that the program frees.
 unsafe fn give_text(target: *mut *mut u16, text: Result<Vec<u16>, i32>) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -376,7 +376,7 @@ unsafe fn give_text(target: *mut *mut u16, text: Result<Vec<u16>, i32>) -> i32 {
     S_OK
 }
 
-/// Un objeto recién hecho, o cero si no se ha podido.
+/// A newly made object, or zero if it was not possible.
 unsafe fn give_object(target: *mut u64, object: Result<u64, i32>) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -429,7 +429,7 @@ unsafe extern "system" fn show(this: u64, owner: u64) -> i32 {
         cancel_label: data.cancel_label.clone(),
         root: data.root.clone(),
     };
-    // Puede que el programa suelte el objeto en un aviso.
+    // The program may release the object in a notification.
     unsafe { add_reference(this) };
     let outcome = crate::files::open_modern(setup);
     let data = self::data(this);
@@ -449,7 +449,7 @@ unsafe extern "system" fn show(this: u64, owner: u64) -> i32 {
     status
 }
 
-/// Solo se pueden poner una vez.
+/// They can only be set once.
 unsafe extern "system" fn set_types(this: u64, count: u32, types: *const [u64; 2]) -> i32 {
     let data = data(this);
     if count == 0 || types.is_null() {
@@ -458,7 +458,7 @@ unsafe extern "system" fn set_types(this: u64, count: u32, types: *const [u64; 2
     if !data.types.is_empty() || data.is_shown {
         return E_UNEXPECTED;
     }
-    // SAFETY: son parejas de textos, y dicen cuántas hay.
+    // SAFETY: they are pairs of texts, and it is said how many there are.
     let types = unsafe { core::slice::from_raw_parts(types, count as usize) };
     let read = |&[label, patterns]: &[u64; 2]| unsafe {
         Filter {
@@ -470,7 +470,7 @@ unsafe extern "system" fn set_types(this: u64, count: u32, types: *const [u64; 2
     S_OK
 }
 
-/// Con el cuadro abierto no hace nada, como en Windows.
+/// With the dialog box open it does nothing, as in Windows.
 extern "system" fn set_index(this: u64, index: u32) -> i32 {
     let data = data(this);
     if data.types.is_empty() {
@@ -520,7 +520,7 @@ extern "system" fn unadvise(this: u64, cookie: u32) -> i32 {
         return E_INVALIDARG;
     };
     let listener = listeners.remove(at);
-    // SAFETY: esas referencias eran de aquí.
+    // SAFETY: those references were ours.
     unsafe {
         release(listener.controls);
         release(listener.object);
@@ -566,13 +566,13 @@ unsafe extern "system" fn set_folder(this: u64, item: u64) -> i32 {
     let data = data(this);
     match data.window {
         0 => data.folder = Some(path),
-        // La que había puesta sigue siendo la de la próxima vez.
+        // The one that was set is still the one for the next time.
         window => crate::files::set_folder(window, path),
     }
     S_OK
 }
 
-/// La que se ve, o la que se ha puesto.
+/// The one being shown, or the one that has been set.
 unsafe extern "system" fn get_folder(this: u64, target: *mut u64) -> i32 {
     let data = data(this);
     let folder = match data.window {
@@ -582,7 +582,7 @@ unsafe extern "system" fn get_folder(this: u64, target: *mut u64) -> i32 {
     unsafe { give_object(target, folder.map(|path| shell::item(&path)).ok_or(E_FAIL)) }
 }
 
-/// Lo marcado o escrito con el cuadro abierto.
+/// What is selected or typed with the dialog box open.
 fn selection(this: u64) -> Vec<Vec<u16>> {
     match data(this).window {
         0 => Vec::new(),
@@ -593,7 +593,7 @@ fn selection(this: u64) -> Vec<Vec<u16>> {
 unsafe extern "system" fn get_selection(this: u64, target: *mut u64) -> i32 {
     let data = data(this);
     let selected = selection(this);
-    // Es lo que contesta Windows después de elegir carpetas.
+    // It is what Windows answers after choosing folders.
     if data.was_shown && data.window == 0 && data.options & option::FOLDERS != 0 {
         return unsafe { give_object(target, Err(E_OUTOFMEMORY)) };
     }
@@ -651,7 +651,7 @@ unsafe extern "system" fn set_name_label(this: u64, label: u64) -> i32 {
     S_OK
 }
 
-/// Si se han elegido varios hay que pedirlos con `GetResults`.
+/// If several have been chosen they have to be requested with `GetResults`.
 unsafe extern "system" fn get_result(this: u64, target: *mut u64) -> i32 {
     let result = match &data(this).results[..] {
         [only] => Ok(shell::item(only)),
@@ -682,7 +682,7 @@ unsafe extern "system" fn set_extension(this: u64, extension: u64) -> i32 {
     S_OK
 }
 
-/// Solo vale mientras se atiende un aviso.
+/// It is only valid while a notification is being handled.
 extern "system" fn close(this: u64, status: i32) -> i32 {
     let data = data(this);
     if data.telling > 0 {
@@ -691,7 +691,7 @@ extern "system" fn close(this: u64, status: i32) -> i32 {
     S_OK
 }
 
-/// Con esto cada cuadro del programa recuerda su carpeta.
+/// With this each dialog box of the program remembers its folder.
 unsafe extern "system" fn set_client(this: u64, client: *const u8) -> i32 {
     if client.is_null() {
         return E_INVALIDARG;
@@ -700,7 +700,7 @@ unsafe extern "system" fn set_client(this: u64, client: *const u8) -> i32 {
     S_OK
 }
 
-/// Olvida lo que recordaba con ese identificador.
+/// Forgets what it remembered with that identifier.
 extern "system" fn clear_client(this: u64) -> i32 {
     match data(this).client {
         0 => E_FAIL,
@@ -711,7 +711,7 @@ extern "system" fn clear_client(this: u64) -> i32 {
     }
 }
 
-/// Windows no la atiende desde la versión 7.
+/// Windows has not handled it since version 7.
 extern "system" fn set_filter(_: u64, _filter: u64) -> i32 {
     E_NOTIMPL
 }
@@ -732,7 +732,7 @@ unsafe extern "system" fn get_selected(this: u64, target: *mut u64) -> i32 {
     unsafe { give_array(target, &selection(this)) }
 }
 
-/// El archivo que se guarda otra vez: su carpeta y su nombre.
+/// The file that is saved again: its folder and its name.
 unsafe extern "system" fn set_saved_item(this: u64, item: u64) -> i32 {
     if item == 0 {
         return E_INVALIDARG;
@@ -747,7 +747,7 @@ unsafe extern "system" fn set_saved_item(this: u64, item: u64) -> i32 {
     S_OK
 }
 
-// Los archivos de mi-os no tienen propiedades que se puedan guardar.
+// The files of mi-os have no properties that can be saved.
 
 extern "system" fn no_properties(_: u64, _store: u64) -> i32 {
     E_NOTIMPL
@@ -765,10 +765,10 @@ extern "system" fn apply_properties(_: u64, _: u64, _: u64, _: u64, _: u64) -> i
     E_NOTIMPL
 }
 
-// Los avisos.
+// The notifications.
 
-/// Llama a cada uno de los que escuchan. Devuelve lo primero que conteste alguno que no sea
-/// que sí, y cierra el cuadro si lo ha pedido.
+/// Calls each of the listeners. Returns the first answer from any of them that is not yes, and
+/// closes the dialog box if requested.
 fn tell(this: u64, with_controls: bool, call: impl Fn(u64) -> i32) -> i32 {
     let pick = |listener: &Listener| match with_controls {
         true => listener.controls,
@@ -776,8 +776,8 @@ fn tell(this: u64, with_controls: bool, call: impl Fn(u64) -> i32) -> i32 {
     };
     let listeners = data(this).listeners.iter().map(pick);
     let listeners: Vec<u64> = listeners.filter(|&listener| listener != 0).collect();
-    // Alguno puede dejar de escuchar mientras se le avisa.
-    // SAFETY: viven, y cada referencia se suelta después.
+    // Any of them may stop listening while being notified. SAFETY: they are alive, and each
+    // reference is released afterwards.
     listeners
         .iter()
         .for_each(|&one| unsafe { add_reference(one) });
@@ -785,7 +785,7 @@ fn tell(this: u64, with_controls: bool, call: impl Fn(u64) -> i32) -> i32 {
     let mut answer = S_OK;
     for &listener in &listeners {
         let own = call(listener);
-        // Quien no atiende un aviso contesta que no lo hace.
+        // Whoever does not handle a notification answers that it does not.
         if answer == S_OK && own != E_NOTIMPL {
             answer = own;
         }
@@ -794,7 +794,7 @@ fn tell(this: u64, with_controls: bool, call: impl Fn(u64) -> i32) -> i32 {
     let data = data(this);
     data.telling -= 1;
     if data.closing.is_some() && data.telling == 0 && data.window != 0 {
-        // SAFETY: es el diálogo de este objeto.
+        // SAFETY: it is the dialog of this object.
         unsafe { EndDialog(data.window, 0) };
     }
     answer
@@ -808,29 +808,29 @@ type Simple = unsafe extern "system" fn(u64, u64) -> i32;
 type WithItem = unsafe extern "system" fn(u64, u64, u64) -> i32;
 type Question = unsafe extern "system" fn(u64, u64, u64, *mut u32) -> i32;
 
-/// Ya hay ventana.
+/// There is a window now.
 pub fn opened(this: u64, window: u64) {
     data(this).window = window;
 }
 
-/// Si el programa deja ir a esa carpeta.
+/// Whether the program allows going to that folder.
 pub fn may_go(this: u64, path: &[u16]) -> bool {
     let is_outside = |root: &Vec<u16>| !crate::files::is_within(path, root);
     if data(this).root.as_ref().is_some_and(is_outside) {
         return false;
     }
     let item = shell::item(path);
-    // SAFETY: el objeto que escucha vive durante la llamada.
+    // SAFETY: the listening object lives during the call.
     let status = tell(this, false, |listener| unsafe {
         method::<WithItem>(listener, 4)(listener, this, item)
     });
-    // SAFETY: la referencia es de aquí.
+    // SAFETY: the reference is ours.
     unsafe { release(item) };
     !is_denied(status)
 }
 
 fn tell_simple(this: u64, index: usize) -> i32 {
-    // SAFETY: el objeto que escucha vive durante la llamada.
+    // SAFETY: the listening object lives during the call.
     tell(this, false, |listener| unsafe {
         method::<Simple>(listener, index)(listener, this)
     })
@@ -849,17 +849,17 @@ pub fn type_changed(this: u64, index: u32) {
     tell_simple(this, 8);
 }
 
-/// Ya hay un archivo con ese nombre: el programa puede decidir por el usuario.
+/// There is already a file with that name: the program can decide for the user.
 pub fn may_overwrite(this: u64, path: &[u16]) -> Option<bool> {
     const ACCEPT: u32 = 1;
     const REFUSE: u32 = 2;
     let item = shell::item(path);
     let response = core::cell::Cell::new(0);
-    // SAFETY: el objeto que escucha y el número viven durante la llamada.
+    // SAFETY: the listening object and the number live during the call.
     let status = tell(this, false, |listener| unsafe {
         method::<Question>(listener, 9)(listener, this, item, response.as_ptr())
     });
-    // SAFETY: la referencia es de aquí.
+    // SAFETY: the reference is ours.
     unsafe { release(item) };
     match response.get() {
         _ if status != S_OK => None,
@@ -869,7 +869,7 @@ pub fn may_overwrite(this: u64, path: &[u16]) -> Option<bool> {
     }
 }
 
-/// El usuario ha elegido. Devuelve si el programa lo acepta. `typed` es lo que ha escrito.
+/// The user has chosen. Returns whether the program accepts it. `typed` is what was typed.
 pub fn accepted(this: u64, chosen: Vec<Vec<u16>>, typed: Vec<u16>) -> bool {
     let own = data(this);
     own.results = chosen;
@@ -881,7 +881,7 @@ pub fn accepted(this: u64, chosen: Vec<Vec<u16>>, typed: Vec<u16>) -> bool {
     is_accepted
 }
 
-/// Lo que hace el usuario con los controles del programa.
+/// What the user does with the program's controls.
 #[derive(Clone, Copy)]
 enum Event {
     Selected(u32, u32),
@@ -894,7 +894,7 @@ fn control_event(this: u64, event: Event) {
     type One = unsafe extern "system" fn(u64, u64, u32) -> i32;
     type Two = unsafe extern "system" fn(u64, u64, u32, u32) -> i32;
     let custom = this + CUSTOMIZE_AT;
-    // SAFETY: el objeto que escucha vive durante la llamada.
+    // SAFETY: the listening object lives during the call.
     tell(this, true, |listener| unsafe {
         match event {
             Event::Selected(id, item) => method::<Two>(listener, 3)(listener, custom, id, item),
@@ -907,7 +907,7 @@ fn control_event(this: u64, event: Event) {
     });
 }
 
-// Quién los crea.
+// Who creates them.
 
 static FACTORY_TABLE: Table<5> = Table([
     factory_query as *const (),
@@ -917,7 +917,7 @@ static FACTORY_TABLE: Table<5> = Table([
     factory_lock as *const (),
 ]);
 
-/// Uno de abrir y otro de guardar, que duran siempre.
+/// One for opening and one for saving, which last forever.
 static FACTORIES: [&Table<5>; 2] = [&FACTORY_TABLE, &FACTORY_TABLE];
 
 unsafe extern "system" fn factory_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
@@ -941,7 +941,7 @@ unsafe extern "system" fn factory_create(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    /// No puede ser parte de otro objeto.
+    /// It cannot be part of another object.
     const NO_AGGREGATION: i32 = 0x8004_0110_u32 as i32;
     if target.is_null() {
         return E_INVALIDARG;
@@ -983,7 +983,7 @@ pub unsafe extern "system" fn DllGetClassObject(
     }
 }
 
-/// Se queda cargada mientras viva el programa.
+/// It stays loaded as long as the program lives.
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> i32 {
     S_FALSE

@@ -1,5 +1,5 @@
-//! `ITextFont`: el formato de las letras de un trozo. Una copia (`GetDuplicate`) no es de
-//! ningún sitio, y puede dejar cosas sin decir.
+//! `ITextFont`: the character formatting of a range. A copy (`GetDuplicate`) does not belong
+//! anywhere, and may leave things unspecified.
 
 mod second;
 
@@ -13,8 +13,8 @@ use crate::object::*;
 const FONT: u128 = text_interface(3);
 const FONT_2: u128 = second_interface(3);
 
-/// Un formato que no es de ningún sitio. El nombre va aparte porque los números de las
-/// letras son de cada control.
+/// A format that does not belong anywhere. The name goes separately because font numbers are
+/// specific to each control.
 #[derive(Clone, Copy)]
 struct Own {
     asked: Asked,
@@ -23,7 +23,7 @@ struct Own {
 
 struct Font {
     model: Rc<Model>,
-    /// De dónde es, si no es una copia.
+    /// Where it is from, if it is not a copy.
     span: Option<Span>,
     own: Cell<Option<Own>>,
 }
@@ -40,11 +40,11 @@ pub fn create(span: Span) -> u64 {
 }
 
 fn font<'a>(this: u64) -> &'a Font {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Held::at(this) }.data
 }
 
-/// El de otro objeto, si es de los de aquí.
+/// That of another object, if it is one of those from here.
 unsafe fn other<'a>(object: u64) -> Option<&'a Font> {
     if object == 0 {
         return None;
@@ -57,7 +57,7 @@ unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut
     unsafe { query(this, id, target, &[DISPATCH, FONT, FONT_2]) }
 }
 
-/// Lo que tienen igual todas las letras de un trozo.
+/// What all the characters of a range have the same.
 fn common(rich: &Rich, span: &Span) -> Asked {
     let (from, to) = span.get(rich);
     let mut letters = rich.document.letters(from, to).map(|run| run.2);
@@ -90,7 +90,7 @@ impl Font {
         read.ok_or(result)
     }
 
-    /// Cambia algo de todas las letras. La máscara dice qué.
+    /// Changes something in all the characters. The mask says what.
     fn write(&self, given: u32, change: impl Fn(&mut Letter)) -> i32 {
         if let Some(mut own) = self.own.get() {
             change(&mut own.asked.letter);
@@ -105,7 +105,7 @@ impl Font {
     }
 }
 
-/// Cambia las letras de un trozo o, si está vacío, las que se escriban en él.
+/// Changes the characters of a range or, if it is empty, those written in it.
 fn put<F: Fn(&mut Letter)>(span: &Span, make: impl FnOnce(&mut Rich) -> F) -> i32 {
     span.change(|rich, (from, to)| {
         if rich.is_plain {
@@ -129,7 +129,7 @@ fn put<F: Fn(&mut Letter)>(span: &Span, make: impl FnOnce(&mut Rich) -> F) -> i3
     })
 }
 
-/// Pone en un trozo lo que diga otro formato.
+/// Applies to a range what another format says.
 pub unsafe fn apply(span: &Span, source: u64) -> i32 {
     let Some(source) = (unsafe { other(source) }) else {
         return E_INVALIDARG;
@@ -199,7 +199,7 @@ unsafe extern "system" fn is_equal(this: u64, object: u64, target: *mut i32) -> 
     let others = unsafe { other(object) }.map(Font::read);
     let is = match (own, others) {
         (Ok(one), Some(Ok(two))) => {
-            // Lo que solo cambia en el número ya lo dice el nombre.
+            // What only changes in the number is already said by the name.
             let mut letter = two.asked.letter;
             letter.face = one.asked.letter.face;
             let different = one.asked.letter.difference(&letter);
@@ -217,8 +217,8 @@ unsafe extern "system" fn is_equal(this: u64, object: u64, target: *mut i32) -> 
 }
 
 extern "system" fn reset(this: u64, value: i32) -> i32 {
-    /// Cómo se aplican los cambios, y en qué se mide. Aquí da igual: siempre enseguida, y
-    /// en puntos.
+    /// How changes are applied, and in what they are measured. It does not matter here: always
+    /// right away, and in points.
     const WAYS: [i32; 9] = [0, 1, 2, 3, 4, 8, 9, 10, 11];
     let font = font(this);
     match value {
@@ -253,7 +253,7 @@ extern "system" fn reset(this: u64, value: i32) -> i32 {
     }
 }
 
-/// Lee algo, si es igual en todas las letras.
+/// Reads something, if it is the same in all the characters.
 unsafe fn take<T>(this: u64, target: *mut T, given: u32, unknown: T, get: fn(&Letter) -> T) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -273,7 +273,7 @@ unsafe fn take<T>(this: u64, target: *mut T, given: u32, unknown: T, get: fn(&Le
     }
 }
 
-/// Los que son un sí o un no.
+/// The ones that are a yes or a no.
 unsafe extern "system" fn effect<const BIT: u32>(this: u64, target: *mut i32) -> i32 {
     unsafe {
         take(this, target, BIT, UNDEFINED, |letter| {
@@ -301,7 +301,7 @@ extern "system" fn set_effect<const BIT: u32>(this: u64, value: i32) -> i32 {
         }),
         _ => {
             if is_on && BIT & effect::RAISED != 0 {
-                // No puede ir arriba y abajo.
+                // It cannot go up and down.
                 letter.set(effect::RAISED, false);
             }
             letter.set(BIT, is_on);
@@ -309,7 +309,7 @@ extern "system" fn set_effect<const BIT: u32>(this: u64, value: i32) -> i32 {
     })
 }
 
-/// Los que son un número: qué se pide, entre qué valores, y cómo se lee y se pone.
+/// The ones that are a number: what is requested, between which values, and how it is read and set.
 trait Number {
     const MASK: u32;
     fn is_valid(value: i32) -> bool;
@@ -455,7 +455,7 @@ impl Number for Underline {
 
 unsafe extern "system" fn underline(this: u64, target: *mut i32) -> i32 {
     match font(this).read() {
-        // Subrayadas todas, pero no de la misma forma.
+        // All underlined, but not in the same way.
         Ok(own)
             if own.asked.letter.has(effect::UNDERLINE)
                 && own.asked.mask & mask::UNDERLINE_KIND == 0 =>
@@ -478,11 +478,11 @@ extern "system" fn set_underline(this: u64, value: i32) -> i32 {
     set_number::<Underline>(this, value)
 }
 
-/// Las medidas, en veinteavos de punto.
+/// Measurements, in twentieths of a point.
 trait Real {
     const MASK: u32;
     const LEAST: f32 = 0.0;
-    /// En puntos, lo que cabe.
+    /// In points, what fits.
     const MOST: f32 = u16::MAX as f32 / TWIPS;
     fn get(letter: &Letter) -> i32;
     fn set(letter: &mut Letter, value: i32);

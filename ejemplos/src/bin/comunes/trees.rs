@@ -68,7 +68,7 @@ pub const LAST: u64 = -0xFFFEi64 as u64;
 const SORTED: u64 = -0xFFFDi64 as u64;
 
 pub unsafe fn describe(code: i32, l: u64) -> String {
-    // SAFETY: es la estructura de cada aviso.
+    // SAFETY: it is the structure of each notification.
     unsafe {
         match code {
             -451 | -450 | -454 | -455 | -456 | -458 => {
@@ -135,7 +135,7 @@ pub fn name(tree: &Control, item: u64) -> String {
 
 fn rect(tree: &Control, item: u64, text: bool) -> (i64, Rect) {
     let mut area = Rect::default();
-    // SAFETY: el elemento va en la propia estructura.
+    // SAFETY: the item is in the structure itself.
     unsafe { put(&raw mut area as u64, 0, item) };
     let found = tree.with(tvm::RECT, text as u64, &mut area);
     match found {
@@ -144,7 +144,7 @@ fn rect(tree: &Control, item: u64, text: bool) -> (i64, Rect) {
     }
 }
 
-/// Todo el árbol, en orden.
+/// The whole tree, in order.
 fn whole(tree: &Control) -> String {
     fn branch(tree: &Control, first: u64, out: &mut Vec<String>) {
         let mut item = first;
@@ -165,18 +165,18 @@ fn whole(tree: &Control) -> String {
 }
 
 pub fn compare() {
-    // NM_CUSTOMDRAW: Windows lo manda aunque no se vea.
+    // NM_CUSTOMDRAW: Windows sends it even if it is not visible.
     quiet(&[-12]);
     let parent = parent();
     basics(parent);
-    // NM_SETFOCUS y NM_KILLFOCUS: dependen de cuál sea la ventana activa.
+    // NM_SETFOCUS and NM_KILLFOCUS: they depend on which window is active.
     quiet(&[-12, -7, -8]);
     keys(parent);
     quiet(&[-12]);
     let shown = shown_parent();
     more(shown);
     quiet(&[]);
-    // SAFETY: son ventanas de aquí.
+    // SAFETY: they are windows from here.
     unsafe {
         DestroyWindow(shown);
         DestroyWindow(parent);
@@ -288,7 +288,7 @@ fn basics(parent: Handle) {
     println!("  {}", whole(&tree));
     println!("  vaciar {}", logged(|| tree.send(tvm::DELETE, 0, ROOT)));
     tree.ask("cuántos", tvm::COUNT, 0, 0);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     logged(|| unsafe { DestroyWindow(tree.0) });
 }
 
@@ -337,7 +337,7 @@ fn keys(parent: Handle) {
     println!("  {area:?}");
     tree.click(area.left + 5, area.top + 5, 0);
     tree.click(area.left - 10, area.top + 9, 0);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(tree.0) };
 }
 
@@ -385,7 +385,7 @@ fn more(parent: Handle) {
     );
 
     println!("cambiar nombres");
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { SetFocus(tree.0) };
     for (new, accept, key) in [
         ("uno más", true, 0x0D),
@@ -408,7 +408,7 @@ fn more(parent: Handle) {
     println!("a petición");
     ANSWER.set(Some(Box::new(|code, l| {
         if code == -452 {
-            // SAFETY: es un `NMTVDISPINFOW`; el texto es para siempre.
+            // SAFETY: it is an `NMTVDISPINFOW`; the text lasts forever.
             unsafe {
                 put(l, 48, wide("pedido").leak().as_ptr() as u64);
                 put(l, 68, 1);
@@ -431,6 +431,6 @@ fn more(parent: Handle) {
     println!("  {:?}", logged(|| read(&tree, item)));
     println!("  {}", logged(|| tree.send(tvm::EXPAND, 2, item)));
     ANSWER.set(None);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(tree.0) };
 }

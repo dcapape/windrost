@@ -1,14 +1,14 @@
-//! `d2d1.dll` de mi-os (Direct2D): figuras, pinceles e imágenes que se dibujan suavizados en
-//! una ventana, en un contexto de GDI o en la memoria. Pinta el procesador, con `tiny-skia`;
-//! las letras las da `dwrite.dll`.
+//! mi-os `d2d1.dll` (Direct2D): figures, brushes and images that are drawn smoothed in a window, in
+//! a GDI context or in memory. The processor does the painting, with `tiny-skia`; the glyphs come
+//! from `dwrite.dll`.
 //!
-//! También están los contextos de dispositivo, con sus efectos y sus listas, y las superficies de
-//! Direct3D. Faltan los efectos propios de cada programa, que se escriben con sombreadores, los
-//! metaarchivos, la impresión, SVG y las imágenes comprimidas (BC1 a BC3).
+//! There are also device contexts, with their effects and their lists, and Direct3D surfaces. Still
+//! missing are each program's own effects, which are written with shaders, metafiles, printing, SVG
+//! and compressed images (BC1 to BC3).
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -44,7 +44,7 @@ mod target;
 mod text;
 mod types;
 
-/// Lo que necesita `raster`, que es el de `gdi32.dll`.
+/// What `raster`, which is the one from `gdi32.dll`, needs.
 mod matrix {
     pub use crate::shape::Spot;
 }
@@ -64,7 +64,7 @@ const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const NO_MEMORY: i32 = 0x8007_000E_u32 as i32;
 
-/// Los errores propios de Direct2D.
+/// Direct2D's own errors.
 mod error {
     pub const WRONG_STATE: i32 = 0x8899_0001_u32 as i32;
     pub const BAD_NUMBER: i32 = 0x8899_0011_u32 as i32;
@@ -83,7 +83,7 @@ mod error {
     pub const NOT_REGISTERED: i32 = 0x8899_0028_u32 as i32;
     pub const INVALID_PROPERTY: i32 = 0x8899_0029_u32 as i32;
     pub const NO_SUBPROPERTIES: i32 = 0x8899_002A_u32 as i32;
-    /// `WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT`: el formato no vale.
+    /// `WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT`: the format is not valid.
     pub const UNSUPPORTED: i32 = 0x8898_2F80_u32 as i32;
 }
 
@@ -92,12 +92,12 @@ pub extern "system" fn inicio_d2d1(_module: u64, _reason: u32, _reserved: u64) -
     1
 }
 
-/// Lo que ocupa el sitio de las funciones que no están.
+/// What takes the place of the functions that are missing.
 extern "system" fn not_done() -> i32 {
     E_NOTIMPL
 }
 
-/// La tabla de una interfaz que amplía otra: las funciones de la otra y las suyas.
+/// The table of an interface that extends another: the other's functions and its own.
 const fn extend<const A: usize, const B: usize, const N: usize>(
     base: [*const (); A],
     own: [*const (); B],
@@ -112,9 +112,9 @@ const fn extend<const A: usize, const B: usize, const N: usize>(
     Table(all)
 }
 
-/// Da una referencia nueva de un objeto, que puede ser nulo.
+/// Gives a new reference to an object, which can be null.
 unsafe fn give(object: &Owned, target: *mut u64) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !target.is_null() {
             *target = core::mem::ManuallyDrop::new(object.clone()).0;
@@ -122,10 +122,10 @@ unsafe fn give(object: &Owned, target: *mut u64) {
     }
 }
 
-/// Da un objeto recién hecho si tiene la interfaz pedida.
+/// Gives a newly made object if it has the requested interface.
 unsafe fn hand_over(made: u64, id: *const u8, target: *mut u64) -> i32 {
     type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
     let made = Owned(made);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { object::method::<Query>(made.0, 0)(made.0, id, target) }
 }

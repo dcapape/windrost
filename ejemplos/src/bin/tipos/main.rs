@@ -1,9 +1,8 @@
-//! Bibliotecas de tipos. Con `leer` y un archivo, escribe todo lo que dicen de él las
-//! funciones de `oleaut32`, para compararlo con Windows; no registra nada. Con `crear`, hace
-//! una con un poco de todo, y con `llamar`, usa objetos por el nombre de sus funciones.
-//! Con `todo`, lo hace todo seguido.
-//! `imagenes` y `valores` prueban lo demás que hay en `oleaut32`: `OleLoadPicture`, los
-//! formatos de Visual Basic y las conversiones.
+//! Type libraries. With `read` and a file, it writes everything the `oleaut32` functions say about
+//! it, to compare it with Windows; it registers nothing. With `create`, it makes one with a bit of
+//! everything, and with `call`, it uses objects by the name of their functions. With `all`, it does
+//! everything in sequence. `images` and `values` test the rest in `oleaut32`: `OleLoadPicture`, the
+//! Visual Basic formats and the conversions.
 
 mod create;
 mod images;
@@ -23,7 +22,7 @@ pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Un texto de los de COM, que se suelta al leerlo.
+/// A COM string, which is freed when read.
 pub(crate) unsafe fn take(text: *const u16) -> Option<String> {
     if text.is_null() {
         return None;
@@ -36,13 +35,13 @@ pub(crate) unsafe fn take(text: *const u16) -> Option<String> {
     }
 }
 
-/// Una función de un objeto de COM, por su lugar en la tabla. Quien llama dice cuál es.
+/// A function of a COM object, by its place in the table. The caller says which one it is.
 pub(crate) unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     const { assert!(size_of::<F>() == 8) };
     unsafe { std::mem::transmute_copy(&*(*(object as *const *const u64)).add(index)) }
 }
 
-/// Llama a una función de un objeto de COM en la que todo son números o direcciones.
+/// Calls a function of a COM object in which everything is numbers or addresses.
 #[macro_export]
 macro_rules! call {
     ($object:expr, $index:expr $(, $argument:expr)*) => {{
@@ -53,7 +52,7 @@ macro_rules! call {
     (@kind $argument:expr) => { u64 };
 }
 
-/// Lo que vale como argumento de una función de COM.
+/// What can be an argument of a COM function.
 pub trait Argument {
     fn number(self) -> u64;
 }
@@ -88,15 +87,15 @@ pub(crate) unsafe fn release(object: u64) {
     unsafe { call!(object, 2) };
 }
 
-/// Lee un campo de una estructura.
+/// Reads a field of a structure.
 pub(crate) unsafe fn field<T: Copy>(address: u64, at: usize) -> T {
     unsafe { ((address as usize + at) as *const T).read_unaligned() }
 }
 
-/// El idioma de los números y las fechas: el de Estados Unidos, que es el de mi-os.
+/// The language of numbers and dates: that of the United States, which is the one mi-os uses.
 pub const ENGLISH: u32 = 0x409;
 
-/// Todo, que es lo que se compara con lo que contesta Windows.
+/// Everything, which is what is compared with what Windows answers.
 unsafe fn everything() {
     let file = std::env::temp_dir().join("tipos.tlb");
     let file = file.to_string_lossy();
@@ -111,18 +110,18 @@ unsafe fn everything() {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    // SAFETY: cada parte cumple lo que piden las funciones a las que llama.
+    // SAFETY: each part meets the requirements of the functions it calls.
     unsafe {
         match &arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-            ["leer", files @ ..] => files.iter().for_each(|file| read::run(file)),
-            ["crear", file] => create::run(file),
-            ["llamar", file] => invoke::run(file),
-            ["todo"] => everything(),
-            ["imagenes"] => images::run(),
-            ["valores"] => values::run(),
-            ["estilos"] => values::run_local(),
+            ["read", files @ ..] => files.iter().for_each(|file| read::run(file)),
+            ["create", file] => create::run(file),
+            ["call", file] => invoke::run(file),
+            ["all"] => everything(),
+            ["images"] => images::run(),
+            ["values"] => values::run(),
+            ["styles"] => values::run_local(),
             _ => println!(
-                "Uso: tipos.exe todo | leer <archivos> | crear <archivo> | llamar <archivo> | imagenes | valores | estilos"
+                "Uso: tipos.exe all | read <archivos> | create <archivo> | call <archivo> | images | values | styles"
             ),
         }
     }

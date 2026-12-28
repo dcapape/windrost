@@ -1,5 +1,5 @@
-//! Lo que quedaba por contestar de `advapi32`, `userenv` y `wtsapi32`: quién puede hacer qué, y
-//! las partes de Windows que mi-os no tiene.
+//! What was left to answer of `advapi32`, `userenv` and `wtsapi32`: who can do what, and the parts
+//! of Windows that mi-os does not have.
 
 use crate::memory::LocalAlloc;
 use crate::registry::more::*;
@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
 
-/// Lo que siempre contesta lo mismo, con el error anotado.
+/// What always answers the same, with the error recorded.
 macro_rules! absent {
     ($($error:expr => { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -21,7 +21,7 @@ macro_rules! absent {
     )*)* };
 }
 
-/// Lo que devuelve el error, o algo fijo.
+/// Those that return the error, or something fixed.
 macro_rules! answers {
     ($($answer:expr => $result:ty { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -36,7 +36,8 @@ const NO_SERVICE: u32 = 1060;
 const NO_SHUTDOWN: u32 = 1116;
 
 absent! {
-    // Nadie lleva un diario de quién abre qué, y apuntarlo pide un permiso que no se da.
+    // Nobody keeps a log of who opens what, and recording it requires a permission that is not
+    // granted.
     NO_PRIVILEGE => {
         AccessCheckAndAuditAlarmA AccessCheckAndAuditAlarmW AccessCheckByTypeAndAuditAlarmA
         AccessCheckByTypeAndAuditAlarmW AccessCheckByTypeResultListAndAuditAlarmA
@@ -61,9 +62,9 @@ absent! {
     error::NOT_SUPPORTED => {
         AccessCheckByTypeResultList AdjustTokenGroups
         ConvertToAutoInheritPrivateObjectSecurity SetPrivateObjectSecurityEx
-        // El disco no cifra ni guarda permisos.
+        // The disk neither encrypts nor stores permissions.
         DecryptFileA EncryptFileA EncryptFileW EncryptionDisable
-        // La marca de las contraseñas guardadas la tiene quien las guarda.
+        // The mark of saved passwords is held by whoever saves them.
         CredProtectA CredProtectW CredUnprotectA CredUnprotectW CredWriteA
         CredWriteDomainCredentialsA CredWriteDomainCredentialsW CredMarshalCredentialA
         CredUnmarshalCredentialA
@@ -94,7 +95,7 @@ absent! {
     NO_SERVICE => {
         GetServiceDisplayNameA GetServiceDisplayNameW GetServiceKeyNameA GetServiceKeyNameW
     }
-    // No hay servicios ni registros de sucesos: ningún manejador de esos vale.
+    // There are no services or event logs: no handle of that kind is valid.
     error::INVALID_HANDLE => {
         BackupEventLogA BackupEventLogW ClearEventLogA GetEventLogInformation
         NotifyChangeEventLog ChangeServiceConfigA ControlServiceExA ControlServiceExW
@@ -102,7 +103,7 @@ absent! {
         QueryServiceLockStatusA QueryServiceLockStatusW QueryServiceObjectSecurity
         EnumServicesStatusExA OpenBackupEventLogA
     }
-    // Leer credenciales de un texto que no es ninguna no es un error.
+    // Reading credentials from a text that is not one is not an error.
     0 => { CredIsMarshaledCredentialA CredIsMarshaledCredentialW IsTokenUntrusted }
 }
 
@@ -127,11 +128,11 @@ answers! {
         TreeResetNamedSecurityInfoA TreeResetNamedSecurityInfoW TreeSetNamedSecurityInfoA
         TreeSetNamedSecurityInfoW BuildSecurityDescriptorA LookupSecurityDescriptorPartsA
         LookupSecurityDescriptorPartsW
-        // Medidas de otros programas.
+        // Measurements of other programs.
         PerfAddCounters PerfDeleteCounters PerfEnumerateCounterSet
         PerfEnumerateCounterSetInstances PerfOpenQueryHandle PerfQueryCounterData
         PerfQueryCounterInfo PerfQueryCounterSetRegistrationInfo
-        // Programas que ofrece la red de una empresa.
+        // Programs offered by a company's network.
         GetLocalManagedApplicationData GetLocalManagedApplications
         GetManagedApplicationCategories GetManagedApplications InstallApplication
         UninstallApplication GetAppliedGPOListA GetAppliedGPOListW ProcessGroupPolicyCompleted
@@ -149,7 +150,7 @@ answers! {
         RegDeleteKeyTransactedW
     }
     NO_PRODUCT => u32 { CommandLineFromMsiDescriptor }
-    // `HRESULT` de que no se puede.
+    // `HRESULT` for "not possible".
     0x8007_0032 => u32 {
         DeriveRestrictedAppContainerSidFromAppContainerSidAndRestrictedName
         RsopAccessCheckByType RsopFileAccessCheck RsopResetPolicySettingStatus
@@ -172,10 +173,10 @@ answers! {
     NO_PRIVILEGE => u32 {
         RegLoadKeyA RegUnLoadKeyA RegSaveKeyA RegSaveKeyExA RegRestoreKeyA RegReplaceKeyA
         RegReplaceKeyW
-        // Una parte del registro que se lee de un archivo tampoco se puede.
+        // A part of the registry read from a file is not possible either.
         RegLoadAppKeyA RegLoadAppKeyW
     }
-    // Las cuentas de la red de una empresa.
+    // The accounts of a company's network.
     STATUS_ACCESS_DENIED => u32 {
         LsaCreateTrustedDomainEx LsaDeleteTrustedDomain LsaEnumerateAccountRights
         LsaEnumerateAccountsWithUserRight LsaEnumerateTrustedDomains
@@ -192,9 +193,9 @@ answers! {
         AuditFree CloseEncryptedFileRaw FreeEncryptedFileMetadata
         FreeEncryptionCertificateHashList CloseThreadWaitChainSession
         RegisterWaitChainCOMCallback WTSSetRenderHint
-        // En 64 bits solo hay un registro: no se refleja en otro.
+        // On 64 bits there is only one registry: it is not reflected in another.
         RegDisableReflectionKey RegEnableReflectionKey
-        // Un aviso de que alguien aprovecha un fallo conocido, que nadie recoge.
+        // A notification that someone is exploiting a known flaw, which nobody collects.
         CveEventWrite
     }
 }
@@ -202,25 +203,25 @@ answers! {
 // --- `SID` ---
 
 unsafe fn bytes<'a>(sid: *const u8) -> &'a [u8] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { core::slice::from_raw_parts(sid, GetLengthSid(sid) as usize) }
 }
 
-/// Si solo se diferencian, como mucho, en el último número.
+/// Whether they differ, at most, in the last number.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EqualPrefixSid(one: *const u8, two: *const u8) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (one, two) = unsafe { (bytes(one), bytes(two)) };
     let is_same = one.len() == two.len() && one[..one.len() - 4] == two[..two.len() - 4];
     is_same as Bool
 }
 
-/// La parte del equipo o del dominio: `S-1-5-21` y tres números.
+/// The machine or domain part: `S-1-5-21` and three numbers.
 unsafe fn domain<'a>(sid: *const u8) -> Option<&'a [u8]> {
-    /// La autoridad y el primer número.
+    /// The authority and the first number.
     const START: [u8; 10] = [0, 0, 0, 0, 0, 5, 21, 0, 0, 0];
     const LENGTH: usize = 24;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let sid = unsafe {
         match IsValidSid(sid) {
             FALSE => return None,
@@ -239,7 +240,7 @@ pub unsafe extern "system" fn GetWindowsAccountDomainSid(
     /// `ERROR_NON_ACCOUNT_SID`
     const NOT_AN_ACCOUNT: u32 = 1257;
     const LENGTH: u32 = 24;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(found) = domain(sid) else {
             return fail(NOT_AN_ACCOUNT);
@@ -254,7 +255,7 @@ pub unsafe extern "system" fn GetWindowsAccountDomainSid(
     TRUE
 }
 
-/// Si son del mismo equipo. Los que no son de ninguno se comparan enteros.
+/// Whether they are from the same machine. Those that belong to none are compared whole.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EqualDomainSid(
     one: *const u8,
@@ -263,7 +264,7 @@ pub unsafe extern "system" fn EqualDomainSid(
 ) -> Bool {
     /// `ERROR_NON_DOMAIN_SID`
     const NOT_A_DOMAIN: u32 = 1258;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if IsValidSid(one) == FALSE || IsValidSid(two) == FALSE {
             return fail(1337); // ERROR_INVALID_SID
@@ -281,7 +282,7 @@ pub unsafe extern "system" fn ConvertStringSidToSidA(
     text: *const u8,
     target: *mut *mut u8,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::descriptor::ConvertStringSidToSidW(pointer(&to_wide(text)), target) }
 }
 
@@ -297,28 +298,28 @@ pub extern "system" fn AreAnyAccessesGranted(granted: u32, wanted: u32) -> Bool 
     (granted & wanted != 0) as Bool
 }
 
-/// Lo que hace falta para leer cada parte de un descriptor.
+/// What is needed to read each part of a descriptor.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QuerySecurityAccessMask(what: u32, target: *mut u32) {
     const READ_CONTROL: u32 = 0x2_0000;
     const SACL: u32 = 8;
     const OTHERS: u32 = 0x1_00F7;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = rights(what, SACL, OTHERS, READ_CONTROL) };
 }
 
-/// Y para cambiarla.
+/// And to change it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetSecurityAccessMask(what: u32, target: *mut u32) {
     const WRITE_DAC: u32 = 0x4_0000;
     const WRITE_OWNER: u32 = 0x8_0000;
     const SACL: u32 = 8;
-    /// De quién es, de qué grupo y con qué confianza.
+    /// Its owner, its group and its trust level.
     const OWNERS: u32 = 0x13;
-    /// La lista de permisos.
+    /// The list of permissions.
     const LIST: u32 = 4;
     let list = rights(what, SACL, LIST, WRITE_DAC);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = list | rights(what, 0, OWNERS, WRITE_OWNER) };
 }
 
@@ -333,7 +334,7 @@ fn rights(what: u32, audit: u32, others: u32, needed: u32) -> u32 {
     audit | others
 }
 
-/// El byte del descriptor que se queda quien reparte los permisos.
+/// The byte of the descriptor kept by whoever hands out the permissions.
 const CONTROL_VALID: u16 = 0x4000;
 
 #[unsafe(no_mangle)]
@@ -341,7 +342,7 @@ pub unsafe extern "system" fn GetSecurityDescriptorRMControl(
     descriptor: *const u8,
     target: *mut u8,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let is_valid = *crate::acl::control(descriptor) & CONTROL_VALID != 0;
         *target = if is_valid { *descriptor.add(1) } else { 0 };
@@ -354,7 +355,7 @@ pub unsafe extern "system" fn SetSecurityDescriptorRMControl(
     descriptor: *mut u8,
     value: *const u8,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let control = crate::acl::control(descriptor);
         match value.is_null() {
@@ -371,7 +372,7 @@ pub unsafe extern "system" fn SetSecurityDescriptorRMControl(
     0
 }
 
-/// Solo se puede cambiar la versión.
+/// Only the version can be changed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetAclInformation(
     list: *mut u8,
@@ -383,7 +384,7 @@ pub unsafe extern "system" fn SetAclInformation(
     if class != REVISION || size < 4 || list.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let revision = source.read_unaligned();
         if !(2..=4).contains(&revision) {
@@ -396,7 +397,7 @@ pub unsafe extern "system" fn SetAclInformation(
 
 type Guid = [u8; 16];
 
-/// Una regla para una parte de un objeto o para los que se creen dentro.
+/// A rule for a part of an object or for those created inside it.
 unsafe fn add_object_rule(
     list: *mut u8,
     revision: u32,
@@ -406,7 +407,7 @@ unsafe fn add_object_rule(
     sid: *const u8,
 ) -> Bool {
     const REVISION: u32 = 4;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if IsValidSid(sid) == FALSE {
             return fail(1337); // ERROR_INVALID_SID
@@ -443,7 +444,7 @@ macro_rules! object_rules {
             inherited: *const Guid,
             sid: *const u8,
         ) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let start = [$kind, flags as u8];
                 add_object_rule(list, revision, start, rights, [object, inherited], sid)
@@ -472,7 +473,7 @@ pub unsafe extern "system" fn AddAuditAccessObjectAce(
 ) -> Bool {
     const AUDIT: u8 = 7;
     let when = ((success != FALSE) as u8) << 6 | ((failure != FALSE) as u8) << 7;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let start = [AUDIT, flags as u8 | when];
         add_object_rule(list, revision, start, rights, [object, inherited], sid)
@@ -481,7 +482,7 @@ pub unsafe extern "system" fn AddAuditAccessObjectAce(
 
 macro_rules! private {
     ($($name:ident($($given:ident: $kind:ty),*);)*) => { $(
-        /// Con las reglas de siempre: aquí no se distinguen clases de objeto.
+        /// With the usual rules: object classes are not distinguished here.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             parent: *const u8,
@@ -493,7 +494,7 @@ macro_rules! private {
             token: u64,
             mapping: u64,
         ) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 crate::entries::CreatePrivateObjectSecurity(
                     parent, creator, target, is_folder, token, mapping,
@@ -508,12 +509,12 @@ private! {
     CreatePrivateObjectSecurityWithMultipleInheritance(_kinds: u64, _count: u32);
 }
 
-// --- A quién se refiere un permiso (`TRUSTEE`) ---
+// --- Who a permission refers to (`TRUSTEE`) ---
 
-/// Otro, la operación y la forma, el tipo y a quién.
+/// Another one, the operation and the form, the type and who.
 type Trustee = [u64; 4];
 
-/// Va en la mitad alta: la baja es la operación.
+/// It goes in the high half: the low one is the operation.
 const IS_NAME: u64 = 1 << 32;
 const IS_OBJECTS_AND_SID: u64 = 3 << 32;
 const IS_OBJECTS_AND_NAME: u64 = 4 << 32;
@@ -543,7 +544,7 @@ macro_rules! trustees {
     { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $with_name(target: *mut Trustee, name: u64) {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *target = [0, IS_NAME, 0, name] };
         }
 
@@ -555,7 +556,7 @@ macro_rules! trustees {
             inherited: *const Guid,
             sid: u64,
         ) {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let (object, inherited) = (object.as_ref(), inherited.as_ref());
                 *place = ObjectsAndSid {
@@ -577,7 +578,7 @@ macro_rules! trustees {
             inherited: u64,
             name: u64,
         ) {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 *place = ObjectsAndName {
                     present: (object != 0) as u32 | ((inherited != 0) as u32) << 1,
@@ -592,7 +593,7 @@ macro_rules! trustees {
 
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $form(trustee: *const Trustee) -> u32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { ((*trustee)[1] >> 32) as u32 }
         }
 
@@ -620,7 +621,7 @@ macro_rules! trustees {
             unsafe { (*trustee)[1] as u32 }
         }
 
-        /// En nombre de otro.
+        /// On behalf of another.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $impersonate(target: *mut Trustee, other: u64) {
             // SAFETY: igual.
@@ -641,12 +642,12 @@ trustees! {
         GetMultipleTrusteeW GetMultipleTrusteeOperationW BuildImpersonateTrusteeW;
 }
 
-/// El nombre se guarda como viene, así que da igual de qué letras sea.
+/// The name is stored as it comes, so it does not matter what kind of characters it has.
 macro_rules! same {
     ($($name:ident = $other:path, ($($arg:ident: $kind:ty),*) $(-> $result:ty)?;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($arg: $kind),*) $(-> $result)? {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { $other($($arg),*) }
         }
     )* };
@@ -658,7 +659,7 @@ same! {
         (target: *mut Access, name: u64, rights: u32, mode: u32, inheritance: u32);
     GetEffectiveRightsFromAclA = crate::security::GetEffectiveRightsFromAclW,
         (list: u64, trustee: u64, rights: *mut u32) -> u32;
-    // Los que salen de una lista llevan un `SID`, no un nombre.
+    // Those that come from a list carry a `SID`, not a name.
     GetExplicitEntriesFromAclA = crate::entries::GetExplicitEntriesFromAclW,
         (list: *const u8, count: *mut u32, target: *mut *mut Access) -> u32;
 }
@@ -674,7 +675,7 @@ macro_rules! impersonate {
             mode: u32,
             inheritance: u32,
         ) {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 *target = Access { rights, mode, inheritance, trustee: [other, IS_NAME | 1, 0, name] };
             }
@@ -696,7 +697,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoA(
     audit: *mut u64,
     descriptor: *mut u64,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = to_wide(name);
         let name = pointer(&name);
@@ -706,11 +707,11 @@ pub unsafe extern "system" fn GetNamedSecurityInfoA(
     }
 }
 
-/// El disco no cifra, así que ninguno puede estarlo.
+/// The disk does not encrypt, so none can be encrypted.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FileEncryptionStatusW(name: *const u16, status: *mut u32) -> Bool {
     const DISK_CANNOT: u32 = 4;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if crate::file::GetFileAttributesW(name) == u32::MAX {
             return FALSE;
@@ -722,24 +723,24 @@ pub unsafe extern "system" fn FileEncryptionStatusW(name: *const u16, status: *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FileEncryptionStatusA(name: *const u8, status: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { FileEncryptionStatusW(pointer(&to_wide(name)), status) }
 }
 
-/// Qué clases de contraseña se pueden guardar: ninguna.
+/// Which kinds of password can be saved: none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CredGetSessionTypes(count: u32, target: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write_bytes(0, count as usize) };
     TRUE
 }
 
 macro_rules! unprotected {
     ($($name:ident)*) => { $(
-        /// Ninguna está protegida.
+        /// None is protected.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(_text: u64, kind: *mut u32) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *kind = 0 };
             TRUE
         }
@@ -748,12 +749,12 @@ macro_rules! unprotected {
 
 unprotected! { CredIsProtectedA CredIsProtectedW }
 
-/// Ningún seguimiento en marcha.
+/// No trace running.
 macro_rules! no_traces {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(_target: u64, _size: u32, count: *mut u32) -> u32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *count = 0 };
             0
         }
@@ -762,15 +763,15 @@ macro_rules! no_traces {
 
 no_traces! { QueryAllTracesA QueryAllTracesW }
 
-/// No se arranca de una hibernación.
+/// The system does not start from hibernation.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckForHiberboot(target: *mut u8, _forget: u8) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     0
 }
 
-// --- Qué programas se dejan abrir (`Safer`): todos ---
+// --- Which programs are allowed to open (`Safer`): all of them ---
 
 const TRUSTED: u32 = 0x4_0000;
 
@@ -785,8 +786,7 @@ pub unsafe extern "system" fn SaferCreateLevel(
     if !matches!(level, 0 | 0x1000 | 0x1_0000 | 0x2_0000 | TRUSTED) {
         return fail(error::INVALID_PARAMETER);
     }
-    // Un manejador que lleva el nivel, y que no puede ser cero.
-    // SAFETY: lo garantiza quien llama.
+    // A handle that carries the level, and that cannot be zero. SAFETY: the caller guarantees it.
     unsafe { *target = level as u64 | 1 };
     TRUE
 }
@@ -803,12 +803,12 @@ pub unsafe extern "system" fn SaferIdentifyLevel(
     target: *mut u64,
     _reserved: u64,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = TRUSTED as u64 | 1 };
     TRUE
 }
 
-/// Solo se sabe cuál es.
+/// Only which one it is is known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SaferGetLevelInformation(
     level: u64,
@@ -821,7 +821,7 @@ pub unsafe extern "system" fn SaferGetLevelInformation(
     if class != LEVEL {
         return fail(error::NOT_FOUND);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !needed.is_null() {
             *needed = 4;
@@ -834,7 +834,7 @@ pub unsafe extern "system" fn SaferGetLevelInformation(
     TRUE
 }
 
-/// Un programa con menos permisos no se puede hacer; sin quitarle nada, sí.
+/// A program with fewer permissions cannot be made; without taking anything away, it can.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SaferComputeTokenFromLevel(
     level: u64,
@@ -843,12 +843,12 @@ pub unsafe extern "system" fn SaferComputeTokenFromLevel(
     flags: u32,
     _reserved: u64,
 ) -> Bool {
-    /// Pedir nulo si no hay nada que quitar.
+    /// Ask for null if there is nothing to take away.
     const NULL_IF_EQUAL: u32 = 1;
     if level as u32 & !1 != TRUSTED {
         return fail(error::NOT_SUPPORTED);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         match flags & NULL_IF_EQUAL {
@@ -858,9 +858,9 @@ pub unsafe extern "system" fn SaferComputeTokenFromLevel(
     }
 }
 
-// --- El registro ---
+// --- The registry ---
 
-/// Copia el texto a uno de los largos, que dura hasta que acaba la llamada.
+/// Copies the text to a wide one, which lasts until the call ends.
 macro_rules! w {
     ($text:expr) => {
         pointer(&to_wide($text))
@@ -871,7 +871,7 @@ macro_rules! wrappers {
     ($($name:ident = $wide:path, ($($arg:ident: $kind:ty),*), ($($given:expr),*) -> $result:ty;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name($($arg: $kind),*) -> $result {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { $wide($($given),*) }
         }
     )* };
@@ -898,12 +898,12 @@ wrappers! {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegQueryReflectionKey(_key: u64, is_off: *mut Bool) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *is_off = TRUE };
     0
 }
 
-/// `VALENTW`: el nombre, y lo que se encuentra.
+/// `VALENTW`: the name, and what is found.
 #[repr(C)]
 pub struct Value {
     name: u64,
@@ -912,7 +912,7 @@ pub struct Value {
     kind: u32,
 }
 
-/// Todos juntos en un mismo sitio, uno detrás de otro.
+/// All together in the same place, one after another.
 unsafe fn many(
     values: *mut Value,
     count: u32,
@@ -922,7 +922,7 @@ unsafe fn many(
 ) -> u32 {
     /// `ERROR_CANTREAD`
     const CANNOT_READ: u32 = 1012;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let values = core::slice::from_raw_parts_mut(values, count as usize);
         let mut needed = 0;
@@ -963,7 +963,7 @@ pub unsafe extern "system" fn RegQueryMultipleValuesW(
     target: *mut u8,
     total: *mut u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         many(values, count, target, total, |name, kind, data, size| {
             RegQueryValueExW(key, name as _, ptr::null(), kind, data, size)
@@ -987,13 +987,13 @@ pub unsafe extern "system" fn RegQueryMultipleValuesA(
     }
 }
 
-/// Windows tampoco la tiene en letras de un byte.
+/// Windows does not have it in single-byte characters either.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegLoadMUIStringA() -> u32 {
     120 // ERROR_CALL_NOT_IMPLEMENTED
 }
 
-// --- El cifrado de antes ---
+// --- The old encryption ---
 
 macro_rules! narrow_provider {
     ($name:ident = $wide:path, ($($arg:ident: $kind:ty),*)) => {
@@ -1005,7 +1005,7 @@ macro_rules! narrow_provider {
         ) -> Bool {
             let mut text = [0u16; 128];
             let mut length = size_of_val(&text) as u32;
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 if $wide($($arg,)* text.as_mut_ptr(), &mut length) == FALSE {
                     return FALSE;
@@ -1035,7 +1035,7 @@ narrow_provider! {
         (kind: u32, reserved: *const u32, flags: u32)
 }
 
-/// `PROV_RSA_AES`, la única clase.
+/// `PROV_RSA_AES`, the only class.
 const PROVIDER_KIND: u32 = 24;
 const KIND_NAME: &str = "RSA Full and AES";
 
@@ -1049,7 +1049,7 @@ pub unsafe extern "system" fn CryptEnumProviderTypesW(
     size: *mut u32,
 ) -> Bool {
     let text: Vec<u16> = KIND_NAME.encode_utf16().collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { provider_type(index, kind, &text, name, size) }
 }
 
@@ -1062,7 +1062,7 @@ pub unsafe extern "system" fn CryptEnumProviderTypesA(
     name: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { provider_type(index, kind, KIND_NAME.as_bytes(), name, size) }
 }
 
@@ -1077,7 +1077,7 @@ unsafe fn provider_type<T: Copy + Default>(
         return fail(259); // ERROR_NO_MORE_ITEMS
     }
     let needed = (text.len() + 1) as u32 * size_of::<T>() as u32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *kind = PROVIDER_KIND;
         let room = size.replace(needed);
@@ -1092,8 +1092,8 @@ unsafe fn provider_type<T: Copy + Default>(
     TRUE
 }
 
-/// `RtlEncryptMemory` y `RtlDecryptMemory`, que solo tienen número en Windows: lo que hace
-/// `crypt32`, con el resultado en forma de `NTSTATUS`.
+/// `RtlEncryptMemory` and `RtlDecryptMemory`, which only have a number in Windows: what `crypt32`
+/// does, with the result as an `NTSTATUS`.
 unsafe fn protect(name: &core::ffi::CStr, data: *mut u8, size: u32, flags: u32) -> u32 {
     const STATUS_INVALID_PARAMETER: u32 = 0xC000_000D;
     const STATUS_NOT_FOUND: u32 = 0xC000_0135;
@@ -1101,7 +1101,7 @@ unsafe fn protect(name: &core::ffi::CStr, data: *mut u8, size: u32, flags: u32) 
     if !size.is_multiple_of(BLOCK) {
         return STATUS_INVALID_PARAMETER;
     }
-    // SAFETY: las funciones son estas; lo demás lo garantiza quien llama.
+    // SAFETY: these are the functions; the caller guarantees the rest.
     unsafe {
         let module = crate::module::LoadLibraryA(c"crypt32.dll".as_ptr().cast());
         let function = crate::module::GetProcAddress(module, name.as_ptr().cast());
@@ -1119,7 +1119,7 @@ unsafe fn protect(name: &core::ffi::CStr, data: *mut u8, size: u32, flags: u32) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemFunction040(data: *mut u8, size: u32, flags: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { protect(c"CryptProtectMemory", data, size, flags) }
 }
 
@@ -1139,7 +1139,7 @@ pub unsafe extern "system" fn GetAllUsersProfileDirectoryW(
     size: *mut u32,
 ) -> Bool {
     let path: Vec<u16> = ALL_USERS.encode_utf16().collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::other::copy_sized(&path, target, size) }
 }
 
@@ -1161,7 +1161,7 @@ pub unsafe extern "system" fn GetDefaultUserProfileDirectoryA(
     unsafe { crate::other::copy_sized(br"C:\Users\Default", target, size) }
 }
 
-/// Solo hay un usuario.
+/// There is only one user.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ExpandEnvironmentStringsForUserW(
     _token: u64,
@@ -1169,7 +1169,7 @@ pub unsafe extern "system" fn ExpandEnvironmentStringsForUserW(
     target: *mut u16,
     size: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let needed = unsafe { crate::environment::ExpandEnvironmentStringsW(source, target, size) };
     match needed {
         0 => FALSE,
@@ -1180,9 +1180,9 @@ pub unsafe extern "system" fn ExpandEnvironmentStringsForUserW(
 
 // --- `wtsapi32` ---
 
-/// Pregunta algo a quien usa la sesión, con un cuadro de los de siempre.
+/// Asks whoever is using the session something, with one of the usual boxes.
 unsafe fn ask(title: *const u16, text: *const u16, style: u32, answer: *mut u32) -> Bool {
-    // SAFETY: la función es esta; lo demás lo garantiza quien llama.
+    // SAFETY: this is the function; the caller guarantees the rest.
     unsafe {
         let module = crate::module::LoadLibraryA(c"user32.dll".as_ptr().cast());
         let function = crate::module::GetProcAddress(module, c"MessageBoxW".as_ptr().cast());
@@ -1199,17 +1199,17 @@ unsafe fn ask(title: *const u16, text: *const u16, style: u32, answer: *mut u32)
     TRUE
 }
 
-/// Un texto con su tamaño en bytes, acabado en nulo.
+/// A text with its size in bytes, ending in a null.
 unsafe fn sized(text: *const u16, size: u32) -> Vec<u16> {
     if text.is_null() {
         return alloc::vec![0];
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = unsafe { core::slice::from_raw_parts(text, size as usize / 2) };
     [text, &[0]].concat()
 }
 
-/// El tiempo límite no se vigila: el cuadro espera a que se conteste.
+/// The time limit is not watched: the box waits for an answer.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "system" fn WTSSendMessageW(
@@ -1224,7 +1224,7 @@ pub unsafe extern "system" fn WTSSendMessageW(
     answer: *mut u32,
     _wait: Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (title, text) = (sized(title, title_size), sized(text, text_size));
         ask(title.as_ptr(), text.as_ptr(), style, answer)
@@ -1245,7 +1245,7 @@ pub unsafe extern "system" fn WTSSendMessageA(
     answer: *mut u32,
     _wait: Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let widen = |text: *const u8, size: u32| -> Vec<u16> {
             if text.is_null() {
@@ -1276,12 +1276,12 @@ pub unsafe extern "system" fn WTSTerminateProcess(_server: u64, id: u32, code: u
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTSIsChildSessionsEnabled(enabled: *mut Bool) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *enabled = FALSE };
     TRUE
 }
 
-/// `WTS_CURRENT_SERVER_HANDLE`: solo está este equipo.
+/// `WTS_CURRENT_SERVER_HANDLE`: there is only this machine.
 macro_rules! this_computer {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -1293,11 +1293,11 @@ macro_rules! this_computer {
 
 this_computer! { WTSOpenServerExA WTSOpenServerExW }
 
-/// Las listas largas (`WTS_SESSION_INFO_1`, `WTS_PROCESS_INFO_EX`) y la de letras de un byte
-/// van en un solo bloque, con los textos detrás.
+/// The long lists (`WTS_SESSION_INFO_1`, `WTS_PROCESS_INFO_EX`) and the single-byte one go in a
+/// single block, with the texts behind.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTSFreeMemoryExW(_class: u32, block: *mut u8, _count: u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::sessions::WTSFreeMemory(block) };
     TRUE
 }
@@ -1308,10 +1308,10 @@ pub unsafe extern "system" fn WTSFreeMemoryExA(class: u32, block: *mut u8, count
     unsafe { WTSFreeMemoryExW(class, block, count) }
 }
 
-/// Una fila, y dónde va el puntero a cada uno de sus textos.
+/// A row, and where the pointer to each of its texts goes.
 type Row<T> = (T, Vec<(usize, Vec<u8>)>);
 
-/// Junta las filas y sus textos.
+/// Joins the rows and their texts.
 unsafe fn table<T: Copy>(rows: &[Row<T>], target: *mut *mut u8, count: *mut u32) -> Bool {
     let start = rows.len() * size_of::<T>();
     let texts = rows.iter().flat_map(|row| &row.1);
@@ -1319,7 +1319,7 @@ unsafe fn table<T: Copy>(rows: &[Row<T>], target: *mut *mut u8, count: *mut u32)
     if data.is_null() {
         return fail(error::NOT_ENOUGH_MEMORY);
     }
-    // SAFETY: se ha reservado para todas las filas y sus textos.
+    // SAFETY: space has been reserved for all the rows and their texts.
     unsafe {
         let mut place = data.add(start);
         for (at, (row, texts)) in rows.iter().enumerate() {
@@ -1344,13 +1344,13 @@ fn narrow_text(text: &str) -> Vec<u8> {
     [text.as_bytes(), &[0]].concat()
 }
 
-/// Con el nulo alineado: los textos cortos van en grupos de dos.
+/// With the null aligned: short texts go in groups of two.
 fn wide_text(text: &str) -> Vec<u8> {
     let units = text.encode_utf16().chain([0]);
     units.flat_map(u16::to_le_bytes).collect()
 }
 
-/// Cada proceso, con la forma que se pida (`WTS_PROCESS_INFO` o `WTS_PROCESS_INFO_EX`).
+/// Each process, in the requested form (`WTS_PROCESS_INFO` or `WTS_PROCESS_INFO_EX`).
 unsafe fn processes(
     level: u32,
     target: *mut *mut u8,
@@ -1364,7 +1364,7 @@ unsafe fn processes(
         return fail(error::NOT_ENOUGH_MEMORY);
     };
     let session = comun::nt::SESSION as u64;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if level == 0 {
             let rows = all.iter().map(|process| {
@@ -1393,7 +1393,7 @@ pub unsafe extern "system" fn WTSEnumerateProcessesA(
     target: *mut *mut u8,
     count: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { processes(0, target, count, narrow_text) }
 }
 
@@ -1407,11 +1407,11 @@ macro_rules! long_lists {
             target: *mut *mut u8,
             count: *mut u32,
         ) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { processes(*level, target, count, $encode) }
         }
 
-        /// `WTS_SESSION_INFO_1`: la única sesión.
+        /// `WTS_SESSION_INFO_1`: the only session.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $sessions(
             _server: u64,
@@ -1420,12 +1420,12 @@ macro_rules! long_lists {
             target: *mut *mut u8,
             count: *mut u32,
         ) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 if *level != 1 {
                     return fail(error::INVALID_PARAMETER);
                 }
-                // Número y estado, sesión, estación, equipo, usuario, dominio y granja.
+                // Number and state, session, station, machine, user, domain and farm.
                 let texts = alloc::vec![
                     (16, $encode("Console")),
                     (32, $encode(crate::other::USER)),

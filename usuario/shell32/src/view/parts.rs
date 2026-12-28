@@ -1,5 +1,5 @@
-//! Las otras caras de una vista: `IFolderView2`, con la que un programa la maneja; el sitio
-//! en el que se suelta algo (`IDropTarget`) y el menú de la carpeta (`IContextMenu`).
+//! The other faces of a view: `IFolderView2`, with which a program controls it; the place where
+//! something is dropped (`IDropTarget`) and the folder's menu (`IContextMenu`).
 
 use super::commands::is_bin;
 use super::commands::{fill_background, own_path, run, show_brought};
@@ -21,7 +21,7 @@ unsafe fn view<'a>(this: u64) -> &'a State {
     unsafe { &View::at(Part::at(this).data.0).data }
 }
 
-/// La lista entera de algo de la carpeta, si se puede saber.
+/// The absolute list of something in the folder, if it can be known.
 unsafe fn absolute(this: &State, id: &[u8]) -> Option<Vec<u8>> {
     unsafe {
         match crate::results::inside(this.folder.0, id) {
@@ -31,7 +31,7 @@ unsafe fn absolute(this: &State, id: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Varias cosas de la carpeta, como `IShellItemArray`.
+/// Several things in the folder, as `IShellItemArray`.
 pub unsafe fn items(this: &State, ids: &[Vec<u8>], id: *const u8, target: *mut u64) -> i32 {
     unsafe {
         let lists = ids
@@ -121,7 +121,7 @@ unsafe extern "system" fn folder(this: u64, id: *const u8, target: *mut u64) -> 
         let folder = own.folder.0;
         let status = method::<Query>(folder, 0)(folder, id, target);
         match list_of(folder) {
-            // También como `IShellItem`.
+            // Also as `IShellItem`.
             Some(list) if status < 0 => hand_over(from_list(&list), id, target),
             _ => status,
         }
@@ -138,7 +138,7 @@ unsafe extern "system" fn item(this: u64, row: i32, target: *mut *mut u8) -> i32
     }
 }
 
-/// De qué se habla (`SVGIO_*`).
+/// What is being referred to (`SVGIO_*`).
 const KIND: u32 = 0xF;
 const SELECTION: u32 = 1;
 
@@ -157,7 +157,7 @@ unsafe extern "system" fn all_items(this: u64, which: u32, id: *const u8, target
     unsafe { item_object(Part::at(this).data.0, which, id, target) }
 }
 
-/// Deja el número de un elemento, o -1.
+/// Stores the number of an item, or -1.
 unsafe fn row(found: Option<usize>, target: *mut i32) -> i32 {
     unsafe { *target = found.map_or(-1, |row| row as i32) };
     if found.is_some() { S_OK } else { S_FALSE }
@@ -205,7 +205,7 @@ unsafe extern "system" fn spacing(this: u64, target: *mut Point) -> i32 {
     S_OK
 }
 
-/// La lista los pone siempre en su sitio.
+/// The list always puts them in their place.
 extern "system" fn is_arranged(_: u64) -> i32 {
     S_OK
 }
@@ -223,7 +223,7 @@ unsafe extern "system" fn select_row(this: u64, row: i32, how: u32) -> i32 {
     }
 }
 
-/// Los sitios no se cambian: cada uno está en el suyo.
+/// The positions do not change: each one is in its own.
 unsafe extern "system" fn select_several(
     this: u64,
     count: u32,
@@ -248,7 +248,7 @@ unsafe extern "system" fn select_several(
     S_OK
 }
 
-/// Los pone en grupos por una propiedad. Sin ninguna, los quita.
+/// Groups them by a property. Without any, removes the groups.
 unsafe extern "system" fn set_group(this: u64, property: *const Property, ascending: i32) -> i32 {
     unsafe {
         let is_none = property.is_null() || *property.cast::<[u8; 20]>() == [0; 20];
@@ -297,7 +297,7 @@ unsafe extern "system" fn flags(this: u64, target: *mut u32) -> i32 {
 #[repr(C)]
 struct Sorted {
     property: Property,
-    /// Uno, o menos uno al revés.
+    /// One, or minus one for reverse.
     direction: i32,
 }
 
@@ -311,7 +311,7 @@ unsafe extern "system" fn set_sort(this: u64, columns: *const Sorted, count: i32
         return E_INVALIDARG;
     }
     unsafe {
-        // Los empates se deshacen por el nombre, se pida lo que se pida.
+        // Ties are broken by name, whatever is requested.
         let first = &*columns;
         match column_of(&first.property) {
             Some(column) => sort(view(this), column, first.direction < 0),
@@ -339,7 +339,7 @@ unsafe extern "system" fn get_sort(this: u64, target: *mut Sorted, count: i32) -
     S_OK
 }
 
-/// Uno, como `IShellItem`.
+/// One, as `IShellItem`.
 unsafe extern "system" fn item_as(this: u64, row: i32, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
         *target = 0;
@@ -355,7 +355,7 @@ unsafe extern "system" fn item_as(this: u64, row: i32, id: *const u8, target: *m
     }
 }
 
-/// El siguiente que se ve entero, o el anterior.
+/// The next fully visible one, or the previous one.
 unsafe extern "system" fn visible(this: u64, start: i32, before: i32, target: *mut i32) -> i32 {
     unsafe {
         let own = view(this);
@@ -380,7 +380,7 @@ unsafe extern "system" fn next_selected(this: u64, start: i32, target: *mut i32)
     unsafe { row(view(this).next(start, state::SELECTED), target) }
 }
 
-/// Lo elegido. Sin nada, si se quiere, la propia carpeta.
+/// The selection. With nothing selected, the folder itself, if wanted.
 unsafe extern "system" fn selection(this: u64, or_folder: i32, target: *mut u64) -> i32 {
     unsafe {
         *target = 0;
@@ -421,7 +421,7 @@ unsafe extern "system" fn selection_state(this: u64, id: *const u8, target: *mut
     S_OK
 }
 
-/// Hace con lo elegido una orden de su menú. Sin decir cuál, abrirlo.
+/// Runs a command from its menu on the selection. If not told which one, opens it.
 unsafe extern "system" fn run_verb(this: u64, verb: *const core::ffi::c_char) -> i32 {
     unsafe {
         let command = match verb.is_null() {
@@ -494,7 +494,7 @@ pub static DROP_TABLE: Table<7> = Table([
     dropped as *const (),
 ]);
 
-/// La carpeta que hay debajo del ratón y su sitio en la lista, o la que se ve.
+/// The folder under the mouse and its position in the list, or the one being shown.
 unsafe fn folder_at(this: &State, at: u64) -> (Option<usize>, Option<Vec<u16>>) {
     /// `LVHITTESTINFO`.
     #[repr(C)]
@@ -523,7 +523,7 @@ unsafe fn folder_at(this: &State, at: u64) -> (Option<usize>, Option<Vec<u16>>) 
     }
 }
 
-/// Marca la carpeta en la que caería.
+/// Marks the folder it would be dropped into.
 fn mark(this: &State, row: Option<usize>) {
     if this.next(-1, state::DROP_HERE) == row {
         return;
@@ -560,7 +560,7 @@ unsafe extern "system" fn over(this: u64, keys: u32, at: u64, effect: *mut u32) 
     S_OK
 }
 
-/// Mover algo a donde ya está no es nada.
+/// Moving something to where it already is does nothing.
 fn choose(files: &[Vec<u16>], folder: &[u16], keys: u32, allowed: u32) -> u32 {
     let folder = folder.strip_suffix(&[BACKSLASH]).unwrap_or(folder);
     let is_here = |file: &Vec<u16>| same(crate::operation::split(file).0, folder);
@@ -608,7 +608,7 @@ unsafe extern "system" fn dropped(
     S_OK
 }
 
-// --- El menú de la carpeta ---
+// --- The folder's menu ---
 
 pub static MENU_TABLE: Table<6> = Table([
     menu_query as *const (),
@@ -640,7 +640,7 @@ unsafe extern "system" fn menu_fill(
 }
 
 unsafe extern "system" fn menu_run(this: u64, asked: *const u8) -> i32 {
-    /// Dónde está la orden en `CMINVOKECOMMANDINFO`.
+    /// Where the command is in `CMINVOKECOMMANDINFO`.
     const VERB: usize = 16;
     if asked.is_null() {
         return E_INVALIDARG;
@@ -675,9 +675,9 @@ extern "system" fn menu_describe(
     E_NOTIMPL
 }
 
-// --- Cómo estaba la última vez ---
+// --- How it was the last time ---
 
-/// Lo que se guarda en el sitio que da el programa.
+/// What is saved in the place that the program gives.
 const MARK: u32 = u32::from_le_bytes(*b"mios");
 
 unsafe fn stream(this: &State, access: u32) -> Option<crate::owned::Owned> {
@@ -692,7 +692,7 @@ unsafe fn stream(this: &State, access: u32) -> Option<crate::owned::Owned> {
 
 type Move = unsafe extern "system" fn(u64, *mut u32, u32, *mut u32) -> i32;
 
-/// Por qué columna estaba ordenada. Lo demás lo dice el programa al crear la ventana.
+/// Which column it was sorted by. The rest is given by the program when creating the window.
 pub unsafe fn load(this: &State) {
     const READ: u32 = 0;
     unsafe {
@@ -702,7 +702,7 @@ pub unsafe fn load(this: &State) {
         let (mut data, mut count) = ([0u32; 6], 0);
         let size = size_of_val(&data) as u32;
         method::<Move>(stream.0, 3)(stream.0, data.as_mut_ptr(), size, &mut count);
-        // Lo de los grupos puede faltar.
+        // The group part may be missing.
         const LEAST: u32 = 16;
         if count >= LEAST && data[0] == MARK {
             this.column.set(data[1] as usize);

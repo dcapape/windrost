@@ -1,14 +1,14 @@
-//! De las coordenadas del programa a las del contexto: la transformación general
-//! (`SetWorldTransform`) y, detrás, la de los modos de `SetMapMode`.
+//! From program coordinates to context ones: the world transform (`SetWorldTransform`) and, after
+//! it, that of the `SetMapMode` modes.
 
 use crate::context::screen_size;
 use crate::objects::table;
 use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, Point, TRUE, fail};
 
-/// Un punto con decimales.
+/// A point with decimals.
 pub type Spot = (f64, f64);
 
-/// `XFORM`, con más precisión: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
+/// `XFORM`, with more precision: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Matrix {
     pub a: f64,
@@ -41,7 +41,7 @@ impl Matrix {
         }
     }
 
-    /// Un giro en contra de las agujas del reloj, con el eje vertical hacia abajo.
+    /// A counterclockwise rotation, with the vertical axis pointing down.
     pub fn turn(degrees: f64) -> Self {
         let (sin, cos) = libm::sincos(degrees.to_radians());
         Self {
@@ -54,7 +54,7 @@ impl Matrix {
         }
     }
 
-    /// Primero esta y luego la otra.
+    /// First this one and then the other.
     pub fn then(&self, next: &Self) -> Self {
         Self {
             a: self.a * next.a + self.b * next.c,
@@ -98,17 +98,17 @@ impl Matrix {
         })
     }
 
-    /// Ni gira ni inclina: un rectángulo sigue siéndolo.
+    /// It neither rotates nor skews: a rectangle is still one.
     pub fn is_straight(&self) -> bool {
         self.b == 0.0 && self.c == 0.0
     }
 
-    /// Cuánto agranda, de media: para el ancho de los lápices.
+    /// How much it enlarges, on average: for the width of the pens.
     pub fn growth(&self) -> f64 {
         libm::sqrt(libm::fabs(self.determinant()))
     }
 
-    /// Sin lo que mueve.
+    /// Without the part that moves.
     pub fn linear(&self) -> Self {
         Self {
             e: 0.0,
@@ -127,7 +127,7 @@ impl Matrix {
     }
 }
 
-/// El entero más cercano; los medios, hacia arriba.
+/// The nearest integer; halves, up.
 pub fn round(value: f64) -> i32 {
     libm::floor(value + 0.5) as i32
 }
@@ -154,7 +154,7 @@ pub mod mode {
     pub const ANISOTROPIC: i32 = 8;
 }
 
-/// La parte de `State` que cambia las coordenadas.
+/// The part of `State` that changes the coordinates.
 #[derive(Clone)]
 pub struct Mapping {
     pub mode: i32,
@@ -165,7 +165,7 @@ pub struct Mapping {
     pub world: Matrix,
     /// `GM_ADVANCED`.
     pub advanced: bool,
-    /// Lo que coloca un metarchivo mientras se repite: va al final.
+    /// What places a metafile while it is played: it goes at the end.
     pub after: Option<Matrix>,
 }
 
@@ -186,7 +186,7 @@ impl Default for Mapping {
 }
 
 impl Mapping {
-    /// Cuánto mueve, si no hace nada más.
+    /// How much it moves, if it does nothing else.
     pub fn plain(&self) -> Option<(i32, i32)> {
         let is_plain =
             self.mode == mode::TEXT && self.after.is_none() && self.world == Matrix::SAME;
@@ -216,10 +216,10 @@ impl Mapping {
     }
 
     fn set_mode(&mut self, mode: i32) -> bool {
-        // Milímetros de la pantalla, a 96 puntos por pulgada.
+        // Millimeters of the screen, at 96 dots per inch.
         let (width, height) = screen_size();
         let size = |pixels: i32| pixels as i64 * 254 / 960;
-        // Unidades en un milímetro, como fracción.
+        // Units in a millimeter, as a fraction.
         let units = |up: i64, down: i64| Point {
             x: (size(width) * up / down).max(1) as i32,
             y: (size(height) * up / down).max(1) as i32,
@@ -242,7 +242,7 @@ impl Mapping {
         true
     }
 
-    /// En `MM_ISOTROPIC` las dos escalas son la menor.
+    /// In `MM_ISOTROPIC` both scales are the smaller one.
     fn even(&mut self) {
         if self.mode != mode::ISOTROPIC {
             return;
@@ -266,7 +266,7 @@ impl Mapping {
     }
 }
 
-/// Hace algo con las coordenadas de un contexto, o da cero si no lo es.
+/// Does something with the coordinates of a context, or gives zero if it is not one.
 fn with(context: u64, action: impl FnOnce(&mut Mapping) -> i32) -> i32 {
     match table().context(context) {
         Some(context) => action(&mut context.state.mapping),
@@ -300,7 +300,7 @@ pub extern "system" fn SetGraphicsMode(context: u64, mode: i32) -> i32 {
         let old = COMPATIBLE + mapping.advanced as i32;
         match mode {
             ADVANCED => mapping.advanced = true,
-            // No se puede volver con una transformación puesta.
+            // It is not possible to go back with a transform set.
             COMPATIBLE if mapping.world == Matrix::SAME => mapping.advanced = false,
             _ => return fail(INVALID_PARAMETER),
         }
@@ -327,7 +327,7 @@ pub unsafe extern "system" fn ModifyWorldTransform(
     let change = match how {
         IDENTITY => Matrix::SAME,
         _ if change.is_null() => return fail(INVALID_PARAMETER),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         _ => Matrix::from_xform(unsafe { change.read_unaligned() }),
     };
     let done = with(context, |mapping| {
@@ -363,7 +363,7 @@ pub unsafe extern "system" fn GetWorldTransform(context: u64, target: *mut [f32;
         return fail(INVALID_PARAMETER);
     }
     with(context, |mapping| {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { target.write_unaligned(mapping.world.to_xform()) };
         TRUE
     })
@@ -378,7 +378,7 @@ pub unsafe extern "system" fn CombineTransform(
     if target.is_null() || first.is_null() || second.is_null() {
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (first, second) = (first.read_unaligned(), second.read_unaligned());
         let both = Matrix::from_xform(first).then(&Matrix::from_xform(second));
@@ -387,7 +387,7 @@ pub unsafe extern "system" fn CombineTransform(
     TRUE
 }
 
-/// `SetWindowExtEx` y `SetViewportExtEx`, con las que los leen y los escalan.
+/// `SetWindowExtEx` and `SetViewportExtEx`, with those that read and scale them.
 macro_rules! extents {
     ($($set:ident, $get:ident, $scale:ident, $record:ident: $field:ident;)*) => { $(
         #[unsafe(no_mangle)]
@@ -405,7 +405,7 @@ macro_rules! extents {
                 return fail(INVALID_PARAMETER);
             }
             with(context, |mapping| {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 unsafe { target.write_unaligned(mapping.$field) };
                 TRUE
             })
@@ -445,10 +445,10 @@ unsafe fn change_extent(
         let is_free = mapping.allows_extents();
         let extent = field(mapping);
         if !old.is_null() {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { old.write_unaligned(*extent) };
         }
-        // En los demás modos se consigue, pero no cambia nada.
+        // In the other modes it succeeds, but changes nothing.
         if !is_free {
             return TRUE;
         }
@@ -466,7 +466,7 @@ extents! {
     SetViewportExtEx, GetViewportExtEx, ScaleViewportExtEx, viewport_extent: viewport_extent;
 }
 
-/// Convierte puntos entre las coordenadas del programa y las del contexto.
+/// Converts points between program coordinates and context ones.
 unsafe fn convert(context: u64, points: *mut Point, count: i32, back: bool) -> Bool {
     let Some(mapping) = table().context(context).map(|c| c.state.mapping.clone()) else {
         return fail(INVALID_HANDLE);
@@ -479,7 +479,7 @@ unsafe fn convert(context: u64, points: *mut Point, count: i32, back: bool) -> B
         false => mapping.matrix(),
     };
     for index in 0..count.max(0) as usize {
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         let point = unsafe { &mut *points.add(index) };
         *point = match mapping.plain() {
             Some((x, y)) if back => Point {

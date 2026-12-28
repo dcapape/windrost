@@ -1,5 +1,5 @@
-//! Llamar a una función que solo se conoce al ejecutar: su dirección y los tipos de sus
-//! argumentos. También a un objeto por el nombre de lo que se le pide (`IDispatch`).
+//! Calling a function that is only known at run time: its address and the types of its arguments.
+//! Also an object by the name of what is asked of it (`IDispatch`).
 
 use crate::object::method;
 use crate::variant::{VariantInit, kind, kind_of};
@@ -7,9 +7,9 @@ use crate::{E_INVALIDARG, S_OK};
 use alloc::vec::Vec;
 use core::arch::naked_asm;
 
-/// Un argumento va en ocho bytes. Los cuatro primeros, en los registros de números enteros y
-/// también en los de decimales: cada función mira los que le tocan. Deja en `result` lo que
-/// haya en los dos registros en los que puede volver la respuesta.
+/// An argument goes in eight bytes. The first four, in the integer registers and also in the
+/// floating-point ones: each function looks at those that correspond to it. Leaves in `result` what
+/// is in the two registers in which the answer can come back.
 #[unsafe(naked)]
 pub unsafe extern "system" fn invoke(
     function: u64,
@@ -53,7 +53,7 @@ pub unsafe extern "system" fn invoke(
     )
 }
 
-/// En 64 bits solo hay una forma de llamar, así que da igual cuál se diga.
+/// In 64 bits there is only one calling convention, so it does not matter which one is given.
 pub unsafe extern "system" fn DispCallFunc(
     object: u64,
     offset: usize,
@@ -64,13 +64,13 @@ pub unsafe extern "system" fn DispCallFunc(
     arguments: *const *const u8,
     result: *mut u8,
 ) -> i32 {
-    /// Con más habría que ir tocando la pila poco a poco.
+    /// With more, the stack would have to be touched little by little.
     const MAXIMUM: u32 = 255;
     if count > MAXIMUM || count > 0 && (kinds.is_null() || arguments.is_null()) {
         return E_INVALIDARG;
     }
     unsafe {
-        // Lo que no cabe en un registro lo deja la función donde se le diga.
+        // What does not fit in a register is left by the function where it is told.
         let is_large = matches!(returns, kind::VARIANT | kind::DECIMAL);
         let mut values = Vec::with_capacity(count as usize + 2);
         let mut large = [0u64; 3];
@@ -88,7 +88,7 @@ pub unsafe extern "system" fn DispCallFunc(
         for at in 0..count as usize {
             let argument = *arguments.add(at);
             values.push(match *kinds.add(at) {
-                // Tampoco caben: va su dirección.
+                // They do not fit either: their address goes.
                 kind::VARIANT | kind::DECIMAL => argument as u64,
                 _ => argument.add(8).cast::<u64>().read(),
             });
@@ -122,7 +122,7 @@ pub unsafe extern "system" fn DispGetIDsOfNames(
     ids: *mut i32,
 ) -> i32 {
     type Names = unsafe extern "system" fn(u64, *const *const u16, u32, *mut i32) -> i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { method::<Names>(info, 10)(info, names, count, ids) }
 }
 
@@ -137,7 +137,7 @@ pub unsafe extern "system" fn DispInvoke(
     wrong: u64,
 ) -> i32 {
     type Invoke = unsafe extern "system" fn(u64, u64, i32, u16, u64, u64, u64, u64) -> i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let invoke = method::<Invoke>(info, 11);
         invoke(

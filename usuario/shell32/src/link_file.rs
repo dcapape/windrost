@@ -1,48 +1,48 @@
-//! El contenido de un acceso directo (`.lnk`), como lo describe Microsoft en [MS-SHLLINK].
+//! The contents of a shortcut (`.lnk`), as described by Microsoft in [MS-SHLLINK].
 
 use alloc::vec::Vec;
 
-/// La cabecera: su tamaño y `CLSID_ShellLink`.
+/// The header: its size and `CLSID_ShellLink`.
 const START: [u8; 20] = [
     0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
 ];
 const HEADER: usize = 0x4C;
 
-/// Qué partes lleva.
+/// Which parts it has.
 const HAS_LIST: u32 = 1;
 const HAS_PLACE: u32 = 2;
-/// Descripción, ruta desde el acceso directo, carpeta, argumentos e icono.
+/// Description, path from the shortcut, folder, arguments and icon.
 const HAS_TEXT: [u32; 5] = [4, 8, 0x10, 0x20, 0x40];
 const IS_WIDE: u32 = 0x80;
 const HAS_VARIABLES: u32 = 0x200;
-/// Todas las de arriba, que se calculan al guardar.
+/// All of the above, which are computed when saving.
 pub const PARTS: u32 = 0xFF | HAS_VARIABLES;
 
-/// `EnvironmentVariableDataBlock`: su tamaño, su marca y dónde está cada texto.
+/// `EnvironmentVariableDataBlock`: its size, its signature and where each text is.
 const VARIABLES: u32 = 0xA000_0001;
 const VARIABLES_SIZE: usize = 0x314;
 const VARIABLES_NARROW: usize = 8;
 const VARIABLES_WIDE: usize = 268;
-/// Lo que cabe en cada uno, con el nulo.
+/// What fits in each one, including the null.
 const LONGEST: usize = 260;
 
-/// Lo que se apunta del destino al guardar.
+/// What is recorded about the target when saving.
 #[derive(Clone, Copy, Default)]
 pub struct Seen {
     pub attributes: u32,
-    /// Creación, último acceso y último cambio.
+    /// Creation, last access and last change.
     pub times: [u64; 3],
     pub size: u32,
 }
 
 #[derive(Clone)]
 pub struct Link {
-    /// A dónde lleva, quizá con variables como `%SystemRoot%`.
+    /// Where it leads, maybe with variables such as `%SystemRoot%`.
     pub path: Vec<u16>,
-    /// Las demás rutas que trae, por si esa no existe. Solo se leen.
+    /// The other paths it contains, in case that one does not exist. They are only read.
     pub others: Vec<Vec<u16>>,
     pub description: Vec<u16>,
-    /// La ruta desde la carpeta del acceso directo. Solo se lee.
+    /// The path from the shortcut's folder. It is only read.
     pub relative: Vec<u16>,
     pub folder: Vec<u16>,
     pub arguments: Vec<u16>,
@@ -50,12 +50,12 @@ pub struct Link {
     pub icon_index: i32,
     pub hot_key: u16,
     pub show: i32,
-    /// La lista del explorador de lo que no está en el disco, tal como venía. Solo se guarda
-    /// si no hay ruta.
+    /// The Explorer list of something that is not on the disk, just as it came. It is only saved if
+    /// there is no path.
     pub list: Vec<u8>,
-    /// Las opciones que no dicen qué partes hay, como ejecutar como administrador.
+    /// The flags that do not say which parts there are, such as running as administrator.
     pub options: u32,
-    /// Los bloques del final, menos el de las variables.
+    /// The blocks at the end, except the one with the variables.
     pub blocks: Vec<Vec<u8>>,
 }
 
@@ -78,13 +78,13 @@ impl Link {
         }
     }
 
-    /// `whole` es el destino ya sin variables.
+    /// `whole` is the target with its variables already expanded.
     ///
-    /// Si hay ruta, no lleva la lista de identificadores, porque la de mi-os no la entendería Windows, que
-    /// sin ella usa la ruta con variables.
+    /// If there is a path, the identifier list is left out, because Windows would not understand
+    /// the mi-os one, and without it uses the path with variables.
     pub fn write(&self, whole: &[u16], seen: Seen) -> Vec<u8> {
         let is_local = matches!(whole, [_, colon, bar, ..] if [*colon, *bar] == [0x3A, 0x5C]);
-        // Aunque no haya variables: es de donde la saca Windows si no hay lista.
+        // Even if there are no variables: it is where Windows takes it from if there is no list.
         let has_variables = !self.path.is_empty() && self.path.len() < LONGEST;
         let texts = self.texts();
         let has_list = self.path.is_empty() && !self.list.is_empty();
@@ -148,7 +148,7 @@ impl Link {
         ]
     }
 
-    /// `None` si no es un acceso directo o está cortado.
+    /// `None` if it is not a shortcut or it is truncated.
     pub fn read(file: &[u8]) -> Option<Self> {
         if !file.starts_with(&START) || file.len() < HEADER {
             return None;
@@ -196,7 +196,7 @@ impl Link {
             };
             rest = after;
         }
-        // Detrás van los bloques, cada uno con su tamaño, hasta uno que no lo tiene.
+        // The blocks come next, each with its size, until one that has none.
         while let Some(size @ 8..) = long(rest, 0).map(|size| size as usize) {
             let Some((block, after)) = rest.split_at_checked(size) else {
                 break;
@@ -215,7 +215,7 @@ impl Link {
             }
             rest = after;
         }
-        // La ruta del disco va delante de la de la lista.
+        // The disk path goes before the one from the list.
         link.others.reverse();
         if link.path.is_empty() && !link.others.is_empty() {
             link.path = link.others.remove(0);
@@ -224,8 +224,8 @@ impl Link {
     }
 }
 
-/// La ruta de una lista de identificadores del explorador, según la unidad y cada nombre. Su
-/// formato no está documentado: es lo que se ve en los que escribe.
+/// The path of an Explorer identifier list, from the drive and each name. Its format is not
+/// documented: this is what can be seen in the ones it writes.
 fn path_of_list(mut list: &[u8]) -> Option<Vec<u16>> {
     const KIND: u8 = 0x70;
     const DRIVE: u8 = 0x20;
@@ -243,15 +243,15 @@ fn path_of_list(mut list: &[u8]) -> Option<Vec<u16>> {
                 }
                 path.extend(name_of_entry(item)?);
             }
-            // «Este equipo» y otras carpetas que no son del disco.
+            // "This PC" and other folders that are not on the disk.
             _ => {}
         }
     }
     (!path.is_empty()).then_some(path)
 }
 
-/// El nombre de un archivo o una carpeta. El entero va en un bloque del final, según su
-/// versión; el de delante es el corto.
+/// The name of a file or a folder. The full one goes in a block at the end, depending on its
+/// version; the one at the front is the short one.
 fn name_of_entry(item: &[u8]) -> Option<Vec<u16>> {
     const IS_WIDE_NAME: u8 = 4;
     const NAME: usize = 14;
@@ -279,17 +279,17 @@ fn name_of_entry(item: &[u8]) -> Option<Vec<u16>> {
     whole.or(Some(name))
 }
 
-/// `LinkInfo`: la ruta en un disco de este equipo.
+/// `LinkInfo`: the path on a disk of this computer.
 fn place(path: &[u16]) -> Vec<u8> {
     const SIZES: u32 = 0x24;
     const LOCAL: u32 = 1;
     const FIXED: u32 = 3;
-    /// El disco: su tamaño, su tipo, su número y dónde está su nombre, que va vacío.
+    /// The disk: its size, its type, its number and where its name is, which is empty.
     const DRIVE: [u32; 4] = [0x11, FIXED, 0, 0x10];
     let mut narrow = narrow(path);
     narrow.push(0);
     let local = SIZES + DRIVE[0];
-    // Lo que sigue a la ruta en una carpeta compartida: aquí, solo su nulo.
+    // What follows the path in a shared folder: here, just its null.
     let suffix = local + narrow.len() as u32;
     let wide = suffix + 1;
     let wide_suffix = wide + (path.len() as u32 + 1) * 2;
@@ -317,7 +317,7 @@ fn place(path: &[u16]) -> Vec<u8> {
 
 fn local_path(place: &[u8]) -> Option<Vec<u16>> {
     const LOCAL: u32 = 1;
-    /// Con esta cabecera, o más, lleva los textos también en Unicode.
+    /// With this header size, or a larger one, it also has the texts in Unicode.
     const WITH_WIDE: u32 = 0x24;
     if long(place, 8)? & LOCAL == 0 {
         return None;
@@ -335,7 +335,7 @@ fn local_path(place: &[u8]) -> Option<Vec<u16>> {
     Some(path)
 }
 
-/// En el alfabeto de Europa occidental, con «?» en lugar de lo que no tiene.
+/// In the Western European alphabet, with "?" in place of what it lacks.
 fn narrow(text: &[u16]) -> Vec<u8> {
     let narrow = |&unit: &u16| u8::try_from(unit).unwrap_or(b'?');
     text.iter().map(narrow).collect()

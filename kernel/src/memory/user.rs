@@ -1,13 +1,10 @@
-//! Espacio de direcciones de un proceso: la mitad baja es suya y la alta, la del
-//! núcleo.
+//! Address space of a process: the lower half is its own and the upper half, the kernel's.
 //!
-//! El núcleo nunca usa directamente un puntero de usuario: `read` y `write`
-//! recorren las tablas de páginas, comprueban los permisos y copian por el mapa
-//! directo. Un puntero malo da un error, no un fallo de página.
+//! The kernel never uses a user pointer directly: `read` and `write` walk the page tables, check
+//! the permissions and copy through the direct map. A bad pointer gives an error, not a page fault.
 //!
-//! Lo que un programa pide no ocupa memoria hasta que lo toca. Lo que lee de un ejecutable es
-//! la misma memoria para todos los programas que lo usan, y al escribir en ella recibe una
-//! copia.
+//! What a program requests takes up no memory until it touches it. What it reads from an executable
+//! is the same memory for all the programs that use it, and on writing to it, it gets a copy.
 
 use super::paging::{self, COPY, NO_EXECUTE, PRESENT, SHARED, USER, WRITE};
 use super::{PAGE_SIZE, frames, phys_to_virt};
@@ -24,19 +21,19 @@ use core::ops::Range;
 use core::slice;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-/// Las reservas empiezan en múltiplos de 64 KiB, como en Windows.
+/// Reservations start at multiples of 64 KiB, as in Windows.
 pub const GRANULARITY: u64 = 0x1_0000;
 const LOWEST: u64 = 0x1_0000;
-/// Se dejan sin usar los últimos 64 KiB: así una instrucción `syscall` nunca
-/// puede volver a una dirección no canónica.
+/// The last 64 KiB are left unused: that way a `syscall` instruction can never return to a
+/// non-canonical address.
 pub const HIGHEST: u64 = 0x0000_7FFF_FFFF_0000;
 
-/// Páginas que tienen derecho a un marco propio, de todos los procesos.
+/// Pages entitled to a frame of their own, of all the processes.
 static COMMITTED: AtomicU64 = AtomicU64::new(0);
 
-/// Las páginas pedidas entre todos los procesos y cuántas se admiten. Pueden ser más que la
-/// memoria que hay, porque casi ningún programa usa todo lo que pide. Si aun así se acaba, el
-/// que toque una página nueva recibe una excepción.
+/// The pages requested by all the processes together and how many are allowed. They can exceed the
+/// memory there is, because hardly any program uses everything it requests. If it still runs out,
+/// whoever touches a new page gets an exception.
 pub fn commitment() -> (u64, u64) {
     (
         COMMITTED.load(Ordering::Relaxed),
@@ -44,7 +41,7 @@ pub fn commitment() -> (u64, u64) {
     )
 }
 
-/// Pide páginas que no son de ningún proceso, sino de quienes las compartan.
+/// Requests pages that do not belong to any process, but to those that share them.
 pub fn charge_shared(pages: u64) -> Result<(), Status> {
     let (committed, limit) = commitment();
     if committed.saturating_add(pages) > limit {
@@ -60,34 +57,34 @@ pub fn discharge_shared(pages: u64) {
 
 pub struct AddressSpace {
     root: u64,
-    /// Zonas reservadas, por su inicio.
+    /// Reserved regions, by their start.
     regions: BTreeMap<u64, Region>,
-    // Cuentas de páginas. También cambian al leer, con `&self`.
-    /// Con un marco propio.
+    // Page counts. They also change on reading, with `&self`.
+    /// With a frame of their own.
     private: AtomicU64,
-    /// Con el de una imagen, que pueden usar otros.
+    /// With the frame of an image, which others can use.
     shared: AtomicU64,
-    /// Con derecho a uno propio, lo tengan ya o no.
+    /// Entitled to one of their own, whether they already have it or not.
     committed: AtomicU64,
     peak_used: AtomicU64,
     peak_committed: AtomicU64,
-    /// Bytes de direcciones reservadas.
+    /// Bytes of reserved addresses.
     reserved: u64,
     peak_reserved: u64,
-    /// Los trabajos en los que está el proceso, que también llevan la cuenta, y su número.
+    /// The jobs the process is in, which also keep count, and its number.
     jobs: Vec<Arc<Job>>,
     process: u64,
 }
 
-/// Cuánto ocupa un proceso, en bytes.
+/// How much a process takes up, in bytes.
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
-    /// Lo que está usando, con las partes de sus DLL que quizá usan otros.
+    /// What it is using, with the parts of its DLLs that others may be using.
     pub memory: u64,
     pub peak_memory: u64,
-    /// De lo anterior, lo que es solo suyo.
+    /// Of the above, what is only its own.
     pub private: u64,
-    /// Lo que ha pedido solo para él, aunque aún no lo use.
+    /// What it has requested only for itself, even if it does not use it yet.
     pub committed: u64,
     pub peak_committed: u64,
     pub reserved: u64,
@@ -96,27 +93,27 @@ pub struct Usage {
 
 struct Region {
     size: u64,
-    /// La que se pidió al reservarla, solo para informar de ella.
+    /// The one requested on reserving it, only to report it.
     protection: u32,
     kind: u32,
-    /// En una pila, la dirección más baja a la que puede crecer.
+    /// In a stack, the lowest address it can grow to.
     stack_limit: Option<u64>,
-    /// La imagen de la que sale lo que contiene.
+    /// The image its contents come from.
     image: Option<Arc<Placement>>,
-    /// La memoria compartida que enseña.
+    /// The shared memory it shows.
     view: Option<View>,
 }
 
-/// Un trozo de una sección puesto en un proceso.
+/// A piece of a section placed in a process.
 struct View {
     body: Arc<Body>,
-    /// Por qué página de la sección empieza.
+    /// At which page of the section it starts.
     first: u64,
-    /// Lo que cambie el proceso es solo suyo.
+    /// What the process changes is only its own.
     copies: bool,
-    /// Si lo que cambie lo ven los demás.
+    /// Whether the others see what it changes.
     writes: bool,
-    /// Si se le puede dar permiso para escribir.
+    /// Whether it can be given write permission.
     can_write: bool,
 }
 
@@ -129,34 +126,34 @@ impl Drop for View {
 }
 
 impl Region {
-    /// Si lo que contiene es solo del proceso, y no de un archivo ni de una sección.
+    /// Whether its contents belong only to the process, and not to a file or a section.
     fn is_private(&self) -> bool {
         self.image.is_none() && self.view.is_none()
     }
 }
 
-/// Qué ha pasado al tocar una página en la que la CPU no ha podido entrar.
+/// What has happened on touching a page that the CPU could not access.
 pub enum Touch {
-    /// Ya puede.
+    /// Now it can.
     Done,
-    /// La pila ha llegado a su límite.
+    /// The stack has reached its limit.
     Overflow,
-    /// Tiene derecho, pero no hay memoria o no se puede leer el disco.
+    /// It is entitled to it, but there is no memory or the disk cannot be read.
     Failed(Status),
     NotMine,
 }
 
-// Lo que da la CPU en un fallo de página.
+// What the CPU gives on a page fault.
 const WRITING: u64 = 1 << 1;
 const EXECUTING: u64 = 1 << 4;
 
-/// Parte de la pila que se aparta para poder atender su propio desbordamiento.
+/// Part of the stack that is set aside to be able to handle its own overflow.
 const STACK_RESERVE: u64 = 0x8000;
 const STACK_SIZES: core::ops::RangeInclusive<u64> = 0x2_0000..=0x400_0000;
 
 fn page_flags(protection: u32) -> Result<u64, Status> {
     Ok(match protection {
-        // Presente, pero no para el modo usuario.
+        // Present, but not for user mode.
         memory::NO_ACCESS => NO_EXECUTE,
         memory::READ_ONLY => USER | NO_EXECUTE,
         memory::READ_WRITE | memory::WRITE_COPY => USER | WRITE | NO_EXECUTE,
@@ -180,7 +177,7 @@ fn protection_of(entry: u64) -> u32 {
     }
 }
 
-/// Páginas completas que toca un rango.
+/// Whole pages that a range touches.
 fn pages(base: u64, size: u64) -> Result<Range<u64>, Status> {
     let end = base.checked_add(size).ok_or(Status::INVALID_PARAMETER)?;
     if size == 0 || end > HIGHEST {
@@ -210,7 +207,7 @@ impl AddressSpace {
         })
     }
 
-    /// Lo que ha pedido el proceso cuenta desde ahora también en esos trabajos.
+    /// From now on, what the process has requested also counts in those jobs.
     pub fn join(&mut self, process: u64, jobs: &[Arc<Job>]) {
         self.process = process;
         let committed = self.committed.load(Ordering::Relaxed) * PAGE_SIZE;
@@ -231,7 +228,7 @@ impl AddressSpace {
         }
     }
 
-    /// Cuenta páginas pedidas.
+    /// Counts requested pages.
     fn charge(&self, pages: u64) {
         COMMITTED.fetch_add(pages, Ordering::Relaxed);
         let committed = self.committed.fetch_add(pages, Ordering::Relaxed) + pages;
@@ -249,7 +246,7 @@ impl AddressSpace {
             .for_each(|job| job.discharge(pages * PAGE_SIZE));
     }
 
-    /// Mapea una página que no tenía marco, y la cuenta.
+    /// Maps a page that had no frame, and counts it.
     fn add_page(&self, page: u64, frame: u64, flags: u64) -> Result<(), Status> {
         paging::map(self.root, page, frame, flags).map_err(|_| Status::NO_MEMORY)?;
         let kind = match flags & SHARED {
@@ -262,20 +259,20 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Mapea un marco nuevo, con una copia de otro si se indica.
+    /// Maps a new frame, with a copy of another one if given.
     fn add_private(&self, page: u64, source: Option<u64>, flags: u64) -> Result<(), Status> {
         let frame = frames::allocate_spare().map_err(|_| Status::NO_MEMORY)?;
         if let Some(source) = source {
             copy_frame(source, frame);
         }
         self.add_page(page, frame, flags).inspect_err(|_| {
-            // SAFETY: el marco no ha llegado a mapearse.
+            // SAFETY: the frame was never mapped.
             unsafe { frames::free(frame) };
         })
     }
 
-    /// Hace que una página se pueda usar ya, y la devuelve: si no tenía marco se lo da, y
-    /// si va a cambiar y es de todos, hace una copia.
+    /// Makes a page usable now, and returns it: if it had no frame it gives it one, and if it is
+    /// going to change and belongs to everyone, it makes a copy.
     fn settle(&self, page: u64, entry: u64, writing: bool) -> Result<u64, Status> {
         let flags = entry & (USER | WRITE | COPY | NO_EXECUTE);
         let own = match flags & COPY {
@@ -292,7 +289,7 @@ impl AddressSpace {
                 return Ok(entry);
             }
             if let Some((view, index)) = view.filter(|(view, _)| !view.copies) {
-                // Ahora se sabe que va a cambiar.
+                // Now it is known that it is going to change.
                 let frame = view.body.frame(index, true)?;
                 paging::replace(self.root, page, frame, own | SHARED);
                 processor::forget(self.root, page..page + PAGE_SIZE);
@@ -311,7 +308,7 @@ impl AddressSpace {
                 self.add_private(page, Some(frame), own)?;
                 self.charge(1);
             } else {
-                // Mientras no se escriba, no se sabe si cambia.
+                // Until it is written to, it is not known whether it changes.
                 let flags = match own & WRITE {
                     0 => own,
                     _ if writing => own,
@@ -346,7 +343,7 @@ impl AddressSpace {
         paging::entry(self.root, page).ok_or(Status::ACCESS_VIOLATION)
     }
 
-    /// La reserva en la que está una dirección, y dónde empieza.
+    /// The reservation an address is in, and where it starts.
     fn region(&self, address: u64) -> Option<(u64, &Region)> {
         let (&start, region) = self.regions.range(..=address).next_back()?;
         (address < start + region.size).then_some((start, region))
@@ -356,7 +353,7 @@ impl AddressSpace {
         self.root
     }
 
-    /// Aparta direcciones sin darles memoria. Devuelve el inicio y el tamaño.
+    /// Sets addresses aside without giving them memory. Returns the start and the size.
     pub fn reserve(&mut self, base: Option<u64>, size: u64) -> Result<(u64, u64), Status> {
         if size == 0 || size > HIGHEST {
             return Err(Status::INVALID_PARAMETER);
@@ -403,16 +400,16 @@ impl AddressSpace {
         Ok((start, end - start))
     }
 
-    /// Anota qué es una reserva, para `query`.
+    /// Records what a reservation is, for `query`.
     pub fn describe(&mut self, base: u64, kind: u32, protection: u32) {
         if let Some(region) = self.regions.get_mut(&base) {
             (region.kind, region.protection) = (kind, protection);
         }
     }
 
-    /// Llena una reserva con una imagen, que se irá leyendo según se use.
+    /// Fills a reservation with an image, which will be read as it is used.
     pub fn attach(&mut self, base: u64, image: Arc<Placement>) -> Result<(), Status> {
-        // Antes que nada, porque de ello depende qué páginas se cuentan.
+        // Before anything else, because which pages are counted depends on it.
         let region = self.regions.get_mut(&base);
         region.ok_or(Status::INVALID_PARAMETER)?.image = Some(image.clone());
         for (range, protection) in image.parts() {
@@ -426,7 +423,7 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Enseña un trozo de una sección. Devuelve dónde ha quedado y cuánto mide.
+    /// Shows a piece of a section. Returns where it has ended up and how large it is.
     pub fn attach_section(
         &mut self,
         base: Option<u64>,
@@ -476,20 +473,19 @@ impl AddressSpace {
         Ok((base, size))
     }
 
-    /// Si es un trozo de una sección, que solo se quita entero y a su manera.
+    /// Whether it is a piece of a section, which is only removed whole and in its own way.
     pub fn is_view(&self, address: u64) -> bool {
         self.region(address)
             .is_some_and(|(_, region)| region.view.is_some())
     }
 
-    /// Lo que enseña, para guardarlo en su archivo.
+    /// What it shows, to save it to its file.
     pub fn body_of(&self, address: u64) -> Option<Arc<Body>> {
         let view = self.region(address)?.1.view.as_ref()?;
         Some(view.body.clone())
     }
 
-    /// Reserva una pila, que recibe memoria según se usa. Devuelve su inicio y su
-    /// cima.
+    /// Reserves a stack, which gets memory as it is used. Returns its start and its top.
     pub fn reserve_stack(&mut self, size: u64) -> Result<(u64, u64), Status> {
         let size = size
             .clamp(*STACK_SIZES.start(), *STACK_SIZES.end())
@@ -498,7 +494,7 @@ impl AddressSpace {
         if let Some(region) = self.regions.get_mut(&base) {
             region.stack_limit = Some(base + STACK_RESERVE);
         }
-        // La primera página se usa siempre.
+        // The first page is always used.
         self.commit(base + size - PAGE_SIZE, PAGE_SIZE, memory::READ_WRITE)
             .inspect_err(|_| {
                 let _ = self.release(base);
@@ -506,9 +502,9 @@ impl AddressSpace {
         Ok((base, base + size))
     }
 
-    /// Atiende un fallo de página. `error` es el código que da la CPU.
+    /// Handles a page fault. `error` is the code the CPU gives.
     pub fn touch(&mut self, address: u64, error: u64) -> Touch {
-        // Otro hilo del proceso puede haberlo arreglado entre el fallo y ahora.
+        // Another thread of the process may have fixed it between the fault and now.
         if self.allows(address, error) {
             return Touch::Done;
         }
@@ -532,7 +528,7 @@ impl AddressSpace {
         }
     }
 
-    /// Da memoria a una página de pila que aún no la tenía.
+    /// Gives memory to a stack page that did not have it yet.
     fn touch_stack(&mut self, address: u64) -> Touch {
         let Some((&base, region)) = self.regions.range_mut(..=address).next_back() else {
             return Touch::NotMine;
@@ -540,7 +536,7 @@ impl AddressSpace {
         match &mut region.stack_limit {
             Some(limit) if address < base + region.size => {
                 if address < *limit {
-                    // Queda sitio para atender la excepción, pero solo una vez.
+                    // There is room left to handle the exception, but only once.
                     let last = base + PAGE_SIZE;
                     if *limit == last {
                         return Touch::NotMine;
@@ -558,7 +554,7 @@ impl AddressSpace {
         }
     }
 
-    /// Si la memoria admite ahora mismo el acceso que ha fallado.
+    /// Whether the memory now allows the access that failed.
     fn allows(&self, address: u64, error: u64) -> bool {
         if address >= HIGHEST {
             return false;
@@ -588,7 +584,7 @@ impl AddressSpace {
         grown
     }
 
-    /// Describe las páginas iguales que hay a partir de una dirección.
+    /// Describes the equal pages there are from an address on.
     pub fn query(&self, address: u64) -> Result<MemoryBasicInformation, Status> {
         if address >= HIGHEST {
             return Err(Status::INVALID_PARAMETER);
@@ -612,7 +608,7 @@ impl AddressSpace {
         let end = start + region.size;
         let mut last = page + PAGE_SIZE;
         while last < end && state_of(last) == (state, protection) {
-            // Lo que no tiene ni tablas se salta de una vez.
+            // What does not even have tables is skipped in one go.
             let step = match state {
                 memory::RESERVE => paging::granularity(self.root, last),
                 _ => PAGE_SIZE,
@@ -631,7 +627,7 @@ impl AddressSpace {
         })
     }
 
-    /// ¿Está el rango entero dentro de una sola reserva?
+    /// Is the whole range within a single reservation?
     fn check_reserved(&self, range: &Range<u64>) -> Result<(), Status> {
         let region = self.regions.range(..=range.start).next_back();
         match region {
@@ -640,8 +636,8 @@ impl AddressSpace {
         }
     }
 
-    /// Da derecho a memoria llena de ceros a un rango reservado: la recibirá al usarla. Las
-    /// páginas que ya lo tuvieran conservan su contenido. Devuelve el rango redondeado.
+    /// Entitles a reserved range to memory filled with zeros: it will get it on use. The pages that
+    /// already had it keep their contents. Returns the rounded range.
     pub fn commit(&mut self, base: u64, size: u64, protection: u32) -> Result<Range<u64>, Status> {
         let flags = page_flags(protection)?;
         let range = pages(base, size)?;
@@ -667,7 +663,7 @@ impl AddressSpace {
             match paging::set_flags(self.root, page, flags) {
                 Some(old) => changed |= protection_of(old) != protection,
                 None => {
-                    // La comprobación anterior deja margen también para las tablas.
+                    // The previous check leaves a margin for the tables too.
                     paging::promise(self.root, page, flags).map_err(|_| Status::NO_MEMORY)?;
                     if !is_image {
                         self.charge(1);
@@ -684,18 +680,18 @@ impl AddressSpace {
     pub fn decommit(&mut self, base: u64, size: u64) -> Result<Range<u64>, Status> {
         let range = pages(base, size)?;
         self.check_reserved(&range)?;
-        // SAFETY: son páginas del proceso, y solo él podía estar usándolas.
+        // SAFETY: they are pages of the process, and only it could be using them.
         let released = unsafe { paging::release(self.root, range.clone()) };
         self.private.fetch_sub(released.private, Ordering::Relaxed);
         self.shared.fetch_sub(released.shared, Ordering::Relaxed);
         let is_image = self.region(range.start).is_some_and(|r| !r.1.is_private());
-        // De una imagen o de una sección solo cuentan las páginas que ha copiado.
+        // Of an image or a section, only the pages it has copied count.
         let lazy = if is_image { 0 } else { released.lazy };
         self.discharge(released.private + lazy);
         Ok(range)
     }
 
-    /// Libera una reserva entera, con su memoria.
+    /// Frees a whole reservation, with its memory.
     pub fn release(&mut self, base: u64) -> Result<Range<u64>, Status> {
         let region = self.regions.get(&base).ok_or(Status::INVALID_PARAMETER)?;
         let size = region.size;
@@ -705,7 +701,7 @@ impl AddressSpace {
         Ok(range)
     }
 
-    /// Libera todo, cuando ya no quedan hilos que lo usen.
+    /// Frees everything, when there are no threads left that use it.
     pub fn clear(&mut self) {
         let bases: Vec<u64> = self.regions.keys().copied().collect();
         for base in bases {
@@ -713,12 +709,12 @@ impl AddressSpace {
         }
     }
 
-    /// Inicio de la reserva que contiene una dirección.
+    /// Start of the reservation that contains an address.
     pub fn region_of(&self, address: u64) -> Option<u64> {
         self.region(address).map(|(start, _)| start)
     }
 
-    /// Cambia la protección y devuelve la que tenía la primera página.
+    /// Changes the protection and returns the one the first page had.
     pub fn protect(
         &mut self,
         base: u64,
@@ -751,7 +747,7 @@ impl AddressSpace {
         Ok((range, protection_of(old.unwrap_or_default())))
     }
 
-    /// Recorre el rango página a página, con su puntero por el mapa directo.
+    /// Walks the range page by page, with its pointer through the direct map.
     fn access(
         &self,
         address: u64,
@@ -769,12 +765,12 @@ impl AddressSpace {
             let current = address + done as u64;
             let entry = paging::entry(self.root, current)
                 .or_else(|| {
-                    // Puede ser una parte de la pila que aún no se ha usado.
+                    // It may be a part of the stack that has not been used yet.
                     self.grow(current)
                         .then(|| paging::entry(self.root, current))?
                 })
                 .ok_or(Status::ACCESS_VIOLATION)?;
-            // Lo que está pendiente de copiar también admite escrituras.
+            // What is pending a copy also accepts writes.
             let granted = match entry & COPY {
                 0 => entry,
                 _ => entry | WRITE,
@@ -792,21 +788,21 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Copia de la memoria del proceso, si él mismo podría leerla.
+    /// Copies from the memory of the process, if the process itself could read it.
     pub fn read(&self, address: u64, buffer: &mut [u8]) -> Result<(), Status> {
         self.access(address, buffer.len(), USER, false, |source, range| {
             let target = &mut buffer[range];
-            // SAFETY: `access` da `target.len()` bytes de una página del proceso.
+            // SAFETY: `access` gives `target.len()` bytes of a page of the process.
             unsafe { source.copy_to_nonoverlapping(target.as_mut_ptr(), target.len()) };
         })
     }
 
-    /// Copia a la memoria del proceso, si él mismo podría escribirla.
+    /// Copies to the memory of the process, if the process itself could write it.
     pub fn write(&self, address: u64, data: &[u8]) -> Result<(), Status> {
         self.store(address, data, USER | WRITE)
     }
 
-    /// Como `write`, pero sin mirar la protección: para preparar el proceso.
+    /// Like `write`, but without looking at the protection: to prepare the process.
     pub fn initialize(&self, address: u64, data: &[u8]) -> Result<(), Status> {
         self.store(address, data, 0)
     }
@@ -814,25 +810,25 @@ impl AddressSpace {
     fn store(&self, address: u64, data: &[u8], required: u64) -> Result<(), Status> {
         self.access(address, data.len(), required, true, |target, range| {
             let source = &data[range];
-            // SAFETY: `access` da `source.len()` bytes de una página del proceso.
+            // SAFETY: `access` gives `source.len()` bytes of a page of the process.
             unsafe { target.copy_from_nonoverlapping(source.as_ptr(), source.len()) };
         })
     }
 
-    /// Lee una estructura.
+    /// Reads a structure.
     ///
     /// # Safety
-    /// Cualquier combinación de bytes debe ser un `T` válido.
+    /// Any combination of bytes must be a valid `T`.
     pub unsafe fn read_value<T: Copy>(&self, address: u64) -> Result<T, Status> {
         let mut value = MaybeUninit::<T>::zeroed();
-        // SAFETY: está inicializado a ceros y tiene ese tamaño.
+        // SAFETY: it is initialized to zeros and has that size.
         let bytes = unsafe { slice::from_raw_parts_mut(value.as_mut_ptr().cast(), size_of::<T>()) };
         self.read(address, bytes)?;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         Ok(unsafe { value.assume_init() })
     }
 
-    /// Escribe una estructura, que no debe tener relleno sin inicializar.
+    /// Writes a structure, which must not have uninitialized padding.
     pub fn write_value<T: Copy>(&self, address: u64, value: &T) -> Result<(), Status> {
         self.write(address, bytes_of(value))
     }
@@ -840,12 +836,12 @@ impl AddressSpace {
 
 fn copy_frame(from: u64, to: u64) {
     let (from, to) = (phys_to_virt::<u8>(from), phys_to_virt::<u8>(to));
-    // SAFETY: son dos marcos distintos, y el segundo es nuevo.
+    // SAFETY: they are two different frames, and the second one is new.
     unsafe { to.copy_from_nonoverlapping(from, PAGE_SIZE as usize) };
 }
 
-/// Lee un entero de 1, 2, 4 u 8 bytes del proceso actual sin tomar su cerrojo, para
-/// poder hacerlo con las interrupciones desactivadas. La página tiene que estar en uso.
+/// Reads an integer of 1, 2, 4 or 8 bytes of the current process without taking its lock, to be
+/// able to do it with interrupts disabled. The page has to be in use.
 pub fn peek(root: u64, address: u64, size: usize) -> Option<u64> {
     if !matches!(size, 1 | 2 | 4 | 8) || !address.is_multiple_of(size as u64) || address >= HIGHEST
     {
@@ -855,21 +851,21 @@ pub fn peek(root: u64, address: u64, size: usize) -> Option<u64> {
     let entry = paging::entry(root, address).filter(|entry| entry & NEEDED == NEEDED)?;
     let source: *const u8 = phys_to_virt(paging::address_of(entry) + address % PAGE_SIZE);
     let mut bytes = [0; 8];
-    // SAFETY: es memoria de una página presente, y el valor alineado cabe en ella.
+    // SAFETY: it is memory of a present page, and the aligned value fits in it.
     unsafe { source.copy_to_nonoverlapping(bytes.as_mut_ptr(), size) };
     Some(u64::from_le_bytes(bytes))
 }
 
-/// Los bytes de una estructura `repr(C)` sin relleno entre campos.
+/// The bytes of a `repr(C)` structure without padding between fields.
 pub fn bytes_of<T: Copy>(value: &T) -> &[u8] {
-    // SAFETY: es memoria inicializada que vive lo mismo que `value`.
+    // SAFETY: it is initialized memory that lives as long as `value`.
     unsafe { slice::from_raw_parts((&raw const *value).cast(), size_of::<T>()) }
 }
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
         self.discharge(self.committed.load(Ordering::Relaxed));
-        // SAFETY: el proceso ha terminado y ninguna CPU usa ya estas tablas.
+        // SAFETY: the process has finished and no CPU uses these tables any more.
         unsafe { paging::free_root(self.root) };
     }
 }

@@ -1,4 +1,4 @@
-//! Las ventanas: una pregunta antes, el progreso y cómo ha acabado. Son cuadros de Windows
+//! The windows: a question before, the progress and how it ended. They are Windows dialogs
 //! (`TaskDialogIndirect`).
 
 use ordenes::registry::wide;
@@ -57,7 +57,7 @@ unsafe extern "system" {
 }
 
 const CANCEL: i32 = 2;
-/// El primero de los botones propios.
+/// The first of the custom buttons.
 const FIRST: i32 = 100;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,7 +93,7 @@ fn show(
     let choices: Vec<_> = (FIRST..)
         .zip(&labels)
         .map(|(id, text)| Choice {
-            // El último siempre es el de dejarlo.
+            // The last one is always the one to quit.
             id: if id - FIRST + 1 == labels.len() as i32 {
                 CANCEL
             } else {
@@ -138,12 +138,13 @@ fn show(
     };
     let mut button = CANCEL;
     let none = std::ptr::null_mut;
-    // SAFETY: la estructura es la de Windows, y los textos y los botones duran hasta el final.
+    // SAFETY: the structure is the Windows one, and the texts and buttons live until the end.
     unsafe { TaskDialogIndirect(&config, &mut button, none(), none()) };
     button
 }
 
-/// Pregunta, y devuelve la posición del botón, o `None` si se deja. El último es el de dejarlo.
+/// Asks, and returns the position of the button, or `None` if the user quits. The last one is the
+/// one to quit.
 pub fn ask(title: &str, instruction: &str, content: &str, buttons: &[&str]) -> Option<usize> {
     let texts = Texts {
         title,
@@ -155,7 +156,7 @@ pub fn ask(title: &str, instruction: &str, content: &str, buttons: &[&str]) -> O
     (button != CANCEL).then(|| (button - FIRST) as usize)
 }
 
-/// Lo mismo, pero con una opción en cada línea.
+/// The same, but with one option per line.
 pub fn choose(title: &str, instruction: &str, options: &[String]) -> Option<usize> {
     let texts = Texts {
         title,
@@ -179,7 +180,7 @@ pub fn tell(title: &str, icon: Icon, instruction: &str, content: &str, footer: &
     show(texts, icon, 0, &["Cerrar"], None);
 }
 
-/// Cómo va el trabajo. Lo escribe un hilo y lo enseña el de la ventana.
+/// How the work is going. A thread writes it and the window's thread shows it.
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicU64,
@@ -219,10 +220,10 @@ unsafe extern "system" fn follow(
     const SET_TEXT: u32 = 0x46C;
     const ENABLE: u32 = 0x46F;
     const STAY: i32 = 1;
-    // SAFETY: es el `Progress` de `run`, que dura más que la ventana.
+    // SAFETY: it is the `Progress` of `run`, which outlives the window.
     let progress = unsafe { &*(data as *const Progress) };
     let send = |message, wide_: usize, long: isize| {
-        // SAFETY: es la ventana que avisa, y los textos duran lo que la llamada.
+        // SAFETY: it is the window that notifies, and the texts live as long as the call.
         unsafe { SendMessageW(window, message, wide_, long) }
     };
     match what {
@@ -240,7 +241,7 @@ unsafe extern "system" fn follow(
                 send(CLICK, CANCEL as usize, 0);
             }
         }
-        // Se cierra sola cuando el trabajo ha terminado de verdad.
+        // It closes by itself when the work has really finished.
         BUTTON if wide_ == CANCEL as usize && !progress.finished.load(Relaxed) => {
             progress.cancelled.store(true, Relaxed);
             progress.say("Deshaciendo lo que se había hecho…");
@@ -252,7 +253,7 @@ unsafe extern "system" fn follow(
     0
 }
 
-/// Avisa al salir, también si algo falla sin preverlo: si no, la ventana no se cerraría.
+/// Notifies on exit, also if something fails unexpectedly: otherwise, the window would not close.
 struct Finished<'a>(&'a Progress);
 
 impl Drop for Finished<'_> {
@@ -261,7 +262,7 @@ impl Drop for Finished<'_> {
     }
 }
 
-/// Hace el trabajo en otro hilo mientras enseña cómo va.
+/// Does the work in another thread while showing how it is going.
 pub fn run<T: Send>(title: &str, instruction: &str, work: impl FnOnce(&Progress) -> T + Send) -> T {
     let progress = Progress::default();
     thread::scope(|scope| {

@@ -1,4 +1,4 @@
-//! Datos escritos como texto: base 64, sola o entre las líneas `-----BEGIN` y `-----END`.
+//! Data written as text: base 64, alone or between the `-----BEGIN` and `-----END` lines.
 
 use crate::{Bool, Result, ansi, error, finish};
 use alloc::format;
@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::slice;
 
-/// Admite espacios y saltos de línea en cualquier parte.
+/// Allows spaces and line breaks anywhere.
 fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     let (mut bits, mut count, mut padding) = (0u32, 0, 0);
@@ -45,7 +45,7 @@ fn find(text: &[u8], pattern: &[u8]) -> Option<usize> {
     text.windows(pattern.len()).position(|part| part == pattern)
 }
 
-/// Lo que hay entre las dos líneas, y dónde empieza la primera.
+/// What is between the two lines, and where the first one starts.
 fn decode_with_header(text: &[u8]) -> Option<(Vec<u8>, usize)> {
     let start = find(text, b"-----BEGIN ")?;
     let body = &text[start + 11..];
@@ -54,14 +54,14 @@ fn decode_with_header(text: &[u8]) -> Option<(Vec<u8>, usize)> {
     Some((decode(body)?, start))
 }
 
-/// Con las dos líneas o sin ellas.
+/// With the two lines or without them.
 pub fn decode_any(text: &[u8]) -> Option<Vec<u8>> {
     decode_with_header(text)
         .map(|(data, _)| data)
         .or_else(|| decode(text))
 }
 
-/// Clases de texto (`CRYPT_STRING_*`).
+/// Kinds of text (`CRYPT_STRING_*`).
 mod format {
     pub const HEADER: u32 = 0;
     pub const BASE64: u32 = 1;
@@ -84,7 +84,7 @@ struct Decoded {
     format: u32,
 }
 
-/// Cifras de dos en dos, con espacios donde sea.
+/// Digits two by two, with spaces anywhere.
 fn decode_hex(text: &[u8]) -> Option<Vec<u8>> {
     let digits = text.iter().filter(|c| !c.is_ascii_whitespace());
     let digits: Vec<u8> = digits
@@ -136,7 +136,7 @@ unsafe fn deliver(
 ) -> Bool {
     const STRICT: u32 = 0x2000_0000;
     finish(convert(text, format & !STRICT).and_then(|decoded| {
-        // SAFETY: lo garantiza quien llama; `size` dice cuánto cabe.
+        // SAFETY: the caller guarantees it; `size` says how much fits.
         unsafe {
             if let Some(skipped) = skipped.as_mut() {
                 *skipped = decoded.skipped as u32;
@@ -162,7 +162,7 @@ pub unsafe extern "system" fn CryptStringToBinaryA(
     if text.is_null() || size.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama; sin longitud, el texto acaba en un nulo.
+    // SAFETY: the caller guarantees it; without a length, the text ends in a null.
     unsafe {
         let text = match length {
             0 => ansi(text),
@@ -185,13 +185,13 @@ pub unsafe extern "system" fn CryptStringToBinaryW(
     if text.is_null() || size.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         let length = match length {
             0 => (0..).take_while(|&at| *text.add(at) != 0).count(),
             length => length as usize,
         };
-        // Lo que no sea de un byte no puede formar parte de los datos.
+        // What does not fit in one byte cannot be part of the data.
         let units = slice::from_raw_parts(text, length).iter();
         let text: Vec<u8> = units.map(|&u| u8::try_from(u).unwrap_or(b'?')).collect();
         deliver(&text, format, target, size, skipped, found)
@@ -216,7 +216,7 @@ fn encode(data: &[u8]) -> String {
     text
 }
 
-/// Dieciséis por línea, con las letras al lado y la posición delante, si se piden.
+/// Sixteen per line, with the letters beside them and the position in front, if requested.
 fn dump(data: &[u8], end: &str, with_address: bool, with_letters: bool) -> String {
     let mut text = String::new();
     for (row, line) in data.chunks(16).enumerate() {
@@ -267,7 +267,7 @@ fn write(data: &[u8], flags: u32) -> Result<String> {
     };
     let between = |name: &str| {
         let body = base64();
-        // Las dos líneas llevan salto aunque lo demás no lo lleve.
+        // The two lines have a line break even if the rest does not.
         let end = if end.is_empty() { "\r\n" } else { end };
         format!("-----BEGIN {name}-----{end}{body}-----END {name}-----{end}")
     };
@@ -292,9 +292,9 @@ fn write(data: &[u8], flags: u32) -> Result<String> {
     })
 }
 
-/// Al pedir el tamaño se cuenta el nulo; al escribirlo, no.
+/// When asking for the size the null is counted; when writing it, it is not.
 unsafe fn give_text<T: Copy + From<u8>>(text: &str, target: *mut T, size: *mut u32) -> Result {
-    // SAFETY: lo garantiza quien llama; `size` dice cuánto cabe.
+    // SAFETY: the caller guarantees it; `size` says how much fits.
     unsafe {
         let needed = text.len() as u32 + 1;
         if target.is_null() {
@@ -322,7 +322,7 @@ unsafe fn binary_to_string<T: Copy + From<u8>>(
     if data.is_null() || size.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = slice::from_raw_parts(data, length as usize);
         finish(write(data, flags).and_then(|text| give_text(&text, target, size)))
@@ -337,7 +337,7 @@ pub unsafe extern "system" fn CryptBinaryToStringA(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { binary_to_string(data, length, flags, target, size) }
 }
 
@@ -349,12 +349,12 @@ pub unsafe extern "system" fn CryptBinaryToStringW(
     target: *mut u16,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { binary_to_string(data, length, flags, target, size) }
 }
 
-/// Un trozo de un certificado para leerlo. De cualquier clase se enseñan sus bytes, que es
-/// lo que hace Windows con las que no conoce.
+/// A piece of a certificate, for reading it. Of any kind, its bytes are shown, which is what
+/// Windows does with those it does not know.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptFormatObject(
     _encoding: u32,
@@ -370,7 +370,7 @@ pub unsafe extern "system" fn CryptFormatObject(
     if data.is_null() || size.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = slice::from_raw_parts(data, length as usize);
         let bytes: Vec<String> = data.iter().map(|byte| format!("{byte:02x}")).collect();

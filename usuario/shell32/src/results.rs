@@ -1,8 +1,8 @@
-//! La carpeta de los resultados de una búsqueda (`IResultsFolder`): enseña juntas cosas de
-//! cualquier sitio, que mete y quita el programa.
+//! The folder of search results (`IResultsFolder`): it shows together things from anywhere, which
+//! the program adds and removes.
 //!
-//! Cada una es un solo elemento con su lista entera dentro. Lo que se pide de ella lo contesta
-//! el escritorio, que con la lista entera llega a cualquier parte.
+//! Each one is a single item with its absolute list inside. Whatever is requested from it is
+//! answered by the desktop, which can reach anywhere with the absolute list.
 
 use crate::folder::{FOLDER, FOLDER_2};
 use crate::item::hand_over;
@@ -18,17 +18,17 @@ use core::cell::{Cell, RefCell};
 
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const RESULTS: u128 = 0x96E5AE6D_6AE1_4B1C_900C_C6480EAA8828;
-/// Lo que distingue estos elementos, detrás de su tamaño.
+/// What distinguishes these items, after their size.
 const MARK: [u8; 2] = *b"mR";
-/// Con lo que el escritorio dice que es él.
+/// How the desktop identifies itself.
 const PERSIST: u128 = interface(0x10C);
 
 pub struct State {
-    /// Las listas enteras, sin los ceros del final.
+    /// The absolute lists, without the final zeros.
     all: RefCell<Vec<Vec<u8>>>,
-    /// El escritorio, que contesta por todos.
+    /// The desktop, which answers for all of them.
     desktop: Owned,
-    /// La ventana que lo enseña, y cómo se le dice que ha cambiado.
+    /// The window that shows it, and how it is told that it has changed.
     window: Cell<(u64, u32)>,
 }
 
@@ -75,7 +75,7 @@ static PERSIST_TABLE: Table<4> = Table([
     class as *const (),
 ]);
 
-/// Una carpeta con esas cosas.
+/// A folder with those things.
 pub fn new(all: Vec<Vec<u8>>) -> u64 {
     let state = State {
         all: RefCell::new(all),
@@ -85,7 +85,7 @@ pub fn new(all: Vec<Vec<u8>>) -> u64 {
     Results::create(&TABLE, state)
 }
 
-/// Para `CoCreateInstance`.
+/// For `CoCreateInstance`.
 pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe { hand_over(new(Vec::new()), id, target) }
 }
@@ -94,19 +94,19 @@ unsafe fn own<'a>(this: u64) -> &'a State {
     &unsafe { Results::at(this) }.data
 }
 
-/// El elemento de una lista entera.
+/// The item of an absolute list.
 fn wrapped(list: &[u8]) -> Vec<u8> {
     let size = (list.len() + 4) as u16;
     [&size.to_le_bytes()[..], &MARK, list].concat()
 }
 
-/// La lista entera de un elemento.
+/// The absolute list of an item.
 fn unwrapped(id: &[u8]) -> Option<&[u8]> {
     let size = u16::from_le_bytes(*id.first_chunk()?) as usize;
     id.get(..size)?.get(2..)?.strip_prefix(&MARK)
 }
 
-/// La lista entera de algo de una carpeta, si es una de estas.
+/// The absolute list of something in a folder, if it is one of these.
 pub unsafe fn inside(folder: u64, id: &[u8]) -> Option<&[u8]> {
     match unsafe { Results::is(folder, &TABLE) } {
         true => unwrapped(id),
@@ -114,7 +114,7 @@ pub unsafe fn inside(folder: u64, id: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// Avisa a esa ventana de lo que cambie. Con cero, a ninguna.
+/// Notifies that window of what changes. With zero, none.
 pub unsafe fn watch(folder: u64, window: u64, message: u32) {
     unsafe {
         if Results::is(folder, &TABLE) {
@@ -160,9 +160,9 @@ extern "system" fn refuse(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-// --- La carpeta (`IShellFolder2`) ---
+// --- The folder (`IShellFolder2`) ---
 
-/// Los nombres no dicen de qué carpeta son.
+/// The names do not say which folder they are from.
 extern "system" fn parse(
     _: u64,
     _owner: u64,
@@ -186,17 +186,17 @@ unsafe extern "system" fn objects(this: u64, _owner: u64, _wanted: u32, target: 
     S_OK
 }
 
-/// La lista que entiende el escritorio, con lo que siga al elemento.
+/// The list the desktop understands, with whatever follows the item.
 unsafe fn whole(child: *const u8) -> Option<Vec<u8>> {
     let child = unsafe { content(child) };
     let list = unwrapped(child)?;
-    // Delante de la lista van el tamaño y la marca.
+    // The list is preceded by the size and the signature.
     Some([list, &child[list.len() + 4..], &[0, 0]].concat())
 }
 
 type Bind = unsafe extern "system" fn(u64, *const u8, u64, *const u8, *mut u64) -> i32;
 
-/// Llama al escritorio con la lista de verdad.
+/// Calls the desktop with the real list.
 unsafe fn bind(
     this: u64,
     index: usize,
@@ -245,7 +245,7 @@ unsafe extern "system" fn compare(this: u64, how: u64, one: *const u8, other: *c
     }
 }
 
-/// Aquí no se puede soltar nada: no es ningún sitio.
+/// Nothing can be dropped here: it is not a place.
 unsafe extern "system" fn view_object(
     this: u64,
     _owner: u64,
@@ -281,7 +281,7 @@ unsafe extern "system" fn attributes(
     children: *const *const u8,
     target: *mut u32,
 ) -> i32 {
-    /// Una carpeta de la que no se sabe más.
+    /// A folder about which nothing else is known.
     const OWN: u32 = 0x2000_0000;
     type Attributes = unsafe extern "system" fn(u64, u32, *const *const u8, *mut u32) -> i32;
     if target.is_null() {
@@ -330,7 +330,7 @@ unsafe extern "system" fn name(this: u64, child: *const u8, how: u32, target: *m
     }
     unsafe {
         if content(child).is_empty() {
-            // No está en ningún sitio, así que no tiene ruta.
+            // It is not anywhere, so it has no path.
             if how & FOR_PARSING != 0 {
                 return E_FAIL;
             }
@@ -374,7 +374,7 @@ unsafe extern "system" fn rename(
         if status < 0 {
             return status;
         }
-        // Lo que da es solo el último elemento.
+        // What it returns is only the last item.
         let last = crate::items::elements(before).last().map_or(0, <[u8]>::len);
         let list = [&before[..before.len() - last], content(new)].concat();
         free(new);
@@ -458,15 +458,15 @@ unsafe extern "system" fn column_property(this: u64, column: u32, target: *mut u
     }
 }
 
-// --- Meter y quitar (`IResultsFolder`) ---
+// --- Adding and removing (`IResultsFolder`) ---
 
 unsafe fn results<'a>(part: u64) -> &'a State {
     unsafe { own(Part::at(part).data.0) }
 }
 
-/// Mete una lista entera, si no está ya.
+/// Adds an absolute list, if it is not there already.
 fn insert(this: &State, list: &[u8]) -> i32 {
-    // Tiene que caber en un elemento.
+    // It has to fit in an item.
     if list.is_empty() || list.len() + 4 > u16::MAX as usize {
         return E_INVALIDARG;
     }
@@ -495,7 +495,7 @@ fn take(this: &State, list: &[u8]) -> i32 {
     S_OK
 }
 
-/// La lista entera de cualquier cosa que sepa decir cuál es.
+/// The absolute list of anything that can say which one it is.
 pub unsafe fn list_of(thing: u64) -> Result<Vec<u8>, i32> {
     let mut list = core::ptr::null_mut();
     unsafe {
@@ -539,7 +539,7 @@ unsafe extern "system" fn remove_item(this: u64, item: u64) -> i32 {
     }
 }
 
-/// Vale la lista entera o el elemento de aquí.
+/// Either the absolute list or the item from here is valid.
 unsafe extern "system" fn remove_list(this: u64, list: *const u8) -> i32 {
     unsafe {
         let list = content(list);
@@ -556,7 +556,7 @@ unsafe extern "system" fn remove_all(this: u64) -> i32 {
     S_OK
 }
 
-/// Vacía una carpeta, si es una de estas.
+/// Empties a folder, if it is one of these.
 pub unsafe fn empty(folder: u64) -> bool {
     unsafe {
         let Some(part) = ask(folder, RESULTS) else {

@@ -1,5 +1,5 @@
-//! Los accesos directos (`IShellLink`) y las listas con los archivos de una carpeta
-//! (`DlgDirList`), y los iconos del sistema a la vista en la ventana.
+//! Shortcuts (`IShellLink`) and lists with the files of a folder (`DlgDirList`), and the system
+//! icons in view in the window.
 
 use crate::{Control, Handle, check, field, narrow, wide};
 use std::ffi::c_void;
@@ -94,11 +94,11 @@ struct Execute {
     process: Handle,
 }
 
-/// Llama a la función `$at` de un objeto.
+/// Calls function `$at` of an object.
 macro_rules! call {
     ($object:expr, $at:expr $(, $value:expr => $kind:ty)*) => {{
         let object: Pointer = $object;
-        // SAFETY: es la función de ese hueco de la interfaz, con sus parámetros.
+        // SAFETY: it is the function in that slot of the interface, with its parameters.
         unsafe {
             let table = *(object as *const *const Pointer);
             let method: unsafe extern "system" fn(Pointer $(, $kind)*) -> i32 =
@@ -117,7 +117,7 @@ fn other(object: Pointer, id: &Id) -> Pointer {
 
 fn new_link() -> Pointer {
     let mut link = std::ptr::null_mut();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let result = unsafe { CoCreateInstance(&SHELL_LINK, 0, 1, &LINK_WIDE, &mut link) };
     check("se crea un acceso directo", result, 0);
     link
@@ -129,7 +129,7 @@ fn text(link: Pointer, at: usize) -> String {
     narrow(&text)
 }
 
-/// Escribe uno con todo, lo lee con otro objeto y lo abre.
+/// Writes one with everything, reads it with another object and opens it.
 fn links(folder: &Path) {
     let program = std::env::current_exe().unwrap().display().to_string();
     let file = folder.join("Prueba ñ.lnk");
@@ -137,7 +137,7 @@ fn links(folder: &Path) {
     let link = new_link();
     for (at, value) in [
         (20, program.as_str()),
-        (11, "código 7"),
+        (11, "code 7"),
         (7, "Una prueba con eñe"),
         (9, r"C:\Pruebas"),
     ] {
@@ -169,7 +169,7 @@ fn links(folder: &Path) {
     check("ya no hay cambios", call!(writer, 4), 1);
     let mut current: *const u16 = null();
     call!(writer, 8, &mut current => *mut *const u16);
-    // SAFETY: es un texto con su nulo, que hay que soltar.
+    // SAFETY: it is a text with its null, which has to be freed.
     let found = unsafe {
         let length = (0..).take_while(|&at| *current.add(at) != 0).count();
         let found = String::from_utf16_lossy(std::slice::from_raw_parts(current, length));
@@ -195,11 +195,11 @@ fn links(folder: &Path) {
         about.as_mut_ptr() => *mut u8, 0 => u32
     );
     check("da la ruta", (result, narrow(&path)), (0, program.clone()));
-    // SAFETY: es un `WIN32_FIND_DATAW`.
+    // SAFETY: it is a `WIN32_FIND_DATAW`.
     let size: u32 = unsafe { field(about.as_ptr() as u64, 32) };
     let real = fs::metadata(&program).unwrap().len() as u32;
     check("y lo que mide el archivo", size, real);
-    check("argumentos", text(link, 10), "código 7".into());
+    check("argumentos", text(link, 10), "code 7".into());
     check("descripción", text(link, 6), "Una prueba con eñe".into());
     check("carpeta", text(link, 8), r"C:\Pruebas".into());
     let mut icon = [0u16; 300];
@@ -214,7 +214,7 @@ fn links(folder: &Path) {
 
     let mut list = std::ptr::null_mut();
     call!(link, 4, &mut list => *mut Pointer);
-    // SAFETY: es la lista que ha dado, y en `path` cabe una ruta.
+    // SAFETY: it is the list it has given, and a path fits in `path`.
     unsafe {
         SHGetPathFromIDListW(list, path.as_mut_ptr());
         ILFree(list);
@@ -224,14 +224,14 @@ fn links(folder: &Path) {
     let store = other(link, &PROPERTY_STORE);
     let mut value = [0u64; 3];
     call!(store, 5, &APPLICATION => *const Key, &mut value => *mut [u64; 3]);
-    // SAFETY: si es un texto, acaba en nulo.
+    // SAFETY: if it is a text, it ends in a null.
     let found = unsafe { std::slice::from_raw_parts(value[1] as *const u16, 13) };
     check(
         "propiedad",
         (value[0], narrow(found)),
         (31, "mi-os.Piezas".into()),
     );
-    // SAFETY: lo ha reservado el objeto.
+    // SAFETY: the object has allocated it.
     unsafe { CoTaskMemFree(value[1] as *const u16) };
     call!(store, 2);
 
@@ -243,7 +243,7 @@ fn links(folder: &Path) {
     check("con letras de un byte", found, "Una prueba con eñe".into());
     call!(old, 2);
 
-    // Con variables se guardan las dos formas.
+    // With variables, both forms are saved.
     let path_with_variables = wide(r"%SystemRoot%\System32\shell32.dll");
     call!(link, 20, path_with_variables.as_ptr() => *const u16);
     let mut raw = [0u16; 300];
@@ -266,7 +266,7 @@ fn text_path(link: Pointer) -> String {
     narrow(&path)
 }
 
-/// El acceso directo abre este mismo programa, que acaba con el número que se le da.
+/// The shortcut opens this same program, which ends with the number it is given.
 fn open(name: &[u16]) {
     const KEEP_PROCESS: u32 = 0x40;
     let mut information = Execute {
@@ -283,7 +283,7 @@ fn open(name: &[u16]) {
         process: 0,
     };
     let mut code = 0;
-    // SAFETY: la estructura es válida, y el proceso se cierra una vez.
+    // SAFETY: the structure is valid, and the process is closed once.
     unsafe {
         check("se abre", ShellExecuteExW(&mut information), 1);
         WaitForSingleObject(information.process, 10_000);
@@ -323,7 +323,7 @@ fn folders(window: Handle, folder: &Path) {
     let before = std::env::current_dir().unwrap();
     let here = folder.display().to_string();
     let mut path = wide(&format!(r"{here}\*.txt"));
-    // SAFETY: los textos acaban en nulo y se dice cuánto cabe.
+    // SAFETY: the texts end in a null and the available room is stated.
     unsafe {
         let done = DlgDirListW(window, path.as_mut_ptr(), LISTED, LABEL, DIRECTORIES);
         check("se llena la lista", done, 1);
@@ -380,14 +380,14 @@ fn folders(window: Handle, folder: &Path) {
     [list, label, combo].into_iter().for_each(Control::destroy);
 }
 
-/// Los iconos de aviso, uno al lado de otro.
+/// The message icons, side by side.
 fn icons(window: Handle) {
     const ICON: u32 = 3;
     const SET_ICON: u32 = 0x170;
     for (at, name) in [32513, 32514, 32515, 32516, 32518].into_iter().enumerate() {
         let area = [500 + 44 * at as i32, 26, 32, 32];
         let place = Control::new("Static", ICON, area, window, 70 + at as u64);
-        // SAFETY: es el número de un icono del sistema.
+        // SAFETY: it is the number of a system icon.
         let icon = unsafe { LoadIconW(0, name) };
         place.send(SET_ICON, icon, 0);
     }
@@ -427,7 +427,7 @@ const ITEM: Id = Id(
     [0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE],
 );
 
-/// `IFileDialog2`: un cuadro que no deja salir de una carpeta y con otro texto en «Cancelar».
+/// `IFileDialog2`: a dialog that does not let you leave a folder, with another text on "Cancelar".
 pub fn second_dialog() {
     #[link(name = "shell32")]
     unsafe extern "system" {
@@ -444,7 +444,7 @@ pub fn second_dialog() {
     let mut dialog = std::ptr::null_mut();
     let mut root = std::ptr::null_mut();
     let path = wide(&folder.display().to_string());
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         CoInitializeEx(0, 2);
         let made = CoCreateInstance(&OPEN_DIALOG, 0, 1, &FILE_DIALOG_2, &mut dialog);
@@ -470,7 +470,7 @@ pub fn second_dialog() {
         let mut name: *const u16 = null();
         const PATH: u32 = 0x8005_8000;
         call!(item, 5, PATH => u32, &mut name => *mut *const u16);
-        // SAFETY: es un texto con su nulo, que hay que soltar.
+        // SAFETY: it is a text with its null, which has to be freed.
         unsafe {
             let length = (0..).take_while(|&at| *name.add(at) != 0).count();
             let name = std::slice::from_raw_parts(name, length);

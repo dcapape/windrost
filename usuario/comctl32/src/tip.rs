@@ -1,6 +1,6 @@
-//! `tooltips_class32`: avisos que salen al dejar quieto el ratón encima de algo.
+//! `tooltips_class32`: tooltips that appear when the mouse is left still over something.
 //!
-//! Los globos salen como un aviso corriente con su título, sin el pico.
+//! Balloons appear as an ordinary tooltip with its title, without the tail.
 
 use crate::base::{
     Control, Header as Notice, contains, create, dispatch, from_screen, give_text, read_text,
@@ -23,7 +23,7 @@ mod flag {
     pub const SUBCLASS: u32 = 0x10;
     pub const TRACK: u32 = 0x20;
     pub const ABSOLUTE: u32 = 0x80;
-    /// El texto que da el programa vale para siempre.
+    /// The text given by the program is valid forever.
     pub const KEEP: u32 = 0x8000;
 }
 
@@ -80,7 +80,7 @@ pub mod ttn {
     pub const GET_INFO_W: i32 = -530;
 }
 
-/// `TOOLINFO`. Los dos campos del final no están en todas las versiones.
+/// `TOOLINFO`. The last two fields are not in all versions.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Raw {
@@ -112,7 +112,7 @@ pub struct Tip {
     tools: Vec<Tool>,
     is_active: bool,
     font: u64,
-    /// Lo que se espera para salir, para pasar a otro y para quitarse.
+    /// The wait before appearing, before moving to another and before going away.
     initial: u32,
     again: u32,
     stay: u32,
@@ -122,15 +122,15 @@ pub struct Tip {
     text_color: u32,
     title: Vec<u16>,
     icon: u64,
-    /// El que está bajo el ratón, y el que se enseña.
+    /// The one under the mouse, and the one being shown.
     under: Option<usize>,
     shown: Option<usize>,
     text: Vec<u16>,
-    /// Dónde estaba el ratón la última vez, y cuándo se quitó el último.
+    /// Where the mouse was the last time, and when the last one was removed.
     at: Point,
     popped: u32,
     track: Point,
-    /// Se ha pulsado un botón: no sale hasta que se cambie de sitio.
+    /// A button has been pressed: it does not appear until the mouse moves elsewhere.
     is_quiet: bool,
 }
 
@@ -152,9 +152,9 @@ fn tip<'a>(window: u64) -> Option<&'a mut Tip> {
     state::<Tip>(window)
 }
 
-// Para los demás controles.
+// For the other controls.
 
-/// Los avisos de un control.
+/// The tooltips of a control.
 pub fn create_for(owner: u64) -> u64 {
     let style = (0, ws::POPUP | style::ALWAYS | style::NO_PREFIX);
     create("tooltips_class32", &[], style, Rect::default(), owner, 0)
@@ -170,7 +170,7 @@ fn raw_for(window: u64, id: u64) -> Raw {
     }
 }
 
-/// Añade una zona que pregunta su texto.
+/// Adds an area that asks for its text.
 pub fn add(tip: u64, window: u64, id: u64) {
     let raw = raw_for(window, id);
     send(tip, ttm::ADD_W, 0, &raw const raw as u64);
@@ -189,7 +189,7 @@ pub fn set_area(tip: u64, window: u64, id: u64, area: &Rect) {
     send(tip, ttm::SET_AREA_W, 0, &raw const raw as u64);
 }
 
-/// Cuenta a los avisos lo que hace el ratón.
+/// Tells the tooltips what the mouse does.
 pub fn relay(tip: u64, window: u64, message: u32, w: u64, l: u64) {
     if tip == 0 {
         return;
@@ -218,9 +218,9 @@ fn notify(window: u64, at: usize, code: i32) -> u64 {
     send(target, wm::NOTIFY, id, &raw mut header as u64)
 }
 
-/// El texto de una zona. Si lo da el programa, se le pregunta.
+/// The text of an area. If the program gives it, it is asked.
 fn text_of(window: u64, at: usize) -> Vec<u16> {
-    // `NMTTDISPINFO`: la forma estrecha tiene la mitad de sitio y mueve lo que va detrás.
+    // `NMTTDISPINFO`: the narrow form has half the space and shifts what goes after it.
     #[repr(C)]
     struct Info<T, const N: usize> {
         header: Notice,
@@ -252,7 +252,7 @@ fn text_of(window: u64, at: usize) -> Vec<u16> {
         info.text = info.own.as_ptr() as u64;
         send(target, wm::NOTIFY, tool.id, &raw mut info as u64);
         let is_narrow = code == ttn::GET_INFO_A;
-        // SAFETY: el programa deja un texto en lo que se le da o cambia el puntero.
+        // SAFETY: the program leaves a text in what it is given or changes the pointer.
         let text = unsafe { read_given(info.text, info.instance, is_narrow) };
         (info.text, info.instance, info.flags, text)
     }
@@ -276,7 +276,7 @@ fn text_of(window: u64, at: usize) -> Vec<u16> {
     };
     let target = tool.window;
     let is_wide = crate::base::wants_wide(window, target);
-    // SAFETY: cada forma es la que ha dicho que entiende.
+    // SAFETY: each form is the one it has said it understands.
     let (_, _, flags, text) = unsafe {
         match is_wide {
             true => ask(target, ttn::GET_INFO_W, 0u16, &asked),
@@ -291,7 +291,7 @@ fn text_of(window: u64, at: usize) -> Vec<u16> {
     text
 }
 
-/// Un texto, o el número de uno que hay en un programa.
+/// A text, or the number of one that is in a program.
 unsafe fn read_given(given: u64, instance: u64, is_narrow: bool) -> Vec<u16> {
     const NUMBERS: u64 = 0x1_0000;
     if given != 0 && given < NUMBERS {
@@ -320,7 +320,7 @@ impl Tip {
             .position(|tool| tool.window == window && tool.id == id)
     }
 
-    /// La zona que hay en un punto de una ventana.
+    /// The area at a point of a window.
     fn tool_at(&self, window: u64, at: Point) -> Option<usize> {
         self.tools.iter().position(|tool| {
             if tool.flags & flag::ID_IS_WINDOW != 0 {
@@ -331,9 +331,9 @@ impl Tip {
     }
 }
 
-// Enseñar y quitar.
+// Showing and removing.
 
-/// Lo que ocupa el texto por dentro, con su título.
+/// The space the text takes up inside, with its title.
 fn inner_size(found: &Tip, style: u32) -> Point {
     let prefix = match style & style::NO_PREFIX {
         0 => 0,
@@ -349,10 +349,10 @@ fn inner_size(found: &Tip, style: u32) -> Point {
             }
             _ => 0,
         };
-        // Sin un ancho máximo, los saltos de línea no cuentan.
+        // Without a maximum width, line breaks do not count.
         let one = if found.width < 0 { format::ONE_LINE } else { 0 };
         const TABS: u32 = 0x40;
-        // SAFETY: la longitud es la del texto.
+        // SAFETY: the length is that of the text.
         unsafe {
             DrawTextW(
                 context,
@@ -374,7 +374,7 @@ fn inner_size(found: &Tip, style: u32) -> Point {
         let width = measuring(bold, |context| {
             crate::draw::measure(context, &found.title).x
         });
-        // SAFETY: se acaba de crear.
+        // SAFETY: it has just been created.
         unsafe { DeleteObject(bold) };
         size.x = size.x.max(width + icon);
         size.y += line_height(found.font).max(if icon > 0 { ICON } else { 0 }) + TITLE_GAP;
@@ -382,7 +382,7 @@ fn inner_size(found: &Tip, style: u32) -> Point {
     size
 }
 
-/// Bordes entre el texto y la ventana.
+/// Margins between the text and the window.
 fn margins(found: &Tip, style: u32) -> Rect {
     let more = if style & style::BALLOON != 0 { 5 } else { 0 };
     Rect::new(
@@ -393,14 +393,14 @@ fn margins(found: &Tip, style: u32) -> Rect {
     )
 }
 
-/// La pantalla en la que está un punto, sin la barra de tareas.
+/// The screen a point is on, without the taskbar.
 fn screen_at(at: Point) -> Rect {
     const NEAREST: u32 = 2;
     let mut monitor = Monitor {
         size: size_of::<Monitor>() as u32,
         ..Monitor::default()
     };
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetMonitorInfoW(MonitorFromPoint(at, NEAREST), &mut monitor) };
     monitor.whole
 }
@@ -430,7 +430,7 @@ fn show(window: u64, at: usize) {
     let tool = &found.tools[at];
     let is_tracked = tool.flags & flag::TRACK != 0;
     let mut pointer = Point::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetCursorPos(&mut pointer) };
     let mut target = if is_tracked {
         found.track
@@ -468,11 +468,11 @@ fn show(window: u64, at: usize) {
         target.y = target.y.max(screen.top);
     }
     let stay = found.stay;
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe {
         const PLACE: u32 = swp::NO_ACTIVATE;
         SetWindowPos(window, TOPMOST, target.x, target.y, size.x, size.y, PLACE);
-        // El programa puede haberla puesto en otro sitio.
+        // The program may have put it somewhere else.
         let is_placed = notify(window, at, ttn::SHOW) != 0;
         let keep = if is_placed { swp::NO_MOVE } else { 0 };
         let flags = swp::NO_ACTIVATE | swp::SHOW | swp::NO_SIZE | keep;
@@ -489,7 +489,7 @@ fn pop(window: u64) {
     let Some(found) = tip(window) else {
         return;
     };
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe {
         KillTimer(window, timer::SHOW);
         KillTimer(window, timer::HIDE);
@@ -497,7 +497,7 @@ fn pop(window: u64) {
     let Some(at) = found.shown.take() else {
         return;
     };
-    // SAFETY: solo lee un número y esconde una ventana de aquí.
+    // SAFETY: it only reads a number and hides one of our windows.
     unsafe {
         found.popped = GetTickCount();
         ShowWindow(window, 0);
@@ -505,7 +505,7 @@ fn pop(window: u64) {
     notify(window, at, ttn::POP);
 }
 
-/// Lo que hace el ratón en las ventanas con zonas.
+/// What the mouse does in the windows with areas.
 fn relayed(window: u64, message: &Message) {
     let Some(found) = tip(window) else {
         return;
@@ -532,7 +532,7 @@ fn relayed(window: u64, message: &Message) {
                 found.is_quiet = false;
                 let recent = {
                     const RECENT_MS: u32 = 300;
-                    // SAFETY: solo lee un número.
+                    // SAFETY: it only reads a number.
                     let now = unsafe { GetTickCount() };
                     found.shown.is_some() || now.wrapping_sub(found.popped) < RECENT_MS
                 };
@@ -562,7 +562,7 @@ fn relayed(window: u64, message: &Message) {
 
 fn start(window: u64, wait: u32) {
     const WATCH_MS: u32 = 100;
-    // SAFETY: los relojes son de esta ventana.
+    // SAFETY: the timers belong to this window.
     unsafe {
         SetTimer(window, timer::SHOW, wait, 0);
         SetTimer(window, timer::WATCH, WATCH_MS, 0);
@@ -573,13 +573,13 @@ fn on_timer(window: u64, id: u64) {
     let Some(found) = tip(window) else {
         return;
     };
-    // SAFETY: es un reloj de esta ventana.
+    // SAFETY: it is a timer of this window.
     let stop = |id| unsafe { KillTimer(window, id) };
     match id {
         timer::SHOW => {
             stop(id);
             let can_show = found.is_active && !found.is_quiet && found.shown.is_none();
-            // SAFETY: solo lee un número.
+            // SAFETY: it only reads a number.
             let has_program = unsafe { GetActiveWindow() } != 0;
             let is_allowed = has_program || style_of(window) & style::ALWAYS != 0;
             if let (Some(at), true) = (found.under, can_show && is_allowed) {
@@ -591,13 +591,13 @@ fn on_timer(window: u64, id: u64) {
             pop(window);
         }
         timer::WATCH => {
-            // El ratón puede haberse ido a otra ventana sin decir nada.
+            // The mouse may have gone to another window without saying anything.
             let Some(tool) = found.under.and_then(|at| found.tools.get(at)) else {
                 stop(id);
                 return;
             };
             let mut pointer = Point::default();
-            // SAFETY: el puntero es válido.
+            // SAFETY: the pointer is valid.
             let over = unsafe {
                 GetCursorPos(&mut pointer);
                 WindowFromPoint(pointer)
@@ -619,7 +619,7 @@ fn on_timer(window: u64, id: u64) {
     }
 }
 
-/// Escucha los mensajes de una ventana para no pedírselo al programa.
+/// Listens to the messages of a window so as not to ask the program for them.
 unsafe extern "system" fn listen(
     window: u64,
     message: u32,
@@ -676,7 +676,7 @@ fn remove_tool(window: u64, raw: &Raw) {
     if found.shown == Some(at) {
         pop(window);
     }
-    // El programa puede haber cambiado las zonas al enterarse.
+    // The program may have changed the areas on being notified.
     let Some(found) = tip(window) else {
         return;
     };
@@ -701,7 +701,7 @@ fn remove_tool(window: u64, raw: &Raw) {
             _ => other.id == target,
         });
     if tool.flags & flag::SUBCLASS != 0 && !is_used {
-        // SAFETY: es la función que se puso al añadirla.
+        // SAFETY: it is the function that was set when adding it.
         unsafe { RemoveWindowSubclass(target, Some(listen), window) };
     }
 }
@@ -724,7 +724,7 @@ unsafe fn give(window: u64, at: Option<usize>, raw: *mut Raw, is_narrow: bool) -
         match &tool.text {
             Text::Ask => target.text = u64::MAX,
             Text::Own(text) if target.text != 0 && target.text != u64::MAX => {
-                // No dice cuánto cabe: lo que manda la documentación es 80.
+                // It does not say how much fits: what the documentation prescribes is 80.
                 give_text(text, target.text, 80, is_narrow);
             }
             Text::Own(_) => {}
@@ -764,12 +764,12 @@ impl Control for Tip {
         let style = style_of(window) & !(ws::CHILD | ws::BORDER | ws::VISIBLE);
         set_style(window, style | ws::POPUP | ws::CLIP_SIBLINGS);
         let ex_style = ws::EX_TOPMOST | ws::EX_TOOL | ws::EX_TRANSPARENT | ws::EX_NO_ACTIVATE;
-        // SAFETY: solo guarda un número.
+        // SAFETY: it only stores a number.
         unsafe { SetWindowLongPtrW(window, EX_STYLE, ex_style as i64) };
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { handle(window, message, w, l) }
     }
 }
@@ -996,7 +996,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             ttm::BACK_COLOR => color_or(found.back, theme::WINDOW) as u64,
             ttm::TEXT_COLOR => color_or(found.text_color, theme::TIP_TEXT) as u64,
             ttm::SET_TITLE_A | ttm::SET_TITLE_W => {
-                /// Información, aviso y error, y los mismos en grande.
+                /// Information, warning and error, and the same ones in large.
                 const ICONS: [u64; 3] = [32516, 32515, 32513];
                 found.title = read_text(l, message == ttm::SET_TITLE_A);
                 found.icon = match w {
@@ -1042,14 +1042,14 @@ fn draw(window: u64, context: u64, area: &Rect) {
         let mut x = inside.left;
         let mut height = line;
         if found.icon != 0 {
-            // SAFETY: es un icono que existe o no dibuja nada.
+            // SAFETY: it is an icon that exists or it draws nothing.
             unsafe { DrawIconEx(context, x, inside.top, found.icon, ICON, ICON, 0, 0, 3) };
             x += ICON + TITLE_GAP;
             height = line.max(ICON);
         }
         let bold = crate::tree::bold_of(found.font);
         let space = Rect::new(x, inside.top, inside.right, inside.top + height);
-        // SAFETY: la letra se crea y se borra aquí.
+        // SAFETY: the font is created and deleted here.
         unsafe {
             let old = SelectObject(context, bold);
             const BLUE: u32 = 0x99_3300;

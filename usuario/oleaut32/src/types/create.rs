@@ -1,4 +1,4 @@
-//! `ICreateTypeLib2` e `ICreateTypeInfo2`: hacer una biblioteca de tipos y guardarla.
+//! `ICreateTypeLib2` and `ICreateTypeInfo2`: making a type library and saving it.
 
 use super::describe::{Element, FunctionPart, KindPart, VariablePart};
 use super::information::{Information, arrange, chain};
@@ -35,7 +35,7 @@ unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
 }
 
-/// La biblioteca, o uno de sus tipos, mientras se hace.
+/// The library, or one of its types, while it is being made.
 struct Making {
     library: u64,
     index: usize,
@@ -43,13 +43,13 @@ struct Making {
 
 impl Drop for Making {
     fn drop(&mut self) {
-        // SAFETY: es la referencia que se tomó al crearlo.
+        // SAFETY: it is the reference taken when creating it.
         unsafe { release(self.library) };
     }
 }
 
 unsafe fn making<'a>(this: u64) -> &'a Making {
-    // SAFETY: lo garantiza quien llama: es uno de estos objetos.
+    // SAFETY: the caller guarantees it: it is one of these objects.
     unsafe { &Object::<Making>::at(this).data }
 }
 
@@ -79,7 +79,7 @@ unsafe fn text(from: *const u16) -> Option<Text> {
     (!from.is_null()).then(|| unsafe { crate::text(from) }.to_vec())
 }
 
-// --- La biblioteca ---
+// --- The library ---
 
 static LIBRARY: Table<17> = Table([
     query_library as *const (),
@@ -105,7 +105,7 @@ unsafe extern "system" fn query_library(this: u64, id: *const u8, target: *mut u
     unsafe {
         match query(this, id, target, &[CREATE_LIBRARY, CREATE_LIBRARY_2]) {
             S_OK => S_OK,
-            // Se puede leer ya lo que lleve hecho.
+            // What has been made so far can already be read.
             _ if !target.is_null() => {
                 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
                 let library = making(this).library;
@@ -203,7 +203,7 @@ unsafe extern "system" fn set_flags(this: u64, flags: u32) -> i32 {
     unsafe { edit(this, |library| library.flags = flags as u16) }
 }
 
-/// Los números de los demás dependen de este: solo se podría quitar el último.
+/// The numbers of the others depend on this one: only the last could be removed.
 unsafe extern "system" fn delete_type(_this: u64, _name: *const u16) -> i32 {
     E_NOTIMPL
 }
@@ -225,13 +225,13 @@ unsafe extern "system" fn set_text_file(this: u64, new: *const u16) -> i32 {
     unsafe { edit(this, |library| library.text_file = text(new)) }
 }
 
-/// Hace un archivo nuevo, aunque ya hubiera uno. Contesta si ha podido.
+/// Makes a new file, even if there already was one. Answers whether it succeeded.
 pub fn write_file(path: &[u16], data: &[u8]) -> bool {
     const WRITE: u32 = 0x4000_0000;
     const CREATE_ALWAYS: u32 = 2;
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let none = core::ptr::null();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let file = CreateFileW(path.as_ptr(), WRITE, 0, none, CREATE_ALWAYS, 0, 0);
         if file == u64::MAX {
@@ -262,7 +262,7 @@ unsafe extern "system" fn save(this: u64) -> i32 {
     }
 }
 
-// --- Un tipo ---
+// --- A type ---
 
 static TYPE: Table<41> = Table([
     query_type as *const (),
@@ -329,7 +329,7 @@ unsafe extern "system" fn query_type(this: u64, id: *const u8, target: *mut u64)
     }
 }
 
-/// Cambia el tipo.
+/// Changes the type.
 unsafe fn with<T>(this: u64, how: impl FnOnce(&mut Type) -> T) -> T {
     unsafe {
         let own = making(this);
@@ -384,7 +384,7 @@ unsafe extern "system" fn set_type_id(this: u64, id: *const Id) -> i32 {
 unsafe extern "system" fn set_type_flags(this: u64, flags: u32) -> i32 {
     let edit = |one: &mut Type| {
         one.flags = flags;
-        // Una doble se guarda como lista de nombres, aunque se cree como interfaz.
+        // A dual one is saved as a list of names, even if it is created as an interface.
         if flags & flag::DUAL != 0 {
             one.which = which::DISPATCH;
             one.flags |= flag::DISPATCHABLE;
@@ -420,7 +420,7 @@ unsafe extern "system" fn set_align(this: u64, align: u16) -> i32 {
     unsafe { edit_type(this, |one| one.align = align) }
 }
 
-/// El número con el que nombrar otro tipo en este.
+/// The number with which to refer to another type in this one.
 unsafe extern "system" fn refer(this: u64, other: u64, target: *mut u32) -> i32 {
     if other == 0 || target.is_null() {
         return E_INVALIDARG;
@@ -475,14 +475,14 @@ unsafe extern "system" fn refer(this: u64, other: u64, target: *mut u32) -> i32 
             (source, number)
         };
         let (source, number) = change(own, add);
-        // Ya está abierta: no hay que buscar su archivo.
+        // It is already open: there is no need to look for its file.
         library::keep_link(own, source, place.owner);
         *target = number;
     }
     S_OK
 }
 
-/// `TYPEDESC` de quien la hace.
+/// `TYPEDESC` of whoever makes it.
 unsafe fn read_kind(part: &KindPart, depth: usize) -> Result<Kind> {
     const DEEPEST: usize = 32;
     if depth > DEEPEST {
@@ -498,7 +498,7 @@ unsafe fn read_kind(part: &KindPart, depth: usize) -> Result<Kind> {
         only::NAMED => Kind::Named(part.inner as u32),
         only::TABLE => {
             let of = inner(part.inner)?;
-            // SAFETY: es un `ARRAYDESC`: tras el tipo, cuántas dimensiones y cada una.
+            // SAFETY: it is an `ARRAYDESC`: after the type, how many dimensions and each one.
             let limits = unsafe {
                 let start = part.inner as *const u8;
                 let count = start.add(16).cast::<u16>().read() as usize;
@@ -518,14 +518,14 @@ unsafe fn read_function(part: &FunctionPart) -> Result<Function> {
         return Err(E_INVALIDARG);
     }
     let parameters = (0..count).map(|at| {
-        // SAFETY: hay tantos como se dice.
+        // SAFETY: there are as many as stated.
         let one = unsafe { &*first.add(at) };
         let has_default = one.flags & how::HAS_DEFAULT != 0 && one.more != 0;
         Ok(Parameter {
             name: None,
             kind: unsafe { read_kind(&one.kind, 0) }?,
             flags: one.flags,
-            // Detrás del tamaño va el `VARIANT`.
+            // The `VARIANT` goes after the size.
             default: match has_default {
                 true => Some(unsafe { Constant::read((one.more as *const u8).add(8)) }?),
                 false => None,
@@ -552,7 +552,8 @@ unsafe fn read_function(part: &FunctionPart) -> Result<Function> {
 }
 
 unsafe extern "system" fn add_function(this: u64, index: u32, part: *const FunctionPart) -> i32 {
-    /// El número de las que no traen uno: de qué nivel de herencia son y cuál.
+    /// The number of those that do not bring one: which inheritance level they are from and which
+    /// one.
     const AUTOMATIC: i32 = 0x6000_0000;
     if part.is_null() {
         return E_INVALIDARG;
@@ -587,7 +588,7 @@ unsafe extern "system" fn add_base(this: u64, index: u32, number: u32) -> i32 {
             return Err(WRONG_KIND);
         }
         let at = index as usize;
-        // Las interfaces parten de una sola.
+        // Interfaces derive from only one.
         if at > one.bases.len() || is_one && at > 0 {
             return Err(NOT_FOUND);
         }
@@ -662,7 +663,7 @@ unsafe extern "system" fn set_names(
         .collect();
     let edit = |one: &mut Type| {
         let found = one.functions.get_mut(index as usize).ok_or(NOT_FOUND)?;
-        // Al que se pone como valor de una propiedad no hace falta darle uno.
+        // The argument set as the value of a property does not need to be given a name.
         if names.len() > found.parameters.len() + 1 {
             return Err(NOT_FOUND);
         }
@@ -697,7 +698,7 @@ unsafe extern "system" fn set_alias(this: u64, part: *const KindPart) -> i32 {
     status(run())
 }
 
-/// Qué función de qué DLL es esta. El nombre puede ser un número.
+/// Which function of which DLL this is. The name can be a number.
 unsafe extern "system" fn set_entry(
     this: u64,
     index: u32,
@@ -717,7 +718,7 @@ unsafe extern "system" fn set_entry(
         found.entry = Some(entry);
         match &one.library {
             None => one.library = library,
-            // La del módulo es la de la primera.
+            // That of the module is that of the first one.
             same if *same == library => {}
             _ => found.library = library,
         }
@@ -750,7 +751,7 @@ unsafe extern "system" fn set_variable_text_number(this: u64, index: u32, number
     unsafe { edit_variable(this, index, |one| one.help.text_number = number) }
 }
 
-/// Quita de una lista el que está en un lugar, o todos los que cumplan algo.
+/// Removes from a list the one at a place, or all those that meet a condition.
 fn take_out<T>(list: &mut Vec<T>, which: impl Fn(usize, &T) -> bool) -> Result<()> {
     let before = list.len();
     let mut at = 0;
@@ -880,7 +881,7 @@ unsafe extern "system" fn set_base_custom(
     }
 }
 
-// --- Dónde queda cada cosa ---
+// --- Where each thing ends up ---
 
 unsafe extern "system" fn lay_out(this: u64) -> i32 {
     unsafe {
@@ -889,7 +890,7 @@ unsafe extern "system" fn lay_out(this: u64) -> i32 {
     }
 }
 
-/// Pone el lugar de cada función en la tabla y de cada campo en la estructura, y lo que mide.
+/// Sets the place of each function in the table and of each field in the structure, and its size.
 unsafe fn lay_out_type(owner: u64, index: usize) -> Result<()> {
     unsafe {
         let place = library::Place { owner, index };

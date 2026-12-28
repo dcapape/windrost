@@ -1,4 +1,4 @@
-//! COM: hilos, identificadores, memoria, textos y arrastrar.
+//! COM: threads, identifiers, memory, texts and dragging.
 
 use crate::api::*;
 use std::ffi::c_void;
@@ -10,7 +10,7 @@ const DRAG_CANCEL: i32 = 0x0004_0101;
 
 fn apartment(when: &str) {
     let (mut kind, mut qualifier) = (77, 77);
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     let status = unsafe { CoGetApartmentType(&mut kind, &mut qualifier) };
     println!("{when}: {status:#x}");
     if status == S_OK {
@@ -201,7 +201,7 @@ unsafe fn returned_text() {
     }
 }
 
-/// Objeto que cuenta sus referencias, para ver quién las suelta.
+/// Object that counts its references, to see who releases them.
 #[repr(C)]
 pub struct Object<const N: usize = 7> {
     pub table: *const [*const c_void; N],
@@ -229,12 +229,12 @@ pub unsafe extern "system" fn drop_reference(this: *const Object) -> u32 {
     unsafe { (*this).references.fetch_sub(1, Relaxed) - 1 }
 }
 
-/// Como origen, cancela en cuanto le preguntan. Como destino, no se le llama.
+/// As a source, it cancels as soon as it is asked. As a target, it is not called.
 unsafe extern "system" fn cancel(_: *const Object, _: i32, _: u32) -> i32 {
     DRAG_CANCEL
 }
 
-/// Un objeto con las funciones de su interfaz, que no se borra nunca.
+/// An object with the functions of its interface, which is never deleted.
 pub fn create<const N: usize>(table: [*const c_void; N]) -> &'static Object<N> {
     Box::leak(Box::new(Object {
         table: Box::leak(Box::new(table)),
@@ -318,7 +318,7 @@ unsafe fn media() {
 }
 
 pub fn run() {
-    // SAFETY: cada prueba pasa punteros válidos y objetos con sus funciones.
+    // SAFETY: each test passes valid pointers and objects with their functions.
     unsafe {
         apartments();
         waits();

@@ -1,5 +1,5 @@
-//! Llamar por el nombre: un objeto cuyo `IDispatch` se lo deja todo a la biblioteca de tipos,
-//! uno de `CreateStdDispatch` y otro descrito con `CreateDispTypeInfo`; y las estructuras, con
+//! Calling by name: an object whose `IDispatch` leaves everything to the type library, one from
+//! `CreateStdDispatch` and another described with `CreateDispTypeInfo`; and structures, with
 //! `IRecordInfo`.
 
 use crate::create::{Guid, guid};
@@ -45,7 +45,7 @@ const VARIANT: u16 = 12;
 const RECORD: u16 = 36;
 const ARRAY: u16 = 0x2000;
 const BY_REFERENCE: u16 = 0x4000;
-/// `DISP_E_PARAMNOTFOUND`: el argumento que no se da.
+/// `DISP_E_PARAMNOTFOUND`: the argument that is not given.
 const MISSING: Value = value(ERROR, 0x8002_0004);
 
 const fn value(kind: u16, data: u64) -> Value {
@@ -100,7 +100,7 @@ unsafe fn peek(text: u64) -> String {
 
 static DISPATCH: Guid = guid(0x2_0400, 0xC000_0000_0000_0046);
 
-// --- El objeto ---
+// --- The object ---
 
 #[repr(C)]
 struct Object {
@@ -128,7 +128,7 @@ static TABLE: Shared = Shared([
 
 struct Shared([*const (); 14]);
 
-// SAFETY: solo hay direcciones de funciones, que no cambian.
+// SAFETY: there are only function addresses, which do not change.
 unsafe impl Sync for Shared {}
 
 unsafe extern "system" fn query(this: *mut Object, _: u64, target: *mut *mut Object) -> i32 {
@@ -207,7 +207,7 @@ unsafe extern "system" fn add(_: *mut Object, a: i32, b: i32, total: *mut i32) -
     0
 }
 
-/// Deja dicho en qué ha fallado, para que llegue como excepción.
+/// Records what has failed, so that it arrives as an exception.
 unsafe fn fail() {
     unsafe {
         let mut error = 0;
@@ -216,7 +216,7 @@ unsafe fn fail() {
         call!(error, 5, wide("No me gusta el trece").as_ptr());
         call!(error, 6, wide("ayuda.chm").as_ptr());
         call!(error, 7, 13_u32);
-        // `IErrorInfo` está detrás de `QueryInterface`.
+        // `IErrorInfo` is behind `QueryInterface`.
         static ERROR_INFO: Guid = guid(0x1CF2_B120, 0x547D_101B_8E65_0800_2B2B_D119);
         let mut given = 0;
         call!(error, 0, &raw const ERROR_INFO, &mut given);
@@ -265,18 +265,18 @@ unsafe extern "system" fn maybe(_: *mut Object, given: *const Value, target: *mu
 
 extern "system" fn travel(_: *mut Object, place: i16, language: u32, done: *mut i16) -> i32 {
     println!("    Mover({place}, {language:#x})");
-    // SAFETY: lo da la función que llama.
+    // SAFETY: it is given by the calling function.
     unsafe { *done = place + 1 };
     0
 }
 
-// --- Las llamadas ---
+// --- The calls ---
 
 const CALL: u16 = 1;
 const GET: u16 = 2;
 const PUT: u16 = 4;
 
-/// Los argumentos van aquí en el orden en que se escriben; los que tienen nombre, al final.
+/// The arguments are here in the order they are written; the named ones, at the end.
 unsafe fn ask(object: u64, what: &str, id: i32, flags: u16, given: &[Value], names: &[i32]) {
     #[repr(C)]
     struct Arguments {
@@ -286,7 +286,7 @@ unsafe fn ask(object: u64, what: &str, id: i32, flags: u16, given: &[Value], nam
         named: u32,
     }
     unsafe {
-        // Los de nombre, delante; después, los demás, del último al primero.
+        // The named ones first; then the rest, from last to first.
         let (plain, named) = given.split_at(given.len() - names.len());
         let mut values: Vec<Value> = named.iter().chain(plain.iter().rev()).copied().collect();
         let arguments = Arguments {
@@ -473,7 +473,7 @@ unsafe fn calls(object: u64) {
     }
 }
 
-// --- Descrito por el programa ---
+// --- Described by the program ---
 
 #[repr(C)]
 struct InterfaceData {
@@ -505,7 +505,7 @@ unsafe extern "system" fn twice(_: u64, given: i32, part: f64) -> f64 {
 }
 
 extern "system" fn greet(_: u64, text: *const u16) {
-    // SAFETY: es un texto de los de COM.
+    // SAFETY: it is a COM string.
     println!("    Saludar({})", unsafe { peek(text as u64) });
 }
 
@@ -550,7 +550,7 @@ unsafe fn described() {
         let done = CreateStdDispatch(0, (&raw mut own).cast(), information, &mut standard);
         println!("CreateStdDispatch: {done:#x}");
         let half = value(R8, 0.5_f64.to_bits());
-        // El `IDispatch` sale de `QueryInterface`.
+        // The `IDispatch` comes from `QueryInterface`.
         let mut object = 0;
         let done = call!(standard, 0, &raw const DISPATCH, &mut object);
         println!("IDispatch: {done:#x}");
@@ -570,9 +570,9 @@ unsafe fn described() {
     }
 }
 
-// --- Las estructuras ---
+// --- The structures ---
 
-/// `Punto`, en un programa de 64 bits.
+/// `Punto`, in a 64-bit program.
 #[repr(C)]
 struct Point {
     bytes: [u64; 16],
@@ -620,7 +620,7 @@ unsafe fn records(library: u64) {
         put("x", text("siete"));
         let show = |place| ["x", "y", "nombre", "color", "nada"].map(|name| get(place, name));
         show(place);
-        // Va todo lo junto que permite un ajuste de cuatro.
+        // It is packed as tightly as an alignment of four allows.
         const NAME: usize = 12;
         let (x, y) = (field::<i16>(place, 0), field::<f64>(place, 4));
         println!("  en su sitio: {x} {y} «{}»", peek(field(place, NAME)));
@@ -634,7 +634,7 @@ unsafe fn records(library: u64) {
         show(place);
         show(other);
 
-        // En un `VARIANT` y en una lista.
+        // In a `VARIANT` and in an array.
         call!(record, 1);
         let mut whole = value(RECORD, other);
         whole.more = record;

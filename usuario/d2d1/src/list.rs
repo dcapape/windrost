@@ -1,5 +1,5 @@
-//! Las listas de lo dibujado (`ID2D1CommandList`): se guarda cada cosa y luego se repite, o se
-//! le cuenta a un objeto del programa (`ID2D1CommandSink`).
+//! Lists of what has been drawn (`ID2D1CommandList`): each thing is stored and later repeated, or
+//! told to an object of the program (`ID2D1CommandSink`).
 
 use crate::bitmap::{Bitmap, in_units};
 use crate::error::WRONG_STATE;
@@ -19,7 +19,7 @@ use core::ptr;
 struct Kept {
     steps: Vec<Step>,
     is_closed: bool,
-    /// Si se ha cerrado dos veces ya no vale.
+    /// If it has been closed twice it is no longer valid.
     is_spoiled: bool,
 }
 
@@ -50,13 +50,13 @@ pub fn new(factory: &Owned) -> u64 {
 }
 
 pub unsafe fn is_one(image: u64) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { List::is(image, &TABLE) }
 }
 
 /// Guarda otra cosa.
 pub unsafe fn add(list: u64, step: Step) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut kept = unsafe { &List::at(list).data }.kept.lock();
     if !kept.is_closed {
         kept.steps.push(step);
@@ -81,12 +81,12 @@ unsafe extern "system" fn close(this: u64) -> i32 {
 }
 
 impl Data {
-    /// Lo que tiene, si ya se puede usar.
+    /// What it has, if it can be used already.
     pub fn steps(&self) -> Vec<Step> {
         self.kept.lock().steps.clone()
     }
 
-    /// Lo que ocupa, en las unidades del programa.
+    /// What it takes up, in the program's units.
     pub fn bounds(&self, scene: &Scene) -> Result<Rect, i32> {
         {
             let kept = self.kept.lock();
@@ -113,26 +113,26 @@ impl Data {
                 }
                 Op::PopClip | Op::PopLayer => clip = before.pop().unwrap_or(Rect::INFINITE),
                 _ => {
-                    // SAFETY: la lista tiene vivos los objetos.
+                    // SAFETY: the list keeps the objects alive.
                     let own = unsafe { extent(&op, scene) }?;
                     all = all.joined(&place(&own).within(&clip));
                     is_first = false;
                 }
             }
         }
-        // Una vacía no está en ningún sitio, y Windows lo dice así.
+        // An empty one is nowhere, and this is how Windows says so.
         let nowhere = Rect::default().map(|_| f32::INFINITY);
         Ok(if is_first { nowhere } else { all })
     }
 }
 
-/// Lo que ocupa una cosa, antes de su transformación.
+/// What one thing takes up, before its transformation.
 unsafe fn extent(op: &Op, scene: &Scene) -> Result<Rect, i32> {
     Ok(match op {
         Op::Clear(_) => Rect::INFINITE,
         Op::Fill(figure, ..) => figure.shape()?.bounds().unwrap_or_default(),
         Op::Draw(figure, _, width, style) => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             let style = unsafe { stroke::of(style.0) };
             let shape = figure.shape()?.widened(*width, style, 1.0);
             shape.bounds().unwrap_or_default()
@@ -141,7 +141,7 @@ unsafe fn extent(op: &Op, scene: &Scene) -> Result<Rect, i32> {
             Some(area) => *area,
             None if bitmap.0 == 0 => return Err(E_INVALIDARG),
             None => {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 let bitmap = unsafe { &Bitmap::at(bitmap.0).data };
                 let size = in_units(bitmap.size, bitmap.dpi);
                 Rect {
@@ -160,7 +160,7 @@ unsafe fn extent(op: &Op, scene: &Scene) -> Result<Rect, i32> {
         Op::Image {
             image, at, part, ..
         } => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             let Some(image) = (unsafe { Image::of(image.0) }) else {
                 return Err(E_INVALIDARG);
             };
@@ -176,7 +176,7 @@ unsafe fn extent(op: &Op, scene: &Scene) -> Result<Rect, i32> {
     })
 }
 
-// --- Contárselo a un objeto del programa ---
+// --- Telling it to an object of the program ---
 
 type Plain = unsafe extern "system" fn(u64) -> i32;
 type SetNumber = unsafe extern "system" fn(u64, u32) -> i32;
@@ -253,7 +253,7 @@ unsafe extern "system" fn stream(this: u64, sink: u64) -> i32 {
     }
 }
 
-/// La figura como un objeto, para lo que no tiene función propia.
+/// The figure as an object, for what has no function of its own.
 fn object(factory: &Owned, figure: &Figure) -> Owned {
     match figure {
         Figure::Rounded(rounded) => Owned(geometry::new_rounded(factory, rounded)),
@@ -265,7 +265,7 @@ fn object(factory: &Owned, figure: &Figure) -> Owned {
 }
 
 unsafe fn tell(factory: &Owned, sink: u64, op: &Op) -> i32 {
-    // SAFETY: lo garantiza quien llama, y la lista tiene vivos los objetos.
+    // SAFETY: the caller guarantees it, and the list keeps the objects alive.
     unsafe {
         match op {
             Op::Clear(color) => method::<Clear>(sink, 12)(sink, pointer(color)),

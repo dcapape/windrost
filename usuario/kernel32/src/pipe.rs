@@ -1,4 +1,4 @@
-//! Tuberías, con nombre (`\\.\pipe\…`) y sin él.
+//! Pipes, named (`\\.\pipe\…`) and unnamed.
 
 use crate::file::{Handle, query, set};
 use crate::native::*;
@@ -14,17 +14,17 @@ use comun::nt::{
 };
 use core::ptr;
 
-// Primer grupo de opciones de `CreateNamedPipe`.
+// First group of options of `CreateNamedPipe`.
 const ACCESS_INBOUND: u32 = 1;
 const ACCESS_OUTBOUND: u32 = 2;
 const ACCESS_DUPLEX: u32 = 3;
 const FLAG_FIRST_INSTANCE: u32 = 0x8_0000;
 const FLAG_OVERLAPPED: u32 = 0x4000_0000;
 const FLAG_WRITE_THROUGH: u32 = 0x8000_0000;
-/// Permisos para cambiar quién puede usarla, que aquí no cuentan.
+/// Permissions to change who can use it, which do not count here.
 const SECURITY_RIGHTS: u32 = 0x0104_0000;
 
-// Y el segundo. Los dos primeros son también los de `SetNamedPipeHandleState`.
+// And the second one. The first two are also those of `SetNamedPipeHandleState`.
 const NO_WAIT: u32 = 1;
 const READ_MESSAGES: u32 = 2;
 const TYPE_MESSAGES: u32 = 4;
@@ -47,11 +47,11 @@ pub unsafe extern "system" fn CreatePipe(
     check(unsafe { NtCreateAnonymousPipe(reader, writer, inherit as u32) })
 }
 
-/// Ruta de una tubería para el núcleo.
+/// Path of a pipe for the kernel.
 struct Path(UnicodeString);
 
 impl Path {
-    /// El error es de Win32.
+    /// The error is a Win32 one.
     unsafe fn new(path: *const u16) -> Result<Self, u32> {
         let mut name = UnicodeString {
             length: 0,
@@ -65,7 +65,7 @@ impl Path {
         if path.name().is_some_and(|name| !name.is_empty()) {
             return Ok(path);
         }
-        // Lo que es de otro dispositivo no se encuentra; lo demás no es ni un nombre.
+        // What belongs to another device is not found; the rest is not even a name.
         let rest = units(&path.0).get(4..).unwrap_or_default();
         let is_separator = |&unit: &u16| unit == u16::from(b'\\');
         let is_drive = rest.get(1) == Some(&u16::from(b':'));
@@ -78,7 +78,7 @@ impl Path {
         )
     }
 
-    /// Lo que va detrás de `\\.\pipe\`.
+    /// What goes after `\\.\pipe\`.
     fn name(&self) -> Option<&[u16]> {
         let rest = units(&self.0).get(4..)?;
         let (folder, name) = rest.split_at_checked(5)?;
@@ -95,7 +95,7 @@ fn is_pipe(text: &[u16]) -> bool {
 
 impl Drop for Path {
     fn drop(&mut self) {
-        // SAFETY: la cadena es de `RtlDosPathNameToNtPathName_U`.
+        // SAFETY: the string comes from `RtlDosPathNameToNtPathName_U`.
         unsafe { RtlFreeUnicodeString(&mut self.0) };
     }
 }
@@ -147,14 +147,14 @@ pub unsafe extern "system" fn CreateNamedPipeW(
         security_descriptor: 0,
         security_quality_of_service: 0,
     };
-    // Sin plazo, el núcleo pone el suyo.
+    // Without a timeout, the kernel sets its own.
     let timeout = timeout(ms).unwrap_or(i64::MIN);
     let timeout: *const i64 = match ms {
         0 => ptr::null(),
         _ => &timeout,
     };
     let (mut handle, mut io) = (0, IoStatus::default());
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         NtCreateNamedPipeFile(
             &mut handle,
@@ -217,11 +217,10 @@ pub unsafe extern "system" fn CreateNamedPipeA(
     }
 }
 
-/// Le da una orden a una tubería y espera la respuesta.
+/// Gives a command to a pipe and waits for the answer.
 fn control(handle: u64, order: u32, input: &[u8], output: &mut [u8]) -> Status {
     let mut io = IoStatus::default();
-    // SAFETY: los punteros son válidos durante la llamada, y ninguna de estas órdenes
-    // queda pendiente.
+    // SAFETY: the pointers are valid during the call, and none of these commands is left pending.
     unsafe {
         NtFsControlFile(
             handle,
@@ -266,7 +265,7 @@ pub extern "system" fn DisconnectNamedPipe(pipe: u64) -> Bool {
     check(control(pipe, pipe::DISCONNECT, &[], &mut []))
 }
 
-/// Espera a que haya una instancia libre. El error es de Win32.
+/// Waits for a free instance. The error is a Win32 one.
 fn wait(path: &Path, ms: u32) -> Result<(), u32> {
     let name = path.name().unwrap_or_default();
     let request = PipeWait {
@@ -274,11 +273,11 @@ fn wait(path: &Path, ms: u32) -> Result<(), u32> {
         name_length: name.len() as u32 * 2,
         has_timeout: (ms != WAIT_DEFAULT) as u8,
     };
-    // SAFETY: es una estructura de enteros, y se copia sin el relleno del final.
+    // SAFETY: it is a structure of integers, and it is copied without the final padding.
     let header = unsafe { *(&raw const request).cast::<[u8; WAIT_NAME - 1]>() };
     let name = name.iter().flat_map(|unit| unit.to_le_bytes());
     let request: Vec<u8> = header.into_iter().chain([0]).chain(name).collect();
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let convert = |status| unsafe { RtlNtStatusToDosError(status) };
     let folder = open_folder().map_err(convert)?;
     match control(folder.0, pipe::WAIT, &request, &mut []).ok() {
@@ -287,7 +286,7 @@ fn wait(path: &Path, ms: u32) -> Result<(), u32> {
     }
 }
 
-/// La carpeta en la que están todas las tuberías.
+/// The folder where all the pipes are.
 fn open_folder() -> Result<Handle, Status> {
     let mut path: Vec<u16> = pipe::FOLDER.encode_utf16().collect();
     let name = UnicodeString {
@@ -306,7 +305,7 @@ fn open_folder() -> Result<Handle, Status> {
     let (mut handle, mut io) = (0, IoStatus::default());
     let access = file::READ_ATTRIBUTES | file::SYNCHRONIZE;
     let share = file::SHARE_READ | file::SHARE_WRITE;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         NtCreateFile(
             &mut handle,
@@ -340,7 +339,7 @@ pub unsafe extern "system" fn WaitNamedPipeA(path: *const u8, ms: u32) -> Bool {
     unsafe { WaitNamedPipeW(pointer(&path), ms) }
 }
 
-/// Escribe un resultado que el programa puede no querer.
+/// Writes a result that the program may not want.
 unsafe fn put(target: *mut u32, value: u32) {
     if !target.is_null() {
         unsafe { *target = value };
@@ -364,7 +363,7 @@ pub unsafe extern "system" fn PeekNamedPipe(
     }
     answer.resize(HEADER + size, 0);
     let mut io = IoStatus::default();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         let (order, room) = (pipe::PEEK, answer.len() as u32);
         let output = answer.as_mut_ptr();
@@ -374,7 +373,7 @@ pub unsafe extern "system" fn PeekNamedPipe(
         return check(status);
     }
     let count = io.information as usize - HEADER;
-    // SAFETY: el núcleo ha rellenado la cabecera y `count` bytes, que caben en el destino.
+    // SAFETY: the kernel has filled in the header and `count` bytes, which fit in the destination.
     unsafe {
         let header = answer.as_ptr().cast::<PipePeek>().read_unaligned();
         if count > 0 {
@@ -382,7 +381,7 @@ pub unsafe extern "system" fn PeekNamedPipe(
         }
         put(copied, count as u32);
         put(available, header.available);
-        // En una de bytes sueltos no hay mensaje, y Windows resta igual.
+        // In one of loose bytes there is no message, and Windows subtracts all the same.
         put(left, header.message.wrapping_sub(count as u32));
     }
     TRUE
@@ -431,7 +430,7 @@ pub unsafe extern "system" fn GetNamedPipeHandleStateW(
     if result.is_err() {
         return finish(result);
     }
-    // Lo demás solo lo tienen las que van a otro equipo.
+    // The rest only applies to those that go to another machine.
     if !collected.is_null() || !ms.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
@@ -477,7 +476,7 @@ pub unsafe extern "system" fn SetNamedPipeHandleState(
     }
 }
 
-/// Los procesos del cliente y del servidor.
+/// The client and server processes.
 unsafe fn process(pipe: u64, index: usize, target: *mut u32) -> Bool {
     match query::<[u64; 2]>(pipe, file::PIPE_PROCESSES).map(|processes| processes[index]) {
         Ok(0) => fail(error::NOT_FOUND),
@@ -509,7 +508,7 @@ pub unsafe extern "system" fn TransactNamedPipe(
     read: *mut u32,
     overlapped: *mut Overlapped,
 ) -> Bool {
-    // Al contrario que `ReadFile`, si falla no dice cuánto se ha leído.
+    // Unlike `ReadFile`, if it fails it does not say how much has been read.
     let mut count = 0;
     let status = unsafe {
         transfer(pipe, &mut count, overlapped, |r| {
@@ -533,7 +532,7 @@ pub unsafe extern "system" fn TransactNamedPipe(
     finish_operation(status)
 }
 
-/// Abre la tubería, manda un mensaje, lee la respuesta y la cierra.
+/// Opens the pipe, sends a message, reads the answer and closes it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CallNamedPipeW(
     path: *const u16,
@@ -558,7 +557,7 @@ pub unsafe extern "system" fn CallNamedPipeW(
         let waited = crate::time::GetTickCount64() - start;
         let left = match ms {
             WAIT_DEFAULT | WAIT_FOREVER => ms,
-            // Otro se puede haber adelantado: se sigue mientras quede plazo.
+            // Another one may have got there first: it carries on while there is time left.
             _ if waited >= ms as u64 => 0,
             _ => ms - waited as u32,
         };

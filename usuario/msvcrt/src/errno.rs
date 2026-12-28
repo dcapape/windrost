@@ -1,4 +1,4 @@
-//! `errno` y lo demás que cada hilo tiene por separado.
+//! `errno` and everything else each thread has separately.
 
 use crate::sys::*;
 use alloc::boxed::Box;
@@ -24,7 +24,7 @@ pub const ERANGE: i32 = 34;
 pub const ENOTEMPTY: i32 = 41;
 pub const EILSEQ: i32 = 42;
 
-/// Datos de un hilo.
+/// Data of a thread.
 pub struct ThreadData {
     pub errno: i32,
     pub os_error: u32,
@@ -36,29 +36,29 @@ pub struct ThreadData {
     pub date: crate::time::Date,
     pub date_text: [u8; 32],
     pub wide_date_text: [u16; 32],
-    /// Excepción sin atender y su contexto (`__current_exception`).
+    /// Unhandled exception and its context (`__current_exception`).
     pub exception: [u64; 2],
     pub catches: Vec<crate::cxx::Catching>,
-    /// Las excepciones de C++ que ha lanzado y aún nadie ha capturado.
+    /// The C++ exceptions it has thrown and nobody has caught yet.
     pub flying: i32,
 }
 
 static INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
 
 extern "system" fn release(data: u64) {
-    // SAFETY: es un bloque de `thread_data`, y el hilo ya no lo usará.
+    // SAFETY: it is a block from `thread_data`, and the thread will not use it any more.
     drop(unsafe { Box::from_raw(data as *mut ThreadData) });
 }
 
 pub fn init() {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     INDEX.store(unsafe { FlsAlloc(release) }, Ordering::Relaxed);
 }
 
-/// Datos del hilo actual. La referencia no debe guardarse.
+/// Data of the current thread. The reference must not be stored.
 pub fn thread_data() -> &'static mut ThreadData {
     let index = INDEX.load(Ordering::Relaxed);
-    // SAFETY: cada hilo solo recibe los suyos, y viven tanto como él.
+    // SAFETY: each thread only receives its own, and they live as long as it does.
     unsafe {
         let error = GetLastError();
         let mut data = FlsGetValue(index) as *mut ThreadData;
@@ -80,7 +80,7 @@ pub fn thread_data() -> &'static mut ThreadData {
             }));
             FlsSetValue(index, data as u64);
         }
-        // Consultarlos no debe cambiar el último error de Windows.
+        // Querying them must not change the last Windows error.
         SetLastError(error);
         &mut *data
     }
@@ -95,7 +95,7 @@ pub fn set(value: i32) {
     thread_data().errno = value;
 }
 
-/// Traduce un error de Windows.
+/// Translates a Windows error.
 pub fn from_windows(error: u32) -> i32 {
     match error {
         1 | 87 | 131 => EINVAL,
@@ -117,9 +117,9 @@ pub fn from_windows(error: u32) -> i32 {
     }
 }
 
-/// Anota el último error de Windows y devuelve su equivalente.
+/// Records the last Windows error and returns its equivalent.
 pub fn from_last() -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let error = unsafe { GetLastError() };
     let data = thread_data();
     data.os_error = error;
@@ -155,7 +155,7 @@ pub extern "C" fn _set_doserrno(value: u32) -> i32 {
     0
 }
 
-/// Los textos de Windows, que los programas pueden comparar.
+/// The Windows texts, which programs may compare.
 const MESSAGES: [&core::ffi::CStr; 44] = [
     c"No error",
     c"Operation not permitted",

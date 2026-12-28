@@ -1,7 +1,7 @@
-//! Cargador de DLL. El núcleo mapea el programa y `ntdll`, y empieza aquí: hay
-//! que cargar las demás DLL, enlazar las importaciones y saltar al programa.
+//! DLL loader. The kernel maps the program and `ntdll`, and starts here: the other DLLs have to be
+//! loaded, the imports linked, and then it jumps to the program.
 //!
-//! Las imágenes ya están validadas y en su sitio, así que se leen directamente.
+//! The images are already validated and in place, so they are read directly.
 
 use crate::strings::AnsiString;
 use crate::sync::{CriticalSection, Lock};
@@ -35,7 +35,7 @@ const CASE_INSENSITIVE: u32 = 0x40;
 type Result<T = ()> = core::result::Result<T, Status>;
 
 unsafe extern "C" {
-    /// Inicio de `ntdll` en memoria; lo define el enlazador.
+    /// Start of `ntdll` in memory; the linker defines it.
     #[link_name = "__ImageBase"]
     static OWN_BASE: u8;
 }
@@ -46,7 +46,7 @@ struct ListEntry {
     previous: *mut ListEntry,
 }
 
-/// `PEB_LDR_DATA`: las listas de módulos, que algunos programas recorren.
+/// `PEB_LDR_DATA`: the module lists, which some programs walk.
 #[repr(C)]
 struct LoaderData {
     length: u32,
@@ -69,24 +69,23 @@ struct Module {
     full_name: UnicodeString,
     base_name: UnicodeString,
     flags: AtomicU32,
-    /// Funciones de aviso de la tabla de TLS, acabadas en cero. Puede ser nulo.
+    /// Notification functions of the TLS table, ending in zero. It can be null.
     tls_callbacks: *const u64,
 }
 
-/// Bits de `Module::flags`, con los valores de Windows.
+/// Bits of `Module::flags`, with the Windows values.
 const NO_THREAD_CALLS: u32 = 0x4_0000;
 const ATTACHED: u32 = 0x8_0000;
 
 const _: () = assert!(offset_of!(Module, base) == 0x30 && offset_of!(Module, base_name) == 0x58);
 
-/// Protege las cargas enteras. Quien lo tiene puede repetir: una DLL puede cargar
-/// otras al iniciarse.
+/// Protects whole loads. Its holder can take it again: a DLL can load others while initializing.
 static LOADER: CriticalSection = CriticalSection::new();
 
-/// Los módulos, en el orden en que se han apuntado. Su cerrojo se toma solo un
-/// momento, para poder consultarlos al repartir una excepción.
+/// The modules, in the order they were registered. Its lock is only taken for a moment, so that
+/// they can be queried when dispatching an exception.
 static MODULES: Lock<Vec<&'static Module>> = Lock::new(Vec::new());
-/// En el orden en que se han iniciado.
+/// In the order they were initialized.
 static STARTED: Lock<Vec<&'static Module>> = Lock::new(Vec::new());
 
 fn program() -> &'static Module {
@@ -131,7 +130,7 @@ struct ExportDirectory {
     ordinals: u32,
 }
 
-/// Función buscada: por nombre o por número.
+/// Function being looked for: by name or by number.
 #[derive(Clone, Copy)]
 enum Symbol<'a> {
     Name(&'a CStr),
@@ -142,12 +141,12 @@ unsafe fn at<T>(base: u64, offset: u32) -> *const T {
     (base + offset as u64) as *const T
 }
 
-/// Cabecera opcional de una imagen mapeada.
+/// Optional header of a mapped image.
 unsafe fn optional_header(base: u64) -> u64 {
     unsafe { base + *at::<u32>(base, 0x3C) as u64 + 24 }
 }
 
-/// Posición y tamaño de una de las tablas de la imagen.
+/// Position and size of one of the image's tables.
 unsafe fn directory(base: u64, index: usize) -> Option<(u32, u32)> {
     unsafe {
         let header = optional_header(base);
@@ -159,8 +158,8 @@ unsafe fn directory(base: u64, index: usize) -> Option<(u32, u32)> {
     }
 }
 
-/// Resultado de buscar una función: su dirección o el texto `DLL.función` de aquella
-/// a la que remite.
+/// Result of looking for a function: its address or the text `DLL.función` of the one it forwards
+/// to.
 enum Export {
     Address(u64),
     Forward(&'static CStr),
@@ -168,7 +167,7 @@ enum Export {
 
 fn find_export(base: u64, symbol: Symbol) -> Result<Export> {
     const NOT_FOUND: Status = Status::ENTRYPOINT_NOT_FOUND;
-    // SAFETY: la tabla de exportaciones es de una imagen ya validada.
+    // SAFETY: the export table is from an already validated image.
     unsafe {
         let (offset, size) = directory(base, DIRECTORY_EXPORTS).ok_or(NOT_FOUND)?;
         let exports = &*at::<ExportDirectory>(base, offset);
@@ -177,7 +176,7 @@ fn find_export(base: u64, symbol: Symbol) -> Result<Export> {
             Symbol::Name(name) => {
                 let names = at::<u32>(base, exports.names);
                 let names = core::slice::from_raw_parts(names, exports.name_count as usize);
-                // El formato exige que estén ordenados.
+                // The format requires them to be sorted.
                 let position = names
                     .binary_search_by(|&offset| {
                         CStr::from_ptr(at::<c_char>(base, offset)).cmp(name)
@@ -193,7 +192,7 @@ fn find_export(base: u64, symbol: Symbol) -> Result<Export> {
         if function == 0 {
             return Err(NOT_FOUND);
         }
-        // Dentro de la propia tabla no hay código, sino el nombre de otra función.
+        // Inside the table itself there is no code, but the name of another function.
         if (offset..offset + size).contains(&function) {
             return Ok(Export::Forward(CStr::from_ptr(at(base, function))));
         }
@@ -201,8 +200,8 @@ fn find_export(base: u64, symbol: Symbol) -> Result<Export> {
     }
 }
 
-/// Las funciones que tienen dos nombres: las de C que usan las DLL de Windows, `_o_malloc`, y
-/// las llamadas al núcleo, `ZwClose`.
+/// The functions that have two names: the C ones used by Windows DLLs, `_o_malloc`, and the kernel
+/// calls, `ZwClose`.
 fn other_name(name: &CStr) -> Option<&CStr> {
     let bytes = name.to_bytes_with_nul();
     if let Some(rest) = bytes.strip_prefix(b"_o_") {
@@ -210,11 +209,11 @@ fn other_name(name: &CStr) -> Option<&CStr> {
     }
     let rest = bytes.strip_prefix(b"Zw")?;
     let known: Vec<u8> = [b"Nt", rest].concat();
-    // Se buscan pocas, y siempre las mismas.
+    // Few are looked for, and always the same ones.
     CStr::from_bytes_with_nul(known.leak()).ok()
 }
 
-/// Dirección de una función, siguiendo las que remiten a otra DLL.
+/// Address of a function, following those that forward to another DLL.
 fn resolve(base: u64, symbol: Symbol, pending: &mut Vec<&'static Module>) -> Result<u64> {
     let mut found = find_export(base, symbol).or_else(|status| match symbol {
         Symbol::Name(name) => find_export(base, Symbol::Name(other_name(name).ok_or(status)?)),
@@ -266,11 +265,11 @@ fn find_module(name: &[u16]) -> Option<&'static Module> {
     modules.find(|module| same_name(path::units(&module.base_name), name))
 }
 
-/// Tabla de funciones de la imagen que contiene una dirección: el inicio de la
-/// imagen, la tabla y cuántas hay.
+/// Function table of the image that contains an address: the start of the image, the table and how
+/// many there are.
 pub fn function_table(pc: u64) -> Option<(u64, *const RuntimeFunction, usize)> {
     let module = module_at(pc)?;
-    // SAFETY: es una imagen ya validada.
+    // SAFETY: it is an already validated image.
     let (offset, size) = unsafe { directory(module.base, DIRECTORY_EXCEPTIONS)? };
     let table = (module.base + offset as u64) as *const RuntimeFunction;
     Some((
@@ -286,7 +285,7 @@ fn module_at(address: u64) -> Option<&'static Module> {
     modules.find(|m| (m.base..m.base + m.size as u64).contains(&address))
 }
 
-/// Una función de `kernel32`, que siempre está cargada, o cero.
+/// A function of `kernel32`, which is always loaded, or zero.
 pub fn from_kernel32(name: &CStr) -> u64 {
     let library: Vec<u16> = "kernel32.dll".encode_utf16().collect();
     let module = find_module(&library);
@@ -294,7 +293,7 @@ pub fn from_kernel32(name: &CStr) -> u64 {
     found.and_then(Result::ok).unwrap_or(0)
 }
 
-/// Nombre real de las DLL que en Windows solo son otro nombre de una del sistema.
+/// Real name of the DLLs that on Windows are just another name for a system one.
 fn real_name(name: &[u16]) -> Option<&'static str> {
     let starts = |prefix: &str| {
         let prefix: Vec<u16> = prefix.encode_utf16().collect();
@@ -355,7 +354,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "advapi32.dll",
             "userenv.dll",
             "bcryptprimitives.dll",
-            // Los procesos y los contadores que piden los monitores del sistema.
+            // The processes and the counters that system monitors ask for.
             "psapi.dll",
             "pdh.dll",
             "powrprof.dll",
@@ -372,31 +371,31 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
     }
 }
 
-/// La DLL que tiene las pocas funciones de otra que hay en mi-os. Solo vale para los
-/// programas que dicen en su archivo cuáles van a usar, al arrancar o más tarde: a quien la
-/// busca por su cuenta para ver qué tiene le conviene más que no esté. Si el programa trae la
-/// suya, se usa esa.
+/// The DLL that has the few functions of another one that exist in mi-os. It is only valid for
+/// programs that say in their file which ones they are going to use, at startup or later: for one
+/// that looks for it on its own to see what it has, it is better that it is missing. If the program
+/// brings its own, that one is used.
 fn stand_in(name: &[u16]) -> Option<&'static str> {
     let is = |other: &str| same_name(name, &other.encode_utf16().collect::<Vec<_>>());
     let found = STAND_INS.into_iter().find(|(asked, _)| is(asked));
     found.map(|(_, real)| real)
 }
 
-/// ¿Dice algún módulo cargado que pedirá esta DLL cuando le haga falta?
+/// Does any loaded module say that it will ask for this DLL when it needs it?
 fn is_expected_later(name: &[u16]) -> bool {
-    /// Principio de `IMAGE_DELAYLOAD_DESCRIPTOR`.
+    /// Start of `IMAGE_DELAYLOAD_DESCRIPTOR`.
     #[repr(C)]
     struct Descriptor {
         attributes: u32,
         library: u32,
         rest: [u32; 6],
     }
-    /// Los números son distancias desde el principio de la imagen.
+    /// The numbers are distances from the start of the image.
     const RELATIVE: u32 = 1;
     let modules = MODULES.lock();
     let mut modules = modules.iter();
     modules.any(|module| {
-        // SAFETY: las tablas son de una imagen ya validada, y acaban en un hueco vacío.
+        // SAFETY: the tables are from an already validated image, and end in an empty slot.
         unsafe {
             let Some((offset, _)) = directory(module.base, DIRECTORY_LATE_IMPORTS) else {
                 return false;
@@ -417,8 +416,8 @@ fn is_expected_later(name: &[u16]) -> bool {
     })
 }
 
-/// DLL de Windows que mi-os puede no tener. Un programa que las pide arranca igual, y
-/// solo termina si llega a usar una de sus funciones.
+/// Windows DLLs that mi-os may not have. A program that asks for them starts anyway, and only ends
+/// if it gets to use one of their functions.
 const OPTIONAL: [&str; 34] = [
     "cabinet",
     "cfgmgr32",
@@ -464,7 +463,7 @@ fn is_optional(name: &[u16]) -> bool {
     OPTIONAL.into_iter().any(is)
 }
 
-/// Apunta una imagen en las listas de módulos.
+/// Registers an image in the module lists.
 fn register(base: u64, full_path: &[u16]) -> &'static Module {
     unsafe fn append(list: *mut ListEntry, entry: *mut ListEntry) {
         unsafe {
@@ -486,7 +485,7 @@ fn register(base: u64, full_path: &[u16]) -> &'static Module {
         next: ptr::null_mut(),
         previous: ptr::null_mut(),
     };
-    // SAFETY: la imagen es válida, y las listas se preparan en `start`.
+    // SAFETY: the image is valid, and the lists are prepared in `start`.
     unsafe {
         let header = optional_header(base);
         let entry = *at::<u32>(header, 16);
@@ -514,14 +513,13 @@ fn register(base: u64, full_path: &[u16]) -> &'static Module {
     }
 }
 
-/// Las carpetas donde buscar DLL que añade el programa.
+/// The folders to look for DLLs in that the program adds.
 struct Folders {
-    /// La de `SetDllDirectory`, que va antes que las del sistema.
+    /// The one from `SetDllDirectory`, which goes before the system ones.
     first: Option<Vec<u16>>,
-    /// Las de `AddDllDirectory`, con el número con el que se quitan.
+    /// Those from `AddDllDirectory`, with the number used to remove them.
     more: Vec<(u64, Vec<u16>)>,
-    /// Las de las DLL que se están cargando por su ruta: lo que necesiten puede estar a su
-    /// lado.
+    /// Those of the DLLs being loaded by their path: what they need may be next to them.
     loading: Vec<Vec<u16>>,
 }
 
@@ -555,7 +553,7 @@ pub extern "system" fn LdrRemoveDllDirectory(cookie: u64) -> Status {
     }
 }
 
-/// Sin texto, como al principio.
+/// Without text, as at the beginning.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LdrSetDllDirectory(folder: *const UnicodeString) -> Status {
     let folder = path::units(unsafe { &*folder }).to_vec();
@@ -563,7 +561,7 @@ pub unsafe extern "system" fn LdrSetDllDirectory(folder: *const UnicodeString) -
     Status::SUCCESS
 }
 
-/// Copia el texto si cabe. La estructura sale siempre con lo que mide.
+/// Copies the text if it fits. The structure always comes out with its length.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LdrGetDllDirectory(target: *mut UnicodeString) -> Status {
     const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
@@ -581,7 +579,7 @@ pub unsafe extern "system" fn LdrGetDllDirectory(target: *mut UnicodeString) -> 
     Status::SUCCESS
 }
 
-/// Mapea una DLL desde el disco.
+/// Maps a DLL from disk.
 fn map_file(dos_path: &[u16]) -> Result<u64> {
     let nt_path = path::to_nt(dos_path);
     let name = path::unicode(&nt_path);
@@ -595,7 +593,7 @@ fn map_file(dos_path: &[u16]) -> Result<u64> {
     };
     let mut io = IoStatus::default();
     let (mut handle, mut section, mut base, mut size) = (0, 0, 0, 0);
-    // SAFETY: todos los punteros son válidos durante cada llamada.
+    // SAFETY: all the pointers are valid during each call.
     unsafe {
         NtOpenFile(
             &mut handle,
@@ -635,8 +633,8 @@ fn map_file(dos_path: &[u16]) -> Result<u64> {
     Ok(base)
 }
 
-/// Carga una DLL y todas las que necesite, si no lo estaban ya. Las nuevas se
-/// añaden a `pending`, detrás de aquellas de las que dependen.
+/// Loads a DLL and all those it needs, if they were not loaded already. The new ones are added to
+/// `pending`, after the ones they depend on.
 fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Module> {
     let mut name = name.to_vec();
     if !file_name(&name).contains(&(b'.' as u16)) {
@@ -653,8 +651,8 @@ fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Mod
     if file_name(&name).len() != name.len() {
         candidates.push(name);
     } else {
-        // Primero junto al programa y luego en la carpeta del sistema, salvo
-        // `kernel32`, que siempre es la del sistema.
+        // First next to the program and then in the system folder, except `kernel32`, which is
+        // always the system one.
         let program = path::units(&program().full_name);
         let folder = &program[..program.len() - file_name(program).len()];
         if !same_name(&name, &"kernel32.dll".encode_utf16().collect::<Vec<_>>()) {
@@ -672,7 +670,7 @@ fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Mod
         candidates.push([&system[..], &name].concat());
         candidates.extend(folders.more.iter().map(|(_, folder)| inside(folder)));
         drop(folders);
-        // Al final, las carpetas del `PATH`, como en Windows.
+        // Finally, the folders of `PATH`, as on Windows.
         let folders = path::search_path();
         let folders = folders.split(|&c| c == b';' as u16);
         for folder in folders.filter(|folder| !folder.is_empty()) {
@@ -695,10 +693,10 @@ fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Mod
     Err(Status::DLL_NOT_FOUND)
 }
 
-/// Escribe en la imagen las direcciones de las funciones que importa.
+/// Writes in the image the addresses of the functions it imports.
 fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> Result {
     let base = module.base;
-    // SAFETY: las tablas son de una imagen ya validada.
+    // SAFETY: the tables are from an already validated image.
     unsafe {
         prepare_tls(module);
         let Some((offset, _)) = directory(base, DIRECTORY_IMPORTS) else {
@@ -727,7 +725,7 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
             };
 
             let addresses = at::<u64>(base, (*descriptor).addresses).cast_mut();
-            // Algunos enlazadores solo rellenan la segunda tabla.
+            // Some linkers only fill in the second table.
             let names = match (*descriptor).names {
                 0 => addresses.cast_const(),
                 names => at::<u64>(base, names),
@@ -739,7 +737,7 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
                 let symbol = if value & BY_ORDINAL != 0 {
                     Symbol::Ordinal(value as u32 & 0xFFFF)
                 } else {
-                    // Delante del nombre va una pista de dos bytes.
+                    // The name is preceded by a two-byte hint.
                     Symbol::Name(CStr::from_ptr(at::<c_char>(base, value as u32 + 2)))
                 };
                 let found = match module {
@@ -768,15 +766,15 @@ fn link_imports(module: &'static Module, pending: &mut Vec<&'static Module>) -> 
     Ok(())
 }
 
-/// ¿Es una DLL de mi-os a la que le pueden faltar funciones de la de Windows? Las
-/// que faltan solo cuentan como error si el programa llega a usarlas.
+/// Is it a mi-os DLL that may lack functions of the Windows one? The missing ones only count as an
+/// error if the program gets to use them.
 fn is_incomplete(module: &Module) -> bool {
     let system: Vec<u16> = r"C:\Windows\System32\".encode_utf16().collect();
     let path = path::units(&module.full_name);
     path.len() > system.len() && same_name(&path[..system.len()], &system)
 }
 
-/// Crea una función que, al llamarla, explica qué falta y termina el proceso.
+/// Creates a function that, when called, explains what is missing and terminates the process.
 fn stub(missing: String) -> u64 {
     /// `mov rcx, texto; mov rax, función; sub rsp, 40; call rax`.
     const CODE: usize = 32;
@@ -784,14 +782,14 @@ fn stub(missing: String) -> u64 {
 
     extern "system" fn explain(missing: &String) -> ! {
         report(&alloc::format!("falta {missing}, que mi-os aún no tiene"));
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         unsafe { crate::thread::RtlExitUserProcess(Status::ENTRYPOINT_NOT_FOUND.0) }
     }
 
     let mut free = FREE.lock();
     if free.1 < CODE {
         let (mut base, mut size) = (0, 0x1_0000);
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let status = unsafe {
             NtAllocateVirtualMemory(
                 CURRENT_PROCESS,
@@ -816,7 +814,7 @@ fn stub(missing: String) -> u64 {
     code.extend([0x48, 0xB8]);
     code.extend((explain as extern "system" fn(&String) -> ! as usize as u64).to_le_bytes());
     code.extend([0x48, 0x83, 0xEC, 0x28, 0xFF, 0xD0]);
-    // SAFETY: es memoria propia, con sitio para el código.
+    // SAFETY: it is own memory, with room for the code.
     unsafe { (address as *mut u8).copy_from_nonoverlapping(code.as_ptr(), code.len()) };
     address
 }
@@ -832,7 +830,7 @@ struct TlsDirectory {
     characteristics: u32,
 }
 
-/// Da a un módulo su índice de memoria local de hilo, si la usa.
+/// Gives a module its thread-local storage index, if it uses it.
 unsafe fn prepare_tls(module: &Module) {
     unsafe {
         let Some((offset, _)) = directory(module.base, DIRECTORY_TLS) else {
@@ -855,27 +853,27 @@ unsafe fn prepare_tls(module: &Module) {
     }
 }
 
-/// Avisa a un módulo de que empieza o acaba el proceso o un hilo.
+/// Notifies a module that the process or a thread starts or ends.
 unsafe fn call(module: &Module, reason: u32, reserved: u64) -> bool {
     unsafe {
         let mut callback = module.tls_callbacks;
         while !callback.is_null() && *callback != 0 {
-            // SAFETY: las funciones de la tabla de TLS tienen esta forma.
+            // SAFETY: the functions of the TLS table have this form.
             let function: extern "system" fn(u64, u32, u64) = transmute(*callback);
             function(module.base, reason, reserved);
             callback = callback.add(1);
         }
-        // La entrada del programa no es un `DllMain`.
+        // The program's entry point is not a `DllMain`.
         if module.entry == 0 || ptr::eq(module, program()) {
             return true;
         }
-        // SAFETY: es el punto de entrada de una DLL, que tiene esta forma.
+        // SAFETY: it is the entry point of a DLL, which has this form.
         let main: extern "system" fn(u64, u32, u64) -> i32 = transmute(module.entry);
         main(module.base, reason, reserved) != 0
     }
 }
 
-/// Avisa a todos los módulos de que empieza o acaba el hilo actual.
+/// Notifies all modules that the current thread starts or ends.
 pub fn notify(reason: u32) {
     let _locked = Locked::new();
     let mut started = STARTED.lock().clone();
@@ -884,7 +882,7 @@ pub fn notify(reason: u32) {
     }
     for module in started {
         if module.flags.load(Ordering::Relaxed) & NO_THREAD_CALLS == 0 {
-            // SAFETY: el módulo está iniciado.
+            // SAFETY: the module is initialized.
             unsafe { call(module, reason, 0) };
         }
     }
@@ -892,41 +890,41 @@ pub fn notify(reason: u32) {
 
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
-/// Si se está avisando a las DLL de que el programa acaba.
+/// Whether the DLLs are being notified that the program is ending.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlDllShutdownInProgress() -> u8 {
     SHUTTING_DOWN.load(Ordering::Relaxed) as u8
 }
 
-/// Avisa del final del proceso, en orden inverso al de inicio.
+/// Notifies the end of the process, in the reverse order of initialization.
 pub fn shut_down() {
     let _locked = Locked::new();
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
     let started = STARTED.lock().clone();
     for module in started.into_iter().rev() {
-        // SAFETY: el módulo está iniciado.
+        // SAFETY: the module is initialized.
         unsafe { call(module, PROCESS_DETACH, 1) };
     }
 }
 
-/// Cambia la protección de una tabla de direcciones y devuelve la anterior.
+/// Changes the protection of an address table and returns the previous one.
 fn protect(table: u64, count: usize, protection: u32) -> Result<u32> {
     let (mut base, mut size, mut old) = (table, (count as u64 * 8).max(1), 0);
-    // SAFETY: los punteros son válidos; solo se toca la tabla.
+    // SAFETY: the pointers are valid; only the table is touched.
     unsafe {
         NtProtectVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, protection, &mut old).ok()?;
     }
     Ok(old)
 }
 
-/// Llama a la función de inicio de cada módulo nuevo.
+/// Calls the initialization function of each new module.
 fn initialize(pending: Vec<&'static Module>) -> Result {
     for module in pending {
         if module.flags.fetch_or(ATTACHED, Ordering::Relaxed) & ATTACHED != 0 {
             continue;
         }
         STARTED.lock().push(module);
-        // SAFETY: ya están enlazadas las DLL de las que depende.
+        // SAFETY: the DLLs it depends on are already linked.
         if !unsafe { call(module, PROCESS_ATTACH, 0) } {
             return Err(Status::DLL_INIT_FAILED);
         }
@@ -934,12 +932,12 @@ fn initialize(pending: Vec<&'static Module>) -> Result {
     Ok(())
 }
 
-/// Explica en la consola por qué no se puede cargar algo.
+/// Explains on the console why something cannot be loaded.
 fn report(message: &str) {
     let program = String::from_utf16_lossy(path::units(&program().base_name));
     let text = alloc::format!("{program}: {message}\r\n");
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    // SAFETY: la cadena es válida durante la llamada.
+    // SAFETY: the string is valid during the call.
     unsafe { NtDisplayString(&path::unicode(&text)) };
 }
 
@@ -961,7 +959,7 @@ fn start(peb: &mut Peb) -> Result {
             previous: ptr::null_mut(),
         },
     }));
-    // SAFETY: una lista vacía apunta a sí misma.
+    // SAFETY: an empty list points to itself.
     unsafe {
         for list in [
             &raw mut (*data).load_order,
@@ -975,7 +973,7 @@ fn start(peb: &mut Peb) -> Result {
     peb.loader_data = data as u64;
     peb.process_heap = heap::handle();
 
-    // SAFETY: el núcleo rellena los parámetros del proceso.
+    // SAFETY: the kernel fills in the process parameters.
     let program = path::units(unsafe { &(*peb.parameters).image_path });
     let _locked = Locked::new();
     let program = register(peb.image_base, program);
@@ -988,15 +986,15 @@ fn start(peb: &mut Peb) -> Result {
     initialize(pending)
 }
 
-/// Primer código de usuario de cada proceso. Recibe del núcleo el punto de
-/// entrada del programa y el bloque de entorno.
+/// First user code of each process. It receives from the kernel the program's entry point and the
+/// environment block.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LdrInitializeThunk(
     entry: extern "system" fn(*mut Peb) -> u32,
     peb: *mut Peb,
 ) -> ! {
     thread::attach();
-    // SAFETY: todavía no hay nadie más usando el bloque.
+    // SAFETY: nobody else is using the block yet.
     let status = match start(unsafe { &mut *peb }) {
         Ok(()) => entry(peb),
         Err(status) => status.0,
@@ -1060,7 +1058,7 @@ pub unsafe extern "system" fn LdrGetDllHandle(
     }
 }
 
-/// Si `name` es nulo, busca por número.
+/// If `name` is null, looks up by number.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LdrGetProcedureAddress(
     base: u64,
@@ -1095,7 +1093,7 @@ pub unsafe extern "system" fn LdrGetProcedureAddress(
     }
 }
 
-/// Inicio de la imagen que contiene una dirección, o cero.
+/// Start of the image that contains an address, or zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlPcToFileHeader(pc: u64, base: *mut u64) -> u64 {
     let found = module_at(pc).map_or(0, |module| module.base);
@@ -1103,7 +1101,7 @@ pub unsafe extern "system" fn RtlPcToFileHeader(pc: u64, base: *mut u64) -> u64 
     found
 }
 
-/// La DLL no quiere saber cuándo empiezan y acaban los hilos.
+/// The DLL does not want to know when threads start and end.
 #[unsafe(no_mangle)]
 pub extern "system" fn LdrDisableThreadCalloutsForDll(base: u64) -> Status {
     match module_at(base) {
@@ -1115,7 +1113,7 @@ pub extern "system" fn LdrDisableThreadCalloutsForDll(base: u64) -> Status {
     }
 }
 
-/// Que nadie cargue nada mientras tanto. Da un número con el que luego se suelta.
+/// So that nobody loads anything in the meantime. Gives a number with which it is later released.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LdrLockLoaderLock(
     _flags: u32,

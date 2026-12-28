@@ -1,4 +1,4 @@
-//! `ITypeComp`: buscar un nombre como lo haría un compilador.
+//! `ITypeComp`: looking up a name as a compiler would.
 
 use super::describe::release_block;
 use super::information::Information;
@@ -16,14 +16,14 @@ const FUNCTION: u32 = 1;
 const VARIABLE: u32 = 2;
 
 struct Compiler {
-    /// Un tipo o una biblioteca.
+    /// A type or a library.
     object: u64,
     is_type: bool,
 }
 
 impl Drop for Compiler {
     fn drop(&mut self) {
-        // SAFETY: es la referencia que se tomó al crearlo.
+        // SAFETY: it is the reference taken when creating it.
         unsafe { release(self.object) };
     }
 }
@@ -53,8 +53,8 @@ unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut
     unsafe { query(this, id, target, &[COMPILER]) }
 }
 
-/// Busca en un tipo una función que se pueda usar así, o una variable. Da lo que es y su
-/// estructura.
+/// Looks in a type for a function that can be used that way, or a variable. Gives what it is and
+/// its structure.
 unsafe fn search(own: &Information, name: &[u16], how: u16) -> Result<Option<(u32, u64)>> {
     let is_it = |own: &Option<Text>| own.as_ref().is_some_and(|own| is_same(own, name));
     unsafe {
@@ -66,7 +66,7 @@ unsafe fn search(own: &Information, name: &[u16], how: u16) -> Result<Option<(u3
         if let Ok(found) = own.member(fits) {
             return Ok(Some((FUNCTION, own.describe(&found)?)));
         }
-        // Está, pero para otra cosa.
+        // It is there, but for something else.
         match own.member(|one| is_it(&one.name)) {
             Ok(_) => Err(crate::TYPE_MISMATCH),
             Err(_) => Ok(None),
@@ -102,7 +102,7 @@ unsafe extern "system" fn bind(
             }
             return Ok(());
         }
-        // De una biblioteca, lo que vale sin decir de qué es: constantes y módulos.
+        // From a library, what is valid without saying what it belongs to: constants and modules.
         for (index, one) in model(own.object).types.iter().enumerate() {
             if !matches!(one.which, which::ENUM | which::MODULE) {
                 continue;
@@ -114,7 +114,7 @@ unsafe extern "system" fn bind(
             let object = Information::create(place, false);
             match search(Information::at(object), name, how) {
                 Ok(Some((_, block))) if *information != 0 => {
-                    // En dos sitios: no se sabe cuál.
+                    // In two places: it is not known which one.
                     release_block(block);
                     release(object);
                     release_block(*bound);
@@ -137,7 +137,7 @@ unsafe extern "system" fn bind(
     status(run())
 }
 
-/// `TYPE_E_AMBIGUOUSNAME`: la de al lado de la de un nombre repetido.
+/// `TYPE_E_AMBIGUOUSNAME`: the one next to that of a repeated name.
 const AMBIGUOUS: i32 = SAME_NAME - 1;
 
 unsafe extern "system" fn bind_type(

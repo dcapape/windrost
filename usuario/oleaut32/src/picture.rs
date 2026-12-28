@@ -1,6 +1,5 @@
-//! Las imágenes como objeto (`IPicture`), que usan Visual Basic, los controles ActiveX y los
-//! programas de MFC: se leen de un archivo (mapas de bits, JPEG, GIF, iconos, punteros y
-//! metarchivos), se dibujan y se vuelven a guardar.
+//! Images as objects (`IPicture`), used by Visual Basic, ActiveX controls and MFC programs: they
+//! are read from a file (bitmaps, JPEG, GIF, icons, cursors and metafiles), drawn and saved again.
 
 use crate::image::{self, Image};
 use crate::object::{guid, method, release as drop_reference};
@@ -20,7 +19,7 @@ type Pair = (i32, i32);
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 const E_FAIL: i32 = 0x8000_4005_u32 as i32;
-/// Los errores de los controles, con los números de Visual Basic.
+/// The errors of controls, with the Visual Basic numbers.
 const FILE_NOT_FOUND: i32 = 0x800A_0035_u32 as i32;
 const BAD_VALUE: i32 = 0x800A_017C_u32 as i32;
 const NOT_A_PICTURE: i32 = 0x800A_01E1_u32 as i32;
@@ -99,7 +98,7 @@ crate::lazy::lazy! { c"shlwapi.dll":
     fn PathCreateFromUrlW(url: *const u16, path: *mut u16, size: *mut u32, flags: u32) -> i32;
 }
 
-/// `BITMAPINFOHEADER`, con sitio detrás para la lista de colores.
+/// `BITMAPINFOHEADER`, followed by room for the color list.
 #[repr(C)]
 pub struct Header {
     size: u32,
@@ -148,8 +147,7 @@ pub struct IconInfo {
     color: u64,
 }
 
-/// `PICTDESC`. Lo último solo lo usan los mapas de bits (su paleta) y los metarchivos (su
-/// tamaño).
+/// `PICTDESC`. The last part is only used by bitmaps (their palette) and metafiles (their size).
 #[repr(C)]
 pub struct Description {
     size: u32,
@@ -168,17 +166,17 @@ mod shape {
 }
 
 struct Data {
-    /// Uno de los de `shape`.
+    /// One of those in `shape`.
     kind: i32,
     handle: u64,
     palette: u64,
-    /// El mismo mapa de bits con lo transparente, si hay algo.
+    /// The same bitmap with the transparent part, if there is any.
     clear: u64,
-    /// En puntos de la pantalla y en centésimas de milímetro.
+    /// In screen pixels and in hundredths of a millimeter.
     pixels: Pair,
     size: Pair,
     is_owned: bool,
-    /// El archivo del que salió.
+    /// The file it came from.
     original: Vec<u8>,
     keeps: bool,
     context: u64,
@@ -186,7 +184,7 @@ struct Data {
 
 impl Drop for Data {
     fn drop(&mut self) {
-        // SAFETY: nadie más las suelta: son de este objeto.
+        // SAFETY: nobody else releases them: they belong to this object.
         unsafe {
             if self.clear != 0 {
                 DeleteObject(self.clear);
@@ -210,7 +208,7 @@ impl Drop for Data {
     }
 }
 
-/// Centésimas de milímetro en una pulgada.
+/// Hundredths of a millimeter in an inch.
 const INCH: i64 = 2540;
 
 fn scaled(value: i32, by: i64, over: i64) -> i32 {
@@ -230,15 +228,15 @@ fn on_screen(size: Pair) -> Pair {
     (scaled(size.0, dots, INCH), scaled(size.1, dots, INCH))
 }
 
-/// Un mapa de bits con esos puntos, de arriba abajo: sus colores o, con ocho bits o menos, el
-/// lugar de cada uno en la lista.
+/// A bitmap with those pixels, from top to bottom: their colors or, with eight bits or fewer, the
+/// place of each one in the list.
 fn bitmap(size: Pair, bits: u16, known: &[u32], colors: impl Iterator<Item = u32>) -> Result<u64> {
     let mut header = Header::new(size, bits);
     for (target, color) in header.colors.iter_mut().zip(known) {
         *target = color & 0xFF_FFFF;
     }
     let mut data: *mut u32 = null_mut();
-    // SAFETY: la cabecera es buena, y se escribe dentro de lo que se acaba de reservar.
+    // SAFETY: the header is good, and it writes inside what has just been allocated.
     unsafe {
         let made = CreateDIBSection(0, &header, 0, &mut data, 0, 0);
         if made == 0 || data.is_null() {
@@ -253,7 +251,7 @@ fn bitmap(size: Pair, bits: u16, known: &[u32], colors: impl Iterator<Item = u32
             if deep >= 8 {
                 place.copy_from_nonoverlapping(color.to_le_bytes().as_ptr(), deep / 8);
             } else {
-                // Lo reservado está a cero.
+                // The allocated memory is zeroed.
                 *place |= (color as u8) << (8 - deep - x * deep % 8);
             }
         }
@@ -261,13 +259,13 @@ fn bitmap(size: Pair, bits: u16, known: &[u32], colors: impl Iterator<Item = u32
     }
 }
 
-/// Los puntos de un mapa de bits, de abajo arriba, en filas de múltiplos de cuatro bytes.
-/// Con ocho bits o menos, detrás va la lista de colores.
+/// The pixels of a bitmap, from bottom to top, in rows of multiples of four bytes. With eight bits
+/// or fewer, the color list follows.
 fn bits_of(handle: u64, size: Pair, bits: u16) -> Result<(Vec<u8>, Vec<u8>)> {
     let stride = (size.0 as usize * bits as usize).div_ceil(32);
     let mut data = alloc::vec![0_u32; stride * size.1 as usize];
     let mut header = Header::new(size, bits);
-    // SAFETY: cabe lo que se pide.
+    // SAFETY: what is requested fits.
     let lines = unsafe {
         let screen = GetDC(0);
         let bits = data.as_mut_ptr();
@@ -291,23 +289,23 @@ fn size_of_bitmap(handle: u64) -> Result<Pair> {
 
 fn look_of(handle: u64) -> Result<Bitmap> {
     let mut found = Bitmap::default();
-    // SAFETY: cabe lo que se pide.
+    // SAFETY: what is requested fits.
     match unsafe { GetObjectW(handle, size_of::<Bitmap>() as i32, &mut found) } {
         0 => Err(E_INVALIDARG),
         _ => Ok(found),
     }
 }
 
-/// Lo que hay en un icono. Sus dos mapas de bits se quedan en `use_it`.
+/// What is in an icon. Its two bitmaps stay in `use_it`.
 fn with_icon<T>(icon: u64, use_it: impl FnOnce(&IconInfo, Pair) -> Result<T>) -> Result<T> {
     let mut found = IconInfo::default();
-    // SAFETY: los dos mapas de bits son copias para quien llama.
+    // SAFETY: the two bitmaps are copies for the caller.
     unsafe {
         if GetIconInfo(icon, &mut found) == 0 {
             return Err(E_INVALIDARG);
         }
         let size = match found.color {
-            // La máscara lleva las dos partes, una encima de otra.
+            // The mask has both parts, one on top of the other.
             0 => size_of_bitmap(found.mask).map(|size| (size.0, size.1 / 2)),
             color => size_of_bitmap(color),
         };
@@ -328,11 +326,11 @@ fn word(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?))
 }
 
-/// La marca que llevan delante los metarchivos con su tamaño.
+/// The mark that metafiles with their size have in front.
 const PLACEABLE: u32 = 0x9AC6_CDD7;
 const PLACEABLE_SIZE: usize = 22;
 
-/// Qué se quiere de un archivo con varias imágenes.
+/// What is wanted from a file with several images.
 #[derive(Clone, Copy, Default)]
 struct Wanted {
     width: u32,
@@ -409,14 +407,14 @@ impl Data {
         };
         let mut data = Self::new(shape::BITMAP, handle, size);
         if colors().any(|color| color >> 24 == 0) {
-            // De lo transparente no puede quedar nada en los colores.
+            // Nothing of the transparent part can remain in the colors.
             let shown = colors().map(|color| if color >> 24 == 0 { 0 } else { color });
             data.clear = bitmap(size, 32, &[], shown)?;
         }
         Ok(data)
     }
 
-    /// Un archivo de iconos o de punteros: se queda con el más parecido a lo que se quiere.
+    /// An icon or cursor file: it keeps the one most similar to what is wanted.
     fn read_icon(file: &[u8], wanted: Wanted) -> Option<Self> {
         const ENTRY: usize = 16;
         const VERSION: u32 = 0x3_0000;
@@ -424,12 +422,12 @@ impl Data {
         let is_icon = file[2] == 1;
         let count = half(file, 4)? as usize;
         let entries = file.get(6..6 + count * ENTRY)?.as_chunks::<ENTRY>().0;
-        // La lista como va en los recursos de un programa.
+        // The list as it goes in a program's resources.
         let mut directory = file[..6].to_vec();
         for (index, entry) in entries.iter().enumerate() {
             match is_icon {
                 true => directory.extend_from_slice(&entry[..12]),
-                // De los punteros van el tamaño, los planos y los bits.
+                // For cursors, the size, the planes and the bits go.
                 false => {
                     let start = word(entry, 12)? as usize;
                     let bits = half(file, start + 14)
@@ -446,7 +444,7 @@ impl Data {
         }
         let (width, height) = (wanted.width as i32, wanted.height as i32);
         let flags = wanted.flags & ONE_COLOR;
-        // SAFETY: la lista está bien hecha.
+        // SAFETY: the list is well formed.
         let found = unsafe {
             let list = directory.as_ptr();
             LookupIconIdFromDirectoryEx(list, is_icon as i32, width, height, flags)
@@ -455,11 +453,11 @@ impl Data {
         let (size, start) = (word(entry, 8)? as usize, word(entry, 12)? as usize);
         let mut body = Vec::new();
         if !is_icon {
-            // Delante, el punto que señala.
+            // In front, the hot spot.
             body.extend_from_slice(&entry[4..8]);
         }
         body.extend_from_slice(file.get(start..start.checked_add(size)?)?);
-        // SAFETY: son los datos de esa imagen.
+        // SAFETY: it is the data of that image.
         let icon = unsafe {
             let (data, size) = (body.as_ptr(), body.len() as u32);
             CreateIconFromResourceEx(data, size, is_icon as i32, VERSION, 0, 0, 0)
@@ -476,7 +474,7 @@ impl Data {
             let width = scaled(edge(10)? - edge(6)?, INCH, inch);
             let height = scaled(edge(12)? - edge(8)?, INCH, inch);
             let body = file.get(PLACEABLE_SIZE..)?;
-            // SAFETY: el tamaño es el de los datos.
+            // SAFETY: the size is that of the data.
             let handle = unsafe { SetMetaFileBitsEx(body.len() as u32, body.as_ptr()) };
             let size = (width.abs(), height.abs());
             return (handle != 0).then(|| Self::metafile(shape::METAFILE, handle, size));
@@ -484,13 +482,13 @@ impl Data {
         if word(file, 40)? != NEW_MARK {
             return None;
         }
-        // SAFETY: el tamaño es el de los datos.
+        // SAFETY: the size is that of the data.
         let handle = unsafe { SetEnhMetaFileBits(file.len() as u32, file.as_ptr()) };
         let size = (handle != 0).then(|| frame(handle).ok())??;
         Some(Self::metafile(shape::NEW_METAFILE, handle, size))
     }
 
-    /// El archivo del que salió u otro que se lea igual.
+    /// The file it came from or another that reads the same.
     fn original(&self) -> Result<Vec<u8>> {
         match self.original.is_empty() {
             true => self.file(),
@@ -498,7 +496,7 @@ impl Data {
         }
     }
 
-    /// Un archivo con ella. Los JPEG y los GIF se guardan como mapas de bits.
+    /// A file with it. JPEG and GIF are saved as bitmaps.
     fn file(&self) -> Result<Vec<u8>> {
         if self.kind != shape::BITMAP && !self.original.is_empty() {
             return Ok(self.original.clone());
@@ -557,8 +555,8 @@ impl Data {
         }
     }
 
-    /// Dibuja en `place` la parte `from`, que va en centésimas de milímetro y cuenta el alto
-    /// desde abajo.
+    /// Draws in `place` the part `from`, which is in hundredths of a millimeter and counts the
+    /// height from the bottom.
     unsafe fn draw(&self, context: u64, place: [i32; 4], from: [i32; 4]) -> Result<()> {
         const COPY: u32 = 0xCC_0020;
         const BLEND: u32 = 0x01FF_0000;
@@ -569,7 +567,7 @@ impl Data {
         if width == 0 || height == 0 || from[2] == 0 || from[3] == 0 {
             return Err(BAD_VALUE);
         }
-        // SAFETY: lo garantiza quien llama: es un contexto donde se puede dibujar.
+        // SAFETY: the caller guarantees it: it is a context that can be drawn on.
         let done = unsafe {
             match self.kind {
                 shape::BITMAP => {
@@ -583,7 +581,7 @@ impl Data {
                     } else {
                         self.handle
                     };
-                    // Uno que ya está en otro contexto se dibuja desde él.
+                    // One that is already in another context is drawn from it.
                     let old = SelectObject(source, shown);
                     let used = if old == 0 { self.context } else { source };
                     let is_plain = width > 0 && height > 0 && wide > 0 && high > 0;
@@ -633,17 +631,17 @@ impl Data {
     }
 }
 
-/// Lo que ocupa un metarchivo moderno, que ya lo dice en centésimas de milímetro.
+/// The size of a modern metafile, which already gives it in hundredths of a millimeter.
 fn frame(metafile: u64) -> Result<Pair> {
     let mut header = [0; 25];
-    // SAFETY: cabe lo que se pide.
+    // SAFETY: what is requested fits.
     match unsafe { GetEnhMetaFileHeader(metafile, 100, &mut header) } {
         0 => Err(E_INVALIDARG),
         _ => Ok((header[8] - header[6], header[9] - header[7])),
     }
 }
 
-/// Los datos de algo que primero dice cuántos son.
+/// The data of something that first says how much there is.
 fn bytes(get: impl Fn(u32, *mut u8) -> u32) -> Vec<u8> {
     let size = get(0, null_mut());
     let mut data = alloc::vec![0; size as usize];
@@ -671,7 +669,7 @@ fn dib_header(size: Pair, bits: u16, bytes: usize) -> Vec<u8> {
     header
 }
 
-/// Un archivo con ese icono o puntero.
+/// A file with that icon or cursor.
 fn icon_file(icon: &IconInfo, size: Pair) -> Result<Vec<u8>> {
     const START: u32 = 22;
     let (color, bits) = if icon.color != 0 {
@@ -681,7 +679,7 @@ fn icon_file(icon: &IconInfo, size: Pair) -> Result<Vec<u8>> {
     };
     let mut body = Vec::new();
     match icon.color {
-        // Las dos partes ya van juntas, con la máscara arriba.
+        // The two parts are already together, with the mask on top.
         0 => {
             let both = (size.0, size.1 * 2);
             body.extend(dib_header(both, bits, 0));
@@ -710,7 +708,7 @@ fn icon_file(icon: &IconInfo, size: Pair) -> Result<Vec<u8>> {
     Ok(file)
 }
 
-// --- El objeto ---
+// --- The object ---
 
 #[repr(C)]
 struct Picture {
@@ -725,7 +723,7 @@ const PERSIST_STREAM: u128 = 0x00000109_0000_0000_C000_000000000046;
 const PICTURE: u128 = 0x7BF80980_BF32_101A_8BBB_00AA00300CAB;
 const WIDE_PICTURE: u128 = 0xF5185DD8_2012_4B0B_AAD9_F052C6BD482B;
 const NAMED_PICTURE: u128 = 0x7BF80981_BF32_101A_8BBB_00AA00300CAB;
-/// `CLSID_StdPicture`, con sus bytes en el orden de la memoria.
+/// `CLSID_StdPicture`, with its bytes in memory order.
 const CLASS: [u8; 16] = [
     0x04, 0x52, 0xE3, 0x0B, 0x91, 0x8F, 0xCE, 0x11, 0x9D, 0xE3, 0, 0xAA, 0, 0x4B, 0xB8, 0x51,
 ];
@@ -733,10 +731,10 @@ const CLASS: [u8; 16] = [
 #[repr(transparent)]
 struct Slots<const N: usize>([Slot; N]);
 
-// SAFETY: son direcciones de funciones, que no cambian.
+// SAFETY: they are addresses of functions, which do not change.
 unsafe impl<const N: usize> Sync for Slots<N> {}
 
-/// Las dos primeras solo cambian en si caben 32 o 64 bits en los identificadores.
+/// The first two only differ in whether the handles hold 32 or 64 bits.
 const fn own<const TABLE: usize, Own: Handle>() -> Slots<17> {
     Slots([
         query::<TABLE> as Slot,
@@ -786,7 +784,7 @@ static STORED: Slots<8> = Slots([
 const STEP: u64 = size_of::<u64>() as u64;
 
 unsafe fn at<'a, const TABLE: usize>(this: u64) -> &'a Picture {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { &*((this - TABLE as u64 * STEP) as *const Picture) }
 }
 
@@ -811,7 +809,7 @@ unsafe extern "system" fn query<const TABLE: usize>(
     if id.is_null() || target.is_null() {
         return E_POINTER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let table = match guid(id) {
             crate::object::UNKNOWN | PICTURE => 0,
@@ -830,7 +828,7 @@ unsafe extern "system" fn query<const TABLE: usize>(
 }
 
 unsafe extern "system" fn add<const TABLE: usize>(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<TABLE>(this) }
         .references
         .fetch_add(1, Relaxed)
@@ -838,26 +836,26 @@ unsafe extern "system" fn add<const TABLE: usize>(this: u64) -> u32 {
 }
 
 unsafe extern "system" fn release<const TABLE: usize>(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let left = unsafe { at::<TABLE>(this) }.references.fetch_sub(1, AcqRel) - 1;
     if left == 0 {
-        // SAFETY: era la última referencia.
+        // SAFETY: it was the last reference.
         drop(unsafe { Box::from_raw((this - TABLE as u64 * STEP) as *mut Picture) });
     }
     left
 }
 
-/// Escribe un valor para quien llama.
+/// Writes a value for the caller.
 unsafe fn give<T>(target: *mut T, value: T) -> i32 {
     if target.is_null() {
         return E_POINTER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write(value) };
     S_OK
 }
 
-/// Un identificador de Windows: de los de 32 bits solo cuentan esos.
+/// A Windows handle: of the 32-bit ones, only those bits count.
 trait Handle {
     fn new(handle: u64) -> Self;
     fn whole(self) -> u64;
@@ -884,7 +882,7 @@ impl Handle for u32 {
 }
 
 unsafe fn give_handle<Own: Handle>(target: *mut Own, handle: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, Own::new(handle)) }
 }
 
@@ -896,7 +894,7 @@ unsafe extern "system" fn get_handle<const TABLE: usize, Own: Handle>(
     this: u64,
     target: *mut Own,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give_handle(target, at::<TABLE>(this).data.lock().handle) }
 }
 
@@ -904,7 +902,7 @@ unsafe extern "system" fn get_palette<const TABLE: usize, Own: Handle>(
     this: u64,
     target: *mut Own,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = at::<TABLE>(this).data.lock();
         match data.kind {
@@ -915,7 +913,7 @@ unsafe extern "system" fn get_palette<const TABLE: usize, Own: Handle>(
 }
 
 unsafe extern "system" fn get_type<const TABLE: usize>(this: u64, target: *mut i16) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, at::<TABLE>(this).data.lock().kind as i16) }
 }
 
@@ -923,7 +921,7 @@ unsafe extern "system" fn get_size<const TABLE: usize, const SIDE: u8>(
     this: u64,
     target: *mut i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (width, height) = unsafe { at::<TABLE>(this) }.data.lock().size;
     unsafe { give(target, if SIDE == 0 { width } else { height }) }
 }
@@ -943,7 +941,7 @@ unsafe extern "system" fn render<const TABLE: usize>(
 ) -> i32 {
     let place = [x, y, width, height];
     let from = [from_x, from_y, from_width, from_height];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish(unsafe { at::<TABLE>(this).data.lock().draw(context, place, from) })
 }
 
@@ -951,7 +949,7 @@ unsafe extern "system" fn set_palette<const TABLE: usize, Own: Handle>(
     this: u64,
     palette: Own,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut data = unsafe { at::<TABLE>(this) }.data.lock();
     if data.kind != shape::BITMAP {
         return E_FAIL;
@@ -961,18 +959,18 @@ unsafe extern "system" fn set_palette<const TABLE: usize, Own: Handle>(
 }
 
 unsafe extern "system" fn get_context<const TABLE: usize>(this: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, at::<TABLE>(this).data.lock().context) }
 }
 
-/// Pone el mapa de bits en un contexto, para dibujar en él.
+/// Puts the bitmap in a context, to draw on it.
 unsafe extern "system" fn select<const TABLE: usize, Own: Handle>(
     this: u64,
     context: u64,
     old: *mut u64,
     target: *mut Own,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut data = at::<TABLE>(this).data.lock();
         if data.kind != shape::BITMAP {
@@ -993,12 +991,12 @@ unsafe extern "system" fn select<const TABLE: usize, Own: Handle>(
 }
 
 unsafe extern "system" fn get_keeps<const TABLE: usize>(this: u64, target: *mut i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, at::<TABLE>(this).data.lock().keeps as i32) }
 }
 
 unsafe extern "system" fn put_keeps<const TABLE: usize>(this: u64, keeps: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut data = unsafe { at::<TABLE>(this) }.data.lock();
     data.keeps = keeps != 0;
     if !data.keeps {
@@ -1007,9 +1005,9 @@ unsafe extern "system" fn put_keeps<const TABLE: usize>(this: u64, keeps: i32) -
     S_OK
 }
 
-/// Han dibujado encima: el archivo del que salió ya no vale.
+/// It has been drawn on: the file it came from is no longer valid.
 unsafe extern "system" fn changed<const TABLE: usize>(this: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<TABLE>(this) }.data.lock().original = Vec::new();
     S_OK
 }
@@ -1020,7 +1018,7 @@ unsafe extern "system" fn save_file<const TABLE: usize>(
     _copy: i32,
     size: *mut i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama. Lo de escribir llama al programa.
+    // SAFETY: the caller guarantees it. Writing calls the program.
     unsafe {
         let file = at::<TABLE>(this).data.lock().file();
         let done = file.and_then(|file| {
@@ -1035,11 +1033,11 @@ unsafe extern "system" fn save_file<const TABLE: usize>(
 }
 
 unsafe extern "system" fn get_attributes<const TABLE: usize>(this: u64, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, at::<TABLE>(this).data.lock().attributes()) }
 }
 
-// --- Guardarla con lo demás de un documento ---
+// --- Saving it with the rest of a document ---
 
 type Transfer = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 
@@ -1047,7 +1045,7 @@ unsafe fn write(stream: u64, data: &[u8]) -> Result<()> {
     if stream == 0 {
         return Err(E_POINTER);
     }
-    // SAFETY: lo garantiza quien llama: es un `IStream`, que aquí solo lee.
+    // SAFETY: the caller guarantees it: it is an `IStream`, which only reads here.
     let done = unsafe {
         let start = data.as_ptr().cast_mut();
         method::<Transfer>(stream, 4)(stream, start, data.len() as u32, null_mut())
@@ -1055,7 +1053,7 @@ unsafe fn write(stream: u64, data: &[u8]) -> Result<()> {
     if done < 0 { Err(done) } else { Ok(()) }
 }
 
-/// Lee hasta esos bytes, o todos los que queden.
+/// Reads up to that many bytes, or all that are left.
 unsafe fn read(stream: u64, most: usize) -> Result<Vec<u8>> {
     const PART: usize = 0x1_0000;
     if stream == 0 {
@@ -1067,7 +1065,8 @@ unsafe fn read(stream: u64, most: usize) -> Result<Vec<u8>> {
         let size = PART.min(most - start);
         data.resize(start + size, 0);
         let mut count = 0;
-        // SAFETY: lo garantiza quien llama: es un `IStream`. Hay sitio para lo que se pide.
+        // SAFETY: the caller guarantees it: it is an `IStream`. There is room for what is
+        // requested.
         let done = unsafe {
             let place = data.as_mut_ptr().add(start);
             method::<Transfer>(stream, 3)(stream, place, size as u32, &mut count)
@@ -1083,11 +1082,11 @@ unsafe fn read(stream: u64, most: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Lo que va delante de una imagen guardada en un documento, y detrás su tamaño.
+/// What goes before an image saved in a document, followed by its size.
 const MARK: [u8; 4] = *b"lt\0\0";
 
 unsafe extern "system" fn class_id(_: u64, target: *mut [u8; 16]) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, CLASS) }
 }
 
@@ -1096,7 +1095,7 @@ extern "system" fn is_changed(_: u64) -> i32 {
 }
 
 unsafe extern "system" fn load(this: u64, stream: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let new = unsafe {
         read(stream, 8).and_then(|header| match header.strip_prefix(&MARK) {
             Some(size) if size.len() == 4 => match word(size, 0).unwrap_or(0) {
@@ -1117,7 +1116,7 @@ unsafe extern "system" fn load(this: u64, stream: u64) -> i32 {
 }
 
 unsafe extern "system" fn save(this: u64, stream: u64, _clean: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let file = unsafe { at::<3>(this) }.data.lock().original();
     finish(file.and_then(|file| {
         let mut all = MARK.to_vec();
@@ -1128,7 +1127,7 @@ unsafe extern "system" fn save(this: u64, stream: u64, _clean: i32) -> i32 {
 }
 
 unsafe extern "system" fn most_size(this: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let file = unsafe { at::<3>(this) }.data.lock().original();
     match file {
         Ok(file) => unsafe { give(target, file.len() as u64 + 8) },
@@ -1136,10 +1135,10 @@ unsafe extern "system" fn most_size(this: u64, target: *mut u64) -> i32 {
     }
 }
 
-// --- Por su nombre ---
+// --- By name ---
 
 unsafe extern "system" fn type_count(_: u64, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(target, 1) }
 }
 
@@ -1150,7 +1149,7 @@ unsafe extern "system" fn type_information(
     target: *mut u64,
 ) -> i32 {
     match which {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         0 => unsafe { crate::types::basic_type(NAMED_PICTURE, target) },
         _ => E_INVALIDARG,
     }
@@ -1164,7 +1163,7 @@ unsafe extern "system" fn names(
     _language: u32,
     target: *mut i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::types::basic_names(NAMED_PICTURE, wanted, count, target) }
 }
 
@@ -1194,7 +1193,7 @@ unsafe extern "system" fn invoke(
     const GET: u16 = 2;
     const NOT_FOUND: i32 = 0x8002_0003_u32 as i32;
     const BAD_COUNT: i32 = 0x8002_000E_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut data = at::<2>(this).data.lock();
         let given = match parameters.as_ref() {
@@ -1203,7 +1202,7 @@ unsafe extern "system" fn invoke(
             }
             _ => &[],
         };
-        // Van del último al primero.
+        // They go from last to first.
         let number = |index: usize| -> Result<u64> {
             Ok(convert(given[given.len() - 1 - index].as_ptr().cast(), kind::I8, 0)?[1])
         };
@@ -1251,14 +1250,14 @@ unsafe extern "system" fn invoke(
     S_OK
 }
 
-// --- Las funciones ---
+// --- The functions ---
 
-/// Da la imagen por la interfaz que se pida.
+/// Gives the image through the requested interface.
 unsafe fn hand_over(data: Result<Data>, id: *const u8, target: *mut u64) -> i32 {
     if target.is_null() {
         return E_POINTER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         match data {
@@ -1279,7 +1278,7 @@ pub unsafe extern "system" fn OleCreatePictureIndirect(
     is_owned: i32,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = match description.as_ref() {
             Some(description) => Data::from_handle(description, is_owned != 0),
@@ -1296,7 +1295,7 @@ pub unsafe extern "system" fn OleLoadPicture(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { OleLoadPictureEx(stream, size, forgets, id, 0, 0, 0, target) }
 }
 
@@ -1317,10 +1316,10 @@ pub unsafe extern "system" fn OleLoadPictureEx(
         flags,
     };
     let most = if size > 0 { size as usize } else { usize::MAX };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = read(stream, most).and_then(|file| {
-            // Puede venir como se guarda en un documento.
+            // It can come as it is saved in a document.
             let body = file.strip_prefix(&MARK).and_then(|rest| rest.get(4..));
             let mut data = Data::read(body.unwrap_or(&file), wanted)?;
             if forgets != 0 {
@@ -1334,7 +1333,7 @@ pub unsafe extern "system" fn OleLoadPictureEx(
 }
 
 unsafe fn from_file(name: *const u8, wanted: Wanted, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let data = unsafe {
         (|| {
             let own = follow(name)?;
@@ -1358,13 +1357,13 @@ unsafe fn from_file(name: *const u8, wanted: Wanted, target: *mut u64) -> i32 {
     unsafe { hand_over(data, NAMED_ID.as_ptr(), target) }
 }
 
-/// `IID_IPictureDisp`, con sus bytes en el orden de la memoria.
+/// `IID_IPictureDisp`, with its bytes in memory order.
 const NAMED_ID: [u8; 16] = [
     0x81, 0x09, 0xF8, 0x7B, 0x32, 0xBF, 0x1A, 0x10, 0x8B, 0xBB, 0, 0xAA, 0, 0x30, 0x0C, 0xAB,
 ];
 
 pub unsafe extern "system" fn OleLoadPictureFile(name: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { from_file(name, Wanted::default(), target) }
 }
 
@@ -1380,11 +1379,12 @@ pub unsafe extern "system" fn OleLoadPictureFileEx(
         height,
         flags,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { from_file(name, wanted, target) }
 }
 
-/// Las de internet no: solo las de este equipo, por su ruta o su dirección `file:`.
+/// Not the ones from the Internet: only those on this machine, by their path or their `file:`
+/// address.
 pub unsafe extern "system" fn OleLoadPicturePath(
     path: *const u16,
     _caller: u64,
@@ -1399,7 +1399,7 @@ pub unsafe extern "system" fn OleLoadPicturePath(
     }
     let mut local = [0; 1024];
     let mut size = local.len() as u32;
-    // SAFETY: lo garantiza quien llama. Cabe lo que se dice.
+    // SAFETY: the caller guarantees it. What is stated fits.
     unsafe {
         let path = match PathCreateFromUrlW(path, local.as_mut_ptr(), &mut size, 0) {
             S_OK => local.as_ptr(),
@@ -1420,10 +1420,10 @@ pub unsafe extern "system" fn OleSavePictureFile(object: u64, name: *const u16) 
         return E_INVALIDARG;
     }
     let mut id = NAMED_ID;
-    // El de `IPicture` es el número de antes.
+    // That of `IPicture` is the previous number.
     id[0] -= 1;
     let (mut picture, mut stream) = (0, 0);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let done = method::<Query>(object, 0)(object, id.as_ptr().cast(), &mut picture);
         if done < 0 {
@@ -1447,7 +1447,7 @@ pub unsafe extern "system" fn OleSavePictureFile(object: u64, name: *const u16) 
     }
 }
 
-/// El mismo dibujo, como puntero.
+/// The same drawing, as a cursor.
 pub unsafe extern "system" fn OleIconToCursor(_program: u64, icon: u64) -> u64 {
     let made = with_icon(icon, |found, _| {
         let new = IconInfo {
@@ -1456,7 +1456,7 @@ pub unsafe extern "system" fn OleIconToCursor(_program: u64, icon: u64) -> u64 {
             mask: found.mask,
             color: found.color,
         };
-        // SAFETY: los mapas de bits se copian.
+        // SAFETY: the bitmaps are copied.
         Ok(unsafe { CreateIconIndirect(&new) })
     });
     made.unwrap_or(0)

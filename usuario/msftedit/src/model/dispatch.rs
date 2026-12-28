@@ -1,5 +1,5 @@
-//! `IDispatch`: llamar a las funciones por su nombre. Cada tipo de objeto tiene la lista de
-//! las suyas en `names.rs`, y de llamarlas se encarga `oleaut32`.
+//! `IDispatch`: calling functions by name. Each type of object has the list of its own in
+//! `names.rs`, and `oleaut32` takes care of calling them.
 
 use super::names;
 use super::*;
@@ -16,7 +16,7 @@ const DISP_E_EXCEPTION: i32 = 0x8002_0009_u32 as i32;
 const DISP_E_BADINDEX: i32 = 0x8002_000B_u32 as i32;
 const DISP_E_BADPARAMCOUNT: i32 = 0x8002_000E_u32 as i32;
 
-// El control funciona sin `oleaut32`: solo se carga si el programa usa estos objetos.
+// The control works without `oleaut32`: it is only loaded if the program uses these objects.
 lazy! { c"oleaut32.dll":
     fn SysAllocStringLen(text: *const u16, length: u32) -> u64;
     fn SysStringLen(text: u64) -> u32;
@@ -25,7 +25,7 @@ lazy! { c"oleaut32.dll":
     fn DispCallFunc(object: u64, place: usize, convention: u32, result: u16, count: u32, kinds: *const u16, values: *const *mut Value, target: *mut Value) -> i32;
 }
 
-/// Los tipos de `VARIANT` que se usan.
+/// The `VARIANT` types that are used.
 mod vt {
     pub const I2: u16 = 2;
     pub const I4: u16 = 3;
@@ -66,7 +66,7 @@ impl Value {
     }
 }
 
-/// Lo que hay en una `VARIANT` del programa.
+/// What is in a `VARIANT` of the program's.
 pub enum Read {
     Text(Vec<u16>),
     Number(i32),
@@ -99,16 +99,16 @@ pub unsafe fn read(value: &Value) -> Read {
     }
 }
 
-/// Un texto para el programa. Uno vacío es nulo.
+/// A text for the program. An empty one is null.
 pub fn text(units: &[u16]) -> u64 {
     if units.is_empty() {
         return 0;
     }
-    // SAFETY: las unidades son válidas durante la llamada.
+    // SAFETY: the units are valid during the call.
     unsafe { SysAllocStringLen(units.as_ptr(), units.len() as u32) }
 }
 
-/// Las letras de un texto del programa.
+/// The characters of a text of the program's.
 pub unsafe fn units(text: u64) -> Vec<u16> {
     if text == 0 {
         return Vec::new();
@@ -119,7 +119,7 @@ pub unsafe fn units(text: u64) -> Vec<u16> {
     }
 }
 
-// Los nombres.
+// The names.
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -129,7 +129,7 @@ pub enum Kind {
     Text,
     Object,
     Variant,
-    /// Donde se deja un número, además del resultado.
+    /// Where a number is left, besides the result.
     LongPlace,
     RealPlace,
 }
@@ -205,10 +205,10 @@ pub const fn call(
     }
 }
 
-/// Lo que se puede llamar en un tipo de objeto.
+/// What can be called on a type of object.
 pub trait Named {
     const MEMBERS: &'static [&'static [Member]];
-    /// Las que no tiene, pero de las que sabe el número.
+    /// Those it does not have, but whose number it knows.
     const OTHERS: &'static [Member] = &[];
 }
 
@@ -228,14 +228,14 @@ named! {
     StoriesNames: STORIES;
 }
 
-/// Un trozo da los números de todas las de la selección, aunque no las tenga.
+/// A range gives the numbers of all those of the selection, even if it does not have them.
 pub struct RangeNames;
 impl Named for RangeNames {
     const MEMBERS: &'static [&'static [Member]] = &[names::RANGE];
     const OTHERS: &'static [Member] = names::SELECTION;
 }
 
-/// `GetTypeInfoCount`: no hay una biblioteca con la que describirse.
+/// `GetTypeInfoCount`: there is no library to describe itself with.
 pub unsafe extern "system" fn count(_: u64, target: *mut u32) -> i32 {
     unsafe { *target = 0 };
     S_OK
@@ -264,7 +264,7 @@ pub unsafe extern "system" fn ids<N: Named>(
     const UNKNOWN: i32 = -1;
     let mut result = S_OK;
     for at in 0..count as usize {
-        // Lo que va detrás del primero son nombres de argumentos, que no se conocen.
+        // What comes after the first one are argument names, which are not known.
         let found = unsafe {
             let name = *wanted.add(at);
             let is_it = |member: &&Member| {
@@ -288,7 +288,7 @@ pub unsafe extern "system" fn ids<N: Named>(
 /// `DISPPARAMS`.
 #[repr(C)]
 pub struct Parameters {
-    /// Del último al primero.
+    /// From last to first.
     values: *mut Value,
     names: *const i32,
     count: u32,
@@ -309,7 +309,7 @@ pub unsafe extern "system" fn invoke<N: Named>(
 ) -> i32 {
     const VALUE: i32 = -3;
     const STANDARD_CALL: u32 = 4;
-    /// Dónde va el error en `EXCEPINFO`, y lo que ocupa.
+    /// Where the error goes in `EXCEPINFO`, and its size.
     const CODE: usize = 56;
     const EXCEPTION: usize = 64;
     unsafe {
@@ -334,7 +334,7 @@ pub unsafe extern "system" fn invoke<N: Named>(
         if given.count as usize != count {
             return DISP_E_BADPARAMCOUNT;
         }
-        // Cada argumento, con el tipo que pide la función.
+        // Each argument, with the type the function asks for.
         let mut values: Vec<Value> = Vec::with_capacity(count + 1);
         let mut kinds: Vec<u16> = Vec::with_capacity(count + 1);
         let mut error = S_OK;

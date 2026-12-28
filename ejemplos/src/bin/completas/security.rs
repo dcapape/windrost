@@ -1,4 +1,4 @@
-//! `advapi32`: listas de permisos, descriptores, sucesos y lo que falta del cifrado.
+//! `advapi32`: permission lists, descriptors, events and what is missing of the encryption.
 
 use crate::{done, hex, wide};
 use std::ptr::null;
@@ -134,7 +134,7 @@ const EVERYONE: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const SYSTEM: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
 const MEDIUM: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 16, 0, 0x20, 0, 0];
 
-/// Alineada, como piden estas funciones.
+/// Aligned, as these functions require.
 #[repr(C, align(8))]
 struct Block([u8; 104]);
 
@@ -173,7 +173,7 @@ unsafe fn lists() -> Block {
         println!("la segunda: {:?}", done(GetAce(list, 1, &mut rule)));
         println!("está en: {}", rule.offset_from(list));
         println!("la cuarta: {:?}", done(GetAce(list, 3, &mut rule)));
-        // Una copia de la primera, delante de todas.
+        // A copy of the first one, ahead of all of them.
         let first = block.0[8..28].to_vec();
         let list = block.0.as_mut_ptr();
         println!(

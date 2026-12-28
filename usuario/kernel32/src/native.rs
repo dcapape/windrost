@@ -1,4 +1,4 @@
-//! Lo que se usa de `ntdll.dll`.
+//! What is used from `ntdll.dll`.
 
 use comun::nt::{
     ClientId, CompletionPacket, Context, ExceptionRecord, IoStatus, NewProcess, ObjectAttributes,
@@ -356,7 +356,7 @@ unsafe extern "system" {
     pub fn NtConsoleControl(operation: u32, console: u64, a: u64, b: u64, c: u64, d: u64)
     -> Status;
 
-    // Los objetos de estas funciones solo los mira `ntdll`: aquí basta su dirección.
+    // Only `ntdll` looks at the objects of these functions: here their address is enough.
     pub fn RtlInitializeCriticalSection(section: u64) -> Status;
     pub fn RtlEnterCriticalSection(section: u64) -> Status;
     pub fn RtlTryEnterCriticalSection(section: u64) -> u32;
@@ -460,11 +460,11 @@ unsafe extern "system" {
 }
 
 pub fn peb() -> *mut Peb {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlGetCurrentPeb() }
 }
 
 pub fn parameters() -> *mut ProcessParameters {
-    // SAFETY: el núcleo rellena el bloque antes de arrancar el proceso.
+    // SAFETY: the kernel fills in the block before starting the process.
     unsafe { (*peb()).parameters }
 }

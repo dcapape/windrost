@@ -1,4 +1,4 @@
-//! Lectura de mapas de bits, JPEG y GIF, para `OleLoadPicture`.
+//! Reading of bitmaps, JPEG and GIF, for `OleLoadPicture`.
 
 use alloc::vec::Vec;
 use weezl::BitOrder;
@@ -7,23 +7,23 @@ use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
-/// El lado más largo que se admite.
+/// The longest side allowed.
 const LARGEST: usize = 0x7FFF;
 
 pub struct Image {
     pub width: usize,
     pub height: usize,
-    /// De arriba abajo, con la opacidad en el byte alto: o entera o nada.
+    /// From top to bottom, with the opacity in the high byte: either full or none.
     pub colors: Vec<u32>,
     pub palette: Option<Palette>,
 }
 
-/// Los que tienen sus colores en una lista.
+/// Those that have their colors in a list.
 pub struct Palette {
-    /// Los que hacen falta para nombrar uno: 1, 4 u 8.
+    /// Those needed to name one: 1, 4 or 8.
     pub bits: u16,
     pub colors: Vec<u32>,
-    /// Cuál es cada punto, de arriba abajo.
+    /// Which one each pixel is, from top to bottom.
     pub indexes: Vec<u8>,
 }
 
@@ -46,7 +46,7 @@ fn new(width: usize, height: usize) -> Option<Image> {
 }
 
 impl Image {
-    /// La pinta con los colores de una lista.
+    /// Paints it with the colors of a list.
     fn paint(&mut self, bits: usize, colors: Vec<u32>, indexes: Vec<u8>) {
         for (target, index) in self.colors.iter_mut().zip(&indexes) {
             *target = colors.get(*index as usize).copied().unwrap_or(0xFF00_0000);
@@ -59,7 +59,7 @@ impl Image {
     }
 }
 
-/// `None` si no es de ninguno de esos tipos o está mal.
+/// `None` if it is not one of those types or is malformed.
 pub fn decode(data: &[u8]) -> Option<Image> {
     match data {
         [b'B', b'M', ..] => read_bitmap(data),
@@ -89,7 +89,7 @@ fn read_jpeg(data: &[u8]) -> Option<Image> {
     Some(image)
 }
 
-// --- Mapas de bits ---
+// --- Bitmaps ---
 
 fn half(data: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_le_bytes(*data.get(at..)?.first_chunk()?) as usize)
@@ -168,7 +168,7 @@ fn read_bitmap(data: &[u8]) -> Option<Image> {
     let mut indexes = alloc::vec![0; if bits <= 8 { image.colors.len() } else { 0 }];
     for (index, row) in body.chunks(stride).take(high).enumerate() {
         let y = if height > 0 { high - 1 - index } else { index };
-        // La última puede venir cortada.
+        // The last one may come truncated.
         let byte = |at: usize| row.get(at).copied().unwrap_or(0) as u32;
         for x in 0..wide {
             let place = y * wide + x;
@@ -192,7 +192,7 @@ fn read_bitmap(data: &[u8]) -> Option<Image> {
     Some(image)
 }
 
-/// Deshace lo comprimido por repeticiones: el color de cada punto, de arriba abajo.
+/// Undoes run-length compression: the color of each pixel, from top to bottom.
 fn unpacked(data: &[u8], bits: usize, width: usize, height: usize) -> Vec<u8> {
     const END_OF_ROW: u8 = 0;
     const END: u8 = 1;
@@ -209,7 +209,7 @@ fn unpacked(data: &[u8], bits: usize, width: usize, height: usize) -> Vec<u8> {
                 }
                 *x += 1;
             };
-            // Con cuatro bits, cada byte lleva dos puntos.
+            // With four bits, each byte has two pixels.
             let pick = |byte: u8, at: usize| match (bits, at % 2) {
                 (8, _) => byte,
                 (_, 0) => byte >> 4,
@@ -242,7 +242,7 @@ fn unpacked(data: &[u8], bits: usize, width: usize, height: usize) -> Vec<u8> {
             }
         }
     };
-    // Lo que venga cortado se queda en lo que haya.
+    // What comes truncated is left with whatever there is.
     let _ = run();
     indexes
 }
@@ -266,7 +266,7 @@ impl<'a> Reader<'a> {
         half(self.take(2)?, 0)
     }
 
-    /// Una lista de colores, si los bits dicen que la hay.
+    /// A list of colors, if the bits say there is one.
     fn colors(&mut self, flags: u8) -> Option<&'a [[u8; 3]]> {
         if flags & 0x80 == 0 {
             return Some(&[]);
@@ -274,7 +274,7 @@ impl<'a> Reader<'a> {
         Some(self.take(3 << ((flags & 7) + 1))?.as_chunks().0)
     }
 
-    /// Lo que hay en unos trozos seguidos, hasta uno vacío.
+    /// What is in some consecutive chunks, up to an empty one.
     fn blocks(&mut self) -> Vec<u8> {
         let mut data = Vec::new();
         while let Some(size @ 1..) = self.byte() {
@@ -285,7 +285,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Solo el primer cuadro: estas imágenes no se mueven.
+/// Only the first frame: these images do not move.
 fn read_gif(data: &[u8]) -> Option<Image> {
     const EXTENSION: u8 = 0x21;
     const IMAGE: u8 = 0x2C;
@@ -318,12 +318,12 @@ fn read_gif(data: &[u8]) -> Option<Image> {
     let code_size = reader.byte().filter(|size| (1..=11).contains(size))?;
     let mut indexes = Vec::new();
     let mut decoder = weezl::decode::Decoder::new(BitOrder::Lsb, code_size);
-    // Lo que se haya podido leer vale, aunque acabe mal.
+    // What could be read is valid, even if it ends badly.
     let _ = decoder
         .into_vec(&mut indexes)
         .decode_all(&reader.blocks())
         .status;
-    // Entrelazada, primero viene una fila de cada ocho.
+    // If interlaced, one row out of every eight comes first.
     let passes: &[(usize, usize)] = match flags & 0x40 {
         0 => &[(0, 1)],
         _ => &[(0, 8), (4, 8), (2, 4), (1, 2)],
@@ -334,7 +334,7 @@ fn read_gif(data: &[u8]) -> Option<Image> {
         _ => 8,
     };
     let mut own = alloc::vec![0; image.colors.len()];
-    // Lo que se ve: ni lo transparente ni lo que queda fuera del cuadro.
+    // What is visible: neither the transparent part nor what falls outside the frame.
     let mut seen = alloc::vec![false; image.colors.len()];
     let order = passes
         .iter()

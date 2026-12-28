@@ -1,4 +1,4 @@
-//! `FoldStringW`: escribe un texto con caracteres más corrientes.
+//! `FoldStringW`: writes a text with more ordinary characters.
 
 use crate::text::wide;
 use crate::{error, fail};
@@ -6,17 +6,17 @@ use alloc::vec::Vec;
 use core::slice;
 use unicode_normalization::UnicodeNormalization;
 
-/// Caracteres de compatibilidad por los corrientes.
+/// Compatibility characters by the ordinary ones.
 const COMPATIBLE: u32 = 0x10;
-/// Letra y acento, juntos.
+/// Letter and accent, together.
 const JOINED: u32 = 0x20;
-/// Letra y acento, separados.
+/// Letter and accent, separate.
 const SPLIT: u32 = 0x40;
 const DIGITS: u32 = 0x80;
 const LIGATURES: u32 = 0x2000;
 const ALL: u32 = COMPATIBLE | JOINED | SPLIT | DIGITS | LIGATURES;
 
-/// El cero de cada escritura que tiene sus propias cifras. Las otras nueve van detrás.
+/// The zero of each script that has its own digits. The other nine come after it.
 const ZEROS: [u32; 29] = [
     0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66,
     0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90,
@@ -31,7 +31,7 @@ fn digit(c: char) -> char {
     {
         return (b'0' + (code - zero) as u8) as char;
     }
-    // Las que son otra forma de escribir una sola: de ancho completo, voladas o en círculo.
+    // Those that are another way of writing a single one: full-width, superscript or circled.
     let mut plain = [c].into_iter().nfkc();
     match (plain.next(), plain.next()) {
         (Some(plain), None) if plain.is_ascii_digit() => plain,
@@ -54,7 +54,7 @@ fn split_ligature(c: char, result: &mut Vec<char>) {
     result.extend(letters.chars());
 }
 
-/// Con tamaño cero, dice cuánto ocupará.
+/// With size zero, it says how much it will take.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FoldStringW(
     flags: u32,
@@ -74,7 +74,7 @@ pub unsafe extern "system" fn FoldStringW(
         return fail(error::INVALID_FLAGS);
     }
     let units = match length {
-        // Con su nulo.
+        // With its null.
         ..0 => unsafe { slice::from_raw_parts(source, wide(source).len() + 1) },
         _ => unsafe { slice::from_raw_parts(source, length as usize) },
     };
@@ -105,7 +105,7 @@ pub unsafe extern "system" fn FoldStringW(
         if result.len() > size as usize {
             return fail(error::INSUFFICIENT_BUFFER);
         }
-        // SAFETY: caben, y el sitio lo garantiza quien llama.
+        // SAFETY: they fit, and the caller guarantees the space.
         unsafe { target.copy_from(result.as_ptr(), result.len()) };
     }
     result.len() as i32

@@ -1,4 +1,4 @@
-//! Comparación y clasificación de textos, sin diferencias entre idiomas.
+//! Comparison and classification of texts, without differences between languages.
 
 use crate::dates::{DAYS, MONTHS};
 use crate::text::{CP_UTF8, copy_text, pointer, to_wide};
@@ -21,7 +21,7 @@ fn lower(c: u16) -> u16 {
     change(c, |c| c.to_lowercase())
 }
 
-/// Un carácter que al cambiar da varios se queda como está.
+/// A character that turns into several when changed stays as it is.
 fn change<I: Iterator<Item = char>>(c: u16, action: impl Fn(char) -> I) -> u16 {
     let Some(old) = char::from_u32(c as u32) else {
         return c;
@@ -33,7 +33,7 @@ fn change<I: Iterator<Item = char>>(c: u16, action: impl Fn(char) -> I) -> u16 {
     }
 }
 
-/// Texto con su longitud, que si es negativa llega hasta el nulo.
+/// Text with its length, which if negative reaches up to the null.
 pub unsafe fn text<'a>(text: *const u16, length: i32) -> &'a [u16] {
     if length < 0 {
         return unsafe { crate::text::wide(text) };
@@ -68,9 +68,9 @@ pub unsafe extern "system" fn CompareStringOrdinal(
     result(a.iter().map(key).cmp(b.iter().map(key)))
 }
 
-/// Lo primero que cuenta al ordenar una letra: ni las mayúsculas ni los acentos, y los
-/// signos delante de los números y de las letras. Los guiones y los apóstrofos, que no
-/// tienen, solo deciden cuando todo lo demás es igual: «co-op» va junto a «coop».
+/// The first thing that counts when sorting a letter: neither case nor accents, and symbols before
+/// numbers and letters. Hyphens and apostrophes, which do not have it, only decide when everything
+/// else is equal: "co-op" goes next to "coop".
 fn weight(c: u16) -> Option<char> {
     const SIGNS: &str = " !\"#$%&()*,./:;?@[\\]^_`{|}~+<=>";
     const FIRST_SIGN: u32 = 0x22;
@@ -97,14 +97,14 @@ fn weight(c: u16) -> Option<char> {
 
 const HYPHEN: u16 = b'-' as u16;
 const APOSTROPHE: u16 = b'\'' as u16;
-/// Las letras de `U+00E0` a `U+00FF` sin su acento. Las que no lo tienen siguen igual.
+/// The letters from `U+00E0` to `U+00FF` without their accent. Those that have none stay the same.
 const LATIN: [char; 32] = [
     'a', 'a', 'a', 'a', 'a', 'a', 'æ', 'c', 'e', 'e', 'e', 'e', 'i', 'i', 'i', 'i', 'ð', 'n', 'o',
     'o', 'o', 'o', 'o', '÷', 'ø', 'u', 'u', 'u', 'u', 'y', 'þ', 'y',
 ];
 
-/// Orden de diccionario aproximado: primero las letras; si empatan, los acentos; después,
-/// las minúsculas delante, y al final los guiones.
+/// Approximate dictionary order: first the letters; if tied, the accents; then, lowercase first,
+/// and finally the hyphens.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CompareStringW(
     _locale: u32,
@@ -140,7 +140,7 @@ pub unsafe extern "system" fn CompareStringEx(
     unsafe { CompareStringW(0, flags, a, a_length, b, b_length) }
 }
 
-/// Sin ninguno de los dos, son iguales; el que falta va delante.
+/// Without either of them, they are equal; the missing one goes first.
 pub unsafe fn compare(a: *const u16, b: *const u16, flags: u32) -> i32 {
     match (a.is_null(), b.is_null()) {
         (true, true) => 0,
@@ -170,12 +170,12 @@ pub unsafe extern "system" fn lstrcmpiA(a: *const u8, b: *const u8) -> i32 {
     }
 }
 
-/// Lo que da el orden de `CompareStringW` al comparar byte a byte. No lleva ceros, salvo
-/// el del final.
+/// What gives the order of `CompareStringW` when comparing byte by byte. It holds no zeros, except
+/// the final one.
 fn sort_key(text: &[u16], flags: u32) -> Vec<u8> {
     const IGNORE_ACCENTS: u32 = 2;
     const SEPARATOR: u8 = 1;
-    /// Una letra sin acento, o minúscula.
+    /// A letter without an accent, or a lowercase one.
     const PLAIN: u8 = 2;
     const CAPITAL: u8 = 3;
     let mut key = weights(text).collect::<String>().into_bytes();
@@ -192,7 +192,7 @@ fn sort_key(text: &[u16], flags: u32) -> Vec<u8> {
         key.extend(letters.map(|&c| if c == lower(c) { PLAIN } else { CAPITAL }));
     }
     key.push(SEPARATOR);
-    // Cuanto antes está un guion, más detrás va el texto.
+    // The earlier a hyphen is, the later the text goes.
     let mut place = u8::MAX;
     for &c in text {
         match c {
@@ -211,7 +211,7 @@ fn weights(text: &[u16]) -> impl Iterator<Item = char> {
 
 const SORT_KEY: u32 = 0x400;
 
-/// Copia el resultado si cabe. Con tamaño cero, solo lo mide.
+/// Copies the result if it fits. With size zero, it only measures it.
 pub unsafe fn deliver<T: Copy>(result: &[T], target: *mut T, size: i32) -> i32 {
     if size == 0 {
         return result.len() as i32;
@@ -239,7 +239,7 @@ pub unsafe extern "system" fn LCMapStringW(
     }
     let mut result = unsafe { text(source, length) }.to_vec();
     if flags & SORT_KEY != 0 {
-        // Son bytes, y el tamaño también va en bytes.
+        // They are bytes, and the size is also in bytes.
         return unsafe { deliver(&sort_key(&result, flags), target.cast(), size) };
     }
     if length < 0 {
@@ -255,7 +255,7 @@ pub unsafe extern "system" fn LCMapStringW(
     unsafe { deliver(&result, target, size) }
 }
 
-/// Texto de una función acabada en `A`. Hasta el nulo, este también cuenta.
+/// Text of a function ending in `A`. Up to the null, which also counts.
 pub unsafe fn narrow(source: *const u8, length: i32) -> Vec<u16> {
     let length = match length {
         ..0 => unsafe { crate::text::lstrlenA(source) as usize + 1 },
@@ -314,9 +314,9 @@ pub unsafe extern "system" fn LCMapStringEx(
     unsafe { LCMapStringW(0, flags, source, length, target, size) }
 }
 
-/// Junta o separa las letras de sus acentos y, si se pide, cambia los caracteres de
-/// compatibilidad por los corrientes. Con tamaño cero, dice cuánto ocupará; si no cabe, lo
-/// mismo en negativo.
+/// Joins letters with their accents or separates them and, if requested, changes the compatibility
+/// characters to the ordinary ones. With size zero, it says how much it will take; if it does not
+/// fit, the same as a negative number.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NormalizeString(
     form: i32,
@@ -334,11 +334,11 @@ pub unsafe extern "system" fn NormalizeString(
     for c in char::decode_utf16(units.iter().copied()) {
         let c = match c {
             Ok(c) => c,
-            // Para medir da igual que esté mal.
+            // For measuring it does not matter if it is malformed.
             Err(_) if size == 0 => char::REPLACEMENT_CHARACTER,
             Err(error) => {
-                // Dónde está lo que no es un carácter: si es media pareja, donde debería ir
-                // la otra media.
+                // Where the thing that is not a character is: if it is half a pair, where the other
+                // half should be.
                 let half = (0xD800..0xDC00).contains(&error.unpaired_surrogate());
                 let followed = at + 1 < units.len() || length < 0;
                 SetLastError(error::NO_UNICODE_TRANSLATION);
@@ -367,7 +367,7 @@ pub unsafe extern "system" fn NormalizeString(
     }
 }
 
-/// Tipos de `GetStringType` con la clase 1, los mismos de `ctype.h`.
+/// `GetStringType` types with class 1, the same as those of `ctype.h`.
 fn all_that_are(kinds: &[(bool, u16)]) -> u16 {
     let kinds = kinds.iter().filter(|kind| kind.0);
     kinds.fold(0, |all, kind| all | kind.1)
@@ -384,12 +384,13 @@ fn general_class(c: char) -> u16 {
         (c == ' ' || c == '\t', 0x40),
         (c.is_ascii_hexdigit(), 0x80),
         (c.is_alphabetic(), 0x100),
-        // Está definido.
+        // It is defined.
         (true, 0x200),
     ])
 }
 
-/// En qué dirección se escribe y con qué va. No distingue las que van hacia la izquierda.
+/// In which direction it is written and what it goes with. It does not distinguish those that go to
+/// the left.
 fn direction_class(c: char) -> u16 {
     match c {
         '0'..='9' | '²' | '³' | '¹' => 3,
@@ -405,7 +406,7 @@ fn direction_class(c: char) -> u16 {
     }
 }
 
-/// Otros datos de cada carácter. Fuera de los latinos es aproximado.
+/// Other data of each character. Outside the Latin ones it is approximate.
 fn extra_class(c: char) -> u16 {
     const ACCENTED: u16 = 0x3;
     const SYMBOL: u16 = 0x8;
@@ -484,7 +485,7 @@ pub unsafe extern "system" fn GetStringTypeExA(
     }
 }
 
-/// Las páginas de códigos de dos bytes, asiáticas, no se admiten.
+/// The double-byte code pages, Asian, are not supported.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsDBCSLeadByte(_byte: u8) -> Bool {
     FALSE
@@ -537,23 +538,23 @@ pub extern "system" fn IsValidLocale(locale: u32, _flags: u32) -> Bool {
     (locale == ENGLISH) as Bool
 }
 
-/// Los datos de un idioma, en su versión estadounidense.
+/// The data of a language, in its American version.
 fn locale_text(kind: u32) -> Option<&'static str> {
     let kind = kind & 0xFFFF;
-    // La semana empieza aquí en lunes.
+    // Here the week starts on Monday.
     let day = |at: u32| (at as usize + 1) % DAYS.len();
     Some(match kind {
         0x01 => "0409",
         0x02 => "English (United States)",
         0x03 => "ENU",
         0x04 => "English",
-        0x05 | 0x0A => "1", // el prefijo del teléfono
+        0x05 | 0x0A => "1", // the phone prefix
         0x06 | 0x08 => "United States",
         0x07 => "USA",
         0x09 => "0409",
         0x0B => "437",
         0x0C => ",",
-        0x0D => "1", // medidas no métricas
+        0x0D => "1", // non-metric measurements
         0x0E => ".",
         0x0F => ",",
         0x10 => "3;0",
@@ -565,15 +566,15 @@ fn locale_text(kind: u32) -> Option<&'static str> {
         0x16 => ".",
         0x17 => ",",
         0x18 => "3;0",
-        0x19 | 0x1A => "2", // decimales del dinero
-        0x1B | 0x1C => "0", // el símbolo va delante, y lo que se debe, entre paréntesis
+        0x19 | 0x1A => "2", // decimals of money
+        0x1B | 0x1C => "0", // the symbol goes first, and what is owed, in parentheses
         0x1D => "/",
         0x1E => ":",
         0x1F => "M/d/yyyy",
         0x20 => "dddd, MMMM d, yyyy",
-        0x21 | 0x23 => "0", // primero el mes, y 12 horas
+        0x21 | 0x23 => "0", // the month first, and 12 hours
         0x22 | 0x24 => "1",
-        0x25..=0x27 => "0", // sin ceros delante
+        0x25..=0x27 => "0", // no leading zeros
         0x28 => "AM",
         0x29 => "PM",
         0x2A..=0x30 => DAYS[day(kind - 0x2A)],
@@ -600,7 +601,7 @@ fn locale_text(kind: u32) -> Option<&'static str> {
         0x6D => "en",
         0x6E | 0x7B => "en-US",
         0x6F => "English",
-        0x70 | 0x71 => "0", // de izquierda a derecha, y de un país
+        0x70 | 0x71 => "0", // left to right, and of a country
         0x72 | 0x73 => "English (United States)",
         0x74 | 0x75 => "1",
         0x76 => "%",
@@ -616,10 +617,10 @@ fn locale_text(kind: u32) -> Option<&'static str> {
         0x1005 => "0",
         0x1006 => "MMMM yyyy",
         0x1007 | 0x1008 => "US Dollar",
-        0x1009 | 0x100A => "1", // calendario gregoriano y papel de carta
+        0x1009 | 0x100A => "1", // Gregorian calendar and letter paper
         0x100B => "0",
-        0x100C => "6", // la semana empieza en domingo
-        0x100D => "0", // la primera es la del 1 de enero
+        0x100C => "6", // the week starts on Sunday
+        0x100D => "0", // the first one is that of January 1
         0x100E | 0x100F => "",
         0x1010 => "1",
         0x1011 => "10000",
@@ -630,8 +631,8 @@ fn locale_text(kind: u32) -> Option<&'static str> {
     })
 }
 
-/// Un dato de un idioma, como texto o, si se pide así, como número de 32 bits, que
-/// ocupa el sitio de varios caracteres.
+/// A piece of data of a language, as text or, if so requested, as a 32-bit number, which takes the
+/// place of several characters.
 unsafe fn locale_data<T: Copy + Default>(
     kind: u32,
     convert: impl Fn(&str) -> Vec<T>,
@@ -689,14 +690,14 @@ pub unsafe extern "system" fn GetLocaleInfoA(
     unsafe { locale_data(kind, |text| text.into(), target, size) }
 }
 
-/// Solo está el idioma que hay, el del usuario (nulo) y el neutro.
+/// Only the existing language, the user's one (null) and the neutral one are here.
 pub unsafe fn known_locale(name: *const u16) -> bool {
     let name = String::from_utf16_lossy(unsafe { crate::text::wide(name) });
     let known = ["", "en-US", "!x-sys-default-locale"];
     known.iter().any(|known| known.eq_ignore_ascii_case(&name))
 }
 
-/// El número de un idioma, o cero si no se conoce.
+/// The number of a language, or zero if it is not known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LocaleNameToLCID(name: *const u16, _flags: u32) -> u32 {
     const ENGLISH: u32 = 0x409;
@@ -706,7 +707,7 @@ pub unsafe extern "system" fn LocaleNameToLCID(name: *const u16, _flags: u32) ->
     }
 }
 
-/// Y al revés: el nombre de un idioma, de los que hay.
+/// And the other way round: the name of a language, among the existing ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LCIDToLocaleName(
     number: u32,
@@ -714,7 +715,7 @@ pub unsafe extern "system" fn LCIDToLocaleName(
     size: i32,
     _flags: u32,
 ) -> i32 {
-    /// Inglés, y las formas de decir «el del usuario» y «el del sistema».
+    /// English, and the ways of saying "the user's one" and "the system's one".
     const KNOWN: [u32; 4] = [0x409, 0, 0x400, 0x800];
     if !KNOWN.contains(&number) {
         return fail(error::INVALID_PARAMETER);
@@ -722,7 +723,7 @@ pub unsafe extern "system" fn LCIDToLocaleName(
     unsafe { GetUserDefaultLocaleName(target, size) }
 }
 
-/// Con el idioma por su nombre.
+/// With the language given by name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLocaleInfoEx(
     locale: *const u16,
@@ -741,7 +742,7 @@ pub unsafe extern "system" fn GetUserDefaultLocaleName(target: *mut u16, size: i
     unsafe { GetLocaleInfoW(0, 0x5C, target, size) }
 }
 
-/// Lista de un solo idioma, acabada en un texto vacío. El tamaño entra y sale por
+/// List of a single language, ending in an empty text. The size comes in and goes out through
 /// `size`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUserPreferredUILanguages(

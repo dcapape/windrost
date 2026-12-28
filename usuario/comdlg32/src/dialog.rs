@@ -1,4 +1,4 @@
-//! Lo que comparten los cuadros: cómo se abren, dónde guardan su estado y sus textos.
+//! What the dialog boxes share: how they are opened, where they keep their state and their texts.
 
 use crate::native::*;
 use alloc::string::String;
@@ -7,10 +7,10 @@ use core::ptr::null;
 
 pub const OK: u64 = 1;
 pub const CANCEL: u64 = 2;
-/// El botón de ayuda, el mismo en todos.
+/// The help button, the same in all of them.
 pub const HELP: u64 = 0x40E;
 
-/// Sitio y tamaño de un control.
+/// Position and size of a control.
 pub const fn at(x: i32, y: i32, width: i32, height: i32) -> Rect {
     Rect {
         left: x,
@@ -22,12 +22,12 @@ pub const fn at(x: i32, y: i32, width: i32, height: i32) -> Rect {
 
 // Textos.
 
-/// Con su nulo.
+/// With its null.
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Sin nulo.
+/// Without a null.
 pub fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
@@ -36,7 +36,7 @@ pub fn ended(text: &[u16]) -> Vec<u16> {
     text.iter().copied().chain([0]).collect()
 }
 
-/// Lo que hay hasta el nulo.
+/// What there is up to the null.
 pub fn until_end(text: &[u16]) -> &[u16] {
     let end = text.iter().position(|&unit| unit == 0);
     &text[..end.unwrap_or(text.len())]
@@ -51,7 +51,7 @@ pub fn lower(text: &[u16]) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// Lee un texto del programa, que puede faltar. El de las funciones acabadas en `A` es UTF-8.
+/// Reads a text of the program, which may be missing. That of the functions ending in `A` is UTF-8.
 pub unsafe fn read(text: u64, narrow: bool) -> Vec<u16> {
     if text == 0 {
         return Vec::new();
@@ -68,7 +68,7 @@ pub unsafe fn read(text: u64, narrow: bool) -> Vec<u16> {
     }
 }
 
-/// En cuántas unidades se guarda un texto en la forma del programa, sin nulo.
+/// How many units a text takes in the program's form, without a null.
 pub fn length_in(text: &[u16], narrow: bool) -> usize {
     match narrow {
         true => String::from_utf16_lossy(text).len(),
@@ -76,7 +76,7 @@ pub fn length_in(text: &[u16], narrow: bool) -> usize {
     }
 }
 
-/// Escribe unidades en la forma del programa sin añadir nulo. Devuelve dónde acaba.
+/// Writes units in the program's form without adding a null. Returns where it ends.
 pub unsafe fn write(target: u64, text: &[u16], narrow: bool) -> u64 {
     unsafe {
         if narrow {
@@ -89,7 +89,7 @@ pub unsafe fn write(target: u64, text: &[u16], narrow: bool) -> u64 {
     }
 }
 
-/// Copia un texto con su nulo si cabe en `room` unidades, o lo que quepa de él.
+/// Copies a text with its null if it fits in `room` units, or as much of it as fits.
 pub unsafe fn give(target: u64, room: usize, text: &[u16], narrow: bool) {
     if target == 0 || room == 0 {
         return;
@@ -105,7 +105,7 @@ pub unsafe fn give(target: u64, room: usize, text: &[u16], narrow: bool) {
 }
 
 pub fn text_of(window: u64) -> Vec<u16> {
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe {
         let mut text = alloc::vec![0; GetWindowTextLengthW(window) as usize + 1];
         let count = GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32);
@@ -116,25 +116,25 @@ pub fn text_of(window: u64) -> Vec<u16> {
 
 pub fn set_text(window: u64, text: &[u16]) {
     let text = ended(text);
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { SetWindowTextW(window, text.as_ptr()) };
 }
 
 // Ventanas.
 
 pub fn send(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: los punteros que lleva son de quien llama, y se atiende antes de volver.
+    // SAFETY: the pointers it carries belong to the caller, and it is handled before returning.
     unsafe { SendMessageW(window, message, wparam, lparam) }
 }
 
 pub fn item(dialog: u64, id: u64) -> u64 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetDlgItem(dialog, id as i32) }
 }
 
 pub fn client(window: u64) -> Rect {
     let mut area = Rect::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetClientRect(window, &mut area) };
     area
 }
@@ -146,10 +146,10 @@ pub fn place(window: u64, area: &Rect) {
     unsafe { SetWindowPos(window, 0, area.left, area.top, width, height, KEEP) };
 }
 
-/// Dónde está un control en el diálogo.
+/// Where a control is in the dialog.
 pub fn place_of(dialog: u64, control: u64) -> Rect {
     let mut area = Rect::default();
-    // SAFETY: los punteros son válidos; un `RECT` son dos puntos.
+    // SAFETY: the pointers are valid; a `RECT` is two points.
     unsafe {
         GetWindowRect(control, &mut area);
         MapWindowPoints(0, dialog, (&raw mut area).cast(), 2);
@@ -158,7 +158,7 @@ pub fn place_of(dialog: u64, control: u64) -> Rect {
 }
 
 pub fn redraw(window: u64) {
-    // SAFETY: sin rectángulo, es la ventana entera.
+    // SAFETY: without a rectangle, it is the whole window.
     unsafe { InvalidateRect(window, null(), 0) };
 }
 
@@ -183,7 +183,7 @@ pub fn check(button: u64, checked: bool) {
     send(button, SET_CHECK, checked as u64, 0);
 }
 
-/// Añade un control al diálogo, con su letra.
+/// Adds a control to the dialog, with its font.
 pub fn add(dialog: u64, class: &str, text: &str, style: u32, area: Rect, id: u64) -> u64 {
     add_framed(dialog, class, text, (0, style), area, id)
 }
@@ -197,12 +197,12 @@ pub fn add_framed(
     id: u64,
 ) -> u64 {
     if is_foreign(dialog) {
-        // Los controles los pone la plantilla del programa, con los números de siempre.
+        // The controls are put by the program's template, with the usual numbers.
         const NONE: u64 = 0xFFFF;
         return if id == NONE { 0 } else { item(dialog, id) };
     }
     let (class, text) = (wide(class), wide(text));
-    // SAFETY: los textos son válidos durante la llamada.
+    // SAFETY: the texts are valid during the call.
     unsafe {
         let window = CreateWindowExW(
             ex_style,
@@ -251,10 +251,10 @@ pub fn edit(dialog: u64, area: Rect, id: u64, style: u32) -> u64 {
     add_framed(dialog, "Edit", "", style, area, id)
 }
 
-/// Pregunta o avisa. El título es el del diálogo.
+/// Asks or warns. The title is that of the dialog.
 pub fn ask(dialog: u64, text: &str, kind: u32) -> i32 {
     let (text, title) = (wide(text), ended(&text_of(dialog)));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe { MessageBoxW(dialog, text.as_ptr(), title.as_ptr(), kind) }
 }
 
@@ -262,41 +262,41 @@ pub const WARNING: u32 = 0x30;
 pub const YES_NO: u32 = 4;
 pub const YES: i32 = 6;
 
-// El estado.
+// The state.
 
 const STATE: &[u16; 7] = &[109, 105, 45, 111, 115, 49, 0];
 
-/// El estado de un diálogo. Igual que en los controles, no se puede conservar al llamar al
-/// programa, que puede mandar mensajes al mismo diálogo.
+/// The state of a dialog. As with the controls, it cannot be kept across calls to the program,
+/// which can send messages to the same dialog.
 pub fn state<'a, T>(dialog: u64) -> Option<&'a mut T> {
-    // SAFETY: lo pone `keep` con el tipo de ese diálogo, que es de un solo hilo.
+    // SAFETY: `keep` sets it with the type of that dialog, which belongs to a single thread.
     unsafe { (GetPropW(dialog, STATE.as_ptr()) as *mut T).as_mut() }
 }
 
 pub fn keep<T>(dialog: u64, state: *mut T) {
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe { SetPropW(dialog, STATE.as_ptr(), state as u64) };
 }
 
 pub fn forget(dialog: u64) {
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe {
         RemovePropW(dialog, STATE.as_ptr());
         RemovePropW(dialog, FOREIGN.as_ptr());
     }
 }
 
-/// Contesta a un mensaje que da algo más que sí o no.
+/// Answers a message that gives something more than yes or no.
 pub fn answer(dialog: u64, value: u64) -> u64 {
     const RESULT: i32 = 0;
-    // SAFETY: solo guarda un número.
+    // SAFETY: it only stores a number.
     unsafe { SetWindowLongPtrW(dialog, RESULT, value as i64) };
     1
 }
 
 pub const PLAIN: u32 = ws::POPUP | ws::CAPTION | ws::SYSTEM_MENU | ws::CLIP_CHILDREN;
 
-/// Plantilla de un diálogo sin nada dentro: los controles se ponen al abrirlo, en píxeles.
+/// Template of a dialog with nothing inside: the controls are put when opening it, in pixels.
 pub fn template(style: u32, ex_style: u32) -> Vec<u16> {
     const SET_FONT: u32 = 0x40;
     const POINTS: u16 = 9;
@@ -305,26 +305,26 @@ pub fn template(style: u32, ex_style: u32) -> Vec<u16> {
     for value in [style, ex_style] {
         data.extend([value as u16, (value >> 16) as u16]);
     }
-    // Cuántos controles, sitio, tamaño, menú, clase y título.
+    // How many controls, position, size, menu, class and title.
     data.extend([0; 8]);
     data.push(POINTS);
     data.extend(wide("Segoe UI"));
-    // Los números tienen que empezar en un múltiplo de cuatro, y así empieza el bloque.
+    // The numbers have to start at a multiple of four, and so does the block.
     data
 }
 
-/// De dónde sale un diálogo.
+/// Where a dialog comes from.
 pub enum Source {
-    /// De aquí.
+    /// From here.
     Own,
-    /// De los recursos del programa, por su nombre o su número.
+    /// From the program's resources, by name or number.
     Named(u64, Vec<u16>, u64),
-    /// Una plantilla que ya está en la memoria.
+    /// A template that is already in memory.
     Loaded(u64),
 }
 
 impl Source {
-    /// Lo que pide el programa con las dos señales de su estructura.
+    /// What the program requests with the two flags of its structure.
     pub unsafe fn read(
         flags: u32,
         (named, loaded): (u32, u32),
@@ -338,17 +338,17 @@ impl Source {
         if flags & named == 0 {
             return Self::Own;
         }
-        // Un número, o un texto.
+        // A number, or a text.
         match template >> 16 {
             0 => Self::Named(instance, Vec::new(), template),
             _ => Self::Named(instance, ended(&unsafe { read(template, narrow) }), 0),
         }
     }
 
-    /// Abre el diálogo: espera a que termine, o solo lo crea.
+    /// Opens the dialog: waits for it to finish, or only creates it.
     pub fn open(&self, owner: u64, style: u32, act: Procedure, given: u64, waits: bool) -> i64 {
         let module = crate::module();
-        // SAFETY: las plantillas viven hasta que termina, y las del programa son válidas.
+        // SAFETY: the templates live until it finishes, and those of the program are valid.
         unsafe {
             match self {
                 Self::Own => {
@@ -398,31 +398,31 @@ impl Source {
 
 const FOREIGN: &[u16; 7] = &[109, 105, 45, 111, 115, 50, 0];
 
-/// El diálogo tiene los controles de una plantilla del programa.
+/// The dialog has the controls of a template of the program.
 pub fn mark_foreign(dialog: u64) {
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe { SetPropW(dialog, FOREIGN.as_ptr(), 1) };
 }
 
 pub fn is_foreign(dialog: u64) -> bool {
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe { GetPropW(dialog, FOREIGN.as_ptr()) != 0 }
 }
 
-/// El título, si no lo pone el programa.
+/// The title, if the program does not set it.
 pub fn set_title(dialog: u64, title: &str) {
     if !is_foreign(dialog) {
         set_text(dialog, &units(title));
     }
 }
 
-/// Abre un diálogo y espera a que termine.
+/// Opens a dialog and waits for it to finish.
 pub fn run(owner: u64, style: u32, procedure: Procedure, parameter: u64) -> i64 {
     Source::Own.open(owner, style, procedure, parameter, true)
 }
 
-/// Da al diálogo el tamaño que haga falta para su contenido, en medio de su dueño. El de una
-/// plantilla del programa se queda como viene.
+/// Gives the dialog the size needed for its contents, in the middle of its owner. That of a
+/// template of the program stays as it comes.
 pub fn fit(dialog: u64, width: i32, height: i32) {
     if is_foreign(dialog) {
         return;
@@ -432,7 +432,7 @@ pub fn fit(dialog: u64, width: i32, height: i32) {
     const EX_STYLE: i32 = -20;
     const NEAREST: u32 = 2;
     let mut frame = at(0, 0, width, height);
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe {
         let style = GetWindowLongPtrW(dialog, STYLE) as u32;
         let ex_style = GetWindowLongPtrW(dialog, EX_STYLE) as u32;
@@ -464,10 +464,10 @@ pub fn fit(dialog: u64, width: i32, height: i32) {
     }
 }
 
-/// Manda a la ventana dueña el mensaje de que se ha pulsado la ayuda.
+/// Sends the owner window the message that help has been pressed.
 pub fn ask_help(owner: u64, asked: u64) {
     let name = wide("commdlg_help");
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
     if owner != 0 {
         send(owner, message, 0, asked);

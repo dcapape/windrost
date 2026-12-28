@@ -1,8 +1,8 @@
-//! El control: lo que guarda, y lo que cambia lo que guarda.
+//! The control: what it stores, and what changes what it stores.
 //!
-//! Los cambios no avisan a nadie: apuntan en `todo` lo que queda por hacer, y `settle` lo
-//! hace al acabar cada mensaje, cuando ya nadie tiene prestado el estado. Así el programa
-//! puede volver a llamar al control desde un aviso.
+//! Changes do not notify anyone: they record in `todo` what is left to do, and `settle` does it at
+//! the end of each message, when nobody has the state borrowed any more. That way the program can
+//! call the control again from a notification.
 
 use crate::base::*;
 use crate::document::*;
@@ -35,7 +35,7 @@ pub mod es {
     pub const SELECTION_BAR: u32 = 0x100_0000;
 }
 
-/// Avisos que el programa pide con `EM_SETEVENTMASK`.
+/// Notifications the program asks for with `EM_SETEVENTMASK`.
 pub mod event {
     pub const CHANGE: u32 = 0x1;
     pub const UPDATE: u32 = 0x2;
@@ -48,7 +48,7 @@ pub mod event {
     pub const LINK: u32 = 0x400_0000;
 }
 
-/// Avisos por `WM_COMMAND` y por `WM_NOTIFY`.
+/// Notifications through `WM_COMMAND` and through `WM_NOTIFY`.
 pub mod en {
     pub const SET_FOCUS: u32 = 0x100;
     pub const KILL_FOCUS: u32 = 0x200;
@@ -64,17 +64,17 @@ pub mod en {
     pub const LINK: i32 = 0x70B;
 }
 
-/// Lo que ocupa la franja de la izquierda desde la que se eligen líneas.
+/// The width of the strip on the left from which lines are selected.
 pub const BAR: i32 = 10;
 
-/// Lo que queda por hacer al acabar un mensaje.
+/// What is left to do at the end of a message.
 #[derive(Clone, Copy, Default)]
 pub struct Todo {
     pub selection: bool,
     pub text: bool,
-    /// Han cambiado las barras o el sitio del cursor.
+    /// The scroll bars or the position of the caret have changed.
     pub view: bool,
-    /// Hay que enseñar el cursor si se ve la selección, o en cualquier caso.
+    /// The caret has to be shown if the selection is visible, or in any case.
     pub show: bool,
     pub must_show: bool,
     pub size: bool,
@@ -85,26 +85,26 @@ pub struct Rich {
     pub window: u64,
     pub document: Document,
     pub faces: Faces,
-    /// El formato normal.
+    /// The default format.
     pub normal: Letter,
     pub normal_paragraph: Rc<Paragraph>,
     pub fonts: Fonts,
     pub layout: Layout,
-    /// Con qué ancho se ha colocado.
+    /// The width it was laid out with.
     room: Room,
-    /// Donde empezó la selección, y donde está el cursor.
+    /// Where the selection started, and where the caret is.
     pub anchor: usize,
     pub caret: usize,
-    /// El cursor va al final de una línea ajustada, y no al principio de la siguiente.
+    /// The caret goes at the end of a wrapped line, and not at the start of the next one.
     pub at_end: bool,
-    /// A qué distancia del borde sube y baja el cursor.
+    /// At what distance from the edge the caret moves up and down.
     pub goal: Option<i32>,
-    /// El formato de lo que se escriba, si se ha cambiado sin elegir nada.
+    /// The format of what is typed, if it has been changed with nothing selected.
     pub typing: Option<Letter>,
     pub history: History,
     pub scroll: Point,
     pub events: u32,
-    /// `None` es el del sistema.
+    /// `None` is that of the system.
     pub back: Option<u32>,
     pub limit: usize,
     pub options: u32,
@@ -118,11 +118,11 @@ pub struct Rich {
     pub is_quiet: bool,
     pub has_focus: bool,
     pub password: u16,
-    /// Lo que se separa el texto de cada borde.
+    /// How far the text is from each edge.
     pub insets: Rect,
-    /// Lo que mide la franja de la izquierda, si la tiene.
+    /// The width of the strip on the left, if it has one.
     pub bar_width: i32,
-    /// Las barras que puede tener.
+    /// The scroll bars it can have.
     pub bars: (bool, bool),
     pub font: u64,
     pub edit_style: u32,
@@ -130,14 +130,14 @@ pub struct Rich {
     pub typography: u32,
     pub printing: Option<Printing>,
     pub ole: u64,
-    /// El objeto de `ole.rs` que es parte de un control sin ventana, y su dueño.
+    /// The object of `ole.rs` that is part of a windowless control, and its owner.
     face: u64,
     pub owner: u64,
-    /// No avisa de los cambios.
+    /// Does not notify of changes.
     pub is_silent: bool,
-    /// Los de `bUnderlineColor`, desde el 1.
+    /// Those of `bUnderlineColor`, from 1.
     pub effect_colors: [u32; 16],
-    /// Lo que comparte con los objetos de `ITextDocument`.
+    /// What it shares with the `ITextDocument` objects.
     pub model: Rc<Model>,
     pub drag: crate::input::Drag,
     pub todo: Todo,
@@ -147,7 +147,7 @@ pub struct Rich {
 impl Drop for Rich {
     fn drop(&mut self) {
         self.model.close();
-        // SAFETY: la referencia es de aquí.
+        // SAFETY: the reference is ours.
         unsafe {
             crate::object::release(self.ole);
             if self.face != 0 {
@@ -157,10 +157,10 @@ impl Drop for Rich {
     }
 }
 
-/// Puntos por pulgada de la pantalla.
+/// Dots per inch of the screen.
 pub fn screen_dpi() -> i32 {
     const VERTICAL_DPI: i32 = 90;
-    // SAFETY: el contexto se devuelve aquí.
+    // SAFETY: the context is given back here.
     unsafe {
         let context = GetDC(0);
         let dpi = GetDeviceCaps(context, VERTICAL_DPI);
@@ -169,13 +169,13 @@ pub fn screen_dpi() -> i32 {
     }
 }
 
-/// Con saltos de párrafo de una sola letra. Si es de una línea, acaba en el primero.
+/// With paragraph breaks of a single character. If it is single-line, it ends at the first one.
 pub fn clean(text: &[u16], is_multiline: bool) -> Vec<u16> {
     let mut clean = Vec::with_capacity(text.len());
     let mut at = 0;
     while at < text.len() {
         let (unit, count) = match text[at..] {
-            // Un corte de línea que no es del texto.
+            // A line break that does not belong to the text.
             [END, END, FEED, ..] => {
                 at += 3;
                 continue;
@@ -208,7 +208,7 @@ impl Rich {
         let style = creation.style;
         let mut faces = Faces::new();
         let mut normal = Letter::new(faces.number(&face("Segoe UI")), NORMAL_SIZE);
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         normal.language = unsafe { GetUserDefaultLangID() } as u32;
         let is_multiline = style & es::MULTILINE != 0;
         let has_edge = style & ws::BORDER != 0 || creation.ex_style & CLIENT_EDGE != 0;
@@ -281,7 +281,7 @@ impl Rich {
         };
         rich.arrange();
         if !creation.title.is_null() && creation.title as u64 >> 16 != 0 {
-            // SAFETY: es el texto con el que se crea la ventana.
+            // SAFETY: it is the text with which the window is created.
             let title = unsafe { read_text(creation.title as u64, false) };
             rich.set_text(&title);
             rich.todo.text = false;
@@ -291,7 +291,7 @@ impl Rich {
 
     // Medidas.
 
-    /// Dónde va el texto dentro de la ventana.
+    /// Where the text goes inside the window.
     pub fn area(&self) -> Rect {
         let all = client(self.window);
         let insets = &self.insets;
@@ -311,7 +311,7 @@ impl Rich {
         }
     }
 
-    /// Dónde está en la ventana la esquina del texto.
+    /// Where in the window the corner of the text is.
     pub fn origin(&self) -> Point {
         let area = self.area();
         Point {
@@ -347,7 +347,7 @@ impl Rich {
         self.dirty(0, i32::MAX);
     }
 
-    /// Coloca todo si ha cambiado el ancho.
+    /// Lays everything out if the width has changed.
     pub fn fit(&mut self) -> bool {
         let is_new = self.wanted_room() != self.room;
         if is_new {
@@ -363,14 +363,14 @@ impl Rich {
         self.scroll_to(self.scroll.x, self.scroll.y);
     }
 
-    /// Pide que se vuelva a dibujar entre dos alturas del texto.
+    /// Asks for a redraw between two heights of the text.
     pub fn dirty(&mut self, top: i32, bottom: i32) {
         if self.is_quiet {
             return;
         }
         let all = client(self.window);
         let y = self.origin().y;
-        // Desde arriba del todo, o hasta el final, aunque esté desplazado.
+        // From the very top, or to the end, even if it is scrolled.
         let area = Rect::new(
             all.left,
             match top {
@@ -388,7 +388,7 @@ impl Rich {
         }
     }
 
-    /// Lo mismo, con las líneas entre dos sitios.
+    /// The same, with the lines between two positions.
     pub fn dirty_range(&mut self, from: usize, to: usize) {
         let (from, to) = (from.min(to), from.max(to));
         let first = &self.layout.lines[self.layout.line_of(from, true)];
@@ -396,7 +396,7 @@ impl Rich {
         self.dirty(first.top, last.top + last.height);
     }
 
-    // Selección.
+    // Selection.
 
     pub fn range(&self) -> (usize, usize) {
         (self.anchor.min(self.caret), self.anchor.max(self.caret))
@@ -406,7 +406,7 @@ impl Rich {
         self.anchor == self.caret
     }
 
-    /// Elige, y olvida lo que se estuviera haciendo.
+    /// Selects, and forgets whatever was being done.
     pub fn select(&mut self, anchor: usize, caret: usize) {
         self.select_at(anchor, caret, false);
     }
@@ -446,13 +446,13 @@ impl Rich {
 
     // Cambios.
 
-    /// El formato con el que se escribe donde está el cursor.
+    /// The format used to write where the caret is.
     pub fn typing_letter(&self) -> Letter {
         let (from, to) = self.range();
         self.typing.unwrap_or_else(|| self.letter_between(from, to))
     }
 
-    /// El formato con el que sigue lo que se escriba entre dos sitios.
+    /// The format with which what is written between two positions continues.
     pub fn letter_between(&self, from: usize, to: usize) -> Letter {
         let document = &self.document;
         let from = from.min(document.length());
@@ -471,11 +471,11 @@ impl Rich {
         letter
     }
 
-    /// Un trozo para poner entre dos sitios, con las letras de una sola forma.
+    /// A piece to put between two positions, with characters of a single format.
     pub fn plain_piece(&self, from: usize, to: usize, text: Vec<u16>, letter: Letter) -> Piece {
         let document = &self.document;
         let (first, last) = (document.paragraph_of(from), document.paragraph_of(to));
-        // Si se quita un párrafo entero queda el formato del siguiente.
+        // If a whole paragraph is removed, the format of the next one remains.
         let is_whole = text.is_empty() && from == document.paragraph_start(first);
         let kept = document.paragraph(if is_whole { last } else { first });
         let breaks = text.iter().filter(|&&unit| unit == END).count();
@@ -486,7 +486,8 @@ impl Rich {
         }
     }
 
-    /// Hace unos cambios y los apunta para deshacerlos. Cada uno cuenta con los de antes.
+    /// Makes some changes and records them so they can be undone. Each one builds on the previous
+    /// ones.
     pub fn edit(&mut self, kind: Kind, changes: Vec<Change>, after: Selection, keep: bool) {
         let before = (self.anchor, self.caret);
         let mut undo = Vec::with_capacity(changes.len());
@@ -518,7 +519,7 @@ impl Rich {
         self.laid_out();
     }
 
-    /// Hace un cambio y vuelve a colocar lo que toca. Devuelve el contrario.
+    /// Makes a change and lays out again what is affected. Returns the opposite.
     fn apply(&mut self, change: Change) -> Change {
         let document = &self.document;
         let (first, old, new, moved) = match &change {
@@ -543,7 +544,7 @@ impl Rich {
         if self.finds_links {
             links::mark(&mut self.document, first, new);
         }
-        // Los números de detrás dependen de los de delante.
+        // The numbers that come after depend on those before.
         let is_counted = |&index: &usize| self.document.paragraph(index).numbering > number::BULLET;
         let rest = first + new..self.document.paragraph_count();
         let more = rest.take_while(is_counted).count();
@@ -554,7 +555,7 @@ impl Rich {
         undo
     }
 
-    /// Cambia lo elegido por un texto sin formato.
+    /// Replaces the selection with an unformatted text.
     pub fn replace(&mut self, kind: Kind, text: Vec<u16>, keep: bool) {
         let (from, to) = self.range();
         self.replace_range(kind, from, to, text, keep);
@@ -568,7 +569,7 @@ impl Rich {
         text: Vec<u16>,
         keep: bool,
     ) {
-        // El último final de párrafo no se puede quitar.
+        // The last paragraph end cannot be removed.
         let to = to.min(self.document.length());
         let from = from.min(to);
         if from == to && text.is_empty() {
@@ -586,19 +587,19 @@ impl Rich {
         let is_chosen = !self.is_empty();
         self.edit(kind, alloc::vec![change], (after, after), keep);
         if is_deleting && is_chosen {
-            // Lo que se escriba ahora sigue como lo que había.
+            // What is typed now continues like what was there.
             self.typing = Some(letter);
         }
         self.todo.show = true;
     }
 
-    /// Cambia lo elegido por un trozo con su formato.
+    /// Replaces the selection with a piece with its formatting.
     pub fn replace_piece(&mut self, kind: Kind, piece: Piece, keep: bool) {
         let (from, to) = self.range();
         let to = to.min(self.document.length());
         let from = from.min(to);
         let mut piece = piece;
-        // La cola sigue en su párrafo.
+        // The tail stays in its paragraph.
         let last = self.document.paragraph(self.document.paragraph_of(to));
         *piece.paragraphs.last_mut().unwrap() = last.clone();
         let after = from + piece.text.len();
@@ -611,7 +612,7 @@ impl Rich {
         self.todo.show = true;
     }
 
-    /// Cambia todo por otro texto, sin vuelta atrás.
+    /// Replaces everything with another text, with no way back.
     pub fn load(&mut self, document: Document) {
         let lengths = (self.document.length(), document.length());
         self.model.moved((0, lengths.0, lengths.1));
@@ -662,7 +663,7 @@ impl Rich {
         if self.finds_links {
             links::mark_all(&mut self.document);
         }
-        // Las líneas de antes ya no valen: se coloca todo antes de mover nada.
+        // The previous lines are no longer valid: everything is laid out before moving anything.
         self.arrange();
         self.typing = None;
         self.at_end = false;
@@ -675,7 +676,7 @@ impl Rich {
 
     // Formato.
 
-    /// Cambia las letras entre dos sitios.
+    /// Changes the characters between two positions.
     pub fn format_letters(&mut self, from: usize, to: usize, change: impl Fn(&mut Letter)) {
         if from >= to {
             return;
@@ -698,9 +699,9 @@ impl Rich {
         self.paragraphs_between(from, to)
     }
 
-    /// Los párrafos que toca un trozo: el primero, y detrás del último.
+    /// The paragraphs a piece touches: the first one, and the one past the last.
     pub fn paragraphs_between(&self, from: usize, to: usize) -> (usize, usize) {
-        // El que empieza justo donde acaba lo elegido no cuenta.
+        // The one that starts right where the selection ends does not count.
         let last = if to > from { to - 1 } else { to };
         (
             self.document.paragraph_of(from),
@@ -734,12 +735,12 @@ impl Rich {
 
     // Sitios.
 
-    /// Dónde empieza cada letra de una línea.
+    /// Where each character of a line starts.
     pub fn places(&mut self, line: usize) -> Vec<i32> {
         self.measuring(|layout, measure| measure.places(&layout.lines[line]))
     }
 
-    /// La distancia de un sitio al borde del texto.
+    /// The distance from a position to the edge of the text.
     pub fn x_of(&mut self, at: usize, at_end: bool) -> i32 {
         let line = self.layout.line_of(at, at_end);
         let start = self.layout.lines[line].start;
@@ -747,7 +748,7 @@ impl Rich {
         places[(at - start).min(places.len() - 1)]
     }
 
-    /// El sitio de una línea más cercano a una distancia, y si es su final ajustado.
+    /// The position on a line closest to a distance, and whether it is its wrapped end.
     pub fn at_x(&mut self, index: usize, x: i32) -> (usize, bool) {
         let places = self.places(index);
         let line = &self.layout.lines[index];
@@ -766,14 +767,14 @@ impl Rich {
         (best.0, is_cut && best.0 == end)
     }
 
-    /// El sitio que hay en un punto de la ventana.
+    /// The position at a point of the window.
     pub fn at_point(&mut self, x: i32, y: i32) -> (usize, bool) {
         let origin = self.origin();
         let line = self.layout.line_at(y - origin.y);
         self.at_x(line, x - origin.x)
     }
 
-    /// El cursor: dónde está en el texto y lo que mide.
+    /// The caret: where it is in the text and its size.
     pub fn caret_box(&mut self) -> Rect {
         let x = self.x_of(self.caret, self.at_end);
         let letter = self.typing_letter();
@@ -809,13 +810,13 @@ impl Rich {
         }
     }
 
-    /// Desplaza lo justo para que se vea el cursor.
+    /// Scrolls just enough for the caret to be visible.
     pub fn show_caret(&mut self) {
         let caret = self.caret_box();
         self.show_box(self.caret, self.at_end, caret.left, caret.right);
     }
 
-    /// Lo mismo, con otro sitio del texto.
+    /// The same, with another position in the text.
     pub fn show_place(&mut self, at: usize) {
         let left = self.x_of(at, false);
         self.show_box(at, false, left, left + 1);
@@ -860,7 +861,7 @@ impl Rich {
         }
     }
 
-    /// Cambia el formato normal, también en las letras que lo tienen.
+    /// Changes the default format, also in the characters that have it.
     pub fn renew_letters(&mut self, new: Letter) {
         let old = core::mem::replace(&mut self.normal, new);
         let end = self.document.text().len();
@@ -871,7 +872,7 @@ impl Rich {
         });
     }
 
-    /// Cambia los párrafos que tienen el formato normal de antes por el de ahora.
+    /// Changes the paragraphs that have the previous default format to the current one.
     pub fn renew_paragraphs(&mut self, old: &Rc<Paragraph>) {
         let new = (0..self.document.paragraph_count()).map(|index| {
             let format = self.document.paragraph(index);
@@ -884,8 +885,8 @@ impl Rich {
         self.document.set_paragraphs(0, new);
     }
 
-    /// El objeto de `ole.rs`, por la cara de una interfaz: uno propio de cada vez o, sin
-    /// ventana, el que es parte del control. No cuenta una referencia nueva.
+    /// The object of `ole.rs`, by the face of an interface: a separate one each time or, without a
+    /// window, the one that is part of the control. It does not count a new reference.
     pub fn face(&mut self, id: u128) -> u64 {
         if self.face == 0 {
             self.face = ole::create_in(self.model.clone(), self.owner);
@@ -909,7 +910,7 @@ impl Rich {
 
 pub fn rich<'a>(window: u64) -> Option<&'a mut Rich> {
     match host(window) {
-        // SAFETY: es de un solo hilo, como una ventana, y no se libera mientras se usa.
+        // SAFETY: it belongs to a single thread, like a window, and is not freed while in use.
         Some(host) => unsafe { (*host.control.get()).as_mut() },
         None if window == 0 => None,
         None => state::<Rich>(window),
@@ -925,7 +926,7 @@ struct SelectionChange {
     gap: u16,
 }
 
-/// `ENPROTECTED` y `ENLINK`.
+/// `ENPROTECTED` and `ENLINK`.
 #[repr(C, packed(4))]
 pub struct About {
     header: Header,
@@ -951,12 +952,12 @@ pub fn notify_about(
     notify_with(window, code, &mut about) != 0
 }
 
-/// Pregunta si se puede cambiar lo elegido, que puede estar protegido.
+/// Asks whether the selection can be changed, as it may be protected.
 pub fn may_change(window: u64, message: (u32, u64, u64)) -> bool {
     rich(window).is_some_and(|rich| may_change_range(window, rich.range(), message))
 }
 
-/// Lo mismo, con el texto que hay entre dos sitios.
+/// The same, with the text between two positions.
 pub fn may_change_range(window: u64, range: (usize, usize), message: (u32, u64, u64)) -> bool {
     let Some(rich) = rich(window) else {
         return false;
@@ -971,7 +972,7 @@ pub fn may_change_range(window: u64, range: (usize, usize), message: (u32, u64, 
     !notify_about(window, en::PROTECTED, message, range)
 }
 
-/// `GT_…`: qué clase de cosa hay elegida.
+/// `GT_…`: what kind of thing is selected.
 pub fn selection_type(rich: &Rich) -> u16 {
     const TEXT: u16 = 1;
     const SEVERAL: u16 = 4;
@@ -982,7 +983,7 @@ pub fn selection_type(rich: &Rich) -> u16 {
     }
 }
 
-/// Pide el tamaño que ocupa el texto: `REQRESIZE`.
+/// Asks for the size the text takes up: `REQRESIZE`.
 pub fn request_size(window: u64) {
     #[repr(C, packed(4))]
     struct Asked {
@@ -998,12 +999,12 @@ pub fn request_size(window: u64) {
     notify_with(window, en::RESIZE, &mut asked);
 }
 
-/// Hace lo que ha dejado pendiente un mensaje.
+/// Does what a message has left pending.
 pub fn settle(window: u64) {
     let Some(rich) = rich(window) else { return };
     let todo = rich.todo;
     if rich.is_quiet {
-        // Lo que se ve espera a que se pueda volver a dibujar.
+        // What is visible waits until drawing is possible again.
         rich.todo = Todo {
             view: todo.view,
             show: todo.show,

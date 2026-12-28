@@ -1,5 +1,4 @@
-//! Las últimas funciones que se han completado. Lo que se espera sale de la documentación de
-//! Microsoft.
+//! The latest functions to be completed. What is expected comes from Microsoft's documentation.
 
 use crate::own::check;
 use crate::{done, read, wide};
@@ -72,7 +71,7 @@ fn flag(value: bool) -> Variant {
     [11, if value { 0xFFFF } else { 0 }, 0]
 }
 
-/// El tipo y el valor, para compararlos.
+/// The type and the value, to compare them.
 unsafe fn shown(value: &Variant) -> (u16, String) {
     let bits = value[1];
     let text = match value[0] as u16 {
@@ -367,7 +366,7 @@ unsafe fn system() {
         check("de otro tamaño", done(status), Err(13));
         let _ = std::fs::remove_file(path);
 
-        // Estas se buscan como las pediría un programa: por el conjunto en el que están.
+        // These are looked up as a program would ask for them: by the set they are in.
         let library = LoadLibraryA(c"api-ms-win-core-memory-l1-1-4.dll".as_ptr().cast());
         let address = GetProcAddress(library, c"QueryVirtualMemoryInformation".as_ptr().cast());
         check("zona de memoria", address != 0, true);
@@ -424,7 +423,7 @@ unsafe extern "C" {
 
 unsafe fn others() {
     unsafe {
-        // En Windows no está en `combase.dll`, y el programa no arrancaría allí.
+        // On Windows it is not in `combase.dll`, and the program would not start there.
         type Parse = extern "system" fn(u64, *mut u32, *mut *mut u64) -> i32;
         let library = LoadLibraryA(c"api-ms-win-ro-typeresolution-l1-1-0.dll".as_ptr().cast());
         let parse = GetProcAddress(library, c"RoParseTypeName".as_ptr().cast());
@@ -467,7 +466,7 @@ unsafe fn others() {
     }
 }
 
-/// Las cuentas de Direct2D, que se piden por su número. Lo demás lo prueba `direct2d.exe`.
+/// The Direct2D calculations, which are requested by number. The rest is tested by `direct2d.exe`.
 unsafe fn numbered() {
     type Matrix = [f32; 6];
     type Factory = extern "system" fn(u32, *const [u64; 2], u64, *mut u64) -> i32;

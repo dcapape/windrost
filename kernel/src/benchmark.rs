@@ -1,5 +1,5 @@
-//! Medidas de rendimiento, para `cargo xtask measure`. Cada una sale en una línea del
-//! puerto serie: `medida: nombre: valor unidad`.
+//! Performance measurements, for `cargo xtask measure`. Each one comes out on a line of the serial
+//! port: `medida: nombre: valor unidad`.
 
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::println;
@@ -14,7 +14,7 @@ use core::hint::black_box;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const FILE_SIZE: u64 = 64 << 20;
-/// Lo que mueve de una vez `NtReadFile`.
+/// What `NtReadFile` moves at once.
 const CHUNK: usize = 64 << 10;
 const MIB: u64 = 1 << 20;
 const SPIN: u64 = 20_000_000;
@@ -25,7 +25,8 @@ pub fn run() {
     scheduler::on_first_processor(switches);
     let rate = scheduler::on_first_processor(free_rate);
     disk(rate);
-    // Lo mismo sin DMA, en la misma máquina y a la misma hora: es como mejor se comparan.
+    // The same without DMA, on the same machine and at the same time: that is the best way to
+    // compare them.
     fs::remount_without_dma().expect("no hay nada abierto");
     WITHOUT_DMA.store(true, Ordering::Relaxed);
     disk(rate);
@@ -42,7 +43,7 @@ fn report(name: &str, value: u64, unit: &str) {
     println!("medida: {name}{mode}: {value} {unit}");
 }
 
-/// Unidades de 100 ns que tarda algo.
+/// Units of 100 ns something takes.
 fn timed(action: impl FnOnce()) -> u64 {
     let start = time::uptime();
     action();
@@ -65,7 +66,7 @@ fn open(name: &str, disposition: u32) -> OpenFile {
     fs::open(&path, &options).expect("se puede abrir").0
 }
 
-/// Cuenta mientras nadie más quiera la CPU: es lo que le sobra al sistema.
+/// Counts while nobody else wants the CPU: it is what the system has to spare.
 struct Background {
     count: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
@@ -94,7 +95,7 @@ impl Drop for Background {
     }
 }
 
-/// Cuánto cuenta por segundo un hilo de fondo con la CPU para él solo.
+/// How much a background thread counts per second with the CPU to itself.
 fn free_rate() -> u64 {
     let background = Background::start();
     scheduler::sleep_ms(20);
@@ -103,8 +104,8 @@ fn free_rate() -> u64 {
     per_second(background.count.load(Ordering::Relaxed) - before, elapsed)
 }
 
-/// Hace algo con el disco y dice a qué velocidad y cuánta CPU ha dejado libre. Con varias,
-/// cuánta de la única en la que corre.
+/// Does something with the disk and says at what speed and how much CPU it has left free. With
+/// several, how much of the only one it runs on.
 fn with_background(name: &str, amount: u64, rate: u64, action: impl FnOnce()) {
     let (elapsed, counted) = scheduler::on_first_processor(|| {
         let background = Background::start();
@@ -139,7 +140,7 @@ fn sequential(rate: u64) {
             opened.read(offset, &mut buffer).expect("se lee");
         }
     });
-    // Repartidas por todo el archivo, sin repetir ninguna.
+    // Spread over the whole file, without repeating any.
     const READS: u64 = 4000;
     let mut small = vec![0; 4096];
     let elapsed = timed(|| {
@@ -193,7 +194,7 @@ fn spin(rounds: u64) {
     }
 }
 
-/// Lo mismo con un hilo y con ocho a la vez: con varias CPU debería cundir más.
+/// The same with one thread and with eight at once: with several CPUs it should get more done.
 fn calculation() {
     for (name, threads) in [("cálculo, 1 hilo", 1), ("cálculo, 8 hilos", 8)] {
         let elapsed = timed(|| {
@@ -217,7 +218,7 @@ fn switches() {
     report("cambio de hilo", elapsed * 100 / (2 * ROUNDS), "ns");
 }
 
-/// Abrir un programa: leerlo del disco, cargarlo y que escriba en la consola.
+/// Opening a program: reading it from disk, loading it and having it write to the console.
 fn programs() {
     const TIMES: u64 = 20;
     let elapsed = timed(|| {

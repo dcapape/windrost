@@ -1,5 +1,5 @@
-//! Paletas y ajustes de color. La pantalla es de 32 bits por píxel, así que ninguna paleta
-//! cambia lo que se ve: solo guardan los colores que les dan.
+//! Palettes and color adjustments. The screen has 32 bits per pixel, so no palette changes what is
+//! seen: they only store the colors they are given.
 
 use crate::objects::{Object, table};
 use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail, swap};
@@ -7,14 +7,14 @@ use alloc::vec::Vec;
 
 const INVALID_COLOR: u32 = u32::MAX;
 
-/// Los veinte de `DEFAULT_PALETTE`, como `PALETTEENTRY` (rojo en el byte de abajo).
+/// The twenty of `DEFAULT_PALETTE`, as `PALETTEENTRY` (red in the low byte).
 pub const STOCK: [u32; 20] = [
     0x00_0000, 0x00_0080, 0x00_8000, 0x00_8080, 0x80_0000, 0x80_0080, 0x80_8000, 0xC0_C0C0,
     0xC0_DCC0, 0xF0_CAA6, 0xF0_FBFF, 0xA4_A0A0, 0x80_8080, 0x00_00FF, 0x00_FF00, 0x00_FFFF,
     0xFF_0000, 0xFF_00FF, 0xFF_FF00, 0xFF_FFFF,
 ];
 
-/// `LOGPALETTE`: versión, cuántos y los colores.
+/// `LOGPALETTE`: version, how many and the colors.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreatePalette(palette: *const u16) -> u64 {
     const VERSION: u16 = 0x300;
@@ -22,7 +22,7 @@ pub unsafe extern "system" fn CreatePalette(palette: *const u16) -> u64 {
     if palette.is_null() {
         return fail(INVALID_PARAMETER) as u64;
     }
-    // SAFETY: quien llama garantiza que están todos.
+    // SAFETY: the caller guarantees that they are all there.
     unsafe {
         let count = palette.add(1).read_unaligned();
         if palette.read_unaligned() != VERSION || count == 0 || count > MOST {
@@ -34,7 +34,7 @@ pub unsafe extern "system" fn CreatePalette(palette: *const u16) -> u64 {
     }
 }
 
-/// Un cubo de seis niveles de cada color, y grises.
+/// A cube of six levels of each color, and grays.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateHalftonePalette(_: u64) -> u64 {
     let mut entries = STOCK[..10].to_vec();
@@ -47,7 +47,7 @@ pub extern "system" fn CreateHalftonePalette(_: u64) -> u64 {
     table().add(Object::Palette(entries))
 }
 
-/// Hace algo con los colores de una paleta, o da cero si no lo es.
+/// Does something with the colors of a palette, or gives zero if it is not one.
 fn with(palette: u64, action: impl FnOnce(&mut Vec<u32>) -> u32) -> u32 {
     match table().get_mut(palette) {
         Some(Object::Palette(entries)) => action(entries),
@@ -99,7 +99,7 @@ pub unsafe extern "system" fn SetPaletteEntries(
     })
 }
 
-/// Cambiarlos al momento solo se nota en una pantalla con paleta.
+/// Changing them on the spot is only noticeable on a screen with a palette.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AnimatePalette(
     palette: u64,
@@ -130,7 +130,7 @@ pub extern "system" fn GetNearestPaletteIndex(palette: u64, color: u32) -> u32 {
             return INVALID_COLOR;
         }
     };
-    // Con `PALETTEINDEX`, ya lo dice el propio color.
+    // With `PALETTEINDEX`, the color itself already says so.
     if color >> 24 == 1 {
         return (color & 0xFFFF).min(entries.len() as u32 - 1);
     }
@@ -161,7 +161,7 @@ pub extern "system" fn SelectPalette(context: u64, palette: u64, _background: Bo
     }
 }
 
-/// No hay paletas del sistema: con 32 bits por píxel no hacen falta.
+/// There are no system palettes: with 32 bits per pixel they are not needed.
 #[unsafe(no_mangle)]
 pub extern "system" fn RealizePalette(_: u64) -> u32 {
     0
@@ -172,7 +172,7 @@ pub extern "system" fn GetSystemPaletteEntries(_: u64, _: u32, _: u32, _: u64) -
     0
 }
 
-/// `SYSPAL_ERROR`: la pantalla no tiene paleta.
+/// `SYSPAL_ERROR`: the screen has no palette.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemPaletteUse(_: u64) -> u32 {
     0
@@ -191,7 +191,7 @@ pub extern "system" fn UpdateColors(context: u64) -> Bool {
     }
 }
 
-/// El color que se vería al pedir ese.
+/// The color that would be seen when asking for that one.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetNearestColor(context: u64, color: u32) -> u32 {
     let mut table = table();
@@ -215,7 +215,7 @@ pub extern "system" fn GetNearestColor(context: u64, color: u32) -> u32 {
     }
 }
 
-/// Un `COLORREF` como píxel. Los que dicen un número de la paleta se buscan en la de siempre.
+/// A `COLORREF` as a pixel. Those that give a palette number are looked up in the usual one.
 pub fn pixel(color: u32) -> u32 {
     match color >> 24 {
         1 => swap(STOCK.get((color & 0xFFFF) as usize).copied().unwrap_or(0)),
@@ -223,10 +223,10 @@ pub fn pixel(color: u32) -> u32 {
     }
 }
 
-// Ajustes de color.
+// Color adjustments.
 
-/// `COLORADJUSTMENT` sin cambiar nada: tamaño, opciones, luz, gammas, negro, blanco,
-/// contraste, brillo, color y tinte.
+/// `COLORADJUSTMENT` without changing anything: size, options, light, gammas, black, white,
+/// contrast, brightness, color and tint.
 pub const ADJUSTMENT: [u16; 12] = [24, 0, 0, 10000, 10000, 10000, 0, 10000, 0, 0, 0, 0];
 
 #[unsafe(no_mangle)]
@@ -234,7 +234,7 @@ pub unsafe extern "system" fn SetColorAdjustment(context: u64, source: *const [u
     if source.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let wanted = unsafe { source.read_unaligned() };
     match table().context(context) {
         Some(context) if wanted[0] == ADJUSTMENT[0] => {
@@ -250,7 +250,7 @@ pub unsafe extern "system" fn SetColorAdjustment(context: u64, source: *const [u
 pub unsafe extern "system" fn GetColorAdjustment(context: u64, target: *mut [u16; 12]) -> Bool {
     match table().context(context) {
         Some(context) if !target.is_null() => {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { target.write_unaligned(context.state.adjustment) };
             TRUE
         }
@@ -258,14 +258,14 @@ pub unsafe extern "system" fn GetColorAdjustment(context: u64, target: *mut [u16
     }
 }
 
-/// La intensidad de cada nivel de la pantalla, que no se puede cambiar: es la misma.
+/// The intensity of each level of the screen, which cannot be changed: it is the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDeviceGammaRamp(context: u64, target: *mut [u16; 768]) -> Bool {
     if table().context(context).is_none() || target.is_null() {
         return fail(INVALID_HANDLE);
     }
     let ramp = core::array::from_fn(|at| (at % 256) as u16 * 0x101);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write_unaligned(ramp) };
     TRUE
 }
@@ -275,7 +275,7 @@ pub extern "system" fn SetDeviceGammaRamp(_: u64, _: u64) -> Bool {
     FALSE
 }
 
-// Perfiles de color: la pantalla no tiene ninguno.
+// Color profiles: the screen has none.
 
 /// `ERROR_PROFILE_NOT_FOUND`.
 const PROFILE_NOT_FOUND: u32 = 2016;
@@ -295,13 +295,13 @@ pub extern "system" fn SetICMProfileW(_: u64, _: u64) -> Bool {
     fail(PROFILE_NOT_FOUND)
 }
 
-/// `-1`: no hay ninguno que contar.
+/// `-1`: there are none to enumerate.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumICMProfilesW(_: u64, _: u64, _: u64) -> i32 {
     -1
 }
 
-/// Solo se puede dejar apagado o preguntar.
+/// It can only be left off or queried.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetICMMode(_: u64, mode: i32) -> i32 {
     const OFF: i32 = 1;
@@ -313,7 +313,7 @@ pub extern "system" fn SetICMMode(_: u64, mode: i32) -> i32 {
     }
 }
 
-/// Sin comparar con ningún perfil, se ven todos.
+/// Without comparing against any profile, all of them can be seen.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CheckColorsInGamut(
     _: u64,
@@ -324,12 +324,12 @@ pub unsafe extern "system" fn CheckColorsInGamut(
     if target.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: hay un byte por color.
+    // SAFETY: there is one byte per color.
     unsafe { target.write_bytes(0, count as usize) };
     TRUE
 }
 
-/// Las que necesitan un perfil para hacer algo.
+/// The ones that need a profile to do anything.
 macro_rules! without_profile {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

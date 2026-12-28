@@ -1,4 +1,4 @@
-//! Textos UTF-16 acabados en nulo.
+//! Null-terminated UTF-16 texts.
 
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -8,7 +8,7 @@ pub const BACKSLASH: u16 = b'\\' as u16;
 pub const SLASH: u16 = b'/' as u16;
 pub const COLON: u16 = b':' as u16;
 pub const DOT: u16 = b'.' as u16;
-/// Con el nulo, lo que cabe en las rutas de las funciones antiguas.
+/// Including the null, what fits in the paths of the old functions.
 pub const MAX_PATH: usize = 260;
 
 #[link(name = "kernel32")]
@@ -29,12 +29,12 @@ unsafe extern "system" {
     fn CoTaskMemFree(block: *mut u8);
 }
 
-/// Suelta lo que ha dado una función del explorador.
+/// Frees what an Explorer function has returned.
 pub unsafe fn free(block: *mut u8) {
     unsafe { CoTaskMemFree(block) };
 }
 
-/// El texto sin su nulo. Un puntero nulo vale como uno vacío.
+/// The text without its null. A null pointer counts as an empty one.
 pub unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
     if text.is_null() {
         return &[];
@@ -42,7 +42,7 @@ pub unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
     unsafe { slice::from_raw_parts(text, lstrlenW(text) as usize) }
 }
 
-/// Lo copia con su nulo. Tiene que caber.
+/// Copies it with its null. It has to fit.
 pub unsafe fn put(target: *mut u16, text: &[u16]) {
     unsafe {
         target.copy_from(text.as_ptr(), text.len());
@@ -58,11 +58,11 @@ pub fn terminated(text: &[u16]) -> Vec<u16> {
     [text, &[0]].concat()
 }
 
-/// Cuál va antes, sin mirar si son mayúsculas.
+/// Which one goes first, ignoring case.
 pub fn order(a: &[u16], b: &[u16]) -> Ordering {
     const EQUAL: i32 = 2;
     let (a_length, b_length) = (a.len() as i32, b.len() as i32);
-    // SAFETY: se dice cuánto mide cada uno.
+    // SAFETY: the size of each one is given.
     let order = unsafe { CompareStringOrdinal(a.as_ptr(), a_length, b.as_ptr(), b_length, 1) };
     order.cmp(&EQUAL)
 }
@@ -81,9 +81,9 @@ pub fn is_letter(c: u16) -> bool {
     u8::try_from(c).is_ok_and(|c| c.is_ascii_alphabetic())
 }
 
-/// Copia para el programa, que la suelta con `CoTaskMemFree`. Nula si no hay memoria.
+/// Copy for the program, which frees it with `CoTaskMemFree`. Null if there is no memory.
 pub fn allocated(text: &[u16]) -> *mut u16 {
-    // SAFETY: se reserva justo lo que se va a copiar.
+    // SAFETY: exactly what is going to be copied is allocated.
     unsafe {
         let block: *mut u16 = CoTaskMemAlloc((text.len() + 1) * 2).cast();
         if block.is_null() {

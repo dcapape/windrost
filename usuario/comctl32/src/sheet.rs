@@ -1,7 +1,7 @@
-//! Hojas de propiedades: cuadros con una pestaña por página, y asistentes con «Atrás» y
-//! «Siguiente». Cada página es un diálogo del programa; lo de alrededor se pone aquí.
+//! Property sheets: dialog boxes with one tab per page, and wizards with "Atrás" and "Siguiente".
+//! Each page is a dialog of the program; what surrounds it is put here.
 
-// El programa tiene la dirección de cada página, así que no se pueden mover con la lista.
+// The program has the address of each page, so they cannot move with the list.
 #![allow(clippy::vec_box, clippy::borrowed_box)]
 
 use crate::base::{Header, client, place_in, send, wide};
@@ -52,7 +52,7 @@ type DialogProcedure = unsafe extern "system" fn(u64, u32, u64, u64) -> i64;
 type PageCallback = unsafe extern "system" fn(u64, u32, u64) -> u32;
 type SheetCallback = unsafe extern "system" fn(u64, u32, u64) -> i32;
 
-/// `PROPSHEETPAGEW`. La acabada en `A` mide lo mismo.
+/// `PROPSHEETPAGEW`. The one ending in `A` has the same size.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PageData {
@@ -72,7 +72,7 @@ pub struct PageData {
     header_bitmap: u64,
 }
 
-/// Opciones de una página.
+/// Options of a page.
 mod psp {
     pub const INDIRECT: u32 = 1;
     pub const USE_TITLE: u32 = 8;
@@ -102,7 +102,7 @@ pub struct SheetData {
     pictures: [u64; 3],
 }
 
-/// Opciones de la hoja.
+/// Options of the sheet.
 mod psh {
     pub const TITLE_WITH_PROPERTIES: u32 = 1;
     pub const USE_ICON: u32 = 2;
@@ -118,7 +118,7 @@ mod psh {
     pub const WIZARDS: u32 = 0x20 | 0x0040_0000 | HEADER_WIZARDS;
 }
 
-/// Avisos a las páginas.
+/// Notifications to the pages.
 mod psn {
     pub const SET_ACTIVE: i32 = -200;
     pub const KILL_ACTIVE: i32 = -201;
@@ -132,7 +132,7 @@ mod psn {
     pub const QUERY_FOCUS: i32 = -213;
 }
 
-/// Órdenes a la hoja, desde `WM_USER + 100`.
+/// Commands to the sheet, from `WM_USER + 100`.
 mod psm {
     pub const SET_CURRENT: u32 = 0x465;
     pub const REMOVE: u32 = 0x466;
@@ -186,9 +186,9 @@ mod id {
     pub const HEADER_LINE: i32 = 0x3027;
 }
 
-/// Una página que el programa ha hecho y todavía no ha metido en una hoja, o que ya lo está.
+/// A page the program has made and has not yet put in a sheet, or that is already in one.
 pub struct Page {
-    /// Lo que dio el programa, que se le vuelve a dar al empezar la página.
+    /// What the program gave, which is given back to it when the page starts.
     data: PageData,
     narrow: bool,
     title: Vec<u16>,
@@ -197,9 +197,9 @@ pub struct Page {
     changed: bool,
 }
 
-/// Un texto del programa, o el número de uno de sus recursos.
+/// A text of the program, or the number of one of its resources.
 unsafe fn text_of(text: u64, instance: u64, narrow: bool) -> Vec<u16> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if text == 0 {
             return Vec::new();
@@ -224,7 +224,7 @@ impl Page {
     unsafe fn new(source: *const PageData, narrow: bool) -> Option<Box<Self>> {
         const LEAST: usize = 72;
         const ADDED: u32 = 0;
-        // SAFETY: lo garantiza quien llama. Los programas antiguos dan menos campos.
+        // SAFETY: the caller guarantees it. Old programs give fewer fields.
         unsafe {
             let size = source.cast::<u32>().read_unaligned() as usize;
             if size < LEAST {
@@ -264,7 +264,7 @@ impl Page {
         let data = &raw const self.data as u64;
         match self.data.callback {
             Some(callback) if self.data.flags & psp::USE_CALLBACK != 0 => {
-                // SAFETY: es la función que ha dado el programa para esto.
+                // SAFETY: it is the function the program has given for this.
                 unsafe { callback(0, what, data) }
             }
             _ => 1,
@@ -273,7 +273,7 @@ impl Page {
 
     fn template(&self) -> Option<Template> {
         const DIALOG: u64 = 5;
-        // SAFETY: lo que dio el programa vale mientras exista la página.
+        // SAFETY: what the program gave is valid as long as the page exists.
         unsafe {
             let source = if self.data.flags & psp::INDIRECT != 0 {
                 self.data.template as *const u16
@@ -302,7 +302,7 @@ impl Page {
         }
     }
 
-    /// Hace la ventana de la página.
+    /// Makes the window of the page.
     fn create(&mut self, sheet: u64) -> bool {
         const CREATE: u32 = 2;
         if self.window != 0 {
@@ -320,7 +320,7 @@ impl Page {
             false => CreateDialogIndirectParamW,
         };
         let data = &raw const self.data as u64;
-        // SAFETY: la plantilla es propia, y la función, del programa.
+        // SAFETY: the template is our own, and the function, the program's.
         self.window = unsafe {
             let procedure = self.data.procedure;
             make(
@@ -339,12 +339,12 @@ impl Drop for Page {
     fn drop(&mut self) {
         const RELEASED: u32 = 1;
         if self.window != 0 {
-            // SAFETY: es la ventana de la página.
+            // SAFETY: it is the window of the page.
             unsafe { DestroyWindow(self.window) };
         }
         self.tell(RELEASED);
         if self.data.flags & psp::USE_USERS != 0 {
-            // SAFETY: el contador es del programa.
+            // SAFETY: the counter belongs to the program.
             if let Some(users) = unsafe { self.data.users.as_mut() } {
                 *users -= 1;
             }
@@ -360,12 +360,12 @@ struct Sheet {
     pages: Vec<Box<Page>>,
     current: Option<usize>,
     tabs: u64,
-    /// Lo que miden las páginas.
+    /// The size of the pages.
     size: Point,
     result: i64,
     applied: bool,
     is_over: bool,
-    /// La letra del título de una página.
+    /// The font of the title of a page.
     bold: u64,
     icon: u64,
 }
@@ -374,12 +374,12 @@ const MARGIN: i32 = 7;
 const BUTTON: Point = Point { x: 75, y: 23 };
 const HEADER_HEIGHT: i32 = 58;
 
-/// Dónde guarda la hoja su estado: `DWLP_USER`.
+/// Where the sheet keeps its state: `DWLP_USER`.
 const STATE: i32 = 16;
 
-/// El estado. Tras llamar al programa hay que volver a pedirlo.
+/// The state. After calling the program it has to be requested again.
 fn of<'a>(window: u64) -> Option<&'a mut Sheet> {
-    // SAFETY: lo pone `starting` y lo quita `finished`, los dos en el hilo de la ventana.
+    // SAFETY: `starting` sets it and `finished` removes it, both on the window's thread.
     unsafe { (GetWindowLongPtrW(window, STATE) as *mut Sheet).as_mut() }
 }
 
@@ -388,7 +388,7 @@ impl Sheet {
         self.flags & psh::WIZARDS != 0
     }
 
-    /// Si la página que se ve lleva arriba su título.
+    /// Whether the visible page has its title at the top.
     fn header(&self) -> Option<&Page> {
         let page = self.pages.get(self.current?)?;
         let shown = self.flags & psh::HEADER_WIZARDS != 0
@@ -405,7 +405,7 @@ impl Sheet {
                 .any(|page| page.header.iter().any(|text| !text.is_empty()))
     }
 
-    /// Lo que mide la página más grande, en puntos.
+    /// The size of the largest page, in pixels.
     fn measure(&self) -> Point {
         let mut largest = Point { x: 212, y: 114 };
         for template in self.pages.iter().filter_map(|page| page.template()) {
@@ -413,7 +413,7 @@ impl Sheet {
             largest.y = largest.y.max(template.height);
         }
         let mut area = Rect::new(0, 0, largest.x, largest.y);
-        // SAFETY: el rectángulo es propio.
+        // SAFETY: the rectangle is our own.
         unsafe { MapDialogRect(self.window, &mut area) };
         Point {
             x: area.right,
@@ -423,13 +423,13 @@ impl Sheet {
 }
 
 fn control(sheet: u64, id: i32) -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetDlgItem(sheet, id) }
 }
 
 fn add_control(sheet: &Sheet, class: &str, text: &str, style: u32, id: i32) -> u64 {
     let (class, text) = (wide(class), wide(text));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe {
         let font = send(sheet.window, wm::GET_FONT, 0, 0);
         let style = style | ws::CHILD | ws::CLIP_SIBLINGS;
@@ -454,7 +454,7 @@ fn add_control(sheet: &Sheet, class: &str, text: &str, style: u32, id: i32) -> u
     }
 }
 
-/// Pone los botones y las pestañas.
+/// Puts the buttons and the tabs.
 fn furnish(sheet: &mut Sheet) {
     const TAB_STOP: u32 = 0x1_0000;
     const DEFAULT: u32 = 1;
@@ -522,11 +522,11 @@ fn put_tab(tabs: u64, at: usize, title: &[u16]) {
 fn move_to(window: u64, area: &Rect) {
     let flags = swp::NO_ORDER | swp::NO_ACTIVATE;
     let (width, height) = (area.right - area.left, area.bottom - area.top);
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { SetWindowPos(window, 0, area.left, area.top, width, height, flags) };
 }
 
-/// Dónde va la página que se ve.
+/// Where the visible page goes.
 fn page_area(sheet: &Sheet) -> Rect {
     if sheet.is_wizard() {
         let area = client(sheet.window);
@@ -543,7 +543,7 @@ fn page_area(sheet: &Sheet) -> Rect {
     area
 }
 
-/// Coloca todo, y le da a la ventana su tamaño.
+/// Places everything, and gives the window its size.
 fn arrange(sheet: &mut Sheet) {
     sheet.size = sheet.measure();
     let size = sheet.size;
@@ -563,7 +563,7 @@ fn arrange(sheet: &mut Sheet) {
     };
     const STYLE: i32 = -16;
     const EX_STYLE: i32 = -20;
-    // SAFETY: los rectángulos son propios.
+    // SAFETY: the rectangles are our own.
     unsafe {
         let style = GetWindowLongPtrW(sheet.window, STYLE) as u32;
         let ex_style = GetWindowLongPtrW(sheet.window, EX_STYLE) as u32;
@@ -576,7 +576,7 @@ fn arrange(sheet: &mut Sheet) {
     place_buttons(sheet);
 }
 
-/// De derecha a izquierda, los que se ven.
+/// From right to left, the visible ones.
 fn place_buttons(sheet: &Sheet) {
     let area = client(sheet.window);
     let top = area.bottom - MARGIN - BUTTON.y;
@@ -593,7 +593,7 @@ fn place_buttons(sheet: &Sheet) {
     const STYLE: i32 = -16;
     for number in order {
         let button = control(sheet.window, number);
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         let style = unsafe { GetWindowLongPtrW(button, STYLE) } as u32;
         if button == 0 || style & ws::VISIBLE == 0 {
             continue;
@@ -602,7 +602,7 @@ fn place_buttons(sheet: &Sheet) {
             button,
             &Rect::sized(right - BUTTON.x, top, BUTTON.x, BUTTON.y),
         );
-        // «Atrás» y «Siguiente» van juntos.
+        // "Atrás" and "Siguiente" go together.
         let gap = if number == id::NEXT { 0 } else { MARGIN };
         right -= BUTTON.x + gap;
     }
@@ -624,7 +624,7 @@ struct Notice {
     parameter: u64,
 }
 
-/// Avisa a una página. La respuesta la deja en su ventana.
+/// Notifies a page. It leaves the answer in its window.
 fn tell(sheet: u64, page: u64, code: i32, parameter: u64) -> i64 {
     const RESULT: i32 = 0;
     let notice = Notice {
@@ -635,7 +635,7 @@ fn tell(sheet: u64, page: u64, code: i32, parameter: u64) -> i64 {
         },
         parameter,
     };
-    // SAFETY: es la ventana de una página, que es un diálogo.
+    // SAFETY: it is the window of a page, which is a dialog.
     unsafe {
         SetWindowLongPtrW(page, RESULT, 0);
         match SendMessageW(page, wm::NOTIFY, 0, &raw const notice as u64) {
@@ -651,13 +651,13 @@ fn current_window(sheet: u64) -> u64 {
         .unwrap_or(0)
 }
 
-/// Pregunta a la página que se ve si se puede dejar.
+/// Asks the visible page whether it can be left.
 fn may_leave(sheet: u64) -> bool {
     let page = current_window(sheet);
     page == 0 || tell(sheet, page, psn::KILL_ACTIVE, 0) == 0
 }
 
-/// Enseña una página. Si no quiere salir, prueba con la siguiente que diga ella.
+/// Shows a page. If it does not want to appear, tries the next one it says.
 fn show(window: u64, wanted: usize, forward: bool) -> bool {
     let mut wanted = wanted;
     let old = current_window(window);
@@ -669,14 +669,14 @@ fn show(window: u64, wanted: usize, forward: bool) -> bool {
         let Some(page) = sheet.pages.get_mut(wanted) else {
             break;
         };
-        // La página puede llamar a la hoja mientras se hace: no se queda nada tomado.
+        // The page can call the sheet while it is being made: nothing stays borrowed.
         let page: *mut Page = &raw mut **page;
-        // SAFETY: la caja no se mueve; una página no se quita a sí misma al crearse.
+        // SAFETY: the box does not move; a page does not remove itself while being created.
         if !unsafe { (*page).create(window) } {
             break;
         }
         sheet.current = Some(wanted);
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         let new = unsafe { (*page).window };
         mark_as_tab(sheet, new);
         const NOT_THIS: i64 = -1;
@@ -694,14 +694,14 @@ fn show(window: u64, wanted: usize, forward: bool) -> bool {
                 false if wanted > 0 => wanted -= 1,
                 false => break,
             },
-            // Quiere que se vea otra, y dice cuál por su número.
+            // It wants another one to be shown, and says which by its number.
             other => match index_of_id(sheet, other as u64) {
                 Some(other) => wanted = other,
                 None => break,
             },
         }
     }
-    // Se queda la que había.
+    // The one that was there stays.
     if let Some(sheet) = of(window) {
         sheet.current = was;
         if let Some(was) = was {
@@ -714,11 +714,11 @@ fn show(window: u64, wanted: usize, forward: bool) -> bool {
     false
 }
 
-/// Las que van en una pestaña tienen su mismo fondo.
+/// Those that go in a tab have its same background.
 fn mark_as_tab(sheet: &Sheet, page: u64) {
     if !sheet.is_wizard() {
         let name = wide("mi-os: en una pestaña");
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         unsafe { SetPropW(page, name.as_ptr(), 1) };
     }
 }
@@ -739,7 +739,7 @@ fn put_in_front(sheet: &mut Sheet, old: u64, new: u64, at: usize) {
             set_text(window, &title);
         }
     }
-    // SAFETY: son ventanas propias.
+    // SAFETY: they are our own windows.
     unsafe {
         let line = control(window, id::HEADER_LINE);
         ShowWindow(line, if has_header { SHOW } else { HIDE });
@@ -763,7 +763,7 @@ fn put_in_front(sheet: &mut Sheet, old: u64, new: u64, at: usize) {
     }
 }
 
-/// El teclado pasa a la página, salvo que esté en las pestañas.
+/// The keyboard moves to the page, unless it is on the tabs.
 fn focus_page(sheet: u64, page: u64) {
     // SAFETY: no tienen requisitos.
     unsafe {
@@ -785,7 +785,7 @@ fn focus_page(sheet: u64, page: u64) {
 
 fn set_text(window: u64, text: &[u16]) {
     let text: Vec<u16> = text.iter().copied().chain([0]).collect();
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe { SetWindowTextW(window, text.as_ptr()) };
 }
 
@@ -798,7 +798,7 @@ fn index_of_window(sheet: &Sheet, window: u64) -> Option<usize> {
     sheet.pages.iter().position(|page| page.window == window)
 }
 
-/// Pide a todas que guarden. Devuelve si han podido.
+/// Asks all of them to save. Returns whether they could.
 fn apply(window: u64, closing: bool) -> bool {
     const NOT_VALID: i64 = 0;
     if !may_leave(window) {
@@ -821,7 +821,7 @@ fn apply(window: u64, closing: bool) -> bool {
             page.changed = false;
         }
     }
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { EnableWindow(control(window, id::APPLY), FALSE) };
     if !closing {
         let page = current_window(window);
@@ -837,13 +837,14 @@ fn finish(window: u64, result: i64) {
         return;
     };
     sheet.is_over = true;
-    // Reiniciar pesa más que haber guardado.
+    // Restarting outweighs having saved.
     if sheet.result == 0 || result == 0 && !sheet.applied {
         sheet.result = result;
     }
-    // A las que esperan las quita `wait`; a las otras, el programa cuando ve que ha acabado.
+    // Those that wait are removed by `wait`; the others, by the program when it sees that it has
+    // finished.
     if sheet.flags & psh::MODELESS == 0 {
-        // SAFETY: despierta a quien espera un mensaje.
+        // SAFETY: it wakes whoever is waiting for a message.
         unsafe { PostMessageW(window, 0, 0, 0) };
     }
 }
@@ -863,7 +864,7 @@ fn cancel(window: u64, by_closing: bool) {
     finish(window, applied as i64);
 }
 
-/// «Atrás» y «Siguiente».
+/// "Atrás" and "Siguiente".
 fn step(window: u64, forward: bool) {
     let page = current_window(window);
     let code = if forward { psn::NEXT } else { psn::BACK };
@@ -903,7 +904,7 @@ fn press(window: u64, number: i32) {
         _ => return,
     };
     if let Some(callback) = callback {
-        // SAFETY: es la función que ha dado el programa.
+        // SAFETY: it is the function the program has given.
         unsafe { callback(window, PRESSED, button) };
     }
     match number {
@@ -930,7 +931,7 @@ fn press(window: u64, number: i32) {
     }
 }
 
-/// Cambia los botones de un asistente.
+/// Changes the buttons of a wizard.
 fn set_wizard_buttons(window: u64, buttons: u32) {
     const BACK: u32 = 1;
     const NEXT: u32 = 2;
@@ -943,7 +944,7 @@ fn set_wizard_buttons(window: u64, buttons: u32) {
     };
     let always = sheet.flags & psh::WIZARD_HAS_FINISH != 0;
     let finishes = buttons & (FINISH | DISABLED_FINISH) != 0;
-    // SAFETY: son ventanas propias.
+    // SAFETY: they are our own windows.
     unsafe {
         EnableWindow(control(window, id::BACK), (buttons & BACK != 0) as Bool);
         EnableWindow(control(window, id::NEXT), (buttons & NEXT != 0) as Bool);
@@ -951,7 +952,7 @@ fn set_wizard_buttons(window: u64, buttons: u32) {
             control(window, id::FINISH),
             (buttons & DISABLED_FINISH == 0) as Bool,
         );
-        // Sin los dos a la vez, uno ocupa el sitio del otro.
+        // Without both at once, one takes the place of the other.
         ShowWindow(
             control(window, id::NEXT),
             if finishes && !always { HIDE } else { SHOW },
@@ -976,7 +977,7 @@ fn insert(window: u64, after: Option<usize>, page: u64) -> bool {
         return false;
     };
     let at = after.unwrap_or(sheet.pages.len()).min(sheet.pages.len());
-    // SAFETY: la hizo `CreatePropertySheetPage`, y desde ahora es de la hoja.
+    // SAFETY: `CreatePropertySheetPage` made it, and from now on it belongs to the sheet.
     let page = unsafe { Box::from_raw(page as *mut Page) };
     if sheet.tabs != 0 {
         put_tab(sheet.tabs, at, &page.title());
@@ -990,7 +991,7 @@ fn insert(window: u64, after: Option<usize>, page: u64) -> bool {
     }
     if is_premature {
         let page: *mut Page = &raw mut *sheet.pages[at];
-        // SAFETY: la caja no se mueve aunque cambie la lista.
+        // SAFETY: the box does not move even if the list changes.
         unsafe { (*page).create(window) };
     }
     true
@@ -1037,14 +1038,14 @@ fn set_title(window: u64, how: u64, title: Vec<u16>) {
     set_text(window, &title);
 }
 
-/// El título de la página, sobre una banda clara.
+/// The title of the page, on a light band.
 fn paint(window: u64) {
     const WINDOW_COLOR: i32 = 5;
     const TEXT_COLOR: i32 = 8;
     const BREAK: u32 = 0x10;
     const TRANSPARENT: i32 = 1;
     let mut paint = Paint::default();
-    // SAFETY: los punteros son válidos, y cada `Begin` tiene su `End`.
+    // SAFETY: the pointers are valid, and each `Begin` has its `End`.
     unsafe {
         let context = BeginPaint(window, &mut paint);
         if let Some(sheet) = of(window)
@@ -1069,9 +1070,9 @@ fn paint(window: u64) {
     }
 }
 
-/// La misma letra, en negrita.
+/// The same font, in bold.
 fn bold(font: u64) -> u64 {
-    // SAFETY: caben los datos de una letra.
+    // SAFETY: the data of a font fits.
     unsafe {
         let mut data: LogFont = core::mem::zeroed();
         let size = size_of::<LogFont>() as i32;
@@ -1083,7 +1084,7 @@ fn bold(font: u64) -> u64 {
 
 fn starting(window: u64, state: u64) {
     const INITIALIZED: u32 = 1;
-    // SAFETY: es el estado que preparó `open`; lo libera `finished`.
+    // SAFETY: it is the state prepared by `open`; `finished` frees it.
     unsafe { SetWindowLongPtrW(window, STATE, state as i64) };
     let Some(sheet) = of(window) else {
         return;
@@ -1104,7 +1105,7 @@ fn starting(window: u64, state: u64) {
     center(window);
     let used = sheet.flags & psh::USE_CALLBACK != 0;
     if let Some(callback) = sheet.callback.filter(|_| used) {
-        // SAFETY: es la función que ha dado el programa.
+        // SAFETY: it is the function the program has given.
         unsafe { callback(window, INITIALIZED, 0) };
     }
     let Some(sheet) = of(window) else {
@@ -1116,7 +1117,7 @@ fn starting(window: u64, state: u64) {
         };
         if page.data.flags & psp::PREMATURE != 0 {
             let page: *mut Page = &raw mut **page;
-            // SAFETY: la caja no se mueve.
+            // SAFETY: the box does not move.
             unsafe { (*page).create(window) };
         }
     }
@@ -1131,11 +1132,11 @@ fn starting(window: u64, state: u64) {
     show(window, start, true);
 }
 
-/// En medio de su dueña, o de la pantalla.
+/// In the middle of its owner, or of the screen.
 fn center(window: u64) {
     const NEAREST: u32 = 2;
     let (own, other) = (place_in(window, 0), {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let parent = unsafe { GetParent(window) };
         (parent != 0).then(|| place_in(parent, 0))
     });
@@ -1144,7 +1145,7 @@ fn center(window: u64) {
         ..Monitor::default()
     };
     let (width, height) = (own.right - own.left, own.bottom - own.top);
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe {
         let at = Point {
             x: own.left,
@@ -1164,11 +1165,11 @@ fn center(window: u64) {
 
 fn finished(window: u64) {
     let state = {
-        // SAFETY: desde ahora nadie más lo encuentra.
+        // SAFETY: from now on nobody else finds it.
         unsafe { SetWindowLongPtrW(window, STATE, 0) as *mut Sheet }
     };
     if !state.is_null() {
-        // SAFETY: lo hizo `open`, y se libera una sola vez.
+        // SAFETY: `open` made it, and it is freed only once.
         unsafe {
             let sheet = Box::from_raw(state);
             DeleteObject(sheet.bold);
@@ -1176,7 +1177,7 @@ fn finished(window: u64) {
     }
 }
 
-/// Si el foco está en la página, las teclas son suyas y de la hoja a la vez.
+/// If the focus is on the page, the keys belong to it and to the sheet at the same time.
 fn is_dialog_message(window: u64, message: u64) -> bool {
     const CHANGE: [u64; 2] = [key::TAB, key::PAGE_DOWN];
     let Some(message) = (unsafe { (message as *const Message).as_ref() }) else {
@@ -1203,7 +1204,7 @@ fn is_dialog_message(window: u64, message: u64) -> bool {
     }
 }
 
-/// Función del diálogo que lo contiene todo.
+/// Function of the dialog that contains everything.
 unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64) -> i64 {
     const INITIALIZE: u32 = 0x110;
     const RESULT: i32 = 0;
@@ -1212,7 +1213,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
     const SYSTEM_COMMAND: u32 = 0x112;
     const CLOSE: u64 = 0xF060;
     let answer = |value: i64| {
-        // SAFETY: es un diálogo.
+        // SAFETY: it is a dialog.
         unsafe { SetWindowLongPtrW(window, RESULT, value) };
         TRUE as i64
     };
@@ -1232,11 +1233,11 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
         wm::COMMAND if wparam >> 16 == 0 && lparam != 0 || wparam <= id::CANCEL as u64 => {
             let number = (wparam & 0xFFFF) as i32;
             let button = control(window, number);
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             if button != 0 && unsafe { IsWindowEnabled(button) } != 0 {
                 press(window, number);
             } else if button == 0 && number == id::OK {
-                // Intro en un asistente.
+                // Enter in a wizard.
                 let next = control(window, id::NEXT);
                 // SAFETY: no tienen requisitos.
                 let goes_on = unsafe { IsWindowVisible(next) != 0 && IsWindowEnabled(next) != 0 };
@@ -1244,7 +1245,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
             }
         }
         wm::NOTIFY => {
-            // SAFETY: es un aviso, que empieza por su cabecera.
+            // SAFETY: it is a notification, which starts with its header.
             let header = unsafe { &*(lparam as *const Header) };
             if of(window).is_none_or(|sheet| sheet.tabs == 0 || sheet.tabs != header.window) {
                 return FALSE as i64;
@@ -1309,7 +1310,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
                     sheet.pages[at].changed = message == psm::CHANGED;
                 }
                 let any = sheet.pages.iter().any(|page| page.changed);
-                // SAFETY: no tiene requisitos.
+                // SAFETY: it has no requirements.
                 unsafe { EnableWindow(control(window, id::APPLY), any as Bool) };
             }
         }
@@ -1330,7 +1331,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
                 control(window, id::OK),
                 &"Cerrar".encode_utf16().collect::<Vec<_>>(),
             );
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             unsafe { EnableWindow(control(window, id::CANCEL), FALSE) };
         }
         psm::SIBLINGS => {
@@ -1359,7 +1360,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
             for (bit, number) in NUMBERS.into_iter().filter(|(bit, _)| lparam & bit != 0) {
                 let button = control(window, number);
                 let on = wparam & bit != 0;
-                // SAFETY: son ventanas propias.
+                // SAFETY: they are our own windows.
                 unsafe {
                     match message {
                         psm::SHOW_BUTTONS => ShowWindow(button, if on { 5 } else { 0 }),
@@ -1395,7 +1396,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
                 };
                 set_text(control(window, id::FINISH), &text);
             }
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             unsafe { ShowWindow(control(window, id::BACK), 0) };
         }
         psm::SET_NEXT_TEXT => set_text(control(window, id::NEXT), &wide_text(lparam)),
@@ -1423,7 +1424,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
         }
         psm::TABS => return answer(of(window).map_or(0, |sheet| sheet.tabs) as i64),
         psm::IS_DIALOG_MESSAGE => return answer(is_dialog_message(window, lparam) as i64),
-        // Con esto ve el programa que una que no espera ha acabado.
+        // With this the program sees that one that does not wait has finished.
         psm::CURRENT_WINDOW => {
             let is_over = of(window).is_none_or(|sheet| sheet.is_over);
             return answer(if is_over {
@@ -1472,10 +1473,10 @@ unsafe fn open(source: *const SheetData, narrow: bool) -> i64 {
     const FAILED: i64 = -1;
     const LEAST: usize = 72;
     const PRECREATE: u32 = 2;
-    /// Suelto, con título, con menú del sistema y con el marco de los diálogos.
+    /// Popup, with a title, with a system menu and with the dialog frame.
     const STYLE: u32 = 0x8000_0000 | 0x00C0_0000 | 0x0008_0000 | 0x80;
     const VISIBLE: u32 = 0x1000_0000;
-    // SAFETY: lo garantiza quien llama. Los programas antiguos dan menos campos.
+    // SAFETY: the caller guarantees it. Old programs give fewer fields.
     unsafe {
         let size = source.cast::<u32>().read_unaligned() as usize;
         if size < LEAST {
@@ -1556,9 +1557,9 @@ unsafe fn open(source: *const SheetData, narrow: bool) -> i64 {
     }
 }
 
-/// Atiende una hoja hasta que se acaba, con su dueña sin poder usarse, y la destruye.
+/// Runs a sheet until it ends, with its owner disabled, and destroys it.
 fn wait(window: u64, owner: u64) -> i64 {
-    // SAFETY: los punteros son propios, y las funciones no tienen más requisitos.
+    // SAFETY: the pointers are our own, and the functions have no further requirements.
     unsafe {
         let blocked = owner != 0 && EnableWindow(owner, FALSE) == 0;
         let mut message: Message = core::mem::zeroed();
@@ -1566,7 +1567,7 @@ fn wait(window: u64, owner: u64) -> i64 {
             match GetMessageW(&mut message, 0, 0, 0) {
                 -1 => break,
                 0 => {
-                    // El programa se cierra: quien lo abrió también tiene que enterarse.
+                    // The program is closing: whoever opened it has to find out too.
                     PostQuitMessage(message.wparam as i32);
                     break;
                 }
@@ -1590,12 +1591,12 @@ fn icon_of(data: &SheetData) -> u64 {
     match data.flags & (psh::USE_ICON | psh::USE_ICON_ID) {
         0 => 0,
         flags if flags & psh::USE_ICON != 0 => data.icon,
-        // SAFETY: lo garantiza quien ha dado los datos.
+        // SAFETY: whoever gave the data guarantees it.
         _ => unsafe { LoadIconW(data.instance, data.icon) },
     }
 }
 
-/// Con las que esperan, devuelve si se ha guardado algo; con las otras, su ventana.
+/// With those that wait, returns whether anything was saved; with the others, their window.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropertySheetW(data: *const SheetData) -> i64 {
     unsafe { open(data, false) }
@@ -1621,7 +1622,7 @@ pub unsafe extern "system" fn DestroyPropertySheetPage(page: u64) -> Bool {
     if page == 0 {
         return FALSE;
     }
-    // SAFETY: la hizo `CreatePropertySheetPage`, y no está en ninguna hoja.
+    // SAFETY: `CreatePropertySheetPage` made it, and it is not in any sheet.
     drop(unsafe { Box::from_raw(page as *mut Page) });
     TRUE
 }

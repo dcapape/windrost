@@ -1,5 +1,5 @@
-//! Lo que comparten los controles: dónde guardan su estado, cómo avisan a la ventana que los
-//! contiene y cómo pasan los textos.
+//! What the controls share: where they keep their state, how they notify the window that contains
+//! them and how they pass texts.
 
 use crate::native::*;
 use alloc::boxed::Box;
@@ -7,31 +7,31 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::sort::merge_sort;
 
-/// Un control con su estado, que se crea y se borra con la ventana.
+/// A control with its state, which is created and deleted with the window.
 ///
-/// Los avisos llaman al programa, y el programa puede mandar mensajes al mismo control o
-/// destruirlo. Por eso, tras un aviso se vuelve a pedir el estado con `state`, o al menos se
-/// comprueba que lo que se iba a usar sigue ahí. Si el control se destruye, su estado dura
-/// hasta que acaba de atender los mensajes que tuviera a medias.
+/// Notifications call the program, and the program may send messages to the same control or destroy
+/// it. That is why, after a notification, the state is requested again with `state`, or at least it
+/// is checked that what was going to be used is still there. If the control is destroyed, its state
+/// lasts until it finishes handling the messages it had halfway.
 pub trait Control: Sized + 'static {
     fn new(window: u64, creation: &Creation) -> Self;
 
-    /// Cambia el estilo antes de que la ventana exista del todo.
+    /// Changes the style before the window fully exists.
     fn created(_window: u64) {}
 
     fn message(window: u64, message: u32, wparam: u64, lparam: u64) -> u64;
 }
 
-/// El estado de un control y los mensajes que está atendiendo.
+/// The state of a control and the messages it is handling.
 #[repr(C)]
 struct Held<T> {
-    /// Va lo primero: la dirección de uno es la del otro.
+    /// It goes first: the address of one is that of the other.
     state: T,
     running: u32,
     is_over: bool,
 }
 
-/// La función de ventana de un control.
+/// The window function of a control.
 pub unsafe fn dispatch<T: Control>(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const NC_CREATE: u32 = 0x81;
     unsafe {
@@ -74,21 +74,22 @@ pub unsafe fn dispatch<T: Control>(window: u64, message: u32, wparam: u64, lpara
     }
 }
 
-/// El estado de un control. Tras llamar al programa puede haber cambiado: ver `Control`.
+/// The state of a control. After calling the program it may have changed: see `Control`.
 pub fn state<'a, T: Control>(window: u64) -> Option<&'a mut T> {
-    // SAFETY: lo puso `dispatch`, que no lo libera mientras se atiende un mensaje. Una ventana
-    // es de un solo hilo.
+    // SAFETY: it was set by `dispatch`, which does not free it while a message is being handled. A
+    // window belongs to a single thread.
     unsafe { (GetWindowLongPtrW(window, 0) as *mut T).as_mut() }
 }
 
-// Mensajes y avisos.
+// Messages and notifications.
 
 pub fn send(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
-    // SAFETY: los punteros que lleva son de quien llama, y el mensaje se atiende antes de volver.
+    // SAFETY: the pointers it carries are the caller's, and the message is handled before
+    // returning.
     unsafe { SendMessageW(window, message, wparam, lparam) }
 }
 
-/// `NMHDR`: con esto empiezan todos los avisos.
+/// `NMHDR`: all notifications start with this.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Header {
@@ -113,18 +114,18 @@ pub mod nm {
 
 pub fn id_of(window: u64) -> u64 {
     const ID: i32 = -12;
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetWindowLongPtrW(window, ID) as u64 }
 }
 
 pub fn parent_of(window: u64) -> u64 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetParent(window) }
 }
 
-/// Manda un aviso, que tiene que empezar por un `Header`, a una ventana.
+/// Sends a notification, which must start with a `Header`, to a window.
 pub fn notify_to<T>(target: u64, window: u64, code: i32, data: &mut T) -> u64 {
-    // SAFETY: todas las estructuras de aviso son `repr(C)` y empiezan por la cabecera.
+    // SAFETY: all the notification structures are `repr(C)` and start with the header.
     let header = unsafe { &mut *(&raw mut *data).cast::<Header>() };
     *header = Header {
         window,
@@ -143,7 +144,7 @@ pub fn notify(window: u64, code: i32) -> u64 {
     notify_with(window, code, &mut Header::default())
 }
 
-/// `NMMOUSE`, el de los clics de las barras.
+/// `NMMOUSE`, the one for clicks on the bars.
 #[repr(C)]
 #[derive(Default)]
 pub struct Mouse {
@@ -154,7 +155,7 @@ pub struct Mouse {
     pub hit: u64,
 }
 
-/// Si la ventana que contiene un control espera los textos de las funciones acabadas en `W`.
+/// Whether the window that contains a control expects the texts of the functions ending in `W`.
 pub fn wants_wide(window: u64, parent: u64) -> bool {
     const QUERY: u64 = 3;
     const NARROW: u64 = 1;
@@ -162,36 +163,36 @@ pub fn wants_wide(window: u64, parent: u64) -> bool {
     match send(parent, wm::NOTIFY_FORMAT, window, QUERY) {
         NARROW => false,
         WIDE => true,
-        // SAFETY: solo lee un dato de la ventana.
+        // SAFETY: it only reads a piece of data from the window.
         _ => unsafe { parent == 0 || IsWindowUnicode(parent) != 0 },
     }
 }
 
-// Estilos y medidas.
+// Styles and measurements.
 
 pub fn style_of(window: u64) -> u32 {
     const STYLE: i32 = -16;
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetWindowLongPtrW(window, STYLE) as u32 }
 }
 
 pub fn set_style(window: u64, style: u32) {
     const STYLE: i32 = -16;
-    // SAFETY: solo guarda un número.
+    // SAFETY: it only stores a number.
     unsafe { SetWindowLongPtrW(window, STYLE, style as i64) };
 }
 
 pub fn client(window: u64) -> Rect {
     let mut area = Rect::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetClientRect(window, &mut area) };
     area
 }
 
-/// Sitio de una ventana en otra, o en la pantalla.
+/// Place of a window in another, or on the screen.
 pub fn place_in(window: u64, other: u64) -> Rect {
     let mut area = Rect::default();
-    // SAFETY: los punteros son válidos; un `RECT` son dos puntos.
+    // SAFETY: the pointers are valid; a `RECT` is two points.
     unsafe {
         GetWindowRect(window, &mut area);
         MapWindowPoints(0, other, (&raw mut area).cast(), 2);
@@ -201,43 +202,43 @@ pub fn place_in(window: u64, other: u64) -> Rect {
 
 pub fn to_screen(window: u64, x: i32, y: i32) -> Point {
     let mut at = Point { x, y };
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { MapWindowPoints(window, 0, &mut at, 1) };
     at
 }
 
 pub fn from_screen(window: u64, x: i32, y: i32) -> Point {
     let mut at = Point { x, y };
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { MapWindowPoints(0, window, &mut at, 1) };
     at
 }
 
-/// Dónde está el puntero dentro de una ventana.
+/// Where the pointer is within a window.
 pub fn pointer_in(window: u64) -> Point {
     let mut at = Point::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetCursorPos(&mut at) };
     from_screen(window, at.x, at.y)
 }
 
 pub fn redraw(window: u64) {
-    // SAFETY: sin rectángulo, es la ventana entera.
+    // SAFETY: without a rectangle, it is the whole window.
     unsafe { InvalidateRect(window, core::ptr::null(), 1) };
 }
 
 pub fn redraw_part(window: u64, area: &Rect) {
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { InvalidateRect(window, area, 1) };
 }
 
 pub fn is_pressed(key: i32) -> bool {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetKeyState(key) < 0 }
 }
 
 pub fn has_focus(window: u64) -> bool {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetFocus() == window }
 }
 
@@ -245,7 +246,7 @@ pub fn is_enabled(window: u64) -> bool {
     style_of(window) & ws::DISABLED == 0
 }
 
-/// Pide que se avise cuando el ratón salga.
+/// Asks to be notified when the mouse leaves.
 pub fn watch_leave(window: u64) {
     const LEAVE: u32 = 2;
     let mut track = Track {
@@ -254,11 +255,11 @@ pub fn watch_leave(window: u64) {
         window,
         hover_time: 0,
     };
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { TrackMouseEvent(&mut track) };
 }
 
-/// Líneas que pide la rueda, hacia arriba si son positivas.
+/// Lines requested by the wheel, upwards if they are positive.
 pub fn wheel_lines(wparam: u64) -> i32 {
     const NOTCH: i32 = 120;
     const LINES: i32 = 3;
@@ -271,7 +272,7 @@ pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Un texto que puede faltar, o venir en la forma de las funciones acabadas en `A`.
+/// A text that may be missing, or come in the form of the functions ending in `A`.
 pub unsafe fn read_text(text: u64, narrow: bool) -> Vec<u16> {
     if text == 0 {
         return Vec::new();
@@ -292,7 +293,7 @@ pub unsafe fn read_text(text: u64, narrow: bool) -> Vec<u16> {
     }
 }
 
-/// Lo que ocupa un texto en la forma que se pide, sin su nulo.
+/// What a text takes up in the requested form, without its null.
 pub fn length_in(text: &[u16], narrow: bool) -> usize {
     match narrow {
         true => String::from_utf16_lossy(text).len(),
@@ -300,7 +301,7 @@ pub fn length_in(text: &[u16], narrow: bool) -> usize {
     }
 }
 
-/// Copia un texto con su nulo en lo que quepa. Devuelve cuánto ocupa, sin él.
+/// Copies a text with its null into whatever fits. Returns how much it takes, without it.
 pub unsafe fn give_text(text: &[u16], target: u64, room: i32, narrow: bool) -> usize {
     if target == 0 || room <= 0 {
         return 0;
@@ -326,7 +327,7 @@ pub unsafe fn give_text(text: &[u16], target: u64, room: i32, narrow: bool) -> u
     }
 }
 
-/// El texto en la forma que se pide, con su nulo, para un aviso.
+/// The text in the requested form, with its null, for a notification.
 pub enum Given {
     Wide(Vec<u16>),
     Narrow(Vec<u8>),
@@ -353,7 +354,7 @@ impl Given {
 }
 
 pub fn window_text(window: u64) -> Vec<u16> {
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe {
         let mut text = alloc::vec![0; GetWindowTextLengthW(window) as usize + 1];
         let count = GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32);
@@ -364,22 +365,22 @@ pub fn window_text(window: u64) -> Vec<u16> {
 
 pub fn set_window_text(window: u64, text: &[u16]) {
     let text: Vec<u16> = text.iter().copied().chain([0]).collect();
-    // SAFETY: el texto es válido durante la llamada.
+    // SAFETY: the text is valid during the call.
     unsafe { SetWindowTextW(window, text.as_ptr()) };
 }
 
-/// Orden alfabético, sin distinguir mayúsculas.
+/// Alphabetical order, case-insensitive.
 pub fn compare(first: &[u16], second: &[u16]) -> core::cmp::Ordering {
     const USER: u32 = 0x400;
     const IGNORE_CASE: u32 = 1;
     let (one, two) = (first.as_ptr(), second.as_ptr());
     let (one_length, two_length) = (first.len() as i32, second.len() as i32);
-    // SAFETY: las longitudes son las de los textos.
+    // SAFETY: the lengths are those of the texts.
     let order = unsafe { CompareStringW(USER, IGNORE_CASE, one, one_length, two, two_length) };
     order.cmp(&2)
 }
 
-/// Los índices ordenados según una función del programa.
+/// The indices sorted by a function of the program.
 pub fn sorted(count: usize, mut compare: impl FnMut(usize, usize) -> i32) -> Vec<usize> {
     let mut order = alloc::vec![0; count];
     merge_sort(&mut order, &mut alloc::vec![0; count], &mut compare);
@@ -395,7 +396,7 @@ pub fn lower(text: &[u16]) -> Vec<u16> {
         .collect()
 }
 
-/// Busca escribiendo: junta las letras que llegan seguidas.
+/// Searches by typing: joins the letters that arrive in quick succession.
 #[derive(Default)]
 pub struct Typed {
     text: Vec<u16>,
@@ -403,10 +404,10 @@ pub struct Typed {
 }
 
 impl Typed {
-    /// Añade una letra. Dice qué buscar y si hay que empezar por el siguiente.
+    /// Adds a letter. Says what to look for and whether to start from the next one.
     pub fn add(&mut self, unit: u16) -> (Vec<u16>, bool) {
         const PAUSE_MS: u32 = 1000;
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         let now = unsafe { GetTickCount() };
         if now.wrapping_sub(self.at) > PAUSE_MS {
             self.text.clear();
@@ -414,7 +415,7 @@ impl Typed {
         self.at = now;
         let is_new = self.text.is_empty();
         self.text.push(unit);
-        // La misma letra repetida pasa de uno a otro.
+        // The same letter repeated moves from one to another.
         if self.text.len() > 1 && self.text.iter().all(|&other| other == unit) {
             return (alloc::vec![unit], true);
         }
@@ -423,18 +424,18 @@ impl Typed {
 
     pub fn is_empty(&self) -> bool {
         const PAUSE_MS: u32 = 1000;
-        // SAFETY: solo lee un número.
+        // SAFETY: it only reads a number.
         self.text.is_empty() || unsafe { GetTickCount() }.wrapping_sub(self.at) > PAUSE_MS
     }
 }
 
-/// Espera con el botón pulsado. Dice si el ratón se ha movido lo bastante para arrastrar, o
-/// si se ha soltado sin moverlo.
+/// Waits with the button pressed. Says whether the mouse has moved enough to drag, or whether it
+/// has been released without moving it.
 pub fn drags(window: u64, x: i32, y: i32) -> bool {
     const REMOVE: u32 = 1;
     const SLACK: i32 = 4;
     let start = to_screen(window, x, y);
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         SetCapture(window);
         let mut message = Message::default();
@@ -476,18 +477,18 @@ pub fn drags(window: u64, x: i32, y: i32) -> bool {
     }
 }
 
-/// Lo que contestan igual todos los controles comunes.
+/// What all common controls answer alike.
 pub fn shared(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const VERSION: u64 = 6;
     match message {
         wm::SET_UNICODE | wm::GET_UNICODE => 1,
         wm::SET_VERSION | wm::GET_VERSION => VERSION,
-        // SAFETY: son los datos que han llegado.
+        // SAFETY: it is the data that has arrived.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
 }
 
-/// Crea una ventana de una clase.
+/// Creates a window of a class.
 pub fn create(
     class: &str,
     title: &[u16],
@@ -498,7 +499,7 @@ pub fn create(
 ) -> u64 {
     let class = wide(class);
     let title: Vec<u16> = title.iter().copied().chain([0]).collect();
-    // SAFETY: los textos son válidos durante la llamada.
+    // SAFETY: the texts are valid during the call.
     unsafe {
         CreateWindowExW(
             ex_style,
@@ -517,7 +518,7 @@ pub fn create(
     }
 }
 
-/// Cambia el sitio de una ventana en la que la contiene, sin activarla.
+/// Changes the place of a window in the one that contains it, without activating it.
 pub fn place(window: u64, area: &Rect) {
     const KEEP: u32 = swp::NO_ORDER | swp::NO_ACTIVATE;
     let (width, height) = (area.width(), area.height());
@@ -525,7 +526,7 @@ pub fn place(window: u64, area: &Rect) {
     unsafe { SetWindowPos(window, 0, area.left, area.top, width, height, KEEP) };
 }
 
-/// Un trozo de la ventana, si tiene uno del ratón.
+/// Whether a piece of the window contains a point of the mouse.
 pub const fn contains(area: &Rect, x: i32, y: i32) -> bool {
     x >= area.left && x < area.right && y >= area.top && y < area.bottom
 }

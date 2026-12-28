@@ -9,7 +9,7 @@ struct Compare {
     different: bool,
     deep: bool,
     view: u32,
-    /// Hay alguna diferencia, se enseñe o no.
+    /// There is some difference, whether shown or not.
     differ: bool,
 }
 

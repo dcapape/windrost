@@ -1,9 +1,9 @@
-//! `msiexec.exe`: instala los paquetes `.msi` y quita lo que instalan.
+//! `msiexec.exe`: installs `.msi` packages and removes what they install.
 //!
-//! Hace por su cuenta los pasos corrientes: archivos, registro, accesos directos, variables y
-//! tipos de archivo. Las ventanas de cada paquete no se enseñan: hay una pregunta, el progreso
-//! y el resultado. Tampoco se ejecutan las acciones que son DLL o guiones, que necesitarían un
-//! `msi.dll` entero; se dice cuáles eran.
+//! It does the common steps by itself: files, registry, shortcuts, variables and file types. The
+//! windows of each package are not shown: there is a question, the progress and the result. Actions
+//! that are DLLs or scripts are not run either, as they would need a whole `msi.dll`; it says which
+//! ones they were.
 
 #![windows_subsystem = "windows"]
 
@@ -24,7 +24,7 @@ use std::path::Path;
 use std::{env, fs};
 use window::{Icon, Progress};
 
-/// Los códigos con los que termina, que son los de Windows.
+/// The codes it ends with, which are those of Windows.
 const CANCELLED: u32 = 1602;
 const FAILED: u32 = 1603;
 const UNKNOWN_PRODUCT: u32 = 1605;
@@ -67,14 +67,14 @@ enum Mode {
 #[derive(Clone, Copy, PartialEq)]
 enum Windows {
     None,
-    /// El progreso y los errores.
+    /// The progress and the errors.
     Basic,
     All,
 }
 
 struct Order {
     mode: Mode,
-    /// El paquete o el código del producto.
+    /// The package or the product code.
     what: String,
     windows: Windows,
     log: Option<String>,
@@ -110,7 +110,7 @@ fn parse(arguments: impl IntoIterator<Item = String>) -> Option<Order> {
                 } else {
                     Mode::Install
                 };
-                // El producto puede ir pegado, como en `/X{…}`. En `/f` van letras.
+                // The product may be attached, as in `/X{…}`. In `/f` there are letters.
                 let rest = option[1..].trim_start_matches(|c: char| {
                     lower.starts_with('f') && c.is_ascii_alphabetic()
                 });
@@ -133,10 +133,10 @@ fn parse(arguments: impl IntoIterator<Item = String>) -> Option<Order> {
     })
 }
 
-/// Lo que ha quedado hecho.
+/// What has been done.
 struct Done {
     text: String,
-    /// Lo que conviene saber además.
+    /// What else is worth knowing.
     note: String,
 }
 
@@ -170,7 +170,8 @@ fn install(
         family: state.get("UpgradeCode").into(),
         language: state.get("ProductLanguage").into(),
         machine: state.machine,
-        // Si ya estaba, se pone encima, y lo de antes también es suyo.
+        // If it was already there, it is installed over it, and what was there before is also its
+        // own.
         items: old.as_ref().map_or(Vec::new(), |old| old.items.clone()),
     };
     let mut install = Install {
@@ -188,8 +189,8 @@ fn install(
             progress.say("Deshaciendo lo que se había hecho…");
             install.journal.remove();
         } else {
-            // Lo que ya funcionaba no se quita por no haber podido ponerlo encima, pero hay que
-            // saber qué más hay. Lo que importa contar es el primer fallo.
+            // What already worked is not removed for having failed to install over it, but it has
+            // to be known what else there is. What matters to report is the first failure.
             let _ = install.journal.save();
         }
         return Err(stop);
@@ -230,7 +231,7 @@ fn megabytes(bytes: u64) -> String {
     format!("{} MB", bytes.div_ceil(1 << 20))
 }
 
-/// Pregunta antes de instalar. `None` si se deja.
+/// Asks before installing. `None` if it is abandoned.
 fn confirm(package: &mut Package, installed: bool) -> Result<Option<Mode>> {
     let mut property = HashedProperties::read(package)?;
     let mut size = 0;
@@ -334,14 +335,14 @@ fn carry_out(order: &Order, log: &mut Vec<String>) -> Result<Done> {
         (Mode::Install, Some(mut package)) => {
             let name = HashedProperties::read(&mut package)?.take("ProductName");
             let instruction = format!("Instalando {name}");
-            // El paquete no puede cambiar de hilo: el que trabaja lo abre otra vez.
+            // The package cannot change threads: the one that does the work opens it again.
             let path = package.path.clone();
             drop(package);
             with_progress(order, TITLE, &instruction, |progress| {
                 install(&mut Package::open(&path)?, order, log, progress)
             })
         }
-        // Para volver a instalarlo hace falta el paquete, y no se guarda.
+        // Installing it again requires the package, and it is not kept.
         (Mode::Install, None) => Err(Stop {
             code: NO_PACKAGE,
             text: "Para instalarlo otra vez hace falta su archivo .msi.".into(),
@@ -349,7 +350,7 @@ fn carry_out(order: &Order, log: &mut Vec<String>) -> Result<Done> {
     }
 }
 
-/// Sin órdenes: qué quitar de lo que se ha instalado. En Windows eso está en Configuración.
+/// Without commands: what to remove of what has been installed. In Windows that is in Settings.
 fn choose() -> ! {
     let mut products = Journal::all();
     products.sort_by_key(|product| product.name.to_lowercase());
@@ -392,7 +393,7 @@ fn carry_out_and_tell(order: Order) -> ! {
         Ok(done) => (0, format!("{} {}", done.text, done.note)),
         Err(stop) => (stop.code, format!("Error {}: {}", stop.code, stop.text)),
     };
-    // Lo lee quien lo llame con órdenes. Sin nadie que escuche, no pasa nada.
+    // It is read by whoever calls it with commands. With nobody listening, nothing happens.
     if order.windows == Windows::None {
         use std::io::Write;
         let _ = writeln!(std::io::stderr(), "{}", line.trim_end());
@@ -420,7 +421,7 @@ fn carry_out_and_tell(order: Order) -> ! {
     exit(code)
 }
 
-/// Los códigos de Windows no caben en un `ExitCode`.
+/// The Windows codes do not fit in an `ExitCode`.
 fn exit(code: u32) -> ! {
     std::process::exit(code as i32)
 }

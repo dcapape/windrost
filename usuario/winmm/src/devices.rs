@@ -1,5 +1,5 @@
-//! Tarjetas de sonido, instrumentos, mezcladores y mandos. No hay ninguno: no se abre nada, y
-//! lo que se pida sobre uno abierto no vale.
+//! Sound cards, instruments, mixers and joysticks. There are none: nothing is opened, and whatever
+//! is requested on an open one is not valid.
 
 use crate::text::{give, give_narrow};
 use core::ptr;
@@ -104,7 +104,7 @@ answer! {
     auxSetVolume(u32, u32);
 }
 
-// Los mensajes para el controlador, que no está.
+// The messages for the driver, which is not there.
 answer! {
     NO_DRIVER:
     waveOutMessage(u64, u32, u64, u64);
@@ -115,9 +115,9 @@ answer! {
     auxOutMessage(u32, u32, u64, u64);
 }
 
-/// Deja sin identificador a quien quería abrir algo.
+/// Leaves without a handle whoever wanted to open something.
 unsafe fn open(target: *mut u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     if let Some(target) = unsafe { target.as_mut() } {
         *target = 0;
     }
@@ -167,7 +167,7 @@ pub unsafe extern "system" fn mixerOpen(target: *mut u64, _: u32, _: u64, _: u64
     unsafe { open(target) }
 }
 
-// Textos de los errores.
+// Error texts.
 
 fn describe(error: u32) -> Option<&'static str> {
     Some(match error {
@@ -199,7 +199,7 @@ macro_rules! error_texts {
             let Some(text) = describe(error) else {
                 return BAD_ERROR;
             };
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { give(text, target, size) };
             0
         }
@@ -209,7 +209,7 @@ macro_rules! error_texts {
             let Some(text) = describe(error) else {
                 return BAD_ERROR;
             };
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { give_narrow(text, target, size) };
             0
         }
@@ -223,7 +223,7 @@ error_texts! {
     midiInGetErrorTextW midiInGetErrorTextA;
 }
 
-// Mandos: hay sitio para dieciséis, y ninguno está enchufado.
+// Joysticks: there is space for sixteen, and none is plugged in.
 
 const JOYSTICKS: u32 = 16;
 const JOYSTICK_PARAMETER: u32 = 165;
@@ -299,14 +299,14 @@ pub extern "system" fn DrvGetModuleHandle(_driver: u64) -> u64 {
     0
 }
 
-/// Lo que contesta a los mensajes corrientes un controlador que no tiene nada que decir.
+/// What a driver that has nothing to say answers to ordinary messages.
 #[unsafe(no_mangle)]
 pub extern "system" fn DefDriverProc(_: u64, _: u64, message: u32, _: u64, _: u64) -> u64 {
     // Cargarse, activarse, desactivarse e instalarse.
     matches!(message, 1 | 2 | 5 | 6 | 9) as u64
 }
 
-// Órdenes del reproductor.
+// Player commands.
 
 const MCI_INVALID_DEVICE: u32 = 257;
 const MCI_CANNOT_LOAD: u32 = 266;
@@ -352,7 +352,7 @@ fn describe_command(error: u32) -> Option<&'static str> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mciGetErrorStringW(error: u32, target: *mut u16, size: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     describe_command(error).map_or(0, |text| unsafe {
         give(text, target, size);
         1
@@ -361,7 +361,7 @@ pub unsafe extern "system" fn mciGetErrorStringW(error: u32, target: *mut u16, s
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mciGetErrorStringA(error: u32, target: *mut u8, size: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     describe_command(error).map_or(0, |text| unsafe {
         give_narrow(text, target, size);
         1
@@ -375,7 +375,7 @@ pub unsafe extern "system" fn mciSendStringA(
     size: u32,
     window: u64,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !answer.is_null() && size > 0 {
             *answer = 0;

@@ -1,5 +1,5 @@
-//! Memoria compartida y archivos proyectados en memoria. Todo lo hace el núcleo: quien tenga la
-//! misma sección, o el mismo archivo, ve las mismas páginas, sea del proceso que sea.
+//! Shared memory and memory-mapped files. The kernel does everything: whoever has the same section,
+//! or the same file, sees the same pages, whatever process it is from.
 
 use crate::native::{
     NtFlushVirtualMemory, NtMapViewOfSection, NtUnmapViewOfSection, RtlNtStatusToDosError,
@@ -17,7 +17,7 @@ const MAP_EXECUTE: u32 = 0x20;
 
 /// `SECTION_ALL_ACCESS`.
 const ALL_ACCESS: u32 = 0xF001F;
-/// Las protecciones; los demás bits son `SEC_*`.
+/// The protections; the other bits are `SEC_*`.
 const PROTECTIONS: u32 = 0xFF;
 const SEC_COMMIT: u32 = 0x0800_0000;
 const VIEW_UNMAP: u32 = 2;
@@ -49,7 +49,7 @@ pub unsafe extern "system" fn CreateFileMappingW(
     } else {
         &raw const size
     };
-    // SAFETY: los punteros valen durante la llamada, y el nombre lo garantiza quien llama.
+    // SAFETY: the pointers are valid during the call, and the caller guarantees the name.
     unsafe {
         named(name, inherits(security), |handle, attributes| {
             crate::native::NtCreateSection(
@@ -92,7 +92,7 @@ fn map(
     protection: u32,
 ) -> u64 {
     let (mut base, mut offset, mut size) = (address, offset as i64, size as u64);
-    // SAFETY: los punteros valen durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         NtMapViewOfSection(
             mapping,
@@ -108,11 +108,11 @@ fn map(
         )
     };
     match status {
-        // Un ejecutable que no ha cabido en su sitio también vale.
+        // An executable that has not fit in its place is also valid.
         Status::SUCCESS | Status::IMAGE_NOT_AT_BASE => base,
-        // El identificador solo da los permisos con los que se creó.
+        // The handle only gives the permissions with which it was created.
         Status::SECTION_PROTECTION => fail(error::ACCESS_DENIED) as u64,
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         status => fail(unsafe { RtlNtStatusToDosError(status) }) as u64,
     }
 }
@@ -127,7 +127,7 @@ pub extern "system" fn MapViewOfFileEx(
     address: u64,
 ) -> u64 {
     let can_run = access & MAP_EXECUTE != 0;
-    // `FILE_MAP_ALL_ACCESS` también lleva el bit de copiar, que ahí no cuenta.
+    // `FILE_MAP_ALL_ACCESS` also has the copy bit, which does not count there.
     let protection = if access & MAP_WRITE != 0 {
         [memory::READ_WRITE, memory::EXECUTE_READ_WRITE][can_run as usize]
     } else if access & MAP_COPY != 0 {
@@ -160,7 +160,7 @@ pub extern "system" fn MapViewOfFile(
     MapViewOfFileEx(mapping, access, offset_high, offset_low, size, 0)
 }
 
-/// En otro proceso, si hace falta. El nodo da igual: solo hay uno.
+/// In another process, if needed. The node does not matter: there is only one.
 #[unsafe(no_mangle)]
 pub extern "system" fn MapViewOfFileNuma2(
     mapping: u64,
@@ -175,7 +175,7 @@ pub extern "system" fn MapViewOfFileNuma2(
     map(mapping, process, address, offset, size, kind, protection)
 }
 
-/// Los parámetros de más solo dicen dónde se prefiere, y sin ellos vale cualquier sitio.
+/// The extra parameters only say where it is preferred, and without them any place will do.
 #[unsafe(no_mangle)]
 pub extern "system" fn MapViewOfFile3(
     mapping: u64,
@@ -198,7 +198,7 @@ pub extern "system" fn MapViewOfFile3(
 pub extern "system" fn FlushViewOfFile(address: u64, size: usize) -> Bool {
     let (mut base, mut size) = (address, size as u64);
     let mut io = IoStatus::default();
-    // SAFETY: los punteros valen durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     check(unsafe { NtFlushVirtualMemory(CURRENT_PROCESS, &mut base, &mut size, &mut io) })
 }
 
@@ -209,6 +209,6 @@ pub extern "system" fn UnmapViewOfFile(address: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn UnmapViewOfFile2(process: u64, address: u64, _flags: u32) -> Bool {
-    // SAFETY: si ahí no hay nada, el núcleo lo rechaza.
+    // SAFETY: if there is nothing there, the kernel rejects it.
     check(unsafe { NtUnmapViewOfSection(process, address) })
 }

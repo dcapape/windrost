@@ -1,4 +1,4 @@
-//! De `user32.dll` y `gdi32.dll`. Las ventanas no se llegan a ver.
+//! From `user32.dll` and `gdi32.dll`. The windows never become visible.
 
 use crate::{clear_error, error, narrow, wide};
 use std::ffi::{c_char, c_void};
@@ -56,7 +56,7 @@ pub struct Bitmap {
     bits: *const u8,
 }
 
-/// `BITMAPINFOHEADER` y los dos colores.
+/// `BITMAPINFOHEADER` and the two colors.
 #[repr(C)]
 #[derive(Default)]
 struct BitmapInfo {
@@ -262,7 +262,7 @@ fn print() {
 }
 
 fn parameters() {
-    /// Los nombres van en otro formato, y todo lo demás, igual.
+    /// The names are in another format, and everything else is the same.
     fn narrowed(font: &[u8]) -> Vec<u8> {
         let name = font[28..92]
             .as_chunks()
@@ -275,7 +275,7 @@ fn parameters() {
         narrow.resize(60, 0);
         narrow
     }
-    /// Detrás del nulo puede quedar cualquier cosa.
+    /// Anything may be left after the null.
     fn cleaned(font: &[u8]) -> Vec<u8> {
         let mut font = font.to_vec();
         let end = 28 + font[28..].iter().position(|&byte| byte == 0).unwrap();
@@ -425,7 +425,7 @@ fn menus() {
         show(11);
         set(file, 1, BY_PLACE, [0, marks[1]]);
         show(11);
-        // También los de los submenús.
+        // Also those of the submenus.
         set(bar, 10, 0, [marks[1], marks[0]]);
         show(10);
         set(file, 10, 0, [0, 0]);
@@ -481,7 +481,7 @@ fn menus() {
     }
 }
 
-/// Los píxeles, de arriba abajo y sin la transparencia, y si es una sección.
+/// The pixels, from top to bottom and without the transparency, and whether it is a section.
 fn pixels(bitmap: Handle) -> String {
     unsafe {
         let mut description = std::mem::zeroed::<Bitmap>();
@@ -567,7 +567,7 @@ fn images() {
             );
             DeleteObject(copy);
         }
-        // Al mezclar tantos píxeles, cada sistema redondea a su manera.
+        // When blending so many pixels, each system rounds in its own way.
         let copy = CopyImage(source, BITMAP, 7, 5, 0);
         let text = pixels(copy);
         let (size, colors) = text.split_once('[').unwrap();
@@ -654,7 +654,7 @@ pub fn fonts(name: &str) -> (i32, Vec<(String, String, i32, u32)>) {
         found: *mut c_void,
     ) -> i32 {
         let (listed, metrics) = unsafe { (&*listed, &*metrics) };
-        // La primera medida es la altura, que es también la de la letra.
+        // The first measurement is the height, which is also that of the font.
         assert_eq!(listed.font.numbers[0], metrics[0]);
         let found = unsafe { &mut *found.cast::<Found>() };
         let style = narrow(&listed.style);
@@ -714,7 +714,7 @@ fn drawing() {
             println!("medir hasta {maximum}: {done:?} {same} {}", fit[0] == 11);
         }
         let (result, found) = fonts("courier new");
-        // El nombre de cada estilo va en el idioma de Windows.
+        // The name of each style is in the language of Windows.
         let regular = found.iter().find(|font| font.2 == 400);
         let regular = regular.map(|font| (&font.0, font.2, font.3));
         println!("letras: {} {regular:?}", result == found.len() as i32 + 100);

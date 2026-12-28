@@ -1,11 +1,10 @@
-//! IDT, excepciones y reparto de interrupciones.
+//! IDT, exceptions and interrupt dispatch.
 //!
-//! Toda interrupción guarda los registros en la pila del hilo como un
-//! `TrapFrame`. `dispatch` devuelve el marco con el que hay que continuar: si es
-//! el de otro hilo, eso es el cambio de contexto.
+//! Every interrupt saves the registers on the thread's stack as a `TrapFrame`. `dispatch` returns
+//! the frame to continue with: if it is another thread's, that is the context switch.
 //!
-//! Al venir del modo usuario se hace `swapgs`, para que GS señale los datos del
-//! procesador, y al volver a él se deshace. El núcleo siempre corre con los suyos.
+//! On coming from user mode `swapgs` is done, so that GS points to the processor's data, and on
+//! returning to it, it is undone. The kernel always runs with its own.
 
 use super::{apic, cpu, gdt, pic, processor};
 use crate::memory::user::{AddressSpace, Touch};
@@ -17,13 +16,13 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 pub const TIMER: u8 = 0x20;
 pub const YIELD: u8 = 0x21;
-/// Otro procesador pide que se vuelva a elegir hilo.
+/// Another processor asks for a thread to be chosen again.
 pub const WAKE: u8 = 0x22;
-/// Otro procesador ha cambiado las tablas de páginas.
+/// Another processor has changed the page tables.
 pub const FORGET: u8 = 0x23;
-/// Limine deja configurado este vector para las interrupciones espurias.
+/// Limine leaves this vector configured for spurious interrupts.
 const SPURIOUS: u8 = 0xFF;
-/// Lo comparten todos los vectores que nadie usa.
+/// Shared by all the vectors nobody uses.
 const UNEXPECTED: u8 = 0xFE;
 
 const DEBUG: u8 = 1;
@@ -32,12 +31,12 @@ const BREAKPOINT: u8 = 3;
 const DOUBLE_FAULT: u8 = 8;
 const PROTECTION_FAULT: u8 = 13;
 const PAGE_FAULT: u8 = 14;
-/// `__fastfail`: un programa de Windows pide terminar en el acto.
+/// `__fastfail`: a Windows program asks to terminate on the spot.
 const FAST_FAIL: u8 = 0x29;
 
 pub static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 
-/// Estado de un hilo interrumpido, en el orden en que queda en la pila.
+/// State of an interrupted thread, in the order it is left on the stack.
 #[repr(C)]
 #[derive(Debug, Default)]
 pub struct TrapFrame {
@@ -67,12 +66,12 @@ pub struct TrapFrame {
 
 #[unsafe(naked)]
 extern "C" fn common() {
-    // La CPU alinea la pila a 16 bytes y el marco mide 176: `call` queda alineado.
+    // The CPU aligns the stack to 16 bytes and the frame measures 176: `call` is aligned.
     //
-    // Al llegar, la pila tiene el vector, el código de error, RIP y CS. Una excepción en
-    // el propio núcleo puede caer entre la entrada y el `swapgs`, o entre el de salida y
-    // `iretq`. Entonces, y solo entonces, la base de GS es una dirección de usuario, que no
-    // tiene el bit más alto. No hace falta recordarlo para la vuelta: no la hay.
+    // On arrival, the stack has the vector, the error code, RIP and CS. An exception in the kernel
+    // itself can fall between the entry and the `swapgs`, or between the exit one and `iretq`.
+    // Then, and only then, the GS base is a user address, which does not have the highest bit set.
+    // There is no need to remember it for the return: there is none.
     naked_asm!(
         "test byte ptr [rsp + 24], 3",
         "jnz 2f",
@@ -93,7 +92,7 @@ extern "C" fn common() {
         "cld",
         "mov rdi, rsp",
         "call {dispatch}",
-        // Hasta estar en la pila del hilo que sigue, nadie más puede tomar el que se deja.
+        // Until it is on the stack of the next thread, nobody else can take the one being left.
         "cli",
         "mov rsp, rax",
         "call {arrived}",
@@ -106,7 +105,7 @@ extern "C" fn common() {
     )
 }
 
-/// Continúa el hilo cuyo marco está en RAX. Con las interrupciones desactivadas.
+/// Continues the thread whose frame is in RAX. With interrupts disabled.
 #[unsafe(naked)]
 pub(super) extern "C" fn resume() {
     naked_asm!(
@@ -126,7 +125,7 @@ pub(super) extern "C" fn resume() {
         "pop rcx",
         "pop rbx",
         "pop rax",
-        "add rsp, 16", // vector y código de error
+        "add rsp, 16", // vector and error code
         "test byte ptr [rsp + 8], 3",
         "jz 2f",
         "swapgs",
@@ -135,7 +134,7 @@ pub(super) extern "C" fn resume() {
     )
 }
 
-/// Entrada de los vectores sin código de error: apila un cero en su lugar.
+/// Entry of the vectors without an error code: it pushes a zero in its place.
 #[unsafe(naked)]
 extern "C" fn entry<const VECTOR: u8>() {
     naked_asm!("push 0", "push {v}", "jmp {common}", v = const VECTOR, common = sym common)
@@ -174,7 +173,7 @@ fn gate(handler: extern "C" fn(), ist: u8) -> Gate {
         offset_low: address as u16,
         selector: gdt::KERNEL_CODE,
         ist,
-        kind: 0x8E, // presente; entra con las interrupciones desactivadas
+        kind: 0x8E, // present; it enters with interrupts disabled
         offset_mid: (address >> 16) as u16,
         offset_high: (address >> 32) as u32,
         reserved: 0,
@@ -182,10 +181,10 @@ fn gate(handler: extern "C" fn(), ist: u8) -> Gate {
 }
 
 /// # Safety
-/// Una sola vez, al arrancar y después de cargar la GDT.
+/// Only once, at boot and after loading the GDT.
 pub unsafe fn init() {
     let set = |vector: u8, handler, ist| {
-        // SAFETY: nadie más usa la IDT todavía.
+        // SAFETY: nobody else uses the IDT yet.
         unsafe { IDT[vector as usize] = gate(handler, ist) };
     };
     for vector in 0..=255 {
@@ -216,19 +215,18 @@ pub unsafe fn init() {
     devices!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15);
     set(FAST_FAIL, entry::<FAST_FAIL>, 0);
     for vector in [BREAKPOINT, FAST_FAIL] {
-        // Las únicas que puede provocar un programa con la instrucción `int`.
-        // SAFETY: igual que arriba.
+        // The only ones a program can trigger with the `int` instruction. SAFETY: same as above.
         unsafe { IDT[vector as usize].kind |= 3 << 5 };
     }
 
-    // SAFETY: ya está completa.
+    // SAFETY: it is already complete.
     unsafe { load() };
 }
 
-/// Pone la IDT en este procesador. Es la misma para todos.
+/// Sets the IDT on this processor. It is the same for all.
 ///
 /// # Safety
-/// Después de `init`.
+/// After `init`.
 pub unsafe fn load() {
     #[repr(C, packed)]
     struct Pointer {
@@ -239,23 +237,23 @@ pub unsafe fn load() {
         limit: size_of::<[Gate; 256]>() as u16 - 1,
         base: &raw const IDT as u64,
     };
-    // SAFETY: la IDT es estática y está completa.
+    // SAFETY: the IDT is static and complete.
     unsafe { asm!("lidt [{}]", in(reg) &pointer, options(readonly, nostack, preserves_flags)) };
 }
 
-/// Entra en el planificador como si hubiera llegado una interrupción.
+/// Enters the scheduler as if an interrupt had arrived.
 pub fn raise_yield() {
-    // SAFETY: el vector está definido y conserva todos los registros.
+    // SAFETY: the vector is defined and preserves all the registers.
     unsafe { asm!("int {}", const YIELD) };
 }
 
 extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
-    // SAFETY: `common` pasa el marco que acaba de construir.
+    // SAFETY: `common` passes the frame it has just built.
     let trap = unsafe { &*frame };
     match trap.vector as u8 {
         TIMER => {
             scheduler::tick();
-            // Los dispositivos son cosa del primero.
+            // Devices are the first one's business.
             if processor::index() == 0 {
                 input::poll();
             }
@@ -272,7 +270,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
             apic::end_of_interrupt();
             frame
         }
-        // Es como se detiene a los demás cuando falla el núcleo.
+        // This is how the others are stopped when the kernel fails.
         NMI if console::panicking() => processor::halt(),
         vector @ pic::FIRST..=pic::LAST => {
             match vector {
@@ -284,7 +282,7 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         }
         SPURIOUS => frame,
         vector if trap.cs & 3 == 3 => {
-            // SAFETY: el marco es de este hilo y `trap` ya no se usa.
+            // SAFETY: the frame belongs to this thread and `trap` is no longer used.
             user_exception(vector, unsafe { &mut *frame });
             frame
         }
@@ -298,10 +296,10 @@ extern "C" fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     }
 }
 
-/// Un error en código de usuario es asunto suyo: el sistema sigue.
+/// An error in user code is its own business: the system goes on.
 fn user_exception(vector: u8, frame: &mut TrapFrame) {
     let address = cpu::cr2();
-    // SAFETY: la CPU estaba en modo usuario: no hay ningún cerrojo tomado.
+    // SAFETY: the CPU was in user mode: no lock is held.
     unsafe { cpu::enable_interrupts() };
     let status = match vector {
         PAGE_FAULT => {
@@ -328,14 +326,14 @@ fn user_exception(vector: u8, frame: &mut TrapFrame) {
         0 => Status::INTEGER_DIVIDE_BY_ZERO,
         DEBUG => Status::SINGLE_STEP,
         BREAKPOINT => {
-            frame.rip -= 1; // Windows señala la propia instrucción
+            frame.rip -= 1; // Windows points to the instruction itself
             return exception::raise(frame, Status::BREAKPOINT, &[0]);
         }
         4 => Status::INTEGER_OVERFLOW,
         5 => Status::ARRAY_BOUNDS_EXCEEDED,
         16 | 19 => Status::FLOAT_INVALID_OPERATION,
         17 => Status::DATATYPE_MISALIGNMENT,
-        // No se puede atender: es justo lo que pide.
+        // It cannot be handled: that is exactly what it asks for.
         FAST_FAIL => exception::crash(&ExceptionRecord {
             code: Status::STACK_BUFFER_OVERRUN.0,
             address: frame.rip - 2,
@@ -352,8 +350,8 @@ fn with_space<T>(action: impl FnOnce(&mut AddressSpace) -> T) -> T {
     action(&mut space)
 }
 
-/// La CPU da el mismo fallo para una instrucción reservada al núcleo que para una
-/// dirección no canónica; Windows las distingue mirando la instrucción.
+/// The CPU gives the same fault for an instruction reserved to the kernel as for a non-canonical
+/// address; Windows tells them apart by looking at the instruction.
 fn is_privileged(rip: u64) -> bool {
     let mut code = [0; 2];
     if with_space(|space| space.read(rip, &mut code)).is_err() {
@@ -361,7 +359,7 @@ fn is_privileged(rip: u64) -> bool {
     }
     matches!(
         code,
-        // hlt, cli, sti, in, out y las que cargan registros de control.
+        // hlt, cli, sti, in, out and those that load control registers.
         [0xF4 | 0xFA | 0xFB | 0xE4..=0xE7 | 0xEC..=0xEF | 0x6C..=0x6F, _]
             | [0x0F, 0x00 | 0x01 | 0x06 | 0x08 | 0x09 | 0x20..=0x23 | 0x30 | 0x32]
     )
@@ -392,10 +390,10 @@ fn exception_name(vector: u8) -> &'static str {
 }
 
 fn fatal(vector: u8, f: &TrapFrame) -> ! {
-    // SAFETY: de aquí no se vuelve.
+    // SAFETY: there is no return from here.
     unsafe { console::enter_panic() };
     println!("\n*** EXCEPCIÓN {} ***", exception_name(vector));
-    // SAFETY: `enter_panic` ha desactivado las interrupciones.
+    // SAFETY: `enter_panic` has disabled interrupts.
     let name = unsafe { scheduler::current_name() };
     println!("Hilo: {name}   código de error: {:#x}", f.error);
 

@@ -1,8 +1,8 @@
-//! La ventana de abrir y guardar.
+//! The open and save window.
 //!
-//! Los controles que un programa puede buscar tienen los números de siempre (`edt1`,
-//! `cmb1`, `lst1`…). Si el programa pone una función suya, se le da un diálogo hijo, con su
-//! plantilla si trae una, en el que recibe los avisos `CDN_*`.
+//! The controls a program may look for have the usual numbers (`edt1`, `cmb1`, `lst1`…). If the
+//! program sets a function of its own, it is given a child dialog, with its template if it brings
+//! one, in which it receives the `CDN_*` notifications.
 
 use super::folder::{self, Entry, Kinds, column};
 use super::names::{self, extension, join, name_start, parent, resolve, same, trimmed};
@@ -23,11 +23,11 @@ mod id {
     pub const PLACES: u64 = 0x4A0;
     pub const ADDRESS: u64 = 0x471;
     pub const TOOLS: u64 = 0x4A1;
-    /// Entre el borde y los sitios, del mismo blanco.
+    /// Between the border and the places, of the same white.
     pub const EDGE: u64 = 0x4A3;
     pub const NAME_LABEL: u64 = 0x442;
     pub const FILTER_LABEL: u64 = 0x441;
-    /// En la plantilla de un programa, dónde quiere los controles de siempre.
+    /// In a program's template, where it wants the usual controls.
     pub const STANDARD: u64 = 0x45F;
 
     pub const BACK: u64 = 0x4B0;
@@ -36,7 +36,7 @@ mod id {
     pub const NEW_FOLDER: u64 = 0x4B3;
 }
 
-/// Lo que el programa puede pedir al cuadro (`CDM_*`).
+/// What the program can request from the dialog box (`CDM_*`).
 mod cdm {
     pub const SPEC: u32 = 0x464;
     pub const FILE: u32 = 0x465;
@@ -47,7 +47,7 @@ mod cdm {
     pub const SET_EXTENSION: u32 = 0x46A;
 }
 
-/// Lo que se le avisa (`CDN_*`).
+/// What it is notified of (`CDN_*`).
 mod cdn {
     pub const READY: i32 = -601;
     pub const SELECTION: i32 = -602;
@@ -57,10 +57,10 @@ mod cdn {
     pub const TYPE: i32 = -607;
 }
 
-/// La elección de la lista ha cambiado: se atiende cuando deja de cambiar.
+/// The selection of the list has changed: it is handled when it stops changing.
 const SELECTION_CHANGED: u32 = wm::APP + 1;
 
-/// Mensajes de los controles comunes.
+/// Messages of the common controls.
 mod control {
     pub const BUTTON_SIZE: u32 = 0x41E;
     pub const ADD_BUTTONS: u32 = 0x444;
@@ -88,52 +88,53 @@ struct State {
     asked: *mut Asked,
     narrow: bool,
     saves: bool,
-    /// Vacía es el equipo, con sus unidades.
+    /// Empty is the computer, with its drives.
     folder: Vec<u16>,
     entries: Vec<Entry>,
     kinds: Kinds,
     column: i32,
     descending: bool,
     filters: Vec<Filter>,
-    /// El que está puesto. El primero puede ser el que guarda el programa.
+    /// The one that is set. The first can be the one the program keeps.
     filter: usize,
     has_custom: bool,
-    /// Un modelo escrito a mano manda sobre el de la lista.
+    /// A pattern typed by hand takes precedence over that of the list.
     typed_filter: Option<Vec<u16>>,
     extension: Option<Vec<u16>>,
     back: Vec<Vec<u16>>,
     forward: Vec<Vec<u16>>,
     places: Vec<(u64, Vec<u16>)>,
-    /// La carpeta marcada en la lista, si lo último que se ha hecho es marcarla.
+    /// The folder selected in the list, if the last thing done was selecting it.
     picked_folder: Option<Vec<u16>>,
-    /// Los cambios los hace el cuadro, no el usuario.
+    /// The changes are made by the dialog box, not by the user.
     is_quiet: bool,
     is_selection_pending: bool,
-    /// Ya se ha avisado al programa de que está listo.
+    /// The program has already been notified that it is ready.
     is_ready: bool,
     hook: u64,
-    /// Lo que añade la plantilla del programa por cada lado, y dónde estaba cada control suyo.
+    /// What the program's template adds on each side, and where each of its controls was.
     margins: Rect,
     own_controls: Vec<(u64, Rect)>,
     own_size: Point,
-    /// Con qué nombre se abre.
+    /// The name it opens with.
     initial: Vec<u16>,
-    /// El objeto `IFileDialog` que lo ha abierto, o cero.
+    /// The `IFileDialog` object that opened it, or zero.
     modern: u64,
-    /// Se eligen carpetas y no archivos.
+    /// Folders are chosen and not files.
     picks_folders: bool,
     title: Vec<u16>,
     accept_label: Vec<u16>,
     name_label: Vec<u16>,
-    /// Sitios que añade el programa, y si van los primeros.
+    /// Places added by the program, and whether they go first.
     own_places: Vec<(Vec<u16>, bool)>,
-    /// La extensión la ha puesto el programa con el cuadro abierto, y manda sobre la del tipo.
+    /// The extension was set by the program with the dialog box open, and takes precedence over
+    /// that of the type.
     is_extension_fixed: bool,
     client: u128,
     cancel_label: Vec<u16>,
 }
 
-/// Lo que pide un objeto `IFileDialog`.
+/// What an `IFileDialog` object requests.
 pub struct Setup {
     pub object: u64,
     pub owner: u64,
@@ -150,14 +151,14 @@ pub struct Setup {
     pub folder: Option<Vec<u16>>,
     pub default_folder: Option<Vec<u16>>,
     pub places: Vec<(Vec<u16>, bool)>,
-    /// Para que cada cuadro del programa recuerde su carpeta. Cero es el de todos.
+    /// So that each dialog box of the program remembers its folder. Zero is the one for all.
     pub client: u128,
     pub cancel_label: Vec<u16>,
-    /// De donde no se puede salir.
+    /// The one that cannot be left.
     pub root: Option<Vec<u16>>,
 }
 
-/// La última carpeta en la que se eligió algo en este programa, según para qué era el cuadro.
+/// The last folder in which something was chosen in this program, by what the dialog box was for.
 static LAST: Lock<Vec<(u128, Vec<u16>)>> = Lock::new(Vec::new());
 
 fn last_folder(client: u128) -> Option<Vec<u16>> {
@@ -180,7 +181,7 @@ const HEIGHT: i32 = 440;
 const LEAST: (i32, i32) = (480, 300);
 
 fn asked<'a>(state: &State) -> &'a mut Asked {
-    // SAFETY: es la estructura del programa, que espera a que termine el cuadro.
+    // SAFETY: it is the structure of the program, which waits for the dialog box to finish.
     unsafe { &mut *state.asked }
 }
 
@@ -189,7 +190,7 @@ fn is_explorer(state: &State) -> bool {
 }
 
 pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Option<bool> {
-    // SAFETY: ya se ha comprobado su tamaño.
+    // SAFETY: its size has already been checked.
     let asked = unsafe { &mut *given };
     if asked.flags & flag::CREATE != 0 && !saves {
         asked.flags |= flag::FILE_EXISTS;
@@ -202,7 +203,7 @@ pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Optio
             super::read_filters(asked.filter, narrow, usize::MAX),
             match asked.custom_filter {
                 0 => Vec::new(),
-                // Es una sola pareja, sin un texto vacío detrás.
+                // It is a single pair, without an empty text after it.
                 at => super::read_filters(at, narrow, 1),
             },
         )
@@ -265,11 +266,11 @@ pub fn open(given: *mut Asked, saves: bool, narrow: bool, file: &[u16]) -> Optio
     launch(state, asked.owner)
 }
 
-/// Abre el cuadro de un objeto `IFileDialog`. Devuelve si se ha aceptado, o nada si no se ha
-/// podido abrir.
+/// Opens the dialog box of an `IFileDialog` object. Returns whether it was accepted, or nothing if
+/// it could not be opened.
 pub fn open_modern(setup: Setup) -> Option<bool> {
-    // Lo mismo que daría `GetOpenFileName`, con solo lo que se mira desde aquí.
-    // SAFETY: son números y punteros que pueden faltar.
+    // The same as `GetOpenFileName` would give, with only what is looked at from here. SAFETY: they
+    // are numbers and pointers that may be missing.
     let mut asked: Asked = unsafe { core::mem::zeroed() };
     asked.flags = setup.options & option::COMMON | flag::HIDE_READ_ONLY | flag::EXPLORER;
     let folder = match (&setup.folder, &setup.default_folder) {
@@ -325,7 +326,7 @@ pub fn open_modern(setup: Setup) -> Option<bool> {
 
 fn launch(mut state: State, owner: u64) -> Option<bool> {
     const ALL_CONTROLS: u32 = 0xFFFF;
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { InitCommonControlsEx(&[8, ALL_CONTROLS]) };
     let style = PLAIN | ws::SIZE_FRAME;
     let result = run(owner, style, procedure, &raw mut state as u64);
@@ -339,8 +340,8 @@ fn launch(mut state: State, owner: u64) -> Option<bool> {
     }
 }
 
-/// Dónde se empieza: la carpeta del nombre dado, la que pide el programa, la última en que se
-/// eligió algo, o los documentos.
+/// Where it starts: the folder of the given name, the one the program requests, the last one in
+/// which something was chosen, or the documents.
 fn first_folder(of_name: &[u16], wanted: &[u16], client: u128) -> Vec<u16> {
     const DOCUMENTS: i32 = 5;
     let current = super::current_folder();
@@ -363,9 +364,9 @@ fn first_folder(of_name: &[u16], wanted: &[u16], client: u128) -> Vec<u16> {
         .unwrap_or(current)
 }
 
-// Avisos al programa.
+// Notifications to the program.
 
-/// Manda un aviso al diálogo del programa. Devuelve lo que contesta.
+/// Sends a notification to the program's dialog. Returns what it answers.
 fn tell(dialog: u64, code: i32) -> u64 {
     /// `OFNOTIFYW`.
     #[repr(C)]
@@ -407,7 +408,7 @@ fn tell_modern(object: u64, index: u32, code: i32) {
     }
 }
 
-/// Pone el diálogo del programa debajo de los controles de siempre.
+/// Puts the program's dialog below the usual controls.
 fn add_hook(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -421,7 +422,7 @@ fn add_hook(dialog: u64) {
     let procedure = Some(hook.unwrap_or(nothing));
     let data = state.asked as u64;
     let narrow = state.narrow;
-    // SAFETY: son la plantilla y la función que da el programa.
+    // SAFETY: they are the template and the function given by the program.
     let window = unsafe {
         if given.flags & flag::TEMPLATE_HANDLE != 0 {
             let template = match GlobalLock(given.instance) {
@@ -466,7 +467,7 @@ fn add_hook(dialog: u64) {
         x: size.right,
         y: size.bottom,
     };
-    // SAFETY: solo lee números.
+    // SAFETY: it only reads numbers.
     let mut control = unsafe { GetWindow(window, FIRST_CHILD) };
     while control != 0 {
         state
@@ -498,8 +499,7 @@ unsafe extern "system" fn nothing(_: u64, _: u32, _: u64, _: u64) -> u64 {
     0
 }
 
-/// Los controles del programa que van a la derecha o debajo de los de siempre se mueven con
-/// ellos.
+/// The program's controls that go to the right of the usual ones or below them move with them.
 fn arrange_own(state: &State, whole: &Rect) {
     const LAST: u64 = 1;
     if state.own_controls.is_empty() && state.own_size.y == 0 {
@@ -530,9 +530,9 @@ fn arrange_own(state: &State, whole: &Rect) {
     }
 }
 
-// La ventana.
+// The window.
 
-/// Una barra de botones con solo texto.
+/// A button bar with only text.
 fn add_tools(dialog: u64, buttons: &[(u64, &str)], id: u64, area: Rect) {
     /// `TBBUTTON`.
     #[repr(C)]
@@ -567,7 +567,7 @@ fn add_tools(dialog: u64, buttons: &[(u64, &str)], id: u64, area: Rect) {
     }
 }
 
-/// El ancho que necesita una barra de botones.
+/// The width a button bar needs.
 fn tools_width(bar: u64) -> i32 {
     let mut size = Point::default();
     send(bar, control::TOOLS_SIZE, 0, &raw mut size as u64);
@@ -698,7 +698,7 @@ fn add_controls(dialog: u64) {
     }
 }
 
-/// Los sitios de la izquierda: las carpetas del usuario y las unidades.
+/// The places on the left: the user's folders and the drives.
 fn add_places(tree: u64, state: &mut State) {
     /// `TVINSERTSTRUCTW`.
     #[repr(C)]
@@ -791,7 +791,7 @@ fn arrange(dialog: u64) {
         right,
         bottom,
     } = state.margins;
-    // El hueco de los controles de siempre.
+    // The space for the usual controls.
     let (x, y) = (left, top);
     let (end, base) = (whole.right - right, whole.bottom - bottom);
     let put = |id: u64, area: Rect| place(item(dialog, id), &area);
@@ -807,7 +807,7 @@ fn arrange(dialog: u64) {
     let middle = row + FIELD + 6;
 
     let buttons = base - PAD - BUTTON.y;
-    // Los controles que añade el programa van encima de los botones.
+    // The controls added by the program go above the buttons.
     let own_width = end - x - 2 * PAD - 4;
     let own = match state.modern {
         0 => 0,
@@ -905,7 +905,7 @@ fn select_all(edit: u64) {
     send(edit, SELECT, 0, u64::MAX);
 }
 
-// La carpeta que se ve.
+// The folder being shown.
 
 fn patterns(state: &State) -> Vec<u16> {
     if let Some(typed) = &state.typed_filter {
@@ -917,7 +917,7 @@ fn patterns(state: &State) -> Vec<u16> {
         .map_or_else(everything, |filter| filter.patterns.clone())
 }
 
-/// Lee la carpeta y la enseña. Si no se puede leer, todo queda como estaba.
+/// Reads the folder and shows it. If it cannot be read, everything stays as it was.
 fn show_folder(dialog: u64) -> bool {
     let Some(state) = state::<State>(dialog) else {
         return false;
@@ -981,7 +981,7 @@ fn show_folder(dialog: u64) -> bool {
     true
 }
 
-/// La flecha de la cabecera por la que se ordena.
+/// The arrow of the header that it is sorted by.
 fn show_sort(list: u64, sorted: i32, descending: bool) {
     /// `HDITEMW`.
     #[repr(C)]
@@ -1039,7 +1039,7 @@ struct Row {
 const SELECTED: u32 = 2;
 const FOCUSED: u32 = 1;
 
-/// Marca una fila, o quita la marca. -1 son todas.
+/// Selects a row, or deselects it. -1 is all of them.
 fn select(list: u64, row: i32, selected: bool) {
     let state = if selected { SELECTED | FOCUSED } else { 0 };
     let item = Row {
@@ -1071,7 +1071,7 @@ fn selected(list: u64) -> Vec<usize> {
     }
 }
 
-/// Cambia de carpeta y lo cuenta al programa.
+/// Changes folder and reports it to the program.
 fn go(dialog: u64, path: Vec<u16>) -> bool {
     let Some(state) = state::<State>(dialog) else {
         return false;
@@ -1095,7 +1095,7 @@ fn go(dialog: u64, path: Vec<u16>) -> bool {
     true
 }
 
-/// El programa puede no dejar que se cambie de carpeta.
+/// The program may not allow changing folder.
 fn may_go(state: &State, path: &[u16]) -> bool {
     let is_there = path.is_empty() || names::is_folder(path);
     state.modern == 0 || !state.is_ready || !is_there || modern::may_go(state.modern, path)
@@ -1148,7 +1148,7 @@ fn go_up(dialog: u64) {
     if !go(dialog, above) {
         return;
     }
-    // Queda marcada la carpeta de la que se viene.
+    // The folder one comes from is left selected.
     let name = match from.len() {
         ..=3 => from,
         _ => from[name_start(&from)..].to_vec(),
@@ -1164,7 +1164,7 @@ fn go_up(dialog: u64) {
     }
 }
 
-/// Lo que se marca en la lista pasa al nombre.
+/// What is selected in the list goes to the name.
 fn selection_changed(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -1211,7 +1211,7 @@ fn new_folder(dialog: u64) {
         return;
     };
     let path = ended(&join(&state.folder, &name));
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     if unsafe { CreateDirectoryW(path.as_ptr(), 0) } == 0 {
         ask(dialog, "No se puede crear la carpeta aquí.", WARNING);
         return;
@@ -1227,7 +1227,7 @@ fn new_folder(dialog: u64) {
     }
 }
 
-/// Cambia el nombre de algo de la lista.
+/// Changes the name of something in the list.
 fn rename(dialog: u64, row: usize, name: &[u16]) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -1241,10 +1241,10 @@ fn rename(dialog: u64, row: usize, name: &[u16]) {
     }
     let from = ended(&join(&state.folder, &entry.name));
     let to = ended(&join(&state.folder, name));
-    // Con una carpeta delante, además lo cambiaría de sitio.
+    // With a folder in front, it would also move it elsewhere.
     let is_path = name_start(name) > 0 || name.contains(&(b':' as u16));
     let is_wrong = is_path || names::is_forbidden(name) || names::has_wildcard(name);
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     if is_wrong || unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
         ask(dialog, "No se puede poner ese nombre.", WARNING);
         return;
@@ -1257,7 +1257,7 @@ fn rename(dialog: u64, row: usize, name: &[u16]) {
 
 // Aceptar.
 
-/// Lo que falta en un nombre sin extensión: la del tipo elegido o la del programa.
+/// What is missing in a name without an extension: that of the chosen type or that of the program.
 fn wanted_extension(state: &State) -> Option<Vec<u16>> {
     let own = state.extension.as_ref()?;
     if state.is_extension_fixed {
@@ -1270,7 +1270,7 @@ fn wanted_extension(state: &State) -> Option<Vec<u16>> {
         .filter(|e| !e.is_empty())
 }
 
-/// La ruta de un nombre escrito, con la extensión que le falte.
+/// The path of a typed name, with the extension it lacks.
 fn complete(state: &State, name: &[u16]) -> Vec<u16> {
     let mut path = resolve(&state.folder, name);
     let is_there = !state.saves && names::exists(&path);
@@ -1285,10 +1285,10 @@ fn complete(state: &State, name: &[u16]) -> Vec<u16> {
     path
 }
 
-/// Pregunta lo que haga falta de un archivo elegido. Devuelve si vale.
+/// Asks whatever is needed about a chosen file. Returns whether it is valid.
 fn is_accepted(dialog: u64, state: &State, path: &[u16]) -> bool {
     let flags = asked(state).flags;
-    // Sin comprobar nada, Windows sigue preguntando antes de guardar encima.
+    // Without checking anything, Windows still asks before overwriting.
     let checks = flags & flag::NO_VALIDATE == 0;
     if !checks && !state.saves {
         return true;
@@ -1336,12 +1336,12 @@ fn is_accepted(dialog: u64, state: &State, path: &[u16]) -> bool {
     true
 }
 
-/// El usuario acepta, con lo que tenga marcado o escrito.
+/// The user accepts, with what is selected or typed.
 fn accept(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let focus = unsafe { GetFocus() };
     if focus != 0 && focus == item(dialog, id::ADDRESS) {
         let typed = text_of(focus);
@@ -1358,7 +1358,7 @@ fn accept(dialog: u64) {
         };
         match state.picks_folders {
             true => {
-                // Si el programa no la quiere, sigue marcada.
+                // If the program does not want it, it stays selected.
                 state.picked_folder = Some(name);
                 finish(dialog, [path].into());
             }
@@ -1371,7 +1371,7 @@ fn accept(dialog: u64) {
     let text = trimmed(&text);
     if text.is_empty() {
         match state.picks_folders {
-            // La que se está viendo. El equipo no es una carpeta del disco.
+            // The one being shown. The computer is not a folder on the disk.
             true if state.folder.is_empty() => {}
             true => finish(dialog, [state.folder.clone()].into()),
             false => _ = go(dialog, state.folder.clone()),
@@ -1426,7 +1426,7 @@ fn accept(dialog: u64) {
         select_all(name);
         return;
     }
-    // Sin una carpeta del disco, un nombre suelto no es de ningún sitio.
+    // Without a folder on the disk, a bare name does not belong anywhere.
     if state.folder.is_empty() && !typed.iter().all(|name| names::is_whole(name)) {
         return wrong();
     }
@@ -1471,9 +1471,9 @@ fn finish(dialog: u64, chosen: Vec<Vec<u16>>) {
             0
         };
     }
-    // SAFETY: es la estructura del programa, con los tamaños que dice.
+    // SAFETY: it is the structure of the program, with the sizes it says.
     let fits = unsafe { super::fill(given, &folder, &chosen, state.narrow) };
-    // SAFETY: lo mismo.
+    // SAFETY: the same.
     unsafe {
         if let (Some(typed), true) = (&state.typed_filter, given.custom_filter != 0) {
             save_filter(given, typed, state.narrow);
@@ -1482,17 +1482,18 @@ fn finish(dialog: u64, chosen: Vec<Vec<u16>>) {
     if tell(dialog, cdn::ACCEPT) != 0 {
         return;
     }
-    // Si no cabía, el programa no tiene el nombre: es como si no se hubiera elegido, y el error
-    // dice por qué. Con una función propia, Windows contesta que sí: lo ha podido leer ella.
+    // If it did not fit, the program does not have the name: it is as if it had not been chosen,
+    // and the error says why. With a function of its own, Windows answers yes: the function could
+    // read it.
     let has_hook = given.flags & flag::HOOK != 0;
     leave(dialog, folder, fits || has_hook);
 }
 
-/// Se lo cuenta al objeto. Devuelve si el programa lo acepta.
+/// Reports it to the object. Returns whether the program accepts it.
 fn finish_modern(dialog: u64, state: &State, chosen: Vec<Vec<u16>>) -> bool {
     let name = item(dialog, id::NAME);
     let typed = text_of(name);
-    // Al guardar se ve el nombre entero.
+    // When saving, the full name is seen.
     if let (true, [only]) = (state.saves, &chosen[..]) {
         let whole = extension(only);
         if extension(&typed).is_empty() && !whole.is_empty() && !typed.ends_with(&[names::DOT]) {
@@ -1502,7 +1503,8 @@ fn finish_modern(dialog: u64, state: &State, chosen: Vec<Vec<u16>>) -> bool {
     modern::accepted(state.modern, chosen, typed)
 }
 
-/// Se cierra con algo elegido en esa carpeta. `is_given` es si el programa lo ha recibido.
+/// It closes with something chosen in that folder. `is_given` is whether the program has received
+/// it.
 fn leave(dialog: u64, folder: Vec<u16>, is_given: bool) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -1515,7 +1517,7 @@ fn leave(dialog: u64, folder: Vec<u16>, is_given: bool) {
     unsafe { EndDialog(dialog, is_given as i64) };
 }
 
-/// Guarda el modelo escrito a mano tras el nombre que le puso el programa.
+/// Saves the pattern typed by hand after the name the program gave it.
 unsafe fn save_filter(given: &Asked, typed: &[u16], narrow: bool) {
     let label = unsafe { read(given.custom_filter, narrow) };
     let unit = if narrow { 1 } else { 2 };
@@ -1531,7 +1533,7 @@ unsafe fn save_filter(given: &Asked, typed: &[u16], narrow: bool) {
     };
 }
 
-/// Se elige otro tipo en la lista.
+/// Another type is chosen in the list.
 fn filter_changed(dialog: u64) {
     const GET_SELECTED: u32 = 0x147;
     let Some(state) = state::<State>(dialog) else {
@@ -1542,7 +1544,7 @@ fn filter_changed(dialog: u64) {
     state.typed_filter = None;
     state.is_extension_fixed = false;
     asked(state).filter_index = (state.filter + !state.has_custom as usize) as u32;
-    // Al guardar, el nombre cambia de extensión con el tipo.
+    // When saving, the name changes extension with the type.
     let name = item(dialog, id::NAME);
     let text = text_of(name);
     if let (true, Some(old), Some(new)) = (state.saves, old, wanted_extension(state))
@@ -1559,10 +1561,10 @@ fn filter_changed(dialog: u64) {
     tell(dialog, cdn::TYPE);
 }
 
-// Lo que pide el objeto con el cuadro abierto.
+// What the object requests with the dialog box open.
 
 pub fn rearrange(dialog: u64) {
-    // Mientras se crea, ya se colocará.
+    // While it is being created, it will be placed later.
     if state::<State>(dialog).is_some_and(|state| state.is_ready) {
         arrange(dialog);
     }
@@ -1587,7 +1589,7 @@ pub fn set_name(dialog: u64, name: &[u16]) {
     set_text(item(dialog, id::NAME), name);
 }
 
-/// Lo marcado o escrito.
+/// What is selected or typed.
 pub fn selection(dialog: u64) -> Vec<Vec<u16>> {
     let Some(state) = state::<State>(dialog) else {
         return Vec::new();
@@ -1629,14 +1631,14 @@ pub fn set_cancel_label(dialog: u64, label: &[u16]) {
 
 // Mensajes.
 
-/// Deja un texto donde dice el programa. Devuelve cuánto ocupa con su nulo.
+/// Leaves a text where the program says. Returns how much it takes up with its null.
 fn reply(dialog: u64, state: &State, text: &[u16], room: u64, target: u64) -> u64 {
-    // SAFETY: el programa dice cuánto cabe.
+    // SAFETY: the program says how much fits.
     unsafe { give(target, room as usize, text, state.narrow) };
     answer(dialog, length_in(text, state.narrow) as u64 + 1)
 }
 
-/// Lo que el programa pide al cuadro.
+/// What the program requests from the dialog box.
 fn requested(dialog: u64, state: &mut State, message: u32, w: u64, l: u64) -> u64 {
     let typed = || text_of(item(dialog, id::NAME));
     let failed = || answer(dialog, u64::MAX);
@@ -1658,13 +1660,13 @@ fn requested(dialog: u64, state: &mut State, message: u32, w: u64, l: u64) -> u6
                 return failed();
             };
             if list.len() <= w as usize && l != 0 {
-                // SAFETY: el programa dice cuánto cabe.
+                // SAFETY: the program says how much fits.
                 unsafe { (l as *mut u8).copy_from_nonoverlapping(list.as_ptr(), list.len()) };
             }
             answer(dialog, list.len() as u64)
         }
         cdm::SET_TEXT => {
-            // SAFETY: es un texto del programa.
+            // SAFETY: it is a text of the program.
             let text = unsafe { read(l, state.narrow) };
             let target = if w == id::NAME_COMBO { id::NAME } else { w };
             if target == id::NAME {
@@ -1679,7 +1681,7 @@ fn requested(dialog: u64, state: &mut State, message: u32, w: u64, l: u64) -> u6
             1
         }
         cdm::SET_EXTENSION => {
-            // SAFETY: es un texto del programa.
+            // SAFETY: it is a text of the program.
             state.extension = Some(unsafe { read(l, state.narrow) });
             1
         }
@@ -1687,11 +1689,11 @@ fn requested(dialog: u64, state: &mut State, message: u32, w: u64, l: u64) -> u6
     }
 }
 
-/// La carpeta en la forma del explorador (`ITEMIDLIST`).
+/// The folder in the explorer's form (`ITEMIDLIST`).
 fn item_list(folder: &[u16]) -> Option<Vec<u8>> {
     let name = ended(folder);
     let mut list = core::ptr::null_mut();
-    // SAFETY: la lista son elementos que empiezan por su tamaño, hasta uno de cero.
+    // SAFETY: the list is made of items that start with their size, up to one of zero.
     unsafe {
         let none = core::ptr::null_mut();
         if SHParseDisplayName(name.as_ptr(), 0, &mut list, 0, none) != 0 || list.is_null() {
@@ -1748,15 +1750,15 @@ fn command(dialog: u64, id: u64, code: u64, control: u64) -> u64 {
     1
 }
 
-/// Avisos de la lista y de los sitios.
+/// Notifications from the list and from the places.
 fn noticed(dialog: u64, l: u64) -> u64 {
-    // SAFETY: todos los avisos empiezan por la cabecera, y cada uno lleva lo suyo detrás.
+    // SAFETY: all notifications start with the header, and each one carries its own data after it.
     let notice = unsafe { *(l as *const Notice) };
     match notice.id {
         id::LIST => of_list(dialog, l, notice.code),
         id::PLACES => {
             const CHANGED: i32 = -451;
-            /// Dónde va el elemento nuevo en `NMTREEVIEW`.
+            /// Where the new item goes in `NMTREEVIEW`.
             const NEW_ITEM: u64 = 24 + 8 + 56 + 8;
             let Some(state) = state::<State>(dialog) else {
                 return 0;
@@ -1792,14 +1794,14 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
         GET_INFO => {
             const TEXT: u32 = 1;
             const IMAGE: u32 = 2;
-            // SAFETY: es un `NMLVDISPINFOW`.
+            // SAFETY: it is an `NMLVDISPINFOW`.
             let row = unsafe { &mut *(body as *mut Row) };
             let Some(entry) = state.entries.get(row.row as usize) else {
                 return 0;
             };
             if row.mask & TEXT != 0 {
                 let text = entry.text(&state.kinds, row.column);
-                // SAFETY: la lista dice cuánto cabe.
+                // SAFETY: the list says how much fits.
                 unsafe { give(row.text, row.size.max(0) as usize, &text, false) };
             }
             if row.mask & IMAGE != 0 {
@@ -1813,10 +1815,10 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
             }
         }
         DOUBLE_CLICK => {
-            // SAFETY: es un `NMITEMACTIVATE`, que empieza por la fila.
+            // SAFETY: it is an `NMITEMACTIVATE`, which starts with the row.
             if unsafe { *(body as *const i32) } >= 0 {
                 selection_changed(dialog);
-                // Con dos pulsaciones se entra, aunque se estén eligiendo carpetas.
+                // A double click enters, even if folders are being chosen.
                 match state.picked_folder.take() {
                     Some(name) => _ = go(dialog, join(&state.folder, &name)),
                     None => accept(dialog),
@@ -1824,14 +1826,14 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
             }
         }
         COLUMN => {
-            // SAFETY: es un `NMLISTVIEW`, con la columna tras la fila.
+            // SAFETY: it is an `NMLISTVIEW`, with the column after the row.
             let column = unsafe { *((body + 4) as *const i32) };
             state.descending = column == state.column && !state.descending;
             state.column = column;
             show_folder(dialog);
         }
         KEY => {
-            // SAFETY: es un `NMLVKEYDOWN`.
+            // SAFETY: it is an `NMLVKEYDOWN`.
             match unsafe { *(body as *const u16) } as u32 {
                 key::BACK => go_up(dialog),
                 key::F5 => _ = show_folder(dialog),
@@ -1844,20 +1846,20 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
                 _ => {}
             }
         }
-        // En el equipo son unidades, que no cambian de nombre.
+        // In the computer they are drives, which cannot be renamed.
         BEGIN_EDIT if state.folder.is_empty() => return answer(dialog, 1),
         BEGIN_EDIT => {
             const GET_EDIT: u32 = 0x1018;
             const SELECT: u32 = 0xB1;
             let edit = send(item(dialog, id::LIST), GET_EDIT, 0, 0);
-            // SAFETY: es un `NMLVDISPINFOW`.
+            // SAFETY: it is an `NMLVDISPINFOW`.
             let row = unsafe { (*(body as *const Row)).row };
             if let Some(entry) = state.entries.get(row as usize) {
                 send(edit, SELECT, 0, entry.stem() as u64);
             }
         }
         END_EDIT => {
-            // SAFETY: es un `NMLVDISPINFOW`; sin texto, se ha dejado.
+            // SAFETY: it is an `NMLVDISPINFOW`; without a text, it was abandoned.
             let row = unsafe { &*(body as *const Row) };
             if row.text != 0 {
                 let name = unsafe { read(row.text, false) };
@@ -1865,14 +1867,14 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
             }
         }
         FIND => {
-            /// `NMLVFINDITEM` tras la cabecera.
+            /// `NMLVFINDITEM` after the header.
             #[repr(C)]
             struct Wanted {
                 start: i32,
                 flags: u64,
                 text: u64,
             }
-            // SAFETY: es la estructura del aviso.
+            // SAFETY: it is the structure of the notification.
             let (start, text) = unsafe {
                 let wanted = &*(body as *const Wanted);
                 (
@@ -1892,7 +1894,7 @@ fn of_list(dialog: u64, l: u64, code: i32) -> u64 {
     0
 }
 
-/// La función del programa que no usa el cuadro del explorador ve sus mensajes.
+/// The function of a program that does not use the explorer dialog box sees its messages.
 fn old_hook(dialog: u64, message: u32, w: u64, l: u64) -> u64 {
     let Some(state) = state::<State>(dialog) else {
         return 0;
@@ -1900,7 +1902,7 @@ fn old_hook(dialog: u64, message: u32, w: u64, l: u64) -> u64 {
     let given = asked(state);
     match given.hook {
         Some(hook) if given.flags & (flag::HOOK | flag::EXPLORER) == flag::HOOK => {
-            // SAFETY: es la función que ha dado el programa.
+            // SAFETY: it is the function the program has given.
             unsafe { hook(dialog, message, w, l) }
         }
         _ => 0,
@@ -1927,7 +1929,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
             1
         }
         wm::GET_LIMITS => {
-            // SAFETY: es un `MINMAXINFO`, de cinco puntos; el cuarto es el menor tamaño.
+            // SAFETY: it is a `MINMAXINFO`, of five points; the fourth is the minimum size.
             let limits = unsafe { &mut *(l as *mut [Point; 5]) };
             let extra = state::<State>(dialog).map_or(Rect::default(), |state| state.margins);
             limits[3] = Point {

@@ -1,5 +1,5 @@
-//! Apagar y reiniciar. Cómo se hace en cada máquina lo dicen las tablas ACPI del
-//! firmware (especificación ACPI, capítulos 4, 5 y 7).
+//! Powering off and rebooting. How it is done on each machine is told by the ACPI tables of the
+//! firmware (ACPI specification, chapters 4, 5 and 7).
 
 use crate::arch::cpu;
 use crate::arch::port::{inb, inw, outb, outw};
@@ -9,16 +9,16 @@ use comun::nt::{Status, power};
 use core::arch::asm;
 use core::slice;
 
-/// Bits de los registros de control de energía.
+/// Bits of the power control registers.
 const ACPI_MODE: u16 = 1;
 const SLEEP_ENABLE: u16 = 1 << 13;
 const SLEEP_TYPE_SHIFT: u16 = 10;
 const SLEEP_TYPE: u16 = 0b111 << SLEEP_TYPE_SHIFT;
 
-/// Lo que se espera a que la máquina haga caso.
+/// How long to wait for the machine to respond.
 const PATIENCE_MS: u64 = 3000;
 
-/// Deja el disco al día y apaga o reinicia. Solo vuelve si no ha podido guardar.
+/// Brings the disk up to date and powers off or reboots. It only returns if it could not save.
 pub fn shut_down(action: u32) -> Result<Status, Status> {
     if action > power::OFF {
         return Err(Status::INVALID_PARAMETER);
@@ -35,25 +35,25 @@ pub fn shut_down(action: u32) -> Result<Status, Status> {
     cpu::halt()
 }
 
-/// Una tabla del firmware.
+/// A firmware table.
 #[derive(Clone, Copy)]
 struct Table(&'static [u8]);
 
 impl Table {
     /// # Safety
-    /// Debe ser la dirección física de una tabla ACPI.
+    /// It must be the physical address of an ACPI table.
     unsafe fn at(address: u64) -> Self {
         const HEADER: usize = 36;
         let start: *const u8 = phys_to_virt(address);
-        // SAFETY: Limine deja accesibles todas las tablas, y nadie las cambia. La
-        // longitud va en la cabecera.
+        // SAFETY: Limine leaves all the tables accessible, and nobody changes them. The length is
+        // in the header.
         unsafe {
             let length = start.add(4).cast::<u32>().read_unaligned() as usize;
             Self(slice::from_raw_parts(start, length.max(HEADER)))
         }
     }
 
-    /// Un número de hasta ocho bytes; cero si la tabla es de una versión sin él.
+    /// A number of up to eight bytes; zero if the table is of a version without it.
     fn number(self, at: usize, size: usize) -> u64 {
         let bytes = self.0.get(at..at + size).unwrap_or_default();
         bytes.iter().rev().fold(0, |n, &byte| n << 8 | byte as u64)
@@ -63,22 +63,22 @@ impl Table {
         self.0.starts_with(signature)
     }
 
-    /// Las tablas a las que apunta la principal, con direcciones de `size` bytes.
+    /// The tables that the main one points to, with addresses of `size` bytes.
     fn children(self, size: usize) -> impl Iterator<Item = Table> {
         const FIRST: usize = 36;
         (FIRST..=self.0.len() - size)
             .step_by(size)
             .map(move |at| self.number(at, size))
             .filter(|&address| address != 0)
-            // SAFETY: son direcciones de tablas.
+            // SAFETY: they are addresses of tables.
             .map(|address| unsafe { Table::at(address) })
     }
 }
 
-/// La tabla que describe el hardware fijo: `FADT`.
+/// The table that describes the fixed hardware: `FADT`.
 fn hardware() -> Option<Table> {
     let pointer = limine::acpi()?;
-    // SAFETY: la da Limine. Desde la revisión 2 mide 36 bytes.
+    // SAFETY: Limine provides it. From revision 2 on it is 36 bytes long.
     let (short, long) = unsafe {
         let short = pointer.add(16).cast::<u32>().read_unaligned();
         let long = match *pointer.add(15) {
@@ -94,14 +94,13 @@ fn hardware() -> Option<Table> {
     if address == 0 {
         return None;
     }
-    // SAFETY: es la tabla principal.
+    // SAFETY: it is the main table.
     let root = unsafe { Table::at(address) };
     root.children(size).find(|table| table.is(b"FACP"))
 }
 
-/// Valores que apagan la máquina, uno para cada registro de control. Están en el
-/// paquete `_S5_`, dentro del código de la tabla `DSDT`, que no se interpreta: es
-/// siempre una constante.
+/// Values that power the machine off, one for each control register. They are in the `_S5_`
+/// package, inside the code of the `DSDT` table, which is not interpreted: it is always a constant.
 fn off_types(hardware: Table) -> Option<[u16; 2]> {
     const NAME: u8 = 0x08;
     const PACKAGE: u8 = 0x12;
@@ -113,19 +112,19 @@ fn off_types(hardware: Table) -> Option<[u16; 2]> {
     if address == 0 {
         return None;
     }
-    // SAFETY: es la dirección de la `DSDT`.
+    // SAFETY: it is the address of the `DSDT`.
     let code = unsafe { Table::at(address) }.0;
     let mut places = code.windows(4).enumerate().filter(|(_, w)| *w == b"_S5_");
     places.find_map(|(at, _)| {
-        // El nombre puede llevar delante la barra de la raíz.
+        // The name may be preceded by the root backslash.
         if !matches!(code[..at], [.., NAME] | [.., NAME, b'\\']) {
             return None;
         }
         let [PACKAGE, length, rest @ ..] = &code[at + 4..] else {
             return None;
         };
-        // Los dos bits altos dicen cuántos bytes más ocupa la longitud; después va el
-        // número de elementos.
+        // The two high bits tell how many more bytes the length takes up; then comes the number of
+        // elements.
         let mut rest = rest.get((length >> 6) as usize + 1..)?;
         let mut next = || {
             let (value, used) = match *rest {
@@ -140,7 +139,7 @@ fn off_types(hardware: Table) -> Option<[u16; 2]> {
     })
 }
 
-/// Apaga por ACPI. Si vuelve, es que no se ha podido.
+/// Powers off through ACPI. If it returns, it was not possible.
 fn turn_off() {
     let Some(hardware) = hardware() else { return };
     let Some(types) = off_types(hardware) else {
@@ -150,11 +149,11 @@ fn turn_off() {
     if ports[0] == 0 {
         return;
     }
-    // SAFETY: son los puertos que da el firmware, usados como manda la especificación.
+    // SAFETY: they are the ports given by the firmware, used as the specification requires.
     unsafe {
         let (command, enable) = (hardware.number(48, 4) as u16, hardware.number(52, 1) as u8);
         if command != 0 && enable != 0 && inw(ports[0]) & ACPI_MODE == 0 {
-            // Hasta ahora la energía la llevaba el firmware.
+            // Until now the firmware was in charge of power.
             outb(command, enable);
             wait_until(|| inw(ports[0]) & ACPI_MODE != 0);
         }
@@ -171,8 +170,8 @@ fn turn_off() {
     scheduler::sleep_ms(PATIENCE_MS);
 }
 
-/// Reinicia con lo que haya: el registro de ACPI, el controlador del teclado o, si
-/// nada responde, un fallo que la CPU no puede atender.
+/// Reboots with whatever there is: the ACPI register, the keyboard controller or, if nothing
+/// responds, a fault that the CPU cannot handle.
 fn restart() {
     const HAS_RESET: u64 = 1 << 10;
     const IN_PORTS: u64 = 1;
@@ -182,11 +181,11 @@ fn restart() {
         && table.number(112, 4) & HAS_RESET != 0
         && table.number(116, 1) == IN_PORTS
     {
-        // SAFETY: es el puerto que da el firmware para esto.
+        // SAFETY: it is the port that the firmware gives for this.
         unsafe { outb(table.number(120, 8) as u16, table.number(128, 1) as u8) };
         scheduler::sleep_ms(PATIENCE_MS);
     }
-    // SAFETY: el controlador del teclado también maneja la línea de reinicio.
+    // SAFETY: the keyboard controller also drives the reset line.
     unsafe {
         wait_until(|| inb(KEYBOARD) & 2 == 0);
         outb(KEYBOARD, PULSE_RESET);
@@ -194,7 +193,7 @@ fn restart() {
     scheduler::sleep_ms(PATIENCE_MS);
     cpu::disable_interrupts();
     let nothing = [0u8; 10];
-    // SAFETY: sin tabla de interrupciones, la siguiente detiene la CPU y la reinicia.
+    // SAFETY: without an interrupt table, the next one stops the CPU and resets it.
     unsafe { asm!("lidt [{}]", "int3", in(reg) &nothing) };
 }
 

@@ -1,4 +1,4 @@
-//! Qué hilos han iniciado COM y cómo esperan.
+//! Which threads have initialized COM and how they wait.
 
 use crate::lazy::lazy;
 use crate::{ALONE, CO_E_NOTINITIALIZED, E_INVALIDARG, S_OK, state};
@@ -27,18 +27,18 @@ lazy! { c"user32.dll":
 }
 
 struct Process {
-    /// Hilos que han iniciado COM para compartirlo.
+    /// Threads that have initialized COM to share it.
     shared: u32,
-    /// El primero que lo inició para él solo, o cero.
+    /// The first one that initialized it for itself alone, or zero.
     main: u32,
 }
 
 static PROCESS: Lock<Process> = Lock::new(Process { shared: 0, main: 0 });
 
-/// Un hilo ha pasado de un estado a otro (ver `state`).
+/// A thread has gone from one state to another (see `state`).
 pub fn changed(before: u64, after: u64) {
     let mut process = PROCESS.lock();
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let thread = unsafe { GetCurrentThreadId() };
     match (before, after) {
         (0, after) if after & ALONE == 0 => process.shared += 1,
@@ -49,7 +49,7 @@ pub fn changed(before: u64, after: u64) {
     }
 }
 
-/// Mientras algún hilo comparta COM, los que no lo han iniciado están con él.
+/// While some thread shares COM, the ones that have not initialized it are with it.
 pub fn is_shared() -> bool {
     PROCESS.lock().shared > 0
 }
@@ -69,7 +69,7 @@ pub unsafe extern "system" fn CoGetApartmentType(kind: *mut i32, qualifier: *mut
         0 if process.shared > 0 => (SHARED, IMPLICIT, S_OK),
         0 => (CURRENT, 0, CO_E_NOTINITIALIZED),
         state if state & ALONE == 0 => (SHARED, 0, S_OK),
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         _ if process.main == unsafe { GetCurrentThreadId() } => (MAIN, 0, S_OK),
         _ => (SINGLE, 0, S_OK),
     };
@@ -80,8 +80,8 @@ pub unsafe extern "system" fn CoGetApartmentType(kind: *mut i32, qualifier: *mut
     status
 }
 
-/// Atiende los mensajes que han llegado a las ventanas del hilo. Sin `all`, solo los que
-/// otro hilo está esperando.
+/// Handles the messages that have reached the thread's windows. Without `all`, only those that
+/// another thread is waiting for.
 unsafe fn attend(all: bool) {
     const REMOVE: u32 = 1;
     const ONLY_SENT: u32 = 0x40 << 16;
@@ -94,7 +94,7 @@ unsafe fn attend(all: bool) {
         }
         while PeekMessageW(&mut message, 0, 0, 0, REMOVE) != 0 {
             if message[1] as u32 == QUIT {
-                // Es para el bucle del programa.
+                // It is for the program's loop.
                 PostQuitMessage(message[2] as i32);
                 return;
             }
@@ -104,7 +104,7 @@ unsafe fn attend(all: bool) {
     }
 }
 
-/// Espera sin dejar colgadas las ventanas del hilo. No hace falta haber iniciado COM.
+/// Waits without leaving the thread's windows hanging. COM need not have been initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoWaitForMultipleHandles(
     flags: u32,
@@ -120,7 +120,7 @@ pub unsafe extern "system" fn CoWaitForMultipleHandles(
     const DISPATCH_WINDOW_MESSAGES: u32 = 0x10;
     const TIMEOUT: u32 = 0x102;
     const FAILED: u32 = u32::MAX;
-    /// Cada cuánto se miran los mensajes mientras se espera.
+    /// How often the messages are looked at while waiting.
     const TURN_MS: u64 = 10;
     if index.is_null() || handles.is_null() && count > 0 {
         return E_INVALIDARG;
@@ -132,11 +132,11 @@ pub unsafe extern "system" fn CoWaitForMultipleHandles(
     let (all, alertable) = (flags & WAIT_ALL, flags & ALERTABLE);
     let wait =
         |ms| unsafe { WaitForMultipleObjectsEx(count, handles, all as i32, ms, alertable as i32) };
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let has_windows =
         state() & ALONE != 0 && unsafe { GetModuleHandleA(c"user32.dll".as_ptr().cast()) } != 0;
     let result = if has_windows {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let now = || unsafe { GetTickCount64() };
         let start = now();
         loop {
@@ -165,11 +165,11 @@ pub unsafe extern "system" fn CoWaitForMultipleHandles(
     }
 }
 
-/// Ninguna biblioteca se ha cargado para crear objetos: no hay ninguna que soltar.
+/// No library has been loaded to create objects: there is none to release.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoFreeUnusedLibraries() {}
 
-/// Solo sirve con objetos de otro proceso, y aquí todos son del propio programa.
+/// It is only useful with objects of another process, and here all of them are the program's own.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoAllowSetForegroundWindow(object: u64, _reserved: u64) -> i32 {
     const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;

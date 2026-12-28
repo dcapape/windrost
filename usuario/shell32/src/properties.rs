@@ -1,6 +1,6 @@
-//! Las propiedades de las cosas del explorador (`IPropertyStore`): el nombre, el tamaño, las
-//! fechas, la versión de un programa y de dónde era lo que está en la papelera. Se leen, pero
-//! solo se cambian las de un acceso directo, que son las que se guardan con él.
+//! The properties of Explorer items (`IPropertyStore`): the name, the size, the dates, the version
+//! of a program and where something in the Recycle Bin came from. They can be read, but only those
+//! of a shortcut can be changed, since they are the ones saved with it.
 
 use crate::item::{form, name};
 use crate::items::{Place, find, resolve};
@@ -16,7 +16,7 @@ use core::ptr;
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 const ACCESS_DENIED: i32 = 0x8003_0005_u32 as i32;
 const TYPE_MISMATCH: i32 = 0x8002_0005_u32 as i32;
-/// `ERROR_NOT_FOUND`: la cosa no tiene esa propiedad.
+/// `ERROR_NOT_FOUND`: the item does not have that property.
 const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
 pub const STORE: u128 = 0x886D8EEB_8CF2_4446_8D02_CDBA1DBDCF99;
 
@@ -30,7 +30,7 @@ lazy! { c"propsys.dll":
     fn PSCreateMemoryPropertyStore(id: *const u8, target: *mut u64) -> i32;
 }
 
-/// `PROPERTYKEY`, con el identificador como un número.
+/// `PROPERTYKEY`, with the identifier as a number.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Key(u128, u32);
 
@@ -63,7 +63,7 @@ mod kind {
 }
 
 impl Value {
-    /// Como `PROPVARIANT`.
+    /// As a `PROPVARIANT`.
     unsafe fn write(&self, target: *mut [u64; 3]) -> i32 {
         let (kind, value) = match self {
             Self::Text(text) => (kind::TEXT, allocated(text) as u64),
@@ -96,7 +96,7 @@ const EXTENSION: Key = Key(0xE4F10A3C_49E6_405D_8288_A23BD4EEAA6C, 100);
 const DELETED: u128 = 0x9B174B33_40FF_11D2_A27E_00C04FC30871;
 const VERSION: u128 = 0x0CEF7D53_FA64_11D1_A203_0000F81FEDEE;
 
-/// Lo que cuenta de sí mismo un programa o una biblioteca, y su propiedad.
+/// What a program or a library says about itself, and its property.
 const FROM_PROGRAM: [(&str, Key); 8] = [
     ("FileDescription", Key(VERSION, 3)),
     ("FileVersion", Key(VERSION, 4)),
@@ -114,10 +114,10 @@ const FROM_PROGRAM: [(&str, Key); 8] = [
     ),
 ];
 
-/// Los textos de la versión de un archivo, si tiene.
+/// The version texts of a file, if it has any.
 fn version_of(path: &[u16], all: &mut Vec<(Key, Value)>) {
     let path = terminated(path);
-    // SAFETY: los textos acaban en nulo, y lo que se da vive en `data`.
+    // SAFETY: the texts end in a null, and what is returned lives in `data`.
     unsafe {
         let mut none = 0;
         let size = GetFileVersionInfoSizeW(path.as_ptr(), &mut none);
@@ -147,7 +147,7 @@ fn version_of(path: &[u16], all: &mut Vec<(Key, Value)>) {
     }
 }
 
-/// Todas las propiedades de una cosa.
+/// All the properties of an item.
 pub fn of(place: &Place) -> Vec<(Key, Value)> {
     let mut all = Vec::new();
     let named = [
@@ -198,12 +198,12 @@ pub fn of(place: &Place) -> Vec<(Key, Value)> {
     if !is_folder {
         add(EXTENSION, Value::Text(extension));
         let size = columns::Facts::new(&found).size;
-        // La de la papelera ya está puesta, y es la misma.
+        // The Recycle Bin one is already set, and it is the same.
         if !bin::holds(path) {
             add(Key(STORAGE, 12), Value::Long(size));
         }
     }
-    // Creado, leído y cambiado, en el orden en que los da el disco.
+    // Created, read and changed, in the order in which the disk gives them.
     for (at, number) in [15, 16, 14].into_iter().enumerate() {
         let time = (found.times[at * 2 + 1] as u64) << 32 | found.times[at * 2] as u64;
         if time != 0 {
@@ -218,7 +218,7 @@ pub fn of(place: &Place) -> Vec<(Key, Value)> {
     all
 }
 
-// --- El almacén ---
+// --- The store ---
 
 type Store = Object<Vec<(Key, Value)>>;
 
@@ -266,7 +266,7 @@ unsafe extern "system" fn value_of(this: u64, key: *const u8, target: *mut [u64;
         target.write([0; 3]);
         match value_in(&Store::at(this).data, key) {
             Some(value) => value.write(target),
-            // La que no está se da vacía.
+            // A missing one is returned empty.
             None => S_OK,
         }
     }
@@ -286,9 +286,9 @@ extern "system" fn read_only_done(_: u64) -> i32 {
     S_OK
 }
 
-// --- El de un acceso directo ---
+// --- That of a shortcut ---
 
-/// Las propiedades del acceso directo y su archivo.
+/// The properties of the shortcut and its file.
 struct Link {
     store: Owned,
     file: Owned,
@@ -338,7 +338,7 @@ unsafe extern "system" fn link_set(this: u64, key: u64, value: u64) -> i32 {
     }
 }
 
-/// Los cambios se guardan en el archivo.
+/// The changes are saved to the file.
 unsafe extern "system" fn link_commit(this: u64) -> i32 {
     type Save = unsafe extern "system" fn(u64, *const u16, i32) -> i32;
     unsafe {
@@ -354,7 +354,7 @@ fn of_link(path: &[u16], writes: bool) -> Result<u64, i32> {
     type Load = unsafe extern "system" fn(u64, *const u16, u32) -> i32;
     const PERSIST_FILE: u128 = interface(0x10B);
     let mut whole = 0;
-    // SAFETY: el objeto es de aquí, y el texto acaba en nulo.
+    // SAFETY: the object belongs to this function, and the text ends in a null.
     unsafe {
         let status = shortcut::create(0, id_bytes(UNKNOWN).as_ptr(), &mut whole);
         if status != S_OK {
@@ -378,7 +378,7 @@ fn of_link(path: &[u16], writes: bool) -> Result<u64, i32> {
     }
 }
 
-/// El almacén de una cosa. Solo un acceso directo se deja escribir.
+/// The store of an item. Only a shortcut can be written to.
 pub fn store(place: &Place, flags: u32) -> Result<u64, i32> {
     const WRITES: u32 = 2;
     let writes = flags & WRITES != 0;
@@ -396,7 +396,7 @@ pub fn store(place: &Place, flags: u32) -> Result<u64, i32> {
     }
 }
 
-/// Lo mismo, con la interfaz que se pida.
+/// The same, with the requested interface.
 pub unsafe fn give_store(place: &Place, flags: u32, id: *const u8, target: *mut u64) -> i32 {
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
@@ -410,7 +410,7 @@ pub unsafe fn give_store(place: &Place, flags: u32, id: *const u8, target: *mut 
     }
 }
 
-// --- Lo que añade `IShellItem2` ---
+// --- What `IShellItem2` adds ---
 
 unsafe fn wanted(place: Option<Place>, key: *const u8) -> Result<Value, i32> {
     if key.is_null() {
@@ -465,7 +465,7 @@ pub unsafe fn text(place: Option<Place>, key: *const u8, target: *mut *mut u16) 
     }
 }
 
-/// Un número, si cabe en lo que se pide.
+/// A number, if it fits in what is requested.
 pub unsafe fn number<T: TryFrom<u64>>(place: Option<Place>, key: *const u8, target: *mut T) -> i32 {
     const OVERFLOW: i32 = 0x8007_0216_u32 as i32;
     if target.is_null() {
@@ -485,7 +485,7 @@ pub unsafe fn number<T: TryFrom<u64>>(place: Option<Place>, key: *const u8, targ
     }
 }
 
-// --- Las funciones ---
+// --- The functions ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetPropertyStoreFromParsingName(
@@ -531,11 +531,11 @@ pub unsafe extern "system" fn SHGetPropertyStoreFromIDList(
     }
 }
 
-/// Los de las ventanas, que duran lo que el programa. Son solo suyos: la barra de tareas es
-/// de otro y no los ve.
+/// Those of the windows, which last as long as the program. They are only its own: the taskbar
+/// belongs to another one and does not see them.
 static WINDOWS: comun::user::Lock<Vec<(u64, u64)>> = comun::user::Lock::new(Vec::new());
 
-/// Las propiedades de una ventana, como el nombre con el que se agrupa.
+/// The properties of a window, such as the name it is grouped by.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetPropertyStoreForWindow(
     window: u64,
@@ -566,7 +566,7 @@ pub unsafe extern "system" fn SHGetPropertyStoreForWindow(
     }
 }
 
-/// Las propiedades de los archivos no se guardan en ningún sitio, así que tampoco se ponen.
+/// File properties are not stored anywhere, so they are not set either.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHSetDefaultProperties(
     _window: u64,

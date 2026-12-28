@@ -1,5 +1,5 @@
-//! Lo que quedaba de `crypt32` y de `wintrust`: mensajes firmados de una vez, para qué vale un
-//! certificado y nombres de almacenes. De listas de revocados y de confianza no hay ninguna.
+//! What was left of `crypt32` and `wintrust`: messages signed in one go, what a certificate is good
+//! for and store names. There are no revocation or trust lists.
 
 use crate::certificate::{Certificate, Data};
 use crate::fields::Group;
@@ -25,7 +25,7 @@ macro_rules! refusals {
 }
 
 refusals! {
-    // No hay listas de revocados ni de confianza: nadie tiene una que dar.
+    // There are no revocation or trust lists: nobody has one to give.
     error::INVALID_ARGUMENT => {
         CertAddCRLLinkToStore CertAddCTLContextToStore CertAddCTLLinkToStore CertDeleteCRLFromStore
         CertDeleteCTLFromStore CertSerializeCRLStoreElement CertSerializeCTLStoreElement
@@ -50,7 +50,7 @@ refusals! {
         CryptMsgCountersignEncoded CryptMsgSignCTL CryptSignAndEncryptMessage
         CryptSignMessageWithKey CryptCATCDFOpen CryptCATOpen
     }
-    // Lo que se guardaría para todos los programas, y es cosa del sistema.
+    // What would be stored for all programs, which is up to the system.
     error::ACCESS_DENIED => {
         CertAddEncodedCertificateToSystemStoreA CertAddEncodedCertificateToSystemStoreW
         CertRegisterPhysicalStore CertRegisterSystemStore CertUnregisterPhysicalStore
@@ -75,9 +75,9 @@ macro_rules! accepted {
 }
 
 accepted! {
-    // Cada cadena se hace de nuevo: no hay nada que olvidar.
+    // Each chain is built anew: there is nothing to forget.
     CertResyncCertificateChainEngine CryptCloseAsyncHandle CertEnumPhysicalStore
-    // Sin lista no hay revocados.
+    // Without a list there are no revoked ones.
     CertVerifyCRLRevocation CertIsValidCRLForCertificate
     WintrustSetDefaultIncludePEPageHashes WintrustSetRegPolicyFlags
 }
@@ -94,27 +94,27 @@ nothing! {
     CertFreeServerOcspResponseContext
 }
 
-/// Se comprueba todo lo que se puede.
+/// Everything that can be checked is checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WintrustGetRegPolicyFlags(flags: *mut u32) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *flags = 0 };
 }
 
-/// Ninguno es un catálogo de los del sistema.
+/// None is one of the system's catalogs.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsCatalogFile(_file: u64, _name: *const u16) -> Bool {
     0
 }
 
-// --- Para qué vale ---
+// --- What it is good for ---
 
-/// Las que ha dejado el usuario, escritas como en un certificado.
+/// The ones the user has left, written as in a certificate.
 unsafe fn change_usages(
     certificate: *const Certificate,
     change: impl FnOnce(&mut Vec<String>),
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(certificate) = (unsafe { certificate.as_ref() }) else {
         return finish(Err(error::INVALID_ARGUMENT));
     };
@@ -130,7 +130,7 @@ unsafe fn change_usages(
 }
 
 unsafe fn name(id: *const u8) -> String {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     String::from_utf8_lossy(unsafe { ansi(id) }).into_owned()
 }
 
@@ -141,13 +141,13 @@ pub struct Usages {
     list: *const *const u8,
 }
 
-/// Sin lista, quita la que hubiera.
+/// Without a list, removes any there was.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertSetEnhancedKeyUsage(
     certificate: *const Certificate,
     usages: *const Usages,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(usages) = usages.as_ref() else {
             let property = crate::property::CertSetCertificateContextProperty;
@@ -186,8 +186,8 @@ pub unsafe extern "system" fn CertRemoveEnhancedKeyUsageIdentifier(
     }
 }
 
-/// Lo que permiten todos a la vez. Uno que no dice nada permite cualquier cosa; si ninguno lo
-/// dice, la cuenta es -1.
+/// What all of them allow at once. One that says nothing allows anything; if none of them says, the
+/// count is -1.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetValidUsages(
     count: u32,
@@ -215,7 +215,7 @@ pub unsafe extern "system" fn CertGetValidUsages(
             (*usages, *size) = (-1, 0);
             return finish(Ok(()));
         };
-        // Los punteros, y detrás los textos.
+        // The pointers, and the texts after them.
         let texts: usize = common.iter().map(|usage| usage.len() + 1).sum();
         let needed = common.len() * 8 + texts;
         let room = core::mem::replace(&mut *size, needed as u32);
@@ -237,7 +237,7 @@ pub unsafe extern "system" fn CertGetValidUsages(
     finish(Ok(()))
 }
 
-/// Si un nombre tiene todos esos datos, con las mayúsculas que sean si se pide.
+/// Whether a name has all that data, in any letter case if requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertIsRDNAttrsInCertificateName(
     _encoding: u32,
@@ -276,7 +276,7 @@ pub unsafe extern "system" fn CertIsRDNAttrsInCertificateName(
     }
 }
 
-/// `CRL_INFO`: las dos fechas, detrás de la versión, el algoritmo y el nombre.
+/// `CRL_INFO`: the two dates, after the version, the algorithm and the name.
 #[repr(C)]
 pub struct Revoked {
     version: u32,
@@ -286,7 +286,7 @@ pub struct Revoked {
     until: [u32; 2],
 }
 
-/// Si es de antes, de ahora o ya ha pasado.
+/// Whether it is from before, current or already past.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifyCRLTimeValidity(
     when: *const [u32; 2],
@@ -303,7 +303,7 @@ pub unsafe extern "system" fn CertVerifyCRLTimeValidity(
         let (from, until) = (whole((*list).from), whole((*list).until));
         match () {
             () if now < from => -1,
-            // Puede no decir cuándo sale la siguiente.
+            // It may not say when the next one comes out.
             () if until != 0 && now > until => 1,
             () => 0,
         }
@@ -323,7 +323,7 @@ const STORES: [(&str, &str); 8] = [
     ("TrustedPeople", "Personas de confianza"),
 ];
 
-/// `CERT_SYSTEM_STORE_INFO`: solo su tamaño.
+/// `CERT_SYSTEM_STORE_INFO`: only its size.
 type Info = u32;
 const INFO: Info = 4;
 
@@ -338,7 +338,7 @@ pub unsafe extern "system" fn CertEnumSystemStore(
 ) -> Bool {
     for (name, _) in STORES {
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // SAFETY: igual. El nombre vale durante la llamada.
+        // SAFETY: likewise. The name is valid during the call.
         if unsafe { each(name.as_ptr(), flags, &INFO, 0, argument) } == 0 {
             return 0;
         }
@@ -348,7 +348,7 @@ pub unsafe extern "system" fn CertEnumSystemStore(
 
 type OnPlace = unsafe extern "system" fn(*const u16, u32, u64, u64) -> Bool;
 
-/// Los del usuario y los de todos.
+/// The user's and everyone's.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertEnumSystemStoreLocation(
     _flags: u32,
@@ -365,7 +365,7 @@ pub unsafe extern "system" fn CertEnumSystemStoreLocation(
     finish(Ok(()))
 }
 
-/// Cómo se llama un almacén para el usuario.
+/// What a store is called for the user.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptFindLocalizedName(name: *const u16) -> *const u16 {
     static NAMES: comun::user::Lock<Vec<Vec<u16>>> = comun::user::Lock::new(Vec::new());
@@ -387,13 +387,13 @@ pub unsafe extern "system" fn CryptFindLocalizedName(name: *const u16) -> *const
             .map(|own| own.1.encode_utf16().chain([0]).collect());
         names.extend(all);
     }
-    // No se vuelven a tocar: la dirección vale siempre.
+    // They are not touched again: the address stays valid forever.
     names[at].as_ptr()
 }
 
-// --- Funciones de los programas ---
+// --- Functions of the programs ---
 
-/// No hay DLL que las den de serie: la lista acaba enseguida.
+/// There are no DLLs that provide them out of the box: the list ends right away.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptGetDefaultOIDDllList(
     _set: u64,
@@ -411,7 +411,7 @@ pub unsafe extern "system" fn CryptGetDefaultOIDDllList(
     finish(Ok(()))
 }
 
-/// Solo están las que ponga el propio programa, y esas no se apuntan en el registro.
+/// Only the ones the program itself sets exist, and those are not written to the registry.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptEnumOIDFunction(
     _encoding: u32,
@@ -427,11 +427,11 @@ pub extern "system" fn CryptEnumOIDFunction(
 // --- Mensajes firmados ---
 
 unsafe fn bytes<'a>(data: *const u8, size: u32) -> &'a [u8] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { Blob { size, data }.bytes() }
 }
 
-/// Un almacén con los certificados que lleva.
+/// A store with the certificates it carries.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptGetMessageCertificates(
     _encoding: u32,
@@ -467,18 +467,18 @@ pub unsafe extern "system" fn CryptGetMessageSignerCount(
     }
 }
 
-/// Los trozos, uno detrás de otro.
+/// The pieces, one after another.
 unsafe fn joined(count: u32, data: *const *const u8, sizes: *const u32) -> Vec<u8> {
     let mut whole = Vec::new();
     for at in 0..count as usize {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         whole.extend_from_slice(unsafe { bytes(*data.add(at), *sizes.add(at)) });
     }
     whole
 }
 
 unsafe fn give_signer(target: *mut *const Certificate, found: &Result<Arc<Data>>) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !target.is_null() {
             let context = found
@@ -490,7 +490,7 @@ unsafe fn give_signer(target: *mut *const Certificate, found: &Result<Arc<Data>>
     }
 }
 
-/// La firma por un lado y lo firmado por otro.
+/// The signature on one side and what is signed on the other.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptVerifyDetachedMessageSignature(
     _parameters: u64,
@@ -512,7 +512,7 @@ pub unsafe extern "system" fn CryptVerifyDetachedMessageSignature(
     }
 }
 
-/// `CRYPT_KEY_VERIFY_MESSAGE_PARA` no hace falta: la clave va aparte.
+/// `CRYPT_KEY_VERIFY_MESSAGE_PARA` is not needed: the key goes separately.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptVerifyMessageSignatureWithKey(
     _parameters: u64,
@@ -539,7 +539,7 @@ pub unsafe extern "system" fn CryptVerifyMessageSignatureWithKey(
     }
 }
 
-/// Mira de qué clase es y, si está firmado, lo comprueba. Los cifrados no se saben abrir.
+/// Looks at what kind it is and, if it is signed, verifies it. Encrypted ones cannot be opened.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptDecodeMessage(
     kinds: u32,
@@ -584,7 +584,7 @@ pub extern "system" fn CryptDecryptAndVerifyMessageSignature() -> Bool {
     finish(Err(error::NO_KEY))
 }
 
-// --- Resúmenes ---
+// --- Hashes ---
 
 /// `CRYPT_HASH_MESSAGE_PARA`.
 #[repr(C)]
@@ -599,10 +599,10 @@ pub struct HashWith {
 
 const DIGESTED: &str = "1.2.840.113549.1.7.5";
 const PLAIN: &str = "1.2.840.113549.1.7.1";
-/// `[0]`, con otro dentro.
+/// `[0]`, with another one inside.
 const INSIDE: u8 = 0xA0;
 
-/// Un identificador, sin el nulo del final.
+/// An identifier, without the final null.
 fn id_text(content: &[u8]) -> Option<String> {
     let mut text = der::oid_to_text(content)?;
     text.pop();
@@ -613,7 +613,7 @@ fn id_item(id: &str) -> Vec<u8> {
     der::item(der::OID, &[&der::oid_from_text(id).unwrap_or_default()])
 }
 
-/// Unos datos con su resumen (`DigestedData`), o solo el resumen.
+/// Some data with its hash (`DigestedData`), or just the hash.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptHashMessage(
     with: *const HashWith,
@@ -660,7 +660,7 @@ pub unsafe extern "system" fn CryptHashMessage(
     }
 }
 
-/// El algoritmo, los datos si los lleva, y el resumen.
+/// The algorithm, the data if it carries it, and the hash.
 struct Digested<'a> {
     kind: u32,
     content: Option<&'a [u8]>,
@@ -698,7 +698,7 @@ impl<'a> Digested<'a> {
         }
         match size.is_null() {
             true => Ok(()),
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             false => unsafe { give(&hashed, digest, size) },
         }
     }
@@ -749,8 +749,8 @@ pub unsafe extern "system" fn CryptVerifyDetachedMessageHash(
     }
 }
 
-/// El resumen de lo que se firma de un certificado: su primera parte, con el algoritmo que dice
-/// la segunda.
+/// The hash of what is signed in a certificate: its first part, with the algorithm that the second
+/// one states.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptHashToBeSigned(
     _provider: u64,
@@ -767,7 +767,7 @@ pub unsafe extern "system" fn CryptHashToBeSigned(
         let signed = &outer[..outer.len() - inside.0.len()];
         let algorithm = inside.expect(der::SEQUENCE)?.content;
         let id = id_text(der::Reader(algorithm).expect(der::OID)?.content)?;
-        // Las firmas dicen también con qué se resume.
+        // Signature algorithms also say which hash is used.
         let kind = match id.as_str() {
             "1.2.840.113549.1.1.4" => "1.2.840.113549.2.5",
             "1.2.840.113549.1.1.5" | "1.2.840.10045.4.1" => "1.3.14.3.2.26",
@@ -787,7 +787,7 @@ pub unsafe extern "system" fn CryptHashToBeSigned(
     }
 }
 
-/// `CRYPT_PROVIDER_CERT`: basta con que su cadena no tenga errores.
+/// `CRYPT_PROVIDER_CERT`: it is enough for its chain to have no errors.
 #[unsafe(no_mangle)]
 pub extern "system" fn WTHelperCertCheckValidSignature(_data: u64) -> i32 {
     const NOT_SIGNED: i32 = 0x800B_0100_u32 as i32;

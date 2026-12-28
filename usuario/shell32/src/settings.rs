@@ -1,5 +1,5 @@
-//! Más atajos de `shlwapi` para el registro: los de letras de un byte, y los que miran
-//! primero lo del usuario y después lo del equipo.
+//! More `shlwapi` shortcuts for the registry: the single-byte character ones, and those that look
+//! first at the user's part and then at the machine's.
 
 use crate::text::*;
 use crate::words::from_narrow;
@@ -102,22 +102,22 @@ unsafe extern "system" {
     ) -> u32;
 }
 
-/// Una clave abierta aquí, que se cierra sola.
+/// A key opened here, which closes itself.
 pub struct Key(pub u64);
 
 impl Key {
-    /// Guarda un valor de datos sueltos. El nombre acaba en nulo.
+    /// Stores a raw data value. The name ends in a null.
     pub fn put(&self, name: &[u16], data: &[u8]) {
         const BINARY: u32 = 3;
         let (name, size) = (name.as_ptr(), data.len() as u32);
-        // SAFETY: se dice cuánto hay.
+        // SAFETY: the amount of data is given.
         unsafe { RegSetValueExW(self.0, name, 0, BINARY, data.as_ptr(), size) };
     }
 }
 
 impl Drop for Key {
     fn drop(&mut self) {
-        // SAFETY: la ha abierto `open` o `create`.
+        // SAFETY: it was opened by `open` or `create`.
         unsafe { RegCloseKey(self.0) };
     }
 }
@@ -143,13 +143,13 @@ fn status(result: Result<(), u32>) -> u32 {
     result.err().unwrap_or(0)
 }
 
-/// El texto sin nombre de una clave.
+/// The unnamed text of a key.
 pub fn text(key: u64, path: &[u16]) -> Option<Vec<u16>> {
     const TEXTS: u32 = 2;
     let path = terminated(path);
     let mut text = alloc::vec![0u16; 1024];
     let mut size = size_of_val(&text[..]) as u32;
-    // SAFETY: el texto acaba en nulo y se dice cuánto cabe.
+    // SAFETY: the text ends in a null and how much fits is given.
     let error = unsafe {
         let data = text.as_mut_ptr();
         RegGetValueW(
@@ -166,7 +166,7 @@ pub fn text(key: u64, path: &[u16]) -> Option<Vec<u16>> {
     (error == 0 && !text.is_empty()).then_some(text)
 }
 
-// --- Letras de un byte ---
+// --- Single-byte characters ---
 
 pub unsafe fn given(text: *const u8) -> Option<Vec<u16>> {
     (!text.is_null()).then(|| terminated(&unsafe { from_narrow(text) }))
@@ -230,9 +230,9 @@ pub unsafe extern "system" fn SHDeleteKeyA(key: u64, path: *const u8) -> u32 {
     }
 }
 
-// --- Leer y recorrer ---
+// --- Reading and enumerating ---
 
-/// Como `RegGetValueW`: aquí nadie bloquea valores.
+/// Like `RegGetValueW`: here nobody locks values.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHRegGetValueW(
     key: u64,
@@ -246,7 +246,7 @@ pub unsafe extern "system" fn SHRegGetValueW(
     unsafe { RegGetValueW(key, path, name, flags, kind, data.cast(), size) }
 }
 
-/// Los textos con variables se dan ya con lo que valen.
+/// Texts with variables are returned already expanded.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHQueryValueExW(
     key: u64,
@@ -297,20 +297,20 @@ comun::numbered! {
     SHRegGetIntW: SHRegGetIntW = 280;
 }
 
-/// Un número, esté guardado como número o como texto.
+/// A number, whether it is stored as a number or as text.
 unsafe extern "system" fn SHRegGetIntW(key: u64, name: *const u16, default: i32) -> i32 {
     const TEXT: u32 = 1;
     const NUMBER: u32 = 4;
     let mut data = [0u16; 40];
     let (mut kind, mut size) = (0, size_of_val(&data) as u32 - 2);
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     let error = unsafe {
         let target = data.as_mut_ptr().cast();
         RegQueryValueExW(key, name, null_mut(), &mut kind, target, &mut size)
     };
     match (error, kind) {
         (0, NUMBER) => (data[0] as u32 | (data[1] as u32) << 16) as i32,
-        // SAFETY: quedan ceros detrás.
+        // SAFETY: there are zeros left after it.
         (0, TEXT) => crate::words::number(unsafe { units(data.as_ptr()) }),
         _ => default,
     }
@@ -351,10 +351,10 @@ pub unsafe extern "system" fn SHEnumValueW(
     unsafe { RegEnumValueW(key, index, name, name_size, null_mut(), kind, data, size) }
 }
 
-/// Los nombres más largos del registro, con su nulo.
+/// The longest names in the registry, with their null.
 const LONGEST_NAME: usize = 16384;
 
-/// Copia los valores de una clave y todo lo que tiene dentro.
+/// Copies the values of a key and everything inside it.
 fn copy(from: &Key, to: &Key) -> Result<(), u32> {
     const NO_MORE: u32 = 259;
     let check = |error| if error == 0 { Ok(()) } else { Err(error) };
@@ -362,7 +362,7 @@ fn copy(from: &Key, to: &Key) -> Result<(), u32> {
     for index in 0.. {
         let (mut length, mut kind, mut size) = (LONGEST_NAME as u32, 0, 0);
         let name = name.as_mut_ptr();
-        // SAFETY: se dice cuánto cabe, y el valor se lee ya sabiendo lo que mide.
+        // SAFETY: the available room is given, and the value is read once its size is known.
         unsafe {
             let (none, no_data) = (null_mut(), null_mut());
             let (kind, size) = (&mut kind, &mut size);
@@ -386,7 +386,7 @@ fn copy(from: &Key, to: &Key) -> Result<(), u32> {
     for index in 0.. {
         let mut length = LONGEST_NAME as u32;
         let name = name.as_mut_ptr();
-        // SAFETY: se dice cuánto cabe, y el nombre acaba en nulo.
+        // SAFETY: the available room is given, and the name ends in a null.
         unsafe {
             match SHEnumKeyExW(from.0, index, name, &mut length) {
                 NO_MORE => break,
@@ -401,7 +401,7 @@ fn copy(from: &Key, to: &Key) -> Result<(), u32> {
     Ok(())
 }
 
-/// Lo de dentro de una clave, dentro de otra que ya está.
+/// What is inside a key, into another one that already exists.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCopyKeyW(
     from: u64,
@@ -414,23 +414,23 @@ pub unsafe extern "system" fn SHCopyKeyW(
     status(opened.and_then(|from| copy(&from, &target?)))
 }
 
-// --- Lo del usuario y, si no, lo del equipo ---
+// --- The user's and, failing that, the machine's ---
 
-/// `HUSKEY`: la misma clave en los dos sitios, si está.
+/// `HUSKEY`: the same key in both places, if it exists.
 struct Both {
     user: Option<Key>,
     machine: Option<Key>,
 }
 
-/// Las dos claves de una de esas: la del usuario y la del equipo.
+/// The two keys of one of those: the user's and the machine's.
 pub unsafe fn parts(key: u64) -> Option<(Option<u64>, Option<u64>)> {
-    // SAFETY: es cero o la creó una de las de abajo.
+    // SAFETY: it is zero or was created by one of the ones below.
     let both = unsafe { (key as *const Both).as_ref() }?;
     let own = |key: &Option<Key>| key.as_ref().map(|key| key.0);
     Some((own(&both.user), own(&both.machine)))
 }
 
-/// Quita el principio que dice dónde está, si lo lleva.
+/// Removes the beginning that says where it is, if it has one.
 unsafe fn relative(path: *const u16) -> Vec<u16> {
     let path = unsafe { units(path) };
     let roots = [
@@ -522,7 +522,7 @@ pub unsafe extern "system" fn SHRegCloseUSKey(key: u64) -> u32 {
     if key == 0 {
         return INVALID_PARAMETER;
     }
-    // SAFETY: lo creó una de las de arriba.
+    // SAFETY: it was created by one of the ones above.
     drop(unsafe { alloc::boxed::Box::from_raw(key as *mut Both) });
     0
 }
@@ -562,7 +562,7 @@ pub unsafe extern "system" fn SHRegQueryUSValueW(
     0
 }
 
-/// La abre, pregunta y la cierra.
+/// Opens it, queries it and closes it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHRegGetUSValueW(
     path: *const u16,
@@ -578,7 +578,7 @@ pub unsafe extern "system" fn SHRegGetUSValueW(
     unsafe {
         let mut key = 0;
         if SHRegOpenUSKeyW(path, READ, null(), &mut key, ignore_user) != 0 {
-            // Sin clave queda lo que haya para cuando no está.
+            // Without a key, the default for when it does not exist is left.
             let none = Both {
                 user: None,
                 machine: None,
@@ -600,7 +600,7 @@ pub unsafe extern "system" fn SHRegGetUSValueW(
     }
 }
 
-/// Vale `YES`, `TRUE` o un número que no sea cero.
+/// `YES`, `TRUE` or a number other than zero are valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHRegGetBoolUSValueW(
     path: *const u16,
@@ -611,7 +611,7 @@ pub unsafe extern "system" fn SHRegGetBoolUSValueW(
     const TEXT: u32 = 1;
     let mut data = [0u16; 12];
     let (mut kind, mut size) = (0, size_of_val(&data) as u32 - 2);
-    // SAFETY: se dice cuánto cabe, y quedan ceros detrás.
+    // SAFETY: the available room is given, and there are zeros left after it.
     let (error, text) = unsafe {
         let target = data.as_mut_ptr().cast();
         let (kind, size) = (&mut kind, &mut size);
@@ -651,7 +651,7 @@ pub unsafe extern "system" fn SHRegWriteUSValueW(
         ];
         for (key, softly, force) in places {
             let Some(key) = key else { continue };
-            // Sin forzarlo, solo si todavía no está.
+            // Unless forced, only if it does not exist yet.
             let none = null_mut();
             let is_new =
                 || RegQueryValueExW(key.0, name, null_mut(), none, null_mut(), null_mut()) != 0;
@@ -688,7 +688,7 @@ pub unsafe extern "system" fn SHRegSetUSValueW(
     }
 }
 
-/// El identificador de una clase, escrito como texto.
+/// The identifier of a class, written as text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHStringFromGUIDW(id: *const u8, target: *mut u16, size: i32) -> i32 {
     let id = unsafe { crate::object::guid(id) };

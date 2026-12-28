@@ -1,5 +1,5 @@
-//! Prueba de las órdenes de Windows que en mi-os son programas (`copy`, `del`, `tasklist`…).
-//! En Windows las hace el `cmd` de verdad: el resultado debe ser el mismo.
+//! Test of the Windows commands that are programs in mi-os (`copy`, `del`, `tasklist`…). On Windows
+//! the real `cmd` performs them: the result must be the same.
 
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 use std::{env, fs, thread};
 
-/// En Windows, las que no son un programa aparte.
+/// On Windows, those that are not a separate program.
 const INSIDE_CMD: [&str; 14] = [
     "cls", "copy", "del", "dir", "erase", "md", "move", "rd", "ren", "rename", "type", "ver",
     "start", "echo",
@@ -32,7 +32,7 @@ fn call(line: &str, folder: &Path) -> Output {
     command.output().expect(name)
 }
 
-/// Todo lo que hay en una carpeta, con lo que dice cada archivo.
+/// Everything in a folder, with what each file says.
 fn tree(folder: &Path, indent: usize) {
     let mut entries: Vec<_> = fs::read_dir(folder).unwrap().flatten().collect();
     entries.sort_by_key(|entry| entry.file_name());
@@ -50,11 +50,11 @@ fn tree(folder: &Path, indent: usize) {
 }
 
 fn main() {
-    if env::args().nth(1).as_deref() == Some("esperar") {
+    if env::args().nth(1).as_deref() == Some("wait") {
         thread::sleep(Duration::from_secs(60));
         return;
     }
-    // Con su número, por si se pasa a la vez desde dos copias del proyecto.
+    // With its number, in case it is run at the same time from two copies of the project.
     let root = env::temp_dir().join(format!("nombres-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -138,12 +138,12 @@ fn main() {
         let output = call(line, &root);
         println!("{line}: {:?}", output.status.code());
         let text = String::from_utf8_lossy(&output.stdout).to_lowercase();
-        // Cómo se llama el disco depende del equipo.
+        // The name of the disk depends on the machine.
         for found in text.lines().filter(|line| !line.contains("volumen")) {
             println!("  {:?}", found.replace(&place, "<carpeta>"));
         }
     }
-    // Del formato completo, las columnas: la fecha y los textos dependen del equipo.
+    // Of the full format, the columns: the date and the texts depend on the machine.
     let output = call("dir sub", &root);
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         if line.ends_with(" Zeta.txt") {
@@ -153,7 +153,7 @@ fn main() {
 
     println!("-- Procesos");
     let own = env::current_exe().unwrap();
-    let start = || Command::new(&own).arg("esperar").spawn().unwrap();
+    let start = || Command::new(&own).arg("wait").spawn().unwrap();
     let list = |filter: &str| {
         let output = call(&format!("tasklist /nh /fo csv {filter}"), &root);
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -173,7 +173,7 @@ fn main() {
         ));
         let order = match by_name {
             false => format!("taskkill /f /pid {id}"),
-            // El filtro es para no cerrar esta misma prueba.
+            // The filter is there so as not to close this very test.
             true => format!("taskkill /f /im nombres.exe /fi \"pid eq {id}\""),
         };
         let code = call(&order, &root).status.code();

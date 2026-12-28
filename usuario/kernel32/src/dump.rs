@@ -1,8 +1,8 @@
-//! Volcados de memoria de un programa (`MiniDumpWriteDump` de `dbghelp.dll`): un archivo con
-//! sus hilos, sus módulos y su memoria, que se abre después con un depurador.
+//! Memory dumps of a program (`MiniDumpWriteDump` from `dbghelp.dll`): a file with its threads, its
+//! modules and its memory, which is later opened with a debugger.
 //!
-//! Es una cabecera y una lista de partes, cada una con su tipo y su sitio en el archivo. Los
-//! sitios son de 32 bits, salvo en la memoria entera, que va al final y toda seguida.
+//! It is a header and a list of parts, each with its type and its position in the file. Positions
+//! are 32-bit, except in the full memory, which goes at the end and all in a row.
 
 use crate::file::SetFilePointerEx;
 use crate::native::*;
@@ -20,7 +20,7 @@ use core::ptr;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-// Tipos de las partes.
+// Types of the parts.
 const THREADS: u32 = 3;
 const MODULES: u32 = 4;
 const MEMORY: u32 = 5;
@@ -30,16 +30,16 @@ const ALL_MEMORY: u32 = 9;
 const MISCELLANEOUS: u32 = 15;
 const MEMORY_MAP: u32 = 16;
 
-// Lo que se puede pedir y se distingue.
+// What can be requested and is told apart.
 const WITH_FULL_MEMORY: u32 = 0x2;
 const WITH_MEMORY_MAP: u32 = 0x800;
 
-/// `MINIDUMP_EXCEPTION_INFORMATION`, que no está alineada.
+/// `MINIDUMP_EXCEPTION_INFORMATION`, which is not aligned.
 #[repr(C, packed(4))]
 pub struct ExceptionSource {
     thread: u32,
     pointers: *const ExceptionPointers,
-    /// Si los punteros son del programa volcado y no de quien lo vuelca.
+    /// Whether the pointers belong to the dumped program and not to the one dumping it.
     foreign: Bool,
 }
 
@@ -51,15 +51,15 @@ struct ExceptionPointers {
     context: u64,
 }
 
-/// El principio del archivo, que se prepara entero antes de escribirlo.
+/// The beginning of the file, which is prepared whole before writing it.
 struct Dump {
     bytes: Vec<u8>,
-    /// Tipo, tamaño y sitio de cada parte.
+    /// Type, size and position of each part.
     parts: Vec<[u32; 3]>,
 }
 
 fn bytes_of<T: Copy>(value: &T) -> &[u8] {
-    // SAFETY: solo se usa con estructuras de enteros sin huecos.
+    // SAFETY: it is only used with structures of integers without gaps.
     unsafe { core::slice::from_raw_parts((&raw const *value).cast(), size_of::<T>()) }
 }
 
@@ -76,7 +76,7 @@ fn put_u64(to: &mut Vec<u8>, value: u64) {
 }
 
 impl Dump {
-    /// Añade datos y dice dónde han quedado, como `MINIDUMP_LOCATION_DESCRIPTOR`.
+    /// Appends data and says where it has ended up, as a `MINIDUMP_LOCATION_DESCRIPTOR`.
     fn add(&mut self, data: &[u8]) -> [u32; 2] {
         self.bytes.resize(self.bytes.len().next_multiple_of(8), 0);
         let at = self.bytes.len() as u32;
@@ -89,7 +89,7 @@ impl Dump {
         self.parts.push([kind, size, at]);
     }
 
-    /// `MINIDUMP_STRING`: el tamaño en bytes, sin contar el nulo del final.
+    /// `MINIDUMP_STRING`: the size in bytes, without counting the final null.
     fn add_text(&mut self, text: &[u16]) -> u32 {
         let mut data = Vec::new();
         put(&mut data, text.len() as u32 * 2);
@@ -105,7 +105,7 @@ fn is_readable(region: &MemoryBasicInformation) -> bool {
     region.state == memory::COMMIT && region.protection & (memory::NO_ACCESS | GUARD) == 0
 }
 
-/// Toda la memoria del proceso, trozo a trozo.
+/// All the memory of the process, piece by piece.
 fn regions(process: u64) -> Vec<MemoryBasicInformation> {
     let mut found = Vec::new();
     let mut at = 0u64;
@@ -115,7 +115,7 @@ fn regions(process: u64) -> Vec<MemoryBasicInformation> {
             (&raw mut region).cast(),
             size_of::<MemoryBasicInformation>(),
         );
-        // SAFETY: el tamaño es el de la estructura.
+        // SAFETY: the size is that of the structure.
         let status =
             unsafe { NtQueryVirtualMemory(process, at, 0, buffer, size as u64, ptr::null_mut()) };
         if !status.is_success() || region.size == 0 {
@@ -126,12 +126,12 @@ fn regions(process: u64) -> Vec<MemoryBasicInformation> {
     }
 }
 
-/// De un ejecutable cargado: cuándo se hizo, su suma y dónde dice que están sus símbolos.
+/// Of a loaded executable: when it was made, its checksum and where it says its symbols are.
 fn image_details(process: u64, base: u64) -> Result<(u32, u32, Vec<u8>)> {
     const DEBUG_DIRECTORY: u64 = 24 + 112 + 6 * 8;
     const CODEVIEW: u32 = 2;
     const LARGEST: u32 = 4096;
-    // SAFETY: enteros en todos los casos.
+    // SAFETY: integers in all cases.
     unsafe {
         let header = base + read::<u32>(process, base + 0x3C)? as u64;
         let time = read(process, header + 8)?;
@@ -151,9 +151,9 @@ fn image_details(process: u64, base: u64) -> Result<(u32, u32, Vec<u8>)> {
 }
 
 fn module_part(dump: &mut Dump, process: u64) {
-    /// `VS_FIXEDFILEINFO` y, más abajo, un sitio sin usar y dos números reservados.
+    /// `VS_FIXEDFILEINFO` and, further down, an unused location and two reserved numbers.
     const VERSION: usize = 52;
-    // Uno que aún esté arrancando no tiene la lista.
+    // One that is still starting does not have the list.
     let modules = modules(process).unwrap_or_default();
     let mut part = Vec::new();
     put(&mut part, modules.len() as u32);
@@ -176,7 +176,7 @@ fn module_part(dump: &mut Dump, process: u64) {
     dump.add_part(MODULES, &part);
 }
 
-/// Los hilos con sus registros y lo que usan de su pila.
+/// The threads with their registers and what they use of their stack.
 fn thread_part(dump: &mut Dump, process: u64, id: u64) -> Result {
     let all = processes::all()?;
     let own = all.iter().filter(|other| other.information.id == id);
@@ -185,22 +185,22 @@ fn thread_part(dump: &mut Dump, process: u64, id: u64) -> Result {
     let mut count = 0;
     let class = GetPriorityClass(process);
     for thread in own.flat_map(|process| &process.threads) {
-        // Si termina mientras tanto, no se cuenta.
+        // If it ends in the meantime, it is not counted.
         let Ok(handle) = open_thread(0, FALSE, thread.id.thread as u32) else {
             continue;
         };
-        // SAFETY: es una estructura de enteros, y la llamada la rellena.
+        // SAFETY: it is a structure of integers, and the call fills it in.
         let mut context: Context = unsafe { core::mem::zeroed() };
-        // SAFETY: el identificador se acaba de abrir y nadie más lo tiene.
+        // SAFETY: the handle has just been opened and nobody else has it.
         let status = unsafe { NtGetContextThread(handle, &mut context) };
         let information = crate::thread::information(handle);
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { NtClose(handle) };
         let (Ok(information), true) = (information, status.is_success()) else {
             continue;
         };
         let top = context.registers[Context::RSP];
-        // SAFETY: es una estructura de enteros.
+        // SAFETY: it is a structure of integers.
         let teb: Result<Teb> = unsafe { read(process, information.teb) };
         let mut stack = Vec::new();
         if let Ok(teb) = &teb
@@ -214,7 +214,7 @@ fn thread_part(dump: &mut Dump, process: u64, id: u64) -> Result {
         let place = dump.add(&stack);
         let context = dump.add(bytes_of(&context));
         put(&mut threads, thread.id.thread as u32);
-        put(&mut threads, 0); // ya no está parado
+        put(&mut threads, 0); // no longer stopped
         put(&mut threads, class);
         put(&mut threads, information.base_priority as u32);
         put_u64(&mut threads, information.teb);
@@ -258,9 +258,9 @@ fn system_part(dump: &mut Dump) {
     dump.add_part(SYSTEM, &part);
 }
 
-/// Los segundos desde 1970 de una hora del sistema.
+/// The seconds since 1970 of a system time.
 fn unix_seconds(time: i64) -> u32 {
-    /// De 1601 a 1970.
+    /// From 1601 to 1970.
     const UNIX_EPOCH: i64 = 11_644_473_600;
     (time / UNITS_PER_SECOND - UNIX_EPOCH).max(0) as u32
 }
@@ -283,13 +283,13 @@ fn miscellaneous_part(dump: &mut Dump, process: u64, id: u32) {
     dump.add_part(MISCELLANEOUS, &part);
 }
 
-/// La excepción por la que se hace el volcado, si la hay.
+/// The exception for which the dump is made, if there is one.
 unsafe fn exception_part(dump: &mut Dump, process: u64, source: &ExceptionSource) -> Result {
     let from = match source.foreign {
         FALSE => comun::nt::CURRENT_PROCESS,
         _ => process,
     };
-    // SAFETY: son estructuras de enteros, y si la dirección no vale la lectura falla.
+    // SAFETY: they are structures of integers, and if the address is not valid the read fails.
     let (record, context) = unsafe {
         let pointers: ExceptionPointers = read(from, source.pointers as u64)?;
         let record: ExceptionRecord = read(from, pointers.record)?;
@@ -318,7 +318,7 @@ fn memory_map_part(dump: &mut Dump, regions: &[MemoryBasicInformation]) {
     put(&mut part, 16);
     put(&mut part, size_of::<MemoryBasicInformation>() as u32);
     put_u64(&mut part, regions.len() as u64);
-    // Cada entrada es la misma estructura.
+    // Each entry is the same structure.
     regions
         .iter()
         .for_each(|region| part.extend(bytes_of(region)));
@@ -327,7 +327,7 @@ fn memory_map_part(dump: &mut Dump, regions: &[MemoryBasicInformation]) {
 
 fn write(file: u64, data: &[u8]) -> Result {
     let mut written = 0;
-    // SAFETY: el tamaño es el de los datos.
+    // SAFETY: the size is that of the data.
     let done = unsafe {
         WriteFile(
             file,
@@ -343,7 +343,7 @@ fn write(file: u64, data: &[u8]) -> Result {
     }
 }
 
-/// Lo prepara y lo escribe desde el principio del archivo.
+/// Prepares it and writes it from the beginning of the file.
 unsafe fn write_dump(
     process: u64,
     id: u32,
@@ -376,7 +376,7 @@ unsafe fn write_dump(
     if is_full {
         let mut part = Vec::new();
         put_u64(&mut part, readable.len() as u64);
-        // La memoria va detrás de esta parte, que es la última.
+        // The memory goes after this part, which is the last one.
         let size = 16 + readable.len() * 16;
         let base = dump.bytes.len().next_multiple_of(8) + size;
         put_u64(&mut part, base as u64);
@@ -418,7 +418,7 @@ unsafe fn write_dump(
             while done < region.size {
                 let count = CHUNK.min((region.size - done) as usize);
                 let part = &mut chunk[..count];
-                // Si la ha soltado mientras tanto, su sitio va a cero.
+                // If it has freed it in the meantime, its place is left as zeros.
                 if read_bytes(process, region.base + done, part).is_err() {
                     part.fill(0);
                 }
@@ -430,9 +430,9 @@ unsafe fn write_dump(
     Ok(())
 }
 
-/// El programa se para mientras tanto, salvo que sea el propio. De lo que se puede pedir se
-/// atienden la memoria entera y su mapa. No se añaden las partes del programa ni se llama a
-/// su función.
+/// The program is stopped in the meantime, unless it is the calling one. Of what can be requested,
+/// the full memory and its map are honored. The program's own parts are not added, nor is its
+/// function called.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiniDumpWriteDump(
     process: u64,

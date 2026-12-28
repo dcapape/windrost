@@ -145,7 +145,7 @@ fn section(name: &str) -> Result<Vec<Vec<String>>> {
         .collect())
 }
 
-/// Lo que no son bibliotecas de Rust: las secciones «Tools» y «Fonts».
+/// What is not a Rust library: the "Tools" and "Fonts" sections.
 fn tools(name: &str) -> Result<Vec<Tool>> {
     let tool = |fields: Vec<String>| match <[String; 5]>::try_from(fields) {
         Ok([name, version, origin, license, purpose]) => Ok(Tool {
@@ -321,8 +321,8 @@ fn report() -> Result<String> {
     write!(
         report,
         "\n## Apps the manager installs\n\n\
-         They do not ship inside mi-os. `gestor instalar` downloads the latest version from the \
-         official repository, and `gestor novedades` and `gestor actualizar` keep them up to date.\n\n\
+         They do not ship inside mi-os. `gestor install` downloads the latest version from the \
+         official repository, and `gestor outdated` and `gestor update` keep them up to date.\n\n\
          | Name | License | Purpose |\n|---|---|---|\n"
     )?;
     for app in catalog::apps().filter(|app| app.program.is_ok()) {
@@ -403,7 +403,7 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
         .chain(programs)
 }
 
-/// `coreutils.exe` y su licencia.
+/// `coreutils.exe` and its license.
 pub fn coreutils() -> [PathBuf; 2] {
     COREUTILS_FILES.map(|file| font_folder("coreutils").join(file))
 }
@@ -441,7 +441,7 @@ pub fn pinget() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
-/// La letra de iconos tal como se publica, y su licencia.
+/// The icon font as published, and its license.
 pub fn icons() -> [PathBuf; 2] {
     ICONS_FILES.map(|file| font_folder(ICONS_NAME).join(file))
 }
@@ -509,7 +509,7 @@ pub fn rustyard() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
-/// Unas DLL ajenas para dibujar en 3D.
+/// Some third-party DLLs for drawing in 3D.
 pub struct Graphics {
     /// Its folder inside `C:\Windows`, with the license and the origin.
     pub folder: &'static str,
@@ -801,7 +801,7 @@ fn news() -> Result {
         }
     }
 
-    // `cargo update` no toca las fijadas: esto son las que ellas arrastran.
+    // `cargo update` does not touch the pinned ones: these are the ones they pull in.
     let mut command = Command::new(env!("CARGO"));
     command.current_dir(root()).args(["update", "--dry-run"]);
     let changes = String::from_utf8_lossy(&command.output()?.stderr).into_owned();
@@ -812,7 +812,7 @@ fn news() -> Result {
         .collect();
     println!("Indirect libraries with a new version: {}", changes.len());
     changes.iter().for_each(|change| println!("  {change}"));
-    println!("Apps are checked from mi-os, with \"gestor novedades\".");
+    println!("Apps are checked from mi-os, with \"gestor outdated\".");
     Ok(())
 }
 

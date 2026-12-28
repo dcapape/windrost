@@ -1,5 +1,5 @@
-//! Lo que se pregunta sin un tema, que contesta con lo de la ventana corriente: colores,
-//! medidas y letras del sistema.
+//! What is asked without a theme, which is answered with what an ordinary window has: colors,
+//! metrics and fonts of the system.
 
 use crate::{E_HANDLE, E_INVALIDARG, IsWindow, NOT_FOUND, S_OK};
 use alloc::vec::Vec;
@@ -16,7 +16,7 @@ unsafe extern "system" {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetThemeSysColor(_theme: u64, index: i32) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetSysColor(index) }
 }
 
@@ -26,8 +26,8 @@ pub extern "system" fn GetThemeSysColorBrush(_theme: u64, index: i32) -> u64 {
     unsafe extern "system" {
         fn CreateSolidBrush(color: u32) -> u64;
     }
-    // Quien la pide la borra, así que no puede ser la del sistema.
-    // SAFETY: no tienen requisitos.
+    // Whoever requests it deletes it, so it cannot be the system one. SAFETY: they have no
+    // requirements.
     unsafe {
         match GetSysColorBrush(index) {
             0 => 0,
@@ -36,21 +36,21 @@ pub extern "system" fn GetThemeSysColorBrush(_theme: u64, index: i32) -> u64 {
     }
 }
 
-/// Las mismas que da `GetSystemMetrics`.
+/// The same ones `GetSystemMetrics` gives.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetThemeSysSize(_theme: u64, index: i32) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetSystemMetrics(index) }
 }
 
-/// Solo pregunta si los menús son planos.
+/// It only asks whether menus are flat.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetThemeSysBool(_theme: u64, what: i32) -> i32 {
     const FLAT_MENUS: i32 = 1001;
     const GET_FLAT_MENU: u32 = 0x1022;
     let mut flat = 0i32;
     if what == FLAT_MENUS {
-        // SAFETY: escribe un número.
+        // SAFETY: it writes a number.
         unsafe { SystemParametersInfoW(GET_FLAT_MENU, 0, (&raw mut flat).cast(), 0) };
     }
     flat
@@ -83,7 +83,7 @@ pub unsafe extern "system" fn GetThemeSysFont(_theme: u64, what: i32, target: *m
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: son todo números, y quien llama garantiza dónde va la letra.
+    // SAFETY: it is all numbers, and the caller guarantees where the font goes.
     unsafe {
         let mut metrics: Metrics = core::mem::zeroed();
         metrics.size = size_of::<Metrics>() as u32;
@@ -107,7 +107,7 @@ pub unsafe extern "system" fn GetThemeSysFont(_theme: u64, what: i32, target: *m
     S_OK
 }
 
-/// No hay ninguno puesto.
+/// There is none set.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrentThemeName(
     file: *mut u16,
@@ -119,7 +119,7 @@ pub unsafe extern "system" fn GetCurrentThemeName(
 ) -> i32 {
     for (target, room) in [(file, file_size), (color, color_size), (size, size_size)] {
         if !target.is_null() && room > 0 {
-            // SAFETY: cabe por lo menos el nulo.
+            // SAFETY: at least the null fits.
             unsafe { *target = 0 };
         }
     }
@@ -134,7 +134,7 @@ pub unsafe extern "system" fn GetThemeDocumentationProperty(
     size: i32,
 ) -> i32 {
     if !target.is_null() && size > 0 {
-        // SAFETY: cabe por lo menos el nulo.
+        // SAFETY: at least the null fits.
         unsafe { *target = 0 };
     }
     NOT_FOUND as i32
@@ -145,7 +145,8 @@ pub extern "system" fn GetWindowTheme(_window: u64) -> u64 {
     0
 }
 
-/// Qué partes del programa irían con tema, si lo hubiera: todas mientras no diga otra cosa.
+/// Which parts of the program would be themed, if there were a theme: all of them unless it says
+/// otherwise.
 static PARTS: AtomicU32 = AtomicU32::new(7);
 
 #[unsafe(no_mangle)]
@@ -158,7 +159,7 @@ pub extern "system" fn SetThemeAppProperties(parts: u32) {
     PARTS.store(parts, Relaxed);
 }
 
-/// Apagarlos ya lo están. Encenderlos no se puede.
+/// They are already turned off. They cannot be turned on.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnableTheming(enable: i32) -> i32 {
     match enable {
@@ -167,7 +168,7 @@ pub extern "system" fn EnableTheming(enable: i32) -> i32 {
     }
 }
 
-/// Quitar el título o el icono del marco con cristal, que aquí no lo hay.
+/// Removing the title or the icon from the glass frame, which does not exist here.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWindowThemeAttribute(
     window: u64,
@@ -177,7 +178,7 @@ pub extern "system" fn SetWindowThemeAttribute(
 ) -> i32 {
     const NOT_CLIENT: u32 = 1;
     const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     match unsafe { IsWindow(window) } {
         0 => E_HANDLE,
         _ if kind != NOT_CLIENT || size != 8 => E_INVALIDARG,
@@ -188,11 +189,11 @@ pub extern "system" fn SetWindowThemeAttribute(
 #[unsafe(no_mangle)]
 pub extern "system" fn IsThemeDialogTextureEnabled(window: u64) -> i32 {
     let name: Vec<u16> = crate::page_name();
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     (unsafe { GetPropW(window, name.as_ptr()) } != 0) as i32
 }
 
-/// El rebote de la ventana al llegar al final con el dedo. No hay dedos.
+/// The bounce of the window on reaching the end with a finger. There are no fingers.
 #[unsafe(no_mangle)]
 pub extern "system" fn BeginPanningFeedback(_window: u64) -> i32 {
     0

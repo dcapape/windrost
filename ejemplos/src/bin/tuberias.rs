@@ -1,6 +1,6 @@
-//! Tuberías con nombre: bytes y mensajes, varias instancias, límites, errores y cierres
-//! a medias, siempre con llamadas que esperan. Las superpuestas están en
-//! `tuberias_asincronas.rs`. Debe dar lo mismo en Windows y en mi-os.
+//! Named pipes: bytes and messages, several instances, limits, errors and half-done closes, always
+//! with calls that wait. The overlapped ones are in `tuberias_asincronas.rs`. It must give the same
+//! on Windows and on mi-os.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -140,7 +140,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// El resultado de una función que devuelve si ha ido bien.
+/// The result of a function that returns whether it went well.
 fn said(result: i32) -> String {
     match result {
         0 => format!("error {}", unsafe { GetLastError() }),
@@ -148,7 +148,7 @@ fn said(result: i32) -> String {
     }
 }
 
-/// Un extremo, que se cierra al soltarlo.
+/// One end, which is closed when dropped.
 struct End(Handle);
 
 impl Drop for End {
@@ -173,7 +173,7 @@ fn opened(result: &Outcome<End>) -> String {
     }
 }
 
-/// Crea una instancia con sitio para `size` bytes en cada sentido.
+/// Creates an instance with room for `size` bytes in each direction.
 fn create(name: &str, open: u32, mode: u32, instances: u32, size: u32) -> Outcome<End> {
     let name = wide(name);
     end(unsafe {
@@ -199,7 +199,7 @@ fn open(name: &str) -> Outcome<End> {
     open_with(name, READ | WRITE, OPEN_EXISTING)
 }
 
-/// Los dos extremos de una tubería recién creada.
+/// The two ends of a freshly created pipe.
 fn pair(name: &str, mode: u32, size: u32) -> (End, End) {
     let server = create(name, DUPLEX, mode, 1, size).unwrap();
     let client = open(name).unwrap();
@@ -229,7 +229,8 @@ impl End {
         }
     }
 
-    /// Lo que hay sin sacarlo: lo leído, lo que queda y lo que falta del mensaje.
+    /// What there is without taking it out: what was read, what remains and what is left of the
+    /// message.
     fn peek(&self, size: usize) -> String {
         let mut buffer = vec![0; size];
         let (mut count, mut available, mut left) = (99, 99, 99);
@@ -278,7 +279,7 @@ impl End {
         said(unsafe { SetNamedPipeHandleState(self.0, &mode, ptr::null(), ptr::null()) })
     }
 
-    /// El modo y cuántas instancias hay.
+    /// The mode and how many instances there are.
     fn state(&self) -> String {
         let (mut state, mut instances) = (99, 99);
         let none = ptr::null_mut();
@@ -434,7 +435,7 @@ fn creation() {
     );
     drop(clients);
 
-    // Los mensajes no caben en una de bytes.
+    // Messages have no place in a byte pipe.
     let server = create(NAME, DUPLEX, BYTES, 3, 0).unwrap();
     let again = create(NAME, DUPLEX, MESSAGES, 3, 0);
     println!("de mensajes: {}", opened(&again));
@@ -442,7 +443,7 @@ fn creation() {
     println!("que se leen: {}", opened(&again));
     drop((server, again));
 
-    // Con las funciones de texto de un byte.
+    // With the single-byte text functions.
     let name = c"\\\\.\\pipe\\mi-os-a".as_ptr().cast();
     let server =
         end(unsafe { CreateNamedPipeA(name, DUPLEX, BYTES, 255, 100, 200, 0, ptr::null()) });
@@ -473,7 +474,7 @@ fn creation() {
     );
 }
 
-/// Un solo sentido, y cómo se puede abrir.
+/// A single direction, and how it can be opened.
 fn directions() {
     const NAME: &str = r"\\.\pipe\mi-os-sentidos";
     let server = create(NAME, INBOUND, BYTES, 1, 100).unwrap();
@@ -530,7 +531,7 @@ fn bytes() {
     println!("vuelta: {}", server.write(b"si"));
     println!("sin sitio para leer: {}", client.read(0));
     println!("leer: {}", client.read(10));
-    // Quien ya está esperando no se entera de una escritura vacía.
+    // Whoever is already waiting does not notice an empty write.
     let reader = thread::spawn(move || (server.read(10), server));
     soon();
     client.write(b"");
@@ -538,7 +539,7 @@ fn bytes() {
     client.write(b"por fin");
     let (result, server) = reader.join().unwrap();
     println!("esperando: {result}");
-    // Con sitio para nada se espera a que haya algo.
+    // With room for nothing, it waits until there is something.
     let reader = thread::spawn(move || (server.read(0), server.read(5), server));
     soon();
     client.write(b"algo");
@@ -565,7 +566,7 @@ fn messages() {
     println!("vacío: {} {}", client.write(b""), client.write(b"y otro"));
     println!("mirar: {}", server.peek(10));
     println!("leer: {}, {}", server.read(10), server.read(10));
-    // El cliente empieza leyendo bytes.
+    // The client starts out reading bytes.
     println!("{} {}", server.write(b"abc"), server.write(b"def"));
     println!("mirar: {}", client.peek(4));
     println!("bytes: {}", client.read(4));
@@ -593,7 +594,7 @@ fn transactions() {
     const NAME: &str = r"\\.\pipe\mi-os-transacciones";
     let mode = MESSAGES | READ_MESSAGES;
     let server = create(NAME, DUPLEX, mode, 1, 100).unwrap();
-    // Responde a cada mensaje con el doble de texto hasta que se va el cliente.
+    // Answers each message with twice the text until the client leaves.
     let serve = move || {
         for _ in 0..6 {
             server.connect();
@@ -635,7 +636,7 @@ fn transactions() {
     println!("ocupada: {}", call(NAME, b"uno", 10, 10));
 }
 
-/// El ciclo del servidor y lo que pasa cuando uno de los dos se va.
+/// The server's cycle and what happens when one of the two leaves.
 fn closing() {
     const NAME: &str = r"\\.\pipe\mi-os-cierres";
     let server = create(NAME, DUPLEX, BYTES, 1, 100).unwrap();
@@ -659,7 +660,7 @@ fn closing() {
         wait(NAME, 10)
     );
 
-    // El servidor espera a que llegue alguien.
+    // The server waits for someone to arrive.
     let client = thread::spawn(|| {
         soon();
         println!("esperar a que atienda: {}", wait(NAME, 5000));
@@ -683,7 +684,7 @@ fn closing() {
     println!("vaciar: {}", server.flush());
     println!("desconectar: {}", server.disconnect());
 
-    // El servidor corta: lo que no se ha leído se pierde.
+    // The server disconnects: what has not been read is lost.
     let client = thread::spawn(|| {
         while wait(NAME, 5000) != "bien" {}
         open(NAME).unwrap()
@@ -704,7 +705,7 @@ fn closing() {
         client.state(),
         client.mode(BYTES)
     );
-    // La instancia vale para otro mientras el primero sigue abierto.
+    // The instance can be used by another while the first is still open.
     let next = thread::spawn(|| {
         while wait(NAME, 5000) != "bien" {}
         open(NAME).unwrap()
@@ -726,7 +727,7 @@ fn closing() {
     println!("{} | {}", next.state(), next.info());
     drop(next);
 
-    // Quien está esperando se entera.
+    // Whoever is waiting finds out.
     let (server, client) = pair(NAME, BYTES, 100);
     let reader = thread::spawn(move || client.read(9));
     soon();
@@ -748,7 +749,7 @@ fn closing() {
     println!("esperaba una libre: {}", waiting.join().unwrap());
 }
 
-/// Con el sitio lleno se espera, o no si así se ha pedido.
+/// With the room full it waits, or not if so requested.
 fn full() {
     const NAME: &str = r"\\.\pipe\mi-os-llena";
     let (server, client) = pair(NAME, BYTES, 5000);
@@ -810,7 +811,7 @@ fn full() {
     println!("se ha ido: {}", server.connect());
     drop((server, client));
 
-    // Un mensaje mayor que el sitio llega entero.
+    // A message larger than the room arrives whole.
     let (server, client) = pair(NAME, MESSAGES | READ_MESSAGES, 0);
     let writer = thread::spawn(move || {
         let result = client.write(&[b'g'; 20000]);
@@ -825,7 +826,7 @@ fn full() {
     let (client, result) = writer.join().unwrap();
     println!("escrito: {result}");
 
-    // Vaciar espera a que el otro lo haya leído todo.
+    // Flushing waits until the other has read everything.
     println!("vaciar: {}", client.flush());
     drop((server, client));
     let (server, client) = pair(NAME, BYTES, 100);
@@ -850,7 +851,7 @@ fn full() {
     closer.join().unwrap();
 }
 
-/// Con otro proceso, como se usan de verdad, y con las funciones de Rust.
+/// With another process, as they are really used, and with Rust's functions.
 fn processes() {
     use std::io::{Read, Write};
     const NAME: &str = r"\\.\pipe\mi-os-procesos";
@@ -858,7 +859,7 @@ fn processes() {
     let mut children: Vec<_> = (0..3)
         .map(|index| {
             Command::new(std::env::current_exe().unwrap())
-                .args(["cliente", NAME, &index.to_string()])
+                .args(["client", NAME, &index.to_string()])
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap()

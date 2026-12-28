@@ -1,4 +1,4 @@
-//! Lo que se usa de `user32`, `shell32`, `ole32` y `gdi32`.
+//! What is used from `user32`, `shell32`, `ole32` and `gdi32`.
 
 #![allow(non_snake_case)]
 
@@ -48,7 +48,7 @@ pub struct FileInfo {
     pub kind: [u16; 80],
 }
 
-/// Un identificador como lo guarda la memoria.
+/// A handle as memory stores it.
 #[repr(C)]
 pub struct Id(u32, u16, u16, [u8; 8]);
 
@@ -149,10 +149,10 @@ unsafe extern "system" {
     ) -> u64;
 }
 
-/// Una función de un objeto, por su número.
+/// A function of an object, by its number.
 pub unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     const { assert!(size_of::<F>() == 8) };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let table = *(object as *const *const u64);
         std::mem::transmute_copy(&*table.add(index))
@@ -163,12 +163,12 @@ pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// El texto que da una función, sin su nulo.
+/// The text a function gives, without its null.
 pub unsafe fn text(start: *const u16) -> String {
     if start.is_null() {
         return String::new();
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let length = (0..).take_while(|&at| *start.add(at) != 0).count();
         String::from_utf16_lossy(std::slice::from_raw_parts(start, length))

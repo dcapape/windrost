@@ -1,7 +1,7 @@
-//! Operaciones que quedan pendientes (`OVERLAPPED`). Las lleva el núcleo, que avisa de su final
-//! con un suceso, en un puerto o llamando a una función del programa.
+//! Operations that stay pending (`OVERLAPPED`). The kernel carries them out, and notifies their end
+//! with an event, on a port or by calling a function of the program.
 //!
-//! Las de `mswsock.dll` (`AcceptEx`, `ConnectEx`…) se piden con `WSAIoctl`, como en Windows.
+//! Those of `mswsock.dll` (`AcceptEx`, `ConnectEx`…) are requested with `WSAIoctl`, as in Windows.
 
 use crate::events::{self, WSARecvMsg, WSASendMsg};
 use crate::native;
@@ -19,12 +19,12 @@ pub struct Overlapped {
     event: u64,
 }
 
-/// La función a la que se llama al acabar: error, bytes, la operación y opciones.
+/// The function called on completion: error, bytes, the operation and options.
 type Completed = unsafe extern "system" fn(u32, u32, *mut Overlapped, u32);
 
-/// Lo que llama `ntdll` al terminar una operación con función.
+/// What `ntdll` calls when an operation with a function finishes.
 unsafe extern "system" fn completed(routine: Completed, operation: *mut Overlapped, _: u64) {
-    // SAFETY: el programa la mantiene hasta que se llama a su función.
+    // SAFETY: the program keeps it until its function is called.
     unsafe {
         let IoStatus {
             status,
@@ -35,7 +35,7 @@ unsafe extern "system" fn completed(routine: Completed, operation: *mut Overlapp
     }
 }
 
-/// El error con el que ha acabado, o cero, y las opciones que da al recibir.
+/// The error it ended with, or zero, and the options it gives when receiving.
 fn outcome(status: Status) -> (i32, u32) {
     const PARTIAL: u32 = 0x8000;
     match status {
@@ -45,8 +45,8 @@ fn outcome(status: Status) -> (i32, u32) {
     }
 }
 
-/// Empieza una operación. Si acaba enseguida deja en `count` cuánto ha movido; si queda
-/// pendiente, el error es `WSA_IO_PENDING`.
+/// Starts an operation. If it finishes right away it leaves in `count` how much it has moved; if it
+/// stays pending, the error is `WSA_IO_PENDING`.
 unsafe fn start(
     socket: u64,
     kind: u32,
@@ -59,10 +59,10 @@ unsafe fn start(
     if operation.is_null() {
         return Err(error::INVALID);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let event = (*operation).event;
-        // Con función no se usa el suceso, y la función es lo que recibe la llamada.
+        // With a function the event is not used, and the function is what the call receives.
         let (event, start, context) = match routine {
             0 if event & 1 != 0 => (event & !1, 0, 0),
             0 => (event, 0, operation as u64),
@@ -92,7 +92,7 @@ pub unsafe fn send(
 ) -> Result {
     let to = match to.is_null() {
         true => None,
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => Some(unsafe { socket::read_address(socket, to, length)? }),
     };
     let request = SocketRequest {
@@ -121,7 +121,7 @@ pub unsafe fn receive(
     if socket::is_receive_closed(socket)? {
         return Err(error::SHUT_DOWN);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let asked = match flags.is_null() {
         true => 0,
         false => unsafe { *flags },
@@ -129,7 +129,7 @@ pub unsafe fn receive(
     if asked & !(PEEK | PARTIAL) != 0 {
         return Err(error::NOT_SUPPORTED);
     }
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     if !from.is_null() && (length.is_null() || unsafe { *length } < socket::address_size(socket)?) {
         return Err(error::FAULT);
     }
@@ -162,14 +162,14 @@ pub unsafe fn receive(
 }
 
 impl Overlapped {
-    /// Desde dónde se lee, si es de un archivo.
+    /// Where it is read from, if it is from a file.
     pub fn offset(&self) -> u64 {
         self.offset
     }
 
-    /// Queda pendiente, aunque el núcleo no lo sepa.
+    /// It stays pending, even if the kernel does not know it.
     pub fn begin(&mut self) {
-        // SAFETY: el suceso, si lo hay, es del programa. El bit de abajo no es suyo.
+        // SAFETY: the event, if any, belongs to the program. The low bit is not part of it.
         unsafe {
             (&raw mut self.io.status).write_volatile(Status::PENDING.0 as _);
             if self.event & !1 != 0 {
@@ -179,7 +179,7 @@ impl Overlapped {
     }
 }
 
-/// Anuncia el final de una operación que se ha hecho aquí.
+/// Announces the end of an operation that has been done here.
 pub unsafe fn announce(socket: u64, operation: *mut Overlapped, count: u32, status: Status) {
     let request = SocketRequest {
         data_length: count,
@@ -187,7 +187,7 @@ pub unsafe fn announce(socket: u64, operation: *mut Overlapped, count: u32, stat
         ..SocketRequest::default()
     };
     let nowhere = ptr::null_mut();
-    // SAFETY: lo garantiza quien llama. Si el socket ya no está, no hay a quién decírselo.
+    // SAFETY: the caller guarantees it. If the socket is no longer there, there is nobody to tell.
     unsafe {
         if start(socket, network::FINISHED, &request, operation, 0, nowhere).is_err() {
             (&raw mut (*operation).io.status).write_volatile(status.0 as _);
@@ -199,7 +199,7 @@ pub unsafe fn announce(socket: u64, operation: *mut Overlapped, count: u32, stat
     }
 }
 
-/// Cómo ha acabado una operación, o espera a que acabe.
+/// How an operation has ended, or waits for it to end.
 pub unsafe extern "system" fn WSAGetOverlappedResult(
     socket: u64,
     operation: *const Overlapped,
@@ -211,7 +211,7 @@ pub unsafe extern "system" fn WSAGetOverlappedResult(
         WSASetLastError(error::FAULT);
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let result = socket::check_socket(socket).and_then(|()| unsafe {
         let io = &raw const (*operation).io;
         let status = || Status((&raw const (*io).status).read_volatile() as u32);
@@ -235,11 +235,11 @@ pub unsafe extern "system" fn WSAGetOverlappedResult(
     result.is_ok() as i32
 }
 
-// --- Las que se piden con `WSAIoctl` ---
+// --- Those requested with `WSAIoctl` ---
 
-/// La función con ese identificador.
+/// The function with that identifier.
 pub fn extension([a, b, c, d]: [u32; 4]) -> Option<u64> {
-    // Los cuatro trozos de cada GUID, tal como están en la memoria.
+    // The four pieces of each GUID, just as they are in memory.
     Some(match (a, b, c, d) {
         (0xB536_7DF1, 0x11CF_CBAC, 0x8000_CA95, 0x92A1_485F) => AcceptEx as *const () as u64,
         (0xB536_7DF0, 0x11CF_CBAC, 0x8000_CA95, 0x92A1_485F) => TransmitFile as *const () as u64,
@@ -256,13 +256,13 @@ pub fn extension([a, b, c, d]: [u32; 4]) -> Option<u64> {
     })
 }
 
-/// Cero o uno, como las funciones de `mswsock`.
+/// Zero or one, like the functions of `mswsock`.
 pub fn answer(result: Result) -> i32 {
     (finish(result) == 0) as i32
 }
 
-/// Espera una conexión para un socket que ya existe. Detrás de los primeros datos deja las dos
-/// direcciones.
+/// Waits for a connection for a socket that already exists. After the first data it leaves the two
+/// addresses.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AcceptEx(
     listener: u64,
@@ -274,7 +274,7 @@ pub unsafe extern "system" fn AcceptEx(
     received: *mut u32,
     operation: *mut Overlapped,
 ) -> i32 {
-    /// Lo que hay que dejar de más para cada dirección.
+    /// The extra space to be left for each address.
     const EXTRA: u32 = 16;
     answer(socket::check_stream(accepting).and_then(|()| {
         let least = socket::address_size(listener)? as u32 + EXTRA;
@@ -290,7 +290,7 @@ pub unsafe extern "system" fn AcceptEx(
             local_length,
             ..SocketRequest::default()
         };
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let result = unsafe { start(listener, network::ACCEPT, &request, operation, 0, received) };
         events::again(listener, events::ACCEPT);
         result
@@ -308,10 +308,10 @@ pub unsafe extern "system" fn GetAcceptExSockaddrs(
     remote: *mut *mut u8,
     remote_size: *mut i32,
 ) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let first = output.add(data_length as usize);
-        // Las dos son de la misma familia, que es lo primero de cada una.
+        // Both are of the same family, which is the first thing in each.
         let family = first.cast::<u16>().read_unaligned();
         let size = socket::size_of_family(family as i32);
         *local = first;
@@ -330,7 +330,7 @@ unsafe extern "system" fn ConnectEx(
     sent: *mut u32,
     operation: *mut Overlapped,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     answer(socket::check_stream(socket).and_then(|()| unsafe {
         let to = socket::read_address(socket, address, length)?;
         let buffer = Buffer::new(data, size);
@@ -344,7 +344,7 @@ unsafe extern "system" fn ConnectEx(
     }))
 }
 
-/// Se despide. Si se pide, el socket queda para otra conexión.
+/// Says goodbye. If requested, the socket is left for another connection.
 unsafe extern "system" fn DisconnectEx(
     socket: u64,
     operation: *mut Overlapped,
@@ -360,11 +360,11 @@ unsafe extern "system" fn DisconnectEx(
         _ => socket::renew(socket),
     };
     if result.is_ok() && !operation.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { announce(socket, operation, 0, Status::SUCCESS) };
     }
     answer(result)
 }
 
-/// Lo que se deja de hacer con `shutdown`.
+/// What `shutdown` stops doing.
 pub const SEND: i32 = 1;

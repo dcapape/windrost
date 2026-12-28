@@ -1,10 +1,10 @@
-//! Un texto en una caja: dónde se parte, cómo se alinea, qué se recorta, las líneas que lo
-//! subrayan, los objetos que lleva dentro y qué hay debajo de cada punto. Con las mismas
-//! fuentes, Windows da lo mismo.
+//! A text in a box: where it breaks, how it is aligned, what is trimmed, the lines that underline
+//! it, the objects it has inside and what is under each point. With the same fonts, Windows gives
+//! the same.
 
 use super::*;
 
-/// Cada función de `IDWriteTextLayout3`, por su número.
+/// Each function of `IDWriteTextLayout3`, by its number.
 mod at {
     pub const ALIGN: usize = 3;
     pub const PARAGRAPH: usize = 4;
@@ -56,7 +56,7 @@ impl Laid {
         Self { layout, length }
     }
 
-    /// Las que cambian un número de todo el texto.
+    /// The ones that change a number of the whole text.
     pub unsafe fn set(&self, which: usize, value: u32) {
         let status = unsafe { call!(self.layout, which, u32: value => i32) };
         println!("  cambio {which} a {value}: {status:#x}");
@@ -76,7 +76,7 @@ impl Laid {
             }
             let mut metrics = [0f32; 9];
             call!(self.layout, at::METRICS, *mut f32: metrics.as_mut_ptr() => i32);
-            // En Windows algún cero lleva el signo menos.
+            // On Windows some zeros have a minus sign.
             let metrics = metrics.map(|value| value + 0.0);
             let [levels, lines] = [metrics[7], metrics[8]].map(f32::to_bits);
             println!("  {status:#x} ocupa {:.2?} {levels} {lines}", &metrics[..7]);
@@ -129,7 +129,7 @@ impl Laid {
         }
     }
 
-    /// Todo lo ancho y lo alto, de tanto en tanto.
+    /// The whole width and height, at intervals.
     pub unsafe fn points(&self, points: &[[f32; 2]]) {
         for &[x, y] in points {
             let (mut after, mut inside, mut hit) = (0i32, 0i32, Hit::default());
@@ -366,7 +366,7 @@ unsafe fn decorated(factory: Object, format: Object) {
         call!(text.layout, at::UNDERLINE, i32: 1, Range: part(2, 9) => i32);
         call!(text.layout, at::STRIKE, i32: 1, Range: part(4, 12) => i32);
         call!(text.layout, at::SIZE, f32: 20.0, Range: part(5, 2) => i32);
-        // Vale cualquier objeto: solo se lo devuelve a quien pinta.
+        // Any object will do: it is only given back to whoever paints.
         call!(text.layout, at::EFFECT, Object: format, Range: part(8, 4) => i32);
         text.show();
         text.positions();
@@ -378,7 +378,7 @@ unsafe fn decorated(factory: Object, format: Object) {
     }
 }
 
-// --- Un objeto dentro del texto ---
+// --- An object inside the text ---
 
 struct Inline(*const [*const (); 7]);
 
@@ -446,7 +446,7 @@ unsafe fn inside(factory: Object, format: Object) {
     }
 }
 
-/// Un texto con un objeto en lugar de esos dos caracteres.
+/// A text with an object in place of those two characters.
 pub unsafe fn with_object(
     factory: Object,
     format: Object,
@@ -485,7 +485,7 @@ unsafe fn getters(factory: Object, format: Object) {
         call!(layout, at::LOCALE, *const u16: locale.as_ptr(), Range: part(8, 90) => i32);
         for at in [0, 3, 5, 8, 11, 12, 50] {
             print!("  en {at}:");
-            // Familia, peso, estilo, anchura, tamaño, subrayado, tachado e idioma.
+            // Family, weight, style, width, size, underline, strikethrough and language.
             for which in [45, 47, 48, 49, 50, 51, 52, 56] {
                 let (mut value, mut range) = (0u32, part(0, 0));
                 let status = call!(layout, which, u32: at, *mut u32: &mut value,
@@ -549,7 +549,7 @@ unsafe fn separated(factory: Object, format: Object) {
     }
 }
 
-/// Hebreo, que va de derecha a izquierda, mezclado con lo demás.
+/// Hebrew, which goes from right to left, mixed with the rest.
 unsafe fn both_ways(factory: Object, collection: Object) {
     unsafe {
         let format = format(factory, collection, "Cousine", 14.0);
@@ -608,7 +608,7 @@ unsafe fn found(factory: Object, format: Object) {
         let status = call!(text.layout, at::CLUSTERS, *mut u64: ptr::null_mut(), u32: 0,
             *mut u32: &mut count => i32);
         println!("  no cabe: {status:#x} {count}");
-        // Una marca suelta, que se junta con su letra.
+        // A combining mark, which joins its letter.
         let text = Laid::new(factory, format, "e\u{301}l\u{200B}la x", [500.0, 200.0]);
         text.show();
         text.clusters();

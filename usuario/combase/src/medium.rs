@@ -1,4 +1,4 @@
-//! Cómo se pasan datos entre objetos: `FORMATETC` y `STGMEDIUM`.
+//! How data are passed between objects: `FORMATETC` and `STGMEDIUM`.
 
 use crate::object::release;
 use crate::{CoTaskMemFree, lazy::lazy};
@@ -38,7 +38,7 @@ pub struct Format {
 impl Format {
     pub const CONTENT: u32 = 1;
 
-    /// El contenido entero, en un bloque de memoria.
+    /// The whole content, in a block of memory.
     pub fn new(format: u16) -> Self {
         Self {
             format,
@@ -56,14 +56,14 @@ impl Format {
 pub struct Medium {
     pub kind: u32,
     pub value: u64,
-    /// Objeto dueño de los datos, si no los tiene que borrar quien los recibe.
+    /// Object that owns the data, if whoever receives them does not have to delete them.
     pub owner: u64,
 }
 
-/// Bloque nuevo con una copia de `data`, o cero.
+/// New block with a copy of `data`, or zero.
 pub fn new_block(data: &[u8]) -> u64 {
     const MOVABLE: u32 = 2;
-    // SAFETY: se copia justo lo que se ha reservado.
+    // SAFETY: exactly what has been allocated is copied.
     unsafe {
         let block = GlobalAlloc(MOVABLE, data.len());
         let target = GlobalLock(block);
@@ -76,7 +76,7 @@ pub fn new_block(data: &[u8]) -> u64 {
     }
 }
 
-/// Copia de lo que hay en un bloque.
+/// Copy of what is in a block.
 pub unsafe fn copy_block(block: u64) -> u64 {
     unsafe {
         let data = GlobalLock(block);
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn ReleaseStgMedium(medium: *mut Medium) {
     unsafe {
         let Medium { kind, value, owner } = medium.replace(Medium::default());
         match kind {
-            // Los objetos se sueltan siempre; lo demás, si no es de otro.
+            // Objects are always released; the rest, if it does not belong to someone else.
             STREAM | STORAGE => release(value),
             FILE => {
                 if owner == 0 {
@@ -110,7 +110,7 @@ pub unsafe extern "system" fn ReleaseStgMedium(medium: *mut Medium) {
                 CoTaskMemFree(value as *mut u8);
             }
             _ if owner != 0 || value == 0 => {}
-            // `gdi32` no tiene metarchivos: de ellos solo se suelta su bloque.
+            // `gdi32` has no metafiles: only their block is freed.
             MEMORY | METAFILE => free_block(value),
             GDI => {
                 DeleteObject(value);

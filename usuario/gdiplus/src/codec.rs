@@ -1,4 +1,4 @@
-//! Los formatos de imagen: cuáles hay, abrir archivos y guardarlos.
+//! Image formats: which ones there are, opening files and saving them.
 
 use crate::bitmap::Image;
 use crate::stream::{self, Stream};
@@ -21,7 +21,7 @@ pub enum Kind {
 
 struct Codec {
     kind: Kind,
-    /// Lo que cambia de su `CLSID`, y del de su formato.
+    /// What changes in its `CLSID`, and in that of its format.
     class: u8,
     format: u8,
     name: &'static str,
@@ -29,7 +29,7 @@ struct Codec {
     extensions: &'static str,
     mime: &'static str,
     can_write: bool,
-    /// Con qué empiezan sus archivos.
+    /// What its files start with.
     patterns: &'static [&'static [u8]],
 }
 
@@ -91,7 +91,7 @@ const CODECS: [Codec; 5] = [
     },
 ];
 
-/// Los de una familia solo cambian en el primer byte de los cuatro primeros, que van al revés.
+/// Those of a family only differ in the first byte of the first four, which are reversed.
 const fn guid(first: u32, second: u16, third: u16, rest: [u8; 8]) -> Guid {
     let [a, b, c, d] = first.to_le_bytes();
     let [e, f] = second.to_le_bytes();
@@ -122,7 +122,7 @@ const fn format_id(number: u8) -> Guid {
     )
 }
 
-/// `ImageFormatMemoryBMP`: no viene de ningún archivo.
+/// `ImageFormatMemoryBMP`: it does not come from any file.
 const IN_MEMORY: u8 = 0xAA;
 
 const TIME: Guid = guid(
@@ -138,7 +138,7 @@ const PAGE: Guid = guid(
     [0x8E, 0x3F, 0xEE, 0x73, 0x33, 0xA7, 0xA4, 0x83],
 );
 
-/// Un archivo ya leído, para sacar de él otras de sus imágenes.
+/// A file already read, to get other images out of it.
 pub struct Source {
     kind: Kind,
     data: Vec<u8>,
@@ -150,13 +150,13 @@ impl Source {
         decode::decode(self.kind, &self.data, index)
     }
 
-    /// En qué se diferencian sus imágenes: en el momento, o en la página.
+    /// How its images differ: in time, or in the page.
     fn dimension(&self) -> Guid {
         if self.kind == Kind::Gif { TIME } else { PAGE }
     }
 }
 
-/// Sitio para unos números a cero. Si no lo hay, falla en vez de acabar con el programa.
+/// Space for some numbers set to zero. If there is none, it fails instead of ending the program.
 pub fn room(count: usize) -> Result<Vec<u32>> {
     /// Cuatro gigas.
     const MOST: usize = 1 << 30;
@@ -172,13 +172,13 @@ fn open(data: Vec<u8>) -> Result<Image> {
     let kind = decode::kind(&data).ok_or(Failure::InvalidParameter)?;
     let mut image = decode::decode(kind, &data, 0)?;
     let count = decode::count(kind, &data);
-    // Con una sola imagen, el archivo ya no hace falta.
+    // With a single image, the file is no longer needed.
     let data = if count > 1 { data } else { Vec::new() };
     image.source = Some(Rc::new(Source { kind, data, count }));
     Ok(image)
 }
 
-/// La suma de comprobación de PNG.
+/// The PNG checksum.
 fn crc(parts: [&[u8]; 2]) -> u32 {
     let mut sum = u32::MAX;
     for &byte in parts.into_iter().flatten() {
@@ -202,7 +202,7 @@ fn write_png(image: &Image) -> Vec<u8> {
             let [a, r, g, b] = color.to_be_bytes();
             row.extend_from_slice(&[r, g, b, a][..channels]);
         }
-        // Se guarda lo que cambia respecto a la izquierda o a arriba: lo que dé menos.
+        // What changes with respect to the left or to the top is stored: whichever gives less.
         let left = |at: usize| if at < channels { 0 } else { row[at - channels] };
         let changes = |other: &dyn Fn(usize) -> u8| -> Vec<u8> {
             (0..length)
@@ -283,7 +283,7 @@ fn write_bmp(image: &Image) -> Vec<u8> {
     file
 }
 
-/// La imagen en el formato que pide el programa.
+/// The image in the format the program asks for.
 unsafe fn encode(image: *mut Image, class: *const Guid) -> Result<Vec<u8>> {
     let image = unsafe { at(image) }?;
     let class = unsafe { class.as_ref() }.ok_or(Failure::InvalidParameter)?;
@@ -313,7 +313,7 @@ pub struct Information {
     masks: *const u8,
 }
 
-/// Lo que va detrás de la lista: los textos y las marcas de sus archivos.
+/// What goes after the list: the texts and the signatures of its files.
 fn extras(codec: &Codec) -> ([Vec<u16>; 4], Vec<u8>) {
     let texts = [codec.name, codec.description, codec.extensions, codec.mime];
     let texts = texts.map(|text| text.encode_utf16().chain([0]).collect());
@@ -324,8 +324,8 @@ fn sizes(codecs: &[&Codec]) -> usize {
     let size = |codec: &&Codec| {
         let (texts, patterns) = extras(codec);
         let texts: usize = texts.iter().map(|text| text.len() * 2).sum();
-        // Tras las marcas va, igual de larga, la lista de los bits que hay que mirar. Se deja
-        // en un número par, para los textos del siguiente.
+        // After the signatures comes, just as long, the list of bits to look at. It is left at an
+        // even number, for the texts of the next one.
         size_of::<Information>() + texts + (patterns.len() * 2).next_multiple_of(8)
     };
     codecs.iter().map(size).sum()
@@ -343,7 +343,7 @@ fn writers() -> Vec<&'static Codec> {
 }
 
 unsafe fn describe(codecs: &[&Codec], count: u32, size: u32, target: *mut Information) -> Result {
-    /// `ImageCodecFlagsEncoder`, `Decoder`, `SupportBitmap` y `Builtin`.
+    /// `ImageCodecFlagsEncoder`, `Decoder`, `SupportBitmap` and `Builtin`.
     const WRITES: u32 = 1;
     const READS: u32 = 2;
     const BITMAP: u32 = 4;
@@ -351,7 +351,7 @@ unsafe fn describe(codecs: &[&Codec], count: u32, size: u32, target: *mut Inform
     if target.is_null() || count as usize != codecs.len() || (size as usize) < sizes(codecs) {
         return Err(Failure::InvalidParameter);
     }
-    // SAFETY: se acaba de comprobar que cabe todo.
+    // SAFETY: it has just been checked that everything fits.
     unsafe {
         let mut next = target.add(codecs.len()).cast::<u8>();
         let mut add = |data: *const u8, length: usize| {
@@ -486,7 +486,7 @@ api! {
 
     fn GdipImageGetFrameCount(image: *mut Image, dimension: *const Guid, target: *mut u32) {
         let source = at(image)?.source.as_ref();
-        // Sin decir cuál, vale la que tenga.
+        // Without saying which, the one it has will do.
         if let [asked] = list(dimension, !dimension.is_null() as i32).unwrap_or_default() {
             let own = source.map_or(PAGE, |source| source.dimension());
             if *asked != own {

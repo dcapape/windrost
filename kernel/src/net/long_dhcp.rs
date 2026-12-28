@@ -1,5 +1,5 @@
-//! Cliente de DHCPv6 (RFC 8415). Solo se usa si lo pide el encaminador al anunciarse: para
-//! toda la configuración, o nada más que para saber a quién preguntar los nombres.
+//! DHCPv6 client (RFC 8415). It is only used if the router asks for it when advertising itself: for
+//! the whole configuration, or just to know whom to ask for names.
 
 use super::discovery;
 use super::packet::{Link, Way, long_address_at, u16_at, u32_at};
@@ -10,10 +10,10 @@ use core::net::{Ipv6Addr, SocketAddr};
 
 const SERVER_PORT: u16 = 547;
 pub const CLIENT_PORT: u16 = 546;
-/// Todos los servidores de la red.
+/// All the servers on the network.
 const SERVERS: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 1, 2);
 
-/// Las clases de mensaje.
+/// The message types.
 const SOLICIT: u8 = 1;
 const ADVERTISE: u8 = 2;
 const REQUEST: u8 = 3;
@@ -22,7 +22,7 @@ const REBIND: u8 = 6;
 const REPLY: u8 = 7;
 const INFORMATION: u8 = 11;
 
-/// Las opciones.
+/// The options.
 const CLIENT: u16 = 1;
 const SERVER: u16 = 2;
 const ADDRESSES: u16 = 3;
@@ -32,17 +32,17 @@ const ELAPSED: u16 = 8;
 const RESULT: u16 = 13;
 const NAME_SERVERS: u16 = 23;
 
-/// Solo hay una tarjeta, y con un número cualquiera basta.
+/// There is only one card, and any number will do.
 const INTERFACE: u32 = 1;
-/// Cada cuánto se repite, al principio y como mucho.
+/// How often it is repeated, at first and at most.
 const FIRST_RETRY: u64 = TICKS_PER_SECOND;
 const LAST_RETRY: u64 = 120 * TICKS_PER_SECOND;
-/// Las veces que se pide lo que ofrece un servidor antes de buscar otro.
+/// How many times what a server offers is requested before looking for another.
 const ATTEMPTS: u32 = 5;
-/// Cada cuánto se vuelve a preguntar por los nombres.
+/// How often names are asked for again.
 const DAY: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
-/// Una dirección que da el servidor, y sus dos plazos en segundos.
+/// An address given by the server, and its two lifetimes in seconds.
 #[derive(Clone, Copy)]
 struct Lease {
     address: Ipv6Addr,
@@ -52,14 +52,14 @@ struct Lease {
 
 #[derive(Clone, Copy)]
 enum State {
-    /// Nadie ha dicho que haya que usarlo.
+    /// Nobody has said that it has to be used.
     Idle,
     Searching,
-    /// Se ha elegido lo que ofrece un servidor.
+    /// What a server offers has been chosen.
     Requesting(Lease),
-    /// Cuándo se pregunta a cualquiera, y cuándo deja de valer.
+    /// When anyone is asked, and when it stops being valid.
     Bound(Lease, u64, u64),
-    /// Solo hacen falta los nombres.
+    /// Only the names are needed.
     Asking,
     Informed,
 }
@@ -67,7 +67,7 @@ enum State {
 pub struct LongDhcp {
     state: State,
     transaction: u32,
-    /// Quién ha dado la dirección.
+    /// Who has given the address.
     server: Vec<u8>,
     next: u64,
     started: u64,
@@ -79,7 +79,7 @@ fn option(kind: u16, data: &[u8]) -> Vec<u8> {
     [&kind.to_be_bytes()[..], &length, data].concat()
 }
 
-/// Lo que lleva una opción.
+/// What an option carries.
 fn find(mut options: &[u8], wanted: u16) -> Option<&[u8]> {
     while options.len() >= 4 {
         let (kind, length) = (u16_at(options, 0), u16_at(options, 2) as usize);
@@ -92,14 +92,14 @@ fn find(mut options: &[u8], wanted: u16) -> Option<&[u8]> {
     None
 }
 
-/// Ha ido bien, que es también lo que se entiende si no se dice.
+/// It went well, which is also what is understood if nothing is said.
 fn is_good(options: &[u8]) -> bool {
     find(options, RESULT).is_none_or(|data| data.len() >= 2 && u16_at(data, 0) == 0)
 }
 
 impl Lease {
-    /// La primera que venga, y los segundos hasta pedir que la alarguen: a quien la dio, y a
-    /// cualquiera.
+    /// The first one that comes, and the seconds until asking for an extension: from whoever gave
+    /// it, and from anyone.
     fn find(options: &[u8]) -> Option<(Self, u32, u32)> {
         const INSIDE: usize = 12;
         let data = find(options, ADDRESSES).filter(|data| data.len() >= INSIDE)?;
@@ -114,7 +114,7 @@ impl Lease {
         if !is_fine || lease.preferred > lease.valid {
             return None;
         }
-        // Un cero deja que lo decida cada uno.
+        // A zero leaves the decision to each one.
         let or_else = |asked: u32, usual: u32| match asked {
             0 => usual,
             asked => asked.min(lease.valid),
@@ -155,7 +155,7 @@ impl LongDhcp {
         }
     }
 
-    /// Empieza otra conversación.
+    /// Starts another conversation.
     fn turn(&mut self, state: State) {
         self.state = state;
         self.transaction = random::next() as u32 & 0xFF_FFFF;
@@ -181,7 +181,7 @@ impl LongDhcp {
         if now < self.next || matches!(self.state, State::Idle | State::Informed) {
             return;
         }
-        // Se habla con la dirección que solo vale en esta red, que tarda un poco.
+        // The address used to talk is the one only valid on this network, which takes a while.
         if link.discovery.source(SERVERS).is_none() {
             return;
         }
@@ -191,7 +191,7 @@ impl LongDhcp {
     }
 
     fn send(&self, link: &mut Link) {
-        /// Una dirección física, de Ethernet.
+        /// A physical address, an Ethernet one.
         const BY_MAC: [u8; 4] = [0, 3, 0, 1];
         let server = option(SERVER, &self.server);
         let (kind, extra) = match self.state {
@@ -238,7 +238,7 @@ impl LongDhcp {
                 let Some((lease, renew, rebind)) =
                     Lease::find(options).filter(|_| is_good(options))
                 else {
-                    // Lo que se pedía ya no puede ser.
+                    // What was being requested is no longer possible.
                     return self.turn(State::Searching);
                 };
                 self.server = server.to_vec();
@@ -257,7 +257,7 @@ impl LongDhcp {
     }
 }
 
-/// A quién se le preguntan los nombres.
+/// Who is asked for names.
 fn learn_names(link: &mut Link, options: &[u8], seconds: u32) {
     if let Some(data) = find(options, NAME_SERVERS).filter(|data| data.len() >= 16) {
         link.discovery

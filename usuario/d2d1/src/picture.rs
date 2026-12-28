@@ -1,15 +1,15 @@
-//! Un trozo de imagen con los colores en decimales, que es como trabajan los efectos, y las
-//! cuentas para ponerlo sobre otro.
+//! A piece of an image with floating-point colors, which is how effects work, and the calculations
+//! for putting it over another.
 
 use alloc::vec::Vec;
 use tiny_skia::Pixmap;
 
-/// Rojo, verde, azul y opacidad, con los colores ya multiplicados.
+/// Red, green, blue and opacity, with the colors already multiplied.
 pub type Pixel = [f32; 4];
 
 pub const CLEAR: Pixel = [0.0; 4];
 
-/// Un rectángulo de píxeles, que puede empezar antes del cero.
+/// A rectangle of pixels, which can start before zero.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Cells {
     pub left: i32,
@@ -89,7 +89,7 @@ impl Picture {
         }
     }
 
-    /// Con lo que diga una función de cada píxel.
+    /// With whatever a function says for each pixel.
     pub fn made(area: Cells, mut make: impl FnMut(i32, i32) -> Pixel) -> Self {
         let mut data = Vec::with_capacity(area.width() * area.height());
         for y in area.top..area.bottom {
@@ -98,7 +98,7 @@ impl Picture {
         Self { area, data }
     }
 
-    /// Un píxel. Fuera no hay nada.
+    /// A pixel. Outside there is nothing.
     pub fn at(&self, x: i32, y: i32) -> Pixel {
         match self.area.has(x, y) {
             true => {
@@ -129,12 +129,12 @@ impl Picture {
     }
 }
 
-/// De los bytes de una imagen, que llevan el azul delante.
+/// From the bytes of an image, which have blue first.
 pub fn load(&[blue, green, red, alpha]: &[u8; 4]) -> Pixel {
     [red, green, blue, alpha].map(|part| part as f32 / 255.0)
 }
 
-/// Y al revés. Ningún color puede pasar de su opacidad.
+/// And the other way round. No color can exceed its opacity.
 pub fn store(pixel: &Pixel) -> [u8; 4] {
     let byte = |part: f32| (part.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     let [red, green, blue, alpha] = pixel.map(byte);
@@ -151,9 +151,9 @@ pub fn scaled(pixel: Pixel, by: f32) -> Pixel {
 
 /// `D2D1_COMPOSITE_MODE`.
 pub const OVER: u32 = 0;
-/// Lo de fuera de la imagen no se toca.
+/// What is outside the image is not touched.
 pub const BOUNDED_COPY: u32 = 11;
-/// Dibujar dos veces deja lo que había. La opacidad no se toca.
+/// Drawing twice leaves what was there. The opacity is not touched.
 const INVERTED: u32 = 12;
 const LAST_MODE: u32 = INVERTED;
 
@@ -161,7 +161,7 @@ pub fn is_mode(mode: u32) -> bool {
     mode <= LAST_MODE
 }
 
-/// Pone un píxel sobre otro.
+/// Puts one pixel over another.
 pub fn composite(mode: u32, source: Pixel, target: Pixel) -> Pixel {
     let (over, under) = (source[3], target[3]);
     let each = |own: f32, before: f32| match mode {

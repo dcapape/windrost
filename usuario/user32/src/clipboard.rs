@@ -1,4 +1,4 @@
-//! Portapapeles. El núcleo guarda los datos, para que los vean todos los programas.
+//! Clipboard. The kernel keeps the data, so that all programs can see it.
 
 use crate::class::registered;
 use crate::message::{SendNotifyMessageW, send};
@@ -25,9 +25,9 @@ const UNICODE_TEXT: u32 = 13;
 struct Clipboard {
     open: bool,
     owner: u64,
-    /// Si algo ha cambiado desde que se abrió.
+    /// Whether something has changed since it was opened.
     changed: bool,
-    /// Bloques entregados al programa, que son del portapapeles.
+    /// Blocks handed to the program, which belong to the clipboard.
     lent: Vec<u64>,
 }
 
@@ -97,7 +97,7 @@ pub unsafe extern "system" fn SetClipboardData(format: u32, block: u64) -> u64 {
             return 0;
         }
     }
-    // Ahora el bloque es del portapapeles.
+    // Now the block belongs to the clipboard.
     let mut clipboard = CLIPBOARD.lock();
     clipboard.changed = true;
     clipboard.lent.push(block);
@@ -129,7 +129,7 @@ pub extern "system" fn GetClipboardData(format: u32) -> u64 {
     if !is_open() {
         return 0;
     }
-    // Entre los dos tipos de texto se convierte sobre la marcha.
+    // The two text types are converted into each other on the fly.
     let data = read(format).or_else(|| match format {
         UNICODE_TEXT => {
             let text = read(TEXT)?;
@@ -173,7 +173,7 @@ pub extern "system" fn GetClipboardData(format: u32) -> u64 {
     }
 }
 
-/// Formatos que hay y cuántas veces ha cambiado.
+/// Available formats and how many times it has changed.
 pub fn formats() -> (Vec<u32>, u32) {
     let mut formats = alloc::vec![0u32; 64];
     let (mut count, mut changes) = (0u32, 0u32);
@@ -207,7 +207,7 @@ pub extern "system" fn EnumClipboardFormats(format: u32) -> u32 {
             .position(|&f| f == format)
             .map_or(usize::MAX, |at| at + 1),
     };
-    // Que cero signifique que no hay más, y no un error.
+    // So that zero means that there are no more, and not an error.
     set_error(0);
     formats.get(next).copied().unwrap_or(0)
 }
@@ -227,8 +227,8 @@ pub unsafe extern "system" fn RegisterClipboardFormatW(name: *const u16) -> u32 
     register(unsafe { units(name) })
 }
 
-/// Los nombres que ha dado este programa. Los de los demás no se saben: el número sale del
-/// nombre, pero no al revés.
+/// The names this program has given. Those of the others are not known: the number is derived from
+/// the name, but not the other way around.
 static NAMES: Lock<Vec<Vec<u16>>> = Lock::new(Vec::new());
 
 fn register(name: &[u16]) -> u32 {
@@ -262,8 +262,8 @@ pub unsafe extern "system" fn RegisterClipboardFormatA(name: *const u8) -> u32 {
     register(name.strip_suffix(&[0]).unwrap_or(&name))
 }
 
-/// La ventana que se entera de los cambios, tras poner otra si se da. Las anteriores
-/// se enteran por la que se puso después: cada una guarda cuál le sigue.
+/// The window that learns about the changes, after setting another one if given. The previous ones
+/// learn through the one that was set later: each one stores which one follows it.
 fn viewer(new: Option<u64>) -> u64 {
     let mut old = 0u64;
     let change = new.is_some() as u64;
@@ -281,13 +281,13 @@ pub extern "system" fn SetClipboardViewer(window: u64) -> u64 {
         return 0;
     }
     let old = viewer(Some(window));
-    // Así se entera de lo que ya había.
+    // This way it learns about what was already there.
     SendNotifyMessageW(window, wm::DRAW_CLIPBOARD, 0, 0);
     old
 }
 
-/// Quita una ventana de la cadena. Si no es la primera, se lo cuenta a esta, y de
-/// una a otra hasta la que tenga a `window` detrás.
+/// Removes a window from the chain. If it is not the first one, the first is told, and it goes from
+/// one to the next until the one that has `window` after it.
 #[unsafe(no_mangle)]
 pub extern "system" fn ChangeClipboardChain(window: u64, next: u64) -> Bool {
     let first = viewer(None);
@@ -301,7 +301,7 @@ pub extern "system" fn ChangeClipboardChain(window: u64, next: u64) -> Bool {
     FALSE
 }
 
-/// La que lo tiene abierto en este programa.
+/// The one that has it open in this program.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetOpenClipboardWindow() -> u64 {
     let clipboard = CLIPBOARD.lock();
@@ -313,13 +313,13 @@ pub extern "system" fn GetClipboardViewer() -> u64 {
     viewer(None)
 }
 
-/// El primero de unos formatos que haya: cero si no hay nada, y -1 si no es ninguno.
+/// The first available one of some formats: zero if there is nothing, and -1 if it is none of them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetPriorityClipboardFormat(wanted: *const u32, count: i32) -> i32 {
     if CountClipboardFormats() == 0 {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let wanted = unsafe { core::slice::from_raw_parts(wanted, count.max(0) as usize) };
     let is_there = |&&format: &&u32| IsClipboardFormatAvailable(format) != FALSE;
     wanted
@@ -328,7 +328,7 @@ pub unsafe extern "system" fn GetPriorityClipboardFormat(wanted: *const u32, cou
         .map_or(-1, |&format| format as i32)
 }
 
-/// Esta otra manera de enterarse no está.
+/// This other way of being notified does not exist here.
 #[unsafe(no_mangle)]
 pub extern "system" fn AddClipboardFormatListener(_: u64) -> Bool {
     FALSE
@@ -339,14 +339,14 @@ pub extern "system" fn RemoveClipboardFormatListener(_: u64) -> Bool {
     FALSE
 }
 
-/// Texto que hay, para un control.
+/// Current text, for a control.
 pub fn text(window: u64) -> Option<Vec<u16>> {
     if OpenClipboard(window) == FALSE {
         return None;
     }
     let block = GetClipboardData(UNICODE_TEXT);
     let text = (block != 0).then(|| unsafe {
-        // SAFETY: el bloque es de este programa y no cambia mientras está abierto.
+        // SAFETY: the block belongs to this program and does not change while it is open.
         let data = GlobalLock(block) as *const u16;
         let all = core::slice::from_raw_parts(data, GlobalSize(block) / 2);
         let text = all.split(|&unit| unit == 0).next().unwrap_or(&[]).to_vec();
@@ -357,14 +357,14 @@ pub fn text(window: u64) -> Option<Vec<u16>> {
     text
 }
 
-/// Cambia lo que hay por un texto.
+/// Replaces the contents with a text.
 pub fn put_text(window: u64, text: &[u16]) -> bool {
     const MOVABLE: u32 = 2;
     if OpenClipboard(window) == FALSE {
         return false;
     }
     EmptyClipboard();
-    // SAFETY: el bloque tiene sitio para el texto y su nulo.
+    // SAFETY: the block has room for the text and its null.
     let done = unsafe {
         let block = GlobalAlloc(MOVABLE, (text.len() + 1) * 2);
         let target = GlobalLock(block) as *mut u16;

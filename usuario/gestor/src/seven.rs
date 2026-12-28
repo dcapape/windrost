@@ -1,8 +1,8 @@
-//! Lector de archivos 7z, sin cifrado.
+//! Reader of 7z files, without encryption.
 //!
-//! Los archivos van unos detrás de otros en bloques, y para llegar a uno hay que
-//! descomprimir los anteriores de su bloque. Cada bloque pasa por una o varias etapas: la
-//! salida de una es la entrada de otra.
+//! The files go one after another in blocks, and to reach one the previous ones in its block have
+//! to be decompressed. Each block goes through one or several stages: the output of one is the
+//! input of another.
 
 use crate::Result;
 use crate::zip::{crc32, safe_path};
@@ -13,16 +13,16 @@ use compcol::bcj2::{Bcj2Decoder, Bcj2Status, Bcj2Stream};
 use compcol::{Decoder, Status, bcj, lzma, lzma2};
 
 const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
-/// Lo que ocupa el principio, que dice dónde está el índice.
+/// The size of the start, which says where the index is.
 const START: usize = 32;
-/// Lo que se descomprime de cada vez.
+/// What is decompressed at a time.
 const WINDOW: usize = 1 << 18;
-/// Límites que ningún archivo razonable alcanza.
+/// Limits that no reasonable file reaches.
 const MAX_COUNT: usize = 1 << 20;
 const MAX_INDEX: usize = 64 << 20;
 const MAX_STAGES: usize = 32;
 
-// Las marcas del índice.
+// The markers of the index.
 const END: usize = 0;
 const HEADER: usize = 1;
 const STREAMS: usize = 4;
@@ -41,7 +41,7 @@ const NAMES: usize = 17;
 const COMPRESSED_HEADER: usize = 23;
 
 pub struct Entry {
-    /// Ruta relativa, ya comprobada, con `\`.
+    /// Relative path, already checked, with `\`.
     pub path: String,
     pub is_folder: bool,
     pub size: usize,
@@ -56,14 +56,14 @@ struct Stage {
 
 struct Block {
     stages: Vec<Stage>,
-    /// Qué entrada recibe qué salida, contadas las de todas las etapas.
+    /// Which input receives which output, counting those of all the stages.
     bonds: Vec<(usize, usize)>,
-    /// Las entradas que se leen del archivo, en el orden en que están en él.
+    /// The inputs that are read from the file, in the order they are in it.
     packed: Vec<usize>,
-    /// Lo que mide cada salida.
+    /// What each output measures.
     sizes: Vec<usize>,
     checksum: Option<u32>,
-    /// Lo que mide cada archivo del bloque, y su suma.
+    /// What each file in the block measures, and its checksum.
     contents: Vec<(usize, Option<u32>)>,
 }
 
@@ -77,7 +77,7 @@ struct Streams {
 pub struct Archive {
     pub entries: Vec<Entry>,
     streams: Streams,
-    /// Las entradas que tienen contenido, en el orden en que está.
+    /// The entries that have content, in the order it is in.
     order: Vec<usize>,
 }
 
@@ -98,7 +98,7 @@ impl<'a> Reader<'a> {
         Ok(self.take(1)?[0])
     }
 
-    /// Un número de uno a nueve bytes: los primeros bits dicen cuántos le siguen.
+    /// A number of one to nine bytes: the first bits say how many follow.
     fn number(&mut self) -> Result<usize> {
         let first = self.byte()?;
         let extra = first.leading_ones();
@@ -181,7 +181,7 @@ impl<'a> Reader<'a> {
         let bonds = (1..stages.len()).map(|_| Ok((self.number()?, self.number()?)));
         let bonds: Vec<_> = bonds.collect::<Result<_>>()?;
         let packed = match inputs.checked_sub(bonds.len()).ok_or_else(damaged)? {
-            // Si solo hay una, no se dice cuál es.
+            // If there is only one, it is not said which one it is.
             1 => {
                 let free = |input: &usize| bonds.iter().all(|bond| bond.0 != *input);
                 alloc::vec![(0..inputs).find(free).ok_or_else(damaged)?]
@@ -223,13 +223,13 @@ impl<'a> Reader<'a> {
             }
         }
         for block in &mut blocks {
-            // Si no se dice otra cosa, hay un archivo en cada bloque.
+            // Unless stated otherwise, there is one file in each block.
             block.contents.push((block.size()?, block.checksum));
         }
         Ok(blocks)
     }
 
-    /// Los archivos que hay en cada bloque.
+    /// The files in each block.
     fn contents(&mut self, blocks: &mut [Block]) -> Result {
         let mut mark = self.number()?;
         let mut counts = alloc::vec![1; blocks.len()];
@@ -248,7 +248,7 @@ impl<'a> Reader<'a> {
             let mut left = block.size()?;
             block.contents.clear();
             for index in 0..count {
-                // El último es lo que queda.
+                // The last one is what is left.
                 let size = match index + 1 == count {
                     true => left,
                     false if mark == SIZES => self.number()?,
@@ -327,7 +327,7 @@ impl<'a> Reader<'a> {
                     let texts = units.split(|&unit| unit == 0).take(count);
                     names = texts.map(String::from_utf16_lossy).collect();
                 }
-                // Las fechas y los atributos no hacen falta.
+                // The dates and attributes are not needed.
                 _ => {}
             }
         }
@@ -362,7 +362,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Un trozo de un archivo, que empieza detrás de su cabecera.
+/// A piece of a file, which starts after its header.
 fn part(data: &[u8], at: usize, size: usize) -> Result<&[u8]> {
     let start = START.checked_add(at);
     let end = start.and_then(|start| start.checked_add(size));
@@ -377,7 +377,7 @@ pub fn open(data: &[u8]) -> Result<Archive> {
     let start = data.get(..START).ok_or_else(damaged)?;
     let number = |at: usize| u64::from_le_bytes(*start[at..].first_chunk().unwrap()) as usize;
     let index = part(data, number(12), number(20))?;
-    // Las sumas del principio y del índice.
+    // The checksums of the start and of the index.
     for (at, checked) in [(8, &start[12..]), (28, index)] {
         if !crc32(!0, checked) != u32::from_le_bytes(*start[at..].first_chunk().unwrap()) {
             return Err(damaged());
@@ -412,7 +412,7 @@ pub fn open(data: &[u8]) -> Result<Archive> {
 }
 
 impl Streams {
-    /// Lo que se lee del archivo para un bloque. `first` es el número de su primer trozo.
+    /// What is read from the file for a block. `first` is the number of its first piece.
     fn packed<'a>(&self, data: &'a [u8], block: usize, first: usize) -> Result<Vec<&'a [u8]>> {
         let count = self.blocks[block].packed.len();
         let sizes = self.sizes.get(first..first + count).ok_or_else(damaged)?;
@@ -428,8 +428,8 @@ impl Streams {
 }
 
 impl Archive {
-    /// Descomprime los archivos marcados en `wanted` y los va entregando a trozos. El primero
-    /// de cada archivo está vacío.
+    /// Decompresses the files marked in `wanted` and hands them over in pieces. The first one of
+    /// each file is empty.
     pub fn extract(
         &self,
         data: &[u8],
@@ -451,7 +451,7 @@ impl Archive {
                 .split_at_checked(block.contents.len())
                 .ok_or_else(damaged)?;
             order = rest;
-            // Detrás del último que se pide no hace falta seguir.
+            // After the last one requested there is no need to continue.
             let last = inside.iter().rposition(|&at| wanted[at]);
             let Some(last) = last else { continue };
             let mut source = block.open(&packed)?;
@@ -481,7 +481,7 @@ impl Archive {
 }
 
 impl Block {
-    /// La salida que no recibe ninguna etapa, que es la del bloque.
+    /// The output that no stage receives, which is that of the block.
     fn last(&self) -> Result<usize> {
         let free = |output: &usize| self.bonds.iter().all(|bond| bond.1 != *output);
         (0..self.stages.len()).find(free).ok_or_else(damaged)
@@ -495,9 +495,9 @@ impl Block {
         self.output(self.last()?, packed, 0)
     }
 
-    /// Lo que sale de una etapa. Cada una tiene una sola salida.
+    /// What comes out of a stage. Each one has a single output.
     fn output<'a>(&self, stage: usize, packed: &[&'a [u8]], depth: usize) -> Result<Source<'a>> {
-        // Unas etapas que se alimentaran a sí mismas no acabarían nunca.
+        // Stages that fed themselves would never end.
         if depth >= self.stages.len() {
             return Err(damaged());
         }
@@ -525,7 +525,7 @@ impl Block {
                 let properties: [u8; 5] = stage.properties[..].try_into().map_err(|_| damaged())?;
                 let dictionary = u32::from_le_bytes(*properties[1..].first_chunk().unwrap());
                 check_memory(dictionary as usize, size)?;
-                // El descompresor espera la cabecera de un archivo `.lzma`.
+                // The decompressor expects the header of a `.lzma` file.
                 let start = [&properties[..], &(size as u64).to_le_bytes()].concat();
                 let config = lzma::DecoderConfig::with_max_dict_size(lzma::MAX_DICT_SIZE);
                 let decoder = lzma::Decoder::with_config(config);
@@ -557,27 +557,27 @@ impl Block {
     }
 }
 
-/// Lo descomprimido se guarda para poder repetirlo, hasta lo que mida el diccionario. Mejor
-/// saber antes de empezar que no va a caber.
+/// What is decompressed is kept so that it can be repeated, up to the size of the dictionary.
+/// Better to know before starting that it will not fit.
 fn check_memory(dictionary: usize, size: usize) -> Result {
     crate::reserve(dictionary.min(size)).map(drop)
 }
 
-/// De dónde sale lo descomprimido.
+/// Where the decompressed data comes from.
 enum Source<'a> {
     Stored(&'a [u8]),
     Coded {
         decoder: Box<dyn Decoder>,
         input: Input<'a>,
     },
-    /// Los saltos de un programa, que van aparte porque así se comprimen mejor.
+    /// The jumps of a program, which go separately because they compress better that way.
     Branches {
         decoder: Box<Bcj2Decoder>,
         inputs: [Input<'a>; 4],
     },
 }
 
-/// Lo que recibe una etapa, leído a trozos.
+/// What a stage receives, read in pieces.
 struct Input<'a> {
     source: Box<Source<'a>>,
     buffer: Vec<u8>,
@@ -597,7 +597,7 @@ impl<'a> Input<'a> {
         &self.buffer[self.at..]
     }
 
-    /// Lee más. Contesta si quedaba algo.
+    /// Reads more. Answers whether there was anything left.
     fn fill(&mut self) -> Result<bool> {
         const SIZE: usize = 1 << 16;
         self.buffer.drain(..self.at);
@@ -611,7 +611,7 @@ impl<'a> Input<'a> {
 }
 
 impl Source<'_> {
-    /// Da al menos un byte, o cero si no hay más.
+    /// Gives at least one byte, or zero if there are no more.
     fn read(&mut self, target: &mut [u8]) -> Result<usize> {
         match self {
             Self::Stored(data) => {

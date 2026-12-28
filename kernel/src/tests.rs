@@ -1,5 +1,5 @@
-//! Pruebas que se ejecutan dentro del núcleo. Las elige la línea de órdenes que
-//! pone `cargo xtask test`: `prueba=todo` o el nombre de un fallo provocado.
+//! Tests that run inside the kernel. They are chosen by the command line that `cargo xtask test`
+//! sets: `prueba=todo` or the name of a provoked failure.
 
 use crate::arch::interrupts::BREAKPOINTS;
 use crate::arch::port::{inb, outb};
@@ -58,7 +58,7 @@ pub fn run(command: &str) {
 
 pub type Test = (&'static str, fn());
 
-// Grupos independientes: cada uno se prueba en una máquina distinta, a la vez.
+// Independent groups: each one is tested in a different machine, at the same time.
 const KERNEL: [Test; 14] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
@@ -105,12 +105,12 @@ fn run_all(tests: &[Test]) {
     println!("[ok] pruebas completadas");
 }
 
-/// Marcos libres, contando como libres los que se ha quedado el montón.
+/// Free frames, counting as free those the heap has kept.
 pub fn available_frames() -> usize {
     frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize
 }
 
-/// Generador xorshift: siempre da la misma secuencia.
+/// Xorshift generator: it always gives the same sequence.
 pub fn next_random(state: &mut u64) -> u64 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
@@ -121,7 +121,7 @@ pub fn next_random(state: &mut u64) -> u64 {
 fn exceptions() {
     let before = BREAKPOINTS.load(Ordering::Relaxed);
     let (mut a, mut b) = (0x1111_u64, 0x2222_u64);
-    // SAFETY: el manejador de `int3` vuelve conservando los registros.
+    // SAFETY: the `int3` handler returns preserving the registers.
     unsafe { asm!("int3", inout("r12") a, inout("rax") b) };
     assert_eq!((a, b), (0x1111, 0x2222));
     assert_eq!(BREAKPOINTS.load(Ordering::Relaxed), before + 1);
@@ -131,14 +131,14 @@ fn physical_frames() {
     let before = available_frames();
     let mut list: Vec<u64> = (0..500).map(|_| frames::allocate().unwrap()).collect();
     for &phys in &list {
-        // SAFETY: el marco es nuestro.
+        // SAFETY: the frame is ours.
         unsafe {
             assert_eq!(*phys_to_virt::<u64>(phys), 0);
             *phys_to_virt::<u64>(phys) = phys;
         }
     }
     for &phys in &list {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         assert_eq!(unsafe { *phys_to_virt::<u64>(phys) }, phys);
     }
     list.sort_unstable();
@@ -146,7 +146,7 @@ fn physical_frames() {
         list.windows(2).all(|pair| pair[0] < pair[1]),
         "hay marcos repetidos"
     );
-    // SAFETY: nadie más los usa.
+    // SAFETY: nobody else uses them.
     list.into_iter()
         .for_each(|phys| unsafe { frames::free(phys) });
     assert_eq!(available_frames(), before);
@@ -154,18 +154,18 @@ fn physical_frames() {
 
 fn page_tables() {
     let root = paging::current_root();
-    // La primera vuelta crea las tablas intermedias, que se conservan.
+    // The first round creates the intermediate tables, which are kept.
     for round in 0..2 {
         let before = available_frames();
         let virt = SCRATCH_BASE + 5 * PAGE_SIZE;
         assert_eq!(paging::translate(root, virt), None);
-        // Dos marcos distintos en la misma página: si quedara en la TLB la
-        // traducción del primero, la segunda escritura iría a parar a él.
+        // Two different frames in the same page: if the translation of the first one stayed in the
+        // TLB, the second write would end up in it.
         for phys in [(); 2].map(|_| frames::allocate().unwrap()) {
             let expected = phys + 1;
             paging::map(root, virt, phys, paging::WRITE | paging::NO_EXECUTE).unwrap();
             assert_eq!(paging::translate(root, virt + 0x123), Some(phys + 0x123));
-            // SAFETY: la página es nuestra.
+            // SAFETY: the page is ours.
             unsafe {
                 (virt as *mut u64).write_volatile(expected);
                 assert_eq!(phys_to_virt::<u64>(phys).read_volatile(), expected);
@@ -178,7 +178,7 @@ fn page_tables() {
     }
     let code = run as *const () as u64;
     let phys = paging::translate(root, code).unwrap();
-    // SAFETY: es código del núcleo, mapeado para lectura por los dos caminos.
+    // SAFETY: it is kernel code, mapped for reading through both paths.
     unsafe { assert_eq!(*(code as *const u64), *phys_to_virt::<u64>(phys)) };
 }
 
@@ -206,10 +206,10 @@ fn heap_allocations() {
     assert_eq!(heap::stats().0, before, "se ha perdido memoria del montón");
 }
 
-/// Reserva y libera en desorden, comprobando que ningún bloque pisa a otro.
+/// Allocates and frees out of order, checking that no block overwrites another.
 fn heap_reuse() {
-    // Al liberar primero los pares y luego los impares hay que juntar cada hueco
-    // con el anterior y con el siguiente; si no, el bloque grande no cabe.
+    // Freeing first the even ones and then the odd ones, each hole has to be merged with the
+    // previous and the next one; otherwise, the large block does not fit.
     const LARGE: usize = 256 * 1024;
     drop(alloc::vec![0u8; LARGE]);
     let size = heap::stats().1;
@@ -239,25 +239,25 @@ fn heap_reuse() {
             size_after_warmup = heap::stats().1;
         }
     }
-    // Si los huecos no se juntaran, el montón crecería sin parar.
+    // If the holes were not merged, the heap would grow endlessly.
     assert!(
         heap::stats().1 <= size_after_warmup + 128 * 1024,
         "el montón no reutiliza huecos"
     );
 }
 
-/// Compara los tics con el reloj de tiempo real, que es independiente.
+/// Compares the ticks with the real-time clock, which is independent.
 fn clock() {
     fn next_second() -> u64 {
         let read = |register| {
-            // SAFETY: leer los registros del reloj CMOS no tiene efectos.
+            // SAFETY: reading the registers of the CMOS clock has no effects.
             unsafe {
                 outb(0x70, register);
                 inb(0x71)
             }
         };
         let first = read(0);
-        // El bit 7 del registro A indica que la hora se está actualizando.
+        // Bit 7 of register A indicates that the time is being updated.
         while read(0x0A) & 0x80 != 0 || read(0) == first {
             core::hint::spin_loop();
         }
@@ -282,9 +282,9 @@ fn sleep() {
     );
 }
 
-/// Hilos que nunca ceden la CPU: solo avanzan todos si el temporizador los quita,
-/// y solo aciertan el cálculo si se conservan sus registros. Otro de más prioridad los
-/// interrumpe en cada tic, y aun así les toca a todos.
+/// Threads that never yield the CPU: they only all advance if the timer preempts them, and they
+/// only get the calculation right if their registers are preserved. Another one with higher
+/// priority interrupts them on every tick, and even so they all get their turn.
 fn preemption() {
     fn work(seed: u64) -> u64 {
         let mut state = seed;
@@ -325,7 +325,7 @@ fn priorities() {
         let order = order.clone();
         spawn(name, priority, move || order.lock().push(priority)).unwrap()
     });
-    // El de prioridad 12 ya ha corrido; los otros esperan a que este hilo se pare.
+    // The one with priority 12 has already run; the others wait for this thread to stop.
     assert_eq!(*order.lock(), [12]);
     threads.into_iter().for_each(scheduler::join);
     assert_eq!(*order.lock(), [12, 6, 4]);
@@ -339,7 +339,7 @@ fn mutual_exclusion() {
             for _ in 0..250 {
                 let mut value = counter.lock();
                 let read = *value;
-                scheduler::yield_now(); // el peor momento posible
+                scheduler::yield_now(); // the worst possible moment
                 *value = read + 1;
             }
         })
@@ -354,7 +354,7 @@ fn thread_cleanup() {
         for _ in 0..200 {
             scheduler::join(spawn("efimero", NORMAL, || {}).unwrap());
         }
-        // Deja correr al hilo inactivo, que libera el último.
+        // Lets the idle thread run, which frees the last one.
         scheduler::sleep_ms(20);
     };
     churn();
@@ -368,7 +368,7 @@ fn thread_cleanup() {
 }
 
 fn bad_write() {
-    // SAFETY: ninguna; se busca el fallo de página.
+    // SAFETY: none; the page fault is intended.
     unsafe { ((SCRATCH_BASE + 0xDEAD_0000) as *mut u64).write_volatile(1) };
 }
 
@@ -377,12 +377,12 @@ fn recurse(depth: u64) -> u64 {
     black_box(recurse(black_box(depth + 1))) + 1
 }
 
-/// Ejecuta código de máquina en modo usuario, en un proceso propio.
+/// Runs machine code in user mode, in a process of its own.
 pub fn start_code(code: &[u8], argument: u64) -> Arc<Process> {
     let mut space = AddressSpace::new().unwrap();
     let mut allocate = |protection| {
         let (base, size) = space.reserve(None, 0x4000).unwrap();
-        // La primera página de cada zona queda sin memoria.
+        // The first page of each area is left without memory.
         space
             .commit(base + 0x1000, size - 0x1000, protection)
             .unwrap();
@@ -409,7 +409,7 @@ fn run_code(code: &[u8], argument: u64) -> Status {
     crate::process::wait(&start_code(code, argument))
 }
 
-/// Código de máquina de un fragmento de ensamblador.
+/// Machine code of an assembly fragment.
 #[macro_export]
 macro_rules! code {
     ($($line:tt)*) => {{
@@ -418,8 +418,8 @@ macro_rules! code {
             core::arch::naked_asm!("8:", $($line)*, "9:", ".quad 9b - 8b")
         }
         let start = fragment as *const u8;
-        // Tras el código va su tamaño: se busca el punto en el que coincide.
-        // SAFETY: es código del núcleo, que se puede leer.
+        // After the code comes its size: the point where it matches is searched for. SAFETY: it is
+        // kernel code, which can be read.
         unsafe {
             let length = (0..).find(|&n| start.add(n).cast::<u64>().read_unaligned() == n as u64);
             core::slice::from_raw_parts(start, length.unwrap())
@@ -429,7 +429,7 @@ macro_rules! code {
 
 fn user_mode() {
     let churn = || {
-        // Termina devolviendo como código el argumento que recibe.
+        // Ends returning as its code the argument it receives.
         let exit = code!(
             "mov edx, ecx",
             "mov r10, -1",
@@ -438,7 +438,7 @@ fn user_mode() {
             "ud2"
         );
         assert_eq!(run_code(exit, 1234), Status(1234));
-        // GS apunta al bloque de entorno, que aquí está vacío.
+        // GS points to the environment block, which is empty here.
         let gs = code!(
             "mov rdx, gs:[0x30]",
             "mov r10, -1",
@@ -455,7 +455,7 @@ fn user_mode() {
         }
         let jump = code!("jmp rcx");
         assert_eq!(run_code(jump, kernel), Status::ACCESS_VIOLATION);
-        // La pila no se puede ejecutar.
+        // The stack cannot be executed.
         assert_eq!(run_code(code!("jmp rsp"), 0), Status::ACCESS_VIOLATION);
         let overflow = code!("2:", "push rcx", "jmp 2b");
         assert_eq!(run_code(overflow, 0), Status::STACK_OVERFLOW);
@@ -468,8 +468,8 @@ fn user_mode() {
         let divide = code!("xor ecx, ecx", "div ecx");
         assert_eq!(run_code(divide, 0), Status::INTEGER_DIVIDE_BY_ZERO);
 
-        // NtDisplayString y NtWriteFile con punteros del núcleo o sin mapear: la
-        // llamada debe dar error, que aquí se devuelve como código de salida.
+        // NtDisplayString and NtWriteFile with kernel or unmapped pointers: the call must give an
+        // error, which here is returned as the exit code.
         let bad_pointer = code!(
             "mov r10, rcx",
             "mov eax, 1",
@@ -495,8 +495,8 @@ fn user_mode() {
         assert_eq!(run_code(bad_number, 0), Status::INVALID_SYSTEM_SERVICE);
         scheduler::sleep_ms(20);
     };
-    // La lista de procesos crece si varios esperan a la vez a que se los recoja, y ya no
-    // encoge. Que sea antes de medir.
+    // The process list grows if several wait at once to be reaped, and it no longer shrinks. Let
+    // that happen before measuring.
     let exit = code!(
         "mov edx, ecx",
         "mov r10, -1",
@@ -519,8 +519,8 @@ fn user_mode() {
     );
 }
 
-/// Varios procesos en bucle, cada uno con un valor en un registro general y en
-/// otro SSE: si el cambio de contexto los mezcla, terminan con otro código.
+/// Several processes in a loop, each with a value in a general register and in an SSE one: if the
+/// context switch mixes them up, they end with another code.
 fn user_registers() {
     let spin = code!(
         "mov r12, rcx",
@@ -539,7 +539,7 @@ fn user_registers() {
         "syscall",
         "ud2"
     );
-    // Bastantes para que en cada procesador haya varios.
+    // Enough of them for every processor to have several.
     let running: Vec<_> = (0..3 * processor::count() as u64)
         .map(|index| 11 * (index + 1))
         .map(|value| (value, start_code(spin, value)))
@@ -563,7 +563,7 @@ fn module(name: &str) -> &'static [u8] {
         .1
 }
 
-/// Carga un programa que no usa DLL y espera a que termine.
+/// Loads a program that uses no DLL and waits for it to end.
 fn run_image(file: &[u8], occupy_preferred_base: bool) -> Status {
     let mut space = AddressSpace::new().unwrap();
     let image = Image::parse(file).unwrap();
@@ -590,12 +590,12 @@ fn pe_loader() {
     assert_eq!(run_image(file, true), Status(42));
 }
 
-/// Cambia bytes al azar: el cargador puede aceptar o rechazar el archivo, pero
-/// nunca fallar él ni perder memoria.
+/// Changes bytes at random: the loader may accept or reject the file, but it must never fail itself
+/// or lose memory.
 fn damaged_images() {
     let original = module("minimo.exe");
     for length in (0..original.len()).step_by(7) {
-        // Cortado puede faltar solo el relleno final, así que no siempre falla.
+        // When cut, only the final padding may be missing, so it does not always fail.
         let _ = Image::parse(&original[..length]);
     }
     let mut random = 0xFEED_BEEF;
@@ -604,7 +604,7 @@ fn damaged_images() {
     for round in 0..3000 {
         let mut file = original.to_vec();
         for _ in 0..1 + next_random(&mut random) % 4 {
-            // La mitad de las veces, en las cabeceras, que es lo delicado.
+            // Half of the time, in the headers, which are the delicate part.
             let limit = if next_random(&mut random) % 2 == 0 {
                 0x300
             } else {
@@ -618,7 +618,7 @@ fn damaged_images() {
             space.reserve(Some(0x1_4000_0000), 1).unwrap();
             if let Ok(mapped) = image.map(&mut space) {
                 accepted += 1;
-                // Lo que contiene no se lee hasta que alguien lo mira.
+                // What it contains is not read until someone looks at it.
                 for page in (mapped.base..mapped.base + mapped.size).step_by(0x1000) {
                     let _ = space.read(page, &mut [0]);
                 }
@@ -633,7 +633,7 @@ fn damaged_images() {
     assert_eq!(Some((available_frames(), heap::stats().0)), before);
 }
 
-/// Ejecuta `hola.exe` tras cambiar uno de los nombres que contiene.
+/// Runs `hola.exe` after changing one of the names it contains.
 fn run_patched(from: &str, to: &str) -> Status {
     let mut data = module(r"\hola.exe").to_vec();
     let at = data.windows(from.len()).position(|w| w == from.as_bytes());
@@ -663,11 +663,11 @@ fn programs() {
         ] {
             assert_eq!(run_patched(from, to), expected);
         }
-        // Lo que falta por guardar en el disco también ocupa memoria.
+        // What is still to be saved to disk also takes memory.
         fs::flush().unwrap();
         scheduler::sleep_ms(20);
-        // Olvida los procesos terminados. Si no, se hace al crear otro, y cuántos queden
-        // depende de lo que tarden en liberarse.
+        // Forgets the finished processes. Otherwise, it is done when creating another, and how many
+        // remain depends on how long they take to be freed.
         drop(crate::process::all());
     };
     round();
@@ -718,7 +718,7 @@ fn dates() {
         assert!(now >= last);
         last = now;
     }
-    // Mucho más fino que un tic, que son 100 000 unidades.
+    // Much finer than a tick, which is 100 000 units.
     scheduler::sleep_ms(50);
     assert!((500_000..5_000_000).contains(&(time::uptime() - last)));
 }
@@ -759,15 +759,15 @@ fn pattern(length: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// Deja sitio en la carpeta raíz: crece al llenarse y ya no se encoge, y eso
-/// parecería espacio perdido.
+/// Makes room in the root folder: it grows when it fills up and never shrinks again, and that would
+/// look like lost space.
 fn grow_root() {
     let names = (0..40).map(|index| alloc::format!("relleno{index}.bin"));
     names.clone().for_each(|name| drop(create(&name)));
     names.for_each(|name| delete(&name).unwrap());
 }
 
-/// Las que hay siempre, y la limpieza de los discos de las primeras versiones.
+/// The ones that are always there, and the cleanup of the disks of the first versions.
 fn system_folders() {
     let root = || fs::names(r"C:\").unwrap();
     let expected = ["Pruebas", "Temp", "Users", "Windows"];
@@ -783,7 +783,7 @@ fn system_folders() {
     for name in names {
         create(name).write(Some(0), b"viejo").unwrap();
     }
-    // Con el disco ya ordenado no se toca nada.
+    // With the disk already tidy, nothing is touched.
     install();
     assert!(names.iter().all(|name| has(name)));
 
@@ -796,11 +796,11 @@ fn system_folders() {
     rename("Pruebas", "Guardada");
     install();
     rename("Guardada", "Pruebas");
-    // Lo que no era de mi-os se queda.
+    // What was not mi-os's stays.
     assert_eq!(names.map(has), [false, false, true]);
     delete("ajeno.exe").unwrap();
 
-    // Un lanzador que ya no hace falta.
+    // A launcher that is no longer needed.
     let folder = r"Windows\Unix";
     open(
         folder,
@@ -825,7 +825,7 @@ fn files() {
     let free = fs::free_clusters().unwrap();
     let data = pattern(200_000, 9);
     let opened = create("datos.bin");
-    // Trozos que no encajan con los sectores.
+    // Chunks that do not line up with the sectors.
     let mut at = 0;
     for size in [1, 510, 512, 513, 1023, 70_000].into_iter().cycle() {
         let end = data.len().min(at + size);
@@ -845,7 +845,7 @@ fn files() {
     assert_eq!(opened.read(199_995, &mut end), Ok(5));
     assert_eq!(opened.read(200_000, &mut end), Ok(0));
 
-    // Escribir más allá del final deja ceros en medio, aunque ahí hubiera datos.
+    // Writing past the end leaves zeros in between, even if there was data there.
     opened.set_size(1000).unwrap();
     opened.write(Some(5000), b"fin").unwrap();
     let mut read = alloc::vec![1; 6000];
@@ -856,7 +856,7 @@ fn files() {
     assert_eq!(opened.write(None, b"al"), Ok(5003));
     drop(opened);
 
-    // Todo sigue ahí tras volver a leer el disco.
+    // Everything is still there after reading the disk again.
     fs::remount().unwrap();
     let read = fs::read_file(r"C:\datos.bin").unwrap();
     assert!(read[..1000] == data[..1000] && read[5000..] == *b"final");
@@ -882,7 +882,7 @@ fn file_names() {
     let mut expected: Vec<String> = [".", "..", "CORTO.TXT", "minúsculas y ñ 日本.txt", ".oculto"]
         .map(String::from)
         .into();
-    // Todos con el mismo principio, para que choquen los nombres cortos.
+    // All with the same beginning, so that the short names collide.
     expected.extend((0..60).map(|i| alloc::format!("nombre bastante largo {i}.texto")));
     expected.push("x".repeat(200));
     for name in &expected[2..] {
@@ -954,8 +954,8 @@ fn file_names() {
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 
-/// Dos procesos con el mismo ejecutable usan la misma memoria hasta que uno la cambia, y
-/// siguen igual aunque cambie el archivo.
+/// Two processes with the same executable use the same memory until one changes it, and they stay
+/// the same even if the file changes.
 fn shared_images() {
     const NAME: &str = "comun.exe";
     let original = module("minimo.exe");
@@ -990,8 +990,8 @@ fn shared_images() {
     assert_eq!(used(first), (PAGE_SIZE, PAGE_SIZE));
     assert_eq!(used(second), (PAGE_SIZE, 0));
 
-    // Lo que aún no se ha leído es lo de antes, aunque ya no esté en el disco. Da igual que se
-    // cambie por un enlace.
+    // What has not been read yet is what was there before, even if it is no longer on the disk. It
+    // does not matter if it is replaced by a link.
     let link = |access| {
         let itself = file::OPEN_REPARSE_POINT;
         open("atajo", access, SHARE_ALL, file::OPEN_IF, itself).unwrap()
@@ -1033,7 +1033,7 @@ fn sharing() {
     assert_eq!(reader.write(Some(0), b"x"), Err(Status::ACCESS_DENIED));
     drop(reader);
 
-    // Dos aperturas ven los mismos datos.
+    // Two opens see the same data.
     let first = try_open(READ_WRITE, SHARE_ALL).unwrap();
     let second = try_open(READ_WRITE | file::DELETE, SHARE_ALL).unwrap();
     first.write(None, b" y dos").unwrap();
@@ -1041,7 +1041,7 @@ fn sharing() {
     assert_eq!(second.read(0, &mut text), Ok(9));
     assert_eq!(&text[..9], b"uno y dos");
 
-    // Se borra al cerrar el último, y mientras tanto no se puede abrir.
+    // It is deleted when the last one is closed, and meanwhile it cannot be opened.
     second.set_delete(true).unwrap();
     drop(second);
     assert_eq!(
@@ -1071,7 +1071,7 @@ fn sharing() {
         Some(Status::INVALID_PARAMETER)
     );
 
-    // Solo lectura.
+    // Read-only.
     let opened = create("fijo.txt");
     opened.set_basic(file::ATTRIBUTE_READ_ONLY, 0, 0).unwrap();
     drop(opened);
@@ -1086,7 +1086,7 @@ fn sharing() {
     delete("fijo.txt").unwrap();
 }
 
-/// Lo que se guarda en un enlace a `target`.
+/// What is stored in a link to `target`.
 fn link_to(target: &str) -> Vec<u8> {
     let target: Vec<u8> = target.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let length = target.len() as u16;
@@ -1128,7 +1128,7 @@ fn links() {
     assert_eq!(opened.path().unwrap(), r"\sitio\real.txt");
     drop(opened);
 
-    // Abierto él mismo, no se lee ni se escribe lo del otro.
+    // When it is opened itself, the other's content is neither read nor written.
     let access = READ_WRITE | file::DELETE;
     let opened = open("entero", access, SHARE_ALL, file::OPEN, itself).unwrap();
     assert_eq!(opened.path().unwrap(), r"\entero");
@@ -1139,7 +1139,7 @@ fn links() {
     );
     assert_eq!(opened.read(0, &mut [0; 4]), Ok(0));
     assert_eq!(opened.write(None, b"x"), Err(Status::INVALID_PARAMETER));
-    // Cambiar los atributos no lo convierte en un archivo.
+    // Changing the attributes does not turn it into a file.
     opened.set_basic(file::ATTRIBUTE_NORMAL, 0, 0).unwrap();
     opened.rename(r"\??\C:\otro", false).unwrap();
     drop(opened);
@@ -1147,7 +1147,7 @@ fn links() {
     assert_eq!(read("otro").unwrap(), b"contenido");
     assert_eq!(read("entero"), Err(Status::OBJECT_NAME_NOT_FOUND));
 
-    // Escribir por el enlace crea aquello a lo que lleva.
+    // Writing through the link creates what it leads to.
     make("futuro", r"sitio\nuevo.txt");
     assert_eq!(read("futuro"), Err(Status::OBJECT_NAME_NOT_FOUND));
     create("futuro").write(Some(0), b"ya").unwrap();
@@ -1173,7 +1173,7 @@ fn links() {
     }
     drop(empty);
 
-    // A una carpeta: los programas la ven como tal, y borrar el enlace no toca lo de dentro.
+    // To a folder: programs see it as such, and deleting the link does not touch what is inside.
     let as_folder = itself | file::DIRECTORY_FILE;
     let folder = open("puente", access, SHARE_ALL, file::CREATE, as_folder).unwrap();
     folder.set_link(&link_to("sitio")).unwrap();
@@ -1228,12 +1228,13 @@ fn full_disk() {
     let too_big = (clusters as u64 + 1) * cluster;
     assert_eq!(opened.set_size(too_big), Err(Status::DISK_FULL));
     assert_eq!(opened.set_size(5 << 30), Err(Status::DISK_FULL));
-    // En un disco grande, llenarlo de verdad tardaría demasiado.
+    // On a large disk, really filling it would take too long.
     if too_big < 100 << 20 {
         let rest = create("resto");
         rest.set_size((free as u64 - 101) * cluster).unwrap();
         assert_eq!(fs::free_clusters().unwrap(), 100);
-        // Se descubre a mitad de la reserva, y hay que devolver lo reservado.
+        // It is discovered halfway through the allocation, and what was allocated has to be given
+        // back.
         assert_eq!(opened.set_size(200 * cluster), Err(Status::DISK_FULL));
         assert_eq!(fs::free_clusters().unwrap(), 100);
         drop(rest);
@@ -1247,15 +1248,15 @@ fn full_disk() {
     assert_eq!(fs::free_clusters().unwrap(), free, "se pierde espacio");
 }
 
-/// Lo que contiene la versión `number` del archivo de `power_cuts`.
+/// What version `number` of the `power_cuts` file contains.
 fn version(number: u64) -> Vec<u8> {
     let mut data = number.to_le_bytes().to_vec();
     data.extend(pattern(1000 + number as usize * 777 % 60_000, number + 1));
     data
 }
 
-/// Escribe sin parar hasta que `cargo xtask test` corta la corriente. Al volver a
-/// encender, el disco debe estar sano y el archivo que se sustituye, entero.
+/// Writes without stopping until `cargo xtask test` cuts the power. On switching on again, the disk
+/// must be healthy and the file being replaced, whole.
 fn power_cuts() {
     const CURRENT: &str = r"Corte\actual.dat";
     let problems = fs::check().unwrap();
@@ -1276,7 +1277,7 @@ fn power_cuts() {
     println!("recuperada: {number}.");
     loop {
         number += 1;
-        // Como guardan muchos programas: en otro archivo, que después ocupa su sitio.
+        // The way many programs save: in another file, which then takes its place.
         let new = open(
             r"Corte\nuevo.tmp",
             READ_WRITE | file::DELETE,
@@ -1288,11 +1289,11 @@ fn power_cuts() {
         new.write(Some(0), &version(number)).unwrap();
         new.rename(&alloc::format!(r"\??\C:\{CURRENT}"), true)
             .unwrap();
-        // Y movimiento en la carpeta, para que crezca y se reutilicen huecos.
+        // And activity in the folder, so that it grows and holes are reused.
         let name = |number| alloc::format!(r"Corte\otro archivo más, el {number}.txt");
         create(&name(number)).write(Some(0), b"otro").unwrap();
         if number > 50 {
-            // El primero puede faltar, si un corte lo dejó sin crear.
+            // The first one may be missing, if a cut left it uncreated.
             let _ = delete(&name(number - 50));
         }
         if number.is_multiple_of(5) {
@@ -1302,8 +1303,8 @@ fn power_cuts() {
     }
 }
 
-/// Mientras un hilo espera al disco, otro de menos prioridad debe poder trabajar. Sin
-/// DMA no puede: el primero no suelta la CPU.
+/// While a thread waits for the disk, another one with lower priority must be able to work. Without
+/// DMA it cannot: the first one does not let go of the CPU.
 fn others_run() {
     const PIECE: usize = 1 << 20;
     static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -1328,7 +1329,7 @@ fn others_run() {
     assert!(counted > 1000, "el disco acapara la CPU: {counted}");
 }
 
-/// Varios hilos con el disco a la vez, cada uno con sus archivos.
+/// Several threads using the disk at once, each with its own files.
 fn parallel_files() {
     const THREADS: u64 = 6;
     let free = fs::free_clusters().unwrap();
@@ -1358,10 +1359,10 @@ fn parallel_files() {
     assert!(fs::check().unwrap().is_empty());
 }
 
-/// Operaciones al azar sobre varios archivos, comparadas con copias en memoria.
+/// Random operations on several files, compared with copies in memory.
 fn random_files() {
     let free = fs::free_clusters().unwrap();
-    // En una carpeta propia: al borrarla debe recuperarse todo el espacio.
+    // In a folder of its own: on deleting it, all the space must be recovered.
     let folder = file::DIRECTORY_FILE;
     open(
         "Azar",

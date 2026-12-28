@@ -1,4 +1,4 @@
-//! Consultas de archivos que no necesitan una llamada propia al núcleo.
+//! File queries that do not need a kernel call of their own.
 
 use crate::syscalls::{NtClose, NtCreateFile, NtQueryInformationFile};
 use comun::nt::{
@@ -19,12 +19,12 @@ struct Stat {
     attributes: u32,
     reparse_tag: u32,
     links: u32,
-    /// Lo que se puede hacer con él: aquí, siempre todo.
+    /// What can be done with it: here, always everything.
     access: u32,
 }
 
-/// Datos de un archivo por su nombre, sin que el programa lo abra. Solo `Stat`. De un enlace,
-/// los del propio enlace.
+/// Data of a file by its name, without the program opening it. Only `Stat`. For a link, those of
+/// the link itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryInformationByName(
     attributes: *const ObjectAttributes,
@@ -45,7 +45,7 @@ pub unsafe extern "system" fn NtQueryInformationByName(
     let mut state = IoStatus::default();
     let access = file::READ_ATTRIBUTES | file::SYNCHRONIZE;
     let share = file::SHARE_READ | file::SHARE_WRITE | file::SHARE_DELETE;
-    // SAFETY: los punteros son de quien llama o de aquí, y valen durante cada llamada.
+    // SAFETY: the pointers are the caller's or from here, and are valid during each call.
     unsafe {
         let status = NtCreateFile(
             &mut handle,
@@ -112,7 +112,7 @@ pub unsafe extern "system" fn NtQueryInformationByName(
     Status::SUCCESS
 }
 
-/// Aún no se cuenta nada de los objetos.
+/// Nothing about objects is reported yet.
 #[unsafe(no_mangle)]
 pub extern "system" fn NtQueryObject(_: u64, _: u32, _: u64, _: u32, _: u64) -> Status {
     Status::INVALID_INFO_CLASS

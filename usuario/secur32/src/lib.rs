@@ -1,12 +1,12 @@
-//! `secur32.dll` de mi-os: los protocolos de seguridad de Windows. Está el TLS de
-//! `Schannel`, para los programas que no traen el suyo. Los de los dominios, como
-//! `Kerberos` y `NTLM`, no: quien pide uno recibe el error de que no está.
+//! `secur32.dll` of mi-os: the security protocols of Windows. It has the TLS of `Schannel`, for
+//! programs that do not bring their own. Those of domains, such as `Kerberos` and `NTLM`, are not
+//! there: whoever asks for one receives the error that it is missing.
 //!
-//! También hace de `sspicli.dll`.
+//! It also acts as `sspicli.dll`.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -25,7 +25,7 @@ use schannel::{Buffers, Handle};
 
 comun::runtime!();
 
-/// Los que dan estas funciones (`SEC_E_*` y `SEC_I_*`).
+/// The ones these functions give (`SEC_E_*` and `SEC_I_*`).
 mod status {
     pub const OK: u32 = 0;
     pub const CONTINUE_NEEDED: u32 = 0x0009_0312;
@@ -63,7 +63,7 @@ pub extern "system" fn inicio_secur32(_module: u64, _reason: u32, _reserved: u64
     1
 }
 
-/// El texto sin su nulo. Un puntero nulo vale como uno vacío.
+/// The text without its null. A null pointer counts as an empty one.
 unsafe fn units<'a>(text: *const u16) -> &'a [u16] {
     if text.is_null() {
         return &[];
@@ -83,9 +83,9 @@ unsafe fn narrow(text: *const u8) -> String {
     bytes.to_string_lossy().into_owned()
 }
 
-/// Copia para el programa, que la suelta con `FreeContextBuffer`.
+/// Copy for the program, which frees it with `FreeContextBuffer`.
 fn allocate(data: &[u8]) -> *mut u8 {
-    // SAFETY: se reserva justo lo que se copia.
+    // SAFETY: exactly what is copied is allocated.
     unsafe {
         let block = LocalAlloc(0, data.len());
         if !block.is_null() {
@@ -95,22 +95,22 @@ fn allocate(data: &[u8]) -> *mut u8 {
     }
 }
 
-// --- Qué protocolos hay ---
+// --- Which protocols there are ---
 
-/// Es el mismo con sus dos nombres.
+/// It is the same one with its two names.
 const PACKAGES: [&str; 2] = ["Microsoft Unified Security Protocol Provider", "Schannel"];
 
 fn is_known(name: &str) -> bool {
-    /// El que elige por el programa. Sin dominio, solo puede ser este.
+    /// The one that chooses for the program. Without a domain, it can only be this one.
     const DEFAULT: &str = "Default TLS SSP";
     PACKAGES.iter().any(|own| own.eq_ignore_ascii_case(name)) || name.eq_ignore_ascii_case(DEFAULT)
 }
 
-/// `SecPkgInfo`, una detrás de otra, y después sus textos.
+/// `SecPkgInfo`, one after another, and then their texts.
 fn package_info(names: &[&str], wide: bool) -> *mut u8 {
     const SIZE: usize = 32;
     const COMMENT: &str = "Schannel Security Package";
-    /// Por conexión, con flujo y con más de un paso.
+    /// Connection-oriented, with a stream and with more than one step.
     const CAPABILITIES: u32 = 0x1_07B3;
     const VERSION: u32 = 1;
     /// `UNISP_RPC_ID`.
@@ -131,7 +131,7 @@ fn package_info(names: &[&str], wide: bool) -> *mut u8 {
                 true => data.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes)),
                 false => {
                     data.extend(text.bytes().chain([0]));
-                    // Los anchos necesitan ir en sitios pares, y así vale para los dos.
+                    // Wide ones need to go at even positions, and this way it works for both.
                     data.resize(data.len().next_multiple_of(2), 0);
                 }
             }
@@ -140,7 +140,7 @@ fn package_info(names: &[&str], wide: bool) -> *mut u8 {
     let block = allocate(&data);
     if !block.is_null() {
         for (field, text) in places {
-            // SAFETY: los dos están dentro del bloque.
+            // SAFETY: both are inside the block.
             unsafe {
                 let address = block.add(text) as u64;
                 block.add(field).cast::<u64>().write_unaligned(address);
@@ -251,7 +251,7 @@ pub unsafe extern "system" fn FreeCredentialsHandle(handle: *mut Handle) -> u32 
     unsafe { schannel::free_credential(handle) }
 }
 
-// --- La conversación ---
+// --- The conversation ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeSecurityContextW(
@@ -309,7 +309,7 @@ pub unsafe extern "system" fn DeleteSecurityContext(handle: *mut Handle) -> u32 
     unsafe { schannel::free_context(handle) }
 }
 
-/// Nada que acabar: solo lo piden otros protocolos.
+/// Nothing to finish: only other protocols ask for it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CompleteAuthToken(_handle: *const Handle, _token: *mut Buffers) -> u32 {
     status::OK
@@ -363,7 +363,7 @@ pub unsafe extern "system" fn QueryContextAttributesExW(
     unsafe { schannel::query(handle, attribute, target, true) }
 }
 
-/// Lo que solo tienen otros protocolos, o el lado del servidor.
+/// What only other protocols have, or the server side.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -389,11 +389,11 @@ unsupported! {
     SetCredentialsAttributesW VerifySignature
 }
 
-// --- La tabla ---
+// --- The table ---
 
 type Function = *const ();
 
-/// `SecurityFunctionTable`: la versión y punteros a las funciones de esta DLL.
+/// `SecurityFunctionTable`: the version and pointers to the functions of this DLL.
 #[repr(C)]
 pub struct Functions {
     version: u32,
@@ -412,7 +412,7 @@ macro_rules! table {
     };
 }
 
-/// Los huecos reservados.
+/// The reserved slots.
 extern "system" fn nothing() -> u32 {
     status::UNSUPPORTED
 }
@@ -451,10 +451,10 @@ pub extern "system" fn InitSecurityInterfaceA() -> *const Functions {
 
 // --- Sesiones ---
 
-/// Las sesiones iniciadas: ninguna, porque en mi-os nadie se identifica al entrar.
+/// The logon sessions: none, because in mi-os nobody identifies themselves on entering.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LsaEnumerateLogonSessions(count: *mut u32, list: *mut u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *count = 0;
         *list = 0;
@@ -473,7 +473,7 @@ pub extern "system" fn LsaFreeReturnBuffer(_buffer: u64) -> u32 {
     0
 }
 
-/// Ninguna sale cifrada de aquí.
+/// None comes out of here encrypted.
 #[unsafe(no_mangle)]
 pub extern "system" fn SspiIsAuthIdentityEncrypted(_identity: u64) -> u8 {
     0

@@ -1,4 +1,4 @@
-//! Los que miran los píxeles de alrededor: desenfocar, perfilar, buscar bordes.
+//! The ones that look at the surrounding pixels: blurring, sharpening, finding edges.
 
 use super::{Call, Grid, Plan, gray, multiplied, straight, unit};
 use crate::image::outer;
@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 /// `D2D1_GAUSSIANBLUR_OPTIMIZATION_QUALITY`.
 const QUALITY: u32 = 2;
 
-/// Lo que pesa cada píxel a partir del centro, por un lado.
+/// The weight of each pixel from the center, on one side.
 fn weights(deviation: f32, optimization: u32) -> Vec<f32> {
     const LEAST: f32 = 0.15;
     const MOST: f32 = 250.0;
@@ -18,7 +18,7 @@ fn weights(deviation: f32, optimization: u32) -> Vec<f32> {
     if deviation < LEAST {
         return alloc::vec![1.0];
     }
-    // Hasta dónde se mira, siempre un número impar de píxeles.
+    // How far it looks, always an odd number of pixels.
     let reach = if optimization == QUALITY { 3.0 } else { 2.5 };
     let count = 2 * libm::ceilf(reach * deviation / 2.0 - 1e-3) as usize - 1;
     let own = |at: usize| {
@@ -35,8 +35,8 @@ fn reach(weights: &[f32]) -> i32 {
     weights.len() as i32 - 1
 }
 
-/// Los píxeles que hay que pedir para mirar alrededor, y cómo se leen. Con el borde cortado,
-/// lo de fuera es como el último píxel.
+/// The pixels that have to be requested to look around, and how they are read. With a hard edge,
+/// what is outside is like the last pixel.
 struct Around {
     picture: Picture,
     edges: Option<Cells>,
@@ -46,7 +46,7 @@ impl Around {
     fn new(call: &Call, cells: Cells, [x, y]: [i32; 2], border: Border) -> Result<Self, i32> {
         let area = outer(&call.area(0)?);
         let edges = (border == Border::Hard && !area.is_empty()).then_some(area);
-        // Si el trozo queda lejos de la imagen, aún hace falta el último píxel.
+        // If the piece is far from the image, the last pixel is still needed.
         let near = match edges {
             Some(edges) => Cells {
                 left: cells.left.clamp(edges.left, edges.right - 1),
@@ -82,7 +82,7 @@ impl Around {
     }
 }
 
-/// Suma lo que hay a los dos lados de un punto.
+/// Adds up what is on both sides of a point.
 fn spread(weights: &[f32], at: impl Fn(i32) -> Pixel) -> Pixel {
     let mut sum = scaled(at(0), weights[0]);
     for (far, weight) in weights.iter().enumerate().skip(1) {
@@ -94,7 +94,7 @@ fn spread(weights: &[f32], at: impl Fn(i32) -> Pixel) -> Pixel {
     sum
 }
 
-/// Desenfoca a lo ancho y a lo alto.
+/// Blurs horizontally and vertically.
 fn blurred(source: &Around, cells: Cells, across: &[f32], along: &[f32]) -> Picture {
     let tall = cells.grown(0, reach(along));
     let first = Picture::made(tall, |x, y| spread(across, |far| source.at(x + far, y)));
@@ -131,7 +131,7 @@ pub fn directional_blur<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let weights = weights(size, call.number(2));
     let border = Border::of(call.number(3));
     let far = reach(&weights) as f32;
-    // Un pelo de menos: en las direcciones rectas no hace falta el píxel de al lado.
+    // A hair less: in straight directions the neighboring pixel is not needed.
     let sizes = [right, down].map(|part| libm::ceilf(part.abs() * far - 1e-3) as i32);
     let area = call.area(0)?;
     let bounds = match border {
@@ -161,7 +161,7 @@ pub fn directional_blur<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Lo que tapa la imagen, desenfocado y de un color.
+/// What the image covers, blurred and in one color.
 pub fn shadow<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let [across, along] = call.length(0).map(|size| weights(size, call.number(2)));
     let sizes = [reach(&across), reach(&along)];
@@ -177,7 +177,7 @@ pub fn shadow<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// El desenfoque con el que se ve lo que destaca.
+/// The blur used to see what stands out.
 const FINE: f32 = 0.667;
 
 pub fn sharpen<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
@@ -193,7 +193,7 @@ pub fn sharpen<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
         let soft = blurred(&source, cells, &weights, &weights);
         Ok(Picture::made(cells, |x, y| {
             let (own, soft) = (source.at(x, y), soft.at(x, y));
-            // Lo que destaca es la claridad, y se suma igual a los tres colores.
+            // What stands out is the lightness, and it is added equally to the three colors.
             let above = gray(&own) - gray(&soft);
             let share = if least > 0.0 {
                 (above.abs() / least).min(1.0)
@@ -206,7 +206,7 @@ pub fn sharpen<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Cuánto cambia cada color a lo ancho y a lo alto.
+/// How much each color changes horizontally and vertically.
 fn slopes(source: &Around, x: i32, y: i32, middle: f32) -> [[f32; 2]; 3] {
     core::array::from_fn(|part| {
         let at = |right: i32, down: i32| source.at(x + right, y + down)[part];
@@ -246,7 +246,7 @@ pub fn edge_detection<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Un relieve, con la luz a cincuenta grados del suelo.
+/// A relief, with the light at fifty degrees from the ground.
 pub fn emboss<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     const RISE: f32 = 50.0 * core::f32::consts::PI / 180.0;
     let high = call.float(0).clamp(0.0, 10.0);
@@ -266,7 +266,7 @@ pub fn emboss<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Engorda o adelgaza: lo mayor o lo menor de un rectángulo.
+/// Thickens or thins: the largest or the smallest of a rectangle.
 pub fn morphology<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     const DILATE: u32 = 1;
     let grows = call.number(0) == DILATE;
@@ -275,7 +275,7 @@ pub fn morphology<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
         (super::rounded(size * call.scene.scale[axis]) as i32).max(1)
     });
     let area = call.area(0)?;
-    // Lo que se mira hacia la izquierda y hacia la derecha.
+    // How far it looks to the left and to the right.
     let ends = |size: i32| (size / 2, (size - 1) / 2);
     let (across, along) = (ends(wide), ends(high));
     let sides = [across.1, along.1, across.0, along.0].map(|side| side as f32);
@@ -328,7 +328,8 @@ pub fn convolve_matrix<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let bounds = match is_hard || area.is_empty() {
         true => area,
         false => {
-            // Llega hasta donde lleva cada número que no es cero, salvo si la opacidad no cambia.
+            // It reaches as far as each nonzero number takes it, unless the opacity does not
+            // change.
             let is_plain = matrix.iter().enumerate().all(|(index, &weight)| {
                 let center = index as i32 == high / 2 * wide + wide / 2;
                 weight == if center { divisor } else { 0.0 }
@@ -383,7 +384,7 @@ pub fn convolve_matrix<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
                 one(x, y)
             }
         };
-        // Entre dos píxeles, si la matriz no tiene uno en el centro.
+        // Between two pixels, if the matrix does not have one at the center.
         let at = |x: f32, y: f32| {
             let (left, top) = (libm::floorf(x), libm::floorf(y));
             let (over, under) = (x - left, y - top);
@@ -423,7 +424,7 @@ pub fn convolve_matrix<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     Ok(plan_grid.plan(bounds, make, true))
 }
 
-/// Mueve cada píxel lo que diga otra imagen.
+/// Moves each pixel by whatever another image says.
 pub fn displacement_map<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let much = call.float(0);
     let far = call.scene.scale.map(|scale| much * scale);
@@ -445,9 +446,10 @@ pub fn displacement_map<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Aclara o apaga las luces y las sombras de una foto, mirando lo claro que es cada sitio.
+/// Lightens or darkens the highlights and shadows of a photo, looking at how light each place is.
 ///
-/// Microsoft no cuenta la fórmula: las curvas se parecen a lo que hace Windows, sin ser iguales.
+/// Microsoft does not document the formula: the curves resemble what Windows does, without being
+/// identical.
 pub fn highlights_shadows<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let [light, dark, clear] = [0, 1, 2].map(|index| call.float(index).clamp(-1.0, 1.0));
     let size = call.length(4).map(|size| size.min(10.0));
@@ -469,11 +471,11 @@ pub fn highlights_shadows<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
             let color = straight(own.at(x, y));
             let around = unit(map.at(x, y)[0]);
             let power = lights(around, light) + shadows(around, dark);
-            // La claridad se cambia con una curva, y los tres colores van con ella.
+            // The lightness is changed with a curve, and the three colors go along with it.
             let light_by = libm::powf(gray(&color).max(1e-3), power);
             let made = color.map(|part| {
                 let part = part * light_by;
-                // Más o menos contraste, y lo que destaca de alrededor.
+                // More or less contrast, and what stands out from its surroundings.
                 let bend = match part < 0.5 {
                     true => -part * (0.5 - part),
                     false => (part - 0.5) * (1.0 - part),
@@ -485,7 +487,7 @@ pub fn highlights_shadows<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// A qué se eleva lo claro que es un sitio, según lo que sea alrededor.
+/// The power the lightness of a place is raised to, depending on that of its surroundings.
 fn lights(at: f32, much: f32) -> f32 {
     let at = at.max(1e-3);
     let (half, whole) = (0.52 * at + 1.35 * at * at, 6.1 * at * at);

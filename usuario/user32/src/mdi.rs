@@ -1,5 +1,5 @@
-//! Ventanas con otras dentro (MDI): la que las contiene, de la clase `MDIClient`, y lo que
-//! hacen por su cuenta la principal y las de dentro.
+//! Windows with others inside (MDI): the one that contains them, of the class `MDIClient`, and what
+//! the main one and the inner ones do on their own.
 
 use crate::default::{DefWindowProcA, DefWindowProcW};
 use crate::frame::command;
@@ -38,19 +38,19 @@ mod order {
     pub const REFRESH_MENU: u32 = 0x234;
 }
 
-/// Lo que se sabe de cada ventana con otras dentro.
+/// What is known about each window with others inside.
 #[derive(Default)]
 struct Client {
     active: u64,
-    /// El número de la primera de dentro; las demás siguen.
+    /// The number of the first inner one; the rest follow.
     first_id: u32,
     made: i32,
-    /// El menú donde se listan, y cuántos elementos suyos hay ahora.
+    /// The menu where they are listed, and how many of its items there are now.
     menu: u64,
     listed: i32,
-    /// Los botones que se añaden a la barra cuando la de dentro está maximizada.
+    /// The buttons added to the bar when the inner one is maximized.
     has_buttons: bool,
-    /// El título de la principal, sin el de la de dentro.
+    /// The title of the main one, without that of the inner one.
     title: Option<Vec<u16>>,
 }
 
@@ -75,9 +75,9 @@ pub struct Document {
 }
 
 impl Document {
-    /// Lo mismo, con los textos de otra manera. El segundo dato son esos textos.
+    /// The same, with the texts in another form. The second value is those texts.
     pub unsafe fn widened(address: u64) -> (Self, [Vec<u16>; 2]) {
-        // SAFETY: lo garantiza quien manda el mensaje.
+        // SAFETY: the sender of the message guarantees it.
         unsafe {
             let given = (address as *const Self).read_unaligned();
             let (class_text, class) = crate::desktop::wide_name(given.class);
@@ -110,7 +110,7 @@ fn is_maximized(window: u64) -> bool {
     info(window).is_some_and(|info| info.style & ws::MAXIMIZED != 0)
 }
 
-/// Dónde cae la siguiente, en escalera, y de qué tamaño.
+/// Where the next one falls, cascading, and at what size.
 fn staggered(client: u64, at: i32) -> Rect {
     const STEP: i32 = crate::frame::CAPTION + crate::frame::THICK;
     let area = info(client).map_or(Rect::default(), |info| info.client);
@@ -120,7 +120,7 @@ fn staggered(client: u64, at: i32) -> Rect {
     Rect::sized(corner, corner, width * 3 / 4, height * 3 / 4)
 }
 
-/// Lo que hay que saber de una que se está creando dentro.
+/// What must be known about one that is being created inside.
 pub struct Created {
     pub style: u32,
     pub area: [i32; 4],
@@ -128,7 +128,7 @@ pub struct Created {
 }
 
 impl Created {
-    /// Con lo que ha pedido el programa, da los estilos y el sitio que le tocan.
+    /// From what the program has requested, gives the styles and the place that correspond to it.
     pub fn new(
         client: u64,
         (class, title, owner): (u64, u64, u64),
@@ -183,12 +183,12 @@ impl Created {
         }
     }
 
-    /// Lo que recibe la ventana al crearse.
+    /// What the window receives when it is created.
     pub fn parameter(&self) -> u64 {
         &raw const self.document as u64
     }
 
-    /// El número que le toca: el primero que no tiene otra.
+    /// The number that corresponds to it: the first one that no other has.
     pub fn id(client: u64) -> u64 {
         let first = change(client, |client| client.first_id).unwrap_or(0) as u64;
         let used: Vec<u64> = children(client)
@@ -199,7 +199,7 @@ impl Created {
         free.unwrap_or(first)
     }
 
-    /// Ya está hecha: es la activa.
+    /// It is now created: it is the active one.
     pub fn done(client: u64, window: u64) {
         if change(client, |_| ()).is_none() || IsWindow(window) == FALSE {
             return;
@@ -209,7 +209,7 @@ impl Created {
     }
 }
 
-/// Pasa delante a una de las de dentro, o a ninguna si es cero.
+/// Brings one of the inner ones to the front, or none if it is zero.
 fn activate(client: u64, window: u64) {
     let old = active(client);
     if old == window {
@@ -240,7 +240,7 @@ fn activate(client: u64, window: u64) {
     decorate(client);
 }
 
-/// Han pulsado en una ventana: si está dentro de una de estas, la activa.
+/// A window has been clicked: if it is inside one of these, activates it.
 pub fn clicked(window: u64) {
     if CLIENTS.lock().is_empty() {
         return;
@@ -265,7 +265,7 @@ fn next(client: u64, from: u64, backwards: bool) {
             info.style & style::VISIBLE != 0 && info.style & style::DISABLED == 0
         })
     };
-    // Hacia delante va a la de debajo, y esta pasa al fondo.
+    // Forward goes to the one underneath, and this one moves to the bottom.
     let found = match backwards {
         false => all[at + 1..].iter().chain(&all[..at]).find(usable),
         true => all[..at]
@@ -296,7 +296,7 @@ fn destroy(client: u64, window: u64) {
     decorate(client);
 }
 
-/// Las que se ven y no están minimizadas, de abajo arriba.
+/// Those that are visible and not minimized, from bottom to top.
 fn arranged(client: u64) -> Vec<u64> {
     let mut all = children(if client == window::DESKTOP { 0 } else { client });
     all.retain(|&child| {
@@ -324,7 +324,7 @@ fn cascade(client: u64, windows: &[u64]) {
     }
 }
 
-/// En cuadrícula: a lo ancho van más filas que columnas, y a lo alto al revés.
+/// In a grid: horizontally there are more rows than columns, and vertically the other way around.
 fn tile(area: &Rect, windows: &[u64], horizontally: bool) {
     let count = windows.len() as i32;
     if count == 0 {
@@ -334,7 +334,7 @@ fn tile(area: &Rect, windows: &[u64], horizontally: bool) {
     let (width, height) = (area.width(), area.height());
     let mut at = 0;
     for line in 0..short {
-        // A las últimas les toca una más.
+        // The last ones get one more.
         let along = count / short + (line >= short - count % short) as i32;
         for cell in 0..along {
             let edge = |size: i32, part: i32, parts: i32| size * part / parts;
@@ -360,7 +360,7 @@ fn title_of(window: u64) -> Vec<u16> {
     window::kernel_text(window, false).unwrap_or_default()
 }
 
-/// Quita del menú las que listaba y pone las que hay.
+/// Removes from the menu the ones it listed and adds the ones there are.
 fn list(client: u64) {
     const BY_POSITION: u32 = 0x400;
     const SEPARATOR: u32 = 0x800;
@@ -389,7 +389,7 @@ fn list(client: u64) {
     all.sort_unstable();
     all.truncate(MOST);
     if !all.is_empty() {
-        // SAFETY: los textos acaban en nulo.
+        // SAFETY: the texts end in a null.
         unsafe {
             AppendMenuW(menu, SEPARATOR, 0, 0);
             for (at, (id, window)) in all.iter().enumerate() {
@@ -407,7 +407,7 @@ fn list(client: u64) {
     check(client);
 }
 
-/// Marca en el menú la activa.
+/// Checks the active one in the menu.
 fn check(client: u64) {
     const CHECKED: u32 = 8;
     let Some(menu) = change(client, |client| client.menu).filter(|&menu| menu != 0) else {
@@ -421,8 +421,8 @@ fn check(client: u64) {
     }
 }
 
-/// Con la de dentro maximizada, sus botones van en la barra de la principal, y su título
-/// detrás del de esta.
+/// With the inner one maximized, its buttons go in the bar of the main one, and its title after
+/// that of the main one.
 fn decorate(client: u64) {
     const AT_RIGHT: u32 = 0x4000;
     const BUTTONS: [(u64, u16); 3] = [
@@ -442,7 +442,7 @@ fn decorate(client: u64) {
     if menu != 0 && had != Some(maximized) {
         for (id, sign) in BUTTONS {
             match maximized {
-                // SAFETY: el texto acaba en nulo.
+                // SAFETY: the text ends in a null.
                 true => unsafe {
                     AppendMenuW(menu, AT_RIGHT, id, [sign, 0].as_ptr() as u64);
                 },
@@ -478,7 +478,7 @@ fn set_menu(client: u64, frame_menu: u64, window_menu: u64) -> u64 {
     };
     let old = GetMenu(frame);
     if frame_menu != 0 && frame_menu != old {
-        // Los botones son del menú que se quita.
+        // The buttons belong to the menu being removed.
         for id in [command::MINIMIZE, command::RESTORE, command::CLOSE] {
             if change(client, |client| client.has_buttons) == Some(true) {
                 RemoveMenu(old, id as u32, 0);
@@ -496,7 +496,7 @@ fn set_menu(client: u64, frame_menu: u64, window_menu: u64) -> u64 {
     old
 }
 
-/// Quita del menú de antes las que listaba.
+/// Removes from the previous menu the ones it listed.
 fn list_nothing(client: u64) {
     const BY_POSITION: u32 = 0x400;
     let taken = change(client, |client| {
@@ -511,7 +511,7 @@ fn list_nothing(client: u64) {
     }
 }
 
-/// Función de la ventana que contiene a las otras.
+/// Function of the window that contains the others.
 pub unsafe extern "system" fn procedure(
     window: u64,
     message: u32,
@@ -520,7 +520,7 @@ pub unsafe extern "system" fn procedure(
 ) -> u64 {
     match message {
         wm::NC_CREATE => {
-            // SAFETY: es una `CREATESTRUCTW`, y su dato, una `CLIENTCREATESTRUCT` o nada.
+            // SAFETY: it is a `CREATESTRUCTW`, and its data, a `CLIENTCREATESTRUCT` or nothing.
             let given = unsafe {
                 let create = &*(lparam as *const CreateStruct);
                 (create.parameter as *const (u64, u32)).as_ref()
@@ -553,7 +553,7 @@ pub unsafe extern "system" fn procedure(
             }
         }
         order::CREATE => {
-            // SAFETY: es una `MDICREATESTRUCTW`.
+            // SAFETY: it is an `MDICREATESTRUCTW`.
             return unsafe {
                 let given = &*(lparam as *const Document);
                 CreateWindowExW(
@@ -610,7 +610,7 @@ pub unsafe extern "system" fn procedure(
         order::ARRANGE_ICONS => return 0,
         order::GET_ACTIVE => {
             let active = active(window);
-            // SAFETY: es dónde se quiere saber si está maximizada, o nada.
+            // SAFETY: it is where to store whether it is maximized, or nothing.
             if let Some(maximized) = unsafe { (lparam as *mut Bool).as_mut() } {
                 *maximized = is_maximized(active) as Bool;
             }
@@ -669,7 +669,7 @@ fn frame_procedure(
                 window::MoveWindow(client, 0, 0, low(lparam), high(lparam), TRUE);
             }
             wm::SET_TEXT => {
-                // SAFETY: es un texto acabado en nulo.
+                // SAFETY: it is a text ending in a null.
                 let title = unsafe {
                     match narrow {
                         true => {
@@ -712,14 +712,14 @@ fn child_procedure(window: u64, message: u32, wparam: u64, lparam: u64, narrow: 
             go()
         }
         wm::GET_MIN_MAX_INFO => {
-            // SAFETY: es una `MINMAXINFO`.
+            // SAFETY: it is a `MINMAXINFO`.
             let limits = unsafe { &mut *(lparam as *mut MinMax) };
             let Some((outer, own)) = info(client).zip(info(window)) else {
                 return go();
             };
-            // Se ve justo su zona de dibujo: el marco queda fuera.
+            // Exactly its client area is seen: the frame stays outside.
             let mut area = Rect::new(0, 0, outer.client.width(), outer.client.height());
-            // SAFETY: el rectángulo es propio.
+            // SAFETY: the rectangle is our own.
             unsafe { crate::frame::AdjustWindowRectEx(&mut area, own.style, FALSE, own.ex_style) };
             limits.maximized_position = Point {
                 x: area.left,
@@ -795,12 +795,12 @@ pub extern "system" fn DefMDIChildProcA(
     child_procedure(window, message, wparam, lparam, true)
 }
 
-/// Ctrl+F4 cierra la de dentro, y Ctrl+F6 o Ctrl+Tab pasan a otra.
+/// Ctrl+F4 closes the inner one, and Ctrl+F6 or Ctrl+Tab move to another.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn TranslateMDISysAccel(client: u64, message: *const Message) -> Bool {
     const F4: u64 = 0x73;
     const F6: u64 = 0x75;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let message = unsafe { &*message };
     let held = |key: u64| crate::input::GetKeyState(key as i32) < 0;
     let active = active(client);
@@ -855,17 +855,17 @@ pub unsafe extern "system" fn CreateMDIWindowA(
     }
 }
 
-/// Las minimizadas no dejan un icono que ordenar.
+/// Minimized ones do not leave an icon to arrange.
 #[unsafe(no_mangle)]
 pub extern "system" fn ArrangeIconicWindows(_window: u64) -> u32 {
     0
 }
 
-/// Las que se dan, o las que tiene dentro una ventana.
+/// The given ones, or those a window has inside.
 unsafe fn chosen(window: u64, count: u32, given: *const u64) -> Vec<u64> {
     match given.is_null() {
         true => arranged(window),
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         false => unsafe { core::slice::from_raw_parts(given, count as usize) }.to_vec(),
     }
 }
@@ -887,7 +887,7 @@ pub unsafe extern "system" fn TileWindows(
     given: *const u64,
 ) -> u16 {
     const HORIZONTALLY: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let all = chosen(window, count, given);
         let area = area_for(window, area.as_ref());
@@ -905,7 +905,7 @@ pub unsafe extern "system" fn CascadeWindows(
     given: *const u64,
 ) -> u16 {
     const STEP: i32 = crate::frame::CAPTION + crate::frame::THICK;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let all = chosen(window, count, given);
         let area = area_for(window, area.as_ref());

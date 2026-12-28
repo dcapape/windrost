@@ -1,7 +1,7 @@
-//! El formato de los documentos compuestos, el de los `.doc` antiguos y los `.msi`: un
-//! archivo con carpetas y archivos dentro. Está descrito en [MS-CFB], de Microsoft.
+//! The format of compound documents, that of the old `.doc` and the `.msi`: a file with folders and
+//! files inside. It is described in [MS-CFB], by Microsoft.
 //!
-//! Se lee entero a la memoria y se escribe entero, sin huecos.
+//! It is read whole into memory and written whole, without holes.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -10,15 +10,15 @@ use core::cmp::Ordering;
 use core::sync::atomic::AtomicBool;
 
 pub const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-/// Con el nulo, lo que cabe en un nombre.
+/// With the null, what fits in a name.
 pub const NAME_ROOM: usize = 32;
 
 const HEADER: usize = 512;
 const ENTRY: usize = 128;
 const MINI: usize = 64;
-/// Lo que mide menos que esto va en trozos pequeños.
+/// What measures less than this goes in small sectors.
 const CUTOFF: usize = 4096;
-/// Cuántos trozos de la tabla caben en la cabecera.
+/// How many sectors of the table fit in the header.
 const IN_HEADER: usize = 109;
 
 const FREE: u32 = 0xFFFF_FFFF;
@@ -36,19 +36,19 @@ pub struct About {
     pub name: Vec<u16>,
     pub class: [u8; 16],
     pub state: u32,
-    /// Cuándo se hizo y cuándo se cambió.
+    /// When it was made and when it was changed.
     pub times: [u64; 2],
 }
 
-/// Una carpeta o un archivo de dentro.
+/// An inner folder or file.
 pub struct Entry {
     pub is_storage: bool,
     pub about: Lock<About>,
     pub data: Lock<Vec<u8>>,
     pub children: Lock<Vec<Arc<Entry>>>,
-    /// Alguien lo tiene abierto.
+    /// Someone has it open.
     pub is_open: AtomicBool,
-    /// Se ha borrado.
+    /// It has been deleted.
     pub is_gone: AtomicBool,
 }
 
@@ -64,7 +64,7 @@ impl Entry {
         }
     }
 
-    /// Una copia que no comparte nada.
+    /// A copy that shares nothing.
     pub fn copy(&self) -> Self {
         let about = self.about.lock().clone();
         let data = self.data.lock().clone();
@@ -81,7 +81,7 @@ impl Entry {
             .collect()
     }
 
-    /// Pasa a tener lo mismo que otra, menos el nombre.
+    /// Takes on the same content as another, except the name.
     pub fn assign(&self, other: &Self) {
         let children = other.copies();
         let about = other.about.lock().clone();
@@ -112,7 +112,7 @@ fn upper(unit: u16) -> u16 {
     }
 }
 
-/// El orden del formato: primero los cortos, y luego por las letras en mayúsculas.
+/// The order of the format: first the short ones, and then by the letters in uppercase.
 fn order(one: &[u16], other: &[u16]) -> Ordering {
     let letters = |name: &[u16]| name.iter().map(|&unit| upper(unit)).collect::<Vec<_>>();
     let by_length = one.len().cmp(&other.len());
@@ -140,14 +140,14 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// Un trozo. El último del archivo puede venir cortado.
+    /// A sector. The last one in the file may come cut short.
     fn sector(&self, number: u32) -> Option<&[u8]> {
         let start = (number as usize).checked_add(1)?.checked_mul(self.side)?;
         let end = (start + self.side).min(self.data.len());
         self.data.get(start..end)
     }
 
-    /// Los trozos que siguen a uno, uno detrás de otro.
+    /// The sectors that follow one, one after another.
     fn chain(&self, first: u32) -> Option<Vec<u8>> {
         let mut found = Vec::new();
         for number in follow(&self.table, first)? {
@@ -159,7 +159,7 @@ impl Reader<'_> {
     }
 }
 
-/// Los números de una cadena, o nada si da vueltas o se sale.
+/// The numbers of a chain, or nothing if it loops or goes out of bounds.
 fn follow(table: &[u32], first: u32) -> Option<Vec<u32>> {
     let mut found = Vec::new();
     let mut next = first;
@@ -180,7 +180,7 @@ fn numbers(data: &[u8]) -> impl Iterator<Item = u32> + '_ {
         .map(|&bytes| u32::from_le_bytes(bytes))
 }
 
-/// Lee un documento entero. Nada si está mal hecho.
+/// Reads a whole document. Nothing if it is malformed.
 pub fn read(data: &[u8]) -> Option<Entry> {
     if data.get(..8)? != SIGNATURE {
         return None;
@@ -195,7 +195,7 @@ pub fn read(data: &[u8]) -> Option<Entry> {
         side: 1 << shift,
         table: Vec::new(),
     };
-    // Dónde está la tabla: el principio va en la cabecera, y el resto en una cadena propia.
+    // Where the table is: the beginning goes in the header, and the rest in a chain of its own.
     let mut places: Vec<u32> = numbers(data.get(76..HEADER)?).collect();
     let mut next = long(data, 68)?;
     let most = data.len() / reader.side;
@@ -229,7 +229,7 @@ pub fn read(data: &[u8]) -> Option<Entry> {
     let content = |entry: &[u8]| -> Option<Vec<u8>> {
         let mut size = huge(entry, 120)?;
         if shift == 9 {
-            // En los de trozos de 512 la parte alta puede traer cualquier cosa.
+            // In those with sectors of 512 the high part may hold anything.
             size &= 0xFFFF_FFFF;
         }
         let first = long(entry, 116)?;
@@ -257,8 +257,8 @@ pub fn read(data: &[u8]) -> Option<Entry> {
 
 type Content<'a> = &'a dyn Fn(&[u8]) -> Option<Vec<u8>>;
 
-/// Hace una carpeta con lo que lleva dentro. `budget` es cuántas entradas quedan, para no
-/// dar vueltas en un archivo mal hecho.
+/// Makes a folder with what it has inside. `budget` is how many entries are left, so as not to loop
+/// in a malformed file.
 fn build(
     entries: &[u8],
     at: usize,
@@ -291,7 +291,7 @@ fn build(
     };
     let entry = Entry::new(is_storage, about, data);
     if is_storage {
-        // Los de una carpeta forman un árbol, y se recorren todos.
+        // Those of a folder form a tree, and all of them are visited.
         let mut children = Vec::new();
         let mut pending = Vec::from([long(raw, 76)?]);
         while let Some(at) = pending.pop() {
@@ -312,7 +312,7 @@ fn build(
 
 // Escribir.
 
-/// Lo que se va juntando para el archivo.
+/// What is gathered for the file.
 #[derive(Default)]
 struct Writer {
     entries: Vec<[u8; ENTRY]>,
@@ -322,7 +322,7 @@ struct Writer {
     mini_table: Vec<u32>,
 }
 
-/// Añade datos en trozos seguidos. Devuelve el primero.
+/// Adds data in consecutive sectors. Returns the first one.
 fn append(target: &mut Vec<u8>, table: &mut Vec<u32>, data: &[u8], side: usize) -> u32 {
     if data.is_empty() {
         return END;
@@ -352,7 +352,7 @@ impl Writer {
         }
         raw[80..96].copy_from_slice(&about.class);
         raw[96..100].copy_from_slice(&about.state.to_le_bytes());
-        // Los archivos no llevan fechas.
+        // Files carry no dates.
         if kind != STREAM {
             raw[100..108].copy_from_slice(&about.times[0].to_le_bytes());
             raw[108..116].copy_from_slice(&about.times[1].to_le_bytes());
@@ -375,7 +375,7 @@ impl Writer {
         self.entries[at][place..place + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    /// Añade lo que hay en una carpeta, que ya está en `at`.
+    /// Adds what there is in a folder, which is already at `at`.
     fn add_children(&mut self, entry: &Entry, at: usize) {
         let mut children = entry.children.lock().clone();
         children.sort_by(|one, other| order(&one.about.lock().name, &other.about.lock().name));
@@ -388,7 +388,7 @@ impl Writer {
                 self.add_children(child, place);
             }
         }
-        // El árbol es rojo y negro: solo son rojos los del último piso, si no está lleno.
+        // The tree is red-black: only those of the last level are red, if it is not full.
         let is_full = (children.len() + 1).is_power_of_two();
         let floors = children.len().checked_ilog2().unwrap_or(0);
         let red = if is_full { u32::MAX } else { floors };
@@ -396,7 +396,7 @@ impl Writer {
         self.link(at, 76, first);
     }
 
-    /// Hace un árbol con el del medio arriba. Devuelve cuál es.
+    /// Makes a tree with the middle one on top. Returns which one it is.
     fn arrange(&mut self, places: &[usize], floor: u32, red: u32) -> u32 {
         if places.is_empty() {
             return NOTHING;
@@ -414,7 +414,7 @@ impl Writer {
     }
 }
 
-/// El documento entero, con trozos de 512 bytes, que es lo que leen todos los programas.
+/// The whole document, with sectors of 512 bytes, which is what all programs read.
 pub fn write(root: &Entry) -> Vec<u8> {
     const PER_SECTOR: usize = HEADER / 4;
     let mut writer = Writer::default();
@@ -441,7 +441,7 @@ pub fn write(root: &Entry) -> Vec<u8> {
     let mini_first = append(&mut writer.sectors, &mut writer.table, &bytes, HEADER);
     let mini_count = bytes.len() / HEADER;
 
-    // Las entradas que sobran en el último trozo van vacías.
+    // The spare entries in the last sector are empty.
     let mut entries = writer.entries.concat();
     let mut empty = [0; ENTRY];
     empty[68..80].fill(0xFF);
@@ -450,7 +450,7 @@ pub fn write(root: &Entry) -> Vec<u8> {
     }
     let entries_first = append(&mut writer.sectors, &mut writer.table, &entries, HEADER);
 
-    // La tabla se describe también a sí misma.
+    // The table also describes itself.
     let used = writer.table.len();
     let (mut tables, mut lists) = (0usize, 0usize);
     loop {

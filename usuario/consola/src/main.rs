@@ -1,8 +1,8 @@
-//! `consola.exe`: la ventana de una consola, como `conhost.exe` en Windows. Las letras las
-//! dibuja el núcleo; aquí están el marco, el tamaño, la rueda, y copiar y pegar.
+//! `consola.exe`: the window of a console, like `conhost.exe` in Windows. The characters are drawn
+//! by the kernel; here are the frame, the size, the wheel, and copy and paste.
 //!
-//! La abre `kernel32` con el número de la consola cuando un programa necesita una nueva. Sin
-//! número, abre el intérprete de comandos, que es lo que se espera de un «Terminal».
+//! `kernel32` opens it with the number of the console when a program needs a new one. Without a
+//! number, it opens the command interpreter, which is what is expected of a "Terminal".
 
 #![no_std]
 #![no_main]
@@ -138,22 +138,22 @@ unsafe extern "system" {
     fn CreateSolidBrush(color: u32) -> u64;
 }
 
-/// El fondo de la consola, con el rojo en el byte bajo.
+/// The background of the console, with red in the low byte.
 const BACKGROUND: u32 = 0x30_1810;
-/// Temporizadores: soltar lo pegado poco a poco, seguir al ratón fuera de la ventana, y
-/// terminar a quien no se haya ido solo.
+/// Timers: releasing the pasted text little by little, following the mouse outside the window, and
+/// terminating whoever has not left on their own.
 const PASTING: u64 = 1;
 const DRAGGING: u64 = 2;
 const CLOSING: u64 = 3;
 
 struct State {
     host: Host,
-    /// Lo que falta por pegar.
+    /// What is left to paste.
     pasted: Vec<u16>,
-    /// Dónde se ha pulsado el ratón, y dónde está.
+    /// Where the mouse was pressed, and where it is.
     pressed: Option<(i32, i32)>,
     pointer: (i32, i32),
-    /// Ya hay algo marcado desde donde se pulsó.
+    /// There is already something selected from where it was pressed.
     marking: bool,
 }
 
@@ -179,13 +179,13 @@ fn host() -> Host {
 }
 
 fn control(operation: u32, console: u64, [a, b, c, d]: [u64; 4]) -> bool {
-    // SAFETY: el núcleo comprueba las direcciones.
+    // SAFETY: the kernel checks the addresses.
     unsafe { NtConsoleControl(operation, console, a, b, c, d) }
         .ok()
         .is_ok()
 }
 
-/// Pide algo a la consola que se está viendo.
+/// Requests something from the console being shown.
 fn ask(operation: u32, arguments: [u64; 4]) -> bool {
     control(operation, host().output, arguments)
 }
@@ -196,7 +196,7 @@ fn screen() -> ScreenInfo {
     info
 }
 
-/// Lee un texto del que primero se pregunta la longitud.
+/// Reads a text whose length is asked for first.
 fn text(operation: u32) -> Vec<u16> {
     let mut length = 0u32;
     ask(operation, [0, 0, &raw mut length as u64, 0]);
@@ -206,10 +206,10 @@ fn text(operation: u32) -> Vec<u16> {
     text
 }
 
-/// El tamaño de la consola es el de la ventana.
+/// The size of the console is that of the window.
 fn fit(window: u64) {
     let mut area = Rect::default();
-    // SAFETY: el rectángulo dura lo que la llamada.
+    // SAFETY: the rectangle lasts as long as the call.
     unsafe { GetClientRect(window, &mut area) };
     let host = host();
     let columns = area.width() / host.width as i32;
@@ -219,8 +219,8 @@ fn fit(window: u64) {
     }
 }
 
-/// La celda en la que cae un punto, sin salir de la ventana, y lo que se sale por arriba
-/// (positivo) o por abajo.
+/// The cell a point falls in, without leaving the window, and how far it goes out at the top
+/// (positive) or at the bottom.
 fn cell((x, y): (i32, i32)) -> (u64, u64, i32) {
     let (host, info) = (host(), screen());
     let (width, height) = (host.width as i32, host.height as i32);
@@ -240,7 +240,7 @@ fn unselect() {
     ask(console::SELECT, [nothing, 0, 0, 0]);
 }
 
-/// Lleva lo marcado hasta donde esté el ratón, y si se sale de la ventana, la mueve.
+/// Extends the selection to where the mouse is, and if it goes out of the window, scrolls it.
 fn drag() {
     let (pressed, now, marking) = {
         let state = STATE.lock();
@@ -267,14 +267,14 @@ fn drag() {
 
 const UNICODE_TEXT: u32 = 13;
 
-/// Copia lo marcado. Devuelve si había algo.
+/// Copies the selection. Returns whether there was any.
 fn copy(window: u64) -> bool {
     const MOVEABLE: u32 = 2;
     let text = text(console::SELECTED);
     if text.len() <= 1 {
         return false;
     }
-    // SAFETY: el bloque mide lo que el texto, y pasa a ser del portapapeles.
+    // SAFETY: the block is the size of the text, and becomes the clipboard's.
     unsafe {
         if OpenClipboard(window) != 0 {
             EmptyClipboard();
@@ -294,7 +294,7 @@ fn copy(window: u64) -> bool {
 
 fn paste(window: u64) {
     let mut text = Vec::new();
-    // SAFETY: del bloque solo se lee lo que mide.
+    // SAFETY: only the size of the block is read from it.
     unsafe {
         if OpenClipboard(window) == 0 {
             return;
@@ -311,16 +311,16 @@ fn paste(window: u64) {
         CloseClipboard();
     }
     ask(console::LOOK, [i32::MIN as u32 as u64, 0, 0, 0]);
-    // Un salto de línea es una sola tecla.
+    // A line break is a single key.
     let mut before = 0;
     text.retain(|&unit| core::mem::replace(&mut before, unit) != 13 || unit != 10);
     STATE.lock().pasted.extend(text);
-    // SAFETY: la ventana es de este hilo.
+    // SAFETY: the window belongs to this thread.
     unsafe { SetTimer(window, PASTING, 10, 0) };
     type_pasted(window);
 }
 
-/// Teclea lo pegado según lo va leyendo el programa: en la cola no cabe mucho.
+/// Types the pasted text as the program reads it: not much fits in the queue.
 fn type_pasted(window: u64) {
     const AT_ONCE: usize = 64;
     const RETURN: u16 = 13;
@@ -331,7 +331,7 @@ fn type_pasted(window: u64) {
         let mut state = STATE.lock();
         if state.pasted.is_empty() {
             drop(state);
-            // SAFETY: la ventana es de este hilo.
+            // SAFETY: the window belongs to this thread.
             unsafe { KillTimer(window, PASTING) };
             return;
         }
@@ -344,7 +344,7 @@ fn type_pasted(window: u64) {
     let mut records = Vec::new();
     for character in some {
         let character = if character == 10 { RETURN } else { character };
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let key = unsafe { VkKeyScanW(character) };
         for down in [1, 0] {
             records.push(InputRecord {
@@ -383,7 +383,7 @@ extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64
     const DRAG_MS: u32 = 50;
     const CLOSE_MS: u32 = 1000;
     let ready = host().output != 0;
-    // SAFETY: la ventana es de este hilo.
+    // SAFETY: the window belongs to this thread.
     unsafe {
         match message {
             SIZE if ready && wparam != MINIMIZED => fit(window),
@@ -412,7 +412,7 @@ extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64
                     paste(window);
                 }
             }
-            // El núcleo solo deja pasar estas, con Control y Mayúsculas.
+            // The kernel only lets these through, with Control and Shift.
             KEY_DOWN if wparam == b'C' as u64 => {
                 copy(window);
             }
@@ -433,7 +433,7 @@ extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64
                 SetWindowTextW(window, text(console::GET_TITLE).as_ptr());
             }
             CLOSE => {
-                // Quien no se despida a tiempo termina igual.
+                // Whoever does not say goodbye in time is terminated anyway.
                 let event = console::CONTROL_CLOSE as u64;
                 ask(console::SEND_CONTROL, [event, 0, 0, 0]);
                 SetTimer(window, CLOSING, CLOSE_MS, 0);
@@ -448,7 +448,7 @@ extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64
     0
 }
 
-/// Abre la ventana de una consola y la atiende hasta que se cierra.
+/// Opens the window of a console and serves it until it is closed.
 fn show(id: u32) {
     const OVERLAPPED: u32 = 0x00CF_0000;
     const USE_DEFAULT: i32 = i32::MIN;
@@ -458,7 +458,7 @@ fn show(id: u32) {
     const COLUMNS: i32 = 100;
     const ROWS: i32 = 30;
     let name = wide("ConsoleWindowClass");
-    // SAFETY: los textos acaban en nulo y todo dura lo que cada llamada.
+    // SAFETY: the texts end in a null and everything lasts as long as each call.
     unsafe {
         let instance = GetModuleHandleW(null());
         RegisterClassW(&Class {
@@ -489,7 +489,7 @@ fn show(id: u32) {
         );
         let mut host = Host::default();
         let arguments = [id as u64, window, &raw mut host as u64, 0];
-        // Falla si el programa ya ha terminado: no hay nada que enseñar.
+        // It fails if the program has already ended: there is nothing to show.
         if window == 0 || !control(console::HOST, 0, arguments) {
             return;
         }
@@ -515,7 +515,7 @@ fn show(id: u32) {
     }
 }
 
-/// Abre el intérprete de comandos en una consola nueva: brush, o `cmd` si no está.
+/// Opens the command interpreter in a new console: brush, or `cmd` if it is not there.
 fn open_shell() -> bool {
     const NEW_CONSOLE: u32 = 0x10;
     let programs = [r"C:\Apps\brush\brush.exe", r"C:\Windows\System32\cmd.exe"];
@@ -526,7 +526,7 @@ fn open_shell() -> bool {
         };
         let mut created = Created::default();
         let program = wide(program);
-        // SAFETY: el texto acaba en nulo y todo dura lo que la llamada.
+        // SAFETY: the text ends in a null and everything lasts as long as the call.
         unsafe {
             let (name, line) = (program.as_ptr(), null_mut());
             let opened = CreateProcessW(
@@ -550,9 +550,9 @@ fn open_shell() -> bool {
     })
 }
 
-/// El número que se da detrás del nombre del programa.
+/// The number given after the name of the program.
 fn argument() -> Option<u32> {
-    // SAFETY: la línea de órdenes acaba en nulo.
+    // SAFETY: the command line ends in a null.
     let line = unsafe {
         let line = GetCommandLineW();
         let length = (0..).take_while(|&at| *line.add(at) != 0).count();
@@ -576,6 +576,6 @@ extern "system" fn inicio() -> ! {
         }
         None => !open_shell() as u32,
     };
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitProcess(code) }
 }

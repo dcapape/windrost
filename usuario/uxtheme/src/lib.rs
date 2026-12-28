@@ -1,13 +1,13 @@
-//! `uxtheme.dll` de mi-os. En Windows dibuja los botones, las listas y demás con el tema
-//! elegido. Aquí no hay temas, y contesta como un Windows con ellos apagados: ninguna
-//! ventana tiene uno, y el programa dibuja al modo clásico.
+//! `uxtheme.dll` of mi-os. In Windows it draws the buttons, lists and so on with the chosen theme.
+//! Here there are no themes, and it answers like a Windows with them turned off: no window has one,
+//! and the program draws in the classic way.
 //!
-//! Tampoco hay animaciones: cuando no se puede empezar una, el programa pinta
-//! directamente en la ventana.
+//! There are no animations either: when one cannot be started, the program paints directly in the
+//! window.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -76,7 +76,7 @@ pub extern "system" fn IsAppThemed() -> i32 {
     0
 }
 
-/// El tema de una clase de controles: ninguno. Se puede pedir sin ventana.
+/// The theme of a class of controls: none. It can be requested without a window.
 #[unsafe(no_mangle)]
 pub extern "system" fn OpenThemeData(window: u64, classes: *const u16) -> u64 {
     // SAFETY: no tienen requisitos.
@@ -90,8 +90,8 @@ pub extern "system" fn OpenThemeData(window: u64, classes: *const u16) -> u64 {
     0
 }
 
-/// Elige con qué tema se dibujará una ventana. Sin temas no cambia nada, pero sigue
-/// recibiendo el aviso, porque hay programas que se repintan con él.
+/// Chooses which theme a window will be drawn with. Without themes it changes nothing, but it still
+/// receives the message, because some programs repaint themselves with it.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWindowTheme(
     window: u64,
@@ -109,20 +109,20 @@ pub extern "system" fn SetWindowTheme(
     S_OK
 }
 
-/// Lo que lleva apuntado una ventana que va dentro de una pestaña.
+/// What a window that goes inside a tab has recorded on it.
 fn page_name() -> Vec<u16> {
     let name = "mi-os: en una pestaña".encode_utf16().chain([0]);
     name.collect()
 }
 
-/// Un diálogo que va dentro de una pestaña tiene su mismo fondo: lo pinta `user32.dll`.
+/// A dialog that goes inside a tab has its same background: `user32.dll` paints it.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnableThemeDialogTexture(window: u64, flags: u32) -> i32 {
     const DISABLE: u32 = 1;
     const LIKE_A_TAB: u32 = 4;
     let name = page_name();
     let is_page = flags & LIKE_A_TAB != 0 && flags & DISABLE == 0;
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     unsafe {
         if IsWindow(window) == 0 {
             return INVALID_WINDOW;
@@ -132,7 +132,7 @@ pub extern "system" fn EnableThemeDialogTexture(window: u64, flags: u32) -> i32 
     S_OK
 }
 
-/// Funciones sobre un tema abierto. Como no se abre ninguno, el que se les da no vale.
+/// Functions on an open theme. As none is ever opened, the one they are given is not valid.
 macro_rules! no_theme {
     ($($name:ident($($kind:ty),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -178,7 +178,7 @@ no_theme! {
     GetThemeTimingFunction(u64, i32, u64, u32, u64);
 }
 
-/// La misma, con más opciones. Hay programas que la piden por su número.
+/// The same one, with more options. Some programs request it by its number.
 pub extern "system" fn draw_background(_: u64, _: u64, _: i32, _: i32, _: u64, _: u64) -> i32 {
     E_HANDLE
 }
@@ -187,7 +187,7 @@ comun::numbered! {
     DrawThemeBackgroundEx: draw_background = 47;
 }
 
-/// Ninguna parte está en un tema que no hay.
+/// No part is in a theme that does not exist.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsThemePartDefined(_theme: u64, _part: i32, _state: i32) -> i32 {
     0
@@ -198,7 +198,7 @@ pub extern "system" fn IsThemeBackgroundPartiallyTransparent(_: u64, _: i32, _: 
     0
 }
 
-/// Hay programas que usan la duración sin mirar si ha fallado.
+/// Some programs use the duration without checking whether it has failed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetThemeTransitionDuration(
     _theme: u64,
@@ -214,8 +214,8 @@ pub unsafe extern "system" fn GetThemeTransitionDuration(
     E_HANDLE
 }
 
-/// Pinta en un control lo que hay debajo de él. No depende de los temas: se lo pide a la
-/// ventana que lo contiene, con el dibujo desplazado para que coincida.
+/// Paints in a control what is underneath it. It does not depend on themes: it asks the window that
+/// contains it, with the drawing shifted so that it matches.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DrawThemeParentBackground(
     window: u64,
@@ -225,9 +225,9 @@ pub unsafe extern "system" fn DrawThemeParentBackground(
     const PARENT: u32 = 1;
     const ERASE_BACKGROUND: u32 = 0x14;
     const PRINT_CLIENT: u32 = 0x318;
-    /// El contenido, sin el marco.
+    /// The content, without the frame.
     const CLIENT: u64 = 4;
-    // SAFETY: `area` la garantiza quien llama; lo demás no tiene requisitos.
+    // SAFETY: the caller guarantees `area`; the rest has no requirements.
     unsafe {
         if IsWindow(window) == 0 {
             return E_HANDLE;
@@ -264,8 +264,8 @@ pub unsafe extern "system" fn DrawThemeParentBackgroundEx(
 
 // --- Animaciones ---
 
-/// No hay nada que preparar. Falla solo si no hay memoria, y hay programas que entonces
-/// no siguen.
+/// There is nothing to prepare. It fails only if there is no memory, and some programs do not go on
+/// then.
 #[unsafe(no_mangle)]
 pub extern "system" fn BufferedPaintInit() -> i32 {
     S_OK
@@ -276,7 +276,7 @@ pub extern "system" fn BufferedPaintUnInit() -> i32 {
     S_OK
 }
 
-/// Sin animación tampoco hay dónde dibujar el principio y el final.
+/// Without animation there is also nowhere to draw the start and the end.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BeginBufferedAnimation(
     _window: u64,
@@ -301,7 +301,7 @@ pub extern "system" fn EndBufferedAnimation(_animation: u64, _update: i32) -> i3
     E_INVALIDARG
 }
 
-/// Dice si ha pintado un paso de una animación en marcha. Si no, pinta el programa.
+/// Says whether it has painted a step of an animation in progress. If not, the program paints.
 #[unsafe(no_mangle)]
 pub extern "system" fn BufferedPaintRenderAnimation(_window: u64, _context: u64) -> i32 {
     0
@@ -312,13 +312,13 @@ pub extern "system" fn BufferedPaintStopAllAnimations(_window: u64) -> i32 {
     S_OK
 }
 
-/// El fondo de los programas es opaco: no hay transparencias entre ventanas.
+/// The background of programs is opaque: there are no transparencies between windows.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsCompositionActive() -> i32 {
     0
 }
 
-/// Las opciones y la escala no cambian que no haya temas.
+/// The options and the scale do not change the fact that there are no themes.
 #[unsafe(no_mangle)]
 pub extern "system" fn OpenThemeDataEx(window: u64, classes: *const u16, _flags: u32) -> u64 {
     OpenThemeData(window, classes)

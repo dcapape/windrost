@@ -1,5 +1,5 @@
-//! Los temporizadores que llaman a una función, lo que se sabe del procesador y los enlaces a carpetas
-//! y las carpetas como objeto (`IShellFolder`).
+//! Timers that call a function, what is known about the processor, links to folders and folders as
+//! objects (`IShellFolder`).
 
 use crate::{check, wide};
 use std::fs;
@@ -74,7 +74,7 @@ extern "system" fn count(argument: u64, low: u32, high: u32) {
     TIME.store((high as u64) << 32 | low as u64, Relaxed);
 }
 
-/// `WAIT_IO_COMPLETION`: ha llamado a una función.
+/// `WAIT_IO_COMPLETION`: it has called a function.
 const CALLED: u32 = 0xC0;
 const MS: i64 = -10_000;
 
@@ -151,7 +151,7 @@ unsafe fn again() {
     }
 }
 
-/// Un método de un objeto, por su sitio en la tabla.
+/// A method of an object, by its position in the table.
 macro_rules! call {
     ($object:expr, $slot:literal, $($kind:ty),*; $($argument:expr),*) => {{
         let table = *($object as *const *const u64);
@@ -185,7 +185,7 @@ unsafe fn name(folder: u64, item: *const u8, how: u32) -> String {
     }
 }
 
-/// Los nombres de lo que hay, en el orden en que los pone la carpeta.
+/// The names of what there is, in the order the folder puts them.
 unsafe fn list(folder: u64, wanted: u32) -> Vec<String> {
     unsafe {
         let mut entries = 0;
@@ -362,7 +362,7 @@ unsafe extern "system" {
     fn SHSimpleIDListFromPath(path: *const u16) -> *mut u8;
 }
 
-/// Lo que cuentan a una ventana de una carpeta: del disco y de lo que se anuncia.
+/// What a window is told about a folder: from the disk and from what is announced.
 unsafe fn changes() {
     const MESSAGE: u32 = 0x8001;
     const BASE: &str = r"C:\Pruebas\vigilada";
@@ -383,7 +383,7 @@ unsafe fn changes() {
             },
         );
         check("apuntada", id != 0, true);
-        // Los siguientes que lleguen, con el nombre de cada cosa.
+        // The next ones to arrive, with the name of each thing.
         let next = |wanted: usize| {
             let mut seen: Vec<(u32, String, String)> = Vec::new();
             for _ in 0..200 {
@@ -404,7 +404,7 @@ unsafe fn changes() {
                     });
                     SHChangeNotification_Unlock(lock);
                     let one = (event, first, second);
-                    // Escribir puede contarse una vez o varias.
+                    // A write may be reported once or several times.
                     if seen.last() != Some(&one) {
                         seen.push(one);
                     }
@@ -450,12 +450,12 @@ unsafe fn changes() {
         CoTaskMemFree(folder.cast());
         DestroyWindow(window);
     }
-    // Sus hilos ya han soltado la carpeta.
+    // Its threads have already released the folder.
     check("suelta", fs::remove_dir_all(BASE).is_ok(), true);
 }
 
-/// Un puntero animado de 32 × 32: cuadrados de los colores que se digan, y luego los pasos,
-/// cada uno con su imagen y lo que dura en sesentavos de segundo.
+/// An animated pointer of 32 × 32: squares of the given colors, and then the steps, each with its
+/// image and its duration in sixtieths of a second.
 pub fn make_animated(colors: &[u32], steps: &[[u32; 2]]) -> u64 {
     let chunk =
         |name: &[u8], data: &[u8]| [name, &(data.len() as u32).to_le_bytes(), data].concat();
@@ -467,7 +467,7 @@ pub fn make_animated(colors: &[u32], steps: &[[u32; 2]]) -> u64 {
     };
     let mut frames = b"fram".to_vec();
     for &color in colors {
-        // De un bit: la cabecera, los dos colores y las dos máscaras.
+        // One bit: the header, the two colors and the two masks.
         let mut image = words(&[40, 32, 64, 1 | 1 << 16, 0, 256, 0, 0, 2, 0, color, 0]);
         image.extend([0; 256]);
         let mut cursor = vec![0, 0, 2, 0, 1, 0, 32, 32, 0, 0, 7, 0, 9, 0];
@@ -488,13 +488,13 @@ pub fn make_animated(colors: &[u32], steps: &[[u32; 2]]) -> u64 {
     .concat();
     let path = r"C:\Pruebas\animado.ani";
     fs::write(path, chunk(b"RIFF", &body)).unwrap();
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let cursor = unsafe { LoadCursorFromFileW(wide(path).as_ptr()) };
     fs::remove_file(path).unwrap();
     cursor
 }
 
-/// Lo que se sabe de un puntero animado, y sus pasos.
+/// What is known about an animated pointer, and its steps.
 unsafe fn animated() {
     const RED: u32 = 0xFF_0000;
     const BLUE: u32 = 0xFF;
@@ -502,12 +502,12 @@ unsafe fn animated() {
     unsafe {
         let mut about = [0u64; 4];
         let ok = GetIconInfo(cursor, &mut about);
-        // Si es un icono, y el punto con el que señala.
+        // Whether it is an icon, and the point it points with.
         let numbers = [about[0] as u32, (about[0] >> 32) as u32, about[1] as u32];
         check("animado", (ok, numbers), (1, [0, 7, 9]));
         let context = CreateCompatibleDC(0);
         SelectObject(context, CreateBitmap(32, 32, 1, 32, null()));
-        // `GetPixel` da el rojo en el byte de abajo.
+        // `GetPixel` gives red in the low byte.
         let colors = [0, 1, 2].map(|step| {
             DrawIconEx(context, 0, 0, cursor, 32, 32, step, 0, 3);
             GetPixel(context, 5, 5)
@@ -519,7 +519,7 @@ unsafe fn animated() {
     }
 }
 
-/// Enlaces a carpetas, y las uniones de `mklink /J`.
+/// Links to folders, and the junctions of `mklink /J`.
 unsafe fn links() {
     use std::os::windows::fs::{FileTypeExt, MetadataExt, symlink_dir};
     const BASE: &str = r"C:\Pruebas\enlazadas";
@@ -532,7 +532,7 @@ unsafe fn links() {
     let made = symlink_dir(path("real"), path("entero")).map_err(|error| error.kind());
     check("enlace entero", made, Ok(()));
 
-    // Como lo hacen los programas: una carpeta vacía, y la orden.
+    // As programs do it: an empty folder, and the command.
     const SET: u32 = 0x9_00A4;
     const WRITE: u32 = 0x4000_0000;
     const ITSELF: u32 = 0x0220_0000;
@@ -593,7 +593,8 @@ unsafe fn links() {
         let found = fs::read_link(&link).unwrap().into_os_string();
         check("  a dónde", found.into_string().unwrap(), expected);
     }
-    // Lo creado por un enlace está en la carpeta de verdad, y borrarlo no la toca.
+    // What is created through a link is in the real folder, and deleting the link does not touch
+    // it.
     fs::write(path(r"union\dos.txt"), "dos").unwrap();
     check(
         "creado",
@@ -627,5 +628,5 @@ pub fn run() {
         again();
         folders();
     }
-    crate::finish();
+    crate::finish("sistema");
 }

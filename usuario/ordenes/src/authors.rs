@@ -1,11 +1,11 @@
-//! `autoria`: quién creó y quién cambió por última vez cada clave y cada valor del registro.
-//! No existe en Windows, que solo guarda la fecha del último cambio de las claves.
+//! `autoria`: who created and who last changed each key and each value of the registry. It does not
+//! exist in Windows, which only stores the date of the last change of the keys.
 
 use crate::folders::date;
 use crate::registry::{Answer, Authors, FILE_NOT_FOUND, Key, Mark, Path, READ, account};
 use crate::{Failure, Result, say};
 
-/// El «programa» de lo que ya viene puesto.
+/// The "program" of what comes already set.
 const FACTORY: &str = "mi-os";
 
 const USAGE: &str = r"Uso: autoria CLAVE [/s] [/v VALOR | /ve]
@@ -22,7 +22,8 @@ fn failed(what: &str, code: u32) -> Failure {
     }
 }
 
-/// Cuándo, con qué programa y quién. O una sola cosa, si no se sabe o si viene con mi-os.
+/// When, with which program and who. Or a single thing, if it is not known or if it comes with
+/// mi-os.
 pub fn describe(mark: &Mark) -> std::result::Result<[String; 3], &'static str> {
     if mark.time == 0 {
         return match &mark.program[..] {
@@ -41,7 +42,7 @@ pub fn describe(mark: &Mark) -> std::result::Result<[String; 3], &'static str> {
     Ok([date(mark.time), program.to_owned(), user])
 }
 
-/// Las dos líneas de una clave o de un valor.
+/// The two lines of a key or a value.
 fn show(authors: &Authors, indent: &str) {
     let marks = [
         ("creación:", &authors.created),
@@ -53,14 +54,14 @@ fn show(authors: &Authors, indent: &str) {
     }
 }
 
-/// Una clave con sus valores y, si se pide, con las de dentro.
+/// A key with its values and, if requested, with the ones inside it.
 fn show_key(key: &Key, path: &Path, deep: bool) -> Answer {
     say!("");
     say!("{path}");
     show(&key.authors(None)?, "  ");
     for value in key.values()? {
         let authors = match key.authors(Some(&value.name)) {
-            // Lo han borrado mientras tanto.
+            // It has been deleted in the meantime.
             Err(FILE_NOT_FOUND) => continue,
             other => other?,
         };

@@ -1,4 +1,4 @@
-//! Funciones que se ponen delante de la de una ventana, sin pisarse unas a otras.
+//! Functions that are put in front of a window's own, without stepping on each other.
 
 use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
 
-/// Recibe el mensaje, el número con el que se puso y el dato que la acompaña.
+/// Receives the message, the number it was set with and the data that goes with it.
 pub type Added = unsafe extern "system" fn(u64, u32, u64, u64, u64, u64) -> u64;
 
 #[derive(Clone, Copy)]
@@ -17,13 +17,13 @@ struct Entry {
 }
 
 struct Chain {
-    /// La función que tenía la ventana.
+    /// The function the window had.
     original: u64,
-    /// Si la ventana es de las que reciben los textos en `u16`.
+    /// Whether the window is one of those that receive texts in `u16`.
     is_wide: bool,
-    /// La última es la primera que recibe los mensajes.
+    /// The last one is the first to receive the messages.
     entries: Vec<Entry>,
-    /// Cuántas quedan por llamar, en cada mensaje que está a medias.
+    /// How many are left to call, in each message that is in progress.
     running: Vec<usize>,
 }
 
@@ -41,7 +41,7 @@ fn same(entry: &Entry, function: Added, id: u64) -> bool {
 
 fn set_procedure(window: u64, procedure: u64, is_wide: bool) -> u64 {
     let value = procedure as i64;
-    // SAFETY: la función es la de una ventana, y la forma es la que ya tenía.
+    // SAFETY: the function is that of a window, and the form is the one it already had.
     unsafe {
         let old = match is_wide {
             true => SetWindowLongPtrW(window, PROCEDURE, value),
@@ -60,7 +60,7 @@ pub unsafe extern "system" fn SetWindowSubclass(
     let Some(function) = function else {
         return FALSE;
     };
-    // SAFETY: solo consultan la ventana.
+    // SAFETY: they only query the window.
     let is_wide = unsafe {
         if IsWindow(window) == 0 {
             return FALSE;
@@ -138,8 +138,8 @@ pub unsafe extern "system" fn RemoveWindowSubclass(
     (removed.flatten().is_some()) as Bool
 }
 
-/// Devuelve su función a la ventana si ya no hace falta la de aquí. Si otro ha puesto la suya
-/// encima, se queda.
+/// Gives the window its function back if the one here is no longer needed. If someone else has put
+/// theirs on top, it stays.
 fn release(window: u64) {
     let idle = with(window, |chain| {
         let is_idle = chain.entries.is_empty() && chain.running.is_empty();
@@ -148,7 +148,7 @@ fn release(window: u64) {
     let Some((original, is_wide)) = idle.flatten() else {
         return;
     };
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let current = unsafe { GetWindowLongPtrW(window, PROCEDURE) } as u64;
     if current == receive as Procedure as usize as u64 {
         set_procedure(window, original, is_wide);
@@ -159,10 +159,10 @@ fn release(window: u64) {
 unsafe extern "system" fn receive(window: u64, message: u32, w: u64, l: u64) -> u64 {
     let begun = with(window, |chain| chain.running.push(chain.entries.len()));
     if begun.is_none() {
-        // SAFETY: son los datos que han llegado.
+        // SAFETY: it is the data that has arrived.
         return unsafe { DefWindowProcW(window, message, w, l) };
     }
-    // SAFETY: son los datos que han llegado.
+    // SAFETY: it is the data that has arrived.
     let result = unsafe { DefSubclassProc(window, message, w, l) };
     if message == wm::NC_DESTROY {
         CHAINS.lock().remove(&window);
@@ -173,7 +173,7 @@ unsafe extern "system" fn receive(window: u64, message: u32, w: u64, l: u64) -> 
     result
 }
 
-/// Pasa el mensaje a la siguiente función, y al final a la de la ventana.
+/// Passes the message to the next function, and at the end to that of the window.
 pub unsafe extern "system" fn DefSubclassProc(window: u64, message: u32, w: u64, l: u64) -> u64 {
     enum Next {
         Added(Entry),
@@ -186,12 +186,12 @@ pub unsafe extern "system" fn DefSubclassProc(window: u64, message: u32, w: u64,
         }
         _ => (Next::Original(chain.original, chain.is_wide), 0),
     });
-    // SAFETY: son los datos que han llegado, para una función de esa ventana.
+    // SAFETY: they are the data that arrived, for a function of that window.
     unsafe {
         match next {
             Some((Next::Added(entry), before)) => {
                 let result = (entry.function)(window, message, w, l, entry.id, entry.data);
-                // Por si pasa el mismo mensaje dos veces.
+                // In case it passes the same message twice.
                 with(window, |chain| {
                     let count = chain.entries.len();
                     if let Some(left) = chain.running.last_mut() {

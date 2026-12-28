@@ -1,5 +1,5 @@
-//! Canal cifrado con TLS 1.3. El protocolo y las comprobaciones son de `rustls`;
-//! aquí solo se mueven los datos entre ella y el socket.
+//! Channel encrypted with TLS 1.3. The protocol and the checks belong to `rustls`; here data is
+//! only moved between it and the socket.
 
 use crate::net::Socket;
 use crate::{Result, system};
@@ -13,13 +13,13 @@ use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
 use rustls::{ClientConfig, RootCertStore};
 
-/// Las claves salen siempre del generador de la CPU: si no lo tiene, no hay TLS.
+/// Keys always come from the CPU generator: if it has none, there is no TLS.
 #[unsafe(no_mangle)]
 unsafe extern "Rust" fn __getrandom_v03_custom(
     target: *mut u8,
     size: usize,
 ) -> core::result::Result<(), getrandom::Error> {
-    // SAFETY: `getrandom` pasa un bloque válido.
+    // SAFETY: `getrandom` passes a valid block.
     let target = unsafe {
         target.write_bytes(0, size);
         core::slice::from_raw_parts_mut(target, size)
@@ -60,11 +60,11 @@ pub fn config() -> Result<Arc<ClientConfig>> {
 pub struct Tls {
     socket: Socket,
     connection: UnbufferedClientConnection,
-    /// Recibido y aún cifrado.
+    /// Received and still encrypted.
     incoming: Vec<u8>,
 }
 
-/// Repite una escritura con más sitio si no cabía.
+/// Repeats a write with more room if it did not fit.
 fn encode<E>(
     buffer: &mut Vec<u8>,
     mut action: impl FnMut(&mut [u8]) -> core::result::Result<usize, E>,
@@ -90,7 +90,7 @@ where
 }
 
 impl Tls {
-    /// Conecta y envía la petición.
+    /// Connects and sends the request.
     pub fn open(config: Arc<ClientConfig>, host: &str, request: &[u8]) -> Result<Self> {
         let name = ServerName::try_from(host.to_string()).map_err(|_| "servidor no válido")?;
         let mut tls = Self {
@@ -107,19 +107,19 @@ impl Tls {
         Ok(tls)
     }
 
-    /// Añade a `target` lo que llegue. `false` cuando no va a llegar más.
+    /// Appends to `target` whatever arrives. `false` when nothing more is going to arrive.
     pub fn receive(&mut self, target: &mut Vec<u8>) -> Result<bool> {
         let before = target.len();
         while target.len() == before {
             if !self.advance(&mut None, target)? {
-                // Lo último puede llegar junto con la despedida.
+                // The last data may arrive together with the closing message.
                 return Ok(target.len() > before);
             }
         }
         Ok(true)
     }
 
-    /// Procesa lo que haya hasta tener que esperar al servidor, y espera una vez.
+    /// Processes whatever there is until it has to wait for the server, and waits once.
     fn advance(&mut self, request: &mut Option<&[u8]>, target: &mut Vec<u8>) -> Result<bool> {
         let mut outgoing = Vec::new();
         let mut used = 0;
@@ -187,8 +187,8 @@ impl Tls {
         self.incoming.resize(filled + 16 * 1024, 0);
         let received = self.socket.receive(&mut self.incoming[filled..])?;
         self.incoming.truncate(filled + received);
-        // Sin la despedida de TLS alguien podría haber cortado los datos. Quien
-        // llama lo sabe por el tamaño que anuncia la respuesta.
+        // Without the TLS closing message someone could have truncated the data. The caller knows
+        // from the size announced by the response.
         Ok(received > 0)
     }
 

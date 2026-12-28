@@ -11,7 +11,7 @@ pub const CP_UTF8: u32 = 65001;
 const ERROR_ON_INVALID_BYTES: u32 = 0x08;
 const ERROR_ON_INVALID_UNITS: u32 = 0x80;
 
-/// Texto UTF-16 terminado en nulo, sin incluirlo.
+/// Null-terminated UTF-16 text, not including the null.
 pub unsafe fn wide<'a>(text: *const u16) -> &'a [u16] {
     if text.is_null() {
         return &[];
@@ -23,11 +23,11 @@ pub fn units(string: &UnicodeString) -> &[u16] {
     if string.length == 0 {
         return &[];
     }
-    // SAFETY: es una cadena válida de `length` bytes.
+    // SAFETY: it is a valid string of `length` bytes.
     unsafe { slice::from_raw_parts(string.buffer, string.length as usize / 2) }
 }
 
-/// Pasa a UTF-16 el argumento de una función terminada en `A`, con su nulo.
+/// Converts to UTF-16 the argument of a function ending in `A`, with its null.
 pub unsafe fn to_wide(text: *const u8) -> Vec<u16> {
     if text.is_null() {
         return Vec::new();
@@ -37,7 +37,7 @@ pub unsafe fn to_wide(text: *const u8) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Puntero para una función terminada en `W`: el nulo sigue siendo nulo.
+/// Pointer for a function ending in `W`: null is still null.
 pub fn pointer(text: &[u16]) -> *const u16 {
     if text.is_empty() {
         core::ptr::null()
@@ -46,8 +46,8 @@ pub fn pointer(text: &[u16]) -> *const u16 {
     }
 }
 
-/// Copia un texto y su nulo si caben. Devuelve la longitud sin el nulo o, si no
-/// cabe, el tamaño que hace falta: el convenio de casi toda la API.
+/// Copies a text and its null if they fit. Returns the length without the null or, if it does not
+/// fit, the size needed: the convention of almost the whole API.
 pub unsafe fn copy_text<T: Copy + Default>(text: &[T], buffer: *mut T, size: u32) -> u32 {
     if text.len() >= size as usize {
         return text.len() as u32 + 1;
@@ -59,8 +59,8 @@ pub unsafe fn copy_text<T: Copy + Default>(text: &[T], buffer: *mut T, size: u32
     text.len() as u32
 }
 
-/// Llama a una función que copia texto en UTF-16 y devuelve el resultado en UTF-8.
-/// `None` si ha fallado.
+/// Calls a function that copies UTF-16 text and returns the result in UTF-8. `None` if it has
+/// failed.
 pub fn collect(get: impl Fn(u32, *mut u16) -> u32) -> Option<String> {
     let needed = get(0, core::ptr::null_mut());
     let mut text = alloc::vec![0; needed as usize];
@@ -96,8 +96,8 @@ pub extern "system" fn GetOEMCP() -> u32 {
     CP_UTF8
 }
 
-/// Como `String::from_utf8_lossy`, pero con el mismo número de caracteres de
-/// sustitución que da Windows cuando el texto está dañado.
+/// Like `String::from_utf8_lossy`, but with the same number of replacement characters that Windows
+/// gives when the text is damaged.
 fn decode_utf8(mut bytes: &[u8]) -> String {
     let mut text = String::new();
     loop {
@@ -112,8 +112,8 @@ fn decode_utf8(mut bytes: &[u8]) -> String {
         text.push_str(core::str::from_utf8(valid).unwrap_or_default());
         text.push(char::REPLACEMENT_CHARACTER);
         let mut skipped = error.error_len().unwrap_or(rest.len());
-        // Un segundo byte bien formado pero fuera de rango, como en los sustitutos
-        // codificados, cuenta junto con el primero.
+        // A second byte that is well formed but out of range, as in encoded surrogates, counts
+        // together with the first.
         if let [0xE0 | 0xED | 0xF0 | 0xF4, 0x80..=0xBF, ..] = rest {
             skipped = skipped.max(2);
         }
@@ -125,7 +125,7 @@ fn is_supported(code_page: u32) -> bool {
     matches!(code_page, CP_ACP | CP_OEM | CP_THREAD_ACP | CP_UTF8)
 }
 
-/// Longitud real de un argumento: -1 significa hasta el nulo, incluido.
+/// Actual length of an argument: -1 means up to the null, included.
 fn full_length(length: i32, terminated: impl FnOnce() -> i32) -> Option<usize> {
     match length {
         -1 => Some(terminated() as usize + 1),
@@ -134,7 +134,7 @@ fn full_length(length: i32, terminated: impl FnOnce() -> i32) -> Option<usize> {
     }
 }
 
-/// Entrega el resultado de una conversión, o solo su tamaño si no hay destino.
+/// Delivers the result of a conversion, or only its size if there is no destination.
 unsafe fn deliver<T: Copy>(converted: &[T], target: *mut T, size: i32) -> i32 {
     if size == 0 {
         return converted.len() as i32;
@@ -186,7 +186,7 @@ pub unsafe extern "system" fn WideCharToMultiByte(
     let (Some(length), true, false) = (real, is_supported(code_page), source.is_null()) else {
         return fail(error::INVALID_PARAMETER);
     };
-    // En UTF-8 todo tiene representación, y Windows no admite estos dos.
+    // In UTF-8 everything can be represented, and Windows does not accept these two.
     if code_page == CP_UTF8 && !(default.is_null() && used_default.is_null()) {
         return fail(error::INVALID_PARAMETER);
     }
@@ -201,7 +201,7 @@ pub unsafe extern "system" fn WideCharToMultiByte(
     unsafe { deliver(converted.as_bytes(), target, size) }
 }
 
-/// Copia el texto y su nulo. No se comprueba si cabe.
+/// Copies the text and its null. It is not checked whether it fits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn lstrcpyW(target: *mut u16, source: *const u16) -> *mut u16 {
     if target.is_null() || source.is_null() {
@@ -223,7 +223,7 @@ pub unsafe extern "system" fn lstrcatW(target: *mut u16, source: *const u16) -> 
     target
 }
 
-/// Copia lo que quepa en `size`, siempre con un nulo al final.
+/// Copies whatever fits in `size`, always with a null at the end.
 unsafe fn copy_start<T: Copy + Default + PartialEq>(
     target: *mut T,
     source: *const T,
@@ -232,8 +232,8 @@ unsafe fn copy_start<T: Copy + Default + PartialEq>(
     if target.is_null() || source.is_null() {
         return core::ptr::null_mut();
     }
-    // Se mira cada carácter antes de pasar al siguiente: la memoria del origen puede
-    // acabar justo donde acaba lo que se copia.
+    // Each character is checked before moving on to the next: the source memory may end right where
+    // what is copied ends.
     for index in 0..size.max(0) as usize {
         unsafe {
             let c = match index + 1 == size as usize {

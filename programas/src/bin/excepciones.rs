@@ -1,5 +1,5 @@
-//! Excepciones de C++. Aquí no hay compilador de C++, así que la función que las
-//! captura está en ensamblador, con las tablas que haría uno. Equivale a:
+//! C++ exceptions. There is no C++ compiler here, so the function that catches them is in assembly,
+//! with the tables that one would make. It is equivalent to:
 //!
 //! ```cpp
 //! try {
@@ -9,7 +9,7 @@
 //!         lanza(caso);
 //!     } catch (Valor v) {
 //!         try { en_catch(v); } catch (Valor &otro) { dentro(otro); }
-//!         despues(v); // puede repetir la excepción
+//!         despues(v); // may rethrow the exception
 //!     }
 //!     fin(3);
 //! } catch (...) {
@@ -37,19 +37,19 @@ unsafe extern "system" {
     static throw_info: [u32; 4];
 }
 
-/// Direcciones reales del manejador y de `throw`, de la biblioteca de C.
+/// Actual addresses of the handler and of `throw`, from the C library.
 #[unsafe(no_mangle)]
 static FRAME_HANDLER: AtomicU64 = AtomicU64::new(0);
 static THROW: AtomicU64 = AtomicU64::new(0);
 
 unsafe fn throw(value: *const i32, info: *const [u32; 4]) -> ! {
-    // SAFETY: se guarda antes de empezar.
+    // SAFETY: it is stored before starting.
     let function: extern "system" fn(*const i32, *const [u32; 4]) -> ! =
         unsafe { core::mem::transmute(THROW.load(Ordering::Relaxed)) };
     function(value, info)
 }
 
-/// Lo lanzado sigue en la pila de quien lo lanza, aunque ya no vaya a volver.
+/// What is thrown stays on the stack of whoever throws it, even though it will never return.
 unsafe fn throw_value(value: i32) -> ! {
     say!("  lanzo {value}");
     unsafe { throw(&value, &raw const throw_info) }
@@ -57,7 +57,7 @@ unsafe fn throw_value(value: i32) -> ! {
 
 #[unsafe(no_mangle)]
 extern "system" fn destroy_value(value: *const i32) {
-    // SAFETY: lo llama la biblioteca con lo que se lanzó.
+    // SAFETY: the library calls it with what was thrown.
     say!("  destruyo lo lanzado: {}", unsafe { *value });
 }
 
@@ -69,7 +69,7 @@ extern "system" fn finish(place: i32) {
 #[unsafe(no_mangle)]
 unsafe extern "system" fn start(case: i32) {
     if case == 5 {
-        // Una excepción que no es de C++.
+        // An exception that is not from C++.
         unsafe { RaiseException(0xE000_0001, 0, 0, ptr::null()) };
     }
     if case != 0 {
@@ -89,7 +89,7 @@ unsafe extern "system" fn in_catch(value: i32) {
 
 #[unsafe(no_mangle)]
 extern "system" fn in_inner_catch(value: *const i32) {
-    // SAFETY: es la referencia que da la biblioteca.
+    // SAFETY: it is the reference the library gives.
     say!("  capturo dentro {}", unsafe { *value });
 }
 
@@ -103,14 +103,14 @@ unsafe extern "system" fn after(value: i32) {
     }
 }
 
-// El marco de `try_all`, contado desde `rsp`: 0x20 una referencia, 0x28 el valor,
-// 0x38 lo que anota la biblioteca. Las demás funciones reciben ese marco en `rdx`.
+// The frame of `try_all`, counted from `rsp`: 0x20 a reference, 0x28 the value, 0x38 what the
+// library records. The other functions receive that frame in `rdx`.
 global_asm!(
     ".text",
     ".def frame_handler; .scl 2; .type 32; .endef",
     "frame_handler:",
     "jmp qword ptr [rip + FRAME_HANDLER]",
-    // El cuerpo.
+    // The body.
     ".globl try_all",
     ".def try_all; .scl 2; .type 32; .endef",
     ".seh_proc try_all",
@@ -224,7 +224,7 @@ global_asm!(
     ".long function_info@IMGREL",
     ".text",
     ".seh_endproc",
-    // Los avisos, que aquí solo dicen quiénes son.
+    // The `Aviso` objects, which here only say who they are.
     ".def destroy_a; .scl 3; .type 32; .endef",
     ".seh_proc destroy_a",
     "destroy_a:",
@@ -249,8 +249,8 @@ global_asm!(
     "add rsp, 0x28",
     "ret",
     ".seh_endproc",
-    // Las tablas. Estados: 0 el `try` de fuera, 1 con `a`, 2 el de dentro, 3 con
-    // `b`, 4 el primer `catch`, 5 su `try`, 6 el `catch` de este y 7 el de fuera.
+    // The tables. States: 0 the outer `try`, 1 with `a`, 2 the inner one, 3 with `b`, 4 the first
+    // `catch`, 5 its `try`, 6 the `catch` of that one and 7 the outer one.
     ".section .rdata,\"dr\"",
     ".balign 8",
     "function_info:",
@@ -286,7 +286,7 @@ global_asm!(
     ".long catch_1_rest@IMGREL, 4",
     ".long catch_2@IMGREL, 6",
     ".long catch_0@IMGREL, 7",
-    // Lo lanzado: un número con destructor, para ver cuándo se destruye.
+    // What is thrown: a number with a destructor, to see when it is destroyed.
     ".globl throw_info",
     "throw_info:",
     ".long 0, destroy_value@IMGREL, 0, kinds@IMGREL",
@@ -308,7 +308,7 @@ global_asm!(
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> u32 {
-    // SAFETY: las funciones existen en todas las versiones de la biblioteca.
+    // SAFETY: the functions exist in all versions of the library.
     unsafe {
         let library = LoadLibraryA(c"ucrtbase.dll".as_ptr().cast());
         let find = |name: &core::ffi::CStr| GetProcAddress(library, name.as_ptr().cast());

@@ -1,5 +1,5 @@
-//! Una conexión TCP (RFC 9293), la inicie quien la inicie. Con ventana escalada
-//! (RFC 7323), plazos de reenvío medidos (RFC 6298) y arranque lento.
+//! A TCP connection (RFC 9293), whoever initiates it. With window scaling (RFC 7323), measured
+//! retransmission timeouts (RFC 6298) and slow start.
 
 use super::packet::{Link, TCP, TIME_TO_LIVE, Way, checksum, pseudo_header, u16_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
@@ -14,10 +14,10 @@ const RST: u8 = 1 << 2;
 const PSH: u8 = 1 << 3;
 const ACK: u8 = 1 << 4;
 
-/// Lo que cabe en una trama Ethernet sin fragmentar. En IPv6, algo menos.
+/// What fits in an Ethernet frame without fragmenting. In IPv6, somewhat less.
 const SEGMENT: usize = 1460;
 const DEFAULT_SEGMENT: usize = 536;
-/// Lo que se guarda sin que el programa lo haya leído.
+/// What is kept without the program having read it.
 const RECEIVE_CAPACITY: usize = 256 * 1024;
 const RECEIVE_SHIFT: u8 = 3;
 pub const SEND_CAPACITY: usize = 64 * 1024;
@@ -26,14 +26,14 @@ const FIRST_TIMEOUT: u64 = TICKS_PER_SECOND;
 const SHORTEST_TIMEOUT: u64 = TICKS_PER_SECOND * 3 / 10;
 const LONGEST_TIMEOUT: u64 = TICKS_PER_SECOND * 16;
 const MAX_RETRIES: u32 = 7;
-/// Tiempo para despedirse de una conexión que el programa ya ha cerrado.
+/// Time to say goodbye to a connection that the program has already closed.
 const LINGER: u64 = TICKS_PER_SECOND * 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
-    /// La ha pedido este lado.
+    /// This side has requested it.
     Connecting,
-    /// La ha pedido el otro, y falta que confirme la respuesta.
+    /// The other side has requested it, and has yet to confirm the reply.
     Accepting,
     Open,
     Closed,
@@ -71,7 +71,7 @@ impl<'a> Segment<'a> {
         })
     }
 
-    /// Valor de una opción de la cabecera.
+    /// Value of a header option.
     fn option(&self, wanted: u8) -> Option<&'a [u8]> {
         let mut rest = self.options;
         loop {
@@ -90,12 +90,12 @@ impl<'a> Segment<'a> {
         }
     }
 
-    /// ¿Pide una conexión nueva?
+    /// Does it request a new connection?
     pub fn is_request(&self) -> bool {
         self.flags & (SYN | ACK | RST) == SYN
     }
 
-    /// Rechaza un segmento que no es de ninguna conexión.
+    /// Rejects a segment that does not belong to any connection.
     pub fn refuse(&self, link: &mut Link, local: IpAddr, peer: SocketAddr) {
         if self.flags & RST != 0 {
             return;
@@ -127,7 +127,7 @@ struct Header {
 }
 
 impl Header {
-    /// `options` debe ocupar un múltiplo de cuatro bytes.
+    /// `options` must take up a multiple of four bytes.
     fn send(&self, link: &mut Link, hops: u8, options: &[u8], data: &[u8]) {
         let mut header = Vec::with_capacity(20 + options.len());
         header.extend(self.from.port().to_be_bytes());
@@ -157,37 +157,37 @@ pub struct Tcp {
     peer: SocketAddr,
     state: State,
     error: Option<Status>,
-    /// Por cuántos equipos puede pasar cada paquete.
+    /// How many machines each packet can go through.
     pub hops: u8,
     /// Ha llegado a abrirse.
     connected: bool,
 
-    /// Primer byte enviado del que no hay acuse.
+    /// First byte sent that has not been acknowledged.
     unacknowledged: u32,
-    /// El siguiente que toca enviar. Retrocede al repetir.
+    /// The next one to send. It goes back on retransmission.
     next_out: u32,
-    /// Hasta dónde se ha llegado a enviar.
+    /// How far sending has got.
     highest: u32,
     /// Datos desde `unacknowledged`.
     outgoing: VecDeque<u8>,
     segment: usize,
-    /// Lo que cabe en un paquete hasta el otro lado.
+    /// What fits in a packet to the other side.
     largest: usize,
-    /// Lo que admite el otro lado, y lo que se cree que admite la red.
+    /// What the other side accepts, and what the network is believed to accept.
     window: usize,
     window_shift: u8,
     congestion: usize,
     threshold: usize,
-    /// No se enviará nada más; falta que lo sepa el otro lado o que lo confirme.
+    /// Nothing else will be sent; the other side has yet to know it or to confirm it.
     closing: bool,
     close_confirmed: bool,
 
-    /// El siguiente byte que se espera.
+    /// The next byte expected.
     next_in: u32,
     incoming: VecDeque<u8>,
-    /// Trozos que han llegado antes de tiempo.
+    /// Pieces that have arrived ahead of time.
     early: Vec<(u32, Vec<u8>)>,
-    /// El otro lado no enviará nada más.
+    /// The other side will not send anything else.
     finished: bool,
     acknowledge: bool,
     receive_shift: u8,
@@ -196,14 +196,14 @@ pub struct Tcp {
     timer: Option<u64>,
     timeout: u64,
     retries: u32,
-    /// Byte cuyo acuse se está cronometrando y cuándo se envió.
+    /// Byte whose acknowledgment is being timed and when it was sent.
     sample: Option<(u32, u64)>,
     round_trip: Option<(u64, u64)>,
-    /// El programa ya la ha cerrado: cuándo se abandona.
+    /// The program has already closed it: when it is abandoned.
     abandoned: Option<u64>,
 }
 
-/// `a - b` en la aritmética circular de los números de secuencia.
+/// `a - b` in the circular arithmetic of sequence numbers.
 fn distance(a: u32, b: u32) -> i32 {
     a.wrapping_sub(b) as i32
 }
@@ -218,7 +218,7 @@ impl Tcp {
         tcp
     }
 
-    /// Contesta a quien pide una conexión.
+    /// Answers whoever requests a connection.
     pub fn accept(
         link: &mut Link,
         local: SocketAddr,
@@ -283,7 +283,7 @@ impl Tcp {
         self.local
     }
 
-    /// Aún no se han puesto de acuerdo los dos lados.
+    /// The two sides have not agreed yet.
     fn is_starting(&self) -> bool {
         matches!(self.state, State::Connecting | State::Accepting)
     }
@@ -292,7 +292,7 @@ impl Tcp {
         self.peer
     }
 
-    /// Estado con los números de `MIB_TCP_STATE`, o `None` si ya no hay conexión.
+    /// State with the numbers of `MIB_TCP_STATE`, or `None` if there is no connection any more.
     pub fn state_number(&self) -> Option<u32> {
         Some(match self.state {
             State::Closed => return None,
@@ -309,7 +309,7 @@ impl Tcp {
         })
     }
 
-    /// Si ya se ha conectado, o por qué no puede.
+    /// Whether it has connected, or why it cannot.
     pub fn is_open(&self) -> Result<bool, Status> {
         match self.error {
             Some(error) => Err(error),
@@ -321,7 +321,7 @@ impl Tcp {
         !self.is_starting() && self.outgoing.len() < SEND_CAPACITY || self.error.is_some()
     }
 
-    /// Cuánto cabe ahora mismo.
+    /// How much fits right now.
     pub fn send_room(&self) -> usize {
         SEND_CAPACITY - self.outgoing.len()
     }
@@ -330,8 +330,7 @@ impl Tcp {
         !self.incoming.is_empty() || self.finished || self.error.is_some()
     }
 
-    /// Lo que ve quien espera por ella con `\Device\Afd`, y por qué no se ha podido
-    /// conectar.
+    /// What is seen by whoever waits on it with `\Device\Afd`, and why it could not connect.
     pub fn events(&self) -> (u32, Status) {
         let mut events = 0;
         if !self.incoming.is_empty() {
@@ -354,7 +353,7 @@ impl Tcp {
         (events, Status::SUCCESS)
     }
 
-    /// Acepta lo que quepa y devuelve cuánto ha sido.
+    /// Accepts whatever fits and returns how much it was.
     pub fn write(&mut self, link: &mut Link, data: &[u8]) -> Result<usize, Status> {
         if let Some(error) = self.error {
             return Err(error);
@@ -368,7 +367,7 @@ impl Tcp {
         Ok(count)
     }
 
-    /// Lee lo que haya. `None` si hay que esperar; cero bytes, el final.
+    /// Reads whatever there is. `None` if it has to wait; zero bytes, the end.
     pub fn read(
         &mut self,
         link: &mut Link,
@@ -388,7 +387,7 @@ impl Tcp {
         }
         if !peek {
             self.incoming.drain(..count);
-            // Si el otro lado se había quedado sin sitio, se le avisa de que hay.
+            // If the other side had run out of room, it is told that there is some.
             let room = self.room();
             if self.announced < RECEIVE_CAPACITY / 2 && room >= self.announced + 2 * SEGMENT {
                 self.acknowledge = true;
@@ -398,7 +397,7 @@ impl Tcp {
         Ok(Some(count))
     }
 
-    /// No enviará nada más.
+    /// It will not send anything else.
     pub fn finish(&mut self, link: &mut Link) {
         self.closing = true;
         if self.state == State::Open {
@@ -406,7 +405,7 @@ impl Tcp {
         }
     }
 
-    /// El programa la suelta: se termina de enviar lo pendiente y se despide.
+    /// The program lets go of it: what is pending is sent and it says goodbye.
     pub fn abandon(&mut self, link: &mut Link) {
         if self.is_starting() || !self.incoming.is_empty() {
             self.reset(link);
@@ -416,8 +415,7 @@ impl Tcp {
         }
     }
 
-    /// Ya no hace falta recordarla.
-    /// Cuántos bytes hay por leer.
+    /// It no longer needs to be remembered. How many bytes there are to read.
     pub fn available(&self) -> usize {
         self.incoming.len()
     }
@@ -430,7 +428,7 @@ impl Tcp {
         self.state == State::Closed || agreed || ticks() >= until
     }
 
-    /// La corta sin despedirse.
+    /// Cuts it without saying goodbye.
     pub fn reset(&mut self, link: &mut Link) {
         if matches!(self.state, State::Open | State::Accepting) {
             self.send(link, RST | ACK, self.next_out, &[]);
@@ -452,9 +450,9 @@ impl Tcp {
 
     fn send_syn(&mut self, link: &mut Link) {
         let segment = (self.largest as u16).to_be_bytes();
-        // Tamaño máximo, relleno y escala de la ventana.
+        // Maximum size, padding and window scale.
         let options = [2, 4, segment[0], segment[1], 1, 3, 3, RECEIVE_SHIFT];
-        // Al contestar, la escala solo se dice si el otro la ha dicho.
+        // When answering, the scale is only given if the other side has given it.
         let (flags, options) = match self.state {
             State::Accepting if self.receive_shift == 0 => (SYN | ACK, &options[..4]),
             State::Accepting => (SYN | ACK, &options[..]),
@@ -487,8 +485,8 @@ impl Tcp {
         header.send(link, self.hops, &[], data);
     }
 
-    /// Envía lo que permitan las ventanas y, si hace falta, un acuse. Con `force`
-    /// envía al menos un byte, para saber si se ha abierto una ventana cerrada.
+    /// Sends what the windows allow and, if needed, an acknowledgment. With `force` it sends at
+    /// least one byte, to find out whether a closed window has opened.
     pub fn flush(&mut self, link: &mut Link, force: bool) {
         if self.state != State::Open {
             return;
@@ -503,7 +501,7 @@ impl Tcp {
                 .segment
                 .min(self.outgoing.len().saturating_sub(sent))
                 .min(allowed.saturating_sub(sent));
-            // La despedida ocupa un número más, justo detrás de los datos.
+            // The goodbye takes up one more number, right after the data.
             let last = sent + size == self.outgoing.len();
             let farewell = self.closing && last;
             if size == 0 && !farewell {
@@ -521,7 +519,8 @@ impl Tcp {
             self.next_out = sequence.wrapping_add((size + farewell as usize) as u32);
             if distance(self.next_out, self.highest) > 0 {
                 self.highest = self.next_out;
-                // Lo repetido no se cronometra: no se sabría a cuál contestan.
+                // Retransmissions are not timed: there would be no knowing which one is being
+                // answered.
                 self.sample.get_or_insert((self.next_out, ticks()));
             }
             self.send(link, flags, sequence, &data);
@@ -538,7 +537,7 @@ impl Tcp {
         }
     }
 
-    /// Por el camino cabe menos de lo que se creía: se repite en trozos más pequeños.
+    /// Less fits along the way than was believed: it is repeated in smaller pieces.
     pub fn shrink(&mut self, link: &mut Link) {
         self.largest = link.segment(self.peer.ip()).min(self.largest);
         if self.segment > self.largest {
@@ -549,7 +548,7 @@ impl Tcp {
         }
     }
 
-    /// Repite lo que lleve demasiado tiempo sin acuse.
+    /// Repeats what has gone too long without an acknowledgment.
     pub fn tick(&mut self, link: &mut Link) {
         if self.timer.is_none_or(|timer| ticks() < timer) {
             return;
@@ -576,7 +575,7 @@ impl Tcp {
         }
         if self.state == State::Accepting && segment.flags & RST == 0 {
             if segment.flags & SYN != 0 {
-                // No le ha llegado la respuesta.
+                // The reply has not reached it.
                 return self.send_syn(link);
             }
             if segment.flags & ACK == 0 || segment.acknowledged != self.next_out {
@@ -586,14 +585,14 @@ impl Tcp {
             self.open(segment);
         }
         if segment.flags & RST != 0 {
-            // Solo vale en su sitio exacto: así no puede provocarlo cualquiera.
+            // It is only valid at its exact place: that way not just anyone can cause it.
             if segment.sequence == self.next_in {
                 self.fail(Status::CONNECTION_RESET);
             }
             return;
         }
         if segment.flags & SYN != 0 || segment.flags & ACK == 0 {
-            // Repetido o ajeno a la conexión: basta con decir por dónde va.
+            // Repeated or foreign to the connection: it is enough to say how far it has got.
             self.acknowledge = true;
             return self.flush(link, false);
         }
@@ -602,7 +601,7 @@ impl Tcp {
         self.flush(link, false);
     }
 
-    /// Respuesta a la petición de conexión.
+    /// Reply to the connection request.
     fn receive_answer(&mut self, link: &mut Link, segment: &Segment) {
         let valid = segment.flags & ACK != 0 && segment.acknowledged == self.next_out;
         if !valid {
@@ -615,14 +614,14 @@ impl Tcp {
             return;
         }
         self.read_options(segment);
-        // En este segmento la ventana aún va sin escalar.
+        // In this segment the window is still unscaled.
         self.window = segment.window as usize;
         self.open(segment);
         self.acknowledge = true;
         self.flush(link, false);
     }
 
-    /// Lo que el otro lado dice de sí mismo al empezar.
+    /// What the other side says about itself at the start.
     fn read_options(&mut self, segment: &Segment) {
         self.next_in = segment.sequence.wrapping_add(1);
         if let Some(&[high, low]) = segment.option(2) {
@@ -635,7 +634,7 @@ impl Tcp {
         }
     }
 
-    /// Los dos lados están de acuerdo.
+    /// Both sides agree.
     fn open(&mut self, segment: &Segment) {
         self.state = State::Open;
         self.connected = true;
@@ -657,7 +656,7 @@ impl Tcp {
         }
         let data = (advance as usize).min(self.outgoing.len());
         self.outgoing.drain(..data);
-        // Si sobra uno, es el de la despedida.
+        // If there is one too many, it is that of the goodbye.
         self.close_confirmed |= advance as usize > data;
         self.unacknowledged = segment.acknowledged;
         if distance(self.unacknowledged, self.next_out) > 0 {
@@ -673,7 +672,7 @@ impl Tcp {
         self.timer = (self.next_out != self.unacknowledged).then(|| ticks() + self.timeout);
     }
 
-    /// Ajusta el plazo de reenvío a lo que tarda en llegar un acuse.
+    /// Adjusts the retransmission timeout to how long an acknowledgment takes to arrive.
     fn measure(&mut self, acknowledged: u32) {
         let Some((sequence, start)) = self.sample else {
             return;
@@ -719,7 +718,7 @@ impl Tcp {
             return;
         }
         self.append(segment.sequence, segment.data);
-        // Los que habían llegado antes de tiempo y ahora encajan.
+        // Those that had arrived ahead of time and now fit in.
         while let Some(index) = self
             .early
             .iter()
@@ -734,7 +733,7 @@ impl Tcp {
         }
     }
 
-    /// Añade unos datos que empiezan en `next_in` o antes, si queda sitio.
+    /// Adds some data that starts at `next_in` or before, if there is room left.
     fn append(&mut self, sequence: u32, data: &[u8]) {
         let repeated = distance(self.next_in, sequence) as usize;
         let new = data.get(repeated..).unwrap_or_default();

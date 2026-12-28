@@ -1,5 +1,5 @@
-//! Lo que solo tiene el explorador de Windows. Los avisos de cambios y algunas cosas más
-//! todavía no se saben hacer: fallan, y quien las pide sigue sin ellas.
+//! What only the Windows explorer has. Change notifications and a few other things cannot be done
+//! yet: they fail, and whoever asks for them goes on without them.
 
 use crate::class::{give, keep};
 use crate::lazy::lazy;
@@ -22,8 +22,8 @@ lazy! { c"comdlg32.dll":
     fn ChooseProgram(owner: u64, file: *const u16, how: u32) -> i32;
 }
 
-/// Pregunta con qué programa se abre un archivo y espera a que se elija. Lo que se pide son
-/// los números de `IOpenWithLauncher`, y 0x100 para no ofrecer usarlo siempre.
+/// Asks which program to open a file with and waits for it to be chosen. The options are the
+/// numbers of `IOpenWithLauncher`, and 0x100 to not offer to use it always.
 pub unsafe fn choose_program(owner: u64, file: *const u16, how: u32) -> i32 {
     unsafe { ChooseProgram(owner, file, how) }
 }
@@ -36,7 +36,7 @@ pub struct OpenAs {
     flags: u32,
 }
 
-/// El cuadro de elegir con qué programa se abre algo.
+/// The dialog for choosing which program to open something with.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHOpenWithDialog(owner: u64, what: *const OpenAs) -> i32 {
     const OFFER_ALWAYS: u32 = 1;
@@ -54,8 +54,8 @@ pub unsafe extern "system" fn SHOpenWithDialog(owner: u64, what: *const OpenAs) 
     unsafe { choose_program(owner, what.file, how) }
 }
 
-/// `IOpenWithLauncher`, sin documentar: lo mismo que `SHOpenWithDialog`, pero ofreciendo
-/// siempre usar el programa a partir de ahora. Lo piden los exploradores.
+/// `IOpenWithLauncher`, undocumented: the same as `SHOpenWithDialog`, but always offering to use
+/// the program from now on. Explorers ask for it.
 static LAUNCHER_TABLE: Table<4> = Table([
     launcher_ask as *const (),
     keep as *const (),
@@ -95,14 +95,14 @@ comun::numbered! {
     SHCreateStdEnumFmtEtc: SHCreateStdEnumFmtEtc = 74;
 }
 
-/// Ninguna restricción puesta por un administrador.
+/// No restriction set by an administrator.
 extern "system" fn SHRestricted(_which: u32) -> u32 {
     0
 }
 
 // --- Iconos ---
 
-/// Un icono de un archivo en dos tamaños, que van juntos en `sizes`.
+/// An icon of a file in two sizes, which go together in `sizes`.
 pub unsafe extern "system" fn SHDefExtractIconW(
     path: *const u16,
     index: i32,
@@ -120,7 +120,7 @@ pub unsafe extern "system" fn SHDefExtractIconW(
             continue;
         }
         let side = if side == 0 { 32 } else { side as i32 };
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             *target = 0;
             let count =
@@ -155,7 +155,7 @@ unsafe extern "system" fn SHCreateStdEnumFmtEtc(
     unsafe { CreateFormatEnumerator(count, formats, target) }
 }
 
-/// Sin decir quién arrastra, se suelta al soltar el botón.
+/// Without saying who drags, it drops when the button is released.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHDoDragDrop(
     _window: u64,
@@ -171,10 +171,10 @@ pub unsafe extern "system" fn SHDoDragDrop(
     unsafe { DoDragDrop(data, source, allowed, effect) }
 }
 
-// --- La cuenta de un hilo ---
+// --- The count of a thread ---
 
-/// Un objeto cuya cuenta de referencias es un número del programa: así sabe cuándo ya no
-/// queda nadie usando el hilo y puede acabarlo.
+/// An object whose reference count is a number of the program: that way it knows when nobody is
+/// using the thread any more and it can end it.
 #[repr(C)]
 struct ThreadCount {
     table: *const [*const (); 3],
@@ -184,7 +184,7 @@ struct ThreadCount {
 
 struct CountTable([*const (); 3]);
 
-// SAFETY: son direcciones de funciones, que no cambian.
+// SAFETY: they are addresses of functions, which do not change.
 unsafe impl Sync for CountTable {}
 
 static COUNT_TABLE: CountTable = CountTable([
@@ -199,7 +199,7 @@ unsafe extern "system" {
 }
 
 unsafe extern "system" fn count_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         if guid(id) != UNKNOWN {
@@ -212,19 +212,19 @@ unsafe extern "system" fn count_query(this: u64, id: *const u8, target: *mut u64
 }
 
 unsafe extern "system" fn count_add(this: u64) -> u32 {
-    // SAFETY: es uno de estos, y el número vive mientras alguien lo tenga.
+    // SAFETY: it is one of these, and the number lives as long as someone has it.
     unsafe { (*(*(this as *const ThreadCount)).count).fetch_add(1, AcqRel) + 1 }
 }
 
 unsafe extern "system" fn count_release(this: u64) -> u32 {
     const NOTHING: u32 = 0;
-    // SAFETY: igual que arriba; al llegar a cero ya no lo tiene nadie más.
+    // SAFETY: as above; on reaching zero nobody else has it any more.
     unsafe {
         let ThreadCount { count, thread, .. } = *(this as *const ThreadCount);
         let left = (*count).fetch_sub(1, AcqRel) - 1;
         if left == 0 {
             drop(Box::from_raw(this as *mut ThreadCount));
-            // Despierta al hilo, por si está esperando mensajes, para que lo mire.
+            // Wakes the thread up, in case it is waiting for messages, so that it checks it.
             PostThreadMessageW(thread, NOTHING, 0, 0);
         }
         left
@@ -236,7 +236,7 @@ pub unsafe extern "system" fn SHCreateThreadRef(count: *mut u32, target: *mut u6
     if count.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *count = 1;
         *target = Box::into_raw(Box::new(ThreadCount {
@@ -248,12 +248,12 @@ pub unsafe extern "system" fn SHCreateThreadRef(count: *mut u32, target: *mut u6
     S_OK
 }
 
-/// El que ha puesto cada hilo. La referencia es del programa, no de aquí.
+/// The one each thread has set. The reference is the program's, not ours.
 static THREADS: Lock<Vec<(u32, u64)>> = Lock::new(Vec::new());
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SHSetThreadRef(object: u64) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let this = unsafe { GetCurrentThreadId() };
     let mut threads = THREADS.lock();
     threads.retain(|&(thread, _)| thread != this);
@@ -268,7 +268,7 @@ pub unsafe extern "system" fn SHGetThreadRef(target: *mut u64) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama, y el objeto vive mientras esté puesto.
+    // SAFETY: the caller guarantees it, and the object lives as long as it is set.
     unsafe {
         *target = 0;
         let this = GetCurrentThreadId();

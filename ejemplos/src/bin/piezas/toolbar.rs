@@ -1,4 +1,4 @@
-//! La barra de herramientas que elige el usuario.
+//! The toolbar the user customizes.
 
 use crate::*;
 
@@ -27,7 +27,7 @@ struct Button {
     text: i64,
 }
 
-/// Todos los que se pueden poner: dibujo de los corrientes, orden y nombre.
+/// All those that can be added: standard image, command and name.
 const KNOWN: [(i32, i32, &str); 6] = [
     (0, 100, "Cortar"),
     (1, 101, "Copiar"),
@@ -56,9 +56,9 @@ pub fn told(code: i32, l: u64) -> u64 {
     const START: i32 = -703;
     const END: i32 = -704;
     match code {
-        // Se puede todo.
+        // Everything is allowed.
         CAN_INSERT | CAN_DELETE => 1,
-        // SAFETY: es una `NMTOOLBARW`.
+        // SAFETY: it is an `NMTOOLBARW`.
         GET_BUTTON => unsafe {
             let at = field::<i32>(l, 24) as usize;
             if at >= KNOWN.len() {
@@ -69,7 +69,7 @@ pub fn told(code: i32, l: u64) -> u64 {
             1
         },
         CHANGED if READY.get() => {
-            // SAFETY: la ventana es la que avisa.
+            // SAFETY: the window is the one that notifies.
             println!("barra: {:?}", commands(Control(unsafe { field(l, 0) })));
             0
         }
@@ -85,7 +85,7 @@ pub fn told(code: i32, l: u64) -> u64 {
     }
 }
 
-/// Las órdenes de los botones. Un separador es un cero.
+/// The commands of the buttons. A separator is a zero.
 fn commands(bar: Control) -> Vec<i32> {
     (0..bar.send(COUNT, 0, 0) as u64)
         .map(|at| {
@@ -122,7 +122,7 @@ pub fn build(window: Handle) {
     let mut buttons = [button(0), button(1), gap, button(4)];
     bar.with(ADD, buttons.len() as u64, &mut buttons);
     check("los que pone", commands(bar), vec![100, 101, 0, 104]);
-    // Guardarlos, quitarlos y recuperarlos.
+    // Saving them, removing them and restoring them.
     let (path, name) = (wide(r"Software\Pruebas\Piezas"), wide("Barra"));
     let mut place = [USER, path.as_ptr() as u64, name.as_ptr() as u64];
     check("guardar", bar.with(SAVE, 1, &mut place), 1);
@@ -135,7 +135,7 @@ pub fn build(window: Handle) {
     place[2] = missing.as_ptr() as u64;
     check("lo que no hay", bar.with(SAVE, 0, &mut place), 0);
     bar.send(AUTO_SIZE, 0, 0);
-    // Con Mayús se arrastran: a otro sitio, y fuera para quitarlos.
+    // With Shift they are dragged: to another place, and outside to remove them.
     let area = |at: u64| {
         let mut area = Rect::default();
         bar.with(AREA, at, &mut area);
@@ -149,7 +149,7 @@ pub fn build(window: Handle) {
         let pair = |x: i32, y: i32| (y as u16 as u64) << 16 | x as u16 as u64;
         let mut keys = [0u8; 256];
         keys[SHIFT] = 0x80;
-        // SAFETY: los punteros son válidos durante cada llamada.
+        // SAFETY: the pointers are valid during each call.
         unsafe {
             SetKeyboardState(&keys);
             PostMessageW(bar.0, LEFT_UP, 0, pair(x, y));

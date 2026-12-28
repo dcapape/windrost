@@ -1,4 +1,4 @@
-//! Los documentos compuestos (`IStorage`) de `ole32`, en un archivo y en la memoria.
+//! The compound documents (`IStorage`) of `ole32`, in a file and in memory.
 
 use crate::{Hex, hex, method, read, release, wide};
 use std::mem::transmute;
@@ -63,7 +63,7 @@ const CHANGE: u32 = 0x12;
 const CREATE: u32 = 0x1000;
 const TRANSACTED: u32 = 0x1_0000;
 
-/// Hace o abre algo de una carpeta. El sitio en la tabla dice qué.
+/// Creates or opens something in a folder. The place in the table says what.
 #[derive(Clone, Copy)]
 enum How {
     CreateStream = 3,
@@ -131,7 +131,7 @@ unsafe fn seek(stream: u64, distance: i64, from: u32) -> (Hex, u64) {
     }
 }
 
-/// Lo que hay en una carpeta, con lo de dentro.
+/// What there is in a folder, with what is inside.
 unsafe fn list(storage: u64, depth: usize) {
     unsafe {
         let mut entries = 0;
@@ -166,7 +166,7 @@ unsafe fn list(storage: u64, depth: usize) {
     }
 }
 
-/// Los métodos que solo llevan un nombre, o ninguno.
+/// The methods that take only a name, or none.
 unsafe fn act(storage: u64, slot: usize, name: *const u16) -> Hex {
     unsafe {
         let act: extern "system" fn(u64, *const u16) -> i32 = transmute(method(storage, slot));
@@ -269,7 +269,7 @@ unsafe fn in_file(path: &[u16]) {
     }
 }
 
-/// Lo que no se confirma, se pierde.
+/// What is not committed is lost.
 unsafe fn transacted(path: &[u16]) {
     unsafe {
         let mut root = 0;

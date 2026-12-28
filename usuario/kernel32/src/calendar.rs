@@ -1,5 +1,5 @@
-//! Fechas contadas en un calendario (`CALDATETIME`), y lo que se sabe de cada uno. Solo está el
-//! gregoriano, que es también lo que se contesta de sus variantes en otros idiomas.
+//! Dates counted in a calendar (`CALDATETIME`), and what is known of each one. Only the Gregorian
+//! one exists, which is also the answer for its variants in other languages.
 
 use crate::regions::calendar_text;
 use crate::time::SystemTime;
@@ -78,7 +78,7 @@ pub unsafe extern "system" fn ConvertCalDateTimeToSystemTime(
     source: *const Date,
     target: *mut SystemTime,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(units) = source.as_ref().and_then(Date::units) else {
             return fail(error::INVALID_PARAMETER);
@@ -94,7 +94,7 @@ pub unsafe extern "system" fn ConvertSystemTimeToCalDateTime(
     calendar: u32,
     target: *mut Date,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match source.as_ref().and_then(|time| time.to_units()) {
             Some(units) if calendar == GREGORIAN => target.write(Date::of(units)),
@@ -104,10 +104,10 @@ pub unsafe extern "system" fn ConvertSystemTimeToCalDateTime(
     TRUE
 }
 
-/// Pone el día de la semana que toca.
+/// Sets the corresponding day of the week.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UpdateCalendarDayOfWeek(date: *mut Date) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(units) = date.as_ref().and_then(Date::units) else {
             return fail(error::INVALID_PARAMETER);
@@ -117,10 +117,10 @@ pub unsafe extern "system" fn UpdateCalendarDayOfWeek(date: *mut Date) -> Bool {
     TRUE
 }
 
-/// Suma o resta. Si el mes en que cae no tiene ese día, se queda en el último.
+/// Adds or subtracts. If the resulting month does not have that day, it stays on the last one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AdjustCalendarDate(date: *mut Date, unit: u32, amount: i32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some((now, units)) = date.as_ref().and_then(|date| Some((*date, date.units()?))) else {
             return fail(error::INVALID_PARAMETER);
@@ -142,7 +142,7 @@ pub unsafe extern "system" fn AdjustCalendarDate(date: *mut Date, unit: u32, amo
             };
             moved.units()
         };
-        // `CALDATETIME_DATEUNIT`: era, año, mes, semana, día, hora, minuto, segundo y tic.
+        // `CALDATETIME_DATEUNIT`: era, year, month, week, day, hour, minute, second and tick.
         let moved = match unit {
             0 if amount == 0 => Some(units),
             1 => months(amount * 12),
@@ -192,7 +192,7 @@ pub unsafe extern "system" fn GetCalendarSupportedDateRange(
         second: 59,
         tick: 9_999_999,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         first.write(Date::of(0));
         last.write(end);
@@ -200,7 +200,7 @@ pub unsafe extern "system" fn GetCalendarSupportedDateRange(
     TRUE
 }
 
-/// Escribe la fecha como diga el formato, igual que `GetDateFormatEx`.
+/// Writes the date as the format says, like `GetDateFormatEx`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCalendarDateFormatEx(
     _locale: *const u16,
@@ -210,7 +210,7 @@ pub unsafe extern "system" fn GetCalendarDateFormatEx(
     target: *mut u16,
     size: i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(units) = date.as_ref().and_then(Date::units) else {
             return fail(error::INVALID_PARAMETER);
@@ -220,9 +220,9 @@ pub unsafe extern "system" fn GetCalendarDateFormatEx(
     }
 }
 
-// --- Listas de formatos ---
+// --- Lists of formats ---
 
-/// Con qué fechas se escriben, según lo que se pida (`DATE_SHORTDATE`…).
+/// Which formats dates are written with, depending on what is requested (`DATE_SHORTDATE`…).
 fn date_formats(flags: u32) -> Option<&'static [&'static str]> {
     Some(match flags {
         0 | 1 => &["M/d/yyyy", "M/d/yy", "MM/dd/yy", "MM/dd/yyyy", "yyyy-MM-dd"],
@@ -240,7 +240,7 @@ fn time_formats(flags: u32) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Los da uno a uno, hasta que el programa no quiera más.
+/// Gives them one by one, until the program wants no more.
 fn offer<T: From<u8>>(
     texts: Option<&[&str]>,
     units: impl Fn(&str) -> Vec<T>,
@@ -338,7 +338,7 @@ pub unsafe extern "system" fn GetCalendarInfoA(
     value: *mut u32,
 ) -> i32 {
     const AS_NUMBER: u32 = 0x2000_0000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if kind & AS_NUMBER != 0 {
             let null = ptr::null_mut();

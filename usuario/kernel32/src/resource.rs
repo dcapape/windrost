@@ -1,19 +1,19 @@
-//! Recursos: datos que los programas llevan dentro (iconos, menús, textos...).
+//! Resources: data that programs carry inside (icons, menus, texts...).
 
 use crate::module::GetModuleHandleW;
 use crate::text::wide;
 use crate::{Bool, FALSE, error, fail};
 use alloc::vec::Vec;
 
-/// Lee del módulo, que está entero en memoria.
+/// Reads from the module, which is entirely in memory.
 unsafe fn read<T: Copy>(at: u64) -> T {
     unsafe { (at as *const T).read_unaligned() }
 }
 
-/// Inicio y tamaño del directorio de recursos.
+/// Start and size of the resource directory.
 unsafe fn directory(module: u64) -> Option<u64> {
     const NEW_HEADER: u64 = 0x3C;
-    /// Entrada del directorio de recursos en la cabecera de un PE de 64 bits.
+    /// Entry of the resource directory in the header of a 64-bit PE.
     const RESOURCES: u64 = 24 + 112 + 2 * 8;
     unsafe {
         let header = module + read::<u32>(module + NEW_HEADER) as u64;
@@ -24,13 +24,13 @@ unsafe fn directory(module: u64) -> Option<u64> {
     }
 }
 
-/// Busca un nombre o un número en un nivel del árbol. Cero vale por el primero.
+/// Looks up a name or a number in one level of the tree. Zero stands for the first one.
 unsafe fn entry(root: u64, level: u64, name: u64) -> Option<u32> {
     const HEADER: u64 = 16;
     const IS_NAME: u32 = 0x8000_0000;
     unsafe {
         let count = read::<u16>(level + 12) as u64 + read::<u16>(level + 14) as u64;
-        // «#12» es otra forma de decir el número 12.
+        // "#12" is another way of saying the number 12.
         let mut text: &[u16] = &[];
         let mut number = name;
         if name >> 16 != 0 {
@@ -73,11 +73,11 @@ unsafe fn entry(root: u64, level: u64, name: u64) -> Option<u32> {
     None
 }
 
-/// Los nombres o los números de un nivel del árbol.
+/// The names or numbers of one level of the tree.
 unsafe fn each(root: u64, level: u64) -> Vec<(Label, u32)> {
     const HEADER: u64 = 16;
     const IS_NAME: u32 = 0x8000_0000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let count = read::<u16>(level + 12) as u64 + read::<u16>(level + 14) as u64;
         let entry = |index| {
@@ -95,14 +95,14 @@ unsafe fn each(root: u64, level: u64) -> Vec<(Label, u32)> {
     }
 }
 
-/// Cómo se llama un recurso o un tipo. El nombre lleva su nulo.
+/// What a resource or a type is called. The name includes its null.
 enum Label {
     Number(u16),
     Name(Vec<u16>),
 }
 
 impl Label {
-    /// Como se le da a una función: el número o la dirección del texto.
+    /// As it is given to a function: the number or the address of the text.
     fn wide(&self) -> u64 {
         match self {
             Self::Number(number) => *number as u64,
@@ -111,7 +111,7 @@ impl Label {
     }
 }
 
-/// Un argumento de una función acabada en `A`, que si es un texto hay que convertir.
+/// An argument of a function ending in `A`, which has to be converted if it is a text.
 unsafe fn widened(name: u64) -> Label {
     match name >> 16 {
         0 => Label::Number(name as u16),
@@ -119,7 +119,7 @@ unsafe fn widened(name: u64) -> Label {
     }
 }
 
-/// Un nombre para una función acabada en `A`. El texto hay que conservarlo mientras se use.
+/// A name for a function ending in `A`. The text has to be kept while it is in use.
 fn narrowed(label: &Label) -> (Vec<u8>, u64) {
     match label {
         Label::Number(number) => (Vec::new(), *number as u64),
@@ -136,7 +136,7 @@ const RESOURCE_TYPE_NOT_FOUND: u32 = 1813;
 const RESOURCE_NAME_NOT_FOUND: u32 = 1814;
 const IS_DIRECTORY: u32 = 0x8000_0000;
 
-/// Baja por el árbol: el tipo y, si se da, el nombre. Da lo que cuelga de ahí.
+/// Goes down the tree: the type and, if given, the name. Returns what hangs from there.
 unsafe fn children(module: u64, path: &[u64]) -> Result<Vec<(Label, u32)>, u32> {
     const MISSING: [u32; 2] = [RESOURCE_TYPE_NOT_FOUND, RESOURCE_NAME_NOT_FOUND];
     unsafe {
@@ -154,11 +154,11 @@ unsafe fn children(module: u64, path: &[u64]) -> Result<Vec<(Label, u32)>, u32> 
     }
 }
 
-/// Llama a la función con cada uno, hasta que diga que basta.
+/// Calls the function with each one, until it says to stop.
 unsafe fn enumerate(module: u64, path: &[u64], mut callback: impl FnMut(&Label) -> Bool) -> Bool {
     match unsafe { children(module, path) } {
         Ok(found) => {
-            // Lo que se contesta si es el programa el que no quiere más.
+            // What is answered if it is the program that wants no more.
             let go_on = found.iter().all(|(label, _)| callback(label) != FALSE);
             go_on as Bool
         }
@@ -199,7 +199,7 @@ pub unsafe extern "system" fn EnumResourceNamesW(
     unsafe { enumerate(module, &[kind], call) }
 }
 
-/// Los idiomas y las opciones solo eligen dónde buscar, y aquí solo hay un sitio.
+/// The languages and options only choose where to look, and here there is only one place.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumResourceNamesExW(
     module: u64,
@@ -256,8 +256,8 @@ pub unsafe extern "system" fn EnumResourceLanguagesA(
     }
 }
 
-/// Un texto de los recursos. Con tamaño cero deja en `target` la dirección del original, que
-/// no acaba en nulo. Van en grupos de dieciséis.
+/// A text from the resources. With size zero it leaves in `target` the address of the original,
+/// which does not end in a null. They come in groups of sixteen.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadStringW(
     module: u64,
@@ -302,7 +302,7 @@ pub unsafe extern "system" fn LoadStringA(module: u64, id: u32, target: *mut u8,
         }
         let text = core::slice::from_raw_parts(start, length as usize);
         let text = alloc::string::String::from_utf16_lossy(text);
-        // Sin partir un carácter por la mitad.
+        // Without splitting a character in half.
         let end = text.floor_char_boundary(size as usize - 1);
         crate::text::copy_text(&text.as_bytes()[..end], target, size as u32) as i32
     }
@@ -310,7 +310,7 @@ pub unsafe extern "system" fn LoadStringA(module: u64, id: u32, target: *mut u8,
 
 macro_rules! no_updates {
     ($($name:ident -> $result:ty;)*) => { $(
-        /// Cambiar los recursos de un programa que está en el disco aún no se puede.
+        /// Changing the resources of a program on disk is not possible yet.
         #[unsafe(no_mangle)]
         pub extern "system" fn $name() -> $result {
             fail(error::NOT_SUPPORTED) as $result
@@ -340,7 +340,7 @@ pub unsafe extern "system" fn FindResourceExA(
     }
 }
 
-/// Devuelve la dirección de la descripción: dónde está y cuánto mide.
+/// Returns the address of the description: where it is and how big it is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindResourceExW(
     module: u64,
@@ -357,7 +357,7 @@ pub unsafe extern "system" fn FindResourceExW(
         return 0;
     };
     let mut level = root;
-    // Tipo, nombre e idioma. Del idioma vale cualquiera.
+    // Type, name and language. Any language will do.
     for wanted in [kind.max(1), name.max(1), 0] {
         match unsafe { entry(root, level, wanted) } {
             Some(target) => level = root + (target & !IS_DIRECTORY) as u64,

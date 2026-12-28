@@ -1,5 +1,5 @@
-//! El cuadro con el que el usuario elige los botones de la barra, guardarlos en el registro
-//! y los dibujos corrientes (cortar, copiar, pegar...), que salen de la letra de iconos.
+//! The dialog box where the user chooses the buttons of the bar, saving them in the registry and
+//! the standard pictures (cut, copy, paste...), which come from the icon font.
 
 use super::messages::insert;
 use super::*;
@@ -53,7 +53,8 @@ unsafe extern "system" {
     fn RegCloseKey(key: u64) -> u32;
 }
 
-/// Los avisos de todo esto. Donde hay dos, la forma acabada en `A` y la acabada en `W`.
+/// The notifications for all this. Where there are two, the form ending in `A` and the one ending
+/// in `W`.
 mod notice {
     pub const BUTTON: [i32; 2] = [-700, -720];
     pub const BEGIN: i32 = -703;
@@ -70,7 +71,7 @@ mod notice {
 
 const SEPARATOR_NAME: &str = "Separador";
 
-/// Un botón que se puede poner, con su nombre.
+/// A button that can be added, with its name.
 #[derive(Clone)]
 struct Offer {
     raw: Raw,
@@ -93,7 +94,7 @@ impl Offer {
     }
 }
 
-/// Pregunta al programa por uno de los botones que conoce.
+/// Asks the program for one of the buttons it knows.
 fn offered(window: u64, at: i32) -> Option<Offer> {
     const ROOM: usize = 256;
     let is_wide = bar(window)?.is_wide;
@@ -107,7 +108,7 @@ fn offered(window: u64, at: i32) -> Option<Offer> {
     if tell(window, notice::BUTTON[is_wide as usize], &mut told) == 0 {
         return None;
     }
-    // SAFETY: es lo que da el programa, o el sitio de aquí.
+    // SAFETY: it is what the program gives, or the space from here.
     let mut name = unsafe { read_text(told.text, !is_wide) };
     let raw = told.button;
     if name.is_empty() && raw.style & kind::SEPARATOR != 0 {
@@ -119,9 +120,9 @@ fn offered(window: u64, at: i32) -> Option<Offer> {
     Some(Offer { raw, name })
 }
 
-/// Todos los que conoce.
+/// All the ones it knows.
 fn all_offered(window: u64) -> Vec<Offer> {
-    /// Por si contesta siempre que sí.
+    /// In case it always answers yes.
     const MOST: i32 = 1000;
     (0..MOST).map_while(|at| offered(window, at)).collect()
 }
@@ -137,12 +138,12 @@ fn text_of_raw(window: u64, raw: &Raw) -> Vec<u16> {
             own.cloned().unwrap_or_default()
         }
         -1 => Vec::new(),
-        // SAFETY: es un texto del programa.
+        // SAFETY: it is a text of the program.
         text => unsafe { read_text(text as u64, !found.is_wide) },
     }
 }
 
-/// Un botón de la barra tal como está, para volver a ponerlo.
+/// A button of the bar just as it is, to put it back.
 fn current(window: u64, at: usize) -> Option<Offer> {
     let found = bar(window)?;
     let button = found.buttons.get(at)?;
@@ -157,14 +158,14 @@ fn current(window: u64, at: usize) -> Option<Offer> {
 }
 
 fn put(window: u64, at: usize, offer: &Offer) {
-    // El texto propio de un botón se copia; los números son de la barra.
+    // A button's own text is copied; the numbers belong to the bar.
     let text: Vec<u16> = offer.name.iter().copied().chain([0]).collect();
     let mut raw = offer.raw;
     let is_number = (-1..0x1_0000).contains(&raw.text);
     if !is_number {
         raw.text = text.as_ptr() as i64;
     }
-    // SAFETY: el texto es válido durante la llamada.
+    // SAFETY: the text is valid during the call.
     unsafe { insert(window, at, &raw, false) };
     changed(window);
 }
@@ -176,7 +177,7 @@ fn changed(window: u64) {
     }
 }
 
-/// Pregunta si se puede poner algo delante de un botón, o si se puede quitar.
+/// Asks whether something can be put in front of a button, or whether it can be removed.
 fn allows(window: u64, code: i32, at: usize) -> bool {
     let Some(found) = bar(window) else {
         return false;
@@ -191,20 +192,20 @@ fn allows(window: u64, code: i32, at: usize) -> bool {
     tell(window, code, &mut told) != 0
 }
 
-/// Quita un botón y dice cuál era.
+/// Removes a button and says which one it was.
 fn take(window: u64, at: usize) -> Option<Offer> {
     let offer = current(window, at)?;
     delete(window, at).then_some(offer)
 }
 
-/// Mueve o quita un botón que el usuario arrastra con Mayús.
+/// Moves or removes a button the user drags with Shift.
 pub fn drag(window: u64, at: usize) {
     const REMOVE: u32 = 1;
     if !allows(window, notice::CAN_DELETE, at) {
         return;
     }
     let mut message = Message::default();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         SetCapture(window);
         while GetCapture() == window {
@@ -241,7 +242,7 @@ fn drop_at(window: u64, from: usize, x: i32, y: i32) {
     };
     let count = found.buttons.len();
     let is_inside = contains(&client(window), x, y);
-    // Delante del botón que hay, o detrás si se suelta en su segunda mitad.
+    // In front of the button that is there, or after it if dropped on its second half.
     let hit = found.hit(x, y);
     let at = if hit < 0 { -hit - 1 } else { hit } as usize;
     let is_after = found
@@ -262,11 +263,11 @@ fn drop_at(window: u64, from: usize, x: i32, y: i32) {
     notify_target(window, notice::CHANGED);
 }
 
-// El cuadro.
+// The dialog box.
 
 struct Dialog {
     window: u64,
-    /// Los que no están en la barra, con el separador delante.
+    /// Those that are not in the bar, with the separator first.
     available: Vec<Offer>,
     lists: [u64; 2],
     buttons: [u64; 7],
@@ -311,7 +312,8 @@ const LAST_BUTTON: u64 = FIRST_BUTTON + 6;
 const ROW: i32 = 24;
 
 fn dialog<'a>(window: u64) -> Option<&'a mut Dialog> {
-    // SAFETY: lo pone `procedure`, y dura lo que el cuadro. Una ventana es de un solo hilo.
+    // SAFETY: `procedure` sets it, and it lasts as long as the box. A window belongs to a single
+    // thread.
     unsafe { (GetWindowLongPtrW(window, USER) as *mut Dialog).as_mut() }
 }
 
@@ -319,7 +321,7 @@ fn dialog<'a>(window: u64) -> Option<&'a mut Dialog> {
 pub fn customize(window: u64) {
     let count = bar(window).map_or(0, |bar| bar.buttons.len());
     notify_target(window, notice::BEGIN);
-    // Si no se puede poner nada en ningún sitio, no hay nada que elegir.
+    // If nothing can be put anywhere, there is nothing to choose.
     let can_be = (0..=count).any(|at| allows(window, notice::CAN_INSERT, at));
     if can_be {
         let mut dialog = Dialog {
@@ -333,7 +335,7 @@ pub fn customize(window: u64) {
             .encode_utf16()
             .collect();
         let template = template(&title);
-        // SAFETY: todo dura lo que el cuadro, que se cierra antes de volver.
+        // SAFETY: everything lasts as long as the box, which is closed before returning.
         unsafe {
             DialogBoxIndirectParamW(
                 GetModuleHandleW(null()),
@@ -348,7 +350,7 @@ pub fn customize(window: u64) {
 }
 
 fn build(window: u64, dialog: &mut Dialog) {
-    /// `LBS_NOTIFY`, `LBS_OWNERDRAWFIXED` y `LBS_HASSTRINGS`.
+    /// `LBS_NOTIFY`, `LBS_OWNERDRAWFIXED` and `LBS_HASSTRINGS`.
     const LIST: u32 = 0x1 | 0x10 | 0x40;
     const TAB_STOP: u32 = 0x1_0000;
     const MARGIN: i32 = 12;
@@ -418,7 +420,7 @@ fn build(window: u64, dialog: &mut Dialog) {
     );
 }
 
-/// Vuelve a llenar las dos listas.
+/// Fills the two lists again.
 fn refill(window: u64, chosen: [i32; 2]) {
     let Some(dialog) = dialog(window) else {
         return;
@@ -437,7 +439,7 @@ fn refill(window: u64, chosen: [i32; 2]) {
         .collect();
     let count = bar(bar_window).map_or(0, |bar| bar.buttons.len());
     let own = (0..count).filter_map(|at| current(bar_window, at));
-    // Los que solo tienen dibujo dicen su nombre al preguntar por ellos.
+    // Those that only have a picture say their name when asked about.
     let names = all_offered(bar_window);
     let own: Vec<Vec<u16>> = own
         .map(|offer| match offer.name.is_empty() {
@@ -466,7 +468,7 @@ fn chosen(dialog: &Dialog, list: usize) -> i32 {
     send(dialog.lists[list], lb::GET_CURRENT, 0, 0) as i32
 }
 
-/// Apaga los botones que no harían nada.
+/// Disables the buttons that would do nothing.
 fn enable(window: u64) {
     let Some(dialog) = dialog(window) else {
         return;
@@ -483,7 +485,7 @@ fn enable(window: u64) {
         (id::UP, is_movable && own > 0 && can_go(own - 1)),
         (id::DOWN, is_movable && own + 1 < count && can_go(own + 1)),
     ] {
-        // SAFETY: es un control del cuadro.
+        // SAFETY: it is a control of the box.
         unsafe { EnableWindow(dialog.buttons[at], is_on as i32) };
     }
 }
@@ -521,13 +523,13 @@ fn press(window: u64, button: usize) {
             next[OWN] = to;
         }
         id::CLOSE => {
-            // SAFETY: es este cuadro.
+            // SAFETY: it is this box.
             unsafe { EndDialog(window, 1) };
             return;
         }
         id::RESET => {
             if notify_target(bar_window, notice::RESET) == FINISH {
-                // SAFETY: es este cuadro.
+                // SAFETY: it is this box.
                 unsafe { EndDialog(window, 1) };
                 return;
             }
@@ -542,7 +544,7 @@ fn press(window: u64, button: usize) {
     notify_target(bar_window, notice::CHANGED);
 }
 
-/// Un elemento de las listas: el dibujo del botón y su nombre.
+/// An item of the lists: the button's picture and its name.
 fn draw_row(window: u64, drawn: &crate::status::DrawItem) {
     const SELECTED: u32 = 1;
     const GAP: i32 = 4;
@@ -580,7 +582,7 @@ fn draw_row(window: u64, drawn: &crate::status::DrawItem) {
     send(drawn.window, GET_TEXT, at as u64, name.as_mut_ptr() as u64);
     name.pop();
     let area = Rect { left, ..drawn.area };
-    // SAFETY: el fondo no se borra detrás de las letras.
+    // SAFETY: the background is not erased behind the characters.
     unsafe { SetBkMode(drawn.context, 1) };
     text(drawn.context, &name, &area, format::LINE, color);
 }
@@ -599,7 +601,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
                 dialog: u64,
             }
             const HIDE_HELP: u64 = 1;
-            // SAFETY: es el que se le pasa al crearlo, que dura más que él.
+            // SAFETY: it is the one passed when creating it, which outlives it.
             let dialog = unsafe {
                 SetWindowLongPtrW(window, USER, l as i64);
                 &mut *(l as *mut Dialog)
@@ -622,7 +624,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
                     press(window, (control - FIRST_BUTTON) as usize);
                 }
                 FIRST_LIST | 101 if code == CHANGED => enable(window),
-                // Con dos clics pasa a la otra.
+                // With two clicks it moves to the other one.
                 FIRST_LIST if code == DOUBLE => press(window, id::ADD),
                 101 if code == DOUBLE => press(window, id::REMOVE),
                 _ => {}
@@ -630,7 +632,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
             1
         }
         wm::DRAW_ITEM => {
-            // SAFETY: es lo que mandan las listas.
+            // SAFETY: it is what the lists send.
             draw_row(window, unsafe { &*(l as *const crate::status::DrawItem) });
             1
         }
@@ -638,7 +640,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -
     }
 }
 
-// Guardar y recuperar.
+// Saving and restoring.
 
 /// `TBSAVEPARAMS`.
 #[repr(C)]
@@ -673,7 +675,7 @@ struct Restoring {
     button: Raw,
 }
 
-/// Con lo que se apunta un separador.
+/// What a separator is recorded with.
 const SEPARATOR_MARK: u32 = u32::MAX;
 const BINARY: u32 = 3;
 
@@ -694,11 +696,11 @@ pub unsafe fn save(window: u64, place: &Place, narrow: bool) -> bool {
         count: raws.len() as i32,
         button: Raw::default(),
     };
-    // El programa puede dar un sitio más grande, para apuntar también lo suyo.
+    // The program can give a larger space, to record its own things too.
     tell(window, notice::SAVE, &mut saving);
     for (at, raw) in raws.iter().enumerate() {
         let is_separator = raw.style & kind::SEPARATOR != 0;
-        // SAFETY: hay sitio para todos: el de aquí o el que haya dado el programa.
+        // SAFETY: there is space for all of them: ours or the one the program has given.
         unsafe {
             *saving.current = match is_separator {
                 true => SEPARATOR_MARK,
@@ -710,7 +712,7 @@ pub unsafe fn save(window: u64, place: &Place, narrow: bool) -> bool {
         saving.button = *raw;
         tell(window, notice::SAVE, &mut saving);
     }
-    // SAFETY: los textos acaban en nulo, y se escribe lo que dice el programa que hay.
+    // SAFETY: the texts end in a null, and what the program says there is gets written.
     unsafe {
         let path = with_null(read_text(place.path, narrow));
         let name = with_null(read_text(place.name, narrow));
@@ -742,7 +744,7 @@ fn with_null(text: Vec<u16>) -> Vec<u16> {
 
 unsafe fn saved(place: &Place, narrow: bool) -> Option<Vec<u32>> {
     const READ: u32 = 1;
-    // SAFETY: los textos acaban en nulo, y se lee lo que cabe.
+    // SAFETY: the texts end in a null, and what fits is read.
     unsafe {
         let path = with_null(read_text(place.path, narrow));
         let name = with_null(read_text(place.name, narrow));
@@ -765,7 +767,7 @@ unsafe fn saved(place: &Place, narrow: bool) -> Option<Vec<u32>> {
 }
 
 pub unsafe fn restore(window: u64, place: &Place, narrow: bool) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(mut data) = (unsafe { saved(place, narrow) }) else {
         return false;
     };
@@ -779,7 +781,7 @@ pub unsafe fn restore(window: u64, place: &Place, narrow: bool) -> bool {
         record: size_of::<u32>() as i32,
         button: Raw::default(),
     };
-    // Con otra cosa que cero, el programa no quiere.
+    // With anything other than zero, the program does not want it.
     if tell(window, notice::RESTORE, &mut restoring) != 0 {
         return false;
     }
@@ -794,7 +796,7 @@ pub unsafe fn restore(window: u64, place: &Place, narrow: bool) -> bool {
         if restoring.current >= end {
             break;
         }
-        // SAFETY: está dentro de los datos.
+        // SAFETY: it is inside the data.
         let command = unsafe {
             let command = *restoring.current;
             restoring.current = restoring.current.add(1);
@@ -818,7 +820,7 @@ pub unsafe fn restore(window: u64, place: &Place, narrow: bool) -> bool {
         restoring.button = offer.raw;
         tell(window, notice::RESTORE, &mut restoring);
         offer.raw = restoring.button;
-        // Los que ya no conoce nadie no vuelven.
+        // Those that nobody knows any more do not come back.
         let is_known = offer.is_separator() || offer.raw.state != 0 || !offer.name.is_empty();
         if is_known {
             let last = bar(window).map_or(0, |bar| bar.buttons.len());
@@ -828,9 +830,9 @@ pub unsafe fn restore(window: u64, place: &Place, narrow: bool) -> bool {
     true
 }
 
-// Los dibujos corrientes.
+// The standard pictures.
 
-/// Los de editar, los de las vistas y los de moverse, en la letra de iconos.
+/// Those for editing, those of the views and those for navigating, in the icon font.
 const EDIT: [u16; 15] = [
     0xE8C6, 0xE8C8, 0xE77F, 0xE7A7, 0xE7A6, 0xE74D, 0xE7C3, 0xE8E5, 0xE74E, 0xE7B3, 0xE90F, 0xE897,
     0xE721, 0xE70F, 0xE749,
@@ -840,7 +842,7 @@ const VIEWS: [u16; 12] = [
 ];
 const HISTORY: [u16; 5] = [0xE72B, 0xE72A, 0xE734, 0xE710, 0xE8F1];
 
-/// Los de un número de `IDB_*`, y su lado.
+/// Those of an `IDB_*` number, and their side.
 fn glyphs(number: u64) -> Option<(&'static [u16], i32)> {
     const SMALL: i32 = 16;
     const LARGE: i32 = 24;
@@ -855,19 +857,19 @@ fn glyphs(number: u64) -> Option<(&'static [u16], i32)> {
     })
 }
 
-/// Añade unos dibujos corrientes a una lista del tamaño que sea. Dice cuántos.
+/// Adds some standard pictures to a list of whatever size. Says how many.
 pub fn add_common(list: u64, number: u64) -> Option<usize> {
     const FONT: &str = "Segoe Fluent Icons";
     let (glyphs, _) = glyphs(number)?;
     let (width, height) = size_of_images(list)?;
     let side = width.min(height);
-    // SAFETY: la estructura solo tiene números.
+    // SAFETY: the structure only has numbers.
     let mut description = unsafe { core::mem::zeroed::<LogFont>() };
     description.height = -side;
     description.weight = 400;
     let name = wide(FONT);
     description.name[..name.len()].copy_from_slice(&name);
-    // SAFETY: la letra se crea y se borra aquí.
+    // SAFETY: the font is created and deleted here.
     unsafe {
         let font = CreateFontIndirectW(&description);
         for &glyph in glyphs {
@@ -877,7 +879,7 @@ pub fn add_common(list: u64, number: u64) -> Option<usize> {
                 let options = format::CENTER | format::MIDDLE | format::ONE_LINE;
                 text(context, &[glyph], &area, options, theme::WINDOW);
             });
-            // Blanco sobre negro: lo claro que queda cada punto es su opacidad.
+            // White on black: how light each pixel ends up is its opacity.
             for pixel in &mut pixels {
                 let alpha = *pixel >> 8 & 0xFF;
                 let part = (theme::MARK & 0xFF) * alpha / 255;
@@ -890,7 +892,7 @@ pub fn add_common(list: u64, number: u64) -> Option<usize> {
     Some(glyphs.len())
 }
 
-/// `TB_LOADIMAGES`: el primero de los que se añaden.
+/// `TB_LOADIMAGES`: the first of those added.
 pub fn load_common(window: u64, number: u64) -> u64 {
     const COLOR_32: u32 = 0x20;
     let (Some(found), Some((_, side))) = (bar(window), glyphs(number)) else {

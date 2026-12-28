@@ -1,4 +1,4 @@
-//! Pestañas en vertical, a la izquierda y a la derecha.
+//! Vertical tabs, on the left and on the right.
 
 use crate::*;
 
@@ -25,7 +25,7 @@ struct Item {
 pub fn told(id: u64, code: i32, _: u64) -> u64 {
     const CHANGED: i32 = -551;
     if code == CHANGED && READY.get() {
-        // SAFETY: la ventana es la que avisa.
+        // SAFETY: the window is the one that notifies.
         println!("pestaña cambiada en {id}");
     }
     0
@@ -69,7 +69,7 @@ pub fn build(window: Handle) {
             _ => areas[0].right > 170,
         };
         check("en su lado", is_on_side, true);
-        // Lo que queda para la página, y al revés.
+        // What is left for the page, and the reverse.
         let mut page = Rect {
             right: 180,
             bottom: 400,

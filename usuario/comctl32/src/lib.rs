@@ -1,13 +1,12 @@
-//! `comctl32.dll` de mi-os: los controles comunes de la versión 6. Se portan como los de
-//! Windows 10, que es contra lo que se comparan con `cargo xtask test compare`, y se
-//! dibujan planos.
+//! `comctl32.dll` of mi-os: the common controls of version 6. They behave like those of Windows 10,
+//! which is what they are compared against with `cargo xtask test compare`, and are drawn flat.
 //!
-//! Cada control es una clase de ventana corriente. Guarda su estado en memoria propia, a la
-//! que apunta lo que la clase reserva en la ventana (ver `base.rs`).
+//! Each control is an ordinary window class. It keeps its state in its own memory, pointed to by
+//! what the class reserves in the window (see `base.rs`).
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -43,7 +42,7 @@ mod shortcut;
 mod slider;
 mod status;
 mod subclass;
-#[allow(dead_code)] // tiene también lo que solo usa `user32`
+#[allow(dead_code)] // also has what only `user32` uses
 #[path = "../../user32/src/symbol.rs"]
 mod symbol;
 mod tab;
@@ -71,7 +70,7 @@ pub extern "system" fn inicio_comctl32(module: u64, reason: u32, _reserved: u64)
     TRUE
 }
 
-/// Las clases existen desde el principio, se pidan o no.
+/// The classes exist from the start, whether requested or not.
 fn register(module: u64) {
     const ARROW: u64 = 32512;
     const DOUBLE: u32 = class_style::DOUBLE_CLICKS;
@@ -98,7 +97,7 @@ fn register(module: u64) {
         ("SysAnimate32", animate::procedure, REDRAW),
     ] {
         let name = base::wide(name);
-        // SAFETY: el nombre es válido durante la llamada, y la función es de esta DLL.
+        // SAFETY: the name is valid during the call, and the function is from this DLL.
         unsafe {
             RegisterClassW(&Class {
                 style: style | class_style::GLOBAL,
@@ -146,7 +145,7 @@ pub struct Version {
     platform: u32,
 }
 
-/// La de los controles de Windows 10.
+/// That of the Windows 10 controls.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllGetVersion(version: *mut Version) -> i32 {
     const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;

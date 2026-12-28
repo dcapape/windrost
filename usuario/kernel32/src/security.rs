@@ -1,6 +1,6 @@
-//! Permisos y usuarios de `advapi32`. En mi-os no hay: el disco es FAT, y Windows
-//! dice de los archivos de un disco así que son de todos y que todos pueden todo.
-//! El proceso se describe como el de un administrador, porque nada se le niega.
+//! Permissions and users of `advapi32`. There are none in mi-os: the disk is FAT, and Windows says
+//! of the files on such a disk that they belong to everyone and that everyone can do anything. The
+//! process is described as an administrator's, because nothing is denied to it.
 
 use crate::file::GetFileAttributesW;
 use crate::memory::{LocalAlloc, LocalFree};
@@ -14,17 +14,17 @@ use core::{ptr, slice};
 
 // --- Identificadores (`SID`) ---
 
-/// Versión, cuántos números, la autoridad y los números, de cuatro bytes.
+/// Version, how many numbers, the authority and the numbers, of four bytes.
 const HEADER: usize = 8;
 const MAX_NUMBERS: u8 = 15;
 
 /// `S-1-1-0`: todos.
 const EVERYONE: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
-/// `S-1-5-32-544`: los administradores.
+/// `S-1-5-32-544`: the administrators.
 const ADMINISTRATORS: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
-/// El único usuario.
+/// The only user.
 pub const USER_TEXT: &str = "S-1-5-21-0-0-0-1000";
-/// Lo mismo, como lo quieren las funciones.
+/// The same, as the functions want it.
 pub const USER: &[u8] = &[
     1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xE8, 3, 0, 0,
 ];
@@ -133,7 +133,7 @@ pub unsafe extern "system" fn FreeSid(sid: *mut u8) -> u64 {
     unsafe { LocalFree(sid) as u64 }
 }
 
-/// Los de `WELL_KNOWN_SID_TYPE` que tienen sentido aquí.
+/// Those of `WELL_KNOWN_SID_TYPE` that make sense here.
 fn well_known(kind: u32) -> Option<&'static [u8]> {
     match kind {
         1 => Some(EVERYONE),
@@ -160,7 +160,7 @@ pub unsafe extern "system" fn IsWellKnownSid(sid: *const u8, kind: u32) -> Bool 
     (well_known(kind) == Some(unsafe { bytes(sid) })) as Bool
 }
 
-/// Copia unos datos si caben. El tamaño entra y sale por `size`.
+/// Copies some data if it fits. The size goes in and out through `size`.
 unsafe fn give(data: &[u8], target: *mut u8, size: *mut u32) -> Bool {
     let needed = data.len() as u32;
     unsafe {
@@ -206,7 +206,7 @@ pub unsafe extern "system" fn LookupAccountSidW(
     TRUE
 }
 
-/// Al revés: quién es el de ese nombre, con su equipo delante o no.
+/// The other way round: who has that name, with or without their machine in front.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LookupAccountNameW(
     _system: *const u16,
@@ -242,13 +242,13 @@ pub unsafe extern "system" fn LookupAccountNameW(
     TRUE
 }
 
-// --- Permisos de los archivos ---
+// --- File permissions ---
 
 const OWNER: u32 = 1;
 const GROUP: u32 = 2;
 
-/// `SECURITY_DESCRIPTOR`: el dueño y las listas de permisos. Que no haya lista
-/// quiere decir que todo está permitido.
+/// `SECURITY_DESCRIPTOR`: the owner and the permission lists. The absence of a list means that
+/// everything is allowed.
 #[repr(C)]
 struct Descriptor {
     revision: u8,
@@ -258,13 +258,13 @@ struct Descriptor {
     group: *mut u8,
     audit: u64,
     list: u64,
-    /// No es de Windows: donde apuntan el dueño y el grupo.
+    /// Not from Windows: where the owner and the group point.
     sid: [u8; 12],
 }
 
 const LIST_PRESENT: u16 = 4;
 
-/// Devuelve el código de error, y un bloque que se suelta con `LocalFree`.
+/// Returns the error code, and a block that is released with `LocalFree`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSecurityInfo(
     _handle: u64,
@@ -333,7 +333,7 @@ pub unsafe extern "system" fn GetNamedSecurityInfoW(
     }
 }
 
-/// `GENERIC_MAPPING`: qué significan leer, escribir, ejecutar y todo.
+/// `GENERIC_MAPPING`: what read, write, execute and all mean.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MapGenericMask(access: *mut u32, mapping: *const [u32; 4]) {
     unsafe {
@@ -368,10 +368,10 @@ pub unsafe extern "system" fn AccessCheck(
     TRUE
 }
 
-/// `TRUSTEE` que se identifica con un `SID`.
+/// `TRUSTEE` identified by a `SID`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BuildTrusteeWithSidW(trustee: *mut u64, sid: u64) {
-    // Otro, operación, forma (cero: es un `SID`), tipo y a quién.
+    // Another one, operation, form (zero: it is a `SID`), type and who.
     unsafe { trustee.copy_from_nonoverlapping([0, 0, 0, sid].as_ptr(), 4) };
 }
 
@@ -386,9 +386,9 @@ pub unsafe extern "system" fn GetEffectiveRightsFromAclW(
     0
 }
 
-// --- Credenciales del proceso ---
+// --- Process credentials ---
 
-/// Hace falta un objeto que se pueda cerrar; de él no se usa nada.
+/// An object that can be closed is needed; nothing in it is used.
 unsafe fn new_token(target: *mut u64) -> Bool {
     let token = unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) };
     unsafe { *target = token };
@@ -404,8 +404,8 @@ pub unsafe extern "system" fn OpenProcessToken(
     unsafe { new_token(token) }
 }
 
-/// Ningún hilo tiene unas suyas hasta que las pide con `ImpersonateSelf`, y da igual
-/// distinguirlo.
+/// No thread has its own until it asks for them with `ImpersonateSelf`, and there is no point in
+/// telling the difference.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OpenThreadToken(
     _thread: u64,
@@ -442,11 +442,11 @@ pub unsafe extern "system" fn CheckTokenMembership(
     TRUE
 }
 
-/// `TOKEN_GROUPS`: cuántos, un puntero y unas opciones para cada uno, y detrás los
-/// identificadores. `at` es dónde quedará.
+/// `TOKEN_GROUPS`: how many, a pointer and some options for each one, and the identifiers behind.
+/// `at` is where it will end up.
 fn groups(at: u64) -> Vec<u8> {
     const GROUPS: [&[u8]; 2] = [EVERYONE, ADMINISTRATORS];
-    /// Obligatorio, puesto de origen y en uso.
+    /// Mandatory, enabled by default and in use.
     const ENABLED: u64 = 7;
     let mut data = (GROUPS.len() as u64).to_le_bytes().to_vec();
     let mut next = at + 8 + 16 * GROUPS.len() as u64;
@@ -473,7 +473,7 @@ pub unsafe extern "system" fn GetTokenInformation(
     const TOKEN_PRIMARY_GROUP: u32 = 5;
     const TOKEN_ELEVATION_TYPE: u32 = 18;
     const TOKEN_ELEVATION: u32 = 20;
-    // En los tres primeros, un puntero al identificador, que va detrás.
+    // In the first three, a pointer to the identifier, which goes behind.
     let start = match class {
         TOKEN_USER => 16,
         TOKEN_OWNER | TOKEN_PRIMARY_GROUP => 8,
@@ -498,8 +498,8 @@ pub unsafe extern "system" fn GetTokenInformation(
     answer
 }
 
-/// No hay privilegios que dar: funciona, pero avisa de que faltan, como Windows a
-/// quien no los tiene.
+/// There are no privileges to give: it works, but reports that they are missing, as Windows does to
+/// those who do not have them.
 #[unsafe(no_mangle)]
 pub extern "system" fn AdjustTokenPrivileges(
     _token: u64,
@@ -525,7 +525,7 @@ pub extern "system" fn LookupPrivilegeValueA(system: u64, name: u64, value: u64)
     LookupPrivilegeValueW(system, name, value)
 }
 
-/// `S-1-5-…`, en un bloque que se suelta con `LocalFree`.
+/// `S-1-5-…`, in a block that is released with `LocalFree`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ConvertSidToStringSidW(
     sid: *const u8,
@@ -533,7 +533,7 @@ pub unsafe extern "system" fn ConvertSidToStringSidW(
 ) -> Bool {
     let sid = unsafe { bytes(sid) };
     let authority = sid[2..8].iter().fold(0u64, |all, &b| all << 8 | b as u64);
-    // Si no cabe en 32 bits, va en hexadecimal.
+    // If it does not fit in 32 bits, it goes in hexadecimal.
     let mut text = match u32::try_from(authority) {
         Ok(authority) => alloc::format!("S-{}-{authority}", sid[0]),
         Err(_) => alloc::format!("S-{}-{authority:#X}", sid[0]).replace("0X", "0x"),
@@ -553,7 +553,7 @@ pub unsafe extern "system" fn ConvertSidToStringSidW(
     TRUE
 }
 
-/// Aquí los permisos no se pueden guardar.
+/// Here permissions cannot be saved.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetFileSecurityW(
     name: *const u16,
@@ -566,7 +566,7 @@ pub unsafe extern "system" fn SetFileSecurityW(
     fail(error::NOT_SUPPORTED)
 }
 
-/// Lo mismo, con el código de error como resultado.
+/// The same, with the error code as the result.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetNamedSecurityInfoW(
     name: *const u16,
@@ -595,20 +595,20 @@ pub unsafe extern "system" fn GetSecurityDescriptorControl(
     TRUE
 }
 
-/// Quien está al otro lado de la tubería es siempre el mismo usuario.
+/// Whoever is at the other end of the pipe is always the same user.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImpersonateNamedPipeClient(_pipe: u64) -> Bool {
     TRUE
 }
 
-// Un programa puede preparar permisos para lo que crea, aunque no se vayan a usar.
+// A program can prepare permissions for what it creates, even if they are not going to be used.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeSecurityDescriptor(
     descriptor: *mut u8,
     revision: u32,
 ) -> Bool {
-    /// Sin nuestro añadido.
+    /// Without our addition.
     const SIZE: usize = 40;
     const UNKNOWN_REVISION: u32 = 1305;
     if revision != 1 {
@@ -621,8 +621,8 @@ pub unsafe extern "system" fn InitializeSecurityDescriptor(
     TRUE
 }
 
-/// Como `GetSecurityInfo`, en un solo bloque que da el programa: en vez de punteros lleva
-/// posiciones.
+/// Like `GetSecurityInfo`, in a single block given by the program: instead of pointers it has
+/// positions.
 pub unsafe fn describe(wanted: u32, target: *mut u8, size: u32, needed: *mut u32) -> Bool {
     const SELF_RELATIVE: u16 = 0x8000;
     const START: u32 = 20;
@@ -680,7 +680,7 @@ pub unsafe extern "system" fn GetKernelObjectSecurity(
     unsafe { describe(wanted, target, size, needed) }
 }
 
-// Tampoco se pueden guardar los de lo demás.
+// Those of everything else cannot be saved either.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetFileSecurityA(
@@ -712,7 +712,7 @@ pub extern "system" fn SetSecurityInfo(
     error::NOT_SUPPORTED
 }
 
-/// Juntaría unos permisos en un descriptor, que tampoco se podría guardar.
+/// It would join some permissions into a descriptor, which could not be saved either.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BuildSecurityDescriptorW(
     _owner: u64,
@@ -729,8 +729,8 @@ pub unsafe extern "system" fn BuildSecurityDescriptorW(
     error::NOT_SUPPORTED
 }
 
-/// `EXPLICIT_ACCESS_W`: qué permisos, si se dan o se quitan, a qué se extienden y a quién,
-/// que es un `TRUSTEE`.
+/// `EXPLICIT_ACCESS_W`: which permissions, whether they are granted or taken away, what they extend
+/// to and to whom, which is a `TRUSTEE`.
 #[repr(C)]
 pub struct Access {
     pub rights: u32,
@@ -739,7 +739,7 @@ pub struct Access {
     pub trustee: [u64; 4],
 }
 
-/// Con el nombre de quien los recibe.
+/// With the name of whoever receives them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BuildExplicitAccessWithNameW(
     target: *mut Access,
@@ -748,7 +748,7 @@ pub unsafe extern "system" fn BuildExplicitAccessWithNameW(
     mode: u32,
     inheritance: u32,
 ) {
-    /// Va en la mitad alta: la baja es la operación.
+    /// It goes in the high half: the low one is the operation.
     const IS_NAME: u64 = 1 << 32;
     unsafe {
         *target = Access {
@@ -760,7 +760,7 @@ pub unsafe extern "system" fn BuildExplicitAccessWithNameW(
     }
 }
 
-/// Copia el resultado en letras de un byte, con el tamaño en `size`.
+/// Copies the result in single-byte characters, with the size in `size`.
 unsafe fn give_narrow(text: &[u16], target: *mut u8, size: *mut u32) -> bool {
     let text = alloc::string::String::from_utf16_lossy(text);
     unsafe {
@@ -770,7 +770,7 @@ unsafe fn give_narrow(text: &[u16], target: *mut u8, size: *mut u32) -> bool {
     }
 }
 
-/// Los nombres de aquí son todos más cortos.
+/// The names here are all shorter.
 const LONGEST: usize = 64;
 
 #[unsafe(no_mangle)]
@@ -855,7 +855,7 @@ pub unsafe extern "system" fn DuplicateTokenEx(
     unsafe { new_token(copy) }
 }
 
-/// Da igual con qué credenciales siga un hilo: todas son del mismo usuario.
+/// It does not matter which credentials a thread goes on with: they all belong to the same user.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadToken(_thread: *const u64, _token: u64) -> Bool {
     TRUE
@@ -869,8 +869,8 @@ pub extern "system" fn ImpersonateLoggedOnUser(token: u64) -> Bool {
     }
 }
 
-/// Unas credenciales con las que se pueda hacer menos. Aquí no se le niega nada a nadie, así
-/// que decir que sí sería dar por encerrado a quien no lo está.
+/// Credentials with which less can be done. Here nothing is denied to anyone, so saying yes would
+/// be treating as confined someone who is not.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateRestrictedToken(
     _token: u64,
@@ -889,7 +889,7 @@ pub unsafe extern "system" fn CreateRestrictedToken(
     fail(error::NOT_SUPPORTED)
 }
 
-/// Ningún usuario tiene contraseña con la que entrar.
+/// No user has a password to log in with.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LogonUserW(
     _name: *const u16,
@@ -906,7 +906,7 @@ pub unsafe extern "system" fn LogonUserW(
     fail(LOGON_FAILURE)
 }
 
-/// Con las credenciales de otro, que siempre es el mismo usuario.
+/// With the credentials of another, who is always the same user.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateProcessAsUserW(
     _token: u64,
@@ -956,7 +956,7 @@ pub unsafe extern "system" fn CreateProcessWithTokenW(
     }
 }
 
-// --- La autoridad de seguridad (`Lsa*`), que no existe ---
+// --- The security authority (`Lsa*`), which does not exist ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LsaOpenPolicy(
@@ -976,7 +976,7 @@ pub extern "system" fn LsaClose(_policy: u64) -> Status {
     Status::INVALID_HANDLE
 }
 
-/// No ha dado ninguna memoria que soltar.
+/// It has not given any memory to release.
 #[unsafe(no_mangle)]
 pub extern "system" fn LsaFreeMemory(_block: u64) -> Status {
     Status::SUCCESS
@@ -984,6 +984,6 @@ pub extern "system" fn LsaFreeMemory(_block: u64) -> Status {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn LsaNtStatusToWinError(status: Status) -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { crate::native::RtlNtStatusToDosError(status) }
 }

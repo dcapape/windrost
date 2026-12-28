@@ -1,4 +1,4 @@
-//! Fechas y horas. La zona horaria es la de Windows, salvo que lo diga la variable `TZ`.
+//! Dates and times. The time zone is the Windows one, unless the `TZ` variable gives it.
 
 use crate::Global;
 use crate::errno::{self, EINVAL, ERANGE, thread_data};
@@ -29,14 +29,14 @@ pub struct Date {
     daylight: i32,
 }
 
-/// Segundos entre 1601 y 1970.
+/// Seconds between 1601 and 1970.
 const EPOCH: i64 = 11_644_473_600;
-/// Antes de 1970 solo hay medio día de margen, por los husos horarios. En hora local, ni
-/// eso.
+/// Before 1970 there is only half a day of margin, because of time zones. In local time, not even
+/// that.
 const EARLIEST: i64 = -43_200;
 
-/// Lo máximo que admite la biblioteca de Windows, hacia el final del año 3000, en hora
-/// universal y en hora local.
+/// The maximum the Windows library accepts, towards the end of the year 3000, in universal time and
+/// in local time.
 fn latest() -> (i64, i64) {
     match crate::convert::modern() {
         true => (32_536_850_399, 32_536_799_999),
@@ -68,7 +68,7 @@ pub const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// De la hora de Windows a segundos desde 1970.
+/// From Windows time to seconds since 1970.
 pub fn from_windows(time: i64) -> i64 {
     time.div_euclid(UNITS_PER_SECOND) - EPOCH
 }
@@ -79,7 +79,7 @@ fn to_windows(time: i64) -> i64 {
 
 fn now() -> i64 {
     let mut time = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetSystemTimeAsFileTime(&mut time) };
     time
 }
@@ -104,13 +104,13 @@ impl Date {
             day: date.day as i32,
             month: date.month as i32 - 1,
             year: date.year as i32 - 1900,
-            week_day: (days + 1).rem_euclid(7) as i32, // 1601 empezó en lunes
+            week_day: (days + 1).rem_euclid(7) as i32, // 1601 started on a Monday
             year_day: (days - first.to_units() / date::UNITS_PER_DAY) as i32,
             daylight: 0,
         }
     }
 
-    /// Segundos desde 1970, admitiendo valores fuera de lo normal.
+    /// Seconds since 1970, accepting values out of the normal range.
     fn to_seconds(self) -> i64 {
         let months = self.year as i64 * 12 + self.month as i64;
         let start = date::Date {
@@ -128,7 +128,7 @@ impl Date {
             + self.second as i64
     }
 
-    /// `Sun Jun 04 03:02:01 2026` y un salto de línea.
+    /// `Sun Jun 04 03:02:01 2026` and a line feed.
     fn text(&self) -> String {
         let day = DAYS[self.week_day.clamp(0, 6) as usize];
         let month = MONTHS[self.month.clamp(0, 11) as usize];
@@ -145,19 +145,19 @@ impl Date {
     }
 }
 
-/// Hora universal, si está entre las que se admiten.
+/// Universal time, if it is among the accepted ones.
 fn universal(time: i64) -> Option<Date> {
     (EARLIEST..=latest().0).contains(&time).then(|| {
         let mut date = Date::new(time);
         if time < 0 {
-            // El último día de 1969 fue miércoles, pero Windows dice jueves.
+            // The last day of 1969 was a Wednesday, but Windows says Thursday.
             date.week_day = 4;
         }
         date
     })
 }
 
-/// Hora local, si está entre las que se admiten.
+/// Local time, if it is among the accepted ones.
 fn local(time: i64) -> Option<Date> {
     if !(0..=latest().1).contains(&time) {
         return None;
@@ -175,14 +175,14 @@ fn local(time: i64) -> Option<Date> {
     Some(date)
 }
 
-/// Lo contrario de `universal`.
+/// The opposite of `universal`.
 fn from_universal(date: &Date) -> Option<(i64, Date)> {
     let time = date.to_seconds();
     Some((time, universal(time)?))
 }
 
-/// Lo contrario de `local`. El programa dice con `tm_isdst` si es horario de verano, o que
-/// no lo sabe; entonces, la hora que se repite en otoño se toma como de invierno.
+/// The opposite of `local`. The program says with `tm_isdst` whether it is daylight saving time, or
+/// that it does not know; then, the hour that is repeated in autumn is taken as standard time.
 fn from_local(date: &Date) -> Option<(i64, Date)> {
     start_zone();
     let standard = date.to_seconds();
@@ -330,7 +330,7 @@ pub unsafe extern "C" fn asctime_s(target: *mut u8, size: usize, date: *const Da
     0
 }
 
-/// Milisegundos desde que empezó el proceso.
+/// Milliseconds since the process started.
 #[unsafe(no_mangle)]
 pub extern "C" fn clock() -> i32 {
     ((now() - crate::process::start_time()) / 10_000) as i32
@@ -338,7 +338,7 @@ pub extern "C" fn clock() -> i32 {
 
 // --- Texto a medida ---
 
-/// Número de semana con lunes o domingo como primer día.
+/// Week number with Monday or Sunday as the first day.
 fn week(date: &Date, monday: bool) -> i32 {
     let week_day = if monday {
         (date.week_day + 6) % 7
@@ -348,12 +348,12 @@ fn week(date: &Date, monday: bool) -> i32 {
     (date.year_day + 7 - week_day) / 7
 }
 
-/// Año y semana ISO 8601.
+/// ISO 8601 year and week.
 fn iso_week(date: &Date) -> (i32, i32) {
     let year = date.year + 1900;
     let is_leap = |year: i32| year % 4 == 0 && year % 100 != 0 || year % 400 == 0;
     let monday = (date.week_day + 6) % 7;
-    // El jueves de la semana decide a qué año pertenece.
+    // The Thursday of the week decides which year it belongs to.
     let thursday = date.year_day - monday + 3;
     if thursday < 0 {
         let size = 365 + is_leap(year - 1) as i32;
@@ -366,7 +366,7 @@ fn iso_week(date: &Date) -> (i32, i32) {
     (year, thursday / 7 + 1)
 }
 
-/// `None` si el formato no es válido.
+/// `None` if the format is not valid.
 fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<()> {
     let name = |list: &'static [&'static str], index: i32| {
         usize::try_from(index)
@@ -385,7 +385,7 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
             continue;
         }
         let mut letter = letters.next()?;
-        // «#» quita los ceros de delante.
+        // "#" removes the leading zeros.
         let short = letter == '#';
         if short || matches!(letter, 'E' | 'O') {
             letter = letters.next()?;
@@ -438,11 +438,11 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
                 let (sign, minutes) = (if west > 0 { '-' } else { '+' }, west.abs() / 60);
                 write!(output, "{sign}{:02}{:02}", minutes / 60, minutes % 60).ok()?
             }
-            // La biblioteca antigua escribe el nombre en los dos casos.
+            // The old library writes the name in both cases.
             'z' | 'Z' => {
                 start_zone();
                 let name = zone_global(&_tzname)[(date.daylight != 0) as usize];
-                // SAFETY: los nombres acaban en nulo y no se liberan.
+                // SAFETY: the names end in a null and are not freed.
                 let name = unsafe { crate::strings::bytes(name.cast()) };
                 output.extend(name.iter().map(|&byte| byte as char));
             }
@@ -473,7 +473,7 @@ unsafe fn format<T: Unit>(
             return 0;
         }
         let text: Vec<T> = if size_of::<T>() == 1 {
-            // Cada letra era un byte: vuelve a serlo.
+            // Each letter was a byte: it becomes one again.
             output.chars().map(|c| T::from_code(c as u32)).collect()
         } else {
             output
@@ -535,7 +535,7 @@ pub unsafe extern "C" fn _strtime(target: *mut u8) -> *mut u8 {
     target
 }
 
-// --- Más precisión ---
+// --- More precision ---
 
 /// `struct _timeb`.
 #[repr(C)]
@@ -579,7 +579,7 @@ moment_family! {
     i32: [_ftime32] [];
 }
 
-/// `struct timespec` con segundos de 64 bits.
+/// `struct timespec` with 64-bit seconds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _timespec64_get(target: *mut (i64, i32), base: i32) -> i32 {
     if base != 1 {
@@ -594,13 +594,13 @@ pub unsafe extern "C" fn _timespec64_get(target: *mut (i64, i32), base: i32) -> 
     base
 }
 
-/// Cambia las fechas de acceso y escritura de un archivo.
+/// Changes the access and write dates of a file.
 fn set_times(handle: u64, times: Option<(i64, i64)>) -> i32 {
     let (accessed, written) = times.map_or_else(
         || (now(), now()),
         |(accessed, written)| (to_windows(accessed), to_windows(written)),
     );
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     if unsafe { SetFileTime(handle, 0, &accessed, &written) } == 0 {
         errno::from_last();
         return -1;
@@ -609,7 +609,7 @@ fn set_times(handle: u64, times: Option<(i64, i64)>) -> i32 {
 }
 
 fn set_path_times(path: &[u16], times: Option<(i64, i64)>) -> i32 {
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     unsafe {
         let handle = CreateFileW(path.as_ptr(), 0x100, 7, ptr::null(), 3, 0x0200_0000, 0);
         if handle == INVALID_HANDLE {
@@ -661,34 +661,34 @@ pub unsafe extern "C" fn _futime(file: i32, times: *const [i64; 2]) -> i32 {
 
 // --- Husos horarios ---
 
-// Los valores de antes de la primera llamada a `_tzset`, que también son estos en Windows.
-/// Segundos que hay que sumar a la hora local de invierno para tener la universal.
+// The values before the first call to `_tzset`, which are also these on Windows.
+/// Seconds to add to local standard time to get universal time.
 #[unsafe(no_mangle)]
 pub static _timezone: Global<i32> = Global::new(8 * 3600);
-/// Si hay horario de verano en algún momento del año.
+/// Whether there is daylight saving time at some point in the year.
 #[unsafe(no_mangle)]
 pub static _daylight: Global<i32> = Global::new(1);
-/// Lo que se añade a `_timezone` en verano.
+/// What is added to `_timezone` in summer.
 #[unsafe(no_mangle)]
 pub static _dstbias: Global<i32> = Global::new(-3600);
-/// Nombres en invierno y en verano.
+/// Names in winter and in summer.
 #[unsafe(no_mangle)]
 pub static _tzname: Global<[*const i8; 2]> = Global::new([c"PST".as_ptr(), c"PDT".as_ptr()]);
 
-/// El programa puede cambiarlos cuando quiera.
+/// The program can change them whenever it wants.
 fn zone_global<T: Copy>(global: &Global<T>) -> T {
-    // SAFETY: son datos sencillos, sin protección entre hilos, como en Windows.
+    // SAFETY: they are simple data, without protection between threads, as on Windows.
     unsafe { global.get().read() }
 }
 
-/// De dónde salen las fechas del cambio de hora.
+/// Where the dates of the time change come from.
 enum Source {
     System(Rule),
-    /// Con `TZ` se usan siempre las de Estados Unidos.
+    /// With `TZ`, those of the United States are always used.
     Variable,
 }
 
-/// `None` hasta la primera vez que haga falta.
+/// `None` until the first time it is needed.
 static SOURCE: Lock<Option<Source>> = Lock::new(None);
 
 const fn sunday(month: u16, which: u16) -> SystemTime {
@@ -717,7 +717,7 @@ fn american(year: i64) -> Rule {
     }
 }
 
-/// Si es verano en un momento dado en la hora local de invierno.
+/// Whether it is summer at a given moment in local standard time.
 fn is_daylight(standard: i64) -> bool {
     if zone_global(&_daylight) == 0 {
         return false;
@@ -731,12 +731,12 @@ fn is_daylight(standard: i64) -> bool {
     let Ok(Some((start, end))) = rule.changes(year) else {
         return false;
     };
-    // El final viene en hora de verano.
+    // The end comes in daylight saving time.
     let end = end + zone_global(&_dstbias) as i64 * UNITS_PER_SECOND;
     zone::between(time, start, end)
 }
 
-/// Un número al principio de un texto, tras los espacios, y cuántos bytes ocupa sin ellos.
+/// A number at the beginning of a text, after the spaces, and how many bytes it takes without them.
 fn leading_number(text: &[u8]) -> i32 {
     let digits = text.trim_ascii_start().iter();
     let digits = digits.take_while(|byte| byte.is_ascii_digit());
@@ -750,8 +750,8 @@ fn skip_digits(text: &[u8]) -> &[u8] {
     &text[count.count()..]
 }
 
-/// Lee `TZ`: tres letras, la diferencia (`horas[:minutos[:segundos]]`, positiva al oeste)
-/// y, si hay horario de verano, otras tres.
+/// Reads `TZ`: three letters, the difference (`horas[:minutos[:segundos]]`, positive to the west)
+/// and, if there is daylight saving time, another three.
 fn parse_variable(text: &[u8]) -> (i32, [&[u8]; 2]) {
     let (name, rest) = text.split_at(text.len().min(3));
     let (negative, mut rest) = match rest {
@@ -773,11 +773,11 @@ fn parse_variable(text: &[u8]) -> (i32, [&[u8]; 2]) {
 }
 
 fn publish(timezone: i32, daylight: bool, bias: i32, names: [&[u8]; 2]) {
-    // Los nombres anteriores pueden seguir en uso, así que solo se cambian si son otros.
+    // The previous names may still be in use, so they are only changed if they are different.
     let old = zone_global(&_tzname);
     let mut index = 0;
     let names = names.map(|name| {
-        // SAFETY: los nombres acaban en nulo.
+        // SAFETY: the names end in a null.
         let same = unsafe { crate::strings::bytes(old[index].cast()) } == name;
         index += 1;
         match same {
@@ -785,7 +785,7 @@ fn publish(timezone: i32, daylight: bool, bias: i32, names: [&[u8]; 2]) {
             false => crate::strings::duplicate(name).cast_const().cast(),
         }
     });
-    // SAFETY: igual que en `zone_global`.
+    // SAFETY: same as in `zone_global`.
     unsafe {
         *_timezone.get() = timezone;
         *_daylight.get() = daylight as i32;
@@ -794,7 +794,7 @@ fn publish(timezone: i32, daylight: bool, bias: i32, names: [&[u8]; 2]) {
     }
 }
 
-/// Lee la zona la primera vez que hace falta. Después solo cambia con `_tzset`.
+/// Reads the zone the first time it is needed. Afterwards it only changes with `_tzset`.
 fn start_zone() {
     let mut source = SOURCE.lock();
     if source.is_none() {
@@ -812,7 +812,7 @@ fn read_zone() -> Source {
         return Source::Variable;
     }
     let mut zone = ZoneInformation::EMPTY;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetTimeZoneInformation(&mut zone) };
     let rule = zone.rule();
     let winter = rule.bias_in(false);
@@ -871,7 +871,7 @@ zone_copies! {
     _get_dstbias _dstbias
 }
 
-/// Copia uno de los dos nombres. Sin sitio donde ponerlo, solo dice lo que ocupa.
+/// Copies one of the two names. With nowhere to put it, only says what it takes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _get_tzname(
     needed: *mut usize,
@@ -884,7 +884,7 @@ pub unsafe extern "C" fn _get_tzname(
         return EINVAL;
     }
     let name = zone_global(&_tzname)[index as usize];
-    // SAFETY: los nombres acaban en nulo, y el destino es de quien llama.
+    // SAFETY: the names end in a null, and the destination belongs to the caller.
     unsafe {
         let name = crate::strings::bytes(name.cast());
         *needed = name.len() + 1;

@@ -1,5 +1,5 @@
-//! La biblioteca de OLE (`stdole2.tlb`): `IUnknown`, `IDispatch` y los tipos de siempre. Casi
-//! todas las demás nombran la suya. Va dentro de la DLL, así que no hace falta el archivo.
+//! The OLE library (`stdole2.tlb`): `IUnknown`, `IDispatch` and the usual types. Almost all the
+//! others refer to it. It goes inside the DLL, so the file is not needed.
 
 use super::library::{again, open};
 use super::load::system_file;
@@ -13,16 +13,16 @@ pub const ID: Id = [0x30, 4, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
 pub const VERSION: (u16, u16) = (2, 0);
 pub const FILE: &str = "stdole2.tlb";
 
-/// Un tipo por línea: qué es, su nombre, sus características y, si tiene, su identificador,
-/// seguido de aquello de lo que parte. Debajo, lo que tiene:
+/// One type per line: what it is, its name, its attributes and, if it has one, its identifier,
+/// followed by what it derives from. Below, what it has:
 ///
-/// - `.`, un campo o una constante, con su tipo o su valor.
-/// - `:`, una variable de las que van por nombre: número, nombre, tipo y características.
-/// - `+`, una función: número, si se llama (1), se lee (2) o se escribe (4), características,
-///   nombre, lo que devuelve y sus argumentos (nombre, tipo, características y valor).
-/// - `"`, para qué sirve.
+/// - `.`, a field or a constant, with its type or its value.
+/// - `:`, a variable accessed by name: number, name, type and attributes.
+/// - `+`, a function: number, whether it is called (1), read (2) or written (4), attributes,
+///   name, what it returns and its arguments (name, type, attributes and value).
+/// - `"`, what it is for.
 ///
-/// Los tipos simples van por su número (`VARENUM`).
+/// Simple types go by their number (`VARENUM`).
 const TYPES: &str = r#"
 record GUID 10
 . Data1 19
@@ -169,7 +169,7 @@ fn hex(text: &str) -> u32 {
     u32::from_str_radix(text, 16).unwrap_or(0)
 }
 
-/// Un identificador escrito, con o sin sus llaves.
+/// An identifier in written form, with or without its braces.
 pub fn parse_id(text: &str) -> Option<Id> {
     const LENGTH: usize = 36;
     let text = text.trim_start_matches('{').trim_end_matches('}');
@@ -191,7 +191,7 @@ pub fn parse_id(text: &str) -> Option<Id> {
     Some(id)
 }
 
-/// El lugar de un tipo por su nombre.
+/// The place of a type by its name.
 fn number(names: &[&str], name: &str) -> u32 {
     let at = names.iter().position(|&one| one == name);
     at.expect("ese tipo no está") as u32 * TYPE_SIZE
@@ -254,7 +254,7 @@ fn function(names: &[&str], line: &str, which: u32, place: u16) -> Function {
     }
 }
 
-/// Las del módulo, con la función de `oleaut32` que hace cada una.
+/// Those of the module, with the `oleaut32` function that does each one.
 const ENTRIES: [(&str, &str); 2] = [
     ("Loads a picture from a file", "OleLoadPictureFileEx"),
     ("Saves a picture to a file", "OleSavePictureFile"),
@@ -383,13 +383,13 @@ fn build() -> Library {
     library
 }
 
-/// Se hace la primera vez que alguien la nombra, y ya no se suelta.
+/// It is made the first time someone refers to it, and is never released.
 pub fn get() -> u64 {
     static KNOWN: Lock<u64> = Lock::new(0);
     let mut known = KNOWN.lock();
     if *known == 0 {
         *known = open(build(), system_file(FILE));
     }
-    // SAFETY: la referencia guardada no se suelta nunca.
+    // SAFETY: the stored reference is never released.
     unsafe { again(*known) }
 }

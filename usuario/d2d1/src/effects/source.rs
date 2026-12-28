@@ -1,4 +1,4 @@
-//! Los que sacan una imagen de la nada, y los que miran la imagen entera.
+//! The ones that make an image out of nothing, and the ones that look at the whole image.
 
 use super::{Call, Plan, Shade, multiplied, straight, unit};
 use crate::bitmap;
@@ -17,21 +17,21 @@ pub fn flood<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Una imagen de WIC, girada como diga la cámara que la hizo.
+/// A WIC image, rotated as the camera that took it says.
 pub fn bitmap_source<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let source = call.object(0);
     if source == 0 {
         return Ok(Plan::nothing());
     }
     let mut made = 0;
-    // SAFETY: el programa dio un objeto de WIC, que sigue vivo.
+    // SAFETY: the program gave a WIC object, which is still alive.
     let status = unsafe { bitmap::from_wic(&Owned(0), source, None, &mut made) };
     if status < 0 {
         return Err(status);
     }
     let bitmap = Owned(made);
     let size = {
-        // SAFETY: se acaba de crear.
+        // SAFETY: it has just been created.
         let image = unsafe { Image::of(bitmap.0) }.ok_or(crate::E_INVALIDARG)?;
         crate::image::in_cells(&image.bounds(&call.scene)?, &call.scene)
     };
@@ -52,7 +52,7 @@ pub fn bitmap_source<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let bounds = placed(&lean, &size, how, Border::Hard);
     Ok(Plan::new(bounds, move |cells| {
         let make = |cells| {
-            // SAFETY: la guarda esta misma función.
+            // SAFETY: this same function stores it.
             let image = unsafe { Image::of(bitmap.0) }.ok_or(crate::E_INVALIDARG)?;
             image.render(cells, &call.scene)
         };
@@ -60,13 +60,13 @@ pub fn bitmap_source<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Oscurece las esquinas de una foto, o las tiñe.
+/// Darkens the corners of a photo, or tints them.
 pub fn vignette<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let color = call.some::<4>(0);
     let [size, much] = [1, 2].map(|index| unit(call.float(index)));
     let area = call.area(0)?;
     let least = (area.right - area.left).min(area.bottom - area.top);
-    // Las esquinas son redondas, y a la mitad del tamaño ya no se nota.
+    // The corners are round, and at half the size it is no longer noticeable.
     let round = size / 2.0;
     Ok(Plan::new(area, move |cells| {
         let mut picture = call.pixels(0, cells)?;
@@ -89,21 +89,21 @@ pub fn vignette<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Sin tabla, los colores se quedan como están: aquí no hay quien cree una.
+/// Without a table, the colors stay as they are: nothing here can create one.
 pub fn lookup_table<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     Ok(Plan::new(call.area(0)?, |cells| call.pixels(0, cells)))
 }
 
-/// Lleva lo que brilla más de la cuenta a lo que da la pantalla: hasta la mitad de lo que da
-/// queda igual, y desde ahí se acerca a lo más que da sin llegar.
+/// Takes what shines too brightly to what the screen gives: up to half of what it gives stays the
+/// same, and from there it approaches the most it gives without reaching it.
 pub fn hdr_tone_map<'a>(call: &'a Call) -> Shade<'a> {
-    /// Lo que brilla un blanco normal, en nits.
+    /// How brightly a normal white shines, in nits.
     const WHITE: f32 = 80.0;
     const TO_SDR: u32 = 1;
     let most = call.float(1).max(1.0) / WHITE;
     let gain = match call.number(2) {
         TO_SDR => 1.0,
-        // En una pantalla que da de sobra, lo normal también se ve algo más claro.
+        // On a screen that gives more than enough, normal content also looks somewhat lighter.
         _ => (most * 0.534).min(1.336),
     };
     let curve = move |value: f32| {
@@ -117,13 +117,13 @@ pub fn hdr_tone_map<'a>(call: &'a Call) -> Shade<'a> {
     Box::new(move |[red, green, blue, alpha]| [curve(red), curve(green), curve(blue), alpha])
 }
 
-/// Solo cuenta colores: lo que dibuja está vacío.
+/// It only counts colors: what it draws is empty.
 pub fn histogram<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     call.area(0)?;
     Ok(Plan::nothing())
 }
 
-/// Qué parte de los píxeles cae en cada tramo de uno de los colores.
+/// What share of the pixels falls in each bin of one of the colors.
 pub fn histogram_of(call: &Call) -> Result<Vec<f32>, i32> {
     let count = call.number(0).clamp(2, 1024) as usize;
     let channel = call.number(1).min(3) as usize;
@@ -137,20 +137,20 @@ pub fn histogram_of(call: &Call) -> Result<Vec<f32>, i32> {
     Ok(all)
 }
 
-// --- El ruido ---
+// --- The noise ---
 
-/// Cuántas direcciones distintas hay.
+/// How many different directions there are.
 const COUNT: usize = 256;
 
-/// El ruido de `feTurbulence`: en cada esquina de una cuadrícula hay una dirección al azar, y
-/// entre ellas se pasa poco a poco.
+/// The `feTurbulence` noise: at each corner of a grid there is a random direction, and between them
+/// it changes gradually.
 struct Noise {
     order: Vec<usize>,
     slopes: Vec<[[f32; 2]; 4]>,
 }
 
 impl Noise {
-    /// Con la misma semilla sale siempre lo mismo.
+    /// With the same seed, the result is always the same.
     fn new(seed: i32) -> Self {
         const MODULUS: i64 = 0x7FFF_FFFF;
         const FACTOR: i64 = 16807;
@@ -181,12 +181,12 @@ impl Noise {
     }
 
     fn at(&self, channel: usize, [x, y]: [f32; 2], stitch: Option<&Stitch>) -> f32 {
-        /// Para que no haya números negativos.
+        /// So that there are no negative numbers.
         const FAR: f32 = 4096.0;
         let split = |value: f32, axis: usize| {
             let value = value + FAR;
             let low = libm::floorf(value);
-            // Al coser, la última línea es otra vez la primera.
+            // When stitching, the last line is the first one again.
             let wrap = |line: i32| match stitch {
                 Some(stitch) if line >= stitch.last[axis] => line - stitch.size[axis],
                 _ => line,
@@ -219,7 +219,7 @@ impl Noise {
     }
 }
 
-/// Dónde se cose el ruido para que se pueda repetir.
+/// Where the noise is stitched so that it can be repeated.
 #[derive(Clone, Copy)]
 struct Stitch {
     size: [i32; 2],
@@ -235,7 +235,7 @@ pub fn turbulence<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     let noise = Noise::new(call.number(4) as i32);
     let is_rough = call.number(5) == ROUGH;
     let stitch = call.is_on(6).then(|| {
-        // Un número entero de vueltas en lo que ocupa.
+        // A whole number of cycles in what it takes up.
         let size = [0, 1].map(|axis| {
             let long = [wide, high][axis];
             let value = &mut frequency[axis];

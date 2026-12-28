@@ -1,5 +1,5 @@
-//! Los cuadros que enseña el explorador: las propiedades de varios archivos, «Acerca de» y las
-//! preguntas de reiniciar y de crear una carpeta.
+//! The boxes that Explorer shows: the properties of several files, "Acerca de" and the questions
+//! about restarting and creating a folder.
 
 use crate::columns;
 use crate::info;
@@ -42,7 +42,7 @@ lazy! { c"user32.dll":
 
 const OK_BUTTON: u32 = 1;
 
-/// Lo que se enseña en un cuadro.
+/// What is shown in a box.
 struct Shown<'a> {
     title: &'a [u16],
     icon: u64,
@@ -50,7 +50,7 @@ struct Shown<'a> {
     content: &'a [u16],
 }
 
-/// Lo enseña. Devuelve el botón.
+/// Shows it. Returns the button.
 fn show(owner: u64, shown: &Shown) -> i32 {
     const ICON_HANDLE: u32 = 2;
     const CAN_CANCEL: u32 = 8;
@@ -73,12 +73,12 @@ fn show(owner: u64, shown: &Shown) -> i32 {
         width: 0,
     };
     let mut button = 0;
-    // SAFETY: los textos acaban en nulo y duran toda la llamada.
+    // SAFETY: the texts end in a null and last for the whole call.
     unsafe { TaskDialogIndirect(&config, &mut button, ptr::null_mut(), ptr::null_mut()) };
     button
 }
 
-/// Lo que ocupa algo y cuántas cosas tiene dentro: archivos y carpetas.
+/// The size of something and how many things it has inside: files and folders.
 fn measure(path: &[u16], found: u32, total: &mut (u64, u32, u32)) {
     if found & (DIRECTORY | REPARSE) != DIRECTORY {
         let size = find(path).map_or(0, |found| columns::Facts::new(&found).size);
@@ -94,8 +94,8 @@ fn measure(path: &[u16], found: u32, total: &mut (u64, u32, u32)) {
     }
 }
 
-/// Las propiedades de varias cosas a la vez: cuántas son y lo que ocupan. Las de una sola van
-/// en su ventana.
+/// The properties of several things at once: how many there are and their size. Those of a single
+/// one go in its window.
 pub fn properties_of(owner: u64, files: &[Vec<u16>]) -> bool {
     if let [one] = files {
         return crate::property_sheet::open(one);
@@ -124,9 +124,9 @@ pub fn properties_of(owner: u64, files: &[Vec<u16>]) -> bool {
     true
 }
 
-// --- «Acerca de» ---
+// --- "Acerca de" ---
 
-/// Con `#`, delante va el título y detrás la primera línea.
+/// With `#`, the title goes before it and the first line after it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ShellAboutW(
     owner: u64,
@@ -175,14 +175,14 @@ const YES: i32 = 6;
 pub fn asks(owner: u64, title: &str, text: &[u16]) -> bool {
     const YES_NO_QUESTION: u32 = 0x24;
     let (title, text) = (terminated(&wide(title)), terminated(text));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), YES_NO_QUESTION) == YES }
 }
 
 pub fn warns(owner: u64, title: &str, text: &str) {
     const WARNING: u32 = 0x30;
     let (title, text) = (terminated(&wide(title)), terminated(&wide(text)));
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), WARNING) };
 }
 
@@ -191,7 +191,7 @@ comun::numbered! {
     RestartDialogEx: RestartDialogEx = 730;
 }
 
-/// Pregunta si se reinicia el equipo, o si se cierra la sesión, y lo hace.
+/// Asks whether to restart the computer, or to log off, and does it.
 unsafe extern "system" fn RestartDialogEx(
     owner: u64,
     reason: *const u16,
@@ -205,7 +205,7 @@ unsafe extern "system" fn RestartDialogEx(
         _ => "¿Quieres reiniciar el equipo ahora?",
     };
     let reason = unsafe { units(reason) };
-    // Con una almohadilla delante, sin el texto de siempre.
+    // With a leading hash sign, without the usual text.
     let text = match reason.strip_prefix(&[b'#' as u16]) {
         Some(reason) => reason.to_vec(),
         None if reason.is_empty() => wide(question),
@@ -214,7 +214,7 @@ unsafe extern "system" fn RestartDialogEx(
     if !asks(owner, "Configuración del sistema", &text) {
         return NO;
     }
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitWindowsEx(how, code) };
     YES
 }
@@ -223,7 +223,7 @@ unsafe extern "system" fn RestartDialog(owner: u64, reason: *const u16, how: u32
     unsafe { RestartDialogEx(owner, reason, how, 0) }
 }
 
-/// El único disco es el del sistema, y ese no se puede formatear mientras se usa.
+/// The only disk is the system one, and that one cannot be formatted while in use.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHFormatDrive(owner: u64, drive: u32, _kind: u32, _how: u32) -> u32 {
     const SYSTEM: u32 = 2;

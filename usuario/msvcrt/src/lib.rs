@@ -1,6 +1,5 @@
-//! Biblioteca de C propia: hace de `msvcrt.dll` y también, con sus nombres, de
-//! `ucrtbase.dll`. Hecha a partir de la documentación pública y de observar lo que
-//! escriben los programas en Windows.
+//! Own C library: it acts as `msvcrt.dll` and also, with its names, as `ucrtbase.dll`. Made from
+//! the public documentation and from observing what programs write on Windows.
 
 #![no_std]
 #![no_builtins]
@@ -35,12 +34,12 @@ mod types;
 
 comun::runtime!();
 
-/// Dato exportado que puede cambiar el programa. Los de una biblioteca de C son de
-/// todos los hilos, sin protección.
+/// Exported data the program can change. Those of a C library belong to all threads, without
+/// protection.
 #[repr(transparent)]
 pub struct Global<T>(core::cell::UnsafeCell<T>);
 
-// SAFETY: es responsabilidad de quien lo usa, como en C.
+// SAFETY: it is the responsibility of whoever uses it, as in C.
 unsafe impl<T> Sync for Global<T> {}
 
 impl<T> Global<T> {
@@ -66,7 +65,7 @@ pub extern "system" fn inicio_msvcrt(_module: u64, reason: u32, reserved: u64) -
             environment::init();
             start::init();
         }
-        // Si el proceso acaba sin pasar por `exit`, se guarda lo pendiente.
+        // If the process ends without going through `exit`, what is pending is saved.
         PROCESS_DETACH if reserved != 0 => start::detach(),
         _ => {}
     }

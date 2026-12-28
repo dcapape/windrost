@@ -1,4 +1,4 @@
-//! Imágenes GIF, con sus cuadros.
+//! GIF images, with their frames.
 
 use crate::bitmap::Image;
 use crate::codec::room;
@@ -15,13 +15,13 @@ struct Frame<'a> {
     height: usize,
     colors: &'a [[u8; 3]],
     transparent: Option<u8>,
-    /// Qué hacer con él antes de dibujar el siguiente.
+    /// What to do with it before drawing the next one.
     disposal: u8,
-    /// Centésimas de segundo.
+    /// Hundredths of a second.
     delay: u16,
     is_interlaced: bool,
     code_size: u8,
-    /// Los trozos en que vienen los datos, cada uno con su tamaño delante.
+    /// The blocks the data comes in, each one preceded by its size.
     data: &'a [u8],
 }
 
@@ -29,11 +29,11 @@ pub struct File<'a> {
     width: usize,
     height: usize,
     frames: Vec<Frame<'a>>,
-    /// Cuántas veces se repite; 0, siempre.
+    /// How many times it repeats; 0, forever.
     repeats: u16,
 }
 
-/// Lee de principio a fin.
+/// Reads from start to end.
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -51,7 +51,7 @@ impl<'a> Reader<'a> {
         Some(u16::from_le_bytes(*self.take(2)?.first_chunk()?) as usize)
     }
 
-    /// Una lista de colores, si los bits dicen que la hay.
+    /// A list of colors, if the bits say there is one.
     fn colors(&mut self, flags: u8) -> Option<&'a [[u8; 3]]> {
         if flags & 0x80 == 0 {
             return Some(&[]);
@@ -59,7 +59,7 @@ impl<'a> Reader<'a> {
         Some(self.take(3 << ((flags & 7) + 1))?.as_chunks().0)
     }
 
-    /// Trozos hasta uno vacío. Los da todos seguidos, con sus tamaños.
+    /// Blocks up to an empty one. It gives them all together, with their sizes.
     fn blocks(&mut self) -> &'a [u8] {
         let start = self.0;
         while let Some(size) = self.byte() {
@@ -71,7 +71,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Lo que hay en unos trozos, sin sus tamaños.
+/// What some blocks contain, without their sizes.
 fn joined(mut blocks: &[u8]) -> Vec<u8> {
     let mut data = Vec::with_capacity(blocks.len());
     while let Some((&size, rest)) = blocks.split_first() {
@@ -103,7 +103,7 @@ impl<'a> File<'a> {
             repeats: 1,
         };
         let mut control = (0, 0, None);
-        // Lo que venga cortado se queda en los cuadros que haya.
+        // If it comes truncated, it is left with whatever frames there are.
         loop {
             match reader.byte() {
                 Some(EXTENSION) => {
@@ -170,7 +170,7 @@ impl<'a> File<'a> {
         self.frames.len() as u32
     }
 
-    /// Un cuadro tal como se ve: encima de lo que dejan los anteriores.
+    /// A frame as it is seen: on top of what the previous ones leave.
     pub fn decode(&self, index: u32) -> Result<Image> {
         const CLEAR: u8 = 2;
         const GO_BACK: u8 = 3;
@@ -192,7 +192,7 @@ impl<'a> File<'a> {
         Ok(image)
     }
 
-    /// El sitio de cada fila de un cuadro en la imagen, sin lo que se salga.
+    /// The place of each row of a frame in the image, without what falls outside.
     fn each_row(&self, frame: &Frame, mut done: impl FnMut(usize, core::ops::Range<usize>)) {
         let left = frame.left.min(self.width);
         let right = (frame.left + frame.width).min(self.width);
@@ -206,9 +206,9 @@ impl<'a> File<'a> {
         let mut indexes = Vec::new();
         let mut decoder = weezl::decode::Decoder::new(BitOrder::Lsb, frame.code_size);
         let data = joined(frame.data);
-        // Lo que se haya podido leer vale, aunque acabe mal.
+        // What could be read is valid, even if it ends badly.
         let _ = decoder.into_vec(&mut indexes).decode_all(&data).status;
-        // Entrelazada, primero viene una fila de cada ocho.
+        // If interlaced, one row out of every eight comes first.
         let mut order: Vec<usize> = Vec::new();
         if frame.is_interlaced {
             for (first, step) in [(0, 8), (4, 8), (2, 4), (1, 2)] {
@@ -237,7 +237,7 @@ impl<'a> File<'a> {
         });
     }
 
-    /// Lo que dura cada cuadro y cuántas veces se repiten.
+    /// How long each frame lasts and how many times they repeat.
     fn properties(&self) -> Vec<Property> {
         const FRAME_DELAY: u32 = 0x5100;
         const LOOP_COUNT: u32 = 0x5101;

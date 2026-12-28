@@ -1,7 +1,7 @@
-//! `IRichEditOle`: lo que pide un programa para poner objetos dentro del texto.
+//! `IRichEditOle`: what a program asks for in order to put objects inside the text.
 //!
-//! El control no guarda objetos, así que contesta que no hay ninguno. El mismo objeto es
-//! también el documento de `model`, con otra tabla de funciones.
+//! The control does not store objects, so it answers that there are none. The same object is also
+//! the document of `model`, with another function table.
 
 use crate::model::{self, Model};
 use crate::object::*;
@@ -15,23 +15,23 @@ const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 
 pub struct Faces {
-    /// La tabla de `ITextDocument`: su puntero lleva aquí.
+    /// The table of `ITextDocument`: its pointer leads here.
     document: *const (),
     pub model: Rc<Model>,
-    /// En un control sin ventana, quien lleva la cuenta de referencias, o cero.
+    /// In a windowless control, whoever keeps the reference count, or zero.
     owner: u64,
 }
 
 pub type Held = Object<Faces>;
 
-/// Lo que hay del principio del objeto a su cara de documento.
+/// The distance from the start of the object to its document face.
 pub const DOCUMENT_FACE: usize = offset_of!(Held, data) + offset_of!(Faces, document);
 
 pub fn create(model: Rc<Model>) -> u64 {
     create_in(model, 0)
 }
 
-/// El que es parte de un control sin ventana. Se suelta con `Held::release`.
+/// The one that is part of a windowless control. It is released with `Held::release`.
 pub fn create_in(model: Rc<Model>, owner: u64) -> u64 {
     let faces = Faces {
         document: (&raw const model::TABLE).cast(),
@@ -41,12 +41,12 @@ pub fn create_in(model: Rc<Model>, owner: u64) -> u64 {
     Held::create(&TABLE, faces)
 }
 
-/// ¿Es una de sus interfaces?
+/// Is it one of its interfaces?
 pub fn has(id: u128) -> bool {
     id == RICH_EDIT_OLE || is_document(id)
 }
 
-/// ¿Es de su cara de documento?
+/// Is it from its document face?
 pub fn is_document(id: u128) -> bool {
     [model::DOCUMENT, model::DOCUMENT_2, model::DISPATCH].contains(&id)
 }
@@ -97,7 +97,7 @@ unsafe extern "system" fn site(_: u64, target: *mut u64) -> i32 {
     E_NOTIMPL
 }
 
-/// `GetObject`: no hay ninguno.
+/// `GetObject`: there is none.
 extern "system" fn object(_: u64, _: i32, _: u64, _: u32) -> i32 {
     E_INVALIDARG
 }
@@ -115,23 +115,23 @@ static TABLE: Table<19> = Table([
     add_reference as *const (),
     release as *const (),
     site as *const (),
-    // GetObjectCount y GetLinkCount.
+    // GetObjectCount and GetLinkCount.
     none as *const (),
     none as *const (),
     object as *const (),
-    // InsertObject, ConvertObject y ActivateAs.
+    // InsertObject, ConvertObject and ActivateAs.
     refuse as *const (),
     refuse as *const (),
     refuse as *const (),
     // SetHostNames.
     accept as *const (),
-    // SetLinkAvailable y SetDvaspect.
+    // SetLinkAvailable and SetDvaspect.
     refuse as *const (),
     refuse as *const (),
-    // HandsOffStorage y SaveCompleted.
+    // HandsOffStorage and SaveCompleted.
     refuse as *const (),
     refuse as *const (),
-    // InPlaceDeactivate y ContextSensitiveHelp.
+    // InPlaceDeactivate and ContextSensitiveHelp.
     accept as *const (),
     accept as *const (),
     // GetClipboardData e ImportDataObject.

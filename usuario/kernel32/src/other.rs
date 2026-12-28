@@ -1,20 +1,19 @@
-//! Funciones pequeñas de otras DLL de Windows que mi-os reúne en esta: `advapi32`,
-//! `userenv` y `bcryptprimitives`. También lo que aún no se puede hacer y los
-//! programas saben que puede fallar.
+//! Small functions of other Windows DLLs that mi-os gathers in this one: `advapi32`, `userenv` and
+//! `bcryptprimitives`. Also what cannot be done yet and programs know may fail.
 
 use crate::text::{collect, copy_text, to_wide, wide};
 use crate::{Bool, FALSE, TRUE, error, fail};
 use alloc::vec::Vec;
 use core::ptr;
 
-/// Azar de `bcryptprimitives`, que es de donde lo saca Rust.
+/// Randomness from `bcryptprimitives`, which is where Rust gets it from.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ProcessPrng(buffer: *mut u8, length: usize) -> Bool {
     unsafe { comun::random::fill(core::slice::from_raw_parts_mut(buffer, length)) };
     TRUE
 }
 
-/// Y con los de la biblioteca de cifrado antigua, de la que solo hay esto.
+/// And with those of the old encryption library, of which there is only this.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptGenRandom(_provider: u64, length: u32, buffer: *mut u8) -> Bool {
     unsafe { ProcessPrng(buffer, length as usize) }
@@ -48,8 +47,8 @@ pub extern "system" fn CryptReleaseContext(_provider: u64, _flags: u32) -> Bool 
     TRUE
 }
 
-/// Copia un texto con el convenio de `advapi32`: el tamaño entra y sale por
-/// `size`, contando el nulo.
+/// Copies a text with the `advapi32` convention: the size comes in and goes out through `size`,
+/// counting the null.
 pub unsafe fn copy_sized<T: Copy + Default>(text: &[T], buffer: *mut T, size: *mut u32) -> Bool {
     let needed = text.len() as u32 + 1;
     unsafe {
@@ -85,14 +84,14 @@ pub unsafe extern "system" fn GetUserProfileDirectoryW(
     unsafe { copy_sized(&path.encode_utf16().collect::<Vec<_>>(), buffer, size) }
 }
 
-/// Donde están las carpetas de los usuarios.
+/// Where the folders of the users are.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProfilesDirectoryW(buffer: *mut u16, size: *mut u32) -> Bool {
     let path: Vec<u16> = r"C:\Users".encode_utf16().collect();
     unsafe { copy_sized(&path, buffer, size) }
 }
 
-/// Avisos de cambios y otras.
+/// Change notifications and others.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -116,7 +115,7 @@ pub unsafe extern "system" fn IsWow64Process(_process: u64, result: *mut Bool) -
     TRUE
 }
 
-/// El equipo es siempre x86-64, y sus programas también: ninguno corre traducido.
+/// The machine is always x86-64, and so are its programs: none runs translated.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsWow64Process2(
     _process: u64,
@@ -137,12 +136,12 @@ pub unsafe extern "system" fn IsWow64Process2(
     TRUE
 }
 
-/// Lo mismo que en Windows: el núcleo lo deja en el límite de un segmento, que se puede
-/// leer sin llamarlo. Puede cambiar en cualquier momento.
+/// The same as in Windows: the kernel leaves it in the limit of a segment, which can be read
+/// without calling it. It can change at any time.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetCurrentProcessorNumber() -> u32 {
     let number: u32;
-    // SAFETY: solo lee el tamaño del segmento, que siempre existe.
+    // SAFETY: it only reads the size of the segment, which always exists.
     unsafe {
         core::arch::asm!(
             "lsl {:e}, {:e}",
@@ -160,7 +159,7 @@ pub unsafe extern "system" fn GetNumaHighestNodeNumber(node: *mut u32) -> Bool {
     TRUE
 }
 
-/// La memoria nunca sale al disco, así que ya está fija.
+/// Memory never goes out to disk, so it is already locked.
 #[unsafe(no_mangle)]
 pub extern "system" fn VirtualLock(_address: u64, _size: usize) -> Bool {
     TRUE
@@ -181,7 +180,7 @@ pub unsafe extern "system" fn GetFullPathNameA(
     file_part: *mut *mut u8,
 ) -> u32 {
     let path = unsafe { to_wide(path) };
-    // SAFETY: la ruta acaba en nulo y `collect` da sitio de sobra.
+    // SAFETY: the path ends in a null and `collect` gives more than enough room.
     let full = collect(|size, target| unsafe {
         crate::file::GetFullPathNameW(path.as_ptr(), size, target, ptr::null_mut())
     });
@@ -213,7 +212,7 @@ pub unsafe extern "system" fn SearchPathA(
 ) -> u32 {
     let (folders, name, extension) =
         unsafe { (to_wide(folders), to_wide(name), to_wide(extension)) };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     let found = collect(|size, target| unsafe {
         crate::process::SearchPathW(
             crate::text::pointer(&folders),
@@ -235,7 +234,7 @@ pub unsafe extern "system" fn SearchPathA(
     length
 }
 
-/// Aquí los nombres cortos y los largos son el mismo.
+/// Here short and long names are the same.
 unsafe fn same_name(path: *const u16, buffer: *mut u16, size: u32) -> u32 {
     unsafe {
         if crate::file::GetFileAttributesW(path) == u32::MAX {
@@ -284,7 +283,7 @@ pub unsafe extern "system" fn GetDiskFreeSpaceA(
     unsafe { crate::volume::GetDiskFreeSpaceW(ptr::null(), sectors_per_unit, sector, free, total) }
 }
 
-/// `number * numerator / denominator` sin desbordarse por el camino, redondeado.
+/// `number * numerator / denominator` without overflowing along the way, rounded.
 #[unsafe(no_mangle)]
 pub extern "system" fn MulDiv(number: i32, numerator: i32, denominator: i32) -> i32 {
     const FAILED: i32 = -1;

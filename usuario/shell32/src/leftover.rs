@@ -1,5 +1,5 @@
-//! Lo que quedaba de `shlwapi`: letras, textos, rutas, direcciones, objetos y la memoria que
-//! comparten dos programas.
+//! What was left of `shlwapi`: characters, texts, paths, addresses, objects and the memory that two
+//! programs share.
 
 use crate::narrow::{given, in_place, place, pointer, sized, write};
 use crate::object::{method, release};
@@ -26,8 +26,8 @@ macro_rules! answers {
 }
 
 answers! {
-    // Ni memoria escasa, ni la configuración reforzada de Internet Explorer, ni accesos a
-    // carpetas de red lentas, ni uniones con objetos dentro.
+    // Neither low memory, nor the enhanced security configuration of Internet Explorer, nor access
+    // to slow network folders, nor junctions with objects inside.
     0 => i32 { SHIsLowMemoryMachine IsInternetESCEnabled SHSkipJunction PathIsSlowA PathIsSlowW }
     1 => i32 { IsLFNDriveA IsLFNDriveW }
     // `PLATFORM_INTEGRATED`
@@ -37,7 +37,7 @@ answers! {
 
 // --- Letras ---
 
-/// Cero si son la misma, sin mirar las mayúsculas.
+/// Zero if they are the same, ignoring case.
 #[unsafe(no_mangle)]
 pub extern "system" fn ChrCmpIW(a: u16, b: u16) -> Bool {
     !same(&[a], &[b]) as Bool
@@ -58,10 +58,10 @@ pub extern "system" fn IsCharSpaceA(byte: u8) -> Bool {
     matches!(byte, b' ' | 9..=13) as Bool
 }
 
-/// Cuántas hay antes de una del conjunto.
+/// How many there are before one from the set.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrCSpnIW(text: *const u16, set: *const u16) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     let (text, set) = unsafe { (units(text), units(set)) };
     let is_in = |c: &u16| set.iter().any(|other| same(&[*c], &[*other]));
     text.iter().position(is_in).unwrap_or(text.len()) as i32
@@ -78,17 +78,17 @@ pub unsafe extern "system" fn StrCSpnIA(text: *const u8, set: *const u8) -> i32 
 unsafe fn bytes<'a>(text: *const u8) -> &'a [u8] {
     match text.is_null() {
         true => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { core::ffi::CStr::from_ptr(text.cast()) }.to_bytes(),
     }
 }
 
-/// La primera entre las `count` primeras, o nulo.
+/// The first one among the first `count`, or null.
 unsafe fn among(text: *const u16, count: u32, is_it: impl Fn(u16) -> bool) -> *const u16 {
     if text.is_null() {
         return ptr::null();
     }
-    // SAFETY: no se pasa del nulo ni de lo que se diga.
+    // SAFETY: it does not go past the null or the given limit.
     unsafe {
         for at in 0..count as usize {
             match *text.add(at) {
@@ -115,7 +115,7 @@ pub unsafe extern "system" fn StrChrNIW(text: *const u16, wanted: u16, count: u3
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrRChrIA(text: *const u8, end: *const u8, wanted: u16) -> *const u8 {
-    // SAFETY: igual. El final es del mismo texto.
+    // SAFETY: same as above. The end belongs to the same text.
     let all = unsafe {
         match end.is_null() || text.is_null() {
             true => bytes(text),
@@ -153,14 +153,14 @@ pub unsafe extern "system" fn StrRStrIA(
 
 macro_rules! appends {
     ($($name:ident $unit:ty, $read:ident;)*) => { $(
-        /// Añade como mucho `count` contando el nulo.
+        /// Appends at most `count`, including the null.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             target: *mut $unit,
             source: *const $unit,
             count: i32,
         ) -> *mut $unit {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 if !target.is_null() && count > 0 {
                     let start = $read(target).len();
@@ -180,7 +180,7 @@ appends! {
     StrNCatA u8, bytes;
 }
 
-/// Pone un texto a partir de un sitio y dice dónde acaba. `size` es lo que cabe en total.
+/// Puts a text starting at a given place and says where it ends. `size` is what fits in total.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrCatChainW(
     target: *mut u16,
@@ -188,7 +188,7 @@ pub unsafe extern "system" fn StrCatChainW(
     at: u32,
     source: *const u16,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let at = match at {
             u32::MAX => units(target).len() as u32,
@@ -211,7 +211,7 @@ pub unsafe extern "system" fn StrIsIntlEqualA(
     b: *const u8,
     count: i32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (a, b) = unsafe { (bytes(a), bytes(b)) };
     let first = |text: &[u8]| {
         let count = usize::try_from(count).unwrap_or(text.len()).min(text.len());
@@ -231,7 +231,7 @@ macro_rules! same_as {
             b: *const $unit,
             count: i32,
         ) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { $own(sensitive, a, b, count) }
         }
     )* };
@@ -250,7 +250,7 @@ pub unsafe extern "system" fn StrFromTimeIntervalA(
     digits: i32,
 ) -> i32 {
     let mut text = [0u16; 128];
-    // SAFETY: se dice cuánto cabe; lo demás lo garantiza quien llama.
+    // SAFETY: the available room is given; the caller guarantees the rest.
     unsafe {
         StrFromTimeIntervalW(text.as_mut_ptr(), text.len() as u32, ms, digits);
         let text = String::from_utf16_lossy(units(text.as_ptr()));
@@ -264,15 +264,15 @@ pub unsafe extern "system" fn StrFromTimeIntervalA(
     }
 }
 
-// --- Copiar de una forma a otra ---
+// --- Copying from one form to another ---
 
-/// Copia lo que quepa, siempre con su nulo. Dice cuánto ha puesto, contándolo.
+/// Copies what fits, always with its null. Says how much it has written, including it.
 unsafe fn copy<T: Copy + Default>(text: &[T], target: *mut T, size: i32) -> i32 {
     if target.is_null() || size <= 0 {
         return 0;
     }
     let count = text.len().min(size as usize - 1);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         target.copy_from(text.as_ptr(), count);
         *target.add(count) = T::default();
@@ -282,7 +282,7 @@ unsafe fn copy<T: Copy + Default>(text: &[T], target: *mut T, size: i32) -> i32 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHAnsiToAnsi(source: *const u8, target: *mut u8, size: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama, aquí y en las otras tres. Si no cabe, cero.
+    // SAFETY: the caller guarantees it, here and in the other three. If it does not fit, zero.
     unsafe {
         let text = bytes(source);
         let count = copy(text, target, size);
@@ -320,7 +320,7 @@ pub unsafe extern "system" fn SHUnicodeToAnsi(
     target: *mut u8,
     size: i32,
 ) -> i32 {
-    // SAFETY: igual. No se parte una letra por la mitad.
+    // SAFETY: same as above. A character is never split in half.
     unsafe {
         let text = String::from_utf16_lossy(units(source));
         let end = text.floor_char_boundary(size.max(1) as usize - 1);
@@ -328,8 +328,8 @@ pub unsafe extern "system" fn SHUnicodeToAnsi(
     }
 }
 
-/// Quita la marca de la letra que se subraya, y dice cuál era. También la que va aparte, entre
-/// paréntesis, como en japonés.
+/// Removes the mark of the underlined letter, and says which one it was. Also the one that goes
+/// separately, in parentheses, as in Japanese.
 fn without_mark(text: &[u16]) -> (Vec<u16>, u16) {
     const MARK: u16 = b'&' as u16;
     const OPEN: u16 = b'(' as u16;
@@ -360,7 +360,7 @@ fn without_mark(text: &[u16]) -> (Vec<u16>, u16) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHStripMneumonicW(text: *mut u16) -> u16 {
-    // SAFETY: lo garantiza quien llama. Nunca queda más largo.
+    // SAFETY: the caller guarantees it. The result is never longer.
     unsafe {
         let (result, letter) = without_mark(units(text));
         if !text.is_null() {
@@ -380,7 +380,7 @@ pub unsafe extern "system" fn SHStripMneumonicA(text: *mut u8) -> u8 {
     }
 }
 
-// --- Lo que devuelve una carpeta ---
+// --- What a folder returns ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StrRetToBufA(
@@ -390,7 +390,7 @@ pub unsafe extern "system" fn StrRetToBufA(
     size: u32,
 ) -> i32 {
     let mut text = [0u16; 1024];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let status = StrRetToBufW(value, item, text.as_mut_ptr(), text.len() as u32);
         if status >= 0 && copy_narrow(units(text.as_ptr()), target, size) {
@@ -400,11 +400,11 @@ pub unsafe extern "system" fn StrRetToBufA(
     }
 }
 
-/// Lo que quepa. `false` si no cabe nada.
+/// What fits. `false` if nothing fits.
 unsafe fn copy_narrow(text: &[u16], target: *mut u8, size: u32) -> bool {
     let text = String::from_utf16_lossy(text);
     let end = text.floor_char_boundary((size.max(1) - 1) as usize);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { copy(&text.as_bytes()[..end], target, size as i32) != 0 }
 }
 
@@ -418,7 +418,7 @@ pub unsafe extern "system" fn StrRetToBSTR(
     item: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut text = ptr::null_mut();
         *target = 0;
@@ -454,14 +454,14 @@ pub unsafe extern "system" fn PathBuildRootA(target: *mut u8, drive: i32) -> *mu
     target
 }
 
-/// El que termine igual, con las mismas mayúsculas.
+/// The one with the same ending, in the same case.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathFindSuffixArrayW(
     path: *const u16,
     endings: *const *const u16,
     count: i32,
 ) -> *const u16 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = units(path);
         let mut all = (0..count.max(0) as usize).map(|at| *endings.add(at));
@@ -487,7 +487,7 @@ pub unsafe extern "system" fn PathFindSuffixArrayA(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathFindOnPathA(name: *mut u8, folders: *const *const u8) -> Bool {
-    // SAFETY: lo garantiza quien llama. La lista acaba en nulo.
+    // SAFETY: the caller guarantees it. The list ends in a null.
     unsafe {
         let mut texts = Vec::new();
         if !folders.is_null() {
@@ -509,7 +509,7 @@ macro_rules! narrow_questions {
     ($($name:ident = $own:path;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(path: *const u8) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let path = given(path);
                 $own(pointer(&path))
@@ -530,14 +530,14 @@ narrow_questions! {
 const SYSTEM: u32 = 4;
 const READ_ONLY: u32 = 1;
 
-/// Deja de ser de las que miran su `desktop.ini`.
+/// It is no longer one of those whose `desktop.ini` is read.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathUnmakeSystemFolderW(path: *const u16) -> Bool {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match attributes(path) {
             Some(own) if own & 0x10 != 0 => SetFileAttributesW(path, own & !(SYSTEM | READ_ONLY)),
@@ -551,7 +551,7 @@ unsafe fn attributes(path: *const u16) -> Option<u32> {
     unsafe extern "system" {
         fn GetFileAttributesW(path: *const u16) -> u32;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let found = if path.is_null() {
         u32::MAX
     } else {
@@ -560,13 +560,13 @@ unsafe fn attributes(path: *const u16) -> Option<u32> {
     (found != u32::MAX).then_some(found)
 }
 
-/// Con los atributos que se digan o, si no se dicen, con los suyos.
+/// With the given attributes or, if none are given, with its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsSystemFolderW(path: *const u16, known: u32) -> Bool {
     const FOLDER: u32 = 0x10;
     let known = match path.is_null() {
         true => known,
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { attributes(path) }.unwrap_or(0),
     };
     (known & FOLDER != 0 && known & (SYSTEM | READ_ONLY) != 0) as Bool
@@ -581,7 +581,7 @@ pub unsafe extern "system" fn PathIsSystemFolderA(path: *const u8, known: u32) -
     }
 }
 
-/// Con varios modelos separados por punto y coma, o con uno que puede llevarlos dentro.
+/// With several patterns separated by semicolons, or with one that may contain them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathMatchSpecExW(
     path: *const u16,
@@ -593,7 +593,7 @@ pub unsafe extern "system" fn PathMatchSpecExW(
     if path.is_null() || patterns.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let fits = unsafe {
         match flags & !KEEP_SPACES {
             0 | MULTIPLE => PathMatchSpecW(path, patterns) != 0,
@@ -630,7 +630,7 @@ macro_rules! narrow_copies {
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(path: *const u8, target: *mut u8, size: u32) -> Bool {
             let mut buffer = [0u16; MAX_PATH];
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let path = given(path);
                 let done = $own(pointer(&path), buffer.as_mut_ptr(), buffer.len() as u32);
@@ -645,7 +645,7 @@ narrow_copies! {
     PathUnExpandEnvStringsA = PathUnExpandEnvStringsW;
 }
 
-/// Quita el número entre corchetes que ponen los navegadores: `foto[1].png` es `foto.png`.
+/// Removes the number in brackets that browsers add: `foto[1].png` is `foto.png`.
 fn undecorated(path: &[u16]) -> Option<Vec<u16>> {
     let name = name_start(path);
     let extension = name + extension_start(&path[name..]);
@@ -660,7 +660,7 @@ fn undecorated(path: &[u16]) -> Option<Vec<u16>> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathUndecorateW(path: *mut u16) {
-    // SAFETY: lo garantiza quien llama. Queda más corto.
+    // SAFETY: the caller guarantees it. The result is shorter.
     unsafe {
         if let Some(short) = undecorated(units(path)) {
             put(path, &short);
@@ -676,10 +676,10 @@ pub unsafe extern "system" fn PathUndecorateA(path: *mut u8) {
     }
 }
 
-/// Si el tipo de un archivo, por su extensión, es ese.
+/// Whether the type of a file, by its extension, is that one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsContentTypeW(path: *const u16, kind: *const u16) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let extension = units(PathFindExtensionW(path));
         let known = crate::mime::of_extension(extension);
@@ -696,7 +696,7 @@ pub unsafe extern "system" fn PathIsContentTypeA(path: *const u8, kind: *const u
     }
 }
 
-/// Una ruta en un control, acortada para que quepa.
+/// A path in a control, shortened so that it fits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathSetDlgItemPathW(dialog: u64, id: i32, path: *const u16) {
     const GET_FONT: u32 = 0x31;
@@ -712,7 +712,7 @@ pub unsafe extern "system" fn PathSetDlgItemPathW(dialog: u64, id: i32, path: *c
     lazy! { c"gdi32.dll":
         fn SelectObject(context: u64, object: u64) -> u64;
     }
-    // SAFETY: lo garantiza quien llama. La letra se deja como estaba.
+    // SAFETY: the caller guarantees it. The font is left as it was.
     unsafe {
         let control = GetDlgItem(dialog, id);
         if control == 0 {
@@ -751,7 +751,7 @@ pub unsafe extern "system" fn PathSetDlgItemPathA(dialog: u64, id: i32, path: *c
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlCompareA(a: *const u8, b: *const u8, ignore: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (a, b) = (given(a), given(b));
         crate::address::UrlCompareW(pointer(&a), pointer(&b), ignore)
@@ -785,7 +785,7 @@ pub unsafe extern "system" fn UrlGetLocationA(url: *const u8) -> *const u8 {
     }
 }
 
-/// `PARSEDURL`, igual en las dos formas.
+/// `PARSEDURL`, the same in both forms.
 #[repr(C)]
 pub struct Parsed<T> {
     size: u32,
@@ -796,7 +796,7 @@ pub struct Parsed<T> {
     scheme: u32,
 }
 
-/// Los protocolos con número propio (`URL_SCHEME_*`), desde el uno.
+/// The protocols with a number of their own (`URL_SCHEME_*`), starting from one.
 const SCHEMES: [&str; 25] = [
     "ftp",
     "http",
@@ -833,7 +833,7 @@ macro_rules! parses {
             if url.is_null() || target.is_null() {
                 return E_INVALIDARG;
             }
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 if (*target).size as usize != size_of::<Parsed<$unit>>() {
                     return E_INVALIDARG;
@@ -844,7 +844,7 @@ macro_rules! parses {
                     byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.')
                 };
                 let end = text.iter().position(|unit| !is_part(unit)).unwrap_or(0);
-                // Una sola letra es una unidad de disco.
+                // A single letter is a drive.
                 if end < 2 || text[end] != b':' as $unit {
                     return UNKNOWN_PROTOCOL;
                 }
@@ -869,11 +869,11 @@ parses! {
     ParseURLA u8, bytes;
 }
 
-/// Arregla un protocolo mal escrito por una letra: `htttp://` o `http;//`.
+/// Fixes a protocol that is misspelled by one letter: `htttp://` or `http;//`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UrlFixupW(url: *const u16, target: *mut u16, size: u32) -> i32 {
     const FIXED: [&str; 5] = ["http", "https", "ftp", "file", "mailto"];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = units(url);
         let is_end = |&c: &u16| c == COLON || c == b';' as u16;
@@ -900,7 +900,7 @@ pub unsafe extern "system" fn UrlFixupW(url: *const u16, target: *mut u16, size:
     S_OK
 }
 
-/// Si se pasa de uno a otro poniendo, quitando, cambiando o cruzando una letra.
+/// Whether one turns into the other by adding, removing, changing or swapping one letter.
 fn is_near(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let start = a.iter().zip(b).take_while(|(a, b)| a == b).count();
@@ -913,16 +913,16 @@ fn is_near(a: &str, b: &str) -> bool {
         || is_crossed && skip(a, 2) == skip(b, 2)
 }
 
-// --- Idiomas y fechas ---
+// --- Languages and dates ---
 
-/// Los idiomas que se piden a un servidor.
+/// The languages requested from a server.
 const LANGUAGES: &str = "es-ES,es;q=0.8,en-US;q=0.5,en;q=0.3";
 
-/// `size` es lo que cabe, y a la vuelta lo que mide.
+/// `size` is what fits, and on return the length.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetAcceptLanguagesW(target: *mut u16, size: *mut u32) -> i32 {
     let text = wide(LANGUAGES);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if target.is_null() || size.is_null() || *size == 0 {
             return E_FAIL;
@@ -956,7 +956,7 @@ mod dates {
     pub const RELATIVE: u32 = 0x10;
 }
 
-/// La fecha y la hora de aquí, como se escriban en el idioma del usuario.
+/// The local date and time, as written in the user's language.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHFormatDateTimeW(
     time: *const u64,
@@ -992,7 +992,7 @@ pub unsafe extern "system" fn SHFormatDateTimeW(
     const DATE_LONG: u32 = 2;
     const DATE_SHORT: u32 = 1;
     const WITHOUT_SECONDS: u32 = 2;
-    // SAFETY: lo garantiza quien llama. Los textos llevan su tamaño.
+    // SAFETY: the caller guarantees it. The texts carry their size.
     unsafe {
         let wanted = match flags.is_null() {
             true => dates::SHORT_DATE | dates::SHORT_TIME,
@@ -1051,10 +1051,10 @@ pub unsafe extern "system" fn SHFormatDateTimeA(
 
 // --- Objetos ---
 
-/// Cambia el que hay en un sitio por otro, con sus referencias.
+/// Replaces the one in a given place with another, along with its references.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IUnknown_Set(place: *mut u64, new: u64) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let old = place.replace(new);
         if new != 0 {
@@ -1079,7 +1079,7 @@ pub unsafe extern "system" fn IUnknown_GetSite(
     if object == 0 || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama. `GetSite` es el quinto.
+    // SAFETY: the caller guarantees it. `GetSite` is the fifth.
     unsafe {
         *target = 0;
         let mut with_site = 0;
@@ -1098,7 +1098,7 @@ type Transfer = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 /// Lee (3) o escribe (4) entero.
 unsafe fn transfer(stream: u64, which: usize, data: *mut u8, size: usize) -> i32 {
     let mut done = 0;
-    // SAFETY: es un `IStream`.
+    // SAFETY: it is an `IStream`.
     let status = unsafe { method::<Transfer>(stream, which)(stream, data, size as u32, &mut done) };
     if status >= 0 && done as usize != size {
         E_FAIL
@@ -1113,7 +1113,7 @@ pub unsafe extern "system" fn IStream_Copy(from: u64, to: u64, size: u32) -> i32
     let mut block = alloc::vec![0u8; left.min(0x1_0000)];
     while left > 0 {
         let part = left.min(block.len());
-        // SAFETY: caben los que se piden.
+        // SAFETY: the requested ones fit.
         let status = unsafe {
             match transfer(from, 3, block.as_mut_ptr(), part) {
                 S_OK => transfer(to, 4, block.as_mut_ptr(), part),
@@ -1128,7 +1128,7 @@ pub unsafe extern "system" fn IStream_Copy(from: u64, to: u64, size: u32) -> i32
     S_OK
 }
 
-/// Un bloque del explorador con lo que diga delante cuánto mide.
+/// An Explorer block that starts with its own size.
 unsafe fn read_block(stream: u64, unit: usize, extra: usize) -> Result<(*mut u8, usize), i32> {
     #[link(name = "combase")]
     unsafe extern "system" {
@@ -1136,7 +1136,7 @@ unsafe fn read_block(stream: u64, unit: usize, extra: usize) -> Result<(*mut u8,
     }
     const MOST: usize = 16 << 20;
     let mut count = 0u32;
-    // SAFETY: caben los que se piden.
+    // SAFETY: the requested ones fit.
     unsafe {
         let status = transfer(stream, 3, (&raw mut count).cast(), 4);
         if status != S_OK {
@@ -1162,7 +1162,7 @@ unsafe fn read_block(stream: u64, unit: usize, extra: usize) -> Result<(*mut u8,
 }
 
 unsafe fn write_block(stream: u64, count: u32, data: &[u8]) -> i32 {
-    // SAFETY: al escribir no se cambia.
+    // SAFETY: it is not changed when writing.
     unsafe {
         match transfer(stream, 4, (&raw const count).cast_mut().cast(), 4) {
             S_OK => transfer(stream, 4, data.as_ptr().cast_mut(), data.len()),
@@ -1173,7 +1173,7 @@ unsafe fn write_block(stream: u64, count: u32, data: &[u8]) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IStream_ReadStr(stream: u64, target: *mut *mut u16) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = ptr::null_mut();
         match read_block(stream, 2, 2) {
@@ -1186,7 +1186,7 @@ pub unsafe extern "system" fn IStream_ReadStr(stream: u64, target: *mut *mut u16
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IStream_WriteStr(stream: u64, text: *const u16) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = units(text);
         let bytes: Vec<u8> = text.iter().flat_map(|unit| unit.to_le_bytes()).collect();
@@ -1196,14 +1196,14 @@ pub unsafe extern "system" fn IStream_WriteStr(stream: u64, text: *const u16) ->
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IStream_ReadPidl(stream: u64, target: *mut *mut u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = ptr::null_mut();
         let (block, size) = match read_block(stream, 1, 2) {
             Ok(read) => read,
             Err(error) => return error,
         };
-        // Los tamaños que lleva dentro no pueden salirse.
+        // The sizes it holds must not go out of bounds.
         let list = core::slice::from_raw_parts(block, size);
         let mut at = 0;
         while let Some(part) = list.get(at..at + 2) {
@@ -1227,7 +1227,7 @@ pub unsafe extern "system" fn IStream_WritePidl(stream: u64, list: *const u8) ->
     if list.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let size = crate::items::ILGetSize(list);
         write_block(
@@ -1238,7 +1238,7 @@ pub unsafe extern "system" fn IStream_WritePidl(stream: u64, list: *const u8) ->
     }
 }
 
-/// Cómo se ve una carpeta: se da un sitio en memoria, que dura lo que el objeto.
+/// How a folder is displayed: a place in memory is given, which lasts as long as the object.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetViewStatePropertyBag(
     _list: *const u8,
@@ -1250,11 +1250,11 @@ pub unsafe extern "system" fn SHGetViewStatePropertyBag(
     lazy! { c"propsys.dll":
         fn PSCreateMemoryPropertyStore(id: *const u8, target: *mut u64) -> i32;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { PSCreateMemoryPropertyStore(id, target) }
 }
 
-// --- Menús, paletas y avisos ---
+// --- Menus, palettes and messages ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetMenuPosFromID(menu: u64, id: u32) -> i32 {
@@ -1276,21 +1276,21 @@ lazy! { c"gdi32.dll":
     fn GetNearestPaletteIndex(palette: u64, color: u32) -> u32;
 }
 
-/// La de los medios tonos: la pantalla no la necesita.
+/// The halftone one: the screen does not need it.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHCreateShellPalette(context: u64) -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { CreateHalftonePalette(context) }
 }
 
-/// A qué color de esa paleta va cada uno de los de quince bits.
+/// Which color of that palette each fifteen-bit color maps to.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetInverseCMAP(target: *mut u8, size: u32) -> i32 {
     const ALL: usize = 1 << 15;
     if target.is_null() || size as usize != ALL {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama. La paleta es de aquí.
+    // SAFETY: the caller guarantees it. The palette belongs to this function.
     unsafe {
         let palette = CreateHalftonePalette(0);
         for color in 0..ALL as u32 {
@@ -1305,7 +1305,7 @@ pub unsafe extern "system" fn SHGetInverseCMAP(target: *mut u8, size: u32) -> i3
 
 macro_rules! broadcasts {
     ($($name:ident)*) => { $(
-        /// A todas las ventanas principales, sin esperar siempre por las que no contestan.
+        /// To all top-level windows, without always waiting for those that do not answer.
         #[unsafe(no_mangle)]
         pub extern "system" fn $name(message: u32, wparam: u64, lparam: u64) -> u64 {
             #[link(name = "user32")]
@@ -1324,7 +1324,7 @@ macro_rules! broadcasts {
             const SKIP_HUNG: u32 = 2;
             const WAIT_MS: u32 = 30_000;
             let mut result = 0;
-            // SAFETY: el resultado vive mientras dura.
+            // SAFETY: the result outlives the call.
             unsafe {
                 let to = EVERY_ONE;
                 SendMessageTimeoutW(to, message, wparam, lparam, SKIP_HUNG, WAIT_MS, &mut result)
@@ -1335,7 +1335,8 @@ macro_rules! broadcasts {
 
 broadcasts! { SHSendMessageBroadcastA SHSendMessageBroadcastW }
 
-/// Los avisos que lleva la cuenta el explorador: qué ha cambiado, para no mirarlo cada vez.
+/// The notifications that Explorer keeps count of: what has changed, to avoid checking it every
+/// time.
 mod counters {
     use super::*;
 
@@ -1355,7 +1356,7 @@ mod counters {
 
     const COUNT: usize = 256;
 
-    /// La dirección de la cuenta, que es la misma en todos los programas. No se suelta.
+    /// The address of the counter, which is the same one in all programs. It is never released.
     pub fn at(id: i32) -> Option<&'static core::sync::atomic::AtomicI32> {
         const READ_WRITE: u32 = 4;
         const ALL: u32 = 0xF001F;
@@ -1364,7 +1365,7 @@ mod counters {
         let mut base = BASE.lock();
         if *base == 0 {
             let name = terminated(&wide("Local\\SHGlobalCounters"));
-            // SAFETY: el nombre acaba en nulo. Con lo que se ve abierto, el objeto dura.
+            // SAFETY: the name ends in a null. While the view is open, the object stays alive.
             *base = unsafe {
                 let mapping = CreateFileMappingW(u64::MAX, 0, READ_WRITE, 0, 4096, name.as_ptr());
                 let view = MapViewOfFile(mapping, ALL, 0, 0, 0) as usize;
@@ -1375,7 +1376,7 @@ mod counters {
             };
         }
         let first = *base as *const core::sync::atomic::AtomicI32;
-        // SAFETY: cabe, está alineada y no se suelta nunca.
+        // SAFETY: it fits, it is aligned and it is never released.
         (!first.is_null()).then(|| unsafe { &*first.add(at) })
     }
 }
@@ -1401,7 +1402,7 @@ pub extern "system" fn SHGlobalCounterDecrement(id: i32) -> i32 {
     counters::at(id).map_or(0, take)
 }
 
-// --- Memoria de otro programa ---
+// --- Memory of another program ---
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -1430,15 +1431,15 @@ unsafe extern "system" {
     fn UnmapViewOfFile(view: *const u8) -> i32;
 }
 
-/// Delante de los datos va cuánto miden.
+/// The data is preceded by its size.
 const SHARED_HEADER: usize = 16;
 const SAME_ACCESS: u32 = 2;
 const CLOSE_SOURCE: u32 = 1;
 
-/// Pasa un manejador de un programa a otro, y si se pide lo cierra en el primero.
+/// Passes a handle from one program to another, and closes it in the first one if requested.
 unsafe fn pass(handle: u64, from: u32, to: u32, options: u32) -> u64 {
     const DUPLICATE: u32 = 0x40;
-    // SAFETY: los de los programas son de aquí, y se cierran.
+    // SAFETY: the process handles belong to this function, and are closed.
     unsafe {
         let own = GetCurrentProcessId();
         let open = |id: u32| match id == own {
@@ -1467,13 +1468,13 @@ unsafe fn pass(handle: u64, from: u32, to: u32, options: u32) -> u64 {
     }
 }
 
-/// Memoria que otro programa abre con `SHLockShared`. El manejador es de ese programa.
+/// Memory that another program opens with `SHLockShared`. The handle belongs to that program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHAllocShared(data: *const u8, size: u32, process: u32) -> u64 {
     const READ_WRITE: u32 = 4;
     const ALL: u32 = 0xF001F;
     let whole = size as usize + SHARED_HEADER;
-    // SAFETY: lo garantiza quien llama. Lo que se ve es de ese tamaño.
+    // SAFETY: the caller guarantees it. The view has that size.
     unsafe {
         let mapping = CreateFileMappingW(u64::MAX, 0, READ_WRITE, 0, whole as u32, ptr::null());
         let view = MapViewOfFile(mapping, ALL, 0, 0, 0);
@@ -1498,7 +1499,8 @@ pub unsafe extern "system" fn SHAllocShared(data: *const u8, size: u32, process:
 #[unsafe(no_mangle)]
 pub extern "system" fn SHLockShared(handle: u64, process: u32) -> *mut u8 {
     const ALL: u32 = 0xF001F;
-    // SAFETY: el manejador nuevo es de aquí. Con lo que se ve abierto, la memoria dura.
+    // SAFETY: the new handle belongs to this function. While the view is open, the memory stays
+    // alive.
     unsafe {
         let own = pass(handle, process, GetCurrentProcessId(), 0);
         if own == 0 {
@@ -1516,7 +1518,7 @@ pub extern "system" fn SHLockShared(handle: u64, process: u32) -> *mut u8 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SHUnlockShared(data: *const u8) -> Bool {
-    // SAFETY: lo dio la de arriba, o falla.
+    // SAFETY: it was returned by the function above, or this fails.
     unsafe { UnmapViewOfFile(data.wrapping_sub(SHARED_HEADER)) }
 }
 
@@ -1525,7 +1527,7 @@ pub extern "system" fn SHFreeShared(handle: u64, process: u32) -> Bool {
     if handle == 0 {
         return 1;
     }
-    // SAFETY: se cierra en su programa, y aquí la copia.
+    // SAFETY: it is closed in its program, and the copy is closed here.
     unsafe {
         let own = pass(handle, process, GetCurrentProcessId(), CLOSE_SOURCE);
         if own != 0 { CloseHandle(own) } else { 0 }
@@ -1546,15 +1548,15 @@ fn window_title(window: u64) -> Vec<u16> {
         fn GetWindowTextW(window: u64, target: *mut u16, size: i32) -> i32;
     }
     let mut title = [0u16; 256];
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     let count = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
     terminated(&title[..count.max(0) as usize])
 }
 
-/// Un texto, o el número de uno del programa.
+/// A text, or the number of one of the program's.
 unsafe fn message_text(module: u64, text: *const u16) -> Vec<u16> {
     let id = text as u64;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if id >> 16 != 0 || id == 0 {
             return terminated(units(text));
@@ -1565,8 +1567,9 @@ unsafe fn message_text(module: u64, text: *const u16) -> Vec<u16> {
     }
 }
 
-/// Un cuadro cuyo texto lleva `%1`, `%2`… Los datos van detrás, y aquí se leen los seis que
-/// puede haber en su sitio: los que no se dan no se miran, porque el texto no los nombra.
+/// A box whose text contains `%1`, `%2`… The data comes after it, and the six possible values are
+/// read here from their places: those not given are never looked at, because the text does not
+/// mention them.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ShellMessageBoxW(
     module: u64,
@@ -1595,7 +1598,7 @@ pub unsafe extern "C" fn ShellMessageBoxW(
     }
     const FROM_STRING: u32 = 0x400;
     const AS_ARRAY: u32 = 0x2000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let source = message_text(module, text);
         let title = match title.is_null() {
@@ -1613,7 +1616,7 @@ pub unsafe extern "C" fn ShellMessageBoxW(
     }
 }
 
-/// Lo mismo con los textos en bytes, también los que se ponen dentro.
+/// The same with byte texts, including the ones that are inserted.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ShellMessageBoxA(
     module: u64,
@@ -1645,12 +1648,12 @@ pub unsafe extern "C" fn ShellMessageBoxA(
     let loaded = |text: *const u8| -> Option<Vec<u16>> {
         match text as u64 {
             0 => None,
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             id if id >> 16 == 0 => Some(unsafe { message_text(module, text.cast()) }),
             _ => unsafe { given(text) },
         }
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let source = loaded(text).unwrap_or(alloc::vec![0]);
         let source = String::from_utf16_lossy(&source);
@@ -1665,7 +1668,7 @@ pub unsafe extern "C" fn ShellMessageBoxA(
     }
 }
 
-/// Un cuadro que se puede no volver a ver. Lo que se eligió se guarda donde Windows.
+/// A box that the user can choose not to see again. The choice is stored where Windows does it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHMessageBoxCheckW(
     owner: u64,
@@ -1675,7 +1678,7 @@ pub unsafe extern "system" fn SHMessageBoxCheckW(
     default: i32,
     value: *const u16,
 ) -> i32 {
-    /// `TASKDIALOGCONFIG`, que va sin huecos.
+    /// `TASKDIALOGCONFIG`, which has no padding.
     #[repr(C, packed)]
     struct Asked {
         size: u32,
@@ -1701,7 +1704,7 @@ pub unsafe extern "system" fn SHMessageBoxCheckW(
     const USER: u64 = 0xFFFF_FFFF_8000_0001;
     const TEXT: u32 = 1;
     let place = terminated(&wide(PLACE));
-    // SAFETY: lo garantiza quien llama. Todo vive hasta que se cierra el cuadro.
+    // SAFETY: the caller guarantees it. Everything lives until the box is closed.
     unsafe {
         let mut saved = [0u16; 8];
         let mut size = size_of_val(&saved) as u32 - 2;
@@ -1710,7 +1713,7 @@ pub unsafe extern "system" fn SHMessageBoxCheckW(
         if error == 0 && same(units(saved.as_ptr()), &wide("no")) {
             return default;
         }
-        // Los botones de siempre, uno por cada bit: aceptar, sí, no, cancelar, reintentar.
+        // The usual buttons, one per bit: OK, yes, no, cancel, retry.
         let buttons = match kind & 0xF {
             1 => 1 | 8,
             3 => 2 | 4 | 8,
@@ -1718,7 +1721,7 @@ pub unsafe extern "system" fn SHMessageBoxCheckW(
             5 => 0x10 | 8,
             _ => 1,
         };
-        // Peligro, aviso e información; la pregunta no tiene dibujo.
+        // Error, warning and information; the question has no image.
         let icon = match kind >> 4 & 0xF {
             1 => 0xFFFE,
             3 => 0xFFFF,

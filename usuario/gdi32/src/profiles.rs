@@ -1,12 +1,12 @@
-//! Los perfiles de color, con las funciones de `mscms.dll`. La pantalla no tiene ninguno: los
-//! colores se muestran tal cual, y lo dicen como un Windows al que no se le ha puesto.
+//! Color profiles, with the functions of `mscms.dll`. The screen has none: colors are shown as is,
+//! and they say so like a Windows that has not been given one.
 
 use crate::{Bool, FALSE, INVALID_PARAMETER, TRUE, fail};
 
 const FILE_NOT_FOUND: u32 = 2;
 const INSUFFICIENT_BUFFER: u32 = 122;
 
-/// Donde estarían. `size` va en bytes, con el cero final.
+/// Where they would be. `size` is in bytes, including the final zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetColorDirectoryW(
     machine: *const u16,
@@ -17,7 +17,7 @@ pub unsafe extern "system" fn GetColorDirectoryW(
     if !machine.is_null() || size.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (room, needed) = (*size, 2 * FOLDER.len() as u32);
         *size = needed;
@@ -56,7 +56,7 @@ pub extern "system" fn WcsGetDefaultColorProfile(
     fail(FILE_NOT_FOUND)
 }
 
-/// Si el usuario usa los suyos en lugar de los de todos.
+/// Whether the user uses their own instead of everyone's.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WcsGetUsePerUserProfiles(
     _device: *const u16,
@@ -66,7 +66,7 @@ pub unsafe extern "system" fn WcsGetUsePerUserProfiles(
     if own.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *own = FALSE };
     TRUE
 }

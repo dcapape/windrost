@@ -1,4 +1,4 @@
-//! `SysTabControl32` y `SysHeader32`.
+//! `SysTabControl32` and `SysHeader32`.
 
 use crate::*;
 
@@ -60,7 +60,7 @@ pub fn compare() {
     let parent = parent();
     tabs(parent);
     headers(parent);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(parent) };
 }
 
@@ -140,7 +140,7 @@ fn tabs(parent: Handle) {
     println!("  {:?}", rects(&tab));
     tab.ask("vaciar", tcm::DELETE_ALL, 0, 0);
     tab.ask("elegida", tcm::CURRENT, 0, 0);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(tab.0) };
 
     println!("varias filas");
@@ -153,7 +153,7 @@ fn tabs(parent: Handle) {
     adjust(&tab);
     tab.ask("elegir", tcm::SET_CURRENT, 4, 0);
     println!("  {:?}", rects(&tab));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(tab.0) };
 
     println!("del mismo ancho");
@@ -165,7 +165,7 @@ fn tabs(parent: Handle) {
     println!("  {:#x}", tab.send(tcm::SET_SIZE, 0, pair(70, 30)));
     println!("  {:?}", rects(&tab));
     adjust(&tab);
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(tab.0) };
 }
 
@@ -202,7 +202,7 @@ struct Column {
 }
 
 pub unsafe fn describe_header(_: i32, l: u64) -> String {
-    // SAFETY: es un `NMHEADERW`.
+    // SAFETY: it is an `NMHEADERW`.
     unsafe {
         let (at, button, item): (i32, i32, u64) = (field(l, 24), field(l, 28), field(l, 32));
         let width = match item {
@@ -296,7 +296,7 @@ fn headers(parent: Handle) {
     );
     header.with(hdm::ORDER, 3, &mut order);
     println!("  {order:?}");
-    // Un clic, y arrastrar un borde.
+    // A click, and dragging a border.
     logged(|| {
         header.send(LEFT_DOWN, 1, pair(20, 10));
         header.send(LEFT_UP, 0, pair(20, 10));
@@ -317,6 +317,6 @@ fn headers(parent: Handle) {
     println!("  {}", logged(|| header.with(hdm::SET_ITEM, 0, &mut item)));
     println!("  {}", header.send(hdm::DELETE, 1, 0));
     println!("  {:?}", header_rects(&header));
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { DestroyWindow(header.0) };
 }

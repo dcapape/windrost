@@ -1,4 +1,4 @@
-//! Leer y guardar, como texto y como RTF.
+//! Reading and saving, as text and as RTF.
 
 use crate::*;
 
@@ -22,7 +22,7 @@ struct Reading<'a> {
 }
 
 unsafe extern "system" fn give(cookie: u64, target: *mut u8, room: i32, done: *mut i32) -> u32 {
-    // SAFETY: la galleta es la de `load`, y cabe lo que dice Windows.
+    // SAFETY: the cookie is the one from `load`, and what Windows says fits.
     unsafe {
         let reading = &mut *(cookie as *mut Reading);
         let count = reading.data.len().min(room as usize).min(reading.step);
@@ -34,7 +34,7 @@ unsafe extern "system" fn give(cookie: u64, target: *mut u8, room: i32, done: *m
 }
 
 unsafe extern "system" fn take(cookie: u64, data: *mut u8, count: i32, done: *mut i32) -> u32 {
-    // SAFETY: la galleta es la de `save`, y Windows da esos datos.
+    // SAFETY: the cookie is the one from `save`, and Windows gives that data.
     unsafe {
         let data = std::slice::from_raw_parts(data, count as usize);
         (*(cookie as *mut Vec<u8>)).extend_from_slice(data);
@@ -69,7 +69,7 @@ pub fn save(rich: &Rich, kind: u64) -> (i64, Vec<u8>) {
     (answer, data)
 }
 
-/// Trozos con el mismo formato.
+/// Pieces with the same format.
 pub fn runs(rich: &Rich) {
     let units: Vec<u16> = rich.raw().encode_utf16().collect();
     let mut last = String::new();
@@ -176,7 +176,7 @@ fn texts() {
         for step in [2, 1000] {
             rich.set("antes");
             let (count, error) = load(&rich, kind, data, step);
-            // Windows a veces cuenta solo lo último que ha leído.
+            // Windows sometimes counts only the last thing it has read.
             println!("  leer {name}: {} {error:#x}", (count == 0) as u8);
             rich.show("queda");
         }
@@ -208,12 +208,12 @@ pub fn compare() {
         rich.send(em::SET_EVENTS, 0, 0);
         println!("  {name}: {:?} {:?}", rich.text(), rich.selection());
         if matches!(name, "tabla" | "un par") {
-            // Windows tiene tablas de verdad, y cambia la letra de los dibujos.
+            // Windows has real tables, and changes the font of the drawings.
             continue;
         }
         println!("  letras y error: {answer:?}");
         runs(&rich);
-        // Lo que guarda tiene que volver a leerse igual.
+        // What it saves has to read back the same.
         let (_, saved) = save(&rich, RTF);
         if std::env::args().any(|argument| argument == "rtf") {
             println!("{}", String::from_utf8_lossy(&saved));
@@ -222,11 +222,11 @@ pub fn compare() {
         load(&again, RTF, &saved, 1000);
         println!("  vuelto a leer: {:?}", again.text());
         if name != "enlaces" {
-            // Windows guarda los enlaces con su color.
+            // Windows saves links with their color.
             runs(&again);
         }
     }
-    // Dentro de otro texto.
+    // Inside another text.
     let rich = Rich::new();
     rich.set("abcd");
     rich.select(1, 3);

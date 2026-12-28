@@ -1,16 +1,16 @@
-//! `gdiplus.dll` de mi-os (GDI+): rellenos, trazos, letras e imágenes con los bordes
-//! suavizados, en un contexto de GDI o en un mapa de bits.
+//! `gdiplus.dll` of mi-os (GDI+): fills, strokes, text and images with antialiased edges, in a GDI
+//! context or in a bitmap.
 //!
-//! Tiene lo que usa SumatraPDF. Faltan los degradados, las texturas, las curvas que pasan por
-//! puntos, los metarchivos y casi todas las tramas; de los formatos de imagen, lee PNG, JPEG,
-//! GIF, BMP y TIFF, y guarda PNG y BMP.
+//! It has what SumatraPDF uses. Gradients, textures, curves that go through points, metafiles and
+//! almost all the hatches are missing; of the image formats, it reads PNG, JPEG, GIF, BMP and TIFF,
+//! and saves PNG and BMP.
 //!
-//! Los programas de C++ no llaman a estas funciones a mano, sino desde las clases de
-//! `gdiplus.h`, que solo guardan el puntero que se les da aquí.
+//! C++ programs do not call these functions by hand, but from the classes in `gdiplus.h`, which
+//! only store the pointer they are given here.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -49,18 +49,18 @@ use alloc::boxed::Box;
 
 comun::runtime!();
 
-/// Lo que contesta `text::give`, que es de `dwrite.dll`.
+/// What `text::give`, which belongs to `dwrite.dll`, answers.
 const S_OK: i32 = 0;
 const NO_ROOM: i32 = 0x8007_007A_u32 as i32;
 
-/// Los `Status` de GDI+ que se usan aquí, sin el de que todo ha ido bien.
+/// The GDI+ `Status` values used here, without the one for success.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(i32)]
 pub enum Failure {
     Generic = 1,
     InvalidParameter = 2,
     OutOfMemory = 3,
-    /// Los píxeles los tiene otro: el programa, o un contexto de GDI.
+    /// Someone else has the pixels: the program, or a GDI context.
     Busy = 4,
     InsufficientBuffer = 5,
     NotImplemented = 6,
@@ -74,7 +74,7 @@ pub enum Failure {
 
 pub type Result<T = ()> = core::result::Result<T, Failure>;
 
-/// Exporta funciones de GDI+, que dentro pueden fallar con `?`.
+/// Exports GDI+ functions, which can fail inside with `?`.
 #[macro_export]
 macro_rules! api {
     ($($(#[$note:meta])* fn $name:ident($($argument:ident: $kind:ty),* $(,)?) $body:block)*) => { $(
@@ -134,7 +134,7 @@ impl Rect {
         self.y + self.height
     }
 
-    /// El menor que tiene dentro todos esos puntos.
+    /// The smallest one that has all those points inside.
     pub fn around(points: impl Iterator<Item = Point>) -> Self {
         let mut edges: Option<[f32; 4]> = None;
         for Point { x, y } in points {
@@ -180,12 +180,12 @@ impl From<WholeRect> for Rect {
     }
 }
 
-/// Lo que hay detrás de un puntero que da el programa.
+/// What is behind a pointer given by the program.
 unsafe fn at<'a, T>(pointer: *mut T) -> Result<&'a mut T> {
     unsafe { pointer.as_mut() }.ok_or(Failure::InvalidParameter)
 }
 
-/// Escribe una respuesta donde ha pedido el programa.
+/// Writes an answer where the program has asked.
 unsafe fn put<T>(target: *mut T, value: T) -> Result {
     if target.is_null() {
         return Err(Failure::InvalidParameter);
@@ -194,7 +194,7 @@ unsafe fn put<T>(target: *mut T, value: T) -> Result {
     Ok(())
 }
 
-/// Da un objeto recién hecho, que borrará el programa.
+/// Gives a newly made object, which the program will delete.
 unsafe fn give<T>(target: *mut *mut T, value: T) -> Result {
     if target.is_null() {
         return Err(Failure::InvalidParameter);
@@ -203,7 +203,7 @@ unsafe fn give<T>(target: *mut *mut T, value: T) -> Result {
     Ok(())
 }
 
-/// Borra uno de los que se dieron.
+/// Deletes one of those that were given.
 unsafe fn discard<T>(object: *mut T) -> Result {
     if object.is_null() {
         return Err(Failure::InvalidParameter);
@@ -212,7 +212,7 @@ unsafe fn discard<T>(object: *mut T) -> Result {
     Ok(())
 }
 
-/// Una lista que da el programa.
+/// A list given by the program.
 unsafe fn list<'a, T>(data: *const T, count: i32) -> Result<&'a [T]> {
     if data.is_null() || count < 0 {
         return Err(Failure::InvalidParameter);

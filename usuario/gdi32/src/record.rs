@@ -1,8 +1,7 @@
-//! Lo que se pide a un contexto de metarchivo, apuntado con los registros de los EMF. Los de
-//! los metarchivos antiguos se apuntan igual y se convierten al cerrarlos.
+//! What is asked of a metafile context, recorded with EMF records. That of the old metafiles is
+//! recorded in the same way and converted on closing.
 //!
-//! Estas funciones no hacen nada en los demás contextos. No pueden llamarse con la tabla de
-//! objetos cogida.
+//! These functions do nothing in other contexts. They cannot be called with the object table held.
 
 use crate::context::{Context, State};
 use crate::matrix::Matrix;
@@ -12,7 +11,7 @@ use crate::{Point, swap};
 use alloc::vec::Vec;
 use comun::window::Rect;
 
-/// Los números de los registros.
+/// The numbers of the records.
 macro_rules! kinds {
     ($($name:ident = $value:literal;)*) => { $( pub const $name: u32 = $value; )* };
 }
@@ -42,24 +41,24 @@ kinds! {
     GRADIENT_FILL = 118; SET_TEXT_JUSTIFICATION = 120;
 }
 
-/// Lo que lleva apuntado un contexto de metarchivo.
+/// What a metafile context has recorded.
 pub struct Recorder {
-    /// Un EMF, y no uno de los antiguos.
+    /// An EMF, and not one of the old ones.
     pub enhanced: bool,
-    /// Los registros, sin la cabecera.
+    /// The records, without the header.
     pub data: Vec<u8>,
     pub count: u32,
-    /// Los objetos creados, cada uno en su sitio. El cero no se usa.
+    /// The objects created, each in its place. Zero is not used.
     handles: Vec<u64>,
-    /// Lo dibujado, en píxeles.
+    /// What has been drawn, in pixels.
     pub bounds: Rect,
-    /// Lo que pidió el programa, en centésimas de milímetro.
+    /// What the program asked for, in hundredths of a millimeter.
     pub frame: Option<Rect>,
-    /// La aplicación y el título, con sus nulos.
+    /// The application and the title, with their nulls.
     pub description: Vec<u16>,
-    /// Dónde guardarlo al cerrarlo, con su nulo.
+    /// Where to save it on closing, with its null.
     pub path: Option<Vec<u16>>,
-    /// Mientras no sea cero no se apunta: lo hace otra función por dentro.
+    /// While it is not zero nothing is recorded: another function does it internally.
     paused: u32,
 }
 
@@ -104,7 +103,7 @@ impl Recorder {
         self.put(kind, &bytes(words));
     }
 
-    /// Un sitio para un objeto que se va a crear.
+    /// A place for an object about to be created.
     fn place_for(&mut self, handle: u64) -> i32 {
         match self.handles.iter().skip(1).position(|&slot| slot == 0) {
             Some(at) => {
@@ -118,7 +117,7 @@ impl Recorder {
         }
     }
 
-    /// El programa ha borrado un objeto.
+    /// The program has deleted an object.
     pub fn forget(&mut self, handle: u64) {
         if let Some(at) = self
             .handles
@@ -130,7 +129,7 @@ impl Recorder {
         }
     }
 
-    /// Como `touch`, con un rectángulo al que no le tocan su derecha ni su fondo.
+    /// Like `touch`, with a rectangle whose right and bottom are not touched.
     fn touch_area(&mut self, state: &State, area: &Rect) -> [i32; 4] {
         let before = self.bounds;
         let [left, top, right, bottom] = self.touch(state, corners(area).into_iter());
@@ -138,7 +137,7 @@ impl Recorder {
         [left, top, (right - 1).max(left), (bottom - 1).max(top)]
     }
 
-    /// Cuenta unos puntos del programa entre lo dibujado, y da el rectángulo de todos.
+    /// Counts some points of the program as drawn, and gives the rectangle of all of them.
     fn touch(&mut self, state: &State, points: impl Iterator<Item = Point>) -> [i32; 4] {
         let matrix = state.mapping.matrix();
         let mut all: Option<Rect> = None;
@@ -168,7 +167,7 @@ pub fn bytes(words: &[i32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-/// Hace algo si el contexto es de un metarchivo y no está en pausa.
+/// Does something if the context belongs to a metafile and is not paused.
 fn with<T>(context: u64, action: impl FnOnce(&mut Recorder, &State) -> T) -> Option<T> {
     let mut table = table();
     let Context {
@@ -178,7 +177,7 @@ fn with<T>(context: u64, action: impl FnOnce(&mut Recorder, &State) -> T) -> Opt
     Some(action(recorder, state))
 }
 
-/// Mientras vive no se apunta nada.
+/// While it lives nothing is recorded.
 pub struct Paused(u64);
 
 pub fn pause(context: u64) -> Paused {
@@ -217,7 +216,7 @@ pub fn point(context: u64, kind: u32, x: i32, y: i32) {
     });
 }
 
-/// Con lo dibujado delante, que aquí es lo del trayecto.
+/// With the bounds of what is drawn at the front, which here are those of the path.
 pub fn bounded(context: u64, kind: u32) {
     let mut table = table();
     let Some(context) = table.context(context) else {
@@ -230,7 +229,7 @@ pub fn bounded(context: u64, kind: u32) {
             .collect::<Vec<_>>()
     });
     if let Some(recorder) = context.recorder.as_mut().filter(|r| r.paused == 0) {
-        // Ya están en píxeles.
+        // They are already in pixels.
         let mut plain = context.state.clone();
         plain.mapping = Default::default();
         let area = recorder.touch(&plain, points.unwrap_or_default().into_iter());
@@ -251,7 +250,7 @@ pub fn world(context: u64) {
     });
 }
 
-/// Los datos de las coordenadas se apuntan con lo que han quedado valiendo.
+/// The coordinate data is recorded with the values it has ended up with.
 macro_rules! mapping {
     ($($name:ident $kind:ident $field:ident;)*) => { $(
         pub fn $name(context: u64) {
@@ -297,7 +296,7 @@ fn corners(area: &Rect) -> [Point; 4] {
 pub fn area(context: u64, kind: u32, area: &Rect, rest: &[i32]) {
     with(context, |recorder, state| {
         recorder.touch_area(state, area);
-        // En el registro, el borde derecho y el de abajo van incluidos.
+        // In the record, the right and bottom edges are included.
         let less = !state.mapping.advanced as i32;
         let inside = [
             area.left.min(area.right),
@@ -309,7 +308,7 @@ pub fn area(context: u64, kind: u32, area: &Rect, rest: &[i32]) {
     });
 }
 
-/// Los recortes no dibujan, y van con el rectángulo tal cual.
+/// Clips do not draw, and go with the rectangle as is.
 pub fn clip_area(context: u64, kind: u32, area: &Rect) {
     with(context, |recorder, _| {
         recorder.words(kind, &[area.left, area.top, area.right, area.bottom]);
@@ -382,7 +381,7 @@ pub fn clip(context: u64, region: Option<&Region>, mode: i32) {
     });
 }
 
-/// Una región rellena. `rest` es lo que va entre su tamaño y ella.
+/// A filled region. `rest` is what goes between its size and the region.
 pub fn region(context: u64, kind: u32, region: u64, brush: Option<u64>, rest: &[i32]) {
     let Some(region) = table().region(region).cloned() else {
         return;
@@ -400,7 +399,7 @@ pub fn region(context: u64, kind: u32, region: u64, brush: Option<u64>, rest: &[
     });
 }
 
-/// Datos del programa. Devuelve si el contexto es de un metarchivo moderno.
+/// Program data. Returns whether the context belongs to a modern metafile.
 pub fn comment(context: u64, data: &[u8]) -> bool {
     let done = with(context, |recorder, _| {
         let mut body = bytes(&[data.len() as i32]);
@@ -422,7 +421,7 @@ pub fn text(
     const START: usize = 76;
     with(context, |recorder, state| {
         let width: i32 = advances.iter().sum();
-        // El alto es aproximado: solo sirve para el contorno del dibujo.
+        // The height is approximate: it is only used for the bounds of the drawing.
         let cell = Rect::new(at.x - width, at.y - 20, at.x + width, at.y + 20);
         let cell = area.map_or(cell, |area| area.union(&cell));
         let touched = recorder.touch_area(state, &cell);
@@ -442,9 +441,9 @@ pub fn text(
     });
 }
 
-/// El número de un objeto en el metarchivo, tras crearlo en él si hace falta.
+/// The number of an object in the metafile, after creating it there if needed.
 fn object(context: u64, handle: u64) -> i32 {
-    /// Los que existen siempre no se crean.
+    /// Those that always exist are not created.
     const STOCK: i32 = 0x8000_0000_u32 as i32;
     let mut table = table();
     if let Some(index) = crate::objects::stock_index(handle) {
@@ -474,7 +473,7 @@ fn object(context: u64, handle: u64) -> i32 {
     place
 }
 
-/// El registro que crea un objeto, sin su número.
+/// The record that creates an object, without its number.
 fn describe(object: &Object) -> Option<(u32, Vec<u8>)> {
     Some(match object {
         Object::Pen(pen) if pen.extended => {
@@ -516,11 +515,11 @@ fn describe(object: &Object) -> Option<(u32, Vec<u8>)> {
             }
         },
         Object::Font(font) => {
-            // `EXTLOGFONTW`, con lo que no sea la fuente a cero.
+            // `EXTLOGFONTW`, with everything but the font set to zero.
             const WHOLE: usize = 320;
             let start = &raw const font.log;
             let size = size_of_val(&font.log);
-            // SAFETY: son enteros sin huecos.
+            // SAFETY: they are integers without gaps.
             let log = unsafe { core::slice::from_raw_parts(start.cast::<u8>(), size) };
             let mut body = log.to_vec();
             body.resize(WHOLE, 0);
@@ -548,8 +547,8 @@ pub fn select(context: u64, handle: u64) {
     }
 }
 
-/// Lo que va antes de una imagen, dónde está y ella. `before` es lo que ocupa delante de
-/// `fixed` lo que pone quien llama, contando la cabecera del registro.
+/// What goes before an image, where it is and the image. `before` is what the part added by the
+/// caller takes up in front of `fixed`, counting the header of the record.
 fn image_body(
     fixed: &[i32],
     before: usize,
@@ -565,19 +564,19 @@ fn image_body(
         (start + head) as i32,
         bits.len() as i32,
     ]));
-    // SAFETY: son enteros sin huecos.
+    // SAFETY: they are integers without gaps.
     let header = unsafe { core::slice::from_raw_parts((&raw const *header).cast::<u8>(), head) };
     body.extend(header);
     body.extend(bits);
     body
 }
 
-/// Una imagen que se copia: el destino, el origen y sus píxeles.
+/// An image being copied: the destination, the source and its pixels.
 pub struct Image {
     pub target: (i32, i32, i32, i32),
     pub width: i32,
     pub height: i32,
-    /// Vacía si la operación no usa el origen.
+    /// Empty if the operation does not use the source.
     pub pixels: Vec<u32>,
 }
 
@@ -585,8 +584,8 @@ pub fn is_recording(context: u64) -> bool {
     with(context, |_, _| ()).is_some()
 }
 
-/// `kind` es `BIT_BLT`, `STRETCH_BLT`, `ALPHA_BLEND` o `TRANSPARENT_BLT`; `how`, la operación,
-/// la mezcla o el color que no se copia.
+/// `kind` is `BIT_BLT`, `STRETCH_BLT`, `ALPHA_BLEND` or `TRANSPARENT_BLT`; `how`, the operation,
+/// the blend or the color that is not copied.
 pub fn image(context: u64, kind: u32, how: u32, image: &Image) {
     with(context, |recorder, state| {
         let (x, y, width, height) = image.target;
@@ -595,7 +594,7 @@ pub fn image(context: u64, kind: u32, how: u32, image: &Image) {
         fixed.extend([x, y, width, height, how as i32, 0, 0]);
         fixed.extend(Matrix::SAME.to_xform().map(|part| part.to_bits() as i32));
         fixed.extend([0xFF_FFFF, 0]);
-        // Los que estiran llevan el tamaño del origen detrás de dónde está la imagen.
+        // Those that stretch carry the size of the source after where the image is.
         let stretches = kind != BIT_BLT;
         let after = if stretches { 8 } else { 0 };
         let mut body;
@@ -615,7 +614,7 @@ pub fn image(context: u64, kind: u32, how: u32, image: &Image) {
     });
 }
 
-/// `StretchDIBits`, con la imagen ya recortada.
+/// `StretchDIBits`, with the image already cropped.
 pub fn dib(context: u64, rop: u32, image: &Image) {
     with(context, |recorder, state| {
         let (x, y, width, height) = image.target;
@@ -631,7 +630,7 @@ pub fn dib(context: u64, rop: u32, image: &Image) {
     });
 }
 
-/// Los vértices y las figuras de `GradientFill`.
+/// The vertices and the shapes of `GradientFill`.
 pub fn gradient(context: u64, vertices: &[u8], corners: &[Point], mesh: &[u32], mode: u32) {
     with(context, |recorder, state| {
         let per = if mode == 2 { 3 } else { 2 };

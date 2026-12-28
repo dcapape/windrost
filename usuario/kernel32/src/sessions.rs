@@ -1,4 +1,4 @@
-//! Las pocas funciones de `wtsapi32` que hay: quién usa el equipo. Solo hay una sesión.
+//! The few functions of `wtsapi32` there are: who is using the machine. There is only one session.
 
 use crate::memory::{LocalAlloc, LocalFree};
 use crate::other::USER;
@@ -24,11 +24,11 @@ fn terminated(text: &str) -> Vec<u8> {
     units.flat_map(u16::to_le_bytes).collect()
 }
 
-/// Lo devuelve en un bloque que quien llama libera con `WTSFreeMemory`.
+/// Returns it in a block that the caller frees with `WTSFreeMemory`.
 fn block(data: &[u8]) -> *mut u8 {
     let block = LocalAlloc(0, data.len());
     if !block.is_null() {
-        // SAFETY: se acaba de reservar con ese tamaño.
+        // SAFETY: it has just been reserved with that size.
         unsafe { block.copy_from_nonoverlapping(data.as_ptr(), data.len()) };
     }
     block
@@ -47,7 +47,7 @@ pub unsafe extern "system" fn WTSEnumerateSessionsW(
     if data.is_null() {
         return fail(error::NOT_ENOUGH_MEMORY);
     }
-    // SAFETY: caben la única sesión y, detrás, el nombre.
+    // SAFETY: the only session and, behind it, the name fit.
     unsafe {
         let session = data.cast::<SessionInfo>();
         let station = session.add(1).cast::<u8>();
@@ -62,7 +62,7 @@ pub unsafe extern "system" fn WTSEnumerateSessionsW(
     TRUE
 }
 
-/// Igual, con el nombre en letras de un byte.
+/// The same, with the name in single-byte characters.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTSEnumerateSessionsA(
     server: u64,
@@ -71,7 +71,7 @@ pub unsafe extern "system" fn WTSEnumerateSessionsA(
     target: *mut *mut SessionInfo,
     count: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama. El nombre ocupa ahora menos, y va en el mismo sitio.
+    // SAFETY: the caller guarantees it. The name now takes less, and goes in the same place.
     unsafe {
         if WTSEnumerateSessionsW(server, reserved, version, target, count) == 0 {
             return 0;
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn WTSQuerySessionInformationW(
         6 => terminated(STATION),
         7 => terminated(COMPUTER),
         8 => ACTIVE.to_le_bytes().to_vec(),
-        // Desde dónde se conecta: desde aquí mismo.
+        // Where the connection comes from: right here.
         10 => terminated(""),
         _ => return fail(error::NOT_SUPPORTED),
     };
@@ -118,7 +118,7 @@ pub unsafe extern "system" fn WTSFreeMemory(block: *mut u8) {
     unsafe { LocalFree(block) };
 }
 
-/// Avisar a una ventana de que se bloquea la sesión o se cambia a otra: no pasa nunca.
+/// Notifying a window that the session is locked or switched to another: it never happens.
 #[unsafe(no_mangle)]
 pub extern "system" fn WTSRegisterSessionNotification(_window: u64, _flags: u32) -> Bool {
     TRUE
@@ -145,11 +145,12 @@ pub struct ProcessInfo {
     session: u32,
     id: u32,
     name: *mut u16,
-    /// De quién es: mi-os no lo distingue, y Windows tampoco lo dice si falta el permiso.
+    /// Who it belongs to: mi-os does not distinguish it, and Windows does not say either if the
+    /// permission is missing.
     owner: u64,
 }
 
-/// Los programas en marcha. Los nombres van detrás, en el mismo bloque.
+/// The running programs. The names go behind, in the same block.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTSEnumerateProcessesW(
     _server: u64,
@@ -173,7 +174,7 @@ pub unsafe extern "system" fn WTSEnumerateProcessesW(
     if data.is_null() {
         return fail(error::NOT_ENOUGH_MEMORY);
     }
-    // SAFETY: se ha reservado para todos los procesos y, detrás, sus nombres.
+    // SAFETY: space has been reserved for all the processes and, behind them, their names.
     unsafe {
         let mut place = data.add(start);
         for (at, (process, name)) in all.iter().zip(&names).enumerate() {

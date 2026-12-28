@@ -1,4 +1,4 @@
-//! La memoria que se da al programa cuando pide que se la reserven.
+//! The memory given to the program when it asks for it to be allocated.
 
 use crate::layout::{Layout, give};
 use crate::{Bool, error, finish};
@@ -13,9 +13,9 @@ unsafe extern "system" {
 
 const ZEROED: u32 = 0x40;
 
-/// El programa lo suelta con `LocalFree`.
+/// The program frees it with `LocalFree`.
 pub fn local(data: &[u8]) -> *mut u8 {
-    // SAFETY: el bloque es del tamaño que se copia.
+    // SAFETY: the block has the size that is copied.
     unsafe {
         let block = LocalAlloc(ZEROED, data.len().max(1));
         if !block.is_null() {
@@ -27,13 +27,13 @@ pub fn local(data: &[u8]) -> *mut u8 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptMemAlloc(size: u32) -> *mut u8 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { LocalAlloc(0, size as usize) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptMemFree(block: *mut u8) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { LocalFree(block) };
 }
 
@@ -42,12 +42,12 @@ pub unsafe extern "system" fn CryptMemRealloc(block: *mut u8, size: u32) -> *mut
     const MOVEABLE: u32 = 2;
     match block.is_null() {
         true => CryptMemAlloc(size),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { LocalReAlloc(block, size as usize, MOVEABLE) },
     }
 }
 
-/// `CRYPT_DECODE_PARA` y `CRYPT_ENCODE_PARA`.
+/// `CRYPT_DECODE_PARA` and `CRYPT_ENCODE_PARA`.
 #[repr(C)]
 pub struct Parameters {
     size: u32,
@@ -55,8 +55,8 @@ pub struct Parameters {
     free: Option<unsafe extern "system" fn(*mut u8)>,
 }
 
-/// Da el resultado en el bloque del programa o, si lo pide, en uno nuevo: entonces
-/// `target` es dónde dejar el puntero.
+/// Gives the result in the program's block or, if it asks for it, in a new one: then `target` is
+/// where to leave the pointer.
 pub unsafe fn deliver(
     layout: Layout,
     flags: u32,
@@ -65,7 +65,7 @@ pub unsafe fn deliver(
     size: *mut u32,
 ) -> Bool {
     const ALLOCATE: u32 = 0x8000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if flags & ALLOCATE == 0 {
             return layout.give(target, size);
@@ -91,7 +91,7 @@ pub unsafe fn deliver(
 
 const NOT_ENOUGH_MEMORY: u32 = 8;
 
-/// Un número, o un identificador escrito: las dos cosas van en el mismo parámetro.
+/// A number, or a written identifier: both go in the same parameter.
 pub enum Name<'a> {
     Number(u32),
     Text(&'a str),
@@ -100,12 +100,12 @@ pub enum Name<'a> {
 pub unsafe fn name<'a>(name: *const u8) -> Name<'a> {
     match name.addr() {
         number @ 0..=0xFFFF => Name::Number(number as u32),
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         _ => Name::Text(str::from_utf8(unsafe { crate::ansi(name) }).unwrap_or_default()),
     }
 }
 
-/// Copia un texto con su nulo. Da lo que mide, o lo que haría falta si no hay sitio.
+/// Copies a text with its null. Returns its length, or what would be needed if there is no room.
 pub unsafe fn give_narrow(text: &str, target: *mut u8, size: u32) -> u32 {
     if target.is_null() || size == 0 {
         return text.len() as u32 + 1;

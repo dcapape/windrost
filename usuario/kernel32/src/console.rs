@@ -1,4 +1,4 @@
-//! Consola: la principal, que es la pantalla entera, y las que tienen ventana.
+//! Console: the main one, which is the whole screen, and those that have a window.
 
 use crate::native::{NtConsoleControl, NtWriteFile, parameters};
 use crate::process::ExitProcess;
@@ -16,7 +16,7 @@ const STD_OUTPUT: u32 = -11_i32 as u32;
 const STD_ERROR: u32 = -12_i32 as u32;
 
 fn standard(which: u32) -> Option<&'static mut u64> {
-    // SAFETY: los parámetros viven tanto como el proceso, que tiene un solo hilo.
+    // SAFETY: the parameters live as long as the process, which has a single thread.
     let parameters = unsafe { &mut *parameters() };
     match which {
         STD_INPUT => Some(&mut parameters.standard_input),
@@ -76,14 +76,14 @@ pub extern "system" fn SetConsoleOutputCP(code_page: u32) -> Bool {
     set_code_page(code_page)
 }
 
-/// Pide una operación al núcleo.
+/// Requests an operation from the kernel.
 fn control(operation: u32, console: u64, arguments: [u64; 4]) -> Result<(), Status> {
     let [a, b, c, d] = arguments;
-    // SAFETY: el núcleo comprueba las direcciones.
+    // SAFETY: the kernel checks the addresses.
     unsafe { NtConsoleControl(operation, console, a, b, c, d) }
         .ok()
         .map(drop)
-        // Para Win32, lo que no es una consola es un identificador no válido.
+        // For Win32, anything that is not a console is an invalid handle.
         .map_err(|status| match status {
             Status::OBJECT_TYPE_MISMATCH => Status::INVALID_HANDLE,
             status => status,
@@ -115,7 +115,7 @@ unsafe fn write(console: u64, text: &str, count: u32, written: *mut u32) -> Bool
     }
     let mut io = IoStatus::default();
     let (data, length) = (text.as_ptr(), text.len() as u32);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status = unsafe {
         let none = ptr::null();
         NtWriteFile(console, 0, 0, 0, &mut io, data, length, none, ptr::null())
@@ -127,12 +127,12 @@ unsafe fn write(console: u64, text: &str, count: u32, written: *mut u32) -> Bool
     }))
 }
 
-/// Los elementos de una tabla que puede faltar si está vacía.
+/// The elements of a table that may be missing if it is empty.
 unsafe fn slice<'a, T>(data: *const T, count: u32) -> &'a [T] {
     if data.is_null() || count == 0 {
         return &[];
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { core::slice::from_raw_parts(data, count as usize) }
 }
 
@@ -184,7 +184,7 @@ fn read_text(
     let mut control = control;
     let arguments = [target as u64, size as u64, address(&mut control), 0];
     match self::control(READ, console, arguments) {
-        // Con Ctrl+C la lectura acaba bien, sin nada leído, y queda este error.
+        // With Ctrl+C the read ends successfully, with nothing read, and this error is left.
         Err(Status::CANCELLED) => {
             finish(Err(Status::CANCELLED));
             Ok(0)
@@ -216,7 +216,7 @@ pub unsafe extern "system" fn ReadConsoleA(
     count: *mut u32,
     _options: *const ReadOptions,
 ) -> Bool {
-    // Un carácter ocupa hasta tres bytes por unidad: así siempre cabe.
+    // A character takes up to three bytes per unit: this way it always fits.
     let mut units = alloc::vec![0_u16; (size as usize / 3).max(1)];
     let control = ReadControl::default();
     let read = read_text(console, units.as_mut_ptr(), units.len() as u32, control);
@@ -241,7 +241,7 @@ unsafe fn read_records(
     finish(control(READ_RECORDS, console, arguments))
 }
 
-/// Las versiones `A` dan cada carácter en un solo byte.
+/// The `A` versions give each character in a single byte.
 unsafe fn narrow(records: *mut InputRecord, count: *const u32) {
     unsafe {
         for record in core::slice::from_raw_parts_mut(records, *count as usize) {
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn ReadConsoleInputExW(
     count: *mut u32,
     flags: u16,
 ) -> Bool {
-    // CONSOLE_READ_NOREMOVE y CONSOLE_READ_NOWAIT valen lo mismo que los propios.
+    // CONSOLE_READ_NOREMOVE and CONSOLE_READ_NOWAIT have the same values as our own.
     unsafe { read_records(console, target, size, count, flags as u32) }
 }
 
@@ -338,7 +338,7 @@ pub unsafe extern "system" fn GetNumberOfConsoleMouseButtons(count: *mut u32) ->
 
 // --- Pantalla ---
 
-/// `COORD`, que viaja en un solo registro.
+/// `COORD`, which travels in a single register.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Coordinates {
@@ -421,7 +421,7 @@ pub unsafe extern "system" fn GetConsoleScreenBufferInfoEx(
         target.basic = describe(&info);
         target.popup_attributes = 0xF5;
         target.full_screen = FALSE;
-        // Los colores clásicos, en el orden rojo, verde y azul de `COLORREF`.
+        // The classic colors, in the red, green and blue order of `COLORREF`.
         for (index, color) in target.colors.iter_mut().enumerate() {
             let level = if index & 8 != 0 { 0xFF } else { 0x80 };
             let part = |bit: usize| if index & bit != 0 { level } else { 0 };
@@ -446,7 +446,7 @@ pub extern "system" fn GetLargestConsoleWindowSize(console: u64) -> Coordinates 
     }
 }
 
-/// La pantalla tiene un tamaño fijo: solo se acepta lo que quepa en ella.
+/// The screen has a fixed size: only what fits in it is accepted.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetConsoleScreenBufferSize(console: u64, _size: Coordinates) -> Bool {
     finish(screen(console).map(drop))
@@ -514,7 +514,7 @@ fn write_cells(console: u64, at: Coordinates, cells: &[CharInfo]) -> Result<(), 
     control(WRITE_CELLS, console, arguments)
 }
 
-/// Cambia celdas seguidas. `edit` recibe el número de cada una.
+/// Changes consecutive cells. `edit` receives the number of each one.
 fn edit_cells(
     console: u64,
     at: Coordinates,
@@ -525,7 +525,7 @@ fn edit_cells(
     let result = read_cells(console, at, count).and_then(|mut cells| {
         cells.iter_mut().enumerate().for_each(|(i, c)| edit(i, c));
         write_cells(console, at, &cells)?;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { *changed = cells.len() as u32 };
         Ok(())
     });
@@ -663,8 +663,8 @@ pub unsafe extern "system" fn ReadConsoleOutputAttribute(
     }))
 }
 
-/// Recorta un rectángulo a la pantalla. Devuelve también cuánto se ha quitado por
-/// la izquierda y por arriba.
+/// Clips a rectangle to the screen. Also returns how much has been removed on the left and at the
+/// top.
 fn clip(rect: SmallRect, info: &ScreenInfo) -> (SmallRect, i16, i16) {
     let clipped = SmallRect {
         left: rect.left.max(0),
@@ -811,7 +811,7 @@ pub unsafe extern "system" fn ScrollConsoleScreenBufferA(
     unsafe { ScrollConsoleScreenBufferW(console, region, limits, target, fill) }
 }
 
-/// Solo hay una pantalla.
+/// There is only one screen.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateConsoleScreenBuffer(_: u32, _: u32, _: u64, _: u32, _: u64) -> u64 {
     fail(error::NOT_SUPPORTED);
@@ -868,7 +868,7 @@ pub unsafe extern "system" fn GetConsoleDisplayMode(mode: *mut u32) -> Bool {
     TRUE
 }
 
-// --- Título ---
+// --- Title ---
 
 fn title() -> Vec<u16> {
     let mut title = alloc::vec![0_u16; 256];
@@ -887,7 +887,7 @@ fn title() -> Vec<u16> {
     }
 }
 
-/// Copia lo que quepa y devuelve la longitud entera.
+/// Copies whatever fits and returns the whole length.
 unsafe fn copy_title<T: Copy + Default>(title: &[T], target: *mut T, size: u32) -> u32 {
     if size > 0 {
         let count = title.len().min(size as usize - 1);
@@ -926,19 +926,19 @@ pub unsafe extern "system" fn SetConsoleTitleA(title: *const u8) -> Bool {
     set_title(title.strip_suffix(&[0]).unwrap_or(&title))
 }
 
-// --- La consola y sus procesos ---
+// --- The console and its processes ---
 
 type Handler = extern "system" fn(u32) -> Bool;
 
-/// Funciones del programa que atienden Ctrl+C: primero, la última en llegar.
+/// Functions of the program that handle Ctrl+C: first, the last one to arrive.
 static HANDLERS: Lock<Vec<Handler>> = Lock::new(Vec::new());
 
-/// Da a conocer al núcleo quién atiende los avisos en este proceso.
+/// Tells the kernel who handles notifications in this process.
 pub fn start() {
     let _ = control(SET_HANDLER, 0, [dispatch as *const () as u64, 0, 0, 0]);
 }
 
-/// Función del hilo que crea el núcleo para dar un aviso.
+/// Function of the thread that the kernel creates to deliver a notification.
 extern "system" fn dispatch(event: u64) -> u32 {
     let handlers = HANDLERS.lock().clone();
     let handled = |handler: &Handler| handler(event as u32) != FALSE;
@@ -984,8 +984,8 @@ pub unsafe extern "system" fn GetConsoleProcessList(target: *mut u32, size: u32)
     count
 }
 
-/// Lleva a la consola del proceso la entrada y la salida que no iban a un archivo ni a una
-/// tubería.
+/// Takes to the console of the process the input and output that were not going to a file or a
+/// pipe.
 fn use_console() {
     const READ_WRITE: u32 = 0xC000_0000;
     const SHARE: u32 = 3;
@@ -1003,7 +1003,7 @@ fn use_console() {
             continue;
         }
         let name: Vec<u16> = name.encode_utf16().collect();
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         let console = unsafe {
             let none = ptr::null();
             let name = name.as_ptr();
@@ -1044,7 +1044,7 @@ pub extern "system" fn FreeConsole() -> Bool {
     finish(control(ATTACH, 0, [DETACH as u64, 0, 0, 0]))
 }
 
-/// La principal no está en ninguna ventana.
+/// The main one is not in any window.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetConsoleWindow() -> u64 {
     let mut window = 0u64;

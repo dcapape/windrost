@@ -1,10 +1,10 @@
-//! DMA del controlador IDE: mueve los datos entre el disco y la memoria por su cuenta y
-//! avisa con una interrupción (especificación «Programming Interface for Bus Master IDE
-//! Controller», revisión 1.0).
+//! DMA of the IDE controller: it moves the data between the disk and memory on its own and notifies
+//! with an interrupt (specification "Programming Interface for Bus Master IDE Controller", revision
+//! 1.0).
 //!
-//! Los datos pasan por un búfer propio. Copiarlos cuesta poco comparado con el disco, y a
-//! cambio valen los búferes de cualquier sitio, el controlador solo ve direcciones que
-//! entiende y, si se atasca, no puede escribir en memoria que ya sea de otro.
+//! The data goes through a dedicated buffer. Copying it costs little compared with the disk, and in
+//! exchange buffers from anywhere will do, the controller only sees addresses it understands and,
+//! if it gets stuck, it cannot write to memory that already belongs to someone else.
 
 use super::ata::{MAX_SECTORS, SECTOR, TIMEOUT_TICKS, acknowledge, failed};
 use crate::arch::pci::{self, Device};
@@ -21,57 +21,55 @@ use core::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
 const PAGE: usize = PAGE_SIZE as usize;
 const PAGES: usize = MAX_SECTORS * SECTOR / PAGE;
 
-// Registros del canal principal, desde su primer puerto.
+// Registers of the primary channel, from its first port.
 const COMMAND: u16 = 0;
 const STATUS: u16 = 2;
 const TABLE: u16 = 4;
 
 const START: u8 = 1;
-/// El sentido, visto desde el controlador: escribe en la memoria.
+/// The direction, seen from the controller: it writes to memory.
 const TO_MEMORY: u8 = 1 << 3;
 
 const ACTIVE: u8 = 1;
 const ERROR: u8 = 1 << 1;
 const INTERRUPT: u8 = 1 << 2;
-/// Que las dos unidades del canal saben hacer DMA. Es solo una nota del firmware.
+/// That both drives of the channel can do DMA. It is just a note from the firmware.
 const CAPABLE: u8 = 0b11 << 5;
 
-/// Una entrada de la tabla: dirección física, bytes y si es la última.
+/// An entry of the table: physical address, bytes and whether it is the last.
 type Entry = [u32; 2];
 const LAST: u32 = 1 << 31;
 
-/// Hasta cuántos bytes es pequeña una petición.
+/// Up to how many bytes a request is small.
 const SMALL: usize = 8192;
 
-/// Primer puerto del controlador, o cero si no se usa.
+/// First port of the controller, or zero if it is not used.
 static PORTS: AtomicU16 = AtomicU16::new(0);
-/// Lo que dijeron el controlador y el disco en la última interrupción, o cero si se
-/// está esperando.
+/// What the controller and the disk said in the last interrupt, or zero if it is being waited for.
 static ANSWER: AtomicU32 = AtomicU32::new(0);
 const ANSWERED: u32 = 1 << 16;
-/// Lo toma quien lee la respuesta: si dos procesadores la leyeran a la vez, el segundo
-/// podría darla por buena para la petición siguiente.
+/// Taken by whoever reads the answer: if two processors read it at once, the second could accept it
+/// as the answer to the next request.
 static ANSWERING: SpinLock<()> = SpinLock::new(());
-/// Procesador desde el que se ha hecho la petición.
+/// Processor from which the request was made.
 static ASKED_FROM: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Dma {
     ports: u16,
-    /// Páginas del búfer, y la de la tabla que las enumera.
+    /// Pages of the buffer, and that of the table listing them.
     buffer: Vec<u64>,
     table: u64,
 }
 
 pub enum Outcome {
     Done,
-    /// El disco no ha podido con esos sectores.
+    /// The disk could not handle those sectors.
     Refused,
-    /// El controlador ha fallado o no contesta.
+    /// The controller has failed or does not answer.
     Broken,
 }
 
-/// El controlador IDE, si sabe hacer DMA y el canal principal usa los puertos y la
-/// interrupción de siempre.
+/// The IDE controller, if it can do DMA and the primary channel uses the usual ports and interrupt.
 fn controller() -> Option<(Device, u16)> {
     const IDE: u16 = 0x0101;
     const NATIVE_PORTS: u8 = 1;
@@ -88,8 +86,8 @@ fn direction(to_disk: bool) -> u8 {
     if to_disk { 0 } else { TO_MEMORY }
 }
 
-/// Si el disco puede acabar una orden en cualquier momento y este procesador va a tener
-/// algo que hacer: atender la interrupción o seguir con el hilo que espera.
+/// Whether the disk can finish a command at any moment and this processor is going to have
+/// something to do: handle the interrupt or go on with the waiting thread.
 pub fn is_busy() -> bool {
     let index = processor::index();
     PORTS.load(Ordering::Relaxed) != 0
@@ -100,15 +98,15 @@ pub fn is_busy() -> bool {
 impl Dma {
     pub fn new() -> Option<Self> {
         let (device, ports) = controller()?;
-        // La tabla y el búfer van en páginas sueltas: así ninguna entrada cruza un límite
-        // de 64 KiB, que es lo que pide el controlador.
+        // The table and the buffer go in separate pages: this way no entry crosses a 64 KiB
+        // boundary, which is what the controller requires.
         let mut pages = Vec::new();
         for _ in 0..=PAGES {
             pages.push(frames::allocate().ok()?);
         }
-        // Sus direcciones son de 32 bits.
+        // Its addresses are 32-bit.
         if pages.iter().any(|page| page + PAGE_SIZE > 1 << 32) {
-            // SAFETY: nadie más las usa.
+            // SAFETY: nobody else uses them.
             pages.iter().for_each(|&page| unsafe { frames::free(page) });
             return None;
         }
@@ -122,7 +120,7 @@ impl Dma {
         })
     }
 
-    /// Deja listo el controlador para mover esos bytes en cuanto el disco los pida.
+    /// Leaves the controller ready to move those bytes as soon as the disk asks for them.
     pub fn prepare(&self, length: usize, to_disk: bool) {
         assert!((1..=PAGES * PAGE).contains(&length));
         let count = length.div_ceil(PAGE);
@@ -130,14 +128,14 @@ impl Dma {
             let size = (length - index * PAGE).min(PAGE) as u32;
             let last = if index == count - 1 { LAST } else { 0 };
             let entry: Entry = [page as u32, size | last];
-            // SAFETY: la tabla es nuestra y caben de sobra.
+            // SAFETY: the table is ours and they fit with room to spare.
             unsafe {
                 phys_to_virt::<Entry>(self.table)
                     .add(index)
                     .write_volatile(entry)
             };
         }
-        // SAFETY: el controlador está parado.
+        // SAFETY: the controller is stopped.
         unsafe {
             outb(self.ports + COMMAND, direction(to_disk));
             outl(self.ports + TABLE, self.table as u32);
@@ -145,9 +143,9 @@ impl Dma {
         self.expect();
     }
 
-    /// Olvida las interrupciones anteriores: la próxima será la de la orden siguiente.
+    /// Forgets the previous interrupts: the next one will be that of the following command.
     pub fn expect(&self) {
-        // SAFETY: igual que en `prepare`. Los avisos se borran escribiendo unos.
+        // SAFETY: same as in `prepare`. The notifications are cleared by writing ones.
         unsafe {
             outb(self.ports + STATUS, CAPABLE | ERROR | INTERRUPT);
         }
@@ -155,10 +153,9 @@ impl Dma {
         ANSWER.store(0, Ordering::Release);
     }
 
-    /// Mueve lo preparado. El disco ya tiene la orden.
+    /// Moves what was prepared. The disk already has the command.
     pub fn run(&self, length: usize, to_disk: bool) -> Outcome {
-        // SAFETY: la tabla y el búfer son válidos mientras exista `self`, y no se
-        // liberan nunca.
+        // SAFETY: the table and the buffer are valid as long as `self` exists, and are never freed.
         unsafe {
             outb(self.ports + COMMAND, direction(to_disk) | START);
             if length <= SMALL {
@@ -175,8 +172,8 @@ impl Dma {
         }
     }
 
-    /// Pregunta un momento al controlador, sin esperar a la interrupción. Lo pequeño suele
-    /// durar menos que dejar la CPU y recuperarla.
+    /// Polls the controller for a moment, without waiting for the interrupt. Small requests usually
+    /// take less time than giving up the CPU and getting it back.
     fn insist(&self) {
         const PATIENCE: i64 = 1000; // 100 µs
         let start = time::uptime();
@@ -185,15 +182,15 @@ impl Dma {
         }
     }
 
-    /// Espera a que el disco acabe la orden, sin gastar CPU. Devuelve el estado del
-    /// controlador y el del disco, o `None` si se cansa.
+    /// Waits for the disk to finish the command, without using CPU. Returns the status of the
+    /// controller and that of the disk, or `None` if it gives up.
     pub fn wait(&self) -> Option<(u8, u8)> {
         let until = scheduler::ticks() + TIMEOUT_TICKS;
         let key = &raw const ANSWER as usize;
         loop {
             let late = scheduler::ticks() > until;
             if late || !cpu::interrupts_enabled() {
-                // Sin interrupciones no va a avisar nadie: se mira aquí.
+                // Without interrupts nobody is going to notify: it is checked here.
                 interrupt();
                 spin_loop();
             }
@@ -211,7 +208,7 @@ impl Dma {
         }
     }
 
-    /// Las partes del búfer que ocupan esos bytes.
+    /// The parts of the buffer those bytes take up.
     fn pieces(&self, length: usize) -> impl Iterator<Item = (*mut u8, usize)> {
         let sizes = (0..length)
             .step_by(PAGE)
@@ -225,7 +222,7 @@ impl Dma {
     pub fn fill(&self, data: &[u8]) {
         for (index, (page, size)) in self.pieces(data.len()).enumerate() {
             let from = &data[index * PAGE..][..size];
-            // SAFETY: la página es nuestra y el controlador está parado.
+            // SAFETY: the page is ours and the controller is stopped.
             unsafe { page.copy_from_nonoverlapping(from.as_ptr(), size) };
         }
     }
@@ -233,28 +230,28 @@ impl Dma {
     pub fn copy_to(&self, data: &mut [u8]) {
         for (index, (page, size)) in self.pieces(data.len()).enumerate() {
             let to = &mut data[index * PAGE..][..size];
-            // SAFETY: igual que en `fill`.
+            // SAFETY: same as in `fill`.
             unsafe { page.copy_to_nonoverlapping(to.as_mut_ptr(), size) };
         }
     }
 
-    /// Deja de usarlo. La memoria no se recupera: puede que aún la esté tocando.
+    /// Stops using it. The memory is not recovered: it may still be touching it.
     pub fn abandon(self) {
         PORTS.store(0, Ordering::Relaxed);
-        // SAFETY: parar el controlador es siempre válido.
+        // SAFETY: stopping the controller is always valid.
         unsafe { outb(self.ports + COMMAND, 0) };
     }
 }
 
-/// El disco ha acabado una orden. Lo llama la interrupción.
+/// The disk has finished a command. Called by the interrupt.
 pub fn interrupt() {
     let ports = PORTS.load(Ordering::Relaxed);
     if ports == 0 {
         return;
     }
     let answering = ANSWERING.lock();
-    // SAFETY: son los puertos del controlador. Al leer el estado del disco deja de
-    // pedir atención, y el aviso del controlador se borra escribiéndolo.
+    // SAFETY: they are the controller's ports. Reading the disk's status makes it stop requesting
+    // attention, and the controller's notification is cleared by writing it.
     let (controller, disk) = unsafe {
         let controller = inb(ports + STATUS);
         if controller & INTERRUPT == 0 {

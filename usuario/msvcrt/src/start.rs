@@ -1,4 +1,4 @@
-//! Principio y fin de un programa en C.
+//! Start and end of a C program.
 
 use crate::Global;
 use crate::streams::{flush_all, write_error};
@@ -13,15 +13,14 @@ use core::sync::atomic::{AtomicBool, Ordering};
 type Function = unsafe extern "C" fn();
 type Checked = unsafe extern "C" fn() -> i32;
 
-/// Lo pone a cierto el arranque de los programas de `ucrtbase`.
+/// Set to true by the startup code of `ucrtbase` programs.
 static MODERN: AtomicBool = AtomicBool::new(false);
 
 pub fn is_modern() -> bool {
     MODERN.load(Ordering::Relaxed)
 }
 
-/// Variables que comparte la biblioteca con el programa, y las funciones que dan su
-/// dirección.
+/// Variables the library shares with the program, and the functions that give their address.
 macro_rules! shared {
     ($($name:ident $getter:ident: $kind:ty = $value:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -52,10 +51,10 @@ shared! {
 
 pub fn init() {
     let program = read_text(|size, buffer| {
-        // SAFETY: el búfer que da `read_text` tiene el tamaño que dice.
+        // SAFETY: the buffer given by `read_text` has the size it says.
         unsafe { GetModuleFileNameW(0, buffer, size) }
     });
-    // SAFETY: aún no hay más hilos.
+    // SAFETY: there are no other threads yet.
     unsafe {
         *_acmdln.get() = GetCommandLineA();
         *_wcmdln.get() = GetCommandLineW();
@@ -78,7 +77,7 @@ pub unsafe extern "C" fn _get_wpgmptr(target: *mut *mut u16) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _set_fmode(mode: i32) -> i32 {
-    // SAFETY: es un entero.
+    // SAFETY: it is an integer.
     unsafe { *_fmode.get() = mode };
     0
 }
@@ -94,14 +93,14 @@ pub unsafe extern "C" fn _get_fmode(mode: *mut i32) -> i32 {
 const QUOTE: u16 = b'"' as u16;
 const BACKSLASH: u16 = b'\\' as u16;
 
-/// Un argumento, y si tiene comodines que no iban entre comillas.
+/// An argument, and whether it has wildcards that were not in quotes.
 type Argument = (Vec<u16>, bool);
 
-/// Separa la línea de órdenes con las reglas de la documentación de Microsoft.
+/// Splits the command line with the rules in Microsoft's documentation.
 fn split_line(line: &[u16]) -> Vec<Argument> {
     let is_space = |c: u16| c == b' ' as u16 || c == b'\t' as u16;
     let mut result = Vec::new();
-    // El nombre del programa solo entiende de comillas.
+    // The program name only understands quotes.
     let (mut at, mut quoted) = (0, false);
     let mut program = Vec::new();
     while at < line.len() && (quoted || !is_space(line[at])) {
@@ -139,7 +138,7 @@ fn split_line(line: &[u16]) -> Vec<Argument> {
             if slashes % 2 == 1 {
                 text.push(QUOTE);
             } else if quoted && line.get(at) == Some(&QUOTE) {
-                // Dos comillas seguidas dentro de otras son una de verdad.
+                // Two consecutive quotes inside others are a real one.
                 text.push(QUOTE);
                 at += 1;
             } else {
@@ -150,7 +149,7 @@ fn split_line(line: &[u16]) -> Vec<Argument> {
     }
 }
 
-/// Cambia un argumento con comodines por los archivos que haya, en orden.
+/// Replaces an argument with wildcards with the files there are, in order.
 fn expand((text, pattern): Argument, result: &mut Vec<Vec<u16>>) {
     if !pattern {
         result.push(text);
@@ -160,7 +159,7 @@ fn expand((text, pattern): Argument, result: &mut Vec<Vec<u16>>) {
     let folder = text.iter().rposition(is_separator).map_or(0, |at| at + 1);
     let mut found = Vec::new();
     let search_text = [&text[..], &[0]].concat();
-    // SAFETY: la ruta acaba en nulo y `data` es una estructura de enteros.
+    // SAFETY: the path ends in a null and `data` is a structure of integers.
     unsafe {
         let mut data: FindData = core::mem::zeroed();
         let search = FindFirstFileW(search_text.as_ptr(), &mut data);
@@ -185,8 +184,8 @@ fn expand((text, pattern): Argument, result: &mut Vec<Vec<u16>>) {
 }
 
 fn configure(wildcards: bool) {
-    // SAFETY: la línea de órdenes acaba en nulo, y las variables las fija el arranque
-    // del programa, cuando aún solo hay un hilo.
+    // SAFETY: the command line ends in a null, and the variables are set by the program's startup
+    // code, when there is still only one thread.
     unsafe {
         if !(*__argv.get()).is_null() {
             return;
@@ -253,7 +252,7 @@ pub extern "C" fn _configure_wide_argv(mode: i32) -> i32 {
     _configure_narrow_argv(mode)
 }
 
-/// La línea de órdenes sin el nombre del programa.
+/// The command line without the program name.
 unsafe fn arguments_of<T: crate::strings::Unit>(line: *const T) -> *const T {
     let text = unsafe { slice(line) };
     let (mut at, mut quoted) = (0, false);
@@ -269,17 +268,17 @@ unsafe fn arguments_of<T: crate::strings::Unit>(line: *const T) -> *const T {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _get_narrow_winmain_command_line() -> *const u8 {
-    // SAFETY: es la línea de órdenes, que acaba en nulo.
+    // SAFETY: it is the command line, which ends in a null.
     unsafe { arguments_of(*_acmdln.get()) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _get_wide_winmain_command_line() -> *const u16 {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { arguments_of(*_wcmdln.get()) }
 }
 
-/// Tipo de programa: decide si los errores van a la consola o a una ventana.
+/// Type of program: decides whether errors go to the console or to a window.
 #[unsafe(no_mangle)]
 pub extern "C" fn __set_app_type(_kind: i32) {}
 
@@ -334,15 +333,14 @@ pub unsafe extern "C" fn _initterm_e(
 static AT_EXIT: Lock<Vec<Function>> = Lock::new(Vec::new());
 static AT_QUICK_EXIT: Lock<Vec<Function>> = Lock::new(Vec::new());
 
-/// Llama a las funciones apuntadas, empezando por la última. Alguna puede apuntar
-/// otras.
+/// Calls the registered functions, starting with the last. One of them may register others.
 fn run(list: &Lock<Vec<Function>>) {
     loop {
         let next = list.lock().pop();
         let Some(function) = next else {
             return;
         };
-        // SAFETY: la apuntó el programa para esto.
+        // SAFETY: the program registered it for this.
         unsafe { function() };
     }
 }
@@ -371,7 +369,7 @@ pub extern "C" fn _crt_at_quick_exit(function: Option<Function>) -> i32 {
     })
 }
 
-/// Tabla de funciones de salida de cada DLL o programa: principio, final y límite.
+/// Table of exit functions of each DLL or program: start, end and limit.
 #[repr(C)]
 pub struct ExitTable([*mut Option<Function>; 3]);
 
@@ -428,7 +426,7 @@ pub unsafe extern "C" fn _execute_onexit_table(table: *mut ExitTable) -> i32 {
     0
 }
 
-/// La versión antigua de lo mismo.
+/// The old version of the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __dllonexit(
     function: Option<Function>,
@@ -465,7 +463,7 @@ pub extern "C" fn exit(code: i32) -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _exit(code: i32) -> ! {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitProcess(code as u32) }
 }
 
@@ -480,8 +478,8 @@ pub extern "C" fn quick_exit(code: i32) -> ! {
     _exit(code)
 }
 
-/// El proceso termina sin haber pasado por `exit`. Los demás hilos ya no existen y
-/// pueden haberse quedado con algún cerrojo, pero `ntdll` lo tiene en cuenta.
+/// The process ends without having gone through `exit`. The other threads no longer exist and may
+/// have kept some lock, but `ntdll` takes that into account.
 pub fn detach() {
     flush_all();
 }

@@ -1,5 +1,5 @@
-//! Archivos como datos (`IDataObject`): lo que se lleva al portapapeles, se arrastra o se le
-//! da a un programa para que lo abra. El programa puede añadirle formatos suyos.
+//! Files as data (`IDataObject`): what is taken to the clipboard, dragged or given to a program to
+//! open it. The program can add formats of its own.
 
 use crate::lazy::lazy;
 use crate::object::{Object, Table, interface, method, query};
@@ -27,7 +27,7 @@ pub struct Format {
 impl Format {
     const CONTENT: u32 = 1;
 
-    /// El contenido entero, en un bloque de memoria.
+    /// The whole content, in a block of memory.
     fn new(format: u16) -> Self {
         Self {
             format,
@@ -48,7 +48,7 @@ struct Medium {
     owner: u64,
 }
 
-/// `TYMED_HGLOBAL`, el único sitio en el que se dan.
+/// `TYMED_HGLOBAL`, the only medium in which they are given.
 const MEMORY: u32 = 1;
 
 pub const DATA_OBJECT: u128 = interface(0x10E);
@@ -72,7 +72,7 @@ unsafe extern "system" {
     fn ReleaseStgMedium(medium: *mut Medium);
 }
 
-/// Cada formato con su contenido.
+/// Each format with its contents.
 type Data = Object<Lock<Vec<(u16, Vec<u8>)>>>;
 
 static TABLE: Table<12> = Table([
@@ -90,12 +90,12 @@ static TABLE: Table<12> = Table([
     watchers as *const (),
 ]);
 
-/// Un objeto con esos archivos.
+/// An object with those files.
 pub fn of_files(paths: &[Vec<u16>]) -> u64 {
     Data::create(&TABLE, Lock::new([(FILES, dropped::block(paths))].into()))
 }
 
-/// Lo mismo, diciendo si se quiere copiar o mover.
+/// The same, saying whether it is to be copied or moved.
 pub fn of_files_for(paths: &[Vec<u16>], effect: u32) -> u64 {
     let effect = (effect_format(), effect.to_le_bytes().to_vec());
     let files = (FILES, dropped::block(paths));
@@ -104,11 +104,11 @@ pub fn of_files_for(paths: &[Vec<u16>], effect: u32) -> u64 {
 
 fn effect_format() -> u16 {
     let name = terminated(&wide("Preferred DropEffect"));
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { RegisterClipboardFormatW(name.as_ptr()) as u16 }
 }
 
-/// Si lo que lleva un objeto se quería copiar o mover.
+/// Whether what an object carries was to be copied or moved.
 pub unsafe fn number_in(object: u64) -> Option<u32> {
     type Get = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
     let mut medium = Medium::default();
@@ -126,7 +126,7 @@ pub unsafe fn number_in(object: u64) -> Option<u32> {
     }
 }
 
-/// Las rutas que lleva un objeto, que puede ser del programa.
+/// The paths an object carries, which may be the program's.
 pub unsafe fn files_in(object: u64) -> Vec<Vec<u16>> {
     type Get = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
     let mut medium = Medium::default();
@@ -200,7 +200,7 @@ unsafe extern "system" fn canonical(_: u64, from: *const Format, into: *mut Form
     SAME
 }
 
-/// Con `give`, los datos pasan a ser del objeto, que aquí los copia y los suelta.
+/// With `give`, the data becomes the object's, which here copies it and frees it.
 unsafe extern "system" fn set(
     this: u64,
     format: *const Format,

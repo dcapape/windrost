@@ -1,5 +1,5 @@
-//! Desplegable con iconos (`ComboBoxEx32`): un `ComboBox` corriente cuyos elementos dibuja
-//! este control, con su imagen y su sangría.
+//! Combo box with icons (`ComboBoxEx32`): an ordinary `ComboBox` whose items are drawn by this
+//! control, with their image and their indentation.
 
 use crate::base::{
     Control, Header, client, contains, create, dispatch, drags, give_text, id_of, lower,
@@ -20,7 +20,7 @@ mod cbem {
     pub const SET_NARROW: u32 = 0x405;
     pub const GET_COMBO: u32 = 0x406;
     pub const GET_EDIT: u32 = 0x407;
-    /// El antiguo, que los cambia todos.
+    /// The old one, which changes them all.
     pub const SET_ALL_EXTENDED: u32 = 0x408;
     pub const GET_EXTENDED: u32 = 0x409;
     pub const IS_CHANGED: u32 = 0x40A;
@@ -30,7 +30,7 @@ mod cbem {
     pub const SET_EXTENDED: u32 = 0x40E;
 }
 
-/// Mensajes del desplegable que hay dentro.
+/// Messages of the combo box inside.
 mod cb {
     pub const FIRST: u32 = 0x140;
     pub const ADD: u32 = 0x143;
@@ -64,7 +64,7 @@ mod mask {
     pub const OVERLAY: u32 = 8;
     pub const INDENT: u32 = 0x10;
     pub const DATA: u32 = 0x20;
-    /// El programa quiere que se guarde lo que contesta.
+    /// The program wants what it answers to be stored.
     pub const KEEP: u32 = 0x1000_0000;
 }
 
@@ -80,13 +80,13 @@ mod cben {
     pub const INSERTED: i32 = -801;
     pub const DELETED: i32 = -802;
     pub const STARTED: i32 = -804;
-    /// Los que llevan texto, para una ventana que lo espera de una forma o de la otra.
+    /// Those that carry text, for a window that expects it in one form or the other.
     pub const ASK: (i32, i32) = (-807, -800);
     pub const ENDED: (i32, i32) = (-806, -805);
     pub const DRAGGED: (i32, i32) = (-809, -808);
 }
 
-/// Por qué se acaba de escribir.
+/// Why typing ends.
 mod why {
     pub const FOCUS: i32 = 1;
     pub const RETURN: i32 = 2;
@@ -95,10 +95,10 @@ mod why {
 }
 
 const ERROR: u64 = -1i64 as u64;
-/// La imagen la dirá el programa, y no hay ninguna.
+/// The program will say the image, and there is none.
 const ASK_IMAGE: i32 = -1;
 const NO_IMAGE: i32 = -2;
-/// Lo que se aparta cada paso de sangría, y el hueco tras la imagen.
+/// How far each indentation step shifts, and the gap after the image.
 const INDENT: i32 = 10;
 const GAP: i32 = 4;
 
@@ -125,7 +125,7 @@ struct Told {
     item: RawItem,
 }
 
-/// `NMCBEENDEDIT`, en sus dos formas.
+/// `NMCBEENDEDIT`, in its two forms.
 #[repr(C)]
 struct Ended<T> {
     header: Header,
@@ -159,7 +159,7 @@ struct Drawn {
 
 #[derive(Clone)]
 struct Item {
-    /// Sin texto, lo dice el programa cada vez.
+    /// Without text, the program says it each time.
     text: Option<Vec<u16>>,
     image: i32,
     selected: i32,
@@ -185,14 +185,14 @@ struct ComboEx {
     combo: u64,
     edit: u64,
     items: Vec<Item>,
-    /// Lo que se ve en el cuadro de texto.
+    /// What is shown in the text box.
     shown: Item,
     images: u64,
     extended: u32,
     font: u64,
     is_changed: bool,
     is_editing: bool,
-    /// Está cambiando el tamaño de las dos ventanas.
+    /// It is changing the size of the two windows.
     is_sizing: bool,
 }
 
@@ -209,10 +209,10 @@ fn either(codes: (i32, i32), narrow: bool) -> i32 {
 }
 
 impl Item {
-    /// Cambia lo que diga la máscara.
+    /// Changes whatever the mask says.
     unsafe fn set(&mut self, raw: &RawItem, narrow: bool) {
         if raw.mask & mask::TEXT != 0 {
-            // SAFETY: es un texto de quien llama, o la marca de que lo dirá después.
+            // SAFETY: it is a text of the caller's, or the mark that it will say it later.
             self.text = (raw.text != ERROR).then(|| unsafe { read_text(raw.text, narrow) });
         }
         for (flag, value, own) in [
@@ -231,7 +231,7 @@ impl Item {
     }
 }
 
-/// El elemento con todo lo que tenga que decir el programa. El -1 es el del cuadro de texto.
+/// The item with everything the program has to say. -1 is that of the text box.
 fn resolved(window: u64, at: i32) -> Item {
     const ROOM: usize = 260;
     let own = |control: &mut ComboEx| match usize::try_from(at) {
@@ -272,7 +272,7 @@ fn resolved(window: u64, at: i32) -> Item {
     notify_with(window, either(cben::ASK, narrow), &mut told);
     let keeps = told.item.mask & mask::KEEP != 0;
     told.item.mask = wanted;
-    // SAFETY: es lo que da el programa, o el sitio de aquí.
+    // SAFETY: it is what the program gives, or the space from here.
     unsafe { item.set(&told.item, narrow) };
     if keeps
         && let Some(control) = state::<ComboEx>(window)
@@ -293,7 +293,7 @@ fn count(window: u64) -> usize {
     state::<ComboEx>(window).map_or(0, |control| control.items.len())
 }
 
-/// Deja la ventana del alto del desplegable cerrado.
+/// Leaves the window as tall as the closed combo box.
 fn fit(window: u64) {
     let Some(control) = state::<ComboEx>(window).filter(|control| !control.is_sizing) else {
         return;
@@ -318,7 +318,7 @@ fn fit(window: u64) {
     }
 }
 
-/// El alto de los elementos, según la letra y las imágenes.
+/// The height of the items, according to the font and the images.
 fn set_heights(window: u64) {
     let Some(control) = state::<ComboEx>(window) else {
         return;
@@ -335,7 +335,7 @@ fn set_heights(window: u64) {
     set_margin(window);
 }
 
-/// El hueco de la imagen en el cuadro de texto.
+/// The gap for the image in the text box.
 fn image_room(window: u64) -> i32 {
     let Some(control) = state::<ComboEx>(window) else {
         return 0;
@@ -358,7 +358,7 @@ fn set_margin(window: u64) {
     }
 }
 
-/// Lo elegido pasa al cuadro de texto.
+/// The selection goes to the text box.
 fn show_chosen(window: u64) {
     let Some(control) = state::<ComboEx>(window) else {
         return;
@@ -388,7 +388,7 @@ fn show_chosen(window: u64) {
 
 unsafe fn insert(window: u64, raw: &RawItem, narrow: bool) -> i32 {
     let mut item = Item::default();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { item.set(raw, narrow) };
     let count = count(window);
     let at = match raw.at {
@@ -419,8 +419,7 @@ unsafe fn change(window: u64, raw: &RawItem, narrow: bool) -> bool {
     };
     let (combo, edit) = (control.combo, control.edit);
     if raw.at == -1 {
-        // El del cuadro de texto.
-        // SAFETY: lo garantiza quien llama.
+        // That of the text box. SAFETY: the caller guarantees it.
         unsafe { control.shown.set(raw, narrow) };
         if edit != 0 {
             if raw.mask & mask::TEXT != 0 {
@@ -437,7 +436,7 @@ unsafe fn change(window: u64, raw: &RawItem, narrow: bool) -> bool {
     let Some(item) = found else {
         return false;
     };
-    // SAFETY: como arriba.
+    // SAFETY: as above.
     unsafe { item.set(raw, narrow) };
     if send(combo, cb::GET_CURRENT, 0, 0) as i64 as i32 == raw.at as i32 {
         show_chosen(window);
@@ -457,7 +456,7 @@ unsafe fn get(window: u64, raw: &mut RawItem, narrow: bool) -> bool {
     }
     if raw.mask & mask::TEXT != 0 {
         let text = item.text.unwrap_or_default();
-        // SAFETY: cabe lo que dice quien llama.
+        // SAFETY: what the caller says fits.
         unsafe { give_text(&text, raw.text, raw.room, narrow) };
     }
     for (flag, own, target) in [
@@ -513,7 +512,7 @@ fn find(window: u64, after: i32, wanted: &[u16]) -> i32 {
     (start..count).chain(0..start).find(same).unwrap_or(-1)
 }
 
-// Escribir en el cuadro de texto.
+// Typing in the text box.
 
 fn start_editing(window: u64) {
     if let Some(control) = state::<ComboEx>(window)
@@ -525,7 +524,7 @@ fn start_editing(window: u64) {
     }
 }
 
-/// Avisa de que se ha acabado de escribir. Dice si el programa no lo impide.
+/// Notifies that typing has ended. Says whether the program does not prevent it.
 fn end_editing(window: u64, why: i32) -> bool {
     let Some(control) = state::<ComboEx>(window).filter(|control| control.is_editing) else {
         return true;
@@ -548,7 +547,7 @@ fn end_editing(window: u64, why: i32) -> bool {
                 text: [0u8; 260],
                 why,
             };
-            // SAFETY: cabe lo que se dice.
+            // SAFETY: what is stated fits.
             unsafe { give_text(&text, ended.text.as_mut_ptr() as u64, 260, true) };
             notify_with(window, code, &mut ended)
         }
@@ -560,20 +559,20 @@ fn end_editing(window: u64, why: i32) -> bool {
                 text: [0u16; 260],
                 why,
             };
-            // SAFETY: cabe lo que se dice.
+            // SAFETY: what is stated fits.
             unsafe { give_text(&text, ended.text.as_mut_ptr() as u64, 260, false) };
             notify_with(window, code, &mut ended)
         }
     } != 0;
     if let Some(control) = state::<ComboEx>(window) {
         control.is_changed = false;
-        // Con Intro se puede seguir escribiendo.
+        // With Enter it is possible to go on typing.
         control.is_editing |= why != why::FOCUS;
     }
     !is_refused
 }
 
-/// El sitio de la imagen en el cuadro de texto.
+/// The place of the image in the text box.
 fn edit_image(window: u64, edit: u64) -> Rect {
     let area = client(edit);
     let images = state::<ComboEx>(window).map_or(0, |control| control.images);
@@ -585,7 +584,7 @@ fn edit_image(window: u64, edit: u64) -> Rect {
     }
 }
 
-/// Con el cuadro de texto a mano, también se arrastra su imagen.
+/// With the text box at hand, its image is also dragged.
 fn drag(window: u64) {
     let Some(control) = state::<ComboEx>(window) else {
         return;
@@ -600,7 +599,7 @@ fn drag(window: u64) {
             item,
             text: [0u8; 260],
         };
-        // SAFETY: cabe lo que se dice.
+        // SAFETY: what is stated fits.
         unsafe { give_text(&text, dragged.text.as_mut_ptr() as u64, 260, true) };
         notify_with(window, code, &mut dragged);
         return;
@@ -610,7 +609,7 @@ fn drag(window: u64) {
         item,
         text: [0u16; 260],
     };
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe { give_text(&text, dragged.text.as_mut_ptr() as u64, 260, false) };
     notify_with(window, code, &mut dragged);
 }
@@ -631,7 +630,7 @@ unsafe extern "system" fn watch_edit(
             let place = edit_image(window, edit);
             if !place.is_empty() {
                 let item = resolved(window, -1);
-                // SAFETY: el contexto se devuelve aquí.
+                // SAFETY: the context is given back here.
                 unsafe {
                     let context = GetDC(edit);
                     fill(context, &place, theme::WINDOW);
@@ -660,7 +659,7 @@ unsafe extern "system" fn watch_edit(
         }
         wm::KEY_DOWN if w == key::ESCAPE && !is_dropped() => {
             if end_editing(window, why::ESCAPE) {
-                // Vuelve lo que había.
+                // What was there comes back.
                 let text = text_of(window, -1);
                 set_window_text(edit, &text);
             }
@@ -707,7 +706,7 @@ fn draw(window: u64, drawn: &Drawn) {
     const DISABLED: u32 = 0x4;
     const FIELD: u32 = 0x1000;
     let is_field = drawn.state & FIELD != 0;
-    // El campo ya tiene su fondo.
+    // The field already has its background.
     let is_marked = drawn.state & SELECTED != 0 && !is_field;
     let area = drawn.area;
     if !is_field {
@@ -772,14 +771,14 @@ fn set_extended(window: u64, which: u32, value: u32) -> u64 {
     old as u64
 }
 
-/// Un mensaje de los desplegables corrientes.
+/// A message of ordinary combo boxes.
 unsafe fn combo_message(window: u64, message: u32, w: u64, l: u64) -> u64 {
     let Some(control) = state::<ComboEx>(window) else {
         return 0;
     };
     let combo = control.combo;
     match message {
-        // Los elementos solo se ponen con los mensajes propios.
+        // Items are only set with its own messages.
         cb::ADD | cb::INSERT | cb::DIRECTORY => ERROR,
         cb::DELETE => delete(window, w as u32 as usize),
         cb::RESET => {
@@ -814,13 +813,13 @@ unsafe fn combo_message(window: u64, message: u32, w: u64, l: u64) -> u64 {
             }
             let text = text_of(window, at);
             if message == cb::GET_TEXT {
-                // SAFETY: quien llama ha preguntado antes cuánto ocupa.
+                // SAFETY: the caller has asked beforehand how much it takes.
                 unsafe { give_text(&text, l, i32::MAX, false) };
             }
             text.len() as u64
         }
         cb::FIND_EXACT => {
-            // SAFETY: es un texto de quien llama.
+            // SAFETY: it is a text of the caller's.
             let wanted = unsafe { read_text(l, false) };
             find(window, w as i32, &wanted) as i64 as u64
         }
@@ -846,9 +845,9 @@ struct Info {
     list: u64,
 }
 
-/// Crea el desplegable que va dentro.
+/// Creates the combo box that goes inside.
 fn build(window: u64, style: u32) {
-    /// El tipo, mayúsculas y minúsculas y demás: lo que no toca a quién dibuja ni al orden.
+    /// The type, uppercase and lowercase and so on: what does not affect who draws or the order.
     const KEPT: u32 = 0x3 | 0x40 | 0x80 | 0x400 | 0x800 | 0x2000 | 0x4000;
     const OWN: u32 = 0x10 | 0x200;
     const KIND: u32 = 3;
@@ -868,7 +867,7 @@ fn build(window: u64, style: u32) {
     control.combo = combo;
     if style & KIND != LIST_ONLY && info.edit != combo {
         control.edit = info.edit;
-        // SAFETY: la función es de aquí, y este control dura más que su cuadro.
+        // SAFETY: the function is from here, and this control outlives its box.
         unsafe { SetWindowSubclass(info.edit, Some(watch_edit), 0, window) };
     }
     set_heights(window);
@@ -890,7 +889,7 @@ impl Control for ComboEx {
         }
     }
 
-    /// Las barras son para la lista, y el borde lo dibuja el desplegable.
+    /// The bars are for the list, and the combo box draws the border.
     fn created(window: u64) {
         let bars = ws::VERTICAL_SCROLL | ws::HORIZONTAL_SCROLL | ws::BORDER;
         set_style(window, style_of(window) & !bars);
@@ -905,7 +904,7 @@ impl Control for ComboEx {
         };
         match message {
             wm::CREATE => {
-                // SAFETY: es una `CREATESTRUCTW`.
+                // SAFETY: it is a `CREATESTRUCTW`.
                 let style = unsafe { (*(l as *const Creation)).style };
                 build(window, style);
                 0
@@ -916,21 +915,21 @@ impl Control for ComboEx {
             }
             cbem::INSERT | cbem::INSERT_NARROW => {
                 let narrow = message == cbem::INSERT_NARROW;
-                // SAFETY: es una `COMBOBOXEXITEM`, o nada.
+                // SAFETY: it is a `COMBOBOXEXITEM`, or nothing.
                 match unsafe { (l as *const RawItem).as_ref() } {
-                    // SAFETY: como arriba.
+                    // SAFETY: as above.
                     Some(raw) => unsafe { insert(window, raw, narrow) as i64 as u64 },
                     None => ERROR,
                 }
             }
             cbem::SET | cbem::SET_NARROW => {
-                // SAFETY: es una `COMBOBOXEXITEM`, o nada.
+                // SAFETY: it is a `COMBOBOXEXITEM`, or nothing.
                 unsafe { (l as *const RawItem).as_ref() }
                     .is_some_and(|raw| unsafe { change(window, raw, message == cbem::SET_NARROW) })
                     as u64
             }
             cbem::GET | cbem::GET_NARROW => {
-                // SAFETY: es una `COMBOBOXEXITEM`, o nada.
+                // SAFETY: it is a `COMBOBOXEXITEM`, or nothing.
                 unsafe { (l as *mut RawItem).as_mut() }
                     .is_some_and(|raw| unsafe { get(window, raw, message == cbem::GET_NARROW) })
                     as u64
@@ -953,10 +952,10 @@ impl Control for ComboEx {
             },
             cbem::GET_EXTENDED => control.extended as u64,
             cbem::IS_CHANGED => control.is_changed as u64,
-            // SAFETY: los punteros son de quien manda el mensaje.
+            // SAFETY: the pointers belong to whoever sends the message.
             cb::FIRST..=cb::LAST => unsafe { combo_message(window, message, w, l) },
             wm::DRAW_ITEM => {
-                // SAFETY: es una `DRAWITEMSTRUCT` del desplegable.
+                // SAFETY: it is a `DRAWITEMSTRUCT` of the combo box.
                 draw(window, unsafe { &*(l as *const Drawn) });
                 1
             }
@@ -989,7 +988,7 @@ impl Control for ComboEx {
             }
             wm::GET_FONT => control.font,
             wm::ENABLE => {
-                // SAFETY: es de aquí.
+                // SAFETY: it is from here.
                 unsafe { EnableWindow(control.combo, w as i32) };
                 0
             }

@@ -1,5 +1,5 @@
-//! El modelo de objetos del texto (`ITextDocument`), con el que un programa lo maneja sin
-//! mensajes: el documento, sus trozos, su selección y sus formatos.
+//! The text object model (`ITextDocument`), with which a program handles it without messages: the
+//! document, its ranges, its selection and its formats.
 
 use crate::*;
 use std::ptr::{null, null_mut};
@@ -42,7 +42,7 @@ const UNITS: [(i32, &str); 12] = [
     (16, "objeto"),
 ];
 
-/// `GUID` de una interfaz de las de texto.
+/// `GUID` of one of the text interfaces.
 fn interface(last: u8) -> [u8; 16] {
     let mut id = [
         0xC0, 0x97, 0xC4, 0x8C, 0xDF, 0xA1, 0xCE, 0x11, 0x80, 0x98, 0, 0xAA, 0, 0x47, 0xBE, 0x5D,
@@ -78,9 +78,9 @@ impl Value {
     }
 }
 
-/// Lee un texto del que ya no hace falta su original.
+/// Reads a text whose original is no longer needed.
 pub unsafe fn take_text(text: *mut u16) -> String {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let units = std::slice::from_raw_parts(text, SysStringLen(text) as usize);
         let read = String::from_utf16_lossy(units);
@@ -91,16 +91,16 @@ pub unsafe fn take_text(text: *mut u16) -> String {
 
 fn bstr(text: &str) -> *mut u16 {
     let units: Vec<u16> = text.encode_utf16().collect();
-    // SAFETY: las unidades son válidas durante la llamada.
+    // SAFETY: the units are valid during the call.
     unsafe { SysAllocStringLen(units.as_ptr(), units.len() as u32) }
 }
 
-/// Llama a la función de un número, con los argumentos del tipo que tengan.
+/// Calls the function with a given number, with the arguments of whatever type they have.
 macro_rules! call {
     ($object:expr, $index:expr $(, $argument:expr => $kind:ty)*) => {{
-        // SAFETY: el número es el de una función de su interfaz con esos argumentos.
+        // SAFETY: the number is that of a function of its interface with those arguments.
         unsafe {
-            // Uno que no tenga nombre vive así hasta después de la llamada.
+            // One that has no name lives this way until after the call.
             let owner = &$object;
             let object = owner.0;
             let table = *(object as *const *const usize);
@@ -114,7 +114,7 @@ macro_rules! call {
 
 pub mod second;
 
-/// Una referencia a un objeto.
+/// A reference to an object.
 struct Com(u64);
 
 impl Drop for Com {
@@ -125,7 +125,7 @@ impl Drop for Com {
     }
 }
 
-/// Un resultado, corto si ha ido bien.
+/// A result, short if it went well.
 fn code(result: i32) -> String {
     match result {
         0 => String::new(),
@@ -176,14 +176,14 @@ impl Com {
         if text.is_null() {
             return (result, None);
         }
-        // SAFETY: es un texto que ya es de aquí.
+        // SAFETY: it is a text that already belongs here.
         (result, Some(unsafe { take_text(text) }))
     }
 
     fn put_text(&self, index: usize, text: &str) -> i32 {
         let text = bstr(text);
         let result = call!(self, index, text => *mut u16);
-        // SAFETY: el texto es de aquí.
+        // SAFETY: the text belongs here.
         unsafe { SysFreeString(text) };
         result
     }
@@ -220,7 +220,7 @@ impl Com {
         println!("  {name}: {from}..{to} {:?}", self.text());
     }
 
-    /// Funciones que se mueven: `(unidad, cuenta, cuánto)`.
+    /// Functions that move: `(unit, count, how much)`.
     fn go(&self, index: usize, unit: i32, count: i32) -> (i32, i32) {
         let mut moved = -77;
         let result = call!(self, index, unit => i32, count => i32, &mut moved => *mut i32);
@@ -236,7 +236,7 @@ impl Com {
     }
 }
 
-/// El documento de una ventana.
+/// The document of a window.
 struct Document {
     object: Com,
     rich: Rich,
@@ -304,7 +304,7 @@ pub fn compare() {
     ]);
 }
 
-/// Lo que añade la segunda versión.
+/// What the second version adds.
 pub fn compare_second() {
     run(&[
         ("documento", second::document),
@@ -330,7 +330,7 @@ fn run(parts: &[(&str, fn())]) {
     }
 }
 
-/// El portapapeles. No se compara con Windows para no tocar el del usuario.
+/// The clipboard. It is not compared with Windows so as not to touch the user's.
 pub fn clipboard() {
     let one = Document::new("uno dos\rtres");
     let null = || null::<Value>();
@@ -350,7 +350,7 @@ pub fn clipboard() {
     );
     let cut = call!(one.range(0, 4), 48, null() => *const Value);
     println!("modelo: cortar {cut:#x} {:?}", one.rich.raw());
-    // Solo texto.
+    // Text only.
     let pasted = call!(one.range(0, 3), 50, null() => *const Value, 13 => i32);
     println!("modelo: pegar texto {pasted:#x} {:?}", one.rich.raw());
     let empty = call!(one.range(2, 2), 49, null() => *const Value);
@@ -401,7 +401,7 @@ fn document() {
     let result = call!(stories, 8, 1 => i32, &mut new => *mut u64);
     println!("  historia 1: {result:#x} {}", Com(new).0 != 0);
 
-    // Guardar, vaciar y abrir.
+    // Save, empty and open.
     let folder = std::env::temp_dir();
     for (name, flags, page) in [
         ("modelo.rtf", 0x21, 0),
@@ -569,7 +569,7 @@ fn changes() {
             code(result)
         ));
         println!("    deshacer {:?}", one.undo(1));
-        // En Windows, el trozo del final no vuelve a coger el último salto.
+        // On Windows, the range at the end does not take the last line break again.
         if from < 11 {
             show("deshecho");
         }
@@ -595,7 +595,7 @@ fn changes() {
     one.rich.set("nuevo");
     show("otro texto");
 
-    // Con formato.
+    // With format.
     one.rich.set("uno dos tres cuatro");
     one.range(4, 7).font().put(21, -1);
     let source = one.range(2, 9).object(12);
@@ -644,7 +644,7 @@ fn units() {
         for (index, name) in [(35, "mover"), (36, "principio"), (37, "final")] {
             for count in [1, -1, 2, -3] {
                 if unit == 11 && count == 2 {
-                    // Windows junta algunos trozos al final, sin más explicación.
+                    // Windows joins some ranges at the end, without further explanation.
                     continue;
                 }
                 let mut line = String::new();
@@ -804,7 +804,7 @@ fn search() {
             let text = bstr(text);
             let mut length = -77;
             let result = call!(range, index, text => *mut u16, count => i32, flags => i32, &mut length => *mut i32);
-            // SAFETY: el texto es de aquí.
+            // SAFETY: the text belongs here.
             unsafe { SysFreeString(text) };
             println!(
                 "  {index} {from}..{to} {count} {flags}: {length}{} {:?}",
@@ -847,7 +847,7 @@ fn deletions() {
         );
         println!("    deshacer {:?} {:?}", one.undo(1), one.rich.raw());
     }
-    // Protegido y de solo lectura.
+    // Protected and read-only.
     one.rich.set("uno dos tres");
     one.range(4, 7).font().put(43, -1);
     let range = one.range(4, 7);
@@ -871,7 +871,7 @@ fn deletions() {
     println!("    {:?} {:?}", range.font().get(9), range.para().get(9));
     one.rich.send(0xCF, 0, 0);
 
-    // Con tope.
+    // With a limit.
     one.rich.send(em::SET_LONG_LIMIT, 0, 10);
     println!(
         "  tope: {:#x} {:?}",
@@ -899,7 +899,7 @@ fn cases() {
         let empty = one.range(6, 6);
         println!("    vacío: {:#x} {:?}", empty.put(53, kind), one.rich.raw());
     }
-    // Dónde empiezan las frases.
+    // Where sentences start.
     for text in [
         "uno. dos? tres! cuatro. cinco",
         "uno ñu? sí. ña! éa. dos",
@@ -947,7 +947,7 @@ const FONT_REAL: [(usize, &str); 4] = [
 fn show_font(font: &Com, with_all: bool) {
     let mut line = String::new();
     for (index, name) in FONT {
-        // El idioma depende de la máquina.
+        // The language depends on the machine.
         if index == 34 {
             continue;
         }
@@ -972,7 +972,7 @@ fn fonts() {
     let range = one.range(4, 7);
     println!("  se puede: {:?}", font.get(9));
     for (index, name) in FONT {
-        // Los pesos raros y el idioma cero dependen de otras cosas.
+        // Odd weights and language zero depend on other things.
         println!(" {name}");
         for value in [
             -1, 0, 1, 2, 5, 300, TOGGLE, TOGGLE, UNDEFINED, DEFAULT, AUTO_COLOR, -7,
@@ -1025,7 +1025,7 @@ fn fonts() {
         );
     }
 
-    // Lo que no es igual en todo el trozo.
+    // What is not the same across the whole range.
     let one = Document::new("uno dos tres\rcuatro");
     let (first, second) = (one.range(0, 3).font(), one.range(4, 7).font());
     for (index, _) in FONT {
@@ -1040,7 +1040,7 @@ fn fonts() {
     println!("  uno");
     show_font(&first, false);
 
-    // Copias, que no son de ningún sitio.
+    // Copies, which do not belong anywhere.
     let copy = second.object(7);
     let equal = |one: &Com, other: &Com| {
         let mut value = -77;
@@ -1085,7 +1085,7 @@ fn fonts() {
         println!("  en la copia{}", code(copy.put(11, value)));
         show_font(&copy, false);
     }
-    // Una copia sin nada solo cambia lo que se le pone.
+    // A copy with nothing in it only changes what is set in it.
     let one = Document::new("uno dos tres");
     one.range(0, 3).font().put(31, -1);
     let blank = one.range(4, 7).font().object(7);
@@ -1095,7 +1095,7 @@ fn fonts() {
     println!("  aplicar: {:#x}", one.range(0, 12).put_object(19, &blank));
     show_font(&one.range(0, 3).font(), false);
     show_font(&one.range(4, 7).font(), false);
-    // Sin elegir nada.
+    // With nothing selected.
     let caret = one.range(3, 3);
     println!(
         "  en un sitio: {:#x} {:?}",
@@ -1108,7 +1108,7 @@ fn fonts() {
         one.range(3, 5).font().get(30),
         one.rich.raw()
     );
-    // Un formato sigue a su trozo.
+    // A format follows its range.
     let range = one.range(0, 3);
     let font = range.font();
     let before = font.get(30);
@@ -1384,13 +1384,13 @@ fn selections() {
     println!("  poner: {:#x}", chosen.put_text(8, "XY"));
     state("puesto");
     println!("  {:?}", one.undo(1));
-    // La copia no es la selección.
+    // The copy is not the selection.
     let copy = chosen.object(11);
     copy.set(0, 2);
     state("la copia no la mueve");
     println!("  copia con selección: {:x?}", copy.query(interface(1)).0);
     println!("  de vuelta: {:x?}", chosen.query(interface(2)).0);
-    // El formato de lo que se va a escribir.
+    // The format of what is going to be typed.
     chosen.set(5, 5);
     println!(
         "  negrita: {:#x} {:?}",
@@ -1407,7 +1407,7 @@ fn selections() {
     chosen.font().put(21, -1);
     chosen.set(4, 4);
     println!("  se olvida: {:?}", one.range(3, 3).font().get(20));
-    // Dónde se ven las cosas.
+    // Where things are seen.
     one.rich.select(0, 0);
     let range = one.range(4, 4);
     let mut points = Vec::new();
@@ -1545,7 +1545,7 @@ fn names() {
         let shown = match result.kind as u16 {
             8 => {
                 let text = result.data as *mut u16;
-                // SAFETY: es un texto que ya es de aquí.
+                // SAFETY: it is a text that already belongs here.
                 unsafe {
                     let units = std::slice::from_raw_parts(text, SysStringLen(text) as usize);
                     String::from_utf16_lossy(units)

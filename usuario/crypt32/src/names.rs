@@ -1,4 +1,4 @@
-//! Los nombres de los certificados escritos como texto.
+//! Certificate names written as text.
 
 use crate::certificate::Certificate;
 use crate::der::{self, Item, Reader};
@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::slice;
 
-/// Un dato de un nombre: `CN=Pepe`.
+/// One piece of data of a name: `CN=Pepe`.
 struct Part<'a> {
     id: String,
     value: Item<'a>,
@@ -18,7 +18,7 @@ struct Part<'a> {
 const COMMON_NAME: &str = "2.5.4.3";
 const EMAIL: &str = "1.2.840.113549.1.9.1";
 
-/// Cada grupo suele tener un solo dato. Lo que no se entiende se deja fuera.
+/// Each group usually has a single piece of data. What is not understood is left out.
 fn parse(name: &[u8]) -> Vec<Vec<Part<'_>>> {
     let mut groups = Vec::new();
     let Some(name) = Reader(name).expect(der::SEQUENCE) else {
@@ -61,7 +61,7 @@ pub fn value(item: Item) -> String {
             characters.collect()
         }
         tag if LATIN.contains(&tag) => content.iter().map(|&byte| byte as char).collect(),
-        // Lo que no es un texto, en hexadecimal.
+        // What is not text, in hexadecimal.
         _ => {
             let digits = content.iter().map(|byte| format!("{byte:02X}"));
             core::iter::once("#".into()).chain(digits).collect()
@@ -69,7 +69,7 @@ pub fn value(item: Item) -> String {
     }
 }
 
-/// Las letras con las que se escribe un dato.
+/// The letters a piece of data is written with.
 fn letters(id: &str) -> Option<&'static str> {
     Some(match id {
         COMMON_NAME => "CN",
@@ -96,7 +96,7 @@ fn letters(id: &str) -> Option<&'static str> {
 
 fn quoted(text: String) -> String {
     let special = |c: char| ",+=\"\n\r<>#;".contains(c);
-    // Lo que va en hexadecimal ya empieza así.
+    // What goes in hexadecimal already starts like this.
     let is_edge = |c: Option<char>| c.is_none_or(char::is_whitespace);
     match is_edge(text.chars().next()) || is_edge(text.chars().last()) || text.contains(special) {
         true => format!("\"{}\"", text.replace('"', "\"\"")),
@@ -104,7 +104,7 @@ fn quoted(text: String) -> String {
     }
 }
 
-/// `kind` dice cómo se escribe, con las opciones de los separadores.
+/// `kind` says how it is written, with the separator options.
 fn write(name: &[u8], kind: u32) -> String {
     const SIMPLE: u32 = 1;
     const NUMBERS: u32 = 2;
@@ -146,8 +146,8 @@ fn write(name: &[u8], kind: u32) -> String {
     groups.join(separator)
 }
 
-/// Copia lo que quepa con su nulo y dice cuánto es, también con el nulo. Sin sitio, lo
-/// que haría falta.
+/// Copies what fits with its null and says how much it is, also with the null. Without room, what
+/// would be needed.
 unsafe fn give(text: &str, target: *mut u16, size: u32) -> u32 {
     let mut units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     if target.is_null() || size == 0 {
@@ -170,7 +170,7 @@ pub unsafe extern "system" fn CertNameToStrW(
     target: *mut u16,
     size: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = name.read_unaligned();
         let name = match name.data.is_null() {
@@ -181,15 +181,14 @@ pub unsafe extern "system" fn CertNameToStrW(
     }
 }
 
-/// El nombre entero, para buscar un trozo de él.
+/// The whole name, for finding a piece of it.
 pub fn searchable(name: &[u8]) -> String {
     const X500: u32 = 3;
     const NO_QUOTES: u32 = 0x1000_0000;
     write(name, X500 | NO_QUOTES).to_lowercase()
 }
 
-/// Los nombres alternativos de una clase: 1 es un correo; 2, un servidor, y 6, una
-/// dirección.
+/// The alternative names of a kind: 1 is an email; 2, a server, and 6, an address.
 fn alternative(names: Option<&[u8]>, kind: u8) -> Option<String> {
     const CONTEXT: u8 = 0x80;
     let mut list = Reader(Reader(names?).expect(der::SEQUENCE)?.content);
@@ -203,7 +202,7 @@ fn find(name: &[u8], id: &str) -> Option<String> {
     Some(value(found.value))
 }
 
-/// Un nombre de un certificado: el que mejor lo describe, uno de sus datos o el entero.
+/// A name of a certificate: the one that best describes it, one of its pieces of data or the whole.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetNameStringW(
     certificate: *const Certificate,
@@ -221,7 +220,7 @@ pub unsafe extern "system" fn CertGetNameStringW(
     const FRIENDLY: u32 = 5;
     const SERVER: u32 = 6;
     const URL: u32 = 7;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(certificate) = certificate.as_ref() else {
             return give("", target, size);
@@ -263,7 +262,7 @@ pub unsafe extern "system" fn CertGetNameStringW(
     }
 }
 
-// --- Con otras letras ---
+// --- With other characters ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertNameToStrA(
@@ -273,11 +272,11 @@ pub unsafe extern "system" fn CertNameToStrA(
     target: *mut u8,
     size: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give_narrow(&write((*name).bytes(), kind), target, size) }
 }
 
-/// Las clases de texto (`CERT_RDN_*`) y cómo se marcan en un certificado.
+/// The kinds of text (`CERT_RDN_*`) and how they are tagged in a certificate.
 const KINDS: [(u32, u8); 12] = [
     (2, der::OCTET_STRING),
     (3, 0x12),
@@ -304,7 +303,7 @@ pub fn text_tag(kind: u32) -> u8 {
     known.map_or(der::UTF8_STRING, |&(_, tag)| tag)
 }
 
-/// Un texto con esa clase o, si es cero, con la más sencilla en la que quepa.
+/// A text with that kind or, if it is zero, with the simplest one it fits in.
 pub fn write_value(text: &str, kind: u32) -> Vec<u8> {
     let plain = |c: char| c.is_ascii_alphanumeric() || " '()+,-./:=?".contains(c);
     let tag = match kind & 0xFF {
@@ -337,7 +336,7 @@ pub unsafe extern "system" fn CertRDNValueToStrW(
     target: *mut u16,
     size: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give(&plain_value(kind, &*value), target, size) }
 }
 
@@ -348,11 +347,11 @@ pub unsafe extern "system" fn CertRDNValueToStrA(
     target: *mut u8,
     size: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { give_narrow(&plain_value(kind, &*value), target, size) }
 }
 
-/// Un nombre escrito, `CN=Pepe, O="Una, y otra"`, como va en un certificado.
+/// A written name, `CN=Pepe, O="Una, y otra"`, as it goes in a certificate.
 fn parse_text(text: &str, kind: u32) -> Option<Vec<u8>> {
     const SEMICOLONS: u32 = 0x4000_0000;
     const COMMAS: u32 = 0x0400_0000;
@@ -378,7 +377,7 @@ fn parse_text(text: &str, kind: u32) -> Option<Vec<u8>> {
                 loop {
                     let (part, next) = left.split_once('"')?;
                     value.push_str(part);
-                    // Dos comillas seguidas son una.
+                    // Two quotes in a row are one.
                     match next.strip_prefix('"') {
                         Some(next) => {
                             value.push('"');
@@ -424,7 +423,7 @@ fn parse_text(text: &str, kind: u32) -> Option<Vec<u8>> {
     ))
 }
 
-/// El identificador de unas letras: `CN`, o ya escrito con números.
+/// The identifier of some letters: `CN`, or already written with numbers.
 fn identifier(name: &str) -> Option<String> {
     const OTHERS: [(&str, &str); 6] = [
         ("Email", EMAIL),
@@ -477,7 +476,7 @@ const KNOWN: [&str; 18] = [
 
 unsafe fn give_name(text: &str, kind: u32, target: *mut u8, size: *mut u32) -> crate::Bool {
     crate::finish(match parse_text(text, kind) {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         Some(name) => unsafe { crate::layout::give(&name, target, size) },
         None => Err(crate::error::INVALID_NAME),
     })
@@ -493,7 +492,7 @@ pub unsafe extern "system" fn CertStrToNameW(
     size: *mut u32,
     wrong: *mut *const u16,
 ) -> crate::Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let length = (0..).take_while(|&at| *text.add(at) != 0).count();
         let plain = String::from_utf16_lossy(slice::from_raw_parts(text, length));
@@ -515,7 +514,7 @@ pub unsafe extern "system" fn CertStrToNameA(
     size: *mut u32,
     wrong: *mut *const u8,
 ) -> crate::Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let plain = String::from_utf8_lossy(ansi(text)).into_owned();
         let done = give_name(&plain, kind, target, size);
@@ -526,7 +525,7 @@ pub unsafe extern "system" fn CertStrToNameA(
     }
 }
 
-/// Lo mismo, en UTF-8.
+/// The same, in UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetNameStringA(
     certificate: *const Certificate,

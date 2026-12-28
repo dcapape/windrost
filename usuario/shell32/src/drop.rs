@@ -1,5 +1,4 @@
-//! Archivos que se sueltan en una carpeta (`IDropTarget`) y quien los arrastra
-//! (`IDropSource`).
+//! Files dropped on a folder (`IDropTarget`) and whoever drags them (`IDropSource`).
 
 use crate::class::{give, keep};
 use crate::data::files_in;
@@ -24,11 +23,11 @@ const RIGHT_BUTTON: u32 = 2;
 const SHIFT: u32 = 4;
 const CONTROL: u32 = 8;
 
-/// Lo que pasaría al soltar unos archivos en una carpeta: dentro de una unidad se mueven y a
-/// otra se copian, si no se pide otra cosa con las teclas.
+/// What would happen when dropping some files on a folder: within a drive they are moved and to
+/// another they are copied, unless the keys ask for something else.
 pub fn effect_of(files: &[Vec<u16>], folder: &[u16], keys: u32, allowed: u32) -> u32 {
     let is_inside = |file: &Vec<u16>| {
-        // Una carpeta no cabe en ella misma.
+        // A folder does not fit inside itself.
         folder
             .get(..file.len())
             .is_some_and(|start| same(start, file))
@@ -55,8 +54,8 @@ pub fn effect_of(files: &[Vec<u16>], folder: &[u16], keys: u32, allowed: u32) ->
     }
 }
 
-/// Copia o mueve los archivos a la carpeta. En la misma en la que están, las copias llevan
-/// otro nombre y moverlos no hace nada. Devuelve si se ha hecho todo.
+/// Copies or moves the files to the folder. In the same one they are in, the copies get another
+/// name and moving them does nothing. Returns whether everything was done.
 pub fn bring(window: u64, files: &[Vec<u16>], folder: &[u16], moves: bool) -> bool {
     const RENAME: u16 = 8;
     let folder = folder.strip_suffix(&[BACKSLASH]).unwrap_or(folder);
@@ -100,7 +99,7 @@ static TARGET_TABLE: Table<7> = Table([
     dropped as *const (),
 ]);
 
-/// Un sitio en el que soltar archivos: una carpeta del disco.
+/// A place to drop files on: a folder on disk.
 pub fn target(folder: Vec<u16>, owner: u64) -> u64 {
     let files = RefCell::new(Vec::new());
     This::create(
@@ -159,8 +158,8 @@ unsafe extern "system" fn dropped(
     S_OK
 }
 
-/// Hace lo que se ha elegido y dice a quien arrastraba qué le toca: si se han movido, nada,
-/// porque ya no están donde estaban.
+/// Does what was chosen and tells whoever was dragging what is left for them to do: if they were
+/// moved, nothing, because they are no longer where they were.
 pub fn finish(window: u64, files: &[Vec<u16>], folder: &[u16], wanted: u32) -> u32 {
     match wanted {
         effect::NONE => effect::NONE,
@@ -184,7 +183,7 @@ static SOURCE_TABLE: Table<5> = Table([
 /// Dura siempre.
 static DEFAULT: &Table<5> = &SOURCE_TABLE;
 
-/// El que vale para quien no pone uno suyo: se suelta al soltar el botón.
+/// The one used for whoever does not set their own: it drops when the button is released.
 pub fn source() -> u64 {
     &raw const DEFAULT as u64
 }

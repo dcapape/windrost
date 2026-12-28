@@ -1,4 +1,4 @@
-//! Los resúmenes, con clave y sin ella.
+//! Hashes, with and without a key.
 
 use super::{INVALID_PARAMETER, Result};
 use alloc::boxed::Box;
@@ -14,7 +14,7 @@ pub enum Kind {
     Sha512,
 }
 
-/// Hace lo mismo con el tipo de cada resumen.
+/// Does the same with the type of each hash.
 macro_rules! with_hash {
     ($kind:expr, $hash:ident => $action:expr) => {
         match $kind {
@@ -81,11 +81,11 @@ impl Kind {
     }
 }
 
-/// Lo que hay detrás de un `BCRYPT_HASH_HANDLE`.
+/// What is behind a `BCRYPT_HASH_HANDLE`.
 #[derive(Clone)]
 pub struct Hash {
     pub kind: Kind,
-    /// La clave, ya con el tamaño de un bloque, si la lleva.
+    /// The key, already the size of a block, if it has one.
     secret: Option<Vec<u8>>,
     state: Box<dyn DynDigest>,
     is_reusable: bool,
@@ -115,7 +115,7 @@ impl Hash {
         hash
     }
 
-    /// La clave va delante de los datos, cambiada, y otra vez delante del resultado.
+    /// The key goes before the data, altered, and again before the result.
     fn begin(&mut self) {
         const INNER: u8 = 0x36;
         if let Some(secret) = &self.secret {
@@ -150,7 +150,7 @@ impl Hash {
     }
 }
 
-/// Un resumen con clave de una vez.
+/// A keyed hash in one go.
 pub fn keyed(kind: Kind, secret: &[u8], parts: &[&[u8]]) -> Vec<u8> {
     let mut hash = Hash::new(kind, Some(secret), false);
     for part in parts {

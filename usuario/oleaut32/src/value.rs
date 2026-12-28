@@ -1,5 +1,5 @@
-//! Los valores por dentro y cómo se pasa de uno a otro: números, dinero, fechas y textos.
-//! Se escriben y se leen como en Estados Unidos, que es el único idioma de mi-os.
+//! The values inside and how to go from one to another: numbers, currency, dates and texts. They
+//! are written and read as in the United States, which is the only language of mi-os.
 
 use crate::dates;
 use crate::{OVERFLOW, TYPE_MISMATCH};
@@ -13,7 +13,7 @@ pub enum Value<'a> {
     Integer(i128),
     Single(f32),
     Real(f64),
-    /// En diezmilésimas.
+    /// In ten-thousandths.
     Money(i64),
     Date(f64),
     Bool(bool),
@@ -21,10 +21,10 @@ pub enum Value<'a> {
     Decimal(Decimal),
 }
 
-/// Diezmilésimas en una unidad de `CY`.
+/// Ten-thousandths in a unit of `CY`.
 const MONEY: i128 = 10_000;
 
-/// Divide y redondea al más cercano; a medio camino, al par.
+/// Divides and rounds to the nearest; halfway, to the even one.
 pub fn divide(value: i128, by: i128) -> i128 {
     let (quotient, rest) = (value.div_euclid(by), value.rem_euclid(by));
     match (rest * 2).cmp(&by) {
@@ -34,9 +34,9 @@ pub fn divide(value: i128, by: i128) -> i128 {
     }
 }
 
-/// Al entero más cercano; a medio camino, al par.
+/// To the nearest integer; halfway, to the even one.
 fn round(value: f64) -> Result<i128> {
-    /// Muy por encima de cualquier tipo entero.
+    /// Far above any integer type.
     const LIMIT: f64 = 1e30;
     if !(-LIMIT..=LIMIT).contains(&value) {
         return Err(OVERFLOW);
@@ -50,7 +50,7 @@ fn round(value: f64) -> Result<i128> {
     })
 }
 
-/// Las cifras y el exponente de un número escrito con esas cifras significativas.
+/// The digits and the exponent of a number written with that many significant digits.
 fn digits(value: f64, count: usize) -> (String, i32) {
     let text = alloc::format!("{:.*e}", count - 1, value.abs());
     let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
@@ -59,7 +59,7 @@ fn digits(value: f64, count: usize) -> (String, i32) {
     (digits.into(), exponent.parse().unwrap_or(0))
 }
 
-/// Un número con decimales, con esas cifras como mucho.
+/// A number with decimals, with that many digits at most.
 fn real_text(value: f64, count: usize) -> String {
     if value == 0.0 {
         let text = if value.is_sign_negative() { "-0" } else { "0" };
@@ -75,7 +75,7 @@ fn real_text(value: f64, count: usize) -> String {
     }
     let (digits, exponent) = digits(value, count);
     let sign = if value < 0.0 { "-" } else { "" };
-    // Con exponente, si no caben todas sus cifras a un lado de la coma.
+    // With an exponent, if its digits do not all fit on one side of the point.
     let decimals = digits.len() as i32 - 1 - exponent;
     let body = if exponent >= count as i32 || decimals > count as i32 {
         let (first, rest) = digits.split_at(1);
@@ -88,7 +88,7 @@ fn real_text(value: f64, count: usize) -> String {
     alloc::format!("{sign}{body}")
 }
 
-/// Pone la coma detrás de tantas cifras, con los ceros que hagan falta.
+/// Puts the point after that many digits, with as many zeros as needed.
 fn place_point(digits: &str, whole: i32) -> String {
     if whole <= 0 {
         return alloc::format!("0.{}{digits}", "0".repeat(-whole as usize));
@@ -100,7 +100,7 @@ fn place_point(digits: &str, whole: i32) -> String {
     }
 }
 
-/// `DECIMAL`: un entero de 96 bits y cuántas de sus cifras son decimales.
+/// `DECIMAL`: a 96-bit integer and how many of its digits are decimals.
 #[derive(Clone, Copy)]
 pub struct Decimal {
     negative: bool,
@@ -112,7 +112,7 @@ impl Decimal {
     const LARGEST: u128 = (1 << 96) - 1;
     const LARGEST_SCALE: i32 = 28;
 
-    /// Dos bytes que no son suyos, la escala, el signo, los 32 bits altos y los 64 bajos.
+    /// Two bytes that are not its own, the scale, the sign, the high 32 bits and the low 64.
     pub unsafe fn read(source: *const u8) -> Self {
         unsafe {
             let high = source.add(4).cast::<u32>().read_unaligned() as u128;
@@ -160,12 +160,12 @@ impl Decimal {
             .ok_or(OVERFLOW)
     }
 
-    /// De unas cifras con la coma detrás de tantas.
+    /// From some digits with the point after that many.
     fn from_digits(negative: bool, digits: &str, whole: i32) -> Result<Self> {
         let digits = digits.trim_start_matches('0');
         let mut scale = digits.len() as i32 - whole;
         let mut value = 0u128;
-        // Con las de un `u128` sobra: las demás solo podrían redondear.
+        // Those of a `u128` are more than enough: the rest could only affect rounding.
         let kept = digits.len().min(37);
         for digit in digits[..kept].bytes() {
             value = value * 10 + (digit - b'0') as u128;
@@ -175,7 +175,7 @@ impl Decimal {
             value = value.checked_mul(10).ok_or(OVERFLOW)?;
             scale += 1;
         }
-        // Las que sobran se quitan de una vez, para redondear una sola.
+        // The extra ones are removed all at once, to round only once.
         let mut extra = (scale - Self::LARGEST_SCALE).max(0);
         loop {
             let shorter = match extra {
@@ -199,7 +199,7 @@ impl Decimal {
 
     // --- Cuentas ---
 
-    /// Las cifras de los dos con los mismos decimales, y cuántos son.
+    /// The digits of both with the same decimals, and how many those are.
     fn aligned(self, other: Self) -> (String, String, i32) {
         let scale = self.scale.max(other.scale);
         let digits = |one: Self| {
@@ -235,7 +235,7 @@ impl Decimal {
     pub fn add(self, other: Self) -> Result<Self> {
         let (first, second, scale) = self.aligned(other);
         let is_sum = self.negative == other.negative;
-        // Al restar, el más grande va delante y da el signo.
+        // When subtracting, the larger one goes first and gives the sign.
         let (first, second, negative) = match is_sum || first >= second {
             true => (first, second, self.negative),
             false => (second, first, other.negative),
@@ -275,10 +275,10 @@ impl Decimal {
         Self::finish(self.negative != other.negative, digits, scale)
     }
 
-    /// Con todas las cifras que quepan, sin los ceros que sobren al final.
+    /// With all the digits that fit, without the extra zeros at the end.
     pub fn divide(self, other: Self) -> Result<Self> {
         const DIVISION_BY_ZERO: i32 = 0x8002_0012_u32 as i32;
-        /// Una más de las que caben, para redondear.
+        /// One more than fit, for rounding.
         const SIGNIFICANT: usize = 31;
         if other.value == 0 {
             return Err(DIVISION_BY_ZERO);
@@ -316,7 +316,7 @@ impl Decimal {
         }
     }
 
-    /// Sin decimales: hacia el cero, o siempre hacia abajo.
+    /// Without decimals: towards zero, or always downwards.
     pub fn whole(self, always_down: bool) -> Result<Self> {
         let value = self.signed();
         Self::from_integer(match always_down {
@@ -357,10 +357,10 @@ impl Decimal {
     }
 }
 
-/// Un número escrito.
+/// A written number.
 struct Written {
     negative: bool,
-    /// Sin la coma, que va detrás de `whole` cifras.
+    /// Without the point, which goes after `whole` digits.
     digits: String,
     whole: i32,
 }
@@ -374,12 +374,12 @@ impl Written {
     fn read(text: &str) -> Option<Self> {
         let mut text = text.trim();
         let mut negative = false;
-        // En hexadecimal o en octal, como en Visual Basic.
+        // In hexadecimal or octal, as in Visual Basic.
         for (mark, radix) in [("&H", 16), ("&h", 16), ("&O", 8), ("&o", 8)] {
             if let Some(number) = text.strip_prefix(mark) {
                 let is_number = !number.is_empty() && number.chars().all(|c| c.is_digit(radix));
                 let number = is_number.then(|| u64::from_str_radix(number, radix).ok())??;
-                // Sin signo se lee como el entero más corto en el que cabe.
+                // Without a sign it is read as the shortest integer it fits in.
                 let number = match number {
                     0x8000..=0xFFFF => number as u16 as i16 as i64,
                     0x8000_0000..=0xFFFF_FFFF => number as u32 as i32 as i64,
@@ -393,7 +393,7 @@ impl Written {
                 });
             }
         }
-        // El signo puede ir delante o detrás, o ser unos paréntesis.
+        // The sign can go before or after, or be parentheses.
         if let Some(inside) = text.strip_prefix('(') {
             (negative, text) = (true, inside.strip_suffix(')')?.trim());
         } else if let Some(rest) = text.strip_prefix(['-', '+']) {
@@ -410,7 +410,7 @@ impl Written {
             None => (text, 0),
         };
         let (whole, rest) = number.split_once('.').unwrap_or((number, ""));
-        // Las comas de los miles se aceptan en cualquier sitio detrás de una cifra.
+        // Thousands separators are accepted anywhere after a digit.
         if whole.starts_with(',') {
             return None;
         }
@@ -446,13 +446,13 @@ impl Written {
     }
 }
 
-/// El signo de un número escrito, sus cifras y cuántas van antes de la coma.
+/// The sign of a written number, its digits and how many go before the point.
 pub fn split(text: &[u16]) -> Result<(bool, String, i32)> {
     let written = Written::parse(text)?;
     Ok((written.negative, written.digits, written.whole))
 }
 
-/// Un tipo entero, y lo que es en él «verdadero»: todos los bits a uno.
+/// An integer type, and what "true" is in it: all bits set to one.
 pub trait Integer: TryFrom<i128> {
     const TRUE: Self;
 }
@@ -468,7 +468,7 @@ macro_rules! integers {
 integers! { i8 u8 i16 u16 i32 u32 i64 u64 }
 
 impl Value<'_> {
-    /// Cuál va antes. Los que no son enteros ni dinero se comparan como reales.
+    /// Which goes first. Those that are neither integers nor currency are compared as reals.
     pub fn compare(&self, other: &Self) -> Result<core::cmp::Ordering> {
         let is_real = |one: &Self| matches!(one, Self::Single(_) | Self::Real(_) | Self::Date(_));
         if is_real(self) || is_real(other) {
@@ -551,7 +551,7 @@ impl Value<'_> {
     }
 
     pub fn decimal(&self) -> Result<Decimal> {
-        /// Las cifras de las que se puede fiar uno en cada tipo.
+        /// The digits that can be trusted in each type.
         const SINGLE: usize = 7;
         const REAL: usize = 15;
         let from_real = |value: f64, count| {
@@ -572,7 +572,7 @@ impl Value<'_> {
             Self::Single(value) => from_real(*value as f64, SINGLE),
             Self::Real(value) | Self::Date(value) => from_real(*value, REAL),
             Self::Money(value) => {
-                // Sin los ceros que sobren.
+                // Without the extra zeros.
                 let (mut value, mut scale) = (*value as i128, 4);
                 while scale > 0 && value != 0 && value % 10 == 0 {
                     (value, scale) = (value / 10, scale - 1);
@@ -602,7 +602,7 @@ impl Value<'_> {
     }
 }
 
-/// Un decimal, en diezmilésimas.
+/// A decimal, in ten-thousandths.
 fn scaled(value: Decimal) -> Result<i128> {
     let (whole, rest) = (
         value.signed() / value.power(),
@@ -612,7 +612,7 @@ fn scaled(value: Decimal) -> Result<i128> {
     Ok(whole + divide(rest * MONEY, value.power()))
 }
 
-/// «True» y «False», también como los escribe Visual Basic en un archivo.
+/// "True" and "False", also as Visual Basic writes them in a file.
 fn boolean(text: &[u16]) -> Option<bool> {
     let text = String::from_utf16_lossy(text);
     let is = |names: [&str; 2]| names.iter().any(|name| name.eq_ignore_ascii_case(&text));

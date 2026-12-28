@@ -1,4 +1,4 @@
-//! Buscar en el registro a partir de donde se está.
+//! Searching the registry from the current position.
 
 use crate::dialogs::Query;
 use crate::list::{self, Row};
@@ -13,14 +13,14 @@ pub enum Found {
 
 pub struct Search {
     query: Query,
-    /// Las que faltan por mirar; la siguiente es la última.
+    /// The ones left to look at; the next one is the last.
     pending: Vec<Path>,
-    /// Los nombres de los usuarios que ya se han buscado.
+    /// The names of the users that have already been looked up.
     accounts: HashMap<String, String>,
 }
 
 impl Search {
-    /// Sigue a partir de una clave, que ya se ha mirado.
+    /// Continues from a key, which has already been looked at.
     pub fn new(query: &Query, from: Option<&Path>) -> Self {
         let mut roots: Vec<Path> = ROOTS[..4]
             .iter()
@@ -29,8 +29,7 @@ impl Search {
             .collect();
         let mut pending = Vec::new();
         if let Some(from) = from {
-            // Lo que va detrás de cada una de las que la contienen, empezando por la más
-            // cercana.
+            // What goes after each of those that contain it, starting with the closest.
             let mut levels = Vec::new();
             let mut current = from.clone();
             while let Some((parent, name)) = current.split() {
@@ -96,7 +95,7 @@ impl Search {
                 || self.is_by(&row.authors))
     }
 
-    /// Los valores de una clave, desde detrás del que se diga.
+    /// The values of a key, from after the given one.
     pub fn values(&mut self, path: &Path, after: Option<&str>) -> Option<Found> {
         if !(self.query.values || self.query.data || self.query.authors) {
             return None;
@@ -115,7 +114,7 @@ impl Search {
         Some(Found::Value(path.clone(), row.value.name))
     }
 
-    /// Mira la clave siguiente. Devuelve lo que haya, o `Some(None)` si ya no quedan.
+    /// Looks at the next key. Returns whatever there is, or `Some(None)` if none are left.
     pub fn step(&mut self) -> Option<Option<Found>> {
         let Some(path) = self.pending.pop() else {
             return Some(None);
@@ -131,7 +130,7 @@ impl Search {
     }
 }
 
-/// Las de dentro, con la primera al final.
+/// The ones inside, with the first at the end.
 fn inside(path: &Path) -> Vec<Path> {
     let names = children(path);
     names.iter().rev().map(|name| path.child(name)).collect()

@@ -1,5 +1,5 @@
-//! La lista de los efectos: cómo se llama cada uno, qué se puede cambiar y con qué valores
-//! empieza.
+//! The list of effects: what each one is called, what can be changed and what values it starts
+//! with.
 
 use super::{Description, Property, Start, Work, blur, color, join, light, place, source};
 use crate::effect::kind;

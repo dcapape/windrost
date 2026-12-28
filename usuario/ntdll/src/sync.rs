@@ -1,5 +1,5 @@
-//! Sincronización dentro de un proceso. Todo se apoya en esperar a que cambie una
-//! dirección de memoria: sin competencia no se llama al núcleo.
+//! Synchronization within a process. Everything rests on waiting for a memory address to change:
+//! without contention the kernel is not called.
 
 use crate::syscalls::{NtWaitOnAddress, NtWakeByAddress};
 use crate::teb;
@@ -8,17 +8,17 @@ use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::*};
 
-/// El proceso está terminando y ya solo queda este hilo: los demás pueden haberse
-/// ido con un cerrojo tomado, así que no se espera por ninguno.
+/// The process is terminating and only this thread is left: the others may have gone with a lock
+/// taken, so none is waited for.
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 pub fn shut_down() {
     SHUTTING_DOWN.store(true, Relaxed);
 }
 
-/// Se bloquea mientras `value` valga `undesired`. Puede volver antes de tiempo.
+/// Blocks while `value` is `undesired`. It can return early.
 fn wait(value: &AtomicU32, undesired: u32, timeout: *const i64) -> Status {
-    // SAFETY: las dos direcciones son válidas durante la llamada.
+    // SAFETY: both addresses are valid during the call.
     unsafe {
         NtWaitOnAddress(
             value.as_ptr().cast(),
@@ -30,11 +30,11 @@ fn wait(value: &AtomicU32, undesired: u32, timeout: *const i64) -> Status {
 }
 
 fn wake(value: &AtomicU32, all: bool) {
-    // SAFETY: el núcleo solo usa la dirección como clave.
+    // SAFETY: the kernel only uses the address as a key.
     unsafe { NtWakeByAddress(value.as_ptr().cast(), all as u64) };
 }
 
-/// Cerrojo de una palabra: libre, tomado o tomado con alguien esperando.
+/// One-word lock: free, taken or taken with someone waiting.
 struct RawLock(AtomicU32);
 
 impl RawLock {
@@ -61,14 +61,14 @@ impl RawLock {
     }
 }
 
-/// Cerrojo para los datos de `ntdll`.
+/// Lock for the data of `ntdll`.
 pub struct Lock<T> {
     raw: RawLock,
     value: UnsafeCell<T>,
 }
 
-// SAFETY: el cerrojo garantiza acceso exclusivo, y los punteros que se guardan
-// dentro son de todo el proceso.
+// SAFETY: the lock guarantees exclusive access, and the pointers stored inside belong to the whole
+// process.
 unsafe impl<T> Sync for Lock<T> {}
 
 impl<T> Lock<T> {
@@ -90,14 +90,14 @@ pub struct Guard<'a, T>(&'a Lock<T>);
 impl<T> Deref for Guard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &*self.0.value.get() }
     }
 }
 
 impl<T> DerefMut for Guard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &mut *self.0.value.get() }
     }
 }
@@ -108,7 +108,7 @@ impl<T> Drop for Guard<'_, T> {
     }
 }
 
-/// `CRITICAL_SECTION`: un cerrojo que su dueño puede tomar varias veces.
+/// `CRITICAL_SECTION`: a lock its owner can take several times.
 #[repr(C)]
 pub struct CriticalSection {
     debug: AtomicU64,
@@ -123,7 +123,7 @@ pub struct CriticalSection {
 const _: () = assert!(size_of::<CriticalSection>() == 40);
 
 fn thread_id() -> u64 {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { (*teb()).thread_id }
 }
 
@@ -211,8 +211,8 @@ pub unsafe extern "system" fn RtlDeleteCriticalSection(section: *mut CriticalSec
     Status::SUCCESS
 }
 
-// `SRWLOCK`: cuántos lectores hay, si hay un escritor y si alguien espera. Solo se
-// usa la mitad de sus ocho bytes.
+// `SRWLOCK`: how many readers there are, whether there is a writer and whether someone is waiting.
+// Only half of its eight bytes is used.
 const WRITER: u32 = 1 << 30;
 const WAITERS: u32 = 1 << 31;
 
@@ -260,7 +260,7 @@ fn release_exclusive(lock: &AtomicU32) {
 }
 
 fn release_shared(lock: &AtomicU32) {
-    // El último lector, si alguien espera, le deja el paso.
+    // The last reader, if someone is waiting, lets them through.
     if lock.fetch_sub(1, Release) == WAITERS | 1
         && lock.compare_exchange(WAITERS, 0, Relaxed, Relaxed).is_ok()
     {
@@ -303,7 +303,7 @@ pub unsafe extern "system" fn RtlReleaseSRWLockShared(lock: *const AtomicU32) {
     release_shared(unsafe { &*lock });
 }
 
-// `CONDITION_VARIABLE`: un contador de avisos.
+// `CONDITION_VARIABLE`: a counter of notifications.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlInitializeConditionVariable(variable: *mut u64) {
@@ -363,19 +363,19 @@ pub unsafe extern "system" fn RtlSleepConditionVariableSRW(
     status
 }
 
-// `INIT_ONCE`: cero, en marcha (1) o acabada (el dato con el bit 1 puesto).
+// `INIT_ONCE`: zero, in progress (1) or finished (the data with bit 1 set).
 const ONCE_PENDING: u64 = 1;
 const ONCE_DONE: u64 = 2;
 const ONCE_BITS: u64 = 3;
 
-/// Devuelve si hay que hacer la preparación (`true`) o ya está hecha.
+/// Returns whether the preparation has to be done (`true`) or is already done.
 fn once_begin(once: &AtomicU64) -> bool {
     loop {
         match once.compare_exchange(0, ONCE_PENDING, Acquire, Acquire) {
             Ok(_) => return true,
             Err(ONCE_PENDING) => {
                 let undesired = ONCE_PENDING;
-                // SAFETY: las dos direcciones son válidas.
+                // SAFETY: both addresses are valid.
                 unsafe {
                     NtWaitOnAddress(
                         once.as_ptr().cast(),
@@ -392,7 +392,7 @@ fn once_begin(once: &AtomicU64) -> bool {
 
 fn once_end(once: &AtomicU64, value: u64) {
     once.store(value, Release);
-    // SAFETY: el núcleo solo usa la dirección como clave.
+    // SAFETY: the kernel only uses the address as a key.
     unsafe { NtWakeByAddress(once.as_ptr().cast(), 1) };
 }
 
@@ -435,7 +435,7 @@ pub unsafe extern "system" fn RtlRunOnceBeginInitialize(
             if flags & CHECK_ONLY != 0 {
                 return Status::UNSUCCESSFUL;
             }
-            // En modo asíncrono pueden intentarlo varios; gana el primero en acabar.
+            // In asynchronous mode several can try; the first to finish wins.
             if flags & ASYNC != 0 || once_begin(&*once) {
                 return Status::PENDING;
             }

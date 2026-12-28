@@ -1,5 +1,5 @@
-//! Lo justo para trocear los certificados y lo que llevan dentro, y para escribir trozos
-//! nuevos. La comprobación no sale de aquí: `webpki` lee el certificado por su cuenta.
+//! Just enough to split up certificates and what they carry inside, and to write new pieces.
+//! Verification does not come from here: `webpki` reads the certificate on its own.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -20,20 +20,20 @@ pub const IA5_STRING: u8 = 0x16;
 pub const TWO_BYTE_STRING: u8 = 0x1E;
 pub const SEQUENCE: u8 = 0x30;
 pub const SET: u8 = 0x31;
-/// Un campo opcional que solo se distingue por su número.
+/// An optional field that is only told apart by its number.
 pub const CONTEXT: u8 = 0x80;
 pub const CONTEXT_WRAPPER: u8 = 0xA0;
-/// Los campos opcionales de un certificado: `[0]`, `[1]`…
+/// The optional fields of a certificate: `[0]`, `[1]`…
 pub const VERSION: u8 = 0xA0;
 pub const ISSUER_ID: u8 = 0x81;
 pub const SUBJECT_ID: u8 = 0x82;
 pub const EXTENSIONS: u8 = 0xA3;
 
-/// Lo que queda por leer.
+/// What is left to read.
 #[derive(Clone, Copy)]
 pub struct Reader<'a>(pub &'a [u8]);
 
-/// Un elemento entero y solo su contenido.
+/// A whole element and just its contents.
 #[derive(Clone, Copy)]
 pub struct Item<'a> {
     pub tag: u8,
@@ -52,7 +52,7 @@ impl<'a> Reader<'a> {
                 let length = bytes.iter().fold(0, |all, &byte| all << 8 | byte as usize);
                 (length, rest)
             }
-            // Sin longitud (0x80) no es DER.
+            // Without a length (0x80) it is not DER.
             _ => return None,
         };
         let (content, rest) = rest.split_at_checked(length)?;
@@ -69,7 +69,7 @@ impl<'a> Reader<'a> {
         self.next().filter(|item| item.tag == tag)
     }
 
-    /// Si lo que sigue no es de ese tipo, lo deja sin leer.
+    /// If what follows is not of that type, it is left unread.
     pub fn optional(&mut self, tag: u8) -> Option<Item<'a>> {
         match self.0.first() {
             Some(&next) if next == tag => self.next(),
@@ -78,7 +78,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// `2.5.29.17`, con un nulo al final.
+/// `2.5.29.17`, with a null at the end.
 pub fn oid_to_text(oid: &[u8]) -> Option<String> {
     let mut text = String::new();
     let mut value: u128 = 0;
@@ -88,7 +88,7 @@ pub fn oid_to_text(oid: &[u8]) -> Option<String> {
             continue;
         }
         if text.is_empty() {
-            // El primero lleva dentro los dos primeros números.
+            // The first one holds the first two numbers.
             let first = (value / 40).min(2);
             write!(text, "{first}.{}", value - first * 40).ok()?;
         } else {
@@ -119,7 +119,7 @@ pub fn oid_from_text(text: &str) -> Option<Vec<u8>> {
     Some(oid)
 }
 
-/// `UTCTime` o `GeneralizedTime`, en las unidades de Windows.
+/// `UTCTime` or `GeneralizedTime`, in Windows units.
 pub fn time(item: Item) -> Option<i64> {
     let digits = item.content.strip_suffix(b"Z")?;
     if !digits.iter().all(u8::is_ascii_digit) {
@@ -150,7 +150,7 @@ pub fn time(item: Item) -> Option<i64> {
     ((1..=12).contains(&date.month) && (1..=31).contains(&date.day)).then(|| date.to_units())
 }
 
-/// Un elemento, con los trozos seguidos de su contenido.
+/// An element, with the consecutive pieces of its contents.
 pub fn item(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     let size: usize = parts.iter().map(|part| part.len()).sum();
     let mut whole = [tag].to_vec();
@@ -167,24 +167,24 @@ pub fn item(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     whole
 }
 
-/// Un número sin signo, del byte más importante al menos importante.
+/// An unsigned number, from the most significant byte to the least significant.
 pub fn unsigned(number: &[u8]) -> Vec<u8> {
     let first = number.iter().position(|&byte| byte != 0);
     let number = &number[first.unwrap_or(number.len())..];
     match number.first() {
         Some(0..=0x7F) => item(INTEGER, &[number]),
-        // Con el primer bit puesto parecería negativo.
+        // With the first bit set it would look negative.
         _ => item(INTEGER, &[&[0], number]),
     }
 }
 
-/// Los elementos que hay dentro de otro, uno detrás de otro.
+/// The elements inside another one, one after another.
 pub fn elements<'a>(content: &'a [u8]) -> impl Iterator<Item = Item<'a>> {
     let mut reader = Reader(content);
     core::iter::from_fn(move || reader.next())
 }
 
-/// Una fecha, como manda el formato: hasta 2049, con el año de dos cifras.
+/// A date, as the format requires: up to 2049, with a two-digit year.
 pub fn write_time(units: i64) -> Vec<u8> {
     let date = Date::from_units(units);
     let Date {

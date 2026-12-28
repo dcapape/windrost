@@ -1,4 +1,4 @@
-//! Dibujos de los programas antiguos: textos e imágenes apagados, y textos en columnas.
+//! Drawing for old programs: disabled texts and images, and texts in columns.
 
 use crate::graphics::{self, GetSysColor, draw_text, measure};
 use crate::icon::{DrawIconEx, size_of_bitmap};
@@ -15,13 +15,13 @@ unsafe extern "system" {
     fn SetViewportOrgEx(context: u64, x: i32, y: i32, old: *mut Point) -> i32;
 }
 
-/// Dónde dibujar una imagen, y de qué color si no va con los suyos.
+/// Where to draw an image, and in which color if it does not use its own.
 fn stamp(context: u64, area: &Rect, color: Option<u32>, draw: impl Fn(u64)) {
     let (width, height) = (area.width(), area.height());
     if width <= 0 || height <= 0 {
         return;
     }
-    // SAFETY: los objetos son propios y se quitan al acabar.
+    // SAFETY: the objects are our own and are removed when finished.
     unsafe {
         let Some(color) = color else {
             let mut old = Point::default();
@@ -38,7 +38,7 @@ fn stamp(context: u64, area: &Rect, color: Option<u32>, draw: impl Fn(u64)) {
         SelectObject(memory, GetCurrentObject(context, 6));
         PatBlt(memory, 0, 0, width, height, 0xFF_0062); // WHITENESS
         draw(memory);
-        // Lo oscuro es el dibujo, y lo claro, el fondo.
+        // The dark part is the drawing, and the light part, the background.
         for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
             let [red, green, blue, _] = GetPixel(memory, x, y).to_le_bytes();
             let light = (red as u32 * 30 + green as u32 * 59 + blue as u32 * 11) / 100;
@@ -54,10 +54,10 @@ fn stamp(context: u64, area: &Rect, color: Option<u32>, draw: impl Fn(u64)) {
 
 type StateProcedure = unsafe extern "system" fn(u64, u64, u64, i32, i32) -> Bool;
 
-/// El color de una brocha lisa.
+/// The color of a solid brush.
 fn color_of(brush: u64) -> u32 {
     let mut data = [0u32; 4];
-    // SAFETY: caben los dieciséis bytes de una `LOGBRUSH`.
+    // SAFETY: the sixteen bytes of a `LOGBRUSH` fit.
     unsafe { GetObjectW(brush, 16, data.as_mut_ptr().cast()) };
     data[1]
 }
@@ -98,7 +98,7 @@ unsafe fn draw_state(
                 0
             };
             let area = sized(measure(context, text));
-            // SAFETY: solo cambia el color y lo devuelve.
+            // SAFETY: it only changes the color and restores it.
             unsafe {
                 let old = color.map(|color| SetTextColor(context, color));
                 let mode = SetBkMode(context, 1);
@@ -126,7 +126,7 @@ unsafe fn draw_state(
                 y: natural_height,
             });
             let (width, height) = (area.width(), area.height());
-            // SAFETY: el contexto es propio.
+            // SAFETY: the context is our own.
             stamp(context, &area, color, |target| unsafe {
                 let source = CreateCompatibleDC(target);
                 let old = SelectObject(source, data);
@@ -141,7 +141,7 @@ unsafe fn draw_state(
             };
             let area = Rect::sized(x, y, width, height);
             stamp(context, &area, color, |target| {
-                // SAFETY: es la función del programa para dibujarlo.
+                // SAFETY: it is the program's function for drawing it.
                 unsafe { procedure(target, data, extra, width, height) };
             });
         }
@@ -153,9 +153,9 @@ fn is_text(flags: u32) -> bool {
     matches!(flags & 0xF, 1 | 2)
 }
 
-/// Un texto con su largo, o hasta el nulo si no se dice.
+/// A text with its length, or up to the null if not given.
 unsafe fn text_of<'a>(data: u64, count: u64) -> &'a [u16] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match count as i32 {
             ..=0 => units(data as *const u16),
@@ -165,7 +165,7 @@ unsafe fn text_of<'a>(data: u64, count: u64) -> &'a [u16] {
 }
 
 unsafe fn narrow_text(data: *const u8, count: i32) -> Vec<u16> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if count <= 0 {
             let mut text = wide(data);
@@ -253,7 +253,7 @@ unsafe fn gray(
     let area = Rect::sized(x, y, width, height);
     stamp(context, &area, Some(color), |target| {
         let count = if count == 0 { text.len() as i32 } else { count };
-        // SAFETY: es la función del programa, con lo que espera.
+        // SAFETY: it is the program's function, with what it expects.
         unsafe {
             match procedure {
                 Some(procedure) => procedure(target, data, count),
@@ -277,7 +277,7 @@ pub unsafe extern "system" fn GrayStringW(
     height: i32,
 ) -> Bool {
     unsafe {
-        // Con función propia el dato es cosa suya, y hay que dar el tamaño.
+        // With its own function the data is its business, and the size must be given.
         let text = match procedure {
             None => text_of(data, count as u64),
             Some(_) => &[],
@@ -309,10 +309,10 @@ pub unsafe extern "system" fn GrayStringA(
     }
 }
 
-/// Reparte un texto en columnas y lo dibuja si se dice dónde. Devuelve lo que ocupa.
+/// Lays out a text in columns and draws it if told where. Returns the space it takes up.
 unsafe fn tabbed(context: u64, text: &[u16], tabs: &[i32], origin: i32, at: Option<Point>) -> u32 {
     let start = at.map_or(0, |at| at.x);
-    // Sin columnas, una cada ocho letras.
+    // Without columns, one every eight characters.
     let usual = 8 * measure(context, &[b'x' as u16]).x.max(1);
     let stop = |x: i32| {
         let from = x - origin;
@@ -334,7 +334,7 @@ unsafe fn tabbed(context: u64, text: &[u16], tabs: &[i32], origin: i32, at: Opti
         }
         let size = measure(context, part);
         if let Some(at) = at {
-            // SAFETY: el texto mide lo que se dice.
+            // SAFETY: the text has the given length.
             unsafe { TextOutW(context, x, at.y, part.as_ptr(), part.len() as i32) };
         }
         x += size.x;
@@ -346,7 +346,7 @@ unsafe fn tabbed(context: u64, text: &[u16], tabs: &[i32], origin: i32, at: Opti
 unsafe fn stops<'a>(count: i32, tabs: *const i32) -> &'a [i32] {
     match tabs.is_null() || count <= 0 {
         true => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { core::slice::from_raw_parts(tabs, count as usize) },
     }
 }
@@ -427,7 +427,7 @@ pub unsafe extern "system" fn DrawTextExA(
     unsafe { graphics::DrawTextA(context, text, count, area, options) }
 }
 
-/// Desplaza lo dibujado en un contexto, sin nada que ver con su ventana.
+/// Scrolls what is drawn in a context, regardless of its window.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ScrollDC(
     context: u64,
@@ -442,7 +442,7 @@ pub unsafe extern "system" fn ScrollDC(
     unsafe extern "system" {
         fn SetRectRgn(region: u64, left: i32, top: i32, right: i32, bottom: i32) -> Bool;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut whole = Rect::default();
         GetClipBox(context, &mut whole);
@@ -456,7 +456,7 @@ pub unsafe extern "system" fn ScrollDC(
                 context, to.left, to.top, width, height, context, x, y, SRCCOPY,
             );
         }
-        // Queda al descubierto lo que se ha movido y no se ha tapado.
+        // What has moved and has not been covered is left exposed.
         let from = from.intersect(&limit);
         let mut left = from;
         if dx == 0 || dy == 0 {
@@ -481,13 +481,13 @@ pub unsafe extern "system" fn ScrollDC(
     TRUE
 }
 
-/// Sin animación, como con los efectos apagados.
+/// Without animation, as with the effects turned off.
 #[unsafe(no_mangle)]
 pub extern "system" fn DrawAnimatedRects(_: u64, _: i32, _: *const Rect, _: *const Rect) -> Bool {
     TRUE
 }
 
-/// Aparece o desaparece de golpe, como con los efectos apagados.
+/// Appears or disappears at once, as with the effects turned off.
 #[unsafe(no_mangle)]
 pub extern "system" fn AnimateWindow(window: u64, _ms: u32, flags: u32) -> Bool {
     const HIDE: u32 = 0x1_0000;
@@ -504,11 +504,11 @@ pub extern "system" fn AnimateWindow(window: u64, _ms: u32, flags: u32) -> Bool 
     TRUE
 }
 
-/// El fondo del escritorio, que es de un color.
+/// The desktop background, which is a single color.
 #[unsafe(no_mangle)]
 pub extern "system" fn PaintDesktop(context: u64) -> Bool {
     let mut area = Rect::default();
-    // SAFETY: el rectángulo es propio.
+    // SAFETY: the rectangle is our own.
     unsafe { GetClipBox(context, &mut area) };
     graphics::fill(context, &area, GetSysColor(1));
     TRUE

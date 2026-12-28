@@ -1,4 +1,4 @@
-//! Lo que usa la vista de `user32` y de los controles comunes.
+//! What the view uses from `user32` and from the common controls.
 
 use crate::lazy::lazy;
 
@@ -94,7 +94,7 @@ pub mod wm {
     pub const APP: u32 = 0x8000;
 }
 
-/// Mensajes de la lista.
+/// Messages of the list.
 pub mod list {
     pub const SET_IMAGES: u32 = 0x1003;
     pub const SET_CALLBACK: u32 = 0x100B;
@@ -126,7 +126,7 @@ pub mod list {
     pub const HEADER_SET: u32 = 0x120C;
 }
 
-/// Avisos de la lista.
+/// List notifications.
 pub mod told {
     pub const DOUBLE_CLICK: i32 = -3;
     pub const RETURN: i32 = -4;
@@ -144,7 +144,7 @@ pub mod told {
     pub const FIND: i32 = -179;
 }
 
-/// Estado de un elemento.
+/// State of an item.
 pub mod state {
     pub const FOCUSED: u32 = 1;
     pub const SELECTED: u32 = 2;

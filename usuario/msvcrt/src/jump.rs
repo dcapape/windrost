@@ -1,4 +1,4 @@
-//! `setjmp` y `longjmp`, con el `jmp_buf` de Windows para x64.
+//! `setjmp` and `longjmp`, with the Windows `jmp_buf` for x64.
 
 use crate::sys::RtlUnwindEx;
 use comun::nt::ExceptionRecord;
@@ -6,7 +6,7 @@ use core::arch::naked_asm;
 
 const STATUS_LONGJUMP: u32 = 0x8000_0026;
 
-/// Recibe el buffer y el marco de quien llama.
+/// Receives the buffer and the caller's frame.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 pub unsafe extern "C" fn _setjmp(_buffer: *mut u64, _frame: u64) -> i32 {
@@ -47,14 +47,14 @@ pub unsafe extern "C" fn _setjmpex(_buffer: *mut u64, _frame: u64) -> i32 {
     naked_asm!("jmp {}", sym _setjmp)
 }
 
-/// El nombre que le da `vcruntime140.dll`.
+/// The name `vcruntime140.dll` gives it.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 pub unsafe extern "C" fn __intrinsic_setjmp(_buffer: *mut u64, _frame: u64) -> i32 {
     naked_asm!("jmp {}", sym _setjmp)
 }
 
-/// Sin marco guardado: vuelve sin avisar a nadie por el camino.
+/// Without a stored frame: returns without notifying anyone on the way.
 #[unsafe(naked)]
 unsafe extern "C" fn restore(_buffer: *const u64, _value: i32) -> ! {
     naked_asm!(
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn longjmp(buffer: *const u64, value: i32) -> ! {
     unsafe {
         let frame = *buffer;
         if frame != 0 {
-            // Pasa por los `__finally` que haya entre medias.
+            // Goes through any `__finally` in between.
             let mut record = ExceptionRecord {
                 code: STATUS_LONGJUMP,
                 parameter_count: 1,

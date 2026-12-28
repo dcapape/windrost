@@ -1,12 +1,12 @@
-//! El analizador de texto, los archivos que lee el propio programa, los nombres que llevan
-//! escritos y los conjuntos de letras. Con las mismas fuentes, Windows da lo mismo.
+//! The text analyzer, the files read by the program itself, the names written in them and the font
+//! sets. With the same fonts, Windows gives the same.
 
 use super::*;
 use std::sync::Mutex;
 
 const FAILED: i32 = 0x8000_4005_u32 as i32;
 
-/// Un `GUID` en memoria.
+/// A `GUID` in memory.
 type Id = (u32, u16, u16, [u8; 8]);
 
 const fn id(number: u128) -> Id {
@@ -25,7 +25,7 @@ pub(crate) unsafe fn ask(object: Object, number: u128) -> Option<Object> {
     (status >= 0).then_some(found)
 }
 
-// --- El texto que se analiza ---
+// --- The text being analyzed ---
 
 #[repr(C)]
 struct Source {
@@ -39,9 +39,9 @@ struct Source {
 struct Eight([*const (); 8]);
 struct Seven([*const (); 7]);
 
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Eight {}
-// SAFETY: como el anterior.
+// SAFETY: like the previous one.
 unsafe impl Sync for Seven {}
 
 static SOURCE: Eight = Eight([
@@ -59,7 +59,7 @@ unsafe fn source<'a>(this: Object) -> &'a Source {
     unsafe { &*this.cast::<Source>() }
 }
 
-/// De ocho en ocho, para que haya que pedirlo varias veces.
+/// Eight at a time, so that it has to be requested several times.
 unsafe extern "system" fn text_at(
     this: Object,
     at: u32,
@@ -123,7 +123,7 @@ unsafe extern "system" fn numbers_at(
         let source = source(this);
         *length = (source.text.len() as u32).saturating_sub(at);
         *numbers = source.numbers;
-        // Quien pregunta suelta lo que se le da.
+        // Whoever asks releases what it is given.
         if !source.numbers.is_null() {
             call!(source.numbers, 1, => u32);
         }
@@ -131,7 +131,7 @@ unsafe extern "system" fn numbers_at(
     0
 }
 
-/// Lo que se ha dicho de cada tramo.
+/// What has been said about each run.
 static TOLD: Mutex<Vec<(u32, u32, [u32; 2])>> = Mutex::new(Vec::new());
 
 static SINK: Seven = Seven([
@@ -185,7 +185,7 @@ struct Script {
 }
 
 impl Script {
-    /// Como se pasa a las funciones: entero en un registro.
+    /// As it is passed to functions: whole in a register.
     fn whole(self) -> u64 {
         u64::from(self.shapes) << 32 | u64::from(self.script)
     }
@@ -208,7 +208,7 @@ impl Text {
         }
     }
 
-    /// Lo que dice una de las funciones que analizan, por orden y con lo seguido junto.
+    /// What one of the analysis functions says, in order and with contiguous parts joined.
     unsafe fn told(&self, analyzer: Object, which: usize) -> Vec<(u32, u32, [u32; 2])> {
         assert!(!self.source.table.is_null());
         let table = &raw const SINK.0;
@@ -235,7 +235,7 @@ impl Text {
     }
 }
 
-// --- Escrituras, sentidos y cortes ---
+// --- Scripts, directions and breaks ---
 
 unsafe fn script_name(analyzer: Object, script: Script) -> String {
     let mut properties = [0u32; 5];
@@ -300,7 +300,7 @@ unsafe fn analyze(analyzer: Object) {
     }
 }
 
-/// Las cifras propias de cada idioma.
+/// The digits specific to each language.
 unsafe fn numbers(factory: Object, analyzer: Object, face: Object) {
     unsafe {
         for (method, locale) in [
@@ -337,7 +337,7 @@ unsafe fn numbers(factory: Object, analyzer: Object, face: Object) {
                 let text = Text::new(text, locale, false, made);
                 println!("  tramos {:?}", text.told(analyzer, 5));
             }
-            // Con las demás no hay nada que cambiar.
+            // With the others there is nothing to change.
             if method >= 3 {
                 let shaped = Shaped::new(analyzer, face, "a 0123456789.,% b", false, made, &[]);
                 println!("  letras {:?}", shaped.glyphs);
@@ -346,7 +346,7 @@ unsafe fn numbers(factory: Object, analyzer: Object, face: Object) {
     }
 }
 
-// --- Letras de un texto ---
+// --- Letters of a text ---
 
 struct Shaped {
     text: Vec<u16>,
@@ -358,7 +358,7 @@ struct Shaped {
     of_glyphs: Vec<u16>,
 }
 
-/// `DWRITE_FONT_FEATURE` y `DWRITE_TYPOGRAPHIC_FEATURES`.
+/// `DWRITE_FONT_FEATURE` and `DWRITE_TYPOGRAPHIC_FEATURES`.
 type Feature = (u32, u32);
 #[repr(C)]
 struct Features {
@@ -481,13 +481,14 @@ unsafe fn shape(analyzer: Object, face: Object) {
             "a\u{AD}b",
             "",
         ] {
-            // Selawik no lleva ni el acento suelto ni el espacio sin ancho.
+            // Selawik has neither the combining accent nor the zero-width space.
             if name == "Selawik" && text.contains('\u{301}') {
                 continue;
             }
             println!("letras de «{}» en {name}", text.escape_debug());
             let mut shaped = Shaped::new(analyzer, face, text, false, ptr::null_mut(), &[]);
-            // De las letras: si empieza grupo, si es un acento y si no ocupa.
+            // Of the letters: whether it starts a group, whether it is an accent and whether it
+            // takes no space.
             let bits = |list: &[u16], shift: u32, mask: u16| -> Vec<u16> {
                 list.iter().map(|one| one >> shift & mask).collect()
             };
@@ -538,7 +539,7 @@ unsafe fn shape(analyzer: Object, face: Object) {
                 println!("  con {more} {status:#x} {spaced:.2?} {moved:.2?}");
             }
         }
-        // Con las parejas sin acercar.
+        // With the pairs not kerned.
         let kern = u32::from_le_bytes(*b"kern");
         let shaped = Shaped::new(
             analyzer,
@@ -654,15 +655,15 @@ unsafe fn more(analyzer: Object, face: Object) {
     }
 }
 
-// --- Archivos que lee el programa ---
+// --- Files read by the program ---
 
-/// Un cargador, su contenido y una lista de archivos, todo en el mismo objeto.
+/// A loader, its content and a list of files, all in the same object.
 struct Own {
     table: *const [*const (); 4],
 }
 
 struct Four([*const (); 4]);
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Four {}
 
 static LOADER: Four = Four([
@@ -688,7 +689,7 @@ static LISTER: Four = Four([
 ]);
 
 struct Five([*const (); 5]);
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Five {}
 
 static ENUMERATOR: Five = Five([
@@ -712,7 +713,7 @@ struct Stream {
 
 static FOLDER: Mutex<String> = Mutex::new(String::new());
 
-/// La clave es el nombre del archivo.
+/// The key is the name of the file.
 unsafe extern "system" fn open(_: Object, key: *const u8, length: u32, target: *mut Object) -> i32 {
     let name = unsafe { std::slice::from_raw_parts(key, length as usize) };
     let name = String::from_utf8_lossy(name);
@@ -788,7 +789,7 @@ unsafe extern "system" fn list(
 unsafe extern "system" fn next(this: Object, has_one: *mut i32) -> i32 {
     unsafe {
         let files = &mut *this.cast::<Enumerator>();
-        // El que no está se salta, que con él no saldría ninguno.
+        // The one that does not exist is skipped, since with it none would come out.
         let found = files
             .names
             .pop()
@@ -810,7 +811,7 @@ unsafe extern "system" fn current(this: Object, target: *mut Object) -> i32 {
 static OWN: Own = Own { table: &LOADER.0 };
 static LISTS: Own = Own { table: &LISTER.0 };
 
-// SAFETY: solo lleva la dirección de una tabla que no cambia.
+// SAFETY: it only carries the address of a table that does not change.
 unsafe impl Sync for Own {}
 
 fn own(one: &'static Own) -> Object {
@@ -861,7 +862,7 @@ unsafe fn files(factory: Object, folder: &str) -> Object {
                 );
             }
         }
-        // Un archivo del disco: su clave dice la ruta.
+        // A file on the disk: its key says the path.
         let path = wide(&format!("{folder}\\selawk.ttf"));
         let file = make!(factory, 7, *const u16: path.as_ptr(), Object: ptr::null_mut());
         let (mut key, mut length) = (ptr::null::<u8>(), 0u32);
@@ -899,7 +900,7 @@ unsafe fn files(factory: Object, folder: &str) -> Object {
     }
 }
 
-/// Lo que cuenta de sí cada estilo de una familia.
+/// What each style of a family tells about itself.
 unsafe fn one_font(font: Object) {
     unsafe {
         let numbers = [4, 5, 6, 7, 10].map(|which| call!(font, which, => u32));
@@ -937,7 +938,7 @@ unsafe fn names(face: Object) {
     }
 }
 
-// --- Medidas como las de GDI, parejas y contornos ---
+// --- GDI-like metrics, pairs and outlines ---
 
 unsafe fn measures(factory: Object, folder: &str) {
     let path = wide(&format!("{folder}\\selawk.ttf"));
@@ -968,7 +969,7 @@ unsafe fn measures(factory: Object, folder: &str) {
                 let status = call!(face, 17, f32: 13.0, f32: 1.0, Object: ptr::null_mut(),
                     i32: natural, *const u16: glyphs.as_ptr(), u32: 6,
                     *mut [i32; 7]: sizes.as_mut_ptr(), i32: 0 => i32);
-                // Windows redondea la mitad a un lado o a otro según el caso.
+                // Windows rounds halves one way or the other depending on the case.
                 let sizes = sizes.map(|one| one.map(|size| (size as f32 / 10.0).round() as i32));
                 println!("  en píxeles {natural}: {status:#x} {sizes:?}");
                 let mut advances = [0i32; 6];
@@ -991,7 +992,7 @@ unsafe fn measures(factory: Object, folder: &str) {
                     *mut u32: &mut formats => i32);
                 println!("  imágenes hasta {last}: {status:#x} {formats}");
             }
-            // Una curva engordada se aparta unas centésimas de la de Windows.
+            // An emboldened curve deviates a few hundredths from the Windows one.
             let all = [glyphs[2], glyphs[0], 31];
             let is_bold = how & 1 != 0;
             for glyph in all.into_iter().take(if is_bold { 1 } else { 3 }) {
@@ -1072,7 +1073,7 @@ unsafe fn measures(factory: Object, folder: &str) {
 }
 
 struct Ten([*const (); 10]);
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Ten {}
 
 static PEN: Ten = Ten([
@@ -1114,7 +1115,7 @@ unsafe fn outline(face: Object, glyphs: &[u16], advances: *const f32, is_backwar
     }
 }
 
-/// El de un tramo entero, tal como lo daría Direct2D.
+/// That of a whole run, as Direct2D would give it.
 pub unsafe fn run_outline(run: &GlyphRun) {
     let table = &raw const PEN.0;
     let sink: Object = (&raw const table).cast_mut().cast();
@@ -1230,7 +1231,7 @@ unsafe fn gdi(factory: Object, collection: Object, face: Object) {
     }
 }
 
-/// Un WOFF sin comprimir, hecho con las tablas de una fuente.
+/// An uncompressed WOFF, made with the tables of a font.
 unsafe fn unpack(factory: Object, folder: &str) {
     let font = fs::read(format!("{folder}\\selawk.ttf")).expect("falta la fuente");
     let word = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap());
@@ -1392,7 +1393,7 @@ unsafe fn string(list: Object, which: usize, at: u32) -> String {
     }
 }
 
-/// Qué letra le toca a cada carácter.
+/// Which letter corresponds to each character.
 unsafe fn fallback(factory: Object, collection: Object) {
     unsafe {
         let builder = make!(factory, 27);

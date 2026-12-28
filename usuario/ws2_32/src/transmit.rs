@@ -1,5 +1,5 @@
-//! `TransmitFile` y `TransmitPackets`: enviar un archivo, o varios trozos, de una vez. Si la
-//! operación puede quedar pendiente la hace un hilo aparte.
+//! `TransmitFile` and `TransmitPackets`: sending a file, or several pieces, at once. If the
+//! operation can stay pending, a separate thread does it.
 
 use crate::native::{self, CreateEventW, GetOverlappedResult};
 use crate::overlapped::{Overlapped, SEND, announce, answer};
@@ -21,12 +21,12 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Lo que se lee de un archivo cada vez.
+/// What is read from a file each time.
 const CHUNK: usize = 64 * 1024;
-/// Desde donde esté el archivo.
+/// From wherever the file is at.
 const HERE: u64 = u64::MAX;
 
-/// Lo que se hace al acabar.
+/// What is done on completion.
 const DISCONNECT: u32 = 1;
 const REUSE: u32 = 2;
 
@@ -45,7 +45,7 @@ pub struct Around {
 pub struct Element {
     flags: u32,
     length: u32,
-    /// Los datos o, en un archivo, desde dónde.
+    /// The data or, in a file, where to start from.
     place: u64,
     file: u64,
 }
@@ -67,17 +67,17 @@ struct Job {
     operation: *mut Overlapped,
 }
 
-/// Lee de un archivo desde un sitio. Da cero al final.
+/// Reads from a file at a place. Gives zero at the end.
 fn read(file: u64, event: u64, at: u64, target: &mut [u8]) -> Result<usize> {
     const END: i32 = 38;
     let mut operation = FileOperation {
         io: IoStatus::default(),
         offset: at,
-        // Con el bit de abajo no se avisa en el puerto que tenga el archivo.
+        // With the low bit set, the port the file may have is not notified.
         event: event | 1,
     };
     let (mut done, size) = (0, target.len() as u32);
-    // SAFETY: los punteros duran hasta que acaba la lectura, que se espera aquí.
+    // SAFETY: the pointers last until the read ends, which is waited for here.
     unsafe {
         if at == HERE {
             return match ReadFile(file, target.as_mut_ptr(), size, &mut done, ptr::null_mut()) {
@@ -108,12 +108,12 @@ fn read(file: u64, event: u64, at: u64, target: &mut [u8]) -> Result<usize> {
 }
 
 impl Job {
-    /// Envía unos datos enteros, aunque el socket sea de los que no esperan.
+    /// Sends some data whole, even if the socket is a non-blocking one.
     fn send(&self, data: &[u8], total: &mut u32) -> Result {
         let mut rest = data;
         while !rest.is_empty() {
             let mut sent = 0;
-            // SAFETY: los datos son válidos durante la llamada.
+            // SAFETY: the data is valid during the call.
             check(unsafe {
                 let (data, size) = (rest.as_ptr(), rest.len() as u32);
                 native::NtSendSocket(self.socket, data, size, ptr::null(), &mut sent, ptr::null())
@@ -157,10 +157,10 @@ impl Job {
                 return Ok(());
             }
             let (data, size) = (element.place as *const u8, element.length as usize);
-            // SAFETY: quien llama mantiene los datos hasta que acaba la operación.
+            // SAFETY: the caller keeps the data until the operation ends.
             self.send(unsafe { core::slice::from_raw_parts(data, size) }, total)
         });
-        // SAFETY: es de aquí.
+        // SAFETY: it is from here.
         unsafe { native::CloseHandle(event) };
         result?;
         if self.flags & REUSE != 0 {
@@ -173,9 +173,9 @@ impl Job {
     }
 }
 
-/// El hilo que hace una que ha quedado pendiente.
+/// The thread that does one that has stayed pending.
 unsafe extern "system" fn work(job: u64) -> u32 {
-    // SAFETY: lo ha dejado `begin` para este hilo.
+    // SAFETY: `begin` has left it for this thread.
     let job = unsafe { Box::from_raw(job as *mut Job) };
     let mut total = 0;
     let status = match job.run(&mut total) {
@@ -185,7 +185,7 @@ unsafe extern "system" fn work(job: u64) -> u32 {
         Err(error::NOT_CONNECTED | error::NOT_SOCKET) => Status::CONNECTION_INVALID,
         Err(_) => Status::IO_DEVICE_ERROR,
     };
-    // SAFETY: el programa mantiene la operación hasta que se le dice que ha acabado.
+    // SAFETY: the program keeps the operation until it is told that it has ended.
     unsafe { announce(job.socket, job.operation, total, status) };
     0
 }
@@ -198,7 +198,7 @@ fn begin(job: Job) -> Result {
     if job.operation.is_null() {
         return job.run(&mut 0);
     }
-    // SAFETY: lo garantiza quien llama. El trabajo pasa a ser del hilo.
+    // SAFETY: the caller guarantees it. The work now belongs to the thread.
     unsafe {
         (*job.operation).begin();
         let job = Box::into_raw(Box::new(job));
@@ -212,7 +212,7 @@ fn begin(job: Job) -> Result {
     Err(error::PENDING)
 }
 
-/// Un archivo, con unos datos delante y otros detrás. Sin archivo, solo los datos.
+/// A file, with some data before it and some after. Without a file, only the data.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn TransmitFile(
     socket: u64,
@@ -230,7 +230,7 @@ pub unsafe extern "system" fn TransmitFile(
             place: data as u64,
             file: 0,
         };
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let (around, operation_at) = unsafe { (around.as_ref(), operation.as_ref()) };
         let mut elements = Vec::new();
         elements.extend(around.map(|around| memory(around.head, around.head_length)));
@@ -261,7 +261,7 @@ pub unsafe extern "system" fn TransmitPackets(
     flags: u32,
 ) -> i32 {
     answer(check_socket(socket).and_then(|()| {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let elements = match count {
             0 => Vec::new(),
             _ if elements.is_null() => return Err(error::FAULT),
@@ -276,7 +276,7 @@ pub unsafe extern "system" fn TransmitPackets(
     }))
 }
 
-/// `recv`, que dice en las opciones si un mensaje no ha cabido.
+/// `recv`, which says in the options whether a message has not fit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSARecvEx(
     socket: u64,
@@ -288,7 +288,7 @@ pub unsafe extern "system" fn WSARecvEx(
     if flags.is_null() {
         return crate::finish(Err(error::FAULT));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let count = socket::recv(socket, data, size, *flags);
         let is_cut = count < 0 && WSAGetLastError() == error::MESSAGE_SIZE;

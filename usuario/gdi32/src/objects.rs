@@ -1,4 +1,4 @@
-//! Los objetos de GDI y sus identificadores.
+//! GDI objects and their handles.
 
 use crate::bitmap::Bitmap;
 use crate::context::Context;
@@ -32,18 +32,18 @@ pub struct Brush {
 
 #[derive(Clone)]
 pub enum BrushKind {
-    /// Un color, ya como píxel.
+    /// A color, already as a pixel.
     Solid(u32),
-    /// El que diga el contexto (`DC_BRUSH`).
+    /// The one the context says (`DC_BRUSH`).
     Context,
     Null,
-    /// Líneas de un color; cada fila de ocho píxeles es un byte.
+    /// Lines of one color; each row of eight pixels is a byte.
     Hatch(u32, [u8; 8]),
     Pattern {
         width: i32,
         height: i32,
         pixels: Vec<u32>,
-        /// De un bit: usa los colores del contexto.
+        /// One-bit: it uses the colors of the context.
         mono: bool,
     },
 }
@@ -52,34 +52,34 @@ pub enum BrushKind {
 pub struct Pen {
     pub style: u32,
     pub width: i32,
-    /// Como píxel. No vale si es la del contexto.
+    /// As a pixel. It does not count if it is the one of the context.
     pub color: u32,
     pub of_context: bool,
-    /// De `ExtCreatePen`, y si su ancho es de verdad (`PS_GEOMETRIC`).
+    /// From `ExtCreatePen`, and whether its width is real (`PS_GEOMETRIC`).
     pub extended: bool,
     pub geometric: bool,
     pub cap: u8,
     pub join: u8,
-    /// Los tramos de `PS_USERSTYLE`.
+    /// The dashes of `PS_USERSTYLE`.
     dashes: [u32; 16],
     count: u8,
-    /// Cómo es el pincel con el que se pidió.
+    /// What the brush it was requested with is like.
     brush: (u32, u64),
 }
 
 impl Pen {
     pub const NULL: u32 = 5;
-    /// El borde de las figuras va por dentro.
+    /// The border of the shapes goes on the inside.
     pub const INSIDE: u32 = 6;
     const USER: u32 = 7;
     const ALTERNATE: u32 = 8;
 
-    /// Los tramos y los huecos que ha dado el programa.
+    /// The dashes and gaps given by the program.
     pub fn own_dashes(&self) -> &[u32] {
         &self.dashes[..self.count as usize]
     }
 
-    /// Los de una línea de un píxel.
+    /// Those of a one-pixel line.
     pub fn thin_dashes(&self) -> &[u32] {
         match self.style {
             1 => &[18, 6],
@@ -92,7 +92,7 @@ impl Pen {
         }
     }
 
-    /// El estilo como lo dio el programa.
+    /// The style as the program gave it.
     pub fn whole_style(&self) -> u32 {
         self.style
             | (self.cap as u32) << 8
@@ -113,11 +113,11 @@ static TABLE: Lock<Table> = Lock::new(Table { slots: Vec::new() });
 
 const FIRST: u64 = 0x10;
 
-/// Objetos que ya existen siempre, en el orden de `GetStockObject`.
+/// Objects that always exist, in the order of `GetStockObject`.
 mod stock {
     pub const DC_BRUSH: usize = 18;
     pub const DC_PEN: usize = 19;
-    /// No está en la lista de Windows: el mapa de bits de un contexto nuevo.
+    /// It is not in the Windows list: the bitmap of a new context.
     pub const BITMAP: usize = 20;
     pub const COUNT: usize = 21;
 }
@@ -187,7 +187,7 @@ pub const fn stock_handle(index: usize) -> u64 {
     handle_of(index, 1)
 }
 
-/// El número de uno de los que existen siempre.
+/// The number of one of those that always exist.
 pub fn stock_index(handle: u64) -> Option<usize> {
     (0..stock::BITMAP).find(|&index| stock_handle(index) == handle)
 }
@@ -214,7 +214,7 @@ impl Table {
     fn index(&self, handle: u64) -> Option<usize> {
         let index = ((handle & 0xFFFF).checked_sub(FIRST)?) as usize;
         let slot = self.slots.get(index)?;
-        // Hay programas que guardan los identificadores en 32 bits.
+        // Some programs store handles in 32 bits.
         (slot.0 as u64 == handle >> 16 & 0xFFFF).then_some(index)
     }
 
@@ -302,7 +302,7 @@ pub extern "system" fn DeleteObject(handle: u64) -> Bool {
         return FALSE;
     };
     if index < stock::COUNT {
-        return TRUE; // los de siempre no se borran
+        return TRUE; // stock ones are not deleted
     }
     let in_use = table.contexts().any(|context| context.bitmap == handle);
     match table.get(handle) {
@@ -312,7 +312,7 @@ pub extern "system" fn DeleteObject(handle: u64) -> Bool {
             crate::context::DeleteDC(handle)
         }
         Some(Object::Bitmap(_)) if in_use => FALSE,
-        // Los metarchivos tienen su propia función.
+        // Metafiles have their own function.
         Some(Object::Metafile(_)) => FALSE,
         Some(_) => {
             for context in table.contexts() {
@@ -333,7 +333,7 @@ pub unsafe extern "system" fn EnumObjects(
     told: Option<unsafe extern "system" fn(*mut u8, u64) -> i32>,
     data: u64,
 ) -> i32 {
-    /// Los colores de siempre, de los que hay lápices y pinceles.
+    /// The usual colors, for which there are pens and brushes.
     const COLORS: [u32; 16] = [
         0x00_0000, 0x00_0080, 0x00_8000, 0x00_8080, 0x80_0000, 0x80_0080, 0x80_8000, 0xC0_C0C0,
         0x80_8080, 0x00_00FF, 0x00_FF00, 0x00_FFFF, 0xFF_0000, 0xFF_00FF, 0xFF_FF00, 0xFF_FFFF,
@@ -343,13 +343,13 @@ pub unsafe extern "system" fn EnumObjects(
     };
     let mut result = 1;
     let kinds: &[u32] = match kind {
-        1 => &[0, 1, 2, 3, 4], // OBJ_PEN: los estilos
+        1 => &[0, 1, 2, 3, 4], // OBJ_PEN: the styles
         2 => &[0],             // OBJ_BRUSH: lisos
         _ => return -1,
     };
     for color in COLORS {
         for &style in kinds {
-            // SAFETY: las estructuras viven hasta que vuelve la función del programa.
+            // SAFETY: the structures live until the function of the program returns.
             result = unsafe {
                 let mut pen = [style, 0, 0, color];
                 let hatch = 0;
@@ -371,7 +371,7 @@ pub unsafe extern "system" fn EnumObjects(
     result
 }
 
-/// Quita un metarchivo, que ya no vale.
+/// Removes a metafile, which is no longer valid.
 pub fn take_metafile(handle: u64, enhanced: bool) -> Option<Metafile> {
     let mut table = table();
     match table.get(handle)? {
@@ -384,7 +384,7 @@ pub fn take_metafile(handle: u64, enhanced: bool) -> Option<Metafile> {
     }
 }
 
-/// Quita un contexto de la tabla.
+/// Removes a context from the table.
 pub fn remove_context(handle: u64) -> bool {
     let mut table = table();
     table.context(handle).is_some() && table.remove(handle).is_some()
@@ -417,7 +417,7 @@ pub extern "system" fn SelectObject(context: u64, handle: u64) -> u64 {
     let is_pen = is(table.get(stock_handle(6)));
     let is_font = is(table.get(stock_handle(13)));
     if is_bitmap && handle != DEFAULT_BITMAP {
-        // Un mapa de bits solo puede estar en un contexto.
+        // A bitmap can only be in one context.
         let in_use = table.contexts().any(|context| context.bitmap == handle);
         if in_use {
             return match table.context(context) {
@@ -492,7 +492,7 @@ struct LogBrush {
     hatch: u64,
 }
 
-/// Copia lo que quepa de una estructura y devuelve cuántos bytes.
+/// Copies as much of a structure as fits and returns how many bytes.
 unsafe fn give<T>(value: &T, target: *mut u8, size: i32) -> i32 {
     let whole = size_of::<T>();
     if target.is_null() {
@@ -534,7 +534,7 @@ pub unsafe extern "system" fn GetObjectW(handle: u64, size: i32, target: *mut u8
                     hatch: pen.brush.1,
                     count: pen.count as u32,
                 };
-                // Los tramos van justo detrás; siempre hay sitio al menos para uno.
+                // The dashes go right after; there is always room for at least one.
                 const FIXED: usize = core::mem::offset_of!(ExtLogPen, count) + 4;
                 let whole = FIXED + 4 * pen.count.max(1) as usize;
                 if target.is_null() {
@@ -629,7 +629,7 @@ pub extern "system" fn CreatePatternBrush(bitmap: u64) -> u64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateBrushIndirect(brush: *const (u32, u32, u64)) -> u64 {
-    // La estructura es `{ estilo, color, trama }`, con ese mismo tamaño.
+    // The structure is `{ style, color, hatch }`, with that same size.
     let words = brush.cast::<u32>();
     let (style, color, hatch) = unsafe {
         (
@@ -663,7 +663,7 @@ pub unsafe extern "system" fn CreatePenIndirect(pen: *const [i32; 4]) -> u64 {
     CreatePen(style, width, color as u32)
 }
 
-/// `EXTLOGPEN`, sin sus tramos.
+/// `EXTLOGPEN`, without its dashes.
 #[repr(C)]
 struct ExtLogPen {
     style: u32,
@@ -685,11 +685,11 @@ pub unsafe extern "system" fn ExtCreatePen(
     let geometric = style & 0x1_0000 != 0;
     let kind = style & 0xF;
     let own = kind == Pen::USER;
-    // SAFETY: es un `LOGBRUSH`, que no tiene por qué estar alineado.
+    // SAFETY: it is a `LOGBRUSH`, which does not have to be aligned.
     let [brush_style, color, low, high] = unsafe { brush.read_unaligned() };
     let hatch = low as u64 | (high as u64) << 32;
     let dash_count = if own { count as usize } else { 0 };
-    // Los que no son de verdad son de un píxel, y solo ellos pueden ir a puntos sueltos.
+    // Those without a real width are one pixel wide, and only they can be drawn as alternate dots.
     let is_wrong = (own && (lengths.is_null() || !(1..=16).contains(&count)))
         || (!own && count != 0)
         || (!geometric && width != 1)
@@ -700,7 +700,7 @@ pub unsafe extern "system" fn ExtCreatePen(
     }
     let mut dashes = [0; 16];
     for (index, dash) in dashes.iter_mut().enumerate().take(dash_count) {
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         *dash = unsafe { lengths.add(index).read_unaligned() };
     }
     const HOLLOW: u32 = 1;

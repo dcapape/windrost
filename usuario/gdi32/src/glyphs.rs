@@ -1,4 +1,4 @@
-//! Lo que se pregunta de una fuente: sus tablas, sus medidas y el contorno de cada letra.
+//! What is asked about a font: its tables, its measurements and the outline of each letter.
 
 use crate::face::{File, Glyph, name_of};
 use crate::matrix::Matrix;
@@ -10,7 +10,7 @@ use comun::window::Rect;
 
 const GDI_ERROR: u32 = u32::MAX;
 
-/// Un trozo de una tabla de la fuente, o de todo el archivo si no se dice cuál.
+/// A piece of a table of the font, or of the whole file if none is given.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFontData(
     context: u64,
@@ -19,7 +19,7 @@ pub unsafe extern "system" fn GetFontData(
     target: *mut u8,
     size: u32,
 ) -> u32 {
-    /// `ttcf`: la colección entera.
+    /// `ttcf`: the whole collection.
     const COLLECTION: u32 = u32::from_le_bytes(*b"ttcf");
     let given = with_font(context, |font, _| {
         let file = font.letters.file()?;
@@ -32,7 +32,7 @@ pub unsafe extern "system" fn GetFontData(
             return Some(data.len() as u32);
         }
         let count = data.len().min(size as usize);
-        // SAFETY: quien llama garantiza el tamaño.
+        // SAFETY: the caller guarantees the size.
         unsafe { target.copy_from_nonoverlapping(data.as_ptr(), count) };
         Some(count as u32)
     });
@@ -44,7 +44,7 @@ fn find_table(file: &File, name: [u8; 4]) -> Option<&'static [u8]> {
     file.parsed.raw_face().table(tag)
 }
 
-/// Un número de 16 bits de una tabla.
+/// A 16-bit number of a table.
 fn short(table: Option<&[u8]>, at: usize) -> i32 {
     let bytes = table.and_then(|table| table.get(at..at + 2));
     bytes.map_or(0, |b| i16::from_be_bytes([b[0], b[1]]) as i32)
@@ -55,7 +55,7 @@ fn long(table: Option<&[u8]>, at: usize) -> u32 {
     bytes.map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// `OUTLINETEXTMETRIC`. Los nombres van detrás, y en su sitio está dónde.
+/// `OUTLINETEXTMETRIC`. The names go after it, and their fields hold where.
 #[repr(C)]
 struct Outline<T> {
     size: u32,
@@ -125,7 +125,7 @@ fn outline_of<T>(font: &Font, limits: [T; 4]) -> Option<(Outline<T>, [Vec<u16>; 
         kind: short(os2, 8) as u16 as u32,
         slope_rise: short(hhea, 18),
         slope_run: short(hhea, 20),
-        // En décimas de grado; en la fuente, con 16 bits de decimales.
+        // In tenths of a degree; in the font, with 16 fractional bits.
         italic_angle: ((long(post, 4) as i32 as i64 * 10) >> 16) as i32,
         em_square: font.letters.face().units as u32,
         ascent: scaled(short(os2, 68)),
@@ -156,7 +156,7 @@ fn outline_of<T>(font: &Font, limits: [T; 4]) -> Option<(Outline<T>, [Vec<u16>; 
 
 type String16 = Vec<u16>;
 
-/// Escribe la estructura y los nombres, ya en el tipo de carácter que toca.
+/// Writes the structure and the names, already in the right character type.
 unsafe fn give_outline<T: Copy>(
     size: u32,
     target: *mut u8,
@@ -176,13 +176,13 @@ unsafe fn give_outline<T: Copy>(
     if (size as usize) < fixed {
         return 0;
     }
-    // Si no caben los nombres, se da lo demás.
+    // If the names do not fit, the rest is given.
     let fits = size as usize >= at;
     if !fits {
         outline.names = [0; 4];
         outline.size = fixed as u32;
     }
-    // SAFETY: cabe, y quien llama garantiza el tamaño.
+    // SAFETY: it fits, and the caller guarantees the size.
     unsafe {
         let starts = outline.names;
         target.cast::<Outline<T>>().write_unaligned(outline);
@@ -243,14 +243,14 @@ pub struct GlyphMetrics {
     advance: [i16; 2],
 }
 
-/// `MAT2`: cuatro números con 16 bits de decimales.
+/// `MAT2`: four numbers with 16 fractional bits.
 unsafe fn small_matrix(matrix: *const [u32; 4]) -> Matrix {
     if matrix.is_null() {
         return Matrix::SAME;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let [a, b, c, d] = unsafe { matrix.read_unaligned() }.map(|part| part as i32 as f64 / 65536.0);
-    // Está pensada con el eje vertical hacia arriba.
+    // It is meant for the vertical axis pointing up.
     Matrix {
         a,
         b: -b,
@@ -265,7 +265,7 @@ const GRAY2: u32 = 4;
 const GRAY4: u32 = 5;
 const GRAY8: u32 = 6;
 
-/// La imagen de una letra, con las filas alineadas a cuatro bytes.
+/// The image of a letter, with the rows aligned to four bytes.
 fn bitmap_of(lines: &[Line], area: &Rect, format: u32) -> Vec<u8> {
     let covered = crate::raster::cover(lines, area);
     let (width, height) = (area.width() as usize, area.height() as usize);
@@ -290,8 +290,8 @@ fn bitmap_of(lines: &[Line], area: &Rect, format: u32) -> Vec<u8> {
     data
 }
 
-/// El contorno como `TTPOLYGONHEADER` y sus curvas, con puntos de 16 bits de decimales y el
-/// eje vertical hacia arriba.
+/// The outline as `TTPOLYGONHEADER` and its curves, with points of 16 fractional bits and the
+/// vertical axis pointing up.
 fn native_of(path: &crate::path::Path) -> Vec<u8> {
     const LINE: u16 = 1;
     const CUBIC: u16 = 3;
@@ -303,7 +303,7 @@ fn native_of(path: &crate::path::Path) -> Vec<u8> {
         data.extend(fixed(at.0));
         data.extend(fixed(-at.1));
     };
-    // Dónde está el número de puntos del último tramo, y de qué es.
+    // Where the number of points of the last section is, and what kind it is.
     let mut run: Option<(usize, u16)> = None;
     let finish = |data: &mut Vec<u8>, start: usize| {
         let length = (data.len() - start) as u32;
@@ -360,7 +360,7 @@ unsafe fn glyph_outline(
     };
     let lines = path.flat();
     let area = crate::raster::bounds(&lines);
-    // Lo que avanza la pluma también se transforma.
+    // The advance of the pen is transformed too.
     let step = change.point(Point { x: advance, y: 0 });
     let found = GlyphMetrics {
         width: area.width().max(1) as u32,
@@ -372,13 +372,13 @@ unsafe fn glyph_outline(
         advance: [step.x as i16, -step.y as i16],
     };
     if !target.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { target.write_unaligned(found) };
     }
     let data = match format {
         0 => return 0, // GGO_METRICS
         1 | GRAY2 | GRAY4 | GRAY8 => bitmap_of(&lines, &area, format),
-        // GGO_NATIVE solo tiene curvas de segundo grado: se da con rectas.
+        // GGO_NATIVE only has quadratic curves: it is given with straight lines.
         2 => {
             let flat = lines.into_iter().map(|line| line.points);
             let mut path = crate::path::Path::default();
@@ -403,7 +403,7 @@ unsafe fn glyph_outline(
     data.len() as u32
 }
 
-/// `GGO_GLYPH_INDEX`: la letra es el número de su dibujo.
+/// `GGO_GLYPH_INDEX`: the letter is its glyph number.
 const BY_INDEX: u32 = 0x80;
 const UNHINTED: u32 = 0x100;
 
@@ -435,11 +435,11 @@ pub unsafe extern "system" fn GetGlyphOutlineA(
     buffer: *mut u8,
     matrix: *const [u32; 4],
 ) -> u32 {
-    // De los de un byte, solo el inglés es igual en UTF-8.
+    // Of the single-byte ones, only English is the same in UTF-8.
     unsafe { GetGlyphOutlineW(context, letter, format, target, size, buffer, matrix) }
 }
 
-/// Los números de los dibujos de un texto. Los que no hay son cero, o `0xFFFF` si se pide.
+/// The glyph numbers of a text. Missing ones are zero, or `0xFFFF` if requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetGlyphIndicesW(
     context: u64,
@@ -455,7 +455,7 @@ pub unsafe extern "system" fn GetGlyphIndicesW(
         for (index, &unit) in units.iter().enumerate() {
             let glyph = char::from_u32(unit as u32).and_then(|c| font.letters.glyph_of(c));
             if !target.is_null() {
-                // SAFETY: hay uno por cada carácter.
+                // SAFETY: there is one for each character.
                 unsafe { *target.add(index) = glyph.unwrap_or(missing) };
             }
         }
@@ -481,7 +481,7 @@ pub unsafe extern "system" fn GetGlyphIndicesA(
     unsafe { GetGlyphIndicesW(context, units.as_ptr(), units.len() as i32, target, flags) }
 }
 
-/// Qué letras tiene la fuente (`GLYPHSET`).
+/// Which letters the font has (`GLYPHSET`).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFontUnicodeRanges(context: u64, target: *mut u32) -> u32 {
     let ranges = with_font(context, |font, _| {
@@ -503,7 +503,7 @@ pub unsafe extern "system" fn GetFontUnicodeRanges(context: u64, target: *mut u3
     let size = 16 + 4 * ranges.len() as u32;
     if !target.is_null() {
         let total = ranges.iter().map(|range| range.1 as u32).sum();
-        // SAFETY: quien llama ha preguntado antes cuánto ocupa.
+        // SAFETY: the caller has asked beforehand how much it takes.
         unsafe {
             target
                 .cast::<[u32; 4]>()
@@ -517,7 +517,7 @@ pub unsafe extern "system" fn GetFontUnicodeRanges(context: u64, target: *mut u3
     size
 }
 
-/// Lo que mide cada letra: lo que deja antes, su dibujo y lo que deja después.
+/// What each letter measures: what it leaves before, its drawing and what it leaves after.
 fn abc(font: &Font, glyph: Glyph) -> [i32; 3] {
     let advance = font.advance(glyph);
     let [left, _, width, _] = font.letters.cell(glyph);
@@ -527,7 +527,7 @@ fn abc(font: &Font, glyph: Glyph) -> [i32; 3] {
     }
 }
 
-/// Aplica algo a cada letra de un tramo, o a cada número de una lista.
+/// Applies something to each letter of a range, or to each number of a list.
 fn each<T>(
     context: u64,
     glyphs: impl Iterator<Item = Glyph>,
@@ -536,7 +536,7 @@ fn each<T>(
 ) -> Bool {
     let done = with_font(context, |font, _| {
         for (index, glyph) in glyphs.enumerate() {
-            // SAFETY: quien llama garantiza que hay sitio para todas.
+            // SAFETY: the caller guarantees that there is room for all of them.
             unsafe { target.add(index).write_unaligned(measure(font, glyph)) };
         }
     });
@@ -552,18 +552,18 @@ fn letters(first: u32, last: u32) -> impl Iterator<Item = Glyph> {
         .map(Glyph::Letter)
 }
 
-/// Los números de una lista o, sin ella, los que siguen al primero.
+/// The numbers of a list or, without one, those that follow the first.
 unsafe fn indices(first: u32, count: u32, list: *const u16) -> impl Iterator<Item = Glyph> {
     (0..count).map(move |at| {
         Glyph::Index(match list.is_null() {
             true => (first + at) as u16,
-            // SAFETY: quien llama garantiza que hay `count`.
+            // SAFETY: the caller guarantees that there are `count`.
             false => unsafe { list.add(at as usize).read_unaligned() },
         })
     })
 }
 
-/// Las medidas de un tramo de letras, cada una con el tipo de lo que da.
+/// The measurements of a range of letters, each with the type of what it gives.
 macro_rules! by_letter {
     ($($name:ident: $kind:ty = $measure:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -594,7 +594,7 @@ by_letter! {
     GetCharABCWidthsFloatA: [f32; 3] = exact_abc;
     GetCharWidthA: i32 = |font, glyph| font.advance(glyph);
     GetCharWidth32A: i32 = |font, glyph| font.advance(glyph);
-    // En dieciseisavos.
+    // In sixteenths.
     GetCharWidthFloatW: f32 = |font, glyph| exact(font, glyph) / 16.0;
     GetCharWidthFloatA: f32 = |font, glyph| exact(font, glyph) / 16.0;
 }
@@ -653,7 +653,7 @@ pub unsafe extern "system" fn GetTextExtentExPointI(
                 fit = index as i32 + 1;
             }
             if !widths.is_null() && (fitting.is_null() || width <= maximum) {
-                // SAFETY: hay uno por cada letra.
+                // SAFETY: there is one for each letter.
                 unsafe { *widths.add(index) = width };
             }
         }
@@ -662,7 +662,7 @@ pub unsafe extern "system" fn GetTextExtentExPointI(
     let Some((x, fit, y)) = whole else {
         return fail(INVALID_HANDLE);
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !fitting.is_null() {
             *fitting = fit;
@@ -703,8 +703,8 @@ pub unsafe extern "system" fn GetTextFaceA(context: u64, count: i32, name: *mut 
     count as i32
 }
 
-/// Cuánto se acercan algunas parejas de letras. Las tablas modernas (`GPOS`) no se dan aquí,
-/// tampoco en Windows: solo la antigua `kern`.
+/// How much some pairs of letters are brought closer. The modern tables (`GPOS`) are not given
+/// here, nor in Windows: only the old `kern`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetKerningPairsW(
     context: u64,
@@ -714,7 +714,7 @@ pub unsafe extern "system" fn GetKerningPairsW(
     let pairs = with_font(context, |font, _| {
         let file = font.letters.file()?;
         let tables = file.parsed.tables().kern?;
-        // De qué letra es cada dibujo.
+        // Which letter each glyph belongs to.
         let mut owners: Vec<(u16, u16)> = (0x20..0xFFFEu16)
             .filter_map(|unit| {
                 let c = char::from_u32(unit as u32)?;
@@ -779,7 +779,7 @@ pub struct Placement {
     fitting: i32,
 }
 
-/// Dónde va cada letra. El texto solo va de izquierda a derecha.
+/// Where each letter goes. The text only goes from left to right.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCharacterPlacementW(
     context: u64,
@@ -803,7 +803,7 @@ pub unsafe extern "system" fn GetCharacterPlacementW(
             }
             let glyph = font.letters.glyph_of(c).unwrap_or(0);
             places.push((glyph, step, width));
-            // La segunda mitad de una letra de las de dos no ocupa nada.
+            // The second half of a two-unit letter takes up nothing.
             if c.len_utf16() == 2 {
                 places.push((glyph, 0, width + step));
             }
@@ -817,7 +817,7 @@ pub unsafe extern "system" fn GetCharacterPlacementW(
     if let Some(results) = results {
         places.truncate(results.count as usize);
         for (index, &(glyph, step, start)) in places.iter().enumerate() {
-            // SAFETY: cada lista que no sea nula tiene sitio para `count`.
+            // SAFETY: each non-null list has room for `count`.
             unsafe {
                 if !results.text.is_null() {
                     *results.text.add(index) = units[index];
@@ -854,7 +854,7 @@ pub unsafe extern "system" fn GetCharacterPlacementA(
     flags: u32,
 ) -> u32 {
     let units = unsafe { wide(bytes, count.max(0) as usize) };
-    // El texto que se devuelve va en bytes: se escribe aparte.
+    // The returned text is in bytes: it is written separately.
     let mut text = alloc::vec![0; units.len()];
     let own = match unsafe { results.as_mut() } {
         Some(results) if !results.text.is_null() => {
@@ -865,7 +865,7 @@ pub unsafe extern "system" fn GetCharacterPlacementA(
     let (start, length) = (units.as_ptr(), units.len() as i32);
     let size = unsafe { GetCharacterPlacementW(context, start, length, maximum, results, flags) };
     if let Some(own) = own {
-        // SAFETY: `results` no es nulo, y el sitio que dio era para el texto en bytes.
+        // SAFETY: `results` is not null, and the space it gave was for the text in bytes.
         unsafe {
             (*results).text = own;
             let given = (*results).count.min(count.max(0) as u32) as usize;
@@ -875,7 +875,7 @@ pub unsafe extern "system" fn GetCharacterPlacementA(
     size
 }
 
-/// Ninguna de las fuentes pide un trato especial.
+/// None of the fonts asks for special treatment.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetFontLanguageInfo(context: u64) -> u32 {
     match with_font(context, |_, _| ()) {
@@ -884,7 +884,7 @@ pub extern "system" fn GetFontLanguageInfo(context: u64) -> u32 {
     }
 }
 
-/// `RASTERIZER_STATUS`: hay letras de contorno.
+/// `RASTERIZER_STATUS`: there are outline fonts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetRasterizerCaps(target: *mut [u16; 3], size: u32) -> Bool {
     const AVAILABLE: u16 = 3;
@@ -892,12 +892,12 @@ pub unsafe extern "system" fn GetRasterizerCaps(target: *mut [u16; 3], size: u32
     if target.is_null() || size < 6 {
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write_unaligned([6, AVAILABLE, SPANISH]) };
     TRUE
 }
 
-/// `CHARSETINFO`: el alfabeto, su página de códigos y sus firmas.
+/// `CHARSETINFO`: the charset, its code page and its signatures.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CharsetInfo {
@@ -906,7 +906,7 @@ pub struct CharsetInfo {
     signature: [u32; 6],
 }
 
-/// Los de Windows, con el bit de cada uno.
+/// Those of Windows, with the bit of each one.
 const CHARSETS: [(u32, u32, u32); 16] = [
     (0, 1252, 0),
     (238, 1250, 1),
@@ -937,13 +937,13 @@ pub unsafe extern "system" fn TranslateCharsetInfo(
         1 => CHARSETS.iter().find(|entry| entry.0 == wanted),
         2 => CHARSETS.iter().find(|entry| entry.1 == wanted),
         3 if !source.is_null() => {
-            // Es una firma: vale el primer bit que tenga.
-            // SAFETY: lo garantiza quien llama.
+            // It is a signature: the first bit it has is the valid one. SAFETY: the caller
+            // guarantees it.
             let bits = unsafe { source.add(4).read_unaligned() };
             CHARSETS.iter().find(|entry| bits >> entry.2 & 1 != 0)
         }
         0x1000 => {
-            // Un idioma: el alfabeto con el que se escribe.
+            // A language: the charset it is written with.
             let page = match wanted & 0x3FF {
                 0x01 | 0x20 | 0x29 => 1256,
                 0x02 | 0x19 | 0x22 | 0x23 | 0x2F | 0x3F => 1251,
@@ -973,7 +973,7 @@ pub unsafe extern "system" fn TranslateCharsetInfo(
             page,
             signature: [0, 0, 0, 0, 1 << bit, 0],
         };
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { target.write_unaligned(info) };
     }
     TRUE
@@ -984,7 +984,7 @@ pub extern "system" fn GetTextCharset(context: u64) -> i32 {
     unsafe { GetTextCharsetInfo(context, core::ptr::null_mut(), 0) }
 }
 
-/// También da qué letras tiene la fuente (`FONTSIGNATURE`).
+/// It also gives which letters the font has (`FONTSIGNATURE`).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTextCharsetInfo(
     context: u64,
@@ -1005,10 +1005,10 @@ pub unsafe extern "system" fn GetTextCharsetInfo(
         return DEFAULT;
     };
     if !target.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { target.write_unaligned(signature) };
     }
-    // Uno sin decidir es el occidental.
+    // An undecided one is the Western one.
     if charset as i32 == DEFAULT {
         0
     } else {
@@ -1016,16 +1016,16 @@ pub unsafe extern "system" fn GetTextCharsetInfo(
     }
 }
 
-// Las fuentes que traen los programas. Solo las ve quien las añade.
+// The fonts that programs bring. Only the one that adds them sees them.
 
-/// Las que vienen de un archivo se recuerdan por su ruta.
+/// Those that come from a file are remembered by their path.
 static FILES: comun::user::Lock<Vec<(Vec<u16>, usize)>> = comun::user::Lock::new(Vec::new());
 
 unsafe fn path_of(name: *const u16) -> Vec<u16> {
     if name.is_null() {
         return alloc::vec![0];
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let length = (0..).take_while(|&at| *name.add(at) != 0).count();
         core::slice::from_raw_parts(name, length + 1).to_vec()
@@ -1068,12 +1068,12 @@ pub unsafe extern "system" fn RemoveFontResourceW(name: *const u16) -> Bool {
     unsafe { RemoveFontResourceExW(name, 0, 0) }
 }
 
-/// La ruta de una función acabada en `A`.
+/// The path of a function ending in `A`.
 unsafe fn wide_path(name: *const u8) -> Vec<u16> {
     if name.is_null() {
         return alloc::vec![0];
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let mut path = unsafe { wide(name, core::ffi::CStr::from_ptr(name.cast()).count_bytes()) };
     path.push(0);
     path
@@ -1109,11 +1109,11 @@ pub unsafe extern "system" fn AddFontMemResourceEx(
     if data.is_null() || size == 0 || count.is_null() {
         return fail(INVALID_PARAMETER) as u64;
     }
-    // SAFETY: quien llama garantiza el tamaño. Se copia: puede soltarlo al volver.
+    // SAFETY: the caller guarantees the size. It is copied: it may be freed on return.
     let data = unsafe { core::slice::from_raw_parts(data, size as usize) }.to_vec();
     let owner = crate::face::new_owner();
     let added = crate::face::install(data, owner);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *count = added as u32 };
     match added {
         0 => fail(INVALID_PARAMETER) as u64,
@@ -1129,7 +1129,7 @@ pub extern "system" fn RemoveFontMemResourceEx(owner: u64) -> Bool {
     }
 }
 
-/// Los `.fot` son de cuando las fuentes de contorno iban aparte. Ya no se hacen.
+/// `.fot` files date from when outline fonts were kept separately. They are no longer made.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateScalableFontResourceW(_: u32, _: u64, _: u64, _: u64) -> Bool {
     fail(INVALID_PARAMETER)

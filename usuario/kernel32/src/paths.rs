@@ -1,5 +1,5 @@
-//! Las funciones `PathCch`: arreglan rutas dentro del sitio que tienen, sin salirse. Devuelven
-//! un `HRESULT`.
+//! The `PathCch` functions: they fix paths within the space they have, without overrunning it. They
+//! return an `HRESULT`.
 
 use crate::memory::LocalAlloc;
 use crate::text::{copy_text, wide};
@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 type Hresult = u32;
 const OK: Hresult = 0;
-/// No había nada que hacer.
+/// There was nothing to do.
 const NOTHING_DONE: Hresult = 1;
 const INVALID_ARGUMENT: Hresult = 0x8007_0057;
 const NO_ROOM: Hresult = 0x8007_007A;
@@ -17,9 +17,9 @@ const TOO_LONG: Hresult = 0x8007_00CE;
 const SEPARATOR: u16 = b'\\' as u16;
 const COLON: u16 = b':' as u16;
 const DOT: u16 = b'.' as u16;
-/// Lo más largo que admiten, con el nulo.
+/// The longest they accept, with the null.
 const LONGEST: usize = 0x8000;
-/// Sin pedir otra cosa, el límite de siempre.
+/// Unless something else is requested, the usual limit.
 const USUAL: usize = 260;
 
 fn same(a: &[u16], b: &str) -> bool {
@@ -34,7 +34,7 @@ fn is_drive(path: &[u16]) -> bool {
     matches!(path, [letter, COLON, ..] if is_letter(*letter))
 }
 
-/// Dónde acaba la raíz: `C:\`, `\\equipo\carpeta`, `\`, y las mismas con `\\?\` delante.
+/// Where the root ends: `C:\`, `\\equipo\carpeta`, `\`, and the same ones with `\\?\` in front.
 fn root_end(path: &[u16]) -> usize {
     let drive = |start: usize| match path.get(start..) {
         Some(rest) if is_drive(rest) => Some(
@@ -48,7 +48,7 @@ fn root_end(path: &[u16]) -> usize {
         _ => None,
     };
     let share = |start: usize| {
-        // El equipo y la carpeta compartida.
+        // The machine and the shared folder.
         let mut breaks = (start..path.len()).filter(|&at| path[at] == SEPARATOR);
         let first = breaks.next();
         first.map_or(path.len(), |_| breaks.next().unwrap_or(path.len()))
@@ -73,7 +73,7 @@ fn root_end(path: &[u16]) -> usize {
     }
 }
 
-/// La ruta que hay en un búfer de ese tamaño. `None` si no cabe su nulo.
+/// The path in a buffer of that size. `None` if its null does not fit.
 unsafe fn read<'a>(path: *const u16, size: usize) -> Option<&'a [u16]> {
     if path.is_null() || size == 0 || size > LONGEST {
         return None;
@@ -84,7 +84,7 @@ unsafe fn read<'a>(path: *const u16, size: usize) -> Option<&'a [u16]> {
 
 unsafe fn write(text: &[u16], target: *mut u16, size: usize) -> Hresult {
     if text.len() >= size {
-        // Lo que había no vale como resultado.
+        // What was there is not valid as a result.
         if size > 0 {
             unsafe { *target = 0 };
         }
@@ -94,14 +94,14 @@ unsafe fn write(text: &[u16], target: *mut u16, size: usize) -> Hresult {
     OK
 }
 
-/// Quita la última barra, salvo la de la raíz.
+/// Removes the last backslash, except that of the root.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCchRemoveBackslash(path: *mut u16, size: usize) -> Hresult {
     let none = core::ptr::null_mut();
     unsafe { PathCchRemoveBackslashEx(path, size, none, none.cast()) }
 }
 
-/// Da también dónde acaba y lo que queda del búfer.
+/// Also gives where it ends and what is left of the buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCchRemoveBackslashEx(
     path: *mut u16,
@@ -166,7 +166,7 @@ pub unsafe extern "system" fn PathCchAddBackslashEx(
     if adds { OK } else { NOTHING_DONE }
 }
 
-/// Se queda con la carpeta.
+/// Keeps the folder.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCchRemoveFileSpec(path: *mut u16, size: usize) -> Hresult {
     let Some(text) = (unsafe { read(path, size) }) else {
@@ -182,7 +182,7 @@ pub unsafe extern "system" fn PathCchRemoveFileSpec(path: *mut u16, size: usize)
     OK
 }
 
-/// Dónde empieza la extensión, con su punto. Sin ella, el final.
+/// Where the extension starts, with its dot. Without one, the end.
 fn extension_start(path: &[u16]) -> usize {
     let is_break = |unit: &u16| *unit == SEPARATOR || *unit == b' ' as u16;
     let name = path.iter().rposition(is_break).map_or(0, |at| at + 1);
@@ -221,7 +221,7 @@ pub unsafe extern "system" fn PathCchRemoveExtension(path: *mut u16, size: usize
     OK
 }
 
-/// Con el punto o sin él.
+/// With or without the dot.
 unsafe fn extended(text: &[u16], extension: *const u16) -> Option<Vec<u16>> {
     let extension = unsafe { wide(extension) };
     let extension = extension.strip_prefix(&[DOT]).unwrap_or(extension);
@@ -237,7 +237,7 @@ unsafe fn extended(text: &[u16], extension: *const u16) -> Option<Vec<u16>> {
     Some(result)
 }
 
-/// Solo la pone si no tiene.
+/// Only adds it if it has none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCchAddExtension(
     path: *mut u16,
@@ -286,7 +286,7 @@ pub unsafe extern "system" fn PathCchSkipRoot(path: *const u16, end: *mut *const
     if path.is_null() || root == 0 {
         return INVALID_ARGUMENT;
     }
-    // La de una carpeta compartida acaba detrás de su barra.
+    // That of a shared folder ends after its backslash.
     let root = root + (text.get(root) == Some(&SEPARATOR)) as usize;
     unsafe { *end = path.add(root) };
     OK
@@ -306,7 +306,7 @@ pub unsafe extern "system" fn PathCchStripToRoot(path: *mut u16, size: usize) ->
     }
 }
 
-/// Quita `\\?\` de delante, si se puede decir lo mismo sin él.
+/// Removes `\\?\` from the front, if the same can be said without it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCchStripPrefix(path: *mut u16, size: usize) -> Hresult {
     let Some(text) = (unsafe { read(path, size) }) else {
@@ -328,7 +328,7 @@ pub unsafe extern "system" fn PathCchStripPrefix(path: *mut u16, size: usize) ->
 const ALLOW_LONG: u32 = 1;
 const ENSURE_TRAILING: u32 = 0x20;
 
-/// Quita los `.` y resuelve los `..`, sin pasar de la raíz.
+/// Removes the `.` and resolves the `..`, without going past the root.
 fn canonical(path: &[u16], flags: u32) -> Vec<u16> {
     let root = root_end(path);
     let mut result = path[..root].to_vec();
@@ -340,7 +340,7 @@ fn canonical(path: &[u16], flags: u32) -> Vec<u16> {
             [DOT, DOT] => {
                 parts.pop();
             }
-            // Los puntos del final sobran, como en cualquier nombre.
+            // Trailing dots are superfluous, as in any name.
             _ => parts.push(part),
         }
     }
@@ -350,7 +350,7 @@ fn canonical(path: &[u16], flags: u32) -> Vec<u16> {
         }
         result.extend_from_slice(part);
     }
-    // La barra del final se conserva.
+    // The trailing backslash is kept.
     let ends = rest.last() == Some(&SEPARATOR) || flags & ENSURE_TRAILING != 0;
     if ends && !parts.is_empty() && result.last() != Some(&SEPARATOR) {
         result.push(SEPARATOR);
@@ -399,8 +399,8 @@ pub unsafe extern "system" fn PathCchCanonicalize(
     unsafe { PathCchCanonicalizeEx(target, size, path, 0) }
 }
 
-/// La segunda, si es absoluta, sustituye a la primera; si solo empieza por una barra,
-/// conserva la unidad.
+/// The second one, if absolute, replaces the first; if it just starts with a backslash, it keeps
+/// the drive.
 fn combined(first: &[u16], second: &[u16], flags: u32) -> Vec<u16> {
     if second.is_empty() {
         return canonical(first, flags);
@@ -452,7 +452,7 @@ pub unsafe extern "system" fn PathCchCombine(
     unsafe { PathCchCombineEx(target, size, first, second, 0) }
 }
 
-/// Como al combinar, pero lo que se añade no puede salirse: su primera barra no cuenta.
+/// Like combining, but what is added cannot escape: its first backslash does not count.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCchAppendEx(
     path: *mut u16,
@@ -483,7 +483,7 @@ pub unsafe extern "system" fn PathCchAppend(
     unsafe { PathCchAppendEx(path, size, more, 0) }
 }
 
-/// La memoria la suelta quien llama con `LocalFree`.
+/// The caller frees the memory with `LocalFree`.
 unsafe fn allocate(result: &[u16], flags: u32, target: *mut *mut u16) -> Hresult {
     unsafe {
         *target = core::ptr::null_mut();
@@ -524,7 +524,7 @@ pub unsafe extern "system" fn PathAllocCanonicalize(
     unsafe { allocate(&canonical(wide(path), flags), flags, target) }
 }
 
-/// Si es `\\equipo`, `\\equipo\carpeta` o `\\?\UNC\…`, y dónde empieza el equipo.
+/// Whether it is `\\equipo`, `\\equipo\carpeta` or `\\?\UNC\…`, and where the machine starts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsUNCEx(path: *const u16, server: *mut *const u16) -> i32 {
     let text = unsafe { wide(path) };

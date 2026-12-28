@@ -1,4 +1,4 @@
-//! Un dibujo en una ventana, para verlo.
+//! A drawing in a window, to see it.
 
 use crate::com::*;
 use crate::paint::{Properties, Stop, solid, stops};
@@ -43,7 +43,7 @@ struct Class {
 unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const DESTROY: u32 = 2;
     if message == DESTROY {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         unsafe { PostQuitMessage(0) };
     }
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
@@ -53,7 +53,7 @@ pub fn run(factory: Object) {
     const VISIBLE_WINDOW: u32 = 0x10CF_0000;
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
     let (name, title) = (wide("Direct2D"), wide("Direct2D"));
-    // SAFETY: los punteros duran toda la llamada.
+    // SAFETY: the pointers last for the whole call.
     unsafe {
         RegisterClassW(&Class {
             style: 0,
@@ -114,7 +114,7 @@ unsafe fn draw(factory: Object, target: Object) {
         call!(target, 47, *const Color: &[0.95, 0.96, 0.98, 1.0] => ());
         let blue = solid(target, [0.0, 0.47, 0.84, 1.0]);
         let dark = solid(target, [0.12, 0.13, 0.16, 1.0]);
-        // Una tarjeta con los colores fundidos y el borde redondeado.
+        // A card with blended colors and a rounded border.
         let all = [
             Stop(0.0, [0.0, 0.47, 0.84, 1.0]),
             Stop(1.0, [0.55, 0.2, 0.75, 1.0]),
@@ -124,7 +124,7 @@ unsafe fn draw(factory: Object, target: Object) {
         let faded = make!(target, 10, *const [f32; 4]: &line, u64: 0, u64: colors);
         let card = [20.0_f32, 20.0, 300.0, 180.0, 16.0, 16.0];
         call!(target, 19, *const [f32; 6]: &card, u64: faded => ());
-        // Unos círculos que se transparentan.
+        // Some translucent circles.
         for (at, color) in [[1.0, 0.3, 0.2], [0.2, 0.8, 0.3], [1.0, 0.8, 0.0]]
             .into_iter()
             .enumerate()
@@ -135,7 +135,7 @@ unsafe fn draw(factory: Object, target: Object) {
             call!(target, 21, *const [f32; 4]: &round, u64: brush => ());
             release(brush);
         }
-        // Las líneas, con sus remates y sus trazos.
+        // The lines, with their caps and their dashes.
         for (at, (cap, pattern)) in [(2, 0), (2, 2), (0, 1), (3, 3)].into_iter().enumerate() {
             let stroke = Stroke {
                 start: cap,
@@ -196,7 +196,7 @@ unsafe fn text(target: Object, brush: Object) {
                 u64: format, *const Rect: &area, u64: brush, u32: 0, u32: 0 => ());
             release(format);
         }
-        // Girado, y con el color de otro pincel.
+        // Rotated, and with the color of another brush.
         let text = wide("Girado");
         let format = make!(letters, 15, *const u16: family.as_ptr(), u64: 0, u32: 400, u32: 0,
             u32: 5, f32: 30.0, *const u16: locale.as_ptr());

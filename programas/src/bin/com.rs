@@ -1,5 +1,5 @@
-//! Recorre `ole32`, `oleaut32`, `shell32` y los identificadores de usuario de
-//! `advapi32`. Debe dar el mismo resultado en Windows y en mi-os.
+//! Goes through `ole32`, `oleaut32`, `shell32` and the user identifiers of `advapi32`. It must give
+//! the same result on Windows and on mi-os.
 
 #![no_std]
 #![no_main]
@@ -7,8 +7,8 @@
 use core::ptr;
 use programas::{Text, say, w};
 
-// El `kernel32` de mi-os también tiene lo de `advapi32`: este va antes para que el
-// enlazador no lo tome de allí.
+// The `kernel32` of mi-os also has what is in `advapi32`: this one goes first so that the linker
+// does not take it from there.
 #[link(name = "advapi32")]
 unsafe extern "system" {
     fn AllocateAndInitializeSid(
@@ -218,7 +218,7 @@ unsafe fn binaries() {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> u32 {
-    // SAFETY: cada prueba pasa punteros válidos.
+    // SAFETY: each test passes valid pointers.
     unsafe {
         com();
         strings();

@@ -1,7 +1,7 @@
-//! `SysTabControl32`: pestañas, en una o varias filas, arriba, abajo o a los lados.
+//! `SysTabControl32`: tabs, in one or several rows, at the top, at the bottom or at the sides.
 //!
-//! Las verticales se colocan como si fueran las de arriba o las de abajo, con el ancho y el
-//! alto cambiados, y se les da la vuelta al enseñarlas.
+//! The vertical ones are placed as if they were the top or bottom ones, with width and height
+//! swapped, and are turned around when shown.
 
 use crate::arrows;
 use crate::base::{
@@ -82,7 +82,7 @@ mod mask {
     pub const STATE: u32 = 0x10;
 }
 
-/// `TCITEM`. Detrás van los datos del programa, que pueden no medir ocho bytes.
+/// `TCITEM`. The program's data goes after it, and may not measure eight bytes.
 #[repr(C)]
 struct Raw {
     mask: u32,
@@ -100,7 +100,7 @@ struct Item {
     state: u32,
     data: Vec<u8>,
     padding: i32,
-    /// Sitio sin contar lo que se ha desplazado.
+    /// Position not counting the scroll.
     area: Rect,
     row: i32,
 }
@@ -114,28 +114,28 @@ pub struct Tabs {
     images: u64,
     is_wide: bool,
     padding: i32,
-    /// Alto y ancho que ha pedido el programa.
+    /// Height and width requested by the program.
     asked: Point,
     least: i32,
     rows: i32,
-    /// En qué lugar está cada fila, desde arriba.
+    /// In which place each row is, from the top.
     order: Vec<i32>,
     extra: usize,
     extended: u32,
     tips: u64,
     owns_tips: bool,
     is_vertical: bool,
-    /// Las flechas, y cuántas pestañas quedan a la izquierda.
+    /// The arrows, and how many tabs are left out on the left.
     arrows: u64,
     first: i32,
 }
 
-/// Cambia lo horizontal por lo vertical, y al revés.
+/// Swaps horizontal and vertical.
 fn turned(area: Rect) -> Rect {
     Rect::new(area.top, area.left, area.bottom, area.right)
 }
 
-/// Entre la imagen y el nombre.
+/// Between the image and the name.
 const IMAGE_GAP: i32 = 6;
 const EDGE: i32 = 2;
 const BUTTON_GAP: i32 = 3;
@@ -160,7 +160,7 @@ impl Tabs {
     }
 
     fn natural_width(&self, item: &Item, style: u32) -> i32 {
-        /// Letras que caben, como poco.
+        /// Characters that fit, at least.
         const LEAST: i32 = 6;
         const FIXED: i32 = 96;
         if style & style::FIXED != 0 {
@@ -185,7 +185,7 @@ impl Tabs {
         (width + 2 * item.padding).max(least)
     }
 
-    /// Coloca las pestañas. Con varias filas, la de la elegida es la más cercana a la página.
+    /// Places the tabs. With several rows, that of the selected one is the closest to the page.
     fn arrange(&mut self, window: u64) {
         let style = style_of(window);
         self.is_vertical = style & style::VERTICAL != 0;
@@ -251,7 +251,7 @@ impl Tabs {
             self.order = (0..rows).collect();
         }
         if style & style::BUTTONS == 0 {
-            // La fila de la elegida pasa a ser la última, y las que tenía debajo suben.
+            // The row of the selected one becomes the last, and those it had below move up.
             let old = self.order[chosen as usize];
             for place in &mut self.order {
                 *place -= (*place > old) as i32;
@@ -270,7 +270,7 @@ impl Tabs {
         self.update_tips(window);
     }
 
-    /// Pasa pestañas de la penúltima fila a la última mientras las iguale.
+    /// Moves tabs from the second-to-last row to the last as long as it evens them out.
     fn balance(&mut self, starts: &mut [usize], gap: i32) {
         let [.., before, last] = starts else {
             return;
@@ -295,7 +295,7 @@ impl Tabs {
         }
     }
 
-    /// Flechas para llegar a las que no caben en una fila.
+    /// Arrows to reach those that do not fit in one row.
     fn set_arrows(&mut self, window: u64, can_need: bool, limit: i32) {
         const SIZE: Point = Point { x: 32, y: 17 };
         const HORIZONTAL: u32 = 0x40;
@@ -303,13 +303,13 @@ impl Tabs {
         if !can_need || used <= limit {
             self.first = 0;
             if self.arrows != 0 {
-                // SAFETY: es una ventana de aquí.
+                // SAFETY: it is a window from here.
                 unsafe { ShowWindow(self.arrows, 0) };
             }
             return;
         }
         let area = client(window);
-        // Lo más que hace falta desplazar.
+        // The most that needs to be scrolled.
         let free = area.right - 43;
         let hidden = |first: &Item| used - (first.area.left - EDGE) > free;
         let most = self.items.iter().take_while(|item| hidden(item)).count() as i32;
@@ -335,7 +335,7 @@ impl Tabs {
             0,
             self.first as u64,
         );
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { ShowWindow(self.arrows, 8) };
     }
 
@@ -366,7 +366,7 @@ impl Tabs {
             .unwrap_or(-1)
     }
 
-    /// Alto de todas las filas.
+    /// Height of all the rows.
     fn band(&self) -> i32 {
         self.rows * self.height()
     }
@@ -402,7 +402,7 @@ impl Tabs {
     }
 }
 
-/// Cambia la elegida sin avisar. Devuelve la de antes.
+/// Changes the selected one without notifying. Returns the previous one.
 fn set_current(window: u64, at: i32) -> i32 {
     let Some(found) = tabs(window) else {
         return -1;
@@ -421,9 +421,9 @@ fn set_current(window: u64, at: i32) -> i32 {
     old
 }
 
-/// Desplaza hasta que se vea una pestaña.
+/// Scrolls until a tab is visible.
 fn show(window: u64, at: i32) {
-    /// Sitio que se deja para las flechas.
+    /// Space left for the arrows.
     const ARROWS: i32 = 42;
     let Some(found) = tabs(window) else {
         return;
@@ -439,7 +439,7 @@ fn show(window: u64, at: i32) {
     found.arrange(window);
 }
 
-/// Cambia la elegida como si lo pidiera el usuario: el programa puede negarse.
+/// Changes the selected one as if the user requested it: the program can refuse.
 fn choose(window: u64, at: i32) -> bool {
     if notify(window, tcn::CHANGING) != 0 {
         return false;
@@ -451,13 +451,13 @@ fn choose(window: u64, at: i32) -> bool {
 
 fn take_focus(window: u64) {
     if style_of(window) & style::FOCUS_NEVER == 0 {
-        // SAFETY: es una ventana que existe.
+        // SAFETY: it is a window that exists.
         unsafe { SetFocus(window) };
     }
 }
 
 fn key_down(window: u64, w: u64) {
-    // `NMTCKEYDOWN`, que va sin huecos.
+    // `NMTCKEYDOWN`, which has no padding.
     #[repr(C)]
     struct Pressed {
         header: Notice,
@@ -486,7 +486,7 @@ fn key_down(window: u64, w: u64) {
         key::HOME => 0,
         key::END => last,
         _ if (w == before || w == after) && found.rows > 1 => {
-            // La que quede en la fila de al lado.
+            // The one that falls in the adjacent row.
             let Some(area) = found.area_of(now) else {
                 return;
             };
@@ -565,7 +565,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
         fill(context, &page, theme::WINDOW);
         frame(context, &page, theme::EDGE);
     }
-    // La elegida, la última: tapa a las de los lados.
+    // The selected one, last: it covers those at its sides.
     let count = found.items.len() as i32;
     let mut order: Vec<i32> = (0..count).filter(|&at| at != found.current).collect();
     if (0..count).contains(&found.current) {
@@ -594,7 +594,7 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
     let has_buttons = style & style::BUTTONS != 0;
     let is_bottom = style & style::BOTTOM != 0;
     if is_current && !has_buttons {
-        // Sobresale y se une con la página.
+        // It sticks out and joins the page.
         (area.left, area.right) = (area.left - EDGE, area.right + EDGE);
         match is_bottom {
             true => (area.top, area.bottom) = (area.top - 1, area.bottom + EDGE),
@@ -610,8 +610,8 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
         paint_tab(window, context, at, style, area);
         return;
     }
-    // Se dibuja como si fuera de las de arriba y se gira: a la izquierda se lee hacia arriba
-    // y a la derecha, hacia abajo.
+    // It is drawn as if it were one of the top ones and rotated: on the left it reads upwards and
+    // on the right, downwards.
     let flat = Rect::sized(0, 0, area.width(), area.height());
     let upright = style & !(style::BOTTOM | style::VERTICAL);
     let pixels = crate::images::rendered(&flat, found.font, |context| {
@@ -629,7 +629,7 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
         }
     }
     crate::images::blit(context, &seen, &out, thickness, length, 255);
-    // Las imágenes no se giran.
+    // The images are not rotated.
     let Some(found) = tabs(window) else {
         return;
     };
@@ -647,7 +647,7 @@ fn draw_tab(window: u64, context: u64, at: i32, style: u32, whole: &Rect) {
     }
 }
 
-/// Lo que ocupan la imagen y el nombre.
+/// The space taken by the image and the name.
 fn used_width(found: &Tabs, item: &Item, context: u64) -> i32 {
     let image = match item.image {
         at if at >= 0 => size_of_images(found.images),
@@ -657,7 +657,7 @@ fn used_width(found: &Tabs, item: &Item, context: u64) -> i32 {
     width + image.map_or(0, |(width, _)| width + IMAGE_GAP)
 }
 
-/// Dónde empieza lo que lleva una pestaña, a lo largo de ella.
+/// Where the contents of a tab start, along it.
 fn image_start(window: u64, at: i32, area: &Rect, style: u32) -> i32 {
     let Some(found) = tabs(window) else {
         return 0;
@@ -673,7 +673,7 @@ fn image_start(window: u64, at: i32, area: &Rect, style: u32) -> i32 {
     }
 }
 
-/// Dibuja una pestaña en horizontal.
+/// Draws a tab horizontally.
 fn paint_tab(window: u64, context: u64, at: i32, style: u32, area: Rect) {
     let Some(found) = tabs(window) else {
         return;
@@ -694,7 +694,7 @@ fn paint_tab(window: u64, context: u64, at: i32, style: u32, area: Rect) {
     };
     let mut shape = area;
     if !is_current && !has_buttons && !found.is_vertical {
-        // Las rayas de dos vecinas van una sobre otra.
+        // The lines of two neighbors go one on top of the other.
         shape.right += (at + 1 < found.items.len() as i32) as i32;
     }
     fill(context, &shape, back);
@@ -761,7 +761,7 @@ fn owner_draw(window: u64, context: u64, at: i32, is_current: bool, area: Rect) 
         area,
         data: u64::from_le_bytes(data),
     };
-    // SAFETY: lo que se guarda se recupera aquí mismo.
+    // SAFETY: what is saved is restored right here.
     unsafe {
         let saved = SaveDC(context);
         send(
@@ -810,7 +810,7 @@ impl Control for Tabs {
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { handle(window, message, w, l) }
     }
 }
@@ -846,7 +846,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
             }
             wm::SET_UNICODE => core::mem::replace(&mut found.is_wide, w != 0) as u64,
             wm::GET_UNICODE => found.is_wide as u64,
-            // Los avisos emergentes preguntan por el texto a través de aquí.
+            // Tooltips ask for the text through here.
             wm::NOTIFY | wm::COMMAND => send(parent_of(window), message, w, l),
             wm::HORIZONTAL_SCROLL if l == found.arrows => {
                 found.first = send(found.arrows, arrows::udm::GET_POSITION_32, 0, 0) as i32;
@@ -879,7 +879,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 ARROWS | CHARACTERS
             }
             wm::NC_HIT_TEST => {
-                // Donde no hay pestañas, los clics son para lo que haya debajo.
+                // Where there are no tabs, clicks are for whatever is underneath.
                 const TRANSPARENT: u64 = -1i64 as u64;
                 let at = crate::base::from_screen(window, low(l), high(l));
                 let has_buttons = style_of(window) & style::BUTTONS != 0;
@@ -1078,7 +1078,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 } else {
                     FIXED
                 };
-                // El alto que devuelve la primera vez es cero.
+                // The height it returns the first time is zero.
                 let old = pack(width, found.asked.y);
                 found.asked = Point {
                     x: low(l),

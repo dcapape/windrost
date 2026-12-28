@@ -1,4 +1,4 @@
-//! La familia de `scanf`.
+//! The `scanf` family.
 
 use crate::convert::{parse_float, parse_integer};
 use crate::locale::{decode, encode, push_units};
@@ -7,7 +7,7 @@ use crate::strings::{Unit, length, slice};
 use alloc::vec::Vec;
 use core::ffi::VaList;
 
-/// De dónde se leen los caracteres.
+/// Where the characters are read from.
 trait Source {
     fn next(&mut self) -> Option<u32>;
     fn back(&mut self, c: u32);
@@ -37,7 +37,7 @@ struct Stream {
 
 impl Source for Stream {
     fn next(&mut self) -> Option<u32> {
-        // SAFETY: el archivo es válido y está bloqueado durante la lectura.
+        // SAFETY: the file is valid and is locked during the read.
         unsafe {
             if self.wide {
                 crate::streams::get_wide(self.file).map(u32::from)
@@ -48,7 +48,7 @@ impl Source for Stream {
     }
 
     fn back(&mut self, c: u32) {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe {
             if self.wide {
                 crate::streams::ungetwc(c as u16, self.file);
@@ -73,7 +73,7 @@ fn skip_spaces(source: &mut dyn Source, read: &mut usize) {
     }
 }
 
-/// Reúne los caracteres que pueden formar parte de un número.
+/// Gathers the characters that can be part of a number.
 fn number(
     source: &mut dyn Source,
     width: usize,
@@ -133,7 +133,7 @@ fn float_accepts(text: &[u32], c: u32) -> bool {
     }
 }
 
-/// Conjunto de `%[…]`.
+/// Set of `%[…]`.
 struct Set {
     ranges: Vec<(u32, u32)>,
     negated: bool,
@@ -178,7 +178,7 @@ impl Arguments {
     }
 }
 
-/// `secure`: tras cada texto viene el tamaño de su destino, como en `scanf_s`.
+/// `secure`: after each text comes the size of its destination, as in `scanf_s`.
 unsafe fn scan<T: Unit>(
     source: &mut dyn Source,
     pattern: *const T,
@@ -220,7 +220,7 @@ unsafe fn scan<T: Unit>(
             width = width * 10 + digit as usize - 0x30;
             i += 1;
         }
-        // Tamaño de los enteros, y si los textos se piden de un tipo concreto.
+        // Size of the integers, and whether the texts are requested in a specific type.
         let (mut size, mut long, mut forced) = (4, 0, None);
         loop {
             match char::from_u32(at(i)) {
@@ -397,7 +397,7 @@ fn at_end(source: &mut dyn Source) -> bool {
     }
 }
 
-/// Guarda el texto leído en el tipo que se pide. Devuelve si cabía.
+/// Stores the text read in the requested type. Returns whether it fit.
 unsafe fn store_text(
     text: &[u32],
     target: u64,
@@ -475,7 +475,7 @@ unsafe fn scan_file<T: Unit>(
 }
 
 fn pointer(arguments: VaList) -> *const u64 {
-    // SAFETY: en Windows, una lista de argumentos es solo un puntero.
+    // SAFETY: on Windows, an argument list is just a pointer.
     unsafe { core::mem::transmute(arguments) }
 }
 
@@ -531,7 +531,7 @@ family!(u8, true, vsscanf_s sscanf_s vfscanf_s fscanf_s vscanf_s scanf_s);
 family!(u16, false, vswscanf swscanf vfwscanf fwscanf vwscanf wscanf);
 family!(u16, true, vswscanf_s swscanf_s vfwscanf_s fwscanf_s vwscanf_s wscanf_s);
 
-/// Con un local, que siempre es el mismo.
+/// With a locale, which is always the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _sscanf_l(
     text: *const u8,

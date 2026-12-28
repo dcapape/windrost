@@ -1,4 +1,4 @@
-//! `MessageBox`: un diálogo que se hace a la medida de su texto.
+//! `MessageBox`: a dialog made to fit its text.
 
 use crate::FALSE;
 use crate::controls;
@@ -15,21 +15,21 @@ use crate::window::{
 };
 use alloc::vec::Vec;
 
-/// Lo que se dibuja, y dónde.
+/// What is drawn, and where.
 struct Content<'a> {
     text: &'a [u16],
     symbol: u32,
-    /// Zona blanca de arriba.
+    /// White area at the top.
     width: i32,
     body: i32,
-    /// Dónde empieza el texto, a qué ancho se parte y lo que ocupa.
+    /// Where the text starts, at what width it is wrapped and what it takes up.
     left: i32,
     limit: i32,
     size: Point,
 }
 
 const MARGIN: i32 = 12;
-/// Partido en líneas y con los `&` tal cual.
+/// Split into lines and with the `&` as is.
 const WRAPPED: u32 = 0x10 | 0x800;
 
 impl Content<'_> {
@@ -51,7 +51,7 @@ impl Content<'_> {
 unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, _: u64) -> u64 {
     match message {
         wm::PAINT => {
-            // SAFETY: lo pone `MessageBoxW`, que espera a que termine el diálogo.
+            // SAFETY: it is set by `MessageBoxW`, which waits for the dialog to finish.
             let content =
                 unsafe { (GetWindowLongPtrW(window, dialog::USER) as *const Content).as_ref() };
             controls::paint(window, 0, |context, _| {
@@ -63,7 +63,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, _: u
         }
         wm::COMMAND => {
             let id = wparam & 0xFFFF;
-            // Escape solo vale si se puede cancelar, o si no hay otra cosa.
+            // Escape is only valid if it can be canceled, or if there is nothing else.
             let offered = GetDlgItem(window, id as i32) != 0;
             let only_ok = GetDlgItem(window, OK as i32) != 0 && children(window).len() == 1;
             if offered || only_ok {
@@ -123,7 +123,7 @@ pub unsafe extern "system" fn MessageBoxW(
     };
     let symbol = kind & 0xF0;
     let screen = window::screen();
-    // El texto manda en el tamaño.
+    // The text rules the size.
     let limit = (screen.right * 5 / 8).max(320);
     let context = GetDC(0);
     let size = unsafe {

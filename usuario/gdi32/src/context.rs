@@ -1,4 +1,4 @@
-//! Contextos de dibujo.
+//! Drawing contexts.
 
 use crate::matrix::{Mapping, Matrix, whole};
 use crate::objects::{self, DEFAULT_BITMAP, Object, stock_handle, table};
@@ -10,13 +10,13 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use comun::window::{Present, Rect, operation};
 
-/// Lo que guarda `SaveDC`. Los colores son píxeles.
+/// What `SaveDC` saves. The colors are pixels.
 #[derive(Clone)]
 pub struct State {
     pub brush: u64,
     pub pen: u64,
     pub font: u64,
-    /// Lo que deja dibujar el programa, sin contar el origen de coordenadas.
+    /// Where the program allows drawing, without counting the coordinate origin.
     pub clip: Option<Region>,
     pub text_color: u32,
     pub back_color: u32,
@@ -31,19 +31,19 @@ pub struct State {
     pub brush_origin: Point,
     pub position: Point,
     pub extra: i32,
-    /// `SetTextJustification`: lo que se reparte y entre cuántos espacios.
+    /// `SetTextJustification`: what is distributed and among how many spaces.
     pub justified: (i32, i32),
     pub miter: f32,
     pub clockwise: bool,
     pub palette: u64,
     pub mapper: u32,
     pub adjustment: [u16; 12],
-    /// Lo que quitó `SetMetaRgn`, que ya no se puede volver a ampliar.
+    /// What `SetMetaRgn` removed, which can no longer be widened again.
     pub meta: Option<Region>,
 }
 
 impl State {
-    /// Lo que tiene un contexto recién hecho.
+    /// What a newly made context has.
     pub fn new() -> Self {
         Self {
             brush: stock_handle(0),
@@ -75,29 +75,29 @@ impl State {
 }
 
 pub struct Context {
-    /// La ventana, o cero si es de memoria.
+    /// The window, or zero if it is a memory one.
     pub window: u64,
     screen: bool,
     pub bitmap: u64,
-    /// Parte del mapa de bits en la que se dibuja.
+    /// Part of the bitmap that is drawn on.
     pub area: Rect,
-    /// Lo que deja dibujar el sistema, dentro de `area` y respecto a ella.
+    /// Where the system allows drawing, inside `area` and relative to it.
     limit: Option<Rect>,
     pub state: State,
     saved: Vec<State>,
-    /// Lo dibujado que la ventana aún no tiene, en el mapa de bits.
+    /// What has been drawn that the window does not have yet, in the bitmap.
     changed: Rect,
-    /// Pasar a la ventana cada imagen en cuanto se copia.
+    /// Pass each image to the window as soon as it is copied.
     immediate: bool,
-    /// Solo se ha dibujado el fondo de la clase.
+    /// Only the class background has been drawn.
     only_background: bool,
-    /// El trayecto que se está haciendo o que está hecho, en las coordenadas del contexto.
+    /// The path being built or already built, in context coordinates.
     pub path: Option<Path>,
-    /// Entre `BeginPath` y `EndPath`: lo que se dibuja va al trayecto.
+    /// Between `BeginPath` and `EndPath`: what is drawn goes to the path.
     pub in_path: bool,
-    /// Un metarchivo, que guarda lo que se le pide en vez de dibujarlo.
+    /// A metafile, which stores what is asked of it instead of drawing it.
     pub recorder: Option<Box<Recorder>>,
-    /// `SetBoundsRect`: por dónde se ha dibujado, si se lleva la cuenta.
+    /// `SetBoundsRect`: where it has been drawn on, if that is being tracked.
     pub bounds: Rect,
     pub counts_bounds: bool,
 }
@@ -123,7 +123,7 @@ impl Context {
         }
     }
 
-    /// Cuántas veces se ha guardado y no se ha recuperado.
+    /// How many times it has been saved and not restored.
     pub fn depth(&self) -> usize {
         self.saved.len()
     }
@@ -132,8 +132,7 @@ impl Context {
         self.window == 0 && !self.screen && self.recorder.is_none()
     }
 
-    /// Lo que mueve de las coordenadas del programa a las del mapa de bits, si no hace nada
-    /// más.
+    /// How far it moves from program coordinates to bitmap ones, if it does nothing else.
     pub fn plain(&self) -> Option<(i32, i32)> {
         let (x, y) = self.state.mapping.plain()?;
         Some((
@@ -142,13 +141,13 @@ impl Context {
         ))
     }
 
-    /// De las coordenadas del programa a las del mapa de bits.
+    /// From program coordinates to bitmap ones.
     pub fn matrix(&self) -> Matrix {
         let area = Matrix::shift(self.area.left as f64, self.area.top as f64);
         self.state.mapping.matrix().then(&area)
     }
 
-    /// Un punto del programa en el mapa de bits.
+    /// A point of the program in the bitmap.
     pub fn place(&self, point: Point) -> Point {
         match self.plain() {
             Some((x, y)) => Point {
@@ -159,8 +158,8 @@ impl Context {
         }
     }
 
-    /// El rectángulo del mapa de bits en el que cae uno del programa. Si está girado, el que
-    /// lo contiene.
+    /// The rectangle of the bitmap where one of the program falls. If it is rotated, the one that
+    /// contains it.
     pub fn place_area(&self, area: &Rect) -> Rect {
         if let Some((x, y)) = self.plain() {
             return Rect::new(
@@ -183,7 +182,7 @@ impl Context {
         Rect::new(left, top, right, bottom)
     }
 
-    /// Los píxeles que toca un rectángulo del programa, aunque esté girado.
+    /// The pixels touched by a rectangle of the program, even if it is rotated.
     pub fn place_region(&self, area: &Rect) -> Region {
         if self.plain().is_some() || self.matrix().is_straight() {
             return Region::rectangle(self.place_area(area));
@@ -192,7 +191,7 @@ impl Context {
         crate::draw::polygon(&corners(area).map(|corner| matrix.point(corner)), true)
     }
 
-    /// Una región del programa, en el mapa de bits.
+    /// A region of the program, in the bitmap.
     pub fn place_whole(&self, region: &Region) -> Region {
         if let Some((x, y)) = self.plain() {
             return region.offset(x, y);
@@ -201,7 +200,7 @@ impl Context {
         parts.fold(Region::default(), |all, part| all.union(&part))
     }
 
-    /// Donde cae en el programa un rectángulo del mapa de bits.
+    /// Where a rectangle of the bitmap falls in the program.
     pub fn back(&self, area: &Rect) -> Rect {
         if let Some((x, y)) = self.plain() {
             return area.offset(-x, -y);
@@ -222,18 +221,18 @@ impl Context {
         })
     }
 
-    /// Lo que deja dibujar el sistema, en las coordenadas del contexto.
+    /// Where the system allows drawing, in context coordinates.
     pub fn allowed(&self) -> Rect {
         let whole = Rect::new(0, 0, self.area.width(), self.area.height());
         self.limit.map_or(whole, |limit| whole.intersect(&limit))
     }
 
-    /// Dónde está en la pantalla.
+    /// Where it is on the screen.
     pub fn screen_origin(&self) -> Point {
         let mut info = comun::window::WindowInfo::default();
         if self.window != 0 {
             let target = &raw mut info as u64;
-            // SAFETY: el destino es válido durante la llamada.
+            // SAFETY: the destination is valid during the call.
             unsafe { NtUserWindowControl(operation::INFO, self.window, target, 0, 0, 0) };
         }
         Point {
@@ -242,7 +241,7 @@ impl Context {
         }
     }
 
-    /// Dónde se puede dibujar, en el mapa de bits.
+    /// Where drawing is possible, in the bitmap.
     pub fn visible(&self) -> Vec<Rect> {
         let whole = self.allowed().offset(self.area.left, self.area.top);
         let clips = [&self.state.clip, &self.state.meta];
@@ -284,7 +283,7 @@ impl Context {
     }
 }
 
-/// Las cuatro esquinas, en orden.
+/// The four corners, in order.
 fn corners(area: &Rect) -> [Point; 4] {
     let at = |x, y| Point { x, y };
     [
@@ -295,16 +294,16 @@ fn corners(area: &Rect) -> [Point; 4] {
     ]
 }
 
-/// El ancho y el alto de la pantalla.
+/// The width and height of the screen.
 pub fn screen_size() -> (i32, i32) {
     let mut state = comun::window::InputState::default();
     let target = &raw mut state as u64;
-    // SAFETY: el destino es válido durante la llamada.
+    // SAFETY: the destination is valid during the call.
     unsafe { NtUserWindowControl(operation::STATE, 0, target, 0, 0, 0) };
     (state.width as i32, state.height as i32)
 }
 
-/// Pasa al núcleo lo dibujado en un contexto.
+/// Passes to the kernel what has been drawn in a context.
 fn present(context: u64) {
     let mut table = table();
     let Some(context) = table.context(context) else {
@@ -315,19 +314,20 @@ fn present(context: u64) {
     }
 }
 
-/// Lo dibujado en una ventana que aún no tiene el núcleo.
+/// What has been drawn in a window and the kernel does not have yet.
 struct Pending {
     window: u64,
     bitmap: u64,
     changed: Rect,
-    /// Donde dibuja el contexto.
+    /// Where the context draws.
     area: Rect,
     only_background: bool,
 }
 
 fn send(table: &objects::Table, pending: &Pending) {
     if let Some(bitmap) = table.bitmap(pending.bitmap) {
-        // No lo ha dibujado el programa: es el fondo, o el marco, que va en toda la ventana.
+        // The program has not drawn it: it is the background, or the frame, which covers the whole
+        // window.
         let whole = Rect::new(0, 0, bitmap.width, bitmap.height);
         let by_itself = pending.only_background || pending.area == whole;
         let request = Present {
@@ -337,7 +337,7 @@ fn send(table: &objects::Table, pending: &Pending) {
             changed: pending.changed,
         };
         let request = &raw const request as u64;
-        // SAFETY: el mapa de bits existe mientras se tenga la tabla.
+        // SAFETY: the bitmap exists while the table is held.
         unsafe {
             NtUserWindowControl(
                 operation::PRESENT,
@@ -351,7 +351,7 @@ fn send(table: &objects::Table, pending: &Pending) {
     }
 }
 
-/// Tras copiar una imagen: los juegos no avisan de otra forma de que han acabado.
+/// After copying an image: games give no other sign that they have finished.
 pub fn image_copied(context: u64) {
     let immediate = table().context(context).is_some_and(|c| c.immediate);
     if immediate {
@@ -359,9 +359,9 @@ pub fn image_copied(context: u64) {
     }
 }
 
-// Propias de mi-os, para `user32`.
+// Specific to mi-os, for `user32`.
 
-/// Contexto que dibuja en `area` del mapa de bits de una ventana.
+/// Context that draws in `area` of the bitmap of a window.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosCreateWindowDC(
     window: u64,
@@ -379,7 +379,7 @@ pub unsafe extern "system" fn MiosCreateWindowDC(
     table().add(Object::Context(Box::new(context)))
 }
 
-/// Cambia el mapa de bits, porque la ventana ha cambiado de tamaño.
+/// Changes the bitmap, because the window has changed size.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MiosUpdateWindowDC(context: u64, bitmap: u64, area: *const Rect) {
     if let Some(context) = table().context(context) {
@@ -394,7 +394,7 @@ pub extern "system" fn MiosPresent(context: u64) {
     present(context);
 }
 
-/// Lo que hay dibujado es el fondo de la clase, que no lo ha puesto el programa.
+/// What is drawn is the class background, which the program has not put there.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosBackgroundDrawn(context: u64) {
     if let Some(context) = table().context(context) {
@@ -402,7 +402,7 @@ pub extern "system" fn MiosBackgroundDrawn(context: u64) {
     }
 }
 
-/// Contexto de toda la pantalla: sirve para preguntar, no para dibujar.
+/// Context of the whole screen: it is for querying, not for drawing.
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosCreateScreenDC(width: i32, height: i32) -> u64 {
     let mut context = Context::new();
@@ -475,12 +475,12 @@ pub extern "system" fn RestoreDC(id: u64, saved: i32) -> Bool {
         return FALSE;
     };
     let count = context.saved.len() as i32;
-    // Los negativos cuentan desde el último guardado.
+    // Negative ones count from the last one saved.
     let index = if saved < 0 { count + saved } else { saved - 1 };
     if saved == 0 || !(0..count).contains(&index) {
         return FALSE;
     }
-    // En un metarchivo solo se puede contar desde el último.
+    // In a metafile it is only possible to count from the last one.
     drop(table);
     crate::record::number(id, crate::record::RESTORE_DC, (index - count) as u32);
     let mut table = crate::objects::table();
@@ -527,7 +527,7 @@ pub extern "system" fn GetDeviceCaps(context: u64, index: i32) -> i32 {
     }
 }
 
-/// Funciones que cambian un dato del contexto y devuelven el anterior.
+/// Functions that change a value of the context and return the previous one.
 macro_rules! settings {
     ($($set:ident, $get:ident, $record:expr, $error:expr, $kind:ty: |$state:ident, $new:ident| $current:expr => $change:expr;)*) => { $(
         #[unsafe(no_mangle)]
@@ -582,7 +582,7 @@ settings! {
         => state.extra = new;
 }
 
-/// Funciones que mueven un punto del contexto y dan el anterior.
+/// Functions that move a point of the context and give the previous one.
 macro_rules! points {
     ($($set:ident, $get:ident, $offset:ident, $record:ident: $($field:ident).+;)*) => { $(
         #[unsafe(no_mangle)]

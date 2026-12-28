@@ -1,5 +1,5 @@
-//! Trabajos: grupos de procesos con límites comunes. Lo hace todo el núcleo; aquí solo cambian
-//! los números de las clases de prioridad.
+//! Jobs: groups of processes with common limits. The kernel does everything; here only the numbers
+//! of the priority classes change.
 
 use crate::process::PRIORITY_CLASSES;
 use crate::sync::{Security, inherits, named, open};
@@ -28,7 +28,7 @@ unsafe extern "system" {
     fn NtTerminateJobObject(job: u64, status: u32) -> Status;
 }
 
-/// Dónde está la prioridad en las dos formas de dar los límites.
+/// Where the priority is in the two ways of giving the limits.
 const PRIORITY_PLACE: usize = core::mem::offset_of!(Limits, priority);
 const FLAGS_PLACE: usize = core::mem::offset_of!(Limits, flags);
 
@@ -56,7 +56,7 @@ pub unsafe extern "system" fn OpenJobObjectW(_access: u32, inherit: Bool, name: 
 
 #[unsafe(no_mangle)]
 pub extern "system" fn AssignProcessToJobObject(job: u64, process: u64) -> Bool {
-    // SAFETY: solo recibe identificadores.
+    // SAFETY: it only receives handles.
     check(unsafe { NtAssignProcessToJobObject(job, process) })
 }
 
@@ -76,7 +76,7 @@ pub unsafe extern "system" fn SetInformationJobObject(
     if source.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !has_limits(class, size) {
             return check(NtSetInformationJobObject(job, class, source, size));
@@ -88,7 +88,7 @@ pub unsafe extern "system" fn SetInformationJobObject(
         if flags.read_unaligned() & PRIORITY != 0 {
             let wanted = place.read_unaligned();
             let found = PRIORITY_CLASSES.iter().find(|(own, _)| *own == wanted);
-            // Windows también admite las que no existen.
+            // Windows also accepts those that do not exist.
             place.write_unaligned(found.map_or(priority::NORMAL, |one| one.1) as u32);
         }
         check(NtSetInformationJobObject(job, class, copy.as_ptr(), size))
@@ -106,7 +106,7 @@ pub unsafe extern "system" fn QueryInformationJobObject(
     if target.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let result = check(NtQueryInformationJobObject(
             job, class, target, size, written,
@@ -126,7 +126,7 @@ pub unsafe extern "system" fn IsProcessInJob(process: u64, job: u64, result: *mu
     if result.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let status = NtIsProcessInJob(process, job);
         ptr::write(result, (status == Status::PROCESS_IN_JOB) as Bool);

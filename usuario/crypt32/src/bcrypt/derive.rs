@@ -1,4 +1,4 @@
-//! Sacar claves de una contraseña o de otra clave.
+//! Deriving keys from a password or from another key.
 
 use super::digest::{Kind as HashKind, keyed, with_hash};
 use super::{
@@ -22,7 +22,7 @@ pub enum Kind {
 pub struct Seed {
     kind: Kind,
     secret: Vec<u8>,
-    /// Lo que HKDF pide como propiedades: el resumen y, después, la clave intermedia.
+    /// What HKDF requests as properties: the hash and, afterwards, the intermediate key.
     hkdf: Lock<(Option<HashKind>, Option<Vec<u8>>)>,
 }
 
@@ -66,7 +66,7 @@ impl Seed {
     }
 }
 
-/// El nombre de un resumen, dado como datos.
+/// The name of a hash, given as data.
 pub fn hash_named(value: &[u8]) -> Result<HashKind> {
     let (units, _) = value.as_chunks();
     let units: Vec<u16> = units.iter().map(|&unit| u16::from_le_bytes(unit)).collect();
@@ -76,7 +76,7 @@ pub fn hash_named(value: &[u8]) -> Result<HashKind> {
 
 fn pbkdf2(kind: HashKind, password: &[u8], salt: &[u8], count: u64, target: &mut [u8]) {
     with_hash!(kind, Hash => {
-        // Una clave de cualquier tamaño vale.
+        // A key of any size is valid.
         let Ok(start) = Hmac::<Hash>::new_from_slice(password) else {
             return;
         };
@@ -116,7 +116,7 @@ pub unsafe extern "system" fn BCryptDeriveKeyPBKDF2(
     }
     status(unsafe {
         with_provider(algorithm, |provider| {
-            // Tiene que estar abierto para llevar clave.
+            // It has to be opened to carry a key.
             let Algorithm::Hash(kind) = provider.algorithm else {
                 return Err(NOT_SUPPORTED);
             };

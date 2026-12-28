@@ -1,14 +1,14 @@
-//! Una figura: rectas y curvas, y las cuentas que se hacen con ellas.
+//! A figure: straight lines and curves, and the calculations done with them.
 
 use crate::stroke;
 use crate::types::{Arc, Ellipse, Matrix, Point, Rect, Rounded, SAME};
 use alloc::vec::Vec;
 use tiny_skia::{Path, PathBuilder, PathSegment};
 
-/// Un punto con más precisión, para las cuentas.
+/// A point with more precision, for the calculations.
 pub type Spot = (f64, f64);
 
-/// Una figura sin curvas, y si está cerrada.
+/// A figure without curves, and whether it is closed.
 pub struct Line {
     pub points: Vec<Spot>,
     pub closed: bool,
@@ -20,23 +20,23 @@ pub enum Segment {
     Curve([Point; 3]),
 }
 
-/// El tramo se rellena, pero no se le pasa el lápiz.
+/// The segment is filled, but the pen does not go over it.
 pub const UNSTROKED: u32 = 1;
 
 #[derive(Clone)]
 pub struct Figure {
     pub start: Point,
-    /// Con sus `D2D1_PATH_SEGMENT`.
+    /// With their `D2D1_PATH_SEGMENT`.
     pub segments: Vec<(Segment, u32)>,
     pub closed: bool,
-    /// Las huecas solo se ven al pasarles el lápiz.
+    /// Hollow ones are only seen when the pen goes over them.
     pub filled: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct Shape {
     pub figures: Vec<Figure>,
-    /// Dentro es donde las figuras dan alguna vuelta, y no donde son impares.
+    /// Inside is where the figures wind around at all, not where they are odd.
     pub winding: bool,
 }
 
@@ -52,7 +52,7 @@ fn wide(point: Point) -> Spot {
     (point.x as f64, point.y as f64)
 }
 
-/// Lo que se separa una curva de cuarto de vuelta de sus puntas.
+/// How far a quarter-turn curve departs from its ends.
 const ROUND: f32 = 0.552_284_8;
 
 impl Figure {
@@ -81,7 +81,7 @@ impl Figure {
         }
     }
 
-    /// Un arco de elipse, como los de SVG: se sabe dónde acaba y se busca el centro.
+    /// An ellipse arc, like the SVG ones: where it ends is known and the center is searched for.
     pub fn arc(&mut self, arc: &Arc, flags: u32) {
         use core::f64::consts::{FRAC_PI_2, TAU};
         let ((x1, y1), (x2, y2)) = (wide(self.end()), wide(arc.to));
@@ -95,12 +95,12 @@ impl Figure {
             return;
         }
         let (sin, cos) = libm::sincos((arc.rotation as f64).to_radians());
-        // El punto medio, sin el giro y con el centro entre las dos puntas.
+        // The midpoint, without the rotation and with the center between the two ends.
         let (hx, hy) = ((x1 - x2) / 2.0, (y1 - y2) / 2.0);
         let (px, py) = (cos * hx + sin * hy, cos * hy - sin * hx);
         let needed = (px / rx) * (px / rx) + (py / ry) * (py / ry);
         if needed > 1.0 {
-            // No llega: se agranda lo justo.
+            // It does not reach: it is enlarged just enough.
             let more = libm::sqrt(needed);
             (rx, ry) = (rx * more, ry * more);
         }
@@ -142,7 +142,7 @@ impl Figure {
         }
     }
 
-    /// Los puntos por los que pasa, sin repetir el primero al final.
+    /// The points it goes through, without repeating the first one at the end.
     fn points(&self, tolerance: f64) -> Vec<Spot> {
         let mut points = alloc::vec![wide(self.start)];
         for (segment, _) in &self.segments {
@@ -155,7 +155,7 @@ impl Figure {
     }
 }
 
-/// Parte una curva en rectas que no se aparten más de `tolerance`.
+/// Splits a curve into straight lines that deviate no more than `tolerance`.
 fn curve(points: &mut Vec<Spot>, [b, c, d]: [Spot; 3], tolerance: f64) {
     let a = points[points.len() - 1];
     let away =
@@ -223,7 +223,7 @@ impl Shape {
         }
         let at = |x: f32, y: f32| Point { x, y };
         let (kx, ky) = (x * (1.0 - ROUND), y * (1.0 - ROUND));
-        // Empieza por la izquierda, como en Windows.
+        // It starts on the left, as in Windows.
         let mut figure = Figure::new(at(left, top + y));
         let mut corner = |line: Point, curve: [Point; 3]| {
             if line != figure.end() {
@@ -282,7 +282,7 @@ impl Shape {
         self
     }
 
-    /// Lo que se rellena, o a lo que se le pasa el lápiz.
+    /// What is filled, or what the pen goes over.
     pub fn path(&self, for_pen: bool) -> Option<Path> {
         let mut path = PathBuilder::new();
         let shown = |figure: &&Figure| for_pen || figure.filled;
@@ -344,7 +344,7 @@ impl Shape {
         shape
     }
 
-    /// Las figuras sin curvas.
+    /// The figures without curves.
     pub fn flat(&self, tolerance: f32) -> Vec<Line> {
         let tolerance = (tolerance as f64).max(1e-4);
         let lines = self.figures.iter().map(|figure| Line {
@@ -354,7 +354,7 @@ impl Shape {
         lines.collect()
     }
 
-    /// Las que se rellenan, sin curvas.
+    /// The ones that are filled, without curves.
     pub fn filled(&self, tolerance: f32) -> Vec<Line> {
         let lines = self.flat(tolerance).into_iter().zip(&self.figures);
         lines
@@ -362,7 +362,7 @@ impl Shape {
             .collect()
     }
 
-    /// ¿Queda dentro ese punto?
+    /// Is that point inside?
     pub fn contains(&self, point: Point, tolerance: f32) -> bool {
         let (x, y) = wide(point);
         let mut turns = 0;
@@ -392,7 +392,7 @@ impl Shape {
         }
     }
 
-    /// El rectángulo que lo contiene, sin contar las figuras huecas.
+    /// The rectangle that contains it, not counting hollow figures.
     pub fn bounds(&self) -> Option<Rect> {
         let mut points = Vec::new();
         for line in self.filled(0.01) {
@@ -412,7 +412,7 @@ impl Shape {
         })
     }
 
-    /// Las rectas de todas las figuras, con lo que mide cada una.
+    /// The straight lines of all the figures, with the length of each one.
     fn steps(&self, tolerance: f32) -> Vec<(Spot, Spot, f64)> {
         let mut all = Vec::new();
         for line in self.flat(tolerance) {
@@ -434,9 +434,9 @@ impl Shape {
         steps.iter().map(|(_, _, length)| length).sum::<f64>() as f32
     }
 
-    /// El punto que está a esa distancia del principio, y hacia dónde va la línea en él.
+    /// The point at that distance from the start, and which way the line goes there.
     pub fn point_at(&self, distance: f32, tolerance: f32) -> Option<(Point, Point)> {
-        // Con más detalle del que piden, para que la dirección salga bien.
+        // With more detail than requested, so that the direction comes out right.
         let steps = self.steps(tolerance.min(0.001));
         let mut left = (distance as f64).max(0.0);
         let last = steps.len().checked_sub(1)?;
@@ -457,7 +457,7 @@ impl Shape {
         None
     }
 
-    /// Lo que pinta un lápiz al pasar por ella.
+    /// What a pen paints when going over it.
     pub fn widened(&self, width: f32, style: &stroke::Style, scale: f32) -> Self {
         match stroke::outline(self, width, style, scale) {
             Some(path) => Self::from_path(&path),
@@ -469,7 +469,7 @@ impl Shape {
     }
 }
 
-/// ¿Queda ese punto en el borde de alguna, o muy cerca?
+/// Is that point on the edge of one of them, or very close?
 pub fn on_edge(lines: &[Line], (x, y): (f64, f64), tolerance: f64) -> bool {
     lines.iter().any(|line| {
         line.points.iter().enumerate().any(|(at, &from)| {
@@ -488,7 +488,7 @@ pub fn on_edge(lines: &[Line], (x, y): (f64, f64), tolerance: f64) -> bool {
     })
 }
 
-/// Una curva de un solo punto de control, como una de dos.
+/// A curve with a single control point, as one with two.
 pub fn quadratic(from: Point, middle: Point, to: Point) -> [Point; 3] {
     let mix = |end: Point| Point {
         x: end.x + (middle.x - end.x) * 2.0 / 3.0,

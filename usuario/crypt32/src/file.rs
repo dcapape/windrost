@@ -1,4 +1,4 @@
-//! Archivos enteros en memoria.
+//! Whole files in memory.
 
 use crate::Result;
 use alloc::vec::Vec;
@@ -21,12 +21,12 @@ unsafe extern "system" {
     fn WriteFile(file: u64, data: *const u8, size: u32, done: *mut u32, overlapped: u64) -> i32;
 }
 
-/// `None` si no se puede leer o es demasiado grande para tener una firma.
+/// `None` if it cannot be read or is too large to have a signature.
 pub unsafe fn read(name: *const u16) -> Option<Vec<u8>> {
     const GENERIC_READ: u32 = 0x8000_0000;
     const SHARE_ALL: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
-    // SAFETY: quien llama da un nombre acabado en nulo, y lo demás es de aquí.
+    // SAFETY: the caller gives a name that ends in a null, and the rest belongs here.
     unsafe {
         let file = CreateFileW(name, GENERIC_READ, SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
         if file == u64::MAX {
@@ -38,11 +38,11 @@ pub unsafe fn read(name: *const u16) -> Option<Vec<u8>> {
     }
 }
 
-/// Lo que queda por leer de uno ya abierto.
+/// What is left to read of one already open.
 pub unsafe fn read_open(file: u64) -> Option<Vec<u8>> {
     const MAXIMUM: i64 = 256 << 20;
     let (mut size, mut read) = (0, 0);
-    // SAFETY: quien llama da un archivo abierto, y se dice cuánto cabe.
+    // SAFETY: the caller gives an open file, and how much fits is stated.
     unsafe {
         if GetFileSizeEx(file, &mut size) == 0 || size > MAXIMUM {
             return None;
@@ -56,7 +56,7 @@ pub unsafe fn read_open(file: u64) -> Option<Vec<u8>> {
 
 pub fn write_to(file: u64, data: &[u8]) -> Result {
     let mut done = 0;
-    // SAFETY: el tamaño es el suyo.
+    // SAFETY: the size is its own.
     unsafe {
         match WriteFile(file, data.as_ptr(), data.len() as u32, &mut done, 0) {
             0 => Err(GetLastError()),
@@ -65,11 +65,11 @@ pub fn write_to(file: u64, data: &[u8]) -> Result {
     }
 }
 
-/// `name` acaba en nulo.
+/// `name` ends in a null.
 pub fn write(name: &[u16], data: &[u8]) -> Result {
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const CREATE_ALWAYS: u32 = 2;
-    // SAFETY: el nombre acaba en nulo, y el archivo se cierra.
+    // SAFETY: the name ends in a null, and the file is closed.
     unsafe {
         let file = CreateFileW(name.as_ptr(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
         if file == u64::MAX {

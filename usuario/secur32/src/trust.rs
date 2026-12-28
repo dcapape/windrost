@@ -1,7 +1,7 @@
-//! Comprueba el certificado de un servidor con `crypt32.dll`, que es quien sabe en quién
-//! se confía.
+//! Checks the certificate of a server with `crypt32.dll`, which is the one that knows who is
+//! trusted.
 //!
-//! Lo usan `secur32` y el `wininet` de `shell32`.
+//! It is used by `secur32` and the `wininet` of `shell32`.
 
 use alloc::vec::Vec;
 use core::ptr;
@@ -16,7 +16,7 @@ crate::lazy::lazy! { c"crypt32.dll":
     fn CertVerifyCertificateChainPolicy(policy: usize, chain: u64, parameters: *const Parameters, status: *mut Status) -> i32;
 }
 
-/// `CERT_CHAIN_PARA`, sin pedir ningún uso.
+/// `CERT_CHAIN_PARA`, without asking for any usage.
 #[repr(C)]
 #[derive(Default)]
 pub struct Wanted {
@@ -54,13 +54,13 @@ pub struct Status {
 
 const X509: u32 = 1;
 
-/// Mete los certificados en un almacén nuevo. Da el del servidor, que es el primero, y hay
-/// que soltar los dos.
+/// Puts the certificates in a new store. Gives the server's one, which is the first, and both have
+/// to be released.
 pub fn open(chain: &[Vec<u8>]) -> Option<(u64, u64)> {
     const MEMORY: usize = 2;
     const ALWAYS: u32 = 4;
     let mut server = 0;
-    // SAFETY: se dice cuánto mide cada uno.
+    // SAFETY: the size of each one is given.
     unsafe {
         let store = CertOpenStore(MEMORY, 0, 0, 0, 0);
         for (at, der) in chain.iter().enumerate() {
@@ -80,7 +80,7 @@ pub fn open(chain: &[Vec<u8>]) -> Option<(u64, u64)> {
     }
 }
 
-/// Cero si vale para ese servidor. `ignored` son los fallos que se perdonan
+/// Zero if it is valid for that server. `ignored` are the failures that are forgiven
 /// (`SECURITY_FLAG_IGNORE_*`).
 pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32) -> u32 {
     const TLS_POLICY: usize = 4;
@@ -110,7 +110,7 @@ pub fn check(chain: &[Vec<u8>], name: &str, ignored: u32) -> u32 {
         error: NO_CERTIFICATE,
         ..Status::default()
     };
-    // SAFETY: todo dura hasta el final, y se suelta lo que se ha abierto.
+    // SAFETY: everything lasts until the end, and what was opened is released.
     unsafe {
         let mut found = 0;
         if CertGetCertificateChain(0, server, ptr::null(), store, &wanted, 0, 0, &mut found) != 0 {

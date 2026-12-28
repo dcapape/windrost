@@ -1,6 +1,6 @@
-//! Pasar un objeto a otro hilo del mismo programa. Todos ven la misma memoria, así que lo
-//! que se guarda es el propio objeto, con una referencia más. No hay hilo que haga de
-//! intermediario: quien lo recibe lo llama directamente. A otro programa no se puede pasar.
+//! Passing an object to another thread of the same program. They all see the same memory, so what
+//! is stored is the object itself, with one more reference. No thread acts as an intermediary:
+//! whoever receives it calls it directly. It cannot be passed to another program.
 
 use crate::object::{
     Object, Table, UNKNOWN, add_reference, guid, interface, method, query, release,
@@ -13,10 +13,10 @@ const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_UNEXPECTED: i32 = 0x8000_FFFF_u32 as i32;
 
 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
-/// Leer y escribir de un `IStream` son iguales: datos, tamaño y cuánto se ha hecho.
+/// Reading and writing an `IStream` are alike: data, size and how much has been done.
 type Transfer = unsafe extern "system" fn(u64, *mut Packet, u32, *mut u32) -> i32;
 
-/// Lo que se escribe: algo para reconocerlo, el programa que lo hizo y el objeto.
+/// What is written: something to recognize it, the program that did it and the object.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Packet {
@@ -25,7 +25,7 @@ struct Packet {
     object: u64,
 }
 
-/// Para otro hilo de este programa.
+/// For another thread of this program.
 const IN_PROCESS: u32 = 3;
 const MARK: u64 = u64::from_le_bytes(*b"mi-osCOM");
 
@@ -50,7 +50,7 @@ pub unsafe extern "system" fn CoMarshalInterface(
     if context != IN_PROCESS {
         return E_NOTIMPL;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut own = 0;
         let status = method::<Query>(object, 0)(object, id, &mut own);
@@ -71,7 +71,7 @@ pub unsafe extern "system" fn CoMarshalInterface(
     }
 }
 
-/// Saca el objeto guardado, con la referencia que tenía.
+/// Takes out the stored object, with the reference it had.
 unsafe fn take(stream: u64) -> Result<u64, i32> {
     const READ: usize = 3;
     if stream == 0 {
@@ -79,12 +79,12 @@ unsafe fn take(stream: u64) -> Result<u64, i32> {
     }
     let mut packet = Packet::default();
     let (size, mut done) = (size_of::<Packet>() as u32, 0);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let status = unsafe { method::<Transfer>(stream, READ)(stream, &mut packet, size, &mut done) };
     if status < 0 {
         return Err(status);
     }
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let process = unsafe { GetCurrentProcessId() } as u64;
     match done == size && packet.mark == MARK && packet.process == process {
         true => Ok(packet.object),
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn CoUnmarshalInterface(
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         match take(stream) {
@@ -117,10 +117,10 @@ pub unsafe extern "system" fn CoUnmarshalInterface(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoReleaseMarshalData(stream: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     match unsafe { take(stream) } {
         Ok(object) => {
-            // SAFETY: esa referencia ya no la usa nadie.
+            // SAFETY: nobody uses that reference any more.
             unsafe { release(object) };
             S_OK
         }
@@ -132,12 +132,12 @@ pub unsafe extern "system" fn CoReleaseMarshalData(stream: u64) -> i32 {
 
 const AGILE_REFERENCE: u128 = 0xC03F6A43_65A4_9818_987E_E0B810D2A6F2;
 
-/// El objeto guardado, que se suelta con la referencia.
+/// The stored object, which is released with the reference.
 struct Kept(u64);
 
 impl Drop for Kept {
     fn drop(&mut self) {
-        // SAFETY: esta referencia es suya.
+        // SAFETY: this reference is its own.
         unsafe { release(self.0) };
     }
 }
@@ -160,7 +160,7 @@ unsafe extern "system" fn reference_resolve(this: u64, id: *const u8, target: *m
     }
 }
 
-/// Una referencia a un objeto que puede usar cualquier hilo.
+/// A reference to an object that any thread can use.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RoGetAgileReference(
     _options: i32,
@@ -171,7 +171,7 @@ pub unsafe extern "system" fn RoGetAgileReference(
     if object == 0 || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         add_reference(object);
         *target = Object::create(&TABLE, Kept(object));
@@ -179,7 +179,7 @@ pub unsafe extern "system" fn RoGetAgileReference(
     S_OK
 }
 
-/// Lo que ocupa un objeto guardado.
+/// What a stored object takes up.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoGetMarshalSizeMax(
     target: *mut u32,
@@ -195,25 +195,25 @@ pub unsafe extern "system" fn CoGetMarshalSizeMax(
     if context != IN_PROCESS {
         return E_NOTIMPL;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = size_of::<Packet>() as u32 };
     S_OK
 }
 
 type Read = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 
-/// Un error, en cuatro bytes.
+/// An error, in four bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoMarshalHresult(stream: u64, mut error: i32) -> i32 {
     let mut done = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { method::<Read>(stream, 4)(stream, (&raw mut error).cast(), 4, &mut done) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CoUnmarshalHresult(stream: u64, error: *mut i32) -> i32 {
     let mut done = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match method::<Read>(stream, 3)(stream, error.cast(), 4, &mut done) {
             S_OK if done != 4 => E_UNEXPECTED,
@@ -225,17 +225,17 @@ pub unsafe extern "system" fn CoUnmarshalHresult(stream: u64, error: *mut i32) -
 // --- `CoCreateFreeThreadedMarshaler` ---
 
 const MARSHAL: u128 = interface(3);
-/// La clase de quien lo hace, que en Windows es también de la biblioteca.
+/// The class of whoever does it, which in Windows is also from the library.
 const IN_PROCESS_CLASS: u128 = interface(0x33A);
 
-/// Va dentro de otro objeto para decir que se puede usar desde cualquier hilo. Tiene su
-/// propio `IUnknown`, para ese otro, y el de `IMarshal`, que es el del otro.
+/// It goes inside another object to say that it can be used from any thread. It has its own
+/// `IUnknown`, for that other one, and that of `IMarshal`, which is the other one's.
 #[repr(C)]
 struct Marshaler {
     own: &'static Table<3>,
     marshal: &'static Table<9>,
     references: AtomicU32,
-    /// El objeto de fuera, o él mismo si no hay.
+    /// The outer object, or itself if there is none.
     outer: u64,
 }
 
@@ -261,7 +261,7 @@ const STEP: u64 = 8;
 
 unsafe extern "system" fn own_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = match guid(id) {
             UNKNOWN => this,
@@ -271,50 +271,50 @@ unsafe extern "system" fn own_query(this: u64, id: *const u8, target: *mut u64) 
                 return E_NOINTERFACE;
             }
         };
-        // Cada una cuenta en el suyo.
+        // Each one counts in its own.
         add_reference(*target);
     }
     S_OK
 }
 
 unsafe extern "system" fn own_add(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let marshaler = unsafe { &*(this as *const Marshaler) };
     marshaler.references.fetch_add(1, Relaxed) + 1
 }
 
 unsafe extern "system" fn own_release(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let left = unsafe { &*(this as *const Marshaler) }
         .references
         .fetch_sub(1, AcqRel)
         - 1;
     if left == 0 {
-        // SAFETY: era la última referencia.
+        // SAFETY: it was the last reference.
         drop(unsafe { Box::from_raw(this as *mut Marshaler) });
     }
     left
 }
 
 unsafe fn outer(this: u64) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*((this - STEP) as *const Marshaler)).outer }
 }
 
 type Count = unsafe extern "system" fn(u64) -> u32;
 
 unsafe extern "system" fn outer_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { method::<Query>(outer(this), 0)(outer(this), id, target) }
 }
 
 unsafe extern "system" fn outer_add(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { method::<Count>(outer(this), 1)(outer(this)) }
 }
 
 unsafe extern "system" fn outer_release(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { method::<Count>(outer(this), 2)(outer(this)) }
 }
 
@@ -330,7 +330,7 @@ unsafe extern "system" fn marshal_class(
     if context != IN_PROCESS {
         return E_NOTIMPL;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = IN_PROCESS_CLASS.into() };
     S_OK
 }
@@ -344,7 +344,7 @@ unsafe extern "system" fn marshal_size(
     flags: u32,
     target: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoGetMarshalSizeMax(target, id, object, context, destination, flags) }
 }
 
@@ -357,7 +357,7 @@ unsafe extern "system" fn marshal_write(
     destination: u64,
     flags: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoMarshalInterface(stream, id, object, context, destination, flags) }
 }
 
@@ -367,12 +367,12 @@ unsafe extern "system" fn marshal_read(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoUnmarshalInterface(stream, id, target) }
 }
 
 unsafe extern "system" fn marshal_release(_: u64, stream: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CoReleaseMarshalData(stream) }
 }
 
@@ -391,7 +391,7 @@ pub unsafe extern "system" fn CoCreateFreeThreadedMarshaler(outer: u64, target: 
         references: AtomicU32::new(1),
         outer,
     }));
-    // SAFETY: es nuevo, y nadie más lo tiene todavía.
+    // SAFETY: it is new, and nobody else has it yet.
     unsafe {
         if outer == 0 {
             (*new).outer = new as u64;

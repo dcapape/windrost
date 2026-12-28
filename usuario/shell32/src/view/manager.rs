@@ -1,4 +1,4 @@
-//! Las columnas de una vista, para que un programa las cambie (`IColumnManager`).
+//! The columns of a view, so that a program can change them (`IColumnManager`).
 
 use super::commands::is_bin;
 use super::native::list;
@@ -33,7 +33,7 @@ struct Info {
     name: [u16; 80],
 }
 
-/// Lo que se da de una columna (`CM_MASK`).
+/// What is given about a column (`CM_MASK`).
 mod field {
     pub const WIDTH: u32 = 1;
     pub const DEFAULT_WIDTH: u32 = 2;
@@ -44,7 +44,7 @@ mod field {
 
 /// `CM_STATE_VISIBLE`.
 const VISIBLE: u32 = 1;
-/// Los anchos que se eligen solos (`CM_SET_WIDTH_VALUE`).
+/// The widths that are chosen automatically (`CM_SET_WIDTH_VALUE`).
 const USE_DEFAULT: u32 = -1_i32 as u32;
 const AUTO_SIZE: u32 = -2_i32 as u32;
 
@@ -52,13 +52,13 @@ unsafe fn view<'a>(this: u64) -> &'a State {
     unsafe { &View::at(Part::at(this).data.0).data }
 }
 
-/// Cuántas tiene la carpeta.
+/// How many the folder has.
 unsafe fn known(this: &State) -> usize {
     let has = |&column: &usize| unsafe { entries::details(this.folder.0, None, column) }.is_some();
     (0..COMPUTER_COLUMNS).take_while(has).count()
 }
 
-/// La que dice una propiedad, si la carpeta la tiene.
+/// The one that shows a property, if the folder has it.
 unsafe fn find(this: &State, property: *const Property) -> Option<usize> {
     unsafe {
         let column = column_of(property.as_ref()?)?;
@@ -74,7 +74,7 @@ fn set_width(this: &State, column: usize, width: i32) {
     this.send(list::SET_WIDTH, column as u64, width as i64 as u64);
 }
 
-/// La quita de la vista o la vuelve a poner como estaba.
+/// Removes it from the view or puts it back as it was.
 fn set_visible(this: &State, column: usize, visible: bool) {
     if visible == is_visible(this, column) {
         return;
@@ -105,7 +105,7 @@ unsafe extern "system" fn set_info(
             return E_INVALIDARG;
         }
         if given.mask & field::STATE != 0 {
-            // El nombre no se puede quitar.
+            // The name cannot be removed.
             set_visible(own, column, given.state & VISIBLE != 0 || column == 0);
         }
         if given.mask & field::WIDTH != 0 {
@@ -164,7 +164,8 @@ unsafe extern "system" fn info(this: u64, property: *const Property, target: *mu
     S_OK
 }
 
-/// Las que se piden (`CM_ENUM_FLAGS`): todas, o las que se ven, en el orden en que se ven.
+/// The requested ones (`CM_ENUM_FLAGS`): all, or the visible ones, in the order in which they are
+/// shown.
 unsafe fn wanted(this: &State, which: u32) -> Option<Vec<usize>> {
     const ALL: u32 = 1;
     const ONLY_VISIBLE: u32 = 2;
@@ -209,7 +210,7 @@ unsafe extern "system" fn columns(this: u64, which: u32, target: *mut Property, 
     S_OK
 }
 
-/// Deja solo esas, en ese orden.
+/// Leaves only those, in that order.
 unsafe extern "system" fn set_columns(this: u64, given: *const Property, count: u32) -> i32 {
     if given.is_null() || count == 0 {
         return E_INVALIDARG;
@@ -227,7 +228,7 @@ unsafe extern "system" fn set_columns(this: u64, given: *const Property, count: 
         if has_repeated {
             return E_INVALIDARG;
         }
-        // El nombre está siempre.
+        // The name is always there.
         if !order.contains(&0) {
             order.insert(0, 0);
         }

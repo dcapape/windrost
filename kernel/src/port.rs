@@ -1,5 +1,5 @@
-//! Puertos de finalización: una cola en la que se avisa de las operaciones que
-//! terminan, y de la que varios hilos pueden ir sacando avisos.
+//! Completion ports: a queue that is notified of the operations that finish, and from which several
+//! threads can take notifications.
 
 use crate::process::UserThread;
 use crate::scheduler;
@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 pub struct Port {
     packets: Mutex<VecDeque<CompletionPacket>>,
-    /// Cuántos hay, para mirarlo sin tomar el cerrojo.
+    /// How many there are, to check it without taking the lock.
     count: AtomicUsize,
 }
 
@@ -41,8 +41,8 @@ impl Port {
         scheduler::wake(self.key());
     }
 
-    /// Espera a que haya algún aviso y saca hasta `maximum`. Si la espera termina
-    /// por otra cosa, devuelve por cuál.
+    /// Waits until there is some notification and takes out up to `maximum`. If the wait ends for
+    /// another reason, returns which one.
     pub fn take(
         self: &Arc<Self>,
         thread: &Arc<UserThread>,
@@ -68,13 +68,13 @@ impl Port {
     }
 }
 
-/// Un puerto y la clave con la que avisa un archivo.
+/// A port and the key with which a file notifies.
 type Target = (Arc<Port>, u64);
 
-/// El puerto de un archivo o de un extremo de una canalización, si tiene.
+/// The port of a file or of a pipe end, if it has one.
 pub struct Link {
     target: Mutex<Option<Target>>,
-    /// No avisar de lo que termina antes de volver de la llamada.
+    /// Do not notify of what finishes before returning from the call.
     skips: AtomicBool,
 }
 
@@ -86,7 +86,7 @@ impl Link {
         }
     }
 
-    /// Solo se puede hacer una vez.
+    /// It can only be done once.
     pub fn bind(&self, port: Arc<Port>, key: u64) -> Result<(), Status> {
         let mut target = self.target.lock();
         if target.is_some() {
@@ -100,7 +100,7 @@ impl Link {
         self.target.lock().clone()
     }
 
-    /// Una vez activado no se puede quitar.
+    /// Once enabled it cannot be removed.
     pub fn skip(&self) {
         self.skips.store(true, Relaxed);
     }

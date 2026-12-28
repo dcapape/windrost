@@ -1,4 +1,4 @@
-//! Lo que hace una ventana con los mensajes que su programa no atiende.
+//! What a window does with the messages that its program does not handle.
 
 use crate::class::style as class_style;
 use crate::frame::{self, command};
@@ -28,7 +28,8 @@ fn system_command(window: u64, order: u64, at: u64) {
         command::RESTORE => {
             ShowWindow(window, 9);
         }
-        // Sin lado o con él, según se haya pedido con el menú o con el ratón.
+        // Without a side or with one, depending on whether it was requested with the menu or with
+        // the mouse.
         command::MOVE => frame::move_size(window, 0, side != 0),
         command::SIZE if side == 0 => frame::move_size(window, 8, false),
         command::SIZE => frame::move_size(window, side, true),
@@ -42,7 +43,7 @@ fn system_command(window: u64, order: u64, at: u64) {
 
 fn set_cursor(window: u64, inner: u64, parameter: u64) -> u64 {
     let zone = low(parameter);
-    // La que contiene a otra puede mandar sobre su puntero.
+    // The one that contains another may control its pointer.
     if let Some(info) = info(window)
         && info.parent != 0
         && zone == hit::CLIENT
@@ -120,7 +121,7 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
     match message {
         wm::NC_CREATE => 1,
         wm::NC_CALC_SIZE => {
-            // SAFETY: siempre empieza por el rectángulo.
+            // SAFETY: it always begins with the rectangle.
             let area = unsafe { &mut *(lparam as *mut Rect) };
             *area = frame::inside(window, area);
             0
@@ -186,7 +187,7 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
             0
         }
         wm::SYSTEM_KEY_UP | wm::KEY_UP => {
-            // Alt sola, sin otra tecla por medio, lleva al menú.
+            // Alt alone, with no other key in between, leads to the menu.
             if wparam == VK_MENU && menu::take_alt() {
                 let top = window::root(window);
                 send(top, wm::SYSTEM_COMMAND, command::KEY_MENU, 0);
@@ -208,7 +209,7 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
         }
         wm::SET_CURSOR => set_cursor(window, wparam, lparam),
         wm::MOUSE_ACTIVATE => {
-            // La de dentro pregunta antes a la que la contiene.
+            // The inner one first asks the one that contains it.
             match info(window) {
                 Some(info) if info.parent != 0 => {
                     match send(info.parent, message, wparam, lparam) {
@@ -227,7 +228,7 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
             0
         }
         wm::POS_CHANGING => {
-            // SAFETY: es una `WINDOWPOS`.
+            // SAFETY: it is a `WINDOWPOS`.
             let position = unsafe { &mut *(lparam as *mut Position) };
             let info = info(window);
             let resizable = info.is_some_and(|info| {
@@ -242,7 +243,7 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
             0
         }
         wm::POS_CHANGED => {
-            // SAFETY: es una `WINDOWPOS`.
+            // SAFETY: it is a `WINDOWPOS`.
             position_changed(window, unsafe { &*(lparam as *const Position) });
             0
         }

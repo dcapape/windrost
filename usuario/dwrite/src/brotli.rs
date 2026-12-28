@@ -1,20 +1,20 @@
-//! Brotli (RFC 7932), con lo que van comprimidas las fuentes WOFF2.
+//! Brotli (RFC 7932), which WOFF2 fonts are compressed with.
 //!
-//! El diccionario y las tablas son los de la propia norma. El archivo del diccionario sale de
-//! la biblioteca de Google, con su licencia al lado.
+//! The dictionary and the tables are those of the standard itself. The dictionary file comes from
+//! Google's library, with its license beside it.
 
 use alloc::vec::Vec;
 
-/// Las palabras más corrientes, de las cortas a las largas.
+/// The most common words, from the short ones to the long ones.
 static WORDS: &[u8; 122_784] = include_bytes!("../brotli/diccionario.bin");
-/// De cada largo hay dos elevado a esto.
+/// Of each length there are two to the power of this.
 const WORD_BITS: [u8; 25] = [
     0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5,
 ];
 
-/// En qué orden vienen los largos de los códigos que dicen los largos de los demás.
+/// The order in which the lengths of the codes that give the lengths of the others come.
 const ORDER: [usize; 18] = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-/// Los bits de más de cada longitud, para lo que se escribe tal cual y para lo que se copia.
+/// The extra bits of each length, for what is written as is and for what is copied.
 const INSERT: [u8; 24] = [
     0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24,
 ];
@@ -24,7 +24,7 @@ const COPY: [u8; 24] = [
 const BLOCK: [u8; 26] = [
     2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 24,
 ];
-/// Las clases de longitud de cada grupo de órdenes.
+/// The length classes of each group of commands.
 const CELLS: [(u8, u8); 11] = [
     (0, 0),
     (0, 8),
@@ -38,7 +38,7 @@ const CELLS: [(u8, u8); 11] = [
     (16, 8),
     (16, 16),
 ];
-/// Las distancias que se dicen a partir de las últimas: cuál de ellas, y cuánto se le suma.
+/// The distances stated relative to the last ones: which of them, and how much is added to it.
 const NEAR: [(usize, i32); 16] = [
     (0, 0),
     (1, 0),
@@ -58,7 +58,7 @@ const NEAR: [(usize, i32); 16] = [
     (1, 3),
 ];
 
-/// Qué clase de letra es, para lo que venga detrás en un texto.
+/// What kind of letter it is, for what comes after it in a text.
 #[rustfmt::skip]
 const KINDS: [u8; 128] = [
      0,  0,  0,  0,  0,  0,  0,  0,  0,  4,  4,  0,  0,  4,  0,  0,
@@ -71,9 +71,9 @@ const KINDS: [u8; 128] = [
     60, 60, 60, 60, 60, 56, 60, 60, 60, 60, 60, 24, 12, 28, 12,  0,
 ];
 
-/// Cómo se cambia una palabra: lo que se pone delante, el cambio, y lo que se pone detrás.
-/// Los cambios son: hasta 9, quitar tantas del final; 10, la primera mayúscula; 11, todas, y
-/// desde 12, quitar del principio.
+/// How a word is changed: what is put in front, the change, and what is put after it. The changes
+/// are: up to 9, remove that many from the end; 10, the first one in uppercase; 11, all of them,
+/// and from 12 on, remove from the start.
 #[rustfmt::skip]
 const CHANGES: [(&[u8], u8, &[u8]); 121] = [
     (b"", 0, b""),
@@ -201,7 +201,7 @@ const CHANGES: [(&[u8], u8, &[u8]); 121] = [
 
 struct Bits<'a> {
     data: &'a [u8],
-    /// Los que ya se han leído y no se han usado.
+    /// The ones that have already been read and have not been used.
     held: u64,
     count: u32,
 }
@@ -224,12 +224,12 @@ impl Bits<'_> {
         Some(self.take(1)? == 1)
     }
 
-    /// Salta hasta el siguiente byte. Lo saltado tiene que ser cero.
+    /// Skips to the next byte. What is skipped has to be zero.
     fn align(&mut self) -> Option<()> {
         (self.take(self.count % 8)? == 0).then_some(())
     }
 
-    /// Un número de 1 a 256.
+    /// A number from 1 to 256.
     fn small(&mut self) -> Option<usize> {
         if !self.is_set()? {
             return Some(1);
@@ -239,7 +239,7 @@ impl Bits<'_> {
     }
 }
 
-/// Un código: cuántos hay de cada largo, y sus símbolos por orden.
+/// A code: how many there are of each length, and its symbols in order.
 #[derive(Default)]
 struct Code {
     counts: [u16; 16],
@@ -261,7 +261,7 @@ impl Code {
         code
     }
 
-    /// El siguiente símbolo. Si solo hay uno no ocupa nada.
+    /// The next symbol. If there is only one, it takes up nothing.
     fn next(&self, bits: &mut Bits) -> Option<usize> {
         if let [only] = self.symbols[..] {
             return Some(only as usize);
@@ -311,7 +311,7 @@ impl Code {
         const FULL: i32 = 1 << 15;
         let mut lengths = Vec::with_capacity(size);
         let (mut room, mut last) = (FULL, 8);
-        // El largo que se está repitiendo, y cuántas veces lleva.
+        // The length being repeated, and how many times so far.
         let mut repeated = (0, 0);
         while lengths.len() < size && room > 0 {
             let symbol = own.next(bits)? as u8;
@@ -328,7 +328,7 @@ impl Code {
             if repeated.0 != length {
                 repeated = (length, 0);
             }
-            // Varias seguidas se multiplican.
+            // Several in a row are multiplied.
             let before = repeated.1;
             if before > 0 {
                 repeated.1 = (before - 2) << extra;
@@ -346,7 +346,7 @@ impl Code {
         (room == 0).then(|| Self::new(&lengths))
     }
 
-    /// Con cuatro símbolos como mucho.
+    /// With four symbols at most.
     fn read_simple(bits: &mut Bits, size: usize) -> Option<Self> {
         let count = bits.take(2)? as usize + 1;
         let width = (size - 1).checked_ilog2().map_or(0, |power| power + 1);
@@ -359,7 +359,7 @@ impl Code {
             symbols.push(symbol);
         }
         let mut counts = [0; 16];
-        // Los del mismo largo van por orden.
+        // Those of the same length go in order.
         match count {
             1 => counts[1] = 1,
             2 => counts[1] = 2,
@@ -377,13 +377,13 @@ impl Code {
     }
 }
 
-/// Lo que vale una clase de longitud: donde acaba la anterior, y sus bits de más.
+/// The value of a length class: where the previous one ends, and its extra bits.
 fn length(bits: &mut Bits, extras: &[u8], first: usize, kind: usize) -> Option<usize> {
     let before = extras[..kind].iter().map(|extra| 1 << extra).sum::<usize>();
     Some(first + before + bits.take(extras[kind] as u32)? as usize)
 }
 
-/// Cada parte de los datos se reparte en bloques de varios tipos, que van cambiando.
+/// Each part of the data is divided into blocks of several types, which keep changing.
 struct Blocks {
     count: usize,
     codes: Option<(Code, Code)>,
@@ -413,7 +413,7 @@ impl Blocks {
         })
     }
 
-    /// El tipo del siguiente.
+    /// The type of the next one.
     fn next(&mut self, bits: &mut Bits) -> Option<usize> {
         if self.left == 0 {
             let (kinds, lengths) = self.codes.as_ref()?;
@@ -431,7 +431,7 @@ impl Blocks {
     }
 }
 
-/// Qué código toca en cada situación, y cuántos códigos hay.
+/// Which code applies in each situation, and how many codes there are.
 fn contexts(bits: &mut Bits, size: usize) -> Option<(Vec<u8>, usize)> {
     let count = bits.small()?;
     if count == 1 {
@@ -447,7 +447,7 @@ fn contexts(bits: &mut Bits, size: usize) -> Option<(Vec<u8>, usize)> {
     while map.len() < size {
         match code.next(bits)? {
             0 => map.push(0),
-            // Un montón de ceros.
+            // A lot of zeros.
             zeros if zeros <= most => {
                 let zeros = (1 << zeros) + bits.take(zeros as u32)? as usize;
                 if map.len() + zeros > size {
@@ -459,7 +459,7 @@ fn contexts(bits: &mut Bits, size: usize) -> Option<(Vec<u8>, usize)> {
         }
     }
     if bits.is_set()? {
-        // Cada número dice cuántos hace que salió el que toca.
+        // Each number says how many ago the one that applies came out.
         let mut recent: [u8; 256] = core::array::from_fn(|at| at as u8);
         for own in &mut map {
             let at = *own as usize;
@@ -474,7 +474,7 @@ fn codes(bits: &mut Bits, count: usize, size: usize) -> Option<Vec<Code>> {
     (0..count).map(|_| Code::read(bits, size)).collect()
 }
 
-/// Lo que se sabe de una letra por las dos anteriores.
+/// What is known about a letter from the previous two.
 fn situation(mode: u32, last: u8, before: u8) -> usize {
     let size = |byte: u8| match byte {
         0 => 0,
@@ -503,7 +503,7 @@ fn situation(mode: u32, last: u8, before: u8) -> usize {
     }) as usize
 }
 
-/// Pone en mayúscula una letra de UTF-8, a la manera de la norma, y dice lo que ocupa.
+/// Converts a UTF-8 letter to uppercase, the way the standard does it, and says what it takes up.
 fn raise(word: &mut [u8]) -> usize {
     match word[0] {
         first @ 0..192 => {
@@ -527,7 +527,7 @@ fn raise(word: &mut [u8]) -> usize {
     }
 }
 
-/// Añade una palabra del diccionario, cambiada.
+/// Adds a word from the dictionary, changed.
 fn add_word(target: &mut Vec<u8>, size: usize, number: usize) -> Option<()> {
     let power = *WORD_BITS.get(size).filter(|power| **power > 0)?;
     let (before, change, after) = *CHANGES.get(number >> power)?;
@@ -556,7 +556,7 @@ fn add_word(target: &mut Vec<u8>, size: usize, number: usize) -> Option<()> {
     Some(())
 }
 
-/// Lo que va comprimido, que no puede pasar de `most`.
+/// The decompressed contents, which cannot exceed `most`.
 pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u8>> {
     let mut bits = Bits {
         data,
@@ -587,7 +587,7 @@ pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u8>> {
         }
         let parts = bits.take(2)?;
         if parts == 3 {
-            // Un hueco, sin nada que descomprimir.
+            // A gap, with nothing to decompress.
             if is_last || bits.is_set()? {
                 return None;
             }
@@ -626,9 +626,9 @@ pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u8>> {
 struct State {
     target: Vec<u8>,
     most: usize,
-    /// Hasta dónde se puede copiar de lo anterior.
+    /// How far back in the previous data it can copy from.
     window: usize,
-    /// Las últimas, primero la más reciente.
+    /// The last ones, the most recent first.
     distances: [usize; 4],
 }
 
@@ -668,7 +668,7 @@ impl State {
             if self.target.len() == end {
                 break;
             }
-            // Las primeras órdenes repiten la última distancia.
+            // The first commands repeat the last distance.
             let jump = match order {
                 0..128 => 0,
                 _ => {
@@ -709,7 +709,7 @@ impl State {
             if done + copy > end {
                 return None;
             }
-            // Puede copiar lo que va escribiendo.
+            // It can copy what it is writing.
             for at in done - distance..done - distance + copy {
                 self.target.push(self.target[at]);
             }

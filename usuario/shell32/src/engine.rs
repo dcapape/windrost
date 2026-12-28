@@ -1,10 +1,9 @@
-//! `IFileOperation`: una lista de cosas que hacer con archivos, y a quién avisar de cada una.
-//! Es lo que usan los exploradores de ahora en lugar de `SHFileOperationW`, y por dentro se
-//! hace igual.
+//! `IFileOperation`: a list of things to do with files, and whom to notify of each one. It is what
+//! today's explorers use instead of `SHFileOperationW`, and inside it is done the same way.
 //!
-//! Los avisos, su orden y sus números son los de Windows, que `operaciones.exe` compara. Un
-//! archivo que se está copiando no se puede cancelar hasta que acaba, y no hay ventana con lo
-//! que falta.
+//! The notifications, their order and their numbers are those of Windows, which `operaciones.exe`
+//! compares. A file being copied cannot be canceled until it finishes, and there is no window with
+//! what is left.
 
 use crate::bin;
 use crate::item::{self, hand_over};
@@ -35,16 +34,16 @@ const OPERATION: u128 = 0x947AAB5F_0A5C_4C13_B4D6_4BF7836FC9F8;
 const ITEM_ARRAY: [u8; 16] = 0x8B85FA9E_15489CA1_456F1F85_B63EA76D_u128.to_le_bytes();
 const ITEM: [u8; 16] = 0xFE7BC361_E2A155BC_42EEE718_43826D1E_u128.to_le_bytes();
 
-/// Cómo ha ido cada cosa, además de bien.
+/// How each thing went, besides well.
 mod done {
-    /// Lo de dentro va aparte.
+    /// What is inside goes separately.
     pub const NOT_HANDLED: i32 = 0x0027_0003;
     pub const SKIPPED: i32 = 0x0027_0005;
-    /// Lo de dentro ha ido con ella.
+    /// What is inside went with it.
     pub const WHOLE: i32 = 0x0027_0008;
 }
 
-/// Una función de quien recibe los avisos, por su número.
+/// A function of whoever receives the notifications, by its number.
 mod notice {
     pub const START: usize = 3;
     pub const FINISH: usize = 4;
@@ -56,16 +55,16 @@ mod notice {
     pub const PROGRESS: usize = 15;
 }
 
-/// Una cosa y su ruta. El objeto puede ser del programa.
+/// A thing and its path. The object may be the program's.
 struct Thing {
     item: u64,
     path: Vec<u16>,
-    /// El que lleva si no se le da otro. Lo de la papelera recupera el suyo.
+    /// The one it has unless it is given another. What is in the Recycle Bin recovers its own.
     name: Vec<u16>,
 }
 
 impl Thing {
-    /// Se queda con una referencia.
+    /// Keeps a reference.
     unsafe fn of(item: u64) -> Result<Self, i32> {
         if item == 0 {
             return Err(E_INVALIDARG);
@@ -76,7 +75,7 @@ impl Thing {
         Ok(Self { item, path, name })
     }
 
-    /// La que hay en una ruta. Si no hay nada, no tiene objeto.
+    /// The one at a path. If there is nothing, it has no object.
     fn at(path: Vec<u16>) -> Self {
         let item = item::from_whole_path(&path).unwrap_or(0);
         let name = split(&path).1.to_vec();
@@ -96,7 +95,7 @@ impl Thing {
 
 impl Drop for Thing {
     fn drop(&mut self) {
-        // SAFETY: la referencia es suya, y `release` no hace nada con un cero.
+        // SAFETY: the reference is its own, and `release` does nothing with a zero.
         unsafe { release(self.item) };
     }
 }
@@ -111,32 +110,32 @@ enum Action {
 
 struct Step {
     action: Action,
-    /// A quién avisar solo de esta.
+    /// Whom to notify of this one only.
     sink: u64,
 }
 
 impl Drop for Step {
     fn drop(&mut self) {
-        // SAFETY: la referencia es suya.
+        // SAFETY: the reference is its own.
         unsafe { release(self.sink) };
     }
 }
 
 struct Queue {
     steps: RefCell<Vec<Step>>,
-    /// A quién avisar de todas, con el número para quitarlo.
+    /// Whom to notify of all of them, with the number to remove it.
     sinks: RefCell<Vec<(u32, u64)>>,
     next_cookie: Cell<u32>,
     flags: Cell<u32>,
     window: Cell<u64>,
-    /// La ventana del programa con lo que falta: aquí solo dice si se ha cancelado.
+    /// The program's window with what is left: here it only says whether it has been canceled.
     dialog: Cell<u64>,
     aborted: Cell<bool>,
 }
 
 impl Drop for Queue {
     fn drop(&mut self) {
-        // SAFETY: las referencias son suyas.
+        // SAFETY: the references are its own.
         unsafe {
             take(&mut *self.sinks.borrow_mut())
                 .into_iter()
@@ -174,9 +173,9 @@ static TABLE: Table<23> = Table([
     was_aborted as *const (),
 ]);
 
-/// La clase, para su fábrica.
+/// The class, for its factory.
 pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) -> i32 {
-    /// Se puede deshacer, y las carpetas que falten se crean sin preguntar.
+    /// It can be undone, and missing folders are created without asking.
     const DEFAULT_FLAGS: u32 = 0x240;
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
@@ -228,7 +227,7 @@ unsafe extern "system" fn unadvise(this: u64, cookie: u32) -> i32 {
         return E_INVALIDARG;
     };
     let (_, sink) = sinks.remove(at);
-    // Puede llamar al programa.
+    // It may call the program.
     drop(sinks);
     unsafe { release(sink) };
     S_OK
@@ -254,7 +253,7 @@ unsafe extern "system" fn set_dialog(this: u64, dialog: u64) -> i32 {
     S_OK
 }
 
-// --- Apuntar lo que hay que hacer ---
+// --- Recording what has to be done ---
 
 unsafe fn add(this: u64, action: Action, sink: u64) {
     unsafe {
@@ -265,7 +264,7 @@ unsafe fn add(this: u64, action: Action, sink: u64) {
     }
 }
 
-/// El nombre nuevo, si se da.
+/// The new name, if given.
 unsafe fn given(name: *const u16) -> Option<Vec<u16>> {
     let name = unsafe { units(name) };
     (!name.is_empty()).then(|| name.to_vec())
@@ -275,7 +274,7 @@ fn status(result: Result<(), i32>) -> i32 {
     result.err().unwrap_or(S_OK)
 }
 
-/// Las cosas de una lista. También vale una suelta.
+/// The things in a list. A single one is also valid.
 unsafe fn each(list: u64, mut add: impl FnMut(u64) -> Result<(), i32>) -> i32 {
     type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
     type Count = unsafe extern "system" fn(u64, *mut u32) -> i32;
@@ -397,7 +396,7 @@ unsafe extern "system" fn new_item(
     sink: u64,
 ) -> i32 {
     unsafe {
-        // Los modelos son de la carpeta de plantillas, que no hay.
+        // The templates are from the templates folder, which there is not.
         if given(template).is_some() {
             return E_NOTIMPL;
         }
@@ -428,7 +427,7 @@ unsafe extern "system" fn perform(this: u64) -> i32 {
         if steps.is_empty() {
             return NOTHING_TO_DO;
         }
-        // Un aviso puede quitar a quien lo recibe, y hasta soltar esto.
+        // A notification may remove whoever receives it, and even release this.
         add_reference(this);
         let sinks = queue.sinks.borrow().iter().map(|sink| sink.1).collect();
         let mut run = Run {
@@ -449,17 +448,17 @@ unsafe extern "system" fn perform(this: u64) -> i32 {
 
 struct Run {
     operation: Operation<'static>,
-    /// Dejarlo al primer error.
+    /// Stop at the first error.
     early: bool,
     sinks: Vec<u64>,
     own_sink: u64,
     dialog: u64,
 }
 
-/// Lo que falla para todo, con su número. Lo demás sigue.
+/// What fails for everything, with its number. The rest goes on.
 type Going = Result<(), i32>;
 
-/// El número que da `IFileOperation` a un error.
+/// The number `IFileOperation` gives to an error.
 fn numbered(error: u32) -> i32 {
     let own = match error {
         CANCELLED => 0x8027_0000,
@@ -480,15 +479,15 @@ fn pointer(text: &[u16]) -> u64 {
 impl Run {
     const EARLY_FAILURE: u32 = 0x10_0000;
 
-    /// Llama a la misma función de todos los que reciben avisos. Se para en el primero que
-    /// diga que no.
+    /// Calls the same function of everyone that receives notifications. Stops at the first one that
+    /// says no.
     fn tell(&self, function: usize, arguments: [u64; 7]) -> Going {
         type Notice = unsafe extern "system" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> i32;
         let [a, b, c, d, e, f, g] = arguments;
         let own = (self.own_sink != 0).then_some(&self.own_sink);
         for &sink in self.sinks.iter().chain(own) {
-            // SAFETY: todas reciben números o punteros, y en x86-64 da igual pasar de más:
-            // los recoge quien llama.
+            // SAFETY: they all receive numbers or pointers, and in x86-64 passing too many does not
+            // matter: the caller cleans them up.
             let status = unsafe { method::<Notice>(sink, function)(sink, a, b, c, d, e, f, g) };
             if status < 0 {
                 return Err(status);
@@ -497,13 +496,13 @@ impl Run {
         Ok(())
     }
 
-    /// Avisa de lo que se va a hacer. Falla si el programa no quiere seguir.
+    /// Notifies of what is about to be done. Fails if the program does not want to continue.
     fn before(&self, function: usize, arguments: [u64; 3]) -> Going {
         type Status = unsafe extern "system" fn(u64, *mut i32) -> i32;
         const CANCELLED_BY_USER: i32 = 3;
         if self.dialog != 0 {
             let mut state = 0;
-            // SAFETY: es `GetOperationStatus` de `IOperationsProgressDialog`.
+            // SAFETY: it is `GetOperationStatus` of `IOperationsProgressDialog`.
             unsafe { method::<Status>(self.dialog, 13)(self.dialog, &mut state) };
             if state == CANCELLED_BY_USER {
                 return Err(numbered(CANCELLED));
@@ -513,7 +512,7 @@ impl Run {
         self.tell(function, [0, a, b, c, 0, 0, 0])
     }
 
-    /// Una cosa no se ha podido hacer.
+    /// A thing could not be done.
     fn failed(&mut self, error: u32) -> Going {
         if self.early || error == CANCELLED {
             return Err(numbered(error));
@@ -561,7 +560,7 @@ impl Run {
             Action::Move(thing, folder, name) | Action::Copy(thing, folder, name) => {
                 let target = within(folder, name.as_deref().unwrap_or(thing.name()));
                 let keep_source = matches!(action, Action::Copy(..));
-                // Windows lo ve antes de empezar, y no avisa.
+                // Windows sees it before starting, and does not notify.
                 if thing.holds(&target) || !keep_source && same(&thing.path, &target) {
                     self.operation.aborted = true;
                     return Ok(());
@@ -603,7 +602,7 @@ impl Run {
         }
     }
 
-    /// Avisa del final de una copia o un cambio de carpeta.
+    /// Notifies of the end of a copy or a change of folder.
     fn transferred(
         &self,
         function: usize,
@@ -645,7 +644,7 @@ impl Run {
             return Err(status);
         }
         let name = name.unwrap_or(thing.name());
-        // Se mira antes de crear nada.
+        // It is checked before creating anything.
         let inside = inside(&thing.path);
         let result = self.operation.copy_one(&thing.path, &folder.path, name);
         let (status, made) = ended(&result, S_OK);
@@ -662,14 +661,14 @@ impl Run {
         Ok(())
     }
 
-    /// Avisa de que se ha borrado algo y, si está en la papelera, de dónde.
+    /// Notifies that something has been deleted and, if it is in the Recycle Bin, where.
     fn deleted(&self, thing: &Thing, status: i32, made: Option<&Thing>) {
         let made = made.map_or(0, |made| made.item);
         let after = [0, thing.item, status as u64, made, 0, 0, 0];
         let _ = self.tell(notice::DELETE + 1, after);
     }
 
-    /// Lo lleva entero a la papelera.
+    /// Takes it whole to the Recycle Bin.
     fn recycle(&mut self, thing: &Thing) -> Going {
         if let Err(status) = self.before(notice::DELETE, [thing.item, 0, 0]) {
             self.deleted(thing, status, None);
@@ -694,7 +693,7 @@ impl Run {
             return Err(status);
         }
         let result = match is_whole_folder(&thing.path) {
-            // De la carpeta se avisa antes que de lo que tiene.
+            // The folder is notified before what it holds.
             true => inside(&thing.path),
             false => attributes(&thing.path)
                 .ok_or(FILE_NOT_FOUND)
@@ -717,7 +716,7 @@ impl Run {
         for name in inside {
             self.delete(&Thing::at(within(&thing.path, &name)))?;
         }
-        // Si queda algo dentro, ya se ha avisado de por qué.
+        // If something is left inside, the reason has already been notified.
         let left = core::mem::replace(&mut self.operation.aborted, before);
         if left {
             self.operation.aborted = true;
@@ -755,7 +754,7 @@ impl Run {
     }
 }
 
-/// El número de cómo ha ido, y lo que ha quedado. Sin ruta, el usuario ha dicho que no.
+/// The number of how it went, and what it resulted in. Without a path, the user said no.
 fn ended(result: &Done<Option<Vec<u16>>>, well: i32) -> (i32, Option<Thing>) {
     match result {
         Ok(Some(path)) => (well, Some(Thing::at(path.clone()))),
@@ -764,7 +763,7 @@ fn ended(result: &Done<Option<Vec<u16>>>, well: i32) -> (i32, Option<Thing>) {
     }
 }
 
-/// Nombres de lo que hay en una carpeta, primero los archivos. De un archivo, nada.
+/// Names of what is in a folder, files first. For a file, nothing.
 fn inside(path: &[u16]) -> Done<Vec<Vec<u16>>> {
     if !is_whole_folder(path) {
         return Ok(Vec::new());
@@ -774,12 +773,12 @@ fn inside(path: &[u16]) -> Done<Vec<Vec<u16>>> {
     Ok(all.into_iter().map(|(name, _)| name).collect())
 }
 
-/// Si es una carpeta de verdad, y no un enlace a otra.
+/// Whether it is a real folder, and not a link to another.
 fn is_whole_folder(path: &[u16]) -> bool {
     attributes(path).is_some_and(|found| found & (DIRECTORY | REPARSE) == DIRECTORY)
 }
 
-/// Crea un archivo vacío o una carpeta, con otro nombre si ese está ocupado.
+/// Creates an empty file or a folder, with another name if that one is taken.
 fn create_new(folder: &[u16], name: &[u16], wanted: u32) -> Done<Vec<u16>> {
     const WRITE: u32 = 0x4000_0000;
     const NEW: u32 = 1;
@@ -792,7 +791,7 @@ fn create_new(folder: &[u16], name: &[u16], wanted: u32) -> Done<Vec<u16>> {
         return Ok(target);
     }
     let path = terminated(&target);
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe {
         let file = CreateFileW(path.as_ptr(), WRITE, 0, 0, NEW, wanted, 0);
         if file == u64::MAX {

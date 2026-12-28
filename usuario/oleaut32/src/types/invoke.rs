@@ -1,6 +1,6 @@
-//! Llamar a una función de un objeto con lo que dice de ella su biblioteca: es lo que hacen
-//! casi todos los `IDispatch`. Los argumentos vienen como `VARIANT`; se pasan al tipo que
-//! pide cada uno, se ponen los que falten y se recoge lo que devuelva.
+//! Calling a function of an object from what its library says about it: this is what almost every
+//! `IDispatch` does. The arguments come as `VARIANT`; they are converted to the type each one asks
+//! for, the missing ones are filled in and whatever it returns is collected.
 
 use super::information::{Found, Information, chain, place_in_table};
 use super::library::{Place, number_of, resolve};
@@ -19,15 +19,15 @@ use core::ptr::null_mut;
 
 const BAD_COUNT: i32 = 0x8002_000E_u32 as i32;
 const NOT_OPTIONAL: i32 = 0x8002_000F_u32 as i32;
-/// `DISP_E_PARAMNOTFOUND`: lo que lleva un argumento que no se da.
+/// `DISP_E_PARAMNOTFOUND`: what an argument that is not given holds.
 const NOT_GIVEN: u32 = 0x8002_0004;
-/// `DISP_E_EXCEPTION`: la función ha fallado, y en `EXCEPINFO` pone por qué.
+/// `DISP_E_EXCEPTION`: the function has failed, and `EXCEPINFO` says why.
 const EXCEPTION: i32 = 0x8002_0009_u32 as i32;
-/// `DISP_E_NOTACOLLECTION`: no hay varios entre los que elegir.
+/// `DISP_E_NOTACOLLECTION`: there are not several to choose from.
 const NOT_A_COLLECTION: i32 = 0x8002_0011_u32 as i32;
-/// `DISPID_PROPERTYPUT`: el argumento es el valor que se pone.
+/// `DISPID_PROPERTYPUT`: the argument is the value being set.
 const NEW_VALUE: i32 = -3;
-/// `DISPID_VALUE`: lo que es el objeto si no se pide nada en concreto.
+/// `DISPID_VALUE`: what the object is if nothing in particular is asked for.
 const VALUE: i32 = 0;
 
 type Whole = [u64; 3];
@@ -56,7 +56,7 @@ pub struct Exception {
     status: i32,
 }
 
-/// Lo que recibe `Invoke`.
+/// What `Invoke` receives.
 pub struct Call {
     pub object: u64,
     pub member: i32,
@@ -79,12 +79,12 @@ type Invoke = unsafe extern "system" fn(
     *mut u32,
 ) -> i32;
 
-/// Cómo se pasa un dato.
+/// How a piece of data is passed.
 #[derive(Clone)]
 enum Shape {
-    /// Uno de los de `VARIANT`.
+    /// One of those of `VARIANT`.
     Value(u16),
-    /// La propia interfaz: lo que se pasa es su dirección, que es un `Object`.
+    /// The interface itself: what is passed is its address, which is an `Object`.
     Interface(Id, u16),
     Object(Id, u16),
     List(u16),
@@ -93,7 +93,7 @@ enum Shape {
 }
 
 impl Shape {
-    /// El tipo que tendría en un `VARIANT`.
+    /// The type it would have in a `VARIANT`.
     fn kind(&self) -> Option<u16> {
         Some(match self {
             Self::Value(only::VOID) => return None,
@@ -155,7 +155,7 @@ unsafe fn shape(owner: u64, of: &Kind, depth: usize) -> Result<Shape> {
                     Shape::Interface(one.id, kind)
                 }
                 (which::CLASS, _) => {
-                    // Se pasa por su interfaz principal.
+                    // It is passed by its main interface.
                     const MAIN: u32 = 1;
                     const EVENTS: u32 = 2;
                     let is_main = |base: &&Base| base.flags & (MAIN | EVENTS) == MAIN;
@@ -169,7 +169,7 @@ unsafe fn shape(owner: u64, of: &Kind, depth: usize) -> Result<Shape> {
     })
 }
 
-/// Al revés que `number_of`.
+/// The reverse of `number_of`.
 fn id_bytes(id: u128) -> Id {
     let mut bytes = id.to_be_bytes();
     bytes[..4].reverse();
@@ -178,7 +178,7 @@ fn id_bytes(id: u128) -> Id {
     bytes
 }
 
-/// Pide a un objeto otra de sus interfaces.
+/// Asks an object for another of its interfaces.
 unsafe fn ask(object: u64, id: &Id) -> Result<u64> {
     type Query = unsafe extern "system" fn(u64, *const Id, *mut u64) -> i32;
     let mut found = 0;
@@ -188,25 +188,25 @@ unsafe fn ask(object: u64, id: &Id) -> Result<u64> {
     }
 }
 
-/// Lo que hay que mantener mientras dura la llamada, y lo que hay que devolver después.
+/// What has to be kept while the call lasts, and what has to be returned afterwards.
 #[derive(Default)]
 struct Frame {
     values: Vec<u64>,
-    /// Sitios a los que apuntan los argumentos.
-    // Cada uno en su sitio: hay direcciones suyas en los argumentos.
+    /// Places the arguments point to.
+    // Each one stays in its place: the arguments hold addresses of them.
     #[allow(clippy::vec_box)]
     cells: Vec<Box<Whole>>,
-    /// Valores convertidos aquí, que hay que soltar.
+    /// Values converted here, which have to be released.
     owned: Vec<Whole>,
-    /// Los que la función cambia y no estaban ya en el tipo que quiere: el sitio, su tipo y
-    /// el argumento donde se espera.
+    /// Those the function changes and that were not already in the type it wants: the place, its
+    /// type and the argument where it is expected.
     back: Vec<(usize, u16, *const u8)>,
 }
 
 impl Drop for Frame {
     fn drop(&mut self) {
         for value in &mut self.owned {
-            // SAFETY: se hicieron aquí.
+            // SAFETY: they were made here.
             unsafe { VariantClear((&raw mut *value).cast()) };
         }
     }
@@ -216,20 +216,20 @@ const fn missing() -> Whole {
     [kind::ERROR as u64, NOT_GIVEN as u64, 0]
 }
 
-/// Si es un argumento que se ha dejado en blanco.
+/// Whether it is an argument that has been left blank.
 unsafe fn is_missing(argument: *const u8) -> bool {
     unsafe { kind_of(argument) == kind::ERROR && content::<u32>(argument) == NOT_GIVEN }
 }
 
 impl Frame {
-    /// Un sitio nuevo, y su dirección.
+    /// A new place, and its address.
     fn cell(&mut self, value: Whole) -> u64 {
         self.cells.push(Box::new(value));
         let cell: *mut Whole = &mut **self.cells.last_mut().unwrap();
         cell as u64
     }
 
-    /// Lo que hay que pasar para dar ese argumento de esa forma.
+    /// What has to be passed to give that argument in that way.
     unsafe fn give(&mut self, shape: &Shape, argument: *const u8, flags: u16) -> Result<u64> {
         unsafe {
             Ok(match shape {
@@ -256,7 +256,7 @@ impl Frame {
                         self.owned.push(value);
                     }
                     match *wanted {
-                        // No cabe: va su dirección.
+                        // It does not fit: its address goes.
                         kind::DECIMAL => self.cell(value),
                         _ => value[1],
                     }
@@ -306,7 +306,7 @@ impl Frame {
         }
     }
 
-    /// Lo mismo para uno que se pasa por su dirección.
+    /// The same for one that is passed by address.
     unsafe fn reference(&mut self, inner: &Shape, argument: *const u8, flags: u16) -> Result<u64> {
         unsafe {
             let given = kind_of(argument);
@@ -325,7 +325,7 @@ impl Frame {
                     false => Err(TYPE_MISMATCH),
                 };
             }
-            // Dentro de otro `VARIANT` que ya es del tipo.
+            // Inside another `VARIANT` that is already of the type.
             if given == kind::VARIANT | kind::BY_REFERENCE {
                 let other: *const u8 = content(argument);
                 if !other.is_null() && kind_of(other) == wanted {
@@ -336,7 +336,7 @@ impl Frame {
             const IN: u16 = 1;
             let value = match self.give(inner, argument, flags) {
                 Ok(value) => value,
-                // Lo que solo sale no tiene por qué valer para entrar.
+                // What only comes out need not be valid as input.
                 Err(_) if is_out && flags & IN == 0 => 0,
                 Err(error) => return Err(error),
             };
@@ -348,7 +348,7 @@ impl Frame {
         }
     }
 
-    /// Lleva lo que haya cambiado a donde lo espera quien llama.
+    /// Takes whatever has changed to where the caller expects it.
     unsafe fn finish(&mut self) {
         for (cell, given, argument) in core::mem::take(&mut self.back) {
             let mut value = [given as u64, self.cells[cell][0], 0];
@@ -371,7 +371,7 @@ impl Frame {
     }
 }
 
-/// Deja en `EXCEPINFO` lo que haya explicado el objeto.
+/// Leaves in `EXCEPINFO` what the object has explained.
 unsafe fn explain(target: *mut Exception, status: i32) {
     type GetText = unsafe extern "system" fn(u64, *mut *mut u16) -> i32;
     type GetTopic = unsafe extern "system" fn(u64, *mut u64) -> i32;
@@ -412,7 +412,7 @@ impl Call {
         unsafe { self.arguments.as_ref() }.copied().unwrap_or(NONE)
     }
 
-    /// Se lo deja al objeto, que es quien sabe.
+    /// Leaves it to the object, which is the one that knows.
     unsafe fn forward(&self, object: u64, member: i32) -> Result<()> {
         if object == 0 {
             return Err(E_INVALIDARG);
@@ -468,11 +468,11 @@ impl Call {
         }
     }
 
-    /// Qué argumento de los que han dado es ese.
+    /// Which of the given arguments that is.
     unsafe fn find(&self, given: &Arguments, at: usize, is_new_value: bool) -> Option<usize> {
         let (count, named) = (given.count as usize, given.named_count as usize);
         let by_name = |id: i32| (0..named).find(|&one| unsafe { *given.named.add(one) } == id);
-        // Van del último al primero.
+        // They go from last to first.
         let by_place = || (at < count - named).then(|| count - 1 - at);
         match is_new_value {
             true => by_name(NEW_VALUE).or_else(by_place),
@@ -490,7 +490,7 @@ impl Call {
         let is_visible = |one: &Parameter| one.flags & (how::LANGUAGE | how::RETURNED) == 0;
         let visible = one.parameters.iter().filter(|one| is_visible(one)).count();
         let by_place = (given.count - given.named_count) as usize;
-        // Con -1, el último es una lista con todos los que queden.
+        // With -1, the last one is a list with all that remain.
         let has_rest = one.optional == -1 && visible > 0;
         if by_place > visible && !has_rest {
             let has_value = visible == 0 && one.how & how::GET != 0;
@@ -500,7 +500,7 @@ impl Call {
             };
         }
         let is_put = one.how & (how::PUT | how::PUT_REFERENCE) != 0;
-        // Cada nombre tiene que ser de algún argumento, y el valor que se pone, decir que lo es.
+        // Each name has to belong to some argument, and the value being set has to say that it is.
         let mut names = (0..given.named_count as usize).map(|at| unsafe { *given.named.add(at) });
         let is_known = |id: i32| is_put && id == NEW_VALUE || (0..visible as i32).contains(&id);
         if !names.clone().all(is_known) || is_put && !names.any(|id| id == NEW_VALUE) {
@@ -509,7 +509,7 @@ impl Call {
         let mut frame = Frame::default();
         frame.values.push(self.object);
         let returned = unsafe { shape(owner, &one.returns, 0) }?;
-        // Lo que no cabe en un registro lo deja donde se le diga, delante de lo demás.
+        // What does not fit in a register is left where it is told, ahead of everything else.
         let is_large = matches!(returned, Shape::Value(kind::VARIANT | kind::DECIMAL));
         let mut result = None;
         if is_large {
@@ -521,7 +521,7 @@ impl Call {
         let mut seen = 0;
         for parameter in &one.parameters {
             let value = if parameter.flags & how::LANGUAGE != 0 {
-                // Quien llama no lo dice: el de la biblioteca.
+                // The caller does not say it: the library's one.
                 unsafe { super::library::model(owner) }.language as u64
             } else if parameter.flags & how::RETURNED != 0 {
                 let Shape::Reference(inner) = unsafe { shape(owner, &parameter.kind, 0) }? else {
@@ -590,7 +590,7 @@ impl Call {
         Ok(())
     }
 
-    /// Un argumento, o lo que vale si no se da.
+    /// An argument, or its value if it is not given.
     unsafe fn argument(
         &self,
         frame: &mut Frame,
@@ -639,7 +639,7 @@ impl Call {
         }
     }
 
-    /// Deja lo que ha devuelto la función donde lo quiere quien llama.
+    /// Leaves what the function has returned where the caller wants it.
     unsafe fn answer(&self, cell: u64, shape: &Shape) -> Result<()> {
         unsafe {
             let mut value = match shape {
@@ -664,7 +664,7 @@ impl Call {
         Ok(())
     }
 
-    /// Una propiedad sin argumentos que se pide con ellos: son para lo que hay en ella.
+    /// A property without arguments that is asked for with them: they are for what it holds.
     unsafe fn through_value(&self, found: &Found) -> Result<()> {
         let mut object = [0; 3];
         let mut none = Arguments {
@@ -692,13 +692,13 @@ impl Call {
 }
 
 impl Call {
-    /// El elemento de una lista que dicen los argumentos.
+    /// The element of a list that the arguments say.
     unsafe fn element(&self, list: u64, kind: u16) -> Result<()> {
         let given = unsafe { self.given() };
         let mut places = Vec::new();
         for at in (0..given.count as usize).rev() {
             let mut place: Whole = [0; 3];
-            // SAFETY: hay tantos argumentos como dicen.
+            // SAFETY: there are as many arguments as they say.
             let done = unsafe {
                 let argument = given.values.add(at).cast::<u8>();
                 VariantChangeType((&raw mut place).cast(), argument, 0, kind::I4)
@@ -732,13 +732,13 @@ impl Call {
     }
 }
 
-/// Los argumentos que sobran, en una lista.
+/// The remaining arguments, in a list.
 struct Rest(*mut crate::array::Array);
 
 impl Drop for Rest {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: se hizo aquí.
+            // SAFETY: it was made here.
             unsafe { crate::array::SafeArrayDestroy(self.0) };
         }
     }

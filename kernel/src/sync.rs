@@ -5,19 +5,18 @@ use core::hint::spin_loop;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU32, Ordering};
 
-/// Cerrojo para secciones muy cortas, también desde interrupciones: las
-/// desactiva mientras está tomado.
+/// Lock for very short sections, also from interrupts: it disables them while it is held.
 ///
-/// Si lo tiene otro procesador, se le espera sin ceder el propio. Si lo tiene este mismo
-/// es un interbloqueo seguro, y se avisa. Los guards anidados deben soltarse en orden
-/// inverso.
+/// If another processor holds it, it is waited for without yielding this one. If this very
+/// processor holds it, that is a certain deadlock, and it is reported. Nested guards must be
+/// released in reverse order.
 pub struct SpinLock<T> {
-    /// El número del procesador que lo tiene, más uno. Cero si está libre.
+    /// The number of the processor that holds it, plus one. Zero if it is free.
     owner: AtomicU32,
     value: UnsafeCell<T>,
 }
 
-// SAFETY: el cerrojo garantiza acceso exclusivo al valor.
+// SAFETY: the lock guarantees exclusive access to the value.
 unsafe impl<T: Send> Sync for SpinLock<T> {}
 
 impl<T> SpinLock<T> {
@@ -34,13 +33,14 @@ impl<T> SpinLock<T> {
         cpu::disable_interrupts();
         while let Err(owner) = self.take() {
             if console::panicking_here() {
-                // Los demás están detenidos, y quizá alguno lo tenía: no lo va a soltar.
+                // The others are stopped, and maybe one of them held it: it is not going to release
+                // it.
                 self.owner.store(this(), Ordering::Relaxed);
                 break;
             }
             assert!(owner != this(), "interbloqueo: el cerrojo ya estaba tomado");
             while self.owner.load(Ordering::Relaxed) != 0 {
-                // Quien lo tiene puede estar esperando a que este atienda un aviso.
+                // The holder may be waiting for this one to handle a notification.
                 processor::serve();
                 spin_loop();
             }
@@ -51,17 +51,17 @@ impl<T> SpinLock<T> {
         }
     }
 
-    /// Lo toma si está libre; si no, dice quién lo tiene.
+    /// Takes it if it is free; if not, says who holds it.
     fn take(&self) -> Result<(), u32> {
         self.owner
             .compare_exchange(0, this(), Ordering::Acquire, Ordering::Relaxed)
             .map(drop)
     }
 
-    /// Lo suelta si lo tiene este procesador.
+    /// Releases it if this processor holds it.
     ///
     /// # Safety
-    /// Con las interrupciones desactivadas y sin ningún guard: se habrá olvidado antes.
+    /// With interrupts disabled and without any guard: it must have been forgotten before.
     pub unsafe fn release_if_held(&self) {
         if self.owner.load(Ordering::Relaxed) == this() {
             self.owner.store(0, Ordering::Release);
@@ -69,28 +69,28 @@ impl<T> SpinLock<T> {
     }
 }
 
-/// Lo que se apunta en `owner`.
+/// What is recorded in `owner`.
 fn this() -> u32 {
     processor::index() as u32 + 1
 }
 
 pub struct SpinGuard<'a, T> {
     lock: &'a SpinLock<T>,
-    /// Si hay que reactivar las interrupciones al soltarlo.
+    /// Whether interrupts must be enabled again on release.
     interrupts: bool,
 }
 
 impl<T> Deref for SpinGuard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &*self.lock.value.get() }
     }
 }
 
 impl<T> DerefMut for SpinGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &mut *self.lock.value.get() }
     }
 }
@@ -99,14 +99,14 @@ impl<T> Drop for SpinGuard<'_, T> {
     fn drop(&mut self) {
         self.lock.owner.store(0, Ordering::Release);
         if self.interrupts {
-            // SAFETY: estaban activadas antes de tomar este cerrojo.
+            // SAFETY: they were enabled before taking this lock.
             unsafe { cpu::enable_interrupts() };
         }
     }
 }
 
-/// Cerrojo entre hilos: quien espera se bloquea y deja la CPU a otros. No sirve
-/// desde interrupciones ni con un `SpinLock` tomado.
+/// Lock between threads: whoever waits blocks and leaves the CPU to others. It cannot be used from
+/// interrupts or with a `SpinLock` held.
 pub struct Mutex<T> {
     state: AtomicU32,
     value: UnsafeCell<T>,
@@ -114,10 +114,10 @@ pub struct Mutex<T> {
 
 const FREE: u32 = 0;
 const LOCKED: u32 = 1;
-/// Tomado, y puede que alguien espere: al soltarlo hay que despertarlo.
+/// Held, and someone may be waiting: they must be woken on release.
 const CONTENDED: u32 = 2;
 
-// SAFETY: el cerrojo garantiza acceso exclusivo al valor.
+// SAFETY: the lock guarantees exclusive access to the value.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
@@ -133,7 +133,7 @@ impl<T> Mutex<T> {
             .state
             .compare_exchange(FREE, LOCKED, Ordering::Acquire, Ordering::Relaxed);
         if free.is_err() {
-            // Quien ha esperado no sabe si queda alguien más, así que supone que sí.
+            // Whoever has waited does not know if anyone else is left, so it assumes so.
             while self.state.swap(CONTENDED, Ordering::Acquire) != FREE {
                 let taken = || self.state.load(Ordering::Relaxed) == CONTENDED;
                 scheduler::block_while(self.key(), taken);
@@ -147,7 +147,7 @@ impl<T> Mutex<T> {
     }
 
     /// # Safety
-    /// Quien tuviera el cerrojo no debe volver a usar el valor.
+    /// Whoever held the lock must not use the value again.
     pub unsafe fn force_unlock(&self) {
         self.state.store(FREE, Ordering::Release);
     }
@@ -160,14 +160,14 @@ pub struct MutexGuard<'a, T> {
 impl<T> Deref for MutexGuard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &*self.lock.value.get() }
     }
 }
 
 impl<T> DerefMut for MutexGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        // SAFETY: tener el guard implica tener el cerrojo.
+        // SAFETY: having the guard implies holding the lock.
         unsafe { &mut *self.lock.value.get() }
     }
 }

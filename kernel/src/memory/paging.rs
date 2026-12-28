@@ -1,5 +1,5 @@
-//! Tablas de páginas de cuatro niveles. Cada proceso tiene su tabla raíz; la
-//! mitad alta de todas apunta a las mismas tablas del núcleo.
+//! Four-level page tables. Each process has its own root table; the upper half of all of them
+//! points to the same kernel tables.
 
 use super::{OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::arch::{cpu, processor};
@@ -9,45 +9,46 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const PRESENT: u64 = 1 << 0;
 pub const WRITE: u64 = 1 << 1;
-/// Accesible en modo usuario.
+/// Accessible in user mode.
 pub const USER: u64 = 1 << 2;
-/// Sin caché, para registros de dispositivos.
+/// Uncached, for device registers.
 pub const NO_CACHE: u64 = 1 << 3 | 1 << 4;
 const HUGE: u64 = 1 << 7;
-// Los bits que la CPU deja libres.
-/// El marco no es de este proceso: es de una imagen que usan varios.
+// The bits that the CPU leaves free.
+/// The frame does not belong to this process: it belongs to an image used by several.
 pub(super) const SHARED: u64 = 1 << 9;
-/// Se puede escribir, pero al hacerlo recibe su propia copia.
+/// It can be written, but on doing so it gets its own copy.
 pub(super) const COPY: u64 = 1 << 10;
-/// Pedida y aún sin marco, que se le da al tocarla. Lleva ya sus permisos.
+/// Requested and still without a frame, which it is given when touched. It already has its
+/// permissions.
 pub(super) const LAZY: u64 = 1 << 11;
 pub const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 const ENTRIES: usize = 512;
-/// Entradas de la raíz que son del proceso; las demás, del núcleo.
+/// Entries of the root that belong to the process; the rest, to the kernel.
 const USER_ENTRIES: usize = ENTRIES / 2;
 
-/// Serializa los cambios en las tablas.
+/// Serializes the changes to the tables.
 static TABLES: SpinLock<()> = SpinLock::new(());
 
-/// La raíz que dejó Limine. La usan los hilos del núcleo.
+/// The root that Limine left. The kernel threads use it.
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
 
 fn slot(table: u64, virt: u64, level: u32) -> *mut u64 {
     let index = (virt >> (12 + 9 * level)) as usize % ENTRIES;
-    // SAFETY: `table` es una tabla de 512 entradas, accesible por el mapa directo.
+    // SAFETY: `table` is a table of 512 entries, accessible through the direct map.
     unsafe { phys_to_virt::<u64>(table).add(index) }
 }
 
-/// Prepara las zonas del núcleo. Sus tablas de segundo nivel se crean ya, para
-/// que las compartan todos los procesos.
+/// Prepares the kernel areas. Their second-level tables are created now, so that all the processes
+/// share them.
 pub(super) fn init(regions: &[u64]) -> Result<(), OutOfMemory> {
     let root = cpu::cr3();
     KERNEL_ROOT.store(root, Ordering::Relaxed);
     for &base in regions {
         let entry = slot(root, base, 3);
-        // SAFETY: la tabla activa siempre es válida.
+        // SAFETY: the active table is always valid.
         unsafe {
             assert!(*entry == 0, "la zona {base:#x} ya está ocupada");
             *entry = frames::allocate()? | PRESENT | WRITE;
@@ -60,15 +61,15 @@ pub fn kernel_root() -> u64 {
     KERNEL_ROOT.load(Ordering::Relaxed)
 }
 
-/// Para las direcciones del núcleo vale cualquier raíz: usa la que esté activa.
+/// For kernel addresses any root will do: it uses the active one.
 pub fn current_root() -> u64 {
     cpu::cr3()
 }
 
-/// Crea la raíz de un proceso, con la mitad baja vacía.
+/// Creates the root of a process, with the lower half empty.
 pub(super) fn new_root() -> Result<u64, OutOfMemory> {
     let root = frames::allocate()?;
-    // SAFETY: las dos tablas tienen 512 entradas y no se solapan.
+    // SAFETY: both tables have 512 entries and do not overlap.
     unsafe {
         phys_to_virt::<u64>(kernel_root())
             .add(USER_ENTRIES)
@@ -80,16 +81,16 @@ pub(super) fn new_root() -> Result<u64, OutOfMemory> {
     Ok(root)
 }
 
-/// Libera la mitad baja de una raíz, con toda su memoria, y la propia raíz.
+/// Frees the lower half of a root, with all its memory, and the root itself.
 ///
 /// # Safety
-/// La raíz debe venir de `new_root` y no puede estar activa.
+/// The root must come from `new_root` and must not be active.
 pub(super) unsafe fn free_root(root: u64) {
     assert!(root != cpu::cr3(), "no se puede liberar la tabla activa");
-    /// Libera lo que cuelga de las primeras `count` entradas de una tabla.
+    /// Frees what hangs from the first `count` entries of a table.
     unsafe fn free_entries(table: u64, count: usize, level: u32) {
         for index in 0..count {
-            // SAFETY: son tablas del proceso, que ya nadie usa.
+            // SAFETY: they are tables of the process, which nobody uses any more.
             unsafe {
                 let entry = *phys_to_virt::<u64>(table).add(index);
                 if entry & PRESENT != 0 {
@@ -103,14 +104,14 @@ pub(super) unsafe fn free_root(root: u64) {
             }
         }
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         free_entries(root, USER_ENTRIES, 3);
         frames::free(root);
     }
 }
 
-/// Mapea una página. Mapear encima de otra es un error del núcleo, salvo si era `LAZY`.
+/// Maps a page. Mapping over another one is a kernel bug, unless it was `LAZY`.
 pub fn map(root: u64, virt: u64, phys: u64, flags: u64) -> Result<(), OutOfMemory> {
     assert!(
         (virt | phys).is_multiple_of(PAGE_SIZE),
@@ -119,20 +120,20 @@ pub fn map(root: u64, virt: u64, phys: u64, flags: u64) -> Result<(), OutOfMemor
     set(root, virt, phys | flags | PRESENT)
 }
 
-/// Apunta que una página tiene derecho a un marco, que recibirá al tocarla.
+/// Records that a page is entitled to a frame, which it will get when touched.
 pub(super) fn promise(root: u64, virt: u64, flags: u64) -> Result<(), OutOfMemory> {
     set(root, virt, flags | LAZY)
 }
 
-/// Pone la entrada de una página que no tiene marco, con las tablas que hagan falta.
+/// Sets the entry of a page that has no frame, with whatever tables are needed.
 fn set(root: u64, virt: u64, value: u64) -> Result<(), OutOfMemory> {
     let _lock = TABLES.lock();
-    // El permiso de usuario debe estar en todos los niveles; manda el último.
+    // The user permission must be in all the levels; the last one decides.
     let user = if virt >> 63 == 0 { USER } else { 0 };
     let mut table = root;
     for level in (1..=3).rev() {
         let entry = slot(table, virt, level);
-        // SAFETY: se recorren tablas válidas con el cerrojo tomado.
+        // SAFETY: valid tables are walked with the lock held.
         unsafe {
             if *entry & PRESENT == 0 {
                 *entry = frames::allocate()? | PRESENT | WRITE | user;
@@ -145,7 +146,7 @@ fn set(root: u64, virt: u64, value: u64) -> Result<(), OutOfMemory> {
         }
     }
     let entry = slot(table, virt, 0);
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         assert!(*entry & PRESENT == 0, "{virt:#x} ya está mapeada");
         *entry = value;
@@ -153,63 +154,63 @@ fn set(root: u64, virt: u64, value: u64) -> Result<(), OutOfMemory> {
     Ok(())
 }
 
-/// Cambia el marco de una página que ya tiene uno. Hasta llamar a `processor::forget`,
-/// algún procesador puede seguir con el de antes.
+/// Changes the frame of a page that already has one. Until `processor::forget` is called, some
+/// processor may keep using the previous one.
 pub(super) fn replace(root: u64, virt: u64, phys: u64, flags: u64) {
     let _lock = TABLES.lock();
     let entry = last(root, virt).expect("la página existe");
-    // SAFETY: `last` devuelve una entrada válida.
+    // SAFETY: `last` returns a valid entry.
     unsafe {
         assert!(*entry & PRESENT != 0, "{virt:#x} no tiene marco");
         *entry = phys | flags | PRESENT;
     }
 }
 
-/// Reserva un marco lleno de ceros y lo mapea.
+/// Allocates a frame filled with zeros and maps it.
 pub fn map_new(root: u64, virt: u64, flags: u64) -> Result<(), OutOfMemory> {
     let phys = frames::allocate()?;
     map(root, virt, phys, flags).inspect_err(|_| {
-        // SAFETY: el marco no ha llegado a mapearse.
+        // SAFETY: the frame was never mapped.
         unsafe { frames::free(phys) };
     })
 }
 
-/// Quita una página y devuelve el marco que ocupaba. Las tablas intermedias se
-/// conservan: volverán a hacer falta en la misma zona.
+/// Removes a page and returns the frame it occupied. The intermediate tables are kept: they will be
+/// needed again in the same area.
 ///
 /// # Safety
-/// No puede quedar nadie usando esa memoria.
+/// Nobody may still be using that memory.
 pub unsafe fn unmap(root: u64, virt: u64) -> Option<u64> {
     let phys = remove(root, virt)? & ADDRESS;
     processor::forget(root, virt..virt + PAGE_SIZE);
     Some(phys)
 }
 
-/// Como `unmap`, pero devuelve la entrada entera, y puede que algún procesador aún recuerde
-/// la página: su marco no se puede tocar hasta llamar a `processor::forget`.
+/// Like `unmap`, but it returns the whole entry, and some processor may still remember the page:
+/// its frame cannot be touched until `processor::forget` is called.
 fn remove(root: u64, virt: u64) -> Option<u64> {
     let _lock = TABLES.lock();
     let entry = last(root, virt)?;
-    // SAFETY: `last` devuelve una entrada válida.
+    // SAFETY: `last` returns a valid entry.
     Some(unsafe { entry.replace(0) }).filter(|&value| value != 0)
 }
 
-/// Páginas que se han quitado.
+/// Pages that have been removed.
 #[derive(Default)]
 pub struct Released {
-    /// Las que tenían un marco propio.
+    /// Those that had a frame of their own.
     pub private: u64,
-    /// Las que tenían el de una imagen, que sigue ocupado.
+    /// Those that had the frame of an image, which is still in use.
     pub shared: u64,
-    /// Las que no habían llegado a tener ninguno.
+    /// Those that had never got one.
     pub lazy: u64,
 }
 
-/// Quita las páginas que haya en un rango y libera su memoria.
-/// Avisa a los demás procesadores una vez cada muchas, y no en cada una.
+/// Removes the pages in a range and frees their memory. It notifies the other processors once every
+/// many pages, not on each one.
 ///
 /// # Safety
-/// No puede quedar nadie usando esa memoria.
+/// Nobody may still be using that memory.
 pub unsafe fn release(root: u64, range: Range<u64>) -> Released {
     const BATCH: usize = 128;
     let mut removed = [0; BATCH];
@@ -224,7 +225,7 @@ pub unsafe fn release(root: u64, range: Range<u64>) -> Released {
                 waiting += 1;
             }
         }
-        // Salta de una vez lo que no tenga ni tablas: puede ser enorme.
+        // Skips in one go whatever does not even have tables: it can be huge.
         let step = granularity(root, page);
         page = (page / step + 1) * step;
         if waiting == BATCH || page >= range.end && waiting > 0 {
@@ -235,7 +236,7 @@ pub unsafe fn release(root: u64, range: Range<u64>) -> Released {
                     continue;
                 }
                 total.private += 1;
-                // SAFETY: ya no la recuerda nadie.
+                // SAFETY: nobody remembers it any more.
                 unsafe { frames::free(entry & ADDRESS) };
             }
             (waiting, first) = (0, page);
@@ -244,40 +245,40 @@ pub unsafe fn release(root: u64, range: Range<u64>) -> Released {
     total
 }
 
-/// Cambia los permisos de una página y devuelve su entrada anterior. Hasta llamar a
-/// `processor::forget`, algún procesador puede seguir con los de antes.
+/// Changes the permissions of a page and returns its previous entry. Until `processor::forget` is
+/// called, some processor may keep using the previous ones.
 pub(super) fn set_flags(root: u64, virt: u64, flags: u64) -> Option<u64> {
     let _lock = TABLES.lock();
     let entry = last(root, virt)?;
-    // SAFETY: `last` devuelve una entrada válida.
+    // SAFETY: `last` returns a valid entry.
     let old = unsafe { *entry };
     if old == 0 {
         return None;
     }
-    // En lo compartido no se escribe nunca.
+    // What is shared is never written to.
     let flags = match old & SHARED != 0 && flags & WRITE != 0 {
         true => flags & !WRITE | COPY,
         false => flags,
     };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { *entry = old & (ADDRESS | PRESENT | SHARED | LAZY) | flags };
     Some(old)
 }
 
-/// Entrada de una página de 4 KiB, si está mapeada o la tiene pedida (`LAZY`).
+/// Entry of a 4 KiB page, if it is mapped or has been requested (`LAZY`).
 pub(super) fn entry(root: u64, virt: u64) -> Option<u64> {
     let _lock = TABLES.lock();
-    // SAFETY: `last` devuelve una entrada válida.
+    // SAFETY: `last` returns a valid entry.
     last(root, virt)
         .map(|entry| unsafe { *entry })
         .filter(|&value| value != 0)
 }
 
-/// Dónde está la entrada de una página de 4 KiB, si existen sus tablas.
+/// Where the entry of a 4 KiB page is, if its tables exist.
 fn last(root: u64, virt: u64) -> Option<*mut u64> {
     let mut table = root;
     for level in (1..=3).rev() {
-        // SAFETY: se recorren tablas válidas; el llamante tiene el cerrojo.
+        // SAFETY: valid tables are walked; the caller holds the lock.
         let value = unsafe { *slot(table, virt, level) };
         if value & PRESENT == 0 {
             return None;
@@ -291,13 +292,13 @@ fn last(root: u64, virt: u64) -> Option<*mut u64> {
     Some(slot(table, virt, 0))
 }
 
-/// Tamaño de lo que describe la última entrada que existe para una dirección:
-/// una página, o todo un tramo sin mapear.
+/// Size of what is described by the last entry that exists for an address: one page, or a whole
+/// unmapped stretch.
 pub(super) fn granularity(root: u64, virt: u64) -> u64 {
     let _lock = TABLES.lock();
     let mut table = root;
     for level in (1..=3).rev() {
-        // SAFETY: se recorren tablas válidas con el cerrojo tomado.
+        // SAFETY: valid tables are walked with the lock held.
         let value = unsafe { *slot(table, virt, level) };
         if value & PRESENT == 0 || value & HUGE != 0 {
             return PAGE_SIZE << (9 * level);
@@ -307,26 +308,26 @@ pub(super) fn granularity(root: u64, virt: u64) -> u64 {
     PAGE_SIZE
 }
 
-/// Dirección física del marco al que apunta una entrada.
+/// Physical address of the frame an entry points to.
 pub(super) fn address_of(entry: u64) -> u64 {
     entry & ADDRESS
 }
 
-/// Dirección física a la que corresponde una virtual.
+/// Physical address that corresponds to a virtual one.
 pub fn translate(root: u64, virt: u64) -> Option<u64> {
     let _lock = TABLES.lock();
     let (entry, level) = find(root, virt)?;
     let offset_mask = (PAGE_SIZE << (9 * level)) - 1;
-    // SAFETY: `find` devuelve una entrada válida.
+    // SAFETY: `find` returns a valid entry.
     Some(unsafe { *entry } & ADDRESS & !offset_mask | virt & offset_mask)
 }
 
-/// Entrada final de una dirección y su nivel (0: página de 4 KiB).
+/// Final entry of an address and its level (0: 4 KiB page).
 fn find(root: u64, virt: u64) -> Option<(*mut u64, u32)> {
     let mut table = root;
     for level in (0..=3).rev() {
         let entry = slot(table, virt, level);
-        // SAFETY: se recorren tablas válidas; el llamante tiene el cerrojo.
+        // SAFETY: valid tables are walked; the caller holds the lock.
         let value = unsafe { *entry };
         if value & PRESENT == 0 {
             return None;

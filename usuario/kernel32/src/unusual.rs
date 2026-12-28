@@ -1,5 +1,5 @@
-//! Funciones documentadas que solo pide algún programa suelto. Casi todas preguntan por
-//! partes de Windows que mi-os no tiene, y contestan que no están.
+//! Documented functions that only the odd program asks for. Almost all of them ask about parts of
+//! Windows that mi-os does not have, and answer that they are not there.
 
 use crate::mapping::OpenFileMappingW;
 use crate::memory::VirtualQuery;
@@ -16,7 +16,7 @@ const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 
 // --- Permisos ---
 
-/// Como `AccessCheck`: mi-os no aplica los permisos.
+/// Like `AccessCheck`: mi-os does not enforce permissions.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AccessCheckByType(
     descriptor: u64,
@@ -31,7 +31,7 @@ pub unsafe extern "system" fn AccessCheckByType(
     granted: *mut u32,
     result: *mut Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         AccessCheck(
             descriptor,
@@ -46,8 +46,8 @@ pub unsafe extern "system" fn AccessCheckByType(
     }
 }
 
-/// `PRIVILEGE_SET`: cuántos, si hacen falta todos, y cada uno con sus opciones. El programa
-/// no tiene ninguno.
+/// `PRIVILEGE_SET`: how many, whether all are needed, and each one with its options. The program
+/// has none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PrivilegeCheck(
     _token: u64,
@@ -57,7 +57,7 @@ pub unsafe extern "system" fn PrivilegeCheck(
     if wanted.is_null() || result.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *result = (*wanted == 0) as Bool };
     TRUE
 }
@@ -92,13 +92,13 @@ pub extern "system" fn LsaLookupClose(_policy: u64) -> Status {
     Status::INVALID_HANDLE
 }
 
-/// No se ha dado ninguna que liberar.
+/// None has been given that needs freeing.
 #[unsafe(no_mangle)]
 pub extern "system" fn LsaLookupFreeMemory(_block: u64) -> Status {
     Status::SUCCESS
 }
 
-// --- La tarjeta gráfica por dentro, que en mi-os no se ve ---
+// --- The inside of the graphics card, which cannot be seen in mi-os ---
 
 macro_rules! no_adapter {
     ($($name:ident)*) => { $(
@@ -111,16 +111,16 @@ macro_rules! no_adapter {
 
 no_adapter! { D3DKMTOpenAdapterFromLuid D3DKMTQueryAdapterInfo D3DKMTEscape D3DKMTCloseAdapter }
 
-/// `DdQueryDisplaySettingsUniqueness`: un número que cambia con la configuración de la
-/// pantalla, y aquí es siempre la misma.
+/// `DdQueryDisplaySettingsUniqueness`: a number that changes with the display settings, and here
+/// they are always the same.
 #[unsafe(no_mangle)]
 pub extern "system" fn GdiEntry13() -> u32 {
     1
 }
 
-// --- Paquetes, dispositivos y avisos ---
+// --- Packages, devices and notifications ---
 
-/// No hay paquetes de los que depender.
+/// There are no packages to depend on.
 #[unsafe(no_mangle)]
 pub extern "system" fn TryCreatePackageDependency(
     _user: u64,
@@ -155,7 +155,7 @@ pub unsafe extern "system" fn DevCreateObjectQuery(
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
@@ -163,7 +163,7 @@ pub unsafe extern "system" fn DevCreateObjectQuery(
 #[unsafe(no_mangle)]
 pub extern "system" fn DevCloseObjectQuery(_query: u64) {}
 
-/// Dispositivos hechos por un programa. Hacen falta privilegios para crearlos.
+/// Devices made by a program. Creating them requires privileges.
 #[unsafe(no_mangle)]
 pub extern "system" fn SwDeviceCreate(
     _enumerator: *const u16,
@@ -187,8 +187,8 @@ pub extern "system" fn SwDeviceSetLifetime(_device: u64, _lifetime: i32) -> i32 
 #[unsafe(no_mangle)]
 pub extern "system" fn SwDeviceClose(_device: u64) {}
 
-/// Las novedades que Windows enciende poco a poco: de ninguna se sabe nada, y el programa
-/// usa lo que traiga de serie.
+/// The new features that Windows turns on little by little: nothing is known about any of them, and
+/// the program uses its built-in default.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetFeatureEnabledState(_feature: u32, _when: u32) -> u32 {
     0
@@ -202,7 +202,7 @@ pub unsafe extern "system" fn GetFeatureVariant(
     has_notification: *mut Bool,
 ) -> u32 {
     if !has_notification.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { *has_notification = FALSE };
     }
     0
@@ -221,7 +221,7 @@ pub unsafe extern "system" fn SubscribeFeatureStateChangeNotification(
     _context: u64,
 ) {
     if !subscription.is_null() {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { *subscription = 0 };
     }
 }
@@ -234,7 +234,7 @@ pub extern "system" fn IsDeveloperModeEnabled() -> Bool {
     FALSE
 }
 
-/// Un programa que no es de la tienda no se suspende: el aviso no llegaría nunca.
+/// A program that is not from the store is not suspended: the notification would never arrive.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterAppStateChangeNotification(
     _callback: u64,
@@ -244,7 +244,7 @@ pub unsafe extern "system" fn RegisterAppStateChangeNotification(
     if target.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 1 };
     0
 }
@@ -252,7 +252,7 @@ pub unsafe extern "system" fn RegisterAppStateChangeNotification(
 #[unsafe(no_mangle)]
 pub extern "system" fn UnregisterAppStateChangeNotification(_registration: u64) {}
 
-/// Avisa al apuntarse de cómo está, y después no cambia.
+/// On registering it reports the current state, and after that it does not change.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PowerRegisterForEffectivePowerModeNotifications(
     _version: u32,
@@ -264,7 +264,7 @@ pub unsafe extern "system" fn PowerRegisterForEffectivePowerModeNotifications(
     let Some(callback) = callback.filter(|_| !target.is_null()) else {
         return E_INVALIDARG;
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 1 };
     callback(BALANCED, context);
     0
@@ -275,7 +275,7 @@ pub extern "system" fn PowerUnregisterFromEffectivePowerModeNotifications(_id: u
     0
 }
 
-/// No hay servicios, así que el identificador no puede ser de uno.
+/// There are no services, so the handle cannot belong to one.
 #[unsafe(no_mangle)]
 pub extern "system" fn WaitServiceState(
     _service: u64,
@@ -297,7 +297,7 @@ pub unsafe extern "system" fn OpenFileMappingFromApp(
     unsafe { OpenFileMappingW(access, inherit, name) }
 }
 
-/// `WIN32_MEMORY_REGION_INFORMATION`: la zona entera que se reservó de una vez.
+/// `WIN32_MEMORY_REGION_INFORMATION`: the whole region that was reserved at once.
 #[repr(C)]
 pub struct Region {
     base: u64,
@@ -331,7 +331,7 @@ pub unsafe extern "system" fn QueryVirtualMemoryInformation(
     }
     let query = |address| {
         let mut found = MemoryBasicInformation::default();
-        // SAFETY: cabe lo que se dice.
+        // SAFETY: what is stated fits.
         let size = unsafe { VirtualQuery(address, &mut found, size_of_val(&found)) };
         (size != 0 && found.state != FREE).then_some(found)
     };
@@ -358,7 +358,7 @@ pub unsafe extern "system" fn QueryVirtualMemoryInformation(
             region.committed += part.size;
         }
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         target.write(region);
         if !returned.is_null() {
@@ -368,7 +368,7 @@ pub unsafe extern "system" fn QueryVirtualMemoryInformation(
     TRUE
 }
 
-/// Termina el programa porque no ha podido reservar `size` bytes.
+/// Ends the program because it was unable to reserve `size` bytes.
 #[unsafe(no_mangle)]
 pub extern "system" fn TerminateProcessOnMemoryExhaustion(_size: usize) {
     const NO_MEMORY: u32 = 0xC000_0017;
@@ -377,7 +377,7 @@ pub extern "system" fn TerminateProcessOnMemoryExhaustion(_size: usize) {
 
 // --- Escrituras ---
 
-/// En qué escritura está una letra (ISO 15924). Las comunes a varias no cuentan.
+/// Which script a character belongs to (ISO 15924). Those common to several do not count.
 fn script(c: char) -> &'static str {
     const RANGES: [(u32, u32, &str); 24] = [
         (0x0041, 0x005A, "Latn"),
@@ -413,7 +413,7 @@ fn script(c: char) -> &'static str {
 }
 
 unsafe fn letters<'a>(text: *const u16, length: i32) -> &'a [u16] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match usize::try_from(length) {
             Ok(length) => core::slice::from_raw_parts(text, length),
@@ -422,7 +422,7 @@ unsafe fn letters<'a>(text: *const u16, length: i32) -> &'a [u16] {
     }
 }
 
-/// Las escrituras de un texto por orden alfabético, cada una con un punto y coma detrás.
+/// The scripts of a text in alphabetical order, each followed by a semicolon.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetStringScripts(
     flags: u32,
@@ -435,7 +435,7 @@ pub unsafe extern "system" fn GetStringScripts(
     if text.is_null() || length < -1 || size < 0 {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = unsafe { letters(text, length) };
     let letters = char::decode_utf16(text.iter().copied());
     let scripts = letters.map(|c| c.map_or("Zyyy", script));
@@ -453,12 +453,12 @@ pub unsafe extern "system" fn GetStringScripts(
     if target.is_null() || size < needed {
         return fail(error::INSUFFICIENT_BUFFER);
     }
-    // SAFETY: se acaba de comprobar que cabe.
+    // SAFETY: it has just been checked that it fits.
     unsafe { copy_text(&list, target, size as u32) };
     needed
 }
 
-/// ¿Están todas las escrituras de `tested` en `known`?
+/// Are all the scripts of `tested` in `known`?
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VerifyScripts(
     flags: u32,
@@ -467,12 +467,12 @@ pub unsafe extern "system" fn VerifyScripts(
     tested: *const u16,
     tested_length: i32,
 ) -> Bool {
-    /// Las letras latinas valen aunque no estén en la lista.
+    /// Latin letters are valid even if they are not in the list.
     const LATIN_TOO: u32 = 1;
     if known.is_null() || tested.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let [known, tested] = unsafe { [letters(known, known_length), letters(tested, tested_length)] }
         .map(String::from_utf16_lossy);
     let is_known = |name: &str| {
@@ -483,10 +483,10 @@ pub unsafe extern "system" fn VerifyScripts(
     names.all(is_known) as Bool
 }
 
-// --- Duraciones, fechas y horas ---
+// --- Durations, dates and times ---
 
-/// Escribe una duración en unidades de 100 ns. La primera unidad del formato se lleva todo lo
-/// que no cabe en las demás.
+/// Writes a duration in units of 100 ns. The first unit of the format takes everything that does
+/// not fit in the others.
 fn duration_text(duration: u64, pattern: &[u16]) -> String {
     const SECOND: u64 = 10_000_000;
     let pattern = String::from_utf16_lossy(pattern);
@@ -550,10 +550,10 @@ pub unsafe extern "system" fn GetDurationFormatEx(
     size: i32,
 ) -> i32 {
     const USUAL: &str = "h:mm:ss";
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let duration = match time.as_ref() {
-            // De una hora solo cuentan sus partes, sin la fecha.
+            // Of a time only its parts count, without the date.
             Some(&[_, _, _, _, hour, minute, second, thousandths]) => {
                 let seconds = hour as u64 * 3600 + minute as u64 * 60 + second as u64;
                 (seconds * 1000 + thousandths as u64) * 10_000
@@ -592,7 +592,7 @@ pub unsafe extern "system" fn GetDurationFormat(
     unsafe { GetDurationFormatEx(ptr::null(), flags, time, duration, pattern, target, size) }
 }
 
-/// Los formatos, el primero el de siempre. `callback` dice si quiere más.
+/// The formats, the usual one first. `callback` says whether it wants more.
 fn offer(patterns: &[&str], mut callback: impl FnMut(*mut u16) -> Bool) {
     for pattern in patterns {
         let mut pattern: Vec<u16> = pattern.encode_utf16().chain([0]).collect();
@@ -644,8 +644,7 @@ pub extern "system" fn EnumTimeFormatsEx(
 
 // --- `dbghelp` ---
 
-/// Lee de un ejecutable su fecha y su tamaño, con los que se busca en un servidor de
-/// símbolos.
+/// Reads from an executable its date and size, which are used to look it up on a symbol server.
 #[repr(C)]
 pub struct IndexInfo<T> {
     size: u32,
@@ -668,7 +667,7 @@ unsafe fn index<T: Copy + Default>(
     if target.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if (*target).size as usize != size_of::<IndexInfo<T>>() {
             return fail(error::INVALID_PARAMETER);
@@ -681,7 +680,7 @@ unsafe fn index<T: Copy + Default>(
             let header = word(0x3C)? as usize;
             let is_program =
                 start.starts_with(b"MZ") && start.get(header..)?.starts_with(b"PE\0\0");
-            // La fecha, y cuánto ocupa la imagen en memoria.
+            // The date, and how much the image takes up in memory.
             is_program.then_some(())?;
             Some((word(header + 8)?, word(header + 24 + 56)?))
         })();
@@ -726,12 +725,12 @@ pub unsafe extern "system" fn SymSrvGetFileIndexInfo(
     }
 }
 
-/// Otra forma de llegar a un archivo que ya está abierto, con sus propios permisos.
+/// Another way to reach a file that is already open, with its own permissions.
 #[unsafe(no_mangle)]
 pub extern "system" fn ReOpenFile(file: u64, access: u32, sharing: u32, flags: u32) -> u64 {
     const OPEN_EXISTING: u32 = 3;
     let mut path = [0; 1024];
-    // SAFETY: se dice cuánto cabe, y el texto acaba en nulo.
+    // SAFETY: how much fits is stated, and the text ends in a null.
     unsafe {
         let room = path.len() as u32;
         let length = crate::volume::GetFinalPathNameByHandleW(file, path.as_mut_ptr(), room, 0);

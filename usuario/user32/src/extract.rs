@@ -1,4 +1,4 @@
-//! Iconos de un programa sin cargarlo: se leen sus recursos del archivo.
+//! Icons of a program without loading it: its resources are read from the file.
 
 use crate::icon::{from_file, from_group};
 use crate::text::units;
@@ -22,14 +22,14 @@ unsafe extern "system" {
 
 const ICON: u32 = 3;
 const ICON_GROUP: u32 = 14;
-/// Ninguna parte de las que hacen falta debería pasar de aquí.
+/// None of the parts needed should be larger than this.
 const LARGEST: usize = 16 << 20;
 
 struct File(u64);
 
 impl Drop for File {
     fn drop(&mut self) {
-        // SAFETY: es suyo.
+        // SAFETY: it is its own.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -48,7 +48,7 @@ impl File {
             return None;
         }
         let (mut data, mut read) = (alloc::vec![0; size], 0);
-        // SAFETY: se dice cuánto cabe.
+        // SAFETY: the available room is stated.
         let done = unsafe {
             SetFilePointerEx(self.0, at as i64, core::ptr::null_mut(), 0) != 0
                 && ReadFile(self.0, data.as_mut_ptr(), size as u32, &mut read, 0) != 0
@@ -65,17 +65,17 @@ fn word(data: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?) as usize)
 }
 
-/// Los recursos de un ejecutable.
+/// The resources of an executable.
 struct Resources {
     file: File,
-    /// Dónde empiezan en el archivo.
+    /// Where they start in the file.
     start: usize,
-    /// Lo que hay que quitar a una dirección de memoria para tener un sitio del archivo.
-    /// Siempre es la misma: van todos en una sección.
+    /// What must be subtracted from a memory address to get a place in the file. It is always the
+    /// same: they are all in one section.
     shift: usize,
 }
 
-/// Una entrada de una de sus tablas: su número o el sitio de su nombre, y a dónde lleva.
+/// An entry of one of its tables: its number or the place of its name, and where it leads.
 type Entry = (u32, usize);
 
 const BELOW: usize = 0x8000_0000;
@@ -120,7 +120,7 @@ impl Resources {
             .collect()
     }
 
-    /// Los recursos de un tipo.
+    /// The resources of a type.
     fn list(&self, kind: u32) -> Option<Vec<Entry>> {
         let kinds = self.table(0)?;
         let &(_, at) = kinds
@@ -129,7 +129,7 @@ impl Resources {
         self.table(at - BELOW)
     }
 
-    /// Los datos de uno, en el primer idioma que tenga.
+    /// The data of one, in the first language it has.
     fn data(&self, (_, mut at): Entry) -> Option<Vec<u8>> {
         if at & BELOW != 0 {
             at = self.table(at - BELOW)?.first()?.1;
@@ -140,9 +140,9 @@ impl Resources {
     }
 }
 
-/// Saca iconos de un programa, una DLL o un archivo `.ico`, desde uno en adelante; si el
-/// número es negativo, el que lo tiene por nombre, y si es -1, solo dice cuántos hay. Del
-/// tamaño se mira el ancho.
+/// Extracts icons from a program, a DLL or an `.ico` file, from a given one onwards; if the number
+/// is negative, the one that has it as its name, and if it is -1, it only says how many there are.
+/// Of the size, only the width is looked at.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PrivateExtractIconsW(
     name: *const u16,
@@ -163,7 +163,7 @@ pub unsafe extern "system" fn PrivateExtractIconsW(
     };
     let size = width & 0xFFFF;
     let give = |at: u32, icon: u64, id: u32| {
-        // SAFETY: quien llama dice cuántos caben.
+        // SAFETY: the caller says how many fit.
         unsafe {
             icons.add(at as usize).write(icon);
             if !ids.is_null() {
@@ -178,7 +178,7 @@ pub unsafe extern "system" fn PrivateExtractIconsW(
         if only_count {
             return 1;
         }
-        // Se piden trozos cada vez más pequeños hasta dar con el final.
+        // Smaller and smaller pieces are requested until the end is found.
         let mut length = LARGEST;
         let data = loop {
             match file.read(0, length) {

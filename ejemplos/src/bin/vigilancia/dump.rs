@@ -1,4 +1,4 @@
-//! Volcado de la memoria de otro programa, y lo que se lee después en él.
+//! Dump of another program's memory, and what is then read in it.
 
 use crate::{Handle, check, child, finish, sleep};
 use std::os::windows::io::AsRawHandle;
@@ -17,7 +17,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Lo que guarda en su memoria el programa que se vuelca, al revés.
+/// What the dumped program keeps in its memory, reversed.
 pub const SECRET: &str = "otercese nu omoc elbiv on otxet nu se etse";
 
 const FULL_MEMORY: u32 = 0x2;
@@ -34,7 +34,7 @@ impl Dump {
         u64::from_le_bytes(self.0[at..at + 8].try_into().unwrap())
     }
 
-    /// Las partes que tiene: tipo, tamaño y sitio.
+    /// The parts it has: type, size and position.
     fn parts(&self) -> Vec<(u32, usize, usize)> {
         let start = self.word(12) as usize;
         let part = |index: usize| {
@@ -72,7 +72,7 @@ impl Dump {
         (0..self.word(at) as usize).map(module).collect()
     }
 
-    /// Lo que había en una dirección, sacado de la memoria entera.
+    /// What was at an address, taken from the full memory.
     fn memory(&self, address: u64, size: usize) -> Option<&[u8]> {
         let part = self.part(9);
         let mut at = self.long(part + 8);
@@ -96,14 +96,14 @@ impl Dump {
 }
 
 pub fn run() {
-    let mut other = child("espera").spawn().unwrap();
+    let mut other = child("wait").spawn().unwrap();
     sleep(500);
     let path = env::temp_dir().join("vigilancia.dmp");
     let write = |kind: u32| {
         let file = fs::File::create(&path).unwrap();
         let process = other.as_raw_handle() as Handle;
         let target = file.as_raw_handle() as Handle;
-        // SAFETY: los identificadores son válidos durante la llamada.
+        // SAFETY: the handles are valid during the call.
         let written = unsafe { MiniDumpWriteDump(process, other.id(), target, kind, 0, 0, 0) };
         drop(file);
         (written, Dump(fs::read(&path).unwrap()))

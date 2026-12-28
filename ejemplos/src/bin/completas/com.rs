@@ -1,4 +1,4 @@
-//! `ole32`: flujos en memoria, textos de WinRT, nombres de objetos y avisos.
+//! `ole32`: in-memory streams, WinRT texts, object names and notifications.
 
 use crate::automation::guid;
 use crate::{Hex, hex, method, read, release, wide};
@@ -160,7 +160,7 @@ unsafe fn streams() {
         let status = ReadClassStm(stream, &mut found);
         println!("otra: {:?} {}", Hex(status), hex(&found));
 
-        // De un hilo a otro. Aquí es el mismo.
+        // From one thread to another. Here it is the same one.
         let (mut packed, mut back) = (0, 0);
         let id = guid(ISTREAM);
         let status = CoMarshalInterThreadInterfaceInStream(&id, stream, &mut packed);
@@ -342,7 +342,7 @@ unsafe fn rest() {
         println!("de datos: {:?}", Hex(CreateDataAdviseHolder(&mut holder)));
         println!("quedan: {}", release(holder));
 
-        // Unos bytes (`VT_BLOB`), que tienen que copiarse, y un número.
+        // Some bytes (`VT_BLOB`), which have to be copied, and a number.
         let bytes = [1u8, 2, 3];
         let source = [65, 3, bytes.as_ptr() as u64];
         let mut copy = [0; 3];

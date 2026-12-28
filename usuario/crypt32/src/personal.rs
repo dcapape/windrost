@@ -1,5 +1,5 @@
-//! Los certificados con su clave privada. Aquí no hay dónde guardar claves privadas
-//! (`ncrypt.dll`), así que ni se importan ni se firma con ellas: se dice.
+//! Certificates with their private key. There is nowhere here to store private keys (`ncrypt.dll`),
+//! so they are neither imported nor signed with: it says so.
 
 use crate::bcrypt::{Kind, keyed};
 use crate::certificate::Certificate;
@@ -11,7 +11,7 @@ use core::ptr;
 
 const DATA: &str = "1.2.840.113549.1.7.1\0";
 
-/// Un archivo `.pfx` (PKCS #12): lo que lleva, y con qué se comprueba la contraseña.
+/// A `.pfx` file (PKCS #12): what it carries, and what the password is checked with.
 struct Package<'a> {
     content: &'a [u8],
     algorithm: u32,
@@ -56,8 +56,8 @@ fn parse(data: &[u8]) -> Option<Package<'_>> {
 }
 
 impl Package<'_> {
-    /// Con la clave que sale de la contraseña (RFC 7292, apéndice B). Con estos resúmenes
-    /// sale de una vez.
+    /// With the key derived from the password (RFC 7292, appendix B). With these hashes it comes
+    /// out in one go.
     fn accepts(&self, password: &[u8]) -> bool {
         const FOR_CHECKING: u8 = 3;
         const BLOCK: usize = 64;
@@ -74,12 +74,12 @@ impl Package<'_> {
     }
 }
 
-/// La contraseña va en letras de dos bytes, la importante primero, y con su nulo.
+/// The password goes in two-byte letters, the most significant first, and with its null.
 unsafe fn password(text: *const u16) -> Vec<u8> {
     if text.is_null() {
         return Vec::new();
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let units = (0..).map(|at| unsafe { text.add(at).read_unaligned() });
     let units = units.take_while(|&unit| unit != 0).chain([0]);
     units.flat_map(u16::to_be_bytes).collect()
@@ -87,17 +87,17 @@ unsafe fn password(text: *const u16) -> Vec<u8> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PFXIsPFXBlob(package: *const Blob) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { package.as_ref() }.is_some_and(|blob| parse(unsafe { blob.bytes() }).is_some()) as Bool
 }
 
 unsafe fn is_right(package: *const Blob, text: *const u16) -> crate::Result {
     const WRONG_PASSWORD: u32 = 86;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let blob = package.as_ref().ok_or(error::INVALID_PARAMETER)?;
         let package = parse(blob.bytes()).ok_or(error::BAD_TAG)?;
-        // Sin contraseña vale también la vacía.
+        // Without a password, the empty one is also valid.
         let empty = [0, 0];
         let given = password(text);
         let accepted = package.accepts(&given)
@@ -113,18 +113,18 @@ pub unsafe extern "system" fn PFXVerifyPassword(
     password: *const u16,
     _flags: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish(unsafe { is_right(package, password) })
 }
 
-/// Mira que esté bien y que la contraseña sea esa, y dice que no se puede.
+/// Checks that it is right and that the password is that one, and says that it cannot be done.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PFXImportCertStore(
     package: *const Blob,
     password: *const u16,
     _flags: u32,
 ) -> *const Store {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let checked = unsafe { is_right(package, password) };
     finish(checked.and(Err(error::KEY_NOT_SUPPORTED)));
     ptr::null()
@@ -144,7 +144,7 @@ no_private_keys! { PFXExportCertStore PFXExportCertStoreEx CertCreateSelfSignCer
 CryptSignAndEncodeCertificate CryptSignCertificate CryptSignMessage CryptMsgOpenToEncode
 CryptEncryptMessage CryptDecryptMessage }
 
-/// Las fechas firmadas por otros no se piden ni se comprueban.
+/// Dates signed by others are neither requested nor verified.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptRetrieveTimeStamp() -> Bool {
     finish(Err(error::NOT_SUPPORTED))
@@ -155,7 +155,7 @@ pub extern "system" fn CryptVerifyTimeStampSignature() -> Bool {
     finish(Err(error::NOT_SUPPORTED))
 }
 
-/// Las cadenas de los certificados con los que uno podría presentarse.
+/// The chains of the certificates one could present oneself with.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertSelectCertificateChains(
     _context: u64,
@@ -167,7 +167,7 @@ pub unsafe extern "system" fn CertSelectCertificateChains(
     count: *mut u32,
     list: *mut *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *count = 0;
         *list = ptr::null();
@@ -175,6 +175,6 @@ pub unsafe extern "system" fn CertSelectCertificateChains(
     finish(Ok(()))
 }
 
-/// Nunca hay lista que soltar.
+/// There is never a list to free.
 #[unsafe(no_mangle)]
 pub extern "system" fn CertFreeCertificateChainList(_list: u64) {}

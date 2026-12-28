@@ -1,4 +1,4 @@
-//! Las opciones y las rutas que se escriben tras una orden, y los comodines.
+//! The options and paths written after a command, and the wildcards.
 
 use crate::Result;
 use std::os::windows::fs::MetadataExt;
@@ -10,14 +10,14 @@ pub const SYSTEM: u32 = 4;
 
 #[derive(Default)]
 pub struct Words {
-    /// En minúsculas y sin la barra.
+    /// In lowercase and without the slash.
     pub options: Vec<String>,
     pub paths: Vec<String>,
 }
 
 impl Words {
-    /// Separa las opciones que admite la orden (`/s`, o juntas: `/s/q`) de las rutas. Las
-    /// rutas también valen con las barras de Unix, que son las cómodas en brush.
+    /// Separates the options the command accepts (`/s`, or together: `/s/q`) from the paths. Paths
+    /// are also valid with Unix slashes, which are the convenient ones in brush.
     pub fn parse(arguments: &[String], known: impl Fn(&str) -> bool) -> Result<Self> {
         let mut words = Self::default();
         for argument in arguments {
@@ -30,7 +30,7 @@ impl Words {
                 words.options.extend(lower.split('/').map(str::to_owned));
                 continue;
             }
-            // `/c/Users` es `C:\Users`.
+            // `/c/Users` is `C:\Users`.
             let path = match rest.split_once('/') {
                 Some((drive, path)) if drive.len() == 1 && drive.is_ascii() => {
                     format!("{drive}:\\{path}")
@@ -54,7 +54,7 @@ pub fn has_wildcards(text: &str) -> bool {
     text.contains(['*', '?'])
 }
 
-/// Si un nombre encaja con un patrón. `*.*` vale también para los que no tienen punto.
+/// Whether a name matches a pattern. `*.*` is also valid for those without a dot.
 pub fn matches(pattern: &str, name: &str) -> bool {
     fn fits(pattern: &[char], name: &[char]) -> bool {
         match (pattern, name) {
@@ -71,7 +71,7 @@ pub fn matches(pattern: &str, name: &str) -> bool {
     pattern == "*.*" || fits(&letters(pattern), &letters(name))
 }
 
-/// Carpeta y última parte de una ruta.
+/// Folder and last part of a path.
 pub fn split(path: &str) -> (&str, &str) {
     match path.rfind(['\\', ':']) {
         Some(place) => path.split_at(place + 1),
@@ -84,7 +84,7 @@ pub fn name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// Lo que hay en una carpeta, por orden alfabético. La vacía es la actual.
+/// What is in a folder, in alphabetical order. The empty one is the current one.
 pub fn children(folder: &str) -> std::io::Result<Vec<fs::DirEntry>> {
     let folder = if folder.is_empty() { "." } else { folder };
     let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -92,13 +92,12 @@ pub fn children(folder: &str) -> std::io::Result<Vec<fs::DirEntry>> {
     Ok(entries)
 }
 
-/// `nul` está en todas las carpetas aunque no salga en ninguna.
+/// `nul` is in every folder even though it does not appear in any.
 pub fn is_null(path: &Path) -> bool {
     name(path).eq_ignore_ascii_case("nul")
 }
 
-/// Los archivos a los que se refiere una ruta, con comodines o sin ellos. Los ocultos hay
-/// que nombrarlos.
+/// The files a path refers to, with wildcards or without them. Hidden ones have to be named.
 pub fn expand(path: &str) -> Vec<PathBuf> {
     let (folder, pattern) = split(path);
     if !has_wildcards(pattern) {
@@ -120,7 +119,7 @@ pub fn expand(path: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Ruta completa, sin `.` ni `..`, para enseñarla.
+/// Full path, without `.` or `..`, to show it.
 pub fn full(path: &str) -> String {
     let path = if path.is_empty() { "." } else { path };
     match std::path::absolute(path) {

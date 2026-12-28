@@ -1,5 +1,5 @@
-//! Las formas con letras de un byte de lo que hay en `shlwapi` y `shell32`. La página de
-//! códigos de mi-os es UTF-8.
+//! The single-byte character forms of what is in `shlwapi` and `shell32`. The mi-os code page is
+//! UTF-8.
 
 use crate::execute::{Information, ShellExecuteExW, ShellExecuteW};
 use crate::paths::*;
@@ -13,7 +13,7 @@ use core::ptr;
 
 type Bool = i32;
 
-/// El texto acabado en nulo, o nada si el puntero es nulo.
+/// The null-terminated text, or nothing if the pointer is null.
 pub unsafe fn given(text: *const u8) -> Option<Vec<u16>> {
     (!text.is_null()).then(|| terminated(&unsafe { from_narrow(text) }))
 }
@@ -22,7 +22,7 @@ pub fn pointer(text: &Option<Vec<u16>>) -> *const u16 {
     text.as_ref().map_or(ptr::null(), |text| text.as_ptr())
 }
 
-/// Lo escribe si cabe, con su nulo.
+/// Writes it if it fits, with its null.
 pub unsafe fn write(target: *mut u8, room: usize, text: &[u16]) -> bool {
     let text = String::from_utf16_lossy(text);
     if target.is_null() || text.len() >= room {
@@ -35,18 +35,18 @@ pub unsafe fn write(target: *mut u8, room: usize, text: &[u16]) -> bool {
     true
 }
 
-/// Dónde cae en los bytes una letra del texto ancho.
+/// Where a character of the wide text falls in the bytes.
 pub unsafe fn place(text: *const u8, wide: &[u16], at: *const u16) -> *mut u8 {
     if at.is_null() {
         return ptr::null_mut();
     }
-    // SAFETY: es de ese mismo texto.
+    // SAFETY: it belongs to that same text.
     let before = unsafe { at.offset_from(wide.as_ptr()) } as usize;
     text.wrapping_add(String::from_utf16_lossy(&wide[..before]).len())
         .cast_mut()
 }
 
-/// Llama a la ancha con un hueco del tamaño de una ruta y guarda el resultado.
+/// Calls the wide one with a buffer the size of a path and stores the result.
 pub unsafe fn in_place<T>(path: *mut u8, change: impl FnOnce(*mut u16) -> T) -> T {
     let mut buffer = [0u16; MAX_PATH];
     let text = unsafe { from_narrow(path) };
@@ -129,7 +129,7 @@ changes! {
 
 macro_rules! ends {
     ($($name:ident $own:ident;)*) => { $(
-        /// Devuelve dónde acaba.
+        /// Returns where it ends.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(path: *mut u8) -> *mut u8 {
             unsafe {
@@ -192,7 +192,7 @@ pub unsafe extern "system" fn PathRenameExtensionA(path: *mut u8, extension: *co
     }
 }
 
-/// Para las que escriben una ruta en otro sitio.
+/// For those that write a path somewhere else.
 pub unsafe fn made<T>(target: *mut u8, make: impl FnOnce(*mut u16) -> T) -> T {
     let mut buffer = [0u16; MAX_PATH];
     let result = make(buffer.as_mut_ptr());
@@ -281,7 +281,7 @@ pub unsafe extern "system" fn PathCompactPathExA(
     }
 }
 
-/// Las que miden el sitio con un número que entra y sale.
+/// Those that give the available room in a number that goes in and out.
 pub unsafe fn sized(
     target: *mut u8,
     size: *mut u32,
@@ -348,7 +348,7 @@ pub unsafe extern "system" fn UrlUnescapeA(
         if flags & IN_PLACE != 0 {
             let none = ptr::null_mut();
             let status = crate::address::UrlUnescapeW(text.as_mut_ptr(), none, size, flags);
-            // Nunca queda más largo.
+            // The result is never longer.
             write(url, usize::MAX, units(text.as_ptr()));
             return status;
         }
@@ -484,7 +484,7 @@ pub unsafe extern "system" fn ShellExecuteA(
     }
 }
 
-/// La estructura es la misma, con los textos de un byte.
+/// The structure is the same, with single-byte texts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ShellExecuteExA(information: *mut Information) -> i32 {
     unsafe {
@@ -617,19 +617,19 @@ pub unsafe extern "system" fn SHGetFileInfoA(
     }
 }
 
-/// `SHFILEOPSTRUCTA` tiene la misma forma que la ancha.
+/// `SHFILEOPSTRUCTA` has the same layout as the wide one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHFileOperationA(
     request: *mut crate::operation::FileOperation,
 ) -> i32 {
-    /// Varios textos seguidos, acabados en otro nulo.
+    /// Several consecutive texts, ending in another null.
     unsafe fn several(text: *const u16) -> Option<Vec<u16>> {
         let text: *const u8 = text.cast();
         if text.is_null() {
             return None;
         }
         let mut length = 0;
-        // SAFETY: acaba en dos nulos.
+        // SAFETY: it ends in two nulls.
         let bytes = unsafe {
             while *text.add(length) != 0 || *text.add(length + 1) != 0 {
                 length += 1;

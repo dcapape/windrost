@@ -1,6 +1,6 @@
-//! Recorre `version`, `imm32`, `dwmapi`, `uxtheme` y `winmm`. Con `comparar`, solo lo
-//! que debe ser igual en Windows y en mi-os. Sin nada, comprueba cómo contesta mi-os a lo
-//! que no tiene: editor de entrada, composición, temas y sonido.
+//! Goes through `version`, `imm32`, `dwmapi`, `uxtheme` and `winmm`. With `compare`, only what must
+//! be the same on Windows and on mi-os. With nothing, it checks how mi-os answers what it does not
+//! have: input editor, composition, themes and sound.
 
 #![no_std]
 #![no_main]
@@ -9,7 +9,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use programas::{GetLastError, SetLastError, Text, say, show, w};
 
-/// Dirección de un dato, para las funciones que admiten cualquier cosa.
+/// Address of a piece of data, for the functions that accept anything.
 type Address = u64;
 
 #[link(name = "version")]
@@ -223,8 +223,8 @@ struct Format {
     extra: u16,
 }
 
-// El recurso de versión de este programa, con la forma que le da un compilador de
-// recursos: tres directorios (tipo, nombre e idioma), dónde está y el recurso.
+// The version resource of this program, in the form a resource compiler gives it: three directories
+// (type, name and language), where it is and the resource.
 core::arch::global_asm!(
     r#"
     .section .rsrc,"dr"
@@ -301,7 +301,7 @@ core::arch::global_asm!(
     "#
 );
 
-/// Para el recurso, y alineado como lo necesita.
+/// For the resource, and aligned as it needs.
 #[repr(align(8))]
 struct Buffer([u8; 4096]);
 
@@ -344,7 +344,7 @@ unsafe fn version() {
         say!("ocupa {}", data.cast::<u16>().read());
         queries(data);
 
-        // Lo mismo con las funciones terminadas en `A`.
+        // The same with the functions ending in `A`.
         let mut path = [0; 300];
         GetModuleFileNameA(0, path.as_mut_ptr(), 300);
         let size = GetFileVersionInfoSizeA(path.as_ptr(), &mut handle);
@@ -427,7 +427,7 @@ unsafe fn queries(data: *const u8) {
     }
 }
 
-/// Las funciones sobre un contexto, con uno que no existe.
+/// The functions on a context, with one that does not exist.
 unsafe fn no_context() {
     let form = [0_u32; 32];
     let form = form.as_ptr() as Address;
@@ -460,7 +460,7 @@ static THEME_MESSAGES: AtomicU32 = AtomicU32::new(0);
 unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: u64) -> u64 {
     match message {
         0x31A => drop(THEME_MESSAGES.fetch_add(1, Relaxed)),
-        // Cada cifra es un mensaje: 1, borrar el fondo; 2, pintar el contenido.
+        // Each digit is a message: 1, erase the background; 2, paint the content.
         0x14 => drop(PARENT_MESSAGES.try_update(Relaxed, Relaxed, |n| Some(n * 10 + 1))),
         0x318 => {
             let _ = PARENT_MESSAGES.try_update(Relaxed, Relaxed, |n| Some(n * 10 + 2));
@@ -472,7 +472,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wide: u64, long: 
     unsafe { DefWindowProcW(window, message, wide, long) }
 }
 
-/// Una ventana de color liso con otra dentro.
+/// A solid-color window with another one inside.
 unsafe fn windows() -> [u64; 2] {
     unsafe {
         let class = Class {
@@ -504,7 +504,7 @@ unsafe fn windows() -> [u64; 2] {
     }
 }
 
-/// Las que no dependen de que haya temas o composición.
+/// The ones that do not depend on there being themes or composition.
 unsafe fn drawing() {
     unsafe {
         let [parent, child] = windows();
@@ -570,7 +570,7 @@ unsafe fn drawing() {
             say!("diálogo: {:#x}", EnableThemeDialogTexture(window, 6));
         }
 
-        // Lo que hay detrás de la ventana de dentro, que está en (10, 20).
+        // What is behind the inner window, which is at (10, 20).
         let part = Rect {
             left: 2,
             top: 3,
@@ -629,17 +629,17 @@ extern "system" fn count(_id: u32, message: u32, user: u64, _: u64, _: u64) {
     CALLS.fetch_add(1, Relaxed);
 }
 
-/// Se quita a sí misma a la tercera.
+/// It removes itself on the third one.
 extern "system" fn count_three(id: u32, _: u32, _: u64, _: u64, _: u64) {
     if CALLS.fetch_add(1, Relaxed) == 2 {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         LAST.store(unsafe { timeKillEvent(id) }, Relaxed);
     }
 }
 
 extern "system" fn slow(_: u32, _: u32, _: u64, _: u64, _: u64) {
     CALLS.fetch_add(1, Relaxed);
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { Sleep(100) };
     CALLS.fetch_add(1, Relaxed);
 }
@@ -648,7 +648,7 @@ const PERIODIC: u32 = 1;
 const SET_EVENT: u32 = 0x10;
 const KILL_SYNCHRONOUS: u32 = 0x100;
 
-/// Espera hasta tres segundos a que haya `wanted` avisos.
+/// Waits up to three seconds for there to be `wanted` notifications.
 unsafe fn wait_calls(wanted: u32) -> bool {
     (0..300).any(|_| {
         let done = CALLS.load(Relaxed) >= wanted;
@@ -747,7 +747,7 @@ const FORMAT: Format = Format {
     extra: 0,
 };
 
-/// Lo que falla igual con tarjeta de sonido.
+/// What fails just the same with a sound card.
 unsafe fn sound() {
     const QUERY: u32 = 1;
     const NO_DEFAULT: u32 = 2;
@@ -776,7 +776,7 @@ unsafe fn sound() {
     }
 }
 
-/// Lo que mi-os no tiene, y contesta de otra forma que este Windows.
+/// What mi-os does not have, and answers differently from this Windows.
 unsafe fn missing() {
     unsafe {
         let [parent, child] = windows();
@@ -829,7 +829,7 @@ unsafe fn missing() {
             BeginBufferedAnimation(child, context, &area, 0, 0, &animation, &mut from, &mut to);
         say!("animación: {started} {from} {to}");
         ReleaseDC(child, context);
-        // Funciones sin nombre de Windows, que hay programas que buscan por su número.
+        // Unnamed Windows functions, which some programs look up by their number.
         let module = GetModuleHandleW(w("uxtheme.dll").ptr());
         let numbered = [49, 104, 132, 133, 135, 136].map(|n| GetProcAddress(module, n));
         let module = GetModuleHandleW(w("dwmapi.dll").ptr());
@@ -858,7 +858,7 @@ unsafe fn missing() {
         let mut path = [0; 300];
         GetModuleFileNameW(0, path.as_mut_ptr(), 300);
         let mut buffer = Buffer([0xCC; 4096]);
-        // No cabe todo: se corta, y lo que ha entrado sigue valiendo.
+        // It does not all fit: it is cut, and what did get in is still valid.
         for size in [600, 640] {
             let data = buffer.0.as_mut_ptr();
             let done = GetFileVersionInfoExW(0, path.as_ptr(), 0, size, data);
@@ -886,12 +886,12 @@ unsafe fn missing() {
 
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> u32 {
-    // SAFETY: cada prueba pasa punteros válidos, salvo cuando busca un error.
+    // SAFETY: each test passes valid pointers, except when it seeks an error.
     unsafe {
         let line = GetCommandLineW();
         let line = core::slice::from_raw_parts(line, comun::crt::wcslen(line));
-        let compare = w("comparar");
-        if line.ends_with(&compare.0[..8]) {
+        let compare = w("compare");
+        if line.ends_with(&compare.0[..7]) {
             version();
             no_context();
             drawing();
@@ -900,7 +900,7 @@ extern "system" fn inicio() -> u32 {
         } else {
             missing();
         }
-        // Al volver sin más, Windows espera a los hilos de `winmm`.
+        // When simply returning, Windows waits for the `winmm` threads.
         ExitProcess(0)
     }
 }

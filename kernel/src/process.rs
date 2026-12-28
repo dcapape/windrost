@@ -1,4 +1,4 @@
-//! Procesos de usuario y sus hilos.
+//! User processes and their threads.
 
 use crate::arch::processor;
 use crate::console::{self, Shared};
@@ -27,44 +27,44 @@ use core::sync::atomic::{
 pub struct Process {
     pub id: u64,
     pub name: String,
-    /// Ruta completa del programa.
+    /// Full path of the program.
     pub path: String,
     pub usage: CpuUsage,
     pub io: IoUsage,
-    /// Tabla de páginas, para el planificador, que no puede tomar un `Mutex`.
+    /// Page table, for the scheduler, which cannot take a `Mutex`.
     pub root: u64,
     pub space: Mutex<AddressSpace>,
     pub handles: Mutex<HandleTable>,
     pub peb: u64,
-    /// Funciones de `ntdll` a las que entra el núcleo. Cero si no está cargada.
+    /// Functions of `ntdll` that the kernel enters. Zero if it is not loaded.
     pub entry_points: EntryPoints,
-    /// Procesos a los que se avisa a la vez de un Ctrl+Interrumpir.
+    /// Processes that are notified together of a Ctrl+Break.
     group: u64,
-    /// Función que atiende los avisos de la consola, o cero.
+    /// Function that handles the console notifications, or zero.
     control_handler: AtomicU64,
     ignores_control_c: AtomicBool,
     console: Mutex<Option<Shared>>,
     parent: u64,
-    /// Procesadores en los que pueden correr sus hilos.
+    /// Processors on which its threads can run.
     affinity: AtomicU64,
-    /// Clase de prioridad, una de `comun::nt::priority`.
+    /// Priority class, one of `comun::nt::priority`.
     priority_class: AtomicU8,
     ending: Ending,
-    /// Uno de sus hilos espera a que acaben los demás: no debe quedar ninguno nuevo.
+    /// One of its threads is waiting for the others to end: no new one may remain.
     closing: AtomicBool,
-    /// Hilos que aún no han terminado.
+    /// Threads that have not finished yet.
     live: AtomicU32,
     ended: AtomicBool,
-    /// Los trabajos en los que está, desde el que contiene a los demás.
+    /// The jobs it is in, starting with the one that contains the others.
     pub jobs: Mutex<Vec<Arc<Job>>>,
-    /// Es uno de ellos el que ha acabado con él.
+    /// It is one of them that has terminated it.
     pub ended_by_job: AtomicBool,
-    /// Parado un momento por gastar más CPU de la que le toca.
+    /// Stopped for a moment for spending more CPU than its share.
     frozen: AtomicBool,
 }
 
-/// Si algo debe terminar, y con qué código. Van juntos: así nadie ve lo primero sin lo
-/// segundo, y vale el primer código que llegue.
+/// Whether something must finish, and with which code. They go together: that way nobody sees the
+/// first without the second, and the first code to arrive is the one that counts.
 struct Ending(AtomicU64);
 
 impl Ending {
@@ -74,7 +74,7 @@ impl Ending {
         Self(AtomicU64::new(0))
     }
 
-    /// Devuelve si lo ha decidido esta llamada.
+    /// Returns whether this call has decided it.
     fn decide(&self, status: Status) -> bool {
         let value = Self::DECIDED | status.0 as u64;
         self.0
@@ -86,7 +86,7 @@ impl Ending {
         self.0.load(Ordering::Acquire) != 0
     }
 
-    /// Código de salida, o `STILL_ACTIVE` si no se ha decidido.
+    /// Exit code, or `STILL_ACTIVE` if it has not been decided.
     fn status(&self) -> Status {
         match self.0.load(Ordering::Acquire) {
             0 => STILL_ACTIVE,
@@ -95,10 +95,10 @@ impl Ending {
     }
 }
 
-/// Tiempo de CPU gastado, que apunta el planificador al cambiar de hilo.
+/// CPU time spent, which the scheduler records when switching threads.
 pub struct CpuUsage {
     created: i64,
-    /// Cero mientras siga en marcha.
+    /// Zero while it is still running.
     exited: AtomicI64,
     kernel: AtomicI64,
     user: AtomicI64,
@@ -137,7 +137,7 @@ impl CpuUsage {
     }
 }
 
-/// Lo que ha leído y escrito con `NtReadFile` y `NtWriteFile`.
+/// What it has read and written with `NtReadFile` and `NtWriteFile`.
 #[derive(Default)]
 pub struct IoUsage {
     reads: AtomicU64,
@@ -170,13 +170,13 @@ impl IoUsage {
 
 #[derive(Clone, Copy, Default)]
 pub struct EntryPoints {
-    /// Donde empieza cualquier hilo que no sea el primero.
+    /// Where any thread other than the first one starts.
     pub thread: u64,
-    /// Quien reparte las excepciones.
+    /// The one that dispatches exceptions.
     pub exception: u64,
 }
 
-/// Una llamada que un hilo atiende cuando espera y lo permite (`APC`).
+/// A call that a thread handles when it waits and allows it (`APC`).
 #[derive(Clone, Copy)]
 pub struct Apc {
     pub routine: u64,
@@ -187,30 +187,30 @@ pub struct UserThread {
     pub id: u64,
     pub process: Arc<Process>,
     pub teb: u64,
-    /// Función con la que empezó.
+    /// Function it started with.
     pub start: u64,
     pub usage: CpuUsage,
-    /// Memoria que se devuelve al terminar el hilo: su pila y su TEB.
+    /// Memory that is given back when the thread finishes: its stack and its TEB.
     regions: [Option<u64>; 2],
-    /// Exclusiones mutuas que tiene tomadas.
+    /// Mutexes it holds.
     pub mutants: SpinLock<Vec<Arc<Mutant>>>,
     apcs: SpinLock<VecDeque<Apc>>,
     apc_count: AtomicU32,
-    /// Veces que se le ha mandado parar. Solo se para fuera del núcleo, donde no puede
-    /// tener cerrojos.
+    /// Times it has been told to stop. It only stops outside the kernel, where it cannot hold
+    /// locks.
     suspended: AtomicU32,
-    /// Cuánto se aparta su prioridad de la de su proceso.
+    /// How far its priority is from that of its process.
     relative_priority: AtomicI32,
     ending: Ending,
     exited: AtomicBool,
-    /// Dónde espera una lectura o una escritura, o cero.
+    /// Where a read or a write is waiting, or zero.
     io_key: AtomicUsize,
-    /// Le han pedido que la deje.
+    /// It has been asked to abandon it.
     io_cancelled: AtomicBool,
 }
 
-/// Los identificadores de procesos y de hilos salen de la misma serie. El primero
-/// que se da es el siguiente a `SYSTEM_PROCESS`.
+/// Process and thread identifiers come from the same series. The first one given is the one after
+/// `SYSTEM_PROCESS`.
 fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(2);
     NEXT.fetch_add(1, Ordering::Relaxed) * 4
@@ -247,18 +247,18 @@ impl Process {
         }
     }
 
-    /// Para todos sus hilos, también los que cree, hasta que se le deje seguir.
+    /// Stops all its threads, including those it creates, until it is allowed to go on.
     pub fn freeze(&self, frozen: bool) {
         self.frozen.store(frozen, Ordering::Release);
         scheduler::interrupt(self);
     }
 
-    /// Pone en marcha los hilos parados, si no se han parado más veces.
+    /// Resumes the stopped threads, if they have not been stopped more times.
     pub fn resume(&self) {
         scheduler::interrupt_if(self, |thread| thread.release().is_some());
     }
 
-    /// Para todos sus hilos. Hay que ponerlos en marcha tantas veces como se paren.
+    /// Stops all its threads. They have to be resumed as many times as they are stopped.
     pub fn suspend(&self) {
         scheduler::interrupt_if(self, |thread| thread.hold().is_ok());
     }
@@ -267,7 +267,7 @@ impl Process {
         self.priority_class.load(Ordering::Relaxed)
     }
 
-    /// Prioridad de sus hilos que no pidan otra.
+    /// Priority of its threads that do not ask for another.
     pub fn base_priority(&self) -> u8 {
         match self.priority_class() {
             priority::IDLE => 4,
@@ -278,20 +278,20 @@ impl Process {
         }
     }
 
-    /// Cambia la clase de prioridad. Ningún programa puede estar por encima del teclado, así
-    /// que la de tiempo real se queda en alta, como en Windows sin permiso para ella.
+    /// Changes the priority class. No program can be above the keyboard, so real-time becomes high,
+    /// as in Windows without permission for it.
     pub fn set_priority_class(&self, class: u8) -> Result<(), Status> {
         if !(priority::IDLE..=priority::ABOVE_NORMAL).contains(&class) {
             return Err(Status::INVALID_PARAMETER);
         }
-        // Si la decide un trabajo no se cambia, y no se dice, como en Windows.
+        // If a job decides it, it is not changed, and this is not reported, as in Windows.
         if !job::has_fixed_priority(self) {
             self.force_priority_class(class);
         }
         Ok(())
     }
 
-    /// La que manda el trabajo en el que está.
+    /// The one set by the job it is in.
     pub fn force_priority_class(&self, class: u8) {
         let class = match class {
             priority::REAL_TIME => priority::HIGH,
@@ -301,7 +301,7 @@ impl Process {
         scheduler::update_priority(self, |_| true);
     }
 
-    /// Añade un hilo, que podrá correr desde ese momento salvo que se pida parado.
+    /// Adds a thread, which will be able to run from that moment on unless it is requested stopped.
     pub fn start(
         self: &Arc<Self>,
         entry: UserEntry,
@@ -332,8 +332,9 @@ impl Process {
             self.live.fetch_sub(1, Ordering::Relaxed);
             Status::NO_MEMORY
         })?;
-        // Quien termina el proceso, o sus otros hilos, primero lo apunta y después avisa a
-        // los que hay en la tabla. Este ya está en ella: o lo ha visto, o se ve aquí.
+        // Whoever terminates the process, or its other threads, first records it and then notifies
+        // those in the table. This one is already in it: either it has been seen, or it is seen
+        // here.
         if self.closing.load(Ordering::Acquire) {
             thread.doom(Status::SUCCESS);
         }
@@ -343,7 +344,7 @@ impl Process {
         Ok(thread)
     }
 
-    /// Crea otro hilo con su pila y su TEB.
+    /// Creates another thread with its stack and its TEB.
     pub fn create_thread(
         self: &Arc<Self>,
         start: u64,
@@ -375,8 +376,8 @@ impl Process {
             })
     }
 
-    /// Marca el proceso como terminado, cierra lo que tuviera abierto y avisa a
-    /// sus hilos, que acaban en cuanto salen del núcleo.
+    /// Marks the process as finished, closes whatever it had open and notifies its threads, which
+    /// end as soon as they leave the kernel.
     pub fn finish(&self, status: Status) {
         if !self.ending.decide(status) {
             return;
@@ -386,7 +387,7 @@ impl Process {
         drop(open);
     }
 
-    /// Termina todos los hilos menos uno, y espera a que lo hagan.
+    /// Terminates all the threads but one, and waits for them to finish.
     pub fn finish_others(&self, survivor: &UserThread, status: Status) {
         self.closing.store(true, Ordering::Release);
         scheduler::interrupt_if(self, |thread| {
@@ -400,7 +401,7 @@ impl Process {
         while waiting() {
             scheduler::block_while(self.live_key(), waiting);
         }
-        // Si otro hilo ha hecho lo mismo a la vez, sigue esperando él.
+        // If another thread has done the same at the same time, that one keeps waiting.
         if !survivor.is_doomed() {
             self.closing.store(false, Ordering::Release);
         }
@@ -414,12 +415,12 @@ impl Process {
         self.ending.is_decided()
     }
 
-    /// Procesadores en los que pueden correr sus hilos: un bit por cada uno.
+    /// Processors on which its threads can run: one bit for each.
     pub fn affinity(&self) -> u64 {
         self.affinity.load(Ordering::Relaxed)
     }
 
-    /// Cambia los de todos sus hilos y los que tendrán los nuevos.
+    /// Changes those of all its threads and those that new ones will have.
     pub fn set_affinity(&self, affinity: u64) {
         self.affinity.store(affinity, Ordering::Relaxed);
         scheduler::set_affinity(self, |_| true, affinity);
@@ -437,12 +438,12 @@ impl Process {
         self.ignores_control_c.store(ignore, Ordering::Relaxed);
     }
 
-    /// La consola a la que está unido.
+    /// The console it is attached to.
     pub fn console(&self) -> Option<Shared> {
         self.console.lock().clone()
     }
 
-    /// Lo une a una consola si no tiene ninguna.
+    /// Attaches it to a console if it has none.
     pub fn attach_console(&self, new: Shared) -> bool {
         let mut console = self.console.lock();
         let free = console.is_none();
@@ -452,7 +453,7 @@ impl Process {
         free
     }
 
-    /// Lo separa de la suya, y la devuelve.
+    /// Detaches it from its own, and returns it.
     pub fn detach_console(&self) -> Option<Shared> {
         let old = self.console.lock().take();
         if let Some(old) = &old {
@@ -461,7 +462,7 @@ impl Process {
         old
     }
 
-    /// ¿Han terminado ya todos sus hilos?
+    /// Have all its threads finished?
     pub fn has_ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
@@ -470,17 +471,17 @@ impl Process {
         &raw const self.ended as usize
     }
 
-    /// Código de salida, o `STILL_ACTIVE` si sigue en marcha.
+    /// Exit code, or `STILL_ACTIVE` if it is still running.
     pub fn exit_status(&self) -> Status {
         self.ending.status()
     }
 }
 
-/// Un hilo que espera al final de una lectura o de una escritura.
+/// A thread that waits for the end of a read or a write.
 pub struct IoWait<'a>(&'a UserThread);
 
 impl IoWait<'_> {
-    /// ¿Le han pedido que la deje?
+    /// Has it been asked to abandon it?
     pub fn is_cancelled(&self) -> bool {
         self.0.io_cancelled.load(Ordering::Acquire)
     }
@@ -493,14 +494,14 @@ impl Drop for IoWait<'_> {
 }
 
 impl UserThread {
-    /// Empieza a esperar en una clave por algo que otro hilo puede cancelar.
+    /// Starts waiting on a key for something that another thread can cancel.
     pub fn wait_io(&self, key: usize) -> IoWait<'_> {
         self.io_cancelled.store(false, Ordering::Release);
         self.io_key.store(key, Ordering::Release);
         IoWait(self)
     }
 
-    /// Hace que deje la lectura o la escritura en la que esté esperando, si hay alguna.
+    /// Makes it abandon the read or write it is waiting on, if any.
     pub fn cancel_io(&self) -> bool {
         let key = self.io_key.load(Ordering::Acquire);
         if key == 0 {
@@ -511,17 +512,17 @@ impl UserThread {
         true
     }
 
-    /// ¿Debe terminar en cuanto salga del núcleo?
+    /// Must it finish as soon as it leaves the kernel?
     pub fn is_doomed(&self) -> bool {
         self.ending.is_decided() || self.process.is_finished()
     }
 
-    /// Le ordena terminar. Quien llama debe despertarlo si no es el actual.
+    /// Orders it to finish. The caller must wake it if it is not the current one.
     pub fn doom(&self, status: Status) {
         self.ending.decide(status);
     }
 
-    /// Deja una llamada para cuando el hilo pueda atenderla.
+    /// Leaves a call for when the thread can handle it.
     pub fn queue_apc(&self, apc: Apc) {
         {
             let mut apcs = self.apcs.lock();
@@ -562,13 +563,13 @@ impl UserThread {
         self.suspended.load(Ordering::Relaxed) > 0
     }
 
-    /// Si no debe volver al programa hasta que lo pongan en marcha.
+    /// Whether it must not return to the program until it is resumed.
     pub fn is_held(&self) -> bool {
         let is_frozen = self.process.frozen.load(Ordering::Acquire);
         (self.is_suspended() || is_frozen) && !self.is_doomed()
     }
 
-    /// Apunta que debe parar. Devuelve cuántas veces estaba ya parado.
+    /// Records that it must stop. Returns how many times it was already stopped.
     fn hold(&self) -> Result<u32, Status> {
         const MAXIMUM: u32 = 127;
         let add = |count: u32| (count < MAXIMUM).then_some(count + 1);
@@ -577,7 +578,7 @@ impl UserThread {
             .map_err(|_| Status::SUSPEND_COUNT_EXCEEDED)
     }
 
-    /// Lo contrario. Si no estaba parado, `None`.
+    /// The opposite. If it was not stopped, `None`.
     fn release(&self) -> Option<u32> {
         let subtract = |count: u32| count.checked_sub(1);
         self.suspended
@@ -585,7 +586,7 @@ impl UserThread {
             .ok()
     }
 
-    /// Lo para en cuanto salga del núcleo. Devuelve cuántas veces lo estaba.
+    /// Stops it as soon as it leaves the kernel. Returns how many times it was stopped.
     pub fn suspend(&self) -> Result<u32, Status> {
         if self.is_doomed() {
             return Err(Status::THREAD_IS_TERMINATING);
@@ -595,14 +596,14 @@ impl UserThread {
         Ok(before)
     }
 
-    /// Lo pone en marcha si no se ha parado más veces. Devuelve cuántas lo estaba.
+    /// Resumes it if it has not been stopped more times. Returns how many times it was.
     pub fn resume(&self) -> u32 {
         let before = self.release().unwrap_or(0);
         scheduler::wake(self.suspend_key());
         before
     }
 
-    /// Espera, el propio hilo y a punto de volver al programa, a que lo pongan en marcha.
+    /// Waits, being the thread itself and about to return to the program, to be resumed.
     pub fn park(&self) {
         while self.is_held() {
             scheduler::block_while(self.suspend_key(), || self.is_held());
@@ -614,7 +615,7 @@ impl UserThread {
     }
 
     pub fn priority(&self) -> u8 {
-        /// La mayor de un programa que no es de tiempo real.
+        /// The highest of a program that is not real-time.
         const HIGHEST: i32 = 15;
         match self.relative_priority() {
             thread::LOWEST_PRIORITY => 1,
@@ -638,10 +639,10 @@ impl UserThread {
     }
 }
 
-/// Todos los procesos, del más antiguo al más nuevo.
+/// All the processes, from the oldest to the newest.
 static ALL: Mutex<Vec<Weak<Process>>> = Mutex::new(Vec::new());
 
-/// Procesos en marcha.
+/// Running processes.
 pub fn all() -> Vec<Arc<Process>> {
     let mut all = ALL.lock();
     all.retain(|process| process.strong_count() > 0);
@@ -649,21 +650,21 @@ pub fn all() -> Vec<Arc<Process>> {
     running.filter(|process| !process.is_finished()).collect()
 }
 
-/// El proceso con ese identificador, aunque ya haya terminado si alguien lo conserva.
+/// The process with that identifier, even if it has already finished, if someone keeps it.
 pub fn find(id: u64) -> Option<Arc<Process>> {
     let all: Vec<_> = ALL.lock().iter().filter_map(Weak::upgrade).collect();
     all.into_iter().find(|process| process.id == id)
 }
 
-/// Procesos unidos a una consola.
+/// Processes attached to a console.
 pub fn on_console(console: &Shared) -> Vec<Arc<Process>> {
     let mut found = all();
     found.retain(|process| process.console().as_ref() == Some(console));
     found
 }
 
-/// Avisa a los procesos de una consola, o solo a un grupo, de un Ctrl+C. Quien no
-/// lo atiende, termina.
+/// Notifies the processes of a console, or only a group, of a Ctrl+C. Those that do not handle it
+/// finish.
 pub fn send_control(console: &Shared, event: u32, group: u64) -> bool {
     const STACK: u64 = 64 << 10;
     let mut processes = on_console(console);
@@ -686,7 +687,7 @@ pub fn send_control(console: &Shared, event: u32, group: u64) -> bool {
     !processes.is_empty()
 }
 
-/// Termina el hilo de usuario actual.
+/// Terminates the current user thread.
 pub fn exit_thread() -> ! {
     {
         let thread = scheduler::current_thread().expect("solo para hilos de usuario");
@@ -704,11 +705,11 @@ pub fn exit_thread() -> ! {
         }
         let last = process.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
-            // Un proceso sin hilos termina con el código del último.
+            // A process without threads finishes with the code of the last one.
             process.finish(thread.exit_status());
             process.usage.finish();
             job::process_ended(process);
-            // Suelta ya su memoria, y con ella los archivos de su programa y sus DLL.
+            // Frees its memory now, and with it the files of its program and its DLLs.
             process.space.lock().clear();
             process.ended.store(true, Ordering::Release);
             process.detach_console();
@@ -724,7 +725,7 @@ pub fn exit_thread() -> ! {
     scheduler::exit()
 }
 
-/// Espera desde el núcleo a que acabe un proceso y devuelve su código de salida.
+/// Waits from the kernel for a process to end and returns its exit code.
 pub fn wait(process: &Process) -> Status {
     while !process.has_ended() {
         scheduler::block_while(process.exit_key(), || !process.has_ended());
@@ -733,15 +734,15 @@ pub fn wait(process: &Process) -> Status {
 }
 
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
-/// El de Windows y `HOME`, que `ssh` y otros programas nacidos en Unix buscan sin mirar
-/// `USERPROFILE`. Sin `DXVK_LOG_LEVEL`, cada programa con Direct3D dejaría un archivo con sus
-/// avisos en la carpeta actual. Con `GALLIVM_PERF=nopt`, lavapipe y llvmpipe compilan los
-/// sombreadores en la mitad de tiempo, que es lo que más tarda al abrir un programa con ventana,
-/// y a cambio dibujan algo más despacio. A los programas hechos con GPUI hay que decirles que
-/// pongan la imagen en la ventana directamente, porque no hay `dcomp.dll`. `PINGET_SOURCE_MODE`
-/// evita que Pinget, que aquí es `winget`, le pregunte sus fuentes al `winget` del sistema: se
-/// llamaría a sí mismo sin fin. En las dos últimas carpetas del `PATH` están las órdenes de lo
-/// que instalan él y Rustyard.
+/// The Windows one and `HOME`, which `ssh` and other programs born in Unix look for without
+/// checking `USERPROFILE`. Without `DXVK_LOG_LEVEL`, each program with Direct3D would leave a file
+/// with its messages in the current folder. With `GALLIVM_PERF=nopt`, lavapipe and llvmpipe compile
+/// the shaders in half the time, which is what takes longest when opening a program with a window,
+/// and in exchange they draw somewhat more slowly. Programs made with GPUI have to be told to put
+/// the image in the window directly, because there is no `dcomp.dll`. `PINGET_SOURCE_MODE` prevents
+/// Pinget, which here is `winget`, from asking the system's `winget` for its sources: it would call
+/// itself endlessly. The last two folders of the `PATH` hold the commands of what it and Rustyard
+/// install.
 pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=MI-OS\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
@@ -764,7 +765,7 @@ const TEB_SIZE: u64 = 0x2000;
 const PARAMETERS_OFFSET: u64 = 0x3000;
 const TEXTS_OFFSET: u64 = 0x4000;
 const MAX_PATH_BYTES: u16 = 520;
-/// Como tras un `call`: sitio para la vuelta y los 32 bytes del convenio.
+/// As after a `call`: room for the return address and the 32 bytes of the calling convention.
 const ENTRY_FRAME: u64 = 0x28;
 
 fn create_teb(
@@ -807,26 +808,26 @@ fn create_teb(
     Ok(teb)
 }
 
-/// Lo que recibe un proceso nuevo de quien lo crea.
+/// What a new process receives from whoever creates it.
 pub struct Creation<'a> {
     pub path: &'a str,
     pub command_line: &'a [u16],
     pub directory: &'a str,
-    /// Cadenas acabadas en nulo, y otro más al final.
+    /// Strings ending in a null, and one more at the end.
     pub environment: &'a [u16],
     pub handles: HandleTable,
     pub standard: [u64; 3],
     pub suspended: bool,
     pub parent: Option<&'a Process>,
-    /// Los de `NewProcess::flags`.
+    /// Those of `NewProcess::flags`.
     pub flags: u64,
-    /// La consola en la que se abre, si se ha elegido una.
+    /// The console in which it is opened, if one has been chosen.
     pub console: Option<Shared>,
-    /// Los trabajos en los que nace.
+    /// The jobs in which it is born.
     pub jobs: Vec<Arc<Job>>,
 }
 
-/// Ejecuta un `.exe` en la consola y espera a que termine.
+/// Runs an `.exe` on the console and waits for it to finish.
 pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Status> {
     let command_line = if arguments.is_empty() {
         alloc::format!("\"{path}\"")
@@ -851,8 +852,8 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
     Ok(wait(&process))
 }
 
-/// La consola de un programa de los que la usan: la de quien lo abre, si tiene, o una nueva
-/// en su propia ventana.
+/// The console of a program of those that use it: that of whoever opens it, if it has one, or a new
+/// one in its own window.
 fn choose_console(new: &mut Creation) -> Option<Shared> {
     if let Some(console) = new.console.take() {
         new.handles.use_console(&mut new.standard, &console);
@@ -869,7 +870,7 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
     if !crate::desktop::is_ready() {
         return (!wants_new).then_some(Shared::MAIN);
     }
-    // Uno que solo habla con el programa que lo abre no necesita ninguna ventana.
+    // One that only talks to the program that opens it needs no window.
     if !wants_new && !new.handles.needs_console(&new.standard) {
         return Some(Shared::MAIN);
     }
@@ -879,7 +880,7 @@ fn choose_console(new: &mut Creation) -> Option<Shared> {
     Some(console)
 }
 
-/// Como en NT, el núcleo solo mapea el programa y `ntdll`; esta carga lo demás.
+/// As in NT, the kernel only maps the program and `ntdll`; the latter loads the rest.
 pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Status> {
     let load = |path: &str| {
         let (file, _) = fs::open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
@@ -917,7 +918,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     let mut next_text = peb + TEXTS_OFFSET;
     let mut add_text = |text: &[u16], reserved: u16| -> Result<UnicodeString, Status> {
         let bytes: Vec<u8> = text.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-        // El nulo final ya está: la memoria nueva viene a cero.
+        // The final null is already there: new memory comes zeroed.
         let maximum = (bytes.len() + 2).max(reserved as usize);
         if next_text + maximum as u64 > peb + size {
             return Err(Status::INVALID_PARAMETER);
@@ -937,7 +938,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     let mut parameters = ProcessParameters {
         maximum_length: size_of::<ProcessParameters>() as u32,
         length: size_of::<ProcessParameters>() as u32,
-        flags: 1, // las direcciones ya son absolutas
+        flags: 1, // the addresses are already absolute
         debug_flags: 0,
         console: 0,
         console_flags: 0,
@@ -985,7 +986,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         if !new_group {
             process.group = parent.group;
         }
-        // Lo que abre un programa de poca prioridad tampoco debe estorbar.
+        // What a low-priority program opens must not get in the way either.
         let class = parent.priority_class();
         if matches!(class, priority::IDLE | priority::BELOW_NORMAL) {
             process.priority_class = AtomicU8::new(class);
@@ -999,7 +1000,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         class => process.set_priority_class(class)?,
     }
     {
-        // Una referencia débil conserva la memoria de un proceso ya terminado.
+        // A weak reference keeps the memory of an already finished process.
         let mut all = ALL.lock();
         all.retain(|process| process.strong_count() > 0);
         all.push(Arc::downgrade(&process));
@@ -1025,7 +1026,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         };
         process.start(entry, id, teb, [Some(stack), None], new.suspended)
     };
-    // Si no llega a empezar, tampoco sigue en ningún trabajo.
+    // If it never gets to start, it does not stay in any job either.
     let thread = start_first().inspect_err(|_| job::process_ended(&process))?;
     Ok((process, thread))
 }

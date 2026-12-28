@@ -1,5 +1,5 @@
-//! Por donde entran y salen las figuras: el que rellena un trayecto (`ID2D1GeometrySink`) y
-//! cómo se cuenta una al del programa.
+//! Where figures come in and go out: the one that fills in a path (`ID2D1GeometrySink`) and how a
+//! figure is told to the program's one.
 
 use crate::error::WRONG_STATE;
 use crate::object::{Object, Table, method, query};
@@ -13,7 +13,7 @@ use comun::user::Lock;
 #[derive(Default)]
 pub struct State {
     pub shape: Shape,
-    /// Las que ha dicho el programa: un arco es una sola.
+    /// The ones the program has stated: an arc is just one.
     pub segments: u32,
     flags: u32,
     in_figure: bool,
@@ -51,9 +51,9 @@ unsafe extern "system" fn query_sink(this: u64, id: *const u8, target: *mut u64)
     unsafe { query(this, id, target, &[SIMPLE_SINK, SINK]) }
 }
 
-/// Hace algo con lo que se lleva, si aún está abierto.
+/// Does something with what has been gathered, if it is still open.
 unsafe fn change(this: u64, make: impl FnOnce(&mut State)) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut state = unsafe { Sink::at(this) }.data.lock();
     if state.is_closed {
         state.failed = WRONG_STATE;
@@ -62,7 +62,7 @@ unsafe fn change(this: u64, make: impl FnOnce(&mut State)) {
     }
 }
 
-/// Lo mismo, con la figura que se está haciendo.
+/// The same, with the figure being built.
 unsafe fn add(this: u64, count: u32, make: impl FnOnce(&mut Figure, u32)) {
     let make = |state: &mut State| {
         let flags = state.flags;
@@ -79,7 +79,7 @@ unsafe fn add(this: u64, count: u32, make: impl FnOnce(&mut Figure, u32)) {
 
 unsafe extern "system" fn set_fill_mode(this: u64, mode: u32) {
     let make = |state: &mut State| {
-        // Va antes de la primera figura.
+        // It goes before the first figure.
         if state.shape.figures.is_empty() {
             state.shape.winding = mode == 1;
         } else {
@@ -136,7 +136,7 @@ unsafe extern "system" fn end(this: u64, is_closed: u32) {
         Some(figure) if state.in_figure => {
             figure.closed = is_closed != 0;
             state.in_figure = false;
-            // La recta que cierra también cuenta.
+            // The straight line that closes it also counts.
             state.segments += (is_closed != 0) as u32;
         }
         _ => state.failed = WRONG_STATE,
@@ -181,9 +181,9 @@ unsafe extern "system" fn arc(this: u64, arc: *const Arc) {
     unsafe { add(this, 1, |figure, flags| figure.arc(&*arc, flags)) };
 }
 
-// --- Hacia el programa ---
+// --- Towards the program ---
 
-/// Le cuenta una figura. Cerrarlo es cosa de quien lo ha dado.
+/// Tells it a figure. Closing it is up to whoever gave it.
 pub unsafe fn send(shape: &Shape, sink: u64) -> i32 {
     type Number = unsafe extern "system" fn(u64, u32);
     type Begin = unsafe extern "system" fn(u64, Point, u32);
@@ -197,7 +197,7 @@ pub unsafe fn send(shape: &Shape, sink: u64) -> i32 {
         let mut flags = 0;
         for figure in &shape.figures {
             method::<Begin>(sink, 5)(sink, figure.start, !figure.filled as u32);
-            // Los seguidos del mismo tipo van juntos.
+            // Consecutive ones of the same type go together.
             let is_line = |segment: &Segment| matches!(segment, Segment::Line(_));
             let same = |a: &(Segment, u32), b: &(Segment, u32)| {
                 is_line(&a.0) == is_line(&b.0) && a.1 == b.1

@@ -1,4 +1,4 @@
-//! Barra de progreso.
+//! Progress bar.
 
 use crate::base::{Control, dispatch, redraw, shared, state, style_of};
 use crate::draw::{DEFAULT_COLOR, NO_COLOR, fill, frame, paint};
@@ -7,12 +7,12 @@ use crate::native::*;
 const VERTICAL: u32 = 4;
 const MARQUEE: u32 = 8;
 
-/// Cada cuánto se mueve la que no dice cuánto falta.
+/// How often the one that does not say how much is left moves.
 const TICK_MS: u32 = 30;
 
 const TRACK: u32 = 0xE6_E6E6;
 const BORDER: u32 = 0xBC_BCBC;
-/// Verde normal, rojo si hay un error y amarillo en pausa.
+/// Green normally, red if there is an error and yellow when paused.
 const COLORS: [u32; 3] = [0x25_B006, 0x26_26DA, 0x26_CBDA];
 
 struct Progress {
@@ -23,7 +23,7 @@ struct Progress {
     condition: u32,
     color: u32,
     back: u32,
-    /// Por dónde va la que se mueve sola, de mil.
+    /// How far along the self-moving one is, out of a thousand.
     phase: Option<i32>,
     font: u64,
 }
@@ -97,7 +97,7 @@ impl Control for Progress {
             }
             pbm::STEP => {
                 let next = old.saturating_add(bar.step);
-                // Al pasarse, vuelve a empezar.
+                // On going past the end, it starts again.
                 bar.position = if next > bar.maximum {
                     bar.clamped(bar.minimum + next - bar.maximum)
                 } else if next < bar.minimum {
@@ -111,7 +111,7 @@ impl Control for Progress {
             pbm::SET_STEP => return core::mem::replace(&mut bar.step, w as i32) as u64,
             pbm::GET_STEP => return bar.step as u64,
             pbm::GET_RANGE => {
-                // SAFETY: es un `PBRANGE`, o nada.
+                // SAFETY: it is a `PBRANGE`, or nothing.
                 if let Some(range) = unsafe { (l as *mut [i32; 2]).as_mut() } {
                     *range = [bar.minimum, bar.maximum];
                 }
@@ -135,7 +135,7 @@ impl Control for Progress {
             pbm::SET_MARQUEE => {
                 bar.phase = (w != 0).then_some(0);
                 let every = if l == 0 { TICK_MS } else { l as u32 };
-                // SAFETY: el reloj es de esta ventana.
+                // SAFETY: the timer belongs to this window.
                 unsafe {
                     match w {
                         0 => KillTimer(window, 1) as u64,
@@ -194,7 +194,7 @@ impl Progress {
             inside.width()
         };
         let (first, last) = if style & MARQUEE != 0 {
-            // Un trozo que entra por un lado y sale por el otro.
+            // A piece that comes in on one side and goes out on the other.
             let block = (length / 4).max(8);
             let at = (length + block) * self.phase.unwrap_or(0) / 1000 - block;
             (at.max(0), (at + block).min(length))

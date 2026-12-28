@@ -108,10 +108,10 @@ struct Find {
 }
 
 pub unsafe fn describe(code: i32, l: u64) -> String {
-    // SAFETY: es la estructura de cada aviso.
+    // SAFETY: it is the structure of each notification.
     unsafe {
         match code {
-            // LVN_ITEMCHANGING, LVN_ITEMCHANGED... con `NMLISTVIEW`.
+            // LVN_ITEMCHANGING, LVN_ITEMCHANGED... with `NMLISTVIEW`.
             -109..=-100 | -114 => {
                 let numbers: [i32; 5] = field(l, 24);
                 let data: i64 = field(l, 56);
@@ -213,7 +213,7 @@ const FRUITS: [&str; 12] = [
 ];
 
 pub fn compare() {
-    // LVN_ODCACHEHINT, NM_CUSTOMDRAW y uno sin documentar.
+    // LVN_ODCACHEHINT, NM_CUSTOMDRAW and an undocumented one.
     quiet(&[-113, -12, -189]);
     let parent = parent();
     report(parent);
@@ -223,7 +223,7 @@ pub fn compare() {
     let shown = shown_parent();
     labels(shown);
     quiet(&[]);
-    // SAFETY: son ventanas de aquí.
+    // SAFETY: they are windows from here.
     unsafe {
         DestroyWindow(shown);
         DestroyWindow(parent);
@@ -565,7 +565,7 @@ fn selection(parent: Handle) {
     unsafe { DestroyWindow(list.0) };
 }
 
-/// Iconos, iconos pequeños y lista.
+/// Icons, small icons and list.
 fn others(parent: Handle) {
     for view in [0u32, 2, 3] {
         println!("vista {view}");
@@ -633,7 +633,7 @@ fn virtual_list(parent: Handle) {
     column(&list, 0, "A", 90, 0);
     ANSWER.set(Some(Box::new(|code, l| {
         if code == -177 {
-            // SAFETY: es un `NMLVDISPINFOW`.
+            // SAFETY: it is an `NMLVDISPINFOW`.
             unsafe {
                 let (mask, item): (u32, i32) = (field(l, 24), field(l, 28));
                 if mask & 1 != 0 {
@@ -652,7 +652,7 @@ fn virtual_list(parent: Handle) {
     println!("  añadir {}", insert(&list, 0, "no", 0));
     println!("  {:?}", logged(|| text(&list, 500, 0, 100)));
     println!("  {}", logged(|| state(&list, 7, 3, 3)));
-    // Windows cuenta aquí una de más.
+    // Windows counts one too many here.
     println!("  {}", logged(|| state(&list, -1, 2, 2)));
     println!("  {}", logged(|| state(&list, -1, 0, 2)));
     list.key("abajo", 0x28);
@@ -667,7 +667,7 @@ fn virtual_list(parent: Handle) {
     column(&list, 0, "A", 90, 0);
     ANSWER.set(Some(Box::new(|code, l| {
         if code == -177 {
-            // SAFETY: es un `NMLVDISPINFOW`; el texto es para siempre.
+            // SAFETY: it is an `NMLVDISPINFOW`; the text lasts forever.
             unsafe { put(l, 48, wide("pedido").leak().as_ptr() as u64) };
         }
         None
@@ -692,7 +692,7 @@ fn labels(parent: Handle) {
     for name in ["uno", "dos"] {
         insert(&list, 99, name, 0);
     }
-    // SAFETY: es una ventana de aquí.
+    // SAFETY: it is a window from here.
     unsafe { SetFocus(list.0) };
     for (new, accept, key) in [
         ("uno más", true, 0x0D),

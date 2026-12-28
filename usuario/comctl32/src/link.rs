@@ -1,4 +1,4 @@
-//! `SysLink`: texto con enlaces, escritos como `<a href="...">así</a>`.
+//! `SysLink`: text with links, written as `<a href="...">así</a>`.
 
 use crate::base::{
     Control, Header as Notice, client, contains, dispatch, has_focus, is_enabled, lower, nm,
@@ -52,7 +52,7 @@ struct Anchor {
     state: u32,
 }
 
-/// Un trozo seguido de una línea, de un enlace o de fuera.
+/// A continuous piece of a line, from a link or from outside one.
 struct Piece {
     range: Range<usize>,
     link: Option<usize>,
@@ -76,12 +76,12 @@ fn links<'a>(window: u64) -> Option<&'a mut Links> {
     state::<Links>(window)
 }
 
-/// El valor de un atributo de una etiqueta, con comillas o sin ellas.
+/// The value of an attribute of a tag, with or without quotes.
 fn attribute(tag: &[u16], name: &str) -> Vec<u16> {
     let small = lower(tag);
     let wanted: Vec<u16> = name.encode_utf16().chain([b'=' as u16]).collect();
     let is_quote = |unit: u16| unit == b'"' as u16 || unit == b'\'' as u16;
-    // Tras un espacio y fuera de comillas: en el valor de otro no cuenta.
+    // After a space and outside quotes: inside the value of another it does not count.
     let mut open = None;
     let mut is_start = false;
     let mut place = None;
@@ -101,7 +101,7 @@ fn attribute(tag: &[u16], name: &str) -> Vec<u16> {
     let Some(at) = place else {
         return Vec::new();
     };
-    // `lower` puede cambiar el largo de algún texto raro.
+    // `lower` can change the length of some unusual text.
     let rest = tag.get(at + wanted.len()..).unwrap_or_default();
     match rest.first() {
         Some(&quote) if is_quote(quote) => {
@@ -161,7 +161,7 @@ impl Links {
             .position(|link| link.range.contains(&unit))
     }
 
-    /// Reparte el texto en líneas. Devuelve los trozos y lo que ocupan.
+    /// Splits the text into lines. Returns the pieces and the size they take up.
     fn arrange(&self, width: i32) -> (Vec<Piece>, Point) {
         const NEW_LINE: u16 = b'\n' as u16;
         const RETURN: u16 = b'\r' as u16;
@@ -181,7 +181,7 @@ impl Links {
                     }
                     continue;
                 }
-                // Una palabra con los espacios que lleva detrás, sin salir de su enlace.
+                // A word with the spaces that follow it, without leaving its link.
                 let link = self.link_at(at);
                 let mut end = at;
                 let mut has_space = false;
@@ -236,7 +236,7 @@ impl Links {
     }
 }
 
-/// Se ha elegido un enlace, con el ratón o con el teclado.
+/// A link has been chosen, with the mouse or with the keyboard.
 fn activate(window: u64, at: usize, code: i32) {
     let Some(link) = links(window).and_then(|found| found.links.get(at)) else {
         return;
@@ -269,7 +269,7 @@ fn until_null(text: &[u16]) -> Vec<u16> {
 
 fn underlined(font: u64) -> u64 {
     let mut description = core::mem::MaybeUninit::<LogFont>::zeroed();
-    // SAFETY: cabe la descripción entera, y con ceros también es válida.
+    // SAFETY: the whole description fits, and it is also valid with zeros.
     unsafe {
         GetObjectW(
             font_or_default(font),
@@ -301,7 +301,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             let mut area = piece.area;
             area.right += 1;
             let options = format::NO_PREFIX | format::ONE_LINE;
-            // SAFETY: las letras son de aquí.
+            // SAFETY: the fonts are ours.
             let old = unsafe {
                 match is_live {
                     true => SelectObject(context, found.underlined),
@@ -310,7 +310,7 @@ fn draw(window: u64, context: u64, whole: &Rect) {
             };
             text(context, words, &area, options, color);
             if old != 0 {
-                // SAFETY: es la letra que había.
+                // SAFETY: it is the font that was there.
                 unsafe { SelectObject(context, old) };
             }
             if piece.link.is_some() && piece.link == found.focus && has_focus(window) {
@@ -359,7 +359,7 @@ impl Control for Links {
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { handle(window, message, w, l) }
     }
 }
@@ -422,7 +422,7 @@ unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> u64 {
                 if l == 0 {
                     return 0;
                 }
-                // El tabulador va de enlace en enlace, y al acabar sale del control.
+                // Tab goes from link to link, and leaves the control at the end.
                 let message = &*(l as *const Message);
                 let step = if crate::base::is_pressed(key::SHIFT) {
                     -1

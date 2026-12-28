@@ -1,4 +1,4 @@
-//! Formato de las letras y de los párrafos, y enlaces.
+//! Character and paragraph formatting, and links.
 
 use crate::*;
 
@@ -88,7 +88,7 @@ fn letters() {
         rich.select(first, last);
         println!("  de {first} a {last}: {}", describe(&rich.format(true)));
     }
-    // Sin elegir nada, es para lo que se escriba.
+    // With nothing selected, it is for what is typed.
     rich.select(2, 2);
     println!(
         "  al escribir: {}",
@@ -113,7 +113,7 @@ fn letters() {
     rich.select(1, 2);
     rich.set("otra vez");
     println!("  tras cambiar el texto: {}", describe(&rich.format(true)));
-    // El tamaño antiguo, y uno que no vale.
+    // The old size, and one that is not valid.
     let mut old = Format::new(BOLD, BOLD);
     old.size = 92;
     println!("  antiguo: {}", rich.set_format(ALL, old));
@@ -172,7 +172,7 @@ fn letters() {
             ) -> Handle;
         }
         let name = wide("Courier New");
-        // SAFETY: el nombre es válido durante la llamada.
+        // SAFETY: the name is valid during the call.
         unsafe { CreateFontW(-16, 0, 0, 0, 700, 0, 1, 0, 0, 0, 0, 0, 0, name.as_ptr()) }
     };
     rich.send(0x30, font, 0);
@@ -201,7 +201,7 @@ fn paragraphs() {
     rich.select(1, 1);
     println!("  lista: {}", rich.set_paragraph(list));
     println!("  queda: {}", describe_paragraph(&rich.paragraph()));
-    // Relativo, y lo que hereda un párrafo nuevo.
+    // Relative, and what a new paragraph inherits.
     let mut more = Paragraph::new(0x8000_0000);
     more.start = 100;
     rich.set_paragraph(more);
@@ -210,7 +210,7 @@ fn paragraphs() {
     rich.type_text("\rnuevo");
     println!("  nuevo: {}", describe_paragraph(&rich.paragraph()));
     rich.show("texto");
-    // Al juntar dos, vale el del segundo o el del primero.
+    // When two are joined, that of the second or that of the first applies.
     rich.select(8, 9);
     rich.replace("");
     println!("  juntos: {}", describe_paragraph(&rich.paragraph()));
@@ -246,7 +246,7 @@ fn protected() {
     rich.show("sin avisos");
 }
 
-/// Qué trozos son enlaces.
+/// Which pieces are links.
 fn links_in(rich: &Rich) -> Vec<(usize, usize)> {
     let count = rich.text().replace("\r\n", "\r").encode_utf16().count();
     let is_link = |at: usize| {

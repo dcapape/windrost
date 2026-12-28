@@ -1,7 +1,7 @@
-//! Prueba Direct2D (`d2d1.dll`): figuras, pinceles, capas, imágenes y letras.
+//! Tests Direct2D (`d2d1.dll`): figures, brushes, layers, images and glyphs.
 //!
-//! `direct2d.exe cuentas` y `direct2d.exe pintar [archivo]` dan lo mismo en Windows y en
-//! mi-os. Detrás se puede decir otra DLL. Sin nada, dibuja en una ventana.
+//! `direct2d.exe counts` and `direct2d.exe paint [file]` give the same on Windows and on mi-os.
+//! Another DLL can be named after them. With nothing, it draws in a window.
 
 mod com;
 mod context;
@@ -21,11 +21,11 @@ fn main() -> ExitCode {
     let factory = com::factory();
     match what.as_deref() {
         None => window::run(factory),
-        Some("cuentas") => shapes::run(factory),
-        Some("efectos") => effects::list(factory),
-        Some("dibujos") => effects::draw(factory),
-        Some("contextos") => context::run(factory),
-        Some("pintar") => paint::run(factory),
+        Some("counts") => shapes::run(factory),
+        Some("effects") => effects::list(factory),
+        Some("drawings") => effects::draw(factory),
+        Some("contexts") => context::run(factory),
+        Some("paint") => paint::run(factory),
         Some(other) => {
             eprintln!("direct2d: no se conoce «{other}»");
             return ExitCode::FAILURE;

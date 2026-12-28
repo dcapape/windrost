@@ -1,5 +1,5 @@
-//! Quién da los nombres y los protocolos (`WSC*`, que son para instalar otros), y
-//! `GetAddrInfoExW`, que es `GetAddrInfoW` diciendo a cuál preguntar.
+//! Who provides the names and the protocols (`WSC*`, which are for installing others), and
+//! `GetAddrInfoExW`, which is `GetAddrInfoW` saying which one to ask.
 
 use crate::names::{Information, look_up, narrow, wide};
 use crate::socket::{Address, ProtocolInformation, WSAEnumProtocolsW};
@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ptr;
 
-/// El de los nombres de Internet.
+/// The one for Internet names.
 const DNS: u32 = 12;
 const DNS_ID: Id = Id(
     0x22059D40,
@@ -37,7 +37,7 @@ pub struct Extended {
     next: *mut Extended,
 }
 
-/// Cada elemento de la lista, con lo que señala.
+/// Each element of the list, with what it points to.
 #[repr(C)]
 struct Node {
     information: Extended,
@@ -45,8 +45,8 @@ struct Node {
     name: Vec<u16>,
 }
 
-/// Contesta antes de volver, también si se le da un suceso: se lo dice no devolviendo
-/// `WSA_IO_PENDING`, y entonces Windows tampoco avisa.
+/// It answers before returning, also if it is given an event: it says so by not returning
+/// `WSA_IO_PENDING`, and then Windows does not notify either.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetAddrInfoExW(
     name: *const u16,
@@ -61,7 +61,7 @@ pub unsafe extern "system" fn GetAddrInfoExW(
     handle: *mut u64,
 ) -> i32 {
     const ANY: u32 = 0;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = ptr::null_mut();
         if !handle.is_null() {
@@ -132,7 +132,7 @@ pub unsafe extern "system" fn GetAddrInfoExW(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FreeAddrInfoExW(mut information: *mut Extended) {
     while !information.is_null() {
-        // SAFETY: cada elemento salió de la función de arriba, dentro de un `Node`.
+        // SAFETY: each element came from the function above, inside a `Node`.
         let node = unsafe { Box::from_raw(information.cast::<Node>()) };
         information = node.information.next;
     }
@@ -155,7 +155,7 @@ pub struct NameSpace {
     name: *const u16,
 }
 
-/// Solo el de Internet. El nombre va detrás.
+/// Only the Internet one. The name goes after it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSAEnumNameSpaceProvidersW(
     size: *mut u32,
@@ -166,7 +166,7 @@ pub unsafe extern "system" fn WSAEnumNameSpaceProvidersW(
     }
     let name: Vec<u16> = "Tcpip\0".encode_utf16().collect();
     let needed = (size_of::<NameSpace>() + name.len() * 2) as u32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if size.replace(needed) < needed || target.is_null() {
             return finish(Err(error::FAULT));
@@ -184,7 +184,7 @@ pub unsafe extern "system" fn WSAEnumNameSpaceProvidersW(
     1
 }
 
-/// Como `WSAEnumProtocolsW`, con el error aparte.
+/// Like `WSAEnumProtocolsW`, with the error separate.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSCEnumProtocols(
     wanted: *const i32,
@@ -192,7 +192,7 @@ pub unsafe extern "system" fn WSCEnumProtocols(
     space: *mut u32,
     code: *mut i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let count = WSAEnumProtocolsW(wanted, target, space);
         if count < 0 && !code.is_null() {
@@ -202,7 +202,7 @@ pub unsafe extern "system" fn WSCEnumProtocols(
     }
 }
 
-/// Qué biblioteca atiende un protocolo. En Windows es otra, pero la que hay es esta.
+/// Which library serves a protocol. In Windows it is another, but the one there is is this one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSCGetProviderPath(
     provider: *const [u32; 4],
@@ -211,7 +211,7 @@ pub unsafe extern "system" fn WSCGetProviderPath(
     code: *mut i32,
 ) -> i32 {
     const PATH: &str = "%SystemRoot%\\system32\\ws2_32.dll\0";
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let status = if provider.is_null() || target.is_null() || size.is_null() {
             error::FAULT
@@ -233,7 +233,7 @@ pub unsafe extern "system" fn WSCGetProviderPath(
     -1
 }
 
-/// Instalar otros es cosa del administrador, y no hay ninguno que instalar.
+/// Installing others is up to the administrator, and there are none to install.
 macro_rules! not_allowed {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -246,9 +246,9 @@ macro_rules! not_allowed {
 
 not_allowed! { WSCInstallNameSpace WSCUnInstallNameSpace }
 
-// --- En letras de un byte ---
+// --- In one-byte letters ---
 
-/// `ADDRINFOEXA` se diferencia en las letras del nombre, y se suelta igual.
+/// `ADDRINFOEXA` differs in the letters of the name, and is freed the same way.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "system" fn GetAddrInfoExA(
@@ -263,7 +263,7 @@ pub unsafe extern "system" fn GetAddrInfoExA(
     routine: u64,
     handle: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama. Los textos largos viven hasta que acaba la llamada.
+    // SAFETY: the caller guarantees it. The long texts live until the call ends.
     unsafe {
         let widen = |text: *const u8| -> Option<Vec<u16>> {
             Some(narrow(text)?.encode_utf16().chain([0]).collect())
@@ -277,7 +277,8 @@ pub unsafe extern "system" fn GetAddrInfoExA(
         let mut one = *target;
         while let Some(found) = one.cast::<Node>().as_mut() {
             if let Some(text) = wide(found.information.canonical_name) {
-                // Se guarda en el mismo sitio, que es donde se suelta: dos letras en cada unidad.
+                // It is stored in the same place, which is where it is freed: two letters in each
+                // unit.
                 let mut text = text.into_bytes();
                 text.resize((text.len() + 1).next_multiple_of(2), 0);
                 let pairs = text.chunks(2);
@@ -294,11 +295,11 @@ pub unsafe extern "system" fn GetAddrInfoExA(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FreeAddrInfoEx(information: *mut Extended) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { FreeAddrInfoExW(information) }
 }
 
-/// Las consultas acaban antes de volver, así que no hay ninguna a medias.
+/// Queries finish before returning, so there are none half done.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetAddrInfoExOverlappedResult(_overlapped: u64) -> i32 {
     0
@@ -306,7 +307,7 @@ pub extern "system" fn GetAddrInfoExOverlappedResult(_overlapped: u64) -> i32 {
 
 macro_rules! spaces {
     ($($name:ident: $text:expr, $extra:expr;)*) => { $(
-        /// Solo el de Internet. Las estructuras largas acaban en datos del proveedor, que no hay.
+        /// Only the Internet one. The long structures end in provider data, which does not exist.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(size: *mut u32, target: *mut NameSpace) -> i32 {
             const EXTRA: usize = $extra;
@@ -316,7 +317,7 @@ macro_rules! spaces {
             }
             let start = size_of::<NameSpace>() + EXTRA;
             let needed = (start + name.len()) as u32;
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 if size.replace(needed) < needed || target.is_null() {
                     return finish(Err(error::FAULT));

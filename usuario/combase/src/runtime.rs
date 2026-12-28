@@ -1,5 +1,5 @@
-//! Las clases de Windows Runtime. De Windows no hay ninguna: solo están las que pone cada
-//! programa para sí mismo.
+//! The Windows Runtime classes. There are none from Windows: there are only those that each program
+//! sets for itself.
 
 use crate::hstring::units;
 use crate::object::{add_reference, method, release};
@@ -13,14 +13,14 @@ unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
 }
 
-/// Da la fábrica de una clase del programa.
+/// Gives the factory of a class of the program.
 type Factory = unsafe extern "system" fn(u64, *mut u64) -> i32;
 type Query = unsafe extern "system" fn(u64, *const Guid, *mut u64) -> i32;
 
 struct Class {
     name: Vec<u16>,
     factory: Factory,
-    /// Con qué número se quita.
+    /// The number used to remove it.
     cookie: u64,
 }
 
@@ -38,7 +38,7 @@ pub unsafe extern "system" fn RoRegisterActivationFactories(
     if names.is_null() || factories.is_null() || cookie.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let number = NEXT.fetch_add(1, Relaxed);
         let new = (0..count as usize).map(|at| Class {
@@ -70,7 +70,7 @@ fn is_started() -> bool {
 }
 
 unsafe fn factory(name: u64) -> Result<u64, i32> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !is_started() {
             return Err(CO_E_NOTINITIALIZED);
@@ -98,7 +98,7 @@ pub unsafe extern "system" fn RoGetActivationFactory(
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         match factory(name) {
@@ -115,13 +115,13 @@ pub unsafe extern "system" fn RoGetActivationFactory(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RoActivateInstance(name: u64, target: *mut u64) -> i32 {
     const E_POINTER: i32 = 0x8000_4003_u32 as i32;
-    /// `IActivationFactory::ActivateInstance`, detrás de las de `IInspectable`.
+    /// `IActivationFactory::ActivateInstance`, after those of `IInspectable`.
     const ACTIVATE: usize = 6;
     type Activate = unsafe extern "system" fn(u64, *mut u64) -> i32;
     if target.is_null() {
         return E_POINTER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         match factory(name) {
@@ -135,13 +135,13 @@ pub unsafe extern "system" fn RoActivateInstance(name: u64, target: *mut u64) ->
     }
 }
 
-// --- Grupos de hilos ---
+// --- Groups of threads ---
 
-/// El del hilo que tiene COM para él solo, o el uno, que es el de los que lo comparten.
+/// That of the thread that has COM for itself alone, or one, which is that of those that share it.
 fn apartment() -> u64 {
     match state() & ALONE {
         0 => 1,
-        // SAFETY: no tiene requisitos. Los números de hilo son múltiplos de cuatro.
+        // SAFETY: it has no requirements. Thread numbers are multiples of four.
         _ => unsafe { GetCurrentThreadId() as u64 },
     }
 }
@@ -154,12 +154,12 @@ pub unsafe extern "system" fn RoGetApartmentIdentifier(target: *mut u64) -> i32 
     if !is_started() {
         return CO_E_NOTINITIALIZED;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = apartment() };
     S_OK
 }
 
-/// Quién quiere saber que se acaba un grupo: con qué número se quita, cuál y el objeto.
+/// Who wants to know that a group ends: the number used to remove it, which one and the object.
 static WAITING: Lock<Vec<(u64, u64, u64)>> = Lock::new(Vec::new());
 
 #[unsafe(no_mangle)]
@@ -175,7 +175,7 @@ pub unsafe extern "system" fn RoRegisterForApartmentShutdown(
         return CO_E_NOTINITIALIZED;
     }
     let number = NEXT.fetch_add(1, Relaxed);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         add_reference(callback);
         WAITING.lock().push((number, apartment(), callback));
@@ -191,18 +191,18 @@ pub extern "system" fn RoUnregisterForApartmentShutdown(cookie: u64) -> i32 {
         return E_INVALIDARG;
     };
     let (_, _, callback) = waiting.remove(at);
-    // Puede llamar al programa.
+    // It may call the program.
     drop(waiting);
-    // SAFETY: es la referencia que se guardó.
+    // SAFETY: it is the reference that was stored.
     unsafe { release(callback) };
     S_OK
 }
 
-/// Este hilo ha acabado con COM. El grupo que se comparte se acaba con el último.
+/// This thread has finished with COM. The shared group ends with the last one.
 pub fn ended() {
     type Ended = unsafe extern "system" fn(u64, u64);
     let is_shared = crate::apartment::is_shared();
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let thread = unsafe { GetCurrentThreadId() } as u64;
     let mut over = Vec::new();
     WAITING.lock().retain(|one| {
@@ -213,7 +213,7 @@ pub fn ended() {
         !is_over
     });
     for (apartment, callback) in over {
-        // SAFETY: es un objeto del programa, con la referencia que se guardó.
+        // SAFETY: it is an object of the program, with the reference that was stored.
         unsafe {
             method::<Ended>(callback, 3)(callback, apartment);
             release(callback);
@@ -221,7 +221,7 @@ pub fn ended() {
     }
 }
 
-// --- Las descripciones de las clases, que van en archivos `.winmd` y no los hay ---
+// --- The descriptions of the classes, which go in `.winmd` files and there are none ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RoGetMetaDataFile(
@@ -232,7 +232,7 @@ pub unsafe extern "system" fn RoGetMetaDataFile(
     _token: *mut u32,
 ) -> i32 {
     const TYPE_NOT_FOUND: i32 = 0x8000_000F_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !path.is_null() {
             *path = 0;
@@ -256,7 +256,7 @@ pub unsafe extern "system" fn RoResolveNamespace(
     children: *mut *mut u64,
 ) -> i32 {
     const NAME_NOT_FOUND: i32 = 0x8000_000F_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         for count in [file_count, child_count] {
             if !count.is_null() {
@@ -280,8 +280,8 @@ fn trimmed(mut text: &[u16]) -> &[u16] {
     text
 }
 
-/// Reparte el nombre de una clase con parámetros, `Una<Otra, Tercera<Cuarta>>`, en los de
-/// cada parte, en orden.
+/// Splits the name of a class with parameters, `One<Other, Third<Fourth>>`, into those of each
+/// part, in order.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RoParseTypeName(
     name: u64,
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn RoParseTypeName(
     if count.is_null() || parts.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = units(name);
         let depth = name.iter().try_fold(0i32, |depth, &unit| match unit {
@@ -313,7 +313,7 @@ pub unsafe extern "system" fn RoParseTypeName(
             .collect();
         let list = crate::CoTaskMemAlloc(pieces.len() * size_of::<u64>()).cast::<u64>();
         if list.is_null() {
-            return 0x8007_000E_u32 as i32; // sin memoria
+            return 0x8007_000E_u32 as i32; // out of memory
         }
         for (at, piece) in pieces.iter().enumerate() {
             let place = list.add(at);

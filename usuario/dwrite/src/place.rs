@@ -1,7 +1,7 @@
-//! Reparte los grupos de letras de un texto en líneas y pone cada uno en su sitio.
+//! Arranges the glyph clusters of a text into lines and puts each one in its place.
 //!
-//! Aquí todo va como si se escribiera de lado a lado: en columnas, la `x` es lo que baja un
-//! grupo y el `top` de una línea, su borde izquierdo. `Placed::tell` lo pone derecho.
+//! Here everything goes as if writing from side to side: in columns, `x` is how far down a cluster
+//! is and the `top` of a line, its left edge. `Placed::tell` sets it straight.
 
 use crate::face;
 use crate::format::{Paragraph, Spacing};
@@ -29,7 +29,8 @@ const WORD: u32 = 2;
 
 pub struct Line {
     pub clusters: Range<usize>,
-    /// Unidades del texto: todas, las que solo son espacio al final y las que la acaban.
+    /// Units of the text: all of them, the ones that are only trailing space and the ones that end
+    /// it.
     pub length: usize,
     pub trailing: usize,
     pub newline: usize,
@@ -38,13 +39,13 @@ pub struct Line {
     pub height: f32,
     pub baseline: f32,
     pub is_trimmed: bool,
-    /// Detrás hay más líneas, que no se ven.
+    /// There are more lines after it, which are not seen.
     pub is_cut: bool,
-    /// No cabe a lo alto: no se ve.
+    /// It does not fit vertically: it is not seen.
     pub is_hidden: bool,
-    /// Dónde empieza el texto que no se ve, y dónde está la señal que lo dice.
+    /// Where the text that is not seen starts, and where the sign that says so is.
     pub sign: Option<Sign>,
-    /// Por dónde empieza su texto.
+    /// Where its text starts.
     pub left: f32,
 }
 
@@ -54,19 +55,19 @@ pub struct Sign {
     pub level: u8,
 }
 
-/// Dónde ha caído un grupo.
+/// Where a cluster has fallen.
 #[derive(Clone, Default)]
 pub struct Spot {
     pub line: usize,
     pub x: f32,
     pub width: f32,
-    /// El nivel con el que se ha ordenado.
+    /// The level it has been ordered with.
     pub level: u8,
     pub is_hidden: bool,
 }
 
 impl Spot {
-    /// Por dónde se entra a él y por dónde se sale, según hacia dónde se escribe.
+    /// Where it is entered and where it is left, depending on which way writing goes.
     pub fn edges(&self) -> [f32; 2] {
         let edges = [self.x, self.x + self.width];
         match self.level % 2 {
@@ -76,7 +77,7 @@ impl Spot {
     }
 }
 
-/// Lo que se pinta de una vez.
+/// What is painted in one go.
 pub struct Piece {
     pub run: usize,
     pub line: usize,
@@ -94,22 +95,22 @@ impl Piece {
     }
 }
 
-/// Hacia dónde van las letras y las líneas.
+/// Which way the letters and the lines go.
 #[derive(Clone, Copy)]
 pub struct Axes {
-    /// En columnas, si se ponen de pie todas las letras que se pueda.
+    /// In columns, whether all the letters that can be are put upright.
     pub stacked: Option<bool>,
-    /// Las líneas van de abajo arriba, o las columnas de derecha a izquierda.
+    /// The lines go from bottom to top, or the columns from right to left.
     pub is_reversed: bool,
 }
 
 impl Axes {
-    /// `None` si las líneas irían en la misma dirección que las letras.
+    /// `None` if the lines would go in the same direction as the letters.
     pub fn of(paragraph: &Paragraph) -> Option<Self> {
         let is_vertical = paragraph.is_vertical();
         (is_vertical == (paragraph.flow >= 2)).then_some(Self {
             stacked: is_vertical.then_some(paragraph.vertical == 1),
-            // Las columnas van al revés que las líneas: `RIGHT_TO_LEFT` es la 3.
+            // Columns go the opposite way to lines: `RIGHT_TO_LEFT` is 3.
             is_reversed: paragraph.flow % 2 == 1,
         })
     }
@@ -118,7 +119,7 @@ impl Axes {
         self.stacked.is_some()
     }
 
-    /// Lo ancho y lo alto, o al revés.
+    /// Width and height, or the other way round.
     pub fn swap(&self, [a, b]: [f32; 2]) -> [f32; 2] {
         if self.is_vertical() { [b, a] } else { [a, b] }
     }
@@ -126,22 +127,22 @@ impl Axes {
 
 pub struct Placed {
     pub axes: Axes,
-    /// Cuánto más abajo del renglón va la señal de que falta texto.
+    /// How much further below the baseline the sign that text is missing goes.
     pub drop: f32,
     pub runs: Vec<Run>,
     pub clusters: Vec<Cluster>,
     pub spots: Vec<Spot>,
     pub lines: Vec<Line>,
     pub pieces: Vec<Piece>,
-    /// Lo que mide la señal de que falta texto.
+    /// What the sign that text is missing measures.
     pub sign: [f32; 3],
-    /// Izquierda, arriba, ancho sin los espacios del final, con ellos, y alto.
+    /// Left, top, width without the trailing spaces, with them, and height.
     pub area: [f32; 5],
-    /// En cuántos trozos de un mismo sentido se parte, como mucho, una línea.
+    /// How many pieces of a single direction a line is split into, at most.
     pub levels: usize,
 }
 
-/// Lo que mide una línea sin nada: lo que su letra.
+/// What a line with nothing on it measures: the same as its font.
 pub type Empty = (f32, f32, f32);
 
 pub unsafe fn place(
@@ -180,11 +181,11 @@ pub unsafe fn place(
     placed
 }
 
-/// Lo que se añade a cada lado de un grupo para llenar la línea.
+/// What is added on each side of a cluster to fill the line.
 type Pads = Vec<[f32; 2]>;
 
 impl Placed {
-    /// Parte el texto en líneas.
+    /// Splits the text into lines.
     fn split(&mut self, paragraph: &Paragraph, room: [f32; 2], empty: Empty, end: usize) {
         let mut first = 0;
         let mut top = 0.0;
@@ -195,7 +196,7 @@ impl Placed {
             };
             let wrap = match paragraph.wrap {
                 _ if is_last_seen => NO_WRAP,
-                // Una palabra que no cabe se recorta en vez de partirse.
+                // A word that does not fit is trimmed instead of being split.
                 WRAP if paragraph.trimming[0] != 0 => WHOLE_WORD,
                 wrap => wrap,
             };
@@ -211,7 +212,7 @@ impl Placed {
         }
     }
 
-    /// Hasta qué grupo llega la línea que empieza en ese.
+    /// Up to which cluster the line that starts at that one goes.
     fn fill(&mut self, first: usize, wrap: u32, tab: f32, room: f32) -> usize {
         let mut x = 0.0;
         let mut chance = None;
@@ -221,7 +222,7 @@ impl Placed {
                 self.clusters[at].width = stops as f32 * tab - x;
             }
             let cluster = &self.clusters[at];
-            // Los espacios del final pueden salirse, y las tabulaciones.
+            // Trailing spaces can go outside, and so can tabs.
             let is_over = x + cluster.width > room && cluster.flags & SPACE == 0;
             if is_over && at > first && wrap != NO_WRAP {
                 if wrap == CHARACTER {
@@ -283,7 +284,7 @@ impl Placed {
         }
     }
 
-    /// Decide qué líneas no caben a lo alto y a cuáles les falta texto.
+    /// Decides which lines do not fit vertically and which ones have text missing.
     fn hide(&mut self, paragraph: &Paragraph, room: [f32; 2]) {
         if paragraph.trimming[0] == 0 {
             return;
@@ -309,25 +310,25 @@ impl Placed {
         }
     }
 
-    /// Si al final de una línea se puede salir de ella sin que cuente.
+    /// Whether at the end of a line it can go outside without counting.
     fn hangs(&self, cluster: &Cluster) -> bool {
         let kind = self.runs[cluster.run].kind;
         cluster.flags & SPACE != 0 && kind != Kind::Tab
     }
 
-    /// Los grupos de una línea, sin los espacios del final.
+    /// The clusters of a line, without the trailing spaces.
     fn without_end(&self, line: &Line) -> Range<usize> {
         let inside = &self.clusters[line.clusters.clone()];
         let spaces = inside.iter().rev().take_while(|c| self.hangs(c));
         line.clusters.start..line.clusters.end - spaces.count()
     }
 
-    /// Los grupos que no se ven de una línea recortada.
+    /// The clusters of a trimmed line that are not seen.
     fn cut(&self, line: &Line, paragraph: &Paragraph, room: f32) -> Range<usize> {
         let [granularity, delimiter, count] = paragraph.trimming;
         let mut inside = self.without_end(line);
         let mut room = room - self.sign[0];
-        // El final que se guarda, desde ese separador.
+        // The end that is kept, from that delimiter.
         let mut end = line.clusters.end;
         if delimiter != 0 && count > 0 {
             let is_one = |at: &usize| self.clusters[*at].flags & DELIMITER != 0;
@@ -355,18 +356,18 @@ impl Placed {
                 last = at + 1;
             }
         }
-        // Si siguen más líneas, algo de esta también falta.
+        // If more lines follow, something of this one is missing too.
         if line.is_cut && end == line.clusters.end {
             last = last.min(end - 1);
         }
-        // Se ve por lo menos una letra.
+        // At least one letter is seen.
         let last = last.max(start + 1).min(end);
         let seen = self.clusters[start..last].iter().rev();
         let spaces = seen.take_while(|c| c.flags & SPACE != 0).count();
         last - spaces..end
     }
 
-    /// Pone los grupos de una línea de izquierda a derecha.
+    /// Puts the clusters of a line from left to right.
     fn arrange(&mut self, at: usize, paragraph: &Paragraph, room: f32, base: u8) {
         let line = &self.lines[at];
         let all = line.clusters.clone();
@@ -405,7 +406,7 @@ impl Placed {
             (_, false) => 0.0,
             (_, true) => room - width,
         };
-        // Los trozos, en el orden del texto. El de la señal no tiene tramo.
+        // The pieces, in text order. The one for the sign has no run.
         let mut parts: Vec<Part> = Vec::new();
         for cluster in all.clone() {
             if cluster == hidden.start && has_sign {
@@ -448,7 +449,7 @@ impl Placed {
         levels.dedup();
         self.levels = self.levels.max(levels.len());
         let order = visual(&parts.iter().map(|part| part.turn.order).collect::<Vec<_>>());
-        // Los espacios del final se salen por el lado hacia el que se escribe.
+        // Trailing spaces go outside on the side writing goes towards.
         let ending: f32 = parts
             .iter()
             .filter(|part| part.is_trailing)
@@ -533,8 +534,8 @@ impl Placed {
         }
     }
 
-    /// Reparte lo que sobra: primero, hasta media letra en cada espacio, y lo demás entre
-    /// las letras, a los dos lados de cada una menos en los bordes.
+    /// Distributes what is left over: first, up to half a letter in each space, and the rest
+    /// between the letters, on both sides of each one except at the edges.
     fn stretch(&self, text: Range<usize>, spare: f32) -> Pads {
         const SPACE_LIMIT: f32 = 0.5;
         const LETTER_LIMIT: f32 = 0.125;
@@ -597,7 +598,7 @@ impl Placed {
             true => room[1] - top - height,
             false => top,
         };
-        // Lo que ocupa, sin los espacios del final y con ellos.
+        // What it takes up, without the trailing spaces and with them.
         let mut text: Option<[f32; 2]> = None;
         let mut whole: Option<[f32; 2]> = None;
         let grow = |area: &mut Option<[f32; 2]>, left: f32, width: f32| {
@@ -627,7 +628,8 @@ impl Placed {
         self.area = [left, top, to - from, right - left, height];
     }
 
-    /// El borde de arriba (en columnas, el izquierdo) de lo que sube y baja eso en una línea.
+    /// The top edge (in columns, the left one) of something that rises and descends that much on a
+    /// line.
     pub fn across(&self, line: &Line, ascent: f32, descent: f32) -> f32 {
         match self.axes.is_vertical() {
             true => line.top + line.height - line.baseline - descent,
@@ -640,8 +642,8 @@ impl Placed {
         self.across(line, baseline - self.drop, height - baseline + self.drop)
     }
 
-    /// Dónde está el renglón de unas letras giradas esos cuartos de vuelta. El de las que van
-    /// de pie, en su mitad.
+    /// Where the baseline of some glyphs rotated by those quarter turns is. For the upright ones,
+    /// at their middle.
     pub fn baseline(&self, line: &Line, drop: f32, angle: u8) -> f32 {
         let middle = self.across(line, 0.0, 0.0);
         match angle {
@@ -651,13 +653,13 @@ impl Placed {
         }
     }
 
-    /// El grupo que tiene ese carácter.
+    /// The cluster that has that character.
     pub fn cluster_at(&self, at: usize) -> Option<usize> {
         let next = self.clusters.partition_point(|c| c.start + c.length <= at);
         (next < self.clusters.len()).then_some(next)
     }
 
-    /// Lo más estrecho que se puede hacer sin partir ninguna palabra.
+    /// The narrowest it can be made without splitting any word.
     pub fn least(&self) -> f32 {
         let mut widest = 0.0f32;
         let (mut x, mut width) = (0.0, 0.0);
@@ -674,7 +676,7 @@ impl Placed {
         widest.max(width)
     }
 
-    /// `DWRITE_CLUSTER_METRICS` de cada grupo: ancho, unidades y qué es.
+    /// `DWRITE_CLUSTER_METRICS` of each cluster: width, units and what it is.
     pub fn told(&self) -> impl Iterator<Item = (f32, u16, u16)> {
         self.clusters.iter().zip(&self.spots).map(|(c, spot)| {
             let backwards = if spot.level % 2 == 1 { BACKWARDS } else { 0 };
@@ -683,8 +685,8 @@ impl Placed {
         })
     }
 
-    /// `DWRITE_OVERHANG_METRICS`: lo que se sale de su sitio la tinta de un objeto, que en
-    /// columnas va girado.
+    /// `DWRITE_OVERHANG_METRICS`: how far the ink of an object goes outside its place, which in
+    /// columns is rotated.
     unsafe fn object_ink(&self, object: u64, from: [f32; 2], size: [f32; 2]) -> [f32; 4] {
         type Ink = unsafe extern "system" fn(u64, *mut [f32; 4]) -> i32;
         let mut over = [0.0; 4];
@@ -700,7 +702,7 @@ impl Placed {
         [x - left, y - top, x + width + right, y + height + bottom]
     }
 
-    /// Hasta dónde llega la tinta: izquierda, arriba, derecha y abajo.
+    /// How far the ink reaches: left, top, right and bottom.
     pub unsafe fn ink(&self, looks: &dyn Fn(usize) -> u64, sign: u64, density: Whole) -> [f32; 4] {
         let mut ink: Option<[f32; 4]> = None;
         let mut grow = |area: [f32; 4]| {
@@ -763,7 +765,7 @@ impl Placed {
                         [x - top, end - right, x - bottom, end - left]
                     }
                     _ => {
-                        // La cursiva fingida, de pie, se inclina hacia abajo.
+                        // Simulated italics, when upright, slant downwards.
                         let half = width as f32 * scale / 2.0;
                         let slant = if run.font.is_simulated { SLANT } else { 0.0 };
                         let (left, right) = (left - bottom * slant, right - top * slant);
@@ -786,10 +788,10 @@ impl Placed {
     }
 }
 
-/// Grupos seguidos de una línea que van juntos.
+/// Consecutive clusters of a line that go together.
 struct Part {
     clusters: Range<usize>,
-    /// Ninguno, en la señal y en lo que no se ve.
+    /// None, for the sign and for what is not seen.
     run: Option<usize>,
     turn: Turn,
     width: f32,
@@ -822,7 +824,7 @@ impl Part {
     }
 }
 
-/// En qué orden van de izquierda a derecha unos trozos con esos niveles.
+/// The order in which some pieces with those levels go from left to right.
 pub fn visual(levels: &[u8]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..levels.len()).collect();
     let highest = levels.iter().copied().max().unwrap_or(0);

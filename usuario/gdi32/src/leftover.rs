@@ -1,16 +1,16 @@
-//! Las que toman los textos en bytes de funciones que ya están, las de poner un trabajo en la
-//! cola de una impresora, que no la hay, y alguna antigua.
+//! Those that take the texts in bytes of functions already present, those that put a job in the
+//! queue of a printer, of which there are none, and the odd old one.
 
 use crate::{Bool, FALSE};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// El texto con su nulo.
+/// The text with its null.
 unsafe fn wide(text: *const u8) -> Vec<u16> {
     if text.is_null() {
         return alloc::vec![0];
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = unsafe { core::ffi::CStr::from_ptr(text.cast()) };
     text.to_string_lossy().encode_utf16().chain([0]).collect()
 }
@@ -25,43 +25,43 @@ macro_rules! refusals {
 }
 
 refusals! {
-    // No hay impresoras ni archivos suyos.
+    // There are no printers or files for them.
     crate::INVALID_HANDLE => {
         GdiDeleteSpoolFileHandle GdiEndDocEMF GdiEndPageEMF GdiGetDC GdiGetDevmodeForPage
         GdiGetPageCount GdiGetPageHandle GdiGetSpoolFileHandle GdiPlayPageEMF GdiResetDCEMF
         GdiStartDocEMF GdiStartPageEMF
     }
-    // Ni perfiles de color, ni fuentes instaladas a mano, ni paletas de medios tonos.
+    // Nor color profiles, nor fonts installed by hand, nor halftone palettes.
     2015 => { CreateColorSpaceA GetLogColorSpaceA SetICMProfileA UpdateICMRegKeyA UpdateICMRegKeyW }
     120 => { CreateScalableFontResourceA }
     0 => { HT_Get8BPPFormatPalette HT_Get8BPPMaskPalette GetEnhMetaFilePixelFormat }
 }
 
-/// `-1`: no hay ninguno que contar.
+/// `-1`: there are none to enumerate.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumICMProfilesA(_: u64, _: u64, _: u64) -> i32 {
     -1
 }
 
-/// Ya no hace nada tampoco en Windows.
+/// It no longer does anything in Windows either.
 #[unsafe(no_mangle)]
 pub extern "system" fn FixBrushOrgEx(_: u64, _: i32, _: i32, _: u64) -> Bool {
     FALSE
 }
 
-/// Uno que el sistema podía tirar si le hacía falta sitio: no le hace falta.
+/// One the system could discard if it needed room: it does not need it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateDiscardableBitmap(context: u64, width: i32, height: i32) -> u64 {
     crate::bitmap::CreateCompatibleBitmap(context, width, height)
 }
 
-/// `ENUMLOGFONTEXDVW` empieza por la letra; los ejes que van detrás no se usan.
+/// `ENUMLOGFONTEXDVW` starts with the font; the axes that follow are not used.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateFontIndirectExW(font: *const crate::text::LogFont) -> u64 {
     if font.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::text::CreateFontIndirectW(font) }
 }
 
@@ -72,13 +72,13 @@ pub unsafe extern "system" fn CreateFontIndirectExA(
     if font.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::text::CreateFontIndirectA(font) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetMetaFileA(name: *const u8) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let path = wide(name);
         let path = if name.is_null() {
@@ -90,7 +90,7 @@ pub unsafe extern "system" fn GetMetaFileA(name: *const u8) -> u64 {
     }
 }
 
-/// La descripción son dos textos seguidos, cada uno con su nulo.
+/// The description is two consecutive texts, each with its null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetEnhMetaFileDescriptionA(
     metafile: u64,
@@ -98,7 +98,7 @@ pub unsafe extern "system" fn GetEnhMetaFileDescriptionA(
     target: *mut u8,
 ) -> u32 {
     use crate::metafile::GetEnhMetaFileDescriptionW as get;
-    // SAFETY: caben los que se han contado; lo demás lo garantiza quien llama.
+    // SAFETY: those that have been counted fit; the caller guarantees the rest.
     unsafe {
         let count = get(metafile, 0, core::ptr::null_mut());
         if matches!(count, 0 | u32::MAX) {
@@ -116,8 +116,8 @@ pub unsafe extern "system" fn GetEnhMetaFileDescriptionA(
     }
 }
 
-/// Los textos en bytes no miden lo mismo que en `u16`: con alguna letra que no sea de ASCII,
-/// las distancias que dé el programa no cuadran, y se dejan las de la letra.
+/// Texts in bytes do not measure the same as in `u16`: with any non-ASCII letter, the distances
+/// given by the program do not match, and those of the font are kept.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PolyTextOutA(
     context: u64,
@@ -125,7 +125,7 @@ pub unsafe extern "system" fn PolyTextOutA(
     count: i32,
 ) -> Bool {
     for index in 0..count.max(0) as usize {
-        // SAFETY: quien llama garantiza que hay `count`.
+        // SAFETY: the caller guarantees that there are `count`.
         let done = unsafe {
             let (one, bytes) = (&*all.add(index)).narrow();
             let text = String::from_utf8_lossy(bytes);

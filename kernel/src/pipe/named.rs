@@ -1,8 +1,8 @@
-//! Los nombres de las tuberías (`\\.\pipe\…`) y sus instancias. Cada instancia
-//! atiende a un cliente, y las del mismo nombre se reparten los que llegan.
+//! The names of the pipes (`\\.\pipe\…`) and their instances. Each instance serves one client, and
+//! those with the same name share out the ones that arrive.
 //!
-//! Los cerrojos se toman siempre en este orden: los nombres, la lista de instancias y el
-//! estado de una instancia. El de una conexión no se junta con ninguno.
+//! The locks are always taken in this order: the names, the list of instances and the state of an
+//! instance. That of a connection is not held together with any other.
 
 use super::{Access, CLIENT, Connection, Ended, Outcome, PipeEnd, Request, SERVER, Started};
 use crate::process::UserThread;
@@ -15,48 +15,48 @@ use alloc::vec::Vec;
 use comun::nt::{PipeLocalInformation, Status, file, pipe};
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// Sitio de las que crea `CreatePipe`, en cada sentido.
+/// Space of those created by `CreatePipe`, in each direction.
 const CAPACITY: u32 = 64 * 1024;
 
-/// Las que existen, por su nombre en minúsculas.
+/// Those that exist, by their name in lowercase.
 static NAMES: Mutex<BTreeMap<String, Arc<Family>>> = Mutex::new(BTreeMap::new());
 
-/// Lo que comparten las instancias de un nombre.
+/// What the instances of a name share.
 struct Family {
-    /// Hacia dónde van los datos, de los de `comun::nt::pipe`.
+    /// Which way the data goes, one of those in `comun::nt::pipe`.
     configuration: u32,
     messages: bool,
     maximum: u32,
-    /// Plazo de `WaitNamedPipe` si no se dice otro, en milisegundos.
+    /// Timeout of `WaitNamedPipe` if no other is given, in milliseconds.
     timeout: u64,
     instances: Mutex<Vec<Arc<Instance>>>,
-    /// Cambia con cada instancia que queda libre o se cierra.
+    /// It changes with each instance that becomes free or is closed.
     changes: AtomicUsize,
 }
 
-/// Lo que ve un servidor.
+/// What a server sees.
 pub struct Instance {
     family: Arc<Family>,
     phase: Mutex<Phase>,
     outgoing: u32,
     incoming: u32,
-    /// Proceso que la creó.
+    /// Process that created it.
     pub process: u64,
 }
 
 pub enum Phase {
-    /// Libre, y quiénes esperan a que llegue un cliente.
+    /// Free, and who is waiting for a client to arrive.
     Listening(Vec<Request>),
     Connected(Arc<Connection>),
-    /// No admite clientes hasta que se vuelva a escuchar.
+    /// It does not accept clients until it listens again.
     Disconnected,
 }
 
-/// Lo que se pide al crear una instancia.
+/// What is requested on creating an instance.
 pub struct Creation {
     pub access: Access,
     pub configuration: u32,
-    /// Tiene que ser la primera de su nombre.
+    /// It has to be the first one of its name.
     pub first: bool,
     pub messages: bool,
     pub by_message: bool,
@@ -84,7 +84,7 @@ impl Family {
         &raw const self.changes as usize
     }
 
-    /// Avisa a quienes esperan una instancia libre.
+    /// Notifies those waiting for a free instance.
     fn announce(&self) {
         self.changes.fetch_add(1, Relaxed);
         scheduler::wake(self.key());
@@ -107,7 +107,7 @@ impl Family {
         }
         self.announce();
         let end = PipeEnd::new(SERVER, instance, None, creation.access);
-        // El tipo es el de la primera instancia, aunque esta pida otro.
+        // The type is that of the first instance, even if this one asks for another.
         let by_message = creation.by_message && self.messages;
         end.by_message.store(by_message, Relaxed);
         end.no_wait.store(creation.no_wait, Relaxed);
@@ -122,7 +122,7 @@ fn check(creation: &Creation) -> Result<(), Status> {
     }
 }
 
-/// Crea una instancia de una tubería con nombre.
+/// Creates an instance of a named pipe.
 pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
     check(creation)?;
     let name = name.to_lowercase();
@@ -138,13 +138,13 @@ pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
     family.add(creation)
 }
 
-/// Crea una sin nombre, a la que solo se llega desde su identificador.
+/// Creates an unnamed one, which can only be reached from its handle.
 pub fn listen(creation: &Creation) -> Result<PipeEnd, Status> {
     check(creation)?;
     Family::new(creation).add(creation)
 }
 
-/// Crea una sin nombre y devuelve los extremos de lectura y de escritura.
+/// Creates an unnamed one and returns the read and write ends.
 pub fn anonymous(process: u64) -> Result<(PipeEnd, PipeEnd), Status> {
     let access = |reads| Access {
         reads,
@@ -170,7 +170,7 @@ pub fn anonymous(process: u64) -> Result<(PipeEnd, PipeEnd), Status> {
     Ok((reader, writer))
 }
 
-/// Abre una tubería con nombre como cliente.
+/// Opens a named pipe as a client.
 pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Result<PipeEnd, Status> {
     let family = NAMES.lock().get(&name.to_lowercase()).cloned();
     let family = family.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
@@ -187,8 +187,8 @@ pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Resul
     Err(Status::PIPE_NOT_AVAILABLE)
 }
 
-/// Espera a que haya una instancia libre. `until` es el tic en el que se rinde, o `None`
-/// para el plazo que eligió el servidor.
+/// Waits until there is a free instance. `until` is the tick at which it gives up, or `None` for
+/// the timeout that the server chose.
 pub fn wait(thread: &UserThread, name: &str, until: Option<u64>) -> Result<(), Status> {
     let family = NAMES.lock().get(&name.to_lowercase()).cloned();
     let family = family.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
@@ -226,7 +226,7 @@ impl Instance {
         matches!(*self.phase.lock(), Phase::Listening(_))
     }
 
-    /// La conexión del servidor, si tiene cliente.
+    /// The connection of the server, if it has a client.
     pub fn connection(&self) -> Result<Arc<Connection>, Status> {
         match &*self.phase.lock() {
             Phase::Listening(_) => Err(Status::PIPE_LISTENING),
@@ -235,7 +235,7 @@ impl Instance {
         }
     }
 
-    /// Llega un cliente.
+    /// A client arrives.
     fn accept(self: Arc<Self>, access: Access, process: u64) -> Result<PipeEnd, Status> {
         let mut ended = Ended::default();
         let connection = {
@@ -263,7 +263,7 @@ impl Instance {
         Ok(PipeEnd::new(CLIENT, self, Some(connection), access))
     }
 
-    /// El servidor quiere un cliente.
+    /// The server wants a client.
     pub fn listen(&self, request: Request, no_wait: bool) -> Result<Started, Status> {
         let connected = {
             let mut phase = self.phase.lock();
@@ -314,7 +314,7 @@ impl Instance {
         Ok(())
     }
 
-    /// El servidor se va. Con la última instancia desaparece el nombre.
+    /// The server leaves. With the last instance the name disappears.
     pub fn close(&self) -> Phase {
         {
             let mut names = NAMES.lock();
@@ -328,7 +328,7 @@ impl Instance {
         core::mem::replace(&mut *self.phase.lock(), Phase::Disconnected)
     }
 
-    /// Lo que no depende del extremo ni de la conexión.
+    /// What does not depend on the end or on the connection.
     pub fn describe(&self) -> PipeLocalInformation {
         PipeLocalInformation {
             messages: self.family.messages as u32,
@@ -347,7 +347,7 @@ impl Instance {
 }
 
 impl PipeEnd {
-    /// Abre el otro extremo de una sin nombre.
+    /// Opens the other end of an unnamed one.
     pub fn connect(&self, access: Access, process: u64) -> Result<PipeEnd, Status> {
         self.instance.clone().accept(access, process)
     }

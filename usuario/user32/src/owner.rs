@@ -1,28 +1,28 @@
-//! Controles que dibuja el programa: lo que se le pregunta y lo que se le manda.
+//! Controls drawn by the program: what it is asked and what it is sent.
 
 use crate::message::send;
 use crate::native::*;
 
-/// Qué clase de control pregunta.
+/// Which kind of control asks.
 pub const LIST: u32 = 2;
 pub const COMBO: u32 = 3;
 pub const BUTTON: u32 = 4;
 
-/// Estados de lo que hay que dibujar.
+/// States of what has to be drawn.
 pub mod state {
     pub const SELECTED: u32 = 0x1;
     pub const GRAYED: u32 = 0x2;
     pub const DISABLED: u32 = 0x4;
     pub const FOCUS: u32 = 0x10;
-    /// El campo de un `ComboBox`, y no un elemento de su lista.
+    /// The field of a `ComboBox`, and not an item of its list.
     pub const COMBO_EDIT: u32 = 0x1000;
 }
 
-/// Un control ante la ventana que lo contiene.
+/// A control before the window that contains it.
 #[derive(Clone, Copy)]
 pub struct Drawn {
     pub kind: u32,
-    /// Quien recibe los mensajes.
+    /// Who receives the messages.
     pub parent: u64,
     pub id: u32,
     pub window: u64,
@@ -77,7 +77,7 @@ struct Compare {
 }
 
 impl Drawn {
-    /// Alto de un elemento, que si el programa no lo cambia es `height`.
+    /// Height of an item, which is `height` if the program does not change it.
     pub fn measure(&self, item: i32, data: u64, width: i32, height: i32) -> i32 {
         const MEASURE_ITEM: u32 = 0x2C;
         let mut measure = Measure {
@@ -107,7 +107,7 @@ impl Drawn {
             area: *area,
             data,
         };
-        // Que lo que cambie el programa en el contexto no llegue a los demás.
+        // So that what the program changes in the context does not reach the others.
         unsafe {
             let saved = SaveDC(context);
             IntersectClipRect(context, area.left, area.top, area.right, area.bottom);
@@ -129,7 +129,7 @@ impl Drawn {
         send(self.parent, DELETE_ITEM, self.id as u64, pointer);
     }
 
-    /// Orden entre dos elementos, cada uno con su número y su dato.
+    /// Order between two items, each with its number and its data.
     pub fn compare(&self, first: (i32, u64), second: (i32, u64)) -> core::cmp::Ordering {
         const DEFAULT_LOCALE: u32 = 0x400;
         let mut compare = Compare {

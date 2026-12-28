@@ -1,6 +1,6 @@
-//! `ITextServices`: el control sin ventana, para el programa que dibuja las suyas. El objeto
-//! guarda el mismo estado que tiene una ventana, y lo que esta pediría al sistema se le pide
-//! al programa (`host.rs`).
+//! `ITextServices`: the windowless control, for the program that draws its own. The object holds
+//! the same state a window has, and what a window would ask the system for is asked of the program
+//! (`host.rs`).
 
 use crate::base::Control;
 use crate::document::END;
@@ -32,7 +32,7 @@ const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
 
 const SERVICES: u128 = 0x8D33_F740_CF58_11CE_A89D_00AA_006C_ADC5;
 
-/// Lo que dice el programa que quiere (`TXTBIT_…`).
+/// What the program says it wants (`TXTBIT_…`).
 mod bit {
     pub const RICH: u32 = 0x1;
     pub const MULTILINE: u32 = 0x2;
@@ -50,11 +50,11 @@ mod bit {
     pub const EXTENT: u32 = 0x8_0000;
     pub const CLIENT: u32 = 0x10_0000;
 
-    /// Los que son un sí o un no, y no el aviso de que algo ha cambiado.
+    /// The ones that are a yes or a no, and not the notification that something has changed.
     pub const KEPT: u32 = RICH | MULTILINE | READ_ONLY | PASSWORD | HIDES_SELECTION | WRAPS;
 }
 
-/// Funciones de `ITextHost` que solo hacen falta aquí.
+/// Functions of `ITextHost` that are only needed here.
 mod at {
     pub const INSET: usize = 25;
     pub const PARAGRAPH: usize = 27;
@@ -67,9 +67,9 @@ mod at {
 }
 
 pub struct Services {
-    /// La tabla de `ITextServices`: su puntero lleva aquí.
+    /// The table of `ITextServices`: its pointer leads here.
     face: *const (),
-    /// Quien lleva la cuenta de referencias, si es otro objeto que contiene a este.
+    /// Whoever keeps the reference count, if it is another object that contains this one.
     outer: u64,
     host: Host,
 }
@@ -80,23 +80,23 @@ const FACE: usize = offset_of!(Held, data) + offset_of!(Services, face);
 
 impl Drop for Services {
     fn drop(&mut self) {
-        // El programa puede haberse ido ya.
+        // The program may already be gone.
         self.host.object.set(0);
         *self.host.control.get_mut() = None;
     }
 }
 
-/// El objeto entero, desde la cara de `ITextServices`.
+/// The whole object, from the `ITextServices` face.
 fn whole(this: u64) -> u64 {
     this - FACE as u64
 }
 
 fn services<'a>(this: u64) -> &'a Services {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Held::at(whole(this)) }.data
 }
 
-/// Quien lleva la cuenta de referencias.
+/// Whoever keeps the reference count.
 fn owner(this: u64) -> u64 {
     match services(this).outer {
         0 => whole(this),
@@ -114,7 +114,7 @@ pub unsafe extern "system" fn CreateTextServices(outer: u64, host: u64, target: 
         host: Host::new(host),
     };
     let new = Held::create(&INNER_TABLE, services);
-    // SAFETY: se acaba de crear, y no se mueve hasta que se suelta.
+    // SAFETY: it has just been created, and does not move until it is released.
     unsafe {
         let this = new + FACE as u64;
         let host = &self::services(this).host;
@@ -131,7 +131,7 @@ pub unsafe extern "system" fn CreateTextServices(outer: u64, host: u64, target: 
     S_OK
 }
 
-/// El programa ya no quiere que se le llame.
+/// The program no longer wants to be called.
 pub unsafe extern "system" fn ShutdownTextServices(object: u64) -> i32 {
     type Query = unsafe extern "system" fn(u64, *const crate::Id, *mut u64) -> i32;
     if object == 0 {
@@ -167,7 +167,7 @@ fn create(host: &Host) -> Rich {
     Rich::create(host.window(), &creation)
 }
 
-/// Vuelve a preguntar al programa lo que dice que ha cambiado.
+/// Asks the program again for what it says has changed.
 fn refresh(host: &Host, mask: u32) {
     let window = host.window();
     let mut bits = 0u32;
@@ -239,7 +239,7 @@ fn refresh(host: &Host, mask: u32) {
     {
         rich.renew_letters(new);
     }
-    // SAFETY: es una `PARAFORMAT` del programa.
+    // SAFETY: it is a `PARAFORMAT` of the program's.
     if mask & bit::PARAGRAPH != 0
         && let Some(asked) = paragraph.and_then(|place| unsafe { AskedParagraph::read(place) })
     {
@@ -251,7 +251,7 @@ fn refresh(host: &Host, mask: u32) {
     rich.arrange();
 }
 
-// `IUnknown`: el de dentro, y el de `ITextServices`, que es el de quien lo contiene.
+// `IUnknown`: the inner one, and that of `ITextServices`, which belongs to whoever contains it.
 
 unsafe extern "system" fn query_inner(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
@@ -307,13 +307,13 @@ static INNER_TABLE: Table<3> = Table([
     Held::release as *const (),
 ]);
 
-// Lo demás.
+// The rest.
 
-/// Hace algo con el control vivo todo el rato, y después lo que haya dejado pendiente.
+/// Does something with the control alive the whole time, and then whatever it has left pending.
 fn with(this: u64, action: impl FnOnce(&'static Host) -> i32) -> i32 {
     let object = whole(this);
     let host = &services(this).host;
-    // SAFETY: es una referencia propia, que se devuelve aquí. El objeto dura hasta entonces.
+    // SAFETY: it is an own reference, which is returned here. The object lasts until then.
     unsafe {
         Held::add_reference(object);
         let host = &*core::ptr::from_ref(host);
@@ -335,7 +335,7 @@ unsafe extern "system" fn send(
     lparam: u64,
     target: *mut u64,
 ) -> i32 {
-    /// Estos se contestan con lo que diga el programa por `ITextHost`.
+    /// These are answered with what the program says through `ITextHost`.
     const NOT_MINE: [u32; 4] = [wm::PAINT, wm::PRINT_CLIENT, 0xD2, 0x44E];
     const S_FALSE: i32 = 1;
     let mut answer = 0;
@@ -343,13 +343,13 @@ unsafe extern "system" fn send(
         if NOT_MINE.contains(&message) {
             return S_FALSE;
         }
-        // Dentro de este puede llegar otro.
+        // Another one may arrive inside this one.
         let old = host.outcome.replace(S_OK);
         answer = Rich::message(host.window(), message, wparam, lparam);
         host.outcome.replace(old)
     });
     if message == wm::PAINT {
-        // El programa tiene que llamar a `TxDraw`.
+        // The program has to call `TxDraw`.
         result = S_FALSE;
     }
     if !target.is_null() {
@@ -358,10 +358,10 @@ unsafe extern "system" fn send(
     result
 }
 
-/// Dibuja lo que se ve, con el fondo si no es transparente.
+/// Draws what is visible, with the background if it is not transparent.
 fn paint(rich: &mut Rich, context: u64, update: &Rect) {
     const TRANSPARENT: i32 = 1;
-    // SAFETY: lo que se cambia en el contexto se repone.
+    // SAFETY: what is changed in the context is restored.
     unsafe {
         let saved = SaveDC(context);
         SelectObject(context, draw::font_or_default(0));
@@ -397,18 +397,18 @@ unsafe extern "system" fn tx_draw(
             return E_FAIL;
         };
         let bounds = unsafe { bounds.as_ref() }.copied();
-        // SAFETY: solo lee un número de un contexto del programa.
+        // SAFETY: it only reads a number from a context of the program's.
         let dpi = unsafe { GetDeviceCaps(context, VERTICAL_DPI) };
         let like = if target != 0 { target } else { context };
         let old = bounds.map(|bounds| host.drawn.replace(Some(bounds)));
-        // Lo que dice el programa que ocupa es lo que tiene que llenar ese sitio.
+        // What the program says it occupies is what has to fill that place.
         let natural = bounds.and_then(|bounds| {
             let height = host.extent(dpi)?.y;
             let is_far = height > 0 && (bounds.height() - height).abs() > 1;
             is_far.then_some((bounds.height(), height))
         });
         let is_other = dpi > 0 && dpi != rich.fonts.dpi || natural.is_some();
-        // Para una impresora se coloca con sus medidas.
+        // For a printer it is laid out with its measurements.
         let kept = is_other.then(|| {
             let mut fonts = Fonts::new(like, dpi);
             let zoom = natural.unwrap_or((1, 1));
@@ -424,7 +424,7 @@ unsafe extern "system" fn tx_draw(
             );
             (core::mem::replace(&mut rich.fonts, fonts), insets)
         });
-        // Dibujar en otro sitio no cambia nada de lo que se ve.
+        // Drawing somewhere else does not change anything of what is visible.
         let (todo, is_quiet, scroll) = (rich.todo, rich.is_quiet, rich.scroll);
         rich.is_quiet = true;
         match is_other {
@@ -450,7 +450,7 @@ unsafe extern "system" fn tx_draw(
     })
 }
 
-/// `TxGetHScroll` y `TxGetVScroll`: los topes, el sitio, la página y si hace falta.
+/// `TxGetHScroll` and `TxGetVScroll`: the limits, the position, the page and whether it is needed.
 unsafe fn give_bar(this: u64, is_vertical: bool, targets: [*mut i32; 5]) -> i32 {
     with(this, |host| {
         let Some(rich) = rich(host.window()) else {
@@ -524,7 +524,7 @@ extern "system" fn set_cursor(
     })
 }
 
-/// Todo él cuenta como suyo, también donde no hay letras.
+/// All of it counts as its own, also where there are no characters.
 unsafe extern "system" fn hit(
     _this: u64,
     _aspect: u32,
@@ -568,12 +568,12 @@ extern "system" fn deactivate(this: u64) -> i32 {
     })
 }
 
-/// `OnTxUIActivate` y `OnTxUIDeactivate`: el teclado se dice con `WM_SETFOCUS`.
+/// `OnTxUIActivate` and `OnTxUIDeactivate`: the keyboard is signaled with `WM_SETFOCUS`.
 extern "system" fn accept(_: u64) -> i32 {
     S_OK
 }
 
-/// El texto como lo guarda: con formato, también su último final de párrafo.
+/// The text as it stores it: with formatting, also its last paragraph end.
 unsafe extern "system" fn get_text(this: u64, target: *mut u64) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -605,14 +605,14 @@ unsafe extern "system" fn set_text(this: u64, text: *const u16) -> i32 {
     with(this, |host| {
         if let Some(rich) = rich(host.window()) {
             rich.set_text(&text);
-            // De esto solo se avisa que ha cambiado el texto.
+            // Of this, only that the text has changed is notified.
             rich.todo.selection = false;
         }
         S_OK
     })
 }
 
-/// A qué distancia del borde sube y baja el cursor.
+/// At what distance from the edge the caret moves up and down.
 unsafe extern "system" fn column(this: u64, target: *mut i32) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -634,7 +634,7 @@ extern "system" fn base_line(_: u64, _: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// Lo que ocupa el texto. La relación entre `extent` y el alto que se da es el aumento.
+/// The size the text takes up. The ratio between `extent` and the given height is the zoom.
 unsafe extern "system" fn natural_size(
     this: u64,
     _aspect: u32,
@@ -656,7 +656,7 @@ unsafe extern "system" fn natural_size(
             return E_FAIL;
         };
         let like = if target != 0 { target } else { context };
-        // SAFETY: solo lee un número de un contexto del programa.
+        // SAFETY: it only reads a number from a context of the program's.
         let dpi = match like {
             0 => rich.fonts.dpi,
             like => unsafe { GetDeviceCaps(like, VERTICAL_DPI) }.max(1),
@@ -667,7 +667,7 @@ unsafe extern "system" fn natural_size(
         let units = unsafe { extent.as_ref() }.map_or(0, |extent| extent.y);
         if units > 0 && most > 0 {
             let natural = (units as i64 * dpi as i64 / PER_INCH as i64).max(1) as i32;
-            // Lo que se pierde al redondear no es un aumento.
+            // What is lost in rounding is not a zoom.
             if (most - natural).abs() > 1 {
                 fonts.zoom = (fonts.zoom.0 * most, fonts.zoom.1 * natural);
             }
@@ -689,7 +689,7 @@ unsafe extern "system" fn natural_size(
         layout.arrange(&mut measure, room);
         unsafe {
             if mode & 0xF == ROUND_TO_LINE {
-                // Las líneas que hacen falta para llenar el alto que se da.
+                // The lines needed to fill the given height.
                 let line = layout.lines[0].height.max(1);
                 let lines = ((most - ends).max(1) + line - 1) / line;
                 *height = lines * line + ends;
@@ -724,7 +724,7 @@ extern "system" fn change_bits(this: u64, mask: u32, _bits: u32) -> i32 {
             && mask & bit::MULTILINE != 0
             && !rich.is_multiline
         {
-            // Se queda con el primer párrafo.
+            // It keeps the first paragraph.
             let end = rich.document.paragraph_end(0) - 1;
             let length = rich.document.length();
             if end < length {

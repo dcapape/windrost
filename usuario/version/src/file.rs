@@ -1,5 +1,5 @@
-//! Saca el recurso de versión de un programa o una DLL, de 32 o de 64 bits. Solo lee las
-//! partes que hacen falta: hay archivos muy grandes.
+//! Extracts the version resource from a program or a DLL, 32-bit or 64-bit. It only reads the parts
+//! that are needed: there are very large files.
 
 use crate::error;
 use alloc::vec::Vec;
@@ -34,13 +34,13 @@ struct File(u64);
 
 impl Drop for File {
     fn drop(&mut self) {
-        // SAFETY: es un archivo abierto por `open`.
+        // SAFETY: it is a file opened by `open`.
         unsafe { CloseHandle(self.0) };
     }
 }
 
 impl File {
-    /// Un nombre sin carpeta se busca donde buscaría una DLL el cargador.
+    /// A name without a folder is searched for where the loader would search for a DLL.
     fn open(name: &[u16]) -> Result<Self, u32> {
         const GENERIC_READ: u32 = 0x8000_0000;
         const SHARE_ALL: u32 = 7;
@@ -49,7 +49,7 @@ impl File {
             return Err(error::RESOURCE_DATA_NOT_FOUND);
         }
         let name: Vec<u16> = name.iter().copied().chain([0]).collect();
-        // SAFETY: los textos acaban en nulo y `path` tiene el tamaño que se dice.
+        // SAFETY: the texts end in a null and `path` has the stated size.
         unsafe {
             let search = |path: &mut [u16]| {
                 let size = path.len() as u32;
@@ -62,7 +62,7 @@ impl File {
                     0,
                 )
             };
-            // Devuelve el tamaño que necesita, con el nulo.
+            // Returns the size it needs, with the null.
             let mut path = alloc::vec![0; search(&mut []) as usize];
             if path.is_empty() || search(&mut path) == 0 {
                 return Err(error::FILE_NOT_FOUND);
@@ -83,11 +83,11 @@ impl File {
         }
     }
 
-    /// Lee hasta `size` bytes: menos, si se acaba el archivo.
+    /// Reads up to `size` bytes: fewer, if the file ends.
     fn read(&self, at: u64, size: usize) -> Option<Vec<u8>> {
         let mut data = alloc::vec![0; size];
         let mut read = 0;
-        // SAFETY: `data` tiene sitio para `size` bytes.
+        // SAFETY: `data` has space for `size` bytes.
         unsafe {
             if SetFilePointerEx(self.0, at as i64, 0, 0) == 0
                 || ReadFile(self.0, data.as_mut_ptr(), size as u32, &mut read, 0) == 0
@@ -108,14 +108,14 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?))
 }
 
-/// Lo que ocupa la descripción de una sección.
+/// What the description of a section takes up.
 const SECTION: usize = 40;
 
-/// Los recursos de un ejecutable.
+/// The resources of an executable.
 struct Resources {
     file: File,
     sections: Vec<[u8; SECTION]>,
-    /// Dirección del primer directorio, en la imagen, o cero si no hay recursos.
+    /// Address of the first directory, in the image, or zero if there are no resources.
     root: u32,
 }
 
@@ -130,7 +130,7 @@ impl Resources {
         if !header.starts_with(b"PE\0\0") {
             return None;
         }
-        // Los directorios de datos van detrás de campos que ocupan más en 64 bits.
+        // The data directories go after fields that take up more in 64 bits.
         let directories = match u16_at(&header, 24)? {
             0x10B => 24 + 96,
             0x20B => 24 + 112,
@@ -150,7 +150,7 @@ impl Resources {
         })
     }
 
-    /// Lee a partir de una dirección de la imagen.
+    /// Reads from an address of the image.
     fn read(&self, address: u32, size: usize) -> Option<Vec<u8>> {
         let at = self.sections.iter().find_map(|section| {
             let inside = address.checked_sub(u32_at(section, 12)?)?;
@@ -160,7 +160,7 @@ impl Resources {
         self.file.read(at, size)
     }
 
-    /// Las entradas de un directorio: qué número tienen y a dónde llevan.
+    /// The entries of a directory: which number they have and where they lead.
     fn entries(&self, directory: u32) -> Option<Vec<(u32, u32)>> {
         const HEADER: usize = 16;
         let address = self.root.checked_add(directory)?;
@@ -181,12 +181,12 @@ impl Resources {
         }
         let kinds = self.entries(0)?;
         let (_, names) = kinds.iter().find(|(kind, _)| *kind == VERSION)?;
-        // Solo puede haber uno, con el número 1. Puede estar en varios idiomas, y vale el
-        // primero.
+        // There can be only one, with number 1. It can be in several languages, and the first one
+        // is used.
         let (_, languages) = *self.entries(names & !IS_DIRECTORY)?.first()?;
         let (_, description) = *self.entries(languages & !IS_DIRECTORY)?.first()?;
         let description = self.read(self.root.checked_add(description)?, 8)?;
-        // Dice lo que ocupa en 16 bits.
+        // It states its size in 16 bits.
         let size = u32_at(&description, 4)?.min(u16::MAX as u32);
         let mut data = self.read(u32_at(&description, 0)?, size as usize)?;
         let length = u16_at(&data, 0)? as usize;
@@ -194,7 +194,7 @@ impl Resources {
             return None;
         }
         data.truncate(length);
-        // Detrás van la marca y los textos. Windows también lo redondea.
+        // The mark and the texts go after it. Windows also rounds it.
         let length = length.next_multiple_of(4);
         data.resize(length, 0);
         if let Ok(length) = u16::try_from(length) {
@@ -204,7 +204,7 @@ impl Resources {
     }
 }
 
-/// El recurso de versión de un archivo, o el error de Windows que corresponda.
+/// The version resource of a file, or the corresponding Windows error.
 pub fn version(name: &[u16]) -> Result<Vec<u8>, u32> {
     let resources = Resources::new(File::open(name)?).ok_or(error::RESOURCE_DATA_NOT_FOUND)?;
     resources.version().ok_or(error::RESOURCE_TYPE_NOT_FOUND)

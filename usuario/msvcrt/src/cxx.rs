@@ -1,10 +1,8 @@
-//! Excepciones de C++, que son también los pánicos de los programas de Rust hechos
-//! con el compilador de Microsoft.
+//! C++ exceptions, which are also the panics of Rust programs built with the Microsoft compiler.
 //!
-//! El compilador deja una tabla por función: divide su código en estados, dice qué
-//! hay que destruir al salir de cada uno y qué estados cubre cada `try`. El cuerpo de
-//! cada `catch` y cada destrucción es una función aparte, que recibe el marco de la
-//! suya.
+//! The compiler leaves one table per function: it divides its code into states, and says what has
+//! to be destroyed on leaving each one and which states each `try` covers. The body of each `catch`
+//! and each destruction is a separate function, which receives the frame of its own.
 
 use crate::errno::thread_data;
 use crate::memory::{free, malloc};
@@ -15,19 +13,19 @@ use core::mem::{MaybeUninit, transmute};
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::{ptr, slice};
 
-/// Código de las excepciones de C++: «msc» con un bit de error.
+/// Code of C++ exceptions: "msc" with an error bit.
 const CXX: u32 = 0xE06D_7363;
 const VERSION: u64 = 0x1993_0520;
 const LAST_VERSION: u64 = 0x1993_0522;
-/// Ejecutar algo una vez desmontada la pila, y continuar donde eso diga.
+/// Run something once the stack is unwound, and continue where it says.
 const CONSOLIDATE: u32 = 0x8000_0029;
 const CONTINUE_SEARCH: i32 = 1;
-/// Fuera de cualquier `try` y sin nada que destruir.
+/// Outside any `try` and with nothing to destroy.
 const NO_STATE: i32 = -1;
 
-// --- Tablas del compilador. Las direcciones son relativas a la imagen ---
+// --- Compiler tables. Addresses are relative to the image ---
 
-/// Tabla principal de una función.
+/// Main table of a function.
 #[repr(C)]
 struct FunctionInfo {
     version: u32,
@@ -42,11 +40,11 @@ struct FunctionInfo {
     flags: u32,
 }
 
-/// Sus excepciones solo salen de `throw`: no atiende las de la CPU.
+/// Its exceptions only come from `throw`: it does not handle those of the CPU.
 const ONLY_CXX: u32 = 1;
 const NOEXCEPT: u32 = 4;
 
-/// Al salir de un estado: qué ejecutar y a cuál se pasa.
+/// On leaving a state: what to run and which one to move to.
 #[repr(C)]
 struct Unwind {
     to: i32,
@@ -57,7 +55,7 @@ struct Unwind {
 struct Try {
     low: i32,
     high: i32,
-    /// Los `catch` ocupan los estados desde `high` hasta este.
+    /// The `catch` blocks take the states from `high` to this one.
     catch_high: i32,
     catch_count: u32,
     catches: u32,
@@ -66,27 +64,27 @@ struct Try {
 #[repr(C)]
 struct Catch {
     flags: u32,
-    /// Cero en `catch (...)`.
+    /// Zero in `catch (...)`.
     kind: u32,
-    /// Dónde va el objeto en el marco de la función, o cero.
+    /// Where the object goes in the function's frame, or zero.
     object: i32,
     code: u32,
-    /// Dónde guarda su propio marco el de la función.
+    /// Where its own frame stores that of the function.
     parent: i32,
 }
 
 const BY_REFERENCE: u32 = 8;
-/// En un `catch (...)`: solo para excepciones de C++.
+/// In a `catch (...)`: only for C++ exceptions.
 const STANDARD: u32 = 0x40;
 
-/// Estado desde una dirección hasta la de la entrada siguiente.
+/// State from one address up to that of the next entry.
 #[repr(C)]
 struct Range {
     start: u32,
     state: i32,
 }
 
-/// Lo que se sabe de lo lanzado.
+/// What is known about the thrown object.
 #[repr(C)]
 pub struct ThrowInfo {
     flags: u32,
@@ -95,12 +93,12 @@ pub struct ThrowInfo {
     kinds: u32,
 }
 
-/// Uno de los tipos con los que se puede capturar.
+/// One of the types it can be caught as.
 #[repr(C)]
 struct Kind {
     flags: u32,
     kind: u32,
-    /// Dónde está la parte de ese tipo dentro del objeto.
+    /// Where the part of that type is inside the object.
     base: Base,
     size: u32,
     copy: u32,
@@ -131,7 +129,7 @@ impl Base {
     }
 }
 
-/// Tabla de una imagen. Vive tanto como ella.
+/// Table of an image. It lives as long as the image.
 unsafe fn table<T>(image: u64, offset: u32, count: u32) -> &'static [T] {
     if count == 0 || offset == 0 {
         return &[];
@@ -139,14 +137,14 @@ unsafe fn table<T>(image: u64, offset: u32, count: u32) -> &'static [T] {
     unsafe { slice::from_raw_parts((image + offset as u64) as *const T, count as usize) }
 }
 
-/// Nombre de un tipo, que va detrás de dos punteros.
+/// Name of a type, which goes after two pointers.
 unsafe fn type_name(image: u64, kind: u32) -> &'static CStr {
     unsafe { CStr::from_ptr((image + kind as u64 + 16) as *const _) }
 }
 
-// --- Lo lanzado ---
+// --- The thrown object ---
 
-/// Un objeto lanzado, tal como viaja en la excepción.
+/// A thrown object, as it travels in the exception.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Thrown {
     object: u64,
@@ -172,11 +170,11 @@ impl Thrown {
         unsafe { &*(self.info as *const ThrowInfo) }
     }
 
-    /// Cómo captura lo lanzado un `catch` con tipo, si puede.
+    /// How a typed `catch` catches the thrown object, if it can.
     unsafe fn kind_for(&self, catch: &Catch, image: u64) -> Option<&'static Kind> {
         unsafe {
             let info = self.info();
-            // Lo constante o volátil solo lo captura quien también lo sea.
+            // Something const or volatile is only caught by one that is too.
             if info.flags & 7 & !catch.flags != 0 {
                 return None;
             }
@@ -192,7 +190,7 @@ impl Thrown {
         }
     }
 
-    /// Deja en `target` el objeto que verá el `catch`.
+    /// Leaves in `target` the object the `catch` will see.
     unsafe fn give(&self, catch: &Catch, kind: &Kind, target: u64) {
         unsafe {
             let part = kind.base.of(self.object);
@@ -205,7 +203,7 @@ impl Thrown {
                     part
                 };
                 ptr::copy_nonoverlapping(from as *const u8, target as *mut u8, kind.size as usize);
-                // Lo lanzado puede ser un puntero a un objeto.
+                // What is thrown can be a pointer to an object.
                 let pointer = target as *mut u64;
                 if kind.flags & SIMPLE != 0 && kind.size == 8 && *pointer != 0 {
                     *pointer = kind.base.of(*pointer);
@@ -234,21 +232,21 @@ impl Thrown {
     }
 }
 
-// --- Los `catch` en marcha ---
+// --- The running `catch` blocks ---
 
-/// Un `catch` que se está ejecutando. Mientras tanto, la función sigue en la pila
-/// parada donde se lanzó la excepción, pero ya ha salido de ese `try`.
+/// A `catch` that is running. Meanwhile, the function is still on the stack, stopped where the
+/// exception was thrown, but it has already left that `try`.
 pub struct Catching {
-    /// Marco de la función, o del `catch` que contiene a este.
+    /// Frame of the function, or of the `catch` that contains this one.
     frame: u64,
-    /// Estado en el que está de verdad.
+    /// State it is really in.
     state: i32,
-    /// Nada si no era de C++.
+    /// Nothing if it was not from C++.
     thrown: Option<Thrown>,
 }
 
-/// Da por acabado el `catch` de un marco, si lo hay. `flying` es lo que se está
-/// lanzando, que no hay que destruir aunque saliera de él.
+/// Ends the `catch` of a frame, if there is one. `flying` is what is being thrown, which must not
+/// be destroyed even if it came from it.
 unsafe fn finish_catch(frame: u64, flying: Option<Thrown>) {
     let catches = &mut thread_data().catches;
     let Some(index) = catches.iter().rposition(|catch| catch.frame == frame) else {
@@ -263,16 +261,16 @@ unsafe fn finish_catch(frame: u64, flying: Option<Thrown>) {
     }
 }
 
-// --- El recorrido de la pila ---
+// --- The stack walk ---
 
-/// En qué punto de una función con tablas está un marco de la pila.
+/// At which point of a function with tables a stack frame is.
 struct Place {
     image: u64,
     info: &'static FunctionInfo,
-    /// Marco de la función, también si es el de uno de sus `catch`.
+    /// Frame of the function, also if it is that of one of its `catch` blocks.
     function: u64,
     state: i32,
-    /// Si es un `catch`, de qué `try`.
+    /// If it is a `catch`, of which `try`.
     inside: Option<&'static Try>,
 }
 
@@ -318,7 +316,7 @@ impl Place {
     }
 
     fn flags(&self) -> u32 {
-        // Las tablas de la primera versión acaban antes.
+        // The tables of the first version end earlier.
         if self.info.version as u64 & 0x1FFF_FFFF == LAST_VERSION {
             self.info.flags
         } else {
@@ -326,8 +324,8 @@ impl Place {
         }
     }
 
-    /// ¿Es un estado de este marco? Los de un `catch` no son los de su función, que
-    /// también está en la pila, más arriba.
+    /// Is it a state of this frame? Those of a `catch` are not those of its function, which is also
+    /// on the stack, further up.
     fn owns(&self, state: i32) -> bool {
         match self.inside {
             Some(block) => state > block.high && state <= block.catch_high,
@@ -340,7 +338,7 @@ impl Place {
         &states[state as usize]
     }
 
-    /// Destruye lo que haya hasta llegar a `target` o salir del marco.
+    /// Destroys whatever there is until it reaches `target` or leaves the frame.
     unsafe fn unwind(&self, target: i32) {
         let mut state = self.state;
         while state != target && self.owns(state) {
@@ -354,8 +352,7 @@ impl Place {
         }
     }
 
-    /// El primer `catch` que quiera la excepción. Los `try` de dentro van antes que
-    /// los de fuera.
+    /// The first `catch` that wants the exception. Inner `try` blocks go before outer ones.
     unsafe fn find(&self, thrown: Option<&Thrown>) -> Option<(&'static Try, &'static Catch)> {
         unsafe {
             for block in self.tries() {
@@ -384,26 +381,26 @@ impl Place {
     }
 }
 
-/// Llama a un trozo de una función, que recibe el marco de esta en el segundo
-/// argumento. Los `catch` devuelven por dónde se sigue.
+/// Calls a piece of a function, which receives the function's frame in the second argument. The
+/// `catch` blocks return where to continue.
 unsafe fn call(code: u64, function: u64) -> u64 {
-    // SAFETY: el compilador los hace con esta forma.
+    // SAFETY: the compiler makes them with this form.
     let code: extern "system" fn(u64, u64) -> u64 = unsafe { transmute(code) };
     code(function, function)
 }
 
-/// Lo que se guarda en la excepción con la que se desmonta la pila.
+/// What is stored in the exception used to unwind the stack.
 mod saved {
     pub const RUN: usize = 0;
     pub const FRAME: usize = 1;
     pub const CODE: usize = 2;
     pub const FUNCTION: usize = 3;
     pub const STATE: usize = 4;
-    pub const THROWN: usize = 5; // y los dos siguientes
+    pub const THROWN: usize = 5; // and the next two
     pub const COUNT: u32 = 8;
 }
 
-/// Ya no queda nada por debajo del marco del destino: ejecuta el `catch`.
+/// Nothing is left below the target's frame: runs the `catch`.
 unsafe extern "system" fn run_catch(record: *const ExceptionRecord) -> u64 {
     unsafe {
         let saved = (*record).parameters;
@@ -413,7 +410,7 @@ unsafe extern "system" fn run_catch(record: *const ExceptionRecord) -> u64 {
     }
 }
 
-/// La excepción que lleva a un `catch`, y qué lanzó quien la provocó.
+/// The exception that leads to a `catch`, and what was thrown by the one that caused it.
 fn is_ours(record: &ExceptionRecord) -> bool {
     record.code == CONSOLIDATE && record.parameters[saved::RUN] == run_catch as *const () as u64
 }
@@ -427,7 +424,7 @@ fn flying(record: &ExceptionRecord) -> Option<Thrown> {
     })
 }
 
-/// Manejador de las funciones de C++ con algo que capturar o destruir.
+/// Handler of C++ functions with something to catch or destroy.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn __CxxFrameHandler3(
     record: *mut ExceptionRecord,
@@ -504,7 +501,7 @@ unsafe fn unwind_frame(record: &ExceptionRecord, frame: u64, place: &Place) {
     }
 }
 
-// --- Lo que llama el programa ---
+// --- What the program calls ---
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -512,7 +509,7 @@ unsafe extern "system" {
     fn RtlPcToFileHeader(address: u64, base: *mut u64) -> u64;
 }
 
-/// `throw`. Sin nada que lanzar es un `throw;`, que repite lo que se ha capturado.
+/// `throw`. With nothing to throw it is a `throw;`, which rethrows what has been caught.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _CxxThrowException(object: u64, info: *const ThrowInfo) -> ! {
     let mut thrown = Thrown {
@@ -531,7 +528,7 @@ pub unsafe extern "system" fn _CxxThrowException(object: u64, info: *const Throw
     raise(&thrown)
 }
 
-/// Lanza algo descrito con unas tablas que no son de ninguna imagen.
+/// Throws something described with tables that do not belong to any image.
 pub unsafe fn throw_from(image: u64, object: u64, info: *const ThrowInfo) -> ! {
     raise(&Thrown {
         object,
@@ -543,20 +540,20 @@ pub unsafe fn throw_from(image: u64, object: u64, info: *const ThrowInfo) -> ! {
 fn raise(thrown: &Thrown) -> ! {
     thread_data().flying += 1;
     let parameters = [VERSION, thrown.object, thrown.info, thrown.image];
-    // SAFETY: los parámetros son los que espera el manejador.
+    // SAFETY: the parameters are those the handler expects.
     unsafe { RaiseException(CXX, ExceptionRecord::NONCONTINUABLE, 4, parameters.as_ptr()) };
     terminate()
 }
 
-/// Lo que quiere hacer el programa antes de terminar por una excepción sin atender.
+/// What the program wants to do before terminating because of an unhandled exception.
 static TERMINATE: AtomicU64 = AtomicU64::new(0);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn terminate() -> ! {
-    // Solo una vez, por si vuelve o por si él mismo acaba aquí.
+    // Only once, in case it returns or ends up here itself.
     let handler = TERMINATE.swap(0, Ordering::AcqRel);
     if handler != 0 {
-        // SAFETY: lo puso el programa con esta forma.
+        // SAFETY: the program set it with this form.
         let handler: extern "C" fn() = unsafe { transmute(handler) };
         handler();
     }
@@ -578,7 +575,7 @@ pub extern "C" fn __std_terminate() -> ! {
     terminate()
 }
 
-/// Dónde guarda el arranque del programa la excepción que nadie ha atendido.
+/// Where the program's startup code stores the exception nobody has handled.
 #[unsafe(no_mangle)]
 pub extern "C" fn __current_exception() -> *mut u64 {
     &raw mut thread_data().exception[0]
@@ -589,7 +586,7 @@ pub extern "C" fn __current_exception_context() -> *mut u64 {
     &raw mut thread_data().exception[1]
 }
 
-/// Lo que lleva `std::exception`: un texto y si hay que soltarlo.
+/// What `std::exception` carries: a text and whether it has to be freed.
 #[repr(C)]
 pub struct ExceptionText {
     text: *mut u8,
@@ -651,10 +648,10 @@ pub unsafe extern "C" fn __std_exception_destroy(target: *mut ExceptionText) {
     }
 }
 
-/// La parte de un objeto que hay en `place`, la descripción que lleva un puntero a miembro.
+/// The part of an object located at `place`, the description carried by a pointer to member.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __AdjustPointer(object: u64, place: *const [i32; 3]) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let [offset, table, entry] = *place;
         let base = Base {
@@ -666,10 +663,10 @@ pub unsafe extern "C" fn __AdjustPointer(object: u64, place: *const [i32; 3]) ->
     }
 }
 
-/// Destruye lo lanzado, si es de C++ y sabe destruirse.
+/// Destroys the thrown object, if it is from C++ and knows how to destroy itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __DestructExceptionObject(record: *const ExceptionRecord, _throws: u8) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if let Some(thrown) = record.as_ref().and_then(Thrown::of) {
             thrown.destroy();

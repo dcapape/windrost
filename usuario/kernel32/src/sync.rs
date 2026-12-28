@@ -20,7 +20,7 @@ pub unsafe fn inherits(security: *const Security) -> bool {
     !security.is_null() && unsafe { (*security).inherit } != FALSE
 }
 
-/// Plazo para el núcleo. `None` es esperar siempre.
+/// Timeout for the kernel. `None` is to wait forever.
 pub fn timeout(ms: u32) -> Option<i64> {
     (ms != INFINITE).then_some(-(ms as i64) * UNITS_PER_MS)
 }
@@ -41,7 +41,7 @@ fn wait_result(status: Status) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn WaitForSingleObjectEx(object: u64, ms: u32, alertable: Bool) -> u32 {
     let timeout = timeout(ms);
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let status =
         unsafe { NtWaitForSingleObject(object, alertable as u8, timeout_pointer(&timeout)) };
     wait_result(status)
@@ -82,14 +82,14 @@ pub unsafe extern "system" fn WaitForMultipleObjects(
     unsafe { WaitForMultipleObjectsEx(count, objects, all, ms, FALSE) }
 }
 
-/// Crea o abre un objeto que puede tener nombre y anota si ya existía.
+/// Creates or opens an object that may have a name and records whether it already existed.
 pub unsafe fn named(
     name: *const u16,
     inherit: bool,
     create: impl FnOnce(*mut u64, *const ObjectAttributes) -> Status,
 ) -> u64 {
     let text = unsafe { wide(name) };
-    // Todos los programas comparten la única sesión que hay.
+    // All programs share the only session there is.
     let is_prefix = |prefix: &str| {
         let mut units = prefix.encode_utf16();
         text.len() >= prefix.len()
@@ -165,13 +165,13 @@ pub unsafe extern "system" fn CreateEventExW(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetEvent(event: u64) -> Bool {
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     check(unsafe { NtSetEvent(event, ptr::null_mut()) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ResetEvent(event: u64) -> Bool {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     check(unsafe { NtResetEvent(event, ptr::null_mut()) })
 }
 
@@ -209,7 +209,7 @@ pub unsafe extern "system" fn CreateMutexExW(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ReleaseMutex(mutex: u64) -> Bool {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     check(unsafe { NtReleaseMutant(mutex, ptr::null_mut()) })
 }
 
@@ -317,7 +317,7 @@ pub extern "system" fn SetCriticalSectionSpinCount(_section: u64, _count: u32) -
     0
 }
 
-/// Funciones que solo cambian de nombre respecto a las de `ntdll`.
+/// Functions that only change name with respect to those of `ntdll`.
 macro_rules! forward {
     ($($name:ident($($arg:ident: $kind:ty),*) $(-> $result:ty)? = $native:ident;)*) => { $(
         #[unsafe(no_mangle)]
@@ -358,7 +358,7 @@ pub unsafe extern "system" fn DeleteCriticalSection(section: u64) {
     unsafe { RtlDeleteCriticalSection(section) };
 }
 
-/// Un plazo vencido es un éxito para `ntdll`, pero un error para Win32.
+/// An expired timeout is a success for `ntdll`, but an error for Win32.
 fn timed(status: Status) -> Bool {
     if status == Status::TIMEOUT {
         return fail(error::TIMEOUT);
@@ -433,7 +433,7 @@ pub unsafe extern "system" fn InitOnceComplete(once: u64, flags: u32, context: u
 
 // --- Temporizadores ---
 
-/// No hay más precisión que la de siempre, aunque se pida.
+/// There is no more precision than the usual one, even if requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateWaitableTimerExW(
     security: *const Security,
@@ -477,8 +477,8 @@ pub unsafe extern "system" fn OpenWaitableTimerW(
     unsafe { open(name, inherit, object::TIMER) }
 }
 
-/// La hora es como la de `FILETIME` o, si es negativa, lo que falta. Si se da una función, la
-/// llama este hilo cuando espera avisado, como con `SleepEx`.
+/// The time is like that of `FILETIME` or, if negative, the time remaining. If a function is given,
+/// this thread calls it when it waits alertably, as with `SleepEx`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWaitableTimer(
     timer: u64,
@@ -498,7 +498,7 @@ pub unsafe extern "system" fn SetWaitableTimer(
     }
 }
 
-/// Lo que se puede retrasar no se aprovecha para nada.
+/// The delay that is tolerated is not used for anything.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWaitableTimerEx(
     timer: u64,
@@ -515,11 +515,11 @@ pub unsafe extern "system" fn SetWaitableTimerEx(
 #[unsafe(no_mangle)]
 pub extern "system" fn CancelWaitableTimer(timer: u64) -> Bool {
     crate::pool::closed(timer);
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     check(unsafe { NtCancelTimer(timer, ptr::null_mut()) })
 }
 
-/// `SLIST_HEADER`: una pila de elementos enlazados.
+/// `SLIST_HEADER`: a stack of linked items.
 #[repr(C, align(16))]
 pub struct ListHeader {
     pub lock: u64,
@@ -563,7 +563,7 @@ pub unsafe extern "system" fn InterlockedPushEntrySList(
     }
 }
 
-/// Varios ya enlazados, del primero al último.
+/// Several already linked, from the first to the last.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InterlockedPushListSListEx(
     list: *mut ListHeader,

@@ -1,5 +1,4 @@
-//! Los atajos de `shlwapi` para el registro: cada uno abre la clave, hace una cosa y la
-//! cierra.
+//! The `shlwapi` shortcuts for the registry: each one opens the key, does one thing and closes it.
 
 use core::ptr::{null, null_mut};
 
@@ -47,7 +46,7 @@ unsafe extern "system" {
 
 const SET_VALUE: u32 = 2;
 
-/// Los textos con variables se dan ya con lo que valen.
+/// Texts with variables are returned already expanded.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetValueW(
     key: u64,
@@ -66,7 +65,7 @@ pub unsafe extern "system" fn SHGetValueW(
     }
 }
 
-/// Crea la clave si hace falta.
+/// Creates the key if needed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHSetValueW(
     key: u64,
@@ -112,7 +111,7 @@ pub unsafe extern "system" fn SHDeleteValueW(key: u64, path: *const u16, name: *
     }
 }
 
-/// Con todo lo que tenga dentro.
+/// With everything inside it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHDeleteKeyW(key: u64, path: *const u16) -> u32 {
     unsafe { RegDeleteTreeW(key, path) }

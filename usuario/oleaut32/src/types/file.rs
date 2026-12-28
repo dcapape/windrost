@@ -1,26 +1,26 @@
-//! Leer un archivo de tipos. El formato, el de `CreateTypeLib2`, no lo describe Microsoft:
-//! se ha sacado de lo que otros han publicado de él y de mirar archivos.
+//! Reading a type file. The format, that of `CreateTypeLib2`, is not described by Microsoft: it has
+//! been worked out from what others have published about it and from looking at files.
 //!
-//! Empieza con una cabecera y una lista de trozos. En el primero está cada tipo, con dónde
-//! empiezan sus funciones y variables; los demás guardan los nombres, los textos, los
-//! identificadores y todo lo que se repite, y se nombran por su lugar en el trozo.
+//! It starts with a header and a list of segments. The first has each type, with where its
+//! functions and variables start; the others store the names, the texts, the identifiers and
+//! everything that is repeated, and are referred to by their place in the segment.
 
 use super::model::*;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-/// `TYPE_E_INVDATAREAD` y `TYPE_E_UNSUPFORMAT`.
+/// `TYPE_E_INVDATAREAD` and `TYPE_E_UNSUPFORMAT`.
 pub const INVALID: i32 = 0x8002_8018_u32 as i32;
 pub const UNSUPPORTED: i32 = 0x8002_8019_u32 as i32;
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"MSFT");
-/// El formato de antes de 1995.
+/// The format from before 1995.
 const OLD_MAGIC: u32 = u32::from_le_bytes(*b"SLTG");
 pub const VERSION: u32 = 0x1_0002;
 pub const HEADER_SIZE: usize = 0x54;
 
-/// Los trozos, en su orden.
+/// The segments, in their order.
 pub mod part {
     pub const TYPES: usize = 0;
     pub const IMPORTS: usize = 1;
@@ -58,7 +58,7 @@ fn half(data: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(bytes(data, at)?))
 }
 
-/// Un lugar en un trozo. En vez de uno, puede haber un -1.
+/// A place in a segment. Instead of one, there can be a -1.
 fn place(number: u32) -> Option<usize> {
     (number as i32 >= 0).then_some(number as usize)
 }
@@ -96,7 +96,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Un tipo: si es negativo, es uno simple; si no, está en su trozo.
+    /// A type: if it is negative, it is a simple one; if not, it is in its segment.
     fn kind(&self, number: u32, depth: usize) -> Result<Kind> {
         const DEEPEST: usize = 32;
         let Some(at) = place(number) else {
@@ -128,7 +128,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Un valor: los pequeños van en el propio número, con el tipo delante.
+    /// A value: small ones go in the number itself, with the type in front.
     fn constant(&self, number: u32) -> Result<Constant> {
         let Some(at) = place(number) else {
             const SMALL: u32 = 0x03FF_FFFF;
@@ -140,7 +140,7 @@ impl<'a> Reader<'a> {
         Ok(match kind {
             crate::variant::kind::BSTR => {
                 let length = word(values, at + 2)?;
-                // Sin texto, el tamaño es -1.
+                // Without text, the size is -1.
                 let length = place(length).unwrap_or(0);
                 let end = (at + 6).checked_add(length).ok_or(INVALID)?;
                 Constant::Text(decode(values.get(at + 6..end).ok_or(INVALID)?))
@@ -157,7 +157,7 @@ impl<'a> Reader<'a> {
         let mut found = Custom::new();
         let mut next = first;
         while let Some(at) = place(next) {
-            // Más de los que caben es que dan vueltas.
+            // More than those that fit means they go in circles.
             if found.len() > records.len() / 12 {
                 return Err(INVALID);
             }
@@ -182,7 +182,7 @@ impl<'a> Reader<'a> {
             0 => None,
             _ => Some(parameters.checked_sub(count * 4).ok_or(INVALID)?),
         };
-        // Lo de en medio puede acabar en cualquier punto.
+        // What is in the middle can end at any point.
         let more = &record[FIXED..defaults.unwrap_or(parameters).max(FIXED)];
         let extra = |at: usize| word(more, at * 4).ok();
         let absent = u32::MAX;
@@ -219,7 +219,7 @@ impl<'a> Reader<'a> {
             returns: self.kind(word(record, 4)?, 0)?,
             parameters,
             optional: half(record, 0x16)? as i16,
-            // El primer bit dice otra cosa.
+            // The first bit says something else.
             place: half(record, 0xC)? & !1,
             flags: word(record, 8)?,
             help: Help {
@@ -261,8 +261,8 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Las funciones y las variables de un tipo: primero todas ellas y luego tres listas, con
-    /// sus números, sus nombres y dónde empieza cada una.
+    /// The functions and variables of a type: first all of them and then three lists, with their
+    /// numbers, their names and where each one starts.
     fn members(&self, start: usize, functions: usize, all: usize) -> Result<Members> {
         let (mut first, mut second) = (Vec::new(), Vec::new());
         if all == 0 {
@@ -285,7 +285,7 @@ impl<'a> Reader<'a> {
         Ok((first, second))
     }
 
-    /// Las interfaces de una clase, cada una con dónde está la siguiente.
+    /// The interfaces of a class, each with where the next one is.
     fn bases(&self, first: u32, count: usize) -> Result<Vec<Base>> {
         let records = self.part(part::BASES);
         let mut next = first;
@@ -335,7 +335,7 @@ impl<'a> Reader<'a> {
             variables,
             bases: match which {
                 which::CLASS => self.bases(more, bases)?,
-                // Los que solo van por nombre parten todos de `IDispatch`.
+                // Those that only go by name all derive from `IDispatch`.
                 which::DISPATCH if more == u32::MAX => {
                     dispatch.map(base).into_iter().take(bases).collect()
                 }
@@ -422,7 +422,7 @@ pub fn read(data: &[u8]) -> Result<Library> {
             header(HEADER_SIZE)?
         }
     };
-    // Delante de los trozos hay una lista con el lugar de cada tipo, que ya se sabe.
+    // Before the segments there is a list with the place of each type, which is already known.
     at = at
         .checked_add(count.checked_mul(4).ok_or(INVALID)?)
         .ok_or(INVALID)?;
@@ -451,7 +451,7 @@ pub fn read(data: &[u8]) -> Result<Library> {
         language: header(0x10)?,
         system: flags & 0xF,
         version: (version as u16, (version >> 16) as u16),
-        // Se dice de las que están en un archivo.
+        // It is said of those that are in a file.
         flags: header(0x1C)? as u16 | HAS_DISK_IMAGE,
         help: Help {
             text: reader.text(header(0x24)?)?,

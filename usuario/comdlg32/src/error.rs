@@ -1,4 +1,4 @@
-//! Por qué ha fallado el último cuadro de cada hilo (`CommDlgExtendedError`).
+//! Why the last dialog box of each thread failed (`CommDlgExtendedError`).
 
 use crate::native::GetCurrentThreadId;
 use alloc::vec::Vec;
@@ -12,11 +12,11 @@ pub const INVALID_NAME: u32 = 0x3002;
 pub const BUFFER_TOO_SMALL: u32 = 0x3003;
 pub const NO_BUFFER: u32 = 0x4001;
 
-/// El hilo y su error. Solo están los que han fallado.
+/// The thread and its error. Only those that have failed are here.
 static ERRORS: Lock<Vec<(u32, u32)>> = Lock::new(Vec::new());
 
 pub fn set(error: u32) {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let thread = unsafe { GetCurrentThreadId() };
     let mut errors = ERRORS.lock();
     errors.retain(|&(other, _)| other != thread);
@@ -25,14 +25,14 @@ pub fn set(error: u32) {
     }
 }
 
-/// Deja el error y devuelve lo que devuelve un cuadro que falla.
+/// Sets the error and returns what a failing dialog box returns.
 pub fn fail(error: u32) -> i32 {
     set(error);
     0
 }
 
 pub extern "system" fn CommDlgExtendedError() -> u32 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let thread = unsafe { GetCurrentThreadId() };
     let errors = ERRORS.lock();
     let own = errors.iter().find(|&&(other, _)| other == thread);

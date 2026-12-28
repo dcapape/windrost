@@ -1,4 +1,4 @@
-//! Qué texto hay en cada punto, y dónde está cada trozo de texto.
+//! What text is at each point, and where each piece of text is.
 
 use crate::layout::data;
 use crate::place::{Axes, Line, Placed, Sign};
@@ -22,7 +22,7 @@ pub struct HitMetrics {
 }
 
 impl HitMetrics {
-    /// Tal como se ve en su caja.
+    /// As seen in its box.
     fn seen(self, axes: Axes) -> Self {
         let [left, top] = axes.swap([self.left, self.top]);
         let [width, height] = axes.swap([self.width, self.height]);
@@ -42,7 +42,7 @@ impl HitMetrics {
 }
 
 impl Placed {
-    /// El sitio de un grupo, tan alto como sus letras.
+    /// The place of a cluster, as tall as its glyphs.
     fn hit(&self, at: usize) -> HitMetrics {
         let (cluster, spot) = (&self.clusters[at], &self.spots[at]);
         let run = &self.runs[cluster.run];
@@ -67,8 +67,8 @@ impl Placed {
         }
     }
 
-    /// Todo lo que falta desde donde se recorta la línea en la que se vería ese grupo, y por
-    /// dónde se entra y se sale: ocupa lo que la señal que lo dice.
+    /// Everything missing from where the line in which that cluster would be seen is trimmed, and
+    /// where it is entered and left: it takes up what the sign that says so does.
     fn hidden(&self, at: usize) -> (HitMetrics, [f32; 2]) {
         let shown = self.lines.iter().take_while(|line| !line.is_hidden).count();
         let number = self.spots[at].line.min(shown - 1);
@@ -101,7 +101,8 @@ impl Placed {
         (hit, edges)
     }
 
-    /// Desde dónde falta el texto de una línea que se ve, y cuánto, con las que no se ven.
+    /// Where the missing text of a visible line starts, and how much there is, including the lines
+    /// that are not seen.
     fn missing(&self, number: usize) -> (usize, usize) {
         let line = &self.lines[number];
         let last = if line.is_cut {
@@ -120,7 +121,7 @@ impl Placed {
         )
     }
 
-    /// Donde se escribiría detrás de todo el texto, y por dónde se entra.
+    /// Where writing would go after all the text, and where it is entered.
     fn end(&self, length: usize) -> (HitMetrics, f32) {
         let line = &self.lines[self.lines.len() - 1];
         let last = self.clusters.len().checked_sub(1);
@@ -146,7 +147,7 @@ impl Placed {
         (hit, edge)
     }
 
-    /// La señal de que falta texto, y todo lo que falta.
+    /// The sign that text is missing, and everything that is missing.
     fn sign_hit(&self, at: usize, sign: &Sign) -> HitMetrics {
         let line = &self.lines[at];
         let (_, length) = self.missing(at);
@@ -164,7 +165,7 @@ impl Placed {
     }
 }
 
-/// Qué hay en un punto: el texto, si está en su mitad de atrás y si cae dentro de verdad.
+/// What is at a point: the text, whether it is in its back half and whether it really falls inside.
 pub unsafe extern "system" fn point(
     this: u64,
     x: f32,
@@ -193,7 +194,7 @@ pub unsafe extern "system" fn point(
         };
         let at = seen.take_while(is_reached).count().max(1) - 1;
         let line = &placed.lines[at];
-        // Más allá de lo que se ve está lo que falta.
+        // Beyond what is seen is what is missing.
         let is_beyond = match axes.is_reversed {
             true => y < line.top,
             false => y >= line.top + line.height,
@@ -210,7 +211,7 @@ pub unsafe extern "system" fn point(
             .clusters
             .clone()
             .filter(|&c| !placed.spots[c].is_hidden);
-        // Lo que acaba la línea solo cuenta más allá de todo lo demás.
+        // What ends the line only counts beyond everything else.
         let is_break = |c: &usize| placed.runs[placed.clusters[*c].run].kind == Kind::Break;
         let first_break = seen.clone().find(is_break);
         let mut hits: Vec<(HitMetrics, bool)> = seen
@@ -251,7 +252,7 @@ pub unsafe extern "system" fn point(
     S_OK
 }
 
-/// Dónde cae un carácter. El que sigue al último es el final del texto.
+/// Where a character falls. The one after the last is the end of the text.
 pub unsafe extern "system" fn position(
     this: u64,
     at: u32,
@@ -290,7 +291,7 @@ pub unsafe extern "system" fn position(
     S_OK
 }
 
-/// Los rectángulos que tapan un trozo de texto: uno por línea y sentido.
+/// The rectangles that cover a piece of text: one per line and direction.
 pub unsafe extern "system" fn range(
     this: u64,
     start: u32,
@@ -364,13 +365,13 @@ pub unsafe extern "system" fn range(
 }
 
 impl Placed {
-    /// Añade los rectángulos de una línea.
+    /// Adds the rectangles of a line.
     fn cover(&self, number: usize, start: usize, end: usize, hits: &mut Vec<HitMetrics>) {
         let line = &self.lines[number];
         let first = hits.len();
         for at in line.clusters.clone() {
             let (cluster, spot) = (&self.clusters[at], &self.spots[at]);
-            // Un grupo va siempre entero.
+            // A cluster always goes whole.
             let (from, to) = (cluster.start, cluster.start + cluster.length);
             if to <= start || from >= end {
                 continue;

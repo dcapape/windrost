@@ -1,12 +1,12 @@
-//! Hace de intérprete de comandos en la prueba de arranque: cuenta en un archivo las
-//! veces que se ha abierto. Las dos primeras espera a que se teclee, y la tercera se
-//! cierra sin leer ninguna tecla, como uno que falla al empezar.
+//! Acts as the command interpreter in the boot test: it counts in a file the times it has been
+//! opened. The first two times it waits for something to be typed, and the third time it closes
+//! without reading any key, like one that fails on startup.
 
 use std::io::{self, Read, Write};
 use std::{fs, process};
 
 const VIRTUAL_INPUT: u32 = 0x200;
-/// Con las órdenes de terminal activadas.
+/// With terminal sequences enabled.
 const VIRTUAL_OUTPUT: u32 = 7;
 const COUNT: &str = r"C:\veces.txt";
 
@@ -34,7 +34,7 @@ fn main() -> io::Result<()> {
     let count = before + 1;
     fs::write(COUNT, count.to_string())?;
     println!("abierto: {count}");
-    // SAFETY: siempre se pueden pedir.
+    // SAFETY: they can always be requested.
     let (input, output) = unsafe { (GetStdHandle(-10_i32 as u32), GetStdHandle(-11_i32 as u32)) };
     match count {
         1 => {
@@ -44,17 +44,17 @@ fn main() -> io::Result<()> {
         }
         2 => loop {
             let (mut record, mut read) = (KeyRecord::default(), 0);
-            // SAFETY: los punteros son válidos durante la llamada.
+            // SAFETY: the pointers are valid during the call.
             unsafe { ReadConsoleInputW(input, &mut record, 1, &mut read) };
             if record.kind == 1 && record.down != 0 {
                 println!("tecla: {:#x}", record.key);
-                // Un código de error no es un fallo al empezar.
+                // An error code is not a failure on startup.
                 process::exit(3);
             }
         },
         _ => {
-            // La respuesta del terminal llega por la entrada, pero no es una tecla.
-            // SAFETY: solo cambia los modos de la consola.
+            // The terminal's reply arrives through the input, but it is not a key. SAFETY: it only
+            // changes the console modes.
             unsafe {
                 SetConsoleMode(input, VIRTUAL_INPUT);
                 SetConsoleMode(output, VIRTUAL_OUTPUT);

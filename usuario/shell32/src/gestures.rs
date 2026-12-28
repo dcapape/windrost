@@ -1,8 +1,8 @@
-//! `directmanipulation`: mover y ampliar con dos dedos en un panel táctil. mi-os no tiene
-//! ninguno, así que se acepta lo que pida el programa y nunca llega un gesto: ni se llama a
-//! quien se apunta, ni hace falta guardarlo.
+//! `directmanipulation`: moving and zooming with two fingers on a touchpad. mi-os has none, so
+//! whatever the program asks for is accepted and no gesture ever arrives: whoever registers is not
+//! called, nor does it need to be stored.
 //!
-//! Los objetos no guardan nada, así que hay uno de cada que dura siempre.
+//! The objects store nothing, so there is one of each that lasts forever.
 
 use crate::class::{done, give, keep};
 use crate::object::{Table, UNKNOWN, guid};
@@ -98,7 +98,7 @@ unsafe extern "system" fn viewport_query(_: u64, id: *const u8, target: *mut u64
     unsafe { query(&raw const THE_VIEWPORT as u64, VIEWPORT, id, target) }
 }
 
-/// Ningún mensaje es de un gesto.
+/// No message is from a gesture.
 unsafe extern "system" fn process_input(_: u64, _message: u64, handled: *mut i32) -> i32 {
     if handled.is_null() {
         return E_INVALIDARG;
@@ -135,7 +135,7 @@ unsafe extern "system" fn create_content(
     E_NOTIMPL
 }
 
-/// Cualquier número sirve para quitarlo después.
+/// Any number serves to remove it later.
 unsafe fn give_cookie(cookie: *mut u32) -> i32 {
     if cookie.is_null() {
         return E_INVALIDARG;

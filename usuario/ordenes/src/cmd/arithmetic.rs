@@ -1,11 +1,11 @@
-//! Las cuentas de `set /a`: enteros de 32 bits, con las mismas prioridades que en C.
+//! The arithmetic of `set /a`: 32-bit integers, with the same precedence as in C.
 
 use ordenes::words::variable;
 use std::env;
 
 type Result<T = i32> = std::result::Result<T, Problem>;
 
-/// Los fallos, con el número que da cada uno en Windows.
+/// The failures, with the number each one gives in Windows.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Problem {
     Parenthesis = 1_073_750_988,
@@ -36,7 +36,7 @@ struct Expression {
     at: usize,
 }
 
-/// De menos a más prioridad, por debajo de las asignaciones.
+/// From lowest to highest precedence, below the assignments.
 const LEVELS: [&[&str]; 6] = [
     &["|"],
     &["^"],
@@ -49,7 +49,7 @@ const ASSIGNMENTS: [&str; 11] = [
     "=", "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "<<=", ">>=",
 ];
 
-/// Hace las cuentas, que pueden cambiar variables, y devuelve la última.
+/// Does the arithmetic, which may change variables, and returns the last result.
 pub fn calculate(text: &str) -> Result {
     let mut expression = Expression {
         text: text.chars().filter(|&c| c != '"').collect(),
@@ -62,7 +62,7 @@ pub fn calculate(text: &str) -> Result {
     }
 }
 
-/// Un número escrito como en C. Una variable puede tener cualquier cosa.
+/// A number written as in C. A variable can hold anything.
 fn number(text: &str) -> Result {
     let (digits, base) = match text.strip_prefix("0x").or(text.strip_prefix("0X")) {
         Some(digits) => (digits, 16),
@@ -73,7 +73,7 @@ fn number(text: &str) -> Result {
         return Err(Problem::BadNumber);
     }
     let value = i64::from_str_radix(digits, base).map_err(|_| Problem::TooLarge)?;
-    // En hexadecimal se pueden escribir los 32 bits.
+    // In hexadecimal all 32 bits can be written.
     match value
         <= if base == 10 {
             i32::MAX as i64
@@ -85,7 +85,7 @@ fn number(text: &str) -> Result {
     }
 }
 
-/// Lo que vale una variable: lo que tenga de número, o cero.
+/// The value of a variable: whatever it has of a number, or zero.
 pub fn value(name: &str) -> i32 {
     let text = variable(name);
     let text = text.trim();
@@ -141,7 +141,7 @@ impl Expression {
         Ok(result)
     }
 
-    /// Lo que no es un operador ni un espacio.
+    /// What is neither an operator nor a space.
     fn word(&mut self) -> String {
         self.peek();
         let rest = self.text[self.at..].iter();
@@ -168,7 +168,7 @@ impl Expression {
             "" => right,
             operator => operate(operator, value(&name), right)?,
         };
-        // SAFETY: este programa solo tiene un hilo.
+        // SAFETY: this program has only one thread.
         unsafe { env::set_var(name, result.to_string()) };
         Ok(result)
     }

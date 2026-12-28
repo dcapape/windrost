@@ -1,5 +1,5 @@
-//! La letra como objeto (`IFont`), que usan los controles ActiveX y los programas de MFC.
-//! Tiene dos interfaces: la suya y la de pedir las cosas por su nombre (`IDispatch`).
+//! The font as an object (`IFont`), used by ActiveX controls and MFC programs. It has two
+//! interfaces: its own and the one for asking for things by name (`IDispatch`).
 
 use crate::object::guid;
 use crate::variant::{self, VariantClear, kind};
@@ -42,7 +42,7 @@ pub struct Description {
 pub struct Wanted {
     size: u32,
     name: *const u16,
-    /// En diezmilésimas de punto.
+    /// In ten-thousandths of a point.
     height: i64,
     weight: i16,
     charset: i16,
@@ -60,14 +60,14 @@ struct Look {
     italic: bool,
     underline: bool,
     strikethrough: bool,
-    /// Cuántos puntos de pantalla son cuántas centésimas de milímetro.
+    /// How many screen pixels are how many hundredths of a millimeter.
     ratio: (i32, i32),
 }
 
 struct Data {
     look: Look,
-    /// La de ahora, si ya se ha pedido, y las de antes de cambiarla: un programa puede
-    /// tenerlas todavía.
+    /// The current one, if it has already been requested, and those from before changing it: a
+    /// program may still have them.
     made: Option<u64>,
     old: Vec<u64>,
 }
@@ -84,7 +84,7 @@ impl Drop for Font {
     fn drop(&mut self) {
         let data = self.data.lock();
         for font in data.old.iter().chain(&data.made) {
-            // SAFETY: las hizo este objeto.
+            // SAFETY: this object made them.
             unsafe { DeleteObject(*font) };
         }
     }
@@ -100,7 +100,7 @@ type Slot = *const ();
 #[repr(transparent)]
 struct Slots<const N: usize>([Slot; N]);
 
-// SAFETY: son direcciones de funciones, que no cambian.
+// SAFETY: they are addresses of functions, which do not change.
 unsafe impl<const N: usize> Sync for Slots<N> {}
 
 static OWN: Slots<27> = Slots([
@@ -128,8 +128,8 @@ static OWN: Slots<27> = Slots([
     is_equal as Slot,
     set_ratio as Slot,
     metrics as Slot,
-    is_current as Slot, // una referencia más a la letra de Windows
-    is_current as Slot, // y una menos
+    is_current as Slot, // one more reference to the Windows font
+    is_current as Slot, // and one less
     set_context as Slot,
 ]);
 
@@ -146,7 +146,7 @@ static NAMED: Slots<7> = Slots([
 const STEP: u64 = size_of::<u64>() as u64;
 
 unsafe fn at<'a, const TABLE: u64>(this: u64) -> &'a Font {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { &*((this - TABLE * STEP) as *const Font) }
 }
 
@@ -159,7 +159,7 @@ unsafe extern "system" fn query<const TABLE: u64>(
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let start = this - TABLE * STEP;
         *target = match guid(id) {
@@ -176,16 +176,16 @@ unsafe extern "system" fn query<const TABLE: u64>(
 }
 
 unsafe extern "system" fn add<const TABLE: u64>(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let font = unsafe { at::<TABLE>(this) };
     font.references.fetch_add(1, Relaxed) + 1
 }
 
 unsafe extern "system" fn release<const TABLE: u64>(this: u64) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let left = unsafe { at::<TABLE>(this) }.references.fetch_sub(1, AcqRel) - 1;
     if left == 0 {
-        // SAFETY: era la última referencia.
+        // SAFETY: it was the last reference.
         drop(unsafe { Box::from_raw((this - TABLE * STEP) as *mut Font) });
     }
     left
@@ -206,7 +206,7 @@ fn create(look: Look) -> u64 {
 }
 
 impl Font {
-    /// Cambia algo. La próxima vez que se pida será otra letra.
+    /// Changes something. The next time it is requested it will be another font.
     fn change(&self, change: impl FnOnce(&mut Look)) -> i32 {
         let mut data = self.data.lock();
         change(&mut data.look);
@@ -221,7 +221,7 @@ impl Font {
             return made;
         }
         let look = &data.look;
-        /// Centésimas de milímetro en una pulgada, y puntos de letra.
+        /// Hundredths of a millimeter in an inch, and font points.
         const INCH: i128 = 2540;
         const POINTS: i128 = 72;
         let (screen, paper) = (look.ratio.0 as i128, look.ratio.1.max(1) as i128);
@@ -242,7 +242,7 @@ impl Font {
         for (slot, unit) in description.name[..31].iter_mut().zip(&look.name) {
             *slot = *unit;
         }
-        // SAFETY: la descripción es válida.
+        // SAFETY: the description is valid.
         let font = unsafe { CreateFontIndirectW(&description) };
         data.made = Some(font);
         font
@@ -261,7 +261,7 @@ const BOLD_WEIGHT: i16 = 700;
 impl Look {
     fn flag(&self, which: u8) -> bool {
         match which {
-            // De semigrueso en adelante.
+            // From semibold upwards.
             BOLD => self.weight > 550,
             ITALIC => self.italic,
             UNDERLINE => self.underline,
@@ -287,7 +287,7 @@ impl Look {
 }
 
 unsafe extern "system" fn get_name(this: u64, target: *mut *mut u16) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::errors::put_text(target, new_text(&at::<0>(this).data.lock().look.name)) }
 }
 
@@ -295,51 +295,51 @@ unsafe extern "system" fn put_name(this: u64, name: *const u16) -> i32 {
     if name.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<0>(this).change(|look| look.name = text(name).to_vec()) }
 }
 
 unsafe extern "system" fn get_size(this: u64, target: *mut i64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = at::<0>(this).data.lock().look.height };
     S_OK
 }
 
 unsafe extern "system" fn put_size(this: u64, size: i64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<0>(this).change(|look| look.height = size) }
 }
 
 unsafe extern "system" fn get_flag<const WHICH: u8>(this: u64, target: *mut i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = at::<0>(this).data.lock().look.flag(WHICH) as i32 };
     S_OK
 }
 
 unsafe extern "system" fn put_flag<const WHICH: u8>(this: u64, value: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<0>(this).change(|look| look.set_flag(WHICH, value != 0)) }
 }
 
 unsafe extern "system" fn get_short<const WHICH: u8>(this: u64, target: *mut i16) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = *at::<0>(this).data.lock().look.short(WHICH) };
     S_OK
 }
 
 unsafe extern "system" fn put_short<const WHICH: u8>(this: u64, value: i16) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<0>(this).change(|look| *look.short(WHICH) = value) }
 }
 
 unsafe extern "system" fn get_font(this: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = at::<0>(this).handle() };
     S_OK
 }
 
 unsafe extern "system" fn clone(this: u64, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let look = at::<0>(this).data.lock().look.clone();
         *target = create(look);
@@ -347,9 +347,9 @@ unsafe extern "system" fn clone(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Solo se pueden comparar las de aquí.
+/// Only the ones from here can be compared.
 unsafe extern "system" fn is_equal(this: u64, other: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama: el otro también es un objeto.
+    // SAFETY: the caller guarantees it: the other one is an object too.
     unsafe {
         if this == other {
             return S_OK;
@@ -371,13 +371,13 @@ unsafe extern "system" fn set_ratio(this: u64, screen: i32, paper: i32) -> i32 {
     if screen <= 0 || paper <= 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { at::<0>(this).change(|look| look.ratio = (screen, paper)) }
 }
 
 unsafe extern "system" fn metrics(this: u64, target: *mut u8) -> i32 {
     const E_FAIL: i32 = 0x8000_4005_u32 as i32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let font = at::<0>(this).handle();
         let context = GetDC(0);
@@ -389,9 +389,9 @@ unsafe extern "system" fn metrics(this: u64, target: *mut u8) -> i32 {
     }
 }
 
-/// Las letras de Windows duran lo que el objeto, así que no hay nada que contar.
+/// Windows fonts last as long as the object, so there is nothing to count.
 unsafe extern "system" fn is_current(this: u64, font: u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let data = unsafe { at::<0>(this) }.data.lock();
     match data.made == Some(font) || data.old.contains(&font) {
         true => S_OK,
@@ -403,10 +403,10 @@ extern "system" fn set_context(_: u64, _context: u64) -> i32 {
     S_OK
 }
 
-// --- Por su nombre ---
+// --- By name ---
 
 unsafe extern "system" fn type_count(_: u64, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 1 };
     S_OK
 }
@@ -418,7 +418,7 @@ unsafe extern "system" fn type_information(
     target: *mut u64,
 ) -> i32 {
     match which {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         0 => unsafe { crate::types::basic_type(NAMED_FONT, target) },
         _ => E_INVALIDARG,
     }
@@ -432,7 +432,7 @@ unsafe extern "system" fn names(
     _language: u32,
     target: *mut i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::types::basic_names(NAMED_FONT, wanted, count, target) }
 }
 
@@ -467,10 +467,10 @@ unsafe extern "system" fn invoke(
         7 | 8 => kind::I2,
         _ => return NOT_FOUND,
     };
-    // Las cuatro propiedades de sí o no, en el orden de aquí.
+    // The four yes-or-no properties, in the order used here.
     let flag = (member - 3) as u8;
     let short = (member - 7) as u8;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let font = at::<1>(this);
         if how & PUT != 0 {
@@ -501,7 +501,7 @@ unsafe extern "system" fn invoke(
                 Err(error) => return error,
             },
             2 => data.look.height as u64,
-            // Verdadero es -1.
+            // True is -1.
             3..=6 => -(data.look.flag(flag) as i16) as u16 as u64,
             _ => *data.look.short(short) as u16 as u64,
         };
@@ -515,7 +515,7 @@ pub unsafe extern "system" fn OleCreateFontIndirect(
     id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(wanted) = wanted.as_ref().filter(|_| !target.is_null()) else {
             return E_INVALIDARG;

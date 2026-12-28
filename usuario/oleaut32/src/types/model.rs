@@ -1,19 +1,19 @@
-//! Lo que dice una biblioteca de tipos, ya en memoria.
+//! What a type library says, already in memory.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 pub type Text = Vec<u16>;
-/// Un `GUID` tal cual está en memoria.
+/// A `GUID` as it is in memory.
 pub type Id = [u8; 16];
 
 pub const NO_ID: Id = [0; 16];
-/// `MEMBERID_NIL`: el propio tipo.
+/// `MEMBERID_NIL`: the type itself.
 pub const NIL: i32 = -1;
-/// Lo que ocupa cada tipo en la tabla del archivo. Los tipos se nombran por su lugar en ella.
+/// What each type takes up in the file's table. Types are named by their place in it.
 pub const TYPE_SIZE: u32 = 0x64;
-/// Lo que ocupa cada tipo de fuera en la suya. Se nombran por su lugar, más uno.
+/// What each foreign type takes up in its own. They are named by their place, plus one.
 /// `LIBFLAG_FHASDISKIMAGE`.
 pub const HAS_DISK_IMAGE: u16 = 8;
 pub const IMPORT_SIZE: u32 = 12;
@@ -37,7 +37,7 @@ pub mod flag {
     pub const DISPATCHABLE: u32 = 0x1000;
 }
 
-/// `INVOKEKIND`, `FUNCKIND`, `VARKIND` y `PARAMFLAGS`.
+/// `INVOKEKIND`, `FUNCKIND`, `VARKIND` and `PARAMFLAGS`.
 pub mod how {
     pub const GET: u32 = 2;
     pub const PUT: u32 = 4;
@@ -58,7 +58,7 @@ pub mod how {
     pub const HAS_DEFAULT: u16 = 0x20;
 }
 
-/// Tipos que solo hay en las bibliotecas, además de los de `VARIANT`.
+/// Types that only exist in libraries, besides those of `VARIANT`.
 pub mod only {
     pub const VOID: u16 = 24;
     pub const RESULT: u16 = 25;
@@ -71,34 +71,34 @@ pub mod only {
     pub const RECORD: u16 = 36;
 }
 
-/// El tipo de un dato (`TYPEDESC`).
+/// The type of a piece of data (`TYPEDESC`).
 #[derive(Clone, PartialEq)]
 pub enum Kind {
     Simple(u16),
     Pointer(Box<Kind>),
-    /// Una `SAFEARRAY`.
+    /// A `SAFEARRAY`.
     List(Box<Kind>),
-    /// Una tabla fija: cuántos y desde qué número en cada dimensión.
+    /// A fixed array: how many and from which number in each dimension.
     Table(Box<Kind>, Vec<(u32, i32)>),
-    /// Otro tipo, por su número (`HREFTYPE`).
+    /// Another type, by its number (`HREFTYPE`).
     Named(u32),
 }
 
 #[derive(Clone, PartialEq)]
 pub enum Constant {
-    /// El tipo y lo que hay en su sitio de un `VARIANT`.
+    /// The type and what is in its place in a `VARIANT`.
     Number(u16, u64),
     Text(Text),
 }
 
-/// Datos que cada cual añade, por su identificador.
+/// Data that anyone adds, by its identifier.
 pub type Custom = Vec<(Id, Constant)>;
 
 #[derive(Clone, Default)]
 pub struct Help {
     pub text: Option<Text>,
     pub topic: u32,
-    /// Qué número tiene el texto en la biblioteca de textos.
+    /// Which number the text has in the library of texts.
     pub text_number: u32,
 }
 
@@ -111,7 +111,7 @@ pub struct Parameter {
     pub custom: Custom,
 }
 
-/// Cómo se busca una función en la DLL que la tiene.
+/// How a function is looked up in the DLL that has it.
 #[derive(Clone)]
 pub enum Entry {
     Name(Text),
@@ -128,7 +128,7 @@ pub struct Function {
     pub returns: Kind,
     pub parameters: Vec<Parameter>,
     pub optional: i16,
-    /// Dónde está en la tabla de funciones, en bytes.
+    /// Where it is in the function table, in bytes.
     pub place: u16,
     pub flags: u32,
     pub help: Help,
@@ -155,7 +155,7 @@ pub struct Variable {
     pub custom: Custom,
 }
 
-/// Una interfaz de la que se parte, o una de las de una clase.
+/// A base interface, or one of those of a class.
 #[derive(Clone)]
 pub struct Base {
     pub number: u32,
@@ -179,7 +179,7 @@ pub struct Type {
     pub variables: Vec<Variable>,
     pub bases: Vec<Base>,
     pub alias: Option<Kind>,
-    /// La DLL de un módulo.
+    /// The DLL of a module.
     pub library: Option<Text>,
 }
 
@@ -204,13 +204,13 @@ impl Type {
         }
     }
 
-    /// Se guarda como interfaz, y se puede ver también como lista de nombres.
+    /// It is stored as an interface, and can also be seen as a list of names.
     pub fn is_dual(&self) -> bool {
         self.which == which::DISPATCH && self.flags & flag::DUAL != 0
     }
 }
 
-/// Qué biblioteca es, sin tenerla.
+/// Which library it is, without having it.
 #[derive(Clone, PartialEq)]
 pub struct Source {
     pub id: Id,
@@ -225,10 +225,10 @@ pub enum Sought {
     Index(u32),
 }
 
-/// Un tipo de otra biblioteca.
+/// A type of another library.
 #[derive(Clone, PartialEq)]
 pub struct Import {
-    /// De qué biblioteca: su lugar en `sources`.
+    /// From which library: its place in `sources`.
     pub source: usize,
     pub which: u32,
     pub sought: Sought,
@@ -250,9 +250,9 @@ pub struct Library {
     pub types: Vec<Arc<Type>>,
     pub sources: Vec<Source>,
     pub imports: Vec<Import>,
-    /// `IDispatch`, si alguno lo usa: es la base de los que solo van por nombre.
+    /// `IDispatch`, if any uses it: it is the base of those that only go by name.
     pub dispatch: Option<u32>,
-    /// Cuántos nombres distintos hay y cuántas letras suman.
+    /// How many distinct names there are and how many letters they add up to.
     pub names: (u32, u32),
 }
 
@@ -288,7 +288,7 @@ impl Library {
     }
 }
 
-/// Si dos nombres son el mismo: las mayúsculas dan igual.
+/// Whether two names are the same one: case does not matter.
 pub fn is_same(first: &[u16], second: &[u16]) -> bool {
     let lower = |text: &[u16]| -> alloc::string::String {
         char::decode_utf16(text.iter().copied())
@@ -298,15 +298,15 @@ pub fn is_same(first: &[u16], second: &[u16]) -> bool {
     first == second || first.len() == second.len() && lower(first) == lower(second)
 }
 
-/// Lo que hay de 0x80 a 0x9F en la página 1252.
+/// What page 1252 has from 0x80 to 0x9F.
 const EXTRA: [u16; 32] = [
     0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
     0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
     0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
 ];
 
-/// Los textos de un archivo son de la página 1252, o de UTF-8 si lo hizo mi-os con letras
-/// que en ella no hay.
+/// The texts of a file are in page 1252, or in UTF-8 if mi-os made it with letters that page does
+/// not have.
 pub fn decode(bytes: &[u8]) -> Text {
     if let Ok(text) = core::str::from_utf8(bytes) {
         return text.encode_utf16().collect();
@@ -327,7 +327,7 @@ pub fn encode(text: &[u16]) -> Vec<u8> {
             .map(|at| at as u8 + 0x80),
     };
     let bytes: Option<Vec<u8>> = text.iter().map(narrow).collect();
-    // Unos bytes que por casualidad fueran UTF-8 se leerían mal.
+    // Some bytes that happened to be UTF-8 would be misread.
     match bytes {
         Some(bytes) if decode(&bytes) == text => bytes,
         _ => alloc::string::String::from_utf16_lossy(text).into_bytes(),

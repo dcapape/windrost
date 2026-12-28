@@ -1,5 +1,5 @@
-//! Lo que se puede dibujar como imagen (`ID2D1Image`): una imagen, una lista o lo que sale de
-//! un efecto. De cualquiera se puede saber lo que ocupa y pedir un trozo.
+//! What can be drawn as an image (`ID2D1Image`): a bitmap, a list or the output of an effect. For
+//! any of them it is possible to know what it takes up and to ask for a piece.
 
 use crate::bitmap::{self, Bitmap, Surface, in_units};
 use crate::error::{CYCLIC, TOO_LARGE};
@@ -11,12 +11,12 @@ use crate::target::{Kind, State};
 use crate::types::{Format, Pixels, Rect, Size};
 use crate::{effect, list::Data as ListData};
 
-/// Cómo se está dibujando.
+/// How drawing is being done.
 #[derive(Clone, Copy)]
 pub struct Scene {
-    /// Los píxeles que hay en cada unidad.
+    /// The pixels in each unit.
     pub scale: [f32; 2],
-    /// Cuántos efectos hay entre lo que se dibuja y esto.
+    /// How many effects there are between what is being drawn and this.
     depth: u32,
 }
 
@@ -25,7 +25,7 @@ impl Scene {
         Self { scale, depth: 0 }
     }
 
-    /// Para lo que entra en un efecto. Si sale de sí mismo, no se acabaría nunca.
+    /// For the input of an effect. If it comes from itself, it would never end.
     pub fn deeper(&self) -> Result<Self, i32> {
         const MOST: u32 = 200;
         match self.depth < MOST {
@@ -44,9 +44,9 @@ pub enum Image<'a> {
     Effect(&'a effect::Data),
 }
 
-/// Los píxeles que toca un rectángulo, aunque sea un poco.
+/// The pixels a rectangle touches, even if only a little.
 pub fn outer(rect: &Rect) -> Cells {
-    // Un pelo de más por los redondeos no cuenta.
+    // A hair more due to rounding does not count.
     const LITTLE: f32 = 1e-3;
     let rect = rect.limited();
     if rect.is_empty() {
@@ -71,9 +71,9 @@ pub fn in_cells(rect: &Rect, scene: &Scene) -> Rect {
 }
 
 impl<'a> Image<'a> {
-    /// Un objeto del programa, si es uno de los de aquí.
+    /// An object from the program, if it is one of the ones here.
     pub unsafe fn of(object: u64) -> Option<Self> {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             if bitmap::is_one(object) {
                 return Some(Self::Bitmap(&Bitmap::at(object).data));
@@ -85,7 +85,7 @@ impl<'a> Image<'a> {
         }
     }
 
-    /// Lo que ocupa, en unidades. Puede no acabarse nunca.
+    /// What it takes up, in units. It may never end.
     pub fn bounds(&self, scene: &Scene) -> Result<Rect, i32> {
         match self {
             Self::Bitmap(bitmap) => {
@@ -106,9 +106,9 @@ impl<'a> Image<'a> {
         }
     }
 
-    /// Los píxeles de un trozo. Lo de fuera queda vacío.
+    /// The pixels of a piece. What is outside is left empty.
     pub fn render(&self, cells: Cells, scene: &Scene) -> Result<Picture, i32> {
-        /// Más no cabría en la memoria.
+        /// More would not fit in memory.
         const MOST: usize = 1 << 25;
         if cells.width().saturating_mul(cells.height()) > MOST {
             return Err(TOO_LARGE);
@@ -119,11 +119,11 @@ impl<'a> Image<'a> {
                 let pixels = bitmap.pixels.lock();
                 let size = Cells::new(0, 0, bitmap.size.width as i32, bitmap.size.height as i32);
                 let place = [0, 1].map(|at| scene.scale[at] * 96.0 / bitmap.dpi[at]);
-                // Los efectos no hacen caso de los puntos por pulgada.
+                // Effects ignore the dots per inch.
                 if place == [1.0; 2] || scene.depth > 0 {
                     return Ok(Picture::from_pixmap(&pixels, cells));
                 }
-                // Con otros puntos por pulgada, se estira.
+                // With other dots per inch, it is stretched.
                 let source = Picture::from_pixmap(&pixels, size);
                 let edges = Rect {
                     left: 0.0,
@@ -136,7 +136,7 @@ impl<'a> Image<'a> {
                 Ok(made.unwrap_or_else(|| Picture::new(cells)))
             }
             Self::List(list) => {
-                // Falla si aún no se puede usar.
+                // Fails if it cannot be used yet.
                 list.bounds(scene)?;
                 let size = Pixels {
                     width: cells.width() as u32,
@@ -169,8 +169,8 @@ impl<'a> Image<'a> {
     }
 }
 
-/// Una referencia a una imagen que se queda alguien.
+/// A reference to an image that someone keeps.
 pub unsafe fn kept(object: u64) -> Option<Owned> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { Image::of(object).map(|_| Owned::new(object)) }
 }

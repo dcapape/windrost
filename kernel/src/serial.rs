@@ -1,4 +1,4 @@
-//! Puerto serie COM1 (UART 16550). VirtualBox lo vuelca a un archivo.
+//! Serial port COM1 (16550 UART). VirtualBox dumps it to a file.
 
 use crate::arch::port::{inb, outb};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -9,16 +9,16 @@ const TRANSMIT_EMPTY: u8 = 1 << 5;
 static PRESENT: AtomicBool = AtomicBool::new(false);
 
 pub fn init() {
-    // SAFETY: secuencia de inicio estándar de un 16550 en la dirección fija de COM1.
+    // SAFETY: standard initialization sequence of a 16550 at the fixed address of COM1.
     unsafe {
-        outb(COM1 + 1, 0x00); // sin interrupciones
-        outb(COM1 + 3, 0x80); // acceso al divisor
+        outb(COM1 + 1, 0x00); // no interrupts
+        outb(COM1 + 3, 0x80); // divisor access
         outb(COM1, 0x01); // 115200 baudios
         outb(COM1 + 1, 0x00);
-        outb(COM1 + 3, 0x03); // 8 bits, sin paridad, 1 de parada
-        outb(COM1 + 2, 0xC7); // FIFO activada y vacía
-        outb(COM1 + 4, 0x0F); // DTR, RTS y salidas auxiliares
-        // El registro de pruebas devuelve lo escrito solo si hay un puerto.
+        outb(COM1 + 3, 0x03); // 8 bits, no parity, 1 stop bit
+        outb(COM1 + 2, 0xC7); // FIFO enabled and empty
+        outb(COM1 + 4, 0x0F); // DTR, RTS and auxiliary outputs
+        // The scratch register returns what was written only if there is a port.
         outb(COM1 + 7, 0xAE);
         if inb(COM1 + 7) != 0xAE {
             return;
@@ -32,7 +32,7 @@ pub fn write_str(s: &str) {
         return;
     }
     for byte in s.bytes() {
-        // SAFETY: `init` ha comprobado que el puerto existe.
+        // SAFETY: `init` has checked that the port exists.
         unsafe {
             while inb(COM1 + 5) & TRANSMIT_EMPTY == 0 {
                 core::hint::spin_loop();

@@ -1,7 +1,7 @@
-//! Los archivos `.bat` y `.cmd`: leerlos línea a línea, `goto`, `call`, `shift` y `setlocal`.
+//! The `.bat` and `.cmd` files: reading them line by line, `goto`, `call`, `shift` and `setlocal`.
 //!
-//! Se leen a la vez que se hacen, como en Windows: un archivo puede cambiarse a sí mismo
-//! mientras está en marcha, y al borrarse deja de seguir.
+//! They are read as they are run, as in Windows: a file can change itself while it is running, and
+//! stops when it is deleted.
 
 use crate::expand::current_folder;
 use crate::parse::{self, Error, Node, is_separator};
@@ -15,36 +15,36 @@ use std::{env, mem};
 
 const GONE: &str = "No se encuentra el archivo por lotes.";
 
-/// Si se ha pulsado Ctrl+C.
+/// Whether Ctrl+C has been pressed.
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
-/// Lo que guarda `setlocal`.
+/// What `setlocal` saves.
 struct Local {
     variables: Vec<(OsString, OsString)>,
     folder: String,
     delayed: bool,
 }
 
-/// Un archivo en marcha, o una parte suya a la que se ha llamado con `call :etiqueta`.
+/// A running file, or a part of it that has been called with `call :etiqueta`.
 pub struct Batch {
     path: String,
-    /// `%0`, `%1` y los demás, tal como se han escrito.
+    /// `%0`, `%1` and the rest, just as they were written.
     arguments: Vec<String>,
-    /// `%*`, que `shift` no cambia.
+    /// `%*`, which `shift` does not change.
     all: String,
-    /// Si `%0` sigue siendo el archivo.
+    /// Whether `%0` is still the file.
     has_name: bool,
-    /// Por dónde se va leyendo.
+    /// How far it has been read.
     at: u64,
-    /// La etiqueta a la que se ha llamado.
+    /// The label that has been called.
     label: Option<String>,
-    /// Que no se lean más líneas.
+    /// That no more lines are to be read.
     ended: bool,
     locals: Vec<Local>,
 }
 
 impl Batch {
-    /// `rest` es lo que se ha escrito tras el nombre.
+    /// `rest` is what was written after the name.
     pub fn new(path: &Path, name: &str, rest: &str) -> Self {
         let mut arguments = vec![name.to_owned()];
         arguments.extend(parse::words(rest));
@@ -60,7 +60,7 @@ impl Batch {
         }
     }
 
-    /// El valor de `%0` a `%9`. Con modificadores, `%0` es el archivo entero.
+    /// The value of `%0` to `%9`. With modifiers, `%0` is the whole file.
     pub fn argument(&self, digit: char, modified: bool) -> Option<&str> {
         let index = digit.to_digit(10)? as usize;
         if index == 0 && modified && self.has_name {
@@ -73,20 +73,20 @@ impl Batch {
         &self.all
     }
 
-    /// Las variables se cambian de otra forma en un `.cmd`: algunas órdenes borran el error.
+    /// Variables are changed in another way in a `.cmd`: some commands clear the error.
     pub fn is_cmd(&self) -> bool {
         self.path.to_ascii_lowercase().ends_with(".cmd")
     }
 
-    /// La línea siguiente, sin su final.
+    /// The next line, without its ending.
     fn line(&mut self) -> io::Result<Option<String>> {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(self.at))?;
         read_line(&mut BufReader::new(file), &mut self.at)
     }
 
-    /// Pasa a la línea que sigue a una etiqueta. Se busca de aquí al final, y luego desde el
-    /// principio.
+    /// Moves to the line that follows a label. It is searched for from here to the end, and then
+    /// from the beginning.
     fn find(&mut self, label: &str) -> io::Result<bool> {
         let mut file = BufReader::new(File::open(&self.path)?);
         for (start, end) in [(self.at, u64::MAX), (0, self.at)] {
@@ -107,7 +107,7 @@ impl Batch {
     }
 }
 
-/// Lee una línea y pasa `at` a la siguiente.
+/// Reads a line and moves `at` to the next one.
 fn read_line(file: &mut impl BufRead, at: &mut u64) -> io::Result<Option<String>> {
     let mut line = Vec::new();
     let count = file.read_until(b'\n', &mut line)?;
@@ -124,31 +124,31 @@ fn read_line(file: &mut impl BufRead, at: &mut u64) -> io::Result<Option<String>
     }
     let line = &line[start..];
     let text = std::str::from_utf8(line).map(str::to_owned);
-    // Lo que no es UTF-8 suele venir de un Windows en español.
+    // What is not UTF-8 usually comes from a Windows in Spanish.
     Ok(Some(text.unwrap_or_else(|_| {
         line.iter().copied().map(char::from).collect()
     })))
 }
 
-/// El nombre de una etiqueta, sin lo que lleve detrás.
+/// The name of a label, without what follows it.
 fn label_name(text: &str) -> &str {
     let text = text.trim_start_matches(is_separator);
     let end = text.find(|c: char| c.is_whitespace() || ":+|<>&".contains(c));
     &text[..end.unwrap_or(text.len())]
 }
 
-/// La etiqueta que pide un `goto` o un `call`, sin los dos puntos.
+/// The label that a `goto` or a `call` asks for, without the colon.
 fn wanted_label(text: &str) -> &str {
     let text = text.trim_start_matches(is_separator);
     let name = label_name(text.strip_prefix(':').unwrap_or(text));
     &name[..name.find(is_separator).unwrap_or(name.len())]
 }
 
-/// Una orden leída de un archivo.
+/// A command read from a file.
 enum Step {
     Order(Node),
     End,
-    /// Está mal escrita, y se deja todo.
+    /// It is badly written, and everything is abandoned.
     Broken,
 }
 
@@ -157,14 +157,14 @@ impl Shell {
         self.values.batches.last_mut()
     }
 
-    /// Hace un archivo entero. Devuelve el código de su última orden, que no siempre es el
-    /// de `ERRORLEVEL`.
+    /// Runs a whole file. Returns the code of its last command, which is not always that of
+    /// `ERRORLEVEL`.
     ///
-    /// Si no se le llama con `call`, el que estuviera en marcha termina con él.
+    /// If it is not called with `call`, the one that was running ends with it.
     pub fn run_batch(&mut self, mut batch: Batch, called: bool) -> i32 {
         if !called && let Some(caller) = self.batch() {
             caller.ended = true;
-            // Dentro de `call :etiqueta`, se sigue por la misma etiqueta del otro archivo.
+            // Inside `call :etiqueta`, it goes on at the same label of the other file.
             if let Some(label) = caller.label.clone()
                 && !batch.find(&label).unwrap_or(false)
             {
@@ -216,16 +216,17 @@ impl Shell {
         code
     }
 
-    /// Deja todos los archivos en marcha.
+    /// Abandons all the running files.
     fn break_off(&mut self) {
         self.broken = true;
         self.stopping = true;
     }
 
-    /// Lee la orden siguiente, que puede ocupar varias líneas.
+    /// Reads the next command, which can take up several lines.
     fn step(&mut self) -> io::Result<Step> {
         let mut text = String::new();
-        // Si la anterior acaba en `^`, esta es su continuación aunque parezca otra cosa.
+        // If the previous one ends in `^`, this is its continuation even if it looks like something
+        // else.
         let mut joined = false;
         loop {
             let Some(line) = self.batch().map_or(Ok(None), Batch::line)? else {
@@ -252,7 +253,7 @@ impl Shell {
             if !joined && start.starts_with(':') {
                 continue;
             }
-            // Un paréntesis de cierre suelto no cuenta, salvo al final.
+            // A stray closing parenthesis does not count, except at the end.
             if text.starts_with(')') {
                 text.clear();
             }
@@ -276,7 +277,7 @@ impl Shell {
         }
     }
 
-    /// Enseña la línea que está mal.
+    /// Shows the line that is wrong.
     fn show_broken(&self, line: &str) {
         if self.echo {
             put(&format!("\r\n{}", inside::prompt()));
@@ -293,7 +294,7 @@ impl Shell {
         self.set(1)
     }
 
-    /// Termina el archivo o la parte llamada. Si el archivo ya no está, Windows se queja.
+    /// Ends the file or the called part. If the file is no longer there, Windows complains.
     pub fn leave(&mut self, code: i32) -> i32 {
         self.stopping = true;
         let Some(batch) = self.batch() else {
@@ -325,7 +326,7 @@ impl Shell {
                 self.stopping = true;
                 0
             }
-            // El resto de la línea sí se hace: de eso vive `(goto) 2>nul & del "%~f0"`.
+            // The rest of the line is run: `(goto) 2>nul & del "%~f0"` relies on it.
             _ => {
                 batch.ended = true;
                 self.no_label(&label)
@@ -333,7 +334,7 @@ impl Shell {
         }
     }
 
-    /// `call :etiqueta uno dos`. El texto empieza por los dos puntos.
+    /// `call :etiqueta uno dos`. The text starts with the colon.
     pub fn call_label(&mut self, text: &str) -> i32 {
         let (name, rest) = crate::split_name(text);
         let label = wanted_label(text).to_owned();
@@ -353,7 +354,7 @@ impl Shell {
         }
     }
 
-    /// `shift /2`: quita ese y adelanta los siguientes.
+    /// `shift /2`: removes that one and moves the following ones forward.
     pub fn shift(&mut self, text: &str) -> i32 {
         let first = match text.strip_prefix('/') {
             None => Some(0),
@@ -372,7 +373,7 @@ impl Shell {
         0
     }
 
-    /// Guarda las variables y la carpeta hasta `endlocal`.
+    /// Saves the variables and the folder until `endlocal`.
     pub fn begin_local(&mut self, text: &str) -> i32 {
         if self.values.batches.is_empty() {
             return 0;
@@ -400,14 +401,14 @@ impl Shell {
         self.set(0)
     }
 
-    /// Deja las variables y la carpeta como en el último `setlocal`, si hay alguno.
+    /// Leaves the variables and the folder as in the last `setlocal`, if there is any.
     pub fn end_local(&mut self) -> bool {
         let Some(local) = self.batch().and_then(|batch| batch.locals.pop()) else {
             return false;
         };
         self.delayed = local.delayed;
         let now = variables();
-        // SAFETY: este programa solo tiene un hilo.
+        // SAFETY: this program has only one thread.
         unsafe {
             for (name, _) in &now {
                 if !local.variables.iter().any(|(other, _)| other == name) {
@@ -425,7 +426,7 @@ impl Shell {
     }
 }
 
-/// Las del entorno, menos las que Windows esconde, como `=C:`.
+/// Those of the environment, except the ones Windows hides, such as `=C:`.
 fn variables() -> Vec<(OsString, OsString)> {
     env::vars_os()
         .filter(|(name, _)| !name.to_string_lossy().starts_with('='))

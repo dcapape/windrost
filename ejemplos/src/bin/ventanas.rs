@@ -1,6 +1,6 @@
-//! Ventanas. Con `comparar`, escribe lo que hacen las funciones y los mensajes que
-//! llegan, para compararlo con Windows sin que se vea nada en la pantalla. Sin nada,
-//! abre una ventana corriente y cuenta lo que hace el usuario con ella.
+//! Windows. With `compare`, it writes what the functions do and the messages that arrive, to
+//! compare them with Windows without anything being seen on screen. With nothing, it opens an
+//! ordinary window and accounts for what the user does with it.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -232,7 +232,7 @@ const ENTER_MENU_LOOP: u32 = 0x211;
 const EXIT_MENU_LOOP: u32 = 0x212;
 const USER: u32 = 0x400;
 
-/// Los mensajes que se comparan. Windows manda además algunos sin documentar.
+/// The messages that are compared. Windows also sends some undocumented ones.
 const NAMES: [(u32, &str); 30] = [
     (CREATE, "CREATE"),
     (DESTROY, "DESTROY"),
@@ -293,7 +293,7 @@ fn high(value: u64) -> i32 {
     (value >> 16) as i16 as i32
 }
 
-/// Escribe cada mensaje, con sus datos si no son direcciones.
+/// Writes each message, with its data if they are not addresses.
 unsafe extern "system" fn logger(window: Handle, message: u32, w: u64, l: u64) -> u64 {
     let name = NAMES.iter().find(|name| name.0 == message);
     let depth = DEPTH.get();
@@ -303,7 +303,7 @@ unsafe extern "system" fn logger(window: Handle, message: u32, w: u64, l: u64) -
                 0x03 | 0x05 => format!("{w} {} {}", low(l), high(l)),
                 0x46 | 0x47 => {
                     let p = &*(l as *const Position);
-                    // Solo las opciones documentadas.
+                    // Only the documented options.
                     format!(
                         "{} {} {} {} {:#x}",
                         p.x,
@@ -349,7 +349,7 @@ unsafe extern "system" fn logger(window: Handle, message: u32, w: u64, l: u64) -
 
 fn register(name: &str, procedure: Procedure, background: Handle) -> u16 {
     let name = wide(name);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         RegisterClassW(&Class {
             style: 3,
@@ -369,7 +369,7 @@ fn register(name: &str, procedure: Procedure, background: Handle) -> u16 {
 fn create(class: &str, title: &str, style: u32, area: [i32; 4], parent: Handle, id: u64) -> Handle {
     let (class, title) = (wide(class), wide(title));
     let [x, y, w, h] = area;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         CreateWindowExW(
             0,
@@ -389,15 +389,15 @@ fn create(class: &str, title: &str, style: u32, area: [i32; 4], parent: Handle, 
 }
 
 fn error() -> u32 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     unsafe { GetLastError() }
 }
 
-/// Atiende los mensajes que haya.
+/// Handles whatever messages there are.
 fn pump() -> u32 {
     let mut count = 0;
     let mut message = Message::default();
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe {
         while PeekMessageW(&mut message, 0, 0, 0, 1) != 0 {
             if message.message == 0x12 {
@@ -413,7 +413,7 @@ fn pump() -> u32 {
 
 fn areas(window: Handle) -> (Rect, Rect) {
     let (mut frame, mut client) = (Rect::default(), Rect::default());
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe {
         GetWindowRect(window, &mut frame);
         GetClientRect(window, &mut client);
@@ -422,9 +422,9 @@ fn areas(window: Handle) -> (Rect, Rect) {
 }
 
 fn main() {
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
-        if std::env::args().nth(1).as_deref() == Some("comparar") {
+        if std::env::args().nth(1).as_deref() == Some("compare") {
             rectangles();
             classes();
             messages();
@@ -506,7 +506,7 @@ unsafe fn messages() {
     unsafe {
         LOGGING.store(true, Relaxed);
         println!("crear");
-        // Fuera de la pantalla, para que en Windows no se vea.
+        // Off the screen, so that it is not seen on Windows.
         let area = [-4000, -3000, 300, 200];
         let window = create("prueba", "título", OVERLAPPED_WINDOW, area, 0, 0);
         println!("{:?}", areas(window));
@@ -574,7 +574,7 @@ unsafe fn messages() {
         SetWindowPos(window, 0, 0, 0, 0, 0, 0x37);
         println!("{:?}", areas(window));
 
-        // Transparente del todo: se dibuja, pero no se ve ni recibe el ratón.
+        // Fully transparent: it is drawn, but is neither seen nor receives the mouse.
         println!("mostrar");
         SetWindowLongPtrW(window, -20, 0x0808_0120);
         SetLayeredWindowAttributes(window, 0, 0, 2);
@@ -592,7 +592,7 @@ unsafe fn messages() {
         let mut area = Rect::default();
         println!("{} {area:?}", GetUpdateRect(window, &mut area, 0));
         pump();
-        // Pedirlo sin que falte nada: llega una vez, con la zona vacía.
+        // Requesting it when nothing is missing: it arrives once, with the area empty.
         println!("{}", RedrawWindow(window, null(), 0, 2));
         println!("atendidos: {}", pump());
         println!("atendidos: {}", pump());
@@ -720,10 +720,10 @@ unsafe fn children() {
     }
 }
 
-/// Deja a la ventana el sitio del título, como los programas que dibujan el suyo.
+/// Leaves the title's space to the window, like programs that draw their own.
 unsafe extern "system" fn without_title(window: Handle, message: u32, w: u64, l: u64) -> u64 {
     if message == 0x83 {
-        // SAFETY: siempre empieza por el rectángulo.
+        // SAFETY: it always begins with the rectangle.
         let area = unsafe { &mut *(l as *mut Rect) };
         area.left += 8;
         area.right -= 8;
@@ -733,7 +733,7 @@ unsafe extern "system" fn without_title(window: Handle, message: u32, w: u64, l:
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-/// Al activarse y desactivarse, el marco no se pinta sobre lo que dibuja el programa.
+/// On activation and deactivation, the frame is not painted over what the program draws.
 unsafe fn own_title() {
     const COLOR: u32 = 0x33_9966;
     const NO_ACTIVATE_AND_SHOW: u32 = 0x57;
@@ -765,7 +765,7 @@ unsafe fn threads() {
         let thread = std::thread::spawn(move || {
             let sum: u64 = (0..100).map(|at| SendMessageW(window, USER, at, 1)).sum();
             PostMessageW(window, USER + 1, sum, 0);
-            // Destruirla no se puede desde otro hilo.
+            // It cannot be destroyed from another thread.
             (DestroyWindow(window), error())
         });
         let mut message = Message::default();
@@ -876,7 +876,7 @@ struct ItemInfo {
     bitmap: Handle,
 }
 
-/// Un elemento de un menú: su número, su texto y lo que cuelga de él. Sin texto es una raya.
+/// A menu item: its number, its text and what hangs from it. Without text it is a line.
 struct Entry(u32, &'static str, &'static [Entry]);
 
 unsafe fn build(entries: &[Entry]) -> Handle {
@@ -906,7 +906,7 @@ unsafe fn build(entries: &[Entry]) -> Handle {
     }
 }
 
-/// El menú entero en una línea, con `*` en los marcados.
+/// The whole menu on one line, with `*` on the checked ones.
 unsafe fn describe(menu: Handle) -> String {
     const BY_POSITION: u32 = 0x400;
     const CHECKED: u32 = 8;
@@ -932,7 +932,7 @@ unsafe fn describe(menu: Handle) -> String {
     parts.join(" ")
 }
 
-/// Con el mismo número en varios elementos, a cuál se refiere cada función.
+/// With the same number on several items, which one each function refers to.
 unsafe fn repeated_items() {
     const LEAF: &[Entry] = &[];
     const CASES: [(&str, &[Entry]); 12] = [
@@ -1031,7 +1031,7 @@ unsafe fn repeated_items() {
     }
 }
 
-/// Qué queda de un elemento al cambiarlo con `ModifyMenu`.
+/// What is left of an item when it is changed with `ModifyMenu`.
 unsafe fn changed_items() {
     const BY_POSITION: u32 = 0x400;
     const POPUP: u32 = 0x10;
@@ -1100,7 +1100,7 @@ unsafe fn changed_items() {
     }
 }
 
-// Lo que se ve.
+// What is seen.
 
 const GREET: u64 = 100;
 const QUIT: u64 = 101;
@@ -1205,9 +1205,9 @@ unsafe extern "system" fn visible(window: Handle, message: u32, w: u64, l: u64) 
     }
 }
 
-/// Otra ventana, de otro hilo, que asoma por detrás de la principal.
+/// Another window, from another thread, that peeks out from behind the main one.
 fn behind() {
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let window = create(
             "detrás",

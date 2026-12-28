@@ -1,5 +1,5 @@
-//! Las funciones sueltas que quedaban de cada DLL. Lo que se espera sale de la documentación de
-//! Microsoft.
+//! The odd functions that remained from each DLL. What is expected comes from Microsoft's
+//! documentation.
 
 use crate::own::check;
 use crate::{method, read, release, wide};
@@ -16,7 +16,7 @@ const TITLE_SET: Id = id(0xF29F85E0_4FF9_1068_AB91_08002B27B3D9);
 const SPECIAL_SET: Id = id(0xD725EBB0_C9B8_11D1_89BC_0000F804B057);
 const PROPERTY_BAG: Id = id(0x55272A00_42CB_11CE_8135_00AA004BB851);
 
-/// Como se escribe, con los primeros números al revés.
+/// As it is written, with the first numbers reversed.
 const fn id(whole: u128) -> Id {
     let b = whole.to_be_bytes();
     [
@@ -294,7 +294,7 @@ unsafe fn taken(text: *mut u16) -> String {
 
 unsafe fn system() {
     unsafe {
-        // Entran dos y solo a uno se le dice que es el último.
+        // Two enter and only one is told that it is the last.
         let mut barrier = [0u64; 4];
         check(
             "barrera",
@@ -308,7 +308,7 @@ unsafe fn system() {
         check("uno es el último", own + other.join().unwrap(), 1);
         DeleteSynchronizationBarrier(&mut barrier);
 
-        // «hola » y nueve letras repetidas desde el principio.
+        // "hola " and nine letters repeated from the beginning.
         let packed = b"SZDD\x88\xF0\x27\x33At\x0E\0\0\0\x1Fhola \xF0\xF6";
         std::fs::write(r"C:\breve.tx_", packed).unwrap();
         let source = LZOpenFileW(wide(r"C:\breve.tx_").as_ptr(), &mut [0; 136], 0);
@@ -413,7 +413,7 @@ unsafe fn secrets() {
             let how = wide("HASH");
             let place = key.as_mut_ptr();
             let status = BCryptDeriveKey(secret, how.as_ptr(), 0, place, 32, &mut size, 0);
-            // Con SHA-1 si no se dice nada.
+            // With SHA-1 if nothing is specified.
             check("el secreto", (status, size), (0, 20));
             key
         });
@@ -421,7 +421,7 @@ unsafe fn secrets() {
         check("y no está vacío", shared[0] != [0; 32], true);
 
         let id = c"2.16.840.1.101.3.4.2.1";
-        // El tamaño y cómo se escribe, y el algoritmo.
+        // The size and how it is written, and the algorithm.
         let with = [0x1_0001 << 32 | 56, 0, id.as_ptr() as u64, 0, 0, 0, 0];
         let (text, size) = (b"hola".as_ptr(), 4);
         let (mut message, mut length) = ([0u8; 256], 256);
@@ -485,7 +485,7 @@ unsafe fn addresses() {
         check("dirección", CreateUri(url.as_ptr(), 0, 0, &mut uri), 0);
         let text: extern "system" fn(u64, u32, *mut *const u16, u32) -> i32 =
             transmute(method(uri, 3));
-        // Extensión, trozo, servidor, camino, pregunta y usuario.
+        // Extension, fragment, server, path, query and user.
         let parts = [4, 5, 6, 8, 10, 14].map(|part| {
             let mut found = null();
             text(uri, part, &mut found, 0);
@@ -559,8 +559,8 @@ unsafe fn addresses() {
             fn GetModuleHandleA(name: *const u8) -> u64;
             fn GetProcAddress(module: u64, name: *const u8) -> u64;
         }
-        // Windows solo la da por su número: enlazada por su nombre, el programa no se abriría.
-        // Aquí es de `shell32`, que hace de `wininet`.
+        // Windows only provides it by its number: linked by name, the program would not open. Here
+        // it belongs to `shell32`, which acts as `wininet`.
         type Legal = unsafe extern "system" fn(*const u16, *const u16) -> i32;
         let library = GetModuleHandleA(c"shell32.dll".as_ptr().cast());
         let is_legal = GetProcAddress(library, c"IsDomainLegalCookieDomainW".as_ptr().cast());
@@ -701,7 +701,7 @@ unsafe fn property_sets() {
             create(sets, &TITLE_SET, 0, 0, CREATE, &mut set),
             0,
         );
-        // Una propiedad por su número y otra por su nombre.
+        // One property by its number and another by its name.
         let named = wide("Páginas");
         let which = [[1, 2], [0, named.as_ptr() as u64]];
         let title = wide("El título");
@@ -792,7 +792,7 @@ unsafe fn objects() {
         ImageList_Destroy(list);
         release(stream);
 
-        // Un cuadrado recto: los de dentro quedan a tercios.
+        // A straight square: the inner ones fall at thirds.
         let point = |row: f32, column: f32| [column * 3.0, row * 3.0];
         let edge = [
             (0., 0.),

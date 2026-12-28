@@ -1,7 +1,7 @@
-//! Dibujar imágenes: de qué puntos de la original sale cada píxel.
+//! Drawing images: which points of the original each pixel comes from.
 //!
-//! Los modos de calidad promedian, al encoger, todos los puntos que caen en cada píxel. Los
-//! demás miran solo los que lo rodean, como en Windows.
+//! The quality modes average, when shrinking, all the points that fall in each pixel. The others
+//! only look at those around it, as in Windows.
 
 use crate::bitmap::Image;
 use crate::graphics::Graphics;
@@ -12,7 +12,7 @@ use crate::{Failure, Point, Rect, Result, WholePoint, WholeRect, api, at, discar
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-/// `ImageAttributes`: aquí, solo qué hay más allá del borde.
+/// `ImageAttributes`: here, only what is beyond the edge.
 #[derive(Clone)]
 pub struct Attributes {
     wrap: i32,
@@ -27,7 +27,7 @@ impl Attributes {
         color: 0,
     };
 
-    /// El punto de la imagen que hace de otro que está fuera.
+    /// The point of the image that stands in for another one outside it.
     fn place(&self, at: i32, size: i32, is_flipped: bool) -> Option<i32> {
         if (0..size).contains(&at) {
             return Some(at);
@@ -57,13 +57,13 @@ const NEAREST: i32 = 5;
 const FINE_BILINEAR: i32 = 6;
 const FINE_BICUBIC: i32 = 7;
 
-/// Cuánto cuenta un punto según lo lejos que esté.
+/// How much a point counts depending on how far away it is.
 fn triangle(away: f32) -> f32 {
     (1.0 - f32::abs(away)).max(0.0)
 }
 
 fn cubic(away: f32) -> f32 {
-    /// Cuánto se marcan los bordes.
+    /// How much the edges are sharpened.
     const SHARP: f32 = -0.5;
     let x = f32::abs(away);
     if x < 1.0 {
@@ -75,7 +75,7 @@ fn cubic(away: f32) -> f32 {
     }
 }
 
-/// Un color multiplicado por su opacidad, con decimales.
+/// A color multiplied by its opacity, with decimals.
 type Color = [f32; 4];
 
 fn add(sum: &mut Color, color: u32, weight: f32) {
@@ -95,7 +95,7 @@ fn finish([a, r, g, b]: Color) -> u32 {
     ]))
 }
 
-/// La imagen, con las filas ya preparadas para mezclar: se guardan unas pocas.
+/// The image, with the rows already prepared for blending: a few of them are kept.
 struct Rows<'a> {
     image: &'a Image,
     ready: VecDeque<(i32, Vec<u32>)>,
@@ -117,11 +117,11 @@ impl Rows<'_> {
     }
 }
 
-/// Qué puntos de la imagen, y cuánto de cada uno, hacen un píxel en una dirección.
+/// Which points of the image, and how much of each one, make up a pixel in one direction.
 struct Mixture(Vec<(i32, f32)>);
 
-/// `centers` da el punto de la imagen en el que cae cada píxel, y `step`, lo que avanza de uno
-/// a otro.
+/// `centers` gives the point of the image where each pixel falls, and `step`, the advance from one
+/// to the next.
 fn mixtures(
     centers: impl Iterator<Item = f32>,
     step: f32,
@@ -144,22 +144,22 @@ fn mixtures(
     centers.map(mix).collect()
 }
 
-/// Lo que hace falta para dibujar una imagen.
+/// What is needed to draw an image.
 struct Drawing<'a> {
     image: &'a Image,
     attributes: &'a Attributes,
-    /// De píxeles a puntos de la imagen.
+    /// From pixels to points of the image.
     back: Matrix,
-    /// El sitio de los píxeles que se tapan.
+    /// The place of the pixels that are covered.
     figure: [Vec<Point>; 1],
 }
 
 impl Drawing<'_> {
-    /// Con los bordes rectos, primero se mezclan las filas y luego las columnas: así, cuanto
-    /// más se encoge, menos cuesta por punto.
+    /// With straight edges, the rows are blended first and then the columns: that way, the more it
+    /// is shrunk, the less it costs per point.
     fn fine(&self, area: Area, mode: i32, mut done: impl FnMut(i32, i32, u32)) {
         let [a, b, c, d, dx, dy] = self.back.0;
-        // Girada un cuarto de vuelta, las filas de la imagen son columnas del dibujo.
+        // When rotated a quarter turn, the rows of the image are columns of the drawing.
         let is_turned = a == 0.0;
         let (columns, rows) = (area.left..area.right, area.top..area.bottom);
         let (width, height) = (self.image.width, self.image.height);
@@ -184,7 +184,7 @@ impl Drawing<'_> {
             }
         };
         let most = ys.iter().map(|mixture| mixture.0.len()).max().unwrap_or(0);
-        // Las filas de la imagen que ya están mezcladas a lo ancho.
+        // The rows of the image that are already blended horizontally.
         let mut ready: VecDeque<(i32, Vec<Color>)> = VecDeque::new();
         let mut line = alloc::vec![[0.0; 4]; xs.len()];
         for (v, mixture) in ys.iter().enumerate() {
@@ -221,7 +221,7 @@ impl Drawing<'_> {
         }
     }
 
-    /// El color de un punto de la imagen, mirando los que lo rodean.
+    /// The color of a point of the image, looking at those around it.
     fn point(&self, rows: &mut Rows, point: Point, mode: i32) -> u32 {
         let (width, height) = (self.image.width, self.image.height);
         let mut color = |x: i32, y: i32| {
@@ -255,7 +255,7 @@ impl Drawing<'_> {
     fn draw(&self, graphics: &mut Graphics) -> Result {
         let [a, b, c, d, dx, dy] = self.back.0;
         let is_whole = |value: f32| value == libm::floorf(value);
-        // Punto por punto, todos los modos hacen lo mismo.
+        // Point by point, all the modes do the same.
         let is_exact = [a, b, c, d] == [1.0, 0.0, 0.0, 1.0] && is_whole(dx) && is_whole(dy);
         let mode = match graphics.state.interpolation {
             _ if is_exact => NEAREST,
@@ -266,7 +266,7 @@ impl Drawing<'_> {
             let width = area.width();
             let mut colors = Vec::new();
             if is_fine {
-                // Se hace entera antes de pintar: girada, los píxeles salen por columnas.
+                // It is done whole before painting: when rotated, the pixels come out by columns.
                 colors.resize(width * (area.bottom - area.top) as usize, 0);
                 self.fine(area, mode, |x, y, color| {
                     let row = (y - area.top) as usize;
@@ -292,15 +292,15 @@ impl Drawing<'_> {
                         }
                     }
                 }
-                // SAFETY: la fila está dentro de `area`.
+                // SAFETY: the row is inside `area`.
                 unsafe { surface.paint(area.left, y, mask, state.mode, |x| line[x]) };
             });
         })
     }
 }
 
-/// Dibuja un trozo de la imagen en el paralelogramo que empieza en `corner` y tiene las otras
-/// dos esquinas en `right` y `below`.
+/// Draws a piece of the image in the parallelogram that starts at `corner` and has the other two
+/// corners at `right` and `below`.
 fn draw(
     graphics: &mut Graphics,
     image: &Image,
@@ -325,7 +325,7 @@ fn draw(
     let Some(back) = to_pixels.inverse() else {
         return Ok(());
     };
-    // Los puntos de la imagen también tienen su centro en su número o medio más allá.
+    // The points of the image also have their center at their number or half beyond it.
     let half = graphics.half();
     let center = 0.5 - half;
     let back = Matrix::moving(center, center)
@@ -355,7 +355,7 @@ fn in_rect(rect: Rect) -> [Point; 3] {
     ]
 }
 
-/// `UnitPixel`, la única en la que se puede medir el trozo de la imagen.
+/// `UnitPixel`, the only one the piece of the image can be measured in.
 const PIXEL: i32 = 2;
 
 unsafe fn part(
@@ -375,7 +375,7 @@ unsafe fn part(
     }
 }
 
-/// Entera, en el sitio y con el tamaño que diga el programa.
+/// Whole, in the place and with the size the program says.
 unsafe fn whole(graphics: *mut Graphics, image: *mut Image, target: Rect) -> Result {
     let source = unsafe { at(image) }?.bounds();
     unsafe {
@@ -390,7 +390,7 @@ unsafe fn whole(graphics: *mut Graphics, image: *mut Image, target: Rect) -> Res
     }
 }
 
-/// Lo que mide una imagen en las unidades del dibujo, según sus puntos por pulgada.
+/// What an image measures in the units of the drawing, according to its dots per inch.
 unsafe fn natural(graphics: *mut Graphics, image: *mut Image) -> Result<(f32, f32)> {
     let (graphics, image) = unsafe { (at(graphics)?, at(image)?) };
     let (across, down) = image.density;

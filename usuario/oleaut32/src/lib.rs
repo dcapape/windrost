@@ -1,10 +1,10 @@
-//! `oleaut32.dll` de mi-os: los textos de COM (`BSTR`), los valores con tipo (`VARIANT`) y
-//! sus conversiones, las listas (`SAFEARRAY`), las fechas, el error del hilo y las bibliotecas
-//! de tipos. Los programas suelen pedir sus funciones por número.
+//! `oleaut32.dll` of mi-os: COM texts (`BSTR`), typed values (`VARIANT`) and their conversions,
+//! arrays (`SAFEARRAY`), dates, the thread's error and type libraries. Programs usually ask for its
+//! functions by number.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -23,7 +23,7 @@ mod image;
 mod keys;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
-#[allow(dead_code)] // tiene también lo que solo usa `combase`
+#[allow(dead_code)] // also has what only `combase` uses
 #[path = "../../combase/src/object.rs"]
 mod object;
 mod picture;
@@ -47,10 +47,10 @@ const S_OK: i32 = 0;
 const S_FALSE: i32 = 1;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const E_OUTOFMEMORY: i32 = 0x8007_000E_u32 as i32;
-/// `DISP_E_TYPEMISMATCH` y `DISP_E_OVERFLOW`.
+/// `DISP_E_TYPEMISMATCH` and `DISP_E_OVERFLOW`.
 const TYPE_MISMATCH: i32 = 0x8002_0005_u32 as i32;
 const OVERFLOW: i32 = 0x8002_000A_u32 as i32;
-/// Delante del texto va su tamaño en bytes. Con ocho, el texto queda alineado.
+/// The text is preceded by its size in bytes. With eight, the text is aligned.
 const HEADER: usize = 8;
 
 #[link(name = "kernel32")]
@@ -477,9 +477,9 @@ pub extern "system" fn inicio_oleaut32(_module: u64, reason: u32, _reserved: u64
     1
 }
 
-/// Un texto de COM con esas letras.
+/// A COM text with those letters.
 fn new_text(text: &[u16]) -> Result<*mut u16, i32> {
-    // SAFETY: se copia justo lo que hay.
+    // SAFETY: exactly what there is gets copied.
     let new = unsafe { SysAllocStringLen(text.as_ptr(), text.len() as u32) };
     match new.is_null() {
         true => Err(E_OUTOFMEMORY),
@@ -487,16 +487,16 @@ fn new_text(text: &[u16]) -> Result<*mut u16, i32> {
     }
 }
 
-/// Las letras de un texto corriente, hasta su nulo.
+/// The letters of an ordinary text, up to its null.
 unsafe fn text<'a>(text: *const u16) -> &'a [u16] {
     match text.is_null() {
         true => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { core::slice::from_raw_parts(text, lstrlenW(text) as usize) },
     }
 }
 
-/// El año de una fecha escrita sin él.
+/// The year of a date written without one.
 fn this_year() -> i64 {
     let mut now = SystemTime {
         year: 0,
@@ -508,13 +508,13 @@ fn this_year() -> i64 {
         second: 0,
         milliseconds: 0,
     };
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetLocalTime(&mut now) };
     now.year as i64
 }
 
-/// Reserva un texto de `size` bytes, con un nulo detrás. Si no se da de dónde
-/// copiarlo, queda sin rellenar.
+/// Allocates a text of `size` bytes, followed by a null. If no source to copy from is given, it is
+/// left unfilled.
 unsafe extern "system" fn SysAllocStringByteLen(text: *const u8, size: u32) -> *mut u16 {
     unsafe {
         let block = HeapAlloc(process_heap(), 0, HEADER + size as usize + 2);
@@ -570,7 +570,7 @@ unsafe extern "system" fn SysFreeString(text: *mut u16) {
     }
 }
 
-/// Un texto retenido no se borra hasta que se deja de retener.
+/// A held text is not deleted until it stops being held.
 extern "system" fn SysAddRefString(text: *const u16) -> i32 {
     if !text.is_null() {
         array::hold(text as u64);
@@ -580,7 +580,7 @@ extern "system" fn SysAddRefString(text: *const u16) -> i32 {
 
 unsafe extern "system" fn SysReleaseString(text: *mut u16) {
     if array::let_go(text as u64) {
-        // SAFETY: ya habían pedido borrarlo, y nadie más lo retiene.
+        // SAFETY: its deletion had already been requested, and nobody else holds it.
         unsafe { HeapFree(process_heap(), 0, text.cast::<u8>().sub(HEADER)) };
     }
 }

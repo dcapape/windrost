@@ -1,5 +1,5 @@
-//! El resto de las conversiones de `propsys.dll`: listas de números y de textos, elementos
-//! sueltos y valores con uno de reserva. Un `VARIANT` y un `PROPVARIANT` se leen igual.
+//! The rest of the conversions of `propsys.dll`: lists of numbers and of texts, single elements and
+//! values with a fallback. A `VARIANT` and a `PROPVARIANT` are read the same way.
 
 use crate::array::{SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
 use crate::properties::*;
@@ -15,7 +15,7 @@ crate::lazy::lazy! { c"ole32.dll":
     fn PropVariantClear(value: *mut u8) -> i32;
 }
 
-/// Algo que se puede sacar de un valor suelto.
+/// Something that can be extracted from a single value.
 trait Plain: Copy + Default {
     unsafe fn read(value: *const u8) -> Result<Self>;
 }
@@ -25,7 +25,7 @@ macro_rules! plain {
         impl Plain for $type {
             unsafe fn read(value: *const u8) -> Result<Self> {
                 let mut target = Default::default();
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 match unsafe { convert(value, &mut target) } {
                     S_OK => Ok(target),
                     error => Err(error),
@@ -37,7 +37,7 @@ macro_rules! plain {
 
 plain!(i16 u16 u32 i64 u64);
 
-/// `BOOL`, que ocupa lo mismo que un `i32` pero no se lee igual.
+/// `BOOL`, which takes the same as an `i32` but is not read the same way.
 #[repr(transparent)]
 #[derive(Clone, Copy, Default)]
 pub struct Bool(i32);
@@ -47,7 +47,7 @@ pub struct Bool(i32);
 #[derive(Clone, Copy, Default)]
 pub struct Long(i32);
 
-/// `FILETIME`, que solo pide alinearse a cuatro.
+/// `FILETIME`, which only requires alignment to four.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Time([u32; 2]);
@@ -55,7 +55,7 @@ pub struct Time([u32; 2]);
 impl Plain for Long {
     unsafe fn read(value: *const u8) -> Result<Self> {
         let mut target = 0;
-        // SAFETY: igual, aquí y en los demás.
+        // SAFETY: the same, here and in the others.
         match unsafe { convert(value, &mut target) } {
             S_OK => Ok(Self(target)),
             error => Err(error),
@@ -71,7 +71,7 @@ impl Plain for Bool {
 
 impl Plain for f64 {
     unsafe fn read(value: *const u8) -> Result<Self> {
-        // Los de este tipo no hay que soltarlos.
+        // Those of this type do not have to be released.
         unsafe {
             match kind_of(value) {
                 kind::EMPTY => Ok(0.0),
@@ -90,9 +90,9 @@ impl Plain for Time {
     }
 }
 
-/// Todos los elementos, de otro tipo.
+/// All the elements, in another type.
 unsafe fn all<T: Plain>(value: *const u8) -> Result<Vec<T>> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let each = (0..count(value)).map(|at| {
             let one = element(value, at)?;
@@ -102,9 +102,9 @@ unsafe fn all<T: Plain>(value: *const u8) -> Result<Vec<T>> {
     }
 }
 
-/// En el sitio del programa. Si no caben todos, falla.
+/// In the program's space. If they do not all fit, it fails.
 unsafe fn fill<T: Plain>(value: *const u8, target: *mut T, room: u32, given: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *given = 0;
         let found = match all::<T>(value) {
@@ -120,9 +120,9 @@ unsafe fn fill<T: Plain>(value: *const u8, target: *mut T, room: u32, given: *mu
     S_OK
 }
 
-/// En uno nuevo, que el programa suelta con `CoTaskMemFree`.
+/// In a new one, which the program frees with `CoTaskMemFree`.
 unsafe fn fresh<T: Plain>(value: *const u8, target: *mut *mut T, given: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         (*target, *given) = (ptr::null_mut(), 0);
         let found = match all::<T>(value) {
@@ -140,7 +140,7 @@ unsafe fn fresh<T: Plain>(value: *const u8, target: *mut *mut T, given: *mut u32
 }
 
 unsafe fn nth<T: Plain>(value: *const u8, at: u32, target: *mut T) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let found = element(value, at as usize).and_then(|one| T::read((&raw const one).cast()));
         *target = found.unwrap_or_default();
@@ -149,7 +149,7 @@ unsafe fn nth<T: Plain>(value: *const u8, at: u32, target: *mut T) -> i32 {
 }
 
 unsafe fn give<T: Plain>(value: *const u8, target: *mut T) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let found = T::read(value);
         *target = found.unwrap_or_default();
@@ -166,7 +166,7 @@ macro_rules! lists {
             room: u32,
             given: *mut u32,
         ) -> i32 {
-            // SAFETY: lo garantiza quien llama, aquí y en las demás.
+            // SAFETY: the caller guarantees it, here and in the others.
             unsafe { fill(value, target, room, given) }
         })*
         $(#[unsafe(no_mangle)]
@@ -220,7 +220,7 @@ macro_rules! singles {
         pub unsafe extern "system" fn $give(value: *const u8, target: *mut $type) -> i32 {
             unsafe { give(value, target) }
         })*
-        // Sin nada dentro vale el de reserva, y no un cero.
+        // With nothing inside, the fallback counts, and not a zero.
         $(#[unsafe(no_mangle)]
         pub unsafe extern "system" fn $default(value: *const u8, default: $type) -> $type {
             unsafe {
@@ -247,10 +247,10 @@ singles! {
 
 // --- Textos ---
 
-/// Los elementos escritos, cada uno en su bloque.
+/// The elements in written form, each in its block.
 unsafe fn texts(value: *const u8) -> Result<Vec<*mut u8>> {
     let mut found = Vec::new();
-    // SAFETY: lo garantiza quien llama. Los bloques son de aquí.
+    // SAFETY: the caller guarantees it. The blocks are from here.
     unsafe {
         for at in 0..count(value) {
             let text = element(value, at)
@@ -277,7 +277,7 @@ pub unsafe extern "system" fn PropVariantToStringVector(
     room: u32,
     given: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *given = 0;
         if count(value) > room as usize {
@@ -368,7 +368,7 @@ pub unsafe extern "system" fn VariantToStringWithDefault(
     unsafe { PropVariantToStringWithDefault(value, default) }
 }
 
-/// `STRRET`: de dónde sale un texto que da una carpeta.
+/// `STRRET`: where a text given by a folder comes from.
 #[repr(C)]
 pub struct Returned {
     kind: u32,
@@ -381,7 +381,7 @@ const INSIDE_ITEM: u32 = 1;
 const AS_BYTES: u32 = 2;
 
 unsafe fn returned(value: *const u8, target: *mut Returned) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match whole_text(value, 0).and_then(|text| wide_block(&text)) {
             Ok(text) => {
@@ -394,15 +394,15 @@ unsafe fn returned(value: *const u8, target: *mut Returned) -> i32 {
     }
 }
 
-/// El texto. Si viene en su bloque, se suelta.
+/// The text. If it comes in its own block, that is freed.
 unsafe fn from_returned(from: *const Returned, item: *const u8) -> Result<Vec<u16>> {
     let narrow = |start: *const u8| {
-        // SAFETY: acaba en nulo.
+        // SAFETY: it ends in a null.
         let text = unsafe { core::ffi::CStr::from_ptr(start.cast()) };
         let text = alloc::string::String::from_utf8_lossy(text.to_bytes());
         text.encode_utf16().collect::<Vec<u16>>()
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let inside = (&raw const (*from).text).cast::<u8>();
         match (*from).kind {
@@ -423,7 +423,7 @@ macro_rules! to_returned {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(value: *const u8, target: *mut Returned) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { returned(value, target) }
         }
     )* };
@@ -445,7 +445,7 @@ pub unsafe extern "system" fn InitPropVariantFromStrRet(
 
 unsafe fn put_text(text: Result<Vec<u16>>, target: *mut u8) -> i32 {
     let text = text.and_then(|text| new_text(&text));
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, text.map(|text| whole(kind::BSTR, text as u64, 0))) }
 }
 
@@ -466,7 +466,7 @@ pub unsafe extern "system" fn InitVariantFromResource(
     target: *mut u8,
 ) -> i32 {
     let mut text = [0u64; 3];
-    // SAFETY: igual. El de paso se suelta.
+    // SAFETY: the same. The temporary one is released.
     unsafe {
         let place = (&raw mut text).cast();
         let status = InitPropVariantFromResource(module, number, place);
@@ -501,7 +501,7 @@ pub fn read_class(text: &[u16]) -> Option<[u8; 16]> {
 }
 
 pub unsafe fn class(value: *const u8) -> Result<[u8; 16]> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let one = element(value, 0)?;
         if one[0] as u16 == CLASS && one[1] != 0 {
@@ -516,7 +516,7 @@ macro_rules! to_class {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(value: *const u8, target: *mut [u8; 16]) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let found = class(value);
                 *target = found.unwrap_or_default();
@@ -560,7 +560,7 @@ pub unsafe extern "system" fn VariantToFileTime(
     unsafe { PropVariantToFileTime(value, wanted, target) }
 }
 
-/// Días desde 1900, para COM.
+/// Days since 1900, for COM.
 fn date_of(time: [u32; 2]) -> u64 {
     const DAY: f64 = 864e9;
     const START: f64 = 109_205.0;
@@ -596,9 +596,9 @@ pub unsafe extern "system" fn VariantToDosDateTime(
 
 // --- Hacer `VARIANT` ---
 
-/// Uno con una `SAFEARRAY` de esos elementos.
+/// One with a `SAFEARRAY` of those elements.
 unsafe fn new_array<T: Copy>(kind: u16, data: &[T], target: *mut u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         VariantInit(target);
         let array = SafeArrayCreateVector(kind, 0, data.len() as u32);
@@ -618,7 +618,7 @@ unsafe fn new_array<T: Copy>(kind: u16, data: &[T], target: *mut u8) -> i32 {
 unsafe fn given<'a, T>(data: *const T, count: u32) -> &'a [T] {
     match count {
         0 => &[],
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         count => unsafe { core::slice::from_raw_parts(data, count as usize) },
     }
 }
@@ -631,7 +631,7 @@ macro_rules! arrays {
             count: u32,
             target: *mut u8,
         ) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let data = given(data, count);
                 $(let data = &data.iter().map($convert).collect::<Vec<_>>()[..];)?
@@ -659,7 +659,7 @@ pub unsafe extern "system" fn InitVariantFromStringArray(
     count: u32,
     target: *mut u8,
 ) -> i32 {
-    // SAFETY: igual. Los textos pasan a ser de la lista.
+    // SAFETY: the same. The texts become property of the list.
     unsafe {
         let copies = given(texts, count)
             .iter()
@@ -671,9 +671,9 @@ pub unsafe extern "system" fn InitVariantFromStringArray(
     }
 }
 
-// --- De uno a otro ---
+// --- From one to the other ---
 
-/// Un elemento como valor suelto, copiado.
+/// An element as a single value, copied.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitPropVariantFromPropVariantVectorElem(
     value: *const u8,
@@ -698,7 +698,7 @@ pub unsafe extern "system" fn InitVariantFromVariantArrayElem(
     unsafe { InitPropVariantFromPropVariantVectorElem(value, at, target) }
 }
 
-/// Uno suelto pasa a ser una lista de uno, y una lista se copia.
+/// A single one becomes a list of one, and a list is copied.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitPropVariantVectorFromPropVariant(
     value: *const u8,
@@ -716,8 +716,7 @@ pub unsafe extern "system" fn InitPropVariantVectorFromPropVariant(
     }
 }
 
-/// Al revés que `PropVariantToVariant`: las `SAFEARRAY` pasan a ser listas, y los textos, de
-/// los de Windows.
+/// The reverse of `PropVariantToVariant`: `SAFEARRAY` become lists, and texts, Windows ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VariantToPropVariant(value: *const u8, target: *mut u8) -> i32 {
     // SAFETY: igual.
@@ -748,7 +747,7 @@ macro_rules! clear {
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(values: *mut Whole, count: u32) {
             for at in 0..count as usize {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 unsafe { _ = $clear(values.add(at).cast()) };
             }
         }
@@ -760,7 +759,7 @@ clear! {
     ClearPropVariantArray = PropVariantClear;
 }
 
-/// Los primeros bytes de una lista, o de un texto en bytes.
+/// The first bytes of a list, or of a byte text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VariantToBuffer(value: *const u8, target: *mut u8, size: u32) -> i32 {
     // SAFETY: igual.

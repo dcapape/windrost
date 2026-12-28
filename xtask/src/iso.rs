@@ -1,5 +1,5 @@
-//! Minimal ISO 9660 writer with El Torito boot for BIOS and UEFI.
-//! Avoids depending on xorriso, which has no official Windows version.
+//! Minimal ISO 9660 writer with El Torito boot for BIOS and UEFI. Avoids depending on xorriso,
+//! which has no official Windows version.
 
 const SECTOR: usize = 2048;
 const PVD_LBA: u32 = 16;

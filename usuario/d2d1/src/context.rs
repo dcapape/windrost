@@ -1,5 +1,5 @@
-//! Lo que tienen de más los contextos de dispositivo (`ID2D1DeviceContext1`): se les dice dónde
-//! dibujar, y lo que se dibuja puede ser una lista o lo que sale de un efecto.
+//! What device contexts have in addition (`ID2D1DeviceContext1`): they are told where to draw, and
+//! what is drawn can be a list or the output of an effect.
 
 use crate::bitmap::{self, Whole};
 use crate::brush::{self, BitmapProperties, ImageProperties, Mixing, Stop};
@@ -62,7 +62,7 @@ pub static TABLE: Table<95> = extend(
     ],
 );
 
-// --- Lo que se crea ---
+// --- What is created ---
 
 unsafe extern "system" fn create_bitmap(
     this: u64,
@@ -105,7 +105,7 @@ unsafe extern "system" fn create_colors(
 ) -> i32 {
     unsafe {
         *target = 0;
-        // Con uno conocido no se da perfil, y con uno propio hace falta.
+        // With a known one no profile is given, and with a custom one it is required.
         if space > 2 || (space == 0) != (!profile.is_null() && size != 0) {
             return E_INVALIDARG;
         }
@@ -118,12 +118,12 @@ unsafe extern "system" fn create_colors(
     S_OK
 }
 
-/// No se leen perfiles de los archivos.
+/// Profiles are not read from files.
 unsafe extern "system" fn colors_from_file(_: u64, _name: u64, target: *mut u64) -> i32 {
     unsafe { nothing(target, E_NOTIMPL) }
 }
 
-/// Los de un `IWICColorContext`: el perfil, o el número de Exif que dice que es sRGB.
+/// Those of an `IWICColorContext`: the profile, or the Exif number that says it is sRGB.
 unsafe extern "system" fn colors_from_wic(this: u64, source: u64, target: *mut u64) -> i32 {
     type GetProfile = unsafe extern "system" fn(u64, u32, *mut u8, *mut u32) -> i32;
     const PROFILE: usize = 7;
@@ -228,12 +228,12 @@ extern "system" fn is_format(_: u64, kind: u32) -> i32 {
     formats::size_of(kind).is_some() as i32
 }
 
-/// `D2D1_BUFFER_PRECISION`, sin la que no dice nada.
+/// `D2D1_BUFFER_PRECISION`, without the one that says nothing.
 extern "system" fn is_precision(_: u64, precision: u32) -> i32 {
     matches!(precision, 1..=5) as i32
 }
 
-// --- Lo que ocupan las cosas ---
+// --- What things take up ---
 
 unsafe extern "system" fn local_bounds(this: u64, image: u64, target: *mut Rect) -> i32 {
     unsafe {
@@ -242,7 +242,7 @@ unsafe extern "system" fn local_bounds(this: u64, image: u64, target: *mut Rect)
             return E_INVALIDARG;
         };
         match image.bounds(&Scene::new(scale)) {
-            // Lo que no se acaba nunca en un efecto llega hasta donde caben los pÃ­xeles.
+            // What never ends in an effect reaches as far as pixels fit.
             Ok(bounds) if matches!(image, Image::Effect(_)) => {
                 const FAR: f32 = 2_147_483_648.0;
                 let [x, y] = scale.map(|scale| FAR / scale);
@@ -268,7 +268,7 @@ unsafe extern "system" fn world_bounds(this: u64, image: u64, target: *mut Rect)
             return status;
         }
         *target = match state(this).drawing.matrix {
-            // Sin tocar lo que no se acaba nunca.
+            // Without touching what never ends.
             crate::types::SAME => own,
             matrix => around(&own, &matrix),
         };
@@ -294,13 +294,13 @@ unsafe extern "system" fn glyph_bounds(
     S_OK
 }
 
-// --- Dónde y cómo se dibuja ---
+// --- Where and how to draw ---
 
 unsafe extern "system" fn device(this: u64, target: *mut u64) {
     unsafe {
         let own = &Target::at(this).data;
         match own.device.0 {
-            // Los que no salieron de ninguno dan uno con el que hacer más contextos.
+            // Those that did not come from any give one for making more contexts.
             0 => *target = device::new(&own.factory, Owned(0)),
             _ => give(&own.device, target),
         }
@@ -376,7 +376,7 @@ unsafe extern "system" fn draw_image(
     }
 }
 
-/// Los metarchivos no se abren, así que no puede llegar ninguno.
+/// Metafiles are not opened, so none can arrive.
 extern "system" fn draw_metafile(_: u64, _metafile: u64, _at: u64) {}
 
 unsafe extern "system" fn draw_bitmap(
@@ -415,7 +415,7 @@ unsafe extern "system" fn fill_opacity_mask(
     }
 }
 
-// --- Qué hay que volver a dibujar: siempre todo, porque no se guarda nada ---
+// --- What has to be redrawn: always everything, because nothing is kept ---
 
 extern "system" fn invalidate(_: u64, _effect: u64, _input: u32, _area: u64) -> i32 {
     S_OK
@@ -438,7 +438,7 @@ struct Input {
     area: Rect,
 }
 
-/// Lo que hace falta de cada entrada: lo que ocupa.
+/// What is needed of each input: what it takes up.
 unsafe extern "system" fn required(
     this: u64,
     _effect: u64,
@@ -461,9 +461,9 @@ unsafe extern "system" fn required(
     S_OK
 }
 
-// --- Las figuras preparadas (`ID2D1GeometryRealization`) ---
+// --- Prepared figures (`ID2D1GeometryRealization`) ---
 
-/// La fábrica y la figura, ya con su ancho si es un contorno.
+/// The factory and the figure, already with its width if it is an outline.
 type Realization = Object<(Owned, Figure)>;
 
 static REALIZATION_TABLE: Table<4> = Table([

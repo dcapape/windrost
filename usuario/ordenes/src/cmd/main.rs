@@ -1,12 +1,12 @@
-//! `cmd.exe`: el intérprete de órdenes que llaman muchos programas de Windows, casi siempre
-//! con `cmd /c orden`. Hace lo mismo que el de Windows 10, que se compara línea a línea en
-//! `ejemplos/src/bin/interprete.rs`, y los archivos `.bat` y `.cmd`, en `lotes.rs`.
+//! `cmd.exe`: the command interpreter that many Windows programs call, almost always with `cmd /c
+//! orden`. It does the same as that of Windows 10, which is compared line by line in
+//! `ejemplos/src/bin/interprete.rs`, and the `.bat` and `.cmd` files, in `lotes.rs`.
 //!
-//! Una línea pasa por estos cambios, en este orden:
+//! A line goes through these changes, in this order:
 //!
-//! 1. `%VARIABLE%` se cambia por su valor (`expand.rs`).
-//! 2. Se separa en órdenes y se quitan los `^` (`parse.rs`).
-//! 3. Al hacer cada orden, se cambian las letras de los `for` y, con `/v:on`, `!VARIABLE!`.
+//! 1. `%VARIABLE%` is replaced with its value (`expand.rs`).
+//! 2. It is split into commands and the `^` are removed (`parse.rs`).
+//! 3. When running each command, the letters of the `for` are replaced and, with `/v:on`, `!VARIABLE!`.
 
 mod arithmetic;
 mod batch;
@@ -31,35 +31,35 @@ unsafe extern "system" {
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
 }
 
-/// Escribe un aviso donde los errores.
+/// Writes a message where the errors go.
 fn complain(text: &str) {
     let _ = write!(io::stderr(), "{text}\r\n");
 }
 
-/// Escribe sin saltar de línea.
+/// Writes without a line break.
 fn put(text: &str) {
     ordenes::print(format_args!("{text}"));
 }
 
 pub struct Shell {
     values: Values,
-    /// Si enseña las órdenes de los `for` antes de hacerlas.
+    /// Whether it shows the commands of the `for` before running them.
     echo: bool,
-    /// Si vale `!VARIABLE!`.
+    /// Whether `!VARIABLE!` is enabled.
     delayed: bool,
-    /// Las letras de los `for` en marcha.
+    /// The letters of the running `for`.
     letters: Vec<(char, String)>,
-    /// Las carpetas de `pushd`.
+    /// The folders of `pushd`.
     folders: Vec<PathBuf>,
-    /// Que no se haga lo que queda de la línea: se ha saltado a otra parte del archivo por
-    /// lotes, o se ha salido de él.
+    /// That the rest of the line is not to be run: it has jumped to another part of the batch file,
+    /// or has left it.
     stopping: bool,
-    /// Que se dejen todos los archivos en marcha, porque uno está mal escrito.
+    /// That all the running files are to be abandoned, because one is badly written.
     broken: bool,
 }
 
 impl Shell {
-    /// Cambia lo que se cambia al hacer una orden.
+    /// Replaces what is replaced when running a command.
     fn change(&self, text: &str) -> String {
         let text = letters(text, &self.letters);
         match self.delayed {
@@ -68,9 +68,9 @@ impl Shell {
         }
     }
 
-    /// Hace una línea y devuelve su código.
+    /// Runs a line and returns its code.
     fn line(&mut self, text: &str) -> Result<i32, Error> {
-        // Fuera de un archivo por lotes esto no falla.
+        // Outside a batch file this does not fail.
         let text = self.values.percent(text).unwrap_or_default();
         let node = parse::parse(&text)?;
         let code = self.run(&node);
@@ -79,7 +79,7 @@ impl Shell {
         Ok(code)
     }
 
-    /// Lo mismo, y si no se entiende lo dice.
+    /// The same, and says so if it is not understood.
     fn whole_line(&mut self, text: &str) -> i32 {
         self.line(text).unwrap_or_else(|error| {
             self.values.error_level = 1;
@@ -88,7 +88,7 @@ impl Shell {
         })
     }
 
-    /// Apunta el código de una orden donde lo ven `if errorlevel` y `%ERRORLEVEL%`.
+    /// Records the code of a command where `if errorlevel` and `%ERRORLEVEL%` see it.
     fn set(&mut self, code: i32) -> i32 {
         self.values.error_level = code;
         code
@@ -158,7 +158,7 @@ impl Shell {
         }
     }
 
-    /// Hace el cuerpo de un `for` con los valores que tocan.
+    /// Runs the body of a `for` with the corresponding values.
     fn turn(&mut self, values: impl IntoIterator<Item = (char, String)>, body: &Node) -> i32 {
         let before = self.letters.len();
         self.letters.extend(values);
@@ -192,7 +192,7 @@ impl Shell {
                 }
                 let order = match (integer(&left), integer(&right)) {
                     (Some(left), Some(right)) => left.cmp(&right),
-                    // Como en los diccionarios: las mayúsculas, detrás de su minúscula.
+                    // As in dictionaries: uppercase letters, after their lowercase one.
                     _ => {
                         let key = |text: &str| text.to_lowercase();
                         key(&left).cmp(&key(&right)).then(right.cmp(&left))
@@ -210,8 +210,8 @@ impl Shell {
         }
     }
 
-    /// Una orden sin nada más: una de las de aquí o un programa. `called` es si viene de
-    /// `call`, que en un archivo por lotes espera a que acabe otro.
+    /// A command with nothing else: one of those here or a program. `called` is whether it comes
+    /// from `call`, which in a batch file waits for another to end.
     fn simple(&mut self, text: &str, called: bool) -> i32 {
         let text = text.trim_start_matches(is_separator);
         if text.is_empty() {
@@ -246,7 +246,7 @@ impl Shell {
         }
     }
 
-    /// Abre un programa por lo que se ha escrito para llamarlo.
+    /// Opens a program from what was written to call it.
     fn open(&self, text: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
         let (name, rest) = split_name(text);
         let path = locate(name)?;
@@ -256,7 +256,7 @@ impl Shell {
         }
     }
 
-    /// Todo lo que va unido por `|`, a la vez. Cuenta el código del último.
+    /// Everything joined by `|`, at the same time. The code of the last one counts.
     fn pipeline(&mut self, node: &Node) -> i32 {
         let mut sides = Vec::new();
         let mut rest = node;
@@ -287,7 +287,7 @@ impl Shell {
             }
             match self.side(side) {
                 Some(child) => children.push(child),
-                // Si falta uno, no se abren los demás.
+                // If one is missing, the rest are not opened.
                 None => {
                     drop(input);
                     drop(redirected);
@@ -303,7 +303,7 @@ impl Shell {
         self.set(code)
     }
 
-    /// Abre un lado de una canalización. Lo que no es un programa lo hace otro `cmd`.
+    /// Opens one side of a pipe. What is not a program is run by another `cmd`.
     fn side(&self, node: &Node) -> Option<Child> {
         let opened = |child: Result<Child, CannotOpen>| {
             child.inspect_err(|error| complain(&error.text)).ok()
@@ -329,7 +329,7 @@ impl Shell {
         opened(self.another("/s /d /c", &text, None))
     }
 
-    /// Abre otro `cmd` como este.
+    /// Opens another `cmd` like this one.
     fn another(
         &self,
         options: &str,
@@ -345,7 +345,7 @@ impl Shell {
         launch::spawn(&own, &line, folder).map_err(error)
     }
 
-    /// Pregunta y hace órdenes hasta que no haya más o una sea `exit`.
+    /// Prompts and runs commands until there are no more or one is `exit`.
     fn talk(&mut self) -> i32 {
         let echoes = !io::stdin().is_terminal();
         let mut was_blank = false;
@@ -377,13 +377,13 @@ impl Shell {
     }
 }
 
-/// Por qué no se ha podido abrir un programa, y qué se apunta en `ERRORLEVEL`.
+/// Why a program could not be opened, and what is recorded in `ERRORLEVEL`.
 struct CannotOpen {
     text: String,
     level: i32,
 }
 
-/// Dice qué está mal en una línea.
+/// Says what is wrong in a line.
 fn explain(error: &Error) {
     match error {
         Error::Unfinished => {}
@@ -394,7 +394,7 @@ fn explain(error: &Error) {
     }
 }
 
-/// Busca un programa, un archivo por lotes o un acceso directo.
+/// Searches for a program, a batch file or a shortcut.
 fn locate(name: &str) -> Result<PathBuf, CannotOpen> {
     let path = launch::find(name).ok_or_else(|| {
         let text = format!(
@@ -426,7 +426,7 @@ fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Ch
     if has_extension(path, &["lnk"]) {
         return launch::follow(path, rest, folder).map_err(error);
     }
-    // Windows pone siempre un espacio detrás del nombre, aunque ya haya otro.
+    // Windows always puts a space after the name, even if there is already another.
     let line = match rest.is_empty() {
         true => name.to_owned(),
         false => format!("{name} {rest}"),
@@ -434,7 +434,7 @@ fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Ch
     launch::spawn(path, &line, folder).map_err(error)
 }
 
-/// Un número como los de C, o nada.
+/// A number like those of C, or nothing.
 fn integer(text: &str) -> Option<i64> {
     let (sign, digits) = match text.strip_prefix('-') {
         Some(digits) => (-1, digits),
@@ -451,7 +451,7 @@ fn integer(text: &str) -> Option<i64> {
         .map(|value| sign * value)
 }
 
-/// Separa el nombre de un programa de lo que lleva detrás.
+/// Separates the name of a program from what follows it.
 fn split_name(text: &str) -> (&str, &str) {
     let mut quoted = false;
     let end = text.find(|c| {
@@ -461,8 +461,8 @@ fn split_name(text: &str) -> (&str, &str) {
     text.split_at(end.unwrap_or(text.len()))
 }
 
-/// Las comillas que rodean lo que va tras `/c` se quitan, salvo que sean las de un programa
-/// con espacios en el nombre.
+/// The quotes that surround what goes after `/c` are removed, unless they are those of a program
+/// with spaces in its name.
 fn strip_quotes(text: &str, always: bool) -> String {
     let text = text.trim_start();
     let Some(inside) = text.strip_prefix('"') else {
@@ -482,12 +482,12 @@ fn strip_quotes(text: &str, always: bool) -> String {
     }
 }
 
-/// Lo que se ha pedido al abrirlo.
+/// What was requested when opening it.
 #[derive(Default)]
 struct Options {
-    /// Lo que va tras `/c` o `/k`.
+    /// What goes after `/c` or `/k`.
     order: Option<String>,
-    /// Seguir después, con `/k`.
+    /// Continue afterwards, with `/k`.
     stays: bool,
     quiet: bool,
     strips: bool,
@@ -495,7 +495,7 @@ struct Options {
 }
 
 impl Options {
-    /// `line` es la línea de órdenes entera, sin tocar.
+    /// `line` is the whole command line, untouched.
     fn parse(line: &str) -> Self {
         let mut options = Self::default();
         let mut quoted = false;
@@ -528,7 +528,7 @@ impl Options {
 }
 
 fn command_line() -> String {
-    // SAFETY: es un texto acabado en nulo que dura lo que el proceso.
+    // SAFETY: it is a null-terminated text that lasts as long as the process.
     unsafe {
         let line = GetCommandLineW();
         let length = (0..).take_while(|&i| *line.add(i) != 0).count();
@@ -536,8 +536,7 @@ fn command_line() -> String {
     }
 }
 
-/// Las interrupciones del teclado son para el programa que está en marcha. Un archivo por
-/// lotes, además, pregunta si se deja.
+/// Keyboard interrupts are for the program that is running. A batch file also asks whether to stop.
 extern "system" fn ignore(_event: u32) -> i32 {
     INTERRUPTED.store(true, Ordering::Relaxed);
     1
@@ -546,7 +545,7 @@ extern "system" fn ignore(_event: u32) -> i32 {
 fn main() {
     let line = command_line();
     let options = Options::parse(&line);
-    // Las que pone `cmd` si nadie las ha puesto. SAFETY: solo hay un hilo.
+    // The ones `cmd` sets if nobody has set them. SAFETY: there is only one thread.
     unsafe {
         for (name, value) in [("PROMPT", "$P$G"), ("PATHEXT", ".COM;.EXE;.BAT;.CMD")] {
             if env::var_os(name).is_none() {
@@ -574,7 +573,7 @@ fn main() {
     };
     let stays = options.stays || options.order.is_none();
     if stays {
-        // SAFETY: la función está siempre disponible.
+        // SAFETY: the function is always available.
         unsafe { SetConsoleCtrlHandler(ignore, 1) };
     }
     if options.order.is_none() {

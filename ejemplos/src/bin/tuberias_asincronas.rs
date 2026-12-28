@@ -1,6 +1,6 @@
-//! Tuberías con nombre sin esperar (`OVERLAPPED`): con sucesos, con funciones que se
-//! llaman al terminar y con puertos de finalización, que es como las usan `mio` y
-//! `tokio`. Debe dar lo mismo en Windows y en mi-os.
+//! Named pipes without waiting (`OVERLAPPED`): with events, with functions that are called on
+//! completion and with completion ports, which is how `mio` and `tokio` use them. It must give the
+//! same on Windows and on mi-os.
 
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::time::Duration;
@@ -131,7 +131,7 @@ fn soon() {
     thread::sleep(Duration::from_millis(60));
 }
 
-/// Un extremo, que se cierra al soltarlo.
+/// One end, which is closed when dropped.
 struct End(Handle);
 
 impl Drop for End {
@@ -151,7 +151,7 @@ fn create(name: &str, mode: u32, instances: u32) -> End {
 
 fn open(name: &str) -> End {
     const READ_WRITE: u32 = 0xC000_0000;
-    // Con permiso solo para saber quién es, como hace `tokio`.
+    // With permission only to know who it is, as `tokio` does.
     const IDENTIFICATION: u32 = 0x11_0000;
     let name = wide(name);
     let flags = OVERLAPPED | IDENTIFICATION;
@@ -165,11 +165,11 @@ fn event() -> Handle {
     unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) }
 }
 
-/// Una operación en marcha. No se mueve mientras el sistema la tiene.
+/// An operation in progress. It does not move while the system has it.
 struct Operation {
     overlapped: Box<Overlapped>,
     buffer: Vec<u8>,
-    /// Cómo ha empezado.
+    /// How it has started.
     started: String,
 }
 
@@ -256,7 +256,7 @@ fn events() {
         Operation::connect(&server, second).started
     );
 
-    // Varias lecturas a la vez: se sirven en orden.
+    // Several reads at once: they are served in order.
     let reads = [
         Operation::read(&server, first, 3),
         Operation::read(&server, second, 10),
@@ -280,7 +280,7 @@ fn events() {
     println!("{}: {}", reads[0].result(&server, false), reads[0].text(3));
     println!("{}: {}", reads[1].result(&server, false), reads[1].text(3));
 
-    // Llena: la escritura espera, y se puede anular.
+    // Full: the write waits, and can be canceled.
     let full = Operation::write(&client, first, &[b'x'; 90]);
     println!("cabe: {}; {}", full.started, full.result(&client, false));
     let more = Operation::write(&client, second, &[b'y'; 30]);
@@ -308,7 +308,7 @@ fn events() {
         String::from_utf8_lossy(&read.buffer[start..count])
     );
 
-    // Sin nada que anular, y anular una lectura entre varias.
+    // With nothing to cancel, and canceling one read among several.
     println!(
         "nada: {} {}",
         said(unsafe { CancelIo(server.0) }),
@@ -326,7 +326,7 @@ fn events() {
     Operation::write(&client, 0, b"sigue");
     println!("{}: {}", reads[1].result(&server, true), reads[1].text(5));
 
-    // Sin suceso se espera por la propia tubería.
+    // Without an event, the wait is on the pipe itself.
     let read = Operation::read(&server, 0, 9);
     println!("sin suceso: {} {}", read.started, signaled(server.0));
     let writer = thread::spawn(move || {
@@ -337,7 +337,7 @@ fn events() {
     println!("{}: {}", read.result(&server, true), read.text(2));
     println!("{}", signaled(server.0));
     let client = writer.join().unwrap();
-    // Y sin `OVERLAPPED` se espera a que acabe.
+    // And without `OVERLAPPED` it waits until it finishes.
     let writer = thread::spawn(move || {
         soon();
         Operation::write(&client, 0, b"sin nada");
@@ -356,7 +356,7 @@ fn events() {
     println!("sin OVERLAPPED: {}, {count}", said(result));
     let client = writer.join().unwrap();
 
-    // Cierres con operaciones en marcha.
+    // Closes with operations in progress.
     let read = Operation::read(&server, first, 9);
     drop(client);
     println!("se va: {}", read.result(&server, true));
@@ -404,7 +404,7 @@ fn events() {
     });
     println!("{:#x}", connect.overlapped.internal);
 
-    // Una transacción es una sola operación.
+    // A transaction is a single operation.
     let server = create(NAME, MESSAGES, 1);
     let client = open(NAME);
     let mode = 2;
@@ -493,7 +493,7 @@ fn routines() {
     }
 }
 
-/// Un aviso del puerto, y si es el de esa operación.
+/// A notification from the port, and whether it is the one for that operation.
 fn next(port: Handle, expected: &Operation) -> String {
     let (mut count, mut key, mut overlapped) = (0, 0, ptr::null_mut());
     let result =
@@ -535,7 +535,7 @@ fn ports() {
         println!("escribir: {}", write.started);
         println!("lo leído: {}", next(port, &read));
         println!("lo escrito: {}", next(port, &write));
-        // Las que terminan al momento.
+        // Those that finish at once.
         let write = Operation::write(&client, 0, b"dos y tres");
         println!("escribir: {}, {}", write.started, next(port, &write));
         let read = Operation::read(&server, 0, 4);
@@ -553,7 +553,7 @@ fn ports() {
         let read = Operation::read(&server, 0, 9);
         println!("{}, {}", read.started, next(port, &read));
 
-        // Anular y cerrar también avisan.
+        // Canceling and closing also notify.
         let read = Operation::read(&client, 0, 9);
         unsafe { CancelIoEx(client.0, &*read.overlapped) };
         println!("anulada: {}", next(port, &read));
@@ -566,14 +566,14 @@ fn ports() {
     }
 }
 
-/// Lo que se sabe de una instancia del servidor.
+/// What is known about a server instance.
 enum Step {
     Connecting,
     Reading,
     Writing,
 }
 
-/// Un solo hilo atiende a todos los clientes con un puerto.
+/// A single thread serves all the clients with one port.
 fn echo() {
     const NAME: &str = r"\\.\pipe\mi-os-eco";
     const INSTANCES: usize = 4;
@@ -590,7 +590,7 @@ fn echo() {
     let client = |index: usize| {
         let name = wide(NAME);
         while unsafe { WaitNamedPipeW(name.as_ptr(), INFINITE) } == 0 {}
-        // Otro hilo puede haberse adelantado.
+        // Another thread may have got there first.
         let file = loop {
             let mut options = std::fs::File::options();
             match options.read(true).write(true).open(NAME) {
@@ -634,7 +634,7 @@ fn echo() {
             }
         };
         if operation.started == "error 109" {
-            // Se ha ido antes de pedir la lectura: no habrá aviso.
+            // It left before the read was requested: there will be no notification.
             finished += 1;
             unsafe { DisconnectNamedPipe(pipe.0) };
             (*operation, *step) = (Operation::connect(pipe, 0), Step::Connecting);

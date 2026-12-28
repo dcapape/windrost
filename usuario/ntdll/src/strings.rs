@@ -1,5 +1,5 @@
-//! Los textos de NT: con su tamaño delante y sin nulo al final, en UTF-16 o en la
-//! codificación de las funciones acabadas en `A`, que en mi-os es UTF-8.
+//! NT texts: with their size in front and no null at the end, in UTF-16 or in the encoding of the
+//! functions ending in `A`, which in mi-os is UTF-8.
 
 use crate::path::{from_pointer, units};
 use crate::{heap, path};
@@ -19,7 +19,7 @@ pub struct AnsiString {
     pub buffer: *mut u8,
 }
 
-/// Como compara Windows: cada unidad por su cuenta, y sin cambiar de tamaño.
+/// As Windows compares: each unit on its own, and without changing size.
 fn upper(unit: u16) -> u16 {
     let mut upper = match char::from_u32(unit as u32) {
         Some(c) => c.to_uppercase(),
@@ -75,7 +75,7 @@ pub unsafe extern "system" fn RtlEqualUnicodeString(
     unsafe { compare(text(a), text(b), ignore_case).is_eq() as u8 }
 }
 
-/// Si el segundo empieza por el primero.
+/// Whether the second starts with the first.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlPrefixUnicodeString(
     prefix: *const UnicodeString,
@@ -87,13 +87,13 @@ pub unsafe extern "system" fn RtlPrefixUnicodeString(
     start.is_some_and(|start| compare(prefix, start, ignore_case).is_eq()) as u8
 }
 
-/// Copia lo que quepa, con un nulo detrás si queda sitio.
+/// Copies what fits, followed by a null if there is room.
 unsafe fn put(target: *mut UnicodeString, at: usize, source: &[u16]) {
     unsafe {
         let target = &mut *target;
         let room = target.maximum_length as usize / 2;
         let count = source.len().min(room.saturating_sub(at));
-        // Puede ser un trozo del mismo texto.
+        // It can be a piece of the same text.
         target.buffer.add(at).copy_from(source.as_ptr(), count);
         if at + count < room {
             *target.buffer.add(at + count) = 0;
@@ -137,11 +137,11 @@ pub unsafe extern "system" fn RtlAppendUnicodeToString(
     unsafe { append(target, from_pointer(source)) }
 }
 
-/// Un texto en un bloque nuevo, que se suelta con `RtlFreeUnicodeString`.
+/// A text in a new block, which is freed with `RtlFreeUnicodeString`.
 fn allocate(text: &[u16]) -> Option<UnicodeString> {
     let size = (text.len() + 1) * 2;
     let maximum_length = u16::try_from(size).ok()?;
-    // SAFETY: el bloque es de ese tamaño.
+    // SAFETY: the block is of that size.
     unsafe {
         let block = heap::RtlAllocateHeap(0, 0, size).cast::<u16>();
         if block.is_null() {
@@ -157,7 +157,7 @@ fn allocate(text: &[u16]) -> Option<UnicodeString> {
     }
 }
 
-/// Deja el texto en `target`, o en un bloque nuevo si se pide.
+/// Leaves the text in `target`, or in a new block if requested.
 unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
     const OVERFLOW: Status = Status(0x8000_0005);
     unsafe {
@@ -178,7 +178,7 @@ unsafe fn give(target: *mut UnicodeString, text: &[u16], is_new: u8) -> Status {
     Status::SUCCESS
 }
 
-/// Lo mismo, de un texto que ya está escrito.
+/// The same, from a text that is already written.
 pub unsafe fn copy(target: *mut UnicodeString, source: &UnicodeString, is_new: u8) -> Status {
     unsafe { give(target, units(source), is_new) }
 }
@@ -219,8 +219,8 @@ pub extern "system" fn RtlDowncaseUnicodeChar(unit: u16) -> u16 {
     lower(unit)
 }
 
-/// Lo que se pide con `flags`: que acabe en nulo (1) y, además, que un texto vacío tenga
-/// también su bloque (2).
+/// What is requested with `flags`: that it ends in a null (1) and, in addition, that an empty text
+/// also has its block (2).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlDuplicateUnicodeString(
     flags: u32,
@@ -314,7 +314,7 @@ pub unsafe extern "system" fn RtlAnsiStringToUnicodeString(
     unsafe { give(target, &text, is_new) }
 }
 
-/// Lo que ocupará, con el nulo.
+/// What it will take, with the null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUnicodeStringToAnsiSize(source: *const UnicodeString) -> u32 {
     String::from_utf16_lossy(unsafe { text(source) }).len() as u32 + 1
@@ -349,7 +349,7 @@ pub unsafe extern "system" fn RtlUnicodeStringToAnsiString(
     Status::SUCCESS
 }
 
-/// Los tamaños son en bytes, y el resultado no lleva nulo.
+/// The sizes are in bytes, and the result has no null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUTF8ToUnicodeN(
     target: *mut u16,
@@ -416,7 +416,7 @@ pub unsafe extern "system" fn RtlUnicodeToUTF8N(
     }
 }
 
-/// En la base que se diga: 2, 8, 10 o 16. El cero es la 10.
+/// In the given base: 2, 8, 10 or 16. Zero is base 10.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlIntegerToUnicodeString(
     value: u32,
@@ -434,7 +434,7 @@ pub unsafe extern "system" fn RtlIntegerToUnicodeString(
     unsafe { give(target, &text, 0) }
 }
 
-/// Compara un nombre con un patrón con `*` y `?`. El patrón ya va en mayúsculas.
+/// Compares a name with a pattern with `*` and `?`. The pattern is already in uppercase.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlIsNameInExpression(
     pattern: *const UnicodeString,
@@ -444,7 +444,7 @@ pub unsafe extern "system" fn RtlIsNameInExpression(
 ) -> u8 {
     let (pattern, name) = unsafe { (text(pattern), text(name)) };
     let fold = |unit: u16| if ignore_case != 0 { upper(unit) } else { unit };
-    // El último asterisco visto y hasta dónde se le ha dado: si falla, se le da uno más.
+    // The last asterisk seen and how far it has been extended: on failure, it is given one more.
     let (mut p, mut n, mut star) = (0, 0, None);
     while n < name.len() {
         match pattern.get(p) {
@@ -469,7 +469,7 @@ pub unsafe extern "system" fn RtlIsNameInExpression(
     pattern[p..].iter().all(|&unit| unit == b'*' as u16) as u8
 }
 
-/// Lee un número. Con `base` a cero, la dicen los dos primeros signos: `0x`, `0o` o `0b`.
+/// Reads a number. With `base` at zero, the first two characters give it: `0x`, `0o` or `0b`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlUnicodeStringToInteger(
     text: *const UnicodeString,

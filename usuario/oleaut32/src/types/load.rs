@@ -1,5 +1,5 @@
-//! Encontrar una biblioteca de tipos: en un archivo `.tlb`, entre los recursos de un programa
-//! o de una DLL, o por lo que hay apuntado en el registro, en `HKEY_CLASSES_ROOT\TypeLib`.
+//! Finding a type library: in a `.tlb` file, among the resources of a program or a DLL, or from
+//! what is recorded in the registry, in `HKEY_CLASSES_ROOT\TypeLib`.
 
 use super::library::{is_own, loaded, model, open};
 use super::model::*;
@@ -36,7 +36,7 @@ unsafe extern "system" {
     fn CloseHandle(handle: u64) -> i32;
 }
 
-// El registro solo hace falta para las que están apuntadas en él.
+// The registry is only needed for the ones recorded in it.
 crate::lazy::lazy! { c"advapi32.dll":
     fn RegOpenKeyExW(
         key: u64, path: *const u16, options: u32, access: u32, target: *mut u64
@@ -74,10 +74,10 @@ fn text(units: &[u16]) -> Text {
         .collect()
 }
 
-/// Un archivo de la carpeta del sistema.
+/// A file in the system folder.
 pub fn system_file(name: &str) -> Text {
     let mut folder = [0; PATH_SIZE];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     unsafe { GetSystemDirectoryW(folder.as_mut_ptr(), PATH_SIZE as u32) };
     let mut path = text(&folder);
     path.push(b'\\' as u16);
@@ -85,11 +85,11 @@ pub fn system_file(name: &str) -> Text {
     path
 }
 
-/// Dónde está un archivo, buscado como lo haría una DLL si no trae carpeta.
+/// Where a file is, searched for as a DLL would be if it comes without a folder.
 fn find(name: &[u16]) -> Option<Text> {
     let name: Vec<u16> = name.iter().copied().chain([0]).collect();
     let mut found = [0; PATH_SIZE];
-    // SAFETY: el nombre acaba en nulo y el sitio mide lo que se dice.
+    // SAFETY: the name ends in a null and the buffer has the size given.
     let size = unsafe {
         SearchPathW(
             null(),
@@ -103,15 +103,15 @@ fn find(name: &[u16]) -> Option<Text> {
     (size != 0 && (size as usize) < PATH_SIZE).then(|| text(&found))
 }
 
-/// Lo que hay en un archivo, si se puede leer.
+/// The contents of a file, if it can be read.
 pub fn file_bytes(path: &[u16]) -> Option<Vec<u8>> {
     const READ: u32 = 0x8000_0000;
     const SHARE_ALL: u32 = 7;
     const OPEN_EXISTING: u32 = 3;
-    /// Más que esto no es una biblioteca de tipos.
+    /// Anything larger than this is not a type library.
     const MOST: u64 = 256 << 20;
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let file = CreateFileW(path.as_ptr(), READ, SHARE_ALL, null(), OPEN_EXISTING, 0, 0);
         if file == u64::MAX {
@@ -126,10 +126,10 @@ pub fn file_bytes(path: &[u16]) -> Option<Vec<u8>> {
     }
 }
 
-// --- Los recursos de un ejecutable ---
+// --- The resources of an executable ---
 
-/// La biblioteca que hay entre los recursos de un programa: la que tiene ese número o, si no
-/// se dice, la primera.
+/// The library among the resources of a program: the one with that number or, if none is given, the
+/// first.
 fn resource(data: &[u8], number: Option<u32>) -> Option<&[u8]> {
     const IS_TEXT: u32 = 1 << 31;
     let word = |at: usize| {
@@ -140,7 +140,7 @@ fn resource(data: &[u8], number: Option<u32>) -> Option<&[u8]> {
     let header = word(0x3C)? as usize;
     let (sections, optional) = (half(header + 6)?, half(header + 20)?);
     let start = header + 24;
-    // Los directorios empiezan antes en los programas de 32 bits.
+    // The directories start earlier in 32-bit programs.
     const PROGRAM_64: usize = 0x20B;
     let directories = start + if half(start)? == PROGRAM_64 { 112 } else { 96 };
     let to_file = |address: usize| {
@@ -152,7 +152,7 @@ fn resource(data: &[u8], number: Option<u32>) -> Option<&[u8]> {
         })
     };
     let root = to_file(word(directories + 2 * 8)? as usize)?;
-    // Cada nivel es una lista de nombre y lugar: qué es, cuál y en qué idioma.
+    // Each level is a list of name and place: what it is, which one and in what language.
     let entries = |table: usize| {
         let count = Some(half(table + 12)? + half(table + 14)?)?;
         Some((0..count).map(move |at| table + 16 + at * 8))
@@ -175,20 +175,20 @@ fn resource(data: &[u8], number: Option<u32>) -> Option<&[u8]> {
     data.get(begin..begin.checked_add(word(data_entry + 4)? as usize)?)
 }
 
-/// Separa el número de recurso que puede llevar detrás una ruta: `programa.exe\2`.
+/// Splits off the resource number a path may have at the end: `programa.exe\2`.
 fn split(path: &[u16]) -> Option<(&[u16], u32)> {
     let at = path.iter().rposition(|&unit| unit == b'\\' as u16)?;
     let number = String::from_utf16(&path[at + 1..]).ok()?.parse().ok()?;
     Some((&path[..at], number))
 }
 
-/// Abre una biblioteca por su archivo.
+/// Opens a library by its file.
 pub fn from_file(name: &[u16]) -> Result<u64> {
     let (path, number) = match (find(name), split(name)) {
         (Some(path), _) => (path, None),
         (None, Some((path, number))) => (find(path).ok_or(CANNOT_LOAD)?, Some(number)),
         (None, None) => {
-            // La de OLE va dentro.
+            // The OLE one is built in.
             let last = name.rsplit(|&unit| unit == b'\\' as u16).next();
             let own: Text = basic::FILE.encode_utf16().collect();
             return match last.is_some_and(|last| is_same(last, &own)) {
@@ -213,7 +213,7 @@ pub fn from_file(name: &[u16]) -> Result<u64> {
     Ok(open(library, path))
 }
 
-/// La que usa otra, que está en `path`.
+/// The one used by another, which is at `path`.
 pub fn linked(wanted: &Source, path: &[u16]) -> Result<u64> {
     if wanted.id == basic::ID && wanted.version.0 == basic::VERSION.0 {
         return Ok(basic::get());
@@ -227,19 +227,19 @@ pub fn linked(wanted: &Source, path: &[u16]) -> Result<u64> {
     from_file(&beside).or_else(|_| from_file(&wanted.file))
 }
 
-// --- El registro ---
+// --- The registry ---
 
 const CLASSES: u64 = 0xFFFF_FFFF_8000_0000;
 const USER: u64 = 0xFFFF_FFFF_8000_0001;
-/// De dónde se borra o se crea cuando es solo para este usuario.
+/// Where it is deleted from or created when it is only for this user.
 const USER_CLASSES: &str = r"Software\Classes\";
 
-/// Una clave abierta, que se cierra sola.
+/// An open key, which closes itself.
 struct Key(u64);
 
 impl Drop for Key {
     fn drop(&mut self) {
-        // SAFETY: la abrió esta estructura.
+        // SAFETY: this structure opened it.
         unsafe { RegCloseKey(self.0) };
     }
 }
@@ -248,7 +248,7 @@ impl Key {
     fn open(root: u64, path: &str) -> Option<Self> {
         const READ: u32 = 0x2_0019;
         let mut key = 0;
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let error = unsafe { RegOpenKeyExW(root, wide(path).as_ptr(), 0, READ, &mut key) };
         (error == 0).then_some(Self(key))
     }
@@ -260,7 +260,7 @@ impl Key {
             let mut name = [0; SIZE];
             let mut size = SIZE as u32;
             let (at, index) = (name.as_mut_ptr(), found.len() as u32);
-            // SAFETY: el sitio mide lo que se dice.
+            // SAFETY: the space is as large as stated.
             if unsafe { RegEnumKeyExW(self.0, index, at, &mut size, 0, 0, 0, 0) } != 0 {
                 return found;
             }
@@ -269,14 +269,14 @@ impl Key {
     }
 }
 
-/// El texto principal de una clave.
+/// The main text of a key.
 fn value(root: u64, path: &str) -> Option<Text> {
-    /// `REG_SZ` y `REG_EXPAND_SZ`, ya sin variables.
+    /// `REG_SZ` and `REG_EXPAND_SZ`, with variables already expanded.
     const ANY_TEXT: u32 = 6;
     let mut found = [0; PATH_SIZE];
     let mut size = size_of_val(&found) as u32;
     let path = wide(path);
-    // SAFETY: el sitio mide lo que se dice.
+    // SAFETY: the space is as large as stated.
     let error = unsafe {
         RegGetValueW(
             root,
@@ -291,12 +291,12 @@ fn value(root: u64, path: &str) -> Option<Text> {
     (error == 0).then(|| text(&found))
 }
 
-/// Crea la clave, si no está, y le pone un texto.
+/// Creates the key, if it is not there, and sets a text in it.
 fn set(root: u64, path: &str, name: Option<&str>, new: &[u16]) -> Result<()> {
     const WRITE: u32 = 0x2_0006;
     const TEXT: u32 = 1;
     let mut key = 0;
-    // SAFETY: los punteros son válidos durante cada llamada, y el texto mide lo que se dice.
+    // SAFETY: the pointers are valid during each call, and the text has the size given.
     let error = unsafe {
         RegCreateKeyExW(
             root,
@@ -324,7 +324,7 @@ fn set(root: u64, path: &str, name: Option<&str>, new: &[u16]) -> Result<()> {
     }
 }
 
-/// Un identificador como se escribe en el registro.
+/// An identifier as it is written in the registry.
 fn id_text(id: &Id) -> String {
     let number = |at: usize, count: usize| -> String {
         id[at..at + count]
@@ -339,7 +339,7 @@ fn id_text(id: &Id) -> String {
     format!("{{{first:08X}-{second:04X}-{third:04X}-{fourth}-{last}}}")
 }
 
-/// La clave de una versión, que va en hexadecimal.
+/// The key of a version, which is in hexadecimal.
 fn version_text((major, minor): (u16, u16)) -> String {
     format!("{major:x}.{minor:x}")
 }
@@ -350,8 +350,8 @@ fn parse_version(text: &str) -> Option<(u16, u16)> {
     Some((read(major)?, read(minor)?))
 }
 
-/// Dónde está la que hay apuntada con ese identificador: la versión pedida o la más nueva que
-/// valga por ella, y el idioma, el mismo sin la región o ninguno.
+/// Where the one recorded with that identifier is: the requested version or the newest one that can
+/// stand in for it, and the language, the same one without the region or none.
 fn registered_path(id: &Id, version: (u16, u16), language: u32) -> Result<Text> {
     /// Vale cualquiera.
     const NEWEST: u16 = 0xFFFF;
@@ -364,7 +364,7 @@ fn registered_path(id: &Id, version: (u16, u16), language: u32) -> Result<Text> 
     let mut versions: Vec<_> = versions
         .filter_map(|name| Some((parse_version(&name).filter(fits)?, name)))
         .collect();
-    // La misma antes que otra; si no, la mayor.
+    // The same one before any other; otherwise, the highest.
     versions.sort_by_key(|(found, _)| (*found == version, *found));
     for (_, name) in versions.into_iter().rev() {
         const LANGUAGE_ONLY: u32 = 0x3FF;
@@ -384,12 +384,12 @@ fn from_registry(id: &Id, version: (u16, u16), language: u32) -> Result<u64> {
     from_file(&registered_path(id, version, language)?)
 }
 
-/// `IID_IDispatch` y el que se encarga de las interfaces descritas en una biblioteca.
+/// `IID_IDispatch` and the one in charge of the interfaces described in a library.
 const BY_NAME_PROXY: &str = "{00020420-0000-0000-C000-000000000046}";
 const TYPES_PROXY: &str = "{00020424-0000-0000-C000-000000000046}";
 
-/// Las interfaces que se apuntan: las que se usan por nombre o solo llevan tipos de los que
-/// COM sabe pasar.
+/// The interfaces that are recorded: those used by name or that only carry types COM knows how to
+/// pass.
 fn interfaces(library: &Library) -> impl Iterator<Item = (&Type, &'static str)> {
     library.types.iter().filter_map(|one| {
         let has_types = one.flags & (flag::OLE | flag::DUAL) != 0;
@@ -425,7 +425,7 @@ fn register(
     set(root, &format!(r"{key}\{language:x}\{system}"), None, path)?;
     let flags = format!("{}", library.flags);
     set(root, &format!(r"{key}\FLAGS"), None, &ascii(&flags))?;
-    // Si no se dice otra, la ayuda está en su carpeta.
+    // Unless another is given, the help is in its folder.
     let folder = path.iter().rposition(|&unit| unit == b'\\' as u16);
     let folder = &path[..folder.unwrap_or(0)];
     set(
@@ -451,7 +451,7 @@ fn register(
 }
 
 fn remove(root: u64, path: &str) -> bool {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { RegDeleteTreeW(root, wide(path).as_ptr()) == 0 }
 }
 
@@ -474,12 +474,12 @@ fn unregister(
     let file = format!(r"{language}\{system}");
     let path = value(root, &file).ok_or(NOT_REGISTERED)?;
     if let Ok(library) = from_file(&path) {
-        // SAFETY: se acaba de abrir, y se suelta aquí.
+        // SAFETY: it has just been opened, and is released here.
         let content = unsafe { model(library) };
         for (one, _) in interfaces(&content) {
             let key = format!(r"{base}Interface\{}", id_text(&one.id));
             let owner = value(root, &format!(r"{key}\TypeLib"));
-            // Puede ser ya de otra biblioteca.
+            // It may already belong to another library.
             if owner.is_some_and(|owner| is_same(&owner, &text(&wide(&id_text(id))))) {
                 remove(root, &key);
             }
@@ -489,7 +489,7 @@ fn unregister(
     if !remove(root, &file) {
         return Err(REGISTRY_ACCESS);
     }
-    // Y lo que quede sin nada útil dentro.
+    // And whatever is left with nothing useful inside.
     let is_empty = |path: &str, extra: &[&str]| {
         let key = Key::open(root, path);
         key.is_some_and(|key| key.children().iter().all(|name| extra.contains(&&name[..])))
@@ -506,7 +506,7 @@ fn unregister(
     Ok(())
 }
 
-// --- Lo que ven los programas ---
+// --- What programs see ---
 
 unsafe fn give_library(target: *mut u64, found: Result<u64>) -> i32 {
     if target.is_null() {
@@ -532,8 +532,8 @@ pub unsafe extern "system" fn LoadTypeLibEx(name: *const u16, how: u32, target: 
         if let Ok(library) = found {
             let path = &loaded(library).path;
             let has_folder = name.contains(&(b'\\' as u16)) || name.contains(&(b'/' as u16));
-            // Sin decir nada, se apunta la que se pide solo por su nombre. La de OLE ya lo
-            // está siempre.
+            // If nothing is said, the one requested by name only is recorded. The OLE one always is
+            // already.
             let is_basic = model(library).id == basic::ID;
             if how == REGISTER || how == DEFAULT && !has_folder && !is_basic {
                 let done = register(CLASSES, "", &model(library), path, None);

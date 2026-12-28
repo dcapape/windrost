@@ -1,6 +1,6 @@
-//! `propsys.dll`: los valores de las propiedades (`PROPVARIANT`), que son como los de
-//! `VARIANT` y además listas, textos corrientes, fechas y clases. El almacén de propiedades
-//! es el de la memoria: los archivos de mi-os no las tienen, y no hay ninguna descrita.
+//! `propsys.dll`: property values (`PROPVARIANT`), which are like those of `VARIANT` plus lists,
+//! ordinary texts, dates and classes. The property store is the in-memory one: mi-os files do not
+//! have them, and none is described.
 
 use crate::array::{
     Array, SafeArrayAccessData, SafeArrayCreateVector, SafeArrayDestroy, SafeArrayUnaccessData,
@@ -20,7 +20,7 @@ use comun::zone::SystemTime;
 use core::cmp::Ordering;
 use core::ptr;
 
-/// Un valor entero: el tipo en los dos primeros bytes y el contenido desde el octavo.
+/// A whole value: the type in the first two bytes and the content from the eighth.
 pub type Whole = [u64; 3];
 pub type Result<T> = core::result::Result<T, i32>;
 
@@ -65,9 +65,9 @@ pub fn status(result: Result<()>) -> i32 {
     result.err().unwrap_or(S_OK)
 }
 
-/// Un bloque nuevo que el programa suelta con `CoTaskMemFree`.
+/// A new block the program frees with `CoTaskMemFree`.
 pub fn block(data: &[u8]) -> Result<*mut u8> {
-    // SAFETY: el bloque es del tamaño que se copia.
+    // SAFETY: the block has the size that is copied.
     unsafe {
         let block = CoTaskMemAlloc(data.len().max(1));
         if block.is_null() {
@@ -102,9 +102,9 @@ pub fn element_size(kind: u16) -> Option<usize> {
     })
 }
 
-/// Los elementos de una lista. Un valor suelto es una lista de uno, y nada, de ninguno.
+/// The elements of a list. A single value is a list of one, and nothing, of none.
 pub unsafe fn count(value: *const u8) -> usize {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match kind_of(value) {
             kind::EMPTY | kind::NULL => 0,
@@ -119,7 +119,7 @@ pub unsafe fn count(value: *const u8) -> usize {
 }
 
 unsafe fn array(value: *const u8) -> *const Array {
-    // SAFETY: lo garantiza quien llama. Puede ir por referencia.
+    // SAFETY: the caller guarantees it. It can go by reference.
     unsafe {
         let inside = value.add(8).cast::<*const Array>();
         match kind_of(value) & kind::BY_REFERENCE {
@@ -129,9 +129,9 @@ unsafe fn array(value: *const u8) -> *const Array {
     }
 }
 
-/// Un elemento como valor suelto. No es una copia: lo que señale sigue siendo de la lista.
+/// An element as a single value. It is not a copy: what it points to still belongs to the list.
 pub unsafe fn element(value: *const u8, index: usize) -> Result<Whole> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if index >= count(value) {
             return Err(E_INVALIDARG);
@@ -151,7 +151,7 @@ pub unsafe fn element(value: *const u8, index: usize) -> Result<Whole> {
         let start = start.add(index * size);
         Ok(match kind {
             kind::VARIANT => start.cast::<Whole>().read_unaligned(),
-            // El identificador no cabe: se da dónde está.
+            // The identifier does not fit: where it is is given.
             CLASS => whole(kind, start as u64, 0),
             _ => {
                 let mut content = [0; 8];
@@ -174,7 +174,7 @@ pub fn class_text(id: &[u8; 16]) -> Vec<u16> {
 
 /// `2026/12/27:18:30:00.000`.
 fn time_text(time: u64) -> Vec<u16> {
-    // SAFETY: es un tipo de números, y el puntero vale durante la llamada.
+    // SAFETY: it is a type made of numbers, and the pointer is valid during the call.
     let now = unsafe {
         let mut now: SystemTime = core::mem::zeroed();
         FileTimeToSystemTime(&time, &mut now);
@@ -193,13 +193,13 @@ fn time_text(time: u64) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// Cienmilésimas de milisegundo de un día, y el día cero de las fechas de COM.
+/// Ten-thousandths of a millisecond in a day, and day zero of COM dates.
 const DAY: f64 = 864e9;
 const DATES_START: f64 = 109_205.0;
 
-/// El texto de un valor que ya lo es, o que solo se puede entender escrito.
+/// The text of a value that already is one, or that can only be understood in written form.
 pub unsafe fn own_text(one: &Whole) -> Option<Vec<u16>> {
-    // SAFETY: es un valor suelto de `element`.
+    // SAFETY: it is a single value of `element`.
     unsafe {
         let content = one[1];
         Some(match one[0] as u16 {
@@ -222,10 +222,10 @@ pub unsafe fn own_text(one: &Whole) -> Option<Vec<u16>> {
     }
 }
 
-/// Todo el valor escrito. Los elementos de una lista van separados por puntos y comas.
+/// The whole value in written form. The elements of a list are separated by semicolons.
 pub unsafe fn whole_text(value: *const u8, flags: u16) -> Result<Vec<u16>> {
     let mut all = Vec::new();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         for index in 0..count(value) {
             if index > 0 {
@@ -246,11 +246,11 @@ pub unsafe fn whole_text(value: *const u8, flags: u16) -> Result<Vec<u16>> {
     Ok(all)
 }
 
-// --- Cambiarlos de tipo ---
+// --- Changing their type ---
 
-/// Un valor suelto de otro tipo, del que es dueño quien lo pide.
+/// A single value of another type, owned by whoever asks for it.
 pub unsafe fn change(value: *const u8, wanted: u16, flags: u16) -> Result<Whole> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let own = kind_of(value);
         if own == wanted {
@@ -278,7 +278,7 @@ pub unsafe fn change(value: *const u8, wanted: u16, flags: u16) -> Result<Whole>
             }
             _ => {}
         }
-        // Una lista de uno vale por él.
+        // A list of one counts as its element.
         let one = match count(value) {
             0 | 1 if own & (VECTOR | kind::ARRAY) == 0 => value.cast::<Whole>().read_unaligned(),
             1 => element(value, 0)?,
@@ -308,16 +308,16 @@ pub unsafe fn change(value: *const u8, wanted: u16, flags: u16) -> Result<Whole>
     }
 }
 
-/// Lo mismo con cada elemento.
+/// The same with each element.
 unsafe fn change_list(value: *const u8, wanted: u16, flags: u16) -> Result<Whole> {
     let size = element_size(wanted).ok_or(TYPE_MISMATCH)?;
-    // Estos dos van enteros en la lista, y no caben en el valor.
+    // These two go whole in the list, and do not fit in the value.
     if matches!(wanted, CLASS | kind::VARIANT) {
         return Err(TYPE_MISMATCH);
     }
     let mut data = Vec::new();
     let mut result = Ok(());
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut done = Vec::new();
         for index in 0..count(value) {
@@ -348,7 +348,7 @@ fn file_time(one: &Whole) -> Result<u64> {
     let days = match one[0] as u16 {
         TIME | kind::UI8 | kind::I8 => return Ok(one[1]),
         kind::DATE => f64::from_bits(one[1]),
-        // SAFETY: es un valor suelto de `element`.
+        // SAFETY: it is a single value of `element`.
         _ => match unsafe { own_text(one) } {
             Some(text) => Value::Text(&text).date()?,
             None => return Err(TYPE_MISMATCH),
@@ -358,12 +358,12 @@ fn file_time(one: &Whole) -> Result<u64> {
     (units >= 0.0).then_some(units as u64).ok_or(TYPE_MISMATCH)
 }
 
-/// Pone uno nuevo donde se pide. Lo que hubiera no se suelta: es sitio sin usar.
+/// Puts a new one where requested. Whatever was there is not released: it is unused space.
 pub unsafe fn put(target: *mut u8, new: Result<Whole>) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.cast::<Whole>().write(new.unwrap_or_default()) };
     status(new.map(drop))
 }
@@ -375,14 +375,14 @@ pub unsafe extern "system" fn PropVariantChangeType(
     flags: u32,
     wanted: u16,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, change(source, wanted, flags as u16)) }
 }
 
-/// Como lo guardaría una propiedad que no está descrita: los textos, siempre del mismo tipo.
+/// As a property that is not described would store it: texts, always of the same type.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSCoerceToCanonicalValue(_key: *const Key, value: *mut u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let wanted = match kind_of(value) {
             kind::BSTR | TEXT => WIDE_TEXT,
@@ -399,10 +399,10 @@ pub unsafe extern "system" fn PSCoerceToCanonicalValue(_key: *const Key, value: 
     }
 }
 
-/// Las listas pasan a ser `SAFEARRAY`, y los textos, de los de COM.
+/// Lists become `SAFEARRAY`, and texts, COM ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToVariant(source: *const u8, target: *mut u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         VariantInit(target);
         let own = kind_of(source);
@@ -449,16 +449,16 @@ pub unsafe extern "system" fn PropVariantToVariant(source: *const u8, target: *m
     }
 }
 
-// --- Sacar algo de ellos ---
+// --- Getting something out of them ---
 
-/// Un número escrito o con decimales, redondeado.
+/// A number in written form or with decimals, rounded.
 pub unsafe fn integer(value: *const u8) -> Result<i64> {
-    // SAFETY: lo garantiza quien llama. Los de este tipo no hay que soltarlos.
+    // SAFETY: the caller guarantees it. Those of this type do not have to be released.
     unsafe { change(value, kind::I8, 0).map(|new| new[1] as i64) }
 }
 
 pub unsafe fn boolean(value: *const u8) -> Result<bool> {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         match kind_of(value) {
             kind::EMPTY => Ok(false),
@@ -469,13 +469,13 @@ pub unsafe fn boolean(value: *const u8) -> Result<bool> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantGetElementCount(value: *const u8) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { count(value) as u32 }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VariantGetElementCount(value: *const u8) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { count(value) as u32 }
 }
 
@@ -484,7 +484,7 @@ pub unsafe extern "system" fn PropVariantToStringAlloc(
     value: *const u8,
     target: *mut *mut u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let text = whole_text(value, 0).and_then(|text| wide_block(&text));
         *target = text.unwrap_or(ptr::null_mut());
@@ -492,7 +492,7 @@ pub unsafe extern "system" fn PropVariantToStringAlloc(
     }
 }
 
-/// Si no cabe entero, da lo que cabe y lo dice.
+/// If it does not fit whole, gives what fits and says so.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToString(
     value: *const u8,
@@ -502,7 +502,7 @@ pub unsafe extern "system" fn PropVariantToString(
     if target.is_null() || size == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let text = match whole_text(value, 0) {
@@ -522,17 +522,17 @@ pub unsafe extern "system" fn VariantToString(
     target: *mut u16,
     size: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { PropVariantToString(value, target, size) }
 }
 
-/// El texto que hay dentro, sin copiarlo.
+/// The text inside, without copying it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToStringWithDefault(
     value: *const u8,
     default: *const u16,
 ) -> *const u16 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let content: *const u16 = value.add(8).cast::<*const u16>().read();
         match kind_of(value) {
@@ -550,7 +550,7 @@ pub unsafe extern "system" fn PropVariantGetStringElem(
     index: u32,
     target: *mut *mut u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let one = element(value, index as usize);
         let text = one.and_then(|one| match one[0] as u16 {
@@ -562,14 +562,14 @@ pub unsafe extern "system" fn PropVariantGetStringElem(
     }
 }
 
-/// Los primeros bytes de una lista de ellos. Tiene que haber al menos los que se piden.
+/// The first bytes of a list of them. There have to be at least as many as requested.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToBuffer(
     value: *const u8,
     target: *mut u8,
     size: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let start = match kind_of(value) {
             kind if kind == VECTOR | kind::UI1 => value.add(16).cast::<*const u8>().read(),
@@ -584,7 +584,7 @@ pub unsafe extern "system" fn PropVariantToBuffer(
     S_OK
 }
 
-/// En la hora de Greenwich, o en la de aquí.
+/// In Greenwich time, or in the local one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantToFileTime(
     value: *const u8,
@@ -592,7 +592,7 @@ pub unsafe extern "system" fn PropVariantToFileTime(
     target: *mut u64,
 ) -> i32 {
     const LOCAL: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let one = value.cast::<Whole>().read_unaligned();
         if !matches!(one[0] as u16, TIME | kind::DATE) {
@@ -615,13 +615,13 @@ pub unsafe extern "system" fn PropVariantToFileTime(
 
 // --- Compararlos ---
 
-/// Cómo se comparan los textos (`PVCF_*`).
+/// How texts are compared (`PVCF_*`).
 const EMPTY_LAST: u32 = 1;
 const BY_LETTER: u32 = 0x2 | 0x4;
 const BY_LETTER_ANY_CASE: u32 = 0x8 | 0x10;
 
 unsafe fn compare_one(first: &Whole, second: &Whole, flags: u32) -> Result<Ordering> {
-    // SAFETY: son valores sueltos de `element`.
+    // SAFETY: they are single values of `element`.
     unsafe {
         if let (Some(mut first), Some(mut second)) = (own_text(first), own_text(second)) {
             if flags & BY_LETTER != 0 {
@@ -635,7 +635,7 @@ unsafe fn compare_one(first: &Whole, second: &Whole, flags: u32) -> Result<Order
             second.push(0);
             return Ok(StrCmpLogicalW(first.as_ptr(), second.as_ptr()).cmp(&0));
         }
-        // El segundo, como el primero.
+        // The second, like the first.
         let mut other = change((&raw const *second).cast(), first[0] as u16, 0)?;
         let done = match own_text(first).zip(own_text(&other)) {
             Some((first, second)) => Ok(first.cmp(&second)),
@@ -647,7 +647,7 @@ unsafe fn compare_one(first: &Whole, second: &Whole, flags: u32) -> Result<Order
 }
 
 unsafe fn compare(first: *const u8, second: *const u8, flags: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (left, right) = (count(first), count(second));
         if left == 0 || right == 0 {
@@ -663,7 +663,7 @@ unsafe fn compare(first: *const u8, second: *const u8, flags: u32) -> i32 {
             match compare_one(&one, &other, flags) {
                 Ok(Ordering::Equal) => {}
                 Ok(order) => return order as i32,
-                // No se pueden comparar.
+                // They cannot be compared.
                 Err(_) => return -1,
             }
         }
@@ -671,7 +671,7 @@ unsafe fn compare(first: *const u8, second: *const u8, flags: u32) -> i32 {
     }
 }
 
-/// La unidad de medida solo cambia las fechas, que aquí se comparan enteras.
+/// The unit of measure only changes dates, which are compared whole here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PropVariantCompareEx(
     first: *const u8,
@@ -679,21 +679,21 @@ pub unsafe extern "system" fn PropVariantCompareEx(
     _unit: u32,
     flags: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { compare(first, second, flags) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VariantCompare(first: *const u8, second: *const u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { compare(first, second, 0) }
 }
 
 // --- Hacerlos ---
 
-/// Una lista de `count` elementos seguidos en la memoria.
+/// A list of `count` consecutive elements in memory.
 unsafe fn list(kind: u16, data: *const u8, count: u32, target: *mut u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let size = element_size(kind).unwrap_or(1) * count as usize;
         let data = match size {
@@ -713,7 +713,7 @@ macro_rules! lists {
             count: u32,
             target: *mut u8,
         ) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { list($kind, data.cast(), count, target) }
         }
     )* };
@@ -737,7 +737,7 @@ pub unsafe extern "system" fn InitPropVariantFromBooleanVector(
     count: u32,
     target: *mut u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let each = (0..count as usize).map(|at| -((*data.add(at) != 0) as i16));
         let flags: Vec<i16> = each.collect();
@@ -750,7 +750,7 @@ pub unsafe extern "system" fn InitPropVariantFromCLSID(
     id: *const [u8; 16],
     target: *mut u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let new = block(&*id).map(|block| whole(CLASS, block as u64, 0));
         put(target, new)
@@ -762,7 +762,7 @@ pub unsafe extern "system" fn InitPropVariantFromFileTime(
     time: *const u64,
     target: *mut u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { put(target, Ok(whole(TIME, time.read_unaligned(), 0))) }
 }
 
@@ -775,7 +775,7 @@ pub unsafe fn text_list(texts: &[&[u16]], target: *mut u8) -> i32 {
             Err(error) => result = Err(error),
         }
     }
-    // SAFETY: lo garantiza quien llama; los bloques son de aquí.
+    // SAFETY: the caller guarantees it; the blocks are from here.
     unsafe {
         let done = match result {
             Ok(()) => {
@@ -799,14 +799,14 @@ pub unsafe extern "system" fn InitPropVariantFromStringVector(
     count: u32,
     target: *mut u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let texts: Vec<_> = (0..count as usize).map(|at| text(*texts.add(at))).collect();
         text_list(&texts, target)
     }
 }
 
-/// Uno solo con puntos y comas: cada trozo es un elemento, sin los espacios de los lados.
+/// A single one with semicolons: each piece is an element, without the spaces at the sides.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitPropVariantFromStringAsVector(
     whole: *const u16,
@@ -819,7 +819,7 @@ pub unsafe extern "system" fn InitPropVariantFromStringAsVector(
         }
         text
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let parts = text(whole).split(|&unit| unit == b';' as u16).map(trim);
         let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
@@ -836,9 +836,9 @@ pub unsafe extern "system" fn InitPropVariantFromResource(
     number: u32,
     target: *mut u8,
 ) -> i32 {
-    /// `HRESULT` de que no está ese recurso.
+    /// `HRESULT` for that resource not being there.
     const NOT_FOUND: i32 = 0x8007_0716_u32 as i32;
-    // SAFETY: lo garantiza quien llama. Sin tamaño, da dónde está el texto.
+    // SAFETY: the caller guarantees it. Without a size, gives where the text is.
     unsafe {
         let mut start = ptr::null();
         let length = LoadStringW(module, number, &mut start, 0);
@@ -852,7 +852,7 @@ pub unsafe extern "system" fn InitPropVariantFromResource(
 
 // --- Propiedades ---
 
-/// `PROPERTYKEY`: de qué conjunto y cuál.
+/// `PROPERTYKEY`: from which set and which one.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct Key {
@@ -860,14 +860,14 @@ pub struct Key {
     pub number: u32,
 }
 
-/// Ninguna está descrita.
+/// None is described.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSGetPropertyDescription(
     _key: *const Key,
     _id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     ELEMENT_NOT_FOUND
 }
@@ -878,7 +878,7 @@ pub unsafe extern "system" fn PSGetPropertyDescriptionListFromString(
     _id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     ELEMENT_NOT_FOUND
 }
@@ -893,16 +893,16 @@ struct Property {
     state: u32,
 }
 
-/// Soltar un valor puede llamar al programa: nunca se hace con el cerrojo tomado.
+/// Releasing a value can call the program: it is never done with the lock taken.
 impl Drop for Property {
     fn drop(&mut self) {
-        // SAFETY: el valor es suyo.
+        // SAFETY: the value is its own.
         unsafe { PropVariantClear((&raw mut self.value).cast()) };
     }
 }
 
-/// Lo que guarda un almacén: las propiedades, por su clave, y lo que se ha puesto en su bolsa con
-/// un nombre que no es de ninguna.
+/// What a store keeps: the properties, by their key, and what has been put in its bag with a name
+/// that does not belong to any.
 #[derive(Default)]
 pub struct Contents {
     list: Lock<Vec<Property>>,
@@ -914,7 +914,7 @@ pub type Store = Object<Contents>;
 const NORMAL: u32 = 0;
 const DIRTY: u32 = 2;
 
-/// Las de `IPropertyStore` y, detrás, las de `IPropertyStoreCache`.
+/// Those of `IPropertyStore` followed by those of `IPropertyStoreCache`.
 static STORE_TABLE: Table<12> = Table([
     store_query as *const (),
     Store::add_reference as *const (),
@@ -931,7 +931,7 @@ static STORE_TABLE: Table<12> = Table([
 ]);
 
 pub unsafe extern "system" fn store_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !target.is_null() && guid(id) == BAG {
             *target = bag_of(this);
@@ -942,13 +942,13 @@ pub unsafe extern "system" fn store_query(this: u64, id: *const u8, target: *mut
 }
 
 unsafe extern "system" fn store_count(this: u64, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = Store::at(this).data.list.lock().len() as u32 };
     S_OK
 }
 
 unsafe extern "system" fn store_key(this: u64, index: u32, target: *mut Key) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match Store::at(this).data.list.lock().get(index as usize) {
             Some(property) => *target = property.key,
@@ -958,9 +958,9 @@ unsafe extern "system" fn store_key(this: u64, index: u32, target: *mut Key) -> 
     S_OK
 }
 
-/// De una que no está, un valor vacío.
+/// For one that is not there, an empty value.
 pub unsafe extern "system" fn store_get(this: u64, key: *const Key, target: *mut u8) -> i32 {
-    // SAFETY: lo garantiza quien llama. Copiar solo cuenta referencias de los objetos.
+    // SAFETY: the caller guarantees it. Copying only counts references to the objects.
     unsafe {
         VariantInit(target);
         let list = Store::at(this).data.list.lock();
@@ -972,7 +972,7 @@ pub unsafe extern "system" fn store_get(this: u64, key: *const Key, target: *mut
 }
 
 unsafe fn store_put(this: u64, key: Key, value: *const u8, state: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut copy = [0; 3];
         if !value.is_null() {
@@ -1001,17 +1001,17 @@ unsafe fn store_put(this: u64, key: Key, value: *const u8, state: u32) -> i32 {
 }
 
 pub unsafe extern "system" fn store_set(this: u64, key: *const Key, value: *const u8) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { store_put(this, *key, value, DIRTY) }
 }
 
-/// No hay archivo donde guardarlas.
+/// There is no file to save them to.
 extern "system" fn store_commit(_: u64) -> i32 {
     S_OK
 }
 
 unsafe extern "system" fn store_state(this: u64, key: *const Key, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let list = Store::at(this).data.list.lock();
         let found = list.iter().find(|one| one.key == *key);
@@ -1026,7 +1026,7 @@ unsafe extern "system" fn store_get_with_state(
     value: *mut u8,
     state: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         VariantInit(value);
         match store_state(this, key, state) {
@@ -1037,7 +1037,7 @@ unsafe extern "system" fn store_get_with_state(
 }
 
 unsafe extern "system" fn store_set_state(this: u64, key: *const Key, state: u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut list = Store::at(this).data.list.lock();
         match list.iter_mut().find(|one| one.key == *key) {
@@ -1054,7 +1054,7 @@ unsafe extern "system" fn store_set_with_state(
     value: *const u8,
     state: u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { store_put(this, *key, value, state) }
 }
 
@@ -1063,7 +1063,7 @@ pub unsafe extern "system" fn PSCreateMemoryPropertyStore(id: *const u8, target:
     if id.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let store = Store::create(&STORE_TABLE, Contents::default());
         let done = store_query(store, id, target);
@@ -1072,7 +1072,7 @@ pub unsafe extern "system" fn PSCreateMemoryPropertyStore(id: *const u8, target:
     }
 }
 
-/// Las propiedades de un archivo, que no tiene.
+/// The properties of a file, which has none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PSCreatePropertyStoreFromObject(
     _object: u64,
@@ -1080,7 +1080,7 @@ pub unsafe extern "system" fn PSCreatePropertyStoreFromObject(
     _id: *const u8,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }

@@ -1,4 +1,4 @@
-//! Los que cambian cada color por separado.
+//! The ones that change each color separately.
 
 use super::{Call, Shade, gray, multiplied, straight, unit};
 use crate::picture::{Pixel, scaled};
@@ -7,13 +7,13 @@ use core::f32::consts::PI;
 
 const STRAIGHT: u32 = 2;
 
-/// Cambia el rojo, el verde y el azul, y deja la opacidad.
+/// Changes red, green and blue, and leaves the opacity.
 fn on_light(pixel: Pixel, change: impl Fn(f32) -> f32) -> Pixel {
     let [red, green, blue, alpha] = pixel;
     [change(red), change(green), change(blue), alpha]
 }
 
-/// Lo mismo, con los colores sin multiplicar.
+/// The same, with the colors not multiplied.
 fn on_straight(pixel: Pixel, change: impl Fn(f32) -> f32) -> Pixel {
     multiplied(on_light(straight(pixel), change))
 }
@@ -40,14 +40,14 @@ pub fn opacity_metadata<'a>(_: &'a Call) -> Shade<'a> {
     Box::new(|pixel| pixel)
 }
 
-/// Sin perfiles, los dos sitios usan los mismos colores. Entre los que se conocen por su
-/// nombre solo cambia la curva.
+/// Without profiles, both places use the same colors. Between those known by their name only the
+/// curve changes.
 pub fn color_management<'a>(call: &'a Call) -> Shade<'a> {
-    /// `D2D1_COLOR_SPACE_SCRGB`, sin curva.
+    /// `D2D1_COLOR_SPACE_SCRGB`, without a curve.
     const LINEAR: u32 = 2;
     let space = |index| match call.object(index) {
         0 => None,
-        // SAFETY: lo dio el programa, y sigue vivo mientras lo tenga el efecto.
+        // SAFETY: the program gave it, and it stays alive while the effect has it.
         colors => unsafe { crate::device::space_of(colors) },
     };
     let [from, to] = [space(0), space(2)].map(|space| space == Some(LINEAR));
@@ -58,7 +58,7 @@ pub fn color_management<'a>(call: &'a Call) -> Shade<'a> {
     }
 }
 
-/// De la luz de verdad a sRGB.
+/// From real light to sRGB.
 pub fn curved(value: f32) -> f32 {
     match value <= 0.003_130_8 {
         true => value * 12.92,
@@ -73,7 +73,7 @@ pub fn flat(value: f32) -> f32 {
     }
 }
 
-/// Una matriz de cinco filas, una por cada parte que entra y la última que se suma siempre.
+/// A matrix of five rows, one for each input part and the last one, which is always added.
 fn by_matrix(matrix: &[f32; 20], pixel: Pixel) -> Pixel {
     let [red, green, blue, alpha] = pixel;
     let from = [red, green, blue, alpha, 1.0];
@@ -90,7 +90,7 @@ pub fn color_matrix<'a>(call: &'a Call) -> Shade<'a> {
     })
 }
 
-/// Tres filas de una matriz que no toca la opacidad: lo que da cada color a cada uno.
+/// Three rows of a matrix that does not touch the opacity: what each color gives to each one.
 fn mixing(rows: [[f32; 3]; 3], add: [f32; 3]) -> impl Fn(Pixel) -> Pixel {
     move |[red, green, blue, alpha]| {
         let part = |to: usize| {
@@ -106,7 +106,7 @@ pub fn saturation<'a>(call: &'a Call) -> Shade<'a> {
     Box::new(mixing(turned_to([0.213, 0.715, 0.072], share), [0.0; 3]))
 }
 
-/// Entre el gris, con cero, y el color, con uno.
+/// Between gray, with zero, and color, with one.
 fn turned_to(light: [f32; 3], share: f32) -> [[f32; 3]; 3] {
     core::array::from_fn(|to| {
         core::array::from_fn(|from| {
@@ -116,7 +116,7 @@ fn turned_to(light: [f32; 3], share: f32) -> [[f32; 3]; 3] {
     })
 }
 
-/// La cuenta de `feColorMatrix`.
+/// The `feColorMatrix` calculation.
 pub fn hue_rotation<'a>(call: &'a Call) -> Shade<'a> {
     let angle = call.float(0) * PI / 180.0;
     let (sin, cos) = (libm::sinf(angle), libm::cosf(angle));
@@ -183,7 +183,7 @@ pub fn tint<'a>(call: &'a Call) -> Shade<'a> {
     })
 }
 
-/// Quita un color. Con el borde suave, lo que está justo en el límite queda a medias.
+/// Removes a color. With a soft edge, what is right at the limit is left halfway.
 pub fn chroma_key<'a>(call: &'a Call) -> Shade<'a> {
     const NEAR: f32 = 3e-3;
     let key = call.some::<3>(0);
@@ -215,7 +215,7 @@ pub fn posterize<'a>(call: &'a Call) -> Shade<'a> {
     })
 }
 
-/// `D2D1_RGBTOHUE_OUTPUT_COLOR_SPACE`: con el valor o con la claridad.
+/// `D2D1_RGBTOHUE_OUTPUT_COLOR_SPACE`: with the value or with the lightness.
 const WITH_LIGHTNESS: u32 = 1;
 
 pub fn rgb_to_hue<'a>(call: &'a Call) -> Shade<'a> {
@@ -227,7 +227,7 @@ pub fn rgb_to_hue<'a>(call: &'a Call) -> Shade<'a> {
         let hue = if range <= 0.0 {
             1.0
         } else if red == most {
-            // Lo que no llega a cero da la vuelta.
+            // What falls below zero wraps around.
             (green - blue) / range + if green < blue { 6.0 } else { 0.0 }
         } else if green == most {
             (blue - red) / range + 2.0
@@ -238,7 +238,7 @@ pub fn rgb_to_hue<'a>(call: &'a Call) -> Shade<'a> {
         let (strength, light) = if has_lightness {
             let light = (most + least) / 2.0;
             let whole = 1.0 - (2.0 * light - 1.0).abs();
-            // Del negro, como del más vivo.
+            // For black, as for the most vivid.
             (if whole <= 0.0 { 1.0 } else { share(whole) }, light)
         } else {
             (if most <= 0.0 { 1.0 } else { share(most) }, most)
@@ -266,10 +266,10 @@ pub fn hue_to_rgb<'a>(call: &'a Call) -> Shade<'a> {
     })
 }
 
-// --- Las curvas de cada color ---
+// --- The curves of each color ---
 
-/// Cambia cada parte con lo suyo. Las propiedades van de `each` en `each`, con la última para
-/// no tocarla, y detrás de todas, si se limita lo que sale.
+/// Changes each part with its own. The properties go `each` by `each`, with the last one for
+/// leaving it untouched, and after all of them, whether the output is clamped.
 fn curves<'a, T: Fn(f32) -> f32 + 'a>(
     call: &'a Call,
     each: usize,
@@ -325,9 +325,9 @@ pub fn discrete_transfer<'a>(call: &'a Call) -> Shade<'a> {
     })
 }
 
-// --- Los de las fotos ---
+// --- The photo ones ---
 
-/// Dos rectas: de un punto al otro, y siguen igual por los lados.
+/// Two straight lines: from one point to the other, and they continue the same at the sides.
 pub fn brightness<'a>(call: &'a Call) -> Shade<'a> {
     let ([white, high], [black, low]) = (call.some::<2>(0), call.some::<2>(1));
     let wide = white - black;
@@ -354,7 +354,7 @@ pub fn contrast<'a>(call: &'a Call) -> Shade<'a> {
     })
 }
 
-/// Cuánto cambian el rojo y el azul, en logaritmos, con lo que se pide a cada lado del cero.
+/// How much red and blue change, in logarithms, with what is requested on each side of zero.
 pub fn temperature_tint<'a>(call: &'a Call) -> Shade<'a> {
     let [warm, tint] = [0, 1].map(|index| call.float(index).clamp(-1.0, 1.0));
     let red = warm * if warm < 0.0 { 0.688 } else { 0.346 } - tint * 0.232;

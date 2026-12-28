@@ -1,4 +1,4 @@
-//! Las notas que añade el programa a un certificado o a un almacén.
+//! The notes the program adds to a certificate or to a store.
 
 use crate::certificate::Certificate;
 use crate::layout::Layout;
@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::slice;
 
-/// Las que no son un bloque de bytes sin más (`CERT_*_PROP_ID`).
+/// The ones that are not just a block of bytes (`CERT_*_PROP_ID`).
 const PROVIDER_HANDLE: u32 = 1;
 const PROVIDER: u32 = 2;
 const KEY_CONTEXT: u32 = 5;
@@ -20,11 +20,11 @@ pub const ENHANCED_USAGE: u32 = 9;
 #[derive(Clone)]
 enum Property {
     Bytes(Vec<u8>),
-    /// Dónde está la clave privada: `CRYPT_KEY_PROV_INFO`.
+    /// Where the private key is: `CRYPT_KEY_PROV_INFO`.
     Provider {
         container: String,
         provider: String,
-        /// La clase, las opciones y cuál de las dos claves.
+        /// The kind, the options and which of the two keys.
         kind: u32,
         flags: u32,
         which: u32,
@@ -50,7 +50,7 @@ unsafe fn wide(text: *const u16) -> String {
     if text.is_null() {
         return String::new();
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let units = (0..).map(|at| unsafe { text.add(at).read_unaligned() });
     char::decode_utf16(units.take_while(|&unit| unit != 0))
         .map(|c| c.unwrap_or('\u{FFFD}'))
@@ -92,7 +92,7 @@ impl Properties {
         self.0.lock().insert(id, Property::Bytes(bytes));
     }
 
-    /// Las que son bytes, para guardarlas. Los identificadores de este proceso no valen.
+    /// The ones that are bytes, for saving them. The handles of this process are no use.
     pub fn list(&self) -> Vec<(u32, Vec<u8>)> {
         let all = self.0.lock();
         let bytes = all.iter().filter_map(|(&id, property)| match property {
@@ -104,23 +104,23 @@ impl Properties {
         bytes.collect()
     }
 
-    /// El siguiente a uno, o cero.
+    /// The one after a given one, or zero.
     fn after(&self, id: u32) -> u32 {
         let all = self.0.lock();
         let next = all.range(id.saturating_add(1)..).next();
         next.map_or(0, |(&id, _)| id)
     }
 
-    /// `value` señala a lo que pide cada una. Nulo la quita.
+    /// `value` points to what each one asks for. Null removes it.
     unsafe fn set(&self, id: u32, value: *const u8) {
         if value.is_null() {
             self.0.lock().remove(&id);
             return;
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let property = unsafe {
             match id {
-                // El valor es el propio identificador.
+                // The value is the handle itself.
                 PROVIDER_HANDLE | KEY_HANDLE => {
                     Property::Bytes((value as u64).to_le_bytes().to_vec())
                 }
@@ -149,7 +149,7 @@ pub unsafe extern "system" fn CertSetCertificateContextProperty(
     _flags: u32,
     value: *const u8,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match certificate.as_ref() {
             Some(certificate) => certificate.data.properties.set(property, value),
@@ -159,13 +159,13 @@ pub unsafe extern "system" fn CertSetCertificateContextProperty(
     finish(Ok(()))
 }
 
-/// Las añadidas, por orden. Cero al acabar.
+/// The added ones, in order. Zero when finished.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertEnumCertificateContextProperties(
     certificate: *const Certificate,
     previous: u32,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let certificate = unsafe { certificate.as_ref() };
     certificate.map_or(0, |certificate| certificate.data.properties.after(previous))
 }
@@ -177,7 +177,7 @@ pub unsafe extern "system" fn CertSetStoreProperty(
     _flags: u32,
     value: *const u8,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match store.as_ref() {
             Some(store) => store.properties.set(property, value),
@@ -194,7 +194,7 @@ pub unsafe extern "system" fn CertGetStoreProperty(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(store) = store.as_ref() else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -206,10 +206,10 @@ pub unsafe extern "system" fn CertGetStoreProperty(
     }
 }
 
-// --- La clave privada ---
+// --- The private key ---
 
-/// Las claves privadas de los certificados las guarda `ncrypt.dll`, que no hay. Solo se
-/// puede dar la que haya puesto el propio programa.
+/// The private keys of certificates are stored by `ncrypt.dll`, which does not exist here. Only the
+/// one the program itself has set can be given.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptAcquireCertificatePrivateKey(
     certificate: *const Certificate,
@@ -220,7 +220,7 @@ pub unsafe extern "system" fn CryptAcquireCertificatePrivateKey(
     is_mine: *mut Bool,
 ) -> Bool {
     const NEW_KIND: u32 = u32::MAX;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(certificate) = certificate.as_ref().filter(|_| !key.is_null()) else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -253,20 +253,20 @@ pub unsafe extern "system" fn CryptAcquireCertificatePrivateKey(
     finish(Ok(()))
 }
 
-/// Busca dónde está la clave de un certificado: no hay dónde buscar.
+/// Looks for where the key of a certificate is: there is nowhere to look.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptFindCertificateKeyProvInfo(
     certificate: *const Certificate,
     _flags: u32,
     _reserved: u64,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let certificate = unsafe { certificate.as_ref() };
     let known = certificate.is_some_and(|c| c.data.properties.get(PROVIDER).is_some());
     finish(known.then_some(()).ok_or(error::NO_KEY))
 }
 
-/// Si el certificado tiene apuntado dónde está su clave.
+/// Whether the certificate has a note of where its key is.
 pub fn has_key(certificate: &crate::certificate::Data) -> bool {
     [PROVIDER_HANDLE, PROVIDER, KEY_CONTEXT, KEY_HANDLE]
         .into_iter()

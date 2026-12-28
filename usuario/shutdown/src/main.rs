@@ -1,5 +1,5 @@
-//! `shutdown.exe`: apaga o reinicia mi-os, con las opciones del de Windows. Con los
-//! nombres `halt.exe`, `poweroff.exe` y `reboot.exe` hace lo que dice cada uno.
+//! `shutdown.exe`: shuts down or restarts mi-os, with the options of the Windows one. Under the
+//! names `halt.exe`, `poweroff.exe` and `reboot.exe` it does what each one says.
 
 #![no_std]
 #![no_main]
@@ -21,10 +21,10 @@ unsafe extern "system" {
     fn ExitProcess(code: u32) -> !;
 }
 
-/// Como en Windows: diez años.
+/// As in Windows: ten years.
 const MAX_SECONDS: u32 = 315_360_000;
 
-/// Texto corto en minúsculas. Lo que no cabe se pierde.
+/// Short lowercase text. What does not fit is lost.
 struct Buffer {
     data: [u8; 512],
     length: usize,
@@ -32,7 +32,7 @@ struct Buffer {
 
 impl Write for Buffer {
     fn write_char(&mut self, c: char) -> core::fmt::Result {
-        // Aquí todo lo que significa algo es ASCII.
+        // Here everything that means something is ASCII.
         let byte = if c.is_ascii() { c as u8 } else { b'?' };
         let place = self.data.get_mut(self.length).ok_or(core::fmt::Error)?;
         *place = byte.to_ascii_lowercase();
@@ -60,7 +60,7 @@ impl Buffer {
     }
 }
 
-/// Qué hacer y dentro de cuántos segundos. Sin acción, solo se explica el uso.
+/// What to do and in how many seconds. Without an action, only the usage is explained.
 struct Order {
     action: Option<u32>,
     seconds: u32,
@@ -85,7 +85,7 @@ fn parse(name: &str, arguments: &str) -> Option<Order> {
                 let seconds = words.next()?.parse().ok();
                 order.seconds = seconds.filter(|&seconds| seconds <= MAX_SECONDS)?;
             }
-            // Los programas abiertos se cierran siempre sin preguntar.
+            // Open programs are always closed without asking.
             "f" | "now" => {}
             "?" => order.action = None,
             _ => return None,
@@ -109,7 +109,7 @@ fn explain() {
 
 fn run() -> u32 {
     let mut path = [0; 300];
-    // SAFETY: la línea de órdenes acaba en un nulo y dura lo que el proceso.
+    // SAFETY: the command line ends in a null and lasts as long as the process.
     let line = unsafe {
         GetModuleFileNameW(0, path.as_mut_ptr(), path.len() as u32);
         let line = GetCommandLineW();
@@ -122,7 +122,7 @@ fn run() -> u32 {
 
     let line = Buffer::new(line);
     let line = line.text();
-    // La primera palabra es el propio programa, y puede ir entre comillas.
+    // The first word is the program itself, and may be in quotes.
     let arguments = match line.strip_prefix('"') {
         Some(quoted) => quoted.split_once('"').map(|(_, rest)| rest),
         None => line.split_once(' ').map(|(_, rest)| rest),
@@ -147,11 +147,11 @@ fn run() -> u32 {
             order.seconds
         );
         for _ in 0..order.seconds {
-            // SAFETY: solo espera.
+            // SAFETY: it only waits.
             unsafe { Sleep(1000) };
         }
     }
-    // SAFETY: si sale bien, no vuelve.
+    // SAFETY: if it succeeds, it does not return.
     let status = unsafe { NtShutdownSystem(action) };
     say!(
         "No se puede guardar el disco, y no se apaga: error {:#x}",
@@ -163,6 +163,6 @@ fn run() -> u32 {
 #[unsafe(no_mangle)]
 extern "system" fn inicio() -> ! {
     let code = run();
-    // SAFETY: termina el proceso.
+    // SAFETY: it ends the process.
     unsafe { ExitProcess(code) }
 }

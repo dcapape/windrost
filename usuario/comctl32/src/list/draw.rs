@@ -1,4 +1,4 @@
-//! Dibujo de la lista.
+//! Drawing of the list.
 
 use super::{Column, List, contents, extended, is, list, lvn, style, view};
 use crate::base::{Header as Notice, id_of, is_enabled, notify_with, parent_of, send, style_of};
@@ -25,7 +25,7 @@ struct CustomItem {
     align: u32,
 }
 
-/// Colores de lo que se está dibujando.
+/// Colors of what is being drawn.
 #[derive(Clone, Copy)]
 struct Colors {
     text: u32,
@@ -71,9 +71,9 @@ pub fn draw(window: u64, context: u64, whole: &Rect, update: &Rect) {
         return;
     }
     if found.layout.is_some() {
-        // Las filas pueden quedar a medias detrás de la cabecera.
+        // Rows can end up partly behind the header.
         let top = found.place.top;
-        // SAFETY: el contexto es de quien dibuja, que lo deja como estaba.
+        // SAFETY: the context belongs to whoever is drawing, who leaves it as it was.
         unsafe { IntersectClipRect(context, whole.left, top, whole.right, whole.bottom) };
         super::groups::draw(window, context);
     }
@@ -121,7 +121,7 @@ fn draw_grid(found: &List, context: u64, whole: &Rect) {
         );
     }
     if found.layout.is_some() {
-        // Solo debajo de cada fila: entre los grupos no hay.
+        // Only below each row: there are none between groups.
         for at in 0..found.count() {
             let row = found.cell_area(at, 0);
             if row.bottom > place.top && row.top < whole.bottom {
@@ -187,7 +187,7 @@ fn draw_item(window: u64, context: u64, at: i32, asked: u64, style: u32) {
         ..CustomItem::default()
     };
     let untouched = custom.back;
-    // SAFETY: lo que se guarda se recupera al acabar el elemento.
+    // SAFETY: what is saved is restored when the item is finished.
     let saved = unsafe { SaveDC(context) };
     let reply = match asked & answer::EACH_ITEM {
         0 => 0,
@@ -206,7 +206,7 @@ fn draw_item(window: u64, context: u64, at: i32, asked: u64, style: u32) {
                 back => back,
             },
         };
-        // El programa puede quitar lo elegido para pintarlo él.
+        // The program can remove the selection to paint it itself.
         let shows_selection = match asked & answer::EACH_ITEM {
             0 => shows_selection,
             _ => custom.base.state & item_state::SELECTED != 0,
@@ -228,11 +228,11 @@ fn draw_item(window: u64, context: u64, at: i32, asked: u64, style: u32) {
             ask(window, &mut custom);
         }
     }
-    // SAFETY: es lo que se ha guardado antes.
+    // SAFETY: it is what was saved before.
     unsafe { RestoreDC(context, saved) };
 }
 
-/// Lo que cambia el aspecto de una fila.
+/// What changes the appearance of a row.
 struct Looks {
     at: i32,
     state: u32,
@@ -264,7 +264,7 @@ fn draw_row(window: u64, context: u64, looks: &Looks, custom: &mut CustomItem, u
         let area = found.cell_area(looks.at, column);
         let mut colors = looks.colors;
         let mut reply = 0;
-        // SAFETY: lo que se guarda se recupera al acabar la casilla.
+        // SAFETY: what is saved is restored when the cell is finished.
         let saved = unsafe { SaveDC(context) };
         if looks.each_column {
             custom.base.stage = stage::SUBITEM | stage::ITEM | stage::BEFORE;
@@ -305,7 +305,7 @@ fn draw_row(window: u64, context: u64, looks: &Looks, custom: &mut CustomItem, u
             custom.base.stage = stage::SUBITEM | stage::ITEM | stage::AFTER;
             ask(window, custom);
         }
-        // SAFETY: es lo que se ha guardado antes.
+        // SAFETY: it is what was saved before.
         unsafe { RestoreDC(context, saved) };
     }
     let Some(found) = list(window) else {
@@ -329,7 +329,7 @@ fn selected_colors(has_focus: bool) -> Colors {
     }
 }
 
-/// La casilla del estado: la del programa o una para marcar.
+/// The state box: the program's or a check box.
 fn draw_state(found: &List, context: u64, state: u32, x: i32, y: i32, height: i32) {
     let image = state >> 12 & 0xF;
     if image == 0 {
@@ -345,7 +345,7 @@ fn draw_state(found: &List, context: u64, state: u32, x: i32, y: i32, height: i3
     check_box(context, &area, image == 2, false);
 }
 
-/// La imagen de un elemento, mezclada si está elegido o cortado.
+/// The image of an item, blended if it is selected or cut.
 fn draw_image(images: u64, at: i32, context: u64, x: i32, y: i32, state: u32, chosen: bool) {
     if at < 0 {
         return;
@@ -432,7 +432,7 @@ fn draw_first(window: u64, context: u64, looks: &Looks, mut colors: Colors) {
     }
 }
 
-/// Lo que sabe solo el programa: la casilla y la marca de cortado.
+/// What only the program knows: the check box and the cut mark.
 fn virtual_state(window: u64, at: i32) -> u32 {
     let Some(mask) = list(window).map(|list| list.callback_mask) else {
         return 0;
@@ -539,7 +539,7 @@ fn draw_icon(window: u64, context: u64, at: i32, state: u32, chosen: bool, mut c
     }
 }
 
-/// Las listas cuyas filas dibuja el programa.
+/// Lists whose rows are drawn by the program.
 fn owner_draw(window: u64, context: u64, at: i32, state: u32) {
     const LIST: u32 = 102;
     let Some(found) = list(window) else {
@@ -567,7 +567,7 @@ fn owner_draw(window: u64, context: u64, at: i32, state: u32) {
         area,
         data: found.data_of(at),
     };
-    // SAFETY: lo que se guarda se recupera aquí mismo.
+    // SAFETY: what is saved is restored right here.
     unsafe {
         let saved = SaveDC(context);
         send(parent_of(window), wm::DRAW_ITEM, id, &raw mut item as u64);

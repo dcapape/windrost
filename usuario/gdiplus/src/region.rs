@@ -1,7 +1,7 @@
-//! Zonas: para recortar lo que se dibuja y para decir qué sitio ocupa un texto.
+//! Regions: for clipping what is drawn and for saying what space a text takes up.
 //!
-//! Una zona es una lista de rectángulos que no se pisan, por filas y de izquierda a derecha.
-//! Las que salen de un trazado se pasan a píxeles.
+//! A region is a list of rectangles that do not overlap, by rows and from left to right. Those that
+//! come from a path are converted to pixels.
 
 use crate::graphics::Graphics;
 use crate::matrix::Matrix;
@@ -10,13 +10,13 @@ use crate::raster::{Area, cover};
 use crate::{Failure, Point, Rect, Result, WholeRect, api, at, discard, gdi, give, put};
 use alloc::vec::Vec;
 
-/// Izquierda, arriba, derecha y abajo.
+/// Left, top, right and bottom.
 type Edges = [f32; 4];
 
 #[derive(Clone, PartialEq)]
 pub struct Region(Vec<Edges>);
 
-/// La zona sin límites es, como en GDI+, un rectángulo enorme.
+/// The region without limits is, as in GDI+, a huge rectangle.
 const FAR: f32 = 4_194_304.0;
 const EVERYTHING: Edges = [-FAR, -FAR, FAR, FAR];
 
@@ -74,7 +74,7 @@ impl Region {
         self.0.is_empty()
     }
 
-    /// La que tapan varios rectángulos.
+    /// The one covered by several rectangles.
     pub fn of(rects: impl IntoIterator<Item = Rect>) -> Self {
         let mut region = Self::nothing();
         for rect in rects {
@@ -86,13 +86,13 @@ impl Region {
         region
     }
 
-    /// La de un trazado, después de pasarlo por la matriz.
+    /// That of a path, after passing it through the matrix.
     pub fn of_path(path: &Path, matrix: &Matrix) -> Self {
         let mut polygons = path.polygons(matrix);
         for point in polygons.iter_mut().flatten() {
             *point = Point::new(point.x + 0.5, point.y + 0.5);
         }
-        /// Más allá no hay ningún mapa de bits.
+        /// There is no bitmap beyond this.
         const FAR: i32 = 1 << 16;
         let area = Area::around(&polygons).within(&Area {
             left: -FAR,
@@ -101,7 +101,7 @@ impl Region {
             bottom: FAR,
         });
         let mut rows: Vec<Edges> = Vec::new();
-        // Dónde empieza la fila anterior, para alargarla si la siguiente es igual.
+        // Where the previous row starts, to extend it if the next one is the same.
         let mut last = 0;
         cover(&polygons, path.mode == WINDING, false, &area, |y, mask| {
             let start = rows.len();
@@ -132,7 +132,7 @@ impl Region {
         Self(rows)
     }
 
-    /// La de un rectángulo del programa, que la matriz puede haber girado.
+    /// That of a rectangle of the program, which the matrix may have rotated.
     pub fn of_rect(rect: Rect, matrix: &Matrix) -> Self {
         let mut path = Path::new(WINDING);
         path.rectangle(rect);
@@ -155,7 +155,8 @@ impl Region {
         for level in levels.windows(2) {
             let (top, bottom) = (level[0], level[1]);
             let start = result.len();
-            // Los bordes de las dos en esta franja: a cuál pertenecen, y si entran o salen.
+            // The edges of both in this band: which one they belong to, and whether they enter or
+            // leave.
             let mut borders: Vec<(f32, usize)> = Vec::new();
             for (which, region) in [self, other].into_iter().enumerate() {
                 let here = region.0.iter().filter(|e| e[1] <= top && bottom <= e[3]);
@@ -179,7 +180,7 @@ impl Region {
                     _ => {}
                 }
             }
-            // Si es igual que la franja de arriba, se juntan.
+            // If it is the same as the band above, they are joined.
             let (above, new) = result[last..].split_at(start - last);
             let is_same = !new.is_empty()
                 && above.len() == new.len()
@@ -215,13 +216,13 @@ impl Region {
         Rect::around(corners)
     }
 
-    /// Los píxeles que hay entre sus bordes.
+    /// The pixels between its edges.
     pub fn area(&self) -> Area {
         let bounds = self.bounds();
         pixels([bounds.x, bounds.y, bounds.right(), bounds.bottom()])
     }
 
-    /// Quita de una fila, que empieza en `left`, lo que queda fuera.
+    /// Removes from a row, which starts at `left`, what is outside.
     pub fn clip(&self, y: i32, left: i32, mask: &mut [u8]) {
         if self.is_everything() {
             return;
@@ -262,13 +263,13 @@ impl Region {
     }
 }
 
-/// El primer píxel cuyo centro, que está en su número, queda pasado un borde. GDI+ mira solo
-/// los dieciseisavos.
+/// The first pixel whose center, which is at its number, is past an edge. GDI+ only looks at the
+/// sixteenths.
 pub fn edge(at: f32) -> i32 {
     libm::ceilf(libm::roundf(at * 16.0) / 16.0) as i32
 }
 
-/// Los píxeles que quedan dentro.
+/// The pixels that are inside.
 fn pixels(edges: Edges) -> Area {
     let [left, top, right, bottom] = edges.map(edge);
     Area {
@@ -298,7 +299,7 @@ api! {
         give(target, Region::of_path(at(path)?, &Matrix::SAME))?;
     }
 
-    /// De una zona de GDI solo se sabe su rectángulo: con las demás no se puede.
+    /// Only the rectangle of a GDI region is known: with the others it is not possible.
     fn GdipCreateRegionHrgn(handle: u64, target: *mut *mut Region) {
         let rect = gdi::rect_of_region(handle)?;
         give(target, Region::of([rect.into()]))?;
@@ -360,7 +361,7 @@ api! {
         put(target, WholeRect { x: left, y: top, width: right - left, height: bottom - top })?;
     }
 
-    /// La zona como la usa GDI. La que no tiene límites es un cero, que en GDI dice lo mismo.
+    /// The region as GDI uses it. The one without limits is a zero, which means the same in GDI.
     fn GdipGetRegionHRgn(region: *mut Region, graphics: *mut Graphics, target: *mut u64) {
         at(graphics)?;
         let region = at(region)?;
@@ -395,7 +396,7 @@ api! {
     }
 
     fn GdipSetClipRegion(graphics: *mut Graphics, region: *mut Region, mode: i32) {
-        // Las coordenadas de la zona son las del programa; aquí solo se puede moverla.
+        // The coordinates of the region are those of the program; here it can only be moved.
         let graphics = at(graphics)?;
         let view = graphics.view();
         let mut region = at(region)?.clone();

@@ -1,8 +1,8 @@
-//! Ordenar con una comparación en la que no se puede confiar, como las que dan los programas.
+//! Sorting with a comparison that cannot be trusted, like those given by programs.
 
-/// Deja en `order` los índices ordenados, desde cero. Es por mezcla, que conserva el orden
-/// de los iguales y no falla aunque la comparación no sea coherente: el `sort_by` de Rust
-/// puede entonces detener el programa. `spare` tiene que medir lo mismo que `order`.
+/// Leaves the sorted indices in `order`, from zero. It is a merge sort, which keeps the order of
+/// equal items and does not fail even if the comparison is not consistent: Rust's `sort_by` can
+/// stop the program in that case. `spare` has to be the same length as `order`.
 pub fn merge_sort(
     order: &mut [usize],
     spare: &mut [usize],

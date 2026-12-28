@@ -1,4 +1,4 @@
-//! Los archivos `.reg`: los de la versión 5, en UTF-16, y los antiguos (`REGEDIT4`).
+//! The `.reg` files: those of version 5, in UTF-16, and the old ones (`REGEDIT4`).
 
 use crate::registry::{
     self, Answer, DWORD, EXPAND_SZ, Key, MULTI_SZ, Path, READ, SZ, WRITE, units,
@@ -7,15 +7,15 @@ use std::fmt::Write;
 
 const HEADER: &str = "Windows Registry Editor Version 5.00";
 const OLD_HEADER: &str = "REGEDIT4";
-/// Los bytes que no quepan en una línea así de larga siguen en la de abajo.
+/// Bytes that do not fit in a line this long continue on the one below.
 const WIDTH: usize = 80;
 
-/// Lo que manda hacer un archivo, en orden.
+/// What a file orders to be done, in order.
 #[derive(Debug, PartialEq)]
 pub enum Order {
     Create(Path),
     DeleteKey(Path),
-    /// En la última clave que se haya creado.
+    /// In the last key that was created.
     Set {
         name: String,
         kind: u32,
@@ -27,24 +27,24 @@ pub enum Order {
 #[derive(Debug, Default)]
 pub struct Script {
     pub orders: Vec<Order>,
-    /// Líneas que no se entienden, desde uno. Windows se las salta.
+    /// Lines that are not understood, starting at one. Windows skips them.
     pub wrong: Vec<usize>,
 }
 
-/// El texto de un archivo, en cualquiera de las codificaciones que se usan.
+/// The text of a file, in any of the encodings in use.
 pub fn decode(data: &[u8]) -> String {
     match data {
         [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&units(rest)),
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         _ => match std::str::from_utf8(data) {
             Ok(text) => text.to_owned(),
-            // Los antiguos van en la página de códigos del equipo, que aquí es la occidental.
+            // The old ones are in the machine's code page, which here is the Western one.
             Err(_) => data.iter().map(|&byte| byte as char).collect(),
         },
     }
 }
 
-/// Como lo escribe Windows.
+/// As Windows writes it.
 pub fn encode(text: &str) -> Vec<u8> {
     let units = [0xFEFF].into_iter().chain(text.encode_utf16());
     units.flat_map(u16::to_le_bytes).collect()
@@ -52,7 +52,7 @@ pub fn encode(text: &str) -> Vec<u8> {
 
 // --- Leer ---
 
-/// Lee un texto entre comillas y devuelve lo que le sigue.
+/// Reads a quoted text and returns what follows it.
 fn quoted(text: &str) -> Option<(String, &str)> {
     let mut result = String::new();
     let mut letters = text.strip_prefix('"')?.char_indices();
@@ -70,7 +70,7 @@ fn quoted(text: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Los bytes de detrás de `hex:`, sin espacios ni saltos.
+/// The bytes after `hex:`, without spaces or line breaks.
 fn bytes(text: &str) -> Option<Vec<u8>> {
     let parts = text.trim_end_matches(',').split(',').map(str::trim);
     if text.trim().is_empty() {
@@ -81,7 +81,7 @@ fn bytes(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// En los archivos antiguos los textos van con un byte por letra.
+/// In old files texts have one byte per letter.
 fn widen(data: &[u8]) -> Vec<u8> {
     let text = decode(data);
     text.encode_utf16().flat_map(u16::to_le_bytes).collect()
@@ -127,7 +127,7 @@ fn value(text: &str, old: bool) -> Option<Order> {
     Some(Order::Set { name, kind, data })
 }
 
-/// Lee un archivo. `None` si no lo es: falta la primera línea.
+/// Reads a file. `None` if it is not one: the first line is missing.
 pub fn parse(text: &str) -> Option<Script> {
     let mut lines = text.lines().map(str::trim).enumerate();
     let (_, header) = lines.find(|(_, line)| !line.is_empty())?;
@@ -137,14 +137,14 @@ pub fn parse(text: &str) -> Option<Script> {
         _ => return None,
     };
     let mut script = Script::default();
-    // Los valores que siguen a una clave que no se entiende no son de la anterior.
+    // The values that follow a key that is not understood do not belong to the previous one.
     let mut has_key = false;
     while let Some((number, line)) = lines.next() {
         if line.is_empty() || line.starts_with(';') {
             continue;
         }
         let order = if let Some(rest) = line.strip_prefix('[') {
-            // El nombre también puede llevar corchetes.
+            // The name can also contain brackets.
             let path = rest.rfind(']').map(|end| &rest[..end]);
             let order = path.and_then(|path| match path.strip_prefix('-') {
                 Some(path) => Path::parse(path).map(Order::DeleteKey),
@@ -154,7 +154,7 @@ pub fn parse(text: &str) -> Option<Script> {
             order
         } else {
             let mut whole = line.to_owned();
-            // Los datos largos siguen en la línea de abajo.
+            // Long data continues on the line below.
             while whole.ends_with('\\') {
                 whole.pop();
                 whole += lines.next().map_or("", |(_, line)| line);
@@ -169,8 +169,8 @@ pub fn parse(text: &str) -> Option<Script> {
     Some(script)
 }
 
-/// Hace lo que manda un archivo. Lo que falle no impide lo demás: devuelve cuántas cosas no se
-/// han podido hacer y el primer error.
+/// Does what a file orders. What fails does not prevent the rest: returns how many things could not
+/// be done and the first error.
 pub fn run(script: &Script, view: u32) -> (usize, Option<u32>) {
     let mut failed = (0, None);
     let mut current: Option<Key> = None;
@@ -188,7 +188,7 @@ pub fn run(script: &Script, view: u32) -> (usize, Option<u32>) {
                     other => other,
                 }
             }
-            // La clave no se ha podido abrir, y ya está contado.
+            // The key could not be opened, and it is already counted.
             _ if current.is_none() => continue,
             Order::Set { name, kind, data } => match &current {
                 Some(key) => key.set(name, *kind, data),
@@ -213,7 +213,7 @@ fn escaped(text: &str) -> String {
     text.replace('\\', r"\\").replace('"', "\\\"")
 }
 
-/// El texto de un valor, si se puede escribir entre comillas sin perder nada.
+/// The text of a value, if it can be written in quotes without losing anything.
 fn plain(kind: u32, data: &[u8]) -> Option<String> {
     let units = units(data);
     let (null, text) = units.split_last()?;
@@ -225,7 +225,7 @@ fn plain(kind: u32, data: &[u8]) -> Option<String> {
     String::from_utf16(text).ok()
 }
 
-/// La línea o las líneas de un valor, con su salto.
+/// The line or lines of a value, with their line break.
 pub fn line(name: &str, kind: u32, data: &[u8]) -> String {
     let mut line = match name {
         "" => "@=".to_owned(),
@@ -268,7 +268,7 @@ fn export_key(text: &mut String, path: &Path, key: &Key, view: u32) -> Answer {
     for name in key.children()? {
         match key.open(&name, READ | view) {
             Ok(child) => export_key(text, &path.child(&name), &child, view)?,
-            // Lo que no se puede leer, o ya no está, no va.
+            // What cannot be read, or is no longer there, is left out.
             Err(registry::ACCESS_DENIED | registry::FILE_NOT_FOUND) => {}
             Err(code) => return Err(code),
         }
@@ -276,7 +276,7 @@ fn export_key(text: &mut String, path: &Path, key: &Key, view: u32) -> Answer {
     Ok(())
 }
 
-/// Lo que hay en una clave, con las de dentro.
+/// What is in a key, with those inside it.
 pub fn export(path: &Path, view: u32) -> Answer<String> {
     let key = path.open(READ | view)?;
     let mut text = format!("{HEADER}\r\n\r\n");

@@ -1,4 +1,4 @@
-//! Los nombres que se escriben: qué rutas son y qué extensión les falta.
+//! The names that are typed: which paths they are and which extension they lack.
 
 use crate::dialog::{ended, lower, until_end};
 use crate::native::*;
@@ -18,13 +18,13 @@ pub fn has_wildcard(text: &[u16]) -> bool {
     has(text, b"*?")
 }
 
-/// Letras que ningún nombre lleva. Los dos puntos solo valen tras la letra de una unidad.
+/// Characters that no name has. The colon is only valid after a drive letter.
 pub fn is_forbidden(text: &[u16]) -> bool {
     let colon = |(at, &unit): (usize, &u16)| unit == b':' as u16 && at != 1;
     has(text, b"<>|\"") || text.iter().any(|&u| u < 32) || text.iter().enumerate().any(colon)
 }
 
-/// Lo escrito, repartido en nombres. Van entre comillas cuando hay más de uno.
+/// What was typed, split into names. They go in quotes when there is more than one.
 pub fn split(text: &[u16]) -> Vec<Vec<u16>> {
     if !text.contains(&QUOTE) {
         return [text.to_vec()].into();
@@ -43,13 +43,13 @@ pub fn trimmed(text: &[u16]) -> &[u16] {
     &text[..text.len() - text.iter().rev().take_while(is_blank).count()]
 }
 
-/// Dónde empieza el nombre en una ruta.
+/// Where the name starts in a path.
 pub fn name_start(path: &[u16]) -> usize {
     let is_bar = |&unit: &u16| matches!(unit, BAR | 0x2F | 0x3A);
     path.iter().rposition(is_bar).map_or(0, |at| at + 1)
 }
 
-/// Dónde empieza la extensión, tras el punto.
+/// Where the extension starts, after the dot.
 pub fn extension_start(path: &[u16]) -> Option<usize> {
     let start = name_start(path);
     let dot = path[start..].iter().rposition(|&unit| unit == DOT)?;
@@ -60,7 +60,7 @@ pub fn extension(path: &[u16]) -> &[u16] {
     extension_start(path).map_or(&[], |at| &path[at..])
 }
 
-/// La carpeta en la que está. La de una unidad conserva su barra.
+/// The folder it is in. That of a drive keeps its backslash.
 pub fn parent(path: &[u16]) -> Option<Vec<u16>> {
     let path = path.strip_suffix(&[BAR]).unwrap_or(path);
     let start = name_start(path);
@@ -84,16 +84,16 @@ pub fn is_whole(path: &[u16]) -> bool {
     matches!(path, [_, 0x3A, ..] | [BAR, BAR, ..])
 }
 
-/// La ruta entera de lo que se escribe, sin `..` ni puntos al final.
+/// The full path of what is typed, without `..` or trailing dots.
 pub fn resolve(folder: &[u16], name: &[u16]) -> Vec<u16> {
     let path = match name {
         [BAR, BAR, ..] | [_, 0x3A, ..] => name.to_vec(),
-        // Desde la raíz de la unidad.
+        // From the root of the drive.
         [BAR, ..] => [&folder[..folder.len().min(2)], name].concat(),
         _ => join(folder, name),
     };
     let path = ended(&path);
-    // SAFETY: se pregunta cuánto hace falta antes de reservarlo.
+    // SAFETY: the size needed is asked for before allocating it.
     let mut whole = unsafe {
         let size = GetFullPathNameW(path.as_ptr(), 0, core::ptr::null_mut(), 0);
         let mut whole = alloc::vec![0; size as usize + 1];
@@ -101,7 +101,7 @@ pub fn resolve(folder: &[u16], name: &[u16]) -> Vec<u16> {
         whole
     };
     whole.truncate(until_end(&whole).len());
-    // La de una unidad lleva barra al final, y las demás no.
+    // That of a drive has a trailing backslash, and the others do not.
     while whole.len() > 3 && matches!(whole.last(), Some(&(BAR | DOT))) {
         whole.pop();
     }
@@ -113,7 +113,7 @@ pub fn resolve(folder: &[u16], name: &[u16]) -> Vec<u16> {
 
 fn attributes(path: &[u16]) -> Option<u32> {
     let path = ended(path);
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     let found = unsafe { GetFileAttributesW(path.as_ptr()) };
     (found != u32::MAX).then_some(found)
 }
@@ -126,10 +126,10 @@ pub fn is_folder(path: &[u16]) -> bool {
     attributes(path).is_some_and(|found| found & DIRECTORY != 0)
 }
 
-/// Si una ruta es una carpeta o está dentro de ella.
+/// Whether a path is a folder or is inside it.
 pub fn is_within(path: &[u16], folder: &[u16]) -> bool {
     let folder = folder.strip_suffix(&[BAR]).unwrap_or(folder);
-    // El equipo lo contiene todo.
+    // The computer contains everything.
     if folder.is_empty() {
         return true;
     }
@@ -145,7 +145,7 @@ pub fn same(first: &[u16], second: &[u16]) -> bool {
     lower(first) == lower(second)
 }
 
-/// La extensión de un modelo como `*.txt`. No la dan `*.*` ni `*.t?`.
+/// The extension of a pattern such as `*.txt`. `*.*` and `*.t?` do not give one.
 pub fn extension_of_pattern(patterns: &[u16]) -> Option<Vec<u16>> {
     let first = trimmed(patterns.split(|&unit| unit == b';' as u16).next()?);
     let extension = extension(first);

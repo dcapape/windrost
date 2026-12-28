@@ -1,7 +1,7 @@
-//! `SysTreeView32`: elementos que se abren y se cierran.
+//! `SysTreeView32`: items that expand and collapse.
 //!
-//! `mod.rs` guarda los elementos y atiende los mensajes, y `view.rs` se ocupa de dónde va
-//! cada uno, del dibujo, del ratón y del teclado.
+//! `mod.rs` keeps the items and handles the messages, and `view.rs` takes care of where each one
+//! goes, of the drawing, of the mouse and of the keyboard.
 
 mod messages;
 mod view;
@@ -55,7 +55,7 @@ mod mask {
     pub const HEIGHT: u32 = 0x80;
 }
 
-/// Avisos. Donde hay dos, la forma acabada en `A` y la acabada en `W`.
+/// Notifications. Where there are two, the form ending in `A` and the one ending in `W`.
 mod tvn {
     pub const CHANGING: [i32; 2] = [-401, -450];
     pub const CHANGED: [i32; 2] = [-402, -451];
@@ -71,16 +71,16 @@ mod tvn {
     pub const SINGLE_EXPAND: i32 = -415;
     pub const ITEM_CHANGING: [i32; 2] = [-416, -417];
     pub const ITEM_CHANGED: [i32; 2] = [-418, -419];
-    /// Va a cambiar la casilla de un elemento.
+    /// The check box of an item is about to change.
     pub const CHECK_CHANGING: i32 = -24;
 }
 
-/// Por qué cambia lo elegido.
+/// Why the selection changes.
 mod cause {
     pub const UNKNOWN: u32 = 0;
     pub const MOUSE: u32 = 1;
     pub const KEYBOARD: u32 = 2;
-    /// Lo ha elegido el árbol por su cuenta.
+    /// The tree has selected it on its own.
     pub const INTERNAL: u32 = 0x1000;
 }
 
@@ -91,14 +91,14 @@ mod expand {
     pub const RESET: u32 = 0x8000;
 }
 
-/// Imagen o hijos que dice el programa cada vez.
+/// Image or children that the program says each time.
 const ASK: i32 = -1;
-/// En los hijos, que el árbol mire si tiene alguno.
+/// In the children, let the tree check whether it has any.
 const AUTO: i32 = -2;
-/// Las filas que puede ocupar un elemento.
+/// The rows an item can take up.
 const MOST_ROWS: i32 = 1000;
 
-/// `TVITEMEX`. Los campos del final solo existen en algunas llamadas.
+/// `TVITEMEX`. The last fields only exist in some calls.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Raw {
@@ -145,21 +145,21 @@ struct Node {
     children: i32,
     data: u64,
     state: u32,
-    /// Filas que ocupa.
+    /// Rows it takes up.
     height: i32,
-    /// Fila en la que está, contando solo lo que está abierto.
+    /// Row it is in, counting only what is expanded.
     row: Option<i32>,
-    /// Lo que mide su nombre, si se sabe.
+    /// The size of its name, if known.
     width: Option<i32>,
 }
 
 pub struct Tree {
     nodes: Vec<Option<Node>>,
     free: Vec<usize>,
-    /// El nodo del que cuelgan los de fuera.
+    /// The node the outermost ones hang from.
     root: Node,
     count: i32,
-    /// Lo que está abierto, de arriba abajo.
+    /// What is expanded, from top to bottom.
     rows: Vec<u64>,
     is_stale: bool,
     caret: u64,
@@ -182,14 +182,14 @@ pub struct Tree {
     has_focus: bool,
     hot: u64,
     tips: u64,
-    /// Marca entre dos elementos, y si va detrás.
+    /// Mark between two items, and whether it goes after.
     insert_mark: Option<(u64, bool)>,
-    /// El programa ha usado ya la tecla: no se busca con ella.
+    /// The program has already used the key: it is not used to search.
     is_key_used: bool,
     waiting: u64,
 }
 
-/// Lo que se pasa como padre o como sitio en lugar de un elemento.
+/// What is passed as parent or as position instead of an item.
 const ROOT: u64 = -0x10000i64 as u64;
 const FIRST: u64 = -0xFFFFi64 as u64;
 const LAST: u64 = -0xFFFEi64 as u64;
@@ -204,7 +204,7 @@ fn tree<'a>(window: u64) -> Option<&'a mut Tree> {
 }
 
 impl Tree {
-    /// Los identificadores son múltiplos de 16, como si fueran direcciones.
+    /// The handles are multiples of 16, as if they were addresses.
     fn slot(item: u64) -> Option<usize> {
         (item != 0 && item.is_multiple_of(16)).then(|| (item / 16) as usize - 1)
     }
@@ -217,7 +217,7 @@ impl Tree {
         self.nodes.get_mut(Self::slot(item)?)?.as_mut()
     }
 
-    /// El que tiene los hijos: un elemento, o la raíz si no hay ninguno.
+    /// The one that has the children: an item, or the root if there is none.
     fn holder(&self, item: u64) -> &Node {
         self.node(item).unwrap_or(&self.root)
     }
@@ -252,7 +252,7 @@ impl Tree {
             .is_some_and(|node| node.state & is::OPEN != 0)
     }
 
-    /// Si `item` está dentro de `ancestor`, o es él.
+    /// Whether `item` is inside `ancestor`, or is it.
     fn is_inside(&self, mut item: u64, ancestor: u64) -> bool {
         while item != 0 {
             if item == ancestor {
@@ -273,7 +273,7 @@ impl Tree {
         found
     }
 
-    /// Pone un nodo entre los hijos de su padre, detrás de otro, o el primero.
+    /// Puts a node among the children of its parent, after another, or first.
     fn link(&mut self, item: u64, parent: u64, after: u64) {
         let next = match after {
             0 => self.holder(parent).first,
@@ -320,7 +320,7 @@ fn form(window: u64, codes: [i32; 2]) -> i32 {
     codes[is_wide(window) as usize]
 }
 
-/// Lo que se cuenta de un elemento en un aviso.
+/// What is told about an item in a notification.
 fn described(window: u64, item: u64) -> Raw {
     let Some(tree) = tree(window) else {
         return Raw::default();
@@ -352,7 +352,7 @@ fn tell(window: u64, codes: [i32; 2], action: u32, old: Raw, new: Raw, at: Point
     notify_with(window, form(window, codes), &mut change)
 }
 
-/// Avisa del cambio de estado de un elemento. `NMTVITEMCHANGE`.
+/// Notifies the state change of an item. `NMTVITEMCHANGE`.
 fn tell_state(window: u64, codes: [i32; 2], item: u64, new: u32, old: u32) -> u64 {
     #[repr(C)]
     struct ItemChange {
@@ -375,7 +375,7 @@ fn tell_state(window: u64, codes: [i32; 2], item: u64, new: u32, old: u32) -> u6
     notify_with(window, form(window, codes), &mut change)
 }
 
-/// Cambia el estado de un elemento, con sus avisos.
+/// Changes the state of an item, with its notifications.
 fn change_state(window: u64, item: u64, value: u32, mask: u32) -> bool {
     let Some(found) = tree(window) else {
         return false;
@@ -410,7 +410,7 @@ fn change_state(window: u64, item: u64, value: u32, mask: u32) -> bool {
     }
     if let Some(node) = found.node_mut(item) {
         if (new ^ old) & is::BOLD != 0 {
-            // En negrita ocupa más.
+            // In bold it takes up more.
             node.width = None;
         }
         node.state = new & !(is::SELECTED | is::DROP_TARGET);
@@ -423,7 +423,7 @@ fn change_state(window: u64, item: u64, value: u32, mask: u32) -> bool {
     true
 }
 
-/// Lo que falta por saber de un elemento, que lo dice el programa.
+/// What is still unknown about an item, which the program says.
 #[derive(Default)]
 struct Answer {
     text: Vec<u16>,
@@ -432,9 +432,9 @@ struct Answer {
     children: i32,
 }
 
-/// Pregunta por lo que el programa ha dejado para luego.
+/// Asks for what the program has left for later.
 fn contents(window: u64, item: u64, wanted: u32) -> Answer {
-    /// No preguntar más: vale para siempre.
+    /// Do not ask any more: it is valid forever.
     const KEEP: u32 = 0x1000;
     const ROOM: usize = 1024;
     let Some(node) = tree(window).and_then(|tree| tree.node(item)) else {
@@ -448,7 +448,7 @@ fn contents(window: u64, item: u64, wanted: u32) -> Answer {
         image: node.image,
         selected_image: node.selected_image,
         children: match node.first {
-            // Que lo decida el árbol: si no hay ninguno dentro, no tiene.
+            // Let the tree decide: if there are none inside, it has none.
             0 if node.children == AUTO => 0,
             0 => node.children,
             _ => 1,
@@ -482,7 +482,7 @@ fn contents(window: u64, item: u64, wanted: u32) -> Answer {
     };
     notify_with(window, form(window, tvn::GET_INFO), &mut info);
     if missing & mask::TEXT != 0 && info.item.text != u64::MAX {
-        // SAFETY: el programa deja un texto en lo que se le da o cambia el puntero.
+        // SAFETY: the program leaves a text in what it is given or changes the pointer.
         answer.text = unsafe { read_text(info.item.text, !is_wide) };
     }
     if missing & mask::IMAGE != 0 {
@@ -614,14 +614,14 @@ impl Node {
             self.state = self.state & !kept | raw.state & kept;
         }
         if raw.mask & mask::HEIGHT != 0 {
-            // SAFETY: con esta opción la estructura tiene detrás un campo más.
+            // SAFETY: with this option the structure has one more field after it.
             let height = unsafe { *(&raw const *raw).add(1).cast::<i32>() };
             self.height = height.clamp(1, MOST_ROWS);
         }
     }
 }
 
-/// Quita un elemento y lo que tiene dentro, primero los hijos.
+/// Removes an item and what it has inside, the children first.
 fn remove(window: u64, item: u64) {
     loop {
         let Some(child) = tree(window)
@@ -745,7 +745,7 @@ unsafe fn get_item(window: u64, raw: &mut Raw, is_narrow: bool) -> bool {
         raw.children = answer.children;
     }
     if wanted & mask::HEIGHT != 0 {
-        // SAFETY: con esta opción la estructura tiene detrás un campo más.
+        // SAFETY: with this option the structure has one more field after it.
         unsafe { *(&raw mut *raw).add(1).cast::<i32>() = node.height };
     }
     true
@@ -761,7 +761,7 @@ unsafe fn set_item(window: u64, raw: &Raw, is_narrow: bool) -> bool {
     };
     unsafe { node.read(&plain, is_narrow) };
     if raw.mask & mask::HEIGHT != 0 {
-        // SAFETY: con esta opción la estructura tiene detrás un campo más.
+        // SAFETY: with this option the structure has one more field after it.
         node.height = unsafe { *(&raw const *raw).add(1).cast::<i32>() }.clamp(1, MOST_ROWS);
         if let Some(found) = tree(window) {
             found.is_stale = true;
@@ -775,7 +775,7 @@ unsafe fn set_item(window: u64, raw: &Raw, is_narrow: bool) -> bool {
     true
 }
 
-/// Abre o cierra. `by_user` avisa siempre; los mensajes, solo la primera vez que se abre.
+/// Expands or collapses. `by_user` always notifies; messages, only the first time it is expanded.
 fn open(window: u64, item: u64, how: u32, by_user: bool) -> bool {
     let Some(found) = tree(window) else {
         return false;
@@ -824,7 +824,7 @@ fn open(window: u64, item: u64, how: u32, by_user: bool) -> bool {
     let Some(node) = found.node_mut(item) else {
         return false;
     };
-    // El programa ha podido no poner nada dentro.
+    // The program may not have put anything inside.
     if wants_open && node.first == 0 {
         return false;
     }
@@ -868,7 +868,7 @@ fn open(window: u64, item: u64, how: u32, by_user: bool) -> bool {
     true
 }
 
-/// Elige un elemento, o ninguno, y lo deja a la vista.
+/// Selects an item, or none, and leaves it in view.
 fn select(window: u64, item: u64, cause: u32) -> bool {
     let Some(found) = tree(window) else {
         return false;
@@ -896,14 +896,14 @@ fn select(window: u64, item: u64, cause: u32) -> bool {
     true
 }
 
-/// Pasa la casilla de un elemento a la imagen siguiente.
+/// Moves the check box of an item to the next image.
 fn toggle_check(window: u64, item: u64) {
     let Some(found) = tree(window) else {
         return;
     };
     let count = match found.images[1] {
         0 => 2,
-        // La primera no se usa.
+        // The first one is not used.
         images => crate::images::ImageList_GetImageCount(images) as u32 - 1,
     };
     let now = found.state_of(item) >> 12 & 0xF;
@@ -928,7 +928,7 @@ fn toggle_check(window: u64, item: u64) {
 
 type Order = unsafe extern "system" fn(u64, u64, u64) -> i32;
 
-/// Ordena los hijos de un elemento, por el nombre o como diga el programa.
+/// Sorts the children of an item, by name or as the program says.
 fn sort(window: u64, parent: u64, order: Option<(Order, u64)>) -> bool {
     let Some(found) = tree(window) else {
         return false;
@@ -946,7 +946,7 @@ fn sort(window: u64, parent: u64, order: Option<(Order, u64)>) -> bool {
             };
             let compare = |one: usize, two: usize| {
                 let (one, two) = (data_of(children[one]), data_of(children[two]));
-                // SAFETY: es la función que da el programa para esto.
+                // SAFETY: it is the function the program gives for this.
                 unsafe { order(one, two, data) }
             };
             let places = sorted(children.len(), compare);
@@ -1021,7 +1021,7 @@ fn edit(window: u64, item: u64, text: Option<Vec<u16>>) -> u64 {
         },
     };
     let is_refused = notify_with(window, form(window, tvn::BEGIN_EDIT), &mut info) != 0;
-    // El programa puede haberlo acabado ya.
+    // The program may have ended it already.
     let is_same = |tree: &&mut Tree| tree.editing.is_some_and(|(_, now)| now == edit);
     let Some(found) = tree(window).filter(is_same) else {
         return 0;
@@ -1111,7 +1111,7 @@ impl Control for Tree {
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { messages::handle(window, message, w, l) }
     }
 }

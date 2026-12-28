@@ -1,5 +1,5 @@
-//! Variables de entorno. La biblioteca guarda su copia, que es la que ven los
-//! programas en `_environ`; los cambios se hacen en las dos partes.
+//! Environment variables. The library keeps its own copy, which is the one programs see in
+//! `_environ`; changes are made in both places.
 
 use crate::Global;
 use crate::errno::{self, EINVAL, ERANGE};
@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::ptr;
 
-/// Una variable en los dos tipos de texto. Los programas guardan punteros a los
-/// valores, así que los que se cambian no se liberan.
+/// A variable in both kinds of text. Programs keep pointers to the values, so the ones that are
+/// changed are not freed.
 struct Variable {
     text: Vec<u16>,
     narrow: *mut u8,
@@ -50,7 +50,7 @@ fn same(a: &[u16], b: &[u16]) -> bool {
 }
 
 pub fn init() {
-    // SAFETY: el bloque del entorno acaba en un texto vacío.
+    // SAFETY: the environment block ends in an empty text.
     unsafe {
         let mut at = GetEnvironmentStringsW().cast_const();
         let mut variables = VARIABLES.lock();
@@ -59,7 +59,7 @@ pub fn init() {
             if text.is_empty() {
                 break;
             }
-            // Las que empiezan por «=» son las carpetas actuales de cada unidad.
+            // Those that start with "=" are the current folders of each drive.
             if text[0] != b'=' as u16 {
                 variables.push(Variable::new(text));
             }
@@ -67,36 +67,36 @@ pub fn init() {
         }
     }
     publish();
-    // SAFETY: aún no hay más hilos.
+    // SAFETY: there are no other threads yet.
     unsafe {
         *__initenv.get() = *_environ.get();
         *__winitenv.get() = *_wenviron.get();
     }
 }
 
-/// Rehace las tablas de punteros.
+/// Rebuilds the pointer tables.
 fn publish() {
     let variables = VARIABLES.lock();
     let narrow = variables.iter().map(|variable| variable.narrow);
     let wide = variables.iter().map(|variable| variable.wide);
     let narrow: Box<[_]> = narrow.chain([ptr::null_mut()]).collect();
     let wide: Box<[_]> = wide.chain([ptr::null_mut()]).collect();
-    // Las anteriores pueden seguir en uso.
-    // SAFETY: son dos punteros; como mucho, otro hilo lee los anteriores.
+    // The previous ones may still be in use. SAFETY: they are two pointers; at most, another thread
+    // reads the previous ones.
     unsafe {
         *_environ.get() = Box::leak(narrow).as_mut_ptr();
         *_wenviron.get() = Box::leak(wide).as_mut_ptr();
     }
 }
 
-/// Valor de una variable, como texto de Windows.
+/// Value of a variable, as Windows text.
 pub fn variable(name: &[u16]) -> Option<Vec<u16>> {
     let variables = VARIABLES.lock();
     let found = variables.iter().find(|v| same(v.name(), name))?;
     Some(found.text[name.len() + 1..].to_vec())
 }
 
-/// Pone `nombre=valor`; con el valor vacío, borra la variable.
+/// Sets `nombre=valor`; with an empty value, deletes the variable.
 fn change(text: &[u16]) -> i32 {
     let Some(end) = text
         .iter()
@@ -124,7 +124,7 @@ fn change(text: &[u16]) -> i32 {
     } else {
         value_text.as_ptr()
     };
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe { SetEnvironmentVariableW(name.as_ptr(), value) };
     0
 }
@@ -138,7 +138,7 @@ macro_rules! family {
             let variables = VARIABLES.lock();
             let found = variables.iter().find(|v| same(v.name(), &name));
             found.map_or(ptr::null_mut(), |found| {
-                // El nombre puede ocupar distinto en cada tipo de texto.
+                // The name can take a different length in each kind of text.
                 let size = <$unit>::from_wide(&found.text[..name.len() + 1]).len();
                 found.$field.wrapping_add(size)
             })
@@ -229,13 +229,13 @@ pub extern "C" fn __p___initenv() -> *mut *mut *mut u8 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _get_initial_narrow_environment() -> *mut *mut u8 {
-    // SAFETY: es un puntero.
+    // SAFETY: it is a pointer.
     unsafe { *__initenv.get() }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _get_initial_wide_environment() -> *mut *mut u16 {
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { *__winitenv.get() }
 }
 

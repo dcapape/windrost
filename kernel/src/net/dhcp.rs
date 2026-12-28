@@ -1,4 +1,4 @@
-//! Cliente DHCP (RFC 2131): pide la dirección, la puerta de enlace y el DNS.
+//! DHCP client (RFC 2131): requests the address, the gateway and the DNS.
 
 use super::packet::{Config, Link, Way, address_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
@@ -14,7 +14,7 @@ const REQUEST: u8 = 3;
 const ACCEPTED: u8 = 5;
 const REJECTED: u8 = 6;
 
-/// Las opciones van detrás de este número, a esta distancia del principio.
+/// The options come after this number, at this distance from the beginning.
 const MAGIC: [u8; 4] = [99, 130, 83, 99];
 const OPTIONS: usize = 240;
 
@@ -23,16 +23,16 @@ const RETRY: u64 = 2 * TICKS_PER_SECOND;
 #[derive(Clone, Copy)]
 enum State {
     Searching,
-    /// Con la dirección que se ha elegido y el servidor que la ofrece.
+    /// With the address that has been chosen and the server that offers it.
     Requesting(Ipv4Addr, Ipv4Addr),
-    /// Hasta el tic en el que deja de valer.
+    /// Until the tick at which it stops being valid.
     Bound(u64),
 }
 
 pub struct Dhcp {
     state: State,
     transaction: u32,
-    /// Cuándo hay que volver a enviar algo.
+    /// When something has to be sent again.
     next: u64,
     attempts: u32,
 }
@@ -69,16 +69,16 @@ impl Dhcp {
                 self.state = State::Searching;
                 self.send(link, DISCOVER, &[]);
             }
-            // Mediado el plazo se pide que lo alarguen, con la dirección en uso.
+            // Halfway through the lease, an extension is requested, with the address in use.
             State::Bound(_) => self.send(link, REQUEST, &[]),
         }
     }
 
     fn send(&mut self, link: &mut Link, kind: u8, extra: &[u8]) {
         let mut message = Vec::with_capacity(300);
-        message.extend([1, 1, 6, 0]); // petición por Ethernet
+        message.extend([1, 1, 6, 0]); // request over Ethernet
         message.extend(self.transaction.to_be_bytes());
-        // Hasta tener dirección, la respuesta solo puede llegar por difusión.
+        // Until there is an address, the reply can only arrive by broadcast.
         let ready = link.config.is_ready();
         message.extend([0, 0, if ready { 0 } else { 0x80 }, 0]);
         message.extend(link.config.address.octets());
@@ -88,7 +88,7 @@ impl Dhcp {
         message.extend(MAGIC);
         message.extend([53, 1, kind]);
         message.extend_from_slice(extra);
-        // Lo que se pide: máscara, puerta de enlace, DNS y duración.
+        // What is requested: mask, gateway, DNS and duration.
         message.extend([55, 4, 1, 3, 6, 51, 255]);
         message.resize(message.len().max(300), 0);
         let server = SocketAddr::new(Ipv4Addr::BROADCAST.into(), SERVER_PORT);

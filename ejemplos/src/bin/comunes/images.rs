@@ -1,5 +1,4 @@
-//! Listas de imágenes, funciones que se ponen delante de la de una ventana, avisos
-//! emergentes y memoria.
+//! Image lists, functions placed in front of a window's own, tooltips and memory.
 
 use crate::*;
 
@@ -38,10 +37,10 @@ unsafe extern "system" {
     pub fn DefSubclassProc(window: Handle, message: u32, w: u64, l: u64) -> u64;
 }
 
-/// Un cuadro liso con el fondo rosa, que será transparente.
+/// A plain square with a pink background, which will be transparent.
 pub fn picture(size: i32, count: i32) -> Handle {
     const COLORS: [u32; 3] = [0x0000C0, 0x00A000, 0xC00000];
-    // SAFETY: todo se crea aquí.
+    // SAFETY: everything is created here.
     unsafe {
         let screen = GetDC(0);
         let context = CreateCompatibleDC(screen);
@@ -67,7 +66,7 @@ pub fn picture(size: i32, count: i32) -> Handle {
 }
 
 pub fn sample(size: i32, count: i32) -> Handle {
-    // SAFETY: todo se crea aquí.
+    // SAFETY: everything is created here.
     unsafe {
         let list = ImageList_Create(size, size, 0x21, count, 4);
         let bitmap = picture(size, count);
@@ -86,7 +85,7 @@ pub fn compare() {
 
 fn lists() {
     println!("listas de imágenes");
-    // SAFETY: todo se crea aquí, y los punteros son válidos.
+    // SAFETY: everything is created here, and the pointers are valid.
     unsafe {
         let list = ImageList_Create(16, 16, 0x21, 2, 2);
         println!("  {}", ImageList_GetImageCount(list));
@@ -172,7 +171,7 @@ unsafe extern "system" fn added(
     id: u64,
     data: u64,
 ) -> u64 {
-    // SAFETY: son los datos que da Windows.
+    // SAFETY: it is the data that Windows gives.
     unsafe {
         if message == 0x8001 {
             println!("    {id} con {data}: {w} {l}");
@@ -193,14 +192,14 @@ unsafe extern "system" fn base(window: Handle, message: u32, w: u64, l: u64) -> 
         println!("    base: {w} {l}");
         return 100;
     }
-    // SAFETY: son los datos que da Windows.
+    // SAFETY: it is the data that Windows gives.
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
 fn subclasses() {
     println!("subclases");
     register("base", base, 0);
-    // SAFETY: las funciones son de aquí.
+    // SAFETY: the functions are from here.
     unsafe {
         let window = create("base", "", POPUP, [-4000, -3000, 50, 50], 0, 0);
         println!(
@@ -251,7 +250,7 @@ pub struct Tool {
 }
 
 pub unsafe fn describe_tip(code: i32, l: u64) -> String {
-    // SAFETY: es un `NMTTDISPINFOW`.
+    // SAFETY: it is an `NMTTDISPINFOW`.
     match code {
         -530 => unsafe { format!(" {:#x}", field::<u32>(l, 192)) },
         _ => String::new(),
@@ -297,7 +296,7 @@ fn tips() {
     println!("  «{}»", narrow(&buffer));
     ANSWER.set(Some(Box::new(|code, l| {
         if code == -530 {
-            // SAFETY: es un `NMTTDISPINFOW`; el texto es para siempre.
+            // SAFETY: it is an `NMTTDISPINFOW`; the text lasts forever.
             unsafe { put(l, 24, wide("pedido").leak().as_ptr() as u64) };
         }
         None
@@ -323,14 +322,14 @@ fn tips() {
     println!("  quitar {}", tip.with(0x433, 0, &mut tool(1, 0)));
     tip.ask("cuántos", 0x40D, 0, 0);
     println!("  {}", tip.with(0x435, 0, &mut tool(1, 0)));
-    // SAFETY: son ventanas de aquí.
+    // SAFETY: they are windows from here.
     unsafe {
         DestroyWindow(tip.0);
         DestroyWindow(parent);
     }
 }
 
-/// Las listas de punteros que usan muchos programas, y que se buscan por su número.
+/// The pointer lists that many programs use, and that are looked up by number.
 fn memory() {
     println!("listas de punteros");
     #[link(name = "comctl32")]
@@ -345,7 +344,7 @@ fn memory() {
         fn DSA_GetItemPtr(list: Handle, at: i32) -> *const u32;
         fn DSA_Destroy(list: Handle) -> i32;
     }
-    // SAFETY: las listas se crean aquí.
+    // SAFETY: the lists are created here.
     unsafe {
         let list = DPA_Create(4);
         println!(

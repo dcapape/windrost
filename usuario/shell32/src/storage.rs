@@ -1,14 +1,14 @@
-//! Dónde guarda los datos un flujo de los de `SHCreateMemStream`.
+//! Where a stream from `SHCreateMemStream` keeps its data.
 
 use crate::settings::{Key, create};
 use crate::stream;
 use alloc::vec::Vec;
 use core::slice;
 
-/// Lo segundo, si hay que guardarlo al soltar el flujo.
+/// The second one, if it must be saved when the stream is released.
 pub struct Storage(Vec<u8>, Option<Saved>);
 
-/// Un valor del registro en el que se escribe por un flujo.
+/// A registry value that is written to through a stream.
 pub struct Saved {
     key: Key,
     name: Vec<u16>,
@@ -22,15 +22,15 @@ impl Drop for Storage {
     }
 }
 
-/// Uno con lo que tenga ese valor, que se guarda entero al soltarlo. Si la clave no está,
-/// se crea.
+/// One with what that value holds, which is saved whole when it is released. If the key does not
+/// exist, it is created.
 ///
 /// # Safety
 ///
-/// La ruta y el nombre tienen que ser nulos o acabar en nulo.
+/// The path and the name must be null or end in a null.
 pub unsafe fn registry_stream(key: u64, path: *const u16, name: *const u16) -> u64 {
     const READ_AND_WRITE: u32 = 0x2001F;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Ok(key) = create(key, path, READ_AND_WRITE) else {
             return 0;
@@ -50,7 +50,7 @@ impl Storage {
         &mut self.0
     }
 
-    /// Lo que crece vale cero. `false` si no hay memoria.
+    /// What grows is set to zero. `false` if there is no memory.
     pub fn resize(&mut self, size: usize) -> bool {
         let more = size.saturating_sub(self.0.len());
         if self.0.try_reserve(more).is_err() {

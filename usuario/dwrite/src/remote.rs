@@ -1,5 +1,5 @@
-//! Letras que se bajan de Internet (`IDWriteRemoteFontFileLoader`). La clave de cada una es
-//! su dirección, y se guarda en memoria al bajarla.
+//! Fonts downloaded from the Internet (`IDWriteRemoteFontFileLoader`). The key of each one is its
+//! address, and it is kept in memory once downloaded.
 
 use crate::files::{self, File};
 use crate::object::{Object, Table, query};
@@ -15,7 +15,7 @@ pub const LOADER: u128 = 0x68648C83_6EDE_46C0_AB46_20083A887FDE;
 const STREAM: u128 = 0x4DB3757A_2C72_4ED9_B2B6_1ABABE1AFF9C;
 const RESULT: u128 = 0xCE25F8FD_863B_4D13_9651_C1F88DC73FE2;
 
-/// `DWRITE_E_REMOTEFONT`: todavía no está aquí.
+/// `DWRITE_E_REMOTEFONT`: it is not here yet.
 pub const REMOTE: i32 = 0x8898_500D_u32 as i32;
 /// `DWRITE_LOCALITY`.
 const IS_REMOTE: u32 = 0;
@@ -25,10 +25,10 @@ pub fn place(is_here: bool) -> u32 {
     if is_here { IS_LOCAL } else { IS_REMOTE }
 }
 
-// --- Quien las baja ---
+// --- The one that downloads them ---
 
 struct Settings {
-    /// Las cabeceras que se mandan con cada petición, con la página que dice que la pide.
+    /// The headers sent with each request, with the page that says it is asking for it.
     headers: String,
 }
 
@@ -116,7 +116,7 @@ unsafe extern "system" fn from_url(
     S_OK
 }
 
-/// La dirección de una clave.
+/// The address of a key.
 fn address(key: &[u8]) -> Option<String> {
     let (units, _) = key.as_chunks::<2>();
     let units: Vec<u16> = units.iter().map(|&unit| u16::from_le_bytes(unit)).collect();
@@ -131,21 +131,21 @@ struct Remote {
 }
 
 impl Remote {
-    /// Si ya se ha bajado.
+    /// Whether it has already been downloaded.
     fn file(&self) -> Option<&'static File> {
         File::known(*self.loader, &self.key)
     }
 
-    /// La baja y la guarda.
+    /// Downloads it and keeps it.
     fn download(&self) -> Result<(), i32> {
         if self.file().is_some() {
             return Ok(());
         }
-        // SAFETY: es de los de aquí, que es quien ha hecho este lector.
+        // SAFETY: it is one of ours, since this is what made this reader.
         let settings = unsafe { &Loader::at(*self.loader).data };
         let url = address(&self.key).ok_or(E_INVALIDARG)?;
         let data = fetch(&url, &settings.headers)?;
-        // En las páginas suelen ir comprimidas.
+        // In web pages they are usually compressed.
         let data = match data.get(..4) {
             Some(b"wOFF") => woff::unpack(&data),
             Some(b"wOF2") => woff::unpack_2(&data),
@@ -218,7 +218,7 @@ unsafe extern "system" fn local_size(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-/// Aquí no se sabe la fecha que tiene en el servidor.
+/// The date it has on the server is not known here.
 unsafe extern "system" fn time(_: u64, target: *mut u64) -> i32 {
     unsafe { *target = 0 };
     NOT_DONE
@@ -246,7 +246,7 @@ unsafe extern "system" fn stream_locality(this: u64) -> u32 {
     place(unsafe { Stream::at(this) }.data.file().is_some())
 }
 
-/// Se baja siempre entera: hasta entonces no se sabe si tiene los trozos que se piden.
+/// It is always downloaded whole: until then it is not known whether it has the requested pieces.
 unsafe extern "system" fn download(
     this: u64,
     _operation: *const u8,
@@ -275,7 +275,7 @@ unsafe extern "system" fn download(
         };
         let done = Arc::new(done);
         let own = done.clone();
-        // El lector no se suelta hasta que acabe.
+        // The reader is not released until it finishes.
         let stream = Reference::new(this);
         let job = move || {
             let result = Stream::at(*stream).data.download();
@@ -289,7 +289,7 @@ unsafe extern "system" fn download(
     S_OK
 }
 
-// --- Una descarga en marcha ---
+// --- A download in progress ---
 
 struct Done {
     event: u64,
@@ -298,7 +298,7 @@ struct Done {
 
 impl Done {
     fn new() -> Option<Self> {
-        // SAFETY: un suceso sin nombre, que se queda dado hasta que se cierra.
+        // SAFETY: an unnamed event, which stays signaled until it is closed.
         let event = unsafe { CreateEventW(0, 1, 0, ptr::null()) };
         let status = AtomicI32::new(REMOTE);
         (event != 0).then_some(Self { event, status })
@@ -306,14 +306,14 @@ impl Done {
 
     fn tell(&self, status: i32) {
         self.status.store(status, Ordering::Release);
-        // SAFETY: el suceso se cierra al soltarse este objeto.
+        // SAFETY: the event is closed when this object is dropped.
         unsafe { SetEvent(self.event) };
     }
 }
 
 impl Drop for Done {
     fn drop(&mut self) {
-        // SAFETY: se creó en `new`, y nadie más lo cierra.
+        // SAFETY: it was created in `new`, and nobody else closes it.
         unsafe { CloseHandle(self.event) };
     }
 }
@@ -364,16 +364,16 @@ unsafe extern "system" {
 
 type Job = Box<dyn FnOnce()>;
 
-/// Lo hace en otro hilo. Dice si se ha podido empezar.
+/// Does it in another thread. Returns whether it could be started.
 pub fn run(job: impl FnOnce() + 'static) -> bool {
     unsafe extern "system" fn start(job: u64) -> u32 {
-        // SAFETY: es la caja de aquí abajo, y solo se abre una vez.
+        // SAFETY: it is the box from below, and it is only opened once.
         let job = unsafe { Box::from_raw(job as *mut Job) };
         job();
         0
     }
     let job: *mut Job = Box::into_raw(Box::new(Box::new(job)));
-    // SAFETY: el hilo se queda con la caja; si no empieza, sigue siendo de aquí.
+    // SAFETY: the thread keeps the box; if it does not start, it still belongs here.
     unsafe {
         let thread = CreateThread(0, 0, start, job as u64, 0, ptr::null_mut());
         if thread == 0 {
@@ -385,7 +385,7 @@ pub fn run(job: impl FnOnce() + 'static) -> bool {
     true
 }
 
-/// Baja un archivo de quien sea, también de quienes escribe el programa, y espera a tenerlo.
+/// Downloads a file from any loader, including those written by the program, and waits to have it.
 pub unsafe fn bring(loader: u64, key: &[u8]) -> i32 {
     type Open = unsafe extern "system" fn(u64, *const u8, u32, *mut u64) -> i32;
     type Begin =
@@ -393,7 +393,7 @@ pub unsafe fn bring(loader: u64, key: &[u8]) -> i32 {
     type Handle = unsafe extern "system" fn(u64) -> u64;
     type Status = unsafe extern "system" fn(u64) -> i32;
     const FOREVER: u32 = u32::MAX;
-    /// Un número para la descarga, que solo sirve para reconocerla.
+    /// A number for the download, which only serves to recognize it.
     const OPERATION: [u8; 16] = *b"mi-os: una letra";
     use crate::object::method;
     unsafe {
@@ -422,12 +422,12 @@ pub unsafe fn bring(loader: u64, key: &[u8]) -> i32 {
 
 // --- Pedirlas ---
 
-/// Una función de `wininet`, que en mi-os está dentro de `shell32.dll`.
+/// A function of `wininet`, which in mi-os is inside `shell32.dll`.
 unsafe fn function<F: Copy>(name: &core::ffi::CStr) -> Result<F, i32> {
     const { assert!(size_of::<F>() == size_of::<u64>()) };
     for library in ["wininet.dll", "shell32.dll"] {
         let library: Vec<u16> = library.encode_utf16().chain([0]).collect();
-        // SAFETY: los nombres acaban en nulo, y quien llama responde del tipo.
+        // SAFETY: the names end in a null, and the caller guarantees the type.
         unsafe {
             let module = LoadLibraryW(library.as_ptr());
             if module == 0 {
@@ -442,7 +442,7 @@ unsafe fn function<F: Copy>(name: &core::ffi::CStr) -> Result<F, i32> {
     Err(E_FAIL)
 }
 
-/// Une una dirección con la de la página donde está escrita.
+/// Joins an address with that of the page it is written in.
 fn joined(base: &str, url: &str) -> Option<String> {
     type Combine =
         unsafe extern "system" fn(*const u16, *const u16, *mut u16, *mut u32, u32) -> i32;
@@ -451,7 +451,7 @@ fn joined(base: &str, url: &str) -> Option<String> {
     let (base, url) = (wide(base), wide(url));
     let mut made = alloc::vec![0; MOST];
     let mut length = MOST as u32;
-    // SAFETY: los textos acaban en nulo, y se dice cuánto cabe.
+    // SAFETY: the texts end in a null, and the available space is given.
     let is_done = unsafe {
         let combine = function::<Combine>(c"InternetCombineUrlW").ok()?;
         combine(
@@ -465,9 +465,9 @@ fn joined(base: &str, url: &str) -> Option<String> {
     (is_done != 0).then(|| String::from_utf16_lossy(&made[..length as usize]))
 }
 
-/// `HRESULT_FROM_WIN32` del último error.
+/// `HRESULT_FROM_WIN32` of the last error.
 fn last_error() -> i32 {
-    // SAFETY: solo mira el error del hilo.
+    // SAFETY: it only looks at the thread's error.
     match unsafe { GetLastError() } {
         0 => E_FAIL,
         error => (error & 0xFFFF | 0x8007_0000) as i32,
@@ -481,7 +481,7 @@ struct Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: es de quien lo abrió, que ya no lo usa.
+        // SAFETY: it belongs to whoever opened it, who no longer uses it.
         unsafe { (self.close)(self.own) };
     }
 }
@@ -491,13 +491,13 @@ fn fetch(url: &str, headers: &str) -> Result<Vec<u8>, i32> {
     type OpenUrl = unsafe extern "system" fn(u64, *const u16, *const u16, u32, u32, u64) -> u64;
     type Ask = unsafe extern "system" fn(u64, u32, *mut u32, *mut u32, *mut u32) -> i32;
     type Read = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
-    /// Sin guardar nada en el disco ni mandar cookies ni preguntar al usuario.
+    /// Without saving anything to disk, sending cookies or asking the user.
     const FLAGS: u32 = 0x0400_0000 | 0x8000_0000 | 0x0008_0000 | 0x0000_0200;
-    /// `HTTP_QUERY_STATUS_CODE`, como número.
+    /// `HTTP_QUERY_STATUS_CODE`, as a number.
     const STATUS: u32 = 19 | 0x2000_0000;
-    /// `HTTP_E_STATUS_…`, con el número de la respuesta.
+    /// `HTTP_E_STATUS_…`, with the number of the response.
     const HTTP: u32 = 0x8019_0000;
-    /// Las letras más grandes no llegan a la cuarta parte.
+    /// The largest fonts do not reach a quarter of this.
     const MOST: usize = 256 << 20;
     let is_web = |start: &str| {
         let own = url.get(..start.len());
@@ -508,8 +508,8 @@ fn fetch(url: &str, headers: &str) -> Result<Vec<u8>, i32> {
     }
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
     let (agent, url, headers) = (wide("mi-os"), wide(url), wide(headers));
-    // SAFETY: los textos acaban en nulo, los tipos son los de la documentación y se lee
-    // solo lo que cabe.
+    // SAFETY: the texts end in a null, the types are those in the documentation and only what fits
+    // is read.
     unsafe {
         let close = function(c"InternetCloseHandle")?;
         let open = function::<Open>(c"InternetOpenW")?;

@@ -1,5 +1,5 @@
-//! Las claves en memoria y los cambios que se les hacen, que es lo que se guarda en el
-//! disco (ver `store.rs`).
+//! The keys in memory and the changes made to them, which is what gets saved to disk (see
+//! `store.rs`).
 
 use crate::national::upper;
 use crate::security::USER_TEXT;
@@ -7,8 +7,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-/// Número de una clave. No se repite aunque se borre: quien tuviera abierta la antigua
-/// no debe encontrarse con otra del mismo nombre.
+/// Number of a key. It is not reused even if the key is deleted: whoever had the old one open must
+/// not come across another one with the same name.
 pub type Id = u64;
 
 pub const MACHINE: Id = 1;
@@ -21,28 +21,29 @@ pub const USER_CLASSES: Id = 7;
 const SYSTEM: Id = 8;
 const CONTROL_SET: Id = 9;
 const CONTROL: Id = 10;
-/// La zona horaria (ver `zone.rs`).
+/// The time zone (see `zone.rs`).
 pub const TIME_ZONE: Id = 11;
 const LAYOUTS: Id = 12;
-/// El teclado que hay (ver `GetKeyboardLayoutNameW`).
+/// The keyboard in use (see `GetKeyboardLayoutNameW`).
 const LAYOUT: Id = 13;
-/// La primera de las que crean los programas.
+/// The first of those created by programs.
 const FIRST: Id = 16;
-/// Desde aquí, las fijas que se han añadido cuando ya había discos con claves de programas.
+/// From here on, the fixed ones added when there were already disks with program keys.
 const LATER: Id = 1 << 62;
 const MACHINE_MICROSOFT: Id = LATER;
 const MACHINE_WINDOWS: Id = LATER + 1;
 const CURRENT_VERSION: Id = LATER + 2;
 const UNINSTALL: Id = LATER + 3;
-/// El paquete de Visual C++, que piden muchos programas de `winget` y cuyo instalador, de 32
-/// bits, no funciona en mi-os. Lo que casi siempre buscan en él, `VCRUNTIME140.dll`, ya está.
+/// The Visual C++ package, which many `winget` programs ask for and whose installer, a 32-bit one,
+/// does not work in mi-os. What they almost always look for in it, `VCRUNTIME140.dll`, is already
+/// there.
 pub const VISUAL_C: Id = LATER + 4;
 const ENVIRONMENT: Id = LATER + 5;
-/// La vista de 32 bits de `HKLM\SOFTWARE`.
+/// The 32-bit view of `HKLM\SOFTWARE`.
 pub const SOFTWARE_32: Id = LATER + 6;
 
-/// Las que existen siempre, que no se guardan ni se pueden borrar. `Software` tiene que
-/// estar: hay programas que la abren sin crearla.
+/// The ones that always exist, which are not saved and cannot be deleted. `Software` has to be
+/// there: some programs open it without creating it.
 const FIXED: [(Id, Id, &str); 20] = [
     (MACHINE, 0, ""),
     (USERS, 0, ""),
@@ -61,7 +62,7 @@ const FIXED: [(Id, Id, &str); 20] = [
     (MACHINE_WINDOWS, MACHINE_MICROSOFT, "Windows"),
     (CURRENT_VERSION, MACHINE_WINDOWS, "CurrentVersion"),
     (UNINSTALL, CURRENT_VERSION, "Uninstall"),
-    // El código de una de sus versiones, por el que lo reconoce el catálogo de `winget`.
+    // The code of one of its versions, by which the `winget` catalog recognizes it.
     (
         VISUAL_C,
         UNINSTALL,
@@ -75,13 +76,12 @@ fn is_fixed(id: Id) -> bool {
     !(FIRST..LATER).contains(&id)
 }
 
-/// Un programa o un usuario: su número en `Tree::names`. Cero si no se sabe.
+/// A program or a user: its number in `Tree::names`. Zero if unknown.
 type Name = u32;
-/// El «programa» de lo que viene de fábrica.
+/// The "program" of what comes from the factory.
 const MIOS: Name = 1;
 
-/// Cuándo se hizo algo y quién lo hizo. Todo a cero en lo que se escribió antes de que se
-/// apuntara.
+/// When something was done and who did it. All zeros in what was written before this was recorded.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Mark {
     pub time: i64,
@@ -89,15 +89,14 @@ pub struct Mark {
     pub user: Name,
 }
 
-/// La de lo que viene de fábrica.
+/// The one for what comes from the factory.
 const FACTORY: Mark = Mark {
     time: 0,
     program: MIOS,
     user: 0,
 };
 
-/// De quién son una clave o un valor. Windows solo guarda la fecha del último cambio de las
-/// claves.
+/// Who a key or a value belongs to. Windows only keeps the date of the last change of keys.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Trace {
     pub created: Mark,
@@ -105,7 +104,7 @@ pub struct Trace {
 }
 
 impl Trace {
-    /// De algo que se acaba de crear.
+    /// Of something that has just been created.
     fn new(mark: Mark) -> Self {
         Self {
             created: mark,
@@ -120,11 +119,11 @@ pub struct Key {
     pub name: Vec<u16>,
     pub class: Vec<u16>,
     pub trace: Trace,
-    /// Desaparece al reiniciar.
+    /// Disappears on restart.
     pub volatile: bool,
-    /// Ordenadas por su nombre en mayúsculas, como las enumera Windows.
+    /// Sorted by their uppercase name, as Windows enumerates them.
     pub children: Vec<Id>,
-    /// En el orden en que se crearon.
+    /// In the order in which they were created.
     pub values: Vec<Value>,
 }
 
@@ -137,7 +136,7 @@ pub struct Value {
 }
 
 impl Value {
-    /// Uno para guardarlo: de quién es lo pone `Tree::apply`.
+    /// One to be saved: `Tree::apply` sets who it belongs to.
     pub fn new(name: Vec<u16>, kind: u32, data: Vec<u8>) -> Self {
         Self {
             name,
@@ -153,7 +152,7 @@ impl Value {
 }
 
 impl Key {
-    /// Añade los cambios que crean esta clave, con sus valores y sus autores.
+    /// Adds the changes that create this key, with its values and their authors.
     fn describe(&self, id: Id, name: &[u16], changes: &mut Vec<Change>) {
         if !is_fixed(id) {
             changes.push(Change::Create {
@@ -179,14 +178,14 @@ impl Key {
     }
 }
 
-/// Un cambio, tal como se guarda.
+/// A change, as it is saved.
 pub enum Change {
-    /// Primer cambio desde que se encendió el equipo, en el segundo que se indica: las
-    /// claves volátiles que hubiera son de la vez anterior.
+    /// First change since the machine was turned on, at the given second: any volatile keys there
+    /// were are from the previous time.
     Boot(i64),
-    /// Un programa o un usuario, y el número con el que se le cita desde aquí.
+    /// A program or a user, and the number by which it is referred to from here on.
     Name(Name, Vec<u16>),
-    /// Quién hace los cambios que vienen detrás, y cuándo.
+    /// Who makes the changes that follow, and when.
     Author(Mark),
     Create {
         id: Id,
@@ -196,13 +195,13 @@ pub enum Change {
         name: Vec<u16>,
         class: Vec<u16>,
     },
-    /// Fecha del último cambio de una clave.
+    /// Date of the last change of a key.
     Touch(Id, i64),
     Set(Id, Value),
     DeleteValue(Id, Vec<u16>),
-    /// Con todo lo que tenga dentro.
+    /// With everything inside it.
     DeleteKey(Id),
-    /// De quién es una clave. Este y el siguiente son para las copias y para `rename`.
+    /// Who a key belongs to. This one and the next are for copies and for `rename`.
     SignKey(Id, Trace),
     SignValue(Id, Vec<u16>, Trace),
 }
@@ -211,14 +210,14 @@ pub struct Tree {
     keys: BTreeMap<Id, Key>,
     next: Id,
     pub boot: i64,
-    /// Claves que creó un programa antes de que fueran fijas, y cuál es ahora cada una.
+    /// Keys that a program created before they were fixed, and which one each of them is now.
     replaced: Vec<(Id, Id)>,
     names: BTreeMap<Name, Vec<u16>>,
-    /// De quién es lo que se está aplicando.
+    /// Who what is being applied belongs to.
     author: Mark,
 }
 
-/// Orden de los nombres, sin distinguir mayúsculas.
+/// Order of the names, case-insensitive.
 pub fn compare(a: &[u16], b: &[u16]) -> Ordering {
     a.iter().map(|&c| upper(c)).cmp(b.iter().map(|&c| upper(c)))
 }
@@ -228,7 +227,7 @@ pub fn same(a: &[u16], b: &[u16]) -> bool {
 }
 
 impl Tree {
-    /// Sin ninguna clave, ni las fijas: solo para antes de leer el disco.
+    /// Without any keys, not even the fixed ones: only for before the disk is read.
     pub const fn empty() -> Self {
         Self {
             keys: BTreeMap::new(),
@@ -240,7 +239,8 @@ impl Tree {
         }
     }
 
-    /// Solo con lo fijo. Lo que se le aplique es también de fábrica, hasta `finish_factory`.
+    /// Only with the fixed part. Whatever is applied to it also counts as factory, until
+    /// `finish_factory`.
     pub fn new() -> Self {
         let mut tree = Self::empty();
         tree.names.insert(MIOS, "mi-os".encode_utf16().collect());
@@ -261,17 +261,17 @@ impl Tree {
         tree
     }
 
-    /// Lo que se aplique desde ahora no se sabe de quién es, mientras no se diga.
+    /// Whatever is applied from now on has an unknown owner, until one is given.
     pub fn finish_factory(&mut self) {
         self.author = Mark::default();
     }
 
-    /// El texto de un programa o de un usuario, vacío si no se sabe.
+    /// The text of a program or a user, empty if unknown.
     pub fn name(&self, name: Name) -> &[u16] {
         self.names.get(&name).map_or(&[], |text| text)
     }
 
-    /// Lo que hay que poner delante de unos cambios para que se sepa de quién son.
+    /// What has to be put before some changes so that it is known who they belong to.
     pub fn sign(&self, time: i64, program: &[u16], user: &[u16]) -> Vec<Change> {
         let mut changes = Vec::new();
         let mut next = self.names.keys().next_back().map_or(MIOS, |&last| last) + 1;
@@ -295,7 +295,7 @@ impl Tree {
         changes
     }
 
-    /// Olvida los programas y los usuarios de los que ya no queda nada.
+    /// Forgets the programs and users of which nothing remains.
     pub fn forget_names(&mut self) {
         let mut used = BTreeSet::from([MIOS]);
         for key in self.keys.values() {
@@ -313,17 +313,17 @@ impl Tree {
         self.keys.get(&id)
     }
 
-    /// La que contiene a otra, si no es una de las raíces.
+    /// The one that contains another, unless it is one of the roots.
     pub fn parent(&self, id: Id) -> Option<Id> {
         self.get(id).map(|key| key.parent).filter(|&id| id != 0)
     }
 
-    /// Número para la siguiente clave.
+    /// Number for the next key.
     pub fn next(&self) -> Id {
         self.next
     }
 
-    /// Dónde está una clave entre las de su madre, o dónde debería estar.
+    /// Where a key is among those of its parent, or where it should be.
     fn position(&self, parent: &Key, name: &[u16]) -> Result<usize, usize> {
         parent
             .children
@@ -336,7 +336,7 @@ impl Tree {
         Some(parent.children[at])
     }
 
-    /// ¿Se puede borrar, con todo lo que tiene dentro?
+    /// Can it be deleted, with everything inside it?
     pub fn can_delete(&self, id: Id) -> bool {
         !is_fixed(id)
             && self
@@ -413,7 +413,7 @@ impl Tree {
                     time: modified,
                     ..self.author
                 };
-                // En los diarios antiguos, la fecha puede ser la de un cambio posterior.
+                // In old journals, the date may be that of a later change.
                 let created = if self.author.time == 0 {
                     Mark::default()
                 } else {
@@ -449,9 +449,9 @@ impl Tree {
                     return;
                 };
                 match key.values.iter_mut().find(|old| same(&old.name, &new.name)) {
-                    // Escribir lo que ya había no es cambiarlo.
+                    // Writing what was already there is not changing it.
                     Some(old) if old.holds(&new) => {}
-                    // Las mayúsculas del nombre son las de la primera vez.
+                    // The case of the name is that of the first time.
                     Some(old) => {
                         (old.kind, old.data) = (new.kind, new.data);
                         old.trace.modified = self.author;
@@ -468,7 +468,7 @@ impl Tree {
                     key.values.retain(|value| !same(&value.name, &name));
                 }
             }
-            // De una que ahora es fija se va solo lo que tenía dentro.
+            // Of one that is now fixed, only what it had inside goes away.
             Change::DeleteKey(id) => match self.actual(id) {
                 fixed if fixed != id => {
                     self.replaced.retain(|(old, _)| *old != id);
@@ -496,20 +496,20 @@ impl Tree {
         }
     }
 
-    /// Los cambios que, aplicados a un registro nuevo, dan este.
+    /// The changes that, applied to a new registry, produce this one.
     pub fn snapshot(&self) -> Vec<Change> {
         let mut changes = alloc::vec![Change::Boot(self.boot)];
         let names = self.names.iter().filter(|(name, _)| **name != MIOS);
         changes.extend(names.map(|(&name, text)| Change::Name(name, text.clone())));
-        // Las madres van antes que las hijas porque su número es menor.
+        // Parents go before children because their number is lower.
         for (&id, key) in &self.keys {
             key.describe(id, &key.name, &mut changes);
         }
         changes
     }
 
-    /// Los cambios que dan otro nombre a una clave: se quita y se vuelve a poner con lo que
-    /// tiene dentro. Siguen siendo las mismas, con sus números y sus autores.
+    /// The changes that give a key another name: it is removed and put back with what it has
+    /// inside. They are still the same keys, with their numbers and their authors.
     pub fn rename(&self, id: Id, name: &[u16]) -> Vec<Change> {
         let mut changes = alloc::vec![Change::DeleteKey(id)];
         let mut pending = Vec::from([id]);
@@ -524,10 +524,10 @@ impl Tree {
     }
 }
 
-// --- Cómo se escriben los cambios ---
+// --- How changes are written ---
 //
-// Un byte que dice cuál es y sus datos seguidos. Los números van en «little endian», y
-// los textos y los datos llevan delante su tamaño en bytes, con cuatro bytes.
+// A byte that says which one it is, followed by its data. Numbers are little endian, and texts and
+// data are preceded by their size in bytes, as four bytes.
 
 const BOOT: u8 = 1;
 const CREATE: u8 = 2;
@@ -535,7 +535,7 @@ const TOUCH: u8 = 3;
 const SET: u8 = 4;
 const DELETE_VALUE: u8 = 5;
 const DELETE_KEY: u8 = 6;
-// Desde aquí, solo en los diarios de la versión 2.
+// From here on, only in version 2 journals.
 const NAME: u8 = 7;
 const AUTHOR: u8 = 8;
 const SIGN_KEY: u8 = 9;
@@ -671,7 +671,7 @@ impl<'a> Reader<'a> {
 
     fn change(&mut self) -> Option<Change> {
         let [kind] = self.array()?;
-        // Son los dos que no empiezan por un número de ocho bytes.
+        // These are the two that do not start with an eight-byte number.
         match kind {
             NAME => {
                 let name = u32::from_le_bytes(self.array()?);
@@ -706,7 +706,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Lo contrario de `encode`. `None` si no se entiende.
+/// The opposite of `encode`. `None` if it is not understood.
 pub fn decode(data: &[u8]) -> Option<Vec<Change>> {
     let mut reader = Reader(data);
     let mut changes = Vec::new();

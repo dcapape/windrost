@@ -1,6 +1,6 @@
-//! La vista de una carpeta (`IShellView`) metida en una ventana, como hacen los
-//! exploradores, y el explorador que da hecho `shell32` (`IExplorerBrowser`). Solo para
-//! mi-os: se maneja con el ratón y usa el portapapeles.
+//! The view of a folder (`IShellView`) placed in a window, as file explorers do, and the ready-made
+//! explorer that `shell32` provides (`IExplorerBrowser`). Only for mi-os: it is driven with the
+//! mouse and uses the clipboard.
 
 #![allow(non_snake_case)]
 
@@ -37,7 +37,7 @@ lazy! { c"user32.dll":
     fn TranslateMessage(message: *const [u64; 6]) -> i32;
 }
 
-/// Un identificador, escrito como un número.
+/// An identifier, written as a number.
 const fn id(number: u128) -> Guid {
     let mut bytes = number.to_be_bytes();
     let mut at = 0;
@@ -86,20 +86,20 @@ fn name_of(list: u64) -> String {
     path.rsplit('\\').next().unwrap_or_default().to_owned()
 }
 
-/// La lista entera de una ruta.
+/// The whole list of a path.
 fn list_of(path: &Path) -> u64 {
     let (name, mut list) = (w(&path.to_string_lossy()), 0);
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe { SHParseDisplayName(name.as_ptr(), 0, &mut list, 0, ptr::null_mut()) };
     list
 }
 
-// --- El programa, visto por la vista ---
+// --- The program, as seen by the view ---
 
 static WINDOW: AtomicU64 = AtomicU64::new(0);
 static COMMON_HOST: AtomicU64 = AtomicU64::new(0);
 static STATUS: Mutex<String> = Mutex::new(String::new());
-/// La carpeta que se ve, para nombrar lo que pide la vista.
+/// The folder being seen, to name what the view asks for.
 static CURRENT: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "system" fn host_query(this: u64, id: *const Guid, target: *mut u64) -> i32 {
@@ -144,7 +144,7 @@ unsafe extern "system" fn browse(_: u64, list: u64, flags: u32) -> i32 {
     S_OK
 }
 
-/// No se enseña lo que acaba en `.oculto`.
+/// What ends in `.oculto` is not shown.
 unsafe extern "system" fn include(_: u64, _view: u64, child: u64) -> i32 {
     unsafe {
         let whole = ILCombine(CURRENT.load(Relaxed), child);
@@ -183,7 +183,7 @@ fn host() -> u64 {
     &raw const *create(table) as u64
 }
 
-/// Atiende mensajes un rato.
+/// Handles messages for a while.
 unsafe fn pump(ms: u64) {
     const ALL: u32 = 0x4FF;
     let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
@@ -199,9 +199,9 @@ unsafe fn pump(ms: u64) {
     }
 }
 
-// --- Lo que se mira ---
+// --- What is looked at ---
 
-/// Los nombres, en el orden en que se ven.
+/// The names, in the order in which they are seen.
 unsafe fn names(view: u64) -> Vec<String> {
     type Count = unsafe extern "system" fn(u64, u32, *mut i32) -> i32;
     type Item = unsafe extern "system" fn(u64, i32, *mut u64) -> i32;
@@ -234,7 +234,7 @@ unsafe fn chosen(view: u64) -> Vec<String> {
     all
 }
 
-/// Las columnas de la carpeta y lo que dicen de cada cosa.
+/// The columns of the folder and what they say about each thing.
 unsafe fn columns(folder: u64, children: &[&str]) {
     #[repr(C)]
     struct Details {
@@ -317,13 +317,13 @@ unsafe fn select(view: u64, child: &Path, how: u32) -> i32 {
     }
 }
 
-/// `STORAGE` con el número de cada propiedad.
+/// `STORAGE` with the number of each property.
 fn property(number: u32) -> (Guid, u32) {
     (id(0xB725F130_47EF_101A_A5F1_02608C9EEBAC), number)
 }
 
-/// Lo que se lee en la lista que hay en una ventana: los títulos de los grupos, con los
-/// elementos de cada uno, y los nombres.
+/// What is read in the list that is in a window: the titles of the groups, with the items of each
+/// one, and the names.
 unsafe fn shown(inside: u64) -> (Vec<(String, i32, u32)>, Vec<String>) {
     const COUNT: u32 = 0x1004;
     const TEXT: u32 = 0x1073;
@@ -342,7 +342,7 @@ unsafe fn shown(inside: u64) -> (Vec<(String, i32, u32)>, Vec<String>) {
         if SendMessageW(list, HAS_GROUPS, 0, 0) != 0 {
             for at in 0..SendMessageW(list, GROUP_COUNT, 0, 0) {
                 let mut title = [0u16; 80];
-                // `LVGROUP`, en palabras: el título, y lo que hay en el grupo.
+                // `LVGROUP`, in words: the title, and what is in the group.
                 let mut raw = [0u32; 38];
                 raw[0] = 152;
                 raw[1] = 0x4001;
@@ -357,7 +357,7 @@ unsafe fn shown(inside: u64) -> (Vec<(String, i32, u32)>, Vec<String>) {
         }
         let names = (0..SendMessageW(list, COUNT, 0, 0)).map(|at| {
             let mut name = [0u16; 80];
-            // `LVITEMW`: el texto y su sitio.
+            // `LVITEMW`: the text and its position.
             let mut raw = [0u64; 11];
             raw[3] = name.as_mut_ptr() as u64;
             raw[4] = 80;
@@ -369,7 +369,7 @@ unsafe fn shown(inside: u64) -> (Vec<(String, i32, u32)>, Vec<String>) {
     }
 }
 
-/// Los pone en grupos por cada columna, y los quita.
+/// Puts them in groups by each column, and removes them.
 unsafe fn groups(own: u64, window: u64) {
     type Set = unsafe extern "system" fn(u64, *const (Guid, u32), i32) -> i32;
     type Get = unsafe extern "system" fn(u64, *mut (Guid, u32), *mut i32) -> i32;
@@ -389,7 +389,7 @@ unsafe fn groups(own: u64, window: u64) {
     }
 }
 
-/// Las columnas, con el objeto que las cambia.
+/// The columns, with the object that changes them.
 unsafe fn manage(own: u64) {
     type Count = unsafe extern "system" fn(u64, u32, *mut u32) -> i32;
     type Get = unsafe extern "system" fn(u64, u32, *mut (Guid, u32), u32) -> i32;
@@ -423,7 +423,7 @@ unsafe fn manage(own: u64) {
             );
         };
         info(12);
-        // Al revés y sin el tipo.
+        // In reverse and without the type.
         let some = [property(14), property(10), property(12)];
         let status = method::<Set>(columns, 7)(columns, some.as_ptr(), 3);
         println!("pocas: {status:#x} {:?}", order(SHOWN));
@@ -496,7 +496,7 @@ unsafe fn try_view(view: u64, folder: u64, root: &Path) {
             release(object);
         }
 
-        // Copiar y pegar en la misma carpeta.
+        // Copy and paste in the same folder.
         select(view, &root.join("a2.txt"), SELECT_ONLY);
         type Verb = unsafe extern "system" fn(u64, *const u8) -> i32;
         for verb in [c"copy", c"paste"] {
@@ -506,7 +506,7 @@ unsafe fn try_view(view: u64, folder: u64, root: &Path) {
         println!("pegado: {:?} {:?}", names(own), chosen(own));
         println!("F5: {:#x}, A: {:#x}", key(view, 0x74), key(view, 0x41));
 
-        // Lo que cambia por fuera se ve solo.
+        // What changes from outside is seen by itself.
         fs::write(root.join("b nuevo.txt"), "hola").expect("escribir");
         fs::write(root.join("c.oculto"), "hola").expect("escribir");
         pump(1500);
@@ -566,7 +566,7 @@ unsafe fn images() {
     }
 }
 
-// --- El explorador hecho ---
+// --- The ready-made explorer ---
 
 unsafe extern "system" fn events_query(this: u64, id: *const Guid, target: *mut u64) -> i32 {
     unsafe {
@@ -603,7 +603,7 @@ unsafe fn folder_of(list: u64) -> u64 {
     folder
 }
 
-/// Llena el explorador con cosas de varios sitios.
+/// Fills the explorer with things from several places.
 unsafe fn fill(browser: u64, parent: u64, folder: u64, lists: &[u64]) {
     type Fill = unsafe extern "system" fn(u64, u64, u32) -> i32;
     type Get = unsafe extern "system" fn(u64, *const Guid, *mut u64) -> i32;
@@ -614,7 +614,7 @@ unsafe fn fill(browser: u64, parent: u64, folder: u64, lists: &[u64]) {
         let fill = method::<Fill>(browser, 15);
         let mut class = [0; 40];
         let mut inside = 0;
-        // La ventana del explorador es la única que hay en la del programa.
+        // The explorer window is the only one there is in the program's.
         loop {
             inside = FindWindowExW(parent, inside, ptr::null(), ptr::null());
             if inside == 0 || !shown(inside).1.is_empty() {
@@ -735,7 +735,7 @@ unsafe fn explorer(root: &Path, parent: u64) {
 unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     const DESTROY: u32 = 2;
     if message == DESTROY {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         unsafe { PostQuitMessage(0) };
     }
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
@@ -753,7 +753,7 @@ pub fn run() {
     for (name, size) in [("a10.txt", 3000), ("a2.txt", 10), ("grande.bin", 1_300_000)] {
         fs::write(root.join(name), vec![b'x'; size]).expect("escribir");
     }
-    // SAFETY: los punteros duran toda la llamada, y los objetos, todo el programa.
+    // SAFETY: the pointers last for the whole call, and the objects, for the whole program.
     unsafe {
         println!("iniciar: {:#x}", OleInitialize(0));
         images();

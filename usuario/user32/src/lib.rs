@@ -1,10 +1,10 @@
-//! `user32.dll` de mi-os: clases, ventanas, mensajes, marcos y menús. El núcleo
-//! sabe dónde está cada ventana y guarda las colas; aquí se llama a los programas.
+//! `user32.dll` of mi-os: classes, windows, messages, frames and menus. The kernel knows where each
+//! window is and keeps the queues; programs are called from here.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Las funciones exportadas siguen la documentación de Microsoft: quien llama
-// responde de los punteros, como en cualquier función de Windows.
+// The exported functions follow Microsoft's documentation: the caller is responsible for the
+// pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -50,7 +50,7 @@ mod print;
 mod raw;
 mod rect;
 mod scroll;
-#[allow(dead_code)] // tiene también lo que solo usa `comctl32`
+#[allow(dead_code)] // it also has what only `comctl32` uses
 mod symbol;
 mod system;
 mod text;
@@ -62,7 +62,7 @@ type Bool = i32;
 const TRUE: Bool = 1;
 const FALSE: Bool = 0;
 
-/// Función de una ventana (`WNDPROC`).
+/// Function of a window (`WNDPROC`).
 type Procedure = unsafe extern "system" fn(u64, u32, u64, u64) -> u64;
 
 comun::runtime!();

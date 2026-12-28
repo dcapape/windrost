@@ -1,12 +1,11 @@
-//! `combase.dll` de mi-os, que también hace de `ole32.dll`: la memoria y los
-//! identificadores de COM, los archivos en memoria, los nombres de objetos, los textos de
-//! Windows Runtime, el portapapeles y arrastrar y soltar. Solo se pueden crear los objetos
-//! de las propias DLL de mi-os; los demás fallan como en Windows cuando no están
-//! registrados.
+//! `combase.dll` of mi-os, which also acts as `ole32.dll`: the COM memory and identifiers, files in
+//! memory, object names, the Windows Runtime texts, the clipboard and drag and drop. Only the
+//! objects of mi-os's own DLLs can be created; the others fail as in Windows when they are not
+//! registered.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -62,10 +61,11 @@ unsafe extern "system" {
 
 struct Index(UnsafeCell<u32>);
 
-// SAFETY: solo se escribe al cargar la DLL, antes de que nadie la use.
+// SAFETY: it is only written when loading the DLL, before anyone uses it.
 unsafe impl Sync for Index {}
 
-/// Guarda por cada hilo cuántas veces ha iniciado COM y si lo hizo para él solo.
+/// Stores for each thread how many times it has initialized COM and whether it did so for itself
+/// alone.
 static INDEX: Index = Index(UnsafeCell::new(0));
 const ALONE: u64 = 1;
 const ONCE: u64 = 2;
@@ -75,7 +75,7 @@ pub extern "system" fn inicio_combase(_module: u64, reason: u32, _reserved: u64)
     const PROCESS_ATTACH: u32 = 1;
     const THREAD_DETACH: u32 = 3;
     match reason {
-        // SAFETY: todavía no la usa nadie más.
+        // SAFETY: nobody else uses it yet.
         PROCESS_ATTACH => unsafe { *INDEX.0.get() = TlsAlloc() },
         THREAD_DETACH => thread::finish(),
         _ => {}
@@ -84,14 +84,14 @@ pub extern "system" fn inicio_combase(_module: u64, reason: u32, _reserved: u64)
 }
 
 fn state() -> u64 {
-    // SAFETY: el índice se obtuvo al cargar la DLL.
+    // SAFETY: the index was obtained when loading the DLL.
     unsafe { TlsGetValue(*INDEX.0.get()) }
 }
 
 fn set_state(value: u64) {
     let is_last = value == 0;
     apartment::changed(state(), value);
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { TlsSetValue(*INDEX.0.get(), value) };
     if is_last {
         runtime::ended();
@@ -127,7 +127,7 @@ pub extern "system" fn OleInitialize(_reserved: u64) -> i32 {
     CoInitializeEx(0, 2)
 }
 
-/// `RO_INIT_SINGLETHREADED` es el cero, y `RO_INIT_MULTITHREADED` el uno.
+/// `RO_INIT_SINGLETHREADED` is zero, and `RO_INIT_MULTITHREADED` is one.
 #[unsafe(no_mangle)]
 pub extern "system" fn RoInitialize(kind: u32) -> i32 {
     CoInitializeEx(0, if kind == 0 { 2 } else { 0 })
@@ -185,20 +185,20 @@ pub extern "system" fn CoInitializeSecurity(
     }
 }
 
-/// No hay objetos de otros procesos a los que cambiar la seguridad.
+/// There are no objects of other processes whose security could be changed.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoSetProxyBlanket() -> i32 {
     const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
     E_NOINTERFACE
 }
 
-/// Un error con su explicación. No hay dónde guardarla, y contesta que sí.
+/// An error with its explanation. There is nowhere to store it, and it answers yes.
 #[unsafe(no_mangle)]
 pub extern "system" fn RoOriginateErrorW(_error: i32, _length: u32, _text: *const u16) -> i32 {
     1
 }
 
-/// Poder interrumpir las llamadas a otros programas, que no se hacen.
+/// Being able to interrupt calls to other programs, which are not made.
 #[unsafe(no_mangle)]
 pub extern "system" fn CoEnableCallCancellation(_reserved: u64) -> i32 {
     S_OK
@@ -219,7 +219,7 @@ pub extern "system" fn CoCancelCall(_thread: u32, _seconds: u32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CoTaskMemAlloc(size: usize) -> *mut u8 {
-    // SAFETY: es el montón del proceso.
+    // SAFETY: it is the process heap.
     unsafe { HeapAlloc(process_heap(), 0, size) }
 }
 
@@ -257,7 +257,7 @@ pub struct Guid {
 }
 
 impl From<u128> for Guid {
-    /// Con las partes en el orden en que se escriben.
+    /// With the parts in the order in which they are written.
     fn from(value: u128) -> Self {
         Self {
             first: (value >> 96) as u32,
@@ -275,15 +275,15 @@ pub unsafe extern "system" fn CoCreateGuid(target: *mut Guid) -> i32 {
     }
     let mut bytes = [0; 16];
     comun::random::fill(&mut bytes);
-    // SAFETY: tienen el mismo tamaño y vale cualquier combinación de bits.
+    // SAFETY: they have the same size and any combination of bits is valid.
     let mut guid: Guid = unsafe { core::mem::transmute(bytes) };
-    guid.third = guid.third & 0x0FFF | 0x4000; // versión 4: al azar
+    guid.third = guid.third & 0x0FFF | 0x4000; // version 4: random
     guid.rest[0] = guid.rest[0] & 0x3F | 0x80;
     unsafe { *target = guid };
     S_OK
 }
 
-/// `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`, con su nulo.
+/// `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`, with its null.
 const GUID_TEXT: usize = 39;
 
 fn guid_text(guid: &Guid) -> [u16; GUID_TEXT] {
@@ -315,7 +315,7 @@ fn guid_text(guid: &Guid) -> [u16; GUID_TEXT] {
     text
 }
 
-/// Devuelve cuántos caracteres ha escrito, o cero si no caben.
+/// Returns how many characters it has written, or zero if they do not fit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StringFromGUID2(
     guid: *const Guid,

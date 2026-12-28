@@ -1,4 +1,4 @@
-//! Los nombres del usuario, las sesiones y los datos para identificarse.
+//! The names of the user, the sessions and the data for logging on.
 
 use crate::{status, units};
 use alloc::string::String;
@@ -24,31 +24,31 @@ const MORE_DATA: u32 = 234;
 unsafe fn ask(get: unsafe extern "system" fn(*mut u16, *mut u32) -> i32) -> String {
     let mut text = [0u16; 257];
     let mut size = text.len() as u32;
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     unsafe {
         get(text.as_mut_ptr(), &mut size);
         String::from_utf16_lossy(units(text.as_ptr()))
     }
 }
 
-/// `EQUIPO\usuario`. Las demás formas son de un dominio, que no hay.
+/// `EQUIPO\usuario`. The other forms belong to a domain, which there is not.
 fn name(form: i32) -> Option<String> {
     const OLD_STYLE: i32 = 2;
     if form != OLD_STYLE {
         return None;
     }
-    // SAFETY: las dos escriben hasta donde se les dice.
+    // SAFETY: both write as far as they are told.
     let (computer, user) = unsafe { (ask(GetComputerNameW), ask(GetUserNameW)) };
     Some(alloc::format!("{computer}\\{user}"))
 }
 
 fn fail(error: u32) -> u8 {
-    // SAFETY: solo cambia el error del hilo.
+    // SAFETY: it only changes the thread's error.
     unsafe { SetLastError(error) };
     0
 }
 
-/// El tamaño entra contando el nulo y sale sin contarlo, salvo si no cabía.
+/// The size goes in counting the null and comes out without counting it, unless it did not fit.
 unsafe fn give<T: Copy + Default>(text: &[T], target: *mut T, size: *mut u32) -> u8 {
     unsafe {
         if target.is_null() || *size as usize <= text.len() {
@@ -78,7 +78,7 @@ pub unsafe extern "system" fn GetUserNameExA(form: i32, target: *mut u8, size: *
     }
 }
 
-/// El equipo, que tampoco está en ningún dominio.
+/// The machine, which is not in any domain either.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetComputerObjectNameW(
     _form: i32,
@@ -105,18 +105,18 @@ pub extern "system" fn TranslateNameA(name: u64, from: i32, to: i32, target: u64
     TranslateNameW(name, from, to, target, size)
 }
 
-/// El equipo no es de ningún dominio.
+/// The machine does not belong to any domain.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetComputerObjectNameA(
     form: i32,
     _target: *mut u8,
     size: *mut u32,
 ) -> u8 {
-    // SAFETY: lo garantiza quien llama. El destino no se toca.
+    // SAFETY: the caller guarantees it. The destination is not touched.
     unsafe { GetComputerObjectNameW(form, core::ptr::null_mut(), size) }
 }
 
-/// Los cambios de las normas de seguridad: no cambian.
+/// Changes to the security policies: they do not change.
 #[unsafe(no_mangle)]
 pub extern "system" fn LsaRegisterPolicyChangeNotification(_kind: u32, _event: u64) -> u32 {
     0
@@ -127,11 +127,11 @@ pub extern "system" fn LsaUnregisterPolicyChangeNotification(_kind: u32, _event:
     0
 }
 
-// --- La autoridad de seguridad local ---
+// --- The local security authority ---
 
 const NO_SUCH_PACKAGE: u32 = 0xC000_00FE;
 
-/// Se puede hablar con ella, pero no tiene ningún paquete.
+/// It can be talked to, but it has no packages.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LsaConnectUntrusted(target: *mut u64) -> u32 {
     unsafe { *target = 1 };
@@ -196,17 +196,17 @@ pub extern "system" fn LsaLogonUser() -> u32 {
     NO_SUCH_PACKAGE
 }
 
-// --- Usuario, dominio y contraseña juntos ---
+// --- User, domain and password together ---
 
-/// Lo que hay detrás de `PSEC_WINNT_AUTH_IDENTITY_OPAQUE`: los tres textos, uno detrás de
-/// otro y cada uno con su nulo.
+/// What is behind `PSEC_WINNT_AUTH_IDENTITY_OPAQUE`: the three texts, one after another and each
+/// with its null.
 #[repr(C)]
 struct Identity {
     version: u32,
     size: u32,
-    /// En caracteres, sin el nulo.
+    /// In characters, without the null.
     lengths: [u32; 3],
-    /// Bit a bit, cuáles se han dado.
+    /// Bit by bit, which ones have been given.
     given: u32,
 }
 
@@ -218,7 +218,7 @@ unsafe fn identity<'a>(identity: *const u8) -> Option<&'a Identity> {
     identity.filter(|identity| identity.version == VERSION)
 }
 
-/// Un texto que suelta el programa con `SspiLocalFree`.
+/// A text that the program frees with `SspiLocalFree`.
 unsafe fn copy(data: *const u8, size: usize) -> *mut u8 {
     unsafe {
         let block = LocalAlloc(0, size);
@@ -297,7 +297,7 @@ pub unsafe extern "system" fn SspiZeroAuthIdentity(data: *mut u8) {
         if let Some(own) = identity(data) {
             let size = own.size as usize - HEADER;
             for at in 0..size {
-                // Que no se lo ahorre el compilador.
+                // So that the compiler does not skip it.
                 data.add(HEADER + at).write_volatile(0);
             }
         }
@@ -329,7 +329,7 @@ pub unsafe extern "system" fn SspiCopyAuthIdentity(data: *const u8, target: *mut
     status::OK
 }
 
-/// Con qué se guarda es lo mismo que se usa.
+/// What it is stored with is the same as what is used.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SspiMarshalAuthIdentity(
     data: *const u8,
@@ -387,7 +387,7 @@ pub unsafe extern "system" fn SspiCompareAuthIdentities(
     status::OK
 }
 
-/// Para guardarlo en el almacén de credenciales, el dominio puede ser el del servidor.
+/// To store it in the credential store, the domain can be that of the server.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SspiPrepareForCredWrite(
     data: *const u8,

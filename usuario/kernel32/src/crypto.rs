@@ -1,11 +1,11 @@
-//! El resto de la biblioteca de cifrado antigua (`Crypt*`): el proveedor y las claves. No
-//! hay ninguna clave ni se pueden hacer, y contesta eso.
+//! The rest of the old encryption library (`Crypt*`): the provider and the keys. There are no keys
+//! and none can be made, and that is the answer.
 
 use crate::text::copy_text;
 use crate::{Bool, TRUE, error, fail};
 use alloc::vec::Vec;
 
-/// `NTE_BAD_KEY`, `NTE_BAD_ALGID`, `NTE_BAD_TYPE` y `NTE_NO_KEY`.
+/// `NTE_BAD_KEY`, `NTE_BAD_ALGID`, `NTE_BAD_TYPE` and `NTE_NO_KEY`.
 const BAD_KEY: u32 = 0x8009_0003;
 const BAD_ALGORITHM: u32 = 0x8009_0008;
 const BAD_KIND: u32 = 0x8009_000A;
@@ -26,7 +26,7 @@ macro_rules! fails {
 }
 
 fails! {
-    // Nunca se llega a tener una clave: la que traigan no lo es.
+    // There is never a key: whatever is passed is not one.
     CryptDecrypt: BAD_KEY;
     CryptDestroyKey: BAD_KEY;
     CryptDuplicateKey: BAD_KEY;
@@ -47,7 +47,8 @@ fails! {
     CryptSetProvParam: BAD_KIND;
 }
 
-/// Copia unos datos con el tamaño en `size`, que entra y sale. Sin sitio, solo el tamaño.
+/// Copies some data with the size in `size`, which comes in and goes out. Without room, only the
+/// size.
 unsafe fn give(data: &[u8], target: *mut u8, size: *mut u32) -> Bool {
     if size.is_null() {
         return fail(error::INVALID_PARAMETER);
@@ -73,7 +74,7 @@ pub unsafe extern "system" fn CryptGetProvParam(
     size: *mut u32,
     _flags: u32,
 ) -> Bool {
-    // Las dos primeras se piden una a una, y no hay ninguna.
+    // The first two are requested one by one, and there are none.
     const ALGORITHMS: u32 = 1;
     const CONTAINERS: u32 = 2;
     const TITLE: u32 = 4;
@@ -121,7 +122,7 @@ pub unsafe extern "system" fn CryptEnumProvidersW(
     TRUE
 }
 
-/// El proveedor es siempre el mismo: no hay que contar quién lo usa.
+/// The provider is always the same: there is no need to count who uses it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptContextAddRef(
     provider: u64,

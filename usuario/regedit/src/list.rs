@@ -1,4 +1,4 @@
-//! La lista de los valores de una clave, con la autoría de cada uno.
+//! The list of the values of a key, with the authorship of each one.
 
 use crate::icons;
 use crate::native::*;
@@ -108,7 +108,7 @@ const CHOSEN: u32 = 2;
 pub struct Row {
     pub value: Value,
     pub authors: Authors,
-    /// Falso si es el predeterminado y no se le ha dado nada.
+    /// False if it is the default one and it has not been given anything.
     pub exists: bool,
 }
 
@@ -117,7 +117,7 @@ pub fn hexadecimal(data: &[u8]) -> String {
     bytes.join(" ")
 }
 
-/// El nombre de un programa sin su carpeta.
+/// The name of a program without its folder.
 fn file_name(path: &str) -> &str {
     path.rsplit('\\').next().unwrap_or(path)
 }
@@ -138,7 +138,7 @@ impl Row {
     }
 
     pub fn data(&self) -> String {
-        /// Lo que quepa a lo ancho; para verlo entero está el cuadro.
+        /// What fits across the width; the dialog is there to see it whole.
         const LONGEST: usize = 256;
         let Value { kind, data, .. } = &self.value;
         if !self.exists {
@@ -174,7 +174,7 @@ impl Row {
         ]
     }
 
-    /// El predeterminado va siempre delante si se ordena por el nombre.
+    /// The default one always goes first when sorting by name.
     fn compare(&self, other: &Self, column: usize) -> Ordering {
         let by_name = |row: &Self| row.value.name.to_lowercase();
         let order = match column {
@@ -195,12 +195,12 @@ impl Row {
     }
 }
 
-/// Los valores de una clave, siempre con el predeterminado.
+/// The values of a key, always with the default one.
 pub fn read(key: &Key) -> Answer<Vec<Row>> {
     let mut rows = Vec::new();
     for value in key.values()? {
         rows.push(Row {
-            // Puede que lo acaben de borrar.
+            // It may have just been deleted.
             authors: key.authors(Some(&value.name)).unwrap_or_default(),
             value,
             exists: true,
@@ -223,7 +223,7 @@ pub fn read(key: &Key) -> Answer<Vec<Row>> {
 pub struct List {
     pub window: Window,
     rows: RefCell<Vec<Row>>,
-    /// La columna por la que se ordena y si va al revés.
+    /// The column it is sorted by and whether it is reversed.
     order: Cell<(usize, bool)>,
 }
 
@@ -260,7 +260,7 @@ impl List {
         list
     }
 
-    /// La flecha de la cabecera.
+    /// The arrow in the header.
     fn show_order(&self) {
         const FORMAT: u32 = 4;
         const UP: i32 = 0x400;
@@ -290,14 +290,14 @@ impl List {
         self.set(rows, &chosen);
     }
 
-    /// Cambia lo que se enseña, y deja elegidos los que se digan.
+    /// Changes what is shown, and leaves the given ones selected.
     pub fn set(&self, mut rows: Vec<Row>, chosen: &[String]) {
         let (column, reversed) = self.order.get();
         rows.sort_by(|a, b| match reversed {
             true => b.compare(a, column),
             false => a.compare(b, column),
         });
-        // Antes de tocar la lista, que avisa de cada cosa.
+        // Before touching the list, which notifies of everything.
         *self.rows.borrow_mut() = Vec::new();
         self.window.quietly(|| {
             self.window.send(DELETE_ALL, 0, 0);
@@ -350,14 +350,14 @@ impl List {
         Ref::map(self.rows.borrow(), |rows| &rows[..])
     }
 
-    /// Los elegidos.
+    /// The selected ones.
     fn chosen(&self) -> Vec<usize> {
         const THE_CHOSEN: isize = 2;
         let next = |at: usize| {
             let next = self.window.send(NEXT, at, THE_CHOSEN);
             usize::try_from(next).ok()
         };
-        // Con -1 empieza por el primero.
+        // With -1 it starts at the first one.
         std::iter::successors(next(usize::MAX), |&at| next(at)).collect()
     }
 
@@ -367,7 +367,7 @@ impl List {
         names.map(|row| row.value.name.clone()).collect()
     }
 
-    /// El que está elegido, si es uno solo.
+    /// The selected one, if it is just one.
     pub fn current(&self) -> Option<Ref<'_, Row>> {
         let [at] = self.chosen()[..] else {
             return None;

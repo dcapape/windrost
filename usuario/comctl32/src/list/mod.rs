@@ -1,8 +1,8 @@
-//! `SysListView32`: lista con iconos, en varias columnas o con detalles.
+//! `SysListView32`: a list with icons, in several columns or with details.
 //!
-//! `mod.rs` guarda los elementos y atiende los mensajes, `place.rs` dice dónde va cada cosa,
-//! `input.rs` se ocupa del ratón y del teclado, `groups.rs` de los grupos, y `draw.rs` la
-//! dibuja.
+//! `mod.rs` keeps the items and handles the messages, `place.rs` says where each thing goes,
+//! `input.rs` takes care of the mouse and the keyboard, `groups.rs` of the groups, and `draw.rs`
+//! draws it.
 
 mod draw;
 mod groups;
@@ -40,7 +40,7 @@ pub mod style {
     pub const NO_SORT_HEADER: u32 = 0x8000;
 }
 
-/// Estilos ampliados propios de la lista.
+/// Extended styles specific to the list.
 pub mod extended {
     pub const GRID: u32 = 0x1;
     pub const SUBITEM_IMAGES: u32 = 0x2;
@@ -50,7 +50,7 @@ pub mod extended {
     pub const ONE_CLICK: u32 = 0x40;
 }
 
-/// Estado de un elemento.
+/// State of an item.
 pub mod is {
     pub const FOCUSED: u32 = 1;
     pub const SELECTED: u32 = 2;
@@ -96,7 +96,7 @@ pub mod lvn {
     pub const BEGIN_SCROLL: i32 = -180;
     pub const END_SCROLL: i32 = -181;
     pub const GROUP_INFO: i32 = -188;
-    /// Los que llevan texto: la forma acabada en `A` y la acabada en `W`.
+    /// Those that carry text: the form ending in `A` and the one ending in `W`.
     pub const BEGIN_EDIT: [i32; 2] = [-105, -175];
     pub const END_EDIT: [i32; 2] = [-106, -176];
     pub const GET_INFO: [i32; 2] = [-150, -177];
@@ -104,7 +104,7 @@ pub mod lvn {
     pub const SEARCH: [i32; 2] = [-162, -163];
 }
 
-/// Imagen que se pide al dibujar, y sin imagen.
+/// Image requested when drawing, and no image.
 const ASK_IMAGE: i32 = -1;
 
 /// `LVITEM`.
@@ -149,7 +149,7 @@ struct Info {
     item: Raw,
 }
 
-/// Un texto puesto, o que da el programa cada vez.
+/// A text that is set, or that the program gives each time.
 #[derive(Clone)]
 pub enum Text {
     Own(Vec<u16>),
@@ -179,18 +179,18 @@ struct Cell {
 
 #[derive(Clone, Default)]
 struct Item {
-    /// Una por columna; las que faltan están vacías.
+    /// One per column; the missing ones are empty.
     cells: Vec<Cell>,
     state: u32,
     data: u64,
     indent: i32,
-    /// El número de su grupo.
+    /// The number of its group.
     group: i32,
-    /// Dónde lo ha puesto el programa en la vista de iconos.
+    /// Where the program has put it in the icon view.
     place: Option<Point>,
 }
 
-/// Una columna, con su sitio ya calculado.
+/// A column, with its position already calculated.
 #[derive(Clone, Copy)]
 struct Column {
     left: i32,
@@ -201,7 +201,7 @@ struct Column {
 
 pub struct List {
     items: Vec<Item>,
-    /// Estado de cada elemento en las listas que guarda el programa.
+    /// State of each item in the lists kept by the program.
     states: Vec<u16>,
     columns: Vec<Column>,
     header: u64,
@@ -209,15 +209,15 @@ pub struct List {
     extended: u32,
     font: u64,
     is_wide: bool,
-    /// Normales, pequeñas y las del estado.
+    /// Normal, small and state ones.
     images: [u64; 3],
     focus: i32,
     mark: i32,
-    /// Lo que se ha desplazado, en píxeles.
+    /// How far it has scrolled, in pixels.
     scroll: Point,
-    /// El interior sin las barras, y todo lo demás que depende del tamaño.
+    /// The interior without the bars, and everything else that depends on the size.
     place: Place,
-    /// Alto de fila que ha pedido el programa que dibuja las suyas.
+    /// Row height requested by the program that draws its own.
     asked_height: Option<i32>,
     spacing: Option<Point>,
     back: u32,
@@ -231,10 +231,10 @@ pub struct List {
     has_focus: bool,
     hover_time: u32,
     tips: u64,
-    /// Elemento cuyo nombre se cambiará si no llega un doble clic.
+    /// Item whose name will be edited if no double click arrives.
     waiting: i32,
     groups: Groups,
-    /// Con los grupos a la vista, dónde va cada elemento.
+    /// With the groups in view, where each item goes.
     layout: Option<Layout>,
 }
 
@@ -322,7 +322,7 @@ fn tell(window: u64, code: i32, at: i32, new: u32, old: u32) -> u64 {
     notify_with(window, code, &mut change)
 }
 
-/// Avisa de que ha cambiado el texto de un elemento.
+/// Notifies that the text of an item has changed.
 fn tell_text(window: u64, at: i32) {
     for code in [lvn::CHANGING, lvn::CHANGED] {
         let mut change = Change {
@@ -335,7 +335,7 @@ fn tell_text(window: u64, at: i32) {
     }
 }
 
-/// Avisa de algo de un elemento, sin cambio de estado.
+/// Notifies something about an item, without a state change.
 fn tell_item(window: u64, code: i32, at: i32, column: i32, point: Point, data: u64) -> u64 {
     let mut change = Change {
         item: at,
@@ -351,12 +351,12 @@ fn is_wide(window: u64) -> bool {
     list(window).is_none_or(|list| list.is_wide)
 }
 
-/// El código de un aviso con texto, según lo que entienda el programa.
+/// The code of a notification with text, depending on what the program understands.
 fn form(window: u64, codes: [i32; 2]) -> i32 {
     codes[is_wide(window) as usize]
 }
 
-/// Pide al programa el texto y la imagen de una casilla.
+/// Asks the program for the text and the image of a cell.
 fn ask(window: u64, at: i32, column: i32, wanted: u32) -> Found {
     const ROOM: usize = 1024;
     let mut buffer = alloc::vec![0u16; ROOM];
@@ -379,7 +379,7 @@ fn ask(window: u64, at: i32, column: i32, wanted: u32) -> Found {
     notify_with(window, form(window, lvn::GET_INFO), &mut info);
     let text = match (wanted & mask::TEXT, info.item.text) {
         (0, _) | (_, u64::MAX) => Vec::new(),
-        // SAFETY: el programa deja un texto en lo que se le da o cambia el puntero.
+        // SAFETY: the program leaves a text in what it is given or changes the pointer.
         (_, text) => unsafe { read_text(text, !is_wide) },
     };
     Found {
@@ -391,7 +391,7 @@ fn ask(window: u64, at: i32, column: i32, wanted: u32) -> Found {
     }
 }
 
-/// Lo que contesta el programa sobre una casilla.
+/// What the program answers about a cell.
 #[derive(Default)]
 struct Found {
     text: Vec<u16>,
@@ -401,7 +401,7 @@ struct Found {
     group: i32,
 }
 
-/// Texto de una casilla, propio o pedido.
+/// Text of a cell, its own or requested.
 fn text_of(window: u64, at: i32, column: i32) -> Vec<u16> {
     let Some(list) = list(window).filter(|list| list.has(at)) else {
         return Vec::new();
@@ -416,7 +416,7 @@ fn text_of(window: u64, at: i32, column: i32) -> Vec<u16> {
     }
 }
 
-/// Texto, imagen y sangría de una casilla para dibujarla, con una sola pregunta.
+/// Text, image and indent of a cell to draw it, with a single query.
 fn contents(window: u64, at: i32, column: i32) -> Found {
     let Some(list) = list(window).filter(|list| list.has(at)) else {
         return Found::default();
@@ -459,7 +459,7 @@ fn contents(window: u64, at: i32, column: i32) -> Found {
 
 // Estado.
 
-/// Cambia parte del estado de un elemento, o de todos con -1, con sus avisos.
+/// Changes part of the state of an item, or of all with -1, with its notifications.
 fn change_state(window: u64, at: i32, value: u32, mask: u32) -> bool {
     let style = style_of(window);
     let is_virtual = is_virtual(window);
@@ -504,7 +504,7 @@ fn change_all(window: u64, value: u32, mask: u32) {
     let Some(found) = list(window) else {
         return;
     };
-    // El teclado solo puede estar en uno.
+    // The keyboard can only be on one.
     let mask = mask & !(is::FOCUSED & value);
     if mask == 0 {
         return;
@@ -539,7 +539,7 @@ fn deselect_all(window: u64) {
     }
 }
 
-/// Deja elegido solo un elemento, con el teclado en él.
+/// Leaves only one item selected, with the keyboard on it.
 fn select_only(window: u64, at: i32) {
     if style_of(window) & style::SINGLE == 0 {
         deselect_all(window);
@@ -550,7 +550,7 @@ fn select_only(window: u64, at: i32) {
     change_state(window, at, is::SELECTED | is::FOCUSED, 3);
 }
 
-/// Elige desde la marca hasta un elemento, y quita los demás.
+/// Selects from the mark to an item, and deselects the others.
 fn select_range(window: u64, at: i32) {
     let is_virtual = is_virtual(window);
     let Some(found) = list(window) else {
@@ -605,7 +605,7 @@ fn select_range(window: u64, at: i32) {
     change_state(window, at, is::SELECTED | is::FOCUSED, 3);
 }
 
-/// Lo mismo con grupos: cuenta el orden en que se ven.
+/// The same with groups: what counts is the order in which they are seen.
 fn select_shown_range(window: u64, mark: i32, at: i32) {
     let Some(found) = list(window) else {
         return;
@@ -625,7 +625,7 @@ fn select_shown_range(window: u64, mark: i32, at: i32) {
     change_state(window, at, is::SELECTED | is::FOCUSED, 3);
 }
 
-/// Pasa la casilla de un elemento a la imagen siguiente.
+/// Moves the check box of an item to the next image.
 fn toggle_check(window: u64, at: i32) {
     let Some(found) = list(window).filter(|list| list.has(at)) else {
         return;
@@ -658,7 +658,7 @@ fn insert(window: u64, raw: &Raw, is_narrow: bool) -> i32 {
     if style & style::OWNER_DATA != 0 {
         return 0;
     }
-    // SAFETY: los campos que valen los dice `mask`.
+    // SAFETY: `mask` says which fields are valid.
     let text = match raw.mask & mask::TEXT {
         0 => Text::default(),
         _ => unsafe { Text::read(raw.text, is_narrow) },
@@ -714,7 +714,7 @@ fn insert(window: u64, raw: &Raw, is_narrow: bool) -> i32 {
     }
     found.arrange(window);
     if found.view == view::REPORT && found.layout.is_none() {
-        // Solo cambia lo que queda de aquí abajo.
+        // Only what is left from here down changes.
         if let Some(area) = found.bounds(window, at) {
             let whole = client(window);
             redraw_part(window, &Rect::new(0, area.top, whole.right, whole.bottom));
@@ -748,7 +748,7 @@ fn delete(window: u64, at: i32) -> bool {
     }
     end_edit(window);
     if is_virtual(window) {
-        // Al acabar el cambio de nombre, el programa puede haber quitado elementos.
+        // When the name edit ends, the program may have removed items.
         let Some(found) = list(window).filter(|list| list.has(at)) else {
             return false;
         };
@@ -802,7 +802,7 @@ fn delete_all(window: u64) {
             found.states.clear();
         }
     } else {
-        // Contesta si no quiere que se le avise de cada uno.
+        // Answers whether it does not want to be notified of each one.
         let is_quiet = tell_item(window, lvn::DELETE_ALL, -1, 0, Point::default(), 0) != 0;
         loop {
             let Some(found) = list(window) else {
@@ -829,7 +829,7 @@ fn delete_all(window: u64) {
     redraw(window);
 }
 
-/// Cambia un elemento o una de sus casillas.
+/// Changes an item or one of its cells.
 fn set_item(window: u64, raw: &Raw, is_narrow: bool) -> bool {
     let Some(found) = list(window).filter(|list| list.has(raw.item)) else {
         return false;
@@ -847,7 +847,7 @@ fn set_item(window: u64, raw: &Raw, is_narrow: bool) -> bool {
             item.cells.resize(column + 1, empty);
         }
         if raw.mask & mask::TEXT != 0 {
-            // SAFETY: lo dice `mask`.
+            // SAFETY: `mask` says so.
             item.cells[column].text = unsafe { Text::read(raw.text, is_narrow) };
         }
         if raw.mask & mask::IMAGE != 0 {
@@ -962,7 +962,7 @@ mod column_mask {
     pub const ORDER: u32 = 0x20;
 }
 
-/// Pasa los campos de una columna a los de la cabecera. `now` es el formato que tiene.
+/// Passes the fields of a column to those of the header. `now` is the format it has.
 fn for_header(raw: &RawColumn, at: i32, now: i32) -> header::Raw {
     const ALIGN: i32 = 3;
     const IMAGE_BITS: i32 = 0x1800;
@@ -978,7 +978,7 @@ fn for_header(raw: &RawColumn, at: i32, now: i32) -> header::Raw {
             out.mask |= to;
         }
     }
-    // La primera va siempre a la izquierda.
+    // The first is always left-aligned.
     let align = if at == 0 { 0 } else { raw.format & ALIGN };
     out.format = match raw.mask & column_mask::FORMAT {
         0 => now | header::fmt::STRING,
@@ -1115,9 +1115,9 @@ unsafe fn get_column(window: u64, at: i32, raw: &mut RawColumn, is_narrow: bool)
     true
 }
 
-/// Ancho que pide lo que hay en una columna.
+/// Width required by what is in a column.
 fn content_width(window: u64, column: i32) -> i32 {
-    /// Con tantos, medir los que se ven es bastante.
+    /// With so many, measuring the visible ones is enough.
     const MANY: i32 = 5000;
     let Some(found) = list(window) else {
         return 0;
@@ -1169,7 +1169,7 @@ fn set_column_width(window: u64, at: i32, width: i32) -> bool {
             let Some(found) = list(window) else {
                 return false;
             };
-            // La última llena lo que quede.
+            // The last one fills whatever is left.
             match at as usize + 1 == found.columns.len() {
                 true => {
                     let columns = found.columns.iter().take(at as usize);
@@ -1239,7 +1239,7 @@ fn find(window: u64, start: i32, raw: &RawFind, is_narrow: bool) -> i32 {
     if raw.flags & (STRING | PARTIAL | SUBSTRING) == 0 {
         return -1;
     }
-    // SAFETY: lo dicen las opciones.
+    // SAFETY: the options say so.
     let wanted = crate::base::lower(&unsafe { read_text(raw.text, is_narrow) });
     let is_match = |&at: &i32| {
         let text = crate::base::lower(&text_of(window, at, 0));
@@ -1251,7 +1251,7 @@ fn find(window: u64, start: i32, raw: &RawFind, is_narrow: bool) -> i32 {
     tail.chain(head).find(is_match).unwrap_or(-1)
 }
 
-/// El siguiente que cumpla lo que se pide.
+/// The next one that meets what is requested.
 fn next(window: u64, start: i32, flags: u32) -> i32 {
     const STATE: u32 = 0xF;
     const PREVIOUS: u32 = 0x20;
@@ -1262,7 +1262,7 @@ fn next(window: u64, start: i32, flags: u32) -> i32 {
     let Some(found) = list(window) else {
         return -1;
     };
-    // Los estados que se piden van en el mismo orden que los del elemento.
+    // The requested states are in the same order as those of the item.
     let wanted = flags & STATE;
     let count = found.count();
     if wanted & is::FOCUSED != 0 {
@@ -1297,7 +1297,7 @@ fn next(window: u64, start: i32, flags: u32) -> i32 {
 
 type Order = unsafe extern "system" fn(u64, u64, u64) -> i32;
 
-/// Ordena con la función del programa. El teclado y lo elegido van con cada elemento.
+/// Sorts with the program's function. The keyboard and the selection go with each item.
 fn sort(window: u64, order: Option<Order>, data: u64, by_index: bool) -> bool {
     let (Some(found), Some(order)) = (list(window), order) else {
         return false;
@@ -1310,7 +1310,7 @@ fn sort(window: u64, order: Option<Order>, data: u64, by_index: bool) -> bool {
         false => found.items.iter().map(|item| item.data).collect(),
     };
     let compare = |one: usize, two: usize| {
-        // SAFETY: es la función que da el programa para esto.
+        // SAFETY: it is the function the program gives for this.
         unsafe { order(keys[one], keys[two], data) }
     };
     let places = sorted(keys.len(), compare);
@@ -1382,7 +1382,7 @@ fn edit(window: u64, at: i32, text: Option<Vec<u16>>) -> u64 {
     }
     let mut info = edit_info(window, at, 0);
     let is_refused = notify_with(window, form(window, lvn::BEGIN_EDIT), &mut info) != 0;
-    // El programa puede haberlo acabado ya.
+    // The program may have ended it already.
     let is_same = |list: &&mut List| list.editing.is_some_and(|(_, now)| now == edit);
     let Some(found) = list(window).filter(is_same) else {
         return 0;
@@ -1538,7 +1538,7 @@ impl Control for List {
     }
 
     fn message(window: u64, message: u32, w: u64, l: u64) -> u64 {
-        // SAFETY: los punteros de cada mensaje son los que dice su documentación.
+        // SAFETY: the pointers of each message are those its documentation says.
         unsafe { messages::handle(window, message, w, l) }
     }
 }
@@ -1565,13 +1565,13 @@ fn create_header(window: u64) {
     }
 }
 
-/// Lo que manda la cabecera. Casi todo se cuenta también al programa.
+/// What the header sends. Almost everything is also reported to the program.
 unsafe fn from_header(window: u64, w: u64, l: u64) -> u64 {
     use header::{Notified, hdn};
     let notice = l as *const Notified;
     let (code, column) = unsafe { ((*notice).header.code, (*notice).item) };
     let forward = || send(parent_of(window), wm::NOTIFY, w, l);
-    // Los acabados en `A` valen 20 más.
+    // Those ending in `A` are 20 higher.
     let code = match code {
         -309..=-300 => code - 20,
         code => code,

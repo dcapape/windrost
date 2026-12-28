@@ -1,4 +1,4 @@
-//! Colores del sistema, rellenos, bordes y texto con formato.
+//! System colors, fills, borders and formatted text.
 
 use crate::native::*;
 use crate::text::wide;
@@ -11,7 +11,7 @@ pub const WINDOW_TEXT: i32 = 8;
 pub const BUTTON_FACE: i32 = 15;
 pub const GRAY_TEXT: i32 = 17;
 
-/// Los de Windows 11, del 0 al 30.
+/// Those of Windows 11, from 0 to 30.
 const COLORS: [u32; 31] = [
     0xC8_C8C8, 0x00_0000, 0xD1_B499, 0xDB_CDBF, 0xF0_F0F0, 0xFF_FFFF, 0x64_6464, 0x00_0000,
     0x00_0000, 0x00_0000, 0xB4_B4B4, 0xFC_F7F4, 0xAB_ABAB, 0xD7_7800, 0xFF_FFFF, 0xF0_F0F0,
@@ -42,7 +42,7 @@ pub extern "system" fn GetSysColorBrush(index: i32) -> u64 {
     *brush
 }
 
-/// Un pincel, o un color del sistema más uno.
+/// A brush, or a system color plus one.
 fn real_brush(brush: u64) -> u64 {
     match brush {
         1..=31 => GetSysColorBrush(brush as i32 - 1),
@@ -54,7 +54,7 @@ unsafe fn paint(context: u64, areas: &[Rect], brush: u64) {
     unsafe {
         let old = SelectObject(context, real_brush(brush));
         for area in areas {
-            // Da igual en qué orden vengan las esquinas.
+            // The order in which the corners come does not matter.
             let area = Rect::new(
                 area.left.min(area.right),
                 area.top.min(area.bottom),
@@ -68,7 +68,7 @@ unsafe fn paint(context: u64, areas: &[Rect], brush: u64) {
     }
 }
 
-/// Rellena con un color liso.
+/// Fills with a solid color.
 pub fn fill(context: u64, area: &Rect, color: u32) {
     unsafe {
         let brush = CreateSolidBrush(color);
@@ -86,7 +86,7 @@ fn edges(area: &Rect) -> [Rect; 4] {
     ]
 }
 
-/// Borde de un píxel.
+/// One-pixel border.
 pub fn frame(context: u64, area: &Rect, color: u32) {
     edges(area)
         .iter()
@@ -112,7 +112,7 @@ pub unsafe extern "system" fn InvertRect(context: u64, area: *const Rect) -> Boo
     unsafe { PatBlt(context, area.left, area.top, width, height, DSTINVERT) }
 }
 
-/// Un punto sí y otro no, invertidos: dibujado dos veces, desaparece.
+/// Every other pixel, inverted: drawn twice, it disappears.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DrawFocusRect(context: u64, area: *const Rect) -> Bool {
     let area = unsafe { &*area };
@@ -144,14 +144,14 @@ pub unsafe extern "system" fn DrawEdge(
     let (light, dark) = (0xFF_FFFF, 0xA0_A0A0);
     let raised = edge & RAISED != 0;
     let mut inner = *area;
-    // Las dos rayas: por fuera y por dentro, si están pedidas.
+    // The two lines: outer and inner, if requested.
     for wanted in [edge & 3, edge & 0xC] {
         if wanted == 0 {
             continue;
         }
         let (upper, lower) = if raised { (light, dark) } else { (dark, light) };
         let sides = edges(&inner);
-        // BF_LEFT, BF_TOP, BF_RIGHT y BF_BOTTOM.
+        // BF_LEFT, BF_TOP, BF_RIGHT and BF_BOTTOM.
         for (flag, side, color) in [
             (2, sides[0], upper),
             (8, sides[1], lower),
@@ -178,7 +178,7 @@ pub unsafe extern "system" fn DrawEdge(
     TRUE
 }
 
-/// Botones, casillas y demás piezas.
+/// Buttons, check boxes and other pieces.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DrawFrameControl(
     context: u64,
@@ -216,12 +216,12 @@ pub fn push_button(context: u64, area: &Rect, pressed: bool, highlighted: bool) 
     frame(context, area, border);
 }
 
-/// Botón redondo, con los bordes suavizados sobre lo que haya debajo.
+/// Radio button, with its edges smoothed over whatever is underneath.
 fn round_mark(context: u64, area: &Rect, checked: bool) {
     const BACK: u32 = 0xFF_FFFF;
     const INK: u32 = 0x33_3333;
-    /// En cada píxel se miran 4 × 4 puntos. Las distancias van en octavos de píxel, así
-    /// que cada punto cae en un número impar.
+    /// In each pixel 4 × 4 points are examined. Distances are in eighths of a pixel, so each point
+    /// falls on an odd number.
     const POINTS: i32 = 4;
     const PIXEL: i32 = 2 * POINTS;
     let size = area.width().min(area.height());
@@ -233,7 +233,7 @@ fn round_mark(context: u64, area: &Rect, checked: bool) {
     for (x, y) in (0..size).flat_map(|y| (0..size).map(move |x| (x, y))) {
         let under = unsafe { GetPixel(context, left + x, top + y) };
         if under == INVALID_COLOR {
-            // Fuera de lo que se puede dibujar.
+            // Outside what can be drawn.
             continue;
         }
         let mut total = [0; 3];
@@ -257,7 +257,7 @@ fn round_mark(context: u64, area: &Rect, checked: bool) {
     }
 }
 
-/// Casilla o botón redondo.
+/// Check box or radio button.
 pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
     if round {
         return round_mark(context, area, checked);
@@ -267,7 +267,7 @@ pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
     if checked {
         let size = area.width().min(area.height());
         for at in 0..size - 4 {
-            // Baja un tercio y luego sube.
+            // Goes down a third and then up.
             let turn = (size - 4) / 3;
             let y = match at < turn {
                 true => size / 2 + at,
@@ -279,7 +279,7 @@ pub fn mark(context: u64, area: &Rect, round: bool, checked: bool) {
     }
 }
 
-/// Hacia dónde apunta una flecha.
+/// Where an arrow points.
 #[derive(Clone, Copy)]
 pub enum Direction {
     Left,
@@ -288,7 +288,7 @@ pub enum Direction {
     Down,
 }
 
-/// Flecha fina en ángulo, en medio de `area`.
+/// Thin angled arrow, in the middle of `area`.
 pub fn chevron(context: u64, area: &Rect, direction: Direction, color: u32) {
     const REACH: i32 = 3;
     let (x, y) = (
@@ -296,7 +296,7 @@ pub fn chevron(context: u64, area: &Rect, direction: Direction, color: u32) {
         (area.top + area.bottom - 1) / 2,
     );
     for at in -REACH..=REACH {
-        // Lo que se aparta de la punta, a lo largo de la flecha.
+        // How far it is from the tip, along the arrow.
         let back = at.abs() - REACH / 2;
         let point = match direction {
             Direction::Up => Rect::sized(x + at, y + back - 1, 1, 2),
@@ -308,7 +308,7 @@ pub fn chevron(context: u64, area: &Rect, direction: Direction, color: u32) {
     }
 }
 
-/// Colores comunes de los controles.
+/// Common colors of the controls.
 pub mod theme {
     pub const ACCENT: u32 = 0xD7_7800;
     pub const BORDER: u32 = 0x7A_7A7A;
@@ -324,7 +324,7 @@ pub mod theme {
     pub const BUTTON_HOT: u32 = 0xFB_F1E5;
     pub const BUTTON_DISABLED: u32 = 0xCC_CCCC;
 
-    /// Borde de un cuadro de texto o de una lista.
+    /// Border of a text box or a list.
     pub const fn border(enabled: bool, focused: bool, hot: bool) -> u32 {
         match (enabled, focused, hot) {
             (false, ..) => BORDER_DISABLED,
@@ -335,7 +335,7 @@ pub mod theme {
     }
 }
 
-/// Colores de los controles, cuando el programa no los elige.
+/// Colors of the controls, when the program does not choose them.
 pub fn control_color(message: u32, context: u64) -> u64 {
     let back = match message {
         wm::CONTROL_COLOR_BUTTON..=wm::CONTROL_COLOR_STATIC => BUTTON_FACE,
@@ -370,7 +370,7 @@ pub fn measure(context: u64, text: &[u16]) -> Point {
     size
 }
 
-/// Quita los `&` que subrayan la letra siguiente. Devuelve también cuál es.
+/// Removes the `&` that underline the next letter. Also returns which one it is.
 pub fn without_prefix(text: &[u16]) -> (Vec<u16>, Option<usize>) {
     const MARK: u16 = b'&' as u16;
     let (mut clean, mut underlined) = (Vec::with_capacity(text.len()), None);
@@ -390,7 +390,7 @@ pub fn without_prefix(text: &[u16]) -> (Vec<u16>, Option<usize>) {
     (clean, underlined)
 }
 
-/// Acorta un texto con puntos suspensivos para que quepa.
+/// Shortens a text with an ellipsis so that it fits.
 fn shorten(context: u64, text: &[u16], width: i32) -> Vec<u16> {
     let dots = [b'.' as u16; 3];
     if measure(context, text).x <= width {
@@ -408,14 +408,14 @@ fn shorten(context: u64, text: &[u16], width: i32) -> Vec<u16> {
     [&text[..fits], &dots].concat()
 }
 
-/// Reparte un párrafo en líneas que caben en `width`.
+/// Splits a paragraph into lines that fit in `width`.
 fn wrap<'a>(context: u64, text: &'a [u16], width: i32, lines: &mut Vec<&'a [u16]>) {
     const SPACE: u16 = b' ' as u16;
     let mut rest = text;
     loop {
         let mut end = 0;
         let mut at = 0;
-        // Palabra a palabra, hasta que no quepa.
+        // Word by word, until it no longer fits.
         while at < rest.len() {
             let word = rest[at..].iter().take_while(|&&unit| unit != SPACE).count();
             let next = at + word;
@@ -438,7 +438,7 @@ fn wrap<'a>(context: u64, text: &'a [u16], width: i32, lines: &mut Vec<&'a [u16]
     }
 }
 
-/// `DrawText`: devuelve lo que ocupa el texto.
+/// `DrawText`: returns what the text takes up.
 pub fn draw_text(context: u64, text: &[u16], area: &Rect, options: u32) -> Point {
     use format::*;
     let (clean, underlined) = match options & NO_PREFIX {
@@ -458,7 +458,7 @@ pub fn draw_text(context: u64, text: &[u16], area: &Rect, options: u32) -> Point
                 _ => wrap(context, paragraph, width, &mut lines),
             }
         }
-        // El salto del final no abre otra línea.
+        // The final line break does not open another line.
         if lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()) {
             lines.pop();
         }
@@ -505,7 +505,7 @@ pub fn draw_text(context: u64, text: &[u16], area: &Rect, options: u32) -> Point
             let (none, spacing) = (core::ptr::null(), core::ptr::null());
             let (units, count) = (shown.as_ptr(), shown.len() as u32);
             ExtTextOutW(context, x, y, 0, none, units, count, spacing);
-            // Los renglones son trozos del texto: se mira en cuál cae la letra.
+            // The lines are pieces of the text: find which one the letter falls in.
             let start = (line.as_ptr() as usize - clean.as_ptr() as usize) / size_of::<u16>();
             if let Some(at) = underlined.and_then(|at| at.checked_sub(start))
                 && options & HIDE_PREFIX == 0

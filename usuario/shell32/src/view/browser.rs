@@ -1,5 +1,5 @@
-//! El explorador que un programa mete en su ventana (`IExplorerBrowser`): una vista detrás
-//! de otra, con las carpetas por las que se ha pasado.
+//! The browser that a program embeds in its window (`IExplorerBrowser`): one view after another,
+//! with the folders that have been visited.
 
 use super::native::*;
 use super::{Settings, VIEW, entries, mode};
@@ -31,7 +31,7 @@ struct Browser {
     window: Cell<u64>,
     view: RefCell<Owned>,
     view_window: Cell<u64>,
-    /// Las listas por las que se ha pasado, sin los ceros del final, y en cuál se está.
+    /// The lists that have been visited, without the final zeros, and which one is current.
     visited: RefCell<Vec<Vec<u8>>>,
     at: Cell<usize>,
     settings: Cell<Settings>,
@@ -109,7 +109,7 @@ static INPUT_TABLE: Table<6> = Table([
     host_accelerator as *const (),
 ]);
 
-/// Para `CoCreateInstance`.
+/// For `CoCreateInstance`.
 pub unsafe extern "system" fn create(_: u64, id: *const u8, target: *mut u64) -> i32 {
     let browser = Browser {
         window: Cell::new(0),
@@ -133,7 +133,7 @@ unsafe fn own<'a>(this: u64) -> &'a Browser {
     &unsafe { This::at(this) }.data
 }
 
-/// El explorador del que es parte algo.
+/// The browser that something is part of.
 unsafe fn whole<'a>(part: u64) -> (u64, &'a Browser) {
     unsafe {
         let this = Part::at(part).data.0;
@@ -162,7 +162,7 @@ extern "system" fn refuse(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-// --- La ventana ---
+// --- The window ---
 
 unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u64) -> u64 {
     const DATA: i32 = -21;
@@ -258,7 +258,7 @@ unsafe extern "system" fn destroy(this: u64) -> i32 {
     S_OK
 }
 
-/// Quita la vista que hay.
+/// Removes the current view.
 unsafe fn leave_view(browser: &Browser) {
     type Simple = unsafe extern "system" fn(u64) -> i32;
     let old = browser.view.replace(Owned(0));
@@ -271,8 +271,8 @@ unsafe fn leave_view(browser: &Browser) {
     }
 }
 
-/// El sitio puede ir en un grupo de ventanas que se mueven juntas: aquí se mueve ya. Como no
-/// cabe en un registro, el sitio llega por su dirección.
+/// The position may go in a group of windows that move together: here it is moved right away. Since
+/// it does not fit in a register, the position arrives by address.
 unsafe extern "system" fn set_area(this: u64, _group: *mut u64, area: *const Rect) -> i32 {
     unsafe {
         let area = *area;
@@ -319,8 +319,8 @@ unsafe extern "system" fn options(this: u64, target: *mut u32) -> i32 {
     S_OK
 }
 
-/// Las listas enteras de lo que haya en un objeto: datos, varias cosas, las de una carpeta o
-/// una sola.
+/// The absolute lists of whatever is in an object: data, several things, those of a folder or a
+/// single one.
 unsafe fn lists_in(thing: u64) -> Result<Vec<Vec<u8>>, i32> {
     type Count = unsafe extern "system" fn(u64, *mut u32) -> i32;
     type At = unsafe extern "system" fn(u64, u32, *mut u64) -> i32;
@@ -361,7 +361,7 @@ unsafe fn lists_in(thing: u64) -> Result<Vec<Vec<u8>>, i32> {
             }
             return Ok(all);
         }
-        // De uno en uno, como `IShellItem` o como lista.
+        // One by one, as `IShellItem` or as a list.
         let (list, is_item) = match (ask(thing, ITEMS), ask(thing, LISTS)) {
             (Some(items), _) => (items, true),
             (_, Some(lists)) => (lists, false),
@@ -382,11 +382,11 @@ unsafe fn lists_in(thing: u64) -> Result<Vec<Vec<u8>>, i32> {
     }
 }
 
-/// Enseña juntas cosas de cualquier sitio. Sin nada, una carpeta vacía que el programa irá
-/// llenando (`IResultsFolder`).
+/// Shows together things from anywhere. Without anything, an empty folder that the program will
+/// fill (`IResultsFolder`).
 unsafe extern "system" fn fill_from(this: u64, thing: u64, flags: u32) -> i32 {
     type Select = unsafe extern "system" fn(u64, *const u8, u32) -> i32;
-    /// Ir a donde está, y elegirlo.
+    /// Go to where it is, and select it.
     const SELECT: u32 = 0x100;
     unsafe {
         let all = match thing {
@@ -420,7 +420,7 @@ unsafe extern "system" fn fill_from(this: u64, thing: u64, flags: u32) -> i32 {
     S_OK
 }
 
-/// Solo se vacía lo que se ha llenado a mano.
+/// Only what has been filled by hand is emptied.
 unsafe extern "system" fn remove_all(this: u64) -> i32 {
     type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
     const UNEXPECTED: i32 = 0x8000_FFFF_u32 as i32;
@@ -456,7 +456,7 @@ unsafe extern "system" fn current_view(this: u64, id: *const u8, target: *mut u6
     }
 }
 
-// --- Los avisos ---
+// --- The notifications ---
 
 unsafe extern "system" fn advise(this: u64, listener: u64, target: *mut u32) -> i32 {
     unsafe {
@@ -489,7 +489,7 @@ unsafe extern "system" fn unadvise(this: u64, number: u32) -> i32 {
     }
 }
 
-/// Avisa a todos. Devuelve si a ninguno le parece mal.
+/// Notifies everyone. Returns whether none of them objects.
 unsafe fn tell(browser: &Browser, event: usize, value: u64) -> bool {
     type Tell = unsafe extern "system" fn(u64, u64) -> i32;
     let listeners = browser.listeners.borrow().clone();
@@ -505,9 +505,9 @@ mod event {
     pub const FAILED: usize = 6;
 }
 
-// --- Ir a una carpeta ---
+// --- Going to a folder ---
 
-/// Enseña una carpeta. La lista va sin los ceros del final.
+/// Shows a folder. The list goes without the final zeros.
 unsafe fn show(this: u64, folder: &Owned, list: &[u8]) -> i32 {
     type Get = unsafe extern "system" fn(u64, u64, *const u8, *mut u64) -> i32;
     type Create =
@@ -538,7 +538,7 @@ unsafe fn show(this: u64, folder: &Owned, list: &[u8]) -> i32 {
         let view = Owned(view);
         let old_window = browser.view_window.get();
         let had_focus = old_window != 0 && IsChild(old_window, GetFocus()) != 0;
-        // La que hay dice cómo se quiere ver la siguiente.
+        // The current one says how the next one should be displayed.
         let old = browser.view.borrow().clone();
         if old.0 != 0 {
             type Current = unsafe extern "system" fn(u64, *mut Settings) -> i32;
@@ -568,7 +568,7 @@ unsafe fn show(this: u64, folder: &Owned, list: &[u8]) -> i32 {
     S_OK
 }
 
-/// Va a una lista, si es una carpeta que existe.
+/// Goes to a list, if it is a folder that exists.
 unsafe fn go(this: u64, list: &[u8]) -> i32 {
     const FOLDER_BIT: u32 = 0x2000_0000;
     let place = unsafe { resolve(entries::whole(list).as_ptr()) };
@@ -626,7 +626,7 @@ unsafe extern "system" fn browse_list(this: u64, list: *const u8, how: u32) -> i
     }
 }
 
-/// Apunta dónde se está. Lo que había por delante se olvida.
+/// Records the current location. What was ahead is forgotten.
 fn remember(browser: &Browser, list: Vec<u8>) {
     let mut visited = browser.visited.borrow_mut();
     let at = browser.at.get();
@@ -638,7 +638,7 @@ fn remember(browser: &Browser, list: Vec<u8>) {
     browser.at.set(visited.len() - 1);
 }
 
-/// Una carpeta o cualquier cosa que sepa decir cuál es.
+/// A folder or anything that can say which one it is.
 unsafe extern "system" fn browse_object(this: u64, object: u64, how: u32) -> i32 {
     unsafe {
         if object == 0 {
@@ -667,7 +667,7 @@ unsafe extern "system" fn browse_object(this: u64, object: u64, how: u32) -> i32
     }
 }
 
-// --- `IShellBrowser`, lo que le pide la vista ---
+// --- `IShellBrowser`, what the view asks of it ---
 
 unsafe extern "system" fn host_window(this: u64, target: *mut u64) -> i32 {
     unsafe { *target = whole(this).1.window.get() };
@@ -703,9 +703,9 @@ unsafe extern "system" fn host_view(this: u64, target: *mut u64) -> i32 {
     }
 }
 
-// --- Las demás partes ---
+// --- The other parts ---
 
-/// Lo que no es del propio explorador se le pregunta al programa.
+/// What does not belong to the browser itself is asked of the program.
 unsafe extern "system" fn service(
     this: u64,
     wanted: *const u8,

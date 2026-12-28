@@ -1,4 +1,4 @@
-//! Las letras que hay: las de `C:\Windows\Fonts` y las que trae el programa.
+//! The fonts there are: those in `C:\Windows\Fonts` and those the program brings.
 
 use crate::bold;
 use crate::files::File;
@@ -14,17 +14,17 @@ use ttf_parser::{Face, GlyphId};
 /// `DWRITE_FONT_STRETCH_NORMAL`.
 pub const NORMAL_WIDTH: u32 = 5;
 
-/// Un dato de `DWRITE_FONT_PROPERTY_ID`, con su idioma y su valor.
+/// A piece of `DWRITE_FONT_PROPERTY_ID` data, with its language and its value.
 pub type Given = (u32, Named);
 
-/// Cómo se busca una letra.
+/// How a font is searched for.
 #[derive(Clone, Copy)]
 pub enum Alias<'a> {
-    /// Con lo que dice su archivo.
+    /// With what its file says.
     Own,
-    /// Con otro nombre.
+    /// With another name.
     Renamed(&'a str),
-    /// Solo con lo que dice el programa.
+    /// Only with what the program says.
     Given(&'a [Given]),
 }
 
@@ -36,7 +36,7 @@ pub struct Look {
 }
 
 impl Look {
-    /// La que dice el programa. Lo que falte o no valga es lo normal.
+    /// The one the program states. Whatever is missing or not valid is the normal value.
     fn given(given: &[Given]) -> Self {
         let number = |id: u32, most: u32| {
             let (_, (_, value)) = given.iter().find(|(own, _)| *own == id)?;
@@ -66,8 +66,8 @@ impl Look {
 
 const BOLD: u32 = 700;
 
-/// Los nombres de una familia dados por el programa. El segundo vale si falta el primero, y
-/// al revés.
+/// The names of a family given by the program. The second one is used if the first is missing, and
+/// the other way round.
 pub fn given_values(given: &[Given], id: u32) -> Vec<Named> {
     let own = |id: u32| -> Vec<Named> {
         let own = given.iter().filter(|(own, _)| *own == id);
@@ -84,7 +84,7 @@ pub fn given_values(given: &[Given], id: u32) -> Vec<Named> {
     }
 }
 
-/// Un estilo de una familia de letras.
+/// A style of a font family.
 pub struct Font {
     pub file: &'static File,
     pub index: u32,
@@ -93,21 +93,21 @@ pub struct Font {
     pub weight: u32,
     /// `DWRITE_FONT_STRETCH`.
     pub width: u32,
-    /// Inclinada en el archivo o, si no la hay, fingida.
+    /// Slanted in the file or, if there is none, simulated.
     pub is_italic: bool,
     pub is_simulated: bool,
-    /// Con las letras engordadas.
+    /// With the glyphs thickened.
     pub is_bold_simulated: bool,
-    /// Con un nombre que no es el del archivo.
+    /// With a name that is not that of the file.
     pub is_renamed: bool,
-    /// Lo que dice de ella el programa, en vez del archivo, para buscarla.
+    /// What the program says about it, instead of the file, for searching for it.
     pub given: Option<&'static [Given]>,
-    /// Lo gruesa, ancha e inclinada que se la tiene al buscarla.
+    /// The weight, width and slant it is taken to have when searching for it.
     pub look: Look,
-    /// Su `IDWriteFontFace`. Siempre es el mismo, porque los programas lo usan para
-    /// reconocer la letra.
+    /// Its `IDWriteFontFace`. It is always the same one, because programs use it to recognize the
+    /// font.
     pub object: Lock<u64>,
-    /// Lo que ya se ha leído de sus tablas para juntar letras.
+    /// What has already been read from its tables for joining glyphs.
     shaper: Lock<Option<&'static Shaper>>,
 }
 
@@ -120,7 +120,7 @@ pub struct Family {
 }
 
 impl Font {
-    /// Una letra de un archivo, con lo que haya que fingir. Con otro nombre, si se le da.
+    /// A font from a file, with whatever has to be simulated. With another name, if one is given.
     pub fn one(
         file: &'static File,
         index: u32,
@@ -181,7 +181,7 @@ impl Font {
         Some(font)
     }
 
-    /// Todas las de un archivo del programa.
+    /// All those of a file of the program.
     pub fn all(file: &'static File) -> Vec<&'static Self> {
         let count = ttf_parser::fonts_in_collection(file.data).unwrap_or(1);
         (0..count)
@@ -189,13 +189,13 @@ impl Font {
             .collect()
     }
 
-    /// El número de su dibujo de una letra, o 0 si no la tiene.
+    /// The number of its glyph for a character, or 0 if it does not have it.
     pub fn glyph(&self, c: u32) -> u16 {
         let glyph = char::from_u32(c).and_then(|c| self.face.glyph_index(c));
         glyph.map_or(0, |glyph| glyph.0)
     }
 
-    /// Lo que hace falta para juntar sus letras. Se lee la primera vez que se usa.
+    /// What is needed for joining its glyphs. It is read the first time it is used.
     pub fn shaper(
         &self,
     ) -> Option<(
@@ -222,15 +222,15 @@ impl Font {
         }
     }
 
-    /// Si dice cuánto miden sus letras a lo alto.
+    /// Whether it says how tall its glyphs are.
     pub fn has_heights(&self) -> bool {
         self.face.tables().vmtx.is_some()
     }
 
-    /// Lo que baja la pluma con una letra, y a qué altura desde el renglón empieza a bajar.
-    /// Sin medidas a lo alto son las de imprenta, no las de la línea.
+    /// How far the pen goes down with a glyph, and at what height from the baseline it starts going
+    /// down. Without vertical metrics they are the typographic ones, not those of the line.
     pub fn heights(&self, glyph: u16) -> [i32; 2] {
-        // Una negrita fingida crece hacia arriba.
+        // A simulated bold grows upwards.
         let growth = bold::growth(self) as i32;
         let id = GlyphId(glyph);
         if let Some(advance) = self.face.glyph_ver_advance(id) {
@@ -257,7 +257,7 @@ impl Font {
         }
     }
 
-    /// La de verdad, si ya está aquí. Si no está, se apunta para bajarla.
+    /// The real one, if it is already here. If it is not, it is noted down for downloading.
     pub fn now(&'static self) -> Result<&'static Self, i32> {
         if self.file.arrived().is_none() {
             self.file.want();
@@ -266,7 +266,7 @@ impl Font {
         self.arrived()
     }
 
-    /// Lo mismo, sin apuntarla.
+    /// The same, without noting it down.
     pub fn arrived(&'static self) -> Result<&'static Self, i32> {
         let file = self.file.arrived().ok_or(remote::REMOTE)?;
         if core::ptr::eq(file, self.file) {
@@ -276,7 +276,7 @@ impl Font {
         Self::one(file, self.index, how, self.alias()).ok_or(crate::BAD_FILE)
     }
 
-    /// La misma, con lo que dice su archivo.
+    /// The same one, with what its file says.
     pub fn plain(&'static self) -> &'static Self {
         let how = [self.is_bold_simulated, self.is_simulated];
         match self.given {
@@ -285,9 +285,9 @@ impl Font {
         }
     }
 
-    /// Esta misma con lo que haya que fingir para que sea negrita o cursiva.
+    /// This same one with whatever has to be simulated for it to be bold or italic.
     pub fn alike(&'static self, [is_bold, is_oblique]: [bool; 2]) -> &'static Self {
-        /// Desde aquí ya es bastante gruesa.
+        /// From here on it is already thick enough.
         const THICK: u32 = 551;
         let how = [
             self.is_bold_simulated || is_bold && self.look.weight < THICK,
@@ -296,7 +296,7 @@ impl Font {
         Self::one(self.file, self.index, how, self.alias()).unwrap_or(self)
     }
 
-    /// Si se llama así en algún idioma.
+    /// Whether it is called that in some language.
     fn is_of(&self, family: &str) -> bool {
         let own = [&self.family];
         let given = self.given.unwrap_or(&[]).iter();
@@ -306,7 +306,7 @@ impl Font {
             .any(|name| text::same(name, family))
     }
 
-    /// Lo que ocupa el dibujo de una letra, según lo que lleva apuntado el archivo.
+    /// What the drawing of a glyph takes up, according to what the file has recorded.
     pub fn bounds(&self, glyph: u16) -> Option<ttf_parser::Rect> {
         let own = || {
             let table = |name| {
@@ -331,7 +331,7 @@ impl Font {
         own().or_else(|| self.face.glyph_bounding_box(GlyphId(glyph)))
     }
 
-    /// Lo que sube y baja una línea, y lo que se separa de la siguiente.
+    /// How far a line rises and descends, and how far apart it is from the next one.
     pub fn line(&self) -> (u16, u16, i16) {
         let face = &self.face;
         let positive = |value: i16| value.unsigned_abs();
@@ -351,7 +351,7 @@ impl Font {
         }
         let ascent = positive(os2.windows_ascender());
         let descent = positive(os2.windows_descender());
-        // La separación cuenta solo lo que no cabe ya en la línea.
+        // The gap counts only what does not already fit in the line.
         let header = face.tables().hhea;
         let whole = header.ascender as i32 - header.descender as i32 + header.line_gap as i32;
         let gap = (whole - ascent as i32 - descent as i32).max(0);
@@ -359,13 +359,13 @@ impl Font {
     }
 }
 
-/// Desde aquí una letra se tiene por negrita.
+/// From here on a font is considered bold.
 pub const fn is_bold_weight(weight: u32) -> bool {
     weight >= 600
 }
 
-/// Las junta por el nombre de su familia, en el orden en que llegan. Detrás de las que hay
-/// van las cursivas y negritas que hay que fingir.
+/// Groups them by their family name, in the order they arrive. After the existing ones come the
+/// italics and bolds that have to be simulated.
 pub fn families(fonts: &[&'static Font]) -> Vec<Family> {
     let mut families: Vec<Family> = Vec::new();
     for &font in fonts {
@@ -393,7 +393,7 @@ pub fn families(fonts: &[&'static Font]) -> Vec<Family> {
         if real.iter().any(|font| is_bold_weight(font.look.weight)) {
             continue;
         }
-        // Las muy finas y las casi negritas no se engordan.
+        // Very thin and nearly bold ones are not thickened.
         const MEDIUM: u32 = 400;
         let nearest = |is_italic: bool| {
             let own = real.iter().filter(|font| font.look.is_italic == is_italic);
@@ -412,7 +412,7 @@ pub fn families(fonts: &[&'static Font]) -> Vec<Family> {
     families
 }
 
-/// Pone delante las más parecidas a lo pedido.
+/// Puts the ones most similar to the requested one first.
 pub fn sort(fonts: &mut [&'static Font], [weight, width]: [u32; 2], is_italic: bool) {
     fonts.sort_by_key(|font| {
         (
@@ -425,8 +425,8 @@ pub fn sort(fonts: &mut [&'static Font], [weight, width]: [u32; 2], is_italic: b
     });
 }
 
-/// De esas letras, las de una familia, con la más parecida a lo pedido delante. A cada una
-/// se le finge lo que le falte.
+/// Of those fonts, the ones of a family, with the one most similar to the requested one first.
+/// Whatever each one lacks is simulated.
 pub fn matching(
     fonts: &[&'static Font],
     family: &str,
@@ -442,10 +442,10 @@ pub fn matching(
     found
 }
 
-/// Las de `C:\Windows\Fonts`, que se leen la primera vez que hacen falta.
+/// Those in `C:\Windows\Fonts`, which are read the first time they are needed.
 pub fn system() -> &'static [&'static Font] {
-    /// Cada letra, menos la última, tiene dos nombres: el de siempre en Windows, que es el que piden los
-    /// programas, y el del archivo con el que se dibuja.
+    /// Each font, except the last one, has two names: the usual one in Windows, which is the one
+    /// programs ask for, and that of the file it is drawn with.
     const FAMILIES: [(&[&str], &[&str]); 4] = [
         (&["Segoe UI", "Selawik"], &["selawk.ttf", "selawkb.ttf"]),
         (

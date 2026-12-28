@@ -1,4 +1,4 @@
-//! De un nombre de la tarjeta a otro: su número, su identificador, su GUID y sus textos.
+//! From one name of the card to another: its number, its identifier, its GUID and its texts.
 
 use crate::{Card, NO_WAIT, TYPE_ETHERNET, cards, error, luid, set_error};
 use alloc::string::String;
@@ -11,14 +11,14 @@ impl Card {
         luid(self.kind, self.index)
     }
 
-    /// El mismo que se da escrito.
+    /// The same one that is given in writing.
     pub fn guid(&self) -> Guid {
         let mut guid = [0; 16];
         guid[12..].copy_from_slice(&self.index.to_be_bytes());
         guid
     }
 
-    /// El que le pone el sistema: la clase y el número.
+    /// The one set by the system: the kind and the number.
     pub fn system_name(&self) -> String {
         let kind = match self.kind {
             TYPE_ETHERNET => "ethernet",
@@ -32,18 +32,18 @@ fn search(is_it: impl Fn(&Card) -> bool) -> Option<Card> {
     cards(NO_WAIT).into_iter().find(is_it)
 }
 
-/// Escribe el dato de la tarjeta, o cero y un error si no hay ninguna así.
+/// Writes the value of the card, or zero and an error if there is no such card.
 unsafe fn give<T: Copy + Default>(found: Option<T>, target: *mut T, missing: u32) -> u32 {
     if target.is_null() {
         return error::INVALID_PARAMETER;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write_unaligned(found.unwrap_or_default()) };
     if found.is_some() { 0 } else { missing }
 }
 
 unsafe fn read<T: Copy>(source: *const T) -> Option<T> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     (!source.is_null()).then(|| unsafe { source.read_unaligned() })
 }
 
@@ -80,7 +80,7 @@ pub unsafe extern "system" fn ConvertInterfaceGuidToLuid(guid: *const Guid, id: 
     }
 }
 
-/// Con longitudes en letras y contando el nulo.
+/// With lengths in letters and counting the null.
 unsafe fn give_text<T: Copy + From<u8>>(text: Option<Vec<T>>, target: *mut T, size: usize) -> u32 {
     let Some(text) = text.filter(|_| !target.is_null()) else {
         return error::INVALID_PARAMETER;
@@ -88,7 +88,7 @@ unsafe fn give_text<T: Copy + From<u8>>(text: Option<Vec<T>>, target: *mut T, si
     if text.len() >= size {
         return error::NOT_ENOUGH_MEMORY;
     }
-    // SAFETY: cabe, con el nulo.
+    // SAFETY: it fits, with the null.
     unsafe {
         target.copy_from_nonoverlapping(text.as_ptr(), text.len());
         target.add(text.len()).write(T::from(0));
@@ -101,7 +101,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 unsafe fn wide_text(text: *const u16) -> Vec<u16> {
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let units = (0..).map(|at| unsafe { *text.add(at) });
     units.take_while(|&unit| unit != 0).collect()
 }
@@ -136,7 +136,7 @@ pub unsafe extern "system" fn ConvertInterfaceLuidToNameA(
     }
 }
 
-/// El que ve el usuario.
+/// The one that the user sees.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ConvertInterfaceLuidToAlias(
     id: *const u64,
@@ -188,21 +188,21 @@ pub unsafe extern "system" fn ConvertInterfaceAliasToLuid(name: *const u16, id: 
     }
 }
 
-/// Cero si no hay ninguna.
+/// Zero if there is none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn if_nametoindex(name: *const i8) -> u32 {
     if name.is_null() {
         return 0;
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let name = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
-    // También vale el número escrito.
+    // The number in writing is also valid.
     let number = str::from_utf8(name).ok().and_then(|name| name.parse().ok());
     let found = search(|card| card.system_name().as_bytes() == name || Some(card.index) == number);
     found.map_or(0, |card| card.index)
 }
 
-/// En `target` caben 257 letras (`IF_NAMESIZE`).
+/// `target` has room for 257 letters (`IF_NAMESIZE`).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn if_indextoname(index: u32, target: *mut u8) -> *mut u8 {
     const SIZE: usize = 257;
@@ -217,13 +217,13 @@ pub unsafe extern "system" fn if_indextoname(index: u32, target: *mut u8) -> *mu
     }
 }
 
-/// El número con el que lo enseñan los programas de antes.
+/// The number with which older programs show it.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetFriendlyIfIndex(index: u32) -> u32 {
     index & 0x00FF_FFFF
 }
 
-// --- Compartimentos: solo está el primero ---
+// --- Compartments: only the first one exists ---
 
 const COMPARTMENT: u32 = 1;
 

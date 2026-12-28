@@ -1,5 +1,5 @@
-//! Los nombres que lleva escritos un archivo de letras: el de la familia, el del estilo, el
-//! autor, la licencia…
+//! The names written in a font file: that of the family, that of the style, the author, the
+//! license…
 
 use crate::fonts::Font;
 use crate::strings::{ENGLISH, Named, english};
@@ -7,7 +7,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use ttf_parser::{Face, PlatformId, name_id};
 
-/// Los idiomas de Windows más corrientes. Con otro, el nombre no se da.
+/// The most common Windows languages. With any other, the name is not given.
 const LANGUAGES: [(u16, &str); 60] = [
     (0x0409, ENGLISH),
     (0x0401, "ar-sa"),
@@ -71,7 +71,7 @@ const LANGUAGES: [(u16, &str); 60] = [
     (0x0C0C, "fr-ca"),
 ];
 
-/// Un nombre en cada idioma en que esté.
+/// A name in each language it is in.
 pub fn all(face: &Face, id: u16) -> Vec<Named> {
     let names = face.names().into_iter();
     let names = names.filter(|name| name.name_id == id && name.platform_id == PlatformId::Windows);
@@ -91,20 +91,20 @@ pub fn all(face: &Face, id: u16) -> Vec<Named> {
     found
 }
 
-/// El que se usa para todo: en inglés o, si no está, el primero.
+/// The one used for everything: in English or, if it is not there, the first one.
 pub fn one(face: &Face, id: u16) -> Option<String> {
     let names = all(face, id);
     let found = names.iter().find(|(language, _)| language == ENGLISH);
     found.or(names.first()).map(|(_, name)| name.clone())
 }
 
-/// El de la familia entera, no el de los que solo tienen cuatro estilos.
+/// That of the whole family, not the one for those that only have four styles.
 pub fn family(face: &Face) -> Option<String> {
     one(face, name_id::TYPOGRAPHIC_FAMILY).or_else(|| one(face, name_id::FAMILY))
 }
 
 impl Font {
-    /// El nombre de su estilo.
+    /// The name of its style.
     pub fn style_name(&self) -> String {
         let own = one(&self.face, name_id::TYPOGRAPHIC_SUBFAMILY)
             .or_else(|| one(&self.face, name_id::SUBFAMILY))
@@ -132,7 +132,7 @@ impl Font {
         const WIN32_FAMILY: u32 = 11;
         const WIN32_STYLE: u32 = 12;
         const FULL: u32 = 16;
-        /// Qué nombre del archivo es cada uno, desde el 1.
+        /// Which name of the file each one is, from 1.
         const IDS: [u16; 19] = [
             0, 5, 7, 8, 9, 12, 10, 11, 13, 14, 1, 2, 16, 17, 19, 4, 6, 20, 21,
         ];
@@ -141,7 +141,7 @@ impl Font {
         };
         let is_simulated = self.is_simulated || self.is_bold_simulated;
         match which {
-            // Con el nombre que tiene en este sistema, que puede no ser el del archivo.
+            // With the name it has on this system, which may not be that of the file.
             WIN32_FAMILY if self.is_renamed => english(&self.family),
             FULL if self.is_renamed || is_simulated => {
                 let style = self.style_name();

@@ -1,5 +1,5 @@
-//! Lo que quedaba de `shell32` y de las asociaciones: formas en bytes, la configuración de una
-//! carpeta (`desktop.ini`), claves de una clase y nombres que no estén cogidos.
+//! What was left of `shell32` and of the associations: byte forms, the configuration of a folder
+//! (`desktop.ini`), keys of a class and names that are not taken.
 
 use crate::narrow::{given, in_place, pointer, sized, write};
 use crate::object::method;
@@ -24,7 +24,7 @@ macro_rules! answers {
 }
 
 answers! {
-    // Los programas de MS-DOS, que no corren, y el control de direcciones de red.
+    // MS-DOS programs, which do not run, and the network address control.
     0 => u64 {
         PifMgr_OpenProperties PifMgr_GetProperties PifMgr_SetProperties PifMgr_CloseProperties
         InitNetworkAddressControl SignalFileOpen
@@ -32,13 +32,13 @@ answers! {
     E_NOTIMPL => i32 {
         SHCreateDefaultExtractIcon SHCreateDefaultPropertiesOp SHCreateQueryCancelAutoPlayMoniker
     }
-    // Ningún programa se ha apuntado para abrir direcciones de Internet.
+    // No program has registered to open Internet addresses.
     NO_ASSOCIATION => i32 { SHAssocEnumHandlersForProtocolByApplication }
-    // Los archivos no guardan más propiedades que las suyas.
+    // Files store no properties other than their own.
     S_OK => i32 { SHAddDefaultPropertiesByExt }
 }
 
-// --- Formas en bytes ---
+// --- Byte forms ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SHGetIconOverlayIndexA(path: u64, index: i32) -> i32 {
@@ -59,7 +59,7 @@ pub unsafe extern "system" fn ExtractAssociatedIconA(
     if path.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama, aquí y en las demás.
+    // SAFETY: the caller guarantees it, here and in the others.
     unsafe {
         in_place(path, |path| {
             crate::places::ExtractAssociatedIconW(module, path, index)
@@ -138,7 +138,7 @@ pub unsafe extern "system" fn SHGetFolderPathAndSubDirA(
     }
 }
 
-/// `WIN32_FIND_DATAA` es la otra con los nombres en bytes.
+/// `WIN32_FIND_DATAA` is the other one with byte names.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetDataFromIDListA(
     folder: u64,
@@ -147,7 +147,7 @@ pub unsafe extern "system" fn SHGetDataFromIDListA(
     target: *mut u8,
     size: i32,
 ) -> i32 {
-    /// Lo de delante de los nombres, y lo que mide toda.
+    /// What precedes the names, and the size of the whole.
     const NAMES: usize = 44;
     const SIZE: i32 = 320;
     if target.is_null() || size < SIZE {
@@ -186,13 +186,13 @@ macro_rules! narrow_queries {
             target: *mut u8,
             size: *mut u32,
         ) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 let extra = given(extra);
                 $(let $first = $convert($first);
                 let $first = pointer(&$first);)?
                 if target.is_null() && !size.is_null() {
-                    // Solo se pregunta cuánto mide: puede sobrar algo.
+                    // Only the size is being asked for: it may be more than needed.
                     let none = ptr::null_mut();
                     let status = $own(flags, what, $first, pointer(&extra), none, size);
                     *size *= 3;
@@ -211,7 +211,7 @@ narrow_queries! {
     AssocQueryStringByKeyA = crate::places::AssocQueryStringByKeyW, key: u64;
 }
 
-/// Abre la clave de una clase de archivos.
+/// Opens the key of a file class.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocQueryKeyW(
     _flags: u32,
@@ -227,7 +227,7 @@ pub unsafe extern "system" fn AssocQueryKeyW(
     if name.is_null() || target.is_null() || !matches!(which, COMMAND | CLASS) {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let class = crate::associations::class_of(units(name));
@@ -241,7 +241,7 @@ pub unsafe extern "system" fn AssocQueryKeyW(
             return NO_ASSOCIATION;
         };
         *target = key.0;
-        // La cierra quien la ha pedido.
+        // Whoever requested it closes it.
         core::mem::forget(key);
     }
     S_OK
@@ -262,7 +262,7 @@ pub unsafe extern "system" fn AssocQueryKeyA(
     }
 }
 
-/// Qué clase de cosa es un archivo para el usuario: un texto, una imagen, un vídeo…
+/// What kind of thing a file is to the user: a text, an image, a video…
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AssocGetPerceivedType(
     extension: *const u16,
@@ -303,7 +303,7 @@ pub unsafe extern "system" fn AssocGetPerceivedType(
     if extension.is_null() || kind.is_null() || flag.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let extension = units(extension);
         (*kind, *flag) = (0, 0);
@@ -337,13 +337,13 @@ pub unsafe extern "system" fn AssocGetPerceivedType(
     }
 }
 
-// --- Rutas, iconos y unidades ---
+// --- Paths, icons and drives ---
 
-/// Una ruta entera, en el mismo sitio.
+/// A full path, in the same place.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathQualify(path: *mut u16) {
     let mut whole = [0u16; MAX_PATH];
-    // SAFETY: lo garantiza quien llama: caben los de una ruta.
+    // SAFETY: the caller guarantees it: there is room for a path.
     unsafe {
         let size = whole.len() as u32;
         if crate::routes::PathSearchAndQualifyW(path, whole.as_mut_ptr(), size) != 0 {
@@ -352,18 +352,18 @@ pub unsafe extern "system" fn PathQualify(path: *mut u16) {
     }
 }
 
-/// El número de un icono en las listas del sistema, que se añade si no está.
+/// The number of an icon in the system lists, to which it is added if missing.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Shell_GetCachedImageIndex(
     path: *const u16,
     index: i32,
     _flags: u32,
 ) -> i32 {
-    // Solo se guarda el primero de cada archivo.
+    // Only the first one of each file is stored.
     if path.is_null() || index != 0 {
         return -1;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut info = crate::info::FileInfo::new();
         let size = size_of::<crate::info::FileInfo>() as u32;
@@ -388,18 +388,18 @@ pub unsafe extern "system" fn Shell_GetCachedImageIndexA(
     }
 }
 
-/// Qué lleva el disco de una unidad: ninguna tiene discos que se cambien.
+/// What the disk of a drive holds: none has removable disks.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetDriveMedia(_drive: *const u16, content: *mut u32) -> i32 {
     if content.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *content = 0 };
     E_FAIL
 }
 
-// --- La configuración de una carpeta ---
+// --- The configuration of a folder ---
 
 /// `SHFOLDERCUSTOMSETTINGS`.
 #[repr(C)]
@@ -422,8 +422,8 @@ pub struct Custom {
 }
 const _: () = assert!(size_of::<Custom>() == 104);
 
-/// Lo que se ha dicho de una carpeta va en su `desktop.ini`, y la carpeta queda marcada para
-/// que se mire.
+/// What has been set for a folder goes in its `desktop.ini`, and the folder is marked so that it
+/// gets read.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetSetFolderCustomSettings(
     settings: *mut Custom,
@@ -460,7 +460,7 @@ pub unsafe extern "system" fn SHGetSetFolderCustomSettings(
         return E_INVALIDARG;
     }
     let ended = |text: &str| terminated(&wide(text));
-    // SAFETY: lo garantiza quien llama. Los demás textos acaban en nulo.
+    // SAFETY: the caller guarantees it. The other texts end in a null.
     unsafe {
         let settings = &mut *settings;
         let folder = units(path);
@@ -485,7 +485,7 @@ pub unsafe extern "system" fn SHGetSetFolderCustomSettings(
             read(ICON, "IconFile", settings.icon, settings.icon_size);
             read(ICON, "IconResource", settings.icon, settings.icon_size);
             if found.get() & ICON != 0 {
-                // `archivo,número`; si van aparte, el número tiene su línea.
+                // `archivo,número`; if they are separate, the number has its own line.
                 let mut number = [0u16; 16];
                 read(ICON, "IconIndex", number.as_mut_ptr(), 16);
                 let own = crate::routes::PathParseIconLocationW(settings.icon);
@@ -500,7 +500,7 @@ pub unsafe extern "system" fn SHGetSetFolderCustomSettings(
         let mut is_done = true;
         let mut save = |key: &str, value: Vec<u16>| {
             let (key, value) = (ended(key), terminated(&value));
-            // Vacío es quitarlo.
+            // Empty means removing it.
             let value = if value.len() > 1 {
                 value.as_ptr()
             } else {
@@ -540,7 +540,7 @@ pub unsafe extern "system" fn SHGetSetFolderCustomSettings(
 }
 
 fn guid_text(id: &[u8; 16]) -> String {
-    // SAFETY: son sus dieciséis bytes.
+    // SAFETY: they are its sixteen bytes.
     let number = unsafe { crate::object::guid(id.as_ptr()) };
     let part = |shift: u32, digits: u32| number >> shift & ((1 << (digits * 4)) - 1);
     alloc::format!(
@@ -553,9 +553,9 @@ fn guid_text(id: &[u8; 16]) -> String {
     )
 }
 
-// --- Nombres sin coger ---
+// --- Names not taken ---
 
-/// Un flujo o un almacén nuevo dentro de otro, con un número detrás si el nombre está cogido.
+/// A new stream or storage inside another, with a number after it if the name is taken.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StgMakeUniqueName(
     parent: u64,
@@ -568,13 +568,13 @@ pub unsafe extern "system" fn StgMakeUniqueName(
     const STREAM: u128 = 0x0000000C_0000_0000_C000_000000000046;
     const STORAGE: u128 = 0x0000000B_0000_0000_C000_000000000046;
     const ALREADY_THERE: i32 = 0x8003_0050_u32 as i32;
-    /// Dónde están `CreateStream` y `CreateStorage`.
+    /// Where `CreateStream` and `CreateStorage` are.
     const CREATE_STREAM: usize = 3;
     const CREATE_STORAGE: usize = 5;
     if parent == 0 || name.is_null() || id.is_null() || target.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = 0;
         let which = match crate::object::guid(id) {

@@ -1,8 +1,8 @@
-//! La letra de iconos. Los programas piden la de Windows, «Segoe Fluent Icons», que no es
-//! libre; Microsoft publica los mismos dibujos en otra, con licencia MIT, pero con otros
-//! códigos y miles de iconos que no se usan. De ella se sacan los de `iconos.txt`, con los
-//! códigos de Windows. Lo hacen `xtask`, para la que viene con mi-os, y el gestor, que pone
-//! la suya en `C:\Apps\bin`: `gdi32.dll` prefiere esa.
+//! The icon font. Programs ask for the Windows one, "Segoe Fluent Icons", which is not free;
+//! Microsoft publishes the same drawings in another one, with an MIT license, but with different
+//! codes and thousands of icons that are not used. Those in `iconos.txt` are taken from it, with
+//! the Windows codes. This is done by `xtask`, for the one that comes with mi-os, and by `gestor`,
+//! which puts its own in `C:\Apps\bin`: `gdi32.dll` prefers that one.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -11,7 +11,7 @@ const TABLE: &str = include_str!("../iconos.txt");
 const HEADER: usize = 12;
 const RECORD: usize = 16;
 
-/// El código de cada icono y su nombre.
+/// The code of each icon and its name.
 fn wanted() -> impl Iterator<Item = (u32, &'static str)> {
     TABLE.lines().filter_map(|line| {
         let (code, name) = line.split_once(' ')?;
@@ -35,9 +35,9 @@ fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
     font.get(long(record, 8)?..)?.get(..long(record, 12)?)
 }
 
-/// El número de cada dibujo, por su nombre.
+/// The number of each glyph, by its name.
 fn names(post: &[u8]) -> Option<BTreeMap<&[u8], usize>> {
-    /// Los nombres propios van detrás de los que tienen todas las letras.
+    /// The font's own names go after the ones that all fonts have.
     const COMMON: usize = 258;
     const START: usize = 34;
     let count = short(post, 32)?;
@@ -58,7 +58,7 @@ fn names(post: &[u8]) -> Option<BTreeMap<&[u8], usize>> {
     Some(names)
 }
 
-/// Un dibujo y lo que ocupa a lo ancho.
+/// A glyph and its width.
 struct Glyph<'a> {
     outline: &'a [u8],
     measures: [u8; 4],
@@ -69,7 +69,7 @@ struct Source<'a> {
     outlines: &'a [u8],
     measures: &'a [u8],
     wide_offsets: bool,
-    /// Los últimos tienen todos el mismo ancho.
+    /// The last ones all have the same width.
     measured: usize,
 }
 
@@ -94,7 +94,7 @@ impl<'a> Source<'a> {
     fn glyph(&self, glyph: usize) -> Option<Glyph<'a>> {
         let range = self.offset(glyph)?..self.offset(glyph + 1)?;
         let outline = self.outlines.get(range)?;
-        // Uno hecho con otros haría falta sacarlo con ellos.
+        // One made out of others would have to be extracted with them.
         const COMPOUND: usize = 0x8000;
         if !outline.is_empty() && short(outline, 0)? >= COMPOUND {
             return None;
@@ -124,13 +124,13 @@ fn replaced(table: &[u8], at: usize, value: usize) -> Option<Vec<u8>> {
     Some(table)
 }
 
-/// La letra con los iconos de Windows, y los que no están en la que se da. `None` si no es
-/// una letra TrueType con nombres.
+/// The font with the Windows icons, and those missing from the one given. `None` if it is not a
+/// TrueType font with names.
 pub fn convert(font: &[u8]) -> Option<(Vec<u8>, Vec<&'static str>)> {
     let source = Source::new(font)?;
     let names = names(table(font, b"post")?)?;
     let mut missing = Vec::new();
-    // El primero es el de los que faltan.
+    // The first one is that of the missing ones.
     let mut glyphs = alloc::vec![source.glyph(0)?];
     let mut codes: BTreeMap<u32, usize> = BTreeMap::new();
     for (code, name) in wanted() {
@@ -154,7 +154,7 @@ pub fn convert(font: &[u8]) -> Option<(Vec<u8>, Vec<&'static str>)> {
     }
     put(&mut offsets, outlines.len());
 
-    // Un grupo por código, en el formato 12.
+    // One group per code, in format 12.
     let mut map = alloc::vec![0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12, 0, 12, 0, 0];
     put(&mut map, 16 + codes.len() * 12);
     put(&mut map, 0);
@@ -165,7 +165,7 @@ pub fn convert(font: &[u8]) -> Option<(Vec<u8>, Vec<&'static str>)> {
         put(&mut map, glyph);
     }
 
-    // Por orden alfabético, como se buscan.
+    // In alphabetical order, as they are looked up.
     let tables: [(&[u8; 4], Vec<u8>); 7] = [
         (b"cmap", map),
         (b"glyf", outlines),

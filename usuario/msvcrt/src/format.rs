@@ -1,4 +1,4 @@
-//! La familia de `printf`.
+//! The `printf` family.
 
 use crate::convert::digits;
 use crate::errno::{self, EINVAL, ERANGE};
@@ -9,12 +9,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::VaList;
 
-/// En qué se distinguen las dos bibliotecas de Windows.
+/// How the two Windows libraries differ.
 #[derive(Clone, Copy)]
 pub struct Style {
-    /// Decimales exactos, `inf`, `nan` y exponentes de dos cifras.
+    /// Exact decimals, `inf`, `nan` and two-digit exponents.
     pub modern: bool,
-    /// `%s` en las funciones de UTF-16 es también UTF-16.
+    /// `%s` in the UTF-16 functions is also UTF-16.
     pub wide_strings: bool,
 }
 
@@ -32,7 +32,7 @@ impl Style {
     }
 }
 
-/// Lee los argumentos variables, que en x64 ocupan ocho bytes cada uno.
+/// Reads the variable arguments, which on x64 take eight bytes each.
 struct Arguments(*const u64);
 
 impl Arguments {
@@ -65,7 +65,7 @@ enum Length {
     Wide,
 }
 
-/// Da formato a un texto. `None` si algún carácter no se puede convertir.
+/// Formats a text. `None` if some character cannot be converted.
 pub unsafe fn format<T: Unit>(
     pattern: *const T,
     arguments: *const u64,
@@ -185,7 +185,7 @@ pub unsafe fn format<T: Unit>(
                     digits.clear();
                 }
                 if kind == 'o' && options.alternate && digits.first() != Some(&b'0') {
-                    // Con precisión de sobra, el cero ya va delante.
+                    // With precision to spare, the zero is already in front.
                     if options.precision.is_none_or(|p| p <= digits.len()) {
                         digits.insert(0, b'0');
                     }
@@ -233,7 +233,7 @@ pub unsafe fn format<T: Unit>(
                 text.truncate(limit);
                 pad(&mut output, &text, &options);
             }
-            // La antigua ni la escribe ni consume su argumento.
+            // The old one neither writes it nor consumes its argument.
             'F' if !style.modern => {}
             'e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'a' | 'A' => {
                 let number = f64::from_bits(value());
@@ -304,7 +304,7 @@ fn pad<T: Unit>(output: &mut Vec<T>, text: &[T], options: &Options) {
     }
 }
 
-/// Escribe un número ya convertido, con su signo o prefijo delante de los ceros.
+/// Writes an already converted number, with its sign or prefix before the zeros.
 fn numeric<T: Unit>(output: &mut Vec<T>, prefix: &str, body: &[u8], options: &Options, zero: bool) {
     let missing = options.width.saturating_sub(prefix.len() + body.len());
     let zero = zero && !options.left;
@@ -333,15 +333,14 @@ fn integer<T: Unit>(output: &mut Vec<T>, mut digits: Vec<u8>, prefix: &str, opti
     numeric(output, prefix, &digits, options, zero);
 }
 
-/// Cifras con el punto detrás de las `point` primeras.
+/// Digits with the point after the first `point` ones.
 struct Decimal {
     digits: Vec<u8>,
     point: i32,
 }
 
 impl Decimal {
-    /// Las 17 cifras con las que trabaja la biblioteca antigua. Los valores
-    /// especiales también son «cifras»: `1.#INF`.
+    /// The 17 digits the old library works with. Special values are "digits" too: `1.#INF`.
     fn old(value: f64) -> Self {
         let special: &[u8] = if value.is_infinite() {
             b"1#INF"
@@ -365,8 +364,8 @@ impl Decimal {
         }
     }
 
-    /// Deja `count` cifras. Redondea comparando caracteres, también en los valores
-    /// especiales: de ahí que Windows escriba a veces `1.#IO`.
+    /// Leaves `count` digits. It rounds by comparing characters, also in special values: that is
+    /// why Windows sometimes writes `1.#IO`.
     fn round(mut self, count: i32) -> Self {
         let Ok(count) = usize::try_from(count) else {
             return Self {
@@ -396,7 +395,7 @@ impl Decimal {
     }
 }
 
-/// `value` sin signo, con esos decimales.
+/// `value` without sign, with that many decimals.
 fn fixed(value: f64, precision: usize, modern: bool) -> String {
     if modern {
         return alloc::format!("{:.*}", precision, value.abs());
@@ -404,7 +403,7 @@ fn fixed(value: f64, precision: usize, modern: bool) -> String {
     let number = Decimal::old(value);
     let point = number.point;
     let number = number.round(point.saturating_add(precision as i32));
-    // Al redondear puede haber una cifra más delante, y faltar una detrás.
+    // Rounding can produce one more digit in front, and leave one missing at the end.
     let mut text = String::new();
     let digit = |at: i32| {
         let found = usize::try_from(at)
@@ -428,7 +427,7 @@ fn fixed(value: f64, precision: usize, modern: bool) -> String {
     text
 }
 
-/// Mantisa con esos decimales, y exponente.
+/// Mantissa with that many decimals, and exponent.
 fn exponential(value: f64, precision: usize, modern: bool) -> (String, i32) {
     if modern {
         let text = alloc::format!("{:.*e}", precision, value.abs());
@@ -457,7 +456,7 @@ fn hexadecimal(value: f64, precision: Option<usize>, modern: bool) -> (String, i
     let mut mantissa = bits & ((1 << 52) - 1) | ((biased != 0) as u64) << 52;
     if precision < DIGITS {
         let dropped = (DIGITS - precision) * 4;
-        // La antigua solo mira la primera cifra que quita, y con un 8 no redondea.
+        // The old one only looks at the first digit it removes, and with an 8 it does not round.
         let half = if modern {
             1 << (dropped - 1)
         } else {
@@ -564,18 +563,18 @@ fn float<T: Unit>(output: &mut Vec<T>, value: f64, kind: char, options: &Options
 
 // --- Destinos ---
 
-/// Reglas de las distintas versiones cuando el texto no cabe.
+/// Rules of the different versions when the text does not fit.
 #[derive(PartialEq, Clone, Copy)]
 enum Room {
-    /// Sin límite.
+    /// No limit.
     Endless,
-    /// `_snprintf`: corta sin nulo y devuelve -1.
+    /// `_snprintf`: truncates without a null and returns -1.
     Old,
-    /// `snprintf`: corta con nulo y devuelve lo que mediría.
+    /// `snprintf`: truncates with a null and returns what the length would be.
     Standard,
-    /// Corta con nulo y devuelve -1.
+    /// Truncates with a null and returns -1.
     Truncate,
-    /// Las que acaban en `_s`: deja el texto vacío y devuelve -1.
+    /// Those ending in `_s`: leaves the text empty and returns -1.
     Strict,
 }
 
@@ -624,7 +623,7 @@ unsafe fn to_buffer<T: Unit>(text: Option<Vec<T>>, target: *mut T, size: usize, 
     }
 }
 
-/// `_vsnprintf_s`: `count` es lo máximo que se quiere escribir.
+/// `_vsnprintf_s`: `count` is the most that is wanted to be written.
 unsafe fn to_limited<T: Unit>(
     text: Option<Vec<T>>,
     target: *mut T,
@@ -642,11 +641,11 @@ unsafe fn to_limited<T: Unit>(
 }
 
 fn pointer(arguments: VaList) -> *const u64 {
-    // SAFETY: en Windows, una lista de argumentos es solo un puntero.
+    // SAFETY: on Windows, an argument list is just a pointer.
     unsafe { core::mem::transmute(arguments) }
 }
 
-/// Las funciones antiguas, para bytes y para UTF-16.
+/// The old functions, for bytes and for UTF-16.
 macro_rules! family {
     ($unit:ty, $write:ident, $vfprintf:ident $fprintf:ident $vprintf:ident $printf:ident
      $vfprintf_s:ident $fprintf_s:ident $vprintf_s:ident $printf_s:ident
@@ -819,7 +818,7 @@ pub unsafe extern "C" fn vsnprintf(
     unsafe { to_buffer(format(pattern, list, OLD), target, size, room) }
 }
 
-// En `msvcrt`, `swprintf` no recibe el tamaño del destino.
+// In `msvcrt`, `swprintf` does not receive the size of the destination.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vswprintf(target: *mut u16, pattern: *const u16, list: *const u64) -> i32 {
     unsafe { to_buffer(format(pattern, list, OLD), target, 0, Room::Endless) }
@@ -830,8 +829,8 @@ pub unsafe extern "C" fn swprintf(target: *mut u16, pattern: *const u16, args: .
     unsafe { vswprintf(target, pattern, pointer(args)) }
 }
 
-/// Las funciones de `ucrtbase`, que son las que hay detrás de toda la familia.
-/// El texto que saldría.
+/// The `ucrtbase` functions, which are the ones behind the whole family. The text that would come
+/// out.
 pub unsafe fn text(pattern: *const u8, list: *const u64, options: u64) -> Option<Vec<u8>> {
     unsafe { format(pattern, list, Style::from_options(options)) }
 }
@@ -887,7 +886,7 @@ macro_rules! common {
                 2 => Room::Standard,
                 _ => Room::Truncate,
             };
-            // `sprintf` pasa el mayor tamaño posible.
+            // `sprintf` passes the largest possible size.
             let room = if size > isize::MAX as usize {
                 Room::Endless
             } else {

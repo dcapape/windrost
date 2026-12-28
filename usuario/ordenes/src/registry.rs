@@ -1,10 +1,10 @@
-//! El registro, para `autoria`, `reg.exe` y `regedit.exe`: las funciones de Windows con tipos
-//! de Rust, los nombres de las claves y cómo se enseñan los datos.
+//! The registry, for `autoria`, `reg.exe` and `regedit.exe`: the Windows functions with Rust types,
+//! the names of the keys and how the data is shown.
 
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 
-/// Un error de Win32.
+/// A Win32 error.
 pub type Answer<T = ()> = std::result::Result<T, u32>;
 
 pub const FILE_NOT_FOUND: u32 = 2;
@@ -40,7 +40,7 @@ const KINDS: [(u32, &str); 12] = [
     (QWORD, "REG_QWORD"),
 ];
 
-/// Lo que mide como mucho el nombre de un valor, con su nulo.
+/// The maximum length of the name of a value, with its null.
 const LONGEST: usize = 16384;
 
 type RawKey = usize;
@@ -134,8 +134,8 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// `MiosRegQueryAuthors`, de `kernel32/src/registry/mod.rs`. Se busca al usarla porque estos
-/// programas también se abren en Windows, que no la tiene.
+/// `MiosRegQueryAuthors`, from `kernel32/src/registry/mod.rs`. It is looked up when used because
+/// these programs also open in Windows, which does not have it.
 type QueryAuthors = unsafe extern "system" fn(
     key: RawKey,
     name: *const u16,
@@ -145,7 +145,7 @@ type QueryAuthors = unsafe extern "system" fn(
 ) -> u32;
 
 fn query_authors() -> Option<QueryAuthors> {
-    // SAFETY: los nombres acaban en nulo, y la función es de ese tipo.
+    // SAFETY: the names end in a null, and the function is of that type.
     unsafe {
         let module = GetModuleHandleA(c"kernel32.dll".as_ptr());
         let address = GetProcAddress(module, c"MiosRegQueryAuthors".as_ptr());
@@ -153,7 +153,7 @@ fn query_authors() -> Option<QueryAuthors> {
     }
 }
 
-/// ¿Se apunta aquí quién cambia el registro? En Windows, no.
+/// Is it recorded here who changes the registry? In Windows, no.
 pub fn has_authors() -> bool {
     query_authors().is_some()
 }
@@ -174,30 +174,31 @@ fn check(code: u32) -> Answer {
     }
 }
 
-/// Una clave abierta.
+/// An open key.
 pub struct Key {
     raw: RawKey,
-    /// Las predefinidas no se cierran.
+    /// The predefined ones are not closed.
     is_root: bool,
 }
 
 impl Drop for Key {
     fn drop(&mut self) {
         if !self.is_root {
-            // SAFETY: la abrió `open` o `create`.
+            // SAFETY: `open` or `create` opened it.
             unsafe { RegCloseKey(self.raw) };
         }
     }
 }
 
 pub struct Value {
-    /// Vacío el del predeterminado.
+    /// Empty for the default one.
     pub name: String,
     pub kind: u32,
     pub data: Vec<u8>,
 }
 
-/// Cuándo se hizo algo, con qué programa y qué usuario (su SID). Cero y vacíos si no se sabe.
+/// When something was done, with which program and which user (their SID). Zero and empty if not
+/// known.
 #[derive(Clone, Default, PartialEq)]
 pub struct Mark {
     pub time: u64,
@@ -211,7 +212,7 @@ pub struct Authors {
     pub modified: Mark,
 }
 
-/// Las claves con las que empiezan las rutas: su nombre corto, el largo y su número.
+/// The keys that paths start with: their short name, the long one and their number.
 pub const ROOTS: [(&str, &str, u32); 5] = [
     ("HKCR", "HKEY_CLASSES_ROOT", 0x8000_0000),
     ("HKCU", "HKEY_CURRENT_USER", 0x8000_0001),
@@ -220,17 +221,18 @@ pub const ROOTS: [(&str, &str, u32); 5] = [
     ("HKCC", "HKEY_CURRENT_CONFIG", 0x8000_0005),
 ];
 
-/// Una ruta escrita por alguien.
+/// A path written by someone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Path {
     root: usize,
-    /// Lo que sigue, sin barras al principio ni al final. Vacío si es la propia raíz.
+    /// What follows, without backslashes at the beginning or at the end. Empty if it is the root
+    /// itself.
     pub rest: String,
 }
 
 impl Path {
-    /// `None` si no empieza por una de las raíces. En brush es más cómodo escribirla con `/`,
-    /// pero un nombre también puede llevarla: solo cuenta si no hay ninguna `\`.
+    /// `None` if it does not start with one of the roots. In brush it is more convenient to write
+    /// it with `/`, but a name can also contain it: it only counts if there is no `\`.
     pub fn parse(text: &str) -> Option<Self> {
         let text = match text.contains('\\') {
             true => text.to_owned(),
@@ -266,7 +268,7 @@ impl Path {
         Self { rest, ..*self }
     }
 
-    /// La que la contiene y su nombre dentro de ella, si no es una raíz.
+    /// The one that contains it and its name inside it, if it is not a root.
     pub fn split(&self) -> Option<(Self, &str)> {
         if self.rest.is_empty() {
             return None;
@@ -284,7 +286,7 @@ impl Path {
     }
 }
 
-/// Con el nombre largo de la raíz.
+/// With the long name of the root.
 impl std::fmt::Display for Path {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(ROOTS[self.root].1)?;
@@ -298,7 +300,7 @@ impl std::fmt::Display for Path {
 impl Key {
     pub fn open(&self, path: &str, access: u32) -> Answer<Self> {
         let mut raw = 0;
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         check(unsafe { RegOpenKeyExW(self.raw, wide(path).as_ptr(), 0, access, &mut raw) })?;
         Ok(Self {
             raw,
@@ -306,11 +308,11 @@ impl Key {
         })
     }
 
-    /// La abre, creándola si falta. Devuelve también si es nueva.
+    /// Opens it, creating it if missing. Also returns whether it is new.
     pub fn create(&self, path: &str, access: u32) -> Answer<(Self, bool)> {
         const CREATED: u32 = 1;
         let (mut raw, mut disposition) = (0, 0);
-        // SAFETY: los punteros son válidos durante la llamada, o nulos porque no interesan.
+        // SAFETY: the pointers are valid during the call, or null because they are of no interest.
         check(unsafe {
             let path = wide(path);
             RegCreateKeyExW(
@@ -332,14 +334,14 @@ impl Key {
         Ok((key, disposition == CREATED))
     }
 
-    /// Los nombres de las claves de dentro.
+    /// The names of the keys inside.
     pub fn children(&self) -> Answer<Vec<String>> {
         let mut names = Vec::new();
-        // El más largo tiene 255 letras.
+        // The longest one has 255 letters.
         let mut name = [0; 512];
         for index in 0.. {
             let mut size = name.len() as u32;
-            // SAFETY: los punteros son válidos durante la llamada, o nulos.
+            // SAFETY: the pointers are valid during the call, or null.
             let code = unsafe {
                 let (no, size) = (null_mut(), &mut size);
                 RegEnumKeyExW(
@@ -362,10 +364,10 @@ impl Key {
         Ok(names)
     }
 
-    /// Cuántas claves tiene dentro y la fecha de su último cambio.
+    /// How many keys it has inside and the date of its last change.
     pub fn information(&self) -> Answer<(u32, u64)> {
         let (mut children, mut modified, no) = (0, 0, null_mut());
-        // SAFETY: los punteros son válidos durante la llamada, o nulos.
+        // SAFETY: the pointers are valid during the call, or null.
         check(unsafe {
             RegQueryInfoKeyW(
                 self.raw,
@@ -385,7 +387,7 @@ impl Key {
         Ok((children, modified))
     }
 
-    /// Los valores, en el orden en que se crearon.
+    /// The values, in the order in which they were created.
     pub fn values(&self) -> Answer<Vec<Value>> {
         let mut values = Vec::new();
         let (mut name, mut data) = (vec![0; LONGEST], vec![0; 4096]);
@@ -393,7 +395,7 @@ impl Key {
         loop {
             let (mut size, mut data_size) = (LONGEST as u32, data.len() as u32);
             let mut kind = 0;
-            // SAFETY: los punteros son válidos durante la llamada, y los tamaños, los suyos.
+            // SAFETY: the pointers are valid during the call, and the sizes are theirs.
             let code = unsafe {
                 RegEnumValueW(
                     self.raw,
@@ -427,7 +429,7 @@ impl Key {
         let mut data = vec![0; 1024];
         loop {
             let (mut kind, mut size) = (0, data.len() as u32);
-            // SAFETY: los punteros son válidos durante la llamada, y el tamaño, el suyo.
+            // SAFETY: the pointers are valid during the call, and the size is its own.
             let code = unsafe {
                 RegQueryValueExW(
                     self.raw,
@@ -452,33 +454,32 @@ impl Key {
 
     pub fn set(&self, name: &str, kind: u32, data: &[u8]) -> Answer {
         let size = u32::try_from(data.len()).map_err(|_| INVALID_DATA)?;
-        // SAFETY: los punteros son válidos durante la llamada, y el tamaño, el suyo.
+        // SAFETY: the pointers are valid during the call, and the size is its own.
         check(unsafe {
             RegSetValueExW(self.raw, wide(name).as_ptr(), 0, kind, data.as_ptr(), size)
         })
     }
 
     pub fn delete_value(&self, name: &str) -> Answer {
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         check(unsafe { RegDeleteValueW(self.raw, wide(name).as_ptr()) })
     }
 
-    /// Cambia el nombre de un valor. Windows no tiene con qué: es otro valor, con los mismos
-    /// datos.
+    /// Renames a value. Windows has no means for it: it is another value, with the same data.
     pub fn rename_value(&self, name: &str, new: &str) -> Answer {
         let value = self.value(name)?;
         self.set(new, value.kind, &value.data)?;
         self.delete_value(name)
     }
 
-    /// Cambia el nombre de una clave de dentro.
+    /// Renames a key inside it.
     pub fn rename(&self, name: &str, new: &str) -> Answer {
-        // SAFETY: los textos acaban en nulo.
+        // SAFETY: the texts end in a null.
         check(unsafe { RegRenameKey(self.raw, wide(name).as_ptr(), wide(new).as_ptr()) })
     }
 
-    /// De quién es la clave o, si se da su nombre, un valor. En Windows solo se sabe la fecha
-    /// del último cambio de las claves.
+    /// Whose the key is or, if its name is given, a value. In Windows only the date of the last
+    /// change of the keys is known.
     pub fn authors(&self, name: Option<&str>) -> Answer<Authors> {
         let Some(query) = query_authors() else {
             let mut authors = Authors::default();
@@ -491,10 +492,10 @@ impl Key {
         let name = name.as_ref().map_or(null(), |name| name.as_ptr());
         let (mut times, mut texts, mut size) = ([0; 2], vec![0; 1024], 1024);
         loop {
-            // SAFETY: el nombre acaba en nulo, y el tamaño es el del búfer.
+            // SAFETY: the name ends in a null, and the size is that of the buffer.
             match unsafe { query(self.raw, name, &mut times, texts.as_mut_ptr(), &mut size) } {
                 0 => break,
-                // Otro programa puede cambiarlo entre medias por uno todavía más largo.
+                // Another program may change it in between to an even longer one.
                 MORE_DATA => texts.resize(size as usize, 0),
                 code => return Err(code),
             }
@@ -517,7 +518,7 @@ impl Key {
     }
 }
 
-/// Borra una clave con todo lo que tenga dentro. `view` es 0, o la vista de 32 o de 64 bits.
+/// Deletes a key with everything inside it. `view` is 0, or the 32-bit or 64-bit view.
 pub fn delete(path: &Path, view: u32) -> Answer {
     const DELETE: u32 = 0x1_0000;
     let Some((parent, name)) = path.split() else {
@@ -525,19 +526,19 @@ pub fn delete(path: &Path, view: u32) -> Answer {
     };
     let parent = parent.open(READ | WRITE | view)?;
     let key = parent.open(name, READ | WRITE | DELETE | view)?;
-    // SAFETY: el nombre acaba en nulo, y sin él se vacía la propia clave.
+    // SAFETY: the name ends in a null, and without it the key itself is emptied.
     unsafe {
         check(RegDeleteTreeW(key.raw, null()))?;
         check(RegDeleteKeyExW(parent.raw, wide(name).as_ptr(), view, 0))
     }
 }
 
-/// Nombre de un usuario, o su SID si ya no existe.
+/// Name of a user, or their SID if they no longer exist.
 pub fn account(sid: &str) -> String {
     let (mut name, mut domain) = ([0; 260], [0; 260]);
     let (mut name_size, mut domain_size, mut kind) = (260, 260, 0);
     let mut binary = null_mut();
-    // SAFETY: los punteros son válidos durante las llamadas, y el SID se suelta al acabar.
+    // SAFETY: the pointers are valid during the calls, and the SID is freed at the end.
     let found = unsafe {
         if ConvertStringSidToSidW(wide(sid).as_ptr(), &mut binary) == 0 {
             return sid.to_owned();
@@ -560,9 +561,9 @@ pub fn account(sid: &str) -> String {
     }
 }
 
-// --- Tipos y datos ---
+// --- Types and data ---
 
-/// Nombre de un tipo, si es de los que tienen.
+/// Name of a type, if it is one of those that have one.
 pub fn kind_name(kind: u32) -> Option<&'static str> {
     KINDS
         .iter()
@@ -575,12 +576,12 @@ pub fn units(data: &[u8]) -> Vec<u16> {
     data.chunks(2).map(unit).collect()
 }
 
-/// Un texto como se guarda, con su nulo.
+/// A text as it is stored, with its null.
 pub fn text_data(text: &str) -> Vec<u8> {
     wide(text).into_iter().flat_map(u16::to_le_bytes).collect()
 }
 
-/// Y varios.
+/// And several.
 pub fn multi_data<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
     let mut data: Vec<u8> = texts.into_iter().flat_map(text_data).collect();
     if data.is_empty() {
@@ -590,7 +591,7 @@ pub fn multi_data<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
     data
 }
 
-/// Los textos de un valor con varios.
+/// The texts of a value with several.
 pub fn multi_texts(data: &[u8]) -> Vec<String> {
     let units = units(data);
     let mut texts: Vec<String> = units
@@ -603,7 +604,7 @@ pub fn multi_texts(data: &[u8]) -> Vec<String> {
     texts
 }
 
-/// El número que contiene un valor, si es de un tipo con números y tiene su tamaño.
+/// The number a value contains, if it is of a numeric type and has its size.
 pub fn number(kind: u32, data: &[u8]) -> Option<u64> {
     match (kind, data.len()) {
         (DWORD, 4) => Some(u32::from_le_bytes(data.try_into().ok()?).into()),
@@ -617,12 +618,12 @@ pub fn is_text(kind: u32) -> bool {
     matches!(kind, SZ | EXPAND_SZ | MULTI_SZ)
 }
 
-/// Lee bytes escritos en hexadecimal, sin separar.
+/// Reads bytes written in hexadecimal, without separators.
 pub fn parse_bytes(text: &str) -> Option<Vec<u8>> {
     if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    // Si falta una cifra, es un cero al principio.
+    // If a digit is missing, it is a zero at the beginning.
     let digits = match text.len() % 2 {
         0 => text.to_owned(),
         _ => format!("0{text}"),
@@ -631,7 +632,7 @@ pub fn parse_bytes(text: &str) -> Option<Vec<u8>> {
     (0..digits.len()).step_by(2).map(byte).collect()
 }
 
-/// Número de un tipo por su nombre.
+/// Number of a type by its name.
 pub fn parse_kind(name: &str) -> Option<u32> {
     let name = name.to_uppercase();
     match &name[..] {

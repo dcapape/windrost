@@ -1,4 +1,4 @@
-//! Lo que `ITextFont2` añade al formato de las letras.
+//! What `ITextFont2` adds to character formatting.
 
 use super::*;
 use crate::format::extra;
@@ -7,14 +7,14 @@ pub extern "system" fn absent(_: u64) -> i32 {
     E_NOTIMPL
 }
 
-/// Las que tiene de más, que aquí son ninguna.
+/// The extra ones it has, which here are none.
 pub unsafe extern "system" fn count(_: u64, target: *mut i32) -> i32 {
     unsafe { *target = 0 };
     S_OK
 }
 
-/// Lo que solo vale en fórmulas o en otras lenguas: siempre apagado, y cambiarlo no hace
-/// nada, como en Windows.
+/// What only applies to formulas or to other languages: always off, and changing it does nothing,
+/// as in Windows.
 pub unsafe extern "system" fn off(_: u64, target: *mut i32) -> i32 {
     unsafe { *target = FALSE };
     S_OK
@@ -24,7 +24,7 @@ pub extern "system" fn ignore(_: u64, _: i32) -> i32 {
     S_OK
 }
 
-/// Lo que ningún formato dice.
+/// What no format says.
 pub unsafe extern "system" fn unsaid(_: u64, target: *mut i32) -> i32 {
     unsafe { *target = UNDEFINED };
     S_OK
@@ -46,7 +46,7 @@ pub extern "system" fn ignore_real(_: u64, _: f32) -> i32 {
     S_OK
 }
 
-/// El juego de letras de cada una de las primeras `tomCharRep…`, y al revés.
+/// The character set of each of the first `tomCharRep…`, and the other way round.
 const CHARSETS: [u8; 19] = [
     0, 238, 204, 161, 162, 177, 178, 186, 163, 1, 2, 222, 128, 134, 129, 136, 254, 255, 77,
 ];
@@ -64,12 +64,12 @@ impl Number for Repertoire {
         found.unwrap_or(DEFAULT) as i32
     }
     fn set(letter: &mut Letter, value: i32) {
-        // Los demás no tienen un número propio.
+        // The others do not have a number of their own.
         letter.charset = CHARSETS.get(value as usize).copied().unwrap_or(1);
     }
 }
 
-/// Un número del programa.
+/// A number of the program's.
 pub struct Cookie;
 impl Number for Cookie {
     const MASK: u32 = mask::COOKIE;
@@ -84,7 +84,8 @@ impl Number for Cookie {
     }
 }
 
-/// Lo que se levanta de la base, en veinteavos de punto. Deja la letra pequeña.
+/// How far it is raised from the baseline, in twentieths of a point. It leaves the characters
+/// small.
 pub struct Raise;
 impl Number for Raise {
     const MASK: u32 = mask::OFFSET | effect::RAISED;
@@ -102,7 +103,7 @@ impl Number for Raise {
     }
 }
 
-/// Un sí o un no de los que no caben en `CHARFORMAT`.
+/// A yes or a no of those that do not fit in `CHARFORMAT`.
 pub unsafe extern "system" fn more<const BIT: u8>(this: u64, target: *mut i32) -> i32 {
     unsafe {
         take(this, target, mask::EXTRA, UNDEFINED, |letter| {
@@ -144,7 +145,7 @@ pub unsafe extern "system" fn link_kind(this: u64, target: *mut i32) -> i32 {
     }
 }
 
-/// Todos los efectos a la vez, y cuáles tienen igual todas las letras.
+/// All the effects at once, and which ones all the characters have the same.
 pub unsafe extern "system" fn effects(this: u64, value: *mut i32, given: *mut i32) -> i32 {
     const KNOWN: u32 = 0x7E97_7FFF;
     match font(this).read() {
@@ -169,7 +170,7 @@ pub extern "system" fn set_effects(this: u64, value: i32, given: i32) -> i32 {
     font(this).write(given, |letter| asked.apply(letter))
 }
 
-/// Dónde van en `GetEffects2` los que no caben en `CHARFORMAT`.
+/// Where those that do not fit in `CHARFORMAT` go in `GetEffects2`.
 const MORE: [(u8, i32); 2] = [(extra::DOUBLE_STRIKE, 0x40), (extra::OVERLAPPING, 0x80)];
 
 pub unsafe extern "system" fn more_effects(this: u64, value: *mut i32, given: *mut i32) -> i32 {
@@ -199,7 +200,7 @@ pub extern "system" fn set_more_effects(this: u64, value: i32, given: i32) -> i3
     })
 }
 
-/// De las propiedades, la única que hay aquí: si va inclinada.
+/// Of the properties, the only one there is here: whether it is slanted.
 const STYLE: i32 = 831;
 const UPRIGHT: i32 = 0;
 const INCLINED: i32 = 2;
@@ -227,7 +228,7 @@ pub extern "system" fn set_property(this: u64, kind: i32, value: i32) -> i32 {
     set_effect::<{ effect::ITALIC }>(this, value)
 }
 
-/// El formato de fábrica de un documento, en una copia.
+/// The factory format of a document, in a copy.
 pub fn normal(model: &Rc<Model>, rich: &Rich) -> u64 {
     let own = Own {
         asked: Asked {
@@ -244,7 +245,7 @@ pub fn normal(model: &Rc<Model>, rich: &Rich) -> u64 {
     Held::create(&TABLE, font)
 }
 
-/// Pone el formato de fábrica, también en lo que lo tenía.
+/// Sets the factory format, also in whatever had it.
 pub unsafe fn set_normal(model: &Rc<Model>, source: u64) -> i32 {
     let Some(source) = (unsafe { other(source) }) else {
         return E_INVALIDARG;

@@ -1,4 +1,4 @@
-//! El triángulo con Direct3D 11.
+//! The triangle with Direct3D 11.
 
 use super::com::{Object, call, check};
 use super::{Handle, Result, describe, library, next_size};
@@ -72,12 +72,12 @@ pub struct Renderer {
     pub context: Object,
     vertices: Object,
     pixels: Object,
-    /// El giro y la escala, para los vértices.
+    /// The rotation and the scale, for the vertices.
     constants: Object,
 }
 
 impl Renderer {
-    /// Con una ventana, también las imágenes que se van enseñando en ella.
+    /// With a window, also the images that are shown in it.
     pub unsafe fn new(window: Option<Handle>) -> Result<(Self, Option<Object>)> {
         const HARDWARE: u32 = 1;
         const BGRA: u32 = 0x20;
@@ -196,7 +196,7 @@ impl Renderer {
         }
     }
 
-    /// Dibuja el triángulo girado un ángulo, sin deformarlo en una imagen alargada.
+    /// Draws the triangle rotated by an angle, without distorting it in an elongated image.
     pub unsafe fn draw(&self, image: &Object, angle: f32, size: [u32; 2]) -> Result {
         const TRIANGLES: u32 = 4;
         let [width, height] = size.map(|side| side as f32);
@@ -225,7 +225,7 @@ impl Renderer {
                 self.constants.raw() => *mut c_void, 0 => u32, ptr::null() => *const c_void,
                 constants.as_ptr() => *const f32, 0 => u32, 0 => u32,
             ));
-            // OMSetRenderTargets, ClearRenderTargetView y RSSetViewports
+            // OMSetRenderTargets, ClearRenderTargetView and RSSetViewports
             call!(context, 33, (
                 1 => u32, &view.raw() => *const *mut c_void, ptr::null_mut() => *mut c_void,
             ));
@@ -233,7 +233,7 @@ impl Renderer {
                 view.raw() => *mut c_void, &[0.0, 0.0, 0.2, 1.0] => *const [f32; 4],
             ));
             call!(context, 44, (1 => u32, &viewport => *const Viewport));
-            // IASetPrimitiveTopology, VSSetConstantBuffers, VSSetShader y PSSetShader
+            // IASetPrimitiveTopology, VSSetConstantBuffers, VSSetShader and PSSetShader
             call!(context, 24, (TRIANGLES => u32));
             call!(context, 7, (
                 0 => u32, 1 => u32, &self.constants.raw() => *const *mut c_void,
@@ -302,7 +302,7 @@ pub unsafe fn compare() -> Result {
     Ok(())
 }
 
-/// Dibuja en la ventana hasta que se cierre.
+/// Draws in the window until it is closed.
 pub unsafe fn show(window: Handle) -> Result {
     /// `IID_ID3D11Texture2D`.
     const TEXTURE: [u32; 4] = [0x6F15_AAF2, 0x4E89_D208, 0x9548_B49A, 0x9C4F_D335];

@@ -1,8 +1,8 @@
-//! Formato de las letras y de los párrafos, y las estructuras en las que los da el programa.
+//! Character and paragraph formatting, and the structures in which the program gives it.
 
 use alloc::vec::Vec;
 
-/// Efectos de las letras. Los mismos números dicen en la máscara cuáles se cambian.
+/// Character effects. The same numbers say in the mask which ones are changed.
 pub mod effect {
     pub const BOLD: u32 = 0x1;
     pub const ITALIC: u32 = 0x2;
@@ -19,26 +19,26 @@ pub mod effect {
     pub const IMPRINT: u32 = 0x1000;
     pub const SUBSCRIPT: u32 = 0x1_0000;
     pub const SUPERSCRIPT: u32 = 0x2_0000;
-    /// Un enlace con su dirección aparte, que no se busca en el texto.
+    /// A link with its address kept apart, which is not looked for in the text.
     pub const FIXED_LINK: u32 = 0x80_0000;
-    /// Con el fondo y el color de la ventana.
+    /// With the background and color of the window.
     pub const AUTO_BACK: u32 = 0x400_0000;
     pub const AUTO_COLOR: u32 = 0x4000_0000;
 
-    /// Los que solo son un sí o un no.
+    /// The ones that are just a yes or a no.
     pub const PLAIN: u32 = 0x7FFF & !BOLD & !UNDERLINE;
     pub const RAISED: u32 = SUBSCRIPT | SUPERSCRIPT;
 }
 
-/// Los que no caben en `CHARFORMAT`: solo se ven desde `ITextFont2`.
+/// Those that do not fit in `CHARFORMAT`: they are only seen from `ITextFont2`.
 pub mod extra {
     pub const DOUBLE_STRIKE: u8 = 0x1;
     pub const OVERLAPPING: u8 = 0x2;
 }
 
-/// En la máscara, los datos que no son efectos.
+/// In the mask, the data that are not effects.
 pub mod mask {
-    /// Estos dos no se pueden pedir con `CHARFORMAT`.
+    /// These two cannot be requested with `CHARFORMAT`.
     pub const EXTRA: u32 = 0x8000;
     pub const COOKIE: u32 = 0x100_0000;
     pub const ANIMATION: u32 = 0x4_0000;
@@ -58,10 +58,10 @@ pub mod mask {
 
 pub const NORMAL: u16 = 400;
 pub const BOLD: u16 = 700;
-/// Desde aquí se da por negrita.
+/// From here on it counts as bold.
 const BOLD_ENOUGH: u16 = 551;
 
-/// Nombre de una letra, acabado en cero.
+/// Name of a font, ending in zero.
 pub type Face = [u16; 32];
 
 pub fn face(name: &str) -> Face {
@@ -71,7 +71,7 @@ pub fn face(name: &str) -> Face {
     face
 }
 
-/// Los nombres de letras que se han usado. Los formatos llevan su número.
+/// The font names that have been used. Formats carry their number.
 pub struct Faces(Vec<Face>);
 
 impl Faces {
@@ -98,7 +98,7 @@ impl Faces {
     }
 }
 
-/// Formato de las letras. Las medidas son en veinteavos de punto.
+/// Character formatting. Measurements are in twentieths of a point.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Letter {
     pub effects: u32,
@@ -117,9 +117,9 @@ pub struct Letter {
     pub underline: u8,
     pub underline_color: u8,
     pub animation: u8,
-    /// Los de `extra`.
+    /// The ones in `extra`.
     pub extra: u8,
-    /// Un número del programa.
+    /// A number of the program's.
     pub cookie: i32,
 }
 
@@ -168,7 +168,7 @@ impl Letter {
         self.underline = kind.max(1);
     }
 
-    /// `None` es el de la ventana.
+    /// `None` is that of the window.
     pub fn set_color(&mut self, color: Option<u32>) {
         self.set(effect::AUTO_COLOR, color.is_none());
         self.color = color.unwrap_or(0);
@@ -179,7 +179,7 @@ impl Letter {
         self.back = color.unwrap_or(0);
     }
 
-    /// En qué no se parecen dos, como máscara.
+    /// What two of them differ in, as a mask.
     pub fn difference(&self, other: &Self) -> u32 {
         const EFFECTS: u32 = effect::PLAIN | effect::BOLD | effect::UNDERLINE | effect::RAISED;
         let mut different = (self.effects ^ other.effects) & EFFECTS;
@@ -208,20 +208,20 @@ impl Letter {
     }
 }
 
-/// `CHARFORMAT2`, ya leída: las cuatro formas que hay solo cambian en el nombre y el final.
+/// `CHARFORMAT2`, already read: the four forms there are differ only in the name and the end.
 #[derive(Clone, Copy)]
 pub struct Asked {
     pub mask: u32,
     pub letter: Letter,
 }
 
-/// Lo que ocupan `CHARFORMATA`, `CHARFORMATW`, `CHARFORMAT2A` y `CHARFORMAT2W`.
+/// The sizes of `CHARFORMATA`, `CHARFORMATW`, `CHARFORMAT2A` and `CHARFORMAT2W`.
 const SHORT_NARROW: u32 = 60;
 const SHORT_WIDE: u32 = 92;
 const LONG_NARROW: u32 = 84;
 const LONG_WIDE: u32 = 116;
 
-/// Dónde empieza el nombre, y dónde lo que añade la larga.
+/// Where the name starts, and where what the long one adds starts.
 const NAME: usize = 26;
 
 unsafe fn get<T: Copy>(from: u64, at: usize) -> T {
@@ -232,7 +232,7 @@ unsafe fn put<T>(to: u64, at: usize, value: T) {
     unsafe { ((to + at as u64) as *mut T).write_unaligned(value) }
 }
 
-/// Lee una `CHARFORMAT` de cualquier forma. `None` si no tiene un tamaño de los que hay.
+/// Reads a `CHARFORMAT` of any form. `None` if its size is not one of the existing ones.
 pub unsafe fn read_letter(from: u64, faces: &mut Faces) -> Option<Asked> {
     unsafe {
         let size: u32 = get(from, 0);
@@ -261,7 +261,7 @@ pub unsafe fn read_letter(from: u64, faces: &mut Faces) -> Option<Asked> {
             letter.face = faces.number(&name);
         }
         if matches!(size, SHORT_NARROW | SHORT_WIDE) {
-            // Lo que no lleva.
+            // What it does not carry.
             given &= !(mask::ANIMATION
                 | mask::STYLE
                 | mask::KERNING
@@ -290,7 +290,8 @@ pub unsafe fn read_letter(from: u64, faces: &mut Faces) -> Option<Asked> {
     }
 }
 
-/// Rellena una `CHARFORMAT`, que ya trae su tamaño. Devuelve la máscara, o cero si no vale.
+/// Fills in a `CHARFORMAT`, which already brings its size. Returns the mask, or zero if it is not
+/// valid.
 pub unsafe fn write_letter(to: u64, asked: &Asked, faces: &Faces) -> u32 {
     let letter = &asked.letter;
     unsafe {
@@ -331,7 +332,7 @@ pub unsafe fn write_letter(to: u64, asked: &Asked, faces: &Faces) -> u32 {
 }
 
 impl Asked {
-    /// Cambia de un formato lo que dice la máscara.
+    /// Changes in a format what the mask says.
     pub fn apply(&self, letter: &mut Letter) {
         let (given, new) = (self.mask, &self.letter);
         let plain = given & effect::PLAIN;
@@ -395,7 +396,7 @@ impl Asked {
     }
 }
 
-// Párrafos.
+// Paragraphs.
 
 pub mod align {
     pub const LEFT: u16 = 1;
@@ -404,7 +405,7 @@ pub mod align {
     pub const JUSTIFY: u16 = 4;
 }
 
-/// Lo que va delante de los párrafos de una lista.
+/// What goes before the paragraphs of a list.
 pub mod number {
     pub const NONE: u16 = 0;
     pub const BULLET: u16 = 1;
@@ -414,7 +415,7 @@ pub mod number {
     pub const LOWER_ROMAN: u16 = 5;
     pub const UPPER_ROMAN: u16 = 6;
 
-    /// Cómo se escribe: «1)», «(1)», «1.», «1» o nada.
+    /// How it is written: "1)", "(1)", "1.", "1" or nothing.
     pub const PARENTHESIS: u16 = 0;
     pub const PARENTHESES: u16 = 0x100;
     pub const PERIOD: u16 = 0x200;
@@ -422,7 +423,7 @@ pub mod number {
     pub const HIDDEN: u16 = 0x400;
 }
 
-/// En `PARAFORMAT`, lo que se cambia.
+/// In `PARAFORMAT`, what is changed.
 pub mod part {
     pub const START: u32 = 0x1;
     pub const RIGHT: u32 = 0x2;
@@ -439,23 +440,23 @@ pub mod part {
     pub const NUMBER_STYLE: u32 = 0x2000;
     pub const NUMBER_TAB: u32 = 0x4000;
     pub const NUMBER_START: u32 = 0x8000;
-    /// Estos dos no se pueden pedir con `PARAFORMAT`.
+    /// These two cannot be requested with `PARAFORMAT`.
     pub const UPRIGHT: u32 = 0x100_0000;
     pub const GRID: u32 = 0x200_0000;
     pub const RELATIVE_START: u32 = 0x8000_0000;
-    /// Los que son un sí o un no van en la mitad alta.
+    /// The ones that are a yes or a no go in the high half.
     pub const EFFECTS: u32 = 0x00FF_0000;
     pub const ALL: u32 = 0xD0FF_FDFF;
 }
 
-/// Formato de un párrafo. Las medidas son en veinteavos de punto.
+/// Formatting of a paragraph. Measurements are in twentieths of a point.
 #[derive(Clone, PartialEq)]
 pub struct Paragraph {
     pub numbering: u16,
     pub effects: u16,
     pub start: i32,
     pub right: i32,
-    /// Lo que se apartan de la primera línea las demás.
+    /// How far the other lines are from the first one.
     pub offset: i32,
     pub alignment: u16,
     pub tabs: Vec<i32>,
@@ -469,7 +470,7 @@ pub struct Paragraph {
     pub number_style: u16,
     pub number_tab: u16,
     pub border: [u16; 3],
-    /// Cómo se ponen en la línea las letras de distinto alto.
+    /// How characters of different heights are placed on the line.
     pub upright: u8,
     pub has_grid: bool,
 }
@@ -501,12 +502,12 @@ impl Default for Paragraph {
     }
 }
 
-/// Lo que ocupan `PARAFORMAT` y `PARAFORMAT2`.
+/// The sizes of `PARAFORMAT` and `PARAFORMAT2`.
 const SHORT: u32 = 156;
 const LONG: u32 = 188;
 const MOST_TABS: usize = 32;
 
-/// Cómo cambia el programa los párrafos.
+/// How the program changes paragraphs.
 pub struct AskedParagraph {
     mask: u32,
     new: Paragraph,
@@ -621,7 +622,7 @@ impl AskedParagraph {
 }
 
 impl Paragraph {
-    /// En qué no se parecen dos, como máscara.
+    /// What two of them differ in, as a mask.
     pub fn difference(&self, other: &Self) -> u32 {
         let mut different = ((self.effects ^ other.effects) as u32) << 16 & part::EFFECTS;
         for (bit, is_same) in [
@@ -651,7 +652,8 @@ impl Paragraph {
         different
     }
 
-    /// Rellena una `PARAFORMAT` con lo del primero, y en la máscara lo que tienen igual todos.
+    /// Fills in a `PARAFORMAT` with the data of the first one, and in the mask what they all have
+    /// the same.
     pub unsafe fn write<'a>(&self, to: u64, others: impl Iterator<Item = &'a Self>) -> u32 {
         let common = others.fold(part::ALL, |same, other| same & !self.difference(other));
         unsafe {

@@ -1,21 +1,21 @@
-//! Qué letras van de pie al escribir de arriba abajo, y cuáles tumbadas.
+//! Which letters go upright when writing from top to bottom, and which lie on their side.
 
 use unicode_script::{Script, UnicodeScript};
 
-/// Cómo va una letra en un texto que baja.
+/// How a letter goes in a text that runs downwards.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Turn {
     pub is_upright: bool,
-    /// `DWRITE_GLYPH_ORIENTATION_ANGLE`: cuántos cuartos de vuelta se gira. Con las letras
-    /// de pie, ninguno.
+    /// `DWRITE_GLYPH_ORIENTATION_ANGLE`: how many quarter turns it is rotated. With the letters
+    /// upright, none.
     pub angle: u8,
-    /// El nivel con el que se ordena.
+    /// The level it is ordered with.
     pub order: u8,
-    /// El nivel con el que se pinta.
+    /// The level it is painted with.
     pub level: u8,
 }
 
-/// Lo mismo, en un texto de lado a lado.
+/// The same, in a horizontal text.
 pub fn flat(level: u8) -> Turn {
     Turn {
         is_upright: false,
@@ -26,7 +26,7 @@ pub fn flat(level: u8) -> Turn {
 }
 
 impl Turn {
-    /// Apiladas (`is_stacked`), las letras de derecha a izquierda también bajan.
+    /// When stacked (`is_stacked`), right-to-left letters also go down.
     pub fn of(is_upright: bool, level: u8, is_stacked: bool) -> Self {
         let is_changed = is_stacked && level % 2 == 1;
         let order = level + is_changed as u8;
@@ -44,7 +44,7 @@ impl Turn {
     }
 }
 
-/// Va diciendo de cada carácter si va de pie. Un acento va como su letra.
+/// Tells for each character in turn whether it goes upright. An accent goes like its letter.
 pub struct Follower {
     pub is_stacked: bool,
     last: bool,
@@ -68,7 +68,7 @@ impl Follower {
     }
 }
 
-/// Las que van siempre de pie: las de Asia y muchos signos.
+/// The ones that always go upright: those of Asia and many symbols.
 static UPRIGHT: [(u32, u32); 81] = [
     (0xA7, 0xA7),
     (0xA9, 0xA9),
@@ -153,8 +153,8 @@ static UPRIGHT: [(u32, u32); 81] = [
     (0x1F900, 0x1FAFF),
 ];
 
-/// Las que se ponen de pie si se pide: casi todas, menos los paréntesis, las flechas y las
-/// letras que van unidas.
+/// The ones that are put upright on request: almost all, except parentheses, arrows and letters
+/// that are joined.
 static STACKED: [(u32, u32); 133] = [
     (0x21, 0x27),
     (0x2A, 0x2C),

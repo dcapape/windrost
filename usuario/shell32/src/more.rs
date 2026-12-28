@@ -1,5 +1,5 @@
-//! Funciones sueltas de `shell32`: elementos hechos a partir de otras cosas, el menú de unos
-//! archivos, abrir una carpeta en su ventana, las imágenes que se arrastran y los nombres.
+//! Assorted `shell32` functions: items made from other things, the menu of some files, opening a
+//! folder in its window, dragged images and names.
 
 use crate::execute::launch;
 use crate::folder;
@@ -69,7 +69,7 @@ unsafe extern "system" {
 
 // --- Elementos ---
 
-/// La lista de una carpeta, dada por su lista o por su objeto.
+/// The list of a folder, given by its list or by its object.
 unsafe fn start_of(list: *const u8, folder: u64) -> Result<Vec<u8>, i32> {
     unsafe {
         if !list.is_null() {
@@ -110,7 +110,7 @@ pub unsafe extern "system" fn SHCreateItemWithParent(
     }
 }
 
-/// Algo de una carpeta, por su nombre.
+/// Something in a folder, by its name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateItemFromRelativeName(
     parent: u64,
@@ -184,7 +184,7 @@ pub unsafe extern "system" fn SHGetItemFromObject(
     }
 }
 
-/// Lo primero que llevan unos datos. Si se pide, solo si no llevan más.
+/// The first thing some data contains. If requested, only if it contains nothing else.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetItemFromDataObject(
     data: u64,
@@ -221,7 +221,7 @@ pub unsafe extern "system" fn SHBindToFolderIDListParent(
     unsafe { SHBindToFolderIDListParentEx(folder, list, 0, id, target, last) }
 }
 
-/// La carpeta en la que está algo, contando desde otra.
+/// The folder something is in, relative to another one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHBindToFolderIDListParentEx(
     folder: u64,
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn SHBindToFolderIDListParentEx(
     }
 }
 
-/// El número del icono de algo de una carpeta, y el de cuando está elegido.
+/// The icon number of something in a folder, and the one for when it is selected.
 unsafe extern "system" fn SHMapPIDLToSystemImageListIndex(
     folder: u64,
     child: *const u8,
@@ -291,7 +291,7 @@ unsafe extern "system" fn SHILCreateFromPath(
     }
 }
 
-/// Junta un elemento a una lista, que se queda, y devuelve la nueva.
+/// Joins an item to a list, which it consumes, and returns the new one.
 unsafe extern "system" fn ILAppendID(list: *mut u8, one: *const u8, at_end: i32) -> *mut u8 {
     if one.is_null() {
         return list;
@@ -313,7 +313,7 @@ unsafe extern "system" fn ILAppendID(list: *mut u8, one: *const u8, at_end: i32)
 
 type Transfer = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
 
-/// El tamaño y la lista.
+/// The size and the list.
 unsafe extern "system" fn ILSaveToStream(stream: u64, list: *const u8) -> i32 {
     if stream == 0 {
         return E_INVALIDARG;
@@ -332,7 +332,7 @@ unsafe extern "system" fn ILSaveToStream(stream: u64, list: *const u8) -> i32 {
 }
 
 unsafe extern "system" fn ILLoadFromStreamEx(stream: u64, target: *mut *mut u8) -> i32 {
-    /// Más no puede ser una lista.
+    /// A list cannot be larger.
     const MOST: u32 = 1 << 20;
     if stream == 0 || target.is_null() {
         return E_INVALIDARG;
@@ -348,7 +348,7 @@ unsafe extern "system" fn ILLoadFromStreamEx(stream: u64, target: *mut *mut u8) 
         if !read((&raw mut size).cast(), 4) || size > MOST {
             return E_FAIL;
         }
-        // Los ceros del final están aunque no vengan.
+        // The final zeros are there even if they are not in the input.
         let mut data = alloc::vec![0; size as usize + 2];
         if !read(data.as_mut_ptr(), size) || !is_whole(&data) {
             return E_FAIL;
@@ -357,7 +357,7 @@ unsafe extern "system" fn ILLoadFromStreamEx(stream: u64, target: *mut *mut u8) 
     }
 }
 
-/// Si cada elemento cabe en lo que hay.
+/// Whether each item fits in what there is.
 fn is_whole(mut data: &[u8]) -> bool {
     loop {
         let Some(size) = data.first_chunk() else {
@@ -374,7 +374,7 @@ fn is_whole(mut data: &[u8]) -> bool {
     }
 }
 
-/// La misma: las listas de aquí ya dicen todo lo que hay que decir.
+/// The same one: the lists here already say everything there is to say.
 unsafe extern "system" fn SHGetRealIDL(_folder: u64, list: *const u8, target: *mut *mut u8) -> i32 {
     if list.is_null() || target.is_null() {
         return E_INVALIDARG;
@@ -382,7 +382,7 @@ unsafe extern "system" fn SHGetRealIDL(_folder: u64, list: *const u8, target: *m
     unsafe { give(target, content(list)) }
 }
 
-/// Los atributos que tienen todos los archivos de unos datos, y cuántos son.
+/// The attributes that all the files in some data have, and how many files there are.
 unsafe extern "system" fn SHGetAttributesFromDataObject(
     data: u64,
     mask: u32,
@@ -420,8 +420,8 @@ pub struct MenuAsked {
     children: *const *const u8,
 }
 
-/// El menú de unos archivos: el que da su carpeta. Lo que quiera añadir el programa con su
-/// función no se pregunta.
+/// The menu of some files: the one their folder gives. The program is not asked, through its
+/// function, what it wants to add.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateDefaultContextMenu(
     asked: *const MenuAsked,
@@ -491,7 +491,7 @@ unsafe extern "system" fn CIDLData_CreateFromIDArray(
     unsafe { folder::SHCreateDataObject(folder, count, children, 0, id.as_ptr(), target) }
 }
 
-/// `CSFV`, la forma antigua de pedir una vista.
+/// `CSFV`, the old way of requesting a view.
 #[repr(C)]
 pub struct OldView {
     size: u32,
@@ -516,18 +516,18 @@ pub unsafe extern "system" fn SHCreateShellFolderViewEx(
     S_OK
 }
 
-// --- Abrir una carpeta ---
+// --- Opening a folder ---
 
 const EXPLORER: &str = r"C:\Windows\explorer.exe";
 
-/// Abre una carpeta en su ventana. Devuelve el proceso, que hay que cerrar.
+/// Opens a folder in its window. Returns the process, which must be closed.
 pub fn open_folder(path: &[u16], show: i32) -> Result<u64, u32> {
     let line = [&wide("explorer.exe \"")[..], path, &wide("\"")].concat();
     launch(&wide(EXPLORER), &line, &[], show, false)
 }
 
-/// Abre una carpeta con unas cosas elegidas. Sin ninguna, lo que se da es lo que se elige en
-/// la suya.
+/// Opens a folder with some things selected. Without any, what is given is what gets selected in
+/// its own folder.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHOpenFolderAndSelectItems(
     folder: *const u8,
@@ -535,7 +535,7 @@ pub unsafe extern "system" fn SHOpenFolderAndSelectItems(
     children: *const *const u8,
     _flags: u32,
 ) -> i32 {
-    /// Una línea de órdenes no puede medir más.
+    /// A command line cannot be longer.
     const LONGEST: usize = 32000;
     const NORMAL: i32 = 1;
     if folder.is_null() || children.is_null() && count > 0 {
@@ -547,7 +547,7 @@ pub unsafe extern "system" fn SHOpenFolderAndSelectItems(
             0 => Vec::new(),
             _ => core::slice::from_raw_parts(children, count as usize).to_vec(),
         };
-        // Pueden venir enteras o desde la carpeta.
+        // They may be absolute or relative to the folder.
         let lists = children.iter().map(|&child| match content(child) {
             whole if whole.starts_with(own) && !own.is_empty() => whole.to_vec(),
             child => [own, child].concat(),
@@ -591,10 +591,10 @@ unsafe extern "system" fn SHMultiFileProperties(data: u64, _flags: u32) -> i32 {
     }
 }
 
-// Las que van solo por su nombre comparten número con otras de `shlwapi`, que aquí es la misma
+// Those exported only by name share a number with others from `shlwapi`, which here is the same
 // DLL.
 
-/// Las páginas las ponen las extensiones, y no se carga ninguna: no hay nada que abrir.
+/// The pages are provided by extensions, and none is loaded: there is nothing to open.
 extern "system" fn SHOpenPropSheetW(
     _title: u64,
     _keys: u64,
@@ -628,7 +628,7 @@ extern "system" fn SHReplaceFromPropSheetExtArray(
     0
 }
 
-// --- Carpetas y nombres ---
+// --- Folders and names ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetFolderPathEx(
@@ -657,7 +657,7 @@ pub unsafe extern "system" fn SHGetFolderPathEx(
     S_OK
 }
 
-/// Los nombres traducidos se guardan en `desktop.ini`, que aquí no se mira.
+/// Translated names are stored in `desktop.ini`, which is not looked at here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetLocalizedName(
     path: *const u16,
@@ -677,7 +677,7 @@ pub extern "system" fn SHRemoveLocalizedName(_path: u64) -> i32 {
     NOT_SUPPORTED
 }
 
-/// Se asegura de que se puede escribir en un sitio: que hay disco y carpeta.
+/// Makes sure that a place can be written to: that there is a disk and a folder.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHPathPrepareForWriteW(
     owner: u64,
@@ -734,7 +734,7 @@ comun::numbered! {
     SHGetNewLinkInfoW: SHGetNewLinkInfoW = 180;
 }
 
-/// Cómo se llamaría un acceso directo a algo, en una carpeta en la que no pise a nadie.
+/// What a shortcut to something would be called, in a folder where it must not overwrite anything.
 unsafe extern "system" fn SHGetNewLinkInfoW(
     to: *const u16,
     folder: *const u16,
@@ -761,7 +761,7 @@ unsafe extern "system" fn SHGetNewLinkInfoW(
             true => &shown[..],
             false => &shown[..paths::extension_start(&shown)],
         };
-        // Lo que no puede ir en un nombre, como los dos puntos de una unidad.
+        // What cannot go in a name, such as the colon of a drive.
         let is_good = |&c: &u16| !"\\/:*?\"<>|".encode_utf16().any(|bad| bad == c);
         let shown: Vec<u16> = shown.iter().copied().filter(is_good).collect();
         let name = [&shown[..], &wide(" - Acceso directo.lnk")].concat();
@@ -836,7 +836,7 @@ unsafe extern "system" fn PathIsExe(path: *const u16) -> i32 {
     programs.iter().any(|kind| same(extension, &wide(kind))) as i32
 }
 
-/// Los nombres cortos no se guardan: la corta es la misma.
+/// Short names are not stored: the short path is the same one.
 unsafe extern "system" fn PathGetShortPath(_path: *mut u16) {}
 
 unsafe extern "system" fn Win32DeleteFile(path: *const u16) -> i32 {
@@ -856,21 +856,21 @@ unsafe extern "system" fn DriveType(drive: i32) -> i32 {
         return 0;
     };
     let root = [b'A' as u16 + at, COLON, BACKSLASH, 0];
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe { GetDriveTypeW(root.as_ptr()) as i32 }
 }
 
 extern "system" fn RealDriveType(drive: i32, _may_ask_the_net: i32) -> i32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { DriveType(drive) }
 }
 
-/// No hay unidades de red.
+/// There are no network drives.
 extern "system" fn IsNetDrive(_drive: i32) -> i32 {
     0
 }
 
-/// Cambia las variables de un texto en su sitio. Si no cabe, lo deja como está.
+/// Expands the variables of a text in place. If it does not fit, the text is left as it was.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DoEnvironmentSubstW(text: *mut u16, size: u32) -> u32 {
     if text.is_null() {
@@ -903,7 +903,7 @@ pub unsafe extern "system" fn DoEnvironmentSubstA(text: *mut u8, size: u32) -> u
     }
 }
 
-/// Reparte la orden de un protocolo: el programa, su línea entera y solo lo de detrás.
+/// Splits the command of a protocol: the program, its full line and only what follows it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHEvaluateSystemCommandTemplate(
     template: *const u16,
@@ -979,7 +979,7 @@ pub struct ProcessAsked {
     created: u64,
 }
 
-/// Aquí solo hay un usuario: se abre como cualquier otro programa.
+/// There is only one user here: it is opened like any other program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHCreateProcessAsUserW(asked: *const ProcessAsked) -> i32 {
     let Some(asked) = (unsafe { asked.as_ref() }) else {
@@ -1030,7 +1030,7 @@ lazy! { c"comdlg32.dll":
     fn GetOpenFileNameW(asked: *mut FileAsked) -> i32;
 }
 
-/// El cuadro de abrir un archivo, para «Examinar…».
+/// The box for opening a file, for "Examinar…".
 unsafe extern "system" fn GetFileNameFromBrowse(
     owner: u64,
     file: *mut u16,
@@ -1066,7 +1066,7 @@ unsafe extern "system" fn GetFileNameFromBrowse(
     unsafe { GetOpenFileNameW(&mut asked) }
 }
 
-// --- Las imágenes que se arrastran ---
+// --- Dragged images ---
 
 lazy! { c"comctl32.dll":
     fn ImageList_BeginDrag(list: u64, at: i32, dx: i32, dy: i32) -> i32;
@@ -1077,12 +1077,12 @@ lazy! { c"comctl32.dll":
     fn ImageList_EndDrag();
 }
 
-/// Un punto que viaja en un registro: abajo la `x` y arriba la `y`.
+/// A point that travels in a register: `x` in the low half and `y` in the high half.
 fn point(both: u64) -> (i32, i32) {
     (both as i32, (both >> 32) as i32)
 }
 
-/// Sin lista, se acaba de arrastrar.
+/// Without a list, dragging ends.
 unsafe extern "system" fn DAD_SetDragImage(list: u64, hot_spot: *const [i32; 2]) -> i32 {
     unsafe {
         let Some(&[x, y]) = hot_spot.as_ref().filter(|_| list != 0) else {
@@ -1119,12 +1119,13 @@ extern "system" fn DAD_ShowDragImage(show: i32) -> i32 {
     unsafe { ImageList_DragShowNolock(show) }
 }
 
-/// Mueve lo que se ve de una ventana si se arrastra por su borde: aquí lo hace cada una.
+/// Moves the visible part of a window if something is dragged along its edge: here each window does
+/// it.
 extern "system" fn DAD_AutoScroll(_window: u64, _samples: u64, _at: u64) -> i32 {
     0
 }
 
-// --- Menús ---
+// --- Menus ---
 
 /// `MENUITEMINFOW`.
 #[repr(C)]
@@ -1151,8 +1152,8 @@ lazy! { c"user32.dll":
     fn SendMessageW(window: u64, message: u32, wide: u64, long: u64) -> u64;
 }
 
-/// Mete las líneas de un menú en otro, con los números corridos. Devuelve el primero que
-/// queda libre.
+/// Inserts the lines of a menu into another, with shifted numbers. Returns the first one that is
+/// left free.
 unsafe extern "system" fn Shell_MergeMenus(
     target: u64,
     source: u64,
@@ -1216,7 +1217,7 @@ unsafe extern "system" fn Shell_MergeMenus(
     next
 }
 
-/// Una caja en la que se escribe el nombre de algo.
+/// An edit box in which the name of something is typed.
 unsafe extern "system" fn SHLimitInputEdit(edit: u64, _folder: u64) -> i32 {
     const SET_LIMIT: u32 = 0xC5;
     const LONGEST_NAME: u64 = 255;
@@ -1224,16 +1225,17 @@ unsafe extern "system" fn SHLimitInputEdit(edit: u64, _folder: u64) -> i32 {
     S_OK
 }
 
-// --- Lo que no hay ---
+// --- What does not exist ---
 
-/// Si el usuario es de un grupo del equipo: es administrador, y de los usuarios.
+/// Whether the user belongs to a group of the computer: they are an administrator, and one of the
+/// users.
 extern "system" fn SHTestTokenMembership(_token: u64, group: u32) -> i32 {
     const ADMINISTRATORS: u32 = 544;
     const USERS: u32 = 545;
     matches!(group, ADMINISTRATORS | USERS) as i32
 }
 
-/// No hay carpetas de la red a las que conectarse.
+/// There are no network folders to connect to.
 extern "system" fn SHValidateUNC(owner: u64, _path: u64, how: u32) -> i32 {
     const NO_WINDOWS: u32 = 2;
     if owner != 0 && how & NO_WINDOWS == 0 {
@@ -1251,7 +1253,7 @@ pub extern "system" fn SHStartNetConnectionDialogW(_owner: u64, _name: u64, _kin
     NOT_SUPPORTED
 }
 
-/// Los iconos se miran cada vez: no hay nada que cambiar.
+/// Icons are looked up every time: there is nothing to update.
 extern "system" fn SHHandleUpdateImage(_extra: u64) -> i32 {
     -1
 }
@@ -1262,11 +1264,11 @@ pub extern "system" fn SHUpdateImageW(_name: u64, _index: i32, _flags: u32, _ima
 #[unsafe(no_mangle)]
 pub extern "system" fn SHUpdateImageA(_name: u64, _index: i32, _flags: u32, _image: i32) {}
 
-/// Los avisos llegan por mensajes a su ventana, sea del hilo que sea.
+/// Notifications arrive as messages to its window, whichever thread it belongs to.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHChangeNotifyRegisterThread(_how: u32) {}
 
-/// Dejó de hacerse en Windows Vista.
+/// No longer done since Windows Vista.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHLoadInProc(_class: u64) -> i32 {
     E_NOTIMPL
@@ -1294,7 +1296,7 @@ pub extern "system" fn SHInvokePrinterCommandA(
     SHInvokePrinterCommandW(owner, action, first, second, modal)
 }
 
-/// El buscador de archivos.
+/// The file finder.
 extern "system" fn SHFind_InitMenuPopup(_menu: u64, _owner: u64, _first: u32, _last: u32) -> u64 {
     0
 }
@@ -1303,7 +1305,7 @@ extern "system" fn SHFindFiles(_folder: u64, _saved: u64) -> i32 {
     0
 }
 
-/// Nadie cuenta los correos sin leer.
+/// Nobody counts unread mail.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHGetUnreadMailCountW(
     _key: u64,
@@ -1331,7 +1333,7 @@ pub extern "system" fn SHEnumerateUnreadMailAccountsW(
     FILE_NOT_FOUND
 }
 
-/// No hay bibliotecas de carpetas.
+/// There are no folder libraries.
 #[unsafe(no_mangle)]
 pub extern "system" fn SHResolveLibrary(_item: u64) -> i32 {
     NOT_SUPPORTED
@@ -1348,7 +1350,7 @@ pub extern "system" fn SHShowManageLibraryUI(
     NOT_SUPPORTED
 }
 
-/// Ni propiedades que duren lo que se tarda en abrir algo.
+/// Nor properties that last as long as it takes to open something.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHGetTemporaryPropertyForItem(
     _item: u64,
@@ -1391,11 +1393,11 @@ unsafe extern "system" fn SHAlloc(size: usize) -> *mut u8 {
     unsafe { CoTaskMemAlloc(size) }
 }
 
-/// `CABINETSTATE`: cómo abre las carpetas el explorador. Cada una en la misma ventana.
+/// `CABINETSTATE`: how Explorer opens folders. Each one in the same window.
 unsafe extern "system" fn ReadCabinetState(target: *mut u16, size: i32) -> i32 {
-    /// Se guarda cómo estaba cada vista y se enseña la ruta entera en el título.
+    /// The state of each view is saved and the full path is shown in the title.
     const FLAGS: u16 = 1;
-    /// Los menús comunes a todos los usuarios.
+    /// The menus common to all users.
     const MENU_FOR_ALL: u32 = 0x20;
     if target.is_null() || size < 12 {
         return 0;
@@ -1414,7 +1416,7 @@ extern "system" fn WriteCabinetState(_state: u64) -> i32 {
     0
 }
 
-/// El objeto que ha dejado el programa para que las extensiones sepan que sigue abierto.
+/// The object left by the program so that extensions know it is still open.
 static HOST: comun::user::Lock<u64> = comun::user::Lock::new(0);
 
 #[unsafe(no_mangle)]

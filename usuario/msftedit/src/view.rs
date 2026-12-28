@@ -1,4 +1,4 @@
-//! El dibujo, el cursor y las barras.
+//! Drawing, the caret and the scroll bars.
 
 use crate::base::*;
 use crate::document::{END, LINE, TAB, is_low};
@@ -12,19 +12,19 @@ use crate::system::*;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-/// Enlaces, como los de Windows 10.
+/// Links, like those of Windows 10.
 const LINK: u32 = 0xCC_6600;
 const SELECTED_TEXT: u32 = 0xFF_FFFF;
 
-/// Los colores con los que se dibuja.
+/// The colors used for drawing.
 pub struct Look {
     pub text: u32,
     pub selection: Option<(usize, usize)>,
-    /// Los de `bUnderlineColor`, desde el 1.
+    /// Those of `bUnderlineColor`, from 1.
     pub colors: [u32; 16],
 }
 
-/// Dibuja unas líneas. `origin` es la esquina del texto.
+/// Draws some lines. `origin` is the corner of the text.
 pub fn draw_lines(context: u64, measure: &mut Measure, lines: &[Line], origin: Point, look: &Look) {
     for line in lines {
         Drawing {
@@ -40,14 +40,14 @@ pub fn draw_lines(context: u64, measure: &mut Measure, lines: &[Line], origin: P
     }
 }
 
-/// Una línea que se está dibujando.
+/// A line that is being drawn.
 struct Drawing<'a> {
     context: u64,
     line: &'a Line,
     places: Vec<i32>,
     runs: Vec<Run>,
     origin: Point,
-    /// La altura a la que se apoyan las letras.
+    /// The height at which the characters rest.
     base: i32,
     look: &'a Look,
 }
@@ -89,7 +89,8 @@ impl Drawing<'_> {
         }
         self.draw_selection(measure, bottom);
         for run in &self.runs {
-            // SAFETY: la letra vive mientras `Fonts`, y quien dibuja repone la de antes.
+            // SAFETY: the font lives as long as `Fonts`, and whoever draws restores the previous
+            // one.
             unsafe { SelectObject(self.context, run.font) };
             self.draw_text(measure, run);
             self.decorate(measure, run);
@@ -107,7 +108,7 @@ impl Drawing<'_> {
         let (_, ascent) = measure.fonts.size(measure.faces, &letter);
         let font = measure.fonts.find(measure.faces, &letter, false);
         let x = self.origin.x + self.line.left - self.line.hang;
-        // SAFETY: la longitud es la del texto.
+        // SAFETY: the length is that of the text.
         unsafe {
             SelectObject(self.context, measure.fonts.handle(font));
             SetTextColor(self.context, self.color(&letter, false));
@@ -125,7 +126,7 @@ impl Drawing<'_> {
             return;
         }
         let mut right = self.x(to);
-        // El salto se ve como un espacio.
+        // The break is displayed as a space.
         if matches!(measure.document.text()[to - 1], END | LINE) {
             right += (self.line.height - self.line.before).min(48) / 4;
         }
@@ -143,7 +144,7 @@ impl Drawing<'_> {
             if text.is_empty() {
                 return;
             }
-            // SAFETY: la longitud es la del texto.
+            // SAFETY: the length is that of the text.
             unsafe {
                 SetTextColor(self.context, self.color(&run.letter, is_chosen));
                 let (x, y) = (self.x(start), self.base - run.ascent);
@@ -159,7 +160,7 @@ impl Drawing<'_> {
                 continue;
             };
             let was = core::mem::replace(&mut is_chosen, self.is_chosen(at));
-            // Lo que no va seguido se escribe aparte.
+            // What is not contiguous is written separately.
             let is_moved = run.letter.spacing != 0
                 || self.line.stretch != 0 && at > run.from && units[at - 1] == 0x20;
             if was != is_chosen || is_moved && !is_low(unit) {
@@ -173,7 +174,7 @@ impl Drawing<'_> {
         flush(&mut text, start, is_chosen);
     }
 
-    /// Subrayado y tachado.
+    /// Underline and strikethrough.
     fn decorate(&self, measure: &Measure, run: &Run) {
         const WORDS: u8 = 2;
         let letter = &run.letter;
@@ -239,13 +240,13 @@ impl Drawing<'_> {
     }
 }
 
-/// Los de `bUnderlineColor`, desde el 1.
+/// Those of `bUnderlineColor`, from 1.
 pub const EFFECT_COLORS: [u32; 16] = [
     0x00_0000, 0xFF_0000, 0xFF_FF00, 0x00_FF00, 0xFF_00FF, 0x00_00FF, 0x00_FFFF, 0xFF_FFFF,
     0x80_0000, 0x80_8000, 0x00_8000, 0x80_0080, 0x00_0080, 0x00_8080, 0x80_8080, 0xC0_C0C0,
 ];
 
-/// Raya de una de las formas de `bUnderlineType`.
+/// Line in one of the `bUnderlineType` styles.
 fn underline(context: u64, (left, right): (i32, i32), y: i32, thick: i32, kind: u8, color: u32) {
     const DOUBLE: u8 = 3;
     const WAVE: u8 = 8;
@@ -259,7 +260,7 @@ fn underline(context: u64, (left, right): (i32, i32), y: i32, thick: i32, kind: 
             color,
         );
     };
-    // Lo que se dibuja y lo que se salta, por turnos.
+    // What is drawn and what is skipped, in turns.
     let pattern: &[i32] = match kind {
         4 | 13 => &[1, 1],
         5 | 14 => &[4, 2],
@@ -296,7 +297,7 @@ fn underline(context: u64, (left, right): (i32, i32), y: i32, thick: i32, kind: 
     }
 }
 
-/// Las líneas que caen entre dos alturas.
+/// The lines that fall between two heights.
 pub fn lines_between(layout: &Layout, top: i32, bottom: i32) -> Range<usize> {
     let end = layout.lines.partition_point(|line| line.top < bottom);
     let first = layout.lines[..end].partition_point(|line| line.top + line.height <= top);
@@ -311,7 +312,7 @@ pub fn paint(window: u64, given: u64) {
     });
 }
 
-/// Dibuja lo que cae en una parte, con su fondo si lo tiene.
+/// Draws what falls in a part, with its background if it has one.
 pub fn paint_part(rich: &mut Rich, context: u64, update: &Rect) {
     if host(rich.window).is_none_or(|host| !host.is_clear.get()) {
         draw::fill(context, update, rich.back_color());
@@ -322,7 +323,7 @@ pub fn paint_part(rich: &mut Rich, context: u64, update: &Rect) {
         selection: rich.shows_selection().then(|| rich.range()),
         colors: rich.effect_colors,
     };
-    // El cursor cabe en el borde, y el texto desplazado no se sale de su sitio.
+    // The caret fits in the border, and scrolled text does not leave its place.
     let area = Rect::new(area.left - 1, area.top, area.right + 1, area.bottom);
     draw::clipped(context, &area, || {
         rich.measuring(|layout, measure| {
@@ -333,7 +334,7 @@ pub fn paint_part(rich: &mut Rich, context: u64, update: &Rect) {
     });
 }
 
-/// El borde, si lo tiene: una línea que dice si tiene el teclado.
+/// The border, if it has one: a line that says whether it has the keyboard.
 pub fn paint_edge(window: u64) {
     const EX_STYLE: i32 = -20;
     const CLIENT_EDGE: i64 = 0x200;
@@ -341,7 +342,7 @@ pub fn paint_edge(window: u64) {
         return;
     }
     let Some(rich) = rich(window) else { return };
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let ex_style = unsafe { GetWindowLongPtrW(window, EX_STYLE) };
     if style_of(window) & ws::BORDER == 0 && ex_style & CLIENT_EDGE == 0 {
         return;
@@ -355,7 +356,7 @@ pub fn paint_edge(window: u64) {
         (true, false) => 0x7A_7A7A,
     };
     let back = rich.back_color();
-    // SAFETY: el contexto se devuelve aquí.
+    // SAFETY: the context is given back here.
     unsafe {
         let context = GetWindowDC(window);
         for at in 0..size {
@@ -366,9 +367,9 @@ pub fn paint_edge(window: u64) {
     }
 }
 
-// Barras y cursor.
+// Scroll bars and caret.
 
-/// Pone las barras y el cursor donde toca.
+/// Puts the scroll bars and the caret where they belong.
 pub fn update(window: u64, show: bool) {
     const HORIZONTAL: i32 = 0;
     const VERTICAL: i32 = 1;
@@ -396,7 +397,7 @@ pub fn update(window: u64, show: bool) {
             host.set_bar(VERTICAL as usize, bars.1, &down);
             break;
         }
-        // SAFETY: los punteros son válidos durante cada llamada. Puede llegar `WM_SIZE`.
+        // SAFETY: the pointers are valid during each call. `WM_SIZE` may arrive.
         unsafe {
             if bars.0 {
                 SetScrollInfo(window, HORIZONTAL, &sideways, 1);
@@ -408,7 +409,7 @@ pub fn update(window: u64, show: bool) {
         let Some(rich) = self::rich(window) else {
             return;
         };
-        // Con la barra, o sin ella, puede haber otro ancho.
+        // With the scroll bar, or without it, the width may be different.
         let is_new = rich.fit();
         if show {
             rich.show_caret();
@@ -443,7 +444,7 @@ fn place_caret(window: u64) {
 }
 
 impl Rich {
-    /// Sin cursor hasta que vuelva a hacer falta.
+    /// No caret until it is needed again.
     pub fn drop_caret(&mut self) {
         if self.drag.caret.take().is_some() {
             host::destroy_caret(self.window);

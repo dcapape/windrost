@@ -28,7 +28,7 @@ bat | C:\Apps\bat\gestor.txt | licencia=MIT
 eza | C:\Windows | System32
 lsd | C:\Windows | System32
 hexyl | -n 64 C:\Pruebas\hola.exe | 4d 5a
-viu | gestor instalar coreutils brush viu ;; orden C:\Apps\brush\brush.exe | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
+viu | gestor install coreutils brush viu ;; orden C:\Apps\brush\brush.exe | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
   tras # | viu -w 16 C:/Pruebas/apps/dibujo.png<intro>
   tras # | <foto viu-imagen>exit<intro>
 dust | C:\Windows | System32
@@ -41,7 +41,7 @@ xan | headers C:\Apps\xan\gestor.txt | 0
 choose | 0 -i C:\Apps\choose\gestor.txt | licencia=GPL
 fend | 6 feet to cm | 182.88 cm
 hyperfine | -N -r 3 C:/Pruebas/hola.exe | Wall Time
-just | gestor instalar coreutils brush ;; --justfile C:\Pruebas\apps\justfile --list => Saluda ;; --justfile C:\Pruebas\apps\justfile falla => exit code 7 ;; --justfile C:\Pruebas\apps\justfile hola Ana | HOLA, ANA ;; hecho en windows x86_64
+just | gestor install coreutils brush ;; --justfile C:\Pruebas\apps\justfile --list => Saluda ;; --justfile C:\Pruebas\apps\justfile falla => exit code 7 ;; --justfile C:\Pruebas\apps\justfile hola Ana | HOLA, ANA ;; hecho en windows x86_64
 difftastic | C:\Apps\difftastic\gestor.txt C:\Apps\difftastic\gestor.txt | No changes
 rage | -p -o C:\Temp\frase.age C:\Pruebas\apps\receta.txt ;; -d C:\Temp\frase.age => levadura: 5 g ;; orden C:\Apps\bin\rage-keygen.exe -o C:\Temp\clave.txt ;; -e -i C:\Temp\clave.txt -a -o C:\Temp\receta.age C:\Pruebas\apps\receta.txt ;; -d -i C:\Temp\clave.txt C:\Temp\receta.age | levadura: 5 g
   tras passphrase | abre la caja<intro>
@@ -49,16 +49,16 @@ rage | -p -o C:\Temp\frase.age C:\Pruebas\apps\receta.txt ;; -d C:\Temp\frase.ag
   tras passphrase | abre la caja<intro>
 typst | fonts | New Computer Modern
 # No se enseña a sí misma ni a quien la abre: hace falta otro programa en marcha.
-procs | gestor instalar procs coreutils brush ;; orden C:\Apps\brush\brush.exe -c "sleep 20 & procs" | coreutils.exe
+procs | gestor install procs coreutils brush ;; orden C:\Apps\brush\brush.exe -c "sleep 20 & procs" | coreutils.exe
 edit | C:\Apps\edit\gestor.txt | pantalla
 kibi | C:\Apps\kibi\gestor.txt | pantalla
 nushell | -n -c "40 + 2" | 42
 # Desde una carpeta cualquiera, para que las encuentre por el PATH.
-brush | -c "C:/Pruebas/apps/saludo.bat ana luis" => 2 nombres ;; gestor instalar coreutils ripgrep ;; -c "cd C:/Users && ls C:/Windows | rg System && ver && tasklist /nh && dir /b C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
+brush | -c "C:/Pruebas/apps/saludo.bat ana luis" => 2 nombres ;; gestor install coreutils ripgrep ;; -c "cd C:/Users && ls C:/Windows | rg System && ver && tasklist /nh && dir /b C:/Windows | rg System | tr a-z A-Z" | SYSTEM32
 yazi | C:\ | pantalla
 bottom | | pantalla
 helix | C:\Apps\helix\gestor.txt | pantalla
-skim | gestor instalar coreutils brush skim ;; orden C:\Apps\brush\brush.exe -c "ls C:/Windows/System32 | sk" | kernel32.dll
+skim | gestor install coreutils brush skim ;; orden C:\Apps\brush\brush.exe -c "ls C:/Windows/System32 | sk" | kernel32.dll
   tras kernel32.dll | krn<foto skim-filtrado><intro>
 zoxide | add C:\Windows ;; query Win | C:\Windows
 starship | module directory --path C:\Users\usuario | ~
@@ -74,29 +74,29 @@ xh | --ignore-stdin --follow https://www.rust-lang.org | Rust
 miniserve | -i 127.0.0.1 C:\Pruebas\apps | Available at
 # Falla mientras no haya sockets RAW, con los que envía y recibe ICMP.
 trippy | --print-config-template => strategy ;; -m pretty -C 3 1.1.1.1 | 1.1.1.1
-iconos | gestor instalar iconos ;; gestor info iconos => en C:\Apps\iconos\iconos.ttf ;; gestor novedades | iconos: ;; al día
-resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor instalar viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
+iconos | gestor install iconos ;; gestor info iconos => en C:\Apps\iconos\iconos.ttf ;; gestor outdated | iconos: ;; al día
+resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor install viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m
 puressh | -V | puressh_0.
-mesa | gestor instalar mesa ;; gestor info mesa ;; orden C:\Pruebas\opengl.exe comparar | triángulo dibujado
-lavapipe | gestor instalar lavapipe ;; gestor info lavapipe ;; orden C:\Pruebas\vulkan.exe comparar | triángulo dibujado
-dxvk | gestor instalar dxvk ;; gestor info dxvk ;; orden C:\Pruebas\direct3d.exe comparar | triángulos dibujados
-notepad0 | gestor instalar brush notepad0 ;; orden C:\Apps\brush\brush.exe -c "cd C:/Pruebas/apps && notepad receta.txt" | pantalla
-taskman | gestor instalar brush taskman ;; orden C:\Apps\brush\brush.exe -c "taskman --selfcheck" => "error":null ;; orden C:\Apps\brush\brush.exe -c "notepad0 & taskmgr -v" | pantalla
+mesa | gestor install mesa ;; gestor info mesa ;; orden C:\Pruebas\opengl.exe compare | triángulo dibujado
+lavapipe | gestor install lavapipe ;; gestor info lavapipe ;; orden C:\Pruebas\vulkan.exe compare | triángulo dibujado
+dxvk | gestor install dxvk ;; gestor info dxvk ;; orden C:\Pruebas\direct3d.exe compare | triángulos dibujados
+notepad0 | gestor install brush notepad0 ;; orden C:\Apps\brush\brush.exe -c "cd C:/Pruebas/apps && notepad receta.txt" | pantalla
+taskman | gestor install brush taskman ;; orden C:\Apps\brush\brush.exe -c "taskman --selfcheck" => "error":null ;; orden C:\Apps\brush\brush.exe -c "notepad0 & taskmgr -v" | pantalla
   tras engine started | <foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><foto taskman-procesos><ir 340,174><clic><foto taskman-elegido><ir 949,58><clic><foto taskman-parado><foto taskman-parado><foto taskman-parado><foto taskman-parado><foto taskman-parado><ir 873,58><clic><foto taskman-cerrado><foto taskman-cerrado><foto taskman-cerrado><foto taskman-cerrado><ir 763,58><clic><foto taskman-ejecutar><foto taskman-ejecutar><foto taskman-ejecutar>notepad<foto taskman-escrito><intro><foto taskman-abierto><foto taskman-abierto><foto taskman-abierto><foto taskman-abierto><foto taskman-abierto>
-arke | gestor instalar arke ;; orden C:\Apps\arke\arke.exe C:\Pruebas\apps | pantalla
+arke | gestor install arke ;; orden C:\Apps\arke\arke.exe C:\Pruebas\apps | pantalla
   tras arke.exe C:\Pruebas\apps | <esperar 15000><foto arke-bienvenida><ir 837,710><clic><esperar 3000><foto arke-lista><foto arke-lista><foto arke-lista><foto arke-lista><ctrl+mayús+n><foto arke-carpeta><foto arke-carpeta><foto arke-carpeta><foto arke-carpeta>nueva<intro><foto arke-creada><foto arke-creada><foto arke-creada><ir 400,153><derecho><esperar 2500><foto arke-derecho><esc><esperar 1000><intro><foto arke-dentro><foto arke-dentro><foto arke-dentro><alt+izquierda><foto arke-vuelta><foto arke-vuelta><foto arke-vuelta>nueva<supr><foto arke-pregunta><foto arke-pregunta><intro><foto arke-quitada><foto arke-quitada><foto arke-quitada>receta<ctrl+c><ctrl+v><foto arke-copia><foto arke-copia><foto arke-copia><foto arke-copia><supr><foto arke-borrar><foto arke-borrar><intro><foto arke-borrado><foto arke-borrado><foto arke-borrado>receta<intro><foto arke-texto><foto arke-texto><foto arke-texto><foto arke-texto><foto arke-texto>
-sumatrapdf | gestor instalar sumatrapdf ;; orden C:\Apps\sumatrapdf\SumatraPDF.exe C:\Pruebas\apps\pan.pdf | pantalla
+sumatrapdf | gestor install sumatrapdf ;; orden C:\Apps\sumatrapdf\SumatraPDF.exe C:\Pruebas\apps\pan.pdf | pantalla
   tras DeleteStaleFiles | <foto sumatra-abierto><foto sumatra-abierto><foto sumatra-abierto><foto sumatra-abierto><ctrl+f>hornea<intro><foto sumatra-busca><foto sumatra-busca><foto sumatra-busca><foto sumatra-busca><foto sumatra-busca><esc><ir 258,26><clic><foto sumatra-menu><foto sumatra-menu><foto sumatra-menu><foto sumatra-menu><esc><esc><ctrl+p><foto sumatra-imprimir><foto sumatra-imprimir><foto sumatra-imprimir><foto sumatra-imprimir><foto sumatra-imprimir>
-miro | gestor instalar miro ;; orden C:\Apps\miro\miro-pdf.exe C:\Pruebas\apps\pan.pdf | pantalla
-pinget | gestor quitar pinget ;; orden C:\Windows\System32\where.exe pinget => C:\Windows\Unix\pinget.exe ;; orden C:\Windows\System32\winget.exe --version => 0. ;; orden C:\Windows\System32\winget.exe list => Visual C++ ;; orden C:\Windows\System32\winget.exe search --id jqlang.jq --exact => jqlang.jq ;; orden C:\Windows\System32\winget.exe show --id jqlang.jq --exact => portable ;; orden C:\Windows\System32\winget.exe install --id jqlang.jq --exact => Successfully ;; orden C:\Windows\System32\cmd.exe /c jq --version => jq-1 ;; orden C:\Windows\System32\winget.exe install --id sharkdp.pastel --exact => Successfully ;; orden C:\Windows\System32\cmd.exe /c pastel --version => pastel ;; orden C:\Windows\System32\cmd.exe /c dir C:\Users\usuario\AppData\Local\Microsoft\WinGet\Links ;; orden C:\Windows\System32\winget.exe list --id jqlang.jq => jqlang.jq ;; orden C:\Windows\System32\winget.exe uninstall --id sharkdp.pastel --exact => Successfully ;; orden C:\Windows\System32\winget.exe uninstall --id jqlang.jq --exact => Successfully ;; orden C:\Windows\System32\cmd.exe /c if not exist C:\Users\usuario\AppData\Local\Microsoft\WinGet\Links\jq.exe echo sin enlace => sin enlace ;; orden C:\Windows\System32\cmd.exe /c winget list jq >nul & if not errorlevel 0 echo sin instalar => sin instalar ;; orden C:\Windows\System32\winget.exe list jq | No installed package
+miro | gestor install miro ;; orden C:\Apps\miro\miro-pdf.exe C:\Pruebas\apps\pan.pdf | pantalla
+pinget | gestor remove pinget ;; orden C:\Windows\System32\where.exe pinget => C:\Windows\Unix\pinget.exe ;; orden C:\Windows\System32\winget.exe --version => 0. ;; orden C:\Windows\System32\winget.exe list => Visual C++ ;; orden C:\Windows\System32\winget.exe search --id jqlang.jq --exact => jqlang.jq ;; orden C:\Windows\System32\winget.exe show --id jqlang.jq --exact => portable ;; orden C:\Windows\System32\winget.exe install --id jqlang.jq --exact => Successfully ;; orden C:\Windows\System32\cmd.exe /c jq --version => jq-1 ;; orden C:\Windows\System32\winget.exe install --id sharkdp.pastel --exact => Successfully ;; orden C:\Windows\System32\cmd.exe /c pastel --version => pastel ;; orden C:\Windows\System32\cmd.exe /c dir C:\Users\usuario\AppData\Local\Microsoft\WinGet\Links ;; orden C:\Windows\System32\winget.exe list --id jqlang.jq => jqlang.jq ;; orden C:\Windows\System32\winget.exe uninstall --id sharkdp.pastel --exact => Successfully ;; orden C:\Windows\System32\winget.exe uninstall --id jqlang.jq --exact => Successfully ;; orden C:\Windows\System32\cmd.exe /c if not exist C:\Users\usuario\AppData\Local\Microsoft\WinGet\Links\jq.exe echo sin enlace => sin enlace ;; orden C:\Windows\System32\cmd.exe /c winget list jq >nul & if not errorlevel 0 echo sin instalar => sin instalar ;; orden C:\Windows\System32\winget.exe list jq | No installed package
 # Olvida que ya se vio la bienvenida, para que salga siempre. Tras saltarla, instala hexyl desde
 # la ventana, la cierra y ejecuta ese hexyl, que no es el del gestor. La salta con Escape: la dibuja
 # tan despacio que los clics se pierden.
 rustyard | --version => -mios. ;; search hexyl --no-gui => hexyl ;; info hexyl => hex viewer ;; path => rustyard\bin ;; install hexyl --yes => hexyl ;; orden C:\Windows\System32\cmd.exe /c hexyl --version => hexyl 0. ;; list --json => hexyl ;; uninstall hexyl --yes => hexyl ;; install-with winget => WinGet ;; install pastel --yes => pastel ;; orden C:\Windows\System32\cmd.exe /c pastel --version => pastel 0. ;; orden C:\Apps\bin\rustyard.exe list => pastel ;; uninstall pastel --yes => pastel ;; orden C:\Windows\System32\cmd.exe /c del C:\Users\usuario\AppData\Roaming\rustyard\config.toml ;; install-with direct => directly ;; list => Nothing installed ;; orden C:\Apps\bin\rustyard.exe ;; orden C:\Users\usuario\AppData\Local\rustyard\bin\hexyl.exe -n 16 C:\Pruebas\hola.exe | 4d 5a
   tras Try `rustyard search | <esperar 9000><foto rustyard-bienvenida><esperar 5000><foto rustyard-halo><esc><esperar 10000><foto rustyard-inicio><ctrl+f><esperar 1000>hexyl<esperar 1000><foto rustyard-busca><foto rustyard-busca><foto rustyard-busca><ir 928,172><clic><esperar 1500><foto rustyard-instala><esperar 20000><foto rustyard-instalado><ir 1000,17><clic>
-arke-papelera-escritorio | gestor instalar arke ;; orden C:\Windows\System32\cmd.exe /c "rd /s /q C:\$Recycle.Bin & mkdir C:\Users\usuario\Desktop & echo hola> C:\Users\usuario\Desktop\nota.txt" ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
+arke-papelera-escritorio | gestor install arke ;; orden C:\Windows\System32\cmd.exe /c "rd /s /q C:\$Recycle.Bin & mkdir C:\Users\usuario\Desktop & echo hola> C:\Users\usuario\Desktop\nota.txt" ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
   tras rust-shell.exe | <esperar 8000><ir 60,155><clic><esperar 500><supr><esperar 3000><foto arke-papelera-llena><ir 60,60><doble><esperar 20000><foto arke-papelera-abierta><ir 672,84><clic><esperar 3000><foto arke-papelera-restaurar><ir 774,418><clic><esperar 4000><ir 75,173><clic><esperar 3000><foto arke-papelera-devuelto><ir 400,153><clic><esperar 500><supr><esperar 4000><foto arke-papelera-borrado><ir 249,678><clic><esperar 3000><foto arke-papelera-otra-vez><ir 799,84><clic><esperar 3000><foto arke-papelera-vaciar><ir 751,418><clic><esperar 4000><foto arke-papelera-vacia><alt+f4><esperar 4000><foto arke-papelera-bandeja>
-arke-escritorio | gestor instalar arke ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
+arke-escritorio | gestor install arke ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
   tras rust-shell.exe | <esperar 8000><win><esperar 1500>archivos<esperar 1500><intro><esperar 1000><foto arke-abre><esperar 1000><foto arke-abre-luego><esperar 3000><win><esperar 1500>documentos<esperar 1500><intro><esperar 4000><ir 518,744><clic><esperar 1500><foto barra-cambia><clic><esperar 1500><foto barra-minimiza><clic><esperar 1500><foto barra-vuelve><ir 1022,744><clic><esperar 2000><foto barra-escritorio>
 rustyard-escritorio | gestor info coreutils ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
   tras rust-shell.exe | <esperar 8000><win><esperar 1500><foto inicio-anclados>rustyard<esperar 1500><intro><esperar 9000><foto rustyard-abierto>

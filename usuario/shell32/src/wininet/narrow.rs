@@ -1,4 +1,4 @@
-//! Las formas con textos de un byte.
+//! The forms with single-byte texts.
 
 use super::options::{self, escaping};
 use super::requests::{self, Parts, give, query};
@@ -13,7 +13,7 @@ unsafe fn text(text: *const u8) -> String {
     String::from_utf16_lossy(&unsafe { from_narrow(text) })
 }
 
-/// Con longitud -1 llega hasta el nulo.
+/// With length -1 it goes up to the null.
 unsafe fn counted(text: *const u8, length: u32) -> String {
     match length {
         _ if text.is_null() => String::new(),
@@ -163,7 +163,7 @@ pub unsafe extern "system" fn HttpQueryInfoA(
     }
 }
 
-/// Con el nulo contado si no cabe, y sin contar si cabe.
+/// Counting the null if it does not fit, and not counting it if it does.
 unsafe fn give_text(text: &[u16], target: *mut u8, size: *mut u32) -> i32 {
     let text = String::from_utf16_lossy(text);
     unsafe {

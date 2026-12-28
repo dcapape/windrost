@@ -1,4 +1,4 @@
-//! Iconos, punteros e imágenes de los recursos.
+//! Icons, pointers and images from the resources.
 
 use crate::native::*;
 use crate::text::{is_number, units, wide};
@@ -75,7 +75,7 @@ unsafe extern "system" {
     ) -> Bool;
 }
 
-/// Datos de un recurso de un módulo.
+/// Data of a resource of a module.
 pub unsafe fn resource(module: u64, kind: u64, name: u64) -> Option<&'static [u8]> {
     unsafe {
         let found = FindResourceW(module, name, kind);
@@ -91,19 +91,19 @@ pub unsafe fn resource(module: u64, kind: u64, name: u64) -> Option<&'static [u8
 struct Icon {
     width: i32,
     height: i32,
-    /// Con el color ya multiplicado por la opacidad.
+    /// With the color already multiplied by the opacity.
     pixels: Vec<u32>,
     hot: (i32, i32),
     is_icon: bool,
-    /// Si es animado, y entonces `pixels` es la primera imagen.
+    /// If it is animated, and then `pixels` is the first image.
     moving: Option<Moving>,
 }
 
 #[derive(Clone)]
 struct Moving {
-    /// Todas las imágenes, una detrás de otra.
+    /// All the images, one after another.
     pixels: Vec<u32>,
-    /// Qué imagen va en cada paso, y cuántos milisegundos dura.
+    /// Which image goes in each step, and how many milliseconds it lasts.
     steps: Vec<[u32; 2]>,
 }
 
@@ -127,12 +127,12 @@ fn find(handle: u64) -> Option<Arc<Icon>> {
 
 const FIRST_CURSOR: u64 = 0x1_0000;
 
-/// Identificador de uno de los punteros del sistema.
+/// Handle of one of the system pointers.
 pub const fn cursor(shape: u32) -> u64 {
     FIRST_CURSOR + shape as u64
 }
 
-/// Forma con la que lo dibuja el núcleo.
+/// Shape with which the kernel draws it.
 pub fn shape(cursor: u64) -> u32 {
     match cursor.wrapping_sub(FIRST_CURSOR) as u32 {
         _ if cursor == 0 => cursor::NONE,
@@ -141,7 +141,7 @@ pub fn shape(cursor: u64) -> u32 {
     }
 }
 
-/// Pone un dibujo de un programa como puntero. Contesta si lo era.
+/// Sets a drawing of a program as the pointer. Answers whether it was one.
 pub fn show_as_pointer(handle: u64) -> bool {
     let Some(icon) = find(handle) else {
         return false;
@@ -162,12 +162,12 @@ pub fn show_as_pointer(handle: u64) -> bool {
     request(operation::CURSOR_IMAGE, 0, values).is_ok()
 }
 
-/// Interpreta un icono guardado como un BMP sin cabecera de archivo: los colores
-/// y, detrás, una máscara de un bit con lo transparente.
+/// Interprets an icon stored as a BMP without a file header: the colors and, after them, a one-bit
+/// mask with the transparent parts.
 fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
-    // Los grandes suelen ir en PNG.
+    // The large ones are usually PNG.
     if data.starts_with(&png::SIGNATURE) {
-        /// El lado más largo que se admite.
+        /// The longest side allowed.
         const LARGEST: usize = 1024;
         let (width, height, pixels) = png::decode(data, LARGEST)?;
         return Some(Icon {
@@ -237,20 +237,20 @@ fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
     })
 }
 
-/// El color, multiplicado por su propia opacidad.
+/// The color, multiplied by its own opacity.
 fn multiplied(color: u32) -> u32 {
     let alpha = color >> 24;
     let part = |shift: u32| ((color >> shift & 0xFF) * alpha / 255) << shift;
     alpha << 24 | part(16) | part(8) | part(0)
 }
 
-/// De las imágenes de un grupo, la que mejor sirve para un tamaño.
+/// Of the images in a group, the one that best serves a size.
 unsafe fn load_group(module: u64, name: u64, size: i32, is_icon: bool) -> u64 {
     const CURSOR: u64 = 1;
     const ICON: u64 = 3;
     const TO_GROUP: u64 = 11;
     let kind = if is_icon { ICON } else { CURSOR };
-    /// Los animados no van en grupos.
+    /// Animated ones do not go in groups.
     const ANIMATED_CURSOR: u64 = 21;
     const ANIMATED_ICON: u64 = 22;
     let Some(group) = (unsafe { resource(module, kind + TO_GROUP, name) }) else {
@@ -267,7 +267,7 @@ unsafe fn load_group(module: u64, name: u64, size: i32, is_icon: bool) -> u64 {
     })
 }
 
-/// Lo mismo, con el grupo ya leído y una función que lee cada imagen.
+/// The same, with the group already read and a function that reads each image.
 pub fn from_group(
     group: &[u8],
     size: i32,
@@ -284,7 +284,7 @@ pub fn from_group(
         };
         choices.push((width, half(6), half(12)));
     }
-    // Primero las que no hay que agrandar, de la más parecida a la menos.
+    // First those that need no enlarging, from the closest to the least close.
     choices.sort_by_key(|&(width, depth, _)| {
         (
             (width < size) as i32,
@@ -312,7 +312,7 @@ pub fn from_group(
     0
 }
 
-/// Icono de los programas que no traen ninguno: una ventana.
+/// Icon of the programs that bring none: a window.
 fn default_icon() -> u64 {
     static DEFAULT: Lock<u64> = Lock::new(0);
     let mut default = DEFAULT.lock();
@@ -342,8 +342,8 @@ fn default_icon() -> u64 {
     *default
 }
 
-/// Los iconos del sistema: error, pregunta, aviso, información y el escudo. Los demás son el
-/// de un programa cualquiera.
+/// The system icons: error, question, warning, information and the shield. The rest are that of any
+/// program.
 fn system_icon(name: u64) -> u64 {
     const FIRST: u64 = 32513;
     const COUNT: usize = 6;
@@ -376,18 +376,18 @@ enum Sign {
     Shield,
 }
 
-/// Dibuja uno a 32×32, con los bordes suavizados.
+/// Draws one at 32×32, with smoothed edges.
 fn draw_sign(sign: Sign) -> Icon {
     const SIZE: i32 = 32;
-    /// Puntos que se miran a cada lado de un píxel.
+    /// Points examined along each side of a pixel.
     const PARTS: i32 = 4;
     let mut pixels = Vec::with_capacity((SIZE * SIZE) as usize);
     for y in 0..SIZE {
         for x in 0..SIZE {
-            // Cuántos caen en cada color.
+            // How many fall on each color.
             let mut sum = [0u32; 4];
             for part in 0..PARTS * PARTS {
-                // En octavos de píxel, y en medio de su parte.
+                // In eighths of a pixel, and in the middle of its part.
                 let px = 8 * x + 2 * (part % PARTS) + 1;
                 let py = 8 * y + 2 * (part / PARTS) + 1;
                 let color = sign_color(sign, px, py);
@@ -410,7 +410,7 @@ fn draw_sign(sign: Sign) -> Icon {
     }
 }
 
-/// Color de un punto, que va en octavos de píxel. Fuera del dibujo, nada.
+/// Color of a point, given in eighths of a pixel. Outside the drawing, nothing.
 fn sign_color(sign: Sign, x: i32, y: i32) -> u32 {
     const RED: u32 = 0xFFE8_1123;
     const BLUE: u32 = 0xFF00_78D7;
@@ -424,7 +424,7 @@ fn sign_color(sign: Sign, x: i32, y: i32) -> u32 {
     let bar = |top: i32, bottom: i32| dx.abs() <= 10 && (top..=bottom).contains(&y);
     match sign {
         Sign::Warning => {
-            // El triángulo se abre un píxel por cada dos que baja.
+            // The triangle widens one pixel for every two it goes down.
             if !(12..=236).contains(&y) || dx.abs() > (y - 12) * 118 / 224 {
                 return 0;
             }
@@ -434,7 +434,7 @@ fn sign_color(sign: Sign, x: i32, y: i32) -> u32 {
             }
         }
         Sign::Shield => {
-            // Recto por los lados hasta la mitad, y en punta por debajo.
+            // Straight sides down to the middle, and pointed at the bottom.
             let half = match y {
                 16..=120 => 92,
                 121..=240 => {
@@ -461,7 +461,7 @@ fn sign_color(sign: Sign, x: i32, y: i32) -> u32 {
             }
         }
         Sign::Question => {
-            // Un gancho abierto por la izquierda de abajo, el palo y el punto.
+            // A hook open at the bottom left, the stem and the dot.
             let from = y - 92;
             let far = dx * dx + from * from;
             let is_hook = (26 * 26..=46 * 46).contains(&far) && (from <= 0 || dx > 0 && from <= dx);
@@ -479,7 +479,7 @@ fn sign_color(sign: Sign, x: i32, y: i32) -> u32 {
     }
 }
 
-/// Icono de una ventana, sea suyo o de su clase.
+/// Icon of a window, whether its own or that of its class.
 pub fn of_window(window: u64, big: bool) -> u64 {
     with(window, |window| {
         let class = &window.class;
@@ -546,7 +546,7 @@ pub unsafe extern "system" fn LoadIconA(module: u64, name: u64) -> u64 {
     unsafe { LoadIconW(module, name.as_ptr() as u64) }
 }
 
-/// Crea el mapa de bits que describe un BMP sin cabecera de archivo.
+/// Creates the bitmap described by a BMP without a file header.
 unsafe fn bitmap_from(data: &[u8], bits: Option<usize>, section: bool) -> u64 {
     if data.len() < size_of::<Header>() {
         return 0;
@@ -648,7 +648,7 @@ pub unsafe extern "system" fn LoadImageW(
             return 0;
         };
         if kind == BITMAP {
-            // Tras la cabecera del archivo, de 14 bytes, va lo mismo.
+            // After the file header, of 14 bytes, comes the same.
             let start = data
                 .get(10..14)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
@@ -676,10 +676,10 @@ pub unsafe extern "system" fn LoadImageW(
     }
 }
 
-/// Un puntero animado (`.ani`): un archivo RIFF, que son trozos con su nombre y su tamaño, con
-/// un `.cur` entero por cada imagen, el orden en el que van y lo que dura cada una.
+/// An animated pointer (`.ani`): a RIFF file, that is, chunks with their name and size, with a
+/// whole `.cur` for each image, the order in which they go and how long each one lasts.
 fn animated(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
-    /// Los tiempos van en sesentavos de segundo.
+    /// Times are in sixtieths of a second.
     const PER_SECOND: u32 = 60;
     const MOST: usize = 1024;
     let mut rest = data
@@ -695,7 +695,7 @@ fn animated(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
     while let Some((kind, after)) = rest.split_first_chunk::<4>()
         && let Some((length, after)) = after.split_first_chunk::<4>()
     {
-        // Lo que sigue al nombre de la lista son más trozos.
+        // What follows the name of the list is more chunks.
         if kind == b"LIST" && after.starts_with(b"fram") {
             rest = &after[4..];
             continue;
@@ -709,7 +709,7 @@ fn animated(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
             b"icon" if frames.len() < MOST => frames.extend(best_image(body, size, is_icon)),
             _ => {}
         }
-        // Los de tamaño impar llevan un byte de más.
+        // Those of odd size carry an extra byte.
         let next = length.checked_next_multiple_of(2)?;
         rest = after.get(next..).unwrap_or(&[]);
     }
@@ -738,7 +738,7 @@ fn animated(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
     })
 }
 
-/// Un archivo `.ico`, `.cur` o `.ani`.
+/// An `.ico`, `.cur` or `.ani` file.
 pub fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
     let icon = match data.starts_with(b"RIFF") {
         true => animated(data, size, is_icon),
@@ -747,7 +747,7 @@ pub fn from_file(data: &[u8], size: i32, is_icon: bool) -> u64 {
     icon.map_or(0, add)
 }
 
-/// De las imágenes de un `.ico` o de un `.cur`, la que mejor sirve para un tamaño.
+/// Of the images in an `.ico` or a `.cur`, the one that best serves a size.
 fn best_image(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
     let mut choices: Vec<(i32, [u8; 16])> = Vec::new();
     let count = data.get(4).copied().unwrap_or(0) as usize;
@@ -863,11 +863,11 @@ fn describe(bitmap: u64) -> Option<Description> {
     let mut description = Description::default();
     let size = size_of::<Description>() as i32;
     let target = (&raw mut description).cast();
-    // SAFETY: el destino mide lo que se dice.
+    // SAFETY: the destination has the stated size.
     (unsafe { GetObjectW(bitmap, size, target) } != 0).then_some(description)
 }
 
-/// Tamaño y píxeles de un mapa de bits, de arriba abajo.
+/// Size and pixels of a bitmap, from top to bottom.
 unsafe fn read_bitmap(bitmap: u64) -> Option<(i32, i32, Vec<u32>)> {
     let (width, height) = size_of_bitmap(bitmap)?;
     let mut header = Header {
@@ -891,7 +891,7 @@ pub unsafe extern "system" fn CreateIconIndirect(info: *const IconInfo) -> u64 {
         return 0;
     };
     let color = unsafe { read_bitmap(info.color) };
-    // Sin colores, la máscara lleva detrás una segunda mitad que los da.
+    // Without colors, the mask carries after it a second half that gives them.
     let (width, height, colors) = match color {
         Some(color) => color,
         None => {
@@ -969,7 +969,7 @@ pub unsafe extern "system" fn GetIconInfo(icon: u64, target: *mut IconInfo) -> B
     TRUE
 }
 
-/// `ICONINFOEXW`: lo mismo entre su tamaño y de qué archivo salió, que no se recuerda.
+/// `ICONINFOEXW`: the same between its size and the file it came from, which is not remembered.
 #[repr(C)]
 pub struct IconInfoEx {
     size: u32,
@@ -1047,14 +1047,14 @@ pub extern "system" fn CopyIcon(icon: u64) -> u64 {
     }
 }
 
-/// Cómo se cambia el tamaño. Es lo que hace Windows según lo que cambie.
+/// How the size is changed. It is what Windows does depending on what changes.
 #[derive(Clone, Copy)]
 enum Scaling {
-    /// El píxel que cae en el centro de cada uno.
+    /// The pixel that falls at the center of each one.
     Nearest,
-    /// Al agrandar, o encoger menos de la mitad: mezcla los dos más cercanos.
+    /// When enlarging, or shrinking by less than half: blends the two closest ones.
     Mixed,
-    /// Justo a la mitad: la media de cada cuatro.
+    /// Exactly to half: the average of every four.
     Halved,
 }
 
@@ -1069,8 +1069,8 @@ impl Scaling {
         }
     }
 
-    /// De qué píxeles sale cada uno de un lado que pasa de medir `from` a medir `to`, y
-    /// cuánto cuenta cada uno.
+    /// Which pixels each one comes from on a side that goes from measuring `from` to measuring
+    /// `to`, and how much each one counts.
     fn parts(self, (from, to): (usize, usize)) -> Vec<Vec<(usize, u64)>> {
         let part = |at: usize| match self {
             Self::Nearest => alloc::vec![((at * 2 + 1) * from / (to * 2), 1)],
@@ -1086,7 +1086,7 @@ impl Scaling {
     }
 }
 
-/// Cambia el tamaño de una imagen.
+/// Changes the size of an image.
 fn resize(pixels: &[u32], from: (i32, i32), to: (i32, i32)) -> Vec<u32> {
     if from == to {
         return pixels.to_vec();
@@ -1118,8 +1118,8 @@ fn resize(pixels: &[u32], from: (i32, i32), to: (i32, i32)) -> Vec<u32> {
     resized
 }
 
-/// Un mapa de bits con esos píxeles, que van de arriba abajo. Con `section`, el programa
-/// puede ver los suyos, que van de abajo arriba.
+/// A bitmap with those pixels, which go from top to bottom. With `section`, the program can see its
+/// own, which go from bottom to top.
 unsafe fn make_bitmap(
     pixels: &[u32],
     (width, height): (i32, i32),
@@ -1132,7 +1132,7 @@ unsafe fn make_bitmap(
         colors: [u32; 2],
     }
     let depth = if mono { 1 } else { 32 };
-    // Los renglones van de cuatro en cuatro bytes en una sección, y de dos en dos fuera.
+    // Rows go in multiples of four bytes in a section, and of two outside one.
     let unit = if section { 4 } else { 2 };
     let stride = (width as usize * depth as usize).div_ceil(unit * 8) * unit;
     let mut data = alloc::vec![0u8; stride * height as usize];
@@ -1146,7 +1146,7 @@ unsafe fn make_bitmap(
             false => line[x * 4..][..4].copy_from_slice(&pixel.to_le_bytes()),
         }
     }
-    // SAFETY: `data` tiene todos los renglones, y la sección mide lo mismo.
+    // SAFETY: `data` has all the rows, and the section has the same size.
     unsafe {
         if !section {
             return CreateBitmap(width, height, 1, depth, data.as_ptr());
@@ -1173,7 +1173,7 @@ unsafe fn make_bitmap(
     }
 }
 
-/// Copia una imagen, si hace falta con otro tamaño.
+/// Copies an image, with another size if needed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CopyImage(
     image: u64,
@@ -1199,7 +1199,7 @@ pub unsafe extern "system" fn CopyImage(
         asked => asked,
     };
     if kind == BITMAP {
-        // SAFETY: es un identificador; si no vale, no hay píxeles.
+        // SAFETY: it is a handle; if it is not valid, there are no pixels.
         let source = describe(image).zip(unsafe { read_bitmap(image) });
         let Some((description, (own_width, own_height, pixels))) = source else {
             set_error(error::INVALID_HANDLE);
@@ -1208,16 +1208,16 @@ pub unsafe extern "system" fn CopyImage(
         let size = (choose(width, own_width), choose(height, own_height));
         let pixels = resize(&pixels, (own_width, own_height), size);
         let mono = description.depth == 1 || flags & MONOCHROME != 0;
-        // SAFETY: hay tantos píxeles como dice el tamaño.
+        // SAFETY: there are as many pixels as the size says.
         let copy = unsafe { make_bitmap(&pixels, size, mono, flags & SECTION != 0) };
         if copy != 0 && flags & DELETE_ORIGINAL != 0 {
-            // SAFETY: lo ha pedido el programa, que es su dueño.
+            // SAFETY: it was requested by the program, which is its owner.
             unsafe { DeleteObject(image) };
         }
         return copy;
     }
     let Some(icon) = find(image) else {
-        // Los del sistema no se copian: son siempre los mismos.
+        // Those of the system are not copied: they are always the same ones.
         return CopyIcon(image);
     };
     let size = (choose(width, icon.width), choose(height, icon.height));
@@ -1258,7 +1258,7 @@ pub unsafe extern "system" fn DrawIconEx(
     flags: u32,
 ) -> Bool {
     const DEFAULT_SIZE: u32 = 8;
-    /// Opacidad de cada píxel, con el color ya multiplicado.
+    /// Opacity of each pixel, with the color already multiplied.
     const BLEND: u32 = 0x01FF_0000;
     let Some(icon) = find(icon) else {
         return FALSE;

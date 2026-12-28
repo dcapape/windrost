@@ -1,8 +1,8 @@
-//! `ITextDocument`: el texto visto como objetos, para el programa que prefiere eso a mandar
-//! mensajes. El documento da trozos (`ITextRange`), y cada trozo, sus formatos.
+//! `ITextDocument`: the text seen as objects, for the program that prefers that to sending
+//! messages. The document gives ranges (`ITextRange`), and each range, its formats.
 //!
-//! Los objetos no guardan el control, sino algo que comparten con él y que sabe si sigue
-//! vivo. Los trozos se apuntan ahí para que cada cambio del texto los mueva.
+//! The objects do not hold the control, but something they share with it and that knows whether it
+//! is still alive. Ranges are registered there so that each change to the text moves them.
 
 mod dispatch;
 mod document;
@@ -24,18 +24,18 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 const S_OK: i32 = 0;
-/// Se ha entendido, pero no ha cambiado nada.
+/// It was understood, but nothing changed.
 const S_FALSE: i32 = 1;
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
-/// El objeto es de una ventana que ya no está.
+/// The object belongs to a window that is no longer there.
 const CO_E_RELEASED: i32 = 0x8004_01FF_u32 as i32;
 
 const TRUE: i32 = -1;
 const FALSE: i32 = 0;
-/// No es igual en todo el trozo.
+/// It is not the same across the whole range.
 const UNDEFINED: i32 = -9_999_999;
 const TOGGLE: i32 = -9_999_998;
 const AUTO_COLOR: i32 = -9_999_997;
@@ -43,20 +43,20 @@ const DEFAULT: i32 = -9_999_996;
 const SUSPEND: i32 = -9_999_995;
 const RESUME: i32 = -9_999_994;
 
-/// Las medidas del programa van en puntos, y las de dentro, en veinteavos.
+/// The program's measurements are in points, and the internal ones, in twentieths.
 const TWIPS: f32 = 20.0;
 
-/// `IID_ITextDocument` y las que siguen solo cambian en el primer número.
+/// `IID_ITextDocument` and the ones that follow only differ in the first number.
 const fn text_interface(last: u32) -> u128 {
     ((0x8CC4_97C0 + last) as u128) << 96 | 0xA1DF_11CE_8098_00AA_0047_BE5D
 }
 
-/// Una medida del programa, en veinteavos.
+/// A measurement of the program's, in twentieths.
 fn as_twips(value: f32) -> i32 {
     (value * TWIPS + 0.5_f32.copysign(value)) as i32
 }
 
-/// Las de la segunda versión.
+/// Those of the second version.
 const fn second_interface(last: u32) -> u128 {
     ((0xC241_F5E0 + last) as u128) << 96 | 0x7206_11D8_A2C7_00A0_D1D6_C6B3
 }
@@ -65,40 +65,40 @@ const fn as_bool(is: bool) -> i32 {
     if is { TRUE } else { FALSE }
 }
 
-/// Resultado de algo que puede no haber hecho nada.
+/// Result of something that may have done nothing.
 const fn done(is_done: bool) -> i32 {
     if is_done { S_OK } else { S_FALSE }
 }
 
-/// Dónde está un trozo.
+/// Where a range is.
 pub struct Place {
     from: Cell<usize>,
     to: Cell<usize>,
-    /// El formato de lo que se escriba en él, si está vacío y el programa lo ha cambiado.
+    /// The format of what is written in it, if it is empty and the program has changed it.
     letter: Cell<Option<Letter>>,
     gravity: Cell<i32>,
 }
 
-/// Lo que comparten el control y sus objetos.
+/// What the control and its objects share.
 pub struct Model {
-    /// Cero cuando ya no está.
+    /// Zero when it is no longer there.
     window: Cell<u64>,
     places: RefCell<Vec<Weak<Place>>>,
-    /// Cuántas veces se ha pedido que no se dibuje.
+    /// How many times it has been asked not to draw.
     frozen: Cell<i32>,
     is_saved: Cell<bool>,
     file: RefCell<Option<files::File>>,
-    /// Lo de la selección que en un trozo va en `Place`.
+    /// The part of the selection that in a range goes in `Place`.
     gravity: Cell<i32>,
-    /// Qué cursor quiere el programa.
+    /// Which cursor the program wants.
     pub caret: Cell<i32>,
-    /// Lo que dijo el programa, o cero si no lo ha dicho.
+    /// What the program said, or zero if it has not said it.
     undo_limit: Cell<i32>,
-    /// Un `ITextMsgFilter` del programa, o cero.
+    /// An `ITextMsgFilter` of the program's, or zero.
     filter: Cell<u64>,
 }
 
-/// Cómo mueve un cambio a dos sitios: en `at` se quitan `old` y se ponen `new`.
+/// How a change moves two positions: at `at`, `old` are removed and `new` are put in.
 pub fn moved((from, to): (usize, usize), (at, old, new): Moved) -> (usize, usize) {
     let end = at + old;
     let later = |place: usize| place - old + new;
@@ -115,7 +115,7 @@ pub fn moved((from, to): (usize, usize), (at, old, new): Moved) -> (usize, usize
     (from.min(to), to)
 }
 
-/// Dónde se ha cambiado el texto, cuánto se ha quitado y cuánto se ha puesto.
+/// Where the text has changed, how much has been removed and how much has been put in.
 pub type Moved = (usize, usize, usize);
 
 impl Model {
@@ -139,12 +139,12 @@ impl Model {
 
     pub fn close(&self) {
         self.window.set(0);
-        // SAFETY: es la referencia que se guardó.
+        // SAFETY: it is the reference that was stored.
         unsafe { crate::object::release(self.filter.take()) };
     }
 
-    /// Da un mensaje al objeto del programa que los mira antes, que puede cambiarlo. Si ya
-    /// está atendido, devuelve su respuesta.
+    /// Gives a message to the program's object that looks at them first, which may change it. If it
+    /// is already handled, returns its response.
     pub fn filtered(&self, message: &mut (u32, u64, u64)) -> Option<u64> {
         type Handle = unsafe extern "system" fn(u64, *mut u32, *mut u64, *mut u64, *mut u64) -> i32;
         let filter = self.filter.get();
@@ -153,7 +153,7 @@ impl Model {
         }
         let mut answer = 0;
         let (kind, wparam, lparam) = message;
-        // SAFETY: es un objeto vivo, y los punteros valen durante la llamada.
+        // SAFETY: it is a live object, and the pointers are valid during the call.
         let result = unsafe {
             let handle = crate::object::method::<Handle>(filter, 4);
             handle(filter, kind, wparam, lparam, &mut answer)
@@ -176,7 +176,7 @@ impl Model {
         });
     }
 
-    /// Un sitio nuevo, que se mueve con el texto.
+    /// A new place, which moves with the text.
     fn place(&self, (from, to): (usize, usize)) -> Rc<Place> {
         let place = Rc::new(Place {
             from: Cell::new(from),
@@ -190,7 +190,7 @@ impl Model {
         place
     }
 
-    /// Hace algo con el control, y después lo que haya dejado pendiente.
+    /// Does something with the control, and then whatever it has left pending.
     fn with(&self, action: impl FnOnce(&mut Rich) -> i32) -> i32 {
         let window = self.window.get();
         let Some(rich) = rich(window) else {
@@ -201,7 +201,7 @@ impl Model {
         result
     }
 
-    /// Lo mismo, si el texto se puede cambiar.
+    /// The same, if the text can be changed.
     fn change(&self, action: impl FnOnce(&mut Rich) -> i32) -> i32 {
         self.with(|rich| match rich.is_read_only() {
             true => E_ACCESSDENIED,
@@ -218,7 +218,7 @@ impl Place {
     }
 }
 
-/// Un trozo, o la selección del control si no tiene sitio propio.
+/// A range, or the control's selection if it has no place of its own.
 #[derive(Clone)]
 struct Span {
     model: Rc<Model>,
@@ -233,7 +233,7 @@ impl Span {
         }
     }
 
-    /// Lo lleva a otro sitio. Dice si no estaba ya ahí.
+    /// Takes it to another place. Says whether it was not already there.
     fn set(&self, rich: &mut Rich, from: usize, to: usize) -> bool {
         let (from, to) = fitted(rich, from, to);
         if (from, to) == self.get(rich) {
@@ -249,7 +249,7 @@ impl Span {
         true
     }
 
-    /// El formato con el que se escribe en él.
+    /// The format used to write in it.
     fn letter(&self, rich: &Rich) -> Letter {
         let (from, to) = self.get(rich);
         match &self.place {
@@ -262,7 +262,7 @@ impl Span {
     }
 }
 
-/// Dentro del texto. Vacío, no puede ir detrás del último final de párrafo.
+/// Within the text. When empty, it cannot go past the last paragraph end.
 fn fitted(rich: &Rich, from: usize, to: usize) -> (usize, usize) {
     let length = rich.document.text().len();
     let (from, to) = (from.min(length), to.min(length));
@@ -272,13 +272,13 @@ fn fitted(rich: &Rich, from: usize, to: usize) -> (usize, usize) {
     }
 }
 
-/// Un número del programa, que puede ser negativo.
+/// A number of the program's, which may be negative.
 fn position(at: i32) -> usize {
     at.max(0) as usize
 }
 
 impl Rich {
-    /// Lo elegido después de un cambio que no es suyo.
+    /// The selection after a change that is not its own.
     pub fn selection_after(&self, change: Moved) -> Selection {
         let (from, to) = moved(self.range(), change);
         match self.anchor > self.caret {

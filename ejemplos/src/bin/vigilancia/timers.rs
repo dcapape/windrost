@@ -1,4 +1,4 @@
-//! Temporizadores por los que se puede esperar.
+//! Timers that can be waited on.
 
 use crate::{CloseHandle, GetLastError, Handle, check, sleep, wide};
 use std::ptr::null;
@@ -32,18 +32,18 @@ const UNITS_PER_MS: i64 = 10_000;
 
 fn set(timer: Handle, ms: i64, period: i32) -> i32 {
     let due = -ms * UNITS_PER_MS;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { SetWaitableTimer(timer, &due, period, 0, 0, 0) }
 }
 
 fn wait(timer: Handle, ms: u32) -> u32 {
-    // SAFETY: si no es válido, falla.
+    // SAFETY: if it is not valid, it fails.
     unsafe { WaitForSingleObject(timer, ms) }
 }
 
 pub fn run() {
     let name = wide("Local\\vigilancia-temporizador");
-    // SAFETY: los punteros son válidos durante las llamadas.
+    // SAFETY: the pointers are valid during the calls.
     unsafe {
         let timer = CreateWaitableTimerExW(null(), null(), 0, ALL);
         println!("sin poner: {:#x}", wait(timer, 50));
@@ -67,7 +67,7 @@ pub fn run() {
             wait(timer, 200)
         );
 
-        // Se adelanta mientras otro hilo lo espera.
+        // It is brought forward while another thread waits for it.
         set(timer, 60_000, 0);
         let start = Instant::now();
         let waiter = std::thread::spawn(move || wait(timer, 20_000));
@@ -78,7 +78,7 @@ pub fn run() {
 
         let manual = CreateWaitableTimerW(null(), 1, name.as_ptr());
         let other = OpenWaitableTimerW(ALL, 0, name.as_ptr());
-        // Una hora que ya ha pasado, contada desde 1601.
+        // A time that has already passed, counted from 1601.
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap();

@@ -1,17 +1,17 @@
-//! Diario del disco. Un cambio en una carpeta o en la tabla de grupos toca varios
-//! sectores, y un corte entre dos los dejaría a medias. Aquí se juntan en memoria y se
-//! guardan de una vez: primero apuntados en el diario y después en su sitio. Si se corta
-//! antes de acabar el diario, no ha cambiado nada; si es después, se repite al montar.
+//! Disk journal. A change in a folder or in the cluster table touches several sectors, and a power
+//! cut between two would leave them half done. Here they are gathered in memory and saved at once:
+//! first recorded in the journal and then in their place. If the power is cut before the journal is
+//! finished, nothing has changed; if after, it is repeated on mounting.
 //!
-//! El contenido de los archivos no pasa por el diario, pero siempre llega al disco antes
-//! que las carpetas que lo nombran. El diario va en el hueco que hay entre la tabla de
-//! particiones y la primera, que en los discos de mi-os no usa nadie:
+//! The contents of files do not go through the journal, but always reach the disk before the
+//! folders that name them. The journal goes in the gap between the partition table and the first
+//! partition, which nobody uses on mi-os disks:
 //!
-//! | Sectores | Contenido |
+//! | Sectors | Contents |
 //! |---|---|
-//! | 1 | marca, número de orden, cuántos sectores hay y suma de comprobación |
-//! | siguientes | dónde va cada uno, con cuatro bytes por número |
-//! | siguientes | su contenido |
+//! | 1 | mark, sequence number, how many sectors there are and checksum |
+//! | following | where each one goes, with four bytes per number |
+//! | following | their contents |
 
 use super::ata::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
@@ -26,14 +26,14 @@ type Sector = [u8; SECTOR];
 pub const HEADER: u32 = 1;
 const MAGIC: &[u8; 8] = b"MIOSDIAR";
 const PER_TABLE_SECTOR: usize = SECTOR / 4;
-/// Los que caben en el hueco, de 2047 sectores.
+/// Those that fit in the gap, of 2047 sectors.
 const MAX_SECTORS: usize = 2000;
-/// A partir de aquí conviene guardar. Deja sitio de sobra para acabar una operación.
+/// From here on it is worth saving. It leaves plenty of room to finish an operation.
 const MANY_SECTORS: usize = 512;
-/// Primer sector de las particiones que crea mi-os.
+/// First sector of the partitions mi-os creates.
 pub const RESERVED: u32 = 2048;
 
-/// La tabla de grupos y sus copias.
+/// The cluster table and its copies.
 #[derive(Clone, Copy)]
 pub struct Tables {
     pub start: u32,
@@ -44,25 +44,25 @@ pub struct Tables {
 pub struct Journal {
     disk: Disk,
     tables: Tables,
-    /// El disco tiene el hueco y es de mi-os. Si no, se guarda sin diario.
+    /// The disk has the gap and belongs to mi-os. If not, it is saved without a journal.
     enabled: bool,
-    /// Sectores cambiados que aún no están en el disco.
+    /// Changed sectors that are not yet on the disk.
     pending: BTreeMap<u32, Box<Sector>>,
-    /// Se ha escrito algo que puede seguir en la caché del disco.
+    /// Something has been written that may still be in the disk's cache.
     unflushed: bool,
-    /// El diario tiene un cambio que se repetiría al montar.
+    /// The journal has a change that would be repeated on mounting.
     in_use: bool,
     sequence: u64,
 }
 
-/// FNV-1a, de ocho en ocho bytes. Detecta un diario a medio escribir.
+/// FNV-1a, eight bytes at a time. It detects a half-written journal.
 fn checksum(data: &[u8]) -> u64 {
     data.as_chunks()
         .0
         .iter()
         .fold(0xCBF2_9CE4_8422_2325, |hash, &word| {
             let mixed = (hash ^ u64::from_le_bytes(word)).wrapping_mul(0x0000_0100_0000_01B3);
-            // Sin esto, los bits altos de cada palabra apenas contarían.
+            // Without this, the high bits of each word would hardly count.
             mixed ^ mixed >> 32
         })
 }
@@ -75,11 +75,11 @@ fn put64(data: &mut [u8], at: usize, value: u64) {
     data[at..at + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-/// Dónde está la suma en la cabecera. Mientras se calcula vale cero.
+/// Where the checksum is in the header. While it is being calculated it is zero.
 const CHECKSUM: usize = 24;
 
 impl Journal {
-    /// Si quedó un cambio a medias, lo termina.
+    /// If a change was left half done, finishes it.
     pub fn open(disk: Disk, tables: Tables, enabled: bool) -> Result<Self> {
         let mut journal = Self {
             disk,
@@ -99,7 +99,7 @@ impl Journal {
         Ok(journal)
     }
 
-    /// El cambio apuntado en el diario, si está entero.
+    /// The change recorded in the journal, if it is whole.
     fn load(&mut self) -> Result<Option<BTreeMap<u32, Box<Sector>>>> {
         let mut header = [0; SECTOR];
         self.disk.read(HEADER, &mut header)?;
@@ -121,17 +121,17 @@ impl Journal {
         let sectors: BTreeMap<_, _> = numbers
             .zip(contents.as_chunks().0.iter().map(|data| Box::new(*data)))
             .collect();
-        // Nada puede caer fuera del volumen.
+        // Nothing may fall outside the volume.
         let valid = sectors
             .keys()
             .all(|n| (self.tables.start..self.disk.sectors).contains(n));
         Ok(valid.then_some(sectors))
     }
 
-    /// Lee sectores enteros, con los cambios que haya pendientes.
+    /// Reads whole sectors, with any pending changes.
     pub fn read(&mut self, sector: u32, buffer: &mut [u8]) -> Result {
         let count = buffer.len() / SECTOR;
-        // Lo más normal al trabajar con carpetas es pedir uno que acaba de cambiar.
+        // The most common thing when working with folders is requesting one that has just changed.
         if count == 1
             && let Some(changed) = self.pending.get(&sector)
         {
@@ -146,13 +146,13 @@ impl Journal {
         Ok(())
     }
 
-    /// Escribe directamente contenido de archivos, o grupos que aún no son de nadie.
+    /// Writes file contents directly, or clusters that do not belong to anyone yet.
     pub fn write(&mut self, sector: u32, data: &[u8]) -> Result {
         self.unflushed = true;
         self.disk.write(sector, data)
     }
 
-    /// Cambia un sector de una carpeta o de la tabla de grupos.
+    /// Changes a sector of a folder or of the cluster table.
     pub fn change(&mut self, sector: u32, data: &Sector) {
         self.pending.insert(sector, Box::new(*data));
     }
@@ -161,20 +161,20 @@ impl Journal {
         self.pending.len() >= MANY_SECTORS
     }
 
-    /// Guarda todos los cambios de una vez. Cuando vuelve, ya no se pierden.
+    /// Saves all the changes at once. When it returns, they can no longer be lost.
     pub fn commit(&mut self) -> Result {
         if self.pending.is_empty() {
             return self.sync();
         }
         if !self.enabled || self.pending.len() > MAX_SECTORS {
-            // El último cambio del diario no puede volver a aplicarse después de este.
+            // The last change in the journal cannot be applied again after this one.
             self.clear()?;
             self.sync()?;
             self.apply()?;
             return self.sync();
         }
-        // Antes que el diario tienen que estar los datos que nombra, y en su sitio el
-        // cambio anterior, que se va a borrar de él.
+        // Before the journal, the data it names has to be there, and in its place the previous
+        // change, which is going to be erased from it.
         self.sync()?;
         let log = self.encode();
         self.in_use = true;
@@ -183,7 +183,7 @@ impl Journal {
         self.apply()
     }
 
-    /// El cambio pendiente, como se guarda en el diario.
+    /// The pending change, as it is saved in the journal.
     fn encode(&mut self) -> Vec<u8> {
         self.sequence += 1;
         let count = self.pending.len();
@@ -203,7 +203,7 @@ impl Journal {
         log
     }
 
-    /// Lleva cada cambio a su sitio, y los de la tabla de grupos también a sus copias.
+    /// Takes each change to its place, and those of the cluster table also to its copies.
     fn apply(&mut self) -> Result {
         let Tables {
             start,
@@ -213,7 +213,7 @@ impl Journal {
         let mut run: (u32, Vec<u8>) = (0, Vec::new());
         let mut runs = Vec::new();
         for (&number, data) in &self.pending {
-            // Seguidos van en una sola orden, que es lo que cuesta.
+            // Consecutive ones go in a single command, which is what costs.
             let follows = run.0 + (run.1.len() / SECTOR) as u32 == number;
             if !follows || number == start + sectors {
                 runs.push(core::mem::replace(&mut run, (number, Vec::new())));
@@ -235,7 +235,7 @@ impl Journal {
         Ok(())
     }
 
-    /// Espera a que lo escrito esté de verdad en el disco.
+    /// Waits until what was written is really on the disk.
     fn sync(&mut self) -> Result {
         if self.unflushed {
             self.disk.flush()?;
@@ -244,8 +244,8 @@ impl Journal {
         Ok(())
     }
 
-    /// Vacía el diario cuando su cambio ya está en su sitio. Así, si otro sistema toca el
-    /// disco, al volver no se le pisa nada.
+    /// Empties the journal when its change is already in place. This way, if another system touches
+    /// the disk, nothing of its is overwritten on returning.
     fn clear(&mut self) -> Result {
         if self.in_use {
             self.sync()?;
@@ -255,14 +255,14 @@ impl Journal {
         Ok(())
     }
 
-    /// Guarda lo pendiente y deja el diario vacío.
+    /// Saves what is pending and leaves the journal empty.
     pub fn finish(&mut self) -> Result {
         self.commit()?;
         self.clear()?;
         self.sync()
     }
 
-    /// Lo que se hace cada cierto tiempo: guardar o, si no hay nada, vaciar el diario.
+    /// What is done every so often: saving or, if there is nothing, emptying the journal.
     pub fn tick(&mut self) -> Result {
         if self.pending.is_empty() {
             self.finish()

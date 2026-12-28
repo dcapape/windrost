@@ -1,13 +1,14 @@
-//! `dwrite.dll` de mi-os (DirectWrite): qué letras hay, cuánto miden, cómo se colocan en
-//! una línea y qué píxeles tapan. Pintarlas es cosa del programa. También trae los colores
-//! de las letras que los tienen, abre archivos WOFF y WOFF2 y baja letras de Internet.
+//! mi-os `dwrite.dll` (DirectWrite): what fonts there are, what glyphs measure, how they are laid
+//! out on a line and which pixels they cover. Painting them is up to the program. It also provides
+//! the colors of the glyphs that have them, opens WOFF and WOFF2 files and downloads fonts from the
+//! Internet.
 //!
-//! De los colores faltan los de la versión 1 de `COLR`, que son dibujos con degradados.
-//! Las funciones que no están contestan que no se puede.
+//! As for colors, those of version 1 of `COLR`, which are drawings with gradients, are missing. The
+//! functions that are missing answer that it cannot be done.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -55,16 +56,16 @@ use core::ops::Deref;
 comun::runtime!();
 
 const S_OK: i32 = 0;
-/// `E_NOTIMPL`: lo que se sabe que falta.
+/// `E_NOTIMPL`: what is known to be missing.
 const NOT_DONE: i32 = 0x8000_4001_u32 as i32;
 const E_FAIL: i32 = 0x8000_4005_u32 as i32;
 const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const NO_ROOM: i32 = 0x8007_007A_u32 as i32;
 /// `DWRITE_E_NOFONT`.
 const NO_FONT: i32 = 0x8898_5002_u32 as i32;
-/// `DWRITE_E_TEXTRENDERERINCOMPATIBLE`: no sabe escribir en columnas.
+/// `DWRITE_E_TEXTRENDERERINCOMPATIBLE`: it cannot write in columns.
 const OLD_RENDERER: i32 = 0x8898_500A_u32 as i32;
-/// `DWRITE_E_FLOWDIRECTIONCONFLICTS`: las líneas seguirían en la dirección de las letras.
+/// `DWRITE_E_FLOWDIRECTIONCONFLICTS`: the lines would follow in the direction of the letters.
 const SAME_AXIS: i32 = 0x8898_500B_u32 as i32;
 /// `DWRITE_E_FILEFORMAT`.
 const BAD_FILE: i32 = 0x8898_5000_u32 as i32;
@@ -76,22 +77,23 @@ pub extern "system" fn inicio_dwrite(_module: u64, _reason: u32, _reserved: u64)
     1
 }
 
-/// Lo que ocupa el sitio de las funciones que no están.
+/// What takes the place of the functions that are missing.
 extern "system" fn not_done() -> i32 {
     NOT_DONE
 }
 
-/// Y el de las que preguntan por algo que aquí nunca se da, o cuyo valor normal es cero.
+/// And that of the ones that ask about something that never occurs here, or whose normal value is
+/// zero.
 extern "system" fn nothing() -> u32 {
     0
 }
 
-/// Una referencia a un objeto, que se suelta sola.
+/// A reference to an object, which releases itself.
 #[derive(PartialEq)]
 struct Reference(u64);
 
 impl Reference {
-    /// Añade una propia. Vale con un puntero nulo.
+    /// Adds one of its own. It works with a null pointer.
     unsafe fn new(object: u64) -> Self {
         if object != 0 {
             unsafe { object::add_reference(object) };
@@ -99,7 +101,7 @@ impl Reference {
         Self(object)
     }
 
-    /// La da a quien llama.
+    /// Gives it to the caller.
     unsafe fn give(&self, target: *mut u64) {
         unsafe {
             if self.0 != 0 {
@@ -112,14 +114,14 @@ impl Reference {
 
 impl Clone for Reference {
     fn clone(&self) -> Self {
-        // SAFETY: el objeto sigue vivo mientras exista esta referencia.
+        // SAFETY: the object stays alive while this reference exists.
         unsafe { Self::new(self.0) }
     }
 }
 
 impl Drop for Reference {
     fn drop(&mut self) {
-        // SAFETY: es la que se añadió al crearla.
+        // SAFETY: it is the one added when creating it.
         unsafe { object::release(self.0) };
     }
 }
@@ -131,7 +133,7 @@ impl Deref for Reference {
     }
 }
 
-/// Da un objeto recién hecho si tiene la interfaz pedida.
+/// Gives a newly made object if it has the requested interface.
 unsafe fn hand_over(made: u64, id: *const u8, target: *mut u64) -> i32 {
     type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
     unsafe {

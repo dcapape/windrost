@@ -1,5 +1,5 @@
-//! Las conversiones sueltas, de un tipo a otro sin pasar por un `VARIANT`: `VarI4FromStr`,
-//! `VarBstrFromR8`…
+//! The standalone conversions, from one type to another without going through a `VARIANT`:
+//! `VarI4FromStr`, `VarBstrFromR8`…
 
 use crate::errors::put_text;
 use crate::value::{Decimal, Value};
@@ -113,7 +113,7 @@ to_text! {
     VarBstrFromDec(value: *const u8) = Value::Decimal(Decimal::read(value));
 }
 
-/// Aquí un sí o un no es siempre una palabra.
+/// Here a yes or no is always a word.
 pub unsafe extern "system" fn VarBstrFromBool(
     value: i16,
     _language: u32,
@@ -373,7 +373,7 @@ macro_rules! from_object {
     )* };
 }
 
-/// De un objeto, el valor de su propiedad principal.
+/// From an object, the value of its main property.
 unsafe fn from_object(object: u64, wanted: u16, target: *mut u8) -> i32 {
     if object == 0 || target.is_null() {
         return E_INVALIDARG;
@@ -382,7 +382,7 @@ unsafe fn from_object(object: u64, wanted: u16, target: *mut u8) -> i32 {
     match unsafe { convert((&raw const source).cast(), wanted, 0) } {
         Ok(new) => {
             let whole = (&raw const new).cast::<u8>();
-            // Un decimal ocupa el valor entero, y los demás empiezan en el byte ocho.
+            // A decimal takes the whole value, and the rest start at byte eight.
             let (from, size) = match wanted {
                 kind::DECIMAL => (whole, 16),
                 kind => (unsafe { whole.add(8) }, size_of_kind(kind).unwrap_or(8)),
@@ -441,7 +441,7 @@ pub unsafe extern "system" fn VarDecRound(value: *const u8, decimals: i32, targe
     }
 }
 
-/// Menor, igual o mayor, como en los textos.
+/// Less, equal or greater, as in texts.
 pub unsafe extern "system" fn VarDecCmp(first: *const u8, second: *const u8) -> i32 {
     unsafe { Decimal::read(first).compare(Decimal::read(second)) as i32 + 1 }
 }
@@ -458,7 +458,7 @@ macro_rules! with_money {
 with_money! {
     VarCyAdd(a, b) = a + b;
     VarCySub(a, b) = a - b;
-    // Cada uno viene multiplicado por diez mil.
+    // Each one comes multiplied by ten thousand.
     VarCyMul(a, b) = crate::value::divide(a * b, 10_000);
 }
 
@@ -499,7 +499,7 @@ pub unsafe extern "system" fn VarCyRound(value: i64, decimals: i32, target: *mut
     }
 }
 
-/// Menor, igual o mayor. Lo que no es un número no se puede comparar.
+/// Less, equal or greater. What is not a number cannot be compared.
 fn order<T: PartialOrd>(first: T, second: T) -> i32 {
     first
         .partial_cmp(&second)
@@ -527,12 +527,12 @@ pub extern "system" fn VarR4CmpR8(first: f32, second: f64) -> i32 {
 
 pub unsafe extern "system" fn VarR8Pow(base: f64, power: f64, target: *mut f64) -> i32 {
     let value = crate::arithmetic::raised(base, power);
-    // Un negativo elevado a algo con decimales no es ningún número.
+    // A negative raised to something with decimals is not any number.
     let has_none = base < 0.0 && power % 1.0 != 0.0;
     unsafe { put(target, if has_none { Err(E_INVALIDARG) } else { value }) }
 }
 
-/// Los que no caben en un decimal no tienen nada que redondear.
+/// Those that do not fit in a decimal have nothing to round.
 fn rounded(value: f64, decimals: i32) -> f64 {
     let decimals = decimals.min(u8::MAX as i32) as u8;
     let short = Value::Real(value)

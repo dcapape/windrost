@@ -1,4 +1,4 @@
-//! De quién son las conexiones y lo que trabaja el disco.
+//! Whose the connections are and how hard the disk works.
 
 use crate::{check, sleep, wide};
 use std::io::Write;
@@ -25,7 +25,7 @@ unsafe extern "system" {
     ) -> u32;
 }
 
-/// `PDH_FMT_COUNTERVALUE_ITEM` con un número con decimales.
+/// `PDH_FMT_COUNTERVALUE_ITEM` with a number with decimals.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Item {
@@ -56,17 +56,17 @@ unsafe extern "system" {
 
 const IPV4: u32 = 2;
 const IPV6: u32 = 23;
-/// Las clases con el dueño: `TCP_TABLE_OWNER_PID_ALL` y `UDP_TABLE_OWNER_PID`.
+/// The classes with the owner: `TCP_TABLE_OWNER_PID_ALL` and `UDP_TABLE_OWNER_PID`.
 const TCP_OWNERS: u32 = 5;
 const UDP_OWNERS: u32 = 1;
 
 type Table = unsafe extern "system" fn(*mut u32, *mut u32, i32, u32, u32, u32) -> u32;
 
-/// Las filas de una tabla, de tantos números cada una.
+/// The rows of a table, with that many numbers each.
 fn table(get: Table, family: u32, class: u32, columns: usize) -> Vec<Vec<u32>> {
     const TOO_SMALL: u32 = 122;
     let (mut size, mut data) = (0, Vec::new());
-    // SAFETY: se dice cuánto cabe.
+    // SAFETY: the available room is stated.
     while unsafe { get(data.as_mut_ptr(), &mut size, 1, family, class, 0) } == TOO_SMALL {
         data.resize(size as usize / 4, 0u32);
     }
@@ -115,7 +115,7 @@ fn connections(server: Option<SocketAddrV4>) {
         Some((found[0], found[5] == own, same))
     };
     println!("conexión: {:?}", state());
-    // Al despedirse deja de estar establecida.
+    // After the goodbye it is no longer established.
     let _ = stream.write_all(b"\n");
     let _ = stream.shutdown(Shutdown::Write);
     check("despedida", state().is_none_or(|(state, ..)| state != 5));
@@ -130,7 +130,7 @@ fn disk() {
         "Avg. Disk sec/Transfer",
     ];
     let mut query = 0;
-    // SAFETY: los punteros son válidos durante las llamadas.
+    // SAFETY: the pointers are valid during the calls.
     unsafe {
         PdhOpenQueryW(0, 0, &mut query);
         let counters = NAMES.map(|name| {
@@ -186,7 +186,7 @@ fn disk() {
         drop(file);
         let _ = fs::remove_file(path);
 
-        // Sin tocarlo, casi siempre está libre.
+        // Left alone, it is almost always idle.
         sleep(1500);
         PdhCollectQueryData(query);
         sleep(1500);
@@ -225,7 +225,7 @@ unsafe extern "system" {
     fn QueryDosDeviceW(name: *const u16, target: *mut u16, size: u32) -> u32;
 }
 
-/// La ruta de un programa sin abrirlo, con el nombre que da el núcleo a la unidad.
+/// The path of a program without opening it, with the name the kernel gives the drive.
 fn image_name() {
     const PROCESS_ID: u32 = 88;
     let mut text = [0u16; 300];
@@ -237,7 +237,7 @@ fn image_name() {
     };
     let size = size_of::<ImageName>() as u32;
     let (drive, mut device) = (wide("C:"), [0u16; 100]);
-    // SAFETY: los punteros son válidos durante las llamadas, con lo que cabe en cada uno.
+    // SAFETY: the pointers are valid during the calls, with the room there is in each.
     unsafe {
         let status = NtQuerySystemInformation(PROCESS_ID, &mut data, size, ptr::null_mut());
         println!("ruta sin sitio: {status:#x}");
@@ -257,14 +257,14 @@ fn image_name() {
     }
 }
 
-/// La memoria que hay y la que queda: todos deben decir la de la máquina, no la que se puede
-/// pedir, que es más.
+/// The memory there is and what remains: all must report that of the machine, not what can be
+/// requested, which is more.
 fn memory() {
     const BASIC: u32 = 0;
     const TOUCHED: usize = 32 << 20;
     let ask = || {
         let (mut status, mut counts) = ([64u64, 0, 0, 0, 0, 0, 0, 0], [0u64; 13]);
-        // SAFETY: cada uno mide lo que se dice.
+        // SAFETY: each one has the stated size.
         unsafe {
             GlobalMemoryStatusEx(&mut status);
             K32GetPerformanceInfo(&mut counts, size_of_val(&counts) as u32);
@@ -272,7 +272,7 @@ fn memory() {
         (status, counts)
     };
     let mut basic = [0u32; 16];
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         let size = size_of_val(&basic) as u32;
         NtQuerySystemInformation(BASIC, (&raw mut basic).cast(), size, ptr::null_mut());

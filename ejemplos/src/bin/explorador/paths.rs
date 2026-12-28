@@ -1,4 +1,4 @@
-//! Rutas, direcciones, orden y colores: no miran el disco.
+//! Paths, addresses, order and colors: they do not look at the disk.
 
 use crate::api::*;
 
@@ -141,7 +141,7 @@ unsafe fn short_paths() {
     }
 }
 
-/// Solo con caracteres ASCII: los demás van en la página de códigos de cada sistema.
+/// Only with ASCII characters: the others go in each system's code page.
 unsafe fn addresses() {
     for path in [
         r"C:\con espacio\100%#1?.txt",
@@ -246,7 +246,7 @@ unsafe fn colors() {
 }
 
 pub fn run() {
-    // SAFETY: cada prueba pasa punteros válidos y sitio de sobra.
+    // SAFETY: each test passes valid pointers and room to spare.
     unsafe {
         one_path();
         two_paths();

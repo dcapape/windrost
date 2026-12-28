@@ -1,4 +1,4 @@
-//! Copiar, mover y describir archivos, y datos del disco.
+//! Copying, moving and describing files, and disk data.
 
 use crate::file::{CloseHandle, CreateFileW, Request, open, open_existing, query, set};
 use crate::native::*;
@@ -13,11 +13,11 @@ use comun::nt::{
 };
 use core::ptr;
 
-/// Números de serie que se dan al único volumen.
+/// Serial numbers given to the only volume.
 const SERIAL: u32 = 0x4D49_4F53;
 const MAX_NAME: usize = 1024;
 
-/// Ruta de un archivo abierto, sin la unidad.
+/// Path of an open file, without the drive.
 fn name(handle: u64) -> Result<Vec<u16>, Status> {
     #[repr(C)]
     struct Name {
@@ -30,7 +30,7 @@ fn name(handle: u64) -> Result<Vec<u16>, Status> {
     };
     let mut io = IoStatus::default();
     let (buffer, size) = ((&raw mut answer).cast(), size_of::<Name>() as u32);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtQueryInformationFile(handle, &mut io, buffer, size, file::NAME_INFORMATION) }
         .ok()?;
     Ok(answer.text[..answer.length as usize / 2].to_vec())
@@ -81,10 +81,10 @@ pub unsafe extern "system" fn GetFileInformationByHandle(
     finish(describe(handle).map(|information| unsafe { *target = information }))
 }
 
-/// El espacio se reparte en trozos de este tamaño.
+/// Space is handed out in chunks of this size.
 const CLUSTER: i64 = 4096;
 
-// Clases de las dos funciones siguientes, distintas de las del núcleo.
+// Classes of the next two functions, different from those of the kernel.
 const BASIC: u32 = 0;
 const STANDARD: u32 = 1;
 const NAME: u32 = 2;
@@ -108,7 +108,7 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
     buffer: *mut u8,
     size: u32,
 ) -> Bool {
-    /// Escribe el resultado si cabe.
+    /// Writes the result if it fits.
     unsafe fn put<T>(value: Result<T, Status>, buffer: *mut u8, size: u32) -> Bool {
         if (size as usize) < size_of::<T>() {
             return fail(error::INSUFFICIENT_BUFFER);
@@ -151,7 +151,7 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
                 Err(status) => finish(Err(status)),
             },
             BOTH_DIRECTORY | BOTH_DIRECTORY_RESTART | FULL_DIRECTORY | FULL_DIRECTORY_RESTART => {
-                // De una en una, que es válido aunque quepan más.
+                // One at a time, which is valid even if more fit.
                 let gap = if class <= BOTH_DIRECTORY_RESTART {
                     40
                 } else {
@@ -174,7 +174,7 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
     }
 }
 
-/// Cambia la ruta de un archivo abierto.
+/// Changes the path of an open file.
 fn rename(handle: u64, path: &[u16], replace: bool) -> Result<(), Status> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut target = UnicodeString {
@@ -182,7 +182,7 @@ fn rename(handle: u64, path: &[u16], replace: bool) -> Result<(), Status> {
         maximum_length: 0,
         buffer: ptr::null_mut(),
     };
-    // SAFETY: la ruta acaba en nulo, y la cadena resultante se libera aquí.
+    // SAFETY: the path ends in a null, and the resulting string is freed here.
     unsafe {
         if RtlDosPathNameToNtPathName_U(path.as_ptr(), &mut target, ptr::null_mut(), 0) == 0 {
             return Err(Status::OBJECT_PATH_NOT_FOUND);
@@ -227,12 +227,12 @@ pub unsafe extern "system" fn SetFileInformationByHandle(
             }
             DISPOSITION => set(handle, file::DISPOSITION_INFORMATION, *buffer),
             DISPOSITION_EXTENDED => set(handle, file::DISPOSITION_INFORMATION, *buffer & 1),
-            // Reservar de más no se nota, pero de menos recorta el archivo. Los programas en
-            // Rust lo vacían así al sobrescribirlo.
+            // Reserving too much goes unnoticed, but too little truncates the file. Rust programs
+            // empty it this way when overwriting it.
             ALLOCATION => {
                 let size = buffer.cast::<i64>().read_unaligned();
                 let size = size.saturating_add(CLUSTER - 1) / CLUSTER * CLUSTER;
-                // `nul` y los demás dispositivos no tienen tamaño.
+                // `nul` and the other devices have no size.
                 match query::<FileStandardInformation>(handle, file::STANDARD_INFORMATION) {
                     Ok(now) if size < now.end_of_file => {
                         set(handle, file::END_OF_FILE_INFORMATION, size)
@@ -346,7 +346,7 @@ pub unsafe extern "system" fn GetFinalPathNameByHandleW(
 pub unsafe extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> Bool {
     const REPLACE: u32 = 1;
     if to.is_null() {
-        return fail(error::NOT_SUPPORTED); // borrarlo al reiniciar
+        return fail(error::NOT_SUPPORTED); // delete it on restart
     }
     let handle = unsafe { open_existing(from, file::DELETE, file::OPEN_REPARSE_POINT) };
     let to = unsafe { wide(to) };
@@ -368,17 +368,17 @@ pub unsafe extern "system" fn MoveFileA(from: *const u8, to: *const u8) -> Bool 
     unsafe { MoveFileExA(from, to, 0) }
 }
 
-/// Pone un archivo en el sitio de otro, que pasa a ser la copia si se pide. El nuevo se queda
-/// con la fecha de creación y los atributos del antiguo.
+/// Puts a file in the place of another, which becomes the backup if requested. The new one keeps
+/// the creation date and the attributes of the old one.
 unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Result<(), u32> {
     const CANNOT_REMOVE: u32 = 1175; // ERROR_UNABLE_TO_REMOVE_REPLACED
     const CANNOT_MOVE: u32 = 1176; // ERROR_UNABLE_TO_MOVE_REPLACEMENT
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let code = |status| unsafe { RtlNtStatusToDosError(status) };
     let find = |path| {
         let access = file::DELETE | file::READ_ATTRIBUTES | file::WRITE_ATTRIBUTES;
         let options = file::NON_DIRECTORY_FILE | file::OPEN_REPARSE_POINT;
-        // SAFETY: la ruta es válida; lo garantiza quien llama.
+        // SAFETY: the path is valid; the caller guarantees it.
         let handle = unsafe { open_existing(path, access, options) }.map_err(code)?;
         let basic = query::<FileBasicInformation>(handle.0, file::BASIC_INFORMATION);
         let basic = basic.map_err(code)?;
@@ -401,7 +401,7 @@ unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Resul
         ..Default::default()
     };
     set(replacement.0, file::BASIC_INFORMATION, kept).map_err(code)?;
-    // SAFETY: son textos acabados en nulo; lo garantiza quien llama.
+    // SAFETY: they are texts ending in a null; the caller guarantees it.
     let (old, backup) = unsafe { (wide(old), (!backup.is_null()).then(|| wide(backup))) };
     let Some(backup) = backup else {
         drop(replaced);
@@ -409,7 +409,7 @@ unsafe fn replace(old: *const u16, new: *const u16, backup: *const u16) -> Resul
     };
     rename(replaced.0, backup, true).map_err(|_| CANNOT_REMOVE)?;
     rename(replacement.0, old, false).map_err(|_| {
-        // Que no falte ninguno de los dos.
+        // Neither of the two may be missing.
         let _ = rename(replaced.0, old, false);
         CANNOT_MOVE
     })
@@ -435,7 +435,7 @@ pub unsafe extern "system" fn ReplaceFileW(
 
 fn copy(from: *const u16, to: *const u16, keep_existing: bool) -> Result<(), Status> {
     const CHUNK: usize = 64 * 1024;
-    // SAFETY: las rutas son válidas; lo garantiza quien llama.
+    // SAFETY: the paths are valid; the caller guarantees it.
     unsafe {
         let source = open_existing(from, file::GENERIC_READ, file::NON_DIRECTORY_FILE)?;
         let basic: FileBasicInformation = query(source.0, file::BASIC_INFORMATION)?;
@@ -484,7 +484,7 @@ fn copy(from: *const u16, to: *const u16, keep_existing: bool) -> Result<(), Sta
             }
             position += count as i64;
         }
-        // La copia conserva la fecha de modificación, pero no la de creación.
+        // The copy keeps the modification date, but not the creation date.
         let times = FileBasicInformation {
             last_write_time: basic.last_write_time,
             ..Default::default()
@@ -523,9 +523,9 @@ pub extern "system" fn CopyFileExW(
 ) -> Bool {
     let done = CopyFileW(from, to, (flags & 1) as Bool);
     if let (TRUE, Some(progress)) = (done, progress) {
-        // Se avisa una sola vez, al terminar.
+        // It notifies only once, at the end.
         const CHUNK_FINISHED: u32 = 0;
-        // SAFETY: la ruta es válida; lo garantiza quien llama.
+        // SAFETY: the path is valid; the caller guarantees it.
         let size = unsafe { open_existing(to, file::READ_ATTRIBUTES, 0) }
             .and_then(|file| describe(file.0))
             .map_or(0, |i| (i.size_high as i64) << 32 | i.size_low as i64);
@@ -539,13 +539,13 @@ pub extern "system" fn CopyFileExW(
 pub struct CopyOptions {
     size: u32,
     flags: u32,
-    /// Si apunta a algo que no es cero, no se copia.
+    /// If it points to something other than zero, it is not copied.
     cancel: *const Bool,
     progress: u64,
     context: u64,
 }
 
-/// Copia de una vez y devuelve un `HRESULT`. No llama a la función de los avisos.
+/// Copies in one go and returns an `HRESULT`. It does not call the notification function.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CopyFile2(
     from: *const u16,
@@ -554,7 +554,7 @@ pub unsafe extern "system" fn CopyFile2(
 ) -> i32 {
     const CANCELLED: u32 = 1223;
     let (mut flags, mut is_cancelled) = (0, false);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if let Some(options) = options.as_ref() {
             flags = options.flags;
@@ -634,8 +634,8 @@ pub unsafe extern "system" fn GetTempFileNameW(
     fail(error::FILE_EXISTS) as u32
 }
 
-/// Cómo se llama el dispositivo de una unidad o, sin nombre, qué unidades hay. Son listas de
-/// textos.
+/// What the device of a drive is called or, without a name, which drives there are. They are lists
+/// of texts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QueryDosDeviceW(
     name: *const u16,
@@ -662,7 +662,7 @@ pub unsafe extern "system" fn GetTempFileNameA(
     unique: u32,
     buffer: *mut u8,
 ) -> u32 {
-    /// Lo que debe medir `buffer`.
+    /// The size `buffer` must have.
     const MAX_PATH: usize = 260;
     let (folder, prefix) = unsafe { (to_wide(folder), to_wide(prefix)) };
     let mut path = [0; MAX_NAME];
@@ -677,7 +677,7 @@ pub unsafe extern "system" fn GetTempFileNameA(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetLogicalDrives() -> u32 {
-    1 << 2 // solo C:
+    1 << 2 // only C:
 }
 
 #[unsafe(no_mangle)]
@@ -761,7 +761,7 @@ pub unsafe extern "system" fn GetVolumeInformationW(
     TRUE
 }
 
-/// Los bloqueos parciales solo importarían a otros procesos: se aceptan sin más.
+/// Partial locks would only matter to other processes: they are simply accepted.
 #[unsafe(no_mangle)]
 pub extern "system" fn LockFile(_: u64, _: u32, _: u32, _: u32, _: u32) -> Bool {
     TRUE
@@ -815,7 +815,7 @@ pub unsafe extern "system" fn GetDiskFreeSpaceW(
     TRUE
 }
 
-/// Nada se guarda comprimido.
+/// Nothing is stored compressed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32 {
     const INVALID_SIZE: u32 = u32::MAX;
@@ -823,7 +823,7 @@ pub unsafe extern "system" fn GetCompressedFileSizeW(path: *const u16, high: *mu
     if unsafe { GetFileAttributesExW(path, 0, data.as_mut_ptr()) } == FALSE {
         return INVALID_SIZE;
     }
-    // SAFETY: la llamada anterior lo ha rellenado.
+    // SAFETY: the previous call has filled it in.
     let size = unsafe { data.assume_init() }.size;
     if !high.is_null() {
         unsafe { *high = size[0] };
@@ -832,7 +832,7 @@ pub unsafe extern "system" fn GetCompressedFileSizeW(path: *const u16, high: *mu
     size[1]
 }
 
-/// Dice si un programa es de 32 o de 64 bits.
+/// Says whether a program is 32-bit or 64-bit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetBinaryTypeW(path: *const u16, kind: *mut u32) -> Bool {
     const FOR_32: u32 = 0;
@@ -843,7 +843,7 @@ pub unsafe extern "system" fn GetBinaryTypeW(path: *const u16, kind: *mut u32) -
     };
     let mut data = [0u8; 4096];
     let mut read = 0;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         ReadFile(
             handle.0,
@@ -864,12 +864,12 @@ pub unsafe extern "system" fn GetBinaryTypeW(path: *const u16, kind: *mut u32) -
     TRUE
 }
 
-// --- El único volumen ---
+// --- The only volume ---
 
 const ROOT: &str = "C:\\";
 const VOLUME: &str = r"\\?\Volume{4d494f53-0000-0000-0000-000000000000}\";
 
-/// Copia un texto entero o avisa de que no cabe.
+/// Copies a whole text or reports that it does not fit.
 unsafe fn give(text: &str, target: *mut u16, size: u32) -> Bool {
     let text: Vec<u16> = text.encode_utf16().collect();
     if unsafe { copy_text(&text, target, size) } > text.len() as u32 {
@@ -896,7 +896,7 @@ pub unsafe extern "system" fn GetVolumeNameForVolumeMountPointW(
     unsafe { give(VOLUME, target, size) }
 }
 
-/// Lista de rutas acabada en un texto vacío.
+/// List of paths ending in an empty text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetVolumePathNamesForVolumeNameW(
     _volume: *const u16,
@@ -957,7 +957,7 @@ pub unsafe extern "system" fn GetVolumeInformationByHandleW(
     }
 }
 
-/// Lista de las unidades, acabada en un texto vacío.
+/// List of the drives, ending in an empty text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLogicalDriveStringsW(size: u32, target: *mut u16) -> u32 {
     let list: Vec<u16> = ROOT.encode_utf16().chain([0]).collect();

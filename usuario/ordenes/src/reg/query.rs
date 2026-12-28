@@ -9,7 +9,7 @@ struct Query {
     name: Option<String>,
     deep: bool,
     pattern: Option<String>,
-    /// Dónde se busca.
+    /// Where to search.
     in_keys: bool,
     in_names: bool,
     in_data: bool,
@@ -51,7 +51,7 @@ impl Query {
         {
             return false;
         }
-        // Los números se buscan en decimal, aunque se enseñen de otra manera.
+        // Numbers are searched for in decimal, even if they are shown in another way.
         let data = || match registry::number(value.kind, &value.data) {
             Some(number) => number.to_string(),
             None => shown(value, r"\0"),
@@ -70,10 +70,10 @@ impl Query {
         say!("    {}    {kind}    {data}", display_name(&value.name));
     }
 
-    /// Una clave y lo de dentro. `chosen` es si ella misma cuenta por su nombre.
+    /// A key and what is inside it. `chosen` is whether it counts itself by its name.
     fn visit(&mut self, path: &Path, key: &Key, chosen: bool) -> Answer {
         let search = self.is_search();
-        // Solo por el nombre de las claves, basta con una línea de cada una.
+        // Only by the name of the keys, one line for each is enough.
         let only_keys = search && !self.in_names && !self.in_data;
         let mut values = match only_keys {
             true => Vec::new(),
@@ -105,7 +105,7 @@ impl Query {
             }
             match key.open(&name, READ | self.view) {
                 Ok(child) => self.visit(&child_path, &child, chosen)?,
-                // Se enseña que está, aunque no se pueda mirar.
+                // It is shown to be there, even if it cannot be looked at.
                 Err(_) if chosen => say!("{child_path}"),
                 Err(_) => {}
             }
@@ -114,7 +114,7 @@ impl Query {
     }
 }
 
-/// Como `matches`, pero distinguiendo las mayúsculas.
+/// Like `matches`, but case-sensitive.
 fn fits(pattern: &str, text: &str) -> bool {
     match pattern.chars().next() {
         None => text.is_empty(),
@@ -129,7 +129,7 @@ fn fits(pattern: &str, text: &str) -> bool {
     }
 }
 
-/// Un solo valor, sin buscar.
+/// A single value, without searching.
 fn show_one(query: &Query, path: &Path, key: &Key, name: &str) -> Result<u8> {
     let value = key.value(name);
     say!("");
@@ -154,7 +154,7 @@ fn show_one(query: &Query, path: &Path, key: &Key, name: &str) -> Result<u8> {
 pub fn run(words: &mut Words) -> Result<u8> {
     let path = words.key()?;
     let mut query = Query::default();
-    // `/v` sin nombre: solo vale para buscar en los de los valores.
+    // `/v` without a name: only valid for searching in those of the values.
     let mut only_names = false;
     while let Some(option) = words.option()? {
         match &option[..] {
@@ -191,7 +191,7 @@ pub fn run(words: &mut Words) -> Result<u8> {
     }
     query.in_names = only_names;
     if !needs_pattern || !(only_names || query.in_keys || query.in_data) {
-        // Si no se dice dónde, en todas partes; pero con un tipo o un valor, no en las claves.
+        // If it is not said where, everywhere; but with a type or a value, not in the keys.
         query.in_keys = query.kinds.is_none() && query.name.is_none();
         (query.in_names, query.in_data) = (true, true);
     }

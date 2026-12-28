@@ -1,5 +1,5 @@
-//! Átomos del programa: un número para cada texto, y el texto para cada número. Los de
-//! `GlobalAddAtom` están en `atoms.rs`; aquí, sus versiones en letras de un byte.
+//! Atoms of the program: a number for each text, and the text for each number. Those of
+//! `GlobalAddAtom` are in `atoms.rs`; here, their versions in single-byte letters.
 
 use crate::atoms::{GlobalAddAtomW, GlobalFindAtomW, GlobalGetAtomNameW};
 use crate::text::to_wide;
@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 use core::slice;
 
-/// Desde aquí los números son de textos. Los de antes se representan a sí mismos.
+/// From here on the numbers belong to texts. Those before represent themselves.
 const FIRST: u16 = 0xC000;
 const MOST: usize = 0x4000;
 const MAX_LENGTH: usize = 255;
@@ -19,7 +19,7 @@ struct Atom {
     uses: u32,
 }
 
-/// Los que ya no se usan dejan su sitio libre para el siguiente.
+/// Those no longer used leave their place free for the next one.
 static ATOMS: Lock<Vec<Option<Atom>>> = Lock::new(Vec::new());
 
 enum Name {
@@ -27,7 +27,7 @@ enum Name {
     Text(Vec<u16>),
 }
 
-/// Un texto, o un número: en lugar del puntero (`MAKEINTATOM`) o escrito como «#123».
+/// A text, or a number: in place of the pointer (`MAKEINTATOM`) or written as "#123".
 fn name_of(text: &[u16]) -> Result<Name, u32> {
     let text = text.strip_suffix(&[0]).unwrap_or(text);
     if text.len() > MAX_LENGTH || text.is_empty() {
@@ -57,7 +57,7 @@ unsafe fn wide_name(name: *const u16) -> Result<Name, u32> {
     if let Some(number) = number_in(name as u64) {
         return number;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let length = (0..).take_while(|&at| *name.add(at) != 0).count();
         name_of(slice::from_raw_parts(name, length))
@@ -65,7 +65,7 @@ unsafe fn wide_name(name: *const u16) -> Result<Name, u32> {
 }
 
 unsafe fn narrow_name(name: *const u8) -> Result<Name, u32> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     number_in(name as u64).unwrap_or_else(|| name_of(&unsafe { to_wide(name) }))
 }
 
@@ -133,14 +133,15 @@ fn name(atom: u16) -> Result<Vec<u16>, u32> {
     }
 }
 
-/// Escribe lo que quepa del texto y su nulo. Devuelve cuánto ha escrito, sin el nulo.
+/// Writes whatever fits of the text and its null. Returns how much it has written, without the
+/// null.
 unsafe fn copy<T: Copy + Default>(text: &[T], target: *mut T, size: i32) -> u32 {
     if size <= 0 || target.is_null() {
         SetLastError(error::MORE_DATA);
         return 0;
     }
     let count = text.len().min(size as usize - 1);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         target.copy_from_nonoverlapping(text.as_ptr(), count);
         target.add(count).write(T::default());
@@ -173,7 +174,7 @@ pub unsafe extern "system" fn FindAtomA(name: *const u8) -> u16 {
     finish(find(unsafe { narrow_name(name) }))
 }
 
-/// Devuelve 0 si sale bien, y si no el mismo átomo.
+/// Returns 0 on success, and otherwise the same atom.
 #[unsafe(no_mangle)]
 pub extern "system" fn DeleteAtom(atom: u16) -> u16 {
     let Some(at) = atom.checked_sub(FIRST) else {
@@ -217,11 +218,11 @@ pub unsafe extern "system" fn GetAtomNameA(atom: u16, target: *mut u8, size: i32
     }
 }
 
-// --- Los globales ---
+// --- The global ones ---
 
-/// Llama a la versión de dos bytes con el texto, o con el número que va en su lugar.
+/// Calls the two-byte version with the text, or with the number that goes in its place.
 unsafe fn with_wide(name: *const u8, call: unsafe extern "system" fn(*const u16) -> u16) -> u16 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if u16::try_from(name as u64).is_ok() {
             return call(name.cast());
@@ -243,7 +244,7 @@ pub unsafe extern "system" fn GlobalFindAtomA(name: *const u8) -> u16 {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GlobalGetAtomNameA(atom: u16, target: *mut u8, size: i32) -> u32 {
     let mut name = [0; MAX_LENGTH + 1];
-    // SAFETY: `name` mide lo que se dice, y lo demás lo garantiza quien llama.
+    // SAFETY: `name` is as long as stated, and the caller guarantees the rest.
     unsafe {
         let length = GlobalGetAtomNameW(atom, name.as_mut_ptr(), name.len() as i32) as usize;
         if length == 0 {

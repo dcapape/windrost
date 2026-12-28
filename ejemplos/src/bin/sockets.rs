@@ -1,8 +1,8 @@
-//! Esperas por sockets pidiéndoselas al controlador `\Device\Afd`, como hace `mio` y,
-//! con él, todo lo que usa `tokio`. Debe dar lo mismo en Windows y en mi-os.
+//! Waits on sockets asking the `\Device\Afd` driver for them, as `mio` does and, with it,
+//! everything that uses `tokio`. It must give the same on Windows and on mi-os.
 //!
-//! Habla con un servidor que es este mismo programa: `sockets.exe servidor` escribe su
-//! puerto y atiende hasta que se cierra su entrada.
+//! It talks to a server that is this same program: `sockets.exe server` writes its port and waits
+//! until its input is closed.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
@@ -31,7 +31,7 @@ const EVENTS: [(u32, &str); 9] = [
     (ACCEPT, "aceptar"),
     (CONNECT_FAIL, "sin conexión"),
 ];
-/// Lo que pide `mio` para leer y para escribir.
+/// What `mio` asks for to read and to write.
 const READABLE: u32 = RECEIVE | DISCONNECT | ACCEPT | ABORT | CONNECT_FAIL | LOCAL_CLOSE;
 const WRITABLE: u32 = SEND | ABORT | CONNECT_FAIL | LOCAL_CLOSE;
 
@@ -63,7 +63,7 @@ struct IoStatus {
     information: usize,
 }
 
-/// `AFD_POLL_INFO` con un solo socket.
+/// `AFD_POLL_INFO` with a single socket.
 #[repr(C)]
 #[derive(Default)]
 struct PollInfo {
@@ -164,13 +164,13 @@ unsafe extern "system" {
     fn connect(socket: usize, address: *const Address, length: i32) -> i32;
 }
 
-/// El controlador abierto y el puerto en el que avisa.
+/// The open driver and the port it notifies on.
 struct Afd {
     handle: Handle,
     port: Handle,
 }
 
-/// Una espera. El núcleo escribe en ella hasta que termina.
+/// A wait. The kernel writes to it until it finishes.
 #[derive(Default)]
 struct Poll {
     io: IoStatus,
@@ -206,7 +206,7 @@ impl Afd {
         const SHARE: u32 = 3;
         const OPEN: u32 = 1;
         let (mut handle, mut io) = (0, IoStatus::default());
-        // SAFETY: los punteros son válidos durante cada llamada.
+        // SAFETY: the pointers are valid during each call.
         unsafe {
             let status = NtCreateFile(
                 &mut handle,
@@ -232,7 +232,7 @@ impl Afd {
         }
     }
 
-    /// Pide la espera. Da error solo si no queda en marcha ni ha terminado ya.
+    /// Requests the wait. It gives an error only if it is neither in progress nor already finished.
     fn start(&self, poll: &mut Poll, socket: Handle, events: u32, timeout: i64) -> Result<(), u32> {
         poll.info = PollInfo {
             timeout,
@@ -248,7 +248,7 @@ impl Afd {
     fn control(&self, poll: &mut Poll, code: u32, size: usize) -> Result<(), u32> {
         poll.io.status = PENDING as usize;
         let info = &raw mut poll.info;
-        // SAFETY: quien llama no suelta la espera hasta recoger su aviso.
+        // SAFETY: the caller does not release the wait until its notification is collected.
         let status = unsafe {
             NtDeviceIoControlFile(
                 self.handle,
@@ -269,10 +269,10 @@ impl Afd {
         }
     }
 
-    /// Lo que trae el siguiente aviso, si llega a tiempo.
+    /// What the next notification brings, if it arrives in time.
     fn next(&self, poll: &Poll, ms: u32) -> String {
         let (mut entry, mut removed) = (Entry::default(), 0);
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let any =
             unsafe { GetQueuedCompletionStatusEx(self.port, &mut entry, 1, &mut removed, ms, 0) };
         if any == 0 {
@@ -281,7 +281,7 @@ impl Afd {
         if entry.key != KEY || entry.context != &raw const *poll as usize {
             return "un aviso que no es suyo".into();
         }
-        // SAFETY: el núcleo ha terminado con ella, pero el compilador no lo sabe.
+        // SAFETY: the kernel has finished with it, but the compiler does not know that.
         let Poll { io, info } = unsafe { ptr::from_ref(poll).read_volatile() };
         if io.status != 0 {
             return format!("estado {:#x}", io.status as u32);
@@ -304,12 +304,12 @@ impl Afd {
 
     fn cancel(&self, poll: &Poll) -> u32 {
         let mut io = IoStatus::default();
-        // SAFETY: el núcleo solo compara la dirección de la espera.
+        // SAFETY: the kernel only compares the address of the wait.
         unsafe { NtCancelIoFileEx(self.handle, &poll.io, &mut io) }
     }
 }
 
-/// Empieza a conectar sin esperar, como `mio`, y dice qué ha contestado `connect`.
+/// Starts connecting without waiting, like `mio`, and says what `connect` has answered.
 fn start_connecting(to: SocketAddrV4) -> (TcpStream, i32) {
     const FLAGS: u32 = 0x81;
     let address = Address {
@@ -319,7 +319,7 @@ fn start_connecting(to: SocketAddrV4) -> (TcpStream, i32) {
         zero: [0; 8],
     };
     let length = size_of::<Address>() as i32;
-    // SAFETY: el socket es nuevo y los punteros son válidos durante cada llamada.
+    // SAFETY: the socket is new and the pointers are valid during each call.
     unsafe {
         let stream = TcpStream::from_raw_socket(WSASocketW(2, 1, 0, 0, 0, FLAGS) as u64);
         stream.set_nonblocking(true).unwrap();
@@ -329,7 +329,7 @@ fn start_connecting(to: SocketAddrV4) -> (TcpStream, i32) {
     }
 }
 
-/// Se conecta y pide al servidor que haga algo.
+/// Connects and asks the server to do something.
 fn ask(afd: &Afd, server: SocketAddrV4, order: &[u8]) -> TcpStream {
     let (mut stream, _) = start_connecting(server);
     afd.poll(&stream, WRITABLE, NEVER);
@@ -375,7 +375,7 @@ fn connections(afd: &Afd, server: SocketAddrV4) {
 
     let handle = stream.as_raw_socket() as Handle;
     let mut base = 0;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let result = unsafe {
         const SIO_BASE_HANDLE: u32 = 0x4800_0022;
         WSAIoctl(handle, SIO_BASE_HANDLE, 0, 0, &mut base, 8, &mut 0, 0, 0)
@@ -387,19 +387,19 @@ fn connections(afd: &Afd, server: SocketAddrV4) {
     println!("esperando: {}", afd.next(&poll, 50));
     stream.write_all(b"eco").unwrap();
     println!("contesta: {}", afd.next(&poll, 20_000));
-    // Sin leerlo, vuelve a avisar.
+    // Without reading it, it notifies again.
     println!("otra vez: {}", afd.poll(&stream, READABLE, NEVER));
     println!("las dos: {}", afd.poll(&stream, READABLE | WRITABLE, NEVER));
     println!("leído: {}", outcome(stream.read(&mut buffer)));
 
-    // `mio` anula la espera para cambiar lo que pide.
+    // `mio` cancels the wait to change what it asks for.
     afd.start(&mut poll, handle, READABLE, NEVER).unwrap();
     println!("anular: {:#x}", afd.cancel(&poll));
     println!("anulada: {}", afd.next(&poll, 20_000));
     println!("ya no está: {:#x}", afd.cancel(&poll));
     println!("ni avisa: {}", afd.next(&poll, 50));
 
-    // Cierra el socket con la espera en marcha.
+    // Closes the socket with the wait in progress.
     afd.start(&mut poll, handle, READABLE, NEVER).unwrap();
     drop(stream);
     println!("cerrar: {}", afd.next(&poll, 20_000));
@@ -418,7 +418,7 @@ fn endings(afd: &Afd, server: SocketAddrV4) {
     println!("corta: {}", afd.poll(&stream, READABLE, NEVER));
     println!("fin: {}", outcome(stream.read(&mut buffer)));
 
-    // Nadie escucha en el puerto 1.
+    // Nobody listens on port 1.
     let (stream, error) = start_connecting(SocketAddrV4::new(*server.ip(), 1));
     println!("a nadie: {error}");
     println!("rechazo: {}", afd.poll(&stream, WRITABLE, NEVER));
@@ -426,7 +426,7 @@ fn endings(afd: &Afd, server: SocketAddrV4) {
     println!("error: {:?}", error.and_then(|error| error.raw_os_error()));
 }
 
-/// Llena lo que cabe sin que el otro lado lea.
+/// Fills what fits without the other side reading.
 fn full(afd: &Afd, server: SocketAddrV4) {
     let mut stream = ask(afd, server, b"para");
     let data = vec![7; 64 * 1024];
@@ -438,7 +438,7 @@ fn full(afd: &Afd, server: SocketAddrV4) {
             Err(error) => assert_eq!(error.kind(), ErrorKind::WouldBlock),
         }
         afd.start(&mut poll, handle, WRITABLE, NEVER).unwrap();
-        // Lleno de verdad cuando pasa un rato sin sitio.
+        // Really full when a while goes by without room.
         if afd.next(&poll, 500) == "ningún aviso" {
             break;
         }
@@ -450,7 +450,7 @@ fn full(afd: &Afd, server: SocketAddrV4) {
 
 impl Afd {
     fn poll_state(&self, poll: &Poll) -> &'static str {
-        // SAFETY: el núcleo puede cambiarla en cualquier momento.
+        // SAFETY: the kernel can change it at any time.
         match unsafe { (&raw const poll.io.status).read_volatile() } as u32 {
             PENDING => "en marcha",
             _ => "terminada",
@@ -464,7 +464,7 @@ fn mistakes(afd: &Afd) {
         "sin socket: {:x?}",
         afd.start(&mut poll, 0x7FF0, READABLE, NEVER)
     );
-    // SAFETY: sin nombre ni permisos, todo es opcional.
+    // SAFETY: with no name or permissions, everything is optional.
     let event = unsafe { CreateEventW(0, 1, 0, 0) };
     println!(
         "un suceso: {:x?}",
@@ -475,7 +475,7 @@ fn mistakes(afd: &Afd) {
     let missing = Afd::open(r"\Device\NoExiste").map(|_| ());
     println!("otro controlador: {missing:x?}");
 
-    // También avisa a un suceso.
+    // It also signals an event.
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
     poll.info = PollInfo {
         timeout: NEVER,
@@ -487,7 +487,7 @@ fn mistakes(afd: &Afd) {
     };
     let info = &raw mut poll.info;
     let size = size_of::<PollInfo>() as u32;
-    // SAFETY: se espera a que termine antes de soltarla.
+    // SAFETY: it is waited for before being released.
     unsafe {
         let io = &mut poll.io;
         NtDeviceIoControlFile(
@@ -516,16 +516,16 @@ fn client(server: SocketAddrV4) {
     full(&afd, server);
     mistakes(&afd);
 
-    // Cierra el controlador con una espera en marcha.
+    // Closes the driver with a wait in progress.
     let stream = ask(&afd, server, b"");
     let mut poll = Poll::default();
     let handle = stream.as_raw_socket() as Handle;
     afd.start(&mut poll, handle, READABLE, NEVER).unwrap();
-    // SAFETY: nadie más lo usa.
+    // SAFETY: nobody else uses it.
     unsafe { CloseHandle(afd.handle) };
     println!("sin controlador: {}", afd.next(&poll, 20_000));
 
-    // Y el proceso acaba con otra.
+    // And the process ends with another.
     let afd = Afd::open(r"\Device\Afd").unwrap();
     let poll = Box::leak(Box::default());
     afd.start(poll, handle, READABLE, NEVER).unwrap();
@@ -535,7 +535,7 @@ fn client(server: SocketAddrV4) {
 
 static RESUMED: AtomicBool = AtomicBool::new(false);
 
-/// Hace lo que le piden por una conexión.
+/// Does what it is asked over a connection.
 fn serve(mut stream: TcpStream) -> std::io::Result<()> {
     let mut order = [0; 1];
     if stream.read(&mut order)? == 0 {
@@ -547,7 +547,7 @@ fn serve(mut stream: TcpStream) -> std::io::Result<()> {
             std::io::copy(&mut stream, &mut std::io::sink())?;
         }
         b'a' => {
-            // Lo que quede sin leer convertiría la despedida en un corte.
+            // Anything left unread would turn the goodbye into a reset.
             stream.set_read_timeout(Some(Duration::from_millis(200)))?;
             let _ = std::io::copy(&mut stream, &mut std::io::sink());
         }
@@ -590,8 +590,8 @@ fn server() {
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
-        Some("servidor") => server(),
+        Some("server") => server(),
         Some(address) => client(address.parse().expect("dirección y puerto")),
-        None => println!("Uso: sockets.exe servidor | <dirección>:<puerto del servidor>"),
+        None => println!("Uso: sockets.exe server | <dirección>:<puerto del servidor>"),
     }
 }

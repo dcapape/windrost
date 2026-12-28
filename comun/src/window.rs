@@ -1,7 +1,7 @@
-//! Lo que `user32` y `gdi32` le piden al núcleo. En Windows es la parte de
-//! `win32k.sys`, que no está documentada: las operaciones son propias de mi-os.
+//! What `user32` and `gdi32` ask of the kernel. On Windows it is the `win32k.sys` part, which is
+//! not documented: the operations are specific to mi-os.
 
-/// `RECT` de Windows. El borde derecho y el de abajo quedan fuera.
+/// Windows `RECT`. The right and bottom edges are excluded.
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Rect {
@@ -68,7 +68,7 @@ impl Rect {
         }
     }
 
-    /// El menor que contiene a los dos. Uno vacío no cuenta.
+    /// The smallest one that contains both. An empty one does not count.
     pub fn union(&self, other: &Self) -> Self {
         if self.is_empty() {
             return *other;
@@ -85,7 +85,7 @@ impl Rect {
     }
 }
 
-/// `MSG` de Windows.
+/// Windows `MSG`.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Message {
@@ -100,46 +100,46 @@ pub struct Message {
     pub reserved1: u32,
 }
 
-/// Lo que devuelve `GET_MESSAGE`.
+/// What `GET_MESSAGE` returns.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Retrieved {
     pub message: Message,
     pub kind: u32,
     pub reserved: u32,
-    /// Con qué contestar, si es `SENT`.
+    /// What to reply with, if it is `SENT`.
     pub reply: u64,
 }
 
 impl Retrieved {
     pub const NONE: u32 = 0;
-    /// Para entregar tal cual.
+    /// To be delivered as is.
     pub const POSTED: u32 = 1;
-    /// Mandado con `SendMessage` por otro hilo, que espera respuesta.
+    /// Sent with `SendMessage` by another thread, which waits for a reply.
     pub const SENT: u32 = 2;
-    /// Del ratón, en coordenadas de pantalla: falta saber sobre qué parte de la
-    /// ventana está.
+    /// From the mouse, in screen coordinates: it remains to be known which part of the window it is
+    /// over.
     pub const MOUSE: u32 = 3;
-    /// Un aviso para `user32`: `ACTIVATED` o `DEACTIVATED`.
+    /// A notification for `user32`: `ACTIVATED` or `DEACTIVATED`.
     pub const SYSTEM: u32 = 4;
-    /// Ha llegado la respuesta que se esperaba, en `message.lparam`.
+    /// The awaited reply has arrived, in `message.lparam`.
     pub const REPLIED: u32 = 5;
-    /// Quien debía contestar ya no existe.
+    /// Whoever had to reply no longer exists.
     pub const FAILED: u32 = 6;
 }
 
-/// Lo que se manda, sin ventana, a un hilo con ganchos de los de todo el sistema. No son
-/// mensajes de Windows. Si contesta otra cosa que cero, nadie más lo recibe.
+/// What is sent, without a window, to a thread with system-wide hooks. They are not Windows
+/// messages. If it replies anything other than zero, nobody else receives it.
 ///
-/// En las dos mitades de `wparam` van el mensaje y la tecla, o lo que gira la rueda; en las
-/// de `lparam`, su código y sus opciones, o dónde está el puntero.
+/// The two halves of `wparam` hold the message and the key, or how far the wheel turns; those of
+/// `lparam`, its code and its options, or where the pointer is.
 pub const LOW_KEY: u32 = 0x0001_0002;
 pub const LOW_MOUSE: u32 = 0x0001_0003;
 
-/// Avisos de `Retrieved::SYSTEM`.
+/// Notifications of `Retrieved::SYSTEM`.
 pub const ACTIVATED: u32 = 1;
 pub const DEACTIVATED: u32 = 2;
-/// La captura del ratón ha terminado sin que el programa la suelte.
+/// The mouse capture has ended without the program releasing it.
 pub const CAPTURE_LOST: u32 = 3;
 
 #[repr(C)]
@@ -153,19 +153,19 @@ pub struct NewWindow {
     pub ex_style: u32,
     pub parent: u64,
     pub owner: u64,
-    /// Respecto a la zona de dibujo de la madre, o a la pantalla.
+    /// Relative to the client area of the parent, or to the screen.
     pub frame: Rect,
-    /// Zona de dibujo, respecto a la esquina de la ventana.
+    /// Client area, relative to the corner of the window.
     pub client: Rect,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct WindowInfo {
-    /// En coordenadas de pantalla.
+    /// In screen coordinates.
     pub frame: Rect,
     pub client: Rect,
-    /// Lo que falta por dibujar, respecto a la zona de dibujo.
+    /// What remains to be drawn, relative to the client area.
     pub update: Rect,
     pub parent: u64,
     pub owner: u64,
@@ -173,19 +173,19 @@ pub struct WindowInfo {
     pub thread: u32,
     pub style: u32,
     pub ex_style: u32,
-    /// Hay que borrar el fondo antes de dibujar.
+    /// The background has to be erased before drawing.
     pub erase: u32,
-    /// Visible, igual que todas las que la contienen.
+    /// Visible, as are all the ones that contain it.
     pub visible: u32,
 }
 
-/// Cambio de sitio, de tamaño o de orden.
+/// Change of position, size or order.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Placement {
     pub frame: Rect,
     pub client: Rect,
-    /// La ventana que quedará encima, o `TOP`, `BOTTOM`...
+    /// The window that will be above it, or `TOP`, `BOTTOM`...
     pub after: u64,
     pub flags: u32,
     pub reserved: u32,
@@ -201,18 +201,18 @@ impl Placement {
     pub const ORDER: u32 = 2;
 }
 
-/// Píxeles que pasan de la memoria del programa a la ventana.
+/// Pixels that go from the program's memory to the window.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Present {
-    /// Primer píxel de la ventana entera, no solo de lo que cambia.
+    /// First pixel of the whole window, not just of what changes.
     pub pixels: *const u32,
     pub width: u32,
     pub height: u32,
     pub changed: Rect,
 }
 
-/// Estado de la entrada visto por un hilo.
+/// State of the input as seen by a thread.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct InputState {
@@ -226,7 +226,7 @@ pub struct InputState {
     pub height: u32,
 }
 
-/// Operaciones de `WINDOW_CONTROL`: `(operación, ventana, a, b, c, d)`.
+/// Operations of `WINDOW_CONTROL`: `(operation, window, a, b, c, d)`.
 pub mod operation {
     /// `(*NewWindow, *u64)`
     pub const CREATE: u32 = 0;
@@ -262,9 +262,9 @@ pub mod operation {
     /// `(identificador, milisegundos, función)`
     pub const SET_TIMER: u32 = 16;
     pub const KILL_TIMER: u32 = 17;
-    /// Da el foco del hilo a la ventana.
+    /// Gives the thread's focus to the window.
     pub const SET_FOCUS: u32 = 18;
-    /// Pone la ventana en primer plano. `(*u64 la anterior)`
+    /// Brings the window to the foreground. `(*u64 the previous one)`
     pub const SET_FOREGROUND: u32 = 19;
     pub const SET_CAPTURE: u32 = 20;
     /// `(*InputState)`
@@ -275,75 +275,76 @@ pub mod operation {
     pub const SET_CURSOR: u32 = 23;
     /// `(x, y)`
     pub const MOVE_CURSOR: u32 = 24;
-    /// Ventanas que contiene, de arriba abajo. `(*u64, capacidad, *u32 cuántas)`
+    /// Windows it contains, from top to bottom. `(*u64, capacity, *u32 how many)`
     pub const CHILDREN: u32 = 25;
     /// `(x, y, *u64)`
     pub const FROM_POINT: u32 = 26;
-    /// Un objeto por el que esperar a que lleguen mensajes. `(*u64)`
+    /// An object to wait on for messages to arrive. `(*u64)`
     pub const QUEUE: u32 = 27;
-    /// Carácter de un mensaje del teclado. `(lparam, *u32)`
+    /// Character of a keyboard message. `(lparam, *u32)`
     pub const CHARACTER: u32 = 28;
-    /// Avisa cuando el ratón salga de la ventana. `(poner o quitar)`
+    /// Notifies when the mouse leaves the window. `(poner o quitar)`
     pub const TRACK: u32 = 29;
     /// `(opacidad, color transparente, LAYER_*)`
     pub const SET_LAYER: u32 = 30;
     /// `(código)`
     pub const QUIT: u32 = 31;
     pub const SET_PARENT: u32 = 32;
-    /// `(formato, *u8, longitud)`. Sin formato, lo vacía.
+    /// `(formato, *u8, longitud)`. Without a format, empties it.
     pub const SET_CLIPBOARD: u32 = 33;
     /// `(formato, *u8, capacidad, *u32 longitud)`
     pub const GET_CLIPBOARD: u32 = 34;
     /// `(*u32, capacidad, *u32 cuántos, *u32 número de cambios)`
     pub const CLIPBOARD_FORMATS: u32 = 35;
-    /// Clases de mensajes que esperan. `(*u32)`
+    /// Kinds of messages waiting. `(*u32)`
     pub const QUEUE_STATUS: u32 = 36;
-    /// Píxeles del borde que no se ven, salvo por arriba. `(ancho)`
+    /// Pixels of the border that are not seen, except at the top. `(width)`
     pub const SET_MARGIN: u32 = 37;
-    /// La ventana es la nueva que ve los cambios del portapapeles.
-    /// `(*u64 la que había, cambiarla)`
+    /// The window is the new one that sees clipboard changes. `(*u64 the previous one, to change
+    /// it)`
     pub const CLIPBOARD_VIEWER: u32 = 38;
-    /// Entrada de un ratón fingido, como en `mouse_event`. `(opciones, x, y, rueda)`
+    /// Input from a simulated mouse, as in `mouse_event`. `(opciones, x, y, rueda)`
     pub const MOUSE: u32 = 39;
-    /// Un `WM_PAINT` aunque no falte nada por dibujar.
+    /// A `WM_PAINT` even if nothing remains to be drawn.
     pub const REPAINT: u32 = 40;
-    /// Si el programa de la ventana ha dejado de atenderla. `(*u32)`
+    /// Whether the window's program has stopped attending to it. `(*u32)`
     pub const IS_HUNG: u32 = 41;
-    /// Una tecla fingida, como en `SendInput`: su código en el teclado o, si no tiene, el
-    /// carácter que escribe. `(código, carácter, opciones)`
+    /// A simulated key, as in `SendInput`: its code on the keyboard or, if it has none, the
+    /// character it types. `(code, character, options)`
     pub const KEY: u32 = 42;
-    /// La parte de la pantalla que dejan libre las barras. `(*Rect, cambiarla)`
+    /// The part of the screen that the bars leave free. `(*Rect, cambiarla)`
     pub const WORK_AREA: u32 = 43;
-    /// Este hilo quiere ver, antes que nadie, el teclado o el ratón de todos.
-    /// `(LOW_KEY o LOW_MOUSE, sí o no)`
+    /// This thread wants to see everyone's keyboard or mouse before anyone else. `(LOW_KEY or
+    /// LOW_MOUSE, yes or no)`
     pub const LOW_HOOK: u32 = 44;
-    /// Un puntero dibujado por el programa, con el color multiplicado por la opacidad.
-    /// `(*u32, ancho y alto, columna y fila del punto activo, *movimiento)`, de 32 bits cada
-    /// uno. El movimiento, si lo hay, son tres números de 64: cuántas imágenes lleva, dónde
-    /// están los pasos y cuántos son. Cada paso es el número de su imagen y sus milisegundos.
+    /// A pointer drawn by the program, with the color multiplied by the opacity. `(*u32, width and
+    /// height, column and row of the active point, *motion)`, 32 bits each. The motion, if there is
+    /// one, is three 64-bit numbers: how many images it has, where the steps are and how many there
+    /// are. Each step is the number of its image and its milliseconds.
     pub const CURSOR_IMAGE: u32 = 45;
-    /// Lo único que se ve de la ventana, respecto a su esquina. `(*Rect, cuántos, recortarla)`
+    /// The only part of the window that is seen, relative to its corner. `(*Rect, how many, to trim
+    /// it)`
     pub const SET_REGION: u32 = 46;
-    /// Un atajo para todo el sistema. `(número, teclas que lo acompañan, tecla)`
+    /// A system-wide shortcut. `(number, keys that go with it, key)`
     pub const ADD_HOT_KEY: u32 = 47;
     /// `(número)`
     pub const REMOVE_HOT_KEY: u32 = 48;
 
-    /// De `GET_MESSAGE`.
+    /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
-    /// Dejarlo en la cola.
+    /// Leave it in the queue.
     pub const KEEP: u32 = 2;
-    /// Solo lo mandado por otros hilos.
+    /// Only what other threads have sent.
     pub const ONLY_SENT: u32 = 4;
 
-    /// De `SET_LAYER`.
+    /// For `SET_LAYER`.
     pub const LAYER_ALPHA: u32 = 1;
     pub const LAYER_KEY: u32 = 2;
-    /// La opacidad va en cada píxel.
+    /// The opacity is in each pixel.
     pub const LAYER_PIXELS: u32 = 4;
 }
 
-/// Estilos de ventana que entiende el núcleo.
+/// Window styles that the kernel understands.
 pub mod style {
     pub const VISIBLE: u32 = 0x1000_0000;
     pub const DISABLED: u32 = 0x0800_0000;
@@ -356,7 +357,7 @@ pub mod style {
     pub const EX_NO_ACTIVATE: u32 = 0x0800_0000;
 }
 
-/// Mensajes que manda el núcleo.
+/// Messages sent by the kernel.
 pub mod message {
     pub const PAINT: u32 = 0x000F;
     pub const QUIT: u32 = 0x0012;
@@ -383,7 +384,7 @@ pub mod message {
     pub const MOUSE_LEAVE: u32 = 0x02A3;
 }
 
-/// Opciones de una tecla fingida, las de `KEYBDINPUT`.
+/// Options of a simulated key, those of `KEYBDINPUT`.
 pub mod pretended {
     pub const EXTENDED: u32 = 1;
     pub const UP: u32 = 2;
@@ -391,7 +392,7 @@ pub mod pretended {
     pub const SCAN: u32 = 8;
 }
 
-/// Teclas que acompañan a un atajo, las de `RegisterHotKey`.
+/// Keys that accompany a shortcut, those of `RegisterHotKey`.
 pub mod with_key {
     pub const ALT: u32 = 1;
     pub const CONTROL: u32 = 2;
@@ -402,7 +403,7 @@ pub mod with_key {
     pub const NO_REPEAT: u32 = 0x4000;
 }
 
-/// Formas del puntero.
+/// Pointer shapes.
 pub mod cursor {
     pub const NONE: u32 = 0;
     pub const ARROW: u32 = 1;

@@ -1,5 +1,5 @@
-//! Funciones sueltas de `kernel32`, `powrprof`, `userenv`, `wtsapi32` y `pdh`: las antiguas,
-//! las que casi nadie usa y las de partes de Windows que mi-os no tiene.
+//! Assorted functions of `kernel32`, `powrprof`, `userenv`, `wtsapi32` and `pdh`: the old ones,
+//! those that almost nobody uses and those of parts of Windows that mi-os does not have.
 
 use crate::file::{CloseHandle, CreateFileW};
 use crate::memory::{LocalAlloc, LocalFree};
@@ -22,7 +22,7 @@ type Hresult = u32;
 const E_NOT_SUPPORTED: Hresult = 0x8007_0032;
 const E_OUT_OF_MEMORY: Hresult = 0x8007_000E;
 
-/// Lo que siempre contesta lo mismo: con el error anotado y cero, o el error sin más.
+/// What always answers the same: zero with the error recorded, or just the error.
 macro_rules! absent {
     ($($error:expr => $result:ty { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -43,27 +43,27 @@ macro_rules! answers {
 }
 
 absent! {
-    // Un programa no puede depurar a otro, ni guardar cosas en cinta.
+    // A program cannot debug another, nor store things on tape.
     error::NOT_SUPPORTED => Bool {
         DebugActiveProcess DebugActiveProcessStop ContinueDebugEvent WaitForDebugEvent
         WaitForDebugEventEx DebugSetProcessKillOnExit DebugBreakProcess
         BackupRead BackupWrite BackupSeek DefineDosDeviceW DefineDosDeviceA SetVolumeLabelW
         SetFileShortNameW ReadFileScatter WriteFileGather SetSystemFileCacheSize
         SetCachedSigningLevel GetCachedSigningLevel CreateMailslotW GetMailslotInfo
-        // Entrar como otro usuario.
+        // Logging in as another user.
         CreateProcessWithLogonW LogonUserExW
         AddConsoleAliasW SetVolumeMountPointW DeleteVolumeMountPointW
     }
-    // La dirección de un consumidor de trazas o de un registro de sucesos.
+    // The address of a trace consumer or of an event log.
     error::NOT_SUPPORTED => u64 { OpenEventLogW OpenEventLogA OpenBackupEventLogW }
-    // WTSQueryUserToken necesita ser un servicio del sistema.
+    // WTSQueryUserToken needs to be a system service.
     1314 => Bool { WTSQueryUserToken }
     error::INVALID_HANDLE => Bool {
         CloseEventLog ReadEventLogW ReadEventLogA GetNumberOfEventLogRecords
         GetOldestEventLogRecord ClearEventLogW EnumDependentServicesW EnumDependentServicesA
         ChangeServiceConfig2A StartServiceA LockServiceDatabase UnlockServiceDatabase
     }
-    // No hay ningún apagado que cancelar.
+    // There is no shutdown to cancel.
     1116 => Bool { AbortSystemShutdownA }
     error::FILE_NOT_FOUND => u32 { GetConsoleAliasW GetConsoleAliasesW }
 }
@@ -72,14 +72,14 @@ answers! {
     error::NOT_SUPPORTED => {
         PerfStartProviderEx PerfStopProvider PerfSetCounterSetInfo PerfSetCounterRefValue
         NotifyServiceStatusChangeW EnableTrace EnableTraceEx StopTraceW FlushTraceW QueryTraceW
-        // Las cintas: ERROR_NOT_SUPPORTED es lo que dice un disco.
+        // Tapes: ERROR_NOT_SUPPORTED is what a disk says.
         CreateTapePartition EraseTape GetTapeParameters GetTapePosition GetTapeStatus
         PrepareTape SetTapeParameters SetTapePosition WriteTapemark
         PowerReadACValue PowerReadDCValue PowerWriteACValueIndex PowerWriteDCValueIndex
         PowerWriteSettingAttributes
     }
     0 => { GetConsoleAliasesLengthW GetConsoleAliasExesLengthW }
-    // Los contenedores de aplicaciones.
+    // App containers.
     E_NOT_SUPPORTED => {
         CreateAppContainerProfile DeleteAppContainerProfile DeriveAppContainerSidFromAppContainerName
         GetAppContainerFolderPath GetAppContainerRegistryLocation
@@ -121,10 +121,10 @@ const OPEN_EXISTING: u32 = 3;
 /// `OF_READWRITE`.
 const READ_WRITE: u32 = 2;
 
-/// Lo que pueden hacer los demás, según lo que se pida al abrir con las funciones antiguas.
+/// What others can do, depending on what is requested when opening with the old functions.
 fn old_share(mode: u32) -> u32 {
     match mode >> 4 & 7 {
-        // Nadie, solo leer o solo escribir.
+        // Nobody, only read or only write.
         1 => 0,
         2 => 1,
         3 => 2,
@@ -189,7 +189,7 @@ pub unsafe extern "system" fn OpenFile(name: *const u8, opened: *mut OpenedFile,
             let done = crate::file::DeleteFileW(pointer(&to_wide(path.as_ptr())));
             return if done != FALSE { TRUE } else { FAILED };
         }
-        // Uno nuevo se puede escribir siempre, aunque solo se pida leer.
+        // A new one can always be written, even if only reading is requested.
         let (mode, creation) = match mode & CREATE {
             0 => (mode, OPEN_EXISTING),
             _ => (mode & !3 | READ_WRITE, CREATE_ALWAYS),
@@ -225,7 +225,7 @@ pub extern "system" fn _lclose(file: i32) -> i32 {
     }
 }
 
-/// Devuelve cuánto ha leído, o -1.
+/// Returns how much it has read, or -1.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _lread(file: i32, buffer: *mut u8, size: u32) -> u32 {
     let mut count = 0;
@@ -243,7 +243,7 @@ pub unsafe extern "system" fn _lread(file: i32, buffer: *mut u8, size: u32) -> u
     }
 }
 
-/// Escribir nada corta el archivo por donde va.
+/// Writing nothing truncates the file at its current position.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _lwrite(file: i32, buffer: *const u8, size: u32) -> u32 {
     let file = file as i64 as u64;
@@ -258,14 +258,14 @@ pub unsafe extern "system" fn _lwrite(file: i32, buffer: *const u8, size: u32) -
 #[unsafe(no_mangle)]
 pub extern "system" fn _llseek(file: i32, distance: i32, method: i32) -> i32 {
     let mut at = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let done = unsafe {
         crate::file::SetFilePointerEx(file as i64 as u64, distance as i64, &mut at, method as u32)
     };
     if done == FALSE { -1 } else { at as i32 }
 }
 
-/// Los demás nombres de un archivo. En el disco de mi-os cada uno tiene solo el suyo.
+/// The other names of a file. On the mi-os disk each one has only its own.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstFileNameW(
     path: *const u16,
@@ -282,7 +282,7 @@ pub unsafe extern "system" fn FindFirstFileNameW(
     let Some(full) = crate::text::collect(read) else {
         return INVALID_HANDLE;
     };
-    // Va sin la unidad.
+    // It goes without the drive.
     let name: Vec<u16> = full.encode_utf16().skip(2).collect();
     let needed = name.len() as u32 + 1;
     unsafe {
@@ -292,7 +292,7 @@ pub unsafe extern "system" fn FindFirstFileNameW(
             return INVALID_HANDLE;
         }
         copy_text(&name, target, room);
-        // Algo que se pueda cerrar con `FindClose`.
+        // Something that can be closed with `FindClose`.
         CreateEventW(ptr::null(), TRUE, FALSE, ptr::null())
     }
 }
@@ -303,7 +303,7 @@ pub extern "system" fn FindNextFileNameW(_search: u64, _size: *mut u32, _name: *
     fail(NO_MORE)
 }
 
-/// Mueve un archivo contando cómo va. En el mismo disco se hace de golpe.
+/// Moves a file reporting progress. On the same disk it is done in one go.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MoveFileWithProgressW(
     from: *const u16,
@@ -317,10 +317,10 @@ pub unsafe extern "system" fn MoveFileWithProgressW(
 
 // --- Programas ---
 
-/// Devuelve más de 31 si ha podido, o un error.
+/// Returns more than 31 on success, or an error.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WinExec(line: *const u8, show: u32) -> u32 {
-    /// `STARTUPINFO`: solo el tamaño, las opciones y cómo se enseña la ventana.
+    /// `STARTUPINFO`: only the size, the options and how the window is shown.
     #[repr(C, align(8))]
     struct Startup([u32; 26]);
     const SHOW_WINDOW: u32 = 1;
@@ -330,7 +330,7 @@ pub unsafe extern "system" fn WinExec(line: *const u8, show: u32) -> u32 {
     startup.0[0] = size_of::<Startup>() as u32;
     startup.0[15] = SHOW_WINDOW;
     startup.0[16] = show;
-    // Dos identificadores y dos números.
+    // Two handles and two numbers.
     let mut created = [0_u64; 3];
     let done = unsafe {
         crate::process::CreateProcessA(
@@ -362,13 +362,13 @@ pub unsafe extern "system" fn FatalAppExitA(action: u32, message: *const u8) {
     unsafe { FatalAppExitW(action, pointer(&to_wide(message))) }
 }
 
-/// Termina el programa con un mensaje, que aquí va a la salida de errores.
+/// Ends the program with a message, which here goes to the error output.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FatalAppExitW(_action: u32, message: *const u16) {
     const ERROR_OUTPUT: u32 = -12_i32 as u32;
     let message = alloc::format!("{}\r\n", String::from_utf16_lossy(unsafe { wide(message) }));
     let mut written = 0;
-    // SAFETY: el mensaje es de ese tamaño.
+    // SAFETY: the message is of that size.
     unsafe {
         let output = crate::console::GetStdHandle(ERROR_OUTPUT);
         WriteFile(
@@ -382,7 +382,7 @@ pub unsafe extern "system" fn FatalAppExitW(_action: u32, message: *const u16) {
     crate::process::ExitProcess(3)
 }
 
-/// El equipo no tiene altavoz, pero la llamada dura lo que duraría el pitido.
+/// The machine has no speaker, but the call lasts as long as the beep would.
 #[unsafe(no_mangle)]
 pub extern "system" fn Beep(frequency: u32, ms: u32) -> Bool {
     if !(37..=32767).contains(&frequency) {
@@ -392,14 +392,15 @@ pub extern "system" fn Beep(frequency: u32, ms: u32) -> Bool {
     TRUE
 }
 
-/// Si la carpeta actual cuenta al buscar un programa. Con una barra en el nombre, siempre.
+/// Whether the current folder counts when looking for a program. With a backslash in the name,
+/// always.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NeedCurrentDirectoryForExePathW(name: *const u16) -> Bool {
     const VARIABLE: &str = "NoDefaultCurrentDirectoryInExePath\0";
     let has_folder = unsafe { wide(name) }.contains(&(b'\\' as u16));
     let variable: Vec<u16> = VARIABLE.encode_utf16().collect();
     let read = crate::environment::GetEnvironmentVariableW;
-    // SAFETY: el nombre acaba en nulo.
+    // SAFETY: the name ends in a null.
     let is_set = unsafe { read(variable.as_ptr(), ptr::null_mut(), 0) } != 0;
     (has_folder || !is_set) as Bool
 }
@@ -409,8 +410,8 @@ pub unsafe extern "system" fn NeedCurrentDirectoryForExePathA(name: *const u8) -
     unsafe { NeedCurrentDirectoryForExePathW(pointer(&to_wide(name))) }
 }
 
-/// Despierta a los que esperen ahora y lo deja como estaba. Quien tarde en despertar se lo
-/// puede perder, como en Windows.
+/// Wakes those waiting now and leaves it as it was. Whoever is slow to wake up may miss it, as in
+/// Windows.
 #[unsafe(no_mangle)]
 pub extern "system" fn PulseEvent(event: u64) -> Bool {
     if SetEvent(event) == FALSE {
@@ -420,7 +421,7 @@ pub extern "system" fn PulseEvent(event: u64) -> Bool {
     ResetEvent(event)
 }
 
-/// Los nombres que se han puesto a los hilos de este programa.
+/// The names that have been given to the threads of this program.
 static DESCRIPTIONS: Lock<BTreeMap<u32, Vec<u16>>> = Lock::new(BTreeMap::new());
 
 #[unsafe(no_mangle)]
@@ -436,7 +437,7 @@ pub unsafe extern "system" fn SetThreadDescription(thread: u64, name: *const u16
     DONE
 }
 
-/// Se suelta con `LocalFree`.
+/// It is freed with `LocalFree`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetThreadDescription(thread: u64, name: *mut *mut u16) -> Hresult {
     const DONE: Hresult = 0x1000_0000;
@@ -453,10 +454,10 @@ pub unsafe extern "system" fn GetThreadDescription(thread: u64, name: *mut *mut 
     DONE
 }
 
-// --- Espacios de nombres privados ---
+// --- Private namespaces ---
 //
-// Agrupan objetos con nombre para que solo los vea quien cumpla unas condiciones. Aquí los
-// objetos los ven todos, y el nombre del espacio es solo el principio del suyo.
+// They group named objects so that only those who meet certain conditions can see them. Here
+// everyone sees the objects, and the name of the namespace is just the beginning of theirs.
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateBoundaryDescriptorW(name: *const u16, _flags: u32) -> u64 {
@@ -469,7 +470,7 @@ pub unsafe extern "system" fn CreateBoundaryDescriptorW(name: *const u16, _flags
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeleteBoundaryDescriptor(descriptor: *mut u64) {
     if !descriptor.is_null() {
-        // SAFETY: lo creó `CreateBoundaryDescriptorW`.
+        // SAFETY: `CreateBoundaryDescriptorW` created it.
         drop(unsafe { Box::from_raw(descriptor) });
     }
 }
@@ -484,7 +485,7 @@ pub extern "system" fn AddIntegrityLabelToBoundaryDescriptor(_: *mut u64, _label
     TRUE
 }
 
-/// Los que ha creado este programa: su identificador, que es un suceso, y su nombre.
+/// Those created by this program: their handle, which is an event, and their name.
 static NAMESPACES: Lock<Vec<(u64, Vec<u16>)>> = Lock::new(Vec::new());
 
 fn lower(name: &[u16]) -> Vec<u16> {
@@ -504,7 +505,7 @@ pub unsafe extern "system" fn CreatePrivateNamespaceW(
     if known.iter().any(|(_, other)| *other == name) {
         return fail(ALREADY_EXISTS) as u64;
     }
-    // SAFETY: no se le pasa ningún puntero.
+    // SAFETY: no pointer is passed to it.
     let handle = unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) };
     known.push((handle, name));
     handle
@@ -516,7 +517,7 @@ pub unsafe extern "system" fn OpenPrivateNamespaceW(_boundary: u64, name: *const
     let name = lower(unsafe { wide(name) });
     let known = NAMESPACES.lock().iter().any(|(_, other)| *other == name);
     match known {
-        // SAFETY: no se le pasa ningún puntero.
+        // SAFETY: no pointer is passed to it.
         true => unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) },
         false => fail(PATH_NOT_FOUND) as u64,
     }
@@ -528,15 +529,15 @@ pub extern "system" fn ClosePrivateNamespace(handle: u64, _flags: u32) -> u8 {
     CloseHandle(handle) as u8
 }
 
-// --- Entrada y salida con el grupo de hilos ---
+// --- Input and output with the thread pool ---
 
 type IoCallback = extern "system" fn(*mut Instance, u64, u64, u32, u64, u64);
 
-/// Un archivo cuyas operaciones avisan al grupo de hilos cuando acaban.
+/// A file whose operations notify the thread pool when they finish.
 pub struct Io {
     action: IoAction,
     context: u64,
-    /// Las que han empezado y no han avisado.
+    /// Those that have started and have not notified.
     active: AtomicU32,
 }
 
@@ -546,7 +547,7 @@ enum IoAction {
     Old(extern "system" fn(u32, u32, u64)),
 }
 
-/// El puerto en el que avisan todos los archivos, o cero hasta que hay uno.
+/// The port where all the files notify, or zero until there is one.
 static PORT: AtomicU64 = AtomicU64::new(0);
 
 fn port() -> u64 {
@@ -559,7 +560,7 @@ fn port() -> u64 {
     let port = crate::port::CreateIoCompletionPort(INVALID_HANDLE, 0, 0, 0);
     if port != 0 {
         PORT.store(port, Ordering::Release);
-        // SAFETY: la función es de este módulo, que no se descarga.
+        // SAFETY: the function is from this module, which is not unloaded.
         unsafe {
             let thread = crate::thread::CreateThread(
                 ptr::null(),
@@ -575,7 +576,7 @@ fn port() -> u64 {
     port
 }
 
-/// Una operación terminada, camino del grupo de hilos.
+/// A finished operation, on its way to the thread pool.
 struct Finished {
     io: *const Io,
     overlapped: u64,
@@ -583,12 +584,13 @@ struct Finished {
     transferred: u32,
 }
 
-/// Reparte los avisos. Lo que haya que hacer con ellos lo hace otro hilo, por si tarda.
+/// Hands out the notifications. Whatever has to be done with them is done by another thread, in
+/// case it takes long.
 extern "system" fn receive(port: u64) -> u32 {
     const INFINITE: u32 = u32::MAX;
     loop {
         let (mut transferred, mut key, mut overlapped) = (0, 0, ptr::null_mut());
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let done = unsafe {
             crate::port::GetQueuedCompletionStatus(
                 port,
@@ -620,7 +622,7 @@ extern "system" fn receive(port: u64) -> u32 {
 }
 
 extern "system" fn deliver(context: u64) -> u32 {
-    // SAFETY: lo ha preparado `receive`, y el archivo sigue vivo mientras tenga operaciones.
+    // SAFETY: `receive` has prepared it, and the file stays alive while it has operations.
     let (finished, io) = unsafe {
         let finished = Box::from_raw(context as *mut Finished);
         let io = &*finished.io;
@@ -671,13 +673,13 @@ pub extern "system" fn CreateThreadpoolIo(
     bind(file, IoAction::Modern(callback), context)
 }
 
-/// Se llama antes de cada operación.
+/// It is called before each operation.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StartThreadpoolIo(io: *const Io) {
     unsafe { (*io).active.fetch_add(1, Ordering::AcqRel) };
 }
 
-/// La operación no ha llegado a empezar, así que no avisará.
+/// The operation did not get to start, so it will not notify.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CancelThreadpoolIo(io: *const Io) {
     unsafe { (*io).active.fetch_sub(1, Ordering::AcqRel) };
@@ -690,8 +692,8 @@ pub unsafe extern "system" fn WaitForThreadpoolIoCallbacks(io: *const Io, _cance
     }
 }
 
-/// Puede quedar algún aviso en camino, así que el trozo de memoria, que es muy pequeño, no se
-/// suelta.
+/// There may be some notification still on its way, so the piece of memory, which is very small, is
+/// not freed.
 #[unsafe(no_mangle)]
 pub extern "system" fn CloseThreadpoolIo(_io: *const Io) {}
 
@@ -701,13 +703,13 @@ pub extern "system" fn BindIoCompletionCallback(
     callback: extern "system" fn(u32, u32, u64),
     _flags: u32,
 ) -> Bool {
-    // Nadie dice cuándo empieza cada operación, y aquí no importa: nadie las espera.
+    // Nobody says when each operation starts, and here it does not matter: nobody waits for them.
     (!bind(file, IoAction::Old(callback), 0).is_null()) as Bool
 }
 
 // --- Textos ---
 
-/// Busca un texto en otro sin mirar el idioma. Devuelve dónde está, o -1.
+/// Looks for a text in another without regard to language. Returns where it is, or -1.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindStringOrdinal(
     flags: u32,
@@ -784,7 +786,7 @@ pub unsafe extern "system" fn IsNormalizedString(
     (count == source.len() && result[..count] == *source) as Bool
 }
 
-/// Punycode (RFC 3492): un nombre con acentos escrito solo con letras de las de siempre.
+/// Punycode (RFC 3492): a name with accents written only with the usual letters.
 mod punycode {
     use alloc::string::String;
     use alloc::vec::Vec;
@@ -886,7 +888,7 @@ mod punycode {
     }
 }
 
-/// Cambia cada parte del nombre de un dominio y lo entrega.
+/// Changes each part of a domain name and hands it over.
 unsafe fn convert_domain(
     source: *const u16,
     length: i32,
@@ -903,7 +905,7 @@ unsafe fn convert_domain(
     let mut labels = source.split('.').peekable();
     let mut result = String::new();
     while let Some(label) = labels.next() {
-        // Solo puede faltar la última, si acaba en punto.
+        // Only the last one can be missing, if it ends in a dot.
         let is_last = labels.peek().is_none();
         let converted = match label {
             "" if is_last && !result.is_empty() => Some(String::new()),
@@ -925,7 +927,7 @@ unsafe fn convert_domain(
     unsafe { crate::national::deliver(&units, target, size) }
 }
 
-/// Las letras se guardan como las compara el sistema de nombres: minúsculas y compuestas.
+/// Letters are stored as the name system compares them: lowercase and composed.
 fn prepared(label: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     let lower: String = label.chars().flat_map(char::to_lowercase).collect();
@@ -984,14 +986,14 @@ pub unsafe extern "system" fn IdnToUnicode(
 
 // --- Consola ---
 
-/// La letra de la consola: `CONSOLE_FONT_INFO`, con el número y las medidas.
+/// The console font: `CONSOLE_FONT_INFO`, with the number and the measurements.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrentConsoleFont(
     console: u64,
     _maximized: Bool,
     target: *mut [u16; 4],
 ) -> Bool {
-    // `CONSOLE_FONT_INFOEX`: el tamaño, el número, las medidas y el nombre.
+    // `CONSOLE_FONT_INFOEX`: the size, the number, the measurements and the name.
     #[repr(C)]
     struct Font {
         size: u32,
@@ -1000,7 +1002,7 @@ pub unsafe extern "system" fn GetCurrentConsoleFont(
         height: u16,
         rest: [u32; 18],
     }
-    // SAFETY: es una estructura de enteros.
+    // SAFETY: it is a structure of integers.
     let mut font: Font = unsafe { core::mem::zeroed() };
     font.size = size_of::<Font>() as u32;
     let read = crate::console::GetCurrentConsoleFontEx;
@@ -1018,9 +1020,9 @@ pub unsafe extern "system" fn GetCurrentConsoleFont(
     TRUE
 }
 
-// --- Energía ---
+// --- Power ---
 
-/// Un equipo de sobremesa.
+/// A desktop machine.
 #[unsafe(no_mangle)]
 pub extern "system" fn PowerDeterminePlatformRoleEx(_version: u32) -> u32 {
     1
@@ -1031,18 +1033,18 @@ pub extern "system" fn PowerDeterminePlatformRole() -> u32 {
     PowerDeterminePlatformRoleEx(1)
 }
 
-/// No se suspende.
+/// It does not suspend.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetSuspendState(_hibernate: u8, _force: u8, _no_wake: u8) -> u8 {
     fail(error::NOT_SUPPORTED) as u8
 }
 
-/// El plan «Equilibrado», el que trae Windows puesto.
+/// The "Balanced" plan, the one that Windows comes with.
 const BALANCED: [u8; 16] = [
     0x22, 0x42, 0x1B, 0x38, 0x94, 0xF6, 0xF0, 0x41, 0x96, 0x85, 0xFF, 0x5B, 0xB2, 0x60, 0xDF, 0x2E,
 ];
 
-/// Se suelta con `LocalFree`.
+/// It is freed with `LocalFree`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PowerGetActiveScheme(_root: u64, scheme: *mut *mut [u8; 16]) -> u32 {
     let block = LocalAlloc(0, size_of_val(&BALANCED)).cast::<[u8; 16]>();
@@ -1056,7 +1058,7 @@ pub unsafe extern "system" fn PowerGetActiveScheme(_root: u64, scheme: *mut *mut
     0
 }
 
-/// El único que hay.
+/// The only one there is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PowerSetActiveScheme(_root: u64, scheme: *const [u8; 16]) -> u32 {
     match unsafe { scheme.as_ref() } {
@@ -1067,7 +1069,7 @@ pub unsafe extern "system" fn PowerSetActiveScheme(_root: u64, scheme: *const [u
 
 macro_rules! no_power_setting {
     ($($name:ident)*) => { $(
-        /// No se guarda ningún ajuste: la pantalla no se apaga ni el equipo se suspende.
+        /// No setting is saved: the screen does not turn off and the machine does not suspend.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             _root: u64,
@@ -1084,7 +1086,7 @@ macro_rules! no_power_setting {
 
 no_power_setting! { PowerReadACValueIndex PowerReadDCValueIndex }
 
-/// Avisos de que el equipo se suspende o cambia algo de la energía: no llega ninguno.
+/// Notifications that the machine suspends or that something about power changes: none arrives.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PowerRegisterSuspendResumeNotification(
     _flags: u32,
@@ -1116,20 +1118,20 @@ pub extern "system" fn PowerSettingUnregisterNotification(_notification: u64) ->
     0
 }
 
-// --- Perfiles y directivas ---
+// --- Profiles and policies ---
 
-/// El perfil es de los que se quedan en el equipo.
+/// The profile is one of those that stay on the machine.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProfileType(flags: *mut u32) -> Bool {
     unsafe { *flags = 0 };
     TRUE
 }
 
-/// El del único usuario está siempre cargado. Da su parte del registro.
+/// That of the only user is always loaded. Gives its part of the registry.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadUserProfileW(_token: u64, profile: *mut u8) -> Bool {
     const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001;
-    /// Dónde está la clave en `PROFILEINFO`.
+    /// Where the key is in `PROFILEINFO`.
     const KEY: usize = 48;
     unsafe { profile.add(KEY).cast::<u64>().write(CURRENT_USER) };
     TRUE
@@ -1154,7 +1156,7 @@ pub unsafe extern "system" fn GetDefaultUserProfileDirectoryW(
     unsafe { crate::other::copy_sized(&path, buffer, size) }
 }
 
-/// Avisa si cambian las normas que pone una empresa: no hay.
+/// Notifies if the rules set by a company change: there are none.
 #[unsafe(no_mangle)]
 pub extern "system" fn RegisterGPNotification(_event: u64, _machine: Bool) -> Bool {
     TRUE
@@ -1167,7 +1169,7 @@ pub extern "system" fn UnregisterGPNotification(_event: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn EnterCriticalPolicySection(_machine: Bool) -> u64 {
-    // SAFETY: no se le pasa ningún puntero.
+    // SAFETY: no pointer is passed to it.
     unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) }
 }
 
@@ -1178,13 +1180,13 @@ pub extern "system" fn LeaveCriticalPolicySection(section: u64) -> Bool {
 
 // --- Sesiones ---
 
-/// La que se ve en la pantalla, que es la única.
+/// The one seen on the screen, which is the only one.
 #[unsafe(no_mangle)]
 pub extern "system" fn WTSGetActiveConsoleSessionId() -> u32 {
     comun::nt::SESSION
 }
 
-/// El propio equipo.
+/// The machine itself.
 #[unsafe(no_mangle)]
 pub extern "system" fn WTSOpenServerW(_name: *const u16) -> u64 {
     0
@@ -1208,7 +1210,7 @@ pub extern "system" fn WTSUnRegisterSessionNotificationEx(_server: u64, _window:
     TRUE
 }
 
-/// Los datos que son texto se pasan a la codificación de las funciones acabadas en `A`.
+/// Data that is text is converted to the encoding of the functions ending in `A`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WTSQuerySessionInformationA(
     server: u64,
@@ -1269,9 +1271,9 @@ pub unsafe extern "system" fn PdhAddCounterA(
     unsafe { PdhAddEnglishCounterA(query, path, user, target) }
 }
 
-// --- Memoria y procesador ---
+// --- Memory and processor ---
 
-/// Dejar que Windows tire unas páginas si le falta memoria: aquí se quedan como estaban.
+/// Letting Windows discard some pages if it runs short of memory: here they stay as they were.
 #[unsafe(no_mangle)]
 pub extern "system" fn OfferVirtualMemory(_address: u64, _size: usize, _priority: u32) -> u32 {
     0
@@ -1305,14 +1307,14 @@ pub extern "system" fn MapViewOfFileFromApp(
     crate::mapping::MapViewOfFile(mapping, access, high, low, size)
 }
 
-/// Windows ya se ha terminado de instalar.
+/// Windows has already finished installing.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OOBEComplete(is_complete: *mut Bool) -> Bool {
     unsafe { *is_complete = TRUE };
     TRUE
 }
 
-/// `HW_PROFILE_INFO`: solo hay una configuración del equipo.
+/// `HW_PROFILE_INFO`: there is only one machine configuration.
 #[repr(C)]
 pub struct HardwareProfile {
     docked: u32,
@@ -1354,7 +1356,7 @@ pub unsafe extern "system" fn GetCurrentHwProfileA(target: *mut NarrowHardwarePr
         id: [0; 39],
         name: [0; 80],
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         GetCurrentHwProfileW(&mut wide);
         *target = NarrowHardwareProfile {
@@ -1366,7 +1368,7 @@ pub unsafe extern "system" fn GetCurrentHwProfileA(target: *mut NarrowHardwarePr
     TRUE
 }
 
-/// Si es un programa por su extensión, para avisar antes de abrirlo.
+/// Whether it is a program by its extension, to warn before opening it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SaferiIsExecutableFileType(name: *const u16, _shell: u8) -> u8 {
     const PROGRAMS: [&str; 12] = [

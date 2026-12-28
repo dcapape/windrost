@@ -1,4 +1,4 @@
-//! Conexiones TCP con `ws2_32.dll`.
+//! TCP connections with `ws2_32.dll`.
 
 use crate::Result;
 use alloc::string::ToString;
@@ -7,7 +7,7 @@ use core::ptr;
 const INVALID: u64 = u64::MAX;
 const STREAM: i32 = 1;
 const TCP: i32 = 6;
-/// Lo máximo que se espera sin recibir nada, en milisegundos.
+/// The longest wait without receiving anything, in milliseconds.
 const TIMEOUT: u32 = 30_000;
 
 #[repr(C)]
@@ -43,7 +43,7 @@ unsafe extern "system" {
 
 pub fn start() -> Result {
     let mut data = [0; 64];
-    // SAFETY: `WSADATA` cabe de sobra.
+    // SAFETY: `WSADATA` fits with room to spare.
     match unsafe { WSAStartup(0x0202, data.as_mut_ptr()) } {
         0 => Ok(()),
         code => Err(alloc::format!("no se puede usar la red (error {code})").into()),
@@ -64,7 +64,7 @@ fn explain(code: i32) -> alloc::string::String {
 }
 
 fn last_error() -> crate::Error {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     explain(unsafe { WSAGetLastError() }).into()
 }
 
@@ -85,8 +85,7 @@ impl Socket {
             next: ptr::null_mut(),
         };
         let mut list = ptr::null_mut();
-        // SAFETY: los punteros son válidos durante cada llamada, y la lista hasta
-        // que se libera.
+        // SAFETY: the pointers are valid during each call, and the list until it is freed.
         unsafe {
             let code = getaddrinfo(name.as_ptr(), service.as_ptr(), &hints, &mut list);
             if code != 0 {
@@ -114,14 +113,14 @@ impl Socket {
     fn limit_waits(&self) {
         const SOCKET_LEVEL: i32 = 0xFFFF;
         for option in [0x1005, 0x1006] {
-            // SAFETY: el puntero es válido durante la llamada.
+            // SAFETY: the pointer is valid during the call.
             unsafe { setsockopt(self.0, SOCKET_LEVEL, option, &TIMEOUT, 4) };
         }
     }
 
     pub fn send(&self, mut data: &[u8]) -> Result {
         while !data.is_empty() {
-            // SAFETY: el puntero es válido durante la llamada.
+            // SAFETY: the pointer is valid during the call.
             let sent = unsafe { send(self.0, data.as_ptr(), data.len() as i32, 0) };
             if sent <= 0 {
                 return Err(last_error());
@@ -131,9 +130,9 @@ impl Socket {
         Ok(())
     }
 
-    /// Devuelve cero cuando el servidor ha terminado.
+    /// Returns zero when the server has finished.
     pub fn receive(&self, target: &mut [u8]) -> Result<usize> {
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         let received = unsafe { recv(self.0, target.as_mut_ptr(), target.len() as i32, 0) };
         usize::try_from(received).map_err(|_| last_error())
     }
@@ -141,7 +140,7 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        // SAFETY: el socket es nuestro.
+        // SAFETY: the socket is ours.
         unsafe { closesocket(self.0) };
     }
 }

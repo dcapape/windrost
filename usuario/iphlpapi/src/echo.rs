@@ -1,4 +1,4 @@
-//! Mandar ecos (ICMP) y esperar la respuesta: lo que hace `ping`.
+//! Sending echoes (ICMP) and waiting for the reply: what `ping` does.
 
 use crate::changes::spawn;
 use crate::{Address, error, set_error};
@@ -9,7 +9,7 @@ use core::net::SocketAddr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use core::{ptr, slice};
 
-/// Cómo ha ido (`IP_STATUS`).
+/// How it went (`IP_STATUS`).
 mod outcome {
     pub const NETWORK_UNREACHABLE: u32 = 11002;
     pub const HOST_UNREACHABLE: u32 = 11003;
@@ -70,7 +70,7 @@ const INVALID: u64 = u64::MAX;
 
 fn create(kind: u32) -> u64 {
     let mut socket = 0;
-    // SAFETY: escribe el identificador.
+    // SAFETY: it writes the handle.
     match unsafe { NtCreateSocket(&mut socket, kind, 0) } {
         Status::SUCCESS => socket,
         _ => {
@@ -92,7 +92,7 @@ pub extern "system" fn Icmp6CreateFile() -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn IcmpCloseHandle(socket: u64) -> i32 {
-    // SAFETY: solo cierra un identificador.
+    // SAFETY: it only closes a handle.
     unsafe { CloseHandle(socket) }
 }
 
@@ -122,7 +122,7 @@ pub struct Reply {
 
 const _: () = assert!(size_of::<Reply>() == 40);
 
-/// `ICMPV6_ECHO_REPLY`. La dirección va sin alinear, como en Windows.
+/// `ICMPV6_ECHO_REPLY`. The address is unaligned, as in Windows.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct LongReply {
@@ -139,11 +139,11 @@ const _: () = {
     assert!(core::mem::offset_of!(LongReply, status) == 28);
 };
 
-/// Lo que se pide, con las direcciones del programa: tienen que durar hasta la respuesta.
+/// What is requested, with the addresses of the program: they have to last until the reply.
 struct Job {
     socket: u64,
     to: Endpoint,
-    /// Con su cabecera delante.
+    /// With its header in front.
     data: Vec<u8>,
     reply: usize,
     room: usize,
@@ -151,7 +151,7 @@ struct Job {
 }
 
 impl Job {
-    /// Cuántas respuestas ha habido, que puede ser que no se llegue.
+    /// How many replies there have been, as the destination may not be reached.
     fn run(self) -> Result<u32, u32> {
         static NEXT: AtomicU32 = AtomicU32::new(1);
         const UNIT: i64 = 10_000;
@@ -162,15 +162,15 @@ impl Job {
             port: number,
             ..self.to
         };
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let start = unsafe { GetTickCount64() };
         let left = || {
-            // SAFETY: igual que arriba.
+            // SAFETY: same as above.
             let passed = unsafe { GetTickCount64() } - start;
             -((self.timeout as i64 - passed as i64).max(0) * UNIT)
         };
         let mut answer = alloc::vec![0u8; self.data.len().max(head + 1500)];
-        // SAFETY: los tamaños son los de cada bloque.
+        // SAFETY: the sizes are those of each block.
         unsafe {
             let mut count = 0;
             let (data, limit) = (&self.data, left());
@@ -210,7 +210,7 @@ impl Job {
                         self.write(from, time, answer, size);
                         return Ok(1);
                     }
-                    // La de otro que ya no se esperaba.
+                    // The reply to another one that was no longer expected.
                     Status::SUCCESS | Status::BUFFER_OVERFLOW => {}
                     Status::TIMEOUT => return Err(outcome::TIMED_OUT),
                     _ => return Err(outcome::GENERAL_FAILURE),
@@ -223,7 +223,7 @@ impl Job {
         self.to.family == Endpoint::V6
     }
 
-    /// Dónde va cómo ha ido, dentro de la respuesta.
+    /// Where the status goes, inside the reply.
     fn status_place(&self) -> usize {
         self.reply
             + match self.is_long() {
@@ -235,7 +235,7 @@ impl Job {
     unsafe fn write(&self, from: Endpoint, time: u32, answer: &[u8], size: usize) {
         let (head, data) = answer.split_at(network::ECHO_HEADER);
         let data = &data[..data.len().min(size)];
-        // SAFETY: se comprobó que cabían la respuesta y tantos datos como se mandan.
+        // SAFETY: it was checked that the reply and as much data as is sent fit.
         unsafe {
             (self.reply as *mut u8).write_bytes(0, self.room);
             let place = match self.is_long() {
@@ -278,7 +278,7 @@ impl Job {
     }
 }
 
-/// Lo que significa el mensaje que ha llegado.
+/// What the message that has arrived means.
 fn status(kind: u8, code: u8) -> u32 {
     match (kind, code) {
         (0, _) => 0,
@@ -292,12 +292,12 @@ fn status(kind: u8, code: u8) -> u32 {
     }
 }
 
-/// Igual, con los números de IPv6.
+/// The same, with the IPv6 numbers.
 fn long_status(kind: u8, code: u8) -> u32 {
     match (kind, code) {
         (129, _) => 0,
         (1, 0) => outcome::NETWORK_UNREACHABLE,
-        // Prohibido por quien manda en esa red.
+        // Prohibited by whoever runs that network.
         (1, 1) => outcome::PROTOCOL_UNREACHABLE,
         (1, 2) => outcome::WRONG_SCOPE,
         (1, 3) => outcome::HOST_UNREACHABLE,
@@ -308,7 +308,7 @@ fn long_status(kind: u8, code: u8) -> u32 {
     }
 }
 
-/// Lo que comparten las dos versiones al pedir un eco.
+/// What both versions share when requesting an echo.
 struct Request {
     socket: u64,
     event: u64,
@@ -343,7 +343,7 @@ pub unsafe extern "system" fn IcmpSendEcho2Ex(
         event,
         routine,
         context,
-        // Va en el orden de la red.
+        // It goes in network order.
         to: SocketAddr::new(to.to_ne_bytes().into(), 0).into(),
         data,
         size,
@@ -372,7 +372,7 @@ pub unsafe extern "system" fn Icmp6SendEcho2(
 ) -> u32 {
     let to = match to.is_null() {
         true => None,
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         false => unsafe { Address::read(to) },
     };
     let Some(to) = to.filter(|to| to.family == Endpoint::V6) else {
@@ -395,7 +395,7 @@ pub unsafe extern "system" fn Icmp6SendEcho2(
     unsafe { send(request, size_of::<LongReply>()) }
 }
 
-/// `head` es lo que ocupa la respuesta sin sus datos.
+/// `head` is the size of the reply without its data.
 unsafe fn send(request: Request, head: usize) -> u32 {
     let Request {
         socket,
@@ -427,11 +427,11 @@ unsafe fn send(request: Request, head: usize) -> u32 {
     if to.ip().is_unspecified() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let hops = unsafe { options.as_ref() }.map_or(HOPS, |options| options.hops);
     let mut message = [hops, 0, 0, 0].to_vec();
     if !data.is_null() {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         message.extend(unsafe { slice::from_raw_parts(data, size as usize) });
     }
     let job = Job {
@@ -447,22 +447,21 @@ unsafe fn send(request: Request, head: usize) -> u32 {
         set_error(result.err().unwrap_or(0));
         return result.unwrap_or(0);
     }
-    // Se avisa con el suceso o, en el hilo que lo pide, con su función.
+    // Notification is done with the event or, on the requesting thread, with its function.
     let mut thread = 0;
     if event == 0 {
         let me = CURRENT_PROCESS;
-        // SAFETY: duplica el seudoidentificador del hilo.
+        // SAFETY: it duplicates the pseudo-handle of the thread.
         unsafe { DuplicateHandle(me, CURRENT_THREAD, me, &mut thread, 0, 0, SAME_ACCESS) };
     }
     let started = spawn(Box::new(move || {
         let (place, status) = (job.status_place(), &mut 0);
         if let Err(error) = job.run() {
             *status = error;
-            // Quien mire la respuesta verá por qué no la hay.
-            // SAFETY: cabe al menos una.
+            // Whoever looks at the reply will see why there is none. SAFETY: at least one fits.
             unsafe { ptr::write_unaligned(place as *mut u32, error) };
         }
-        // SAFETY: el suceso es del programa; el hilo se duplicó antes.
+        // SAFETY: the event belongs to the program; the thread was duplicated before.
         unsafe {
             match routine {
                 Some(routine) if event == 0 => {
@@ -480,9 +479,9 @@ unsafe fn send(request: Request, head: usize) -> u32 {
     })
 }
 
-/// La función del programa quiere tres datos: el suyo, un `IO_STATUS_BLOCK` y un cero.
+/// The function of the program wants three values: its own, an `IO_STATUS_BLOCK` and a zero.
 unsafe extern "system" fn call_back(argument: u64) {
-    // SAFETY: lo ha dejado el hilo que esperaba la respuesta.
+    // SAFETY: the thread that was waiting for the reply left it.
     unsafe {
         let (routine, context) = *Box::from_raw(argument as *mut (Routine, u64));
         let status = [0u64, size_of::<Reply>() as u64];
@@ -529,16 +528,16 @@ pub unsafe extern "system" fn IcmpSendEcho(
     }
 }
 
-/// Después de avisar: cuántas respuestas hay.
+/// After notifying: how many replies there are.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IcmpParseReplies(reply: *const Reply, size: u32) -> u32 {
     if reply.is_null() || (size as usize) < size_of::<Reply>() {
         set_error(error::INVALID_PARAMETER);
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let reply = unsafe { reply.read_unaligned() };
-    // Las que ha habido de verdad van contadas.
+    // The ones that have really arrived are counted.
     if reply.reserved == 0 {
         set_error(reply.status);
     }
@@ -551,9 +550,9 @@ pub unsafe extern "system" fn Icmp6ParseReplies(reply: *const LongReply, size: u
         set_error(error::INVALID_PARAMETER);
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let reply = unsafe { reply.read_unaligned() };
-    // Aquí no se cuentan: la ha habido si dice de quién es.
+    // They are not counted here: there has been one if it says whose it is.
     if reply.address == [0; 16] {
         set_error(reply.status);
         return 0;

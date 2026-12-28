@@ -1,11 +1,11 @@
-//! Pasa unas figuras a píxeles suavizados: cuánto tapan de cada uno.
+//! Turns shapes into antialiased pixels: how much of each one they cover.
 
 use crate::matrix::Spot;
 use crate::path::Line;
 use alloc::vec::Vec;
 use comun::window::Rect;
 
-/// El rectángulo de píxeles que tocan.
+/// The rectangle of pixels they touch.
 pub fn bounds(lines: &[Line]) -> Rect {
     let points = || lines.iter().flat_map(|line| line.points.iter());
     if points().next().is_none() {
@@ -21,11 +21,11 @@ pub fn bounds(lines: &[Line]) -> Rect {
     )
 }
 
-/// Cuánto tapan de cada píxel de `area`, de 0 a 1, por filas.
+/// How much of each pixel of `area` they cover, from 0 to 1, by rows.
 pub fn cover(lines: &[Line], area: &Rect) -> Vec<f32> {
     let columns = area.width().max(0) as usize;
     let rows = area.height().max(0) as usize;
-    // Una columna más, para lo que queda a la derecha del último.
+    // One more column, for what is left to the right of the last one.
     let mut changes = alloc::vec![0.0; (columns + 1) * rows];
     let place = |(x, y): Spot| (x - area.left as f64, y - area.top as f64);
     for line in lines {
@@ -45,7 +45,7 @@ pub fn cover(lines: &[Line], area: &Rect) -> Vec<f32> {
     covered
 }
 
-/// Apunta en cada fila lo que una recta cambia lo tapado a partir de cada columna.
+/// Records in each row how much a line changes the coverage from each column on.
 fn edge(changes: &mut [f64], (columns, rows): (usize, usize), a: Spot, b: Spot) {
     if a.1 == b.1 {
         return;
@@ -62,11 +62,11 @@ fn edge(changes: &mut [f64], (columns, rows): (usize, usize), a: Spot, b: Spot) 
             let column = (column.max(0.0) as usize).min(columns);
             changes[row * (columns + 1) + column] += amount * direction;
         };
-        // Lo que se sale por un lado cuenta entero en el borde.
+        // What falls outside on one side counts in full at the edge.
         let limit = |x: f64| x.clamp(0.0, columns as f64);
         let (start, end) = (limit(x_at(top)), limit(x_at(bottom)));
         let (left, right) = (start.min(end), start.max(end));
-        // Se parte por las columnas que cruza.
+        // It is split at the columns it crosses.
         let mut x = left;
         loop {
             let column = libm::floor(x);
@@ -77,7 +77,7 @@ fn edge(changes: &mut [f64], (columns, rows): (usize, usize), a: Spot, b: Spot) 
                 1.0
             };
             let height = (bottom - top) * part;
-            // Lo que queda a la izquierda de la recta dentro de su columna.
+            // What lies to the left of the line within its column.
             let inside = (x + next) / 2.0 - column;
             add(column, height * (1.0 - inside));
             add(column + 1.0, height * inside);

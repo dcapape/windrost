@@ -1,4 +1,4 @@
-//! Lo que piden `user32` y `gdi32`.
+//! What `user32` and `gdi32` ask for.
 
 use super::{Call, Result};
 use crate::object::Object;
@@ -8,14 +8,14 @@ use comun::nt::Status;
 use comun::window::operation::*;
 use comun::window::{NewWindow, Placement, Present, Rect};
 
-/// Ningún texto ni lista del programa puede ser mayor.
+/// No text or list from the program can be larger.
 const MAXIMUM: usize = 1 << 16;
 const MAXIMUM_CLIPBOARD: usize = 16 << 20;
-/// Rectángulos de una ventana con forma.
+/// Rectangles of a window with a shape.
 const MAXIMUM_REGION: usize = 1 << 14;
 
 impl Call<'_> {
-    // Propia de mi-os: (operación, ventana, a, b, c, d)
+    // Specific to mi-os: (operation, window, a, b, c, d)
     pub(super) fn window_control(&self) -> Result<Status> {
         let operation = self.arg(0)? as u32;
         let handle = self.arg(1)?;

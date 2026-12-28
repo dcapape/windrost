@@ -1,4 +1,4 @@
-//! Teclas y ratón fingidos, ventanas que no responden e iconos en PNG.
+//! Simulated keys and mouse, windows that do not respond and icons in PNG.
 
 use crate::{GetLastError, Handle, check, sleep, wide};
 use std::ptr::null_mut;
@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// `INPUT`, con lo del ratón y lo del teclado en los mismos sitios.
+/// `INPUT`, with the mouse part and the keyboard part in the same places.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Input {
@@ -151,19 +151,19 @@ const VISIBLE: u32 = 0x1000_0000;
 fn window(class: &str) -> Handle {
     let (class, title) = (wide(class), wide(""));
     let style = VISIBLE | 0x00CF_0000;
-    // SAFETY: los textos duran toda la llamada.
+    // SAFETY: the texts last for the whole call.
     unsafe {
         let (class, title) = (class.as_ptr(), title.as_ptr());
         CreateWindowExW(0, class, title, style, 100, 100, 300, 80, 0, 0, 0, 0)
     }
 }
 
-/// Atiende los mensajes de este hilo durante un rato.
+/// Handles this thread's messages for a while.
 fn pump(ms: u64) {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut message = Message::default();
     while Instant::now() < end {
-        // SAFETY: el mensaje es válido durante las llamadas.
+        // SAFETY: the message is valid during the calls.
         unsafe {
             while PeekMessageW(&mut message, 0, 0, 0, 1) != 0 {
                 TranslateMessage(&message);
@@ -189,7 +189,7 @@ fn pretend() {
     };
     let press = |code: u16| [key(code, 0, 0), key(code, 0, UP)];
     let edit = window("EDIT");
-    // SAFETY: los punteros son válidos durante las llamadas.
+    // SAFETY: the pointers are valid during the calls.
     unsafe {
         SetForegroundWindow(edit);
         SetFocus(edit);
@@ -200,12 +200,12 @@ fn pretend() {
         keys.extend(press(b'O' as u16));
         keys.extend(press(b'A' as u16));
         keys.extend(press(LEFT));
-        // La «l» por su sitio en el teclado, y dos caracteres que no están en él.
+        // The "l" by its place on the keyboard, and two characters that are not on it.
         keys.extend([key(0, 0x26, SCAN), key(0, 0x26, SCAN | UP)]);
         for unit in "→ж".encode_utf16() {
             keys.extend([key(0, unit, UNICODE), key(0, unit, UNICODE | UP)]);
         }
-        // El fin de línea de las ampliadas, y detrás una más.
+        // The End key of the extended ones, and one more after it.
         keys.extend([
             key(0, 0x4F, SCAN | EXTENDED),
             key(0, 0x4F, SCAN | EXTENDED | UP),
@@ -241,7 +241,7 @@ fn pretend() {
             GetCursorPos(place);
         }
         let [before, after] = places;
-        // Tiene efecto antes de que la función vuelva.
+        // It takes effect before the function returns.
         println!("ratón: {:?}", [after[0] - before[0], after[1] - before[1]]);
         println!("tamaño malo: {} {}", SendInput(1, &half, 8), GetLastError());
         DestroyWindow(edit);
@@ -259,7 +259,7 @@ fn hung() {
         pump(1500);
     });
     let other = told.recv().unwrap();
-    // SAFETY: si la ventana no es válida, las llamadas fallan.
+    // SAFETY: if the window is not valid, the calls fail.
     unsafe {
         println!("al principio: {}", IsHungAppWindow(other));
         sleep(6000);
@@ -276,7 +276,7 @@ fn hung() {
 
 const SIDE: usize = 16;
 
-/// Los colores con los que se ve un icono, en 16x16 y sobre negro.
+/// The colors an icon is seen with, at 16x16 and on black.
 fn seen(icon: Handle) -> Vec<u32> {
     let header = BitmapHeader {
         size: 40,
@@ -288,7 +288,7 @@ fn seen(icon: Handle) -> Vec<u32> {
     };
     let side = SIDE as i32;
     let mut bits = null_mut();
-    // SAFETY: la imagen mide lo que se ha pedido.
+    // SAFETY: the image has the requested size.
     unsafe {
         let context = CreateCompatibleDC(0);
         let bitmap = CreateDIBSection(0, &header, 0, &mut bits, 0, 0);
@@ -299,7 +299,7 @@ fn seen(icon: Handle) -> Vec<u32> {
     }
 }
 
-/// El icono que lleva cada programa.
+/// The icon each program carries.
 fn programs() {
     const ICON: u32 = 0x100;
     const SMALL: u32 = 1;
@@ -312,7 +312,7 @@ fn programs() {
             names: [0; 340],
         };
         let length = size_of::<FileInfo>() as u32;
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         unsafe { SHGetFileInfoW(path.as_ptr(), 0, &mut info, length, ICON | size) };
         seen(info.icon)
     };
@@ -320,11 +320,11 @@ fn programs() {
     for (name, path) in [
         ("taskman", r"C:\Windows\Taskman\taskman.exe"),
         ("notepad0", r"C:\Windows\Notepad0\notepad0.exe"),
-        // Este solo abre el anterior, pero se ve igual.
+        // This one only opens the previous one, but looks the same.
         ("su lanzador", r"C:\Windows\Unix\notepad0.exe"),
     ] {
         let text = wide(path);
-        // SAFETY: el texto dura toda la llamada, y no se pide ninguno.
+        // SAFETY: the text lasts for the whole call, and none is requested.
         let count =
             unsafe { PrivateExtractIconsW(text.as_ptr(), 0, 0, 0, null_mut(), null_mut(), 0, 0) };
         println!("iconos de {name}: {count}");
@@ -337,7 +337,7 @@ fn programs() {
     }
 }
 
-/// El mismo dibujo guardado de tres maneras.
+/// The same image saved in three ways.
 fn pictures() {
     const VERSION: u32 = 0x3_0000;
     let palette = |index: u32| {
@@ -355,7 +355,7 @@ fn pictures() {
     ];
     for (name, data) in files {
         let (start, size, side) = (data.as_ptr(), data.len() as u32, SIDE as i32);
-        // SAFETY: los datos duran toda la llamada.
+        // SAFETY: the data lasts for the whole call.
         let icon = unsafe { CreateIconFromResourceEx(start, size, 1, VERSION, side, side, 0) };
         let right = (0..SIDE * SIDE).map(|at| {
             let color = expected((at % SIDE) as u32, (at / SIDE) as u32);
@@ -364,7 +364,7 @@ fn pictures() {
         check(name, icon != 0 && right.eq(seen(icon)));
     }
     let broken = [&include_bytes!("color.png")[..60], &[0; 40]].concat();
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     let icon = unsafe {
         CreateIconFromResourceEx(broken.as_ptr(), broken.len() as u32, 1, VERSION, 0, 0, 0)
     };

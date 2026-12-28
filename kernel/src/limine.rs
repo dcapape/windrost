@@ -1,5 +1,5 @@
-//! La parte del protocolo de arranque Limine que usa el núcleo.
-//! Especificación: https://github.com/limine-bootloader/limine-protocol
+//! The part of the Limine boot protocol that the kernel uses. Specification:
+//! https://github.com/limine-bootloader/limine-protocol
 
 use crate::memory::PAGE_SIZE;
 use core::cell::UnsafeCell;
@@ -7,16 +7,16 @@ use core::ffi::{CStr, c_char};
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-/// Memoria que el arrancador modifica antes de saltar al núcleo.
+/// Memory that the bootloader modifies before jumping to the kernel.
 #[repr(transparent)]
 struct BootCell<T>(UnsafeCell<T>);
 
-// SAFETY: solo la escribe el arrancador, antes de que se ejecute el núcleo.
+// SAFETY: only the bootloader writes it, before the kernel runs.
 unsafe impl<T> Sync for BootCell<T> {}
 
 impl<T: Copy> BootCell<T> {
     fn read(&self) -> T {
-        // SAFETY: volátil, para que el compilador no suponga el valor inicial.
+        // SAFETY: volatile, so that the compiler does not assume the initial value.
         unsafe { ptr::read_volatile(self.0.get()) }
     }
 }
@@ -42,7 +42,7 @@ pub struct Framebuffer {
     pub address: *mut u8,
     pub width: u64,
     pub height: u64,
-    /// Bytes por línea; puede ser mayor que `width * bpp / 8`.
+    /// Bytes per line; it can be greater than `width * bpp / 8`.
     pub pitch: u64,
     pub bpp: u16,
     pub memory_model: u8,
@@ -124,7 +124,7 @@ struct ProcessorsResponse {
     processors: *const &'static ProcessorInfo,
 }
 
-/// Un procesador. Los que no arrancan el sistema están parados, mirando `entry`.
+/// A processor. Those that do not boot the system are stopped, watching `entry`.
 #[repr(C)]
 pub struct ProcessorInfo {
     id: u32,
@@ -135,14 +135,14 @@ pub struct ProcessorInfo {
 }
 
 impl ProcessorInfo {
-    /// Hace que siga por esa función, en una pila propia de 64 KiB.
+    /// Makes it continue at that function, on a 64 KiB stack of its own.
     pub fn start(&self, entry: unsafe extern "C" fn(*const Self) -> !) {
         self.entry.store(entry as usize, Ordering::SeqCst);
     }
 }
 
 pub const MEMORY_USABLE: u64 = 0;
-/// El núcleo y los archivos que ha cargado Limine.
+/// The kernel and the files that Limine has loaded.
 pub const MEMORY_MODULES: u64 = 6;
 
 const REVISION: u64 = 6;
@@ -188,7 +188,7 @@ static MEMORY_MAP: BootCell<Request<MemoryMapResponse>> =
 #[unsafe(link_section = ".requests")]
 static ACPI: BootCell<Request<AcpiResponse>> = request(0xc5e77b6b397e7b43, 0x27637845accdcf3c);
 
-/// La única con un campo de más: admite que los APIC locales usen el modo x2APIC.
+/// The only one with an extra field: it accepts that the local APICs use x2APIC mode.
 #[used]
 #[unsafe(link_section = ".requests")]
 static PROCESSORS: BootCell<ProcessorsRequest> = BootCell(UnsafeCell::new(ProcessorsRequest {
@@ -217,14 +217,14 @@ const fn new_request<R>(id_high: u64, id_low: u64) -> Request<R> {
     }
 }
 
-/// El arrancador pone a cero el tercer valor si admite la revisión pedida.
+/// The bootloader sets the third value to zero if it supports the requested revision.
 pub fn base_revision_supported() -> bool {
     BASE_REVISION.read()[2] == 0
 }
 
 pub fn framebuffer() -> Option<&'static Framebuffer> {
-    // SAFETY: si el puntero no es nulo, Limine garantiza una respuesta válida que
-    // sigue en memoria mientras el núcleo no reutilice la del arrancador.
+    // SAFETY: if the pointer is not null, Limine guarantees a valid response that stays in memory
+    // as long as the kernel does not reuse the memory of the bootloader.
     unsafe {
         let response = FRAMEBUFFER.read().response.as_ref()?;
         if response.count == 0 {
@@ -234,9 +234,9 @@ pub fn framebuffer() -> Option<&'static Framebuffer> {
     }
 }
 
-/// Texto de la opción `cmdline` de `limine.conf`.
+/// Text of the `cmdline` option of `limine.conf`.
 pub fn command_line() -> &'static str {
-    // SAFETY: igual que en `framebuffer`.
+    // SAFETY: as in `framebuffer`.
     unsafe {
         match COMMAND_LINE.read().response.as_ref() {
             Some(response) => text(response.text),
@@ -246,7 +246,7 @@ pub fn command_line() -> &'static str {
 }
 
 /// # Safety
-/// Debe ser nulo o un texto de Limine, que acaba en un byte nulo.
+/// It must be null or a Limine text, which ends in a null byte.
 unsafe fn text(pointer: *const c_char) -> &'static str {
     if pointer.is_null() {
         return "";
@@ -256,20 +256,20 @@ unsafe fn text(pointer: *const c_char) -> &'static str {
         .unwrap_or_default()
 }
 
-/// Diferencia entre una dirección física y la virtual por la que se accede a ella.
+/// Difference between a physical address and the virtual one through which it is accessed.
 pub fn physical_offset() -> Option<u64> {
-    // SAFETY: igual que en `framebuffer`.
+    // SAFETY: as in `framebuffer`.
     unsafe { PHYSICAL_OFFSET.read().response.as_ref() }.map(|r| r.offset)
 }
 
-/// Estructura `RSDP`, por la que se llega a las tablas ACPI, si el firmware las tiene.
+/// `RSDP` structure, which leads to the ACPI tables, if the firmware has them.
 pub fn acpi() -> Option<*const u8> {
-    // SAFETY: igual que en `framebuffer`.
+    // SAFETY: as in `framebuffer`.
     unsafe { ACPI.read().response.as_ref() }.map(|r| r.address)
 }
 
 pub fn memory_map() -> impl Iterator<Item = &'static MemoryRegion> {
-    // SAFETY: igual que en `framebuffer`; `count` es la longitud de la lista.
+    // SAFETY: as in `framebuffer`; `count` is the length of the list.
     let regions = unsafe {
         match MEMORY_MAP.read().response.as_ref() {
             Some(r) => core::slice::from_raw_parts(r.regions, r.count as usize),
@@ -279,9 +279,9 @@ pub fn memory_map() -> impl Iterator<Item = &'static MemoryRegion> {
     regions.iter().copied()
 }
 
-/// Todos los procesadores, incluido el que ha arrancado el sistema.
+/// All the processors, including the one that has booted the system.
 pub fn processors() -> impl Iterator<Item = &'static ProcessorInfo> {
-    // SAFETY: igual que en `framebuffer`; `count` es la longitud de la lista.
+    // SAFETY: as in `framebuffer`; `count` is the length of the list.
     let processors = unsafe {
         match PROCESSORS.read().request.response.as_ref() {
             Some(r) => core::slice::from_raw_parts(r.processors, r.count as usize),
@@ -291,10 +291,10 @@ pub fn processors() -> impl Iterator<Item = &'static ProcessorInfo> {
     processors.iter().copied()
 }
 
-/// Archivos que vienen en la imagen: dónde se instala cada uno y su contenido, que empieza al
-/// principio de una página.
+/// Files that come in the image: where each one is installed and its contents, which start at the
+/// beginning of a page.
 pub fn modules() -> impl Iterator<Item = (&'static str, &'static [u8])> {
-    // SAFETY: igual que en `framebuffer`; `count` es la longitud de la lista.
+    // SAFETY: as in `framebuffer`; `count` is the length of the list.
     let modules = unsafe {
         match MODULES.read().response.as_ref() {
             Some(r) => core::slice::from_raw_parts(r.modules, r.count as usize),
@@ -302,7 +302,7 @@ pub fn modules() -> impl Iterator<Item = (&'static str, &'static [u8])> {
         }
     };
     modules.iter().flat_map(|&module| {
-        // SAFETY: Limine garantiza que cada módulo es válido.
+        // SAFETY: Limine guarantees that each module is valid.
         unpack(unsafe {
             let module = &*module;
             core::slice::from_raw_parts(module.address, module.size as usize)
@@ -310,7 +310,7 @@ pub fn modules() -> impl Iterator<Item = (&'static str, &'static [u8])> {
     })
 }
 
-/// Los archivos que `cargo xtask` ha juntado en un módulo (ver `packs`, en `xtask/src/main.rs`).
+/// The files that `cargo xtask` has joined into one module (see `packs`, in `xtask/src/main.rs`).
 fn unpack(pack: &'static [u8]) -> impl Iterator<Item = (&'static str, &'static [u8])> {
     const PAGE: usize = PAGE_SIZE as usize;
     let end = pack.iter().position(|&byte| byte == 0);

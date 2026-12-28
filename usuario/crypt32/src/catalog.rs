@@ -1,5 +1,5 @@
-//! Los catálogos (`CryptCATAdmin*`, de `wintrust.dll`): listas firmadas de archivos que
-//! Windows usa para los suyos. Aquí no hay ninguna.
+//! Catalogs (`CryptCATAdmin*`, from `wintrust.dll`): signed lists of files that Windows uses for
+//! its own. Here there are none.
 
 use crate::layout::give;
 use crate::{Bool, error, file, finish, hash, signed};
@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 
 const NOT_FOUND: u32 = 1168;
 
-/// Lo que hay detrás de un `HCATADMIN`: con qué se resumen los archivos.
+/// What is behind an `HCATADMIN`: what the files are hashed with.
 pub struct Administrator(u32);
 
 #[unsafe(no_mangle)]
@@ -16,11 +16,11 @@ pub unsafe extern "system" fn CryptCATAdminAcquireContext(
     _system: u64,
     _flags: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CryptCATAdminAcquireContext2(target, 0, core::ptr::null(), 0, 0) }
 }
 
-/// El resumen se dice por su nombre: sin él es SHA-1.
+/// The hash is given by its name: without one it is SHA-1.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptCATAdminAcquireContext2(
     target: *mut *mut Administrator,
@@ -32,7 +32,7 @@ pub unsafe extern "system" fn CryptCATAdminAcquireContext2(
     if target.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut number = hash::SHA1;
         if !algorithm.is_null() {
@@ -57,14 +57,14 @@ pub unsafe extern "system" fn CryptCATAdminReleaseContext(
     if administrator.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: es de `CryptCATAdminAcquireContext2`, y no se usa más.
+    // SAFETY: it is from `CryptCATAdminAcquireContext2`, and is not used any more.
     drop(unsafe { Box::from_raw(administrator) });
     finish(Ok(()))
 }
 
-/// De un programa, el resumen que se firma; de lo demás, el del archivo entero.
+/// Of a program, the hash that is signed; of anything else, that of the whole file.
 unsafe fn digest(algorithm: u32, handle: u64, size: *mut u32, target: *mut u8) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let Some(data) = (unsafe { file::read_open(handle) }) else {
         return finish(Err(error::INVALID_PARAMETER));
     };
@@ -73,7 +73,7 @@ unsafe fn digest(algorithm: u32, handle: u64, size: *mut u32, target: *mut u8) -
         Some(None) => hash::of(algorithm, &signed::unsigned_parts(&data)),
         None => hash::of(algorithm, &[&data]),
     };
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     finish(match unsafe { give(&digest, target, size) } {
         Err(error::MORE_DATA) => Err(INSUFFICIENT_BUFFER),
         Ok(()) if target.is_null() => Err(INSUFFICIENT_BUFFER),
@@ -90,7 +90,7 @@ pub unsafe extern "system" fn CryptCATAdminCalcHashFromFileHandle(
     target: *mut u8,
     _flags: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { digest(hash::SHA1, handle, size, target) }
 }
 
@@ -102,7 +102,7 @@ pub unsafe extern "system" fn CryptCATAdminCalcHashFromFileHandle2(
     target: *mut u8,
     _flags: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(administrator) = administrator.as_ref() else {
             return finish(Err(error::INVALID_PARAMETER));
@@ -111,7 +111,7 @@ pub unsafe extern "system" fn CryptCATAdminCalcHashFromFileHandle2(
     }
 }
 
-/// En cuál está un archivo: en ninguno.
+/// Which one a file is in: none.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptCATAdminEnumCatalogFromHash(
     _administrator: u64,

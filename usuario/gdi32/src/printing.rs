@@ -1,12 +1,12 @@
-//! Impresión, con las funciones de `winspool.drv`. No hay impresoras, así que ningún contexto
-//! es de una y nada de esto puede funcionar: lo dicen como un Windows que no tiene ninguna.
+//! Printing, with the functions of `winspool.drv`. There are no printers, so no context belongs to
+//! one and none of this can work: they say so like a Windows that has none.
 
 use crate::objects::table;
 use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail};
 
 const FAILED: i32 = -1;
 
-/// El número del documento, si hubiera dónde imprimirlo.
+/// The number of the document, if there were anywhere to print it.
 #[unsafe(no_mangle)]
 pub extern "system" fn StartDocW(context: u64, _document: u64) -> i32 {
     if table().context(context).is_none() {
@@ -15,7 +15,7 @@ pub extern "system" fn StartDocW(context: u64, _document: u64) -> i32 {
     FAILED
 }
 
-/// Sin un documento empezado, no hay páginas que empezar ni que terminar.
+/// Without a started document, there are no pages to start or end.
 macro_rules! without_document {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -33,7 +33,7 @@ without_document! { StartPage EndPage EndDoc AbortDoc }
 const FILE_NOT_FOUND: u32 = 2;
 const INVALID_PRINTER_NAME: u32 = 1801;
 
-/// Una lista vacía, que se consigue siempre.
+/// An empty list, which always succeeds.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumPrintersW(
     _flags: u32,
@@ -47,7 +47,7 @@ pub unsafe extern "system" fn EnumPrintersW(
     if needed.is_null() || count.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*needed, *count) = (0, 0) };
     TRUE
 }
@@ -61,7 +61,7 @@ pub unsafe extern "system" fn OpenPrinterW(
     if printer.is_null() {
         return fail(INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *printer = 0 };
     fail(INVALID_PRINTER_NAME)
 }
@@ -119,7 +119,7 @@ pub extern "system" fn DeviceCapabilitiesW(
     FAILED
 }
 
-/// No hay ninguna que sea la de siempre.
+/// There is no default one.
 pub extern "system" fn GetDefaultPrinterW(_name: u64, _size: u64) -> Bool {
     fail(FILE_NOT_FOUND);
     FALSE

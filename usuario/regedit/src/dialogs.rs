@@ -1,4 +1,4 @@
-//! Los cuadros para cambiar un valor y para buscar. Las plantillas se hacen al abrirlos.
+//! The dialogs for changing a value and for searching. The templates are made when opening them.
 
 use crate::native::*;
 use ordenes::registry::{self, wide};
@@ -15,7 +15,7 @@ const VALUES: u16 = 105;
 const DATAS: u16 = 106;
 const AUTHORS: u16 = 107;
 const WHOLE: u16 = 108;
-/// La «orden» de cuando pasa un poco de tiempo.
+/// The "command" for when a little time passes.
 const TICK: u16 = 0xFFFF;
 
 const BUTTON: u16 = 0x80;
@@ -26,7 +26,7 @@ struct Item {
     class: u16,
     style: u32,
     id: u16,
-    /// Sitio y tamaño, en unidades de diálogo.
+    /// Position and size, in dialog units.
     area: [i16; 4],
     text: &'static str,
 }
@@ -69,7 +69,7 @@ const fn cancel(area: [i16; 4]) -> Item {
     item(BUTTON, ws::TAB_STOP, CANCEL, "Cancelar", area)
 }
 
-/// `DLGTEMPLATE`, con lo que le sigue.
+/// `DLGTEMPLATE`, with what follows it.
 fn template(title: &str, size: [i16; 2], items: &[Item]) -> Vec<u32> {
     const MODAL_FRAME: u32 = 0x80;
     const SHELL_FONT: u32 = 0x48;
@@ -81,7 +81,7 @@ fn template(title: &str, size: [i16; 2], items: &[Item]) -> Vec<u32> {
     double(&mut data, POPUP | MODAL_FRAME | SHELL_FONT | CENTER);
     double(&mut data, 0);
     data.extend([items.len() as u16, 0, 0, size[0] as u16, size[1] as u16]);
-    // Sin menú y con la clase de siempre.
+    // Without a menu and with the usual class.
     data.extend([0, 0]);
     data.extend(wide(title));
     data.push(9);
@@ -96,15 +96,15 @@ fn template(title: &str, size: [i16; 2], items: &[Item]) -> Vec<u32> {
         data.push(0);
     }
     data.push(0);
-    // Tiene que empezar en un múltiplo de cuatro.
+    // It has to start at a multiple of four.
     let pairs = data.chunks(2);
     pairs
         .map(|pair| pair[0] as u32 | (*pair.get(1).unwrap_or(&0) as u32) << 16)
         .collect()
 }
 
-/// Lo que hace un cuadro: `start` al abrirse y `act` con cada botón, que devuelve el resultado
-/// cuando ya se puede cerrar.
+/// What a dialog does: `start` when it opens and `act` with each button, which returns the result
+/// when it can be closed.
 struct Actions<'a> {
     start: &'a dyn Fn(Window),
     act: RefCell<&'a mut dyn FnMut(Window, u16) -> Option<isize>>,
@@ -115,7 +115,7 @@ const USER_DATA: i32 = 16;
 unsafe extern "system" fn procedure(dialog: usize, message: u32, w: usize, l: isize) -> isize {
     let window = Window(dialog);
     if message == wm::INIT_DIALOG {
-        // SAFETY: es lo que ha dado `open`, que espera a que se cierre.
+        // SAFETY: it is what `open` gave, which waits for it to close.
         let actions = unsafe {
             SetWindowLongPtrW(dialog, USER_DATA, l);
             &*(l as *const Actions)
@@ -124,19 +124,19 @@ unsafe extern "system" fn procedure(dialog: usize, message: u32, w: usize, l: is
         return 1;
     }
     let id = match message {
-        // Los campos avisan de otras cosas en la mitad de arriba.
+        // Fields notify of other things in the upper half.
         wm::COMMAND if w >> 16 == 0 => w as u16,
         wm::TIMER => TICK,
         _ => return 0,
     };
-    // SAFETY: como arriba. Es cero si todavía no se ha abierto.
+    // SAFETY: as above. It is zero if it has not been opened yet.
     let actions = unsafe { (GetWindowLongPtrW(dialog, USER_DATA) as *const Actions).as_ref() };
     let Some(actions) = actions else {
         return 0;
     };
     let result = match id {
         CANCEL => Some(0),
-        // Si está ocupado, es que ha abierto un aviso.
+        // If it is busy, it has opened a message.
         _ => match actions.act.try_borrow_mut() {
             Ok(mut act) => act(window, id),
             Err(_) => None,
@@ -149,7 +149,7 @@ unsafe extern "system" fn procedure(dialog: usize, message: u32, w: usize, l: is
     1
 }
 
-/// Abre un cuadro y espera. Devuelve cero si se cancela.
+/// Opens a dialog and waits. Returns zero if it is canceled.
 fn open(
     owner: Window,
     title: &str,
@@ -164,7 +164,7 @@ fn open(
         act: RefCell::new(act),
     };
     let actions = &raw const actions as isize;
-    // SAFETY: la plantilla y las acciones duran hasta que se cierra.
+    // SAFETY: the template and the actions last until it is closed.
     unsafe { DialogBoxIndirectParamW(0, template.as_ptr(), owner.0, procedure, actions) }
 }
 
@@ -192,11 +192,11 @@ fn name_label(name: &str) -> &str {
 enum Shape {
     Line,
     Lines,
-    /// Con todas las letras igual de anchas.
+    /// With all the letters equally wide.
     Columns,
 }
 
-/// Un cuadro con el nombre del valor y un campo con sus datos.
+/// A dialog with the name of the value and a field with its data.
 fn edit(owner: Window, title: &str, name: &str, text: &str, shape: Shape) -> Option<String> {
     let (extra, style) = match shape {
         Shape::Line => (0, 0),
@@ -248,7 +248,7 @@ pub fn edit_text(owner: Window, name: &str, text: &str) -> Option<String> {
     edit(owner, "Editar cadena", name, text, shape)
 }
 
-/// Un texto en cada línea. No puede haber ninguno vacío, que marca el final.
+/// One text on each line. There cannot be an empty one, which marks the end.
 pub fn edit_texts(owner: Window, name: &str, texts: &[String]) -> Option<Vec<String>> {
     let text = texts.join("\r\n");
     let text = edit(owner, "Editar cadena múltiple", name, &text, Shape::Lines)?;
@@ -261,7 +261,7 @@ pub fn edit_bytes(owner: Window, name: &str, data: &[u8]) -> Option<Vec<u8>> {
     let mut text = lines.collect::<Vec<_>>().join("\r\n");
     loop {
         text = edit(owner, "Editar valor binario", name, &text, Shape::Columns)?;
-        // Con los espacios donde se quiera, pero cada byte entero.
+        // With spaces wherever wanted, but each byte whole.
         let digits: String = text.split_whitespace().collect();
         match registry::parse_bytes(&digits) {
             Some(data) if digits.len() % 2 == 0 => return Some(data),
@@ -302,7 +302,7 @@ pub fn edit_number(owner: Window, name: &str, number: u64, bits: u32) -> Option<
         let number = u64::from_str_radix(text.trim().trim_start_matches("0x"), base).ok();
         number.filter(|&number| bits == 64 || number >> bits == 0)
     };
-    // En la que está escrito.
+    // In the one it is written in.
     let mut base = 16;
     let mut result = None;
     let mut act = |dialog: Window, id| {
@@ -334,14 +334,14 @@ pub fn edit_number(owner: Window, name: &str, number: u64, bits: u32) -> Option<
     result
 }
 
-/// Qué se busca y dónde.
+/// What is searched for and where.
 #[derive(Clone)]
 pub struct Query {
     pub text: String,
     pub keys: bool,
     pub values: bool,
     pub data: bool,
-    /// En los programas y usuarios que crean y cambian las cosas.
+    /// In the programs and users that create and change things.
     pub authors: bool,
     pub whole: bool,
 }
@@ -405,7 +405,7 @@ pub fn find(owner: Window, old: &Query) -> Option<Query> {
     result
 }
 
-/// Repite `step` hasta que devuelva algo, dejando que se cancele.
+/// Repeats `step` until it returns something, allowing it to be canceled.
 pub fn wait<T>(
     owner: Window,
     text: &'static str,
@@ -422,7 +422,7 @@ pub fn wait<T>(
         ),
     ];
     let mut result = None;
-    // SAFETY: no lleva punteros, y se quita al cerrar.
+    // SAFETY: it carries no pointers, and is removed on closing.
     let start = |dialog: Window| unsafe {
         SetTimer(dialog.0, 1, 10, 0);
     };

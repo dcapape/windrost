@@ -1,4 +1,4 @@
-//! Carpetas, búsquedas y trozos de rutas.
+//! Folders, searches and pieces of paths.
 
 use crate::errno::{self, EINVAL, ENOENT, ERANGE};
 use crate::strings::{Unit, duplicate, put, slice};
@@ -20,7 +20,7 @@ fn is_separator(c: u16) -> bool {
     c == b'\\' as u16 || c == b'/' as u16
 }
 
-/// Unidad de una ruta, o la actual si no lo dice; la A es 1.
+/// Drive of a path, or the current one if it does not say; A is 1.
 pub fn drive_of(path: &[u16]) -> u32 {
     let letter = if path.get(1) == Some(&(b':' as u16)) {
         path[0]
@@ -31,18 +31,18 @@ pub fn drive_of(path: &[u16]) -> u32 {
 }
 
 fn current_folder() -> Vec<u16> {
-    // SAFETY: el búfer que da `read_text` tiene el tamaño que dice.
+    // SAFETY: the buffer given by `read_text` has the size it says.
     read_text(|size, buffer| unsafe { GetCurrentDirectoryW(size, buffer) })
 }
 
 fn full_path(path: &[u16]) -> Vec<u16> {
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     read_text(|size, buffer| unsafe {
         GetFullPathNameW(path.as_ptr(), size, buffer, ptr::null_mut())
     })
 }
 
-/// Deja un texto en el sitio que da el programa o, si no da ninguno, en memoria nueva.
+/// Leaves a text in the place the program gives or, if it gives none, in new memory.
 unsafe fn give<T: Unit>(text: &[T], target: *mut T, size: usize) -> *mut T {
     if target.is_null() {
         return duplicate(text);
@@ -63,11 +63,11 @@ pub extern "C" fn _getdrive() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn _chdrive(drive: i32) -> i32 {
     let letter = b'@' as u16 + drive.clamp(0, 26) as u16;
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     check(unsafe { SetCurrentDirectoryW([letter, b':' as u16, 0].as_ptr()) })
 }
 
-/// Trozos de una ruta: unidad, carpeta, nombre y extensión.
+/// Pieces of a path: drive, folder, name and extension.
 fn split<T: Unit>(path: &[T]) -> [&[T]; 4] {
     let is = |c: &T, wanted: u8| c.code() == wanted as u32;
     let drive = if path.get(1).is_some_and(|c| is(c, b':')) {
@@ -235,7 +235,7 @@ macro_rules! family {
             0
         }
 
-        /// Busca un archivo en la carpeta actual y en las de una variable de entorno.
+        /// Looks for a file in the current folder and in those of an environment variable.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $searchenv(
             name: *const $unit,
@@ -263,7 +263,7 @@ macro_rules! family {
             }
         }
 
-        /// Cambia las seis X del final por algo que no exista.
+        /// Changes the six X at the end to something that does not exist.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mktemp(pattern: *mut $unit) -> *mut $unit {
             let size = unsafe { slice(pattern) }.len();
@@ -273,7 +273,7 @@ macro_rules! family {
                 errno::set(EINVAL);
                 return ptr::null_mut();
             }
-            // SAFETY: no tiene requisitos.
+            // SAFETY: it has no requirements.
             let process = unsafe { GetCurrentProcessId() };
             let digits = alloc::format!("{:05}", process % 100_000);
             for (target, c) in pattern_text[start + 1..].iter_mut().zip(digits.bytes()) {
@@ -328,15 +328,15 @@ family!(u16, _wmkdir _wrmdir _wchdir _wgetcwd _wgetdcwd _wfullpath
     _wtmpnam);
 
 fn temporary_folder() -> Vec<u16> {
-    // SAFETY: el búfer que da `read_text` tiene el tamaño que dice.
+    // SAFETY: the buffer given by `read_text` has the size it says.
     read_text(|size, buffer| unsafe { GetTempPathW(size, buffer) })
 }
 
-/// Ruta de un archivo que aún no existe.
+/// Path of a file that does not exist yet.
 fn unused_name(folder: &[u16], prefix: &[u16]) -> Vec<u16> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     loop {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         let process = unsafe { GetCurrentProcessId() };
         let count = NEXT.fetch_add(1, Ordering::Relaxed);
         let mut name = folder.to_vec();
@@ -346,7 +346,7 @@ fn unused_name(folder: &[u16], prefix: &[u16]) -> Vec<u16> {
         name.extend_from_slice(prefix);
         name.extend(alloc::format!("{process:x}.{count:x}").encode_utf16());
         name.push(0);
-        // SAFETY: la ruta acaba en nulo.
+        // SAFETY: the path ends in a null.
         if unsafe { GetFileAttributesW(name.as_ptr()) } == u32::MAX {
             name.pop();
             return name;
@@ -359,7 +359,7 @@ pub extern "C" fn tmpfile() -> *mut crate::streams::File {
     let mut name = unused_name(&temporary_folder(), &[b't' as u16]);
     name.push(0);
     let mode = [b'w' as u16, b'+' as u16, b'b' as u16, b'D' as u16, 0];
-    // SAFETY: los dos textos acaban en nulo.
+    // SAFETY: both texts end in a null.
     unsafe { crate::streams::_wfopen(name.as_ptr(), mode.as_ptr()) }
 }
 
@@ -375,9 +375,9 @@ pub unsafe extern "C" fn tmpfile_s(file: *mut *mut crate::streams::File) -> i32 
     }
 }
 
-// --- Búsquedas ---
+// --- Searches ---
 
-/// Las cuatro formas de `_finddata_t`, según el texto y el tamaño.
+/// The four forms of `_finddata_t`, depending on the text and the size.
 #[repr(C)]
 pub struct Found<Size, Text, const N: usize> {
     attributes: u32,
@@ -417,7 +417,7 @@ unsafe fn store<Size, T: Text, const N: usize>(
 }
 
 fn empty_data() -> FindData {
-    // SAFETY: es una estructura de enteros.
+    // SAFETY: it is a structure of integers.
     unsafe { core::mem::zeroed() }
 }
 

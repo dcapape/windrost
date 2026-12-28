@@ -1,10 +1,9 @@
-//! Disco IDE principal. Los datos los mueve el controlador (ver `dma.rs`), que avisa al
-//! acabar, y entretanto trabajan otros hilos.
+//! Primary IDE disk. The data is moved by the controller (see `dma.rs`), which notifies on
+//! finishing, and meanwhile other threads work.
 //!
-//! Si el controlador no sabe, o falla, se usa el modo PIO: la CPU mueve los datos y espera
-//! al disco. Es sencillo y no necesita interrupciones. Cada espera cuesta mucho más que
-//! mover un sector, sobre todo en una máquina virtual, así que se mueven muchos por
-//! espera.
+//! If the controller cannot do it, or fails, PIO mode is used: the CPU moves the data and waits for
+//! the disk. It is simple and needs no interrupts. Each wait costs much more than moving a sector,
+//! especially in a virtual machine, so many are moved per wait.
 
 use super::dma::{Dma, Outcome};
 use crate::arch::port::{inb, outb};
@@ -37,7 +36,7 @@ const FAULT: u8 = 0x20;
 const DATA_READY: u8 = 0x08;
 const ERROR: u8 = 0x01;
 
-/// Bits del registro de control.
+/// Bits of the control register.
 const NO_INTERRUPTS: u8 = 1 << 1;
 const RESET: u8 = 1 << 2;
 
@@ -46,7 +45,7 @@ pub const TIMEOUT_TICKS: u64 = 5 * scheduler::TICKS_PER_SECOND;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
-/// Lo que ha trabajado el disco desde el arranque.
+/// How much the disk has worked since boot.
 #[derive(Default)]
 pub struct Usage {
     size: AtomicU64,
@@ -80,7 +79,7 @@ impl Usage {
             write_bytes: self.write_bytes.load(Relaxed),
             read_time,
             write_time,
-            // Solo atiende una petición cada vez.
+            // It only serves one request at a time.
             idle_time: (elapsed - read_time - write_time).max(0),
             elapsed,
         }
@@ -101,9 +100,9 @@ impl Usage {
 
 pub struct Disk {
     pub sectors: u32,
-    /// Sectores que mueve de una vez, sin que haya que esperarlo entre medias.
+    /// Sectors it moves at once, without having to wait for it in between.
     block: usize,
-    /// `None` si los datos los mueve la CPU.
+    /// `None` if the CPU moves the data.
     dma: Option<Dma>,
 }
 
@@ -114,22 +113,22 @@ fn wait(required: u8) -> Result {
     Ok(())
 }
 
-/// Si ese estado dice que la orden ha fallado.
+/// Whether that status says the command has failed.
 pub fn failed(status: u8) -> bool {
     status & (ERROR | FAULT) != 0
 }
 
-/// El estado del disco. Al leerlo se da por enterado de la interrupción.
+/// The disk's status. Reading it acknowledges the interrupt.
 pub fn acknowledge() -> u8 {
-    // SAFETY: leer el registro de estado no afecta a la transferencia.
+    // SAFETY: reading the status register does not affect the transfer.
     unsafe { inb(COMMAND) }
 }
 
-/// Como `wait`, pero devuelve el estado aunque la orden haya fallado.
+/// Like `wait`, but returns the status even if the command has failed.
 fn wait_idle(required: u8) -> Result<u8> {
-    // Tras una orden, el disco puede tardar 400 ns en actualizar su estado.
+    // After a command, the disk may take 400 ns to update its status.
     for _ in 0..4 {
-        // SAFETY: leer el registro de estado no afecta a la transferencia.
+        // SAFETY: reading the status register does not affect the transfer.
         unsafe { inb(CONTROL) };
     }
     poll(required)
@@ -137,7 +136,7 @@ fn wait_idle(required: u8) -> Result<u8> {
 
 fn poll(required: u8) -> Result<u8> {
     let start = scheduler::ticks();
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe {
         loop {
             let status = inb(COMMAND);
@@ -153,7 +152,7 @@ fn poll(required: u8) -> Result<u8> {
 }
 
 fn read_block(buffer: &mut [[u8; SECTOR]]) {
-    // SAFETY: el disco tiene listos esos sectores.
+    // SAFETY: the disk has those sectors ready.
     unsafe {
         asm!("rep insw", in("dx") DATA, inout("rdi") buffer.as_mut_ptr() => _,
             inout("rcx") buffer.len() * SECTOR / 2 => _, options(nostack, preserves_flags))
@@ -161,7 +160,7 @@ fn read_block(buffer: &mut [[u8; SECTOR]]) {
 }
 
 fn write_block(buffer: &[[u8; SECTOR]]) {
-    // SAFETY: el disco espera esos sectores.
+    // SAFETY: the disk expects those sectors.
     unsafe {
         asm!("rep outsw", in("dx") DATA, inout("rsi") buffer.as_ptr() => _,
             inout("rcx") buffer.len() * SECTOR / 2 => _, options(nostack, preserves_flags))
@@ -169,21 +168,21 @@ fn write_block(buffer: &[[u8; SECTOR]]) {
 }
 
 impl Disk {
-    /// Busca un disco duro en el canal principal.
+    /// Looks for a hard disk on the primary channel.
     pub fn detect() -> Option<Self> {
-        // SAFETY: son los puertos fijos del canal principal.
+        // SAFETY: they are the fixed ports of the primary channel.
         unsafe {
             outb(CONTROL, NO_INTERRUPTS);
             outb(DRIVE, 0xE0);
             if inb(COMMAND) == 0xFF {
-                return None; // no hay controlador
+                return None; // there is no controller
             }
             wait(0).ok()?;
             for port in SECTOR_COUNT..DRIVE {
                 outb(port, 0);
             }
             outb(COMMAND, IDENTIFY);
-            // Una unidad de CD rechaza la orden; una que no existe da cero.
+            // A CD drive rejects the command; one that does not exist gives zero.
             if inb(COMMAND) == 0 {
                 return None;
             }
@@ -203,15 +202,15 @@ impl Disk {
             dma: None,
         };
         disk.enlarge_block(data[94]);
-        // Qué modos de DMA tiene elegidos el firmware: los de varias palabras y los
-        // Ultra. Cada uno es un bit.
+        // Which DMA modes the firmware has selected: the multiword ones and the Ultra ones. Each
+        // one is a bit.
         if data[127] & 0b111 != 0 || data[177] != 0 {
             disk.start_dma();
         }
         Some(disk)
     }
 
-    /// Pasa a DMA, si al probarlo se lee lo mismo que con la CPU.
+    /// Switches to DMA, if a trial reads the same as with the CPU.
     fn start_dma(&mut self) {
         let (mut expected, mut found) = ([0; SECTOR], [0; SECTOR]);
         if self.read(0, &mut expected).is_err() {
@@ -221,7 +220,7 @@ impl Disk {
         if self.dma.is_none() {
             return;
         }
-        // SAFETY: el disco está libre y hay quien atienda sus interrupciones.
+        // SAFETY: the disk is idle and there is someone to handle its interrupts.
         unsafe { outb(CONTROL, 0) };
         if self.read(0, &mut found).is_err() || found != expected {
             self.stop_dma();
@@ -231,12 +230,12 @@ impl Disk {
         }
     }
 
-    /// Vuelve al modo PIO para siempre, y deja el disco como recién encendido.
+    /// Returns to PIO mode for good, and leaves the disk as if just powered on.
     pub fn stop_dma(&mut self) {
         let Some(dma) = self.dma.take() else { return };
         dma.abandon();
         println!("Disco: sin DMA");
-        // SAFETY: es la secuencia de reinicio, y nadie espera nada del disco.
+        // SAFETY: it is the reset sequence, and nobody expects anything from the disk.
         unsafe {
             outb(CONTROL, NO_INTERRUPTS | RESET);
             scheduler::sleep_ms(1);
@@ -247,15 +246,15 @@ impl Disk {
         self.enlarge_block(block as u8);
     }
 
-    /// Hace que el disco deje de avisar, como si se estropeara: la siguiente petición debe
-    /// darse cuenta y seguir sin DMA. Para las pruebas.
+    /// Makes the disk stop notifying, as if it broke: the next request must notice and go on
+    /// without DMA. For the tests.
     pub fn silence(&mut self) {
-        // SAFETY: el disco está libre.
+        // SAFETY: the disk is idle.
         unsafe { outb(CONTROL, NO_INTERRUPTS) };
     }
 
-    /// Mueve sectores entre el disco y el búfer del controlador. Devuelve si lo ha hecho:
-    /// si no, le toca a la CPU.
+    /// Moves sectors between the disk and the controller's buffer. Returns whether it has done so:
+    /// if not, it is up to the CPU.
     fn transfer(&mut self, command: u8, sector: u32, count: usize) -> Result<bool> {
         let Some(dma) = &self.dma else {
             return Ok(false);
@@ -265,20 +264,20 @@ impl Disk {
         self.start(command, sector, count)?;
         match dma.run(count * SECTOR, to_disk) {
             Outcome::Done => return Ok(true),
-            // Puede que a la segunda salga; si no, la CPU dirá qué error es.
+            // It may work the second time; if not, the CPU will say what error it is.
             Outcome::Refused => {}
             Outcome::Broken => self.stop_dma(),
         }
         Ok(false)
     }
 
-    /// Pide al disco que mueva varios sectores de una vez: lo que más tarda es
-    /// preguntarle si está listo. Si no sabe, se queda en uno.
+    /// Asks the disk to move several sectors at once: what takes longest is asking it whether it is
+    /// ready. If it cannot, it stays at one.
     fn enlarge_block(&mut self, sectors: u8) {
         if sectors < 2 || wait(0).is_err() {
             return;
         }
-        // SAFETY: el disco está libre y admite ese número de sectores.
+        // SAFETY: the disk is idle and supports that number of sectors.
         unsafe {
             outb(SECTOR_COUNT, sectors);
             outb(COMMAND, SET_MULTIPLE);
@@ -293,12 +292,12 @@ impl Disk {
         if end > self.sectors as u64 {
             return Err(Status::IO_DEVICE_ERROR);
         }
-        // El error de la orden anterior sigue apuntado hasta que se da otra.
+        // The previous command's error remains recorded until another is issued.
         poll(0)?;
-        // SAFETY: el disco está libre y el rango existe.
+        // SAFETY: the disk is idle and the range exists.
         unsafe {
             outb(DRIVE, 0xE0 | (sector >> 24) as u8 & 0xF);
-            outb(SECTOR_COUNT, count as u8); // 256 se escribe como cero
+            outb(SECTOR_COUNT, count as u8); // 256 is written as zero
             for (port, shift) in (LBA_LOW..).zip([0, 8, 16]) {
                 outb(port, (sector >> shift) as u8);
             }
@@ -322,7 +321,7 @@ impl Disk {
         Ok(())
     }
 
-    /// Lee sectores con la CPU.
+    /// Reads sectors with the CPU.
     fn receive(&self, sector: u32, chunk: &mut [[u8; SECTOR]]) -> Result {
         let command = if self.block > 1 { READ_MULTIPLE } else { READ };
         self.start(command, sector, chunk.len())?;
@@ -349,7 +348,7 @@ impl Disk {
         Ok(())
     }
 
-    /// Escribe sectores con la CPU.
+    /// Writes sectors with the CPU.
     fn send(&self, sector: u32, chunk: &[[u8; SECTOR]]) -> Result {
         let command = if self.block > 1 {
             WRITE_MULTIPLE
@@ -364,21 +363,21 @@ impl Disk {
         wait(0)
     }
 
-    /// Espera a que lo escrito esté en el disco y no solo en su caché.
+    /// Waits until what was written is on the disk and not just in its cache.
     pub fn flush(&mut self) -> Result {
         let start = time::uptime();
         wait(0)?;
         if let Some(dma) = &self.dma {
             dma.expect();
         }
-        // SAFETY: el disco está libre.
+        // SAFETY: the disk is idle.
         unsafe { outb(COMMAND, FLUSH) };
         if let Some(dma) = &self.dma {
-            // Es lo que más tarda. Si no avisa, se le pregunta abajo.
+            // It is what takes longest. If it does not notify, it is asked below.
             dma.wait();
         }
         wait(0)?;
-        // No escribe nada más, pero lo tiene ocupado.
+        // It writes nothing more, but keeps it busy.
         USAGE.write_time.fetch_add(time::uptime() - start, Relaxed);
         Ok(())
     }

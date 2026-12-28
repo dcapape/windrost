@@ -1,4 +1,4 @@
-//! `ChooseColor`, `ChooseFont`, `FindText` y `ReplaceText`.
+//! `ChooseColor`, `ChooseFont`, `FindText` and `ReplaceText`.
 
 use crate::*;
 use std::cell::{Cell, RefCell};
@@ -79,17 +79,17 @@ unsafe extern "system" {
     fn ReplaceTextW(asked: *mut Find) -> Handle;
 }
 
-/// Lo que se hace en un cuadro antes de aceptar.
+/// What is done in a dialog box before accepting.
 #[derive(Clone, Copy)]
 enum Act {
-    /// Escribe en un campo.
+    /// Types in a field.
     Write(i32, &'static str),
-    /// Elige un texto en una lista desplegable.
+    /// Chooses a text in a drop-down list.
     Choose(i32, &'static str),
     Press(i32),
-    /// Escribe lo que pone en un campo.
+    /// Writes out what a field says.
     Read(i32),
-    /// Si se puede usar.
+    /// Whether it can be used.
     Usable(i32),
 }
 use Act::*;
@@ -99,7 +99,7 @@ thread_local! {
 }
 
 unsafe fn perform(dialog: Handle, act: Act) {
-    // SAFETY: los textos viven hasta que vuelve cada llamada.
+    // SAFETY: the texts live until each call returns.
     unsafe {
         match act {
             Write(id, text) => {
@@ -152,13 +152,13 @@ unsafe extern "system" fn hook(window: Handle, message: u32, w: u64, _: u64) -> 
                 PostMessageW(window, COMMAND, OK, 0);
             }
             TIMER if w == POLL => {
-                // Si no se deja aceptar, pregunta; se contesta y se cancela.
+                // If it does not allow accepting, it asks; it is answered and canceled.
                 let asked = GetLastActivePopup(window);
                 if asked != window && asked != 0 {
                     println!("  pregunta");
                     hide(asked);
                     KillTimer(window, POLL);
-                    // Cuando solo hay un botón, su número es el de cancelar.
+                    // When there is only one button, its number is the cancel one.
                     let only = if GetDlgItem(asked, OK as i32) != 0 {
                         OK
                     } else {
@@ -196,7 +196,7 @@ fn color(name: &str, start: u32, flags: u32, acts: &[Act]) {
         hook: Some(hook),
         template: 0,
     };
-    // SAFETY: todo lo que lleva vive hasta que vuelve.
+    // SAFETY: everything it carries lives until it returns.
     let result = unsafe { ChooseColorW(&mut asked) };
     println!(
         "  = {result} {} {:#08x} {:#x}",
@@ -231,7 +231,7 @@ fn font(name: &str, start: LogFont, flags: u32, acts: &[Act]) {
         least: 8,
         most: 30,
     };
-    // SAFETY: todo lo que lleva vive hasta que vuelve.
+    // SAFETY: everything it carries lives until it returns.
     let result = unsafe { ChooseFontW(&mut asked) };
     println!(
         "  = {result} {} puntos {} color {:#x}",
@@ -269,10 +269,10 @@ thread_local! {
     static FIND_MESSAGE: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Deja salir los mensajes hasta que no quede ninguno.
+/// Lets messages out until there are none left.
 fn pump(owner: Handle) {
     let mut message = Message::default();
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe {
         while PeekMessageW(&mut message, 0, 0, 0, 1) != 0 {
             if message.message == FIND_MESSAGE.get() && message.window == owner {
@@ -284,7 +284,7 @@ fn pump(owner: Handle) {
     }
 }
 
-/// La ventana a la que avisa el cuadro de buscar.
+/// The window that the find dialog box notifies.
 unsafe extern "system" fn owner(
     window: Handle,
     message: u32,
@@ -297,7 +297,7 @@ unsafe extern "system" fn owner(
     unsafe extern "system" {
         fn DefSubclassProc(window: Handle, message: u32, w: u64, l: u64) -> u64;
     }
-    // SAFETY: es la estructura que se dio al abrirlo.
+    // SAFETY: it is the structure given when it was opened.
     unsafe {
         if message == FIND_MESSAGE.get() {
             let asked = &*(l as *const Find);
@@ -330,7 +330,7 @@ fn find(name: &str, replaces: bool, flags: u32, start: &str, acts: &[Act]) {
         *target = unit;
     }
     let class = wide("Static");
-    // SAFETY: todo lo que lleva vive hasta que se cierra el cuadro.
+    // SAFETY: everything it carries lives until the dialog box closes.
     unsafe {
         FIND_MESSAGE.set(RegisterWindowMessageW(wide("commdlg_FindReplace").as_ptr()));
         let window = CreateWindowExW(
@@ -520,11 +520,11 @@ pub fn interactive(which: &str) {
                 template: 0,
             };
             println!("cuadro de color");
-            // SAFETY: todo lo que lleva vive hasta que vuelve.
+            // SAFETY: everything it carries lives until it returns.
             let result = unsafe { ChooseColorW(&mut asked) };
             println!("{result} {:#08x}", asked.result);
         }
-        "letra" => {
+        "font" => {
             let mut chosen = named("Segoe UI", -16);
             let mut asked = Font {
                 size: size_of::<Font>() as u32,
@@ -545,7 +545,7 @@ pub fn interactive(which: &str) {
                 most: 0,
             };
             println!("cuadro de letra");
-            // SAFETY: todo lo que lleva vive hasta que vuelve.
+            // SAFETY: everything it carries lives until it returns.
             let result = unsafe { ChooseFontW(&mut asked) };
             println!(
                 "{result} «{}» {} {}",
@@ -554,12 +554,12 @@ pub fn interactive(which: &str) {
                 chosen.weight
             );
         }
-        _ => search(which == "reemplazar"),
+        _ => search(which == "replace"),
     }
 }
 
-/// Abre el cuadro de buscar o el de reemplazar, que no paran al programa, y cuenta lo
-/// que piden hasta que se cierra.
+/// Opens the find or the replace dialog box, which do not stop the program, and tells what they ask
+/// for until it is closed.
 fn search(replaces: bool) {
     #[link(name = "comctl32")]
     unsafe extern "system" {
@@ -569,7 +569,7 @@ fn search(replaces: bool) {
     const OVERLAPPED: u32 = 0x10CF_0000;
     let (mut what, mut with) = ([0u16; 20], [0u16; 20]);
     let (class, title) = (wide("Static"), wide("Texto"));
-    // SAFETY: todo lo que lleva vive hasta que se cierra el cuadro.
+    // SAFETY: everything it carries lives until the dialog box closes.
     unsafe {
         FIND_MESSAGE.set(RegisterWindowMessageW(wide("commdlg_FindReplace").as_ptr()));
         let (class, title) = (class.as_ptr(), title.as_ptr());

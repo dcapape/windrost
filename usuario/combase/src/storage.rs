@@ -1,5 +1,5 @@
-//! Documentos compuestos (`IStorage`): un archivo con carpetas y archivos dentro. Mientras
-//! está abierto, todo está en la memoria; al guardarlo se escribe entero.
+//! Compound documents (`IStorage`): a file with folders and files inside. While it is open,
+//! everything is in memory; on saving, it is written whole.
 
 use crate::block::Statistics;
 use crate::compound::{self, About, Entry, NAME_ROOM};
@@ -33,7 +33,7 @@ const BAD_NAME: i32 = failure(0xFC);
 const BAD_FLAG: i32 = failure(0xFF);
 const REVERTED: i32 = failure(0x102);
 
-/// Cómo se abre (`STGM_*`).
+/// How it is opened (`STGM_*`).
 mod mode {
     pub const ACCESS: u32 = 3;
     pub const READ: u32 = 0;
@@ -79,39 +79,39 @@ unsafe extern "system" {
 
 pub fn now() -> u64 {
     let mut time = 0;
-    // SAFETY: el puntero es válido.
+    // SAFETY: the pointer is valid.
     unsafe { GetSystemTimeAsFileTime(&mut time) };
     time
 }
 
-/// El último fallo de `kernel32`, como lo cuentan estas funciones.
+/// The last failure of `kernel32`, as these functions report it.
 fn last_failure() -> i32 {
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     match unsafe { GetLastError() } {
         code @ 1..=0xFF => failure(code),
         code => (0x8007_0000 | code) as i32,
     }
 }
 
-// --- Dónde se guarda ---
+// --- Where it is saved ---
 
 enum Place {
     File(u64),
-    /// Un `ILockBytes` del programa.
+    /// An `ILockBytes` of the program.
     Bytes(u64),
-    /// Sin nombre: se pierde al cerrarlo.
+    /// Without a name: it is lost on closing it.
     Nowhere,
 }
 
 struct Backing {
     place: Place,
-    /// Lo último que se escribió, para no repetirlo si no cambia nada.
+    /// The last thing that was written, so as not to repeat it if nothing changes.
     written: Lock<Vec<u8>>,
 }
 
 impl Drop for Backing {
     fn drop(&mut self) {
-        // SAFETY: son de aquí.
+        // SAFETY: they are from here.
         match self.place {
             Place::File(file) => _ = unsafe { CloseHandle(file) },
             Place::Bytes(bytes) => unsafe { release(bytes) },
@@ -124,11 +124,11 @@ impl Backing {
     fn read(&self) -> Done<Vec<u8>> {
         type ReadAt = unsafe extern "system" fn(u64, u64, *mut u8, u32, *mut u32) -> i32;
         type Stat = unsafe extern "system" fn(u64, *mut Statistics, u32) -> i32;
-        /// Lo más grande que cabe en un trozo de lectura, y en un documento.
+        /// The largest that fits in a read chunk, and in a document.
         const PIECE: usize = 1 << 24;
         const LARGEST: u64 = 1 << 31;
         const NO_NAME: u32 = 1;
-        // SAFETY: los punteros son válidos, y se dice cuánto cabe.
+        // SAFETY: the pointers are valid, and it is told how much fits.
         unsafe {
             let size = match self.place {
                 Place::File(file) => {
@@ -191,7 +191,7 @@ impl Backing {
             return Ok(());
         }
         let mut done = 0;
-        // SAFETY: los punteros son válidos, y se dice cuánto hay.
+        // SAFETY: the pointers are valid, and it is told how much there is.
         unsafe {
             match self.place {
                 Place::File(file) => {
@@ -230,9 +230,9 @@ impl Backing {
 
 struct Storage {
     entry: Arc<Entry>,
-    /// Con transacciones se trabaja en una copia, y esto es donde se pasa al confirmarla.
+    /// With transactions, the work is done on a copy, and this is where it goes on committing it.
     origin: Option<Arc<Entry>>,
-    /// Solo lo tiene la carpeta principal.
+    /// Only the main folder has it.
     backing: Option<Backing>,
     mode: u32,
 }
@@ -240,7 +240,7 @@ struct Storage {
 impl Drop for Storage {
     fn drop(&mut self) {
         self.target().is_open.store(false, Relaxed);
-        // Sin transacciones, lo cambiado se guarda aunque nadie lo confirme.
+        // Without transactions, what is changed is saved even if nobody commits it.
         if let (Some(backing), None) = (&self.backing, &self.origin)
             && self.can_write()
         {
@@ -254,7 +254,7 @@ impl Storage {
         self.mode & mode::ACCESS != mode::READ
     }
 
-    /// La carpeta del documento, y no la copia.
+    /// The document's folder, and not the copy.
     fn target(&self) -> &Entry {
         self.origin.as_ref().unwrap_or(&self.entry)
     }
@@ -331,7 +331,7 @@ unsafe fn at<'a>(this: u64) -> &'a Storage {
     unsafe { &This::at(this).data }
 }
 
-/// Da un objeto, o un cero y el fallo.
+/// Gives an object, or a zero and the failure.
 unsafe fn give(target: *mut u64, object: Done<u64>) -> i32 {
     if target.is_null() {
         if let Ok(object) = object {
@@ -343,12 +343,12 @@ unsafe fn give(target: *mut u64, object: Done<u64>) -> i32 {
     object.err().unwrap_or(S_OK)
 }
 
-/// El nombre de algo de dentro. No puede llevar los signos de las rutas.
+/// The name of something inside. It cannot contain the signs used in paths.
 unsafe fn read_name(name: *const u16) -> Done<Vec<u16>> {
     if name.is_null() {
         return Err(BAD_NAME);
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     let name = unsafe {
         let length = (0..NAME_ROOM).take_while(|&at| *name.add(at) != 0).count();
         core::slice::from_raw_parts(name, length)
@@ -360,7 +360,7 @@ unsafe fn read_name(name: *const u16) -> Done<Vec<u16>> {
     }
 }
 
-/// Lo de dentro solo se puede abrir para uno.
+/// What is inside can only be opened exclusively.
 fn check_mode(own: &Storage, mode: u32) -> Done {
     if mode & mode::SHARE != mode::EXCLUSIVE {
         return Err(BAD_FLAG);
@@ -417,7 +417,7 @@ unsafe fn open_child(this: u64, name: *const u16, mode: u32, is_storage: bool) -
     Ok(wrap(entry, mode))
 }
 
-/// Quita algo de una carpeta. A quien lo tuviera abierto ya no le sirve.
+/// Removes something from a folder. It is no longer of use to whoever had it open.
 fn remove(folder: &Entry, gone: &Arc<Entry>) {
     fn mark(entry: &Entry) {
         entry.is_gone.store(true, Relaxed);
@@ -430,7 +430,7 @@ fn remove(folder: &Entry, gone: &Arc<Entry>) {
 
 unsafe extern "system" fn storage_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe {
-        // Las propiedades del documento las da otro objeto.
+        // The document's properties are given by another object.
         if !target.is_null() && guid(id) == crate::propset::SET_STORAGE {
             *target = crate::propset::sets_of(this);
             return S_OK;
@@ -488,10 +488,10 @@ type Create = unsafe extern "system" fn(u64, *const u16, u32, u32, u32, *mut u64
 type Write = unsafe extern "system" fn(u64, *const u8, u32, *mut u32) -> i32;
 const CREATE_STREAM: usize = 3;
 const CREATE_STORAGE: usize = 5;
-/// Para lo que se hace en la otra carpeta al copiar.
+/// For what is done in the other folder when copying.
 const FOR_COPY: u32 = mode::CREATE | mode::WRITE | mode::EXCLUSIVE;
 
-/// Copia algo en otra carpeta, que puede ser de otro programa.
+/// Copies something into another folder, which may belong to another program.
 unsafe fn copy_entry(entry: &Entry, target: u64, name: &[u16]) -> Done {
     let name: Vec<u16> = name.iter().copied().chain([0]).collect();
     let slot = match entry.is_storage {
@@ -571,7 +571,7 @@ unsafe extern "system" fn copy_to(
                 _ => {}
             }
         }
-        // Una lista de nombres que acaba en nulo.
+        // A list of names that ends in a null.
         if !names.is_null() {
             let list = (0..).map(|at| *names.add(at));
             for name in list.take_while(|name| !name.is_null()) {
@@ -634,7 +634,7 @@ unsafe extern "system" fn commit(this: u64, _flags: u32) -> i32 {
     status(unsafe { at(this) }.commit())
 }
 
-/// Vuelve a lo último que se confirmó. Sin transacciones no hay a qué volver.
+/// Goes back to the last thing committed. Without transactions there is nothing to go back to.
 unsafe extern "system" fn revert(this: u64) -> i32 {
     let own = unsafe { at(this) };
     if let Some(origin) = &own.origin {
@@ -667,7 +667,7 @@ unsafe extern "system" fn rename_element(this: u64, old: *const u16, new: *const
         let (old, new) = unsafe { (read_name(old)?, read_name(new)?) };
         own.writable()?;
         let entry = own.entry.find(&old);
-        // Lo primero que mira Windows es si el nuevo está cogido.
+        // The first thing Windows looks at is whether the new one is taken.
         if let Some(other) = own.entry.find(&new)
             && !entry
                 .as_ref()
@@ -682,7 +682,7 @@ unsafe extern "system" fn rename_element(this: u64, old: *const u16, new: *const
     status(action())
 }
 
-/// La de lectura no se guarda. Sin nombre, son las de la propia carpeta.
+/// The read one is not stored. Without a name, they are those of the folder itself.
 unsafe extern "system" fn set_times(
     this: u64,
     name: *const u16,
@@ -703,7 +703,7 @@ unsafe extern "system" fn set_times(
         let mut about = entry.about.lock();
         for (kept, given) in about.times.iter_mut().zip([created, changed]) {
             if !given.is_null() {
-                // SAFETY: es un `FILETIME`.
+                // SAFETY: it is a `FILETIME`.
                 *kept = unsafe { given.read_unaligned() };
             }
         }
@@ -734,7 +734,7 @@ unsafe extern "system" fn set_state(this: u64, bits: u32, mask: u32) -> i32 {
     S_OK
 }
 
-/// Lo que se sabe de algo de dentro. El nombre lo suelta quien lo pide.
+/// What is known about something inside. The name is freed by whoever requests it.
 unsafe fn describe(entry: &Entry, target: *mut Statistics, mode: u32, with_name: bool) -> i32 {
     if target.is_null() {
         return BAD_POINTER;
@@ -747,7 +747,7 @@ unsafe fn describe(entry: &Entry, target: *mut Statistics, mode: u32, with_name:
         if name.is_null() {
             return E_OUTOFMEMORY;
         }
-        // SAFETY: se acaba de reservar justo eso.
+        // SAFETY: exactly that has just been allocated.
         unsafe { name.copy_from(units.as_ptr(), units.len()) };
     }
     let [created, changed] = match entry.is_storage {
@@ -783,7 +783,7 @@ unsafe extern "system" fn storage_stat(this: u64, target: *mut Statistics, flags
     unsafe { describe(&own.entry, target, own.mode, flags & NO_NAME == 0) }
 }
 
-// --- Lo que hay en una carpeta ---
+// --- What there is in a folder ---
 
 struct List {
     entries: Vec<Arc<Entry>>,
@@ -868,9 +868,9 @@ unsafe extern "system" fn list_copy(this: u64, target: *mut u64) -> i32 {
     unsafe { give(target, Ok(Object::create(&LIST_TABLE, twin))) }
 }
 
-// --- Los archivos de dentro ---
+// --- The inner files ---
 
-/// Mientras quede uno, nadie más puede abrirlo.
+/// While one remains, nobody else can open it.
 struct Opened(Arc<Entry>);
 
 impl Drop for Opened {
@@ -880,7 +880,7 @@ impl Drop for Opened {
 }
 
 struct Stream {
-    /// Lo comparten los duplicados.
+    /// The duplicates share it.
     opened: Arc<Opened>,
     at: Lock<u64>,
     mode: u32,
@@ -976,7 +976,7 @@ unsafe extern "system" fn stream_read(
     S_OK
 }
 
-/// Lo que cabe en un documento de trozos de 512 bytes.
+/// What fits in a document with sectors of 512 bytes.
 const LARGEST: u64 = 0x7FFF_0000;
 
 unsafe extern "system" fn stream_write(
@@ -1071,7 +1071,7 @@ unsafe extern "system" fn stream_copy(
     }
 }
 
-/// Se guarda con su carpeta.
+/// It is saved with its folder.
 unsafe extern "system" fn stream_commit(this: u64, _: u32) -> i32 {
     unsafe { flow(this) }.entry().err().unwrap_or(S_OK)
 }
@@ -1105,7 +1105,7 @@ unsafe extern "system" fn stream_twin(this: u64, target: *mut u64) -> i32 {
     unsafe { give(target, twin) }
 }
 
-// --- Hacerlos y abrirlos ---
+// --- Making and opening them ---
 
 const CREATE_NEW: u32 = 1;
 const CREATE_ALWAYS: u32 = 2;
@@ -1116,7 +1116,7 @@ unsafe fn open_file(name: *const u16, mode: u32, how: u32) -> Done<Place> {
     const WRITE: u32 = 0x4000_0000;
     const DELETE: u32 = 0x1_0000;
     const DELETE_ON_CLOSE: u32 = 0x0400_0000;
-    // Para cambiarlo hay que haberlo leído antes.
+    // To change it, it must have been read first.
     let mut access = match mode & mode::ACCESS {
         mode::READ => READ,
         1 | 2 => READ | WRITE,
@@ -1133,14 +1133,14 @@ unsafe fn open_file(name: *const u16, mode: u32, how: u32) -> Done<Place> {
         flags |= DELETE_ON_CLOSE;
         access |= DELETE;
     }
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     match unsafe { CreateFileW(name, access, sharing, 0, how, flags, 0) } {
         u64::MAX => Err(last_failure()),
         file => Ok(Place::File(file)),
     }
 }
 
-/// Un documento nuevo y vacío, que ya queda escrito.
+/// A new, empty document, which is already written.
 fn create(place: Place, mode: u32) -> Done<u64> {
     let time = now();
     let about = About {
@@ -1164,11 +1164,11 @@ fn open(place: Place, mode: u32) -> Done<u64> {
     };
     let data = backing.read()?;
     if !data.starts_with(&compound::SIGNATURE) {
-        // Es lo que contesta Windows cuando el archivo es de otra clase.
+        // It is what Windows answers when the file is of another kind.
         return Err(ALREADY_EXISTS);
     }
     let entry = compound::read(&data).ok_or(BAD_HEADER)?;
-    // Si nadie cambia nada, no se toca el archivo.
+    // If nobody changes anything, the file is not touched.
     *backing.written.lock() = compound::write(&entry);
     Ok(new_storage(Arc::new(entry), Some(backing), mode))
 }
@@ -1205,12 +1205,12 @@ pub unsafe extern "system" fn StgCreateDocfile(
     unsafe { give(target, create_named(name, mode)) }
 }
 
-/// Las formas que se pueden pedir: la de siempre, cualquiera, y la de los documentos.
+/// The forms that can be requested: the usual one, any, and that of documents.
 fn is_known(format: u32) -> bool {
     matches!(format, 0 | 4 | 5)
 }
 
-/// Como carpeta (`IStorage`) o como conjuntos de propiedades. Dice si es lo segundo.
+/// As a folder (`IStorage`) or as property sets. Says whether it is the latter.
 unsafe fn is_wanted(format: u32, id: *const Guid) -> Done<bool> {
     if !is_known(format) || id.is_null() {
         return Err(E_INVALIDARG);
@@ -1222,12 +1222,12 @@ unsafe fn is_wanted(format: u32, id: *const Guid) -> Done<bool> {
     }
 }
 
-/// Los conjuntos se quedan con el almacén.
+/// The sets take ownership of the storage.
 unsafe fn as_wanted(storage: u64, are_sets: bool) -> u64 {
     if !are_sets {
         return storage;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let sets = crate::propset::sets_of(storage);
         release(storage);
@@ -1317,7 +1317,7 @@ pub unsafe extern "system" fn StgOpenStorageOnILockBytes(
     }
 }
 
-/// Cambia las fechas de un documento sin abrirlo del todo.
+/// Changes the dates of a document without fully opening it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StgSetTimes(
     name: *const u16,

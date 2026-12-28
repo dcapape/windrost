@@ -1,4 +1,4 @@
-//! Lo que se usa de `kernel32.dll`.
+//! What is used from `kernel32.dll`.
 
 use crate::Result;
 use alloc::string::String;
@@ -87,7 +87,7 @@ struct Startup {
     unused: [u32; 14],
     flags: u32,
     more: [u64; 2],
-    /// Entrada, salida y errores.
+    /// Input, output and errors.
     handles: [u64; 3],
 }
 
@@ -104,7 +104,7 @@ struct Handle(u64);
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: el identificador es nuestro.
+        // SAFETY: the handle is ours.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -114,7 +114,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 fn error(action: &str, name: &str) -> crate::Error {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let code = unsafe { GetLastError() };
     alloc::format!("no se puede {action} {name} (error {code})").into()
 }
@@ -124,7 +124,7 @@ pub struct Output;
 impl Write for Output {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         let mut written = 0;
-        // SAFETY: el texto es válido durante la llamada.
+        // SAFETY: the text is valid during the call.
         let done = unsafe {
             let output = GetStdHandle(-11_i32 as u32);
             WriteFile(output, text.as_ptr(), text.len() as u32, &mut written, 0)
@@ -133,12 +133,12 @@ impl Write for Output {
     }
 }
 
-/// Escribe sin saltar de línea.
+/// Writes without a line break.
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {{
         use core::fmt::Write;
-        // De una vez: cada escritura es una llamada al sistema.
+        // All at once: each write is a system call.
         let _ = $crate::system::Output.write_str(&alloc::format!($($arg)*));
     }};
 }
@@ -150,17 +150,17 @@ macro_rules! say {
 
 pub fn use_utf8() {
     const UTF8: u32 = 65001;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { SetConsoleOutputCP(UTF8) };
 }
 
 pub fn exit(code: u32) -> ! {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { ExitProcess(code) }
 }
 
 pub fn command_line() -> String {
-    // SAFETY: el sistema devuelve un texto terminado en nulo.
+    // SAFETY: the system returns a null-terminated text.
     unsafe {
         let text = GetCommandLineW();
         let length = (0..).take_while(|&index| *text.add(index) != 0).count();
@@ -168,7 +168,7 @@ pub fn command_line() -> String {
     }
 }
 
-/// Separa la primera palabra, que puede ir entre comillas, del resto.
+/// Splits the first word, which may be quoted, from the rest.
 pub fn split_word(line: &str) -> (&str, &str) {
     let line = line.trim_start();
     let (word, rest) = match line.strip_prefix('"') {
@@ -178,15 +178,15 @@ pub fn split_word(line: &str) -> (&str, &str) {
     (word, rest.trim_start())
 }
 
-/// Ruta de este ejecutable.
+/// Path of this executable.
 pub fn own_path() -> String {
     let mut path = [0; 1024];
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let length = unsafe { GetModuleFileNameW(0, path.as_mut_ptr(), 1024) } as usize;
     String::from_utf16_lossy(&path[..length])
 }
 
-/// Un archivo que acompaña a este ejecutable, en su carpeta o en la del sistema.
+/// A file that comes with this executable, in its folder or in the system one.
 pub fn find_beside(name: &str) -> Option<String> {
     let own = own_path();
     let (folder, _) = own.rsplit_once('\\')?;
@@ -195,7 +195,7 @@ pub fn find_beside(name: &str) -> Option<String> {
     paths.into_iter().find(|path| exists(path))
 }
 
-/// Si el sistema trae ese programa o esa biblioteca, sin instalarlos.
+/// Whether the system ships that program or library, without installing them.
 pub fn is_built_in(program: &str) -> bool {
     let system = variable("SystemRoot").unwrap_or_default();
     ["System32", "Unix", "Taskman"]
@@ -205,18 +205,18 @@ pub fn is_built_in(program: &str) -> bool {
 
 pub fn variable(name: &str) -> Option<String> {
     let mut value = [0; 260];
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let length =
         unsafe { GetEnvironmentVariableW(wide(name).as_ptr(), value.as_mut_ptr(), 260) } as usize;
     let value = value.get(..length).filter(|value| !value.is_empty())?;
     Some(String::from_utf16_lossy(value))
 }
 
-/// Segundos desde 1970, en hora universal.
+/// Seconds since 1970, in universal time.
 pub fn unix_time() -> u64 {
     const BETWEEN_1601_AND_1970: u64 = 11_644_473_600;
     let mut time = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetSystemTimeAsFileTime(&mut time) };
     (time / 10_000_000).saturating_sub(BETWEEN_1601_AND_1970)
 }
@@ -227,7 +227,7 @@ pub fn read(path: &str) -> Result<Vec<u8>> {
     const OPEN_EXISTING: u32 = 3;
     let failed = || error("leer", path);
     let name = wide(path);
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let file = CreateFileW(name.as_ptr(), READ, SHARE_READ, 0, OPEN_EXISTING, 0, 0);
         if file == INVALID {
@@ -251,7 +251,7 @@ pub fn read(path: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// Un archivo que se está escribiendo.
+/// A file being written.
 pub struct NewFile {
     file: Handle,
     path: String,
@@ -262,7 +262,7 @@ impl NewFile {
         const WRITE: u32 = 0x4000_0000;
         const CREATE_ALWAYS: u32 = 2;
         let name = wide(path);
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         match unsafe { CreateFileW(name.as_ptr(), WRITE, 0, 0, CREATE_ALWAYS, 0, 0) } {
             INVALID => Err(error("crear", path)),
             file => Ok(Self {
@@ -275,7 +275,7 @@ impl NewFile {
     pub fn write(&mut self, data: &[u8]) -> Result {
         for chunk in data.chunks(1 << 20) {
             let (mut written, size) = (0, chunk.len() as u32);
-            // SAFETY: los punteros son válidos durante la llamada.
+            // SAFETY: the pointers are valid during the call.
             let done = unsafe { WriteFile(self.file.0, chunk.as_ptr(), size, &mut written, 0) };
             if done == 0 || written != size {
                 return Err(error("escribir", &self.path));
@@ -290,7 +290,7 @@ pub fn write(path: &str, data: &[u8]) -> Result {
 }
 
 pub fn rename(from: &str, to: &str) -> Result {
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     match unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), 0) } {
         0 => Err(error("cambiar de nombre", from)),
         _ => Ok(()),
@@ -304,7 +304,7 @@ pub fn delete_folder_if_exists(path: &str) -> Result {
     }
 }
 
-/// Crea una carpeta y las que falten por encima.
+/// Creates a folder and any missing ones above it.
 pub fn create_folder(path: &str) -> Result {
     if exists(path) {
         return Ok(());
@@ -314,7 +314,7 @@ pub fn create_folder(path: &str) -> Result {
     {
         create_folder(parent)?;
     }
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     match unsafe { CreateDirectoryW(wide(path).as_ptr(), 0) } {
         0 => Err(error("crear", path)),
         _ => Ok(()),
@@ -322,24 +322,24 @@ pub fn create_folder(path: &str) -> Result {
 }
 
 pub fn exists(path: &str) -> bool {
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { GetFileAttributesW(wide(path).as_ptr()) != u32::MAX }
 }
 
 pub fn delete_file(path: &str) -> Result {
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     match unsafe { DeleteFileW(wide(path).as_ptr()) } {
         0 => Err(error("borrar", path)),
         _ => Ok(()),
     }
 }
 
-/// Nombre y si es una carpeta de verdad (no un enlace a otra).
+/// Name, and whether it is a real folder (not a link to another).
 fn list(folder: &str) -> Vec<(String, bool)> {
     const FOLDER: u32 = 0x10;
     const LINK: u32 = 0x400;
     let mut names = Vec::new();
-    // SAFETY: es una estructura de enteros, y los punteros son válidos.
+    // SAFETY: it is a structure of integers, and the pointers are valid.
     unsafe {
         let mut found: Found = core::mem::zeroed();
         let pattern = wide(&alloc::format!("{folder}\\*"));
@@ -362,13 +362,13 @@ fn list(folder: &str) -> Vec<(String, bool)> {
     names
 }
 
-/// Nombres de los archivos de una carpeta.
+/// Names of the files in a folder.
 pub fn files(folder: &str) -> Vec<String> {
     let files = list(folder).into_iter().filter(|(_, is_folder)| !is_folder);
     files.map(|(name, _)| name).collect()
 }
 
-/// Borra una carpeta con todo lo que tenga.
+/// Deletes a folder with everything in it.
 pub fn delete_folder(path: &str) -> Result {
     for (name, is_folder) in list(path) {
         let inner = alloc::format!("{path}\\{name}");
@@ -377,17 +377,17 @@ pub fn delete_folder(path: &str) -> Result {
             false => delete_file(&inner)?,
         }
     }
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     match unsafe { RemoveDirectoryW(wide(path).as_ptr()) } {
         0 => Err(error("borrar", path)),
         _ => Ok(()),
     }
 }
 
-/// Bytes libres en el disco de esa carpeta, que debe existir.
+/// Free bytes on the disk of that folder, which must exist.
 pub fn free_space(folder: &str) -> Result<u64> {
     let (mut available, mut total, mut free) = (0, 0, 0);
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let done = unsafe {
         GetDiskFreeSpaceExW(wide(folder).as_ptr(), &mut available, &mut total, &mut free)
     };
@@ -397,9 +397,9 @@ pub fn free_space(folder: &str) -> Result<u64> {
     }
 }
 
-/// DLL del sistema. `None` si no existe.
+/// System DLL. `None` if it does not exist.
 pub fn library(name: &str) -> Option<u64> {
-    // SAFETY: son DLL del sistema, que se pueden cargar en cualquier momento.
+    // SAFETY: they are system DLLs, which can be loaded at any time.
     Some(unsafe { LoadLibraryW(wide(name).as_ptr()) }).filter(|&module| module != 0)
 }
 
@@ -417,20 +417,20 @@ pub fn has_symbol(module: u64, symbol: &Symbol) -> bool {
         }
         Symbol::Number(number) => ptr::without_provenance(*number as usize),
     };
-    // SAFETY: el módulo está cargado, y un puntero tan bajo se toma por un número.
+    // SAFETY: the module is loaded, and such a low pointer is taken as a number.
     unsafe { GetProcAddress(module, pointer) != 0 }
 }
 
-/// Ejecuta un programa en esta misma consola y devuelve su código de salida.
+/// Runs a program in this same console and returns its exit code.
 pub fn run(program: &str, arguments: &str) -> Result<u32> {
     const USE_HANDLES: u32 = 0x100;
     const SUSPENDED: u32 = 4;
     const VIRTUAL_TERMINAL: u32 = 4;
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let handles = [-10_i32, -11, -12].map(|which| unsafe { GetStdHandle(which as u32) });
-    // Como PowerShell: algunas apps, como `viu`, dan por hecho que la consola entiende los
-    // colores y contesta a las preguntas. Si la salida no es una consola, no pasa nada.
-    // SAFETY: el puntero es válido durante la llamada.
+    // Like PowerShell: some apps, such as `viu`, assume that the console understands colors and
+    // answers queries. If the output is not a console, nothing happens. SAFETY: the pointer is
+    // valid during the call.
     unsafe {
         let mut mode = 0;
         if GetConsoleMode(handles[1], &mut mode) != 0 {
@@ -446,7 +446,7 @@ pub fn run(program: &str, arguments: &str) -> Result<u32> {
     };
     let mut command = wide(alloc::format!("\"{program}\" {arguments}").trim_end());
     let mut started = Started::default();
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         let name = wide(program);
         let done = CreateProcessW(
@@ -465,8 +465,8 @@ pub fn run(program: &str, arguments: &str) -> Result<u32> {
             return Err(error("ejecutar", program));
         }
         let (process, thread) = (Handle(started.process), Handle(started.thread));
-        // Abierto desde el escritorio, en la consola solo están este programa y el nuevo. Se la
-        // deja a él: los que tienen ventanas, como Rustyard, la cierran si no hay nadie más.
+        // When opened from the desktop, only this program and the new one are in the console. It is
+        // left to the new one: those with windows, like Rustyard, close it if there is nobody else.
         let mut others = [0; 3];
         if GetConsoleProcessList(others.as_mut_ptr(), others.len() as u32) == 2 {
             FreeConsole();

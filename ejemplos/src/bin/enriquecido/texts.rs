@@ -1,8 +1,8 @@
-//! Texto, posiciones, líneas y búsquedas.
+//! Text, positions, lines and searches.
 
 use crate::*;
 
-/// Trozo de texto con `EM_GETTEXTRANGE`.
+/// Piece of text with `EM_GETTEXTRANGE`.
 pub fn range(rich: &Rich, first: i32, last: i32) -> String {
     #[repr(C, packed(4))]
     struct Asked(i32, i32, *mut u16);
@@ -58,7 +58,7 @@ fn find(rich: &Rich, flags: u64, first: i32, last: i32, text: &str) -> String {
 fn classes() {
     for name in ["RICHEDIT50W", "RichEdit20W", "RichEdit20A", "RICHEDIT"] {
         let mut class = [0; 9];
-        // SAFETY: los punteros son válidos durante la llamada.
+        // SAFETY: the pointers are valid during the call.
         let found = unsafe { GetClassInfoW(0, wide(name).as_ptr(), &mut class) };
         println!("  clase {name}: {} {:#x}", found != 0, class[0] as u32);
     }
@@ -278,7 +278,7 @@ fn replacing() {
         bytes.as_ptr() as u64,
     );
     rich.show("queda");
-    // SAFETY: el texto acaba en cero.
+    // SAFETY: the text ends in zero.
     unsafe { SendMessageA(rich.0, SET_TEXT, 0, c"abc".as_ptr() as u64) };
     rich.show("con la forma antigua");
 }
@@ -325,7 +325,7 @@ fn options() {
         let answer = rich.send(em::SET_OPTIONS, how, value);
         println!(
             "  opciones {how} {value:#x}: {answer:#x}, estilo {:#x}",
-            // La barra se pone y se quita sola.
+            // The bar appears and disappears by itself.
             rich.style() & !VERTICAL
         );
     }

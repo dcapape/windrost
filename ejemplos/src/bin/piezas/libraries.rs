@@ -1,4 +1,4 @@
-//! Apuntar una biblioteca de tipos en el registro y encontrarla por su número.
+//! Registering a type library in the registry and finding it by its number.
 
 use crate::{check, wide};
 use std::mem::transmute_copy;
@@ -39,7 +39,7 @@ const NO_REGISTER: u32 = 2;
 const LIBRARY: Guid = *b"mi-os biblioteca";
 const INTERFACE: Guid = *b"mi-os interfaces";
 
-/// Una función de un objeto de COM, por su lugar en la tabla.
+/// A function of a COM object, by its place in the table.
 unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     unsafe { transmute_copy(&*(*(object as *const *const u64)).add(index)) }
 }
@@ -58,7 +58,7 @@ pub fn run() {
     const DISPATCH: u32 = 4;
     let path = std::env::temp_dir().join("piezas.tlb");
     let path = wide(&path.to_string_lossy());
-    // SAFETY: se llama a cada función con lo que pide.
+    // SAFETY: each function is called with what it requires.
     unsafe {
         let mut making = 0;
         CreateTypeLib2(WINDOWS_64, path.as_ptr(), &mut making);

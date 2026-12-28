@@ -69,7 +69,7 @@ pub fn run(folder: &str, command: &str, steps: &[&str]) -> Result {
     add(&mut build.files, folder, r"C:\Apps\try")?;
     build.files.extend(graphics(DIRECT3D)?);
     let command = format!(r"C:\Apps\try\{command}");
-    let line = format!("ejecutar={command}");
+    let line = format!("run={command}");
     let scenario = Scenario {
         name: "try",
         firmware: Firmware::Bios,

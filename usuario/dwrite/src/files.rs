@@ -1,5 +1,5 @@
-//! Archivos de letras: los del disco, los que el programa tiene en memoria y los que sabe
-//! leer él (`IDWriteFontFileLoader`).
+//! Font files: those on disk, those the program has in memory and those it knows how to read itself
+//! (`IDWriteFontFileLoader`).
 
 use crate::fonts::Font;
 use crate::object::{Object, Table, method, query, release};
@@ -16,26 +16,26 @@ pub const LOADER: u128 = 0x727CAD4E_D6AF_4C9E_8A08_D695B11CAA49;
 const LOCAL_LOADER: u128 = 0xB2D9F3EC_C9FE_4A11_A2EC_D86208F7C0A2;
 const MEMORY_LOADER: u128 = 0xDC102F47_A12D_4B1C_822D_9E117E33043F;
 
-/// `DWRITE_E_FILENOTFOUND`, `DWRITE_E_FILEACCESS` y `DWRITE_E_ALREADYREGISTERED`.
+/// `DWRITE_E_FILENOTFOUND`, `DWRITE_E_FILEACCESS` and `DWRITE_E_ALREADYREGISTERED`.
 const NOT_FOUND: i32 = 0x8898_5003_u32 as i32;
 const NO_ACCESS: i32 = 0x8898_5004_u32 as i32;
 const REGISTERED: i32 = 0x8898_5006_u32 as i32;
 
-/// Un archivo de letras en memoria. No se sueltan nunca: los del sistema son cuatro, y un
-/// programa añade los suyos una vez.
+/// A font file in memory. They are never freed: the system ones are just a few, and a program adds
+/// its own once.
 pub struct File {
     pub data: &'static [u8],
-    /// Quién lo lee, y lo que lo distingue de los demás que lee.
+    /// Who reads it, and what distinguishes it from the others it reads.
     loader: Reference,
     key: Vec<u8>,
     time: u64,
-    /// Todavía no se ha bajado, y `data` es una letra vacía que hace sus veces.
+    /// It has not been downloaded yet, and `data` is an empty font that stands in for it.
     is_distant: bool,
-    /// Las letras que ya se han hecho con él.
+    /// The fonts that have already been made with it.
     pub fonts: Lock<Vec<&'static Font>>,
 }
 
-/// Los que ya se han leído.
+/// The ones that have already been read.
 static READ: Lock<Vec<&'static File>> = Lock::new(Vec::new());
 
 impl File {
@@ -52,7 +52,7 @@ impl File {
         file
     }
 
-    /// El sitio de uno que está en Internet, con una letra vacía mientras no llegue.
+    /// The place of one that is on the Internet, with an empty font until it arrives.
     pub unsafe fn distant(object: u64) -> &'static Self {
         static DISTANT: Lock<Vec<&'static File>> = Lock::new(Vec::new());
         let own = unsafe { &FontFile::at(object).data };
@@ -74,22 +74,22 @@ impl File {
         file
     }
 
-    /// Qué letra del archivo es de verdad la que se pide.
+    /// Which font of the file the requested one really is.
     pub fn place_of(&self, index: u32) -> u32 {
         if self.is_distant { 0 } else { index }
     }
 
-    /// El que ya está aquí, si lo está.
+    /// The one that is already here, if it is.
     pub fn arrived(&'static self) -> Option<&'static Self> {
         if !self.is_distant {
             return Some(self);
         }
         let own = Reference(file(self));
-        // SAFETY: se acaba de crear.
+        // SAFETY: it has just been created.
         unsafe { file_of(*own) }.ok()
     }
 
-    /// Lo apunta para bajarlo.
+    /// Notes it down for downloading.
     pub fn want(&self) {
         crate::queue::want(&self.loader, &self.key);
     }
@@ -101,7 +101,7 @@ impl File {
             .find(|file| *file.loader == loader && file.key == key)
     }
 
-    /// El de esa ruta.
+    /// The one at that path.
     pub fn open(path: &str) -> Result<&'static Self, i32> {
         let key = local_key(path)?;
         let loader = Reference(local());
@@ -118,13 +118,13 @@ impl File {
         self.time
     }
 
-    /// Si los dos salen del mismo sitio.
+    /// Whether both come from the same place.
     pub fn is_same(&self, other: &Self) -> bool {
         *self.loader == *other.loader && self.key == other.key
     }
 }
 
-/// Una letra con lo justo para serlo: un dibujo, y vacío.
+/// A font with just enough to be one: a single glyph, and empty.
 fn blank() -> Vec<u8> {
     const TABLES: [(&[u8; 4], usize); 3] = [(b"head", 54), (b"hhea", 36), (b"maxp", 6)];
     const HEADER: usize = 12 + 16 * TABLES.len();
@@ -149,13 +149,13 @@ fn blank() -> Vec<u8> {
     put(head + 18, UNITS);
     put(hhea, 1);
     put(hhea + 4, UNITS);
-    // La versión 0.5, que solo dice cuántos dibujos hay.
+    // Version 0.5, which only says how many glyphs there are.
     put(maxp + 2, 0x5000);
     put(maxp + 4, 1);
     data
 }
 
-// --- La referencia a un archivo ---
+// --- The reference to a file ---
 
 struct FileData {
     loader: Reference,
@@ -181,7 +181,7 @@ pub fn file(file: &'static File) -> u64 {
     reference(file.loader.clone(), file.key.clone())
 }
 
-/// El archivo de una referencia. Se lee la primera vez que hace falta.
+/// The file of a reference. It is read the first time it is needed.
 pub unsafe fn file_of(object: u64) -> Result<&'static File, i32> {
     type Open = unsafe extern "system" fn(u64, *const u8, u32, *mut u64) -> i32;
     type Size = unsafe extern "system" fn(u64, *mut u64) -> i32;
@@ -267,7 +267,7 @@ unsafe extern "system" fn analyze(
 
 const UNKNOWN_FACE: u32 = 6;
 
-/// `DWRITE_FONT_FILE_TYPE` y `DWRITE_FONT_FACE_TYPE`.
+/// `DWRITE_FONT_FILE_TYPE` and `DWRITE_FONT_FACE_TYPE`.
 pub fn kinds(data: &[u8]) -> (u32, u32) {
     const CFF: (u32, u32) = (1, 0);
     const TRUE_TYPE: (u32, u32) = (2, 1);
@@ -285,7 +285,7 @@ pub fn kinds(data: &[u8]) -> (u32, u32) {
     }
 }
 
-// --- El contenido, tal como lo pide quien lee ---
+// --- The contents, as requested by the reader ---
 
 type Stream = Object<&'static File>;
 
@@ -332,7 +332,7 @@ unsafe extern "system" fn stream_time(this: u64, target: *mut u64) -> i32 {
     S_OK
 }
 
-// --- Archivos que el programa tiene en memoria ---
+// --- Files the program has in memory ---
 
 type MemoryLoader = Object<AtomicU32>;
 
@@ -369,7 +369,7 @@ unsafe extern "system" fn known_stream(
     S_OK
 }
 
-/// Se queda una copia, así que da igual de quién sean los datos.
+/// A copy is kept, so it does not matter whose the data is.
 unsafe extern "system" fn load(
     this: u64,
     _factory: u64,
@@ -395,7 +395,7 @@ unsafe extern "system" fn loaded(this: u64) -> u32 {
     unsafe { MemoryLoader::at(this) }.data.load(Relaxed)
 }
 
-// --- Los del disco: su clave es la fecha y la ruta ---
+// --- Those on disk: their key is the date and the path ---
 
 type LocalLoader = Object<()>;
 
@@ -409,14 +409,14 @@ static LOCAL_TABLE: Table<7> = Table([
     path_time as *const (),
 ]);
 
-/// Siempre el mismo.
+/// Always the same one.
 fn local() -> u64 {
     static ONLY: Lock<u64> = Lock::new(0);
     let mut only = ONLY.lock();
     if *only == 0 {
         *only = LocalLoader::create(&LOCAL_TABLE, ());
     }
-    // SAFETY: la primera referencia no se suelta nunca.
+    // SAFETY: the first reference is never released.
     unsafe { crate::object::add_reference(*only) };
     *only
 }
@@ -432,7 +432,7 @@ fn local_key(path: &str) -> Result<Vec<u8>, i32> {
         .collect())
 }
 
-/// La fecha y la ruta de una clave.
+/// The date and the path of a key.
 fn told(key: &[u8]) -> Option<(u64, alloc::string::String)> {
     let (time, path) = key.split_first_chunk::<8>()?;
     let (units, _) = path.as_chunks::<2>();
@@ -521,7 +521,7 @@ impl Handle {
         const OPEN_EXISTING: u32 = 3;
         const ACCESS_DENIED: u32 = 5;
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
-        // SAFETY: la ruta acaba en cero.
+        // SAFETY: the path ends in a zero.
         unsafe {
             let file = CreateFileW(
                 path.as_ptr(),
@@ -542,7 +542,7 @@ impl Handle {
 
     fn time(&self) -> u64 {
         let mut time = 0;
-        // SAFETY: el archivo está abierto.
+        // SAFETY: the file is open.
         unsafe { GetFileTime(self.0, ptr::null_mut(), ptr::null_mut(), &mut time) };
         time
     }
@@ -550,7 +550,7 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: se abrió en `open`, y nadie más lo cierra.
+        // SAFETY: it was opened in `open`, and nobody else closes it.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -558,7 +558,7 @@ impl Drop for Handle {
 fn read(path: &str) -> Result<(Vec<u8>, u64), i32> {
     let handle = Handle::open(path)?;
     let (mut size, mut done) = (0, 0);
-    // SAFETY: `data` tiene el tamaño que se pide leer.
+    // SAFETY: `data` has the size that is requested to be read.
     unsafe {
         GetFileSizeEx(handle.0, &mut size);
         let mut data = alloc::vec![0; size as usize];
@@ -570,12 +570,12 @@ fn read(path: &str) -> Result<(Vec<u8>, u64), i32> {
     }
 }
 
-// --- Quienes leen para el programa ---
+// --- The ones that read for the program ---
 
-/// Los que ha apuntado el programa: de archivos o de colecciones.
+/// The ones the program has registered: for files or for collections.
 pub struct Registry(Lock<Vec<Reference>>);
 
-// SAFETY: solo se toca con el cerrojo cogido.
+// SAFETY: it is only touched with the lock held.
 unsafe impl Sync for Registry {}
 
 pub static FILES: Registry = Registry(Lock::new(Vec::new()));
@@ -619,7 +619,7 @@ pub unsafe fn custom_file(key: &[u8], loader: u64) -> Result<u64, i32> {
     Ok(reference(unsafe { Reference::new(loader) }, key.to_vec()))
 }
 
-/// Las letras de los archivos que va diciendo un `IDWriteFontCollectionLoader`.
+/// The fonts of the files that an `IDWriteFontCollectionLoader` keeps stating.
 pub unsafe fn custom_fonts(
     factory: u64,
     loader: u64,
@@ -654,7 +654,7 @@ pub unsafe fn custom_fonts(
             if status < 0 {
                 return Err(status);
             }
-            // Un archivo que no vale se salta.
+            // A file that is not valid is skipped.
             if let Ok(file) = file_of(file) {
                 fonts.extend(Font::all(file));
             }
@@ -663,7 +663,7 @@ pub unsafe fn custom_fonts(
     }
 }
 
-// --- Archivos comprimidos para las páginas ---
+// --- Compressed files for web pages ---
 
 /// `DWRITE_CONTAINER_TYPE`.
 const WOFF: u32 = 1;
@@ -677,7 +677,7 @@ pub fn container(data: &[u8]) -> u32 {
     }
 }
 
-/// Da el archivo normal que lleva dentro uno WOFF.
+/// Gives the normal file that a WOFF one carries inside.
 pub unsafe fn unpack(kind: u32, data: &[u8], target: *mut u64) -> i32 {
     unsafe { *target = 0 };
     let plain = match (kind, container(data)) {

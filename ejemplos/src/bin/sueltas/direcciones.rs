@@ -1,4 +1,4 @@
-//! `InternetCrackUrlW`, de `wininet.dll`.
+//! `InternetCrackUrlW`, from `wininet.dll`.
 
 use crate::{error, narrow, wide};
 use std::ptr;
@@ -120,7 +120,7 @@ pub fn run() {
         let what = format!("copia de {url} con {flags:#x}");
         match done {
             0 => println!("{what}: error {}", error()),
-            // Al deshacer los `%XX`, Windows no siempre corrige las longitudes.
+            // When decoding the `%XX`, Windows does not always correct the lengths.
             _ => println!("{what}: {:?}", texts.map(|text| narrow(&text))),
         }
     };

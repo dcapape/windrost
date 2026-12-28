@@ -1,4 +1,4 @@
-//! Lector de archivos `.tar.gz`: un tar entero comprimido como un solo archivo.
+//! Reader of `.tar.gz` files: a whole tar compressed as a single file.
 
 use crate::Result;
 use crate::zip::{crc32, inflate, safe_path};
@@ -7,11 +7,11 @@ use tar_no_std::{BLOCKSIZE, StreamEvent, TarStreamParser};
 
 const SIGNATURE: &[u8] = &[0x1F, 0x8B, 8];
 
-/// Lo que se va encontrando al leer.
+/// What is found while reading.
 pub enum Part<'a> {
-    /// Empieza un archivo: su ruta relativa, ya comprobada, con `\`, y lo que ocupa.
+    /// A file starts: its relative path, already checked, with `\`, and its size.
     File(String, usize),
-    /// El trozo siguiente de ese archivo.
+    /// The next chunk of that file.
     Content(&'a [u8]),
 }
 
@@ -19,7 +19,7 @@ fn damaged() -> crate::Error {
     "el .tar.gz está dañado".into()
 }
 
-/// Lo que hay detrás de la cabecera: lo comprimido y, al final, su suma y su tamaño.
+/// What follows the header: the compressed data and, at the end, its checksum and size.
 fn body(data: &[u8]) -> Option<&[u8]> {
     const HAS_CHECKSUM: u8 = 2;
     const HAS_EXTRA: u8 = 4;
@@ -43,7 +43,7 @@ fn body(data: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// Lo recorre entero y va entregando sus archivos, sin tenerlos nunca todos en la memoria.
+/// Goes through all of it and hands over its files, without ever having them all in memory.
 pub fn read(data: &[u8], mut visit: impl FnMut(Part) -> Result) -> Result {
     let packed = body(data).ok_or_else(damaged)?;
     let mut parser = TarStreamParser::new();

@@ -1,8 +1,8 @@
-//! `ITypeInfo2`: un tipo de una biblioteca.
+//! `ITypeInfo2`: a type of a library.
 //!
-//! Las interfaces dobles tienen dos caras. La que se da siempre es la de los nombres, en la
-//! que están también las funciones de sus bases y cada una devuelve lo que de verdad da; en
-//! la otra están solo las suyas, tal como hay que llamarlas.
+//! Dual interfaces have two faces. The one that is always given is that of the names, which also
+//! has the functions of its bases and where each one returns what it really gives; the other has
+//! only its own, just as they have to be called.
 
 use super::describe::{self, KindPart, TypePart, release_block};
 use super::file::INVALID;
@@ -25,11 +25,11 @@ use core::ffi::c_char;
 const TYPE_INFORMATION: u128 = interface(0x2_0401);
 const TYPE_INFORMATION_2: u128 = interface(0x2_0412);
 
-/// `HREFTYPE` de la otra cara de una interfaz doble. Para pedirlo, la base número -1.
+/// `HREFTYPE` of the other face of a dual interface. To ask for it, base number -1.
 const OTHER_FACE: u32 = -2_i32 as u32;
 const ASK_OTHER_FACE: u32 = -1_i32 as u32;
 
-/// Más bases seguidas que estas es que dan vueltas.
+/// More consecutive bases than these means they go in circles.
 const MOST_BASES: usize = 64;
 
 crate::lazy::lazy! { c"ole32.dll":
@@ -46,18 +46,18 @@ unsafe extern "system" {
 
 pub struct Information {
     pub place: Place,
-    /// Si es la cara de interfaz de una doble.
+    /// Whether it is the interface face of a dual one.
     is_interface: bool,
 }
 
 impl Drop for Information {
     fn drop(&mut self) {
-        // SAFETY: es la referencia que se tomó al crearla.
+        // SAFETY: it is the reference taken when creating it.
         unsafe { release(self.place.owner) };
     }
 }
 
-/// Una función encontrada: de qué tipo, cuál de las suyas y si es de una base.
+/// A function that was found: of which type, which of its own and whether it is from a base.
 pub struct Found {
     pub place: Place,
     pub index: usize,
@@ -71,7 +71,7 @@ impl Found {
     }
 }
 
-/// Las interfaces de las que parte una y ella misma, de la primera a la última.
+/// The interfaces one derives from and itself, from the first to the last.
 pub unsafe fn chain(place: Place) -> Result<Vec<(Place, Arc<Type>)>> {
     let mut found = Vec::new();
     let mut place = place;
@@ -93,8 +93,8 @@ pub unsafe fn chain(place: Place) -> Result<Vec<(Place, Arc<Type>)>> {
     Ok(found)
 }
 
-/// Una función como la ve quien la usa por su nombre: devuelve lo que daría en su último
-/// argumento, y no recibe el idioma.
+/// A function as seen by whoever uses it by name: it returns what it would give in its last
+/// argument, and does not receive the language.
 fn by_name(one: &Function) -> Function {
     let mut seen = one.clone();
     seen.kind = how::FUNCTION_DISPATCH;
@@ -125,17 +125,17 @@ impl Information {
     }
 
     pub unsafe fn at<'a>(this: u64) -> &'a Self {
-        // SAFETY: lo garantiza quien llama: es uno de estos objetos.
+        // SAFETY: the caller guarantees it: it is one of these objects.
         unsafe { &Object::<Self>::at(this).data }
     }
 
-    /// Si es uno de estos objetos, y no el `ITypeInfo` de otro.
+    /// Whether it is one of these objects, and not someone else's `ITypeInfo`.
     pub unsafe fn is_own(object: u64) -> bool {
-        // SAFETY: todo objeto empieza por la dirección de su tabla.
+        // SAFETY: every object starts with the address of its table.
         unsafe { *(object as *const *const ()) == (&raw const TABLE).cast() }
     }
 
-    /// Si se ve como lista de nombres sin estar guardada así.
+    /// Whether it is seen as a list of names without being saved that way.
     fn is_by_name(&self, one: &Type) -> bool {
         one.is_dual() && !self.is_interface
     }
@@ -144,7 +144,7 @@ impl Information {
         unsafe { translate(self.place.owner, owner, number) }
     }
 
-    /// Una función por su número en la lista de esta cara.
+    /// A function by its number in the list of this face.
     pub unsafe fn function(&self, index: usize) -> Result<Found> {
         let one = unsafe { self.place.get() }?;
         let types = match self.is_by_name(&one) {
@@ -167,7 +167,7 @@ impl Information {
         Err(NOT_FOUND)
     }
 
-    /// Una función por su número de miembro. Las propias van antes que las de las bases.
+    /// A function by its member number. Its own go before those of the bases.
     pub unsafe fn member(&self, fits: impl Fn(&Function) -> bool) -> Result<Found> {
         let types = unsafe { chain(self.place) }?;
         let last = types.len() - 1;
@@ -184,7 +184,7 @@ impl Information {
         Err(NOT_FOUND)
     }
 
-    /// Como la ve quien pregunta por esta cara.
+    /// As seen by whoever asks through this face.
     fn seen(&self, found: &Found) -> Result<Function> {
         let one = unsafe { self.place.get() }?;
         Ok(match self.is_by_name(&one) {
@@ -193,11 +193,11 @@ impl Information {
         })
     }
 
-    /// `FUNCDESC` de una función.
+    /// `FUNCDESC` of a function.
     pub unsafe fn describe(&self, found: &Found) -> Result<u64> {
         let seen = self.seen(found)?;
-        // Las de las bases quedan como estén en su biblioteca, aunque sea de 32 bits: así lo
-        // hace también Windows.
+        // Those of the bases stay as they are in their library, even if it is a 32-bit one: that is
+        // also what Windows does.
         let is_in_table = found.one.which == which::INTERFACE || found.one.is_dual();
         let place = match found.is_inherited {
             true => seen.place,
@@ -208,7 +208,7 @@ impl Information {
         Ok(describe::function(&seen, place, &name))
     }
 
-    /// `VARDESC` de una variable.
+    /// `VARDESC` of a variable.
     pub unsafe fn describe_variable(&self, one: &Type, index: usize) -> Result<u64> {
         let variable = one.variables.get(index).ok_or(NOT_FOUND)?;
         let offset = match variable.place {
@@ -223,10 +223,10 @@ impl Information {
     }
 }
 
-// --- Bibliotecas de 32 bits ---
+// --- 32-bit libraries ---
 //
-// Los lugares y los tamaños que dicen no son los de un programa de 64, donde las direcciones
-// ocupan el doble.
+// The places and sizes they give are not those of a 64-bit program, where addresses take twice as
+// much.
 
 pub struct Layout {
     pub size: u32,
@@ -234,14 +234,14 @@ pub struct Layout {
     pub offsets: Vec<u32>,
 }
 
-/// Lo que ocupa una dirección en un programa de 64 bits.
+/// What an address takes in a 64-bit program.
 const ADDRESS: u32 = 8;
 
 unsafe fn is_64(owner: u64) -> bool {
     unsafe { model(owner) }.system == SYSTEM_64
 }
 
-/// Dónde está de verdad una función en la tabla.
+/// Where a function really is in the table.
 pub unsafe fn place_in_table(owner: u64, place: u16) -> u16 {
     match unsafe { is_64(owner) } {
         true => place,
@@ -249,7 +249,7 @@ pub unsafe fn place_in_table(owner: u64, place: u16) -> u16 {
     }
 }
 
-/// Lo que ocupa un tipo y a cuánto se ajusta, si una dirección ocupa eso.
+/// What a type takes and what it is aligned to, if an address takes that much.
 pub unsafe fn measure(owner: u64, kind: &Kind, depth: usize, address: u32) -> Result<(u32, u32)> {
     if depth > MOST_BASES {
         return Err(INVALID);
@@ -298,13 +298,13 @@ unsafe fn layout(place: Place, one: &Type) -> Result<Option<Layout>> {
     unsafe { layout_at(place, one, 0) }
 }
 
-/// Cómo queda una estructura de una biblioteca de 32 bits. En una de 64 ya está bien.
+/// What a structure from a 32-bit library looks like. In a 64-bit one it is already right.
 unsafe fn layout_at(place: Place, one: &Type, depth: usize) -> Result<Option<Layout>> {
     let is_union = one.which == which::UNION;
     if unsafe { is_64(place.owner) } || !is_union && one.which != which::RECORD {
         return Ok(None);
     }
-    // Si se pidió más junto de lo normal, sigue así.
+    // If tighter packing than normal was requested, it stays that way.
     const NORMAL: u16 = 4;
     let most = if one.align < NORMAL {
         one.align.max(1) as u32
@@ -314,8 +314,8 @@ unsafe fn layout_at(place: Place, one: &Type, depth: usize) -> Result<Option<Lay
     unsafe { arrange(place, one, most, ADDRESS, depth) }.map(Some)
 }
 
-/// Pone los campos de una estructura uno detrás de otro, o todos en el mismo sitio si es una
-/// unión. Ninguno se ajusta a más de `most`.
+/// Puts the fields of a structure one after another, or all in the same place if it is a union.
+/// None is aligned to more than `most`.
 pub unsafe fn arrange(
     place: Place,
     one: &Type,
@@ -344,12 +344,12 @@ pub unsafe fn arrange(
     Ok(whole)
 }
 
-/// Dónde está cada campo, si no es donde dice la biblioteca.
+/// Where each field is, if it is not where the library says.
 pub unsafe fn offsets(place: Place, one: &Type) -> Result<Option<Vec<u32>>> {
     Ok(unsafe { layout(place, one) }?.map(|layout| layout.offsets))
 }
 
-/// Lo que ocupa un tipo de este programa.
+/// What a type of this program takes.
 pub unsafe fn size_and_align(place: Place, one: &Type) -> Result<(u32, u16)> {
     let is_64 = unsafe { is_64(place.owner) };
     Ok(match one.which {
@@ -369,7 +369,7 @@ pub unsafe fn size_and_align(place: Place, one: &Type) -> Result<(u32, u16)> {
     })
 }
 
-// --- El objeto ---
+// --- The object ---
 
 static TABLE: Table<37> = Table([
     query_interface as *const (),
@@ -415,7 +415,7 @@ unsafe extern "system" fn query_interface(this: u64, id: *const u8, target: *mut
     unsafe { query(this, id, target, &[TYPE_INFORMATION, TYPE_INFORMATION_2]) }
 }
 
-/// Este objeto y el tipo que describe.
+/// This object and the type it describes.
 unsafe fn itself<'a>(this: u64) -> Result<(&'a Information, Arc<Type>)> {
     unsafe {
         let own = Information::at(this);
@@ -423,7 +423,7 @@ unsafe fn itself<'a>(this: u64) -> Result<(&'a Information, Arc<Type>)> {
     }
 }
 
-/// Deja una dirección en `target`, o cero y el error.
+/// Leaves an address in `target`, or zero and the error.
 unsafe fn give_block(target: *mut u64, how: impl FnOnce() -> Result<u64>) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -434,7 +434,7 @@ unsafe fn give_block(target: *mut u64, how: impl FnOnce() -> Result<u64>) -> i32
 }
 
 unsafe extern "system" fn attributes(this: u64, target: *mut u64) -> i32 {
-    /// La tabla de `IDispatch`.
+    /// The table of `IDispatch`.
     const DISPATCH_TABLE: u16 = 7 * 8;
     let run = || unsafe {
         let (own, one) = itself(this)?;
@@ -527,7 +527,8 @@ unsafe extern "system" fn names(
         *count = 0;
         let (own, one) = itself(this)?;
         let mut found = Vec::new();
-        // Si la primera deja alguno sin nombre, puede tenerlo la que lee o escribe lo mismo.
+        // If the first leaves any without a name, the one that reads or writes the same thing may
+        // have it.
         let is_named = |one: &Function| one.parameters.iter().all(|one| one.name.is_some());
         let complete = own.member(|one| one.id == id && is_named(one));
         match complete.or_else(|_| own.member(|one| one.id == id)) {
@@ -551,7 +552,7 @@ unsafe extern "system" fn names(
     status(run())
 }
 
-/// Dónde está `IDispatch` entre las bases, con el número con el que se conoce aquí.
+/// Where `IDispatch` is among the bases, with the number by which it is known here.
 unsafe fn dispatch_base(own: &Information) -> Result<u32> {
     unsafe {
         let library = model(own.place.owner);
@@ -638,7 +639,7 @@ unsafe extern "system" fn ids_of_names(
             };
         };
         ids[0] = found.function().id;
-        // Los argumentos se llaman por su lugar, y el idioma no lo pone quien llama.
+        // The arguments are named by their place, and the language is not set by the caller.
         let parameters = by_name(found.function()).parameters;
         let mut result = S_OK;
         for (id, &name) in ids.iter_mut().zip(names).skip(1) {
@@ -680,7 +681,7 @@ unsafe extern "system" fn invoke(
     }
 }
 
-/// La explicación de un miembro o, con `NIL`, la del tipo.
+/// The explanation of a member or, with `NIL`, that of the type.
 unsafe fn help(this: u64, id: i32) -> Result<(Option<Text>, Help)> {
     unsafe {
         let (own, one) = itself(this)?;
@@ -734,7 +735,7 @@ unsafe extern "system" fn more_documentation(
     status(run())
 }
 
-/// La función de un módulo, con su DLL.
+/// The function of a module, with its DLL.
 unsafe fn module_entry(this: u64, id: i32, how: u32) -> Result<(Option<Text>, Entry)> {
     unsafe {
         let (_, one) = itself(this)?;
@@ -789,7 +790,7 @@ unsafe extern "system" fn address_of(this: u64, id: i32, how: u32, target: *mut 
         let (library, entry) = module_entry(this, id, how)?;
         let mut library = library.ok_or(NOT_FOUND)?;
         library.push(0);
-        // Queda cargada: quien la pide va a usar la dirección.
+        // It stays loaded: whoever asks for it is going to use the address.
         let module = LoadLibraryW(library.as_ptr());
         let address = match entry {
             _ if module == 0 => return Err(super::CANNOT_LOAD),
@@ -832,7 +833,7 @@ unsafe extern "system" fn create_instance(
     unsafe { give_block(target, run) }
 }
 
-/// Las instrucciones de paso de un miembro, que casi nadie pone.
+/// The marshaling instructions of a member, which almost nobody sets.
 unsafe extern "system" fn marshaling(this: u64, id: i32, target: *mut *mut u16) -> i32 {
     let run = || unsafe {
         give(target, core::ptr::null_mut());
@@ -892,7 +893,7 @@ unsafe extern "system" fn variable_index(this: u64, id: i32, target: *mut u32) -
 
 // --- Datos propios ---
 
-/// De qué se piden: el tipo, una función, uno de sus argumentos, una variable o una base.
+/// What they are requested of: the type, a function, one of its arguments, a variable or a base.
 enum Part {
     Whole,
     Function(u32),
@@ -917,7 +918,7 @@ unsafe fn custom_of(this: u64, part: Part) -> Result<Custom> {
                 let one = one.variables.get(index as usize).ok_or(NOT_FOUND)?;
                 one.custom.clone()
             }
-            // Solo las tienen las de las clases.
+            // Only those of classes have them.
             Part::Base(_) if one.which != which::CLASS => return Err(NOT_FOUND),
             Part::Base(index) => {
                 let one = one.bases.get(index as usize).ok_or(NOT_FOUND)?;

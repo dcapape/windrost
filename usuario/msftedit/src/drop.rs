@@ -1,4 +1,4 @@
-//! Lo que se suelta encima del control: `IDropTarget`.
+//! What is dropped on the control: `IDropTarget`.
 
 use crate::clipboard::rtf_format;
 use crate::host::from_screen;
@@ -59,7 +59,7 @@ impl Format {
 
 pub struct Target {
     model: Rc<Model>,
-    /// Lo que se arrastra se puede poner aquí.
+    /// What is being dragged can be put here.
     is_good: Cell<bool>,
 }
 
@@ -71,7 +71,7 @@ impl Target {
         Held::create(&TABLE, Self { model, is_good })
     }
 
-    /// Mueve el cursor a donde se soltaría, y dice qué se haría.
+    /// Moves the caret to where it would be dropped, and says what would be done.
     fn over(&self, keys: u32, at: i64, effect: &mut u32) -> i32 {
         const CONTROL: u32 = 8;
         let window = self.model.window();
@@ -94,17 +94,17 @@ impl Target {
     }
 }
 
-/// Un punto de la pantalla, que viene en un solo número.
+/// A point on the screen, which comes in a single number.
 fn place(window: u64, at: i64) -> Point {
     from_screen(window, at as i32, (at >> 32) as i32)
 }
 
 fn target<'a>(this: u64) -> &'a Target {
-    // SAFETY: es un objeto de los de aquí.
+    // SAFETY: it is one of the objects from here.
     &unsafe { Held::at(this) }.data
 }
 
-/// Los datos de un formato, si los tiene.
+/// The data in a format, if it has it.
 unsafe fn take(source: u64, format: u32) -> Option<Vec<u8>> {
     type Get = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
     let mut medium = Medium::default();
@@ -177,7 +177,7 @@ unsafe extern "system" fn drop_it(
             let taken = rich.prepared(data, text);
             let from = rich.range().0;
             let count = rich.put(taken);
-            // Lo que se ha soltado queda elegido.
+            // What has been dropped is left selected.
             rich.select(from, from + count);
             count > 0
         });

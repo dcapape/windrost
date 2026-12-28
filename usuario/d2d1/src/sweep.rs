@@ -1,5 +1,6 @@
-//! Las figuras partidas en franjas horizontales: en cada una, las rectas no se cruzan, y se
-//! sabe qué queda dentro. Sirve para unirlas, restarlas, medirlas y partirlas en triángulos.
+//! Figures split into horizontal bands: within each one, the straight lines do not cross, and it is
+//! known what is inside. It is used to join them, subtract them, measure them and split them into
+//! triangles.
 
 use crate::shape::{Figure, Line, Segment, Shape, Spot};
 use crate::types::Point;
@@ -8,7 +9,7 @@ use alloc::vec::Vec;
 struct Edge {
     from: Spot,
     to: Spot,
-    /// 1 si baja y −1 si sube.
+    /// 1 if it goes down and −1 if it goes up.
     turn: i32,
     is_second: bool,
 }
@@ -20,7 +21,7 @@ impl Edge {
     }
 }
 
-/// Un trozo de una franja que queda dentro: la equis de arriba y la de abajo de cada lado.
+/// A piece of a band that is inside: the top and bottom x of each side.
 type Span = [(f64, f64); 2];
 
 pub struct Band {
@@ -29,10 +30,10 @@ pub struct Band {
     spans: Vec<Span>,
 }
 
-/// Menos que esto es lo mismo.
+/// Less than this is the same.
 const NEAR: f64 = 1e-7;
 
-/// Parte dos juegos de figuras. `is_inside` recibe las vueltas que da cada uno.
+/// Splits two sets of figures. `is_inside` receives the windings of each one.
 pub fn bands(first: &[Line], second: &[Line], is_inside: impl Fn(i32, i32) -> bool) -> Vec<Band> {
     let mut edges = Vec::new();
     for (lines, is_second) in [(first, false), (second, true)] {
@@ -60,7 +61,8 @@ pub fn bands(first: &[Line], second: &[Line], is_inside: impl Fn(i32, i32) -> bo
             if b.from.1 >= a.to.1 {
                 break;
             }
-            // Se cruzan si el orden arriba y abajo de lo que comparten no es el mismo.
+            // They cross if the order at the top and at the bottom of what they share is not the
+            // same.
             let (top, bottom) = (b.from.1, a.to.1.min(b.to.1));
             let (above, below) = (a.x(top) - b.x(top), a.x(bottom) - b.x(bottom));
             if above * below < 0.0 {
@@ -110,7 +112,7 @@ pub fn bands(first: &[Line], second: &[Line], is_inside: impl Fn(i32, i32) -> bo
     all
 }
 
-/// Lo que ocupan.
+/// What they take up.
 pub fn area(bands: &[Band]) -> f32 {
     let mut total = 0.0;
     for band in bands {
@@ -129,7 +131,7 @@ fn point((x, y): Spot) -> Point {
     }
 }
 
-/// Cada trozo es un trapecio: dos triángulos, o uno si acaba en punta.
+/// Each piece is a trapezoid: two triangles, or one if it ends in a point.
 pub fn triangles(bands: &[Band]) -> Vec<[Point; 3]> {
     let mut all = Vec::new();
     for band in bands {
@@ -147,7 +149,7 @@ pub fn triangles(bands: &[Band]) -> Vec<[Point; 3]> {
     all
 }
 
-/// Junta las que casi son la misma equis, para que las rectas se encuentren.
+/// Joins those that are almost the same x, so that the straight lines meet.
 struct Marks(Vec<f64>);
 
 impl Marks {
@@ -167,12 +169,12 @@ impl Marks {
     }
 }
 
-/// El borde de todo, sin rectas de más. Lo de dentro queda a la derecha.
+/// The border of everything, without unnecessary lines. The inside is on the right.
 pub fn outline(bands: &[Band]) -> Shape {
     let mut steps: Vec<[Spot; 2]> = Vec::new();
     let none: &[Span] = &[];
     let mut above: Option<&Band> = None;
-    // Cada nivel entre dos franjas, con lo que hay encima y debajo.
+    // Each level between two bands, with what is above and below.
     for at in 0..=bands.len() {
         let below = bands.get(at);
         let is_joined = |a: &&Band| below.is_some_and(|b| b.top - a.bottom < NEAR);
@@ -204,7 +206,7 @@ pub fn outline(bands: &[Band]) -> Shape {
         }
         above = below;
     }
-    // Los lados, con las mismas equis que se han usado en cada nivel.
+    // The sides, with the same x values that have been used at each level.
     let level = |y: f64| {
         let mut all = Vec::new();
         for band in bands {
@@ -239,7 +241,7 @@ pub fn outline(bands: &[Band]) -> Shape {
     }
 }
 
-/// Une las rectas por sus puntas hasta cerrar cada figura.
+/// Joins the straight lines by their ends until each figure is closed.
 fn chain(mut steps: Vec<[Spot; 2]>) -> Vec<Figure> {
     let order = |a: Spot, b: Spot| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0));
     steps.sort_by(|a, b| order(a[0], b[0]));
@@ -260,8 +262,8 @@ fn chain(mut steps: Vec<[Spot; 2]>) -> Vec<Figure> {
             points.push(to);
             let begin = steps.partition_point(|step| order(step[0], to).is_lt());
             let same = (begin..steps.len()).take_while(|&next| steps[next][0] == to);
-            // Donde se tocan dos figuras hay varias salidas: la de más a la derecha las
-            // deja separadas.
+            // Where two figures touch there are several ways out: the rightmost one leaves them
+            // separate.
             let way = (to.0 - from.0, to.1 - from.1);
             let turn = |next: usize| {
                 let end = steps[next][1];
@@ -282,7 +284,7 @@ fn chain(mut steps: Vec<[Spot; 2]>) -> Vec<Figure> {
     figures
 }
 
-/// Quita los puntos que caen en medio de una recta.
+/// Removes the points that fall in the middle of a straight line.
 fn simple(points: Vec<Spot>) -> Option<Figure> {
     let mut kept: Vec<Spot> = Vec::new();
     let is_between = |a: Spot, b: Spot, c: Spot| {

@@ -1,5 +1,5 @@
-//! De qué tipo es un archivo (`image/png`): por su extensión, por lo que diga el registro o por
-//! cómo empieza.
+//! What type a file is (`image/png`): by its extension, by what the registry says or by how it
+//! starts.
 
 use crate::E_INVALIDARG;
 use crate::text::*;
@@ -68,7 +68,7 @@ const KNOWN: [(&str, &str); 50] = [
     (".wmv", "video/x-ms-wmv"),
 ];
 
-/// Lo que diga el registro y, si no dice nada, lo de siempre.
+/// What the registry says and, if it says nothing, the usual.
 pub fn of_extension(extension: &[u16]) -> Option<Vec<u16>> {
     if extension.is_empty() {
         return None;
@@ -83,7 +83,7 @@ pub fn of_extension(extension: &[u16]) -> Option<Vec<u16>> {
 const TEXT: &str = "text/plain";
 const ANY: &str = "application/octet-stream";
 
-/// Cómo empiezan los más corrientes.
+/// How the most common ones start.
 fn by_content(data: &[u8]) -> Option<&'static str> {
     const STARTS: [(&[u8], &str); 20] = [
         (b"\x89PNG\r\n\x1a\n", "image/x-png"),
@@ -136,13 +136,14 @@ fn by_content(data: &[u8]) -> Option<&'static str> {
     lower.starts_with(b"<?xml").then_some("text/xml")
 }
 
-/// Si parece texto: sin caracteres de control, salvo los de las líneas.
+/// Whether it looks like text: no control characters, except the line ones.
 fn is_text(data: &[u8]) -> bool {
     let is_control = |&byte: &u8| byte < 32 && !matches!(byte, 8..=13 | 27);
     data.starts_with(b"\xFF\xFE") || !data[..data.len().min(256)].iter().any(is_control)
 }
 
-/// Mira el contenido, y si no lo conoce hace caso a lo que se diga y a la extensión.
+/// Looks at the contents, and if it does not recognize them, relies on what it is told and on the
+/// extension.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindMimeFromData(
     _context: u64,
@@ -159,7 +160,7 @@ pub unsafe extern "system" fn FindMimeFromData(
     if target.is_null() || url.is_null() && data.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *target = null_mut();
         let content = match data.is_null() {

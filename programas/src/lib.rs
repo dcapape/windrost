@@ -1,9 +1,9 @@
-//! Programas de Windows para probar mi-os. No usan la biblioteca de C ni la de
-//! Rust: solo las DLL del sistema que declara cada uno.
+//! Windows programs to test mi-os. They use neither the C library nor Rust's: only the system DLLs
+//! that each one declares.
 
 #![no_std]
 
-// Aporta `memcpy` y compañía, que si no vendrían de la biblioteca de C.
+// Provides `memcpy` and company, which would otherwise come from the C library.
 pub use comun;
 use core::fmt::{self, Write};
 
@@ -17,7 +17,7 @@ unsafe extern "system" {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    // SAFETY: termina el proceso con un error reconocible.
+    // SAFETY: it ends the process with a recognizable error.
     unsafe { core::arch::asm!("int 0x29", in("ecx") 7, options(noreturn)) }
 }
 
@@ -26,7 +26,7 @@ pub struct Output;
 impl Write for Output {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         let mut written = 0;
-        // SAFETY: el texto es válido durante la llamada.
+        // SAFETY: the text is valid during the call.
         let done = unsafe {
             let output = GetStdHandle(-11_i32 as u32);
             WriteFile(output, text.as_ptr(), text.len() as u32, &mut written, 0)
@@ -48,7 +48,7 @@ macro_rules! say {
     }};
 }
 
-/// Escribe el resultado de una llamada y el error que deja, si falla.
+/// Writes the result of a call and the error it leaves, if it fails.
 #[macro_export]
 macro_rules! show {
     ($name:expr, $call:expr) => {{
@@ -63,7 +63,7 @@ macro_rules! show {
     }};
 }
 
-/// Para identificadores y direcciones, que cambian de una ejecución a otra.
+/// For handles and addresses, which change from one run to another.
 #[macro_export]
 macro_rules! show_valid {
     ($name:expr, $call:expr) => {{
@@ -80,7 +80,7 @@ macro_rules! show_valid {
     }};
 }
 
-/// Texto UTF-16 terminado en nulo.
+/// UTF-16 text ending in a null.
 pub struct Wide(pub [u16; 300]);
 
 pub fn w(text: &str) -> Wide {

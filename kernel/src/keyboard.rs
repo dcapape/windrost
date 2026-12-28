@@ -1,5 +1,4 @@
-//! De los códigos del teclado a teclas virtuales de Windows y caracteres, con la
-//! distribución española.
+//! From keyboard codes to Windows virtual keys and characters, with the Spanish layout.
 
 use comun::keyboard::{LAYOUT, NONE};
 use comun::nt::console::{
@@ -33,7 +32,7 @@ pub mod key {
     pub const SCROLL: u16 = 0x91;
 }
 
-/// Letra con acento, o `None` si no existe.
+/// Letter with an accent, or `None` if it does not exist.
 fn compose(accent: char, letter: char) -> Option<char> {
     const LETTERS: &str = "aeiounyAEIOUNY";
     let row = match accent {
@@ -50,15 +49,15 @@ fn compose(accent: char, letter: char) -> Option<char> {
     (composed != letter && !is_n).then_some(composed)
 }
 
-/// Estado del teclado entre un código y el siguiente.
+/// State of the keyboard between one code and the next.
 pub struct Keyboard {
-    /// Queda por llegar el resto de una tecla de varios códigos.
+    /// The rest of a key of several codes is yet to arrive.
     extended: bool,
     skip: u8,
-    /// Modificadoras pulsadas y bloqueos activos.
+    /// Pressed modifiers and active locks.
     state: u32,
     accent: Option<char>,
-    /// Segundo carácter de un acento que no se combina con la letra.
+    /// Second character of an accent that does not combine with the letter.
     left_over: Option<char>,
 }
 
@@ -67,14 +66,14 @@ impl Keyboard {
         Self {
             extended: false,
             skip: 0,
-            // Los PC arrancan con el teclado numérico activado.
+            // PCs boot with the numeric keypad enabled.
             state: NUM_LOCK,
             accent: None,
             left_over: None,
         }
     }
 
-    /// Atiende un código y devuelve el suceso que completa, si lo hay.
+    /// Handles a code and returns the event it completes, if any.
     pub fn feed(&mut self, code: u8) -> Option<InputRecord> {
         if self.skip > 0 {
             self.skip -= 1;
@@ -85,12 +84,12 @@ impl Keyboard {
                 self.extended = true;
                 return None;
             }
-            // Pausa: E1 1D 45, y lo mismo al soltarla.
+            // Pause: E1 1D 45, and the same on release.
             0xE1 => {
                 self.skip = 2;
                 return None;
             }
-            // Respuestas del teclado a las órdenes.
+            // Replies of the keyboard to the commands.
             0xFA | 0xFE | 0x00 | 0xFF => return None,
             _ => {}
         }
@@ -98,10 +97,10 @@ impl Keyboard {
         self.press(code & 0x7F, extended, code & 0x80 == 0)
     }
 
-    /// Lo mismo, con una tecla ya entera.
+    /// The same, with an already complete key.
     pub fn press(&mut self, scan: u8, extended: bool, down: bool) -> Option<InputRecord> {
         if extended && matches!(scan, 0x2A | 0x36) {
-            return None; // mayúsculas ficticias alrededor de las teclas de edición
+            return None; // fake shifts around the editing keys
         }
         let (key, characters) = self.identify(scan, extended)?;
         self.update_modifiers(key, extended, down);
@@ -158,7 +157,7 @@ impl Keyboard {
             0x37 => (0x6A, ['*'; 3]),
             0x4A => (0x6D, ['-'; 3]),
             0x4E => (0x6B, ['+'; 3]),
-            // El teclado numérico escribe números o mueve el cursor.
+            // The numeric keypad types numbers or moves the cursor.
             0x47..=0x53 if self.state & NUM_LOCK == 0 => {
                 (navigation(scan).unwrap_or(0x0C), NOTHING)
             }
@@ -178,7 +177,7 @@ impl Keyboard {
             (key::CONTROL, false) => LEFT_CONTROL,
             (key::CONTROL, true) => RIGHT_CONTROL,
             (key::MENU, false) => LEFT_ALT,
-            // AltGr equivale a Control y Alt a la vez.
+            // AltGr is equivalent to Control and Alt at once.
             (key::MENU, true) => RIGHT_ALT | LEFT_CONTROL,
             _ => 0,
         };
@@ -195,7 +194,7 @@ impl Keyboard {
         }
     }
 
-    /// Carácter de una tecla sin contar los acentos.
+    /// Character of a key without taking the accents into account.
     fn plain(&self, [normal, shifted, special]: [char; 3]) -> Option<char> {
         let shift = self.state & SHIFT != 0;
         let control = self.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0;
@@ -203,7 +202,7 @@ impl Keyboard {
             return Some(special).filter(|&c| c != NONE);
         }
         if control {
-            // Control con una letra da los caracteres del 1 al 26.
+            // Control with a letter gives characters 1 to 26.
             return match normal {
                 'a'..='z' => Some((normal as u8 & 0x1F) as char),
                 '\r' => Some('\n'),
@@ -222,7 +221,7 @@ impl Keyboard {
         let c = self.plain(characters)?;
         if is_dead(c) {
             let accent = char::from_u32(c as u32 - 0xE000)?;
-            // Dos veces la misma tecla escribe el acento suelto.
+            // The same key twice types the accent on its own.
             return match self.accent.replace(accent) {
                 Some(before) if before == accent => self.accent.take(),
                 _ => None,
@@ -244,13 +243,13 @@ impl Keyboard {
         Some(composed.unwrap_or(accent))
     }
 
-    /// Letra que va detrás de un acento que no se combina con ella.
+    /// Letter that comes after an accent that does not combine with it.
     pub fn take_left_over(&mut self) -> Option<char> {
         self.left_over.take()
     }
 }
 
-/// Una tecla que no está en el teclado y solo escribe un carácter (`VK_PACKET`).
+/// A key that is not on the keyboard and only types a character (`VK_PACKET`).
 pub fn packet(character: u16, down: bool) -> InputRecord {
     InputRecord {
         kind: InputRecord::KEY,

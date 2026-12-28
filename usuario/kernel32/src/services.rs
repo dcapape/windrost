@@ -1,5 +1,5 @@
-//! Los servicios de `advapi32`, y recoger los sucesos de otros programas (ETW). mi-os no los tiene: la
-//! lista de servicios sale vacía, y lo demás dice que no se puede.
+//! The services of `advapi32`, and collecting events from other programs (ETW). mi-os does not have
+//! them: the list of services comes out empty, and the rest says that it is not possible.
 
 use crate::file::CloseHandle;
 use crate::sync::CreateEventW;
@@ -8,10 +8,10 @@ use core::ptr;
 
 const SERVICE_NOT_FOUND: u32 = 1060;
 
-/// Hace falta un objeto que se pueda cerrar; de él no se usa nada.
+/// An object that can be closed is needed; nothing in it is used.
 #[unsafe(no_mangle)]
 pub extern "system" fn OpenSCManagerW(_machine: u64, _database: u64, _access: u32) -> u64 {
-    // SAFETY: los nulos valen como «sin nombre» y «lo de siempre».
+    // SAFETY: nulls stand for "no name" and "the usual".
     unsafe { CreateEventW(ptr::null(), TRUE, FALSE, ptr::null()) }
 }
 
@@ -77,7 +77,7 @@ pub extern "system" fn CreateServiceA() -> u64 {
     CreateServiceW()
 }
 
-/// Como nunca se llega a abrir un servicio, lo que traigan no lo es.
+/// Since a service never gets opened, whatever they bring is not one.
 macro_rules! need_a_service {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -93,7 +93,7 @@ need_a_service! {
     SetServiceObjectSecurity SetServiceStatus
 }
 
-/// Para un programa que se cree un servicio: no lo ha abierto el gestor de servicios.
+/// For a program that thinks it is a service: the service manager has not opened it.
 #[unsafe(no_mangle)]
 pub extern "system" fn StartServiceCtrlDispatcherW(_services: u64) -> Bool {
     const NOT_A_SERVICE: u32 = 1063;
@@ -147,7 +147,7 @@ pub unsafe extern "system" fn EnumServicesStatusA(
     unsafe { EnumServicesStatusW(manager, kind, state, target, size, needed, count, resume) }
 }
 
-/// Estas devuelven el error en vez de anotarlo.
+/// These return the error instead of recording it.
 macro_rules! no_traces {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

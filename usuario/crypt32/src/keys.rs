@@ -1,4 +1,4 @@
-//! Las claves públicas de los certificados, y comprobar firmas con ellas.
+//! The public keys of certificates, and verifying signatures with them.
 
 use crate::bcrypt::{self, Kind, Padding, Pair};
 use crate::certificate::{Algorithm, Bits, Certificate, Data, Info};
@@ -21,12 +21,12 @@ const CURVE: &str = "1.2.840.10045.2.1";
 const P256: &str = "1.2.840.10045.3.1.7";
 const P384: &str = "1.3.132.0.34";
 
-/// Quién firma, para comprobarlo (`CRYPT_VERIFY_CERT_SIGN_ISSUER_*`).
+/// Who signs, for verifying it (`CRYPT_VERIFY_CERT_SIGN_ISSUER_*`).
 pub const PUBLIC_KEY: u32 = 1;
 const CERTIFICATE: u32 = 2;
 const CHAIN: u32 = 3;
 
-/// Una clave como la quiere `BCryptImportKeyPair`.
+/// A key the way `BCryptImportKeyPair` wants it.
 struct Exported {
     algorithm: &'static str,
     kind: &'static str,
@@ -67,7 +67,7 @@ fn export(id: &str, parameters: &[u8], key: &[u8]) -> Result<Exported> {
                 P384 => ("ECDSA_P384", b"ECS3", 48),
                 _ => return Err(error::BAD_ALGORITHM),
             };
-            // Delante va un 4: las dos coordenadas enteras.
+            // There is a 4 in front: both coordinates in full.
             let point = key.strip_prefix(&[4]).ok_or(bad)?;
             if point.len() != size as usize * 2 {
                 return Err(bad);
@@ -97,7 +97,7 @@ fn pair(id: &str, parameters: &[u8], key: &[u8]) -> Result<Pair> {
 }
 
 unsafe fn parts(algorithm: &Algorithm, key: &Bits) -> Result<Exported> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let id = str::from_utf8(ansi(algorithm.id)).unwrap_or_default();
         export(id, algorithm.parameters.bytes(), key.data.bytes())
@@ -105,7 +105,7 @@ unsafe fn parts(algorithm: &Algorithm, key: &Bits) -> Result<Exported> {
 }
 
 pub unsafe fn from_info(algorithm: &Algorithm, key: &Bits) -> Result<Pair> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let id = str::from_utf8(ansi(algorithm.id)).unwrap_or_default();
         pair(id, algorithm.parameters.bytes(), key.data.bytes())
@@ -114,16 +114,16 @@ pub unsafe fn from_info(algorithm: &Algorithm, key: &Bits) -> Result<Pair> {
 
 pub fn of(certificate: &Data) -> Result<Pair> {
     let info = certificate.info();
-    // SAFETY: los punteros de un certificado señalan a lo suyo.
+    // SAFETY: the pointers of a certificate point to its own data.
     unsafe { from_info(&info.key_algorithm, &info.key) }
 }
 
-/// La de quien se diga.
+/// The one of whoever is given.
 pub unsafe fn signer(kind: u32, who: *const u8) -> Result<Pair> {
     if who.is_null() {
         return Err(error::INVALID_ARGUMENT);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match kind {
             PUBLIC_KEY => {
@@ -139,7 +139,7 @@ pub unsafe fn signer(kind: u32, who: *const u8) -> Result<Pair> {
 
 // --- Firmas ---
 
-/// El resumen de un algoritmo de firma.
+/// The hash of a signature algorithm.
 fn hash_of(id: &str) -> Option<(Kind, u32)> {
     let name = match id {
         "1.2.840.113549.1.1.4" => "1.2.840.113549.2.5",
@@ -147,7 +147,7 @@ fn hash_of(id: &str) -> Option<(Kind, u32)> {
         "1.2.840.113549.1.1.11" | "1.2.840.10045.4.3.2" => "2.16.840.1.101.3.4.2.1",
         "1.2.840.113549.1.1.12" | "1.2.840.10045.4.3.3" => "2.16.840.1.101.3.4.2.2",
         "1.2.840.113549.1.1.13" | "1.2.840.10045.4.3.4" => "2.16.840.1.101.3.4.2.3",
-        // También puede venir ya el del resumen.
+        // It may also already be that of the hash.
         id => id,
     };
     let kind = match name {
@@ -161,7 +161,8 @@ fn hash_of(id: &str) -> Option<(Kind, u32)> {
     Some((kind, hash::from_oid(name)?))
 }
 
-/// Las de curvas son dos números, y aquí se quieren seguidos y del mismo tamaño.
+/// Curve signatures are two numbers, and here they are wanted one after the other and of the same
+/// size.
 fn plain_signature(key: &Pair, signature: &[u8]) -> Option<Vec<u8>> {
     let size = key.curve_size()?;
     let fields = Reader(signature).expect(der::SEQUENCE)?;
@@ -192,7 +193,7 @@ fn text(id: &[u8]) -> alloc::string::String {
     text
 }
 
-/// Si lo firmado es lo que dice el firmante. Sin datos aparte no lo dice.
+/// Whether what is signed is what the signer says. Without separate data it does not say.
 pub fn content_matches(signer: &Signer, content: &[u8]) -> Result<bool> {
     const DIGEST: &str = "1.2.840.113549.1.9.4";
     let (_, number) = hash_of(&text(signer.hash.id)).ok_or(error::BAD_ALGORITHM)?;
@@ -205,14 +206,14 @@ pub fn content_matches(signer: &Signer, content: &[u8]) -> Result<bool> {
     Ok(hash::of(number, &[content]) == value.content)
 }
 
-/// Quien firma, firma sus datos o, si no los hay, el contenido.
+/// The signer signs its data or, if there is none, the content.
 pub fn verify_signer(signer: &Signer, content: &[u8], key: &Pair) -> Result {
     if !content_matches(signer, content)? {
         return Err(error::BAD_HASH);
     }
     let algorithm = text(signer.hash.id);
     match signer.signed_whole {
-        // Se firman como un conjunto, no como el campo opcional que son.
+        // They are signed as a set, not as the optional field they are.
         Some(whole) => verify(
             key,
             &algorithm,
@@ -223,7 +224,7 @@ pub fn verify_signer(signer: &Signer, content: &[u8], key: &Pair) -> Result {
     }
 }
 
-/// Un certificado: lo firmado, con qué y la firma.
+/// A certificate: what is signed, with what, and the signature.
 fn verify_encoded(encoded: &[u8], key: &Pair) -> Result {
     let read = || {
         let mut outer = Reader(Reader(encoded).expect(der::SEQUENCE)?.content);
@@ -252,7 +253,7 @@ pub unsafe extern "system" fn CryptVerifyCertificateSignatureEx(
     _extra: u64,
 ) -> Bool {
     const BLOB: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if subject.is_null() {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -282,7 +283,7 @@ pub unsafe extern "system" fn CryptVerifyCertificateSignature(
         size,
         data: encoded,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         CryptVerifyCertificateSignatureEx(
             provider,
@@ -299,7 +300,7 @@ pub unsafe extern "system" fn CryptVerifyCertificateSignature(
 
 // --- Llevarlas a otro sitio ---
 
-/// Da una clave de `bcrypt`.
+/// Gives a `bcrypt` key.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptImportPublicKeyInfoEx2(
     _encoding: u32,
@@ -308,9 +309,9 @@ pub unsafe extern "system" fn CryptImportPublicKeyInfoEx2(
     _extra: u64,
     key: *mut u64,
 ) -> Bool {
-    /// Se quiere para acordar una clave, no para firmar.
+    /// It is wanted for key agreement, not for signing.
     const FOR_AGREEMENT: u32 = 0x4000_0000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(info) = info.as_ref().filter(|_| !key.is_null()) else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -357,7 +358,7 @@ pub unsafe extern "system" fn CryptImportPublicKeyInfoEx2(
     }
 }
 
-/// Los proveedores de antes no guardan claves aquí.
+/// The old providers do not store keys here.
 macro_rules! no_containers {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -370,13 +371,13 @@ macro_rules! no_containers {
 no_containers! { CryptImportPublicKeyInfo CryptImportPublicKeyInfoEx CryptExportPublicKeyInfo
 CryptExportPublicKeyInfoEx CryptExportPublicKeyInfoFromBCryptKeyHandle }
 
-/// En bits. Cero si no se entiende.
+/// In bits. Zero if it is not understood.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertGetPublicKeyLength(
     _encoding: u32,
     info: *const PublicKey,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let exported = unsafe {
         let info = info.as_ref().ok_or(error::INVALID_ARGUMENT);
         info.and_then(|info| parts(&info.algorithm, &info.key))
@@ -396,11 +397,11 @@ pub unsafe extern "system" fn CertComparePublicKeyInfo(
     first: *const PublicKey,
     second: *const PublicKey,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { ((*first).key.data.bytes() == (*second).key.data.bytes()) as Bool }
 }
 
-// --- Resúmenes ---
+// --- Hashes ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptHashCertificate(
@@ -417,7 +418,7 @@ pub unsafe extern "system" fn CryptHashCertificate(
     } else {
         algorithm
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let digest = hash::of(algorithm, &[Blob { size, data }.bytes()]);
         match digest.is_empty() {
@@ -427,7 +428,7 @@ pub unsafe extern "system" fn CryptHashCertificate(
     }
 }
 
-/// El algoritmo, por su nombre: `SHA256`.
+/// The algorithm, by its name: `SHA256`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptHashCertificate2(
     algorithm: *const u16,
@@ -439,7 +440,7 @@ pub unsafe extern "system" fn CryptHashCertificate2(
     target_size: *mut u32,
 ) -> Bool {
     const BLOB: u32 = 0x8000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let length = (0..).take_while(|&at| *algorithm.add(at) != 0).count();
         let name = core::slice::from_raw_parts(algorithm, length);
@@ -455,7 +456,7 @@ pub unsafe extern "system" fn CryptHashCertificate2(
     }
 }
 
-/// El de la clave con su algoritmo, tal como va escrita en el certificado.
+/// The one of the key with its algorithm, exactly as written in the certificate.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptHashPublicKeyInfo(
     provider: u64,
@@ -467,7 +468,7 @@ pub unsafe extern "system" fn CryptHashPublicKeyInfo(
     size: *mut u32,
 ) -> Bool {
     const MD5_BY_DEFAULT: u32 = hash::MD5;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(encoded) = info.as_ref().and_then(|info| encode(info)) else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -492,7 +493,7 @@ pub unsafe extern "system" fn CryptHashPublicKeyInfo(
 
 /// `SubjectPublicKeyInfo`.
 pub unsafe fn encode(info: &PublicKey) -> Option<Vec<u8>> {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let algorithm = crate::encode::algorithm(&info.algorithm)?;
         let key = crate::encode::bits(&info.key);
@@ -500,9 +501,9 @@ pub unsafe fn encode(info: &PublicKey) -> Option<Vec<u8>> {
     }
 }
 
-/// Dos `CERT_INFO` del mismo certificado.
+/// Two `CERT_INFO` of the same certificate.
 pub unsafe fn is_same_certificate(first: &Info, second: &Info) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         first.issuer.bytes() == second.issuer.bytes()
             && first.serial.bytes() == second.serial.bytes()

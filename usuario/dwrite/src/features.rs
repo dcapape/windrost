@@ -1,4 +1,4 @@
-//! Qué ajustes de letra tiene una fuente para una escritura y a qué letras tocan.
+//! Which typographic features a font has for a script and which glyphs they affect.
 
 use crate::fonts::Font;
 use alloc::vec::Vec;
@@ -11,12 +11,12 @@ use ttf_parser::opentype_layout::{
 use ttf_parser::{GlyphId, LazyArray16, Tag};
 use unicode_script::Script;
 
-/// Los que se usan sin pedirlos.
+/// The ones used without requesting them.
 const USUAL: [&[u8; 4]; 7] = [
     b"ccmp", b"locl", b"rlig", b"calt", b"clig", b"liga", b"rclt",
 ];
 
-/// Los ajustes de esa escritura: su nombre y sus números de búsqueda.
+/// The features of that script: their name and their lookup numbers.
 fn features(table: LayoutTable<'static>, script: Script) -> Vec<(Tag, Vec<u16>)> {
     let name = script.short_name().to_ascii_lowercase();
     let name: Option<[u8; 4]> = name.as_bytes().try_into().ok();
@@ -36,7 +36,8 @@ fn features(table: LayoutTable<'static>, script: Script) -> Vec<(Tag, Vec<u16>)>
         .collect()
 }
 
-/// Las letras a las que tocan esas búsquedas y, con `is_deep`, las que hagan ellas a su vez.
+/// The glyphs those lookups affect and, with `is_deep`, those affected by the ones they in turn
+/// apply.
 fn covered<T: LookupSubtable<'static>>(
     table: LayoutTable<'static>,
     mut pending: Vec<u16>,
@@ -88,7 +89,7 @@ fn substitutions(
     })
 }
 
-/// Las que se juntan con otra que tienen delante para hacer una sola.
+/// The ones that join with another one before them to make a single one.
 fn joined(font: &Font, script: Script, wanted: Tag) -> Vec<GlyphId> {
     let Some(table) = font.face.tables().gsub else {
         return Vec::new();
@@ -126,7 +127,7 @@ fn numbers(lookups: LazyArray16<SequenceLookupRecord>) -> Vec<u16> {
     numbers.collect()
 }
 
-/// Los demás ajustes que hace uno que mira las letras de alrededor.
+/// The other lookups applied by one that looks at the surrounding glyphs.
 fn nested(context: &ContextLookup) -> Vec<u16> {
     match *context {
         ContextLookup::Format1 { sets, .. } | ContextLookup::Format2 { sets, .. } => {
@@ -147,7 +148,7 @@ fn nested_in_chain(context: &ChainedContextLookup) -> Vec<u16> {
     }
 }
 
-/// Las letras que pueden cambiar al ponerlas juntas.
+/// The glyphs that can change when put together.
 pub struct Usual(Vec<Coverage<'static>>);
 
 impl Usual {
@@ -161,7 +162,7 @@ impl Usual {
     }
 }
 
-/// Todos, con sus cuatro letras como las guarda Windows.
+/// All of them, with their four letters the way Windows stores them.
 pub fn tags(font: &Font, script: Script) -> Vec<u32> {
     let tables = font.face.tables();
     let both = [tables.gsub, tables.gpos].into_iter().flatten();
@@ -172,7 +173,7 @@ pub fn tags(font: &Font, script: Script) -> Vec<u32> {
     tags
 }
 
-/// Si ese ajuste cambia cada una de esas letras.
+/// Whether that feature changes each of those glyphs.
 pub fn applies(font: &Font, script: Script, tag: u32, glyphs: &[u16]) -> Vec<u8> {
     let tag = Tag(tag.swap_bytes());
     let mut found = substitutions(font, script, true, |own| own == tag);
@@ -185,7 +186,7 @@ pub fn applies(font: &Font, script: Script, tag: u32, glyphs: &[u16]) -> Vec<u8>
     glyphs.iter().map(is_touched).collect()
 }
 
-/// Con qué se cambian las letras al escribir de arriba abajo, en cualquier escritura.
+/// What glyphs are changed with when writing from top to bottom, in any script.
 fn upright_lookups(font: &Font) -> impl Iterator<Item = SubstitutionSubtable<'static>> {
     let table = font.face.tables().gsub;
     let features = table.into_iter().flat_map(|table| {
@@ -201,7 +202,7 @@ pub fn has_upright(font: &Font) -> bool {
     upright_lookups(font).next().is_some()
 }
 
-/// El dibujo que tiene una letra cuando va de pie, si es otro.
+/// The glyph used for another one when it goes upright, if it is different.
 pub fn upright(font: &Font, glyph: u16) -> Option<u16> {
     let id = GlyphId(glyph);
     upright_lookups(font).find_map(|subtable| match subtable {

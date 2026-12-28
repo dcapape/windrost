@@ -1,5 +1,5 @@
-//! El protocolo `Schannel`: TLS para los programas que no traen el suyo. Solo del lado de
-//! quien llama, que es lo que puede hacer mi-os en la red.
+//! The `Schannel` protocol: TLS for programs that do not bring their own. Only on the caller's
+//! side, which is what mi-os can do on the network.
 
 use crate::tls::{Channel, Options, State};
 use crate::{allocate, status, trust};
@@ -35,7 +35,7 @@ mod buffer {
     pub const TRAILER: u32 = 6;
     pub const HEADER: u32 = 7;
     pub const PROTOCOLS: u32 = 18;
-    /// Lo de encima son opciones.
+    /// The bits above are options.
     pub const MASK: u32 = 0x0FFF_FFFF;
 }
 
@@ -53,14 +53,14 @@ fn find(list: &mut [Buffer], kind: u32) -> Option<&mut Buffer> {
         .find(|buffer| buffer.kind & buffer::MASK == kind)
 }
 
-/// `CredHandle` y `CtxtHandle`.
+/// `CredHandle` and `CtxtHandle`.
 #[repr(C)]
 pub struct Handle {
     pub low: u64,
     pub high: u64,
 }
 
-/// Distingue los dos en `high`.
+/// Tells the two apart in `high`.
 const CREDENTIAL: u64 = 0x4352_4544;
 const CONTEXT: u64 = 0x4354_5854;
 
@@ -80,7 +80,7 @@ unsafe fn channel<'a>(handle: *const Handle) -> Option<&'a Lock<Context>> {
 
 struct Context {
     channel: Channel,
-    /// El programa ha pedido despedirse.
+    /// The program has asked to say goodbye.
     closing: bool,
 }
 
@@ -114,7 +114,7 @@ pub unsafe fn acquire(uses: u32, data: *const u8, target: *mut Handle, expires: 
         if !data.is_null() {
             let number = |at: usize| data.add(at).cast::<u32>().read_unaligned();
             let flags = match number(0) {
-                // `SCHANNEL_CRED`: los protocolos que se quieren, o cero.
+                // `SCHANNEL_CRED`: the wanted protocols, or zero.
                 OLD => {
                     let enabled = number(56);
                     if enabled != 0 {
@@ -123,7 +123,7 @@ pub unsafe fn acquire(uses: u32, data: *const u8, target: *mut Handle, expires: 
                     }
                     number(72)
                 }
-                // `SCH_CREDENTIALS`: los que no se quieren.
+                // `SCH_CREDENTIALS`: the unwanted ones.
                 NEW => {
                     let parameters = data.add(64).cast::<*const u8>().read_unaligned();
                     if number(56) > 0 && !parameters.is_null() {
@@ -178,7 +178,7 @@ pub unsafe fn free_context(handle: *mut Handle) -> u32 {
 
 // --- Presentarse ---
 
-/// Los nombres de `SEC_APPLICATION_PROTOCOLS`, cada uno con su longitud delante.
+/// The names of `SEC_APPLICATION_PROTOCOLS`, each with its length in front.
 unsafe fn protocols(buffer: &Buffer) -> Vec<Vec<u8>> {
     const HEADER: usize = 10;
     const ALPN: u32 = 2;
@@ -203,7 +203,7 @@ unsafe fn protocols(buffer: &Buffer) -> Vec<Vec<u8>> {
 
 const HEADER_SIZE: usize = 5;
 
-/// Lo que mide el primer bloque de TLS, o cuánto falta para saberlo o tenerlo entero.
+/// The size of the first TLS block, or how much is missing to know it or to have it whole.
 fn record(data: &[u8]) -> Result<usize, usize> {
     if data.len() < HEADER_SIZE {
         return Err(HEADER_SIZE - data.len());
@@ -215,7 +215,7 @@ fn record(data: &[u8]) -> Result<usize, usize> {
     }
 }
 
-/// Qué error de Windows es el del certificado.
+/// Which Windows error is that of the certificate.
 fn certificate_error(problem: u32) -> u32 {
     match problem {
         0x800B_0101 => status::CERTIFICATE_EXPIRED,
@@ -237,7 +237,7 @@ fn error(channel: &Channel, error: &rustls::Error) -> u32 {
     }
 }
 
-/// Da un paso. La primera vez `old` es nulo y se dice con quién se habla.
+/// Takes a step. The first time `old` is null and it is said who is being talked to.
 pub unsafe fn initialize(
     credential: *const Handle,
     old: *mut Handle,
@@ -293,7 +293,7 @@ pub unsafe fn initialize(
             };
             let mut used = 0;
             let mut missing = 0;
-            // De bloque en bloque: lo que venga detrás de la presentación es del programa.
+            // Block by block: what comes after the handshake belongs to the program.
             while context.channel.state == State::Waiting && used < data.len() {
                 match record(&data[used..]) {
                     Err(more) => {
@@ -331,11 +331,11 @@ pub unsafe fn initialize(
                 State::Closed => return status::ILLEGAL_MESSAGE,
             }
         }
-        // Lo que haya que mandar, en el sitio del programa o en uno nuevo.
+        // Whatever has to be sent, in the program's buffer or in a new one.
         let answer = core::mem::take(&mut context.channel.outgoing);
         drop(context);
         let output = list(output);
-        // También sirve uno vacío: así lo pide la biblioteca `schannel` de Rust.
+        // An empty one also works: Rust's `schannel` library asks for it like that.
         if find(output, buffer::TOKEN).is_none()
             && let Some(empty) = find(output, buffer::EMPTY)
         {
@@ -381,7 +381,7 @@ pub unsafe fn initialize(
     }
 }
 
-/// Lo único que se puede pedir es despedirse, y lo hace la siguiente llamada.
+/// The only thing that can be asked for is to say goodbye, and the next call does it.
 pub unsafe fn control(handle: *const Handle, input: *mut Buffers) -> u32 {
     const SHUTDOWN: u32 = 1;
     unsafe {
@@ -398,13 +398,13 @@ pub unsafe fn control(handle: *const Handle, input: *mut Buffers) -> u32 {
 
 // --- Hablar ---
 
-/// Hueco delante de los datos y detrás. Con TLS 1.3 el de delante es más corto, y detrás
-/// puede ir además un cambio de claves.
+/// Space before the data and after. With TLS 1.3 the one before is shorter, and after it there may
+/// also be a key change.
 const BEFORE: u32 = 13;
 const AFTER: u32 = 64;
 const LARGEST: u32 = 16384;
 
-/// Los tres huecos van uno detrás de otro, así que se rellenan seguidos.
+/// The three buffers go one after another, so they are filled in sequence.
 pub unsafe fn encrypt(handle: *const Handle, message: *mut Buffers) -> u32 {
     unsafe {
         let Some(context) = channel(handle) else {
@@ -440,7 +440,7 @@ pub unsafe fn encrypt(handle: *const Handle, message: *mut Buffers) -> u32 {
     }
 }
 
-/// Descifra el primer bloque en su sitio, y dice dónde empieza lo que venga detrás.
+/// Decrypts the first block in place, and says where what comes after it starts.
 pub unsafe fn decrypt(handle: *const Handle, message: *mut Buffers) -> u32 {
     unsafe {
         let Some(context) = channel(handle) else {
@@ -470,7 +470,7 @@ pub unsafe fn decrypt(handle: *const Handle, message: *mut Buffers) -> u32 {
         };
         let plain = core::mem::take(&mut context.channel.plain);
         drop(context);
-        // Siempre ocupa menos que cifrado.
+        // It always takes up less than encrypted.
         let start = whole.data.add(HEADER_SIZE);
         let room = size - HEADER_SIZE;
         let count = plain.len().min(room);
@@ -486,7 +486,7 @@ pub unsafe fn decrypt(handle: *const Handle, message: *mut Buffers) -> u32 {
             .iter_mut()
             .filter(|buffer| matches!(buffer.kind & buffer::MASK, buffer::DATA | buffer::EMPTY))
             .collect();
-        // Quien da menos huecos quiere sobre todo los datos y lo que sobra.
+        // Whoever gives fewer buffers wants above all the data and what is left over.
         let few = free.len() < parts.len();
         let wanted = parts.iter().filter(|(kind, _, size)| match *kind {
             buffer::EXTRA => *size > 0,
@@ -563,7 +563,7 @@ fn protocol_number(is_tls13: bool) -> u32 {
     if is_tls13 { 0x304 } else { 0x303 }
 }
 
-/// Los números de los algoritmos, y sus bits.
+/// The numbers of the algorithms, and their bits.
 fn algorithms(suite: &str) -> ((u32, u32, &'static str), (u32, u32, &'static str)) {
     let cipher = match () {
         _ if suite.contains("AES_128") => (0x660E, 128, "AES"),
@@ -602,7 +602,7 @@ pub unsafe fn query(handle: *const Handle, attribute: u32, target: *mut u8, wide
         let chosen = context.channel.chosen();
         match attribute {
             SIZES => {
-                // Lo mayor que puede ser cada mensaje al presentarse, y nada que firmar.
+                // The largest each handshake message can be, and nothing to sign.
                 let sizes = [LARGEST + BEFORE + AFTER, 0, 16, BEFORE + AFTER];
                 target.cast::<[u32; 4]>().write_unaligned(sizes);
             }
@@ -640,7 +640,7 @@ pub unsafe fn query(handle: *const Handle, attribute: u32, target: *mut u8, wide
                 let Some((store, server)) = trust::open(&chain) else {
                     return status::NO_CREDENTIALS;
                 };
-                // El certificado mantiene vivo el almacén, que lleva a los demás.
+                // The certificate keeps alive the store, which carries the rest.
                 trust::CertCloseStore(store, 0);
                 target.cast::<u64>().write_unaligned(server);
             }
@@ -708,7 +708,7 @@ fn certificate_kind(suite: &str) -> &'static str {
     }
 }
 
-/// El nombre del servidor, que en los antiguos puede llevar delante de quién es.
+/// The name of the server, which in the old ones may be preceded by whose it is.
 pub fn server(name: &str) -> String {
     let name = name.rsplit('/').next().unwrap_or(name);
     name.split(':').next().unwrap_or(name).into()

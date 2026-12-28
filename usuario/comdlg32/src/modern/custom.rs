@@ -1,5 +1,5 @@
-//! Los controles que añade el programa (`IFileDialogCustomize`). Van entre el nombre y los
-//! botones, en las filas que hagan falta.
+//! The controls added by the program (`IFileDialogCustomize`). They go between the name and the
+//! buttons, in as many rows as needed.
 
 use super::{
     Data, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_UNEXPECTED, S_OK, base_of_custom, data, give_text,
@@ -9,16 +9,16 @@ use crate::native::*;
 use crate::object::Table;
 use alloc::vec::Vec;
 
-/// El control no es de los que tienen elementos.
+/// The control is not one of those that have items.
 const NO_ITEMS: i32 = 0x8000_4002_u32 as i32;
 
-/// `CDCS_ENABLED` y `CDCS_VISIBLE`.
+/// `CDCS_ENABLED` and `CDCS_VISIBLE`.
 const ENABLED: u32 = 1;
 const VISIBLE: u32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// La flecha al lado del botón de aceptar.
+    /// The arrow next to the accept button.
     OpenMenu,
     Menu,
     Button,
@@ -40,16 +40,16 @@ struct Item {
 pub struct Control {
     id: u32,
     kind: Kind,
-    /// En `Edit`, lo que hay escrito.
+    /// In `Edit`, what is typed.
     label: Vec<u16>,
     state: u32,
     items: Vec<Item>,
     selected: Option<u32>,
     is_checked: bool,
-    /// El grupo en el que está.
+    /// The group it is in.
     group: Option<u32>,
     is_prominent: bool,
-    /// Uno, o uno por elemento en `Choices`. Sin cuadro no hay ninguno.
+    /// One, or one per item in `Choices`. Without a dialog box there are none.
     windows: Vec<u64>,
 }
 
@@ -71,17 +71,17 @@ fn find(data: &mut Data, id: u32) -> Result<&mut Control, i32> {
         .ok_or(E_INVALIDARG)
 }
 
-/// La función del programa puede dar un texto nulo.
+/// The program's function can give a null text.
 unsafe fn text(text: *const u16) -> Vec<u16> {
     unsafe { read(text as u64, false) }
 }
 
-/// Lo que se contesta a partir de un resultado.
+/// What is answered from a result.
 fn status(result: Result<(), i32>) -> i32 {
     result.err().unwrap_or(S_OK)
 }
 
-/// Escribe donde dice el programa.
+/// Writes where the program says.
 unsafe fn put<T>(target: *mut T, value: Result<T, i32>) -> i32 {
     if target.is_null() {
         return E_INVALIDARG;
@@ -95,14 +95,14 @@ unsafe fn put<T>(target: *mut T, value: Result<T, i32>) -> i32 {
     }
 }
 
-// Los controles en la ventana.
+// The controls in the window.
 
 fn width_of(window: u64, label: &[u16]) -> i32 {
-    /// La letra que se subraya lleva `&` delante.
+    /// The letter that is underlined has `&` in front.
     const MARK: u16 = b'&' as u16;
     let label: Vec<u16> = label.iter().copied().filter(|&c| c != MARK).collect();
     let mut size = Point::default();
-    // SAFETY: se dice cuánto mide el texto, y se deja la letra como estaba.
+    // SAFETY: the length of the text is given, and the font is left as it was.
     unsafe {
         let context = GetDC(window);
         let before = SelectObject(context, SendMessageW(window, wm::GET_FONT, 0, 0));
@@ -113,7 +113,7 @@ fn width_of(window: u64, label: &[u16]) -> i32 {
     size.x
 }
 
-/// El ancho de un botón para que quepa su texto.
+/// The width of a button for its text to fit.
 pub fn button_width(dialog: u64, label: &[u16]) -> i32 {
     (width_of(dialog, label) + 24).max(88)
 }
@@ -125,11 +125,11 @@ mod combo {
     pub const SELECT: u32 = 0x14E;
 }
 
-/// El primer número de los controles del programa en el diálogo.
+/// The first number of the program's controls in the dialog.
 const FIRST_ID: u64 = 0x2000;
 const ARROW: &str = "▼";
 
-/// Crea las ventanas de los controles, o las vuelve a crear si han cambiado.
+/// Creates the windows of the controls, or creates them again if they have changed.
 pub fn build(object: u64, dialog: u64) {
     const DROP_LIST: u32 = 3;
     const RADIO: u32 = 9;
@@ -141,17 +141,17 @@ pub fn build(object: u64, dialog: u64) {
         next
     };
     let none = at(0, 0, 10, 10);
-    // SAFETY: solo lee un número.
+    // SAFETY: it only reads a number.
     let focus = unsafe { GetFocus() };
     let mut focused = None;
     for control in &mut data.controls {
         let had_focus = control.windows.iter().position(|&window| window == focus);
         if let (Kind::Edit, Some(&window)) = (control.kind, control.windows.first()) {
-            // Lo que haya escrito el usuario.
+            // What the user has typed.
             control.label = text_of(window);
         }
         for window in control.windows.drain(..) {
-            // SAFETY: es una ventana de aquí.
+            // SAFETY: it is a window from here.
             unsafe { DestroyWindow(window) };
         }
         let labelled = |window: u64, label: &[u16]| {
@@ -212,12 +212,12 @@ pub fn build(object: u64, dialog: u64) {
     }
     refresh(data);
     if let Some(window) = focused {
-        // SAFETY: es una ventana de aquí.
+        // SAFETY: it is a window from here.
         unsafe { SetFocus(window) };
     }
 }
 
-/// Llena la lista de un desplegable.
+/// Fills the list of a combo box.
 fn fill(control: &Control) {
     let Some(&window) = control.windows.first() else {
         return;
@@ -229,7 +229,7 @@ fn fill(control: &Control) {
     }
 }
 
-/// Enseña lo elegido o marcado.
+/// Shows what is selected or checked.
 fn show_choice(control: &Control) {
     let selected = control.selected;
     match (control.kind, &control.windows[..]) {
@@ -257,7 +257,7 @@ fn is_shown(controls: &[Control], control: &Control) -> bool {
     control.state & VISIBLE != 0 && group.is_none_or(|group| group.state & VISIBLE != 0)
 }
 
-/// Pone cada control visible o apagado según su estado.
+/// Makes each control visible or disabled according to its state.
 fn refresh(data: &Data) {
     for control in &data.controls {
         let is_shown = is_shown(&data.controls, control);
@@ -273,8 +273,8 @@ fn refresh(data: &Data) {
     }
 }
 
-/// Coloca los controles en filas de ese ancho a partir de `y`. Devuelve lo que ocupan; sin
-/// `y`, solo lo calcula.
+/// Places the controls in rows of that width starting at `y`. Returns the space they take up;
+/// without `y`, it only calculates it.
 pub fn arrange(object: u64, x: i32, width: i32, y: Option<i32>) -> i32 {
     const ROW: i32 = 32;
     const HIGH: i32 = 26;
@@ -334,16 +334,16 @@ pub fn arrange(object: u64, x: i32, width: i32, y: Option<i32>) -> i32 {
                 (left, top) = (0, top + ROW);
             }
             put(window, at(left, top + inset, wide, high));
-            // El letrero de un grupo va pegado a lo suyo.
+            // The label of a group goes right next to its contents.
             left += wide + if control.kind == Kind::Group { 4 } else { GAP };
         }
     }
     top + if left > 0 { ROW } else { 0 }
 }
 
-/// Coloca lo que va en la fila de los botones: la flecha del de aceptar y lo que el programa
-/// destaca. Empieza por la derecha, en `right`, y `accept` es lo que mide el de aceptar.
-/// Devuelve dónde acaba este.
+/// Places what goes in the row of the buttons: the arrow of the accept one and what the program
+/// makes prominent. Starts from the right, at `right`, and `accept` is the size of the accept one.
+/// Returns where the latter ends.
 pub fn arrange_buttons(object: u64, right: i32, y: i32, high: i32, accept: i32) -> i32 {
     const ARROW_WIDTH: i32 = 24;
     const GAP: i32 = 8;
@@ -378,7 +378,7 @@ pub fn arrange_buttons(object: u64, right: i32, y: i32, high: i32, accept: i32) 
     end
 }
 
-/// Ha cambiado qué controles hay: se vuelven a crear si se ve el cuadro.
+/// Which controls there are has changed: they are created again if the dialog box is visible.
 fn changed(object: u64) {
     let dialog = data(object).window;
     if dialog != 0 {
@@ -387,8 +387,8 @@ fn changed(object: u64) {
     }
 }
 
-/// Han cambiado los elementos de uno. Un desplegable solo se vuelve a llenar, porque el programa
-/// puede hacerlo justo cuando se abre, y los menús se hacen al abrirlos.
+/// The items of one have changed. A combo box is only refilled, because the program can do it just
+/// when it opens, and menus are made when opening them.
 fn items_changed(object: u64, id: u32) {
     let data = data(object);
     let Ok(control) = find(data, id) else {
@@ -405,7 +405,7 @@ fn items_changed(object: u64, id: u32) {
     }
 }
 
-/// Lo mismo, si solo cambia cómo se ven.
+/// The same, if only how they look changes.
 fn restated(object: u64) {
     let data = data(object);
     refresh(data);
@@ -414,7 +414,7 @@ fn restated(object: u64) {
     }
 }
 
-/// Se cierra el cuadro. Como en Windows, lo escrito en los controles se va con él.
+/// The dialog box closes. As in Windows, what is typed in the controls goes away with it.
 pub fn closed(object: u64) {
     for control in &mut data(object).controls {
         control.windows.clear();
@@ -424,7 +424,7 @@ pub fn closed(object: u64) {
     }
 }
 
-/// Lo que hace el usuario con los controles del programa. Devuelve si era uno de ellos.
+/// What the user does with the program's controls. Returns whether it was one of them.
 pub fn command(object: u64, window: u64, code: u64) -> bool {
     const CLICKED: u64 = 0;
     const LIST_SELECTED: u64 = 1;
@@ -469,7 +469,7 @@ fn choose(object: u64, id: u32, chosen: Option<u32>) {
     super::control_event(object, super::Event::Selected(id, chosen));
 }
 
-/// Abre el menú de un botón y espera a que se elija.
+/// Opens the menu of a button and waits for a choice.
 fn drop_down(object: u64, id: u32, window: u64) {
     const GRAYED: u32 = 1;
     const RETURN_CHOSEN: u32 = 0x100;
@@ -481,7 +481,7 @@ fn drop_down(object: u64, id: u32, window: u64) {
     };
     let kind = control.kind;
     let mut area = Rect::default();
-    // SAFETY: el menú es de aquí, y los textos se copian.
+    // SAFETY: the menu is ours, and the texts are copied.
     let row = unsafe {
         let menu = CreatePopupMenu();
         for (at, item) in control.items.iter().enumerate() {
@@ -506,7 +506,7 @@ fn drop_down(object: u64, id: u32, window: u64) {
     };
     let chosen = control.items.get(row).map(|item| item.id);
     if kind == Kind::OpenMenu {
-        // Elegir cómo se abre es aceptar.
+        // Choosing how it is opened is accepting.
         control.selected = chosen;
         // SAFETY: no lleva punteros.
         unsafe { PostMessageW(dialog, wm::COMMAND, OK, 0) };
@@ -608,7 +608,7 @@ unsafe extern "system" fn add_label(this: u64, id: u32, label: *const u16) -> i3
     new_control(this, id, Kind::Label, unsafe { text(label) }, false)
 }
 
-/// En un grupo no puede haber otro.
+/// There cannot be another one inside a group.
 unsafe extern "system" fn start_group(this: u64, id: u32, label: *const u16) -> i32 {
     let data = data(base_of_custom(this));
     if data.group.is_some() {
@@ -732,7 +732,7 @@ unsafe extern "system" fn add_item(this: u64, id: u32, item: u32, label: *const 
             label,
             state: ENABLED | VISIBLE,
         });
-        // Abrir de la primera forma es lo normal.
+        // Opening in the first way is the normal thing.
         if control.kind == Kind::OpenMenu && control.selected.is_none() {
             control.selected = Some(item);
         }
@@ -759,7 +759,7 @@ extern "system" fn remove_item(this: u64, id: u32, item: u32) -> i32 {
     status(found)
 }
 
-/// Tampoco lo hace Windows: hay que quitarlos de uno en uno.
+/// Windows does not do it either: they have to be removed one by one.
 extern "system" fn remove_all(_: u64, _id: u32) -> i32 {
     E_NOTIMPL
 }
@@ -802,7 +802,7 @@ extern "system" fn set_selected(this: u64, id: u32, item: u32) -> i32 {
     status(found)
 }
 
-/// Windows no deja cambiar los de un desplegable.
+/// Windows does not allow changing those of a combo box.
 unsafe extern "system" fn set_item_label(this: u64, id: u32, item: u32, label: *const u16) -> i32 {
     let object = base_of_custom(this);
     let label = unsafe { text(label) };

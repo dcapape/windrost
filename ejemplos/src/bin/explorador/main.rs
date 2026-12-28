@@ -1,11 +1,10 @@
-//! Recorre `shlwapi`, `shell32` y `ole32`. Sin argumentos debe dar el mismo resultado en
-//! Windows y en mi-os. Solo toca una carpeta suya dentro de la de archivos temporales, que
-//! borra al acabar, y no usa el portapapeles.
+//! Goes through `shlwapi`, `shell32` and `ole32`. With no arguments it must give the same result on
+//! Windows and on mi-os. It only touches its own folder inside the temporary files folder, which it
+//! deletes at the end, and it does not use the clipboard.
 //!
-//! Con `arrastrar`, que es solo para mi-os, abre una ventana y prueba lo que en Windows
-//! molestaría a quien estuviera delante: arrastrar con el ratón, el portapapeles y los
-//! iconos. Con `vista`, lo mismo con la vista de una carpeta, y con `papelera`, lo que se borra
-//! y la ventana de las carpetas.
+//! With `drag`, which is only for mi-os, it opens a window and tests what on Windows would bother
+//! whoever was in front: dragging with the mouse, the clipboard and the icons. With `view`, the
+//! same with the view of a folder, and with `recycle-bin`, what is deleted and the folder windows.
 
 mod api;
 mod bin;
@@ -20,12 +19,12 @@ mod window;
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
-        Some("arrastrar") => return window::run(),
-        Some("vista") => return view::run(),
-        Some("papelera") => return bin::run(),
+        Some("drag") => return window::run(),
+        Some("view") => return view::run(),
+        Some("recycle-bin") => return bin::run(),
         _ => {}
     }
-    // Antes que nada: las carpetas de Windows inician COM por su cuenta.
+    // Before anything else: the Windows folders initialize COM on their own.
     com::run();
     paths::run();
     files::run();

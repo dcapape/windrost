@@ -1,9 +1,8 @@
-//! El portapapeles de OLE, sobre el de `user32`.
+//! The OLE clipboard, on top of that of `user32`.
 //!
-//! En Windows, `OleSetClipboard` deja los datos en el objeto del programa y se los pide
-//! cuando alguien los pega. El portapapeles de mi-os solo guarda datos, así que se
-//! copian todos en el momento. Solo pasan los que se pueden dar como un bloque de memoria
-//! o un `IStream`.
+//! In Windows, `OleSetClipboard` leaves the data in the program's object and asks for them when
+//! someone pastes them. The mi-os clipboard only stores data, so they are all copied right away.
+//! Only those that can be given as a block of memory or an `IStream` get through.
 
 use crate::lazy::lazy;
 use crate::medium::*;
@@ -36,9 +35,9 @@ lazy! { c"user32.dll":
 }
 
 struct Current {
-    /// El objeto que ha puesto este programa, o cero.
+    /// The object that this program has put, or zero.
     object: u64,
-    /// Por cuál iba el portapapeles al ponerlo.
+    /// What number the clipboard was at when it was put.
     sequence: u32,
 }
 
@@ -47,7 +46,7 @@ static CURRENT: Lock<Current> = Lock::new(Current {
     sequence: 0,
 });
 
-/// Cambia el objeto actual y suelta el anterior, ya sin el cerrojo.
+/// Changes the current object and releases the previous one, once without the lock.
 unsafe fn replace(object: u64) {
     let old = {
         let mut current = CURRENT.lock();
@@ -57,7 +56,7 @@ unsafe fn replace(object: u64) {
     unsafe { release(old) };
 }
 
-/// Todo lo que queda en un `IStream`, como bloque.
+/// Everything left in an `IStream`, as a block.
 unsafe fn read_stream(stream: u64) -> u64 {
     type Read = unsafe extern "system" fn(u64, *mut u8, u32, *mut u32) -> i32;
     type Seek = unsafe extern "system" fn(u64, i64, u32, *mut u64) -> i32;
@@ -79,7 +78,7 @@ unsafe fn read_stream(stream: u64) -> u64 {
     }
 }
 
-/// Pide al objeto uno de sus formatos y lo copia en un bloque propio, o devuelve cero.
+/// Asks the object for one of its formats and copies it into a block of its own, or returns zero.
 unsafe fn render(object: u64, format: &Format) -> u64 {
     type GetData = unsafe extern "system" fn(u64, *const Format, *mut Medium) -> i32;
     let mut format = *format;
@@ -100,7 +99,7 @@ unsafe fn render(object: u64, format: &Format) -> u64 {
     }
 }
 
-/// Los formatos que ofrece un objeto y se pueden guardar.
+/// The formats that an object offers and can be stored.
 unsafe fn offered(object: u64) -> Vec<Format> {
     type List = unsafe extern "system" fn(u64, u32, *mut u64) -> i32;
     type Next = unsafe extern "system" fn(u64, u32, *mut Format, *mut u32) -> i32;
@@ -112,7 +111,7 @@ unsafe fn offered(object: u64) -> Vec<Format> {
         }
         let (mut format, mut count) = (Format::new(0), 0);
         while method::<Next>(list, 3)(list, 1, &mut format, &mut count) == S_OK {
-            // Para qué aparato es no se conserva.
+            // Which device it is for is not kept.
             CoTaskMemFree(format.device as *mut u8);
             format.device = 0;
             if format.aspect == Format::CONTENT && format.medium & (MEMORY | STREAM) != 0 {
@@ -130,7 +129,7 @@ pub unsafe extern "system" fn OleSetClipboard(object: u64) -> i32 {
         return CO_E_NOTINITIALIZED;
     }
     unsafe {
-        // Antes de abrirlo: el programa puede usar el portapapeles para responder.
+        // Before opening it: the program may use the clipboard to answer.
         let mut blocks = Vec::new();
         let formats = if object == 0 {
             Vec::new()
@@ -158,7 +157,7 @@ pub unsafe extern "system" fn OleSetClipboard(object: u64) -> i32 {
         }
         let mut result = S_OK;
         for (format, block) in blocks {
-            // Si lo acepta, el bloque ya es del portapapeles.
+            // If it accepts it, the block now belongs to the clipboard.
             if SetClipboardData(format as u32, block) == 0 {
                 free_block(block);
                 result = CLIPBRD_E_CANT_SET;
@@ -173,7 +172,7 @@ pub unsafe extern "system" fn OleSetClipboard(object: u64) -> i32 {
     }
 }
 
-/// Los datos ya están copiados: solo queda soltar el objeto.
+/// The data are already copied: it only remains to release the object.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OleFlushClipboard() -> i32 {
     if state() == 0 {
@@ -183,7 +182,7 @@ pub unsafe extern "system" fn OleFlushClipboard() -> i32 {
     S_OK
 }
 
-/// ¿Sigue en el portapapeles lo que puso este programa con ese objeto?
+/// Is what this program put with that object still in the clipboard?
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn OleIsCurrentClipboard(object: u64) -> i32 {
     let current = CURRENT.lock();
@@ -251,7 +250,7 @@ unsafe extern "system" fn data_get(this: u64, format: *const Format, medium: *mu
         if OpenClipboard(0) == 0 {
             return CLIPBRD_E_CANT_OPEN;
         }
-        // El que devuelve es del portapapeles.
+        // The one it returns belongs to the clipboard.
         let block = GetClipboardData((*format).format as u32);
         let copy = if block == 0 { 0 } else { copy_block(block) };
         CloseClipboard();
@@ -344,7 +343,7 @@ fn list_formats(formats: Vec<Format>, at: usize) -> u64 {
     Object::create(&LIST_TABLE, List { formats, at })
 }
 
-/// La lista de los formatos que da un programa.
+/// The list of the formats that a program gives.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateFormatEnumerator(
     count: u32,
@@ -354,7 +353,7 @@ pub unsafe extern "system" fn CreateFormatEnumerator(
     if target.is_null() || formats.is_null() && count != 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let formats = match count {
             0 => Vec::new(),

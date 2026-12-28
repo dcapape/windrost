@@ -1,15 +1,15 @@
-//! La línea de órdenes, que no se reparte como las demás: detrás de cada opción va una coma,
-//! y las rutas pueden llevar espacios sin comillas.
+//! The command line, which is not split like the others: each option is followed by a comma, and
+//! paths may contain spaces without quotes.
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Request {
-    /// La carpeta que se abre. Sin ninguna, «Este equipo».
+    /// The folder that is opened. With none, "Este equipo".
     pub folder: Option<String>,
-    /// Lo que se elige en ella.
+    /// What is selected in it.
     pub chosen: Vec<String>,
 }
 
-/// Quita el nombre del programa.
+/// Removes the name of the program.
 fn arguments(line: &str) -> &str {
     let line = line.trim_start();
     let rest = match line.strip_prefix('"') {
@@ -21,7 +21,7 @@ fn arguments(line: &str) -> &str {
     rest.trim()
 }
 
-/// El primer valor y lo que queda detrás de su coma.
+/// The first value and what is left after its comma.
 fn value(rest: &str) -> (&str, &str) {
     let rest = rest.trim_start();
     match rest.strip_prefix('"') {
@@ -48,7 +48,7 @@ pub fn parse(line: &str) -> Request {
     while !rest.is_empty() {
         let (one, after) = value(rest);
         let one = one.trim();
-        // Las opciones pueden ir separadas también con espacios.
+        // The options may also be separated by spaces.
         if let Some(option) = one.strip_prefix('/') {
             let (option, more) = option
                 .split_once(char::is_whitespace)

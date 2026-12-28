@@ -1,17 +1,17 @@
-//! Las escrituras y cómo se comporta el texto de cada una (`DWRITE_SCRIPT_PROPERTIES`).
+//! The scripts and how the text of each one behaves (`DWRITE_SCRIPT_PROPERTIES`).
 
 use unicode_script::Script;
 
-/// Nombre y número de la norma ISO 15924, cuántos caracteres hay que mirar para no partir
-/// un grupo, y lo demás en `FLAGS`.
+/// Name and number in the ISO 15924 standard, how many characters to look at so as not to split a
+/// cluster, and the rest in `FLAGS`.
 type Known = (&'static str, u16, u8, u8);
 
-/// Se estira alargando la unión entre letras, no los espacios.
+/// It is stretched by lengthening the join between letters, not the spaces.
 const JOINED: u8 = 1 << 7;
 
-/// Los siete primeros, como los da Windows: el cursor solo cae entre grupos, separa las
-/// palabras, letras sueltas, en cuadrícula, se reparte dentro del grupo, unida por arriba y
-/// ligada.
+/// The first seven, as Windows gives them: the caret only falls between clusters, separates words,
+/// discrete letters, in a grid, is distributed within the cluster, connected at the top and
+/// cursive.
 #[rustfmt::skip]
 const KNOWN: [Known; 159] = [
     ("Adlm", 166, 8, 0x22), ("Aghb", 239, 8, 0x6), ("Ahom", 338, 8, 0x6),
@@ -58,8 +58,7 @@ const KNOWN: [Known; 159] = [
     ("Yiii", 460, 1, 0xc), ("Zanb", 339, 8, 0x1),
 ];
 
-/// El número con el que se dan a los programas: su sitio en la lista, desde el 1. El 0 es
-/// ninguna.
+/// The number they are given to programs with: their place in the list, from 1. 0 is none.
 pub fn number(script: Script) -> u16 {
     let name = script.short_name();
     let found = KNOWN.binary_search_by(|(own, ..)| (*own).cmp(name));
@@ -76,7 +75,7 @@ pub fn script(number: u16) -> Script {
         .unwrap_or(Script::Common)
 }
 
-/// Lo de los caracteres que no se ven.
+/// The one for characters that are not visible.
 pub const HIDDEN: u16 = u16::MAX;
 
 /// `DWRITE_SCRIPT_PROPERTIES`.
@@ -85,7 +84,7 @@ pub struct Properties {
     code: [u8; 4],
     number: u32,
     ahead: u32,
-    /// Con qué carácter se estira.
+    /// Which character it is stretched with.
     filler: u32,
     flags: u32,
 }

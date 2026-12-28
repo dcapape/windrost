@@ -1,4 +1,4 @@
-//! La ventana: la barra de la ruta, el árbol, la lista y, debajo, quién ha escrito lo elegido.
+//! The window: the path bar, the tree, the list and, below, who has written what is selected.
 
 use crate::dialogs::{self, Query};
 use crate::list::{self, List};
@@ -25,7 +25,7 @@ mod id {
     pub const REFRESH: u16 = 1017;
     pub const ABOUT: u16 = 1018;
     pub const NEW_KEY: u16 = 1020;
-    /// Más el tipo.
+    /// Plus the type.
     pub const NEW_VALUE: u16 = 1100;
 }
 
@@ -111,7 +111,7 @@ const DETAILS_HEIGHT: i32 = 62;
 const GAP: i32 = 5;
 const NARROWEST: i32 = 80;
 
-/// Donde Windows guarda la última clave que se ha mirado.
+/// Where Windows stores the last key that was looked at.
 const SETTINGS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit";
 const LAST_KEY: &str = "LastKey";
 
@@ -121,13 +121,13 @@ struct App {
     tree: Tree,
     list: List,
     details: Window,
-    /// La clave que se está mirando. Ninguna en «Equipo».
+    /// The key being looked at. None in "Equipo".
     path: RefCell<Option<Path>>,
-    /// Lo que ocupa el árbol, y si se está cambiando con el ratón.
+    /// What the tree takes up, and whether it is being changed with the mouse.
     split: Cell<i32>,
     dragging: Cell<bool>,
     query: RefCell<Query>,
-    /// El valor que se elige al volver a leer la clave, si acaba de cambiar de nombre.
+    /// The value that is selected when the key is read again, if it has just been renamed.
     renamed: RefCell<Option<String>>,
 }
 
@@ -145,13 +145,13 @@ pub fn run() {
         extra: [0; 2],
         instance: 0,
         icon: icon(images, icons::COMPUTER),
-        // SAFETY: es el número de uno de los de Windows.
+        // SAFETY: it is the number of one of the Windows ones.
         cursor: unsafe { LoadCursorW(0, cursor::ARROW) },
         background: 0,
         menu: std::ptr::null(),
         name: name.as_ptr(),
     };
-    // SAFETY: la clase y su nombre son válidos durante la llamada.
+    // SAFETY: the class and its name are valid during the call.
     unsafe { RegisterClassW(&class) };
     let (width, height) = work_area();
     let size = ((width * 9 / 10).min(1180), (height * 9 / 10).min(700));
@@ -168,7 +168,7 @@ pub fn run() {
 
 unsafe extern "system" fn procedure(window: usize, message: u32, w: usize, l: isize) -> isize {
     let app = APP.with(|cell| cell.get().copied());
-    // Los avisos del final llegan cuando los controles ya no están.
+    // The final messages arrive when the controls are no longer there.
     if let Some(result) = app.and_then(|app| app.handle(message, w, l)) {
         return result;
     }
@@ -176,18 +176,18 @@ unsafe extern "system" fn procedure(window: usize, message: u32, w: usize, l: is
         quit();
         return 0;
     }
-    // SAFETY: es lo que hace Windows con lo que no se atiende.
+    // SAFETY: it is what Windows does with what is not handled.
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-/// Los dos renglones de la autoría.
+/// The two lines of the authorship.
 fn author_lines(authors: &Authors) -> String {
     let marks = [
         ("Creación:", &authors.created),
         ("Último cambio:", &authors.modified),
     ];
     let lines = marks.map(|(what, mark)| {
-        // El programa, al final: es lo que puede no caber.
+        // The program, at the end: it is what may not fit.
         let text = match describe(mark) {
             Ok([date, program, user]) => [date, user, program].join("\t"),
             Err(why) => why.to_owned(),
@@ -197,7 +197,7 @@ fn author_lines(authors: &Authors) -> String {
     lines.join("\r\n")
 }
 
-/// El primer nombre que no se use: «Nuevo valor #1», «Nuevo valor #2»…
+/// The first name not in use: "Nuevo valor #1", "Nuevo valor #2"…
 fn unused(start: &str, used: &[String]) -> String {
     let is_used = |name: &String| used.iter().any(|n| n.to_lowercase() == name.to_lowercase());
     let mut names = (1..).map(|number| format!("{start} #{number}"));
@@ -221,7 +221,7 @@ impl App {
         for control in [address, tree.0, list.window, details] {
             control.send(wm::SET_FONT, font, 1);
         }
-        // En cuartos de letra.
+        // In quarters of a letter.
         let mut tabs = [62, 142, 250];
         details.send_with(EM_SET_TABS, tabs.len(), &mut tabs);
         Self {
@@ -238,7 +238,7 @@ impl App {
         }
     }
 
-    /// Vuelve a donde se estaba la última vez.
+    /// Goes back to where it was the last time.
     fn start(&self) {
         let last = Path::parse(SETTINGS)
             .and_then(|path| path.open(READ).ok()?.value(LAST_KEY).ok())
@@ -256,11 +256,11 @@ impl App {
         };
         if let Some(Ok((key, _))) = Path::parse(SETTINGS).map(|path| path.create(READ | WRITE)) {
             let data = registry::text_data(&text);
-            // Si es la misma no se escribe, que quedaría apuntado como un cambio.
+            // If it is the same one it is not written, as it would be recorded as a change.
             if key.value(LAST_KEY).is_ok_and(|old| old.data == data) {
                 return;
             }
-            // No pasa nada si no se puede.
+            // It does not matter if it cannot be done.
             let _ = key.set(LAST_KEY, registry::SZ, &data);
         }
     }
@@ -318,7 +318,7 @@ impl App {
             wm::LEFT_UP if self.dragging.get() => release_mouse(),
             wm::CAPTURE_CHANGED => self.dragging.set(false),
             wm::COMMAND if l == 0 => self.command(w as u16),
-            // SAFETY: es la estructura que mandan los controles.
+            // SAFETY: it is the structure the controls send.
             wm::NOTIFY => return unsafe { self.noticed(l) },
             wm::CONTEXT_MENU => self.context_menu(Window(w), l),
             wm::RELOAD => {
@@ -343,9 +343,9 @@ impl App {
     }
 
     /// # Safety
-    /// `l` es lo que trae un `WM_NOTIFY`.
+    /// `l` is what a `WM_NOTIFY` brings.
     unsafe fn noticed(&'static self, l: isize) -> Option<isize> {
-        // SAFETY: todas las estructuras empiezan por la cabecera, y cada aviso trae la suya.
+        // SAFETY: all the structures start with the header, and each notification brings its own.
         let text = |text: usize| (text != 0).then(|| unsafe { read_text(text as *const u16) });
         let Notice { from, code, .. } = unsafe { *(l as *const Notice) };
         if from == self.tree.0 {
@@ -411,9 +411,9 @@ impl App {
         Some(0)
     }
 
-    // --- Lo que se enseña ---
+    // --- What is shown ---
 
-    /// Lee la clave elegida y deja elegidos esos valores.
+    /// Reads the selected key and leaves those values selected.
     fn show_key(&self, chosen: &[String]) {
         let path = self.path.borrow().clone();
         let text = match &path {
@@ -422,13 +422,13 @@ impl App {
         };
         self.address.set_text(&text);
         let rows = path.map(|path| path.open(READ).and_then(|key| list::read(&key)));
-        // Si no se puede leer, abajo se dice por qué.
+        // If it cannot be read, the reason is given below.
         let rows = rows.and_then(Result::ok).unwrap_or_default();
         self.list.set(rows, chosen);
         self.show_details();
     }
 
-    /// De quién es el valor elegido o, si no hay ninguno, la clave.
+    /// Whose the selected value is or, if there is none, the key.
     fn show_details(&self) {
         let value = self.list.current().filter(|row| row.exists);
         let text = match (value, &*self.path.borrow()) {
@@ -452,7 +452,7 @@ impl App {
         self.details.set_text(&text);
     }
 
-    /// Enseña por qué no se ha podido hacer algo.
+    /// Shows why something could not be done.
     fn check<T>(&self, what: &str, result: Answer<T>) -> Option<T> {
         match result {
             Ok(result) => Some(result),
@@ -471,9 +471,9 @@ impl App {
         }
     }
 
-    // --- Teclado y menús ---
+    // --- Keyboard and menus ---
 
-    /// ¿Es un mensaje de teclado que atiende la ventana?
+    /// Is it a keyboard message that the window handles?
     fn shortcut(&self, message: &Message) -> bool {
         const TAB: usize = 9;
         const ENTER: usize = 13;
@@ -488,7 +488,7 @@ impl App {
         const F: usize = b'F' as usize;
         let focus = Window::focused();
         let panes = [self.address, self.tree.0, self.list.window, self.details];
-        // Si no es ninguno, es el campo de un nombre que se está cambiando.
+        // If it is none of them, it is the field of a name being changed.
         let Some(at) = panes.iter().position(|&pane| pane == focus) else {
             return false;
         };
@@ -497,7 +497,7 @@ impl App {
             const EM_SET_SELECTION: u32 = 0xB1;
             self.address.focus();
             self.address.send(EM_SET_SELECTION, 0, -1);
-            // Sigue su camino, para que no parezca que se ha pulsado Alt sola.
+            // It goes on its way, so that it does not look as if Alt was pressed alone.
             return false;
         }
         if message.message != wm::KEY_DOWN {
@@ -549,7 +549,7 @@ impl App {
             x: l as i16 as i32,
             y: (l >> 16) as i16 as i32,
         };
-        // Con el teclado no trae sitio.
+        // With the keyboard it brings no position.
         let by_keyboard = l == -1;
         if by_keyboard {
             let area = from.area();
@@ -605,7 +605,7 @@ impl App {
                 let path = self.path.borrow().clone();
                 let chosen = self.list.chosen_names();
                 self.tree.refresh_all();
-                // Puede que ya no esté, o que haya cambiado de sitio.
+                // It may no longer be there, or have changed place.
                 if let Some(path) = path.filter(|path| Some(path) != self.path.borrow().as_ref()) {
                     self.tree.go(&path);
                 }
@@ -624,7 +624,7 @@ impl App {
         }
     }
 
-    /// ¿Se está en la lista, con algo elegido?
+    /// Is the focus on the list, with something selected?
     fn is_on_values(&self) -> bool {
         Window::focused() == self.list.window && !self.list.chosen_names().is_empty()
     }
@@ -707,7 +707,7 @@ impl App {
         let result = self
             .open()
             .and_then(|key| match name.to_lowercase() == old.to_lowercase() {
-                // Es el mismo con otras mayúsculas: hay que quitarlo antes.
+                // It is the same one with different case: it has to be removed first.
                 true => {
                     let value = key.value(&old)?;
                     key.delete_value(&old)?;
@@ -719,7 +719,7 @@ impl App {
             .check("No se puede cambiar el nombre.", result)
             .is_some();
         *self.renamed.borrow_mut() = done.then(|| name.to_owned());
-        // Cuando la lista ya haya terminado de cambiarlo.
+        // When the list has finished changing it.
         self.window.post(wm::RELOAD, 0, 0);
         done
     }
@@ -761,7 +761,7 @@ impl App {
             let result = registry::delete(&path, 0);
             match self.check("No se puede eliminar la clave.", result) {
                 Some(()) => self.tree.remove(item),
-                // Puede que se haya borrado una parte.
+                // A part may have been deleted.
                 None => self.command(id::REFRESH),
             }
         }
@@ -775,7 +775,7 @@ impl App {
             return;
         };
         let owner = self.window;
-        // Lo que un campo de texto cambiaría se edita como bytes.
+        // What a text field would alter is edited as bytes.
         let units = units(&data);
         let text = String::from_utf16(units.split(|&unit| unit == 0).next().unwrap_or_default());
         let is_plain = |text: &String| !text.replace("\r\n", "").contains(['\r', '\n']);
@@ -824,13 +824,13 @@ impl App {
     }
 
     fn find_next(&self) {
-        /// Lo que se busca entre un vistazo a los mensajes y el siguiente.
+        /// What is searched between one look at the messages and the next.
         const TURN: Duration = Duration::from_millis(40);
         let query = self.query.borrow().clone();
         let path = self.path.borrow().clone();
         let after = self.list.chosen_names().pop();
         let mut search = Search::new(&query, path.as_ref());
-        // Primero, lo que queda de la clave en la que se está.
+        // First, what is left of the current key.
         let here = path.and_then(|path| search.values(&path, after.as_deref()));
         let found = match here {
             Some(found) => Some(Some(found)),
@@ -845,7 +845,7 @@ impl App {
             }),
         };
         match found {
-            // Se ha cancelado.
+            // It has been canceled.
             None => {}
             Some(None) => self
                 .window
@@ -863,7 +863,7 @@ impl App {
     }
 }
 
-/// Una ruta escrita a mano, con «Equipo» delante o sin él.
+/// A path written by hand, with "Equipo" in front or without it.
 fn typed_path(text: &str) -> Option<Path> {
     let text = text.trim();
     let start = text.split(['\\', '/']).next().unwrap_or_default();
@@ -877,9 +877,9 @@ fn typed_path(text: &str) -> Option<Path> {
 }
 
 /// # Safety
-/// El texto acaba en nulo.
+/// The text ends in a null.
 unsafe fn read_text(text: *const u16) -> String {
-    // SAFETY: lo asegura quien llama.
+    // SAFETY: the caller guarantees it.
     let units = (0..).map(|at| unsafe { *text.add(at) });
     String::from_utf16_lossy(&units.take_while(|&unit| unit != 0).collect::<Vec<_>>())
 }

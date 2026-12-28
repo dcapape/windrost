@@ -1,7 +1,7 @@
-//! `ComboBox`: un campo con lo elegido y una lista que se abre debajo.
+//! `ComboBox`: a field with the selection and a list that opens below it.
 //!
-//! La lista es una ventana de la clase `ComboLBox`, de `listbox.rs`, que guarda los
-//! elementos. Mientras está abierta tiene el ratón capturado.
+//! The list is a window of the `ComboLBox` class, from `listbox.rs`, which keeps the items. While
+//! it is open it has the mouse captured.
 
 use crate::controls::{
     client, common, control_brush, is_enabled, measuring, notified, notify, paint, to_screen,
@@ -25,7 +25,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use comun::user::Lock;
 
-/// Mensajes de los desplegables que no pasan tal cual a la lista.
+/// Combo box messages that are not passed to the list as is.
 mod cb {
     pub const GET_EDIT_SELECTION: u32 = 0x140;
     pub const LIMIT_TEXT: u32 = 0x141;
@@ -48,7 +48,7 @@ mod cb {
 
 /// Estilos.
 mod cbs {
-    /// Los tres tipos: con la lista siempre a la vista, con texto o de solo elegir.
+    /// The three types: with the list always visible, with text or for selecting only.
     pub const SIMPLE: u32 = 1;
     pub const KIND: u32 = 3;
     pub const LIST_ONLY: u32 = 3;
@@ -77,36 +77,36 @@ mod cbn {
 }
 
 const ERROR: u64 = -1i64 as u64;
-/// Entre el borde de la ventana y el campo.
+/// Between the window border and the field.
 const MARGIN: i32 = 3;
-/// Ancho del botón con la flecha.
+/// Width of the button with the arrow.
 const BUTTON: i32 = scroll::SIZE;
-/// Borde de la lista, por los dos lados.
+/// Border of the list, on both sides.
 const LIST_BORDERS: i32 = 2;
-/// Elementos que se ven si el programa no deja sitio para ninguno.
+/// Visible items if the program leaves no room for any.
 const MOST_ROWS: usize = 30;
 
 #[derive(Clone, Copy)]
 struct Combo {
     style: u32,
     list: u64,
-    /// Cuadro de texto del campo, o cero si solo se puede elegir.
+    /// Edit box of the field, or zero if it is only possible to select.
     edit: u64,
-    /// El texto lo cambia el control, y no hay que avisar.
+    /// The text is being changed by the control, and no notification is needed.
     quiet: bool,
-    /// Alto del campo.
+    /// Height of the field.
     field: i32,
-    /// Alto de la lista abierta y ancho mínimo, según el programa.
+    /// Height of the open list and minimum width, according to the program.
     list_height: i32,
     list_width: i32,
-    /// La flecha abajo abre la lista en vez de elegir el siguiente.
+    /// The down arrow opens the list instead of selecting the next one.
     extended: bool,
     dropped: bool,
     pressed: bool,
     hot: bool,
-    /// Lo elegido antes de que el ratón pasara por la lista.
+    /// The selection before the mouse moved over the list.
     before: i32,
-    /// Lo que ha girado la rueda y no llega a un paso.
+    /// What the wheel has turned that does not amount to a step.
     wheel: i32,
 }
 
@@ -125,7 +125,7 @@ impl Combo {
         self.style & (cbs::OWNER_FIXED | cbs::OWNER_VARIABLE) != 0
     }
 
-    /// La lista está siempre debajo.
+    /// The list is always below.
     fn is_simple(&self) -> bool {
         self.style & cbs::KIND == cbs::SIMPLE
     }
@@ -138,12 +138,12 @@ impl Combo {
         !self.is_drawn() || self.style & cbs::STRINGS != 0
     }
 
-    /// Alto con la lista cerrada.
+    /// Height with the list closed.
     fn height(&self) -> i32 {
         self.field + 2 * MARGIN
     }
 
-    /// Dónde van el campo y el botón, que `CBS_SIMPLE` no tiene.
+    /// Where the field and the button go, the latter absent in `CBS_SIMPLE`.
     fn places(&self, width: i32) -> (Rect, Rect) {
         let bottom = MARGIN + self.field;
         if self.is_simple() {
@@ -162,12 +162,12 @@ impl Combo {
     }
 }
 
-/// El `ComboBox` que crea una lista o un cuadro de texto, por el dato que les da.
+/// The `ComboBox` that creates a list or an edit box, from the data it gives them.
 pub fn owner(parameter: u64) -> u64 {
     get(parameter).map_or(0, |_| parameter)
 }
 
-/// Quien dibuja los elementos.
+/// Whoever draws the items.
 pub fn drawn(window: u64) -> Drawn {
     Drawn {
         kind: owner::COMBO,
@@ -177,7 +177,7 @@ pub fn drawn(window: u64) -> Drawn {
     }
 }
 
-/// Se ha elegido otro elemento con el teclado.
+/// Another item has been selected with the keyboard.
 pub fn changed(window: u64) {
     let Some(combo) = get(window) else {
         return;
@@ -192,9 +192,9 @@ pub fn changed(window: u64) {
     show_chosen(window, true);
 }
 
-// El cuadro de texto.
+// The edit box.
 
-/// Cambia el texto sin avisar al programa.
+/// Changes the text without notifying the program.
 fn set_text(window: u64, text: &[u16], select: bool) {
     let Some(combo) = get(window).filter(|combo| combo.edit != 0) else {
         return;
@@ -208,7 +208,7 @@ fn set_text(window: u64, text: &[u16], select: bool) {
     }
 }
 
-/// Pone en el cuadro el elemento elegido.
+/// Puts the selected item in the box.
 fn show_chosen(window: u64, select: bool) {
     if let Some(combo) = get(window).filter(|combo| combo.edit != 0 && combo.has_strings()) {
         set_text(window, &chosen_text(&combo), select);
@@ -224,14 +224,14 @@ fn edit_text(combo: &Combo) -> Vec<u16> {
     text
 }
 
-/// Busca lo que empieza como el texto. Con nulo al final.
+/// Finds what starts like the text. With a null at the end.
 fn find_text(combo: &Combo) -> i32 {
     let mut text = edit_text(combo);
     text.push(0);
     send(combo.list, lb::FIND, ERROR, text.as_ptr() as u64) as i32
 }
 
-/// Aviso del cuadro de texto.
+/// Notification from the edit box.
 pub fn edit_told(window: u64, code: u64) {
     let Some(combo) = get(window) else {
         return;
@@ -245,7 +245,8 @@ pub fn edit_told(window: u64, code: u64) {
         _ if combo.quiet => {}
         en::UPDATED => notify(window, cbn::TEXT_UPDATED),
         en::CHANGED => {
-            // Lo escrito ya no es lo elegido; con la lista abierta, señala lo parecido.
+            // What is typed is no longer the selection; with the list open, highlights the closest
+            // match.
             let found = if combo.dropped { find_text(&combo) } else { -1 };
             send(combo.list, lb::SET_CURRENT, found as u32 as u64, 0);
             if found < 0 {
@@ -258,7 +259,7 @@ pub fn edit_told(window: u64, code: u64) {
     }
 }
 
-/// Tecla del cuadro de texto. Devuelve si es cosa de la lista.
+/// Key from the edit box. Returns whether it is the list's business.
 pub fn edit_key(window: u64, key: u64, with_alt: bool) -> bool {
     match key {
         key::UP | key::DOWN | key::PAGE_UP | key::PAGE_DOWN | F4 => {
@@ -283,10 +284,10 @@ fn lose_focus(window: u64) {
     notify(window, cbn::NO_FOCUS);
 }
 
-// La lista.
+// The list.
 
 fn text_height(window: u64) -> i32 {
-    /// Alto de la fuente del sistema, con la que Windows mide si no hay otra.
+    /// Height of the system font, which Windows measures with if there is no other.
     const SYSTEM_FONT: i32 = 16;
     if with(window, |window| window.font) == Some(0) {
         return SYSTEM_FONT;
@@ -294,7 +295,7 @@ fn text_height(window: u64) -> i32 {
     measuring(window, |context| measure(context, &['X' as u16]).y)
 }
 
-/// Alto de la lista con filas enteras. Cerrada, el de las que caben.
+/// Height of the list with whole rows. When closed, that of the ones that fit.
 fn list_height(combo: &Combo, only_used: bool) -> i32 {
     let count = send(combo.list, lb::GET_COUNT, 0, 0) as usize;
     let row = |at: usize| match at < count {
@@ -303,7 +304,7 @@ fn list_height(combo: &Combo, only_used: bool) -> i32 {
     };
     let room = combo.list_height - LIST_BORDERS;
     if room < row(0) {
-        // Sin sitio para ninguno, los que haya: así lo hacen los controles modernos.
+        // Without room for any, as many as there are: that is what modern controls do.
         let rows = count.clamp(1, MOST_ROWS);
         return (0..rows).map(row).sum::<i32>() + LIST_BORDERS;
     }
@@ -320,7 +321,7 @@ fn list_height(combo: &Combo, only_used: bool) -> i32 {
     used + LIST_BORDERS
 }
 
-/// Da a la lista el tamaño que tiene cerrada.
+/// Gives the list the size it has when closed.
 fn arrange(window: u64) {
     const QUIET: u32 = swp::NO_MOVE | swp::NO_ORDER | swp::NO_ACTIVATE;
     let Some(combo) = get(window).filter(|combo| combo.list != 0 && !combo.dropped) else {
@@ -356,7 +357,7 @@ fn open(window: u64) {
     };
     notify(window, cbn::OPENED);
     if combo.edit != 0 && combo.has_strings() {
-        // Se abre por lo que hay escrito.
+        // It opens at what is typed.
         let found = find_text(&combo);
         if found >= 0 {
             send(combo.list, lb::SET_CURRENT, found as u64, 0);
@@ -404,7 +405,7 @@ fn open(window: u64) {
     invalidate(window, None, true);
 }
 
-/// Cierra la lista, con lo que señala el ratón o con lo que había.
+/// Closes the list, with what the mouse points at or with what was there.
 fn close(window: u64, accept: bool) {
     let Some(combo) = get(window).filter(|combo| combo.dropped) else {
         return;
@@ -431,7 +432,7 @@ fn close(window: u64, accept: bool) {
     notify(window, cbn::CLOSED);
 }
 
-/// Ratón sobre la lista abierta, que lo tiene capturado.
+/// Mouse over the open list, which has it captured.
 pub fn list_mouse(window: u64, list: u64, message: u32, lparam: u64) {
     let Some(combo) = get(window).filter(|combo| combo.dropped) else {
         return;
@@ -448,7 +449,7 @@ pub fn list_mouse(window: u64, list: u64, message: u32, lparam: u64) {
                 close(window, false);
                 return;
             }
-            // La barra sigue al ratón por su cuenta; luego vuelve a ser de la lista.
+            // The bar follows the mouse on its own; afterwards it belongs to the list again.
             let bar = match scroll::hit_test(&info, at.x, at.y) {
                 Some(hit::VERTICAL_SCROLL) => scroll::VERTICAL,
                 Some(hit::HORIZONTAL_SCROLL) => scroll::HORIZONTAL,
@@ -472,7 +473,7 @@ pub fn list_mouse(window: u64, list: u64, message: u32, lparam: u64) {
 
 // Dibujo.
 
-/// Texto del elemento elegido.
+/// Text of the selected item.
 fn chosen_text(combo: &Combo) -> Vec<u16> {
     let chosen = combo.chosen();
     let length = send(combo.list, lb::GET_TEXT_LENGTH, chosen as u32 as u64, 0) as i32;
@@ -490,7 +491,7 @@ fn chosen_text(combo: &Combo) -> Vec<u16> {
     text
 }
 
-/// Alrededor del cuadro de texto: el borde de siempre y la flecha.
+/// Around the edit box: the usual border and the arrow.
 fn draw_edit_frame(context: u64, area: &Rect, combo: &Combo, button: &Rect, enabled: bool) {
     let whole = Rect::new(0, 0, area.right, combo.height());
     let focused = state().focus == combo.edit;
@@ -544,7 +545,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
         fill(context, area, theme::BUTTON_DISABLED);
         graphics::frame(context, area, theme::ARROW_DISABLED);
     }
-    // Si el programa pone sus colores, el campo va con ellos.
+    // If the program sets its colors, the field uses them.
     let brush = control_brush(window, context, COLOR_EDIT);
     if let Some(brush) = brush {
         unsafe { graphics::FillRect(context, &field, brush) };
@@ -589,7 +590,7 @@ fn draw(window: u64, context: u64, area: &Rect) {
     }
 }
 
-// La función de la clase.
+// The class function.
 
 fn create(window: u64) -> bool {
     let Some(combo) = get(window) else {
@@ -607,7 +608,7 @@ fn create(window: u64) -> bool {
         combo.list_height
     });
 
-    // Los estilos de la lista que corresponden a los del desplegable.
+    // The list styles that correspond to those of the combo box.
     let simple = combo.is_simple();
     let mut style = ws::BORDER | 0x1; // LBS_NOTIFY
     style |= match simple {
@@ -616,7 +617,7 @@ fn create(window: u64) -> bool {
     };
     style |= combo.style & (ws::VERTICAL_SCROLL | ws::HORIZONTAL_SCROLL);
     style |= combo.style & (cbs::OWNER_FIXED | cbs::OWNER_VARIABLE);
-    style |= 0x100; // LBS_NOINTEGRALHEIGHT: el alto lo pone el desplegable
+    style |= 0x100; // LBS_NOINTEGRALHEIGHT: the height is set by the combo box
     for (own, other) in [
         (cbs::SORT, 0x2),
         (cbs::STRINGS, 0x40),
@@ -637,7 +638,7 @@ fn create(window: u64) -> bool {
     };
     let make =
         |class: &[u16], style: u32, ex_style: u32, size: (i32, i32), parent: u64, id: u64| {
-            // SAFETY: el nombre de la clase es válido durante la llamada.
+            // SAFETY: the class name is valid during the call.
             unsafe {
                 CreateWindowExW(
                     ex_style,
@@ -680,14 +681,14 @@ fn create(window: u64) -> bool {
     list != 0
 }
 
-/// Da a la ventana el alto del campo.
+/// Gives the window the height of the field.
 fn resize(window: u64) {
     const QUIET: u32 = swp::NO_MOVE | swp::NO_ORDER | swp::NO_ACTIVATE;
     let (Some(combo), Some(info)) = (get(window), info(window)) else {
         return;
     };
     if !combo.is_simple() && info.frame.height() != combo.height() {
-        // Con el alto justo no cambia el de la lista.
+        // With the exact height, that of the list does not change.
         SetWindowPos(window, 0, 0, 0, info.frame.width(), combo.height(), QUIET);
     }
     arrange(window);
@@ -726,7 +727,7 @@ fn press_key(window: u64, key: u64, with_alt: bool) -> bool {
     true
 }
 
-/// Mensaje que se pasa a la lista, si solo es cosa suya.
+/// Message that is passed to the list, if it is only its business.
 fn list_message(message: u32) -> Option<u32> {
     Some(match message {
         0x143 => lb::ADD,
@@ -791,7 +792,7 @@ fn message(window: u64, combo: &Combo, message: u32, wparam: u64, lparam: u64) -
             send(combo.edit, em::SET_LIMIT, wparam, 0);
             1
         }
-        // SAFETY: es un texto del programa.
+        // SAFETY: it is a text of the program.
         cb::DIRECTORY => unsafe { directory::list(window, true, wparam, lparam) },
         cb::SHOW => {
             match wparam {
@@ -808,7 +809,7 @@ fn message(window: u64, combo: &Combo, message: u32, wparam: u64, lparam: u64) -
             let width = info.frame.width().max(combo.list_width);
             let height = combo.height() + combo.list_height;
             let area = Rect::sized(info.frame.left, info.frame.top, width, height);
-            // SAFETY: quien manda el mensaje responde del rectángulo.
+            // SAFETY: the sender of the message is responsible for the rectangle.
             unsafe { *(lparam as *mut Rect) = area };
             1
         }
@@ -860,7 +861,7 @@ pub unsafe extern "system" fn procedure(
     const SET_REDRAW: u32 = 0x0B;
     const ALL_KEYS: u64 = 0x4;
     if message == wm::NC_CREATE {
-        // SAFETY: es la `CREATESTRUCT` de `WM_NCCREATE`.
+        // SAFETY: it is the `CREATESTRUCT` of `WM_NCCREATE`.
         let style = unsafe { &*(lparam as *const CreateStruct) }.style;
         let combo = Combo {
             style,
@@ -878,7 +879,7 @@ pub unsafe extern "system" fn procedure(
             wheel: 0,
         };
         COMBOS.lock().insert(window, combo);
-        // Las barras son para la lista, y el borde lo dibuja el control.
+        // The scroll bars are for the list, and the border is drawn by the control.
         let bars = ws::VERTICAL_SCROLL | ws::HORIZONTAL_SCROLL | ws::BORDER;
         if let Some(info) = info(window) {
             const CLIENT_EDGE: u32 = 0x200;
@@ -912,10 +913,10 @@ pub unsafe extern "system" fn procedure(
             0
         }
         wm::POS_CHANGING => {
-            // SAFETY: es la `WINDOWPOS` de `SetWindowPos`.
+            // SAFETY: it is the `WINDOWPOS` of `SetWindowPos`.
             let position = unsafe { &mut *(lparam as *mut Position) };
             if position.flags & swp::NO_SIZE != 0 || combo.field == 0 || position.height == 0 {
-                // No cambia de tamaño.
+                // The size does not change.
             } else if combo.is_simple() {
                 let height = (position.height - combo.height()).max(0);
                 with_combo(window, |combo| combo.list_height = height);
@@ -955,24 +956,24 @@ pub unsafe extern "system" fn procedure(
             send(combo.edit, message, wparam, lparam)
         }
         wm::SET_TEXT if combo.edit != 0 => {
-            // SAFETY: quien manda el mensaje responde del texto.
+            // SAFETY: the sender of the message is responsible for the text.
             let text = unsafe { units(lparam as *const u16) }.to_vec();
             set_text(window, &text, false);
             1
         }
-        // Los del cuadro y los de la lista son para el programa.
+        // Those of the box and those of the list are for the program.
         wm::CONTROL_COLOR_FIRST..=wm::CONTROL_COLOR_STATIC => {
             send(notified(window), message, wparam, lparam)
         }
         wm::GET_TEXT => {
             let text = chosen_text(&combo);
-            // SAFETY: quien manda el mensaje dice cuánto cabe.
+            // SAFETY: the sender of the message says how much fits.
             unsafe { crate::text::give(&text, lparam as *mut u16, wparam as i32) as u64 }
         }
         wm::GET_TEXT_LENGTH => chosen_text(&combo).len() as u64,
         wm::SET_TEXT => ERROR,
         wm::GET_DIALOG_CODE => {
-            // Con la lista abierta, Intro y Escape la cierran.
+            // With the list open, Enter and Escape close it.
             let closes = [key::RETURN, key::ESCAPE].contains(&wparam) && lparam != 0;
             0x81 | if combo.dropped && closes { ALL_KEYS } else { 0 }
         }
@@ -1021,7 +1022,7 @@ pub unsafe extern "system" fn procedure(
                 invalidate(window, None, true);
             }
             if state().capture == window && combo.dropped {
-                // Se puede elegir sin soltar el botón.
+                // It is possible to select without releasing the button.
                 let at = to_screen(window, lparam);
                 if let Some(list) = info(combo.list)
                     && list.client.contains(at.x, at.y)
@@ -1108,13 +1109,13 @@ fn fill_info(window: u64, target: u64) -> Bool {
     let Some(combo) = get(window) else {
         return FALSE;
     };
-    // SAFETY: el programa da una `COMBOBOXINFO`, y se comprueba su tamaño.
+    // SAFETY: the program gives a `COMBOBOXINFO`, and its size is checked.
     if target.is_null() || unsafe { (*target).size } as usize != size_of::<ComboInfo>() {
         set_error(error::INVALID_PARAMETER);
         return FALSE;
     }
     let (item, button) = combo.places(client(window).width());
-    // SAFETY: como arriba.
+    // SAFETY: as above.
     unsafe {
         *target = ComboInfo {
             size: size_of::<ComboInfo>() as u32,

@@ -1,7 +1,7 @@
-//! Arrastrar y soltar entre ventanas de un mismo hilo.
+//! Drag and drop between windows of the same thread.
 //!
-//! En Windows también se puede soltar en otro programa: COM lleva las llamadas de un
-//! proceso a otro. mi-os no sabe, así que las ventanas de los demás no admiten nada.
+//! In Windows it is also possible to drop in another program: COM carries the calls from one
+//! process to another. mi-os cannot do that, so the windows of others accept nothing.
 
 use crate::lazy::lazy;
 use crate::object::{add_reference, method, release};
@@ -60,7 +60,7 @@ struct Target {
 
 static TARGETS: Lock<Vec<Target>> = Lock::new(Vec::new());
 
-/// Hilo de una ventana de este programa, o cero.
+/// Thread of a window of this program, or zero.
 unsafe fn thread_of(window: u64) -> u32 {
     let mut process = 0;
     unsafe {
@@ -75,7 +75,7 @@ unsafe fn thread_of(window: u64) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegisterDragDrop(window: u64, object: u64) -> i32 {
-    // Es el error que da Windows a quien no ha llamado a `OleInitialize`.
+    // It is the error Windows gives to whoever has not called `OleInitialize`.
     if state() & ALONE == 0 {
         return E_OUTOFMEMORY;
     }
@@ -113,14 +113,15 @@ pub unsafe extern "system" fn RevokeDragDrop(window: u64) -> i32 {
             unsafe { release(target.object) };
             S_OK
         }
-        // Al destruirse una ventana, su destino sigue apuntado: por eso se mira después.
+        // When a window is destroyed, its target remains registered: that is why it is checked
+        // afterwards.
         None if unsafe { thread_of(window) } == 0 => DRAGDROP_E_INVALIDHWND,
         None => DRAGDROP_E_NOTREGISTERED,
     }
 }
 
-/// Destino de la ventana que hay en un punto, o de la que la contiene. Trae una
-/// referencia, por si el programa lo quita mientras tanto.
+/// Target of the window at a point, or of the one that contains it. It comes with a reference, in
+/// case the program removes it in the meantime.
 unsafe fn target_at(point: Point) -> Option<(u64, u64)> {
     unsafe {
         let mut window = WindowFromPoint(point);
@@ -142,7 +143,7 @@ unsafe fn target_at(point: Point) -> Option<(u64, u64)> {
     }
 }
 
-/// Botones y teclas pulsados, como los de los mensajes del ratón, y Alt.
+/// Pressed buttons and keys, like those of the mouse messages, and Alt.
 unsafe fn pressed() -> u32 {
     let keys = [
         (0x01, 0x01),
@@ -158,12 +159,12 @@ unsafe fn pressed() -> u32 {
     down.map(|(_, bit)| bit).sum()
 }
 
-/// Lo que se está arrastrando.
+/// What is being dragged.
 struct Drag {
     data: u64,
     source: u64,
     allowed: u32,
-    /// Ventana y objeto sobre los que está.
+    /// Window and object it is over.
     over: Option<(u64, u64)>,
     effect: u32,
 }
@@ -180,7 +181,7 @@ impl Drag {
         self.effect = DROPEFFECT_NONE;
     }
 
-    /// Avisa al destino de por dónde va el ratón.
+    /// Tells the target where the mouse is.
     unsafe fn moved(&mut self, keys: u32, point: Point) {
         type Enter = unsafe extern "system" fn(u64, u64, u32, Point, *mut u32) -> i32;
         type Over = unsafe extern "system" fn(u64, u32, Point, *mut u32) -> i32;
@@ -209,7 +210,7 @@ impl Drag {
         }
     }
 
-    /// El origen puede poner su puntero.
+    /// The source can set its own pointer.
     unsafe fn show(&self) {
         type Feedback = unsafe extern "system" fn(u64, u32) -> i32;
         const ARROW: u64 = 32512;
@@ -243,8 +244,8 @@ impl Drag {
         }
     }
 
-    /// Recoge los mensajes. El ratón y el teclado son del arrastre; los demás, de las
-    /// ventanas. Devuelve si hay que dejarlo y si se ha pulsado Esc.
+    /// Collects the messages. The mouse and the keyboard belong to the drag; the rest, to the
+    /// windows. Returns whether it has to stop and whether Esc has been pressed.
     unsafe fn attend(&self) -> (bool, bool) {
         const REMOVE: u32 = 1;
         const QUIT: u32 = 0x12;
@@ -272,14 +273,14 @@ impl Drag {
 
     unsafe fn run(&mut self, capture: u64) -> (i32, u32) {
         type Continue = unsafe extern "system" fn(u64, i32, u32) -> i32;
-        /// Con el ratón quieto también hay que avisar: el destino puede ir desplazando
-        /// lo que enseña.
+        /// With the mouse still, it also has to be notified: the target may be scrolling what it
+        /// shows.
         const TURN_MS: u32 = 50;
         const ALL_INPUT: u32 = 0x4FF;
         unsafe {
             loop {
                 let (quit, escape) = self.attend();
-                // Otra ventana puede haberse quedado con el ratón.
+                // Another window may have captured the mouse.
                 let lost = quit || GetCapture() != capture;
                 let (keys, mut point) = (pressed(), Point::default());
                 GetCursorPos(&mut point);
@@ -307,7 +308,7 @@ impl Drag {
     }
 }
 
-/// No vuelve hasta que se sueltan los datos o el origen lo deja.
+/// Does not return until the data are dropped or the source stops it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DoDragDrop(
     data: u64,
@@ -322,7 +323,7 @@ pub unsafe extern "system" fn DoDragDrop(
     if state() & ALONE == 0 {
         return CO_E_NOTINITIALIZED;
     }
-    // «STATIC», con su nulo.
+    // "STATIC", with its null.
     let class = [0x53u16, 0x54, 0x41, 0x54, 0x49, 0x43, 0];
     let mut drag = Drag {
         data,
@@ -332,7 +333,7 @@ pub unsafe extern "system" fn DoDragDrop(
         effect: DROPEFFECT_NONE,
     };
     unsafe {
-        // Una ventana que no se ve recibe el ratón mientras dura.
+        // A window that is not visible receives the mouse while it lasts.
         let capture = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
         if capture == 0 {
             return E_OUTOFMEMORY;

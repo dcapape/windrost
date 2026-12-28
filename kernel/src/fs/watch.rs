@@ -1,5 +1,5 @@
-//! Avisos de lo que cambia en una carpeta. Desde la primera vez que alguien pregunta con un
-//! identificador, se guarda para él lo que pasa hasta que vuelve a preguntar.
+//! Notifications of what changes in a folder. From the first time someone asks with a handle, what
+//! happens is kept for it until it asks again.
 
 use super::{Files, OpenFile, READ_ACCESS, Result, with_files};
 use crate::pipe::Completion;
@@ -10,21 +10,22 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::{Status, notify};
 
-/// Lo que se guarda sin que nadie lo lea. Si hay más, se dice que hay que mirarlo todo.
+/// What is kept without anyone reading it. If there is more, the answer is that everything has to
+/// be looked at.
 const MAX_STORED: usize = 64 * 1024;
 
-/// Lo que espera uno de los identificadores abiertos de una carpeta.
+/// What one of the open handles of a folder is waiting for.
 pub struct Watch {
     id: u64,
     filter: u32,
     with_folders: bool,
-    /// Lo que mide el primer sitio que dieron para los avisos.
+    /// Size of the first buffer given for the notifications.
     room: usize,
-    /// Los avisos, ya escritos como los quiere el programa.
+    /// The notifications, already written the way the program wants them.
     stored: Vec<u8>,
-    /// Dónde empieza el último.
+    /// Where the last one starts.
     last: usize,
-    /// Se han perdido avisos.
+    /// Notifications have been lost.
     lost: bool,
     requests: VecDeque<Request>,
     done: Arc<Event>,
@@ -36,8 +37,8 @@ struct Request {
     size: usize,
 }
 
-/// Una petición que ha terminado. Se avisa ya sin el disco ocupado, porque avisar puede
-/// despertar a otro o soltar el proceso, que cierra sus archivos.
+/// A request that has finished. It is notified once the disk is no longer busy, because notifying
+/// can wake someone else or drop the process, which closes its files.
 pub struct Ended {
     request: Request,
     status: Status,
@@ -54,7 +55,7 @@ impl Ended {
             let written = completion.process.space.lock().write(*buffer, &self.data);
             status = written.err().unwrap_or(status);
         }
-        // Si el proceso ya no tiene ahí su memoria, no hay a quién decírselo.
+        // If the process no longer has its memory there, there is nobody to tell.
         let _ = completion.finish(status, self.data.len() as u64);
     }
 }
@@ -68,7 +69,7 @@ impl Watch {
             record.extend(value.to_le_bytes());
         }
         record.extend(name);
-        // Escribir muchas veces seguidas en un archivo es un solo cambio.
+        // Writing many times in a row to a file is a single change.
         if action == notify::MODIFIED && self.stored.get(self.last..) == Some(&record[..]) {
             return;
         }
@@ -88,7 +89,7 @@ impl Watch {
         self.stored.extend(record);
     }
 
-    /// Contesta a quien espere, si hay algo que contarle.
+    /// Answers whoever is waiting, if there is something to tell.
     fn answer(&mut self, ended: &mut Vec<Ended>) {
         if self.stored.is_empty() && !self.lost {
             return;
@@ -120,13 +121,13 @@ impl Watch {
     }
 }
 
-/// La carpeta de una ruta y el nombre.
+/// The folder of a path and the name.
 fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('\\').unwrap_or(("", path))
 }
 
 impl Files {
-    /// Ha cambiado algo de un archivo. `filter` dice de qué clase es el cambio.
+    /// Something in a file has changed. `filter` tells what kind of change it is.
     pub fn note(&mut self, path: &str, action: u32, filter: u32) {
         for watch in &mut self.watches {
             let mut open = self.open.iter();
@@ -146,7 +147,7 @@ impl Files {
         }
     }
 
-    /// Ha aparecido, desaparecido o cambiado de nombre.
+    /// It has appeared, disappeared or changed its name.
     pub fn note_name(&mut self, path: &str, action: u32, is_directory: bool) {
         let filter = if is_directory {
             notify::DIRECTORY_NAME
@@ -176,7 +177,7 @@ impl Files {
         }
     }
 
-    /// Se cierra el identificador con el que se miraba.
+    /// The handle used for watching is closed.
     pub fn stop_watching(&mut self, id: u64) {
         for watch in self.watches.extract_if(.., |watch| watch.id == id) {
             self.ended.extend(watch.end(Status::NOTIFY_CLEANUP));
@@ -185,8 +186,8 @@ impl Files {
 }
 
 impl OpenFile {
-    /// Pide el siguiente cambio de la carpeta. Lo que se busca y dónde lo dice la primera
-    /// llamada, como en Windows.
+    /// Asks for the next change in the folder. What to look for and where is set by the first call,
+    /// as in Windows.
     pub fn watch(
         &self,
         mut completion: Completion,
@@ -235,7 +236,7 @@ impl OpenFile {
         })
     }
 
-    /// Lo que se activa cuando cambia algo, si es una carpeta que se mira.
+    /// What is signaled when something changes, if it is a watched folder.
     pub fn changed(&self) -> Option<Arc<Event>> {
         let find = |files: &mut Files| {
             let watch = files.watches.iter().find(|watch| watch.id == self.id);
@@ -244,8 +245,8 @@ impl OpenFile {
         with_files(find).ok().flatten()
     }
 
-    /// Anula las esperas de un proceso, o la que tenga ese `IO_STATUS_BLOCK`. Devuelve si
-    /// había alguna.
+    /// Cancels the waits of a process, or the one with that `IO_STATUS_BLOCK`. Returns whether
+    /// there was any.
     pub fn cancel(&self, process: &Process, io_status: u64) -> bool {
         let cancelled = with_files(|files| {
             let mut watches = files.watches.iter_mut();

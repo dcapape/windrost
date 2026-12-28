@@ -1,5 +1,5 @@
-//! Selector de fecha y hora (`SysDateTimePick32`): se escribe por partes, se cambia con las
-//! flechas o se elige en un calendario que se abre debajo.
+//! Date and time picker (`SysDateTimePick32`): it is typed by parts, changed with the arrows or
+//! chosen in a calendar that opens below.
 
 use crate::arrows::udm;
 use crate::base::{
@@ -41,7 +41,7 @@ mod style {
     pub const ARROWS: u32 = 0x1;
     pub const CHECK: u32 = 0x2;
     pub const LONG: u32 = 0x4;
-    /// Los tres formatos que no son el corto.
+    /// The three formats other than the short one.
     pub const FORMATS: u32 = 0xC;
     pub const CENTURY: u32 = 0xC;
     pub const TIME: u32 = 0x9;
@@ -49,7 +49,8 @@ mod style {
     pub const RIGHT: u32 = 0x20;
 }
 
-/// Avisos. Los que llevan texto van de una forma u otra según la ventana del programa.
+/// Notifications. Those that carry text go in one form or the other depending on the program's
+/// window.
 mod dtn {
     pub const CLOSED: i32 = -753;
     pub const OPENED: i32 = -754;
@@ -60,7 +61,7 @@ mod dtn {
     pub const WRITTEN: (i32, i32) = (-745, -758);
 }
 
-/// Con fecha o sin ella.
+/// With or without a date.
 const VALID: u32 = 0;
 const NONE: u32 = 1;
 
@@ -71,24 +72,24 @@ const F4: u64 = 0x73;
 
 struct Picker {
     time: SystemTime,
-    /// Con la casilla sin marcar no hay ninguna fecha.
+    /// With the check box cleared there is no date.
     has_time: bool,
     limits: [Option<SystemTime>; 2],
-    /// El formato del programa, si ha puesto uno.
+    /// The program's format, if it has set one.
     pattern: Option<Vec<u16>>,
     font: u64,
     calendar_font: u64,
     calendar_style: u32,
     colors: [Option<u32>; 6],
-    /// La parte elegida. La casilla es `CHECK`.
+    /// The selected part. The check box is `CHECK`.
     part: usize,
-    /// Las cifras que se van escribiendo en ella.
+    /// The digits being typed in it.
     typed: Vec<u8>,
     calendar: u64,
     arrows: u64,
     edit: u64,
     is_hot: bool,
-    /// Hay que cerrar el calendario.
+    /// The calendar has to be closed.
     is_closing: bool,
 }
 
@@ -102,7 +103,7 @@ struct Changed {
     time: SystemTime,
 }
 
-/// `NMDATETIMEFORMAT`. El final es un texto de una forma o de la otra.
+/// `NMDATETIMEFORMAT`. The end is a text in one form or the other.
 #[repr(C)]
 struct Formatted {
     header: Header,
@@ -174,7 +175,7 @@ impl Picker {
         match style & style::FORMATS {
             style::LONG => dates::info(locale::LONG_DATE),
             style::CENTURY => {
-                // Con las cuatro cifras del año.
+                // With the four digits of the year.
                 let mut pattern = Vec::new();
                 for piece in pieces(&dates::info(locale::SHORT_DATE)) {
                     match piece {
@@ -192,7 +193,7 @@ impl Picker {
     }
 
     fn is_allowed(&self, time: &SystemTime) -> bool {
-        // Sin el día de la semana, las fechas se comparan como listas.
+        // Without the day of the week, dates compare like lists.
         let key = |time: &SystemTime| {
             let [year, month, _, day, rest @ ..] = *time;
             (year, month, day, rest)
@@ -202,7 +203,7 @@ impl Picker {
     }
 }
 
-/// Lo que se ve en cada trozo del formato, y dónde. Los `X` los escribe el programa.
+/// What is seen in each piece of the format, and where. The `X` ones are written by the program.
 struct Part {
     piece: Piece,
     text: Vec<u16>,
@@ -230,7 +231,7 @@ fn button_place(window: u64, area: &Rect) -> Rect {
     }
 }
 
-/// Lo que dice el programa para un trozo `XXX` del formato.
+/// What the program says for an `XXX` piece of the format.
 fn ask_text(window: u64, count: usize) -> (Vec<u16>, i32) {
     let Some(time) = state::<Picker>(window).map(|picker| picker.time) else {
         return (Vec::new(), 0);
@@ -252,7 +253,7 @@ fn ask_text(window: u64, count: usize) -> (Vec<u16>, i32) {
     };
     formatted.display = &raw const formatted.room as u64;
     notify_with(window, either(dtn::FORMAT, narrow), &mut formatted);
-    // SAFETY: es lo que da el programa, o el sitio de aquí.
+    // SAFETY: it is what the program gives, or the space from here.
     let text = unsafe { read_text(formatted.display, narrow) };
     (text, query.size.x)
 }
@@ -276,7 +277,7 @@ fn parts(window: u64) -> Vec<Part> {
             Piece::Text(text) => (text.clone(), 0),
             Piece::Field(b'X', count) => ask_text(window, *count),
             Piece::Field(letter, count) => {
-                // Mientras se escribe, lo escrito.
+                // While typing, what has been typed.
                 let text = match &typed {
                     Some((part, digits)) if *part == at => {
                         digits.iter().map(|&digit| digit as u16).collect()
@@ -309,7 +310,7 @@ fn tell_change(window: u64) {
     notify_with(window, dtn::CHANGED, &mut change);
 }
 
-/// Pone una fecha del usuario, si vale, y lo dice.
+/// Sets a date from the user, if it is valid, and reports it.
 fn change(window: u64, time: SystemTime) -> bool {
     let Some(picker) = state::<Picker>(window) else {
         return false;
@@ -337,7 +338,7 @@ fn chosen_part(window: u64) -> Option<(u8, usize)> {
     }
 }
 
-/// Los límites de una parte y su valor.
+/// The limits of a part and its value.
 fn bounds(time: &SystemTime, letter: u8) -> Option<(usize, i32, i32)> {
     let last_day = month_length(time[0].into(), time[1].into());
     Some(match letter {
@@ -351,14 +352,15 @@ fn bounds(time: &SystemTime, letter: u8) -> Option<(usize, i32, i32)> {
     })
 }
 
-/// Con el día metido en lo que dura el mes.
+/// With the day kept within the length of the month.
 fn fitted(mut time: SystemTime) -> SystemTime {
     let last = month_length(time[0].into(), time[1].into());
     time[3] = time[3].min(last as u16);
     time
 }
 
-/// Sube o baja la parte elegida. Al llegar al final vuelve al principio, sin tocar las demás.
+/// Raises or lowers the selected part. On reaching the end it goes back to the start, without
+/// touching the others.
 fn step(window: u64, up: bool) {
     let Some((letter, _)) = chosen_part(window) else {
         return;
@@ -375,7 +377,7 @@ fn step(window: u64, up: bool) {
     let Some((at, low, high)) = bounds(&time, letter) else {
         return;
     };
-    // Se salta lo que no dejen los límites del programa.
+    // Skips what the program's limits do not allow.
     for _ in low..=high {
         let value = time[at] as i32 + if up { 1 } else { -1 };
         time[at] = match value {
@@ -409,7 +411,7 @@ fn forget_typed(window: u64) {
     }
 }
 
-/// Lo escrito pasa a ser el valor de la parte, si vale.
+/// What was typed becomes the value of the part, if it is valid.
 fn accept_typed(window: u64) {
     let Some((letter, _)) = chosen_part(window) else {
         return;
@@ -427,9 +429,9 @@ fn accept_typed(window: u64) {
         .fold(0, |value, digit| value * 10 + (digit - b'0') as i32);
     let mut time = picker.time;
     let value = match letter {
-        // Con dos cifras, del siglo que toque.
+        // With two digits, of the corresponding century.
         b'y' if digits.len() <= 2 => value + if value < 50 { 2000 } else { 1900 },
-        // Las doce son las cero, y la mañana o la tarde se queda.
+        // Twelve is zero, and the morning or afternoon stays.
         b'h' if value <= 12 => value % 12 + if time[4] >= 12 { 12 } else { 0 },
         _ => value,
     };
@@ -441,7 +443,7 @@ fn accept_typed(window: u64) {
     }
 }
 
-/// Pasa a otra parte de las que se cambian. Con la casilla, también a ella.
+/// Moves to another of the parts that can be changed. With the check box, to it as well.
 fn move_part(window: u64, forward: bool) {
     accept_typed(window);
     let has_check = style_of(window) & style::CHECK != 0;
@@ -502,9 +504,9 @@ fn toggle_check(window: u64) {
     }
 }
 
-// El calendario.
+// The calendar.
 
-/// Lo abre y espera a que se elija un día o se pulse en otro sitio.
+/// Opens it and waits for a day to be chosen or for a press elsewhere.
 fn open(window: u64) {
     const REMOVE: u32 = 1;
     const EX_STYLE: u32 = ws::EX_TOPMOST | ws::EX_TOOL | ws::EX_NO_ACTIVATE;
@@ -553,16 +555,16 @@ fn open(window: u64) {
     redraw(window);
     notify_with(window, dtn::OPENED, &mut Header::default());
 
-    // Como en un menú: las teclas son del calendario y pulsar fuera lo cierra.
+    // As in a menu: the keys belong to the calendar and pressing outside closes it.
     let old = state::<Picker>(window).map(|picker| (picker.time, picker.has_time));
     let mut message = Message::default();
     let is_open = || {
-        // SAFETY: solo consulta la ventana.
+        // SAFETY: it only queries the window.
         let exists = unsafe { IsWindow(calendar) != 0 && IsWindow(window) != 0 };
         exists && has_focus(window) && state::<Picker>(window).is_some_and(|own| !own.is_closing)
     };
     while is_open() {
-        // SAFETY: los punteros son válidos durante cada llamada.
+        // SAFETY: the pointers are valid during each call.
         unsafe {
             if PeekMessageW(&mut message, 0, 0, 0, REMOVE) == 0 {
                 WaitMessage();
@@ -595,7 +597,7 @@ fn open(window: u64) {
                     let is_own = message.window == window;
                     let (x, y) = (low(message.lparam), high(message.lparam));
                     let on_button = contains(&button_place(window, &client(window)), x, y);
-                    // La misma flecha lo cierra, y no lo vuelve a abrir.
+                    // The same arrow closes it, and does not open it again.
                     if !(is_own && on_button) {
                         close(window);
                         TranslateMessage(&message);
@@ -615,7 +617,7 @@ fn open(window: u64) {
 
 const SYSTEM_KEY_DOWN: u32 = 0x104;
 
-/// Debajo del selector o, si no cabe, encima.
+/// Below the picker or, if it does not fit, above.
 fn put_calendar(window: u64, calendar: u64, size: &Rect) {
     const NEAREST: u32 = 2;
     let own = crate::base::place_in(window, 0);
@@ -627,7 +629,7 @@ fn put_calendar(window: u64, calendar: u64, size: &Rect) {
         x: own.left,
         y: own.bottom,
     };
-    // SAFETY: los punteros son válidos.
+    // SAFETY: the pointers are valid.
     unsafe { GetMonitorInfoW(MonitorFromPoint(corner, NEAREST), &mut monitor) };
     let work = monitor.work;
     let left = match style_of(window) & style::RIGHT {
@@ -662,7 +664,7 @@ fn close(window: u64) {
     if calendar == 0 {
         return;
     }
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(calendar) };
     redraw(window);
     notify_with(window, dtn::CLOSED, &mut Header::default());
@@ -687,7 +689,7 @@ fn which_limits(picker: &Picker) -> u32 {
     below | picker.limits[1].map_or(0, |_| LIMITED_ABOVE)
 }
 
-/// Un aviso del calendario: el día elegido, con la hora que hubiera.
+/// A notification from the calendar: the chosen day, with the time there was.
 fn calendar_told(window: u64, code: i32) {
     let Some(picker) = state::<Picker>(window) else {
         return;
@@ -702,12 +704,12 @@ fn calendar_told(window: u64, code: i32) {
         && let Some(picker) = state::<Picker>(window)
     {
         picker.is_closing = true;
-        // SAFETY: no lleva punteros. Despierta a quien espera en `open`.
+        // SAFETY: it has no pointers. It wakes whoever is waiting in `open`.
         unsafe { PostMessageW(window, 0, 0, 0) };
     }
 }
 
-// Escribir la fecha entera, si el programa sabe leerla.
+// Typing the whole date, if the program knows how to read it.
 
 fn start_edit(window: u64) {
     /// `ES_AUTOHSCROLL`.
@@ -733,7 +735,7 @@ fn start_edit(window: u64) {
     let edit = create("Edit", &written, (0, STYLE), place, window, 0);
     picker.edit = edit;
     send(edit, wm::SET_FONT, picker.font, 0);
-    // SAFETY: la función es de aquí, y el selector dura más que el cuadro.
+    // SAFETY: the function is ours, and the picker outlives the box.
     unsafe {
         SetWindowSubclass(edit, Some(watch_edit), 0, window);
         SetFocus(edit);
@@ -751,7 +753,7 @@ fn end_edit(window: u64, accept: bool) {
     }
     let text = window_text(edit);
     let (time, has_time) = (picker.time, picker.has_time);
-    // SAFETY: es de aquí.
+    // SAFETY: it is from here.
     unsafe { DestroyWindow(edit) };
     if accept {
         let narrow = is_narrow(window);
@@ -791,13 +793,13 @@ unsafe extern "system" fn watch_edit(
             end_edit(window, true);
             result
         }
-        // Todas las teclas.
+        // All the keys.
         wm::GET_DIALOG_CODE => 0x85,
         _ => unsafe { DefSubclassProc(edit, message, w, l) },
     }
 }
 
-/// Una tecla en un trozo del programa.
+/// A key in a piece of the program's.
 fn tell_key(window: u64, key: u64, count: usize) {
     let Some(time) = state::<Picker>(window).map(|picker| picker.time) else {
         return;
@@ -850,7 +852,7 @@ fn press_char(window: u64, unit: u64) {
         key::SPACE if picker.part == CHECK => toggle_check(window),
         0x30..=0x39 => type_digit(window, unit as u8),
         _ => {
-            // La letra de la mañana o la de la tarde.
+            // The letter for morning or the one for afternoon.
             let Some((b't', _)) = chosen_part(window) else {
                 return;
             };
@@ -884,7 +886,7 @@ fn press(window: u64, x: i32, y: i32) {
         return open(window);
     }
     let parts = parts(window);
-    // Entre dos partes, la más cercana.
+    // Between two parts, the nearest.
     let distance = |part: &Part| (part.area.left - x).max(x - part.area.right).max(0);
     let near = (0..parts.len())
         .filter(|&at| parts[at].is_editable())
@@ -953,7 +955,7 @@ impl Control for Picker {
                     const STYLE: u32 = ws::CHILD | ws::VISIBLE;
                     let area = Rect::default();
                     let arrows = create("msctls_updown32", &[], (0, STYLE), area, window, 1);
-                    // Se queda en medio, para poder ir siempre a los dos lados.
+                    // It stays in the middle, to always be able to go both ways.
                     send(arrows, udm::SET_RANGE_32, 0, 100);
                     send(arrows, udm::SET_POSITION_32, 0, 50);
                     picker.arrows = arrows;
@@ -967,7 +969,7 @@ impl Control for Picker {
                 0
             }
             dtm::GET_TIME => {
-                // SAFETY: es una fecha, o nada.
+                // SAFETY: it is a date, or nothing.
                 if let Some(target) = unsafe { (l as *mut SystemTime).as_mut() }
                     && picker.has_time
                 {
@@ -981,7 +983,7 @@ impl Control for Picker {
             }
             dtm::SET_TIME => {
                 if w as u32 == NONE {
-                    // Sin casilla, siempre hay fecha.
+                    // Without a check box, there is always a date.
                     if style_of(window) & style::CHECK == 0 {
                         return 0;
                     }
@@ -989,7 +991,7 @@ impl Control for Picker {
                     redraw(window);
                     return 1;
                 }
-                // SAFETY: es una fecha, o nada.
+                // SAFETY: it is a date, or nothing.
                 let Some(time) = (unsafe { (l as *const SystemTime).as_ref() }).copied() else {
                     return 0;
                 };
@@ -1006,14 +1008,14 @@ impl Control for Picker {
                 1
             }
             dtm::GET_RANGE => {
-                // SAFETY: son dos fechas, o nada.
+                // SAFETY: they are two dates, or nothing.
                 if let Some(target) = unsafe { (l as *mut [SystemTime; 2]).as_mut() } {
                     *target = picker.limits.map(|limit| limit.unwrap_or([0; 8]));
                 }
                 which_limits(picker) as u64
             }
             dtm::SET_RANGE => {
-                // SAFETY: son dos fechas.
+                // SAFETY: they are two dates.
                 let Some(limits) = (unsafe { read_range(w as u32, l) }) else {
                     return 0;
                 };
@@ -1032,7 +1034,7 @@ impl Control for Picker {
             }
             dtm::SET_FORMAT | dtm::SET_FORMAT_NARROW => {
                 let narrow = message == dtm::SET_FORMAT_NARROW;
-                // SAFETY: es un texto, o nada para el del estilo.
+                // SAFETY: it is a text, or nothing for that of the style.
                 let pattern = unsafe { read_text(l, narrow) };
                 picker.pattern = (!pattern.is_empty()).then_some(pattern);
                 picker.typed.clear();
@@ -1084,7 +1086,7 @@ impl Control for Picker {
                 const PRESSED: u32 = 8;
                 const INVISIBLE: u32 = 0x8000;
                 let area = client(window);
-                // SAFETY: es una `DATETIMEPICKERINFO`, o nada.
+                // SAFETY: it is a `DATETIMEPICKERINFO`, or nothing.
                 let info = unsafe { (l as *mut Info).as_mut() };
                 let Some(info) = info.filter(|info| info.size == size_of::<Info>() as u32) else {
                     return 0;
@@ -1112,7 +1114,7 @@ impl Control for Picker {
                 0
             }
             dtm::GET_IDEAL => {
-                // SAFETY: es un tamaño, o nada.
+                // SAFETY: it is a size, or nothing.
                 match unsafe { (l as *mut Point).as_mut() } {
                     Some(target) => {
                         *target = ideal(window);
@@ -1123,10 +1125,10 @@ impl Control for Picker {
             }
             wm::NOTIFY => {
                 const STEPPED: i32 = -722;
-                // SAFETY: todos los avisos empiezan por la cabecera.
+                // SAFETY: all notifications start with the header.
                 let header = unsafe { *(l as *const Header) };
                 if header.window == picker.arrows && header.code == STEPPED {
-                    // SAFETY: es una `NMUPDOWN`: detrás de la cabecera, dónde está y cuánto.
+                    // SAFETY: it is an `NMUPDOWN`: after the header, where it is and how much.
                     let delta = unsafe { *((l as usize + size_of::<Header>() + 4) as *const i32) };
                     // SAFETY: no lleva punteros.
                     unsafe { SetFocus(window) };
@@ -1198,18 +1200,18 @@ impl Control for Picker {
             }
             wm::ENABLE => {
                 if picker.arrows != 0 {
-                    // SAFETY: es de aquí.
+                    // SAFETY: it is from here.
                     unsafe { EnableWindow(picker.arrows, w as i32) };
                 }
                 redraw(window);
                 0
             }
-            // Las flechas y las letras.
+            // The arrows and the letters.
             wm::GET_DIALOG_CODE => 0x81,
             wm::ERASE_BACKGROUND => 1,
             wm::PAINT | wm::PRINT_CLIENT => {
                 let font = picker.font;
-                // Pregunta al programa, que no debe encontrarse el dibujo a medias.
+                // Asks the program, which must not find the drawing half done.
                 let parts = parts(window);
                 paint(window, w, font, |context, area, _| {
                     draw(window, context, area, &parts);
@@ -1221,7 +1223,7 @@ impl Control for Picker {
     }
 }
 
-/// Empieza por la primera parte que se puede cambiar.
+/// Starts at the first part that can be changed.
 fn select_first(window: u64) {
     let first = parts(window).iter().position(Part::is_editable);
     if let Some(picker) = state::<Picker>(window) {

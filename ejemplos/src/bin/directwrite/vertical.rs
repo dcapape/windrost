@@ -1,13 +1,13 @@
-//! Texto de arriba abajo: las letras tumbadas, lo que miden de pie y las cajas en las que se
-//! escribe en columnas.
+//! Text from top to bottom: the letters lying on their side, what they measure upright and the
+//! boxes in which text is written in columns.
 
 use super::*;
 use crate::made::{Made, collection_of, glyphs};
 
-/// `IDWriteTextRenderer1`: como el otro, con hacia dónde está girado cada trozo.
+/// `IDWriteTextRenderer1`: like the other one, with which way each run is rotated.
 struct Fourteen([*const (); 14]);
 
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Fourteen {}
 
 static RENDERER_1: Fourteen = Fourteen([
@@ -104,7 +104,7 @@ unsafe extern "system" fn draw_turned_object(
     0
 }
 
-/// Las letras de prueba: `una` sin medidas a lo alto y otra con ellas.
+/// The test fonts: `una` without vertical metrics and another one with them.
 pub unsafe fn fonts(factory: Object, folder: &str) -> [Object; 2] {
     unsafe {
         let plain = face(collection(factory, folder), "Cousine", 400, 0);
@@ -192,7 +192,8 @@ unsafe fn pictures(factory: Object, face: Object, text: &str) {
                     u32: 5, u32: 0, u32: 1, u32: 1, f32: 10.0, f32: 50.0);
                 let mut area = [0i32; 4];
                 let status = call!(analysis, 3, u32: 0, *mut [i32; 4]: &mut area => i32);
-                // Con negrita y cursiva fingidas, el borde cae a veces justo entre dos píxeles.
+                // With simulated bold and italic, the edge sometimes falls right between two
+                // pixels.
                 if call!(face, 6, => u32) != 3 {
                     println!("  tapa {status:#x} {area:?}");
                 }
@@ -231,7 +232,7 @@ unsafe fn boxes(factory: Object, collection: Object) {
             text.draw(10.0, 20.0);
             text.draw_with(&RENDERER_1.0, 10.0, 20.0);
         }
-        // Con las letras apiladas, alineado de otra forma y con otra distancia.
+        // With the letters stacked, aligned differently and with another spacing.
         for (stacked, align, paragraph) in [(1, 0, 0), (0, 1, 1), (0, 2, 2)] {
             let text = layout::Laid::new(factory, format, mixed, [100.0, 80.0]);
             text.set(6, 2);
@@ -253,9 +254,9 @@ unsafe fn boxes(factory: Object, collection: Object) {
     }
 }
 
-// --- Cómo va cada carácter ---
+// --- How each character goes ---
 
-/// `IDWriteTextAnalysisSource1`: un texto, con sus letras de pie o tumbadas y su nivel.
+/// `IDWriteTextAnalysisSource1`: a text, with its letters upright or on their side and its level.
 #[repr(C)]
 struct Source {
     table: *const [*const (); 9],
@@ -267,9 +268,9 @@ struct Source {
 struct Nine([*const (); 9]);
 struct Eight([*const (); 8]);
 
-// SAFETY: son direcciones de funciones.
+// SAFETY: they are addresses of functions.
 unsafe impl Sync for Nine {}
-// SAFETY: como el anterior.
+// SAFETY: like the previous one.
 unsafe impl Sync for Eight {}
 
 static SOURCE: Nine = Nine([
@@ -394,11 +395,11 @@ pub unsafe fn run(factory: Object, folder: &str) {
             let face = face(collection, "Cousine", 400, 0);
             measures(face);
             pictures(factory, face, "Hg(");
-            // Con la cursiva y la negrita fingidas.
+            // With simulated italic and bold.
             println!("fingidas");
             pictures(factory, self::face(collection, "Cousine", 700, 2), "HHH");
             boxes(factory, collection);
-            // Con medidas propias a lo alto, lo demás va igual.
+            // With vertical metrics of its own, the rest goes the same.
             if at == 0 {
                 more_boxes(factory, collection);
             }
@@ -421,14 +422,14 @@ unsafe fn more_boxes(factory: Object, collection: Object) {
     let text = "uno \u{4E00}\u{4E8C} dos tres";
     unsafe {
         let format = layout::format(factory, collection, "Cousine", 16.0);
-        // Con letras mayores en medio, subrayadas.
+        // With larger letters in the middle, underlined.
         let laid = layout::Laid::new(factory, format, text, [200.0, 80.0]);
         turned(&laid);
         call!(laid.layout, 35, f32: 30.0, Range: Range { start: 5, length: 3 } => i32);
         call!(laid.layout, 36, i32: 1, Range: Range { start: 0, length: 15 } => i32);
         call!(laid.layout, 37, i32: 1, Range: Range { start: 0, length: 15 } => i32);
         told(&laid);
-        // Con las líneas a otra distancia, en los dos sentidos.
+        // With the lines at another spacing, in both directions.
         for flow in [2, 3] {
             for (method, height, baseline) in [(1u32, 30.0f32, 20.0f32), (2, 1.5, 1.2)] {
                 let laid = layout::Laid::new(factory, format, text, [200.0, 80.0]);
@@ -438,7 +439,7 @@ unsafe fn more_boxes(factory: Object, collection: Object) {
                 told(&laid);
             }
         }
-        // Recortado y justificado.
+        // Trimmed and justified.
         let sign = make!(factory, 20, Object: format);
         for (reading, flow, sign) in [
             (2, 2, sign),
@@ -479,7 +480,7 @@ unsafe fn more_boxes(factory: Object, collection: Object) {
             call!(laid.layout, 72, u32: stacked => i32);
             told(&laid);
         }
-        // Una negrita y una cursiva fingidas.
+        // A simulated bold and a simulated italic.
         let laid = layout::Laid::new(factory, format, text, [200.0, 80.0]);
         turned(&laid);
         call!(laid.layout, 32, u32: 700, Range: Range { start: 0, length: 5 } => i32);
@@ -498,7 +499,7 @@ unsafe fn more_boxes(factory: Object, collection: Object) {
             told(&laid);
         }
         pieces(factory, format);
-        // Como en GDI.
+        // As in GDI.
         let units: Vec<u16> = text.encode_utf16().collect();
         let layout = make!(factory, 19, *const u16: units.as_ptr(), u32: units.len() as u32,
             Object: format, f32: 200.0, f32: 80.0, f32: 1.0, Object: ptr::null_mut(), i32: 0);
@@ -512,7 +513,7 @@ unsafe fn more_boxes(factory: Object, collection: Object) {
     }
 }
 
-/// En qué tramos se parte un texto con varias escrituras.
+/// Which runs a text with several scripts is split into.
 unsafe fn pieces(factory: Object, format: Object) {
     let hebrew = "\u{5D0}\u{5D1}";
     let mixed = format!("ab\u{4E00} cd\u{4E8C} {hebrew} ef\u{4E00} gh");

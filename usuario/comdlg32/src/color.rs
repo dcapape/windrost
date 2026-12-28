@@ -1,5 +1,5 @@
-//! `ChooseColor`: los colores de siempre, los que guarda el programa y uno cualquiera, por
-//! su tono o por sus componentes.
+//! `ChooseColor`: the usual colors, those the program keeps and any other one, by its hue or by its
+//! components.
 
 use crate::dialog::*;
 use crate::error::{DIALOG_FAILURE, STRUCT_SIZE, fail, set};
@@ -7,7 +7,7 @@ use crate::native::*;
 use alloc::vec::Vec;
 use core::ptr::null;
 
-/// `CHOOSECOLORW`, que con textos de un byte es igual.
+/// `CHOOSECOLORW`, which is the same with single-byte texts.
 #[repr(C)]
 pub struct Asked {
     size: u32,
@@ -47,7 +47,7 @@ mod id {
     pub const CUSTOM: u64 = 721;
 }
 
-/// Los de siempre, como `0xRRGGBB`.
+/// The usual ones, as `0xRRGGBB`.
 const BASIC: [u32; 48] = [
     0xFF8080, 0xFFFF80, 0x80FF80, 0x00FF80, 0x80FFFF, 0x0080FF, 0xFF80C0, 0xFF80FF, //
     0xFF0000, 0xFFFF00, 0x80FF00, 0x00FF40, 0x00FFFF, 0x0080C0, 0x8080C0, 0xFF00FF, //
@@ -58,27 +58,27 @@ const BASIC: [u32; 48] = [
 ];
 const COLUMNS: i32 = 8;
 const CELL: Point = Point { x: 27, y: 23 };
-/// El espectro, y la tira de luz que va a su derecha.
+/// The spectrum, and the luminance strip to its right.
 const SPECTRUM: Point = Point { x: 200, y: 180 };
 const LIGHTS: Point = Point { x: 26, y: 180 };
 const BAR: i32 = 14;
-/// Tono, saturación y luz van de 0 a este número.
+/// Hue, saturation and luminance go from 0 to this number.
 const FULL: i32 = 240;
 
 struct State {
     asked: *mut Asked,
     color: u32,
-    /// Tono, saturación y luz, que se conservan aunque el color no los distinga.
+    /// Hue, saturation and luminance, which are kept even if the color does not distinguish them.
     tone: [i32; 3],
     custom: [u32; 16],
-    /// Dónde se guarda el siguiente.
+    /// Where the next one is stored.
     slot: usize,
     is_quiet: bool,
     is_open: bool,
     is_foreign: bool,
-    /// El cuadrado marcado de cada rejilla.
+    /// The marked square of each grid.
     marks: [i32; 2],
-    /// El espectro, dibujado una vez.
+    /// The spectrum, drawn once.
     spectrum: Vec<u32>,
 }
 
@@ -94,9 +94,9 @@ const fn joined([red, green, blue]: [i32; 3]) -> u32 {
     red as u32 | (green as u32) << 8 | (blue as u32) << 16
 }
 
-/// Tono, saturación y luz de un color, con el redondeo que documenta Windows.
+/// Hue, saturation and luminance of a color, with the rounding documented by Windows.
 fn tone_of(color: u32) -> [i32; 3] {
-    /// El tono de un gris, que no tiene.
+    /// The hue of a gray, which has none.
     const NO_HUE: i32 = FULL * 2 / 3;
     let [red, green, blue] = parts(color);
     let (most, least) = (red.max(green).max(blue), red.min(green).min(blue));
@@ -148,12 +148,12 @@ fn color_of([hue, saturation, light]: [i32; 3]) -> u32 {
 
 const AREA: &str = "mi-os colores";
 
-/// La clase de las zonas de colores: rejillas, espectro, tira y muestra.
+/// The class of the color areas: grids, spectrum, strip and sample.
 pub fn register() {
     const DOUBLE_CLICKS: u32 = 8;
     const ARROW: u64 = 32512;
     let name = wide(AREA);
-    // SAFETY: el nombre es válido durante la llamada, y la función es de esta DLL.
+    // SAFETY: the name is valid during the call, and the function is from this DLL.
     unsafe {
         RegisterClassW(&Class {
             style: DOUBLE_CLICKS,
@@ -302,7 +302,7 @@ fn start(dialog: u64, given: u64) {
     unsafe { SetFocus(basic) };
 }
 
-/// Pone una zona de colores. Una plantilla del programa solo dice dónde va cada una.
+/// Puts a color area. A template of the program only says where each one goes.
 fn add_area(dialog: u64, style: u32, area: Rect, id: u64) -> u64 {
     if !is_foreign(dialog) {
         return add(dialog, AREA, "", style, area, id);
@@ -313,7 +313,7 @@ fn add_area(dialog: u64, style: u32, area: Rect, id: u64) -> u64 {
     }
     let area = place_of(dialog, mark);
     let name = wide(AREA);
-    // SAFETY: el nombre es válido durante la llamada, y la señal es un control del diálogo.
+    // SAFETY: the name is valid during the call, and the mark is a control of the dialog.
     unsafe {
         let window = CreateWindowExW(
             0,
@@ -329,7 +329,7 @@ fn add_area(dialog: u64, style: u32, area: Rect, id: u64) -> u64 {
             crate::module(),
             0,
         );
-        // Donde estaba, para que el tabulador siga el mismo orden.
+        // Where it was, so that Tab follows the same order.
         const ONLY_ORDER: u32 = swp::NO_ACTIVATE | 1 | 2;
         SetWindowPos(window, mark, 0, 0, 0, 0, ONLY_ORDER);
         DestroyWindow(mark);
@@ -337,7 +337,7 @@ fn add_area(dialog: u64, style: u32, area: Rect, id: u64) -> u64 {
     }
 }
 
-/// Lo de la derecha solo se puede usar cuando se ve.
+/// The right-hand part can only be used when it is visible.
 fn resize(dialog: u64) {
     const FIRST_CHILD: u32 = 5;
     const NEXT: u32 = 2;
@@ -348,7 +348,7 @@ fn resize(dialog: u64) {
         return;
     }
     fit(dialog, if state.is_open { OPENED } else { CLOSED }, HEIGHT);
-    // SAFETY: solo lee números.
+    // SAFETY: it only reads numbers.
     let mut control = unsafe { GetWindow(dialog, FIRST_CHILD) };
     while control != 0 {
         if place_of(dialog, control).left >= CLOSED {
@@ -403,7 +403,7 @@ fn pick_tone(dialog: u64, tone: [i32; 3]) {
     }
 }
 
-/// Se ha escrito en un campo.
+/// Something has been typed in a field.
 fn typed(dialog: u64, id: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -423,7 +423,7 @@ fn typed(dialog: u64, id: u64) {
         _ => 255,
     };
     if value > most {
-        // Se queda en el mayor, y se vuelve a avisar al escribirlo.
+        // It stays at the maximum, and writing it notifies again.
         set_number(dialog, id, most);
         return;
     }
@@ -444,12 +444,12 @@ fn accept(dialog: u64) {
     let Some(state) = state::<State>(dialog) else {
         return;
     };
-    // SAFETY: es la estructura del programa, que espera a que termine.
+    // SAFETY: it is the structure of the program, which waits for it to finish.
     let given = unsafe { &mut *state.asked };
     if let (Some(hook), true) = (given.hook, given.flags & flag::HOOK != 0) {
         let name = wide("commdlg_ColorOK");
         let before = core::mem::replace(&mut given.result, state.color);
-        // SAFETY: es la función del programa, que puede no aceptar el color.
+        // SAFETY: it is the function of the program, which may not accept the color.
         unsafe {
             let message = RegisterWindowMessageW(name.as_ptr());
             if hook(dialog, message, 0, state.asked as u64) != 0 {
@@ -500,7 +500,7 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
         start(dialog, l);
     }
     let hooked = state::<State>(dialog).and_then(|state| {
-        // SAFETY: es la estructura del programa, que espera a que termine.
+        // SAFETY: it is the structure of the program, which waits for it to finish.
         let given = unsafe { &*state.asked };
         let hook = given.hook.filter(|_| given.flags & flag::HOOK != 0)?;
         let l = if message == wm::INIT_DIALOG {
@@ -526,10 +526,10 @@ unsafe extern "system" fn procedure(dialog: u64, message: u32, w: u64, l: u64) -
     }
 }
 
-// Las zonas de colores.
+// The color areas.
 
 fn fill(context: u64, area: &Rect, color: u32) {
-    // SAFETY: la brocha se borra tras usarla.
+    // SAFETY: the brush is deleted after using it.
     unsafe {
         let brush = CreateSolidBrush(color);
         FillRect(context, area, brush);
@@ -540,7 +540,7 @@ fn fill(context: u64, area: &Rect, color: u32) {
 const DARK: u32 = 0x7A_7A7A;
 const ACCENT: u32 = 0xD7_7800;
 
-/// Lo que mide cada cuadrado de una rejilla, con su hueco.
+/// The size of each square of a grid, with its gap.
 fn cell_of(size: &Rect, count: usize) -> Point {
     Point {
         x: (size.right / COLUMNS).max(1),
@@ -570,7 +570,7 @@ fn draw_grid(context: u64, size: &Rect, colors: &[u32], mark: i32, has_focus: bo
     }
 }
 
-/// El tono hacia la derecha y la saturación hacia arriba, a media luz.
+/// Hue to the right and saturation upwards, at half luminance.
 fn draw_spectrum(context: u64, state: &mut State, size: &Rect) {
     let (width, height) = (size.right.max(2), size.bottom.max(2));
     if state.spectrum.is_empty() {
@@ -584,7 +584,7 @@ fn draw_spectrum(context: u64, state: &mut State, size: &Rect) {
     let header = BitmapHeader {
         size: size_of::<BitmapHeader>() as u32,
         width,
-        // Negativo: la primera fila es la de arriba.
+        // Negative: the first row is the top one.
         height: -height,
         planes: 1,
         depth: 32,
@@ -592,7 +592,7 @@ fn draw_spectrum(context: u64, state: &mut State, size: &Rect) {
     };
     let (across, down) = (width as u32, height as u32);
     let bits = state.spectrum.as_ptr();
-    // SAFETY: hay tantos píxeles como dice la cabecera.
+    // SAFETY: there are as many pixels as the header says.
     unsafe {
         SetDIBitsToDevice(context, 0, 0, across, down, 0, 0, 0, down, bits, &header, 0);
     }
@@ -610,7 +610,7 @@ fn draw_spectrum(context: u64, state: &mut State, size: &Rect) {
 }
 
 fn draw_lights(context: u64, state: &State, back: &Rect) {
-    // SAFETY: es una brocha del sistema.
+    // SAFETY: it is a system brush.
     unsafe {
         const FACE: i32 = 15;
         FillRect(context, back, GetSysColorBrush(FACE));
@@ -626,7 +626,7 @@ fn draw_lights(context: u64, state: &State, back: &Rect) {
             color_of([hue, saturation, light.max(0)]),
         );
     }
-    // Una flecha a la altura de la luz que tiene.
+    // An arrow at the height of its luminance.
     let y = (FULL - light) * (height - 1) / FULL;
     for step in 0..6 {
         fill(context, &at(BAR + 2 + step, y - step, 1, 2 * step + 1), 0);
@@ -636,7 +636,7 @@ fn draw_lights(context: u64, state: &State, back: &Rect) {
 fn paint(window: u64, dialog: u64, id: u64) {
     let mut paint = Paint::default();
     let size = client(window);
-    // SAFETY: el puntero es válido, y se acaba lo que se empieza.
+    // SAFETY: the pointer is valid, and what is begun is ended.
     unsafe {
         let context = BeginPaint(window, &mut paint);
         if let Some(state) = state::<State>(dialog) {
@@ -670,7 +670,7 @@ fn paint(window: u64, dialog: u64, id: u64) {
     }
 }
 
-/// Marca un cuadrado de una rejilla y toma su color.
+/// Marks a square of a grid and takes its color.
 fn mark(dialog: u64, id: u64, cell: i32) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -697,7 +697,7 @@ fn mark(dialog: u64, id: u64, cell: i32) {
     redraw(item(dialog, id::CUSTOM));
 }
 
-/// El ratón pulsa o arrastra sobre una zona.
+/// The mouse presses or drags on an area.
 fn pointed(dialog: u64, id: u64, size: Rect, x: i32, y: i32) {
     let Some(state) = state::<State>(dialog) else {
         return;
@@ -720,7 +720,7 @@ fn pointed(dialog: u64, id: u64, size: Rect, x: i32, y: i32) {
         id::SPECTRUM => {
             let hue = across(x, size.right, FULL - 1);
             let saturation = FULL - across(y, size.bottom, FULL);
-            // Con la luz en un extremo todo sería blanco o negro.
+            // With the luminance at one end everything would be white or black.
             let light = match state.tone[2] {
                 0 | FULL => FULL / 2,
                 light => light,
@@ -739,7 +739,7 @@ fn pointed(dialog: u64, id: u64, size: Rect, x: i32, y: i32) {
 }
 
 unsafe extern "system" fn area(window: u64, message: u32, w: u64, l: u64) -> u64 {
-    // SAFETY: son los datos que han llegado.
+    // SAFETY: it is the data that has arrived.
     unsafe {
         let (dialog, id) = (GetParent(window), GetDlgCtrlID(window) as u64);
         let is_grid = matches!(id, id::BASIC | id::CUSTOM);

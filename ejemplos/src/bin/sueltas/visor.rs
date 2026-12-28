@@ -1,4 +1,4 @@
-//! Lo que pide SumatraPDF y no es de `gdiplus.dll`.
+//! What SumatraPDF asks for that is not from `gdiplus.dll`.
 
 use crate::ventanas::{GetObjectW, Handle};
 use crate::{clear_error, error, hex, narrow, wide};
@@ -206,7 +206,7 @@ fn atoms() {
     }
 }
 
-/// Grupo, nombre y valor de cada cambio.
+/// Group, name and value of each change.
 type Changes<'a> = &'a [(&'a str, Option<&'a str>, Option<&'a str>)];
 
 fn settings(folder: &Path) {
@@ -226,7 +226,7 @@ fn settings(folder: &Path) {
             };
             print!("{done} ");
         }
-        // Windows puede guardarlo en memoria hasta que se le pide esto.
+        // Windows may keep it in memory until this is requested.
         unsafe { WritePrivateProfileStringW(null(), null(), null(), path.as_ptr()) };
         let found = std::fs::read(&file).unwrap_or_default();
         println!("{:?}", String::from_utf8_lossy(&found));
@@ -428,7 +428,7 @@ fn streams() {
     }
 }
 
-/// Un mapa de bits en una sección que ve también el programa, y que se cierra antes que él.
+/// A bitmap in a section that the program also sees, and that is closed before it.
 fn sections() {
     const SIZE: usize = 0x2_0000;
     let info = [40u32, 4, -2i32 as u32, 0x20_0001, 0, 0, 0, 0, 0, 0];

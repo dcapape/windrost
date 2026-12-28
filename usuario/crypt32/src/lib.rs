@@ -1,19 +1,20 @@
-//! `crypt32.dll` de mi-os: certificados, almacenes en memoria y la comprobación de las
-//! cadenas. De las firmas, las fechas, los usos y los nombres se encarga `webpki`, la
-//! misma biblioteca que usa `rustls` en el gestor, y las raíces son las de Mozilla.
+//! mi-os `crypt32.dll`: certificates, in-memory stores and chain verification. Signatures, dates,
+//! usages and names are handled by `webpki`, the same library that `rustls` uses in the `gestor`,
+//! and the roots are Mozilla's.
 //!
-//! También traduce de su formato a estructuras y al revés, y guarda secretos con una clave
-//! que se queda en el equipo.
+//! It also translates from their format to structures and back, and protects secrets with a key
+//! that stays on the machine.
 //!
-//! También abre lo firmado, como la firma de los programas, y hace de `wintrust.dll`.
+//! It also opens signed content, such as program signatures, and acts as `wintrust.dll`.
 //!
-//! También hace de `bcrypt.dll`, que es lo que usan los programas para cifrar.
+//! It also acts as `bcrypt.dll`, which is what programs use for encryption.
 //!
-//! No sabe si un certificado se ha revocado: a quien lo pregunta le dice que no se sabe.
+//! It does not know whether a certificate has been revoked: whoever asks is told that it is not
+//! known.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Quien llama responde de los punteros, como en cualquier función de Windows.
+// The caller guarantees the pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
 extern crate alloc;
@@ -52,7 +53,7 @@ comun::runtime!();
 type Bool = i32;
 type Result<T = ()> = core::result::Result<T, u32>;
 
-/// Los que da `GetLastError`.
+/// The ones `GetLastError` gives.
 mod error {
     pub const INVALID_DATA: u32 = 13;
     pub const NOT_SUPPORTED: u32 = 50;
@@ -67,7 +68,7 @@ mod error {
     pub const UNEXPECTED_ENCODING: u32 = 0x8009_1005;
     pub const INVALID_MESSAGE_TYPE: u32 = 0x8009_1004;
     pub const INVALID_INDEX: u32 = 0x8009_1008;
-    /// También vale para los certificados.
+    /// It is also used for certificates.
     pub const NO_ATTRIBUTES: u32 = 0x8009_100F;
     pub const NO_MATCH: u32 = 0x8009_2009;
     pub const BAD_TAG: u32 = 0x8009_310B;
@@ -93,8 +94,8 @@ pub extern "system" fn inicio_crypt32(_module: u64, _reason: u32, _reserved: u64
     1
 }
 
-/// Lo pide la parte de `rustls-rustcrypto` que cifra, que aquí no se usa: comprobar una
-/// firma no necesita números aleatorios.
+/// The part of `rustls-rustcrypto` that encrypts asks for it, and it is not used here: verifying a
+/// signature needs no random numbers.
 #[unsafe(no_mangle)]
 unsafe extern "Rust" fn __getrandom_v03_custom(
     _target: *mut u8,
@@ -103,16 +104,16 @@ unsafe extern "Rust" fn __getrandom_v03_custom(
     Err(getrandom::Error::UNSUPPORTED)
 }
 
-/// Como avisan de los errores casi todas las funciones de esta DLL.
+/// How almost all the functions of this DLL report errors.
 fn finish(result: Result) -> Bool {
     if let Err(error) = result {
-        // SAFETY: solo cambia el error del hilo.
+        // SAFETY: it only changes the thread's error.
         unsafe { SetLastError(error) };
     }
     result.is_ok() as Bool
 }
 
-/// `CRYPT_DATA_BLOB` y sus muchos nombres.
+/// `CRYPT_DATA_BLOB` and its many names.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Blob {
@@ -121,7 +122,7 @@ struct Blob {
 }
 
 impl Blob {
-    /// Señala a unos datos que han de durar tanto como él.
+    /// Points to data that must last as long as it does.
     fn new(data: &[u8]) -> Self {
         Self {
             size: data.len() as u32,
@@ -129,21 +130,21 @@ impl Blob {
         }
     }
 
-    /// Los datos de uno que da el programa.
+    /// The data of one given by the program.
     unsafe fn bytes<'a>(self) -> &'a [u8] {
         match self.data.is_null() {
             true => &[],
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             false => unsafe { core::slice::from_raw_parts(self.data, self.size as usize) },
         }
     }
 }
 
-/// Los objetos que se dan al programa son punteros a un `Arc`: duplicarlos y soltarlos
-/// es cambiar la cuenta de referencias.
+/// The objects given to the program are pointers to an `Arc`: duplicating and releasing them is
+/// changing the reference count.
 unsafe fn duplicate<T>(object: *const T) -> *const T {
     if !object.is_null() {
-        // SAFETY: quien llama da un objeto que salió de `Arc::into_raw`.
+        // SAFETY: the caller gives an object that came from `Arc::into_raw`.
         unsafe { Arc::increment_strong_count(object) };
     }
     object
@@ -151,13 +152,13 @@ unsafe fn duplicate<T>(object: *const T) -> *const T {
 
 unsafe fn release<T>(object: *const T) {
     if !object.is_null() {
-        // SAFETY: igual que arriba, y quien llama renuncia a su referencia.
+        // SAFETY: same as above, and the caller gives up its reference.
         unsafe { Arc::decrement_strong_count(object) };
     }
 }
 
-/// Texto acabado en un nulo. Los que se pasan a esta DLL son cortos.
+/// Text that ends in a null. The ones passed to this DLL are short.
 unsafe fn ansi<'a>(text: *const u8) -> &'a [u8] {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { core::ffi::CStr::from_ptr(text.cast()).to_bytes() }
 }

@@ -1,12 +1,12 @@
-//! Las tablas genéricas (`RtlInsertElementGenericTable` y las demás): elementos ordenados
-//! con una función del programa, que también da la memoria de cada uno. Hay dos juegos, con
-//! la estructura distinta. Windows usa árboles; aquí es una lista ordenada con punteros.
+//! Generic tables (`RtlInsertElementGenericTable` and the rest): elements sorted with a function of
+//! the program, which also gives the memory for each one. There are two sets, with a different
+//! structure. Windows uses trees; here it is a sorted list with pointers.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ptr;
 
-/// Con el primero, el segundo y qué son uno del otro: menor, mayor o igual.
+/// With the first, the second and what they are to each other: less, greater or equal.
 type Compare = unsafe extern "system" fn(u64, *const u8, *const u8) -> i32;
 type Allocate = unsafe extern "system" fn(u64, u32) -> *mut u8;
 type Free = unsafe extern "system" fn(u64, *mut u8);
@@ -14,20 +14,20 @@ type Free = unsafe extern "system" fn(u64, *mut u8);
 const LESS: i32 = 0;
 const GREATER: i32 = 1;
 
-/// Lo que va delante de cada elemento en Windows. Aquí no se usa, pero el programa cuenta
-/// con que se le pida.
+/// What goes before each element on Windows. It is not used here, but the program expects it to be
+/// included in the size it is asked for.
 const HEADER: usize = 32;
 
-/// Lo que se guarda en el primer campo, donde Windows tiene la raíz del árbol. Con la tabla
-/// vacía es nulo, que es como se mira si lo está.
+/// What is stored in the first field, where Windows has the root of the tree. With the table empty
+/// it is null, which is how one checks whether it is.
 #[derive(Default)]
 struct Elements {
     sorted: Vec<*mut u8>,
-    /// Por orden de llegada.
+    /// In order of arrival.
     arrived: Vec<*mut u8>,
 }
 
-/// Dónde está cada campo de la tabla.
+/// Where each field of the table is.
 trait Layout {
     const SIZE: usize;
     const POSITION: usize;
@@ -59,7 +59,7 @@ unsafe fn field<T>(table: u64, at: usize) -> *mut T {
 }
 
 unsafe fn initialize<L: Layout>(table: u64, functions: [u64; 4]) {
-    // SAFETY: lo garantiza quien llama, aquí y en las demás: es una tabla suya.
+    // SAFETY: the caller guarantees it, here and in the others: it is a table of theirs.
     unsafe {
         (table as *mut u8).write_bytes(0, L::SIZE);
         *field(table, L::FUNCTIONS) = functions;
@@ -70,7 +70,7 @@ unsafe fn elements<'a>(table: u64) -> Option<&'a mut Elements> {
     unsafe { (*field::<*mut Elements>(table, 0)).as_mut() }
 }
 
-/// Dónde está uno o, si no está, dónde iría.
+/// Where one is or, if it is not there, where it would go.
 unsafe fn search<L: Layout>(table: u64, wanted: *const u8) -> Result<usize, usize> {
     unsafe {
         let compare: Compare = *field(table, L::FUNCTIONS);
@@ -145,7 +145,7 @@ unsafe fn look_up<L: Layout>(table: u64, wanted: *const u8) -> *mut u8 {
     }
 }
 
-/// El siguiente, por orden. La tabla recuerda por cuál va.
+/// The next one, in order. The table remembers where it is up to.
 unsafe fn enumerate<L: Layout>(table: u64, restart: u8) -> *mut u8 {
     unsafe {
         let position = field::<u32>(table, L::POSITION);
@@ -158,7 +158,7 @@ unsafe fn enumerate<L: Layout>(table: u64, restart: u8) -> *mut u8 {
     }
 }
 
-/// Lo mismo, pero lo recuerda quien llama: en `last` está el último que se le dio.
+/// The same, but the caller remembers it: `last` has the last one it was given.
 unsafe fn enumerate_from(table: u64, last: *mut *mut u8) -> *mut u8 {
     unsafe {
         let Some(elements) = elements(table) else {
@@ -250,7 +250,7 @@ tables! {
         RtlNumberGenericTableElementsAvl RtlIsGenericTableEmptyAvl;
 }
 
-/// El que llegó en ese puesto.
+/// The one that arrived in that position.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetElementGenericTable(table: u64, index: u32) -> *mut u8 {
     let found = unsafe { elements(table) }.and_then(|all| all.arrived.get(index as usize).copied());

@@ -1,6 +1,6 @@
-//! Las opciones de los sockets (`setsockopt`, `ioctlsocket` y `WSAIoctl`). Las que cambian lo
-//! que se envía o lo que se recibe van al núcleo; las que ajustan el rendimiento solo se
-//! recuerdan, para dar lo mismo que se puso.
+//! The socket options (`setsockopt`, `ioctlsocket` and `WSAIoctl`). Those that change what is sent
+//! or received go to the kernel; those that tune performance are only remembered, to give back what
+//! was set.
 
 use crate::events;
 use crate::native;
@@ -14,7 +14,7 @@ use comun::nt::{Endpoint, NetworkInformation, Status, network};
 use core::net::Ipv4Addr;
 use core::ptr;
 
-/// Los niveles.
+/// The levels.
 const SOCKET: i32 = 0xFFFF;
 const TCP: i32 = 6;
 const DATAGRAMS: i32 = 17;
@@ -31,7 +31,7 @@ const PROTOCOL_A: i32 = 0x2004;
 const PROTOCOL_W: i32 = 0x2005;
 const LINGER: i32 = 0x80;
 const DO_NOT_LINGER: i32 = !0x80;
-/// Lo que se dice a un socket que ha recibido `AcceptEx`, o conectado `ConnectEx`.
+/// What is told to a socket that `AcceptEx` has received, or `ConnectEx` has connected.
 const ACCEPTED: i32 = 0x700B;
 const CONNECTED: i32 = 0x7010;
 
@@ -41,26 +41,26 @@ const JOIN_SOURCE: i32 = 15;
 const LEAVE_SOURCE: i32 = 16;
 const JOIN_ANY: i32 = 41;
 const LEAVE_ANY: i32 = 42;
-/// Lo que cabe en un paquete, que en cada versión se pide con un número.
+/// What fits in a packet, which is requested with a different number in each version.
 const SIZE_SHORT: i32 = 73;
 const SIZE_LONG: i32 = 72;
 const MOST_SEGMENT: i32 = 4;
 
-/// Una opción que se recuerda.
+/// An option that is remembered.
 struct Known {
     level: i32,
     name: i32,
-    /// Lo que vale si no se cambia.
+    /// Its value if it is not changed.
     default: u32,
-    /// Es sí o no: vale con un byte.
+    /// It is yes or no: one byte is enough.
     is_flag: bool,
-    /// La del núcleo, si le importa.
+    /// The kernel one, if it matters to it.
     native: u32,
-    /// En qué clases de socket vale.
+    /// Which kinds of socket it is valid in.
     kinds: u8,
 }
 
-/// Las clases de socket, por el número que tienen.
+/// The kinds of socket, by the number they have.
 const STREAMS: u8 = 1 << 1;
 const MESSAGES: u8 = 1 << 2;
 const WHOLES: u8 = 1 << 3;
@@ -180,7 +180,7 @@ const KNOWN: [Known; 58] = [
     known(LONG, 76, 0),                                           // IPV6_USER_MTU
 ];
 
-/// Lo que vale cada una en un socket.
+/// The value of each one in a socket.
 pub type Values = [u32; KNOWN.len()];
 
 pub const fn defaults() -> Values {
@@ -192,7 +192,7 @@ pub const fn defaults() -> Values {
     values
 }
 
-/// El error de una que no hay, que depende del socket.
+/// The error of one that does not exist, which depends on the socket.
 fn unknown(options: &Options, level: i32) -> i32 {
     match level {
         SOCKET | TCP if options.stream => error::NO_SUCH_OPTION,
@@ -208,20 +208,20 @@ fn find(options: &Options, level: i32, name: i32) -> Result<usize> {
     };
     match found {
         Some(at) if fits(&at) => Ok(at),
-        // En los de TCP, las de `SOL_SOCKET` que no le tocan no existen; en los demás, tampoco
-        // las que hay para TCP.
+        // In TCP ones, those of `SOL_SOCKET` that do not apply to them do not exist; in the others,
+        // neither do those for TCP.
         Some(_) if level == SOCKET => Err(error::NO_SUCH_OPTION),
         _ => Err(unknown(options, level)),
     }
 }
 
-/// Lo que se le dice al núcleo.
+/// What the kernel is told.
 fn tell(socket: u64, option: u32, value: u64) -> Result {
-    // SAFETY: en estas opciones no lleva punteros.
+    // SAFETY: in these options it carries no pointers.
     check(unsafe { native::NtSetSocket(socket, option, value) })
 }
 
-/// Entra en un grupo, o sale de él. `value` empieza por su dirección.
+/// Joins a group, or leaves it. `value` starts with its address.
 unsafe fn change_group(socket: u64, family: i32, joins: bool, value: *const u8) -> Result {
     let size = if family == AF_INET6 { 16 } else { 4 };
     let mut group = Endpoint {
@@ -229,15 +229,15 @@ unsafe fn change_group(socket: u64, family: i32, joins: bool, value: *const u8) 
         ..Endpoint::default()
     };
     let option = if joins { network::JOIN } else { network::LEAVE };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         group.address[..size].copy_from_slice(core::slice::from_raw_parts(value, size));
         check(native::NtSetSocket(socket, option, &raw const group as u64))
     }
 }
 
-/// Las que cambian de qué grupos se recibe, que llevan cada una lo suyo. De quién venga lo que
-/// se manda no se mira.
+/// Those that change which groups are received from, each carrying its own data. Who sends it is
+/// not checked.
 unsafe fn set_group(socket: u64, level: i32, name: i32, value: *const u8, length: i32) -> Result {
     let (least, joins) = match (level, name) {
         (_, JOIN_ANY | LEAVE_ANY) => (8 + 16, name == JOIN_ANY),
@@ -248,13 +248,13 @@ unsafe fn set_group(socket: u64, level: i32, name: i32, value: *const u8, length
     if length < least {
         return Err(error::FAULT);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if name < JOIN_ANY {
             let family = if level == SHORT { AF_INET } else { AF_INET6 };
             return change_group(socket, family, joins, value);
         }
-        // `GROUP_REQ`: la tarjeta y una dirección entera.
+        // `GROUP_REQ`: the card and a whole address.
         let address = value.add(8);
         let family = address.cast::<u16>().read_unaligned() as i32;
         let start = match family {
@@ -278,7 +278,7 @@ pub unsafe extern "system" fn setsockopt(
         if value.is_null() || length < 1 {
             return Err(error::FAULT);
         }
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let number = unsafe {
             let mut bytes = [0; 4];
             let count = length.min(4) as usize;
@@ -288,7 +288,7 @@ pub unsafe extern "system" fn setsockopt(
         match (level, name) {
             (SHORT | LONG, JOIN | LEAVE | JOIN_ANY | LEAVE_ANY)
             | (SHORT, JOIN_SOURCE | LEAVE_SOURCE) => {
-                // SAFETY: igual que arriba.
+                // SAFETY: same as above.
                 return unsafe { set_group(socket, level, name, value, length) };
             }
             (SOCKET, ACCEPTED | CONNECTED) => return Ok(()),
@@ -317,7 +317,7 @@ pub unsafe extern "system" fn setsockopt(
         } else {
             number
         };
-        // `IP_MTU_DISCOVER` y su hermana dicen lo mismo de otra manera.
+        // `IP_MTU_DISCOVER` and its sibling say the same in another way.
         const DISCOVER: i32 = 71;
         const DO: u32 = 1;
         const PROBE: u32 = 3;
@@ -330,7 +330,7 @@ pub unsafe extern "system" fn setsockopt(
                 if number > 255 && !(number == u32::MAX && level == LONG) {
                     return Err(error::INVALID);
                 }
-                // En IPv6, con un -1 vuelve a ser lo de siempre.
+                // In IPv6, a -1 sets it back to the usual value.
                 if number == u32::MAX && level == LONG {
                     number = option.default;
                 }
@@ -349,11 +349,11 @@ pub unsafe extern "system" fn getsockopt(
     value: *mut u8,
     length: *mut i32,
 ) -> i32 {
-    /// Lo que caben en un paquete de TCP sus cabeceras.
+    /// What the headers of a TCP packet take up.
     const HEADERS: u32 = 40;
     finish((|| {
         let options = options(socket)?;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let space = unsafe {
             if value.is_null() || length.is_null() {
                 return Err(error::FAULT);
@@ -364,14 +364,14 @@ pub unsafe extern "system" fn getsockopt(
             if (space as usize) < data.len() || space < 0 {
                 return Err(error::FAULT);
             }
-            // SAFETY: caben, y lo demás lo garantiza quien llama.
+            // SAFETY: they fit, and the caller guarantees the rest.
             unsafe {
                 value.copy_from_nonoverlapping(data.as_ptr(), data.len());
                 *length = data.len() as i32;
             }
             Ok(())
         };
-        // Estas son de un byte, como en Windows.
+        // These are one byte, as in Windows.
         const NO_DELAY: i32 = 1;
         const ONLY_LONG: i32 = 27;
         const KEEP_ALIVE: i32 = 8;
@@ -415,7 +415,7 @@ pub unsafe extern "system" fn getsockopt(
                 }
                 known.largest
             }
-            // TCP nunca deja que le partan los paquetes.
+            // TCP never lets its packets be fragmented.
             (SHORT | LONG, WHOLE) if options.stream => 1,
             (TCP, MOST_SEGMENT) if options.stream => query(socket)?.largest - HEADERS,
             _ => {
@@ -437,12 +437,12 @@ const NO_URGENT: u32 = 0x4004_7307;
 
 pub unsafe extern "system" fn ioctlsocket(socket: u64, command: i32, argument: *mut u32) -> i32 {
     finish(options(socket).and_then(|_| {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let argument = unsafe { argument.as_mut() }.ok_or(error::FAULT)?;
         match command as u32 {
             NON_BLOCKING => return set_blocking(socket, *argument == 0),
             AVAILABLE => *argument = query(socket)?.available,
-            // Los datos urgentes van con los demás.
+            // Urgent data goes with the rest.
             NO_URGENT => *argument = 1,
             _ => return Err(error::NOT_SUPPORTED),
         }
@@ -451,17 +451,17 @@ pub unsafe extern "system" fn ioctlsocket(socket: u64, command: i32, argument: *
 }
 
 fn set_blocking(socket: u64, blocking: bool) -> Result {
-    // Mientras le avisen, no puede volver a esperar.
+    // While it is being notified, it cannot go back to blocking.
     if blocking && events::is_watched(socket) {
         return Err(error::INVALID);
     }
     change(socket, |options| options.blocking = blocking)
 }
 
-/// La configuración de la red, si ya la hay.
+/// The network configuration, if there is one already.
 fn network() -> NetworkInformation {
     let mut information = NetworkInformation::default();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { native::NtQueryNetwork(&mut information, &0) };
     information
 }
@@ -475,7 +475,7 @@ fn short(address: [u8; 4]) -> Address {
     Address::new(endpoint)
 }
 
-/// Las direcciones de este equipo de una familia, sin las de dentro.
+/// The addresses of this computer in a family, without the internal ones.
 fn addresses(family: i32) -> Vec<Address> {
     let known = network();
     if family == AF_INET {
@@ -500,7 +500,7 @@ fn addresses(family: i32) -> Vec<Address> {
         .collect()
 }
 
-/// `SOCKET_ADDRESS_LIST`, que lleva dentro lo que señala.
+/// `SOCKET_ADDRESS_LIST`, which carries inside what it points to.
 fn list(all: &[Address], target: u64) -> Vec<u8> {
     const EACH: usize = 16;
     let start = 8 + all.len() * EACH;
@@ -517,13 +517,13 @@ fn list(all: &[Address], target: u64) -> Vec<u8> {
     data
 }
 
-/// `INTERFACE_INFO` de cada tarjeta: sus opciones, su dirección, la de difusión y la máscara.
+/// `INTERFACE_INFO` of each card: its options, its address, the broadcast one and the mask.
 fn interfaces() -> Vec<u8> {
     const UP: u32 = 1;
     const HAS_BROADCAST: u32 = 2;
     const LOOPBACK: u32 = 4;
     const MULTICAST: u32 = 0x10;
-    /// Donde cabe cualquier dirección.
+    /// Where any address fits.
     const ROOM: usize = 24;
     let known = network();
     let card = UP | HAS_BROADCAST | MULTICAST;
@@ -543,12 +543,12 @@ fn interfaces() -> Vec<u8> {
     data
 }
 
-/// Con qué dirección se hablaría con otra.
+/// Which address would be used to talk to another.
 fn source_for(to: Endpoint) -> Result<Address> {
     const DATAGRAM: i32 = 2;
     let one = socket(to.family as i32, DATAGRAM, 0);
     let to = Endpoint { port: 9, ..to };
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let result = check(unsafe { native::NtConnectSocket(one, &to, ptr::null()) });
     let found = result.and_then(|()| query(one));
     closesocket(one);
@@ -571,13 +571,12 @@ pub unsafe extern "system" fn WSAIoctl(
     operation: *mut Overlapped,
     _routine: u64,
 ) -> i32 {
-    /// Pide el socket del núcleo que hay debajo de las capas que se le añadan, para distintas
-    /// cosas.
+    /// Requests the kernel socket underneath the layers added to it, for various purposes.
     const BASE: [u32; 4] = [0x4800_0022, 0x4800_001B, 0x4800_001C, 0x4800_001D];
-    /// Pide una función que no exporta ninguna DLL, por su identificador.
+    /// Requests a function that no DLL exports, by its identifier.
     const EXTENSION_FUNCTION: u32 = 0xC800_0006;
-    /// Cada cuánto preguntar si el otro lado sigue ahí. Como en `setsockopt`, aquí no
-    /// cambia nada.
+    /// How often to ask whether the other side is still there. As in `setsockopt`, here it changes
+    /// nothing.
     const KEEP_ALIVE: u32 = 0x9800_0004;
     const FAST_INSIDE: u32 = 0x9800_0010;
     const RECEIVE_ALL: u32 = 0x9800_0001;
@@ -592,9 +591,9 @@ pub unsafe extern "system" fn WSAIoctl(
     const BROADCAST: u32 = 0x4800_0005;
     finish(options(socket).and_then(|own| {
         let number = || match input_size {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             4.. if !input.is_null() => Ok(unsafe { input.cast::<u32>().read_unaligned() }),
-            // Lo que es sí o no también vale con un byte.
+            // What is yes or no also works with one byte.
             1.. if !input.is_null() => Ok(unsafe { *input } as u32),
             _ => Err(error::FAULT),
         };
@@ -605,7 +604,7 @@ pub unsafe extern "system" fn WSAIoctl(
                 return Err(error::FAULT);
             }
             EXTENSION_FUNCTION => {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 let id = unsafe { input.cast::<[u32; 4]>().read_unaligned() };
                 let found = overlapped::extension(id).ok_or(error::INVALID)?;
                 answer.extend(found.to_le_bytes());
@@ -615,7 +614,7 @@ pub unsafe extern "system" fn WSAIoctl(
             AVAILABLE => answer.extend(query(socket)?.available.to_le_bytes()),
             NO_URGENT => answer.push(1),
             RECEIVE_ALL => {
-                // Tiene que ser el de una dirección en concreto.
+                // It must be that of a specific address.
                 if query(socket)?.local.ip().is_unspecified() {
                     return Err(error::INVALID);
                 }
@@ -625,23 +624,23 @@ pub unsafe extern "system" fn WSAIoctl(
             FAR_FAILS => tell(socket, network::FAR_FAILS, number()? as u64)?,
             OWN_ADDRESSES => answer = list(&addresses(own.family), output as u64),
             SORT_ADDRESSES if !input.is_null() => {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 let given = unsafe { core::slice::from_raw_parts(input, input_size as usize) };
                 answer.extend_from_slice(given);
             }
             SOURCE_FOR => {
-                // SAFETY: lo garantiza quien llama.
+                // SAFETY: the caller guarantees it.
                 let to = unsafe { Address::read(input.cast(), input_size as i32)? };
                 answer.extend(source_for(to)?.bytes());
             }
             INTERFACES if own.family == AF_INET => answer = interfaces(),
             BROADCAST => answer.extend(short([255; 4]).bytes()),
-            // La dirección no cambia mientras hay red.
+            // The address does not change while there is a network.
             ADDRESSES_CHANGE | ROUTES_CHANGE if !own.blocking => return Err(error::WOULD_BLOCK),
             _ => return Err(error::NOT_SUPPORTED),
         }
         let size = answer.len() as u32;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             if size > output_size || size > 0 && output.is_null() {
                 if !written.is_null() {

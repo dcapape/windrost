@@ -1,5 +1,5 @@
-//! Direct2D encima de lo que dibuja Direct3D 11: en la misma imagen, con un sitio donde dibujar
-//! hecho de ella (`CreateDxgiSurfaceRenderTarget`) y con un contexto de dispositivo.
+//! Direct2D on top of what Direct3D 11 draws: on the same image, with a render target made from it
+//! (`CreateDxgiSurfaceRenderTarget`) and with a device context.
 
 use super::com::{Object, call, check};
 use super::once::{B8G8R8A8, Mapped, Renderer, Texture};
@@ -35,7 +35,7 @@ unsafe fn ask(object: &Object, id: &Id) -> Result<Object> {
     }
 }
 
-/// Un cuadro medio transparente en una esquina.
+/// A semi-transparent square in a corner.
 unsafe fn paint(target: &Object, color: [f32; 4], area: [f32; 4]) -> Result {
     unsafe {
         let brush = Object::create("CreateSolidColorBrush", |made| {
@@ -158,7 +158,7 @@ pub unsafe fn run() -> Result {
         paint(&context, [0.0, 1.0, 0.0, 0.5], [32.0, 0.0, 64.0, 64.0])?;
         show(&renderer, "con un contexto", &drawn, &copy)?;
 
-        // Direct3D ve lo de Direct2D, y al revés.
+        // Direct3D sees what Direct2D does, and vice versa.
         renderer.draw(&drawn, 0.0, [SIDE; 2])?;
         paint(&context, [0.0, 0.0, 1.0, 0.5], [0.0, 48.0, 64.0, 64.0])?;
         show(&renderer, "otra vez", &drawn, &copy)?;

@@ -1,19 +1,19 @@
-//! La distribución española del teclado. La usan el núcleo, que da los caracteres de lo que se
-//! teclea, y `user32`, que contesta qué daría cada tecla.
+//! The Spanish keyboard layout. It is used by the kernel, which provides the characters of what is
+//! typed, and by `user32`, which answers what each key would give.
 
-/// Un carácter que espera a la siguiente letra.
+/// A character that waits for the next letter.
 pub const fn dead(c: char) -> char {
-    // En la zona de uso privado de Unicode, que no usa ninguna tecla.
+    // In the Unicode private use area, which no key uses.
     match char::from_u32(0xE000 + c as u32) {
         Some(c) => c,
         None => c,
     }
 }
 
-/// La tecla no da nada así.
+/// The key gives nothing this way.
 pub const NONE: char = '\0';
 
-/// Tecla virtual y carácter solo, con mayúsculas y con AltGr de cada código.
+/// Virtual key, and character alone, with Shift and with AltGr, for each code.
 #[rustfmt::skip]
 pub static LAYOUT: [(u8, u16, [char; 3]); 49] = [
     (0x29, 0xDC, ['º', 'ª', '\\']),

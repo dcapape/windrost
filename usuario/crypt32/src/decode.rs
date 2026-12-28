@@ -1,4 +1,4 @@
-//! `CryptDecodeObject`: de lo escrito en un certificado a las estructuras de Windows.
+//! `CryptDecodeObject`: from what is written in a certificate to the Windows structures.
 
 use crate::der::{self, Item, Reader};
 use crate::layout::Layout;
@@ -10,7 +10,7 @@ use crate::{Blob, Bool, Result, error, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Las estructuras, por su número (`X509_*` y `PKCS_*`).
+/// The structures, by their number (`X509_*` and `PKCS_*`).
 pub mod kind {
     pub const EXTENSIONS: u32 = 5;
     pub const NAME_VALUE: u32 = 6;
@@ -43,12 +43,12 @@ pub mod kind {
     pub const OBJECT_IDENTIFIER: u32 = 73;
     pub const ALGORITHM: u32 = 74;
     pub const SIGNER: u32 = 500;
-    /// Estas solo se piden por su identificador; los números son de aquí.
+    /// These are only requested by their identifier; the numbers are our own.
     pub const PROGRAM_INFORMATION: u32 = 0xFFF0;
     pub const ATTRIBUTES: u32 = 48;
 }
 
-/// El número de la estructura de un identificador.
+/// The number of the structure of an identifier.
 pub fn kind_of(id: &str) -> Option<u32> {
     Some(match id {
         "2.5.29.14" => kind::OCTETS,
@@ -68,14 +68,14 @@ pub fn kind_of(id: &str) -> Option<u32> {
     })
 }
 
-/// Un identificador, sin su nulo.
+/// An identifier, without its null.
 fn id(content: &[u8]) -> Option<String> {
     let mut text = der::oid_to_text(content)?;
     text.pop();
     Some(text)
 }
 
-/// Pone un identificador en `at`.
+/// Puts an identifier at `at`.
 fn put_id(layout: &mut Layout, at: usize, content: &[u8]) -> Option<()> {
     layout.text(at, &der::oid_to_text(content)?);
     Some(())
@@ -85,7 +85,7 @@ fn sequence(data: &[u8]) -> Option<Reader<'_>> {
     Some(Reader(Reader(data).expect(der::SEQUENCE)?.content))
 }
 
-/// Una lista en `at`: cuántos y dónde. Cada uno lo escribe `put`.
+/// A list at `at`: how many and where. Each one is written by `put`.
 fn list<'a>(
     layout: &mut Layout,
     at: usize,
@@ -106,7 +106,7 @@ fn list<'a>(
     Some(())
 }
 
-/// Los usos que dice una lista de identificadores.
+/// The usages stated by a list of identifiers.
 pub fn usages(data: &[u8]) -> Vec<String> {
     let content = Reader(data).expect(der::SEQUENCE);
     let items = content
@@ -129,7 +129,7 @@ pub fn put_usages(layout: &mut Layout, usages: &[String]) {
     }
 }
 
-/// `CERT_ALT_NAME_ENTRY`: la clase y, según cuál, un texto o unos datos.
+/// `CERT_ALT_NAME_ENTRY`: the kind and, depending on which, a text or some data.
 fn put_alternative(layout: &mut Layout, at: usize, item: Item) -> Option<()> {
     const OTHER: u8 = 0;
     const FOLDER: u8 = 4;
@@ -162,7 +162,7 @@ fn put_alternatives(layout: &mut Layout, at: usize, content: &[u8]) -> Option<()
     list(layout, at, content, 24, put_alternative)
 }
 
-/// `CERT_NAME_INFO`. Con letras de dos bytes, los textos se traducen.
+/// `CERT_NAME_INFO`. With two-byte characters, the texts are translated.
 fn put_name(layout: &mut Layout, data: &[u8], is_wide: bool) -> Option<()> {
     let at = layout.reserve(16);
     let content = Reader(data).expect(der::SEQUENCE)?.content;
@@ -176,13 +176,13 @@ fn put_name(layout: &mut Layout, data: &[u8], is_wide: bool) -> Option<()> {
     })
 }
 
-/// La clase de texto y él mismo.
+/// The kind of text and the text itself.
 fn put_value(layout: &mut Layout, at: usize, item: Item, is_wide: bool) {
     layout.number(at, names::text_kind(item.tag));
     if !is_wide {
         return layout.blob(at + 8, item.content);
     }
-    // Se cuentan los bytes sin el nulo, que también está.
+    // The bytes are counted without the null, which is also there.
     let text = value(item);
     layout.wide(at + 16, &text);
     layout.number(at + 8, text.encode_utf16().count() as u32 * 2);
@@ -203,7 +203,7 @@ fn put_extensions(layout: &mut Layout, content: &[u8]) -> Option<()> {
     })
 }
 
-/// `CRL_DIST_POINTS_INFO`: dónde, por qué y quién la firma.
+/// `CRL_DIST_POINTS_INFO`: where, why and who signs it.
 fn put_points(layout: &mut Layout, content: &[u8]) -> Option<()> {
     const WHOLE_NAME: u32 = 1;
     const RELATIVE_NAME: u32 = 2;
@@ -250,8 +250,8 @@ fn put_policies(layout: &mut Layout, content: &[u8]) -> Option<()> {
     })
 }
 
-/// Una clave de las de antes: `PUBLICKEYSTRUC`, `RSAPUBKEY` y los números, del byte menos
-/// importante al más importante.
+/// A key of the old kind: `PUBLICKEYSTRUC`, `RSAPUBKEY` and the numbers, from the least significant
+/// byte to the most significant.
 fn rsa_blob(content: &[u8], is_private: bool) -> Option<Vec<u8>> {
     const EXCHANGE: u32 = 0xA400;
     let numbers: Vec<Vec<u8>> = der::elements(content)
@@ -261,7 +261,7 @@ fn rsa_blob(content: &[u8], is_private: bool) -> Option<Vec<u8>> {
             number.iter().rev().copied().collect()
         })
         .collect();
-    // La privada empieza por su versión.
+    // The private one starts with its version.
     let numbers = if is_private {
         numbers.get(1..)?
     } else {
@@ -283,7 +283,7 @@ fn rsa_blob(content: &[u8], is_private: bool) -> Option<Vec<u8>> {
     };
     add(modulus, bits / 8)?;
     if is_private {
-        // Módulo, público, privado, los dos primos, los dos exponentes y el coeficiente.
+        // Modulus, public, private, the two primes, the two exponents and the coefficient.
         let [
             _,
             _,
@@ -312,13 +312,13 @@ fn put_time(layout: &mut Layout, item: Item) -> Option<()> {
     Some(())
 }
 
-/// `SPC_SP_OPUS_INFO`: cómo se llama el programa y su página.
+/// `SPC_SP_OPUS_INFO`: what the program is called and its page.
 fn put_program(layout: &mut Layout, content: &[u8]) -> Option<()> {
     const ADDRESS: u32 = 1;
     const FILE: u32 = 3;
     let at = layout.reserve(24);
     let text = |item: Item| match item.tag & 0x1F {
-        // Las letras de dos bytes van del más importante al menos importante.
+        // Two-byte characters go from the most significant to the least significant.
         0 => {
             let units = item.content.as_chunks().0.iter();
             let units: Vec<u16> = units.map(|&unit| u16::from_be_bytes(unit)).collect();
@@ -359,7 +359,7 @@ fn decode(wanted: u32, data: &[u8], layout: &mut Layout) -> Result<Option<()>> {
     put(wanted, data, layout).map_err(|()| error::FILE_NOT_FOUND)
 }
 
-/// `Err` si es de una clase que no se conoce, y `None` si no se entiende.
+/// `Err` if it is of a kind that is not known, and `None` if it is not understood.
 fn put(wanted: u32, data: &[u8], layout: &mut Layout) -> core::result::Result<Option<()>, ()> {
     let whole = |tag| Reader(data).expect(tag).map(|item| item.content);
     let mut run = || {
@@ -519,7 +519,7 @@ pub unsafe extern "system" fn CryptDecodeObjectEx(
     target: *mut u8,
     target_size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let kind = match memory::name(kind) {
             Name::Number(number) => Some(number),
@@ -548,7 +548,7 @@ pub unsafe extern "system" fn CryptDecodeObject(
     target_size: *mut u32,
 ) -> Bool {
     const ALLOCATE: u32 = 0x8000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         CryptDecodeObjectEx(
             encoding,

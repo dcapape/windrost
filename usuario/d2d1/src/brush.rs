@@ -1,4 +1,4 @@
-//! Los pinceles (`ID2D1Brush`): de un color, de una imagen o con los colores fundidos.
+//! Brushes (`ID2D1Brush`): of one color, of an image or with blended colors.
 
 use crate::bitmap::{Bitmap, Surface};
 use crate::error::WRONG_STATE;
@@ -35,7 +35,7 @@ pub struct RadialProperties {
     y: f32,
 }
 
-/// Lo que se hace fuera de la imagen a lo ancho y a lo alto, y al agrandarla.
+/// What is done outside the image horizontally and vertically, and when enlarging it.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct BitmapProperties {
@@ -49,7 +49,7 @@ pub struct BitmapProperties {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct ImageProperties {
-    /// El trozo que se usa.
+    /// The piece that is used.
     part: Rect,
     how: BitmapProperties,
 }
@@ -151,7 +151,7 @@ unsafe fn made<const N: usize>(
     properties: *const BrushProperties,
     kind: Kind,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let given = unsafe { properties.as_ref() };
     let state = State {
         opacity: given.map_or(1.0, |given| given.opacity),
@@ -175,7 +175,7 @@ pub unsafe fn new_bitmap(
     own: Option<&BitmapProperties>,
     properties: *const BrushProperties,
 ) -> u64 {
-    // Sin decir nada, los píxeles se funden.
+    // If nothing is said, the pixels are blended.
     let own = own.copied().unwrap_or(BitmapProperties {
         how: 1,
         ..Default::default()
@@ -214,12 +214,12 @@ pub unsafe fn new_image(
     unsafe { made(&IMAGE_TABLE, factory, properties, kind) }
 }
 
-/// Otro pincel como está este ahora.
+/// Another brush like this one is now.
 pub unsafe fn copy(brush: &Owned) -> Owned {
     if brush.0 == 0 {
         return Owned(0);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let own = unsafe { &Brush::at(brush.0).data };
     let state = own.state.lock().clone();
     let factory = own.factory.clone();
@@ -236,7 +236,7 @@ pub unsafe fn copy(brush: &Owned) -> Owned {
     })
 }
 
-/// Un color para `tiny-skia`, con el rojo y el azul cambiados.
+/// A color for `tiny-skia`, with red and blue swapped.
 pub fn swapped([red, green, blue, alpha]: Color, opacity: f32) -> tiny_skia::Color {
     let limit = |part: f32| if part > 0.0 { part.min(1.0) } else { 0.0 };
     let alpha = limit(alpha) * limit(opacity);
@@ -252,7 +252,7 @@ fn spread(mode: u32) -> SpreadMode {
     }
 }
 
-/// La última de `D2D1_INTERPOLATION_MODE`: la cúbica de más calidad.
+/// The last of `D2D1_INTERPOLATION_MODE`: the high-quality cubic one.
 pub const BEST: u32 = 5;
 
 pub fn quality(how: u32) -> FilterQuality {
@@ -263,9 +263,9 @@ pub fn quality(how: u32) -> FilterQuality {
     }
 }
 
-/// Dibuja con un pincel. `place` lleva de las unidades del programa a los píxeles de donde
-/// se dibuja, que mide `size`, con `scale` píxeles por unidad; `own` es ese sitio, que no se
-/// puede usar a la vez.
+/// Draws with a brush. `place` goes from the program's units to the pixels of the place being drawn
+/// on, which measures `size`, with `scale` pixels per unit; `own` is that place, which cannot be
+/// used at the same time.
 pub unsafe fn with_shader(
     brush: u64,
     place: Transform,
@@ -277,7 +277,7 @@ pub unsafe fn with_shader(
     if brush == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let state = unsafe { Brush::at(brush) }.data.state.lock().clone();
     let place = transform(&state.matrix).post_concat(place);
     let nothing = || Shader::SolidColor(tiny_skia::Color::TRANSPARENT);
@@ -289,7 +289,7 @@ pub unsafe fn with_shader(
             let all = stops.colors(state.opacity);
             let last = all[all.len() - 1];
             let mode = spread(stops.extend);
-            // Si no va a ningún sitio, todo queda después del final.
+            // If it goes nowhere, everything falls after the end.
             let is_point = line.start == line.end;
             draw(match is_point {
                 true => Shader::SolidColor(stops.last(state.opacity)),
@@ -309,14 +309,14 @@ pub unsafe fn with_shader(
         }
         Kind::Radial(round, stops) => {
             let stops = unsafe { &Stops::at(stops.0).data };
-            // En un círculo de radio uno.
+            // In a circle of radius one.
             let place =
                 Transform::from_row(round.x, 0.0, 0.0, round.y, round.center.x, round.center.y)
                     .post_concat(place);
             let mut from = (round.offset.x / round.x, round.offset.y / round.y);
             let away = libm::hypotf(from.0, from.1);
             if away > 0.999 {
-                // Desde fuera del círculo no hay colores que dar: se deja en el borde.
+                // From outside the circle there are no colors to give: it is left at the edge.
                 from = (from.0 * 0.999 / away, from.1 * 0.999 / away);
             }
             draw(
@@ -347,7 +347,7 @@ pub unsafe fn with_shader(
             spread_out(&pixels, how, place, size, state.opacity, draw);
         }
         Kind::Image(image, how) => {
-            // SAFETY: el pincel la tiene viva.
+            // SAFETY: the brush keeps it alive.
             let Some(image) = (unsafe { Image::of(image.0) }) else {
                 draw(nothing());
                 return S_OK;
@@ -372,7 +372,7 @@ pub unsafe fn with_shader(
                 draw(nothing());
                 return S_OK;
             };
-            // La esquina del trozo es el principio del pincel.
+            // The corner of the piece is the start of the brush.
             let place = Transform::from_translate(cells.left as f32, cells.top as f32)
                 .post_scale(1.0 / x, 1.0 / y)
                 .post_translate(-part.left, -part.top)
@@ -383,7 +383,7 @@ pub unsafe fn with_shader(
     S_OK
 }
 
-/// Dibuja con una imagen que se repite, se refleja o se queda en el borde.
+/// Draws with an image that repeats, is mirrored or stays at the edge.
 fn spread_out(
     pixels: &Pixmap,
     how: &BitmapProperties,
@@ -403,7 +403,7 @@ fn spread_out(
         ));
         return;
     }
-    // `tiny-skia` hace lo mismo a lo ancho y a lo alto: esto se le da ya repetido.
+    // `tiny-skia` does the same horizontally and vertically: this is given to it already repeated.
     match lay(pixels, how, place, size) {
         Some(laid) => draw(Pattern::new(
             laid.as_ref(),
@@ -416,7 +416,7 @@ fn spread_out(
     }
 }
 
-/// Una imagen extendida sobre todo el sitio donde se dibuja.
+/// An image spread over the whole place being drawn on.
 fn lay(
     pixels: &Pixmap,
     how: &BitmapProperties,
@@ -467,14 +467,14 @@ fn lay(
     Some(laid)
 }
 
-// --- Lo común ---
+// --- Common parts ---
 
 unsafe fn state<T>(this: u64, make: impl FnOnce(&mut State) -> T) -> T {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     make(&mut unsafe { Brush::at(this) }.data.state.lock())
 }
 
-/// ¿Pinta con una imagen?
+/// Does it paint with an image?
 pub unsafe fn is_bitmap(brush: u64) -> bool {
     unsafe { brush != 0 && state(brush, |state| matches!(state.kind, Kind::Bitmap(..))) }
 }
@@ -517,7 +517,7 @@ unsafe extern "system" fn matrix(this: u64, target: *mut Matrix) {
     unsafe { *target = state(this, |state| state.matrix) }
 }
 
-// --- De un color ---
+// --- Of one color ---
 
 unsafe extern "system" fn set_color(this: u64, color: *const Color) {
     unsafe { state(this, |state| state.kind = Kind::Solid(*color)) }
@@ -532,7 +532,7 @@ unsafe extern "system" fn color(this: u64, target: *mut Color) -> *mut Color {
     target
 }
 
-// --- De una imagen ---
+// --- Of an image ---
 
 unsafe fn with_bitmap<T: Default>(
     this: u64,
@@ -562,7 +562,7 @@ unsafe extern "system" fn set_smooth(this: u64, mode: u32) {
 unsafe extern "system" fn set_bitmap(this: u64, bitmap: u64) {
     unsafe {
         let bitmap = Owned::new(bitmap);
-        // El de antes se suelta ya fuera del cerrojo.
+        // The previous one is released once outside the lock.
         drop(with_bitmap(this, |own, _| {
             Some(core::mem::replace(own, bitmap))
         }));
@@ -578,7 +578,7 @@ unsafe extern "system" fn extend_y(this: u64) -> u32 {
 }
 
 unsafe extern "system" fn smooth(this: u64) -> u32 {
-    // De antes solo hay dos: sin suavizar o suavizada.
+    // Of the old ones there are only two: without smoothing or smoothed.
     unsafe { with_bitmap(this, |_, how| how.how.min(1)) }
 }
 
@@ -614,7 +614,7 @@ unsafe extern "system" fn bitmap(this: u64, target: *mut u64) {
     unsafe { with_bitmap(this, |bitmap, _| give(bitmap, target)) }
 }
 
-// --- Con los colores fundidos ---
+// --- With blended colors ---
 
 unsafe fn with_line<T: Default>(this: u64, make: impl FnOnce(&mut LinearProperties) -> T) -> T {
     unsafe {
@@ -703,16 +703,17 @@ pub struct Stop {
     color: Color,
 }
 
-/// En qué colores se funden y a cuáles se pasa luego (`D2D1_COLOR_SPACE`).
+/// Which colors they are blended in and which ones they are converted to afterwards
+/// (`D2D1_COLOR_SPACE`).
 #[derive(Clone, Copy)]
 pub struct Mixing {
-    /// 1 si se pidió, con la función de antes, que se fundan por la luz que dan: los colores
-    /// vienen como siempre y salen como siempre.
+    /// 1 if it was requested, with the old function, that they be blended by the light they give:
+    /// the colors come in as usual and go out as usual.
     pub by_light: u32,
     pub before: u32,
     pub after: u32,
     pub precision: u32,
-    /// Si se funden ya multiplicados por su opacidad.
+    /// Whether they are blended already multiplied by their opacity.
     pub is_multiplied: u32,
 }
 
@@ -720,7 +721,7 @@ impl Mixing {
     const PLAIN: u32 = 1;
     const LINEAR: u32 = 2;
 
-    /// Lo que se puede pedir con la función de antes.
+    /// What can be requested with the old function.
     pub const fn old(gamma: u32) -> Self {
         Self {
             by_light: gamma,
@@ -769,7 +770,7 @@ pub unsafe fn new_stops(
     if stops.is_null() || count == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let all = core::slice::from_raw_parts(stops, count as usize).to_vec();
         let data = StopData {
@@ -790,7 +791,7 @@ impl StopData {
         all
     }
 
-    /// Cómo queda un color después de fundirlo.
+    /// How a color ends up after blending it.
     fn finished(&self, [red, green, blue, alpha]: Color) -> Color {
         let Mixing { before, after, .. } = self.mixing;
         let change = match (before, after) {
@@ -806,7 +807,7 @@ impl StopData {
         swapped(self.finished(all[all.len() - 1].color), opacity)
     }
 
-    /// Un color entre dos.
+    /// A color between two.
     fn between(&self, from: Color, to: Color, t: f32) -> Color {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         let alpha = mix(from[3], to[3]);
@@ -851,9 +852,9 @@ impl StopData {
             if is_plain {
                 continue;
             }
-            // Si la cuenta no es recta, se calculan unos cuantos de en medio.
+            // If the calculation is not linear, a few in between are computed.
             for part in 1..PARTS {
-                // Más juntos cerca de los extremos, que es donde menos recta es.
+                // Closer together near the ends, which is where it is least linear.
                 let t = part as f32 / PARTS as f32;
                 let t = t * t * (3.0 - 2.0 * t);
                 let position = stop.position + (next.position - stop.position) * t;
@@ -886,7 +887,7 @@ unsafe extern "system" fn get_stops(this: u64, target: *mut Stop, count: u32) {
 }
 
 unsafe fn mixing(this: u64) -> Mixing {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { Stops::at(this) }.data.mixing
 }
 

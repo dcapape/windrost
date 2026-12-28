@@ -1,5 +1,5 @@
-//! Lo que en Windows está aquí y en mi-os hace `kernel32`: los permisos, el registro y los
-//! sucesos. Se busca al llamarlo, y su error de Win32 se cambia por un `NTSTATUS`.
+//! What on Windows is here and in mi-os is done by `kernel32`: permissions, the registry and
+//! events. It is looked up when called, and its Win32 error is changed to an `NTSTATUS`.
 
 use crate::path::units;
 use crate::rtl::{RtlGetLastWin32Error, RtlSetLastWin32Error};
@@ -15,12 +15,12 @@ const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
 fn find<T: Copy>(name: &CStr) -> T {
     const { assert!(size_of::<T>() == size_of::<u64>()) };
     let address = crate::loader::from_kernel32(name);
-    // SAFETY: la macro solo la usa con funciones, y se declaran como allí. Si alguna no
-    // estuviera, la llamada iría a la dirección cero y fallaría en el acto.
+    // SAFETY: the macro only uses it with functions, and they are declared as they are there. If
+    // one were missing, the call would go to address zero and fail immediately.
     unsafe { core::mem::transmute_copy(&address) }
 }
 
-/// Una función de `kernel32`, con la forma que se diga.
+/// A function of `kernel32`, with the given form.
 macro_rules! kernel32 {
     ($name:literal as fn($($kind:ty),* $(,)?) -> $result:ty) => {{
         const NAME: &CStr = match CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes()) {
@@ -51,8 +51,8 @@ fn status_of(error: u32) -> Status {
     }
 }
 
-/// El resultado de una función que devuelve si ha podido. El error de Win32 se deja como
-/// estaba, que es lo que espera quien llama a esta DLL.
+/// The result of a function that returns whether it succeeded. The Win32 error is left as it was,
+/// which is what callers of this DLL expect.
 fn as_status(call: impl FnOnce() -> i32) -> Status {
     let before = RtlGetLastWin32Error();
     let done = call() != 0;
@@ -65,7 +65,7 @@ fn as_status(call: impl FnOnce() -> i32) -> Status {
     }
 }
 
-/// Las que solo cambian de nombre y de error.
+/// Those that only change name and error.
 macro_rules! same {
     ($($name:ident = $old:literal($($arg:ident: $kind:ty),*);)*) => { $(
         #[unsafe(no_mangle)]
@@ -75,7 +75,7 @@ macro_rules! same {
     )* };
 }
 
-/// Y las que solo cambian de nombre.
+/// And those that only change name.
 macro_rules! renamed {
     ($($name:ident = $old:literal($($arg:ident: $kind:ty),*) -> $result:ty;)*) => { $(
         #[unsafe(no_mangle)]
@@ -174,7 +174,7 @@ pub unsafe extern "system" fn RtlLocalTimeToSystemTime(local: u64, target: u64) 
     as_status(|| unsafe { convert(local, target) })
 }
 
-/// Si vale como nombre corto de los de antes.
+/// Whether it is valid as an old-style short name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlIsNameLegalDOS8Dot3(
     name: *const UnicodeString,
@@ -209,13 +209,13 @@ pub unsafe extern "system" fn RtlVerifyVersionInfo(
     const OLD_VERSION: Status = Status::INVALID_PARAMETER;
     let verify = kernel32!("VerifyVersionInfoW" as fn(u64, u32, u64) -> i32);
     match as_status(|| unsafe { verify(wanted, parts, conditions) }) {
-        // ERROR_OLD_WIN_VERSION no tiene otro equivalente.
+        // ERROR_OLD_WIN_VERSION has no other equivalent.
         OLD_VERSION => REVISION_MISMATCH,
         status => status,
     }
 }
 
-/// Estas dan los sitios donde está cada cosa como bytes, y las de `kernel32`, como `BOOL`.
+/// These give the places where each thing is as bytes, and those of `kernel32`, as `BOOL`.
 macro_rules! lists {
     ($($name:ident = $old:literal;)*) => { $(
         #[unsafe(no_mangle)]
@@ -295,7 +295,7 @@ pub unsafe extern "system" fn NtOpenThreadTokenEx(
     unsafe { NtOpenThreadToken(thread, access, own, token) }
 }
 
-/// Los de cualquier objeto son los mismos.
+/// Those of any object are the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQuerySecurityObject(
     object: u64,
@@ -335,7 +335,7 @@ pub unsafe extern "system" fn RtlConvertSidToUnicodeString(
     }
 }
 
-/// Un usuario corriente no tiene ninguno de los privilegios que se piden así.
+/// An ordinary user has none of the privileges requested this way.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlAcquirePrivilege(
     _wanted: *const u32,
@@ -360,23 +360,23 @@ pub unsafe extern "system" fn RtlAdjustPrivilege(
     PRIVILEGE_NOT_HELD
 }
 
-// --- El registro ---
+// --- The registry ---
 
-/// Los identificadores de las claves abiertas los da `kernel32`, no el núcleo, y empiezan
-/// donde los del núcleo no llegan.
+/// The handles of open keys are given by `kernel32`, not the kernel, and start where those of the
+/// kernel do not reach.
 pub fn is_key(handle: u64) -> bool {
     (0x1000_0000..0x8000_0000).contains(&handle)
 }
 
 pub fn close_key(key: u64) -> Status {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     status_of(unsafe { kernel32!("RegCloseKey" as fn(u64) -> u32)(key) })
 }
 
 const LOCAL_MACHINE: u64 = 0xFFFF_FFFF_8000_0002;
 const USERS: u64 = 0xFFFF_FFFF_8000_0003;
 
-/// Cambia una ruta de NT, `\Registry\Machine\…`, por una clave y lo que sigue, con su nulo.
+/// Changes an NT path, `\Registry\Machine\…`, to a key and what follows, with its null.
 unsafe fn locate(attributes: *const ObjectAttributes) -> Result<(u64, Vec<u16>), Status> {
     const NAME_INVALID: Status = Status(0xC000_0033);
     const SYNTAX_BAD: Status = Status(0xC000_003B);
@@ -478,7 +478,7 @@ pub unsafe extern "system" fn NtCreateKey(
     }
 }
 
-/// El texto de un nombre con su nulo.
+/// The text of a name with its null.
 unsafe fn terminated(name: *const UnicodeString) -> Vec<u16> {
     let name = unsafe { name.as_ref() }.map_or(&[][..], units);
     name.iter().copied().chain([0]).collect()
@@ -487,7 +487,7 @@ unsafe fn terminated(name: *const UnicodeString) -> Vec<u16> {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtDeleteKey(key: u64) -> Status {
     let delete = kernel32!("RegDeleteKeyW" as fn(u64, *const u16) -> u32);
-    // SAFETY: la ruta, vacía, es la de la propia clave.
+    // SAFETY: the path, empty, is that of the key itself.
     status_of(unsafe { delete(key, [0].as_ptr()) })
 }
 
@@ -521,7 +521,7 @@ pub unsafe extern "system" fn NtSetValueKey(
     unsafe { status_of(set(key, terminated(name).as_ptr(), 0, kind, data, size)) }
 }
 
-/// Copia la respuesta entera, o lo que quepa si al menos cabe la cabecera.
+/// Copies the whole answer, or what fits if at least the header does.
 unsafe fn answer(
     all: &[u8],
     header: usize,
@@ -544,7 +544,7 @@ unsafe fn answer(
     }
 }
 
-/// `KEY_VALUE_…_INFORMATION`, según la clase.
+/// `KEY_VALUE_…_INFORMATION`, depending on the class.
 unsafe fn describe_value(
     name: &[u16],
     kind: u32,
@@ -580,7 +580,7 @@ unsafe fn describe_value(
     unsafe { answer(&all, header, target, size, needed) }
 }
 
-/// Repite la lectura hasta que quepa: puede crecer entre una y otra.
+/// Repeats the read until it fits: it can grow between one and the next.
 fn read_all(mut read: impl FnMut(*mut u8, *mut u32) -> u32) -> Result<Vec<u8>, Status> {
     const MORE_DATA: u32 = 234;
     let mut data = alloc::vec![0; 512];
@@ -622,7 +622,7 @@ pub unsafe extern "system" fn NtQueryValueKey(
     }
 }
 
-/// Lo más largo que puede ser un nombre, con el nulo.
+/// The longest a name can be, with the null.
 const LONGEST_NAME: usize = 16384;
 
 #[unsafe(no_mangle)]
@@ -704,8 +704,7 @@ pub unsafe extern "system" fn NtEnumerateKey(
     unsafe { answer(&all, 16, target, size, needed) }
 }
 
-/// Cuántas claves y valores tiene dentro (`KEY_FULL_INFORMATION`), que es lo que se suele
-/// preguntar.
+/// How many keys and values it has inside (`KEY_FULL_INFORMATION`), which is what is usually asked.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NtQueryKey(
     key: u64,
@@ -758,7 +757,7 @@ pub unsafe extern "system" fn NtQueryKey(
     }
     let [children, child, _, values, name, data] = n;
     let mut all = written.to_le_bytes().to_vec();
-    // El hueco, dónde empieza la clase y cuánto mide: no tiene.
+    // The gap, where the class starts and how long it is: it has none.
     let numbers = [
         0,
         u32::MAX,
@@ -780,7 +779,7 @@ pub unsafe extern "system" fn NtQueryKey(
 pub unsafe extern "system" fn RtlFormatCurrentUserKeyPath(target: *mut UnicodeString) -> Status {
     const TOKEN_USER: u32 = 1;
     let mut token = 0_u64;
-    // La dirección del identificador va al principio, y él detrás.
+    // The address of the identifier goes at the beginning, followed by the identifier itself.
     let (mut user, mut size) = ([0_u64; 32], 0_u32);
     let mut name = crate::path::unicode(&[]);
     unsafe {

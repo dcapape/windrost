@@ -1,11 +1,11 @@
-//! Letras de los textos de un byte, que aquí son UTF-8: una letra puede ocupar varios.
+//! Letters of one-byte texts, which here are UTF-8: a letter can take up several.
 
 use crate::Bool;
 use crate::text::is_number;
 
-/// Cuántos bytes ocupa la letra que empieza ahí, sin pasarse del nulo.
+/// How many bytes the letter that starts there takes up, without going past the null.
 unsafe fn length(text: *const u8) -> usize {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     unsafe {
         if *text == 0 {
             return 0;
@@ -20,7 +20,7 @@ pub unsafe extern "system" fn CharNextA(text: *const u8) -> *const u8 {
     unsafe { text.add(length(text)) }
 }
 
-/// Las demás páginas de códigos tienen un byte por letra.
+/// The other code pages have one byte per letter.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CharNextExA(page: u16, text: *const u8, _: u32) -> *const u8 {
     const SYSTEM: u16 = 0;
@@ -36,7 +36,7 @@ pub unsafe extern "system" fn CharNextExA(page: u16, text: *const u8, _: u32) ->
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CharPrevA(start: *const u8, at: *const u8) -> *const u8 {
     let mut at = at;
-    // SAFETY: los dos son del mismo texto, y no se pasa del principio.
+    // SAFETY: both are from the same text, and it does not go before the start.
     unsafe {
         while at > start {
             at = at.sub(1);
@@ -62,7 +62,7 @@ pub unsafe extern "system" fn CharPrevExA(
     }
 }
 
-/// Cambia las letras en su sitio. Las que al cambiar ocupan otra cosa, se quedan igual.
+/// Changes the letters in place. Those that take up a different size when changed stay the same.
 fn change(text: &mut [u8], upper: bool) {
     let mut at = 0;
     while at < text.len() {
@@ -102,7 +102,7 @@ unsafe fn change_text(text: *mut u8, upper: bool) -> *mut u8 {
         change(&mut letter, upper);
         return letter[0] as usize as *mut u8;
     }
-    // SAFETY: acaba en nulo.
+    // SAFETY: it ends in a null.
     unsafe {
         let length = core::ffi::CStr::from_ptr(text.cast()).count_bytes();
         change(core::slice::from_raw_parts_mut(text, length), upper);
@@ -111,7 +111,7 @@ unsafe fn change_text(text: *mut u8, upper: bool) -> *mut u8 {
 }
 
 unsafe fn change_buffer(text: *mut u8, count: u32, upper: bool) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     change(
         unsafe { core::slice::from_raw_parts_mut(text, count as usize) },
         upper,

@@ -1,5 +1,5 @@
-//! Las imágenes como objeto (`OleLoadPicture`): leerlas de cada tipo de archivo, dibujarlas,
-//! guardarlas y usarlas por el nombre de sus propiedades.
+//! Images as objects (`OleLoadPicture`): reading them from each type of file, drawing them, saving
+//! them and using them by the name of their properties.
 
 use crate::{call, method, null, null_mut, release, wide};
 
@@ -62,7 +62,7 @@ const NAMED: [u8; 16] = [
 ];
 const STORED: [u8; 16] = [9, 1, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
 
-/// Un archivo hecho de números de dos y de cuatro bytes.
+/// A file made of two-byte and four-byte numbers.
 #[derive(Default)]
 struct File(Vec<u8>);
 
@@ -87,7 +87,7 @@ impl File {
     }
 }
 
-/// Un mapa de bits de 4 x 3 con esos bits por punto.
+/// A 4 x 3 bitmap with that many bits per pixel.
 fn bitmap(height: i32, bits: u32, compression: u32, middle: &[u32], body: &[u8]) -> Vec<u8> {
     let start = 54 + middle.len() as u32 * 4;
     File::default()
@@ -104,7 +104,7 @@ const COLORS: [u32; 4] = [0x10_2030, 0xFF_0000, 0x00_FF00, 0x00_00FF];
 
 fn files() -> Vec<(&'static str, Vec<u8>)> {
     let rows = |bytes: usize| (0..bytes).map(|at| (at * 7) as u8).collect::<Vec<_>>();
-    // Con todo o nada de cada color: Windows pierde un bit del verde.
+    // With all or nothing of each color: Windows loses one bit of green.
     let line = |colors: [i32; 4]| File::default().halves(&colors).0;
     let deep = [
         [0, 0x1F, 0x7E0, 0xF800],
@@ -113,7 +113,7 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
     ];
     let deep = deep.map(line).concat();
     let eight = [0, 1, 2, 3, 3, 2, 1, 0, 1, 1, 2, 2];
-    // Un icono de 16 x 16 a cuatro bits, mitad transparente.
+    // A 16 x 16 icon with four bits, half transparent.
     let icon_body = |hot: Option<[i32; 2]>| {
         let head = match hot {
             None => File::default()
@@ -134,8 +134,8 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
             .bytes(&mask)
             .0
     };
-    // Uno que pinta un rectángulo con una brocha verde: SetWindowOrg, SetWindowExt,
-    // CreateBrushIndirect, SelectObject y Rectangle.
+    // One that paints a rectangle with a green brush: SetWindowOrg, SetWindowExt,
+    // CreateBrushIndirect, SelectObject and Rectangle.
     let meta = File::default()
         .halves(&[5, 0, 0x20B, 0, 0])
         .halves(&[5, 0, 0x20C, 100, 200]);
@@ -212,7 +212,7 @@ unsafe fn stream_of(data: &[u8]) -> u64 {
     stream
 }
 
-/// Todo lo que hay en un flujo, desde el principio.
+/// Everything in a stream, from the beginning.
 unsafe fn all_of(stream: u64) -> Vec<u8> {
     let mut data = vec![0; 1 << 16];
     let mut count = 0_u32;
@@ -224,7 +224,7 @@ unsafe fn all_of(stream: u64) -> Vec<u8> {
     data
 }
 
-/// La dibuja del derecho en 24 x 18 puntos grises y dice de qué color quedan algunos.
+/// Draws it upright on 24 x 18 gray pixels and says what color some of them end up.
 unsafe fn draw(picture: u64) {
     type Render =
         unsafe extern "system" fn(u64, u64, i32, i32, i32, i32, i32, i32, i32, i32, u64) -> i32;
@@ -290,7 +290,7 @@ unsafe fn describe(picture: u64) {
     );
 }
 
-/// Las propiedades por su nombre, como las pide Visual Basic.
+/// The properties by name, as Visual Basic asks for them.
 unsafe fn by_name(picture: u64) {
     let mut named = 0;
     unsafe {
@@ -355,7 +355,7 @@ unsafe fn save(picture: u64) {
         let done = call!(picture, 15, stream, 1_u32, &mut size);
         let file = all_of(stream);
         release(stream);
-        // Los iconos se pueden escribir de varias formas.
+        // Icons can be written in several ways.
         match file.starts_with(b"BM") {
             true => println!("  guardar: {done:X}, {size} bytes, {:02X?}", &file[..8]),
             false => println!("  guardar: {done:X}, {:02X?}", &file[..file.len().min(2)]),
@@ -369,7 +369,7 @@ unsafe fn save(picture: u64) {
             describe(again);
             release(again);
         }
-        // Como va dentro de un documento.
+        // As it goes inside a document.
         let mut stored = 0;
         let found = call!(picture, 0, STORED.as_ptr(), &mut stored);
         if found == 0 {
@@ -399,7 +399,7 @@ pub unsafe fn run() {
                 continue;
             }
             describe(picture);
-            // Windows pinta en blanco y negro los punteros de dos colores.
+            // Windows paints two-color pointers in black and white.
             if name != "puntero" {
                 draw(picture);
             }

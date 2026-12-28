@@ -1,5 +1,5 @@
-//! Almacenes de certificados. Todos están en la memoria del programa: los del sistema
-//! se abren vacíos y no se pueden cambiar, porque no hay dónde guardarlos.
+//! Certificate stores. They are all in the program's memory: the system ones are opened empty and
+//! cannot be changed, because there is nowhere to save them.
 
 use crate::certificate::{self, Certificate, Data};
 use crate::der;
@@ -18,11 +18,11 @@ use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 #[derive(Default)]
 pub struct Store {
-    /// Cada uno con su número, que no se repite: así se puede seguir una enumeración aunque
-    /// se quite alguno.
+    /// Each with its number, which is not repeated: that way an enumeration can go on even if one
+    /// is removed.
     certificates: Lock<Vec<(usize, Arc<Data>)>>,
     read_only: bool,
-    /// Los almacenes que junta, si es una colección, y si se puede añadir a cada uno.
+    /// The stores it joins, if it is a collection, and whether each one can be added to.
     children: Lock<Vec<Child>>,
     pub properties: Properties,
 }
@@ -38,7 +38,7 @@ fn next_id() -> usize {
     NEXT.fetch_add(1, Relaxed)
 }
 
-/// Qué hacer si el certificado ya está.
+/// What to do if the certificate is already there.
 mod add {
     pub const NEW: u32 = 1;
     pub const USE_EXISTING: u32 = 2;
@@ -49,7 +49,8 @@ mod add {
     pub const NEWER_INHERIT: u32 = 7;
 }
 
-/// Qué se busca. Las que comparan nombres dicen además si el propio o el del emisor.
+/// What is searched for. The ones that compare names also say whether it is its own or the
+/// issuer's.
 pub mod find {
     pub const ANY: u32 = 0;
     pub const HASH: u32 = 0x1_0000;
@@ -63,7 +64,7 @@ pub mod find {
 }
 
 impl Store {
-    /// Uno nuevo con esos certificados.
+    /// A new one with those certificates.
     pub fn with(certificates: Vec<Arc<Data>>) -> Arc<Self> {
         let numbered = certificates.into_iter().map(|data| (next_id(), data));
         Arc::new(Self {
@@ -72,7 +73,7 @@ impl Store {
         })
     }
 
-    /// Los suyos y los de los almacenes que junta.
+    /// Its own and those of the stores it joins.
     fn entries(&self) -> Vec<(usize, Arc<Data>)> {
         let mut all = self.certificates.lock().clone();
         for child in self.children() {
@@ -109,7 +110,8 @@ impl Store {
             .unwrap_or(Err(error::NOT_FOUND))
     }
 
-    /// Dice con qué número queda, y cuál: puede ser el que ya estaba.
+    /// Says which number it ends up with, and which one it is: it may be the one that was already
+    /// there.
     fn add(&self, data: Arc<Data>, disposition: u32) -> Result<(usize, Arc<Data>)> {
         if self.read_only {
             return Err(error::ACCESS_DENIED);
@@ -147,9 +149,9 @@ impl Store {
     }
 }
 
-/// El almacén del programa, sin quitarle su referencia.
+/// The program's store, without taking its reference away.
 pub unsafe fn borrow(store: *const Store) -> Option<ManuallyDrop<Arc<Store>>> {
-    // SAFETY: quien llama da uno que salió de `Arc::into_raw`.
+    // SAFETY: the caller gives one that came from `Arc::into_raw`.
     (!store.is_null()).then(|| ManuallyDrop::new(unsafe { Arc::from_raw(store) }))
 }
 
@@ -159,14 +161,14 @@ unsafe fn add(
     disposition: u32,
     added: *mut *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let store = unsafe { borrow(store) };
     let result = data.and_then(|data| match store {
         Some(store) => {
             let (index, data) = store.add(data, disposition)?;
             Ok(Certificate::new(data, Some(((*store).clone(), index))))
         }
-        // Sin almacén solo se pide el contexto.
+        // Without a store, only the context is requested.
         None => Ok(Certificate::new(data, None)),
     });
     let (result, certificate) = match result {
@@ -174,13 +176,13 @@ unsafe fn add(
         Err(error) => (Err(error), None),
     };
     if !added.is_null() {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         unsafe { added.write(certificate.map_or(ptr::null(), Arc::into_raw)) };
     }
     finish(result)
 }
 
-/// El nombre de un almacén del sistema. Delante puede ir de quién es.
+/// The name of a system store. Whose it is may go in front.
 unsafe fn system_name(name: *const u8, wide: bool) -> String {
     let whole = unsafe { text(name, wide) }.to_ascii_uppercase();
     let last = whole.rsplit('\\').next();
@@ -189,11 +191,11 @@ unsafe fn system_name(name: *const u8, wide: bool) -> String {
 
 unsafe fn text(name: *const u8, wide: bool) -> String {
     if !wide {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         return String::from_utf8_lossy(unsafe { crate::ansi(name) }).into_owned();
     }
     let unit = |index: usize| {
-        // SAFETY: quien llama garantiza que acaba en un nulo.
+        // SAFETY: the caller guarantees that it ends in a null.
         unsafe { name.cast::<u16>().add(index).read_unaligned() }
     };
     let units = (0..).map(unit).take_while(|&unit| unit != 0);
@@ -219,14 +221,14 @@ pub unsafe extern "system" fn CertOpenStore(
     const FILE_A: usize = 7;
     const FILE: usize = 8;
     const COLLECTION: usize = 11;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let opened = unsafe {
         match provider.addr() {
             MEMORY | COLLECTION => Ok(Arc::new(Store::default())),
             _ if parameter.is_null() => Err(error::INVALID_ARGUMENT),
             kind @ (SYSTEM_A | SYSTEM) => match system_name(parameter, kind == SYSTEM).as_str() {
-                // De las raíces solo se tienen el nombre y la clave, no el certificado
-                // que habría que enseñar. Decir que no hay ninguna sería mentir.
+                // Only the name and the key of the roots are available, not the certificate that
+                // would have to be shown. Saying that there are none would be a lie.
                 "ROOT" | "AUTHROOT" => Err(error::FILE_NOT_FOUND),
                 _ => Ok(Arc::new(Store {
                     read_only: true,
@@ -259,7 +261,7 @@ pub unsafe extern "system" fn CertOpenStore(
     }
 }
 
-/// Los que hay en un archivo, de la clase que sea.
+/// The ones in a file, of whatever kind.
 fn saved(bytes: &[u8]) -> Result<Vec<Arc<Data>>> {
     if let Some(list) = deserialize(bytes) {
         return Ok(list);
@@ -274,14 +276,14 @@ fn saved(bytes: &[u8]) -> Result<Vec<Arc<Data>>> {
     Ok([one].into())
 }
 
-/// Los del sistema, por su nombre.
+/// The system ones, by their name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertOpenSystemStoreW(
     _provider: u64,
     name: *const u16,
 ) -> *const Store {
     const SYSTEM: *const u8 = ptr::without_provenance(10);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CertOpenStore(SYSTEM, 0, 0, 0, name.cast()) }
 }
 
@@ -291,7 +293,7 @@ pub unsafe extern "system" fn CertOpenSystemStoreA(
     name: *const u8,
 ) -> *const Store {
     const SYSTEM: *const u8 = ptr::without_provenance(9);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CertOpenStore(SYSTEM, 0, 0, 0, name) }
 }
 
@@ -305,11 +307,11 @@ pub unsafe extern "system" fn CertAddStoreToCollection(
     priority: u32,
 ) -> Bool {
     const WRITABLE: u32 = 1;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (Some(collection), store) = (unsafe { (borrow(collection), borrow(store)) }) else {
         return finish(Err(error::INVALID_ARGUMENT));
     };
-    // Nulo solo comprueba que la colección lo es.
+    // Null only checks that the collection is one.
     if let Some(store) = store {
         let mut children = collection.children.lock();
         let at = children.iter().position(|child| child.priority < priority);
@@ -331,14 +333,14 @@ pub unsafe extern "system" fn CertRemoveStoreFromCollection(
     collection: *const Store,
     store: *const Store,
 ) {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     if let Some(collection) = unsafe { collection.as_ref() } {
         let mut children = collection.children.lock();
         children.retain(|child| !ptr::eq(Arc::as_ptr(&child.store), store));
     }
 }
 
-/// Un almacén del sistema no cambia, así que siempre está al día y no hay de qué avisar.
+/// A system store does not change, so it is always up to date and there is nothing to notify about.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertControlStore(
     store: *const Store,
@@ -346,7 +348,7 @@ pub unsafe extern "system" fn CertControlStore(
     control: u32,
     _parameter: u64,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     finish(match unsafe { store.as_ref() } {
         Some(store) if store.read_only && (1..=5).contains(&control) => Ok(()),
         Some(_) => Err(error::NOT_SUPPORTED),
@@ -356,12 +358,12 @@ pub unsafe extern "system" fn CertControlStore(
 
 // --- Guardarlos ---
 
-/// Con qué número se escribe el propio certificado entre sus propiedades.
+/// The number under which the certificate itself is written among its properties.
 const CONTENT: u32 = 32;
-/// Un cero y `CERT`.
+/// A zero and `CERT`.
 const START: [u8; 8] = *b"\0\0\0\0CERT";
 
-/// Sus propiedades y él: cada una, su número, un uno, lo que mide y lo que vale.
+/// Its properties and itself: for each one, its number, a one, its length and its value.
 fn serialize_one(data: &Data) -> Vec<u8> {
     let mut parts = data.properties.list();
     parts.push((CONTENT, data.der().to_vec()));
@@ -410,7 +412,7 @@ pub unsafe extern "system" fn CertSerializeCertificateStoreElement(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         match certificate.as_ref() {
             Some(one) => finish(give(&serialize_one(&one.data), target, size)),
@@ -435,7 +437,7 @@ pub unsafe extern "system" fn CertAddSerializedElementToStore(
         size,
         data: element,
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = deserialize_one(blob.bytes()).map(|(data, _)| data);
         if !kind.is_null() {
@@ -450,7 +452,7 @@ pub unsafe extern "system" fn CertAddSerializedElementToStore(
     }
 }
 
-/// Un mensaje firmado por nadie, que solo lleva certificados.
+/// A message signed by nobody, which only carries certificates.
 fn bundle(list: &[Arc<Data>]) -> Vec<u8> {
     let oid = |text| der::item(der::OID, &[&der::oid_from_text(text).unwrap_or_default()]);
     let certificates: Vec<_> = list.iter().map(|data| data.der()).collect();
@@ -484,7 +486,7 @@ pub unsafe extern "system" fn CertSaveStore(
     const TO_MEMORY: u32 = 2;
     const TO_FILE_A: u32 = 3;
     const TO_FILE: u32 = 4;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(store) = store.as_ref() else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -518,16 +520,16 @@ pub unsafe extern "system" fn CertSaveStore(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertDuplicateStore(store: *const Store) -> *const Store {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { duplicate(store) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertCloseStore(store: *const Store, flags: u32) -> Bool {
     const CHECK: u32 = 2;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let shared = unsafe { borrow(store) }.is_some_and(|store| Arc::strong_count(&store) > 1);
-    // SAFETY: igual que arriba.
+    // SAFETY: same as above.
     unsafe { release(store) };
     finish(match shared && flags & CHECK != 0 {
         true => Err(error::PENDING_CLOSE),
@@ -535,13 +537,13 @@ pub unsafe extern "system" fn CertCloseStore(store: *const Store, flags: u32) ->
     })
 }
 
-/// Da el siguiente a `previous`, y suelta este.
+/// Gives the one after `previous`, and releases the latter.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertEnumCertificatesInStore(
     store: *const Store,
     previous: *const Certificate,
 ) -> *const Certificate {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (store, last) = unsafe {
         let last = previous.as_ref().map_or(0, |previous| previous.index);
         release(previous);
@@ -549,7 +551,7 @@ pub unsafe extern "system" fn CertEnumCertificatesInStore(
     };
     let next = store.and_then(|store| {
         let list = store.entries();
-        // Si lo han quitado, se sigue por el que se añadió después.
+        // If it has been removed, it goes on with the one that was added next.
         let at = match list.iter().position(|(id, _)| *id == last) {
             Some(at) => at + 1,
             None => list.iter().position(|(id, _)| *id > last)?,
@@ -566,7 +568,7 @@ pub unsafe extern "system" fn CertEnumCertificatesInStore(
     }
 }
 
-/// Si un certificado es el que se busca. `None` si eso no se sabe buscar.
+/// Whether a certificate is the one being searched for. `None` if that cannot be searched for.
 unsafe fn matches(data: &Data, kind: u32, wanted: *const u8) -> Option<bool> {
     if kind == find::ANY {
         return Some(true);
@@ -574,7 +576,7 @@ unsafe fn matches(data: &Data, kind: u32, wanted: *const u8) -> Option<bool> {
     if wanted.is_null() {
         return None;
     }
-    // SAFETY: quien llama garantiza que `wanted` es lo que pide cada clase.
+    // SAFETY: the caller guarantees that `wanted` is what each kind asks for.
     unsafe {
         let blob = || {
             let blob = wanted.cast::<Blob>().read_unaligned();
@@ -601,7 +603,7 @@ unsafe fn matches(data: &Data, kind: u32, wanted: *const u8) -> Option<bool> {
     }
 }
 
-/// Da el primero que lo cumpla detrás de `previous`, y suelta este.
+/// Gives the first one that matches after `previous`, and releases the latter.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertFindCertificateInStore(
     store: *const Store,
@@ -611,9 +613,9 @@ pub unsafe extern "system" fn CertFindCertificateInStore(
     wanted: *const u8,
     previous: *const Certificate,
 ) -> *const Certificate {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let mut found = unsafe { CertEnumCertificatesInStore(store, previous) };
-    // SAFETY: igual que arriba, y `found` lo acaba de dar la de enumerar.
+    // SAFETY: same as above, and `found` has just been given by the enumerating function.
     unsafe {
         while let Some(certificate) = found.as_ref() {
             match matches(&certificate.data, kind, wanted) {
@@ -637,7 +639,7 @@ pub unsafe extern "system" fn CertAddCertificateContextToStore(
     disposition: u32,
     added: *mut *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = certificate.as_ref().map(|found| found.data.clone());
         add(
@@ -658,14 +660,14 @@ pub unsafe extern "system" fn CertAddEncodedCertificateToStore(
     disposition: u32,
     added: *mut *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = certificate::parse(encoding, der, size);
         add(store, data, disposition, added)
     }
 }
 
-/// El mismo certificado puede estar en varios almacenes a la vez.
+/// The same certificate can be in several stores at once.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertAddCertificateLinkToStore(
     store: *const Store,
@@ -673,16 +675,16 @@ pub unsafe extern "system" fn CertAddCertificateLinkToStore(
     disposition: u32,
     added: *mut *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { CertAddCertificateContextToStore(store, certificate, disposition, added) }
 }
 
-/// Lo quita de su almacén, y lo suelta aunque no se pueda.
+/// Removes it from its store, and releases it even if it cannot be removed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertDeleteCertificateFromStore(
     certificate: *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(one) = certificate.as_ref() else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -692,7 +694,7 @@ pub unsafe extern "system" fn CertDeleteCertificateFromStore(
             None => Ok(()),
         };
         release(certificate);
-        // Si ya no estaba, da igual.
+        // If it was no longer there, it does not matter.
         finish(result.or_else(|error| match error {
             error::NOT_FOUND => Ok(()),
             error => Err(error),
@@ -706,13 +708,13 @@ pub unsafe extern "system" fn CertGetSubjectCertificateFromStore(
     encoding: u32,
     wanted: *const u8,
 ) -> *const Certificate {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         CertFindCertificateInStore(store, encoding, 0, find::CERTIFICATE, wanted, ptr::null())
     }
 }
 
-// --- Listas de certificados revocados y de confianza: no se guardan ---
+// --- Revocation and trust lists: they are not stored ---
 
 macro_rules! nothing {
     ($($name:ident)*) => { $(
@@ -740,7 +742,7 @@ macro_rules! no_lists {
 no_lists! { CertAddCRLContextToStore CertAddEncodedCRLToStore CertCreateCRLContext
 CertCreateCTLContext CertFindSubjectInSortedCTL CryptMsgEncodeAndSignCTL }
 
-/// Nunca se ha dado ninguna.
+/// None has ever been given.
 #[unsafe(no_mangle)]
 pub extern "system" fn CertFreeCRLContext(_list: u64) -> Bool {
     1
@@ -751,7 +753,7 @@ pub extern "system" fn CertFreeCTLContext(_list: u64) -> Bool {
     1
 }
 
-/// La única clase que se sabe crear es la de los certificados.
+/// The only kind that can be created is the certificate one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertCreateContext(
     kind: u32,
@@ -766,6 +768,6 @@ pub unsafe extern "system" fn CertCreateContext(
         finish(Err(error::NOT_SUPPORTED));
         return ptr::null();
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { certificate::CertCreateCertificateContext(encoding, der, size) }
 }

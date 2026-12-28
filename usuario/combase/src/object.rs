@@ -1,19 +1,19 @@
-//! Lo común a los objetos COM: su tabla de funciones y su cuenta de referencias.
+//! What COM objects have in common: their function table and their reference count.
 //!
-//! Lo usan `combase`, `shell32` y `comdlg32`.
+//! `combase`, `shell32` and `comdlg32` use it.
 
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-/// `IID_IUnknown`, con los números en el orden en que se escriben.
+/// `IID_IUnknown`, with the numbers in the order in which they are written.
 pub const UNKNOWN: u128 = interface(0);
 
-/// Los identificadores de OLE solo cambian en el primer número.
+/// OLE identifiers only differ in the first number.
 pub const fn interface(number: u32) -> u128 {
     (number as u128) << 96 | 0xC000_0000_0000_0046
 }
 
-/// `GUID` como un solo número, con sus partes en el orden en que se escriben.
+/// `GUID` as a single number, with its parts in the order in which they are written.
 pub unsafe fn guid(id: *const u8) -> u128 {
     unsafe {
         let first = id.cast::<u32>().read_unaligned() as u128;
@@ -24,7 +24,7 @@ pub unsafe fn guid(id: *const u8) -> u128 {
     }
 }
 
-/// Función número `index` de un objeto. Quien llama dice de qué tipo es.
+/// Function number `index` of an object. The caller says what type it is.
 pub unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     const { assert!(size_of::<F>() == 8) };
     unsafe {
@@ -43,15 +43,15 @@ pub unsafe fn release(object: u64) {
     }
 }
 
-/// Funciones de un tipo de objeto, en el orden de su interfaz.
+/// Functions of a type of object, in the order of its interface.
 #[repr(transparent)]
 pub struct Table<const N: usize>(pub [*const (); N]);
 
-// SAFETY: son direcciones de funciones, que no cambian.
+// SAFETY: they are addresses of functions, which do not change.
 unsafe impl<const N: usize> Sync for Table<N> {}
 
-/// Un objeto propio, creado con `Object::create` y borrado al soltar la última
-/// referencia.
+/// An object of our own, created with `Object::create` and deleted when the last reference is
+/// released.
 #[repr(C)]
 pub struct Object<T> {
     table: *const (),
@@ -72,7 +72,7 @@ impl<T> Object<T> {
         unsafe { &*(this as *const Self) }
     }
 
-    /// ¿Ese objeto se hizo aquí con esa tabla?
+    /// Was that object made here with that table?
     #[allow(dead_code)]
     pub unsafe fn is<const N: usize>(this: u64, table: &'static Table<N>) -> bool {
         this != 0
@@ -96,7 +96,7 @@ impl<T> Object<T> {
     }
 }
 
-/// `QueryInterface` de un objeto que solo tiene esas interfaces.
+/// `QueryInterface` of an object that only has those interfaces.
 pub unsafe fn query(this: u64, id: *const u8, target: *mut u64, own: &[u128]) -> i32 {
     const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
     const E_POINTER: i32 = 0x8000_4003_u32 as i32;

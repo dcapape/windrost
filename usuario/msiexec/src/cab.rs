@@ -1,11 +1,11 @@
-//! Los archivos `.cab`, como los describe Microsoft en [MS-CAB]. Se leen de principio a fin:
-//! para sacar un archivo hay que descomprimir los de delante.
+//! `.cab` files, as Microsoft describes them in [MS-CAB]. They are read from start to end: to
+//! extract a file, the ones before it have to be decompressed.
 
 use lzxd::{Lzxd, WindowSize};
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 
-/// Un archivo guardado, y en qué parte de lo descomprimido de su carpeta está.
+/// A stored file, and which part of the decompressed data of its folder it is in.
 pub struct Entry {
     pub name: String,
     pub size: u32,
@@ -13,7 +13,7 @@ pub struct Entry {
     folder: u16,
 }
 
-/// Archivos que se comprimen juntos.
+/// Files that are compressed together.
 struct Folder {
     offset: u32,
     blocks: u16,
@@ -24,7 +24,7 @@ pub struct Cabinet<R> {
     source: R,
     folders: Vec<Folder>,
     pub entries: Vec<Entry>,
-    /// Lo que lleva cada bloque sin que se sepa para qué.
+    /// What each block carries without its purpose being known.
     reserved: u8,
 }
 
@@ -62,7 +62,7 @@ impl<R: Read + Seek> Cabinet<R> {
         const HAS_PREVIOUS: u16 = 1;
         const HAS_NEXT: u16 = 2;
         const HAS_RESERVED: u16 = 4;
-        // La cabecera son muchas lecturas pequeñas.
+        // The header is many small reads.
         let mut source = io::BufReader::new(source);
         let from = &mut source;
         let mut mark = [0; 4];
@@ -85,7 +85,7 @@ impl<R: Read + Seek> Cabinet<R> {
         }
         for flag in [HAS_PREVIOUS, HAS_NEXT] {
             if flags & flag != 0 {
-                // El nombre del archivo y el del disco.
+                // The name of the file and that of the disk.
                 until_null(from)?;
                 until_null(from)?;
             }
@@ -103,7 +103,7 @@ impl<R: Read + Seek> Cabinet<R> {
         let mut entries = Vec::new();
         for _ in 0..file_count {
             let (size, start, folder) = (long(from)?, long(from)?, short(from)?);
-            // La fecha, la hora y los atributos.
+            // The date, the time and the attributes.
             from.seek_relative(6)?;
             let name = until_null(from)?;
             entries.push(Entry {
@@ -121,7 +121,7 @@ impl<R: Read + Seek> Cabinet<R> {
         })
     }
 
-    /// Saca los archivos para los que `open` da dónde escribirlos.
+    /// Extracts the files for which `open` gives somewhere to write them.
     pub fn extract<W: Write>(
         &mut self,
         mut open: impl FnMut(&Entry) -> io::Result<Option<W>>,
@@ -148,7 +148,7 @@ impl<R: Read + Seek> Cabinet<R> {
                 used: 0,
                 at: 0,
             };
-            // Los archivos iguales pueden estar guardados una sola vez.
+            // Identical files may be stored only once.
             for same in entries.chunk_by(|a, b| (a.start, a.size) == (b.start, b.size)) {
                 let mut targets = Targets(Vec::new());
                 for entry in same {
@@ -168,7 +168,7 @@ impl<R: Read + Seek> Cabinet<R> {
     }
 }
 
-/// Varios sitios donde escribir lo mismo.
+/// Several places in which to write the same thing.
 struct Targets<W>(Vec<W>);
 
 impl<W: Write> Write for Targets<W> {
@@ -186,7 +186,7 @@ impl<W: Write> Write for Targets<W> {
 
 enum Method {
     Stored,
-    /// Cada bloque es un `deflate` entero que puede usar lo del anterior.
+    /// Each block is a whole `deflate` that can use the data of the previous one.
     Deflate(Box<DecompressorOxide>),
     Lzx(Box<Lzxd>),
 }
@@ -211,20 +211,20 @@ impl Method {
     }
 }
 
-/// Lo descomprimido de una carpeta, bloque a bloque.
+/// The decompressed data of a folder, block by block.
 struct Blocks<R> {
     source: R,
     left: u16,
     reserved: u8,
     method: Method,
     data: Vec<u8>,
-    /// Lo que ya se ha dado de `data`, y de la carpeta entera.
+    /// What has already been given out of `data`, and of the whole folder.
     used: usize,
     at: u64,
 }
 
 impl<R: Read> Blocks<R> {
-    /// Copia lo que hay hasta `end`.
+    /// Copies what there is up to `end`.
     fn copy(
         &mut self,
         end: u64,
@@ -260,7 +260,7 @@ impl<R: Read> Blocks<R> {
         let mut data = vec![0; usize::from(self.reserved) + usize::from(packed)];
         self.source.read_exact(&mut data)?;
         let sizes = u32::from(packed) | u32::from(whole) << 16;
-        // Sin suma, no se comprueba.
+        // Without a checksum, it is not checked.
         if sum != 0 && checksum(&data) ^ sizes != sum {
             return Err(wrong("el .cab está dañado"));
         }
@@ -272,7 +272,7 @@ impl<R: Read> Blocks<R> {
                 let Some(data) = data.strip_prefix(b"CK") else {
                     return Err(wrong("un bloque del .cab está dañado"));
                 };
-                // Delante va lo del bloque anterior, de donde se copia.
+                // In front goes the data of the previous block, from which it is copied.
                 let before = std::mem::take(&mut self.data);
                 let start = before.len();
                 let mut both = before;
@@ -306,7 +306,7 @@ fn checksum(data: &[u8]) -> u32 {
     let sum = words
         .iter()
         .fold(0, |sum, word| sum ^ u32::from_le_bytes(*word));
-    // Los que sobran van al revés.
+    // The leftover ones go in reverse.
     sum ^ rest
         .iter()
         .fold(0, |last, &byte| last << 8 | u32::from(byte))

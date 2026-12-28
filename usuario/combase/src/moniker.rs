@@ -1,8 +1,8 @@
-//! Objetos con nombre: los nombres (`IMoniker`), la lista de los que están en marcha
-//! (`IRunningObjectTable`) y lo que se lleva apuntado mientras se busca uno (`IBindCtx`).
+//! Objects with a name: the names (`IMoniker`), the list of those that are running
+//! (`IRunningObjectTable`) and what is kept track of while looking for one (`IBindCtx`).
 //!
-//! Hay nombres de archivo, de elemento y de clase; los hechos de otros están en `composite`. La lista es de cada programa: no se ven los
-//! objetos de los demás.
+//! There are names of files, items and classes; those made of others are in `composite`. Each
+//! program has its own list: the objects of others are not seen.
 
 use crate::object::{Object, Table, add_reference, guid, interface, method, query, release};
 use crate::{CoTaskMemAlloc, E_INVALIDARG, Guid, S_FALSE, S_OK};
@@ -39,7 +39,7 @@ pub unsafe fn text(source: *const u16) -> Vec<u16> {
     }
 }
 
-/// Una lista de objetos, cada uno con su referencia.
+/// A list of objects, each with its reference.
 pub struct List(pub Vec<u64>);
 
 impl List {
@@ -54,7 +54,7 @@ impl List {
 impl Drop for List {
     fn drop(&mut self) {
         for object in &self.0 {
-            // SAFETY: es la referencia que se tomó.
+            // SAFETY: it is the reference that was taken.
             unsafe { release(*object) };
         }
     }
@@ -67,7 +67,7 @@ pub enum Kind {
     File,
     Item,
     Class(Guid),
-    /// El que anula al que tenga delante.
+    /// The one that cancels the one in front of it.
     Anti,
 }
 
@@ -84,7 +84,7 @@ impl Kind {
 
 pub struct Name {
     kind: Kind,
-    /// Entero, con el signo que lo separe de lo de antes.
+    /// Whole, with the sign that separates it from what comes before.
     text: Vec<u16>,
 }
 
@@ -96,9 +96,9 @@ impl Name {
 
 type This = Object<Name>;
 
-/// Si es de los de aquí que anulan al de delante.
+/// Whether it is one of those here that cancel the one in front.
 pub unsafe fn is_anti(name: u64) -> bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { matches!(This::at(name).data.kind, Kind::Anti) }
 }
 
@@ -110,7 +110,7 @@ static NAME_TABLE: Table<23> = Table([
     name_is_dirty as *const (),
     not_done as *const (), // leerlo
     not_done as *const (), // guardarlo
-    not_done as *const (), // lo que ocuparía
+    not_done as *const (), // what it would take
     name_bind as *const (),
     name_storage as *const (),
     name_reduce as *const (),
@@ -124,11 +124,11 @@ static NAME_TABLE: Table<23> = Table([
     crate::relative::common as *const (),
     crate::relative::relative as *const (),
     name_show as *const (),
-    not_done as *const (), // leerlo de un texto
+    not_done as *const (), // read it from a text
     name_is_system as *const (),
 ]);
 
-/// Quien llama limpia la pila, así que vale para cualquier número de argumentos.
+/// The caller cleans up the stack, so it works for any number of arguments.
 pub extern "system" fn not_done(_: u64) -> i32 {
     E_NOTIMPL
 }
@@ -173,7 +173,7 @@ extern "system" fn name_is_dirty(_: u64) -> i32 {
 
 type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
 
-/// Solo se encuentra lo que ya está en marcha, o la fábrica de una clase.
+/// Only what is already running, or the factory of a class, is found.
 unsafe extern "system" fn name_bind(
     this: u64,
     _context: u64,
@@ -208,7 +208,7 @@ unsafe extern "system" fn name_storage(
     MK_E_NOSTORAGE
 }
 
-/// No se puede decir de una forma más corta.
+/// It cannot be said in a shorter way.
 unsafe extern "system" fn name_reduce(
     this: u64,
     _context: u64,
@@ -223,7 +223,7 @@ unsafe extern "system" fn name_reduce(
     MK_S_REDUCED_TO_SELF
 }
 
-/// No está hecho de otros.
+/// It is not made of others.
 unsafe extern "system" fn name_parts(_: u64, _forward: i32, target: *mut u64) -> i32 {
     unsafe { *target = 0 };
     S_OK
@@ -234,7 +234,7 @@ fn upper(text: &[u16]) -> impl Iterator<Item = char> {
     letters.flat_map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER).to_uppercase())
 }
 
-/// Iguales si son de la misma clase y se llaman igual. Vale también con los del programa.
+/// Equal if they are of the same class and have the same name. It also works with the program's.
 unsafe extern "system" fn name_is_equal(this: u64, other: u64) -> i32 {
     type Class = unsafe extern "system" fn(u64, *mut Guid) -> i32;
     type Show = unsafe extern "system" fn(u64, u64, u64, *mut *mut u16) -> i32;
@@ -297,7 +297,7 @@ unsafe extern "system" fn name_show(
     S_OK
 }
 
-/// `MKSYS`: de qué tipo es de los de Windows.
+/// `MKSYS`: which of the Windows types it is.
 unsafe extern "system" fn name_is_system(this: u64, target: *mut u32) -> i32 {
     unsafe {
         *target = match This::at(this).data.kind {
@@ -317,7 +317,7 @@ struct Walk {
     at: Lock<usize>,
 }
 
-/// Un recorrido por esos nombres.
+/// An enumeration of those names.
 pub fn walk(names: List) -> u64 {
     let walk = Walk {
         names,
@@ -403,7 +403,7 @@ struct Running {
     cookie: u32,
     object: u64,
     name: u64,
-    /// Si la lista lo mantiene vivo. Si no, lo tiene que quitar él antes de borrarse.
+    /// Whether the list keeps it alive. If not, it has to remove itself before being deleted.
     kept: bool,
     changed: u64,
 }
@@ -423,7 +423,7 @@ static RUNNING_TABLE: Table<10> = Table([
     running_walk as *const (),
 ]);
 
-/// El único objeto de este tipo, que dura siempre.
+/// The only object of this type, which lasts forever.
 static TABLE: &Table<10> = &RUNNING_TABLE;
 const TABLE_OBJECT: *const &Table<10> = &raw const TABLE;
 
@@ -444,7 +444,7 @@ unsafe extern "system" fn running_query(this: u64, id: *const u8, target: *mut u
     unsafe { query(this, id, target, &[RUNNING]) }
 }
 
-/// El que tenga ese nombre. Se compara sin el cerrojo, porque puede ser del programa.
+/// The one that has that name. It is compared without the lock, because it may be the program's.
 unsafe fn find(name: u64) -> Option<Running> {
     type IsEqual = unsafe extern "system" fn(u64, u64) -> i32;
     unsafe {
@@ -564,14 +564,14 @@ unsafe extern "system" fn running_walk(_: u64, target: *mut u64) -> i32 {
 
 // --- `IBindCtx` ---
 
-/// `BIND_OPTS3`. Un programa puede conocer solo el principio.
+/// `BIND_OPTS3`. A program may know only the beginning.
 const OPTIONS: usize = 48;
 
 struct Context {
     options: Lock<[u32; OPTIONS / 4]>,
-    /// Los que hay que mantener vivos mientras dure.
+    /// Those that must be kept alive while it lasts.
     bound: Lock<Vec<u64>>,
-    /// Los que se han dejado con un nombre.
+    /// Those that have been left under a name.
     named: Lock<Vec<(Vec<u16>, u64)>>,
 }
 
@@ -597,13 +597,13 @@ static CONTEXT_TABLE: Table<13> = Table([
     context_running as *const (),
     context_set as *const (),
     context_get as *const (),
-    not_done as *const (), // la lista de nombres
+    not_done as *const (), // the list of names
     context_unset as *const (),
 ]);
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateBindCtx(_reserved: u32, target: *mut u64) -> i32 {
-    /// Leer y escribir, y un objeto de cualquier sitio.
+    /// Read and write, and an object from anywhere.
     const MODE: u32 = 2;
     const ANYWHERE: u32 = 0x15;
     if target.is_null() {
@@ -672,7 +672,7 @@ unsafe extern "system" fn context_get_options(this: u64, target: *mut u32) -> i3
         let options = Binding::at(this).data.options.lock();
         let size = (*target as usize).min(OPTIONS);
         let source = options.as_ptr().cast::<u8>();
-        // Menos el tamaño, que sigue siendo el que ha dicho.
+        // Except the size, which is still the one it stated.
         let rest = target.cast::<u8>().add(4);
         rest.copy_from_nonoverlapping(source.add(4), size - 4);
     }

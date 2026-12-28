@@ -1,5 +1,5 @@
-//! Trabajos: grupos de procesos con límites comunes. Un proceso puede estar en varios, uno
-//! dentro de otro, y sus hijos nacen en los mismos.
+//! Jobs: groups of processes with common limits. A process can be in several, one inside another,
+//! and its children are born in the same ones.
 
 use crate::memory::user::bytes_of;
 use crate::port::Port;
@@ -14,14 +14,14 @@ use comun::nt::{CompletionPacket, IoCounters, Status};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub struct Job {
-    /// Se activa cuando acaba por orden suya o por pasarse de tiempo.
+    /// It is signaled when it ends by its own order or by running over time.
     pub done: Arc<Event>,
     state: Mutex<State>,
-    /// Bytes que pueden pedir cada proceso y todos juntos. Aparte, para mirarlos al pedir
-    /// memoria sin tomar el cerrojo.
+    /// Bytes that each process, and all of them together, may commit. Kept apart, to look at them
+    /// when requesting memory without taking the lock.
     process_memory: AtomicU64,
     job_memory: AtomicU64,
-    /// Lo que han pedido ahora, y lo más que han llegado a pedir.
+    /// What they have committed now, and the most they have ever committed.
     committed: AtomicU64,
     peak: AtomicU64,
     peak_process: AtomicU64,
@@ -29,29 +29,29 @@ pub struct Job {
 
 #[derive(Default)]
 struct State {
-    /// El que lo contiene. Se decide al meter su primer proceso.
+    /// The one that contains it. It is decided when its first process is put in.
     parent: Option<Arc<Job>>,
     limits: Limits,
-    /// Lo que no deja hacer con las ventanas y el portapapeles.
+    /// What it does not allow to be done with windows and the clipboard.
     interface: u32,
-    /// Al agotar el tiempo del trabajo solo se avisa.
+    /// When the time of the job runs out, there is only a notification.
     only_tells: bool,
     port: Option<(Arc<Port>, u64)>,
     members: Vec<Weak<Process>>,
-    /// Lo gastado por los que ya han terminado.
+    /// What was spent by those that have already finished.
     ended: Accounting,
     total: u32,
     terminated: u32,
-    /// Lo gastado cuando se empezó a contar el tiempo del trabajo.
+    /// What had been spent when the time of the job started counting.
     period_start: i64,
     ordered: bool,
-    /// Lo que puede usar de la CPU, en diezmilésimas de todas, y lo que le queda.
+    /// What it may use of the CPU, in ten-thousandths of all of them, and what it has left.
     rate: Option<Rate>,
 }
 
 struct Rate {
     flags: u32,
-    /// Como la dio el programa.
+    /// As the program gave it.
     value: u32,
     most: u64,
     left: i64,
@@ -60,8 +60,7 @@ struct Rate {
     frozen: bool,
 }
 
-/// Lo que hay detrás de un identificador. Al cerrarse el último puede que haya que acabar con
-/// los procesos.
+/// What is behind a handle. When the last one is closed, the processes may have to be terminated.
 pub struct Handle(pub Arc<Job>);
 
 impl Drop for Handle {
@@ -72,10 +71,10 @@ impl Drop for Handle {
     }
 }
 
-/// Para que un trabajo no cambie de sitio mientras se le mete un proceso.
+/// So that a job does not change place while a process is being put into it.
 static HIERARCHY: Mutex<()> = Mutex::new(());
 
-/// Los que tienen algo que mirar cada poco, y si alguien lo está mirando.
+/// Those that have something to check every so often, and whether someone is checking it.
 static WATCHED: Mutex<(Vec<Weak<Job>>, bool)> = Mutex::new((Vec::new(), false));
 
 const NO_LIMIT: u64 = u64::MAX;
@@ -143,7 +142,7 @@ impl Job {
         }
     }
 
-    /// Los que lo contienen, desde el de fuera, y él mismo.
+    /// Those that contain it, from the outermost one, and itself.
     fn chain(self: &Arc<Self>) -> Vec<Arc<Self>> {
         let mut chain = Vec::from([self.clone()]);
         loop {
@@ -157,11 +156,11 @@ impl Job {
         chain
     }
 
-    /// Termina todos sus procesos.
+    /// Terminates all its processes.
     fn finish(&self, status: Status) {
         loop {
             let mut left = self.state.lock().processes();
-            // Uno que estaba naciendo puede aparecer después de los demás.
+            // One that was being born may appear after the others.
             left.retain(|process| !process.is_finished());
             if left.is_empty() {
                 return;
@@ -185,7 +184,8 @@ impl Job {
         self.finish(status);
     }
 
-    /// ¿Puede un proceso que ha pedido `committed` bytes pedir otros tantos? Si no, avisa.
+    /// Can a process that has committed `committed` bytes commit as many again? If not, it
+    /// notifies.
     pub fn allows(&self, process: u64, committed: u64, wanted: u64) -> bool {
         let is_large = committed + wanted > self.process_memory.load(Relaxed);
         let is_full = self.committed.load(Relaxed) + wanted > self.job_memory.load(Relaxed);
@@ -201,7 +201,7 @@ impl Job {
         true
     }
 
-    /// `process` es lo que lleva pedido el que lo pide.
+    /// `process` is what the requesting process has committed so far.
     pub fn charge(&self, bytes: u64, process: u64) {
         let committed = self.committed.fetch_add(bytes, Relaxed) + bytes;
         self.peak.fetch_max(committed, Relaxed);
@@ -212,9 +212,10 @@ impl Job {
         self.committed.fetch_sub(bytes, Relaxed);
     }
 
-    // --- Lo que se pregunta y se cambia ---
+    // --- What is queried and changed ---
 
-    /// La respuesta a `NtQueryInformationJobObject`, y cuánto haría falta si no cabe.
+    /// The answer to `NtQueryInformationJobObject`, and how much would be needed if it does not
+    /// fit.
     pub fn query(&self, class: u32, room: usize) -> Result<Vec<u8>, Status> {
         let state = self.state.lock();
         Ok(match class {
@@ -289,7 +290,7 @@ impl Job {
         Ok(())
     }
 
-    /// Lo que cambia en un proceso por estar aquí.
+    /// What changes in a process for being here.
     fn apply(&self, process: &Process) {
         let limits = self.state.lock().limits;
         if limits.flags & job::AFFINITY != 0 {
@@ -316,7 +317,7 @@ impl Job {
         self.state.lock().only_tells = only_tells;
     }
 
-    /// Cuánto puede usar de la CPU. Repartirla por pesos no se puede.
+    /// How much of the CPU it may use. Sharing it out by weights is not possible.
     pub fn set_rate(self: &Arc<Self>, flags: u32, value: u32) -> Result<(), Status> {
         const WHOLE: u32 = 10_000;
         let most = match flags & !job::RATE_TELLS {
@@ -355,13 +356,13 @@ impl Job {
 
     fn freeze(&self, before: bool, now: bool) {
         if before != now {
-            // Con el cerrojo no: despierta a sus hilos.
+            // Not with the lock: it wakes its threads.
             let processes = self.state.lock().processes();
             processes.iter().for_each(|process| process.freeze(now));
         }
     }
 
-    // --- Lo que se mira cada poco ---
+    // --- What is checked every so often ---
 
     fn watch(self: &Arc<Self>) {
         let mut watched = WATCHED.lock();
@@ -374,7 +375,7 @@ impl Job {
         }
     }
 
-    /// Si se ha pasado de algo. Devuelve si hay que seguir mirando.
+    /// Whether it has exceeded something. Returns whether checking must go on.
     fn check(&self) -> bool {
         let mut doomed = Vec::new();
         let mut is_over = false;
@@ -392,7 +393,7 @@ impl Job {
                 }
             }
             if state.has(job::JOB_TIME) && state.accounting().period_user > state.limits.job_time {
-                // Solo se avisa una vez.
+                // There is only one notification.
                 state.limits.flags &= !job::JOB_TIME;
                 state.post(job::MESSAGE_JOB_TIME, 0);
                 if !state.only_tells {
@@ -425,12 +426,12 @@ impl Job {
 }
 
 impl Rate {
-    /// Descuenta lo gastado y suma lo que toca por el tiempo que ha pasado. Devuelve si
-    /// estaba parado y si debe estarlo.
+    /// Deducts what has been spent and adds what is due for the time that has passed. Returns
+    /// whether it was stopped and whether it should be.
     fn update(&mut self, used: i64) -> (bool, bool) {
         const UNITS_PER_TICK: u64 = 10_000_000 / TICKS_PER_SECOND;
         const WHOLE: u64 = 10_000;
-        /// Lo que puede ahorrar, en tics.
+        /// What it can save up, in ticks.
         const SAVED: u64 = 10;
         let now = ticks();
         let processors = crate::arch::processor::count() as u64;
@@ -446,7 +447,7 @@ impl Rate {
 
 fn watch_all() {
     loop {
-        // Se mira sin el cerrojo de la lista: al acabar con un proceso puede cambiar.
+        // Checked without the lock of the list: terminating a process can change it.
         let watched = WATCHED.lock().0.clone();
         let done: Vec<_> = watched
             .into_iter()
@@ -476,9 +477,9 @@ impl Job {
     }
 }
 
-// --- Los procesos ---
+// --- The processes ---
 
-/// Mete un proceso en un trabajo y en los que lo contienen.
+/// Puts a process into a job and into the ones that contain it.
 pub fn assign(target: &Arc<Job>, process: &Arc<Process>) -> Result<(), Status> {
     let _hierarchy = HIERARCHY.lock();
     if process.is_finished() {
@@ -493,7 +494,7 @@ pub fn assign(target: &Arc<Job>, process: &Arc<Process>) -> Result<(), Status> {
         chain.len() >= own.len() && own.iter().zip(chain).all(|(a, b)| Arc::ptr_eq(a, b))
     };
     if !contains(&chain) {
-        // Solo uno que aún no tenga nada puede ponerse dentro de los suyos.
+        // Only one that has nothing yet can go inside its own.
         let is_new = chain.len() == 1 && target.state.lock().total == 0;
         let Some(inner) = own.last().filter(|_| is_new) else {
             return Err(Status::ACCESS_DENIED);
@@ -526,7 +527,7 @@ pub fn assign(target: &Arc<Job>, process: &Arc<Process>) -> Result<(), Status> {
     Ok(())
 }
 
-/// Los trabajos en los que nace un hijo. `leaves` es que quien lo crea quiere sacarlo.
+/// The jobs in which a child is born. `leaves` means that whoever creates it wants to take it out.
 pub fn inherited(parent: &Process, leaves: bool) -> Result<Vec<Arc<Job>>, Status> {
     let mut jobs = parent.jobs.lock().clone();
     let is_inside = !jobs.is_empty();
@@ -546,11 +547,11 @@ pub fn inherited(parent: &Process, leaves: bool) -> Result<Vec<Arc<Job>>, Status
     }
 }
 
-/// Lo apunta en sus trabajos cuando ya no le quedan hilos.
+/// Records it in its jobs when it has no threads left.
 pub fn process_ended(process: &Process) {
     let jobs = process.jobs.lock().clone();
     let quiet = process.ended_by_job.load(Relaxed);
-    // Los códigos de error graves de NT son los de quien no ha acabado por su gusto.
+    // The severe NT error codes are those of a process that has not ended of its own will.
     let failed = process.exit_status().0 >> 28 == 0xC;
     for job in jobs.iter().rev() {
         let mut state = job.state.lock();
@@ -578,14 +579,14 @@ pub fn process_ended(process: &Process) {
     }
 }
 
-/// ¿Está en alguno que no le deja hacer eso con las ventanas o el portapapeles?
+/// Is it in one that does not let it do that with the windows or the clipboard?
 pub fn is_forbidden(process: &Process, what: u32) -> bool {
     let jobs = process.jobs.lock();
     jobs.iter()
         .any(|job| job.state.lock().interface & what != 0)
 }
 
-/// Si está en ese trabajo o, sin decir cuál, en alguno.
+/// Whether it is in that job or, if none is given, in any.
 pub fn contains(job: Option<&Arc<Job>>, process: &Process) -> bool {
     let jobs = process.jobs.lock();
     match job {
@@ -594,7 +595,7 @@ pub fn contains(job: Option<&Arc<Job>>, process: &Process) -> bool {
     }
 }
 
-/// La clase de prioridad que le toca por estar en alguno.
+/// The priority class it gets for being in one.
 pub fn has_fixed_priority(process: &Process) -> bool {
     let jobs = process.jobs.lock();
     jobs.iter().any(|job| job.state.lock().has(job::PRIORITY))

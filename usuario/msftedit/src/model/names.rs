@@ -1,5 +1,5 @@
-//! Los nombres con los que se llama a cada función desde un lenguaje que solo conoce
-//! `IDispatch`: nombre, número, sitio en la tabla, lo que pide y lo que da.
+//! The names by which each function is called from a language that only knows `IDispatch`: name,
+//! number, place in the table, what it asks for and what it gives.
 
 use super::dispatch::{Kind::*, Member, call, get, put};
 

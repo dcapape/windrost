@@ -1,5 +1,5 @@
-//! Teclas rápidas (`msctls_hotkey32`): un cuadro que enseña la combinación que se pulsa, como
-//! «Ctrl + Alt + K».
+//! Hot keys (`msctls_hotkey32`): a box that shows the combination being pressed, such as "Ctrl +
+//! Alt + K".
 
 use crate::base::{
     Control, dispatch, has_focus, id_of, is_enabled, is_pressed, parent_of, redraw, send, shared,
@@ -16,11 +16,11 @@ mod hkm {
     pub const SET_RULES: u32 = 0x403;
 }
 
-/// Las que acompañan a la tecla.
+/// Those that accompany the key.
 const SHIFT: u8 = 1;
 const CONTROL: u8 = 2;
 const ALT: u8 = 4;
-/// Es de las del bloque de las flechas, y no de las del teclado numérico.
+/// It is one of those in the arrow block, and not one of the numeric keypad.
 const EXTENDED: u8 = 8;
 
 const VK_ALT: i32 = 0x12;
@@ -28,7 +28,7 @@ const VK_ALT: i32 = 0x12;
 struct Shortcut {
     key: u8,
     with: u8,
-    /// Las combinaciones que no valen, una por bit, y qué se añade a las que no valgan.
+    /// The combinations that are not valid, one per bit, and what is added to those that are not.
     invalid: u32,
     instead: u8,
     font: u64,
@@ -38,7 +38,7 @@ pub unsafe extern "system" fn procedure(window: u64, message: u32, w: u64, l: u6
     unsafe { dispatch::<Shortcut>(window, message, w, l) }
 }
 
-/// Las que están pulsadas ahora.
+/// Those that are pressed now.
 fn held() -> u8 {
     [(key::SHIFT, SHIFT), (key::CONTROL, CONTROL), (VK_ALT, ALT)]
         .into_iter()
@@ -46,7 +46,7 @@ fn held() -> u8 {
         .fold(0, |all, (_, flag)| all | flag)
 }
 
-/// El bit de `HKM_SETRULES` de una combinación.
+/// The `HKM_SETRULES` bit of a combination.
 fn rule(with: u8) -> u32 {
     match with & (SHIFT | CONTROL | ALT) {
         0 => 0x1,
@@ -63,7 +63,7 @@ fn rule(with: u8) -> u32 {
 fn name_of(key: u8, with: u8) -> String {
     const TO_SCAN: u32 = 0;
     let mut name = [0u16; 40];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let count = unsafe {
         let scan = MapVirtualKeyW(key.into(), TO_SCAN) & 0xFF;
         let extended = (with & EXTENDED != 0) as u32;
@@ -119,7 +119,7 @@ impl Control for Shortcut {
         const SYSTEM_KEY_DOWN: u32 = 0x104;
         const SYSTEM_KEY_UP: u32 = 0x105;
         const SYSTEM_CHAR: u32 = 0x106;
-        /// Mayúsculas, control y Alt.
+        /// Shift, control and Alt.
         const HELD_KEYS: core::ops::RangeInclusive<u64> = 0x10..=0x12;
         let Some(shortcut) = state::<Self>(window) else {
             return 0;
@@ -151,9 +151,9 @@ impl Control for Shortcut {
                         change(window, 0, 0);
                         return 0;
                     }
-                    // Las que mueven por los diálogos no se pueden elegir.
+                    // Those that move through dialogs cannot be chosen.
                     key::TAB | key::RETURN | key::SPACE | key::ESCAPE | key::BACK | DELETE => {
-                        // SAFETY: son los datos que han llegado.
+                        // SAFETY: it is the data that has arrived.
                         return unsafe { DefWindowProcW(window, message, w, l) };
                     }
                     _ => {}
@@ -168,7 +168,7 @@ impl Control for Shortcut {
                 0
             }
             wm::KEY_UP | SYSTEM_KEY_UP => {
-                // Sin llegar a pulsar otra, no queda nada.
+                // If no other is pressed, nothing remains.
                 if shortcut.key == 0 {
                     change(window, 0, held());
                 }
@@ -193,7 +193,7 @@ impl Control for Shortcut {
                 0
             }
             wm::GET_FONT => shortcut.font,
-            // Las flechas y las letras.
+            // The arrows and the letters.
             wm::GET_DIALOG_CODE => 0x81,
             wm::ERASE_BACKGROUND => 1,
             wm::PAINT | wm::PRINT_CLIENT => {

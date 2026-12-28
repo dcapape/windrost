@@ -1,4 +1,4 @@
-//! Bus PCI, por los puertos de configuración clásicos.
+//! PCI bus, through the classic configuration ports.
 
 use super::port::{inl, outl};
 use crate::sync::SpinLock;
@@ -12,17 +12,17 @@ const COMMAND_MEMORY: u32 = 1 << 1;
 const COMMAND_BUS_MASTER: u32 = 1 << 2;
 const FIRST_BAR: u8 = 0x10;
 
-/// Los dos puertos se usan siempre a la vez.
+/// The two ports are always used together.
 static PORTS: SpinLock<()> = SpinLock::new(());
 
-/// Una función de un dispositivo.
+/// A function of a device.
 #[derive(Clone, Copy)]
 pub struct Device(u32);
 
 impl Device {
     pub fn read(self, register: u8) -> u32 {
         let _lock = PORTS.lock();
-        // SAFETY: leer la configuración no cambia el dispositivo.
+        // SAFETY: reading the configuration does not change the device.
         unsafe {
             outl(ADDRESS, self.0 | register as u32);
             inl(DATA)
@@ -31,33 +31,33 @@ impl Device {
 
     fn write(self, register: u8, value: u32) {
         let _lock = PORTS.lock();
-        // SAFETY: solo lo usan `enable` y `enable_ports`.
+        // SAFETY: only `enable` and `enable_ports` use it.
         unsafe {
             outl(ADDRESS, self.0 | register as u32);
             outl(DATA, value);
         }
     }
 
-    /// Fabricante y modelo.
+    /// Vendor and model.
     pub fn id(self) -> (u16, u16) {
         let id = self.read(0);
         (id as u16, (id >> 16) as u16)
     }
 
-    /// Clase y subclase, y la interfaz de programación.
+    /// Class and subclass, and the programming interface.
     pub fn class(self) -> (u16, u8) {
         let class = self.read(0x08);
         ((class >> 16) as u16, (class >> 8) as u8)
     }
 
-    /// Primer puerto de una de sus zonas, si es de puertos.
+    /// First port of one of its regions, if it is a port region.
     pub fn ports(self, bar: u8) -> Option<u16> {
         let value = self.read(FIRST_BAR + bar * 4);
         let port = (value & 0xFFFC) as u16;
         (value & 1 != 0 && port != 0).then_some(port)
     }
 
-    /// Dirección física de los registros, si la primera zona es de memoria.
+    /// Physical address of the registers, if the first region is a memory one.
     pub fn memory(self) -> Option<u64> {
         let low = self.read(FIRST_BAR);
         if low & 1 != 0 {
@@ -71,24 +71,24 @@ impl Device {
         (address != 0).then_some(address)
     }
 
-    /// Deja que responda en memoria y que lea y escriba la RAM por su cuenta.
+    /// Lets it respond in memory and read and write RAM on its own.
     pub fn enable(self) {
         self.allow(COMMAND_MEMORY | COMMAND_BUS_MASTER);
     }
 
-    /// Como `enable`, para los que responden en puertos.
+    /// Like `enable`, for those that respond on ports.
     pub fn enable_ports(self) {
         self.allow(COMMAND_PORTS | COMMAND_BUS_MASTER);
     }
 
     fn allow(self, what: u32) {
-        // La mitad alta es el estado: al escribir unos se borran avisos.
+        // The upper half is the status: writing ones clears notifications.
         let command = self.read(COMMAND) & 0xFFFF;
         self.write(COMMAND, command | what);
     }
 }
 
-/// Todas las funciones presentes en el bus.
+/// All the functions present on the bus.
 pub fn devices() -> impl Iterator<Item = Device> {
     const HEADER_TYPE: u8 = 0x0C;
     const MULTIPLE_FUNCTIONS: u32 = 1 << 23;

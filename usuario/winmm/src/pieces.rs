@@ -1,5 +1,5 @@
-//! Archivos hechos de trozos con nombre (RIFF), como los `.wav`: `mmio*`. Se leen y se
-//! escriben los del disco y los que están en la memoria.
+//! Files made of named chunks (RIFF), like `.wav` ones: `mmio*`. Those on disk and those in memory
+//! are read and written.
 
 use alloc::boxed::Box;
 use core::ptr;
@@ -66,7 +66,7 @@ pub struct Piece {
 
 enum Source {
     Disk(u64),
-    /// Dónde empieza, cuánto mide y por dónde va.
+    /// Where it starts, how long it is and where it is up to.
     Memory(*mut u8, i32, i32),
 }
 
@@ -77,7 +77,7 @@ pub struct File {
 
 impl File {
     unsafe fn read(&mut self, target: *mut u8, count: i32) -> i32 {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             match &mut self.source {
                 Source::Disk(file) => {
@@ -98,7 +98,7 @@ impl File {
     }
 
     unsafe fn write(&mut self, source: *const u8, count: i32) -> i32 {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             match &mut self.source {
                 Source::Disk(file) => {
@@ -124,7 +124,7 @@ impl File {
 
     fn seek(&mut self, offset: i32, from: u32) -> i32 {
         match &mut self.source {
-            // SAFETY: el archivo está abierto.
+            // SAFETY: the file is open.
             Source::Disk(file) => unsafe { SetFilePointer(*file, offset, 0, from) as i32 },
             Source::Memory(_, size, at) => {
                 let start = [0, *at, *size].get(from as usize).copied();
@@ -141,7 +141,7 @@ impl File {
 }
 
 unsafe fn of<'a>(file: u64) -> Option<&'a mut File> {
-    // SAFETY: quien llama da lo que devolvió `mmioOpen`, o nada.
+    // SAFETY: the caller gives what `mmioOpen` returned, or nothing.
     unsafe { (file as *mut File).as_mut() }
 }
 
@@ -152,7 +152,7 @@ pub unsafe extern "system" fn mmioOpenW(name: *mut u16, info: *mut Info, flags: 
     const DELETE: u32 = 0x200;
     const CREATE: u32 = 0x1000;
     const EXISTS: u32 = 0x4000;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut own = match info.as_ref() {
             Some(info) => *info,
@@ -168,7 +168,7 @@ pub unsafe extern "system" fn mmioOpenW(name: *mut u16, info: *mut Info, flags: 
             let in_memory = own.kind == code(b"MEM ") || own.kind == 0 && !own.buffer.is_null();
             match in_memory && !own.buffer.is_null() {
                 true => Source::Memory(own.buffer, own.size, 0),
-                // Un archivo ya abierto va en lo primero propio.
+                // An already open file goes in the first of its own fields.
                 false if own.own[0] != 0 => Source::Disk(own.own[0] as u64),
                 false => return fail(FILE_NOT_FOUND),
             }
@@ -211,7 +211,7 @@ pub unsafe extern "system" fn mmioOpenW(name: *mut u16, info: *mut Info, flags: 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioOpenA(name: *mut u8, info: *mut Info, flags: u32) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut wide = crate::text::wide(name);
         let name = match name.is_null() {
@@ -228,7 +228,7 @@ pub unsafe extern "system" fn mmioClose(file: u64, flags: u32) -> u32 {
     if file == 0 {
         return CANNOT_CLOSE;
     }
-    // SAFETY: lo hizo `mmioOpen`, y no se vuelve a usar.
+    // SAFETY: `mmioOpen` made it, and it is not used again.
     unsafe {
         let file = Box::from_raw(file as *mut File);
         if let Source::Disk(handle) = file.source
@@ -255,7 +255,7 @@ pub unsafe extern "system" fn mmioSeek(file: u64, offset: i32, from: i32) -> i32
     unsafe { of(file).map_or(-1, |file| file.seek(offset, from as u32)) }
 }
 
-/// Se escribe siempre directamente: no queda nada pendiente.
+/// Writing is always direct: nothing is left pending.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioFlush(file: u64, _flags: u32) -> u32 {
     match unsafe { of(file) } {
@@ -266,7 +266,7 @@ pub unsafe extern "system" fn mmioFlush(file: u64, _flags: u32) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioGetInfo(file: u64, target: *mut Info, _: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(file) = of(file) else {
             return super::INVALID_HANDLE;
@@ -279,7 +279,7 @@ pub unsafe extern "system" fn mmioGetInfo(file: u64, target: *mut Info, _: u32) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioSetInfo(file: u64, info: *const Info, _: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(file) = of(file) else {
             return super::INVALID_HANDLE;
@@ -289,7 +289,7 @@ pub unsafe extern "system" fn mmioSetInfo(file: u64, info: *const Info, _: u32) 
     0
 }
 
-/// Busca un trozo por su nombre y se pone donde empieza su contenido.
+/// Finds a chunk by its name and moves to where its content starts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioDescend(
     file: u64,
@@ -302,7 +302,7 @@ pub unsafe extern "system" fn mmioDescend(
     const FIND_LIST: u32 = 0x40;
     const HEADER: i32 = 8;
     let is_group = |id: u32| id == code(b"RIFF") || id == code(b"LIST");
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(file) = of(file) else {
             return super::INVALID_HANDLE;
@@ -352,7 +352,7 @@ pub unsafe extern "system" fn mmioDescend(
                 *piece = found;
                 return 0;
             }
-            // Los trozos ocupan siempre un número par de bytes.
+            // Chunks always take up an even number of bytes.
             let next = found.start as i64 + found.size as i64 + (found.size & 1) as i64;
             if i32::try_from(next).map_or(-1, |next| file.seek(next, 0)) < 0 {
                 return CHUNK_NOT_FOUND;
@@ -363,10 +363,10 @@ pub unsafe extern "system" fn mmioDescend(
 
 const CHANGED: u32 = 0x1000_0000;
 
-/// Sale de un trozo y se pone en el siguiente. Si se estaba escribiendo, apunta cuánto mide.
+/// Leaves a chunk and moves to the next one. If it was being written, records its size.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioAscend(file: u64, piece: *mut Piece, _: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(file) = of(file) else {
             return super::INVALID_HANDLE;
@@ -399,7 +399,7 @@ pub unsafe extern "system" fn mmioAscend(file: u64, piece: *mut Piece, _: u32) -
 pub unsafe extern "system" fn mmioCreateChunk(file: u64, piece: *mut Piece, flags: u32) -> u32 {
     const RIFF: u32 = 0x20;
     const LIST: u32 = 0x40;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(file) = of(file) else {
             return super::INVALID_HANDLE;
@@ -423,7 +423,7 @@ pub unsafe extern "system" fn mmioCreateChunk(file: u64, piece: *mut Piece, flag
     }
 }
 
-/// Cuatro letras en un número. Las que faltan son espacios.
+/// Four letters in a number. The missing ones are spaces.
 fn four(letters: impl Iterator<Item = u8>, upper: bool) -> u32 {
     let mut name = [b' '; 4];
     for (slot, letter) in name.iter_mut().zip(letters) {
@@ -438,19 +438,19 @@ fn four(letters: impl Iterator<Item = u8>, upper: bool) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioStringToFOURCCA(text: *const u8, flags: u32) -> u32 {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     let letters = (0..4).map_while(|at| Some(unsafe { *text.add(at) }).filter(|&c| c != 0));
     four(letters, flags & 0x10 != 0)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn mmioStringToFOURCCW(text: *const u16, flags: u32) -> u32 {
-    // SAFETY: el texto acaba en nulo.
+    // SAFETY: the text ends in a null.
     let letters = (0..4).map_while(|at| Some(unsafe { *text.add(at) }).filter(|&c| c != 0));
     four(letters.map(|unit| unit as u8), flags & 0x10 != 0)
 }
 
-/// Pasa al siguiente trozo de lo que se lee por adelantado, que aquí no se hace.
+/// Moves to the next piece of what is read ahead, which is not done here.
 #[unsafe(no_mangle)]
 pub extern "system" fn mmioAdvance(_file: u64, _info: u64, _flags: u32) -> u32 {
     const UNBUFFERED: u32 = 266;

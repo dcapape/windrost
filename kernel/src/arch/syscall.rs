@@ -1,5 +1,4 @@
-//! Entrada de las llamadas al sistema (`syscall`) y preparación de la CPU para
-//! ejecutar código de usuario.
+//! Entry of system calls (`syscall`) and preparation of the CPU to execute user code.
 
 use super::interrupts::{self, TrapFrame};
 use super::{cpu, gdt, processor};
@@ -12,26 +11,26 @@ const MSR_LSTAR: u32 = 0xC000_0082;
 const MSR_SFMASK: u32 = 0xC000_0084;
 
 const EFER_SYSCALL: u64 = 1;
-/// Bits de RFLAGS que se borran al entrar: TF, IF, DF, NT y AC.
+/// RFLAGS bits that are cleared on entry: TF, IF, DF, NT and AC.
 const ENTRY_FLAGS_CLEARED: u64 = 1 << 8 | 1 << 9 | 1 << 10 | 1 << 14 | 1 << 18;
 
 /// # Safety
-/// Una sola vez en cada procesador, después de cargar la GDT.
+/// Only once on each processor, after loading the GDT.
 pub unsafe fn init() {
-    // SAFETY: todas las CPU de 64 bits tienen estos registros.
+    // SAFETY: all 64-bit CPUs have these registers.
     unsafe {
         cpu::enable_user_features();
         cpu::write_msr(MSR_EFER, cpu::read_msr(MSR_EFER) | EFER_SYSCALL);
-        // Solo se usa la parte de entrada: se vuelve con `iretq`.
+        // Only the entry part is used: the return is with `iretq`.
         cpu::write_msr(MSR_STAR, (gdt::KERNEL_CODE as u64) << 32);
         cpu::write_msr(MSR_LSTAR, entry as *const () as u64);
         cpu::write_msr(MSR_SFMASK, ENTRY_FLAGS_CLEARED);
     }
 }
 
-/// Construye el mismo `TrapFrame` que una interrupción y sale por el mismo sitio.
-/// `syscall` deja la dirección de vuelta en RCX y RFLAGS en R11, y las interrupciones
-/// desactivadas: mientras tanto se usan los datos del procesador.
+/// Builds the same `TrapFrame` as an interrupt and leaves through the same place. `syscall` leaves
+/// the return address in RCX and RFLAGS in R11, and interrupts disabled: meanwhile the processor's
+/// data is used.
 #[unsafe(naked)]
 extern "C" fn entry() {
     naked_asm!(
@@ -62,8 +61,8 @@ extern "C" fn entry() {
 }
 
 extern "C" fn handle(frame: *mut TrapFrame) -> *mut TrapFrame {
-    // SAFETY: se viene del modo usuario, así que no hay ningún cerrojo tomado, y
-    // `entry` pasa el marco que acaba de construir.
+    // SAFETY: it comes from user mode, so no lock is held, and `entry` passes the frame it has just
+    // built.
     unsafe {
         cpu::enable_interrupts();
         syscall::dispatch(&mut *frame);

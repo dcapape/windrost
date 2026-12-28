@@ -1,6 +1,6 @@
-//! `dbghelp`: recorrer la pila y poner nombre a las direcciones. No hay archivos de símbolos
-//! que leer, así que los nombres son los de las funciones que exporta cada DLL, y de los
-//! números de línea no se sabe nada, que es lo que dice Windows cuando no los encuentra.
+//! `dbghelp`: walking the stack and naming addresses. There are no symbol files to read, so the
+//! names are those of the functions each DLL exports, and nothing is known about line numbers,
+//! which is what Windows says when it does not find them.
 
 use crate::memory::VirtualQuery;
 use crate::module::{GetModuleFileNameW, GetModuleHandleW};
@@ -32,10 +32,10 @@ unsafe extern "system" {
     fn RtlPcToFileHeader(pc: u64, base: *mut u64) -> u64;
 }
 
-// --- Preparar la búsqueda ---
+// --- Preparing the search ---
 
 static OPTIONS: AtomicU32 = AtomicU32::new(0);
-/// Dónde buscar los archivos de símbolos. Solo se recuerda.
+/// Where to look for symbol files. It is only remembered.
 static SEARCH_PATH: Lock<Vec<u16>> = Lock::new(Vec::new());
 
 #[unsafe(no_mangle)]
@@ -92,7 +92,7 @@ pub unsafe extern "system" fn SymGetSearchPathW(
     TRUE
 }
 
-/// Los módulos ya se conocen: da el que empieza ahí.
+/// The modules are already known: gives the one that starts there.
 #[unsafe(no_mangle)]
 pub extern "system" fn SymLoadModuleExW(
     _process: u64,
@@ -109,7 +109,7 @@ pub extern "system" fn SymLoadModuleExW(
 
 // --- Nombres ---
 
-/// `SYMBOL_INFO`; cambia el tipo de los caracteres. El nombre sigue detrás.
+/// `SYMBOL_INFO`; the character type varies. The name continues behind.
 #[repr(C)]
 pub struct Symbol<T> {
     struct_size: u32,
@@ -133,7 +133,7 @@ unsafe fn at<T: Copy>(base: u64, offset: u32) -> T {
     unsafe { ((base + offset as u64) as *const T).read_unaligned() }
 }
 
-/// Dónde está la cabecera de una imagen y dónde la parte que se pida de su directorio.
+/// Where the header of an image is and where the requested part of its directory is.
 unsafe fn directory(base: u64, index: u32) -> (u32, u32) {
     const HEADER_AT: u32 = 0x3C;
     const DIRECTORY_AT: u32 = 0x88;
@@ -145,17 +145,17 @@ unsafe fn directory(base: u64, index: u32) -> (u32, u32) {
 
 fn module_of(address: u64) -> Option<u64> {
     let mut base = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { RtlPcToFileHeader(address, &mut base) };
     (base != 0).then_some(base)
 }
 
-/// La función exportada que empieza más cerca, por debajo de la dirección: dónde y cómo se
-/// llama. No puede quedar antes del principio de la función en la que está la dirección, si
-/// se sabe cuál es: esa no tiene nombre.
+/// The exported function that starts closest, below the address: where it is and what it is called.
+/// It cannot lie before the start of the function that contains the address, if that is known: that
+/// one has no name.
 fn nearest(base: u64, address: u64) -> Option<(u64, &'static CStr)> {
     let wanted = (address - base) as u32;
-    // SAFETY: la imagen está cargada y el cargador ha revisado su tabla.
+    // SAFETY: the image is loaded and the loader has checked its table.
     unsafe {
         let (offset, _) = directory(base, 0);
         if offset == 0 {
@@ -253,8 +253,8 @@ macro_rules! no_lines {
 
 no_lines! { SymGetLineFromAddr64 SymGetLineFromAddrW64 }
 
-/// Sin quien lo descifre, el nombre se queda como está: es también lo que hace Windows con
-/// los que no reconoce.
+/// With nobody to decode it, the name stays as it is: that is also what Windows does with the ones
+/// it does not recognize.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UnDecorateSymbolName(
     name: *const u8,
@@ -270,9 +270,9 @@ pub unsafe extern "system" fn UnDecorateSymbolName(
     unsafe { copy_text(&name[..count], target, size) }
 }
 
-// --- Módulos ---
+// --- Modules ---
 
-/// `IMAGEHLP_MODULE64`, hasta donde llegaba en su primera versión.
+/// `IMAGEHLP_MODULE64`, up to where its first version reached.
 #[repr(C)]
 pub struct Module {
     struct_size: u32,
@@ -336,7 +336,7 @@ pub unsafe extern "system" fn SymGetModuleInfo64(
             let count = text.floor_char_boundary(place.len() - 1);
             place[..count].copy_from_slice(&text.as_bytes()[..count]);
         }
-        // Lo que sigue, si la estructura es más larga, son datos de los símbolos.
+        // What follows, if the structure is longer, is symbol data.
         let count = (given as usize).min(size_of::<Module>());
         target.cast::<u8>().write_bytes(0, given as usize);
         let source = (&raw const module).cast::<u8>();
@@ -345,12 +345,12 @@ pub unsafe extern "system" fn SymGetModuleInfo64(
     TRUE
 }
 
-// --- La pila ---
+// --- The stack ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SymFunctionTableAccess64(_process: u64, address: u64) -> *const [u32; 3] {
     let mut base = 0;
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     unsafe { RtlLookupFunctionEntry(address, &mut base, 0) }
 }
 
@@ -374,7 +374,7 @@ impl Address {
     }
 }
 
-/// `STACKFRAME64`, hasta lo que se usa.
+/// `STACKFRAME64`, up to what is used.
 #[repr(C)]
 pub struct Frame {
     pc: Address,
@@ -390,15 +390,15 @@ pub struct Frame {
 }
 
 fn is_readable(address: u64) -> bool {
-    // SAFETY: es una estructura de enteros.
+    // SAFETY: it is a structure of integers.
     let mut found: MemoryBasicInformation = unsafe { core::mem::zeroed() };
     let size = size_of_val(&found);
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     let known = unsafe { VirtualQuery(address, &mut found, size) } != 0;
     known && found.state == memory::COMMIT && found.protection & 0xFF > memory::NO_ACCESS
 }
 
-/// Pasa `context` a la función que llamó a la suya.
+/// Moves `context` to the function that called its own.
 unsafe fn unwind(context: &mut Context) -> bool {
     let stack = context.registers[Context::RSP];
     if !stack.is_multiple_of(8) || !is_readable(stack) {
@@ -408,7 +408,7 @@ unsafe fn unwind(context: &mut Context) -> bool {
     unsafe {
         let function = RtlLookupFunctionEntry(context.rip, &mut base, 0);
         if function.is_null() {
-            // No llama a nadie ni toca la pila: arriba está adónde vuelve.
+            // It does not call anyone or touch the stack: at the top is where it returns to.
             context.rip = *(stack as *const u64);
             context.registers[Context::RSP] += 8;
         } else {
@@ -427,8 +427,8 @@ unsafe fn unwind(context: &mut Context) -> bool {
     context.rip != 0
 }
 
-/// La primera vez da la función en la que está el contexto, y después, cada una de las que
-/// la llamaron. Solo para hilos de este programa: los de otro no se pueden leer desde aquí.
+/// The first time it gives the function the context is in, and then each of the ones that called
+/// it. Only for threads of this program: those of another cannot be read from here.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn StackWalk64(
     machine: u32,
@@ -458,7 +458,7 @@ pub unsafe extern "system" fn StackWalk64(
         *frame = Frame {
             pc: Address::flat(context.rip),
             returns_to: Address::flat(returns_to),
-            // Donde acaba la parte de la pila de esta función.
+            // Where this function's part of the stack ends.
             frame: Address::flat(caller.registers[Context::RSP].saturating_sub(16)),
             stack: Address::flat(stack),
             backing: Address::default(),
@@ -492,9 +492,9 @@ pub unsafe extern "system" fn StackWalkEx(
     }
 }
 
-// --- Lo demás ---
+// --- The rest ---
 
-/// Una parte de una imagen: dónde está y cuánto ocupa.
+/// A part of an image: where it is and how much it takes up.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ImageDirectoryEntryToData(
     base: u64,
@@ -503,7 +503,7 @@ pub unsafe extern "system" fn ImageDirectoryEntryToData(
     size: *mut u32,
 ) -> u64 {
     let base = if base == 0 {
-        // SAFETY: sin nombre da el programa.
+        // SAFETY: without a name it gives the program.
         unsafe { GetModuleHandleW(core::ptr::null()) }
     } else {
         base
@@ -515,7 +515,7 @@ pub unsafe extern "system" fn ImageDirectoryEntryToData(
     }
 }
 
-/// `API_VERSION`: 4.0.5, la de siempre.
+/// `API_VERSION`: 4.0.5, the usual one.
 #[unsafe(no_mangle)]
 pub extern "system" fn ImagehlpApiVersion() -> *const [u16; 4] {
     static VERSION: [u16; 4] = [4, 0, 5, 0];
@@ -527,17 +527,17 @@ pub extern "system" fn ImagehlpApiVersionEx(_wanted: u64) -> *const [u16; 4] {
     ImagehlpApiVersion()
 }
 
-/// Crea las carpetas que falten hasta la última barra.
+/// Creates the missing folders up to the last slash.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MakeSureDirectoryPathExists(path: *const u8) -> Bool {
     const ALREADY_EXISTS: u32 = 183;
     let path = unsafe { to_wide(path) };
     let is_break = |at: &usize| path[*at] == b'\\' as u16 || path[*at] == b'/' as u16;
-    // La primera es la de la unidad.
+    // The first one is the drive's.
     for end in (0..path.len()).filter(is_break).skip(1) {
         let mut folder = path[..end].to_vec();
         folder.push(0);
-        // SAFETY: la ruta acaba en nulo.
+        // SAFETY: the path ends in a null.
         let made = unsafe { crate::file::CreateDirectoryW(folder.as_ptr(), 0) };
         if made == FALSE && crate::GetLastError() != ALREADY_EXISTS {
             return FALSE;

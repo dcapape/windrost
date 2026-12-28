@@ -1,7 +1,7 @@
-//! Un triángulo con Vulkan. Con `comparar`, lo dibuja en memoria y describe el resultado,
-//! que debe ser el mismo en Windows y en mi-os. Sin nada, lo hace girar en una ventana.
+//! One triangle with Vulkan. With `compare`, it draws it in memory and describes the result, which
+//! must be the same on Windows and on mi-os. With nothing, it spins it in a window.
 //!
-//! La `vulkan-1.dll` de mi-os usa lavapipe, la parte de Mesa que lo dibuja con la CPU.
+//! The `vulkan-1.dll` of mi-os uses lavapipe, the part of Mesa that draws it with the CPU.
 
 use ash::{Device, Entry, Instance, khr, vk};
 use std::error::Error;
@@ -72,7 +72,7 @@ unsafe extern "system" {
     fn TranslateMessage(message: *const Message) -> i32;
 }
 
-/// Un vértice: su posición y su color.
+/// A vertex: its position and its color.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Vertex {
@@ -83,12 +83,12 @@ struct Vertex {
 const COLORS: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 const BACKGROUND: [f32; 4] = [0.0, 0.0, 0.2, 1.0];
 
-/// Los dos programas de la GPU, en SPIR-V. No hace falta un compilador: cada instrucción
-/// es su código y sus operandos, y los valores se nombran con números.
+/// The two GPU programs, in SPIR-V. No compiler is needed: each instruction is its code and its
+/// operands, and values are named with numbers.
 mod shader {
     const VERTEX: u32 = 0;
     const FRAGMENT: u32 = 4;
-    // Los nombres de los valores.
+    // The names of the values.
     const MAIN: u32 = 1;
     const VOID: u32 = 2;
     const FUNCTION: u32 = 3;
@@ -106,7 +106,7 @@ mod shader {
     const PASSED: u32 = 15;
     const ZERO: u32 = 16;
     const ONE: u32 = 17;
-    /// El primero libre para los cálculos.
+    /// The first one free for the calculations.
     const FREE: u32 = 18;
     const BOUND: u32 = 30;
 
@@ -119,7 +119,7 @@ mod shader {
         }
     }
 
-    /// Lo común a los dos: la cabecera, la entrada `main` con sus variables, los tipos.
+    /// What both have in common: the header, the entry point `main` with its variables, the types.
     fn start(stage: u32, variables: &[u32], decorations: &[[u32; 3]]) -> Code {
         const NAME: u32 = u32::from_le_bytes(*b"main");
         let mut code = Code(vec![0x0723_0203, 0x0001_0000, 0, BOUND, 0]);
@@ -220,7 +220,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 fn entry() -> Result<Entry> {
-    // SAFETY: los textos acaban en nulo, y la función tiene el tipo que dice Vulkan.
+    // SAFETY: the texts end in a null, and the function has the type Vulkan states.
     unsafe {
         let library = LoadLibraryW(wide("vulkan-1.dll").as_ptr());
         if library == 0 {
@@ -239,7 +239,7 @@ fn entry() -> Result<Entry> {
     }
 }
 
-/// Todo lo que hace falta para dibujar el triángulo en una imagen de un formato.
+/// Everything needed to draw the triangle in an image of a given format.
 struct Renderer {
     instance: Instance,
     physical: vk::PhysicalDevice,
@@ -249,12 +249,12 @@ struct Renderer {
     pass: vk::RenderPass,
     pipeline: vk::Pipeline,
     vertices: vk::Buffer,
-    /// Los vértices, a la vista del programa.
+    /// The vertices, visible to the program.
     mapped: *mut Vertex,
 }
 
 impl Renderer {
-    /// `last` es cómo debe quedar la imagen al acabar de dibujar.
+    /// `last` is how the image must be left when drawing ends.
     unsafe fn new(
         instance: Instance,
         extensions: &[*const i8],
@@ -306,7 +306,7 @@ impl Renderer {
         }
     }
 
-    /// Coloca el triángulo girado un ángulo, sin deformarlo en una imagen alargada.
+    /// Places the triangle rotated by an angle, without distorting it in an elongated image.
     unsafe fn place(&self, angle: f32, size: vk::Extent2D) {
         let (width, height) = (size.width as f32, size.height as f32);
         let shortest = width.min(height);
@@ -348,7 +348,7 @@ impl Renderer {
         }
     }
 
-    /// Anota las órdenes de dibujo. `after` puede añadir más.
+    /// Records the drawing commands. `after` can add more.
     unsafe fn record(
         &self,
         target: vk::Framebuffer,
@@ -406,7 +406,7 @@ unsafe fn render_pass(
     let passes = [vk::SubpassDescription::default()
         .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
         .color_attachments(&colors)];
-    // La imagen se espera antes de dibujar, y se termina antes de copiarla.
+    // The image is waited for before drawing, and finished before copying it.
     let output = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
     let write = vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
     let dependencies = [
@@ -432,7 +432,7 @@ unsafe fn render_pass(
 unsafe fn pipeline(device: &Device, pass: vk::RenderPass) -> Result<vk::Pipeline> {
     let module = |code: Vec<u32>| {
         let info = vk::ShaderModuleCreateInfo::default().code(&code);
-        // SAFETY: `code` vale durante la llamada.
+        // SAFETY: `code` is valid during the call.
         unsafe { device.create_shader_module(&info, None) }
     };
     let stage = |flag, module| {
@@ -471,7 +471,7 @@ unsafe fn pipeline(device: &Device, pass: vk::RenderPass) -> Result<vk::Pipeline
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
     let states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&states);
-    // SAFETY: todo lo que señalan las estructuras vale durante las llamadas.
+    // SAFETY: everything the structures point to is valid during the calls.
     unsafe {
         let layout =
             device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default(), None)?;
@@ -491,7 +491,7 @@ unsafe fn pipeline(device: &Device, pass: vk::RenderPass) -> Result<vk::Pipeline
     }
 }
 
-/// Memoria de un tipo que admita `needs` y tenga esas propiedades.
+/// Memory of a type that supports `needs` and has those properties.
 unsafe fn allocate(
     instance: &Instance,
     physical: vk::PhysicalDevice,
@@ -541,7 +541,7 @@ unsafe fn instance(entry: &Entry, extensions: &[*const i8]) -> Result<Instance> 
     Ok(unsafe { entry.create_instance(&info, None)? })
 }
 
-/// Dibuja en una imagen que no se ve, la copia a memoria y la describe.
+/// Draws into an image that is not seen, copies it to memory and describes it.
 unsafe fn compare() -> Result {
     const SIZE: vk::Extent2D = vk::Extent2D {
         width: 64,
@@ -561,7 +561,7 @@ unsafe fn compare() -> Result {
         } = &renderer;
         let properties = instance.get_physical_device_properties(*physical);
         let name = CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy();
-        // Detrás del nombre va el compilador y el procesador.
+        // After the name come the compiler and the processor.
         println!("dispositivo: {}", name.split(' ').next().unwrap_or(&name));
         println!(
             "por software: {}",
@@ -607,7 +607,7 @@ unsafe fn compare() -> Result {
         let pixels = std::slice::from_raw_parts(mapped.cast::<[u8; 4]>(), bytes as usize / 4);
         describe(pixels, SIZE.width as usize);
         device.device_wait_idle()?;
-        // Lo demás lo libera el fin del proceso.
+        // The rest is freed by the end of the process.
         device.destroy_device(None);
         instance.destroy_instance(None);
     }
@@ -615,8 +615,8 @@ unsafe fn compare() -> Result {
     Ok(())
 }
 
-/// El color que manda en cada punto, uno de cada dos en las dos direcciones, y después
-/// unos cuantos con sus valores, redondeados: el último decimal depende del procesador.
+/// The dominant color at each point, one out of two in both directions, and then a few with their
+/// values, rounded: the last decimal depends on the processor.
 fn describe(pixels: &[[u8; 4]], width: usize) {
     for row in pixels.chunks_exact(width).step_by(2) {
         let letter = |&[r, g, b, _]: &[u8; 4]| match () {
@@ -693,16 +693,16 @@ unsafe fn create_window(width: i32, height: i32) -> Result<(Handle, Handle)> {
     }
 }
 
-/// Las imágenes que se turnan en la ventana, y sobre qué dibujar en cada una.
+/// The images that take turns in the window, and what to draw on in each.
 struct Chain {
     handle: vk::SwapchainKHR,
     size: vk::Extent2D,
     targets: Vec<(vk::ImageView, vk::Framebuffer)>,
-    /// Señal de que cada imagen está dibujada.
+    /// Signal that each image has been drawn.
     drawn: Vec<vk::Semaphore>,
 }
 
-/// Dibuja en la ventana hasta que se cierre.
+/// Draws in the window until it is closed.
 unsafe fn show() -> Result {
     unsafe {
         let entry = entry()?;
@@ -720,7 +720,7 @@ unsafe fn show() -> Result {
         let surfaces = khr::surface::Instance::new(&entry, &instance);
         let mut format = vk::SurfaceFormatKHR::default();
         let choose = |physical| {
-            // El primero sirve, salvo que haya uno de los que no cambian los colores.
+            // The first one will do, unless there is one of those that do not change the colors.
             let all = surfaces.get_physical_device_surface_formats(physical, surface)?;
             let plain = |found: &&vk::SurfaceFormatKHR| found.format == vk::Format::B8G8R8A8_UNORM;
             let found = all.iter().find(plain).or(all.first());
@@ -751,7 +751,7 @@ unsafe fn show() -> Result {
             swapchains.destroy_swapchain(chain.handle, None);
             Ok(())
         };
-        // `None` si la ventana no tiene sitio para dibujar, como cuando está minimizada.
+        // `None` if the window has no room to draw, as when it is minimized.
         let create = || -> Result<Option<Chain>> {
             let limits =
                 surfaces.get_physical_device_surface_capabilities(renderer.physical, surface)?;
@@ -860,10 +860,10 @@ unsafe fn show() -> Result {
 }
 
 fn main() -> Result {
-    // SAFETY: cada llamada a Vulkan recibe objetos vivos y estructuras completas.
+    // SAFETY: each call to Vulkan receives live objects and complete structures.
     unsafe {
         match std::env::args().nth(1).as_deref() {
-            Some("comparar") => compare(),
+            Some("compare") => compare(),
             _ => show(),
         }
     }

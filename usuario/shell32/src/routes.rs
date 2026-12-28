@@ -1,4 +1,4 @@
-//! Más rutas de `shlwapi`: raíces, comillas, equipos de la red y rutas relativas.
+//! More `shlwapi` paths: roots, quotes, network computers and relative paths.
 
 use crate::E_INVALIDARG;
 use crate::paths::{canonical, exists, extension_start, is_folder, name_start, root_length};
@@ -28,7 +28,7 @@ unsafe extern "system" {
     ) -> u32;
 }
 
-/// Lo que va detrás de `\\` si es de un equipo de la red.
+/// What follows `\\` if it is from a network computer.
 fn after_network(path: &[u16]) -> Option<&[u16]> {
     match path {
         [BACKSLASH, BACKSLASH, rest @ ..] => match rest.first() {
@@ -51,14 +51,14 @@ pub unsafe extern "system" fn PathIsUNCW(path: *const u16) -> Bool {
     after_network(unsafe { units(path) }).is_some() as Bool
 }
 
-/// Solo el equipo: `\\equipo`.
+/// Only the computer: `\\equipo`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsUNCServerW(path: *const u16) -> Bool {
     let path = unsafe { units(path) };
     after_network(path).is_some_and(|rest| bars(rest) == 0) as Bool
 }
 
-/// El equipo y una carpeta compartida: `\\equipo\carpeta`.
+/// The computer and a shared folder: `\\equipo\carpeta`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsUNCServerShareW(path: *const u16) -> Bool {
     let path = unsafe { units(path) };
@@ -81,7 +81,7 @@ pub unsafe extern "system" fn PathIsRootW(path: *const u16) -> Bool {
     is_root(unsafe { units(path) }) as Bool
 }
 
-/// Lo que ocupa la raíz, con su barra: `X:\` o `\\equipo\carpeta\`.
+/// What the root takes up, with its backslash: `X:\` or `\\equipo\carpeta\`.
 fn skipped(path: &[u16]) -> Option<usize> {
     if after_network(path).is_some() {
         let mut found = (0..path.len()).filter(|&at| path[at] == BACKSLASH);
@@ -119,7 +119,7 @@ pub unsafe extern "system" fn PathStripToRootW(path: *mut u16) -> Bool {
     }
 }
 
-/// La raíz de una ruta, sin su barra final salvo en las unidades.
+/// The root of a path, without its trailing backslash except for drives.
 fn root(path: &[u16]) -> &[u16] {
     let mut path = path;
     while !is_root(path) {
@@ -139,9 +139,9 @@ pub unsafe extern "system" fn PathIsSameRootW(a: *const u16, b: *const u16) -> B
     (!a.is_empty() && same(a, b)) as Bool
 }
 
-/// Lo que comparten dos rutas, por nombres enteros.
+/// What two paths share, by whole names.
 fn common(a: &[u16], b: &[u16]) -> usize {
-    // Una de la red y otra de aquí no comparten nada, aunque empiecen por barra.
+    // A network one and a local one share nothing, even if they start with a backslash.
     if after_network(a).is_some() != after_network(b).is_some() {
         return 0;
     }
@@ -157,14 +157,14 @@ fn common(a: &[u16], b: &[u16]) -> usize {
             break;
         }
     }
-    // La barra de una unidad es suya.
+    // The backslash of a drive is part of it.
     if length == 2 && a.get(1) == Some(&COLON) && a.get(2) == Some(&BACKSLASH) {
         length = 3;
     }
     length
 }
 
-/// Copia lo que comparten, si se dice dónde, y devuelve cuánto es.
+/// Copies what they share, if told where, and returns how long it is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCommonPrefixW(
     a: *const u16,
@@ -187,7 +187,7 @@ pub unsafe extern "system" fn PathIsPrefixW(prefix: *const u16, path: *const u16
     (common(prefix, path) == prefix.len()) as Bool
 }
 
-/// Cómo ir de una carpeta o de la de un archivo a otro sitio.
+/// How to go from a folder, or from that of a file, to somewhere else.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathRelativePathToW(
     target: *mut u16,
@@ -239,7 +239,7 @@ pub unsafe extern "system" fn PathRelativePathToW(
     fits as Bool
 }
 
-/// Devuelve dónde acaba, o nada si no cabe.
+/// Returns where it ends, or nothing if it does not fit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathAddBackslashW(path: *mut u16) -> *mut u16 {
     if path.is_null() {
@@ -259,7 +259,7 @@ pub unsafe extern "system" fn PathAddBackslashW(path: *mut u16) -> *mut u16 {
     }
 }
 
-/// La de una raíz se queda. Devuelve dónde estaba, o dónde acaba.
+/// That of a root stays. Returns where it was, or where it ends.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathRemoveBackslashW(path: *mut u16) -> *mut u16 {
     if path.is_null() {
@@ -289,12 +289,12 @@ pub unsafe extern "system" fn PathFindNextComponentW(path: *const u16) -> *const
     let Some(at) = text.iter().position(|&c| c == BACKSLASH) else {
         return path.wrapping_add(text.len());
     };
-    // Las dos barras de un equipo cuentan como una.
+    // The two backslashes of a computer count as one.
     let double = text.get(at + 1) == Some(&BACKSLASH);
     path.wrapping_add(at + 1 + double as usize)
 }
 
-/// Qué puede ser un carácter: que no vale, comodín, de nombres largos o cortos, y separador.
+/// What a character can be: invalid, wildcard, for long or short names, and separator.
 #[unsafe(no_mangle)]
 pub extern "system" fn PathGetCharTypeW(unit: u16) -> u32 {
     const INVALID: u32 = 0;
@@ -316,7 +316,7 @@ pub extern "system" fn PathGetCharTypeA(unit: u8) -> u32 {
     PathGetCharTypeW(unit as u16)
 }
 
-/// ¿Es un nombre, sin carpeta ni unidad?
+/// Is it a name, without a folder or a drive?
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsFileSpecW(path: *const u16) -> Bool {
     if path.is_null() {
@@ -331,7 +331,7 @@ pub unsafe extern "system" fn PathIsURLW(path: *const u16) -> Bool {
     has_scheme(unsafe { units(path) }) as Bool
 }
 
-/// Lo busca en las carpetas dadas y en las del sistema.
+/// Searches for it in the given folders and in the system ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathFindOnPathW(name: *mut u16, folders: *const *const u16) -> Bool {
     if name.is_null() {
@@ -374,7 +374,7 @@ pub unsafe extern "system" fn PathFindOnPathW(name: *mut u16, folders: *const *c
     1
 }
 
-/// Solo si lleva espacios.
+/// Only if it has spaces.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathQuoteSpacesW(path: *mut u16) -> Bool {
     if path.is_null() {
@@ -403,7 +403,7 @@ pub unsafe extern "system" fn PathUnquoteSpacesW(path: *mut u16) -> Bool {
     0
 }
 
-/// Los de los lados.
+/// Those on the sides.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathRemoveBlanksW(path: *mut u16) {
     if path.is_null() {
@@ -418,7 +418,7 @@ pub unsafe extern "system" fn PathRemoveBlanksW(path: *mut u16) {
     }
 }
 
-/// Lo que va detrás del primer espacio que no está entre comillas.
+/// What follows the first space that is not inside quotes.
 fn arguments(line: &[u16]) -> usize {
     let mut quoted = false;
     for (at, &c) in line.iter().enumerate() {
@@ -447,7 +447,7 @@ pub unsafe extern "system" fn PathRemoveArgsW(line: *mut u16) {
     }
 }
 
-/// Cuelga de la extensión que tenga, o la añade.
+/// Replaces whatever extension it has, or adds it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathRenameExtensionW(path: *mut u16, extension: *const u16) -> Bool {
     unsafe {
@@ -461,7 +461,7 @@ pub unsafe extern "system" fn PathRenameExtensionW(path: *mut u16, extension: *c
     1
 }
 
-/// Un nombre todo en mayúsculas, como los de MS-DOS, con solo la primera.
+/// A name all in uppercase, like those of MS-DOS, with only the first letter kept so.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathMakePrettyW(path: *mut u16) -> Bool {
     let text = unsafe { units(path) };
@@ -470,7 +470,7 @@ pub unsafe extern "system" fn PathMakePrettyW(path: *mut u16) -> Bool {
         return 0;
     }
     for at in 1..text.len() {
-        // SAFETY: está dentro del texto.
+        // SAFETY: it is inside the text.
         unsafe {
             if let Ok(letter) = u8::try_from(*path.add(at)) {
                 *path.add(at) = letter.to_ascii_lowercase() as u16;
@@ -509,7 +509,7 @@ pub unsafe extern "system" fn PathIsDirectoryEmptyW(path: *const u16) -> Bool {
     };
     let pattern = terminated(&[path, &wide(bar)].concat());
     let mut found = crate::items::Found::new();
-    // SAFETY: el texto acaba en nulo, y la búsqueda se cierra al acabar.
+    // SAFETY: the text ends in a null, and the search is closed when finished.
     unsafe {
         let search = FindFirstFileW(pattern.as_ptr(), &mut found);
         if search == u64::MAX {
@@ -527,7 +527,7 @@ pub unsafe extern "system" fn PathIsDirectoryEmptyW(path: *const u16) -> Bool {
     }
 }
 
-/// Un nombre que no cabe en los ocho y tres de MS-DOS.
+/// A name that does not fit in the eight and three of MS-DOS.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathIsLFNFileSpecW(name: *const u16) -> Bool {
     let name = unsafe { units(name) };
@@ -541,7 +541,7 @@ pub unsafe extern "system" fn PathMakeSystemFolderW(path: *const u16) -> Bool {
     is_folder(unsafe { units(path) }) as Bool
 }
 
-/// Una ruta completa que se puede dar por buena sin mirarla: la unidad tiene que existir.
+/// A full path that can be taken as good without checking it: the drive has to exist.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathSearchAndQualifyW(
     path: *const u16,
@@ -568,7 +568,7 @@ pub unsafe extern "system" fn PathSearchAndQualifyW(
     }
 }
 
-/// Cambia el principio por la variable que lo dice, si hay alguna.
+/// Replaces the beginning with the variable that says it, if there is one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathUnExpandEnvStringsW(
     path: *const u16,
@@ -587,7 +587,7 @@ pub unsafe extern "system" fn PathUnExpandEnvStringsW(
     for name in VARIABLES {
         let variable = terminated(&wide(name));
         let mut value = [0u16; MAX_PATH];
-        // SAFETY: el texto acaba en nulo y se dice cuánto cabe.
+        // SAFETY: the text ends in a null and how much fits is given.
         let length = unsafe {
             GetEnvironmentVariableW(variable.as_ptr(), value.as_mut_ptr(), MAX_PATH as u32)
         } as usize;
@@ -611,21 +611,21 @@ pub unsafe extern "system" fn PathUnExpandEnvStringsW(
     0
 }
 
-/// Acorta una ruta hasta que cabe en `width` puntos, quitando de en medio.
+/// Shortens a path until it fits in `width` pixels, removing from the middle.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCompactPathW(context: u64, path: *mut u16, width: u32) -> Bool {
     if path.is_null() {
         return 0;
     }
     let text = unsafe { units(path) }.to_vec();
-    // SAFETY: el contexto prestado se devuelve.
+    // SAFETY: the borrowed context is given back.
     let context_used = match context {
         0 => unsafe { GetDC(0) },
         context => context,
     };
     let measure = |text: &[u16]| {
         let mut size = [0i32; 2];
-        // SAFETY: se dice cuánto mide el texto.
+        // SAFETY: the length of the text is given.
         unsafe { GetTextExtentPoint32W(context_used, text.as_ptr(), text.len() as i32, &mut size) };
         size[0] as u32
     };
@@ -640,7 +640,7 @@ pub unsafe extern "system" fn PathCompactPathW(context: u64, path: *mut u16, wid
             .map(|kept| [&folder[..kept], &dots, name].concat())
             .find(|short| measure(short) <= width);
         let short = short.unwrap_or_else(|| {
-            // Ni el nombre solo: se corta también él.
+            // Not even the name alone: it is cut too.
             done = 0;
             let tail = (0..=name.len()).rev();
             let mut cut = tail.map(|kept| [&dots, &name[..kept], &dots].concat());
@@ -652,7 +652,7 @@ pub unsafe extern "system" fn PathCompactPathW(context: u64, path: *mut u16, wid
         }
     }
     if context == 0 {
-        // SAFETY: se pidió arriba.
+        // SAFETY: it was requested above.
         unsafe { ReleaseDC(0, context_used) };
     }
     done
@@ -667,7 +667,7 @@ crate::lazy::lazy! { c"gdi32.dll":
     fn GetTextExtentPoint32W(context: u64, text: *const u16, count: i32, size: *mut [i32; 2]) -> i32;
 }
 
-/// `size` entra con lo que cabe y sale con lo escrito, sin contar el nulo.
+/// `size` goes in with what fits and comes out with what was written, not counting the null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PathCreateFromUrlW(
     url: *const u16,
@@ -686,14 +686,14 @@ pub unsafe extern "system" fn PathCreateFromUrlW(
     }
 }
 
-// --- De `shell32` ---
+// --- From `shell32` ---
 
 comun::numbered! {
     PathMakeUniqueName: PathMakeUniqueName = 47;
     PathResolve: PathResolve = 51;
 }
 
-/// Un nombre que no esté en la carpeta: `nombre (2).ext`, `nombre (3).ext`…
+/// A name that is not in the folder: `nombre (2).ext`, `nombre (3).ext`…
 unsafe extern "system" fn PathMakeUniqueName(
     target: *mut u16,
     size: u32,
@@ -727,7 +727,7 @@ unsafe extern "system" fn PathMakeUniqueName(
     0
 }
 
-/// Completa una ruta. Si es solo un nombre, lo busca. Devuelve si la ha encontrado.
+/// Completes a path. If it is just a name, searches for it. Returns whether it has found it.
 unsafe extern "system" fn PathResolve(
     path: *mut u16,
     folders: *const *const u16,

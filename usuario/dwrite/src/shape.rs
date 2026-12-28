@@ -1,5 +1,5 @@
-//! Qué letras hacen falta para un texto: lo parte en tramos con la misma fuente, el mismo
-//! sentido y la misma escritura, y en grupos de caracteres que no se pueden separar.
+//! Which glyphs a text needs: splits it into runs with the same font, the same direction and the
+//! same script, and into clusters of characters that cannot be separated.
 
 use crate::fallback::Wanted;
 use crate::fonts::{self, Font};
@@ -15,19 +15,19 @@ use core::ptr;
 use harfrust::{Direction, Feature, Language, Script, Tag, UnicodeBuffer};
 use unicode_script::UnicodeScript;
 
-/// Cómo se ve un trozo del texto.
+/// What a piece of the text looks like.
 #[derive(Clone, PartialEq)]
 pub struct Look {
     pub style: Style,
     pub locale: String,
     pub is_underlined: bool,
     pub is_struck: bool,
-    /// Lo que el programa quiere que se le devuelva al pintarlo.
+    /// What the program wants to get back when it is painted.
     pub effect: Reference,
-    /// `IDWriteInlineObject` que ocupa el sitio del texto.
+    /// `IDWriteInlineObject` that takes the place of the text.
     pub object: Reference,
     pub is_kerned: bool,
-    /// Lo que se añade delante y detrás de cada letra, y lo menos que puede ocupar.
+    /// What is added before and after each letter, and the least it can take up.
     pub spacing: [f32; 3],
 }
 
@@ -46,60 +46,60 @@ impl Look {
     }
 }
 
-/// Qué ocupa un carácter.
+/// What a character takes up.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Glyph,
-    /// Llega hasta la siguiente parada, sin dibujo.
+    /// Reaches the next tab stop, with nothing drawn.
     Tab,
-    /// Acaba la línea, sin ocupar sitio.
+    /// Ends the line, taking up no space.
     Break,
-    /// No ocupa sitio ni se ve.
+    /// Takes up no space and is not visible.
     Hidden,
-    /// Lo pinta el programa.
+    /// The program paints it.
     Object,
 }
 
 pub struct Glyph {
     pub id: u16,
     pub advance: f32,
-    /// Lo que se aparta de la pluma, hacia delante y hacia arriba.
+    /// How far it is from the pen, forwards and upwards.
     pub offset: [f32; 2],
 }
 
-/// Letras seguidas con el mismo aspecto.
+/// Consecutive glyphs with the same look.
 pub struct Run {
     pub font: &'static Font,
     pub size: f32,
-    /// Número de su aspecto: dos trozos con aspectos dados aparte no se juntan.
+    /// Number of its look: two pieces whose looks were given separately are not joined.
     pub look: usize,
     pub turn: Turn,
     pub kind: Kind,
     pub script: unicode_script::Script,
     pub glyphs: Vec<Glyph>,
-    /// Lo que sube y lo que baja desde el renglón. En columnas, desde su mitad.
+    /// How far it goes above and below the baseline. In columns, from its middle.
     pub ascent: f32,
     pub descent: f32,
-    /// Cuánto más abajo del renglón de la línea va el de estas letras.
+    /// How far below the baseline of the line the one of these glyphs goes.
     pub drop: f32,
 }
 
-/// `DWRITE_CLUSTER_METRICS`: qué es cada grupo.
+/// `DWRITE_CLUSTER_METRICS`: what each cluster is.
 pub const CAN_WRAP: u16 = 1;
 pub const SPACE: u16 = 2;
 pub const NEWLINE: u16 = 4;
 pub const SOFT_HYPHEN: u16 = 8;
 pub const BACKWARDS: u16 = 16;
-/// Solo de aquí: el carácter que separa lo que se guarda al recortar.
+/// Only used here: the character that separates what is kept when trimming.
 pub const DELIMITER: u16 = 1 << 15;
 
-/// Caracteres que van siempre juntos.
+/// Characters that always go together.
 #[derive(Clone)]
 pub struct Cluster {
     pub start: usize,
     pub length: usize,
     pub run: usize,
-    /// Cuáles son sus letras, de las de su tramo.
+    /// Which glyphs are its own, out of those of its run.
     pub glyphs: Range<usize>,
     pub width: f32,
     pub flags: u16,
@@ -110,7 +110,7 @@ pub struct Shaped {
     pub clusters: Vec<Cluster>,
 }
 
-/// Lo que se guarda para no redondear, o para hacerlo como GDI: puntos por unidad.
+/// What is kept so as not to round, or to do it like GDI: pixels per unit.
 pub type Whole = Option<f32>;
 
 pub fn whole(value: f32, density: Whole) -> f32 {
@@ -130,7 +130,7 @@ pub fn kind(c: u32) -> Kind {
     }
 }
 
-/// La letra de ese estilo, o la del sistema si no hay ninguna con ese nombre.
+/// The font of that style, or the system one if there is none with that name.
 pub unsafe fn chosen(style: &Style) -> Option<&'static Font> {
     let is_italic = style.style != 0;
     let fonts = unsafe { collection::fonts_of(*style.collection) };
@@ -142,10 +142,10 @@ pub unsafe fn chosen(style: &Style) -> Option<&'static Font> {
     first(fonts, &style.family).or_else(|| first(fonts::system(), "Segoe UI"))
 }
 
-/// La que tenga ese carácter: la elegida, o la primera de las de reserva, con lo que hay que
-/// agrandarla para que haga juego.
+/// The one that has that character: the chosen one, or the first of the fallback ones, with how
+/// much it has to be enlarged to match.
 unsafe fn with(look: &Look, own: &'static Font, others: u64, c: u32) -> (&'static Font, f32) {
-    // El espacio que no se parte se dibuja como el otro si la letra no lo tiene.
+    // The non-breaking space is drawn like the other one if the font does not have it.
     if own.glyph(c) != 0 || c == 0xA0 {
         return (own, 1.0);
     }
@@ -166,11 +166,11 @@ unsafe fn with(look: &Look, own: &'static Font, others: u64, c: u32) -> (&'stati
     found.map_or((own, 1.0), |found| (found.font, found.scale))
 }
 
-/// Lo que sube y lo que baja una letra desde el renglón.
+/// How far a font goes above and below the baseline.
 pub fn reach(font: &Font, size: f32, density: Whole) -> (f32, f32) {
     let scale = size / font.units();
     let (ascent, descent, gap) = font.line();
-    // Lo que se separan las líneas va por encima de cada una.
+    // The line gap goes above each line.
     let ascent = ascent as f32 + gap as f32;
     (
         whole(ascent * scale, density),
@@ -178,8 +178,8 @@ pub fn reach(font: &Font, size: f32, density: Whole) -> (f32, f32) {
     )
 }
 
-/// Lo que sube, lo que baja y dónde está el renglón de las letras. En columnas, todo se
-/// cuenta desde el medio.
+/// How far it goes up, how far down and where the baseline of the glyphs is. In columns, everything
+/// is counted from the middle.
 pub fn middle((ascent, descent): (f32, f32), is_vertical: bool) -> (f32, f32, f32) {
     match is_vertical {
         true => {
@@ -190,25 +190,25 @@ pub fn middle((ascent, descent): (f32, f32), is_vertical: bool) -> (f32, f32, f3
     }
 }
 
-/// Hacia dónde se escribe.
+/// Which way it is written.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Way {
     Right,
     Left,
-    /// Con las letras de pie.
+    /// With the letters upright.
     Down,
 }
 
-/// Una letra colocada, en unidades del archivo y en el orden del texto.
+/// A placed glyph, in units of the file and in text order.
 pub struct Shape {
     pub id: u16,
-    /// Dónde empieza su grupo.
+    /// Where its cluster starts.
     pub cluster: u32,
     pub advance: i32,
     pub offset: [i32; 2],
 }
 
-/// Las letras de un texto de una sola escritura y un solo sentido.
+/// The glyphs of a text with a single script and a single direction.
 pub fn shape(
     font: &'static Font,
     text: impl Iterator<Item = (char, u32)>,
@@ -234,7 +234,7 @@ pub fn shape(
         return Vec::new();
     };
     let shaped = data.shaper(face).build().shape(buffer, features);
-    // Lo que no se ve no engorda.
+    // What is not visible is not emboldened.
     let growth = |glyph: u32, own: i32| match own != 0 && font.bounds(glyph as u16).is_some() {
         true => own + bold::growth(font) as i32,
         false => own,
@@ -245,7 +245,8 @@ pub fn shape(
             let id = info.glyph_id as u16;
             let [height, origin] = font.heights(id);
             let grown = bold::growth(font) as i32;
-            // Sin medidas a lo alto no se sabe dónde pondría la letra quien las junta.
+            // Without vertical measurements there is no knowing where the shaper would put the
+            // glyph.
             let (mut advance, offset) = match font.has_heights() {
                 true => (
                     grown - position.y_advance,
@@ -289,7 +290,7 @@ pub fn shape(
     glyphs
 }
 
-/// Un carácter, antes de saber su letra.
+/// A character, before its font is known.
 struct Item {
     c: char,
     start: usize,
@@ -302,7 +303,7 @@ struct Item {
     script: unicode_script::Script,
 }
 
-/// Dónde se puede partir: detrás de cada unidad, si se puede (1) o si hay que hacerlo (2).
+/// Where it can be broken: after each unit, whether it may be (1) or must be (2).
 pub fn breaks(text: &[u16]) -> Vec<u8> {
     use unicode_linebreak::BreakClass::{
         Alphabetic, CombiningMark, HebrewLetter, Postfix, Prefix, ZeroWidthJoiner,
@@ -311,7 +312,7 @@ pub fn breaks(text: &[u16]) -> Vec<u8> {
     let mut plain = String::new();
     let mut ends = Vec::new();
     let mut last = None;
-    // Entre una letra y un signo de moneda o de tanto por ciento, Windows sí parte.
+    // Between a letter and a currency or percent sign, Windows does break.
     let mut before_signs = Vec::new();
     let mut at = 0;
     for c in char::decode_utf16(text.iter().copied()) {
@@ -341,12 +342,12 @@ pub fn breaks(text: &[u16]) -> Vec<u8> {
     found
 }
 
-/// Los niveles de cada unidad: los impares van de derecha a izquierda.
+/// The levels of each unit: the odd ones go from right to left.
 pub fn levels(text: &[u16], base: u8) -> Vec<u8> {
-    /// Uno que no cuenta para nada.
+    /// One that does not count for anything.
     const NO_WIDTH: u16 = 0x200B;
     let base = unicode_bidi::Level::new(base).ok();
-    // Los que aíslan un trozo no los tiene en cuenta Windows.
+    // Windows ignores the ones that isolate a piece.
     let plain = text.iter().map(|unit| match unit {
         0x2066..=0x2069 => NO_WIDTH,
         _ => *unit,
@@ -356,7 +357,7 @@ pub fn levels(text: &[u16], base: u8) -> Vec<u8> {
     found.levels.iter().map(|level| level.number()).collect()
 }
 
-/// Letras de verdad, no de las que valen para todas las escrituras.
+/// Real letters, not the ones that are valid for every script.
 pub fn is_own(script: unicode_script::Script) -> bool {
     use unicode_script::Script::{Common, Inherited, Unknown};
     !matches!(script, Common | Inherited | Unknown)
@@ -364,8 +365,8 @@ pub fn is_own(script: unicode_script::Script) -> bool {
 
 const OBJECT: u16 = 0xFFFC;
 
-/// `None` si no hay ni una letra con la que hacerlo. En columnas, `stacked` dice si se ponen
-/// de pie todas las que se pueda.
+/// `None` if there is not a single font to do it with. In columns, `stacked` says whether to put
+/// upright all those that can be.
 pub unsafe fn text(
     text: &[u16],
     looks: &[(u32, Look)],
@@ -379,7 +380,7 @@ pub unsafe fn text(
         fonts.push(unsafe { chosen(&look.style) }?);
     }
     let look_of = |at: usize| looks.partition_point(|(start, _)| *start as usize <= at) - 1;
-    // Para partir y ordenar, un objeto cuenta como un carácter suyo.
+    // For breaking and ordering, an object counts as a character of its own.
     let mut plain = text.to_vec();
     for (at, unit) in plain.iter_mut().enumerate() {
         if *looks[look_of(at)].1.object != 0 {
@@ -425,7 +426,7 @@ pub unsafe fn text(
         };
         let kind = kind(c as u32);
         let script = c.script();
-        // Un acento suelto va con la letra de antes, sea cual sea su fuente.
+        // A loose accent goes with the letter before it, whatever its font.
         let before = items.last().filter(|item| {
             script == unicode_script::Script::Inherited
                 && item.kind == Kind::Glyph
@@ -492,9 +493,9 @@ fn is_same(a: &Item, b: &Item) -> bool {
     is_one || is_like && a.kind != Kind::Object
 }
 
-/// Decide la escritura de cada letra. Con `is_flat`, un trozo de un mismo aspecto que no
-/// necesita analizarse va entero, aunque mezcle varias, si antes no hay texto que vaya al
-/// revés; y lo que se analiza empieza de nuevo detrás de él.
+/// Decides the script of each letter. With `is_flat`, a piece with a single look that needs no
+/// analysis goes whole, even if it mixes several, if there is no text before it that goes the other
+/// way; and what is analyzed starts again after it.
 fn join(items: &mut [Item], looks: &[(u32, Look)], levels: &[u8], is_flat: bool) {
     let mut own = items.iter().map(|item| item.script).filter(|&s| is_own(s));
     let first = own.next();
@@ -543,7 +544,7 @@ fn is_simple(items: &[Item]) -> bool {
     })
 }
 
-/// Lo que vale para todas las escrituras es de la de antes o, al principio, de la de después.
+/// What is valid for every script belongs to the one before or, at the start, to the one after.
 fn resolve(items: &mut [Item]) {
     let mut last = items.iter().map(|item| item.script).find(|&s| is_own(s));
     for item in items {
@@ -554,7 +555,7 @@ fn resolve(items: &mut [Item]) {
     }
 }
 
-/// `DWRITE_BREAK_CONDITION`: lo que dice el objeto manda sobre lo que diga el texto.
+/// `DWRITE_BREAK_CONDITION`: what the object says prevails over what the text says.
 unsafe fn object_breaks(object: u64, breaks: &mut [u8], start: usize, end: usize) {
     type Breaks = unsafe extern "system" fn(u64, *mut u32, *mut u32) -> i32;
     let mut asked = [0; 2];
@@ -573,11 +574,11 @@ unsafe fn object_breaks(object: u64, breaks: &mut [u8], start: usize, end: usize
     }
 }
 
-/// `DWRITE_INLINE_OBJECT_METRICS`: ancho, alto y a qué altura va el renglón.
+/// `DWRITE_INLINE_OBJECT_METRICS`: width, height and how high the baseline goes.
 pub unsafe fn object_size(object: u64) -> [f32; 3] {
     type Size = unsafe extern "system" fn(u64, *mut [f32; 4]) -> i32;
     let mut size = [0.0; 4];
-    // SAFETY: es un `IDWriteInlineObject` que sigue vivo.
+    // SAFETY: it is an `IDWriteInlineObject` that is still alive.
     let status = unsafe { method::<Size>(object, 4)(object, &mut size) };
     match status < 0 {
         true => [0.0; 3],
@@ -679,7 +680,7 @@ impl Shaped {
     }
 }
 
-/// Separa un grupo de los de al lado.
+/// Separates a cluster from its neighbors.
 pub fn space(glyphs: &mut [Glyph], [leading, trailing, least]: [f32; 3]) {
     if [leading, trailing, least] == [0.0; 3] {
         return;

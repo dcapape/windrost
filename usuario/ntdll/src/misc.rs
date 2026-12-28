@@ -1,5 +1,5 @@
-//! Funciones sueltas: la versión, los mensajes para un depurador, los mapas de bits y lo que
-//! solo hay en otras ediciones de Windows.
+//! Assorted functions: the version, messages for a debugger, bitmaps and what only exists in other
+//! editions of Windows.
 
 use crate::path::from_pointer;
 use crate::rtl::RtlGetCurrentPeb;
@@ -8,9 +8,9 @@ use crate::syscalls::{NtClose, NtOpenFile, NtQueryInformationFile};
 use comun::nt::{Context, FileBasicInformation, IoStatus, ObjectAttributes, Status, file};
 use core::ptr;
 
-// --- La versión ---
+// --- The version ---
 
-/// El número de compilación lleva arriba la marca de que Windows es una versión acabada.
+/// The build number has at the top the mark that Windows is a finished version.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetNtVersionNumbers(
     major: *mut u32,
@@ -27,13 +27,13 @@ pub unsafe extern "system" fn RtlGetNtVersionNumbers(
     }
 }
 
-/// Un Windows con varias personas trabajando a la vez, que es otro producto.
+/// A Windows with several people working at the same time, which is another product.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlIsMultiSessionSku() -> u8 {
     0
 }
 
-/// `Windows.Desktop`: la versión, en un número, la familia y la forma del equipo.
+/// `Windows.Desktop`: the version, in a number, the family and the form of the machine.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlGetDeviceFamilyInfoEnum(
     version: *mut u64,
@@ -68,9 +68,9 @@ pub extern "system" fn RtlGetNtSystemRoot() -> *const u16 {
     ROOT.as_ptr()
 }
 
-// --- Depuración ---
+// --- Debugging ---
 
-/// Los mensajes son para un depurador, y no hay ninguno.
+/// The messages are for a debugger, and there is none.
 #[unsafe(no_mangle)]
 pub extern "system" fn DbgPrintEx() -> Status {
     Status::SUCCESS
@@ -79,7 +79,7 @@ pub extern "system" fn DbgPrintEx() -> Status {
 #[unsafe(no_mangle)]
 pub extern "system" fn DbgPrompt(_question: *const u8, answer: *mut u8, size: u32) -> u32 {
     if size > 0 && !answer.is_null() {
-        // SAFETY: es un sitio de quien llama, de ese tamaño.
+        // SAFETY: it is a place of the caller's, of that size.
         unsafe { *answer = 0 };
     }
     0
@@ -87,12 +87,12 @@ pub extern "system" fn DbgPrompt(_question: *const u8, answer: *mut u8, size: u3
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DbgBreakPoint() {
-    // SAFETY: es la excepción que espera un depurador.
+    // SAFETY: it is the exception a debugger expects.
     unsafe { core::arch::asm!("int3", options(nomem, nostack)) };
 }
 
-/// Las direcciones a las que vuelve cada función de la pila, empezando por la que llama a
-/// esta. Devuelve cuántas.
+/// The addresses each function on the stack returns to, starting with the caller of this one.
+/// Returns how many.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlCaptureStackBackTrace(
     skip: u32,
@@ -100,12 +100,12 @@ pub unsafe extern "system" fn RtlCaptureStackBackTrace(
     frames: *mut u64,
     hash: *mut u32,
 ) -> u16 {
-    // SAFETY: es una estructura de números.
+    // SAFETY: it is a structure of numbers.
     let mut context: Context = unsafe { core::mem::zeroed() };
     let (mut found, mut total) = (0, 0_u32);
     unsafe {
         crate::exception::RtlCaptureContext(&mut context);
-        // La primera es la propia función.
+        // The first is the function itself.
         for index in 0..skip.saturating_add(count).saturating_add(1) {
             if !crate::exception::unwind_one(&mut context) {
                 break;
@@ -152,7 +152,7 @@ pub unsafe extern "system" fn NtQueryAttributesFile(
     }
 }
 
-/// Las respuestas fijas: los objetos y las clases de sistema de archivos que no hay.
+/// The fixed answers: the objects and the file system classes that do not exist.
 macro_rules! answers {
     ($($status:expr => { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -162,7 +162,7 @@ macro_rules! answers {
     )*)* };
 }
 
-/// `STATUS_EAS_NOT_SUPPORTED`: el disco es FAT.
+/// `STATUS_EAS_NOT_SUPPORTED`: the disk is FAT.
 const NO_ATTRIBUTES: Status = Status(0xC000_004F);
 
 answers! {
@@ -170,7 +170,7 @@ answers! {
     Status::INVALID_DEVICE_REQUEST => {
         NtQueryQuotaInformationFile NtSetQuotaInformationFile NtSetVolumeInformationFile
     }
-    // La memoria nunca sale al disco, y los archivos no se bloquean por partes.
+    // Memory never goes out to disk, and files are not locked in parts.
     Status::SUCCESS => {
         NtLockVirtualMemory NtUnlockVirtualMemory NtLockFile NtUnlockFile
     }
@@ -216,7 +216,7 @@ pub extern "system" fn RtlDestroyQueryDebugBuffer(_buffer: u64) -> Status {
     Status::SUCCESS
 }
 
-/// Datos de uso para Microsoft, que aquí no se recogen.
+/// Usage data for Microsoft, which is not collected here.
 #[unsafe(no_mangle)]
 pub extern "system" fn WinSqmSetDWORD(_session: u64, _id: u32, _value: u32) {}
 
@@ -225,9 +225,9 @@ pub extern "system" fn WinSqmIsOptedIn() -> u32 {
     0
 }
 
-// --- El reloj ---
+// --- The clock ---
 
-/// Cada cuánto puede sonar un temporizador, en unidades de 100 ns. Aquí es fijo.
+/// How often a timer can fire, in units of 100 ns. Here it is fixed.
 const RESOLUTION: u32 = 10_000;
 
 #[unsafe(no_mangle)]
@@ -250,7 +250,7 @@ pub unsafe extern "system" fn NtSetTimerResolution(
     Status::SUCCESS
 }
 
-// --- Cerrojos del proceso ---
+// --- Process locks ---
 
 static PROCESS_LOCK: CriticalSection = CriticalSection::new();
 
@@ -266,7 +266,7 @@ pub extern "system" fn RtlReleasePebLock() {
 
 // --- Memoria ---
 
-/// Todos los montones son el del proceso.
+/// All heaps are that of the process.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlCreateHeap(
     _flags: u32,
@@ -276,11 +276,11 @@ pub extern "system" fn RtlCreateHeap(
     _lock: u64,
     _parameters: u64,
 ) -> u64 {
-    // SAFETY: el bloque existe desde antes de arrancar el programa.
+    // SAFETY: the block exists since before the program starts.
     unsafe { (*RtlGetCurrentPeb()).process_heap }
 }
 
-/// Los bloques que quedaran dentro siguen ahí: no se sabe cuáles son.
+/// The blocks that were left inside are still there: it is not known which ones they are.
 #[unsafe(no_mangle)]
 pub extern "system" fn RtlDestroyHeap(_heap: u64) -> u64 {
     0
@@ -292,7 +292,7 @@ pub unsafe extern "system" fn RtlCompareMemory(a: *const u8, b: *const u8, size:
     (0..size).take_while(same).count()
 }
 
-// --- Mapas de bits ---
+// --- Bitmaps ---
 
 /// `RTL_BITMAP`.
 #[repr(C)]
@@ -316,8 +316,8 @@ impl Bitmap {
         }
     }
 
-    /// Dónde empiezan los primeros `count` bits seguidos con ese valor. Se busca desde
-    /// `hint`, y si no, desde el principio.
+    /// Where the first `count` consecutive bits with that value start. It searches from `hint`, and
+    /// if not, from the beginning.
     unsafe fn find(&self, count: u32, hint: u32, value: bool) -> Option<u32> {
         let hint = if hint < self.count { hint } else { 0 };
         let last = self.count.checked_sub(count)?;
@@ -384,7 +384,7 @@ pub unsafe extern "system" fn RtlNumberOfSetBits(map: *const Bitmap) -> u32 {
     unsafe { (0..(*map).count).filter(|&bit| (*map).get(bit)).count() as u32 }
 }
 
-/// Si existe la clave del registro que se dice por partes. Solo se entiende la ruta entera.
+/// Whether the registry key given in parts exists. Only the full path is understood.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlCheckRegistryKey(relative: u32, path: *const u16) -> Status {
     const ABSOLUTE: u32 = 0;
@@ -402,7 +402,7 @@ pub unsafe extern "system" fn RtlCheckRegistryKey(relative: u32, path: *const u1
     };
     let mut key = 0;
     let read = 0x2_0019;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe {
         let status = crate::bridge::NtOpenKey(&mut key, read, ptr::from_ref(&attributes));
         if status.is_success() {
@@ -412,7 +412,7 @@ pub unsafe extern "system" fn RtlCheckRegistryKey(relative: u32, path: *const u1
     }
 }
 
-/// Lo mismo, con palabras. Los tamaños son en bytes.
+/// The same, with words. The sizes are in bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
     family_size: *mut u32,
@@ -426,7 +426,7 @@ pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
         ("Desktop", form_size, form),
     ] {
         let needed = (text.len() as u32 + 1) * 2;
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe {
             let room = size.replace(needed);
             if target.is_null() || room < needed {
@@ -441,16 +441,16 @@ pub unsafe extern "system" fn RtlConvertDeviceFamilyInfoToString(
     status
 }
 
-/// Buscar en los recursos por varios idiomas a la vez, que no está: `kernel32` los busca por
-/// su cuenta.
+/// Searching the resources for several languages at once, which is not there: `kernel32` searches
+/// them on its own.
 #[unsafe(no_mangle)]
 pub extern "system" fn LdrResSearchResource() -> Status {
     const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
     NOT_IMPLEMENTED
 }
 
-/// Toca cada página de las que va a usar una función con muchas variables, en orden, para que
-/// la pila crezca. El tamaño llega en `rax`, y solo se pueden cambiar `r10` y `r11`.
+/// Touches each page a function with many variables is going to use, in order, so that the stack
+/// grows. The size arrives in `rax`, and only `r10` and `r11` can be changed.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 pub unsafe extern "C" fn __chkstk() {

@@ -1,5 +1,5 @@
-//! Lo que quedaba por contestar de `kernel32` y `psapi`: versiones en letras de un byte, avisos
-//! de cosas que no cambian y partes de Windows que mi-os no tiene.
+//! What was left to answer from `kernel32` and `psapi`: versions in single-byte letters,
+//! notifications of things that do not change and parts of Windows that mi-os does not have.
 
 use crate::exception::{DecodePointer, EncodePointer};
 use crate::misc::{
@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
 
-/// Lo que siempre contesta lo mismo, con el error anotado.
+/// What always answers the same, with the error recorded.
 macro_rules! absent {
     ($($error:expr => $result:ty = $value:expr; { $($name:ident)* })*) => { $($(
         #[unsafe(no_mangle)]
@@ -27,13 +27,13 @@ macro_rules! absent {
     )*)* };
 }
 
-/// `ERROR_INVALID_FUNCTION`, que es lo que contesta un equipo sin UEFI.
+/// `ERROR_INVALID_FUNCTION`, which is what a machine without UEFI answers.
 const INVALID_FUNCTION: u32 = 1;
 /// `ERROR_PRIVILEGE_NOT_HELD`
 const NO_PRIVILEGE: u32 = 1314;
 
 absent! {
-    // No hay gestor de transacciones (`CreateTransaction`), así que ninguna vale.
+    // There is no transaction manager (`CreateTransaction`), so none is valid.
     error::INVALID_HANDLE => u64 = INVALID_HANDLE; {
         CreateFileTransactedA CreateFileTransactedW FindFirstFileTransactedA
         FindFirstFileTransactedW FindFirstFileNameTransactedW FindFirstStreamTransactedW
@@ -52,29 +52,29 @@ absent! {
         RemoveDirectoryTransactedA RemoveDirectoryTransactedW SetFileAttributesTransactedA
         SetFileAttributesTransactedW
     }
-    // Sin puntos de montaje.
+    // Without mount points.
     error::NO_MORE_FILES => u64 = INVALID_HANDLE; {
         FindFirstVolumeMountPointA FindFirstVolumeMountPointW
     }
     error::NOT_SUPPORTED => Bool = FALSE; {
         SetVolumeMountPointA DeleteVolumeMountPointA SetVolumeLabelA SetFileShortNameA
         CreateHardLinkA AddConsoleAliasA
-        // Los hilos repartidos por el programa (UMS), que tampoco están ya en Windows 11.
+        // Threads scheduled by the program (UMS), which are no longer in Windows 11 either.
         CreateUmsCompletionList CreateUmsThreadContext DeleteUmsCompletionList
         DeleteUmsThreadContext DequeueUmsCompletionListItems EnterUmsSchedulingMode
         ExecuteUmsThread GetUmsCompletionListEvent GetUmsSystemThreadInformation
         QueryUmsThreadInformation SetUmsThreadInformation UmsThreadYield
-        // Las cuentas del procesador.
+        // The processor counters.
         DisableThreadProfiling EnableThreadProfiling QueryThreadProfiling
         ReadThreadProfilingData
-        // Enclaves, memoria que falla y reservas del disco.
+        // Enclaves, failing memory and disk reservations.
         InitializeEnclave LoadEnclaveData
         GetMemoryErrorHandlingCapabilities UnregisterBadMemoryNotification
         AddSecureMemoryCacheCallback RemoveSecureMemoryCacheCallback
         SetFileBandwidthReservation GetFileBandwidthReservation SetFileIoOverlappedRange
         SetIoRateControlInformationJobObject ReplacePartitionUnit CreateJobSet
         AllocateUserPhysicalPagesNuma MapUserPhysicalPagesScatter
-        // La configuración de un puerto serie se cambia con `SetCommState`.
+        // The configuration of a serial port is changed with `SetCommState`.
         CommConfigDialogA CommConfigDialogW GetDefaultCommConfigA GetDefaultCommConfigW
         SetDefaultCommConfigA SetDefaultCommConfigW
         AddResourceAttributeAce AddScopedPolicyIDAce GetAppContainerAce
@@ -86,7 +86,7 @@ absent! {
         QueryIoRateControlInformationJobObject CreateMailslotA
 
     }
-    // El programa no puede cambiar el equipo.
+    // The program cannot change the machine.
     NO_PRIVILEGE => Bool = FALSE; {
         SetFileValidData SetSystemTimeAdjustment SetSystemPowerState SetComputerNameA
         SetComputerNameW SetComputerNameExA SetComputerNameEx2W
@@ -99,13 +99,13 @@ absent! {
 
     }
     error::INVALID_PARAMETER => Bool = FALSE; {
-        // Las tablas de segmentos, que solo tienen los programas de 32 bits.
+        // The segment tables, which only 32-bit programs have.
         GetThreadSelectorEntry Wow64GetThreadSelectorEntry
         SetLocaleInfoA SetLocaleInfoW SetCalendarInfoA SetCalendarInfoW
     }
     error::NO_MORE_FILES => Bool = FALSE; {
         FindNextVolumeMountPointA FindNextVolumeMountPointW FindNextVolumeA
-        // Los montones de otro proceso no se pueden recorrer.
+        // The heaps of another process cannot be walked.
         Heap32First Heap32Next Heap32ListFirst Heap32ListNext
     }
     error::FILE_NOT_FOUND => u32 = 0; {
@@ -113,7 +113,7 @@ absent! {
     }
     0 => u32 = 0; {
         GetConsoleAliasExesLengthA GetConsoleAliasesLengthA
-        // No se guarda lo que se ha escrito en otra parte que en el propio programa.
+        // What has been written is not kept anywhere other than in the program itself.
         GetConsoleCommandHistoryA GetConsoleCommandHistoryW GetConsoleCommandHistoryLengthA
         GetConsoleCommandHistoryLengthW
         CeipIsOptedIn IsNativeVhdBoot  IsEnclaveTypeSupported
@@ -127,7 +127,7 @@ absent! {
         SetConsoleHistoryInfo SetMessageWaitingIndicator SetProcessAffinityUpdateMode
         NotifyUILanguageChange RequestWakeupLatency SetThreadpoolStackInformation
         EnableProcessOptionalXStateFeatures SetUserGeoName UnregisterWaitUntilOOBECompleted
-        // Elegir procesadores es una sugerencia.
+        // Choosing processors is a hint.
         SetProcessDefaultCpuSets SetProcessDefaultCpuSetMasks SetThreadSelectedCpuSets
         SetThreadSelectedCpuSetMasks
     }
@@ -145,7 +145,7 @@ macro_rules! answers {
 const E_NOT_SUPPORTED: u32 = 0x8007_0032;
 
 answers! {
-    // `APPMODEL_ERROR_NO_PACKAGE`: los programas de mi-os no vienen en paquetes.
+    // `APPMODEL_ERROR_NO_PACKAGE`: mi-os programs do not come in packages.
     15700 => u32 {
         GetCurrentPackageInfo3 GetPackageApplicationIds GetStagedPackagePathByFullName
         PackageFullNameFromId
@@ -162,7 +162,7 @@ answers! {
     }
     0 => u32 {
         DeactivatePackageVirtualizationContext ReleasePackageVirtualizationContext
-        // Los avisos de errores se aceptan, y nadie los recoge.
+        // Error reports are accepted, and nobody collects them.
         WerRegisterAdditionalProcess WerUnregisterAdditionalProcess WerRegisterAppLocalDump
         WerUnregisterAppLocalDump
 
@@ -170,9 +170,9 @@ answers! {
     0 => u64 { GetCurrentPackageVirtualizationContext }
 }
 
-// --- Versiones en letras de un byte ---
+// --- Versions in single-byte letters ---
 
-/// El texto en UTF-16, que dura hasta que acaba la llamada en la que se usa.
+/// The text in UTF-16, which lasts until the call that uses it ends.
 macro_rules! w {
     ($text:expr) => {
         pointer(&to_wide($text))
@@ -184,7 +184,7 @@ macro_rules! wrappers {
         #[unsafe(no_mangle)]
         #[allow(unused_unsafe)]
         pub unsafe extern "system" fn $name($($arg: $kind),*) -> $result {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { $wide($($given),*) }
         }
     )* };
@@ -240,7 +240,7 @@ wrappers! {
     WritePrivateProfileStructA = crate::profile::WritePrivateProfileStructW,
         (section: *const u8, key: *const u8, data: *const u8, size: u32, file: *const u8),
         (w!(section), w!(key), data, size, w!(file)) -> Bool;
-    // Los de `win.ini`.
+    // Those of `win.ini`.
     WriteProfileStringW = crate::profile::WritePrivateProfileStringW,
         (section: *const u16, key: *const u16, value: *const u16),
         (section, key, value, w!(WIN_INI.as_ptr())) -> Bool;
@@ -277,7 +277,7 @@ wrappers! {
          callback: extern "system" fn(u64, u64, u64, u16, u64) -> Bool, context: u64,
          _flags: u32, _language: u16),
         (module, kind, name, callback, context) -> Bool;
-    // Un temporizador de una cola, con los nombres antiguos.
+    // A timer of a queue, with the old names.
     CancelTimerQueueTimer = DeleteTimerQueueTimer,
         (queue: *const Group, timer: *const Work), (queue, timer, 0) -> Bool;
     InitializeContext2 = crate::seldom::InitializeContext,
@@ -286,7 +286,7 @@ wrappers! {
         (buffer, flags, target, size) -> Bool;
     QueueUserAPC2 = apc, (routine: u64, thread: u64, data: u64, _flags: u32),
         (routine, thread, data) -> Bool;
-    // Aquí no hay una clave de todo el sistema.
+    // Here there is no system-wide key.
     EncodeSystemPointer = EncodePointer, (pointer: u64), (pointer) -> u64;
     DecodeSystemPointer = DecodePointer, (pointer: u64), (pointer) -> u64;
     ReadDirectoryChangesExW = directory_changes,
@@ -301,7 +301,7 @@ fn apc(routine: u64, thread: u64, data: u64) -> Bool {
     (crate::overlapped::QueueUserAPC(routine, thread, data) != 0) as Bool
 }
 
-/// La lista larga, con fechas y tamaños, no está.
+/// The long list, with dates and sizes, is not here.
 #[allow(clippy::too_many_arguments)]
 unsafe fn directory_changes(
     folder: u64,
@@ -318,7 +318,7 @@ unsafe fn directory_changes(
     if class != 1 {
         return fail(error::NOT_SUPPORTED);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         crate::watch::ReadDirectoryChangesW(
             folder,
@@ -333,7 +333,7 @@ unsafe fn directory_changes(
     }
 }
 
-/// Lo deja en la cola de siempre si no se dice otra. Devuelve un manejador distinto.
+/// Puts it in the usual queue unless another one is given. Returns a different handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetTimerQueueTimer(
     queue: *const Group,
@@ -344,7 +344,7 @@ pub unsafe extern "system" fn SetTimerQueueTimer(
     io: Bool,
 ) -> u64 {
     let mut timer: *const Work = ptr::null();
-    // SAFETY: el destino es válido; lo demás lo garantiza quien llama.
+    // SAFETY: the destination is valid; the caller guarantees the rest.
     unsafe {
         let flags = (io != FALSE) as u32;
         crate::pool::CreateTimerQueueTimer(
@@ -362,7 +362,7 @@ pub unsafe extern "system" fn FoldStringA(
     target: *mut u8,
     size: i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if source.is_null() || length == 0 {
             return fail(error::INVALID_PARAMETER);
@@ -390,7 +390,7 @@ pub extern "system" fn EnumUILanguagesA(
     flags: u32,
     context: u64,
 ) -> Bool {
-    /// Los nombres en vez de los números.
+    /// The names instead of the numbers.
     const NAMES: u32 = 8;
     let mut text = match flags & NAMES {
         0 => *b"0C0A\0\0",
@@ -415,7 +415,7 @@ pub extern "system" fn EnumSystemLanguageGroupsA(
     TRUE
 }
 
-/// Los que usan esas letras: aquí solo se sabe del que hay.
+/// Those that use those letters: here only the existing one is known.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumLanguageGroupLocalesW(
     callback: extern "system" fn(u32, u32, *mut u16, i64) -> Bool,
@@ -446,7 +446,7 @@ pub extern "system" fn EnumLanguageGroupLocalesA(
     TRUE
 }
 
-/// Copia a un sitio de letras de un byte lo que da una función de las largas.
+/// Copies to a place of single-byte letters what one of the wide functions gives.
 unsafe fn shrink(
     target: *mut u8,
     size: u32,
@@ -454,16 +454,16 @@ unsafe fn shrink(
 ) -> Result<u32, u32> {
     let mut text = [0u16; 512];
     if get(text.as_mut_ptr(), text.len() as u32) == FALSE {
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         return Err(crate::GetLastError());
     }
-    // Puede ser una lista, que acaba en un texto vacío.
+    // It may be a list, which ends in an empty text.
     let end = text.windows(2).position(|pair| pair == [0, 0]).unwrap_or(0);
     let text = String::from_utf16_lossy(&text[..end + 1]);
     if text.len() > size as usize {
         return Err(error::MORE_DATA);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.copy_from_nonoverlapping(text.as_ptr(), text.len()) };
     Ok(text.len() as u32)
 }
@@ -477,7 +477,7 @@ fn done(result: Result<u32, u32>) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FindFirstVolumeA(target: *mut u8, size: u32) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let found = shrink(target, size, |to, room| {
             (FindFirstVolumeW(to, room) != INVALID_HANDLE) as Bool
@@ -495,7 +495,7 @@ pub unsafe extern "system" fn GetVolumeNameForVolumeMountPointA(
     target: *mut u8,
     size: u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let path = to_wide(path);
         done(shrink(target, size, |to, room| {
@@ -511,7 +511,7 @@ pub unsafe extern "system" fn GetVolumePathNamesForVolumeNameA(
     size: u32,
     needed: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let (volume, mut length) = (to_wide(volume), 0);
         let mut text = [0; 64];
@@ -521,7 +521,7 @@ pub unsafe extern "system" fn GetVolumePathNamesForVolumeNameA(
         if all == FALSE {
             return FALSE;
         }
-        // Son letras de unidad: ocupan lo mismo.
+        // They are drive letters: they take the same space.
         if !needed.is_null() {
             *needed = length;
         }
@@ -535,7 +535,7 @@ pub unsafe extern "system" fn GetVolumePathNamesForVolumeNameA(
     TRUE
 }
 
-// --- Códigos de página e idiomas ---
+// --- Code pages and languages ---
 
 /// `CPINFOEXA`.
 #[repr(C)]
@@ -550,7 +550,7 @@ pub struct NamedPage {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCPInfoExA(page: u32, flags: u32, target: *mut NamedPage) -> Bool {
-    /// La de letras largas, con el mismo principio.
+    /// The wide-letter one, with the same beginning.
     #[repr(C)]
     struct Wide {
         size: u32,
@@ -560,7 +560,7 @@ pub unsafe extern "system" fn GetCPInfoExA(page: u32, flags: u32, target: *mut N
         page: u32,
         name: [u16; 260],
     }
-    // SAFETY: las dos estructuras empiezan igual, y todos los ceros valen.
+    // SAFETY: both structures start the same, and all zeros are valid.
     unsafe {
         let mut wide_page = core::mem::zeroed::<Wide>();
         let as_wide = (&raw mut wide_page).cast();
@@ -578,8 +578,7 @@ pub unsafe extern "system" fn GetCPInfoExA(page: u32, flags: u32, target: *mut N
     TRUE
 }
 
-/// Con qué tablas se comparan los textos (`NLSVERSIONINFOEX`). La versión solo cambia si cambian
-/// ellas.
+/// Which tables texts are compared with (`NLSVERSIONINFOEX`). The version only changes if they do.
 const TABLES: u32 = 0x0006_0101;
 
 #[unsafe(no_mangle)]
@@ -591,7 +590,7 @@ pub unsafe extern "system" fn GetNLSVersionEx(
     const COMPARE: u32 = 1;
     const SHORT: u32 = 12;
     const LONG: u32 = 32;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(&size) = target.as_ref() else {
             return fail(error::INVALID_PARAMETER);
@@ -611,7 +610,7 @@ pub unsafe extern "system" fn GetNLSVersionEx(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNLSVersion(function: u32, _locale: u32, target: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { GetNLSVersionEx(function, ptr::null(), target) }
 }
 
@@ -621,11 +620,11 @@ pub unsafe extern "system" fn IsValidNLSVersion(
     _locale: *const u16,
     version: *const u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (function == 1 && !version.is_null() && *version.add(1) == TABLES) as Bool }
 }
 
-/// Si todas las letras son de verdad: ni medias parejas ni sitios sin repartir.
+/// Whether all the letters are real: no half pairs and no unassigned positions.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsNLSDefinedString(
     function: u32,
@@ -637,7 +636,7 @@ pub unsafe extern "system" fn IsNLSDefinedString(
     if function != 1 || flags != 0 || text.is_null() || length < -1 {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let text = unsafe { crate::national::text(text, length) };
     let is_known = |c: char| !matches!(c as u32 & 0xFFFF, 0xFFFE | 0xFFFF);
     let all = char::decode_utf16(text.iter().copied());
@@ -647,17 +646,17 @@ pub unsafe extern "system" fn IsNLSDefinedString(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VerLanguageNameW(language: u32, target: *mut u16, size: u32) -> u32 {
     let name: Vec<u16> = language_name(language).encode_utf16().collect();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { copy_text(&name, target, size) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn VerLanguageNameA(language: u32, target: *mut u8, size: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { copy_text(language_name(language).as_bytes(), target, size) }
 }
 
-/// Los que suelen llevar los programas en su versión.
+/// Those that programs usually have in their version.
 fn language_name(language: u32) -> &'static str {
     match language as u16 {
         0x0000 => "Idioma neutral",
@@ -692,7 +691,7 @@ fn language_name(language: u32) -> &'static str {
     }
 }
 
-/// Un nombre corto de antes: ocho letras, un punto y tres.
+/// An old-style short name: eight letters, a dot and three.
 fn is_short(name: &str) -> (bool, bool) {
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let is_plain =
@@ -705,7 +704,7 @@ fn is_short(name: &str) -> (bool, bool) {
 
 unsafe fn check_short(name: &str, spaces: *mut Bool, legal: *mut Bool) -> Bool {
     let (is_legal, has_spaces) = is_short(name);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if legal.is_null() {
             return fail(error::INVALID_PARAMETER);
@@ -726,7 +725,7 @@ pub unsafe extern "system" fn CheckNameLegalDOS8Dot3W(
     spaces: *mut Bool,
     legal: *mut Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { check_short(&String::from_utf16_lossy(wide(name)), spaces, legal) }
 }
 
@@ -738,22 +737,22 @@ pub unsafe extern "system" fn CheckNameLegalDOS8Dot3A(
     spaces: *mut Bool,
     legal: *mut Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = core::ffi::CStr::from_ptr(name.cast()).to_string_lossy();
         check_short(&name, spaces, legal)
     }
 }
 
-/// El disco no guarda nombres cortos.
+/// The disk does not store short names.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AreShortNamesEnabled(_volume: u64, enabled: *mut Bool) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *enabled = FALSE };
     TRUE
 }
 
-/// El nombre corto de un equipo: hasta quince letras de la primera parte.
+/// The short name of a machine: up to fifteen letters of the first part.
 fn computer_name(host: &str) -> Option<String> {
     let first = host.split('.').next().unwrap_or_default();
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "!@#$%^&')(-_{}~".contains(c);
@@ -769,7 +768,7 @@ unsafe fn give_computer<T: Copy + Default>(
     let Some(name) = name else {
         return fail(error::INVALID_NAME);
     };
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = *size;
         *size = copy_text(&name, target, room);
@@ -786,7 +785,7 @@ pub unsafe extern "system" fn DnsHostnameToComputerNameW(
     target: *mut u16,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = computer_name(&String::from_utf16_lossy(wide(host)));
         give_computer(name.map(|name| name.encode_utf16().collect()), target, size)
@@ -809,14 +808,14 @@ pub unsafe extern "system" fn DnsHostnameToComputerNameA(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let name = computer_name(&core::ffi::CStr::from_ptr(host.cast()).to_string_lossy());
         give_computer(name.map(String::into_bytes), target, size)
     }
 }
 
-// --- La hora ---
+// --- The time ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LocalFileTimeToLocalSystemTime(
@@ -824,7 +823,7 @@ pub unsafe extern "system" fn LocalFileTimeToLocalSystemTime(
     source: *const i64,
     target: *mut crate::time::SystemTime,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::time::FileTimeToSystemTime(source, target) }
 }
 
@@ -834,7 +833,7 @@ pub unsafe extern "system" fn LocalSystemTimeToLocalFileTime(
     source: *const crate::time::SystemTime,
     target: *mut i64,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::time::SystemTimeToFileTime(source, target) }
 }
 
@@ -843,7 +842,7 @@ pub unsafe extern "system" fn GetSystemLeapSecondInformation(
     enabled: *mut Bool,
     flags: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *enabled = FALSE;
         *flags = 0;
@@ -851,7 +850,7 @@ pub unsafe extern "system" fn GetSystemLeapSecondInformation(
     TRUE
 }
 
-// --- La memoria de antes ---
+// --- The old-style memory ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GlobalCompact(_least: u32) -> usize {
@@ -863,12 +862,12 @@ pub extern "system" fn LocalCompact(_least: u32) -> usize {
     LARGEST
 }
 
-/// Lo más que se puede pedir, que aquí no baja.
+/// The most that can be requested, which does not go down here.
 const LARGEST: usize = 0x7FFF_0000;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LocalShrink(block: *mut u8, _size: u32) -> usize {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::memory::LocalSize(block) }
 }
 
@@ -889,13 +888,13 @@ pub extern "system" fn IsBadHugeWritePtr(address: u64, size: usize) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _hread(file: i32, target: *mut u8, size: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { _lread(file, target, size as u32) as i32 }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn _hwrite(file: i32, source: *const u8, size: i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { _lwrite(file, source, size as u32) as i32 }
 }
 
@@ -904,7 +903,7 @@ pub extern "system" fn FatalExit(code: i32) -> ! {
     crate::process::ExitProcess(code as u32)
 }
 
-// --- El disco ---
+// --- The disk ---
 
 /// `DISK_SPACE_INFORMATION`.
 #[repr(C)]
@@ -921,14 +920,14 @@ pub struct Space {
     bytes_per_sector: u32,
 }
 
-/// Contesta con un `HRESULT`.
+/// Answers with an `HRESULT`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDiskSpaceInformationW(
     root: *const u16,
     target: *mut Space,
 ) -> u32 {
     let (mut sectors, mut size, mut free, mut total) = (0, 0, 0, 0);
-    // SAFETY: los destinos son válidos; lo demás lo garantiza quien llama.
+    // SAFETY: the destinations are valid; the caller guarantees the rest.
     unsafe {
         let found = GetDiskFreeSpaceW(root, &mut sectors, &mut size, &mut free, &mut total);
         if found == FALSE {
@@ -953,15 +952,15 @@ pub unsafe extern "system" fn GetDiskSpaceInformationW(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDiskSpaceInformationA(root: *const u8, target: *mut Space) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { GetDiskSpaceInformationW(w!(root), target) }
 }
 
-// --- La consola ---
+// --- The console ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetConsoleOriginalTitleW(target: *mut u16, size: u32) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { crate::console::GetConsoleTitleW(target, size) }
 }
 
@@ -971,11 +970,11 @@ pub unsafe extern "system" fn GetConsoleOriginalTitleA(target: *mut u8, size: u3
     unsafe { crate::console::GetConsoleTitleA(target, size) }
 }
 
-/// `CONSOLE_HISTORY_INFO`: el tamaño, cuántas líneas, cuántas listas y las opciones.
+/// `CONSOLE_HISTORY_INFO`: the size, how many lines, how many lists and the options.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetConsoleHistoryInfo(target: *mut [u32; 4]) -> Bool {
     const SIZE: u32 = 16;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if target.is_null() || (*target)[0] != SIZE {
             return fail(error::INVALID_PARAMETER);
@@ -985,15 +984,16 @@ pub unsafe extern "system" fn GetConsoleHistoryInfo(target: *mut [u32; 4]) -> Bo
     TRUE
 }
 
-/// `CONSOLE_SELECTION_INFO`: lo marcado con el ratón lo lleva la ventana, y no se dice.
+/// `CONSOLE_SELECTION_INFO`: the window handles what is selected with the mouse, and it is not
+/// reported.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetConsoleSelectionInfo(target: *mut [u32; 4]) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { target.write_unaligned([0, 0, 0, 0]) };
     TRUE
 }
 
-/// La pantalla completa no está; en una ventana es como ya está.
+/// Full screen is not available; in a window is how it already is.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetConsoleDisplayMode(
     _output: u64,
@@ -1004,7 +1004,7 @@ pub unsafe extern "system" fn SetConsoleDisplayMode(
     if mode != WINDOWED {
         return fail(error::NOT_SUPPORTED);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !size.is_null() {
             *size = [80, 25];
@@ -1015,7 +1015,7 @@ pub unsafe extern "system" fn SetConsoleDisplayMode(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetStdHandleEx(which: u32, new: u64, old: *mut u64) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !old.is_null() {
             *old = crate::console::GetStdHandle(which);
@@ -1024,16 +1024,16 @@ pub unsafe extern "system" fn SetStdHandleEx(which: u32, new: u64, old: *mut u64
     crate::console::SetStdHandle(which, new)
 }
 
-// --- El entorno ---
+// --- The environment ---
 
-/// Cambia todas las variables por las de la lista.
+/// Changes all the variables to those of the list.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetEnvironmentStringsW(new: *const u16) -> Bool {
     const EQUAL: u16 = b'=' as u16;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let split = |line: &[u16]| {
-            // Las que empiezan por `=` guardan la carpeta de cada unidad.
+            // Those starting with `=` hold the folder of each drive.
             let at = line.iter().skip(1).position(|&c| c == EQUAL)? + 1;
             let part = |part: &[u16]| [part, &[0]].concat();
             Some((part(&line[..at]), part(&line[at + 1..])))
@@ -1062,7 +1062,7 @@ pub unsafe extern "system" fn SetEnvironmentStringsW(new: *const u16) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetEnvironmentStringsA(new: *const u8) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut size = 0;
         while !(*new.add(size) == 0 && (size == 0 || *new.add(size - 1) == 0)) {
@@ -1074,26 +1074,26 @@ pub unsafe extern "system" fn SetEnvironmentStringsA(new: *const u8) -> Bool {
     }
 }
 
-// --- El equipo ---
+// --- The machine ---
 
-/// `FirmwareTypeUnknown`: el núcleo no lo cuenta.
+/// `FirmwareTypeUnknown`: the kernel does not tell.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetFirmwareType(target: *mut u32) -> Bool {
     if target.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     TRUE
 }
 
-/// Siempre está puesta: la memoria de datos no se ejecuta.
+/// It is always on: data memory is not executed.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetSystemDEPPolicy() -> u32 {
     1
 }
 
-/// `SYSTEM_CPU_SET_INFORMATION`: uno por procesador, todos iguales.
+/// `SYSTEM_CPU_SET_INFORMATION`: one per processor, all the same.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemCpuSetInformation(
     target: *mut [u32; 8],
@@ -1104,14 +1104,14 @@ pub unsafe extern "system" fn GetSystemCpuSetInformation(
 ) -> Bool {
     const SIZE: u32 = 32;
     let count = crate::system::GetActiveProcessorCount(0);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *needed = count * SIZE;
         if target.is_null() || size < count * SIZE {
             return fail(error::INSUFFICIENT_BUFFER);
         }
         for at in 0..count {
-            // Tamaño, tipo, número, grupo y sitio en él, núcleo y caché, y lo demás a cero.
+            // Size, type, number, group and position in it, core and cache, and the rest zero.
             let place = at << 16 | at << 24;
             let one = [SIZE, 0, 0x100 + at, place, 0, 0, 0, 0];
             target.add(at as usize).write_unaligned(one);
@@ -1122,7 +1122,7 @@ pub unsafe extern "system" fn GetSystemCpuSetInformation(
 
 macro_rules! no_choice {
     ($($name:ident $count:ty;)*) => { $(
-        /// No hay ninguno elegido: valen todos.
+        /// None is chosen: all are valid.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(
             _handle: u64,
@@ -1133,7 +1133,7 @@ macro_rules! no_choice {
             if needed.is_null() {
                 return fail(error::INVALID_PARAMETER);
             }
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *needed = 0 };
             TRUE
         }
@@ -1147,16 +1147,16 @@ no_choice! {
     GetThreadSelectedCpuSetMasks u16;
 }
 
-/// Toda la memoria está en el único nodo.
+/// All the memory is in the only node.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumaAvailableMemoryNodeEx(node: u16, target: *mut u64) -> Bool {
     if node != 0 {
         return fail(error::INVALID_PARAMETER);
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let mut memory = [0u64; 8];
-        // `MEMORYSTATUSEX`: el tamaño y la carga, el total y lo libre.
+        // `MEMORYSTATUSEX`: the size and the load, the total and the free memory.
         memory[0] = 64;
         crate::system::GlobalMemoryStatusEx(memory.as_mut_ptr().cast());
         *target = memory[2];
@@ -1173,7 +1173,7 @@ pub unsafe extern "system" fn GetNumaAvailableMemoryNode(node: u8, target: *mut 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumaProcessorNode(processor: u8, node: *mut u8) -> Bool {
     let is_there = (processor as u32) < crate::system::GetActiveProcessorCount(0);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *node = if is_there { 0 } else { u8::MAX } };
     match is_there {
         true => TRUE,
@@ -1185,7 +1185,7 @@ macro_rules! only_node {
     ($($name:ident $given:ty, $node:ty;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(_which: $given, node: *mut $node) -> Bool {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *node = 0 };
             TRUE
         }
@@ -1199,20 +1199,20 @@ only_node! {
     QueryProcessAffinityUpdateMode u64, u32;
 }
 
-/// El disco no se para nunca.
+/// The disk never stops.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDevicePowerState(_device: u64, is_on: *mut Bool) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *is_on = TRUE };
     TRUE
 }
 
-/// Solo se ejecutan programas de 64 bits.
+/// Only 64-bit programs are run.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetMachineTypeAttributes(machine: u16, target: *mut u32) -> u32 {
     const AMD64: u16 = 0x8664;
     const ALL: u32 = 7;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = if machine == AMD64 { ALL } else { 0 } };
     0
 }
@@ -1222,14 +1222,14 @@ pub unsafe extern "system" fn IsWow64GuestMachineSupported(
     _machine: u16,
     target: *mut Bool,
 ) -> u32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = FALSE };
     0
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemRegistryQuota(allowed: *mut u32, used: *mut u32) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         for (target, value) in [(allowed, i32::MAX as u32), (used, 0)] {
             if !target.is_null() {
@@ -1246,7 +1246,7 @@ pub unsafe extern "system" fn GetSystemFileCacheSize(
     most: *mut usize,
     flags: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         *least = 1 << 20;
         *most = 1 << 40;
@@ -1259,10 +1259,10 @@ pub unsafe extern "system" fn GetSystemFileCacheSize(
 
 macro_rules! policies {
     ($($name:ident = $value:expr;)*) => { $(
-        /// Lo de un programa corriente, que no viene en un paquete.
+        /// That of an ordinary program, which does not come in a package.
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(_token: u64, target: *mut u32) -> u32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { *target = $value };
             0
         }
@@ -1279,9 +1279,9 @@ policies! {
     AppPolicyGetThreadInitializationType = 0;
 }
 
-// --- Las tuberías ---
+// --- Pipes ---
 
-/// `ERROR_PIPE_LOCAL`: el otro lado está en este mismo equipo, y es lo que contesta Windows.
+/// `ERROR_PIPE_LOCAL`: the other side is on this same machine, and it is what Windows answers.
 const PIPE_LOCAL: u32 = 229;
 
 #[unsafe(no_mangle)]
@@ -1299,7 +1299,7 @@ macro_rules! sessions {
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(pipe: u64, session: *mut u32) -> Bool {
             let mut process = 0;
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe {
                 $process(pipe, &mut process) != FALSE
                     && crate::processes::ProcessIdToSessionId(process, session) != FALSE
@@ -1314,7 +1314,7 @@ sessions! {
     GetNamedPipeServerSessionId = crate::pipe::GetNamedPipeServerProcessId;
 }
 
-/// Lee la memoria de otro proceso.
+/// Reads the memory of another process.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Toolhelp32ReadProcessMemory(
     id: u32,
@@ -1324,7 +1324,7 @@ pub unsafe extern "system" fn Toolhelp32ReadProcessMemory(
     read: *mut usize,
 ) -> Bool {
     const READ: u32 = 0x10;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if id == 0 {
             return crate::processes::ReadProcessMemory(
@@ -1351,12 +1351,12 @@ pub unsafe extern "system" fn Toolhelp32ReadProcessMemory(
     }
 }
 
-// --- Textos sin alinear ---
+// --- Unaligned texts ---
 
-/// Copia lo que está en una dirección impar, con su nulo.
+/// Copies what is at an odd address, with its null.
 unsafe fn aligned(text: *const u16) -> Vec<u16> {
     let mut all = Vec::new();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         loop {
             let c = text.add(all.len()).read_unaligned();
@@ -1370,7 +1370,7 @@ unsafe fn aligned(text: *const u16) -> Vec<u16> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn uaw_wcslen(text: *const u16) -> usize {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { aligned(text).len() - 1 }
 }
 
@@ -1413,7 +1413,7 @@ macro_rules! comparisons {
     ($($name:ident = $other:path;)*) => { $(
         #[unsafe(no_mangle)]
         pub unsafe extern "system" fn $name(one: *const u16, two: *const u16) -> i32 {
-            // SAFETY: lo garantiza quien llama.
+            // SAFETY: the caller guarantees it.
             unsafe { $other(aligned(one).as_ptr(), aligned(two).as_ptr()) }
         }
     )* };
@@ -1435,7 +1435,7 @@ pub unsafe extern "system" fn K32GetMappedFileNameA(
     size: u32,
 ) -> u32 {
     let mut text = [0; 512];
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let room = text.len() as u32;
         match crate::remote::K32GetMappedFileNameW(process, address, text.as_mut_ptr(), room) {
@@ -1450,7 +1450,7 @@ pub unsafe extern "system" fn K32GetMappedFileNameA(
 
 absent! {
     error::NOT_SUPPORTED => u32 = 0; {
-        // No hay archivo de paginación, y lo que se usa de la memoria no se vigila.
+        // There is no paging file, and memory usage is not monitored.
         K32InitializeProcessForWsWatch K32GetWsChanges K32GetWsChangesEx
         K32GetDeviceDriverFileNameA
     }

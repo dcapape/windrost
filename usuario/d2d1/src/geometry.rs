@@ -1,4 +1,4 @@
-//! Las figuras como objetos: `ID2D1Geometry` y las que la amplían, y las mallas de triángulos.
+//! Figures as objects: `ID2D1Geometry` and the ones that extend it, and triangle meshes.
 
 use crate::error::WRONG_STATE;
 use crate::object::{Object, Table, method, query};
@@ -74,11 +74,11 @@ static PATH_TABLE: Table<22> = extend(
 );
 
 unsafe fn kind<'a>(this: u64) -> &'a Kind {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { &Geometry::at(this).data.kind }
 }
 
-/// La figura de un objeto. Un trayecto que aún no se ha cerrado no tiene.
+/// The figure of an object. A path that has not been closed yet has none.
 pub unsafe fn shape(this: u64) -> Result<Shape, i32> {
     if this == 0 {
         return Err(E_INVALIDARG);
@@ -108,12 +108,12 @@ pub unsafe fn shape(this: u64) -> Result<Shape, i32> {
     })
 }
 
-/// La figura, ya movida por la matriz que se da.
+/// The figure, already moved by the given matrix.
 unsafe fn placed(this: u64, matrix: *const Matrix) -> Result<Shape, i32> {
     unsafe { Ok(shape(this)?.moved(&matrix_at(matrix))) }
 }
 
-/// Lo que pinta el lápiz: la matriz va después.
+/// What the pen paints: the matrix goes afterwards.
 unsafe fn widened(
     this: u64,
     width: f32,
@@ -128,10 +128,10 @@ unsafe fn widened(
     }
 }
 
-/// Escribe lo que sale, o dice por qué no se puede.
+/// Writes the result, or says why it cannot be done.
 unsafe fn put<T>(target: *mut T, value: Result<T, i32>) -> i32 {
     match value {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         Ok(value) if !target.is_null() => unsafe { target.write(value) },
         Ok(_) => return E_INVALIDARG,
         Err(status) => return status,
@@ -169,7 +169,7 @@ pub fn new_path(factory: &Owned) -> u64 {
     made(&PATH_TABLE, factory, Kind::Path(Arc::default()))
 }
 
-/// Un trayecto ya cerrado.
+/// A path already closed.
 pub fn from_shape(factory: &Owned, shape: Shape) -> u64 {
     let state = sink::Shared::default();
     {
@@ -199,7 +199,7 @@ unsafe extern "system" fn factory(this: u64, target: *mut u64) {
     unsafe { give(&Geometry::at(this).data.factory, target) }
 }
 
-/// El rectángulo que lo contiene. Si no hay nada, uno al revés.
+/// The rectangle that contains it. If there is nothing, an inverted one.
 fn around(shape: &Shape) -> Rect {
     shape.bounds().unwrap_or(Rect {
         left: f32::INFINITY,
@@ -261,7 +261,7 @@ unsafe extern "system" fn fill_contains(
     }
 }
 
-/// Cómo queda esta respecto a otra.
+/// How this one stands with respect to another.
 unsafe extern "system" fn compare(
     this: u64,
     other: u64,
@@ -281,10 +281,10 @@ unsafe extern "system" fn compare(
             sweep::area(&bands)
         };
         let shared = within(|a, b| a && b);
-        // Lo que no llega a esto no cuenta: son las curvas partidas en rectas.
+        // What does not reach this does not count: it is the curves split into straight lines.
         let least = 1e-4 * within(|a, b| a || b);
         Ok(if shared <= least {
-            // Tocarse por el borde también cuenta.
+            // Touching at the edge also counts.
             let touches = |a: &[Line], b: &[Line]| {
                 let mut points = a.iter().flat_map(|line| &line.points);
                 points.any(|&point| on_edge(b, point, tolerance as f64))
@@ -305,7 +305,7 @@ unsafe extern "system" fn compare(
     unsafe { put(target, relation()) }
 }
 
-/// La misma figura sin curvas.
+/// The same figure without curves.
 fn straight(shape: &Shape, tolerance: f32) -> Shape {
     let lines = shape.flat(tolerance).into_iter().zip(&shape.figures);
     let point = |(x, y): (f64, f64)| Point {
@@ -342,7 +342,7 @@ unsafe extern "system" fn simplify(
     }
 }
 
-/// Las franjas de una figura sola.
+/// The bands of a single figure.
 fn split(shape: &Shape, tolerance: f32) -> Vec<sweep::Band> {
     sweep::bands(&shape.filled(tolerance), &[], |turns, _| {
         shape.is_inside(turns)
@@ -482,7 +482,7 @@ unsafe extern "system" fn widen(
     }
 }
 
-// --- Lo de cada una ---
+// --- What is specific to each one ---
 
 unsafe extern "system" fn rectangle(this: u64, target: *mut Rect) {
     if let Kind::Rectangle(rect) = unsafe { kind(this) } {
@@ -538,7 +538,7 @@ unsafe extern "system" fn matrix(this: u64, target: *mut Matrix) {
     }
 }
 
-/// El trayecto se rellena una sola vez.
+/// The path is filled in only once.
 unsafe extern "system" fn open(this: u64, target: *mut u64) -> i32 {
     unsafe {
         *target = 0;
@@ -588,7 +588,7 @@ struct Place {
     way: Point,
     segment: u32,
     figure: u32,
-    /// Lo que hay desde el principio hasta ese tramo.
+    /// What there is from the start up to that segment.
     before: f32,
 }
 
@@ -649,7 +649,7 @@ unsafe extern "system" fn point_and_segment(
     S_OK
 }
 
-// --- Las mallas ---
+// --- Meshes ---
 
 #[derive(Default)]
 pub struct Triangles {
@@ -682,12 +682,12 @@ pub fn new_mesh(factory: &Owned) -> u64 {
     Mesh::create(&MESH_TABLE, (factory.clone(), Arc::default()))
 }
 
-/// Los triángulos de una malla, como una sola figura.
+/// The triangles of a mesh, as a single figure.
 pub unsafe fn mesh_shape(mesh: u64) -> Shape {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let triangles = unsafe { &Mesh::at(mesh).data.1 }.lock();
     let figures = triangles.all.iter().map(|&[mut a, b, mut c]| {
-        // Todos hacia el mismo lado: así, los que se tocan no se restan.
+        // All facing the same way: that way, the ones that touch do not cancel out.
         if (b.x - a.x) * (c.y - a.y) < (b.y - a.y) * (c.x - a.x) {
             (a, c) = (c, a);
         }

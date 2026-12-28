@@ -1,4 +1,4 @@
-//! Puertos de finalización de entrada y salida.
+//! Input and output completion ports.
 
 use crate::native::*;
 use crate::overlapped::Overlapped;
@@ -7,17 +7,17 @@ use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, check, error, fail};
 use comun::nt::{CompletionPacket, IoStatus, Status, file};
 use core::ptr;
 
-/// Cambia algo del archivo que tiene que ver con su puerto.
+/// Changes something of the file that has to do with its port.
 fn set<T>(handle: u64, class: u32, value: T) -> Bool {
     let mut io = IoStatus::default();
     let size = size_of::<T>() as u32;
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     let status =
         unsafe { NtSetInformationFile(handle, &mut io, (&raw const value).cast(), size, class) };
     check(status)
 }
 
-/// Crea un puerto, le une un archivo, o las dos cosas.
+/// Creates a port, associates a file with it, or both.
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateIoCompletionPort(
     handle: u64,
@@ -31,7 +31,7 @@ pub extern "system" fn CreateIoCompletionPort(
         return 0;
     }
     if existing == 0 {
-        // SAFETY: el puntero es válido durante la llamada.
+        // SAFETY: the pointer is valid during the call.
         let status = unsafe { NtCreateIoCompletion(&mut port, 0, ptr::null(), threads) };
         if check(status) == FALSE {
             return 0;
@@ -39,7 +39,7 @@ pub extern "system" fn CreateIoCompletionPort(
     }
     if handle != INVALID_HANDLE && set(handle, file::COMPLETION_INFORMATION, [port, key]) == FALSE {
         if existing == 0 {
-            // SAFETY: se acaba de crear y nadie más lo conoce.
+            // SAFETY: it has just been created and nobody else knows it.
             unsafe { NtClose(port) };
         }
         return 0;
@@ -63,11 +63,11 @@ pub extern "system" fn PostQueuedCompletionStatus(
     key: u64,
     overlapped: u64,
 ) -> Bool {
-    // SAFETY: el núcleo no usa la dirección, solo la devuelve.
+    // SAFETY: the kernel does not use the address, it only returns it.
     check(unsafe { NtSetIoCompletion(port, key, overlapped, 0, transferred as u64) })
 }
 
-/// Avisos con la forma de `OVERLAPPED_ENTRY`.
+/// Notifications in the form of `OVERLAPPED_ENTRY`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetQueuedCompletionStatusEx(
     port: u64,
@@ -77,7 +77,7 @@ pub unsafe extern "system" fn GetQueuedCompletionStatusEx(
     ms: u32,
     alertable: Bool,
 ) -> Bool {
-    /// `WAIT_TIMEOUT`, y no el error habitual de ese código.
+    /// `WAIT_TIMEOUT`, and not the usual error of that code.
     const WAIT_TIMEOUT: u32 = 258;
     let timeout = timeout(ms);
     let limit = timeout_pointer(&timeout);
@@ -101,7 +101,7 @@ pub unsafe extern "system" fn GetQueuedCompletionStatus(
 ) -> Bool {
     let (mut packet, mut removed) = (CompletionPacket::default(), 0);
     unsafe {
-        // Sin aviso, así se distingue de una operación que ha fallado.
+        // Without a notification, this tells it from an operation that has failed.
         *overlapped = ptr::null_mut();
         if GetQueuedCompletionStatusEx(port, &mut packet, 1, &mut removed, ms, FALSE) == FALSE {
             return FALSE;

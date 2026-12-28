@@ -1,5 +1,5 @@
-//! `TaskDialogIndirect`, que en Windows solo está en la versión 6 de `comctl32.dll`: por eso se
-//! busca al usarla.
+//! `TaskDialogIndirect`, which on Windows is only in version 6 of `comctl32.dll`: that is why it is
+//! looked up when used.
 
 use crate::{Handle, wide};
 use std::cell::RefCell;
@@ -51,11 +51,11 @@ type TaskDialogIndirect =
     unsafe extern "system" fn(*const Config, *mut i32, *mut i32, *mut i32) -> i32;
 
 thread_local! {
-    /// Los avisos que llegan, con su primer dato.
+    /// The notifications that arrive, with their first piece of data.
     static TOLD: RefCell<Vec<(u32, u64)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Al pulsar por primera vez el botón 100 no deja cerrar.
+/// The first time button 100 is pressed, it does not allow closing.
 unsafe extern "system" fn told(_: Handle, what: u32, w: u64, _: u64, data: u64) -> i32 {
     const S_FALSE: i32 = 1;
     const BUTTON: u32 = 2;
@@ -114,7 +114,8 @@ pub fn interactive() {
         width: 0,
     };
     println!("cuadro de tareas");
-    // SAFETY: la función es la de ese nombre, y todo lo que lleva el cuadro vive hasta el final.
+    // SAFETY: the function is the one with that name, and everything the dialog box carries lives
+    // until the end.
     unsafe {
         let library = LoadLibraryW(wide("comctl32.dll").as_ptr());
         let function = GetProcAddress(library, c"TaskDialogIndirect".as_ptr().cast());

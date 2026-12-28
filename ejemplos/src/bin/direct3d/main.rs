@@ -1,9 +1,9 @@
-//! Un triángulo con Direct3D 11 y otro con Direct3D 9. Con `comparar`, los dibuja en memoria y
-//! describe el resultado, que debe ser el mismo en Windows y en mi-os. Sin nada, hace girar en
-//! una ventana el de Direct3D 11. Con `superficie`, Direct2D dibuja encima.
+//! One triangle with Direct3D 11 and another with Direct3D 9. With `compare`, it draws them in
+//! memory and describes the result, which must be the same on Windows and on mi-os. With nothing,
+//! it spins the Direct3D 11 one in a window. With `surface`, Direct2D draws on top.
 //!
-//! Las DLL de Direct3D de mi-os son las de DXVK, que lo convierte en Vulkan, y ese lo dibuja
-//! lavapipe con la CPU.
+//! The Direct3D DLLs of mi-os are those of DXVK, which turns it into Vulkan, and lavapipe draws
+//! that with the CPU.
 
 mod com;
 mod nueve;
@@ -83,9 +83,9 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Una función de una DLL, que se carga si hace falta.
+/// A function of a DLL, which is loaded if needed.
 fn library(name: &str, function: &CStr) -> Result<*const c_void> {
-    // SAFETY: los textos acaban en nulo.
+    // SAFETY: the texts end in a null.
     unsafe {
         let module = LoadLibraryW(wide(name).as_ptr());
         if module == 0 {
@@ -99,8 +99,8 @@ fn library(name: &str, function: &CStr) -> Result<*const c_void> {
     }
 }
 
-/// Enseña una imagen cuadrada con letras, y algunos colores redondeados: entre versiones cambia
-/// el último bit.
+/// Shows a square image with letters, and some rounded colors: the last bit changes between
+/// versions.
 fn describe(side: usize, pixel: impl Fn(usize, usize) -> [u8; 3]) {
     for y in (1..side).step_by(4) {
         let letter = |x| match pixel(x, y) {
@@ -171,12 +171,12 @@ unsafe fn create_window([width, height]: [i32; 2], visible: bool) -> Result<Hand
     }
 }
 
-/// Atiende los mensajes y da el tamaño de la ventana, o nada si se ha cerrado.
+/// Handles the messages and gives the size of the window, or nothing if it has been closed.
 unsafe fn next_size(window: Handle) -> Option<[u32; 2]> {
     const REMOVE: u32 = 1;
     loop {
         let mut message = Message::default();
-        // SAFETY: los punteros son válidos durante cada llamada.
+        // SAFETY: the pointers are valid during each call.
         unsafe {
             while PeekMessageW(&mut message, 0, 0, 0, REMOVE) != 0 {
                 TranslateMessage(&message);
@@ -188,7 +188,7 @@ unsafe fn next_size(window: Handle) -> Option<[u32; 2]> {
         }
         let mut area = [0; 4];
         unsafe { GetClientRect(window, &mut area) };
-        // Minimizada no tiene sitio para dibujar.
+        // Minimized, it has no room to draw.
         if !area[2..].contains(&0) {
             return Some([area[2] as u32, area[3] as u32]);
         }
@@ -197,12 +197,12 @@ unsafe fn next_size(window: Handle) -> Option<[u32; 2]> {
 }
 
 fn main() -> Result {
-    // SAFETY: cada llamada a Direct3D recibe punteros válidos, a objetos que siguen vivos.
+    // SAFETY: each call to Direct3D receives valid pointers, to objects that are still alive.
     unsafe {
-        if std::env::args().nth(1).as_deref() == Some("superficie") {
+        if std::env::args().nth(1).as_deref() == Some("surface") {
             return superficie::run();
         }
-        if std::env::args().nth(1).as_deref() != Some("comparar") {
+        if std::env::args().nth(1).as_deref() != Some("compare") {
             return once::show(create_window([400, 300], true)?);
         }
         println!("Direct3D 11");

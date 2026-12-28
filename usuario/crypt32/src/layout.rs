@@ -1,10 +1,10 @@
-//! Estructuras con punteros a datos que van detrás, en el mismo bloque del programa.
+//! Structures with pointers to data that comes after them, in the same block of the program.
 
 use crate::{Bool, Result, error, finish};
 use alloc::vec::Vec;
 
-/// El bloque según se va llenando. Los punteros se guardan como distancias desde el
-/// principio hasta que se sabe dónde va a quedar.
+/// The block as it gets filled. Pointers are kept as distances from the start until it is known
+/// where it is going to end up.
 #[derive(Default)]
 pub struct Layout {
     bytes: Vec<u8>,
@@ -12,14 +12,14 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Reserva sitio para una estructura, a ceros, y dice dónde empieza.
+    /// Reserves room for a structure, zeroed, and says where it starts.
     pub fn reserve(&mut self, size: usize) -> usize {
         let at = self.bytes.len().next_multiple_of(8);
         self.bytes.resize(at + size, 0);
         at
     }
 
-    /// Unos bytes sueltos, que son toda la respuesta.
+    /// Some loose bytes, which are the whole answer.
     pub fn bytes(&mut self, data: &[u8]) {
         self.append(data);
     }
@@ -39,13 +39,13 @@ impl Layout {
         self.pointers.push(at);
     }
 
-    /// Un texto acabado en nulo.
+    /// A text that ends in a null.
     pub fn text(&mut self, at: usize, text: &str) {
         let target = self.append(text.as_bytes());
         self.point(at, target);
     }
 
-    /// Un `Blob` en `at`. Vacío no señala a nada.
+    /// A `Blob` at `at`. Empty, it points to nothing.
     pub fn blob(&mut self, at: usize, data: &[u8]) {
         self.number(at, data.len() as u32);
         if !data.is_empty() {
@@ -54,7 +54,7 @@ impl Layout {
         }
     }
 
-    /// Un texto de dos bytes por letra, acabado en nulo.
+    /// A text with two bytes per letter, ending in a null.
     pub fn wide(&mut self, at: usize, text: &str) {
         let units = text.encode_utf16().chain([0]);
         let bytes: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
@@ -62,7 +62,7 @@ impl Layout {
         self.point(at, target);
     }
 
-    /// Un `CRYPT_BIT_BLOB` en `at`, con el contenido de un `BIT STRING`.
+    /// A `CRYPT_BIT_BLOB` at `at`, with the contents of a `BIT STRING`.
     pub fn bits(&mut self, at: usize, content: &[u8]) {
         let (unused, data) = content.split_first().unwrap_or((&0, &[]));
         self.blob(at, data);
@@ -73,7 +73,7 @@ impl Layout {
         self.bytes.len()
     }
 
-    /// Los bytes, si van a quedar en `target`.
+    /// The bytes, if they are going to end up at `target`.
     pub fn place(mut self, target: *mut u8) -> Vec<u8> {
         for &at in &self.pointers {
             let place = &mut self.bytes[at..][..8];
@@ -83,20 +83,21 @@ impl Layout {
         self.bytes
     }
 
-    /// Lo copia en el bloque del programa, si cabe.
+    /// Copies it into the program's block, if it fits.
     pub unsafe fn give(self, target: *mut u8, size: *mut u32) -> Bool {
         let bytes = self.place(target);
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         finish(unsafe { give(&bytes, target, size) })
     }
 }
 
-/// Copia unos bytes si caben. En `size` queda lo que ocupan, y sin `target` solo eso.
+/// Copies some bytes if they fit. `size` ends up with what they take up, and without `target` only
+/// that is done.
 pub unsafe fn give(bytes: &[u8], target: *mut u8, size: *mut u32) -> Result {
     if size.is_null() {
         return Err(error::INVALID_ARGUMENT);
     }
-    // SAFETY: lo garantiza quien llama, y `size` dice cuánto cabe.
+    // SAFETY: the caller guarantees it, and `size` says how much fits.
     unsafe {
         let room = size.replace(bytes.len() as u32);
         if target.is_null() {

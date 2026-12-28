@@ -1,5 +1,5 @@
-//! Lo que ve de los demás procesos un monitor del sistema: cuáles hay, qué gastan, qué
-//! tienen cargado y su memoria. El resultado debe ser el mismo en Windows y en mi-os.
+//! What a system monitor sees of the other processes: which ones there are, what they consume, what
+//! they have loaded and their memory. The result must be the same on Windows and on mi-os.
 
 use std::ffi::{CString, c_void};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -13,7 +13,7 @@ type Handle = *mut c_void;
 const QUERY_AND_READ: u32 = 0x0400 | 0x0010;
 const TERMINATE: u32 = 1;
 const SYSTEM_FOLDER: u32 = 0x800;
-/// Lo que el hijo tiene en su memoria y el padre lee desde fuera.
+/// What the child has in its memory and the parent reads from outside.
 static SECRET: [u8; 24] = *b"desde el proceso hijo...";
 
 #[repr(C)]
@@ -88,8 +88,8 @@ unsafe extern "system" {
     fn GlobalMemoryStatusEx(status: *mut [u64; 8]) -> i32;
 }
 
-/// Una función de una DLL que solo usan estos programas. Siempre la del sistema: junto a
-/// este programa están las de mi-os, y en Windows no valen.
+/// A function of a DLL that only these programs use. Always the system's: next to this program are
+/// those of mi-os, and on Windows they do not work.
 fn function(library: &str, name: &str) -> usize {
     let (library, text) = (CString::new(library).unwrap(), CString::new(name).unwrap());
     let found = unsafe {
@@ -149,7 +149,7 @@ fn spend(time: Duration) {
     }
 }
 
-/// Lanza este mismo programa y espera a que diga dónde tiene el texto.
+/// Launches this same program and waits for it to say where it has the text.
 fn start_child(order: &str) -> io::Result<(Child, usize)> {
     let mut child = Command::new(env::current_exe()?)
         .args([order, "dos palabras"])
@@ -163,11 +163,11 @@ fn start_child(order: &str) -> io::Result<(Child, usize)> {
 
 fn main() -> io::Result<()> {
     match env::args().nth(1).as_deref() {
-        Some("espera") => {
+        Some("wait") => {
             println!("{}", SECRET.as_ptr() as usize);
             io::stdin().read_to_end(&mut Vec::new())?;
         }
-        Some("gasta") => {
+        Some("spend") => {
             spend(Duration::from_millis(600));
             println!("{}", SECRET.as_ptr() as usize);
             io::stdin().read_to_end(&mut Vec::new())?;
@@ -184,9 +184,9 @@ fn parent() -> io::Result<()> {
         .unwrap()
         .to_string_lossy()
         .to_lowercase();
-    let (mut child, secret) = start_child("espera")?;
+    let (mut child, secret) = start_child("wait")?;
 
-    // La lista de procesos.
+    // The list of processes.
     let list = processes();
     println!("los dos primeros: {} {}", list[0].id, list[1].id);
     println!("{:?} {:?}", text(&list[0].name), text(&list[1].name));
@@ -206,7 +206,7 @@ fn parent() -> io::Result<()> {
         println!("en psapi: {}", ids.contains(&child.id()));
     }
 
-    // Sus hilos.
+    // Its threads.
     let list = snapshot(4, 0);
     let mut threads = 0;
     unsafe {
@@ -221,7 +221,7 @@ fn parent() -> io::Result<()> {
     }
     println!("hilos: {}", threads >= 1);
 
-    // Sus módulos.
+    // Its modules.
     let list = snapshot(8, child.id());
     let mut modules = Vec::new();
     unsafe {
@@ -243,7 +243,7 @@ fn parent() -> io::Result<()> {
         has("kernel32.dll")
     );
 
-    // Su programa y su memoria.
+    // Its program and its memory.
     let process = unsafe { OpenProcess(QUERY_AND_READ | TERMINATE, 0, child.id()) };
     println!("abierto: {}", !process.is_null());
     unsafe {
@@ -289,13 +289,13 @@ fn parent() -> io::Result<()> {
             std::slice::from_raw_parts(answer[1] as *const u16, (answer[0] & 0xFFFF) as usize / 2);
         println!(
             "órdenes: {status:#x} {}",
-            text(units).ends_with(r#" espera "dos palabras""#)
+            text(units).ends_with(r#" wait "dos palabras""#)
         );
         let status = question(process, 60, answer.as_mut_ptr(), 4, &mut size);
         println!("no cabe: {status:#x} {}", size > 16);
     }
 
-    // Cuánto gasta.
+    // How much it consumes.
     let memory = |process| unsafe {
         let ask: unsafe extern "system" fn(Handle, *mut MemoryCounters, u32) -> i32 =
             transmute(function("psapi.dll", "GetProcessMemoryInfo"));
@@ -315,7 +315,7 @@ fn parent() -> io::Result<()> {
     println!("20 MB más: {}", after - before >= block.len());
     drop(block);
 
-    let (mut busy, _) = start_child("gasta")?;
+    let (mut busy, _) = start_child("spend")?;
     let spent = |id| unsafe {
         let process = OpenProcess(QUERY_AND_READ, 0, id);
         let [created, _, kernel, user] = times(process);
@@ -361,7 +361,7 @@ fn parent() -> io::Result<()> {
         after[4] - before[4] >= 100_000
     );
 
-    // El sistema entero.
+    // The whole system.
     let processor = || {
         let (mut idle, mut kernel, mut user) = (0, 0, 0);
         unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
@@ -415,7 +415,7 @@ fn parent() -> io::Result<()> {
     io::stdout().flush()
 }
 
-/// Los contadores de `pdh.dll` y lo que dicen otras DLL que usan los monitores.
+/// The counters of `pdh.dll` and what other DLLs used by monitors say.
 fn performance() -> io::Result<()> {
     unsafe {
         let open: unsafe extern "system" fn(usize, usize, *mut usize) -> u32 =
@@ -465,7 +465,7 @@ fn performance() -> io::Result<()> {
             transmute(function("iphlpapi.dll", "FreeMibTable"));
         let mut table = ptr::null_mut();
         let status = cards(&mut table);
-        // El tipo 24 es la tarjeta con la que el equipo habla consigo mismo.
+        // Type 24 is the card the machine uses to talk to itself.
         let kinds = (0..*table as usize).map(|i| *table.add((8 + 1352 * i + 1128) / 4));
         println!(
             "tarjetas: {status} {}",

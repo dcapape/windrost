@@ -1,4 +1,4 @@
-//! Memoria que comparten dos procesos: con nombre, y la de un archivo que tienen abierto los dos.
+//! Memory shared by two processes: with a name, and that of a file that both have open.
 
 use crate::own::check;
 use crate::{done, wide};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 const NAME: &str = r"Local\completas-compartida";
 const PATH: &str = r"C:\compartido.dat";
 const SIZE: usize = 0x3_0000;
-/// Dónde empieza una vista que no enseña lo primero.
+/// Where a view that does not show the first part starts.
 const SECOND: usize = 0x2_0000;
 const READ_WRITE: u32 = 4;
 const ALL: u32 = 0xF001F;
@@ -60,7 +60,7 @@ unsafe fn open_file() -> u64 {
     }
 }
 
-/// Espera a que el otro proceso ponga ese número al principio de la vista.
+/// Waits for the other process to put that number at the beginning of the view.
 unsafe fn wait(view: *mut u8, turn: u32) -> bool {
     let place = unsafe { AtomicU32::from_ptr(view.cast()) };
     let start = Instant::now();
@@ -85,7 +85,7 @@ unsafe fn put(place: *mut u8, text: &[u8]) {
     unsafe { place.copy_from_nonoverlapping(text.as_ptr(), text.len()) };
 }
 
-/// El otro proceso. Sale con el número de lo primero que va mal.
+/// The other process. It exits with the number of the first thing that goes wrong.
 pub fn child() -> i32 {
     unsafe {
         let mapping = OpenFileMappingW(ALL, 0, wide(NAME).as_ptr());
@@ -93,7 +93,7 @@ pub fn child() -> i32 {
         if view.is_null() {
             return 1;
         }
-        // Con la vista basta para que siga ahí.
+        // The view is enough for it to stay there.
         CloseHandle(mapping);
         if text(view.add(SECOND), 5) != b"padre" {
             return 2;
@@ -107,7 +107,7 @@ pub fn child() -> i32 {
         put(view.add(SECOND), b"hijo!");
         put(other.add(8), b"hijo");
         pass(view, 1);
-        // Los dos siguen vivos: lo que ponga ahora el padre se ve sin volver a abrir nada.
+        // Both are still alive: what the parent writes now is seen without opening anything again.
         if !wait(view, 2) {
             return 4;
         }
@@ -117,7 +117,7 @@ pub fn child() -> i32 {
         UnmapViewOfFile(other);
         CloseHandle(mapped);
         CloseHandle(file);
-        // La del nombre se deja sin quitar, como si el proceso acabara mal.
+        // The named one is left without being removed, as if the process ended badly.
         7
     }
 }
@@ -168,7 +168,7 @@ pub fn run() {
         check("la de un archivo", text(other, 6), b"XXXXXX");
 
         let program = std::env::current_exe().unwrap();
-        let mut process = Command::new(program).arg("compartir").spawn().unwrap();
+        let mut process = Command::new(program).arg("share").spawn().unwrap();
         check("el otro proceso contesta", wait(view, 1), true);
         check("lo que escribe", text(second, 5), b"hijo!");
         check("y en el archivo", text(other.add(8), 4), b"hijo");
@@ -179,7 +179,7 @@ pub fn run() {
         check("sigue aquí", text(second, 6), b"vuelta");
         check("la copia no cambia", text(own, 5), b"nadie");
 
-        // Leer el archivo da lo mismo aunque aún no se haya guardado.
+        // Reading the file gives the same even if it has not been saved yet.
         put(other.add(17), b"fin");
         let now = std::fs::read(PATH).unwrap();
         check("leído a la vez", &now[8..20], b"hijopadrefin");

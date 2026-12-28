@@ -1,6 +1,6 @@
-//! El analizador de texto (`IDWriteTextAnalyzer2`), para los programas que colocan ellos
-//! mismos las letras: qué escritura es cada trozo, hacia dónde va, dónde se parte, qué
-//! letras le tocan y cuánto avanzan.
+//! The text analyzer (`IDWriteTextAnalyzer2`), for programs that lay out the glyphs themselves:
+//! which script each piece is, which way it goes, where it breaks, which glyphs it gets and how far
+//! they advance.
 
 use crate::features;
 use crate::fonts::Font;
@@ -62,7 +62,7 @@ unsafe extern "system" fn query_analyzer(this: u64, id: *const u8, target: *mut 
     unsafe { query(this, id, target, &ANALYZERS) }
 }
 
-// --- El texto lo da el programa, a trozos ---
+// --- The program gives the text, in pieces ---
 
 const TEXT_AT: usize = 3;
 const DIRECTION: usize = 5;
@@ -93,7 +93,7 @@ pub unsafe fn read(source: u64, start: u32, length: u32) -> Result<Vec<u16>, i32
     Ok(text)
 }
 
-/// El idioma del texto en ese sitio.
+/// The language of the text at that place.
 pub unsafe fn locale(source: u64, at: u32) -> alloc::string::String {
     type Ask = unsafe extern "system" fn(u64, u32, *mut u32, *mut *const u16) -> i32;
     let (mut count, mut name) = (0, ptr::null());
@@ -111,7 +111,7 @@ unsafe fn is_backwards(source: u64) -> bool {
     unsafe { method::<Ask>(source, DIRECTION)(source) == RIGHT_TO_LEFT }
 }
 
-/// Cada carácter, con dónde empieza y lo que ocupa.
+/// Each character, with where it starts and what it takes up.
 fn characters(text: &[u16]) -> impl Iterator<Item = (char, usize, usize)> {
     let mut at = 0;
     char::decode_utf16(text.iter().copied()).map(move |c| {
@@ -122,7 +122,7 @@ fn characters(text: &[u16]) -> impl Iterator<Item = (char, usize, usize)> {
     })
 }
 
-/// Junta lo seguido que sea igual.
+/// Joins consecutive ones that are equal.
 fn joined<T: PartialEq>(parts: impl Iterator<Item = (T, usize)>) -> Vec<(T, Range<usize>)> {
     let mut found: Vec<(T, Range<usize>)> = Vec::new();
     let mut at = 0;
@@ -144,7 +144,7 @@ fn joined<T: PartialEq>(parts: impl Iterator<Item = (T, usize)>) -> Vec<(T, Rang
 #[derive(Clone, Copy, PartialEq)]
 pub struct Analysis {
     script: u16,
-    /// Si sus letras no se ven.
+    /// Whether its glyphs are not seen.
     shapes: u32,
 }
 
@@ -208,7 +208,8 @@ unsafe extern "system" fn script_properties(
 
 // --- Sentidos ---
 
-/// Los niveles que piden los caracteres que cambian el sentido, sin contar el de cada letra.
+/// The levels requested by the characters that change the direction, not counting that of each
+/// letter.
 fn explicit(text: &[u16], base: u8) -> impl Iterator<Item = u8> {
     const MOST: u8 = 125;
     let mut levels = alloc::vec![base];
@@ -220,7 +221,7 @@ fn explicit(text: &[u16], base: u8) -> impl Iterator<Item = u8> {
             '\u{202C}' if levels.len() > 1 => _ = levels.pop(),
             _ => {}
         }
-        // El que cierra es todavía del nivel que cierra.
+        // The closing one still belongs to the level it closes.
         let own = levels.last().copied().unwrap_or(base).max(last);
         core::iter::repeat_n(own, length)
     })
@@ -281,7 +282,7 @@ unsafe extern "system" fn breakpoints(
             _ => MUST,
         })
         .collect();
-    // Detrás del último siempre se puede, pero solo obliga un salto de línea.
+    // After the last one it is always possible, but only a line break makes it mandatory.
     let ends = |unit: &u16| shape::kind(*unit as u32) == Kind::Break;
     if let (Some(last), Some(unit)) = (after.last_mut(), text.last()) {
         *last = if ends(unit) { MUST } else { CAN };
@@ -354,7 +355,7 @@ unsafe extern "system" fn number_runs(
 
 // --- Letras ---
 
-/// `DWRITE_SHAPING_TEXT_PROPERTIES`: se puede partir por ahí sin que cambien.
+/// `DWRITE_SHAPING_TEXT_PROPERTIES`: it can be split there without them changing.
 const ALONE: u16 = 1;
 /// `DWRITE_SHAPING_GLYPH_PROPERTIES`.
 const BY_LETTER: u16 = 2;
@@ -363,7 +364,7 @@ pub const STARTS: u16 = 1 << 4;
 const DIACRITIC: u16 = 1 << 5;
 const NO_WIDTH: u16 = 1 << 6;
 
-/// Si no ocupa sitio, así que tampoco se separa de nada.
+/// Whether it takes up no room, so it is not spaced from anything either.
 pub fn is_flat(properties: u16) -> bool {
     properties & (DIACRITIC | NO_WIDTH) != 0
 }
@@ -375,7 +376,7 @@ struct Features {
     count: u32,
 }
 
-/// Los ajustes que pide el programa para cada trozo.
+/// The features the program requests for each piece.
 unsafe fn asked(lists: *const *const Features, lengths: *const u32, count: u32) -> Vec<Feature> {
     let mut found = Vec::new();
     if lists.is_null() || lengths.is_null() {
@@ -442,7 +443,8 @@ impl Asked<'_> {
             &self.locale,
             &self.features,
         );
-        // El guion que solo se ve al partir se da siempre: quien coloca dirá si se pinta.
+        // The hyphen that is only seen when breaking is always given: whoever does the layout will
+        // say whether it is painted.
         for glyph in &mut shaped {
             if self.text.get(glyph.cluster as usize) == Some(&0xAD) {
                 glyph.id = self.font.glyph(0xAD);
@@ -514,7 +516,7 @@ unsafe extern "system" fn glyphs(
             *target.add(at) = glyph.id;
             *of_glyphs.add(at) = properties;
         }
-        // Cada carácter va con el último grupo que empiece en él o antes.
+        // Each character goes with the last cluster that starts at it or before.
         let mut last = 0;
         for (at, &unit) in asked.text.iter().enumerate() {
             let starts = |glyph: &Shape| glyph.cluster as usize == at;
@@ -527,8 +529,8 @@ unsafe extern "system" fn glyphs(
     S_OK
 }
 
-/// Lo que avanza cada letra. Se vuelven a buscar para saber lo que se acercan unas a otras;
-/// la que el programa haya cambiado por otra avanza lo suyo.
+/// How far each glyph advances. They are looked up again to know how much they move closer to each
+/// other; one that the program has replaced with another advances by its own amount.
 unsafe fn placed(
     asked: &Asked,
     given: &[u16],
@@ -548,7 +550,7 @@ unsafe fn placed(
             None if is_flat(unsafe { *of_glyphs.add(at) }) => (0, [0; 2]),
             None => (asked.advance(glyph), [0; 2]),
         };
-        // SAFETY: quien llama da sitio para todas.
+        // SAFETY: the caller gives room for all of them.
         unsafe {
             *advances.add(at) = whole(advance as f32 * scale, density);
             *offsets.add(at) = offset.map(|value| value as f32 * scale);
@@ -647,10 +649,10 @@ unsafe extern "system" fn gdi_placements(
     S_OK
 }
 
-// --- Lo demás ---
+// --- The rest ---
 
-/// A qué altura está cada renglón, hacia abajo desde el de siempre. Ninguna letra de aquí lo
-/// lleva apuntado, así que solo se calcula si el programa lo admite.
+/// What height each baseline is at, downwards from the usual one. No font here has it recorded, so
+/// it is only computed if the program accepts it.
 unsafe extern "system" fn baseline(
     _: u64,
     face: u64,
@@ -675,11 +677,11 @@ unsafe extern "system" fn baseline(
         let (ascent, descent) = (ascent as i32, descent as i32);
         let [capital, small] = [font.face.capital_height(), font.face.x_height()];
         *target = match which {
-            // El del medio y el de las fórmulas.
+            // The middle one and the math one.
             2 | 3 => -(ascent - descent) / 2,
-            // Del que cuelgan las letras.
+            // The one glyphs hang from.
             4 => -(capital.unwrap_or(0) as i32 + small.unwrap_or(0) as i32) / 2,
-            // El de abajo y el de arriba del todo.
+            // The very bottom one and the very top one.
             5 | 7 => descent,
             6 | 8 => -ascent,
             _ => 0,
@@ -688,7 +690,7 @@ unsafe extern "system" fn baseline(
     S_OK
 }
 
-/// Un cuarto de vuelta por cada `angle`, y otro si la letra está tumbada.
+/// A quarter turn for each `angle`, and another if the glyph is sideways.
 fn turn(angle: u32, is_sideways: i32) -> Option<[f32; 4]> {
     let quarters = (angle + (is_sideways != 0) as u32) % 4;
     (angle < 4).then_some(match quarters {
@@ -727,7 +729,7 @@ unsafe extern "system" fn turned_around(
     S_OK
 }
 
-/// Escribiendo de arriba abajo, las letras de Asia van de pie y las demás tumbadas.
+/// When writing from top to bottom, Asian letters go upright and the others sideways.
 unsafe extern "system" fn orientation(
     _: u64,
     source: u64,
@@ -760,7 +762,7 @@ unsafe extern "system" fn orientation(
         let parts = characters(&text[at..end]).map(|(c, _, length)| (follower.next(c), length));
         for (is_upright, range) in joined(parts) {
             let Turn { angle, order, .. } = Turn::of(is_upright, level, how == STACKED);
-            // De pie y apilada, ya no va hacia atrás.
+            // Upright and stacked, it no longer goes backwards.
             let own = if is_upright { order } else { level };
             let place = start + (at + range.start) as u32;
             let status = unsafe {
@@ -783,7 +785,7 @@ unsafe extern "system" fn orientation(
     S_OK
 }
 
-/// Si sus letras van unidas y no se pueden apilar.
+/// Whether its letters are joined and cannot be stacked.
 pub fn is_joined(script: Script) -> bool {
     use Script::{Arabic, Mandaic, Manichaean, Mongolian, Nko, Syriac};
     matches!(
@@ -792,7 +794,7 @@ pub fn is_joined(script: Script) -> bool {
     )
 }
 
-/// Cuánto texto se puede colocar poniendo una letra detrás de otra, sin analizar nada.
+/// How much text can be laid out by putting one glyph after another, without analyzing anything.
 unsafe extern "system" fn complexity(
     _: u64,
     text: *const u16,

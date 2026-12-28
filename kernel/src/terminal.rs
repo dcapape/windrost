@@ -1,5 +1,5 @@
-//! Entrada de la consola: la cola de sucesos del teclado y la edición de líneas,
-//! que en Windows hace `conhost`. Cada consola tiene la suya.
+//! Console input: the queue of keyboard events and line editing, which on Windows is done by
+//! `conhost`. Each console has its own.
 
 use crate::console::{Console, Line, Shared};
 use crate::keyboard::key;
@@ -18,7 +18,7 @@ const QUEUE_SIZE: usize = 256;
 const HISTORY_SIZE: usize = 50;
 const CONTROL_Z: u16 = 0x1A;
 
-/// Cola de tamaño fijo: así vale un cerrojo que no bloquea.
+/// Fixed-size queue: that way a lock that does not block is enough.
 struct Queue {
     records: [InputRecord; QUEUE_SIZE],
     start: usize,
@@ -26,25 +26,25 @@ struct Queue {
 }
 
 struct Text {
-    /// Leído de una línea y aún sin entregar.
+    /// Read from a line and not delivered yet.
     units: Vec<u16>,
     bytes: Vec<u8>,
     history: Vec<Vec<u16>>,
 }
 
-/// Lo que se teclea en una consola.
+/// What is typed in a console.
 pub struct Input {
     queue: SpinLock<Queue>,
-    /// Cuántos sucesos hay, para mirarlo desde el planificador.
+    /// How many events there are, to look at it from the scheduler.
     count: AtomicUsize,
-    /// Teclas pulsadas que ya ha recibido algún programa.
+    /// Pressed keys that some program has already received.
     keys_read: AtomicUsize,
     mode: AtomicU32,
-    /// Veces que se ha pulsado Ctrl+C: interrumpe las lecturas.
+    /// Times Ctrl+C has been pressed: it interrupts reads.
     interruptions: AtomicUsize,
-    /// La última interrupción no viene del teclado, así que no se escribe `^C`.
+    /// The last interruption does not come from the keyboard, so `^C` is not written.
     quiet: AtomicBool,
-    /// Hay un hilo leyendo texto. Los demás esperan su turno.
+    /// There is a thread reading text. The others wait their turn.
     reading: AtomicBool,
     text: Mutex<Text>,
 }
@@ -69,7 +69,7 @@ impl Queue {
 }
 
 impl Shared {
-    /// Recibe una tecla. Solo lo llama el hilo de entrada.
+    /// Receives a key. Only the input thread calls it.
     pub fn push(&self, record: InputRecord) {
         let is_control = record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0
             && record.state & RIGHT_ALT == 0
@@ -85,7 +85,7 @@ impl Shared {
             return;
         }
         if record.down != 0 && record.character != 0 {
-            // Al escribir se vuelve a ver el final.
+            // Typing brings the end back into view.
             self.look(i32::MIN);
             self.unselect();
         }
@@ -133,7 +133,7 @@ impl Input {
         }
     }
 
-    /// Interrumpe la lectura de texto en marcha. Devuelve si había alguna.
+    /// Interrupts the text read in progress. Returns whether there was one.
     pub fn cancel(&self) -> bool {
         let reading = self.reading.load(Relaxed);
         if reading {
@@ -153,7 +153,7 @@ impl Input {
         scheduler::wake(self.wait_key());
     }
 
-    /// Contesta a una pregunta que un programa le hace al terminal.
+    /// Answers a question that a program asks the terminal.
     pub fn answer(&self, text: &str) {
         for character in text.encode_utf16() {
             self.add(&[InputRecord {
@@ -184,12 +184,12 @@ impl Input {
         self.count.load(Relaxed)
     }
 
-    /// Cuántas teclas pulsadas han recibido los programas desde el arranque.
+    /// How many pressed keys the programs have received since boot.
     pub fn keys_read(&self) -> usize {
         self.keys_read.load(Relaxed)
     }
 
-    /// Apunta los sucesos que se entregan. Las respuestas del terminal no llevan tecla.
+    /// Records the events that are delivered. The terminal's answers carry no key.
     fn note_read(&self, records: &[InputRecord]) {
         let is_press = |record: &&InputRecord| record.down != 0 && record.key != 0;
         let presses = records.iter().filter(is_press).count();
@@ -204,7 +204,7 @@ impl Input {
         self.mode.store(mode, Relaxed);
     }
 
-    /// Deja la entrada como al arrancar, para el siguiente programa.
+    /// Leaves the input as at boot, for the next program.
     pub fn reset(&self) {
         self.set_mode(DEFAULT_INPUT);
         let mut text = self.text.lock();
@@ -220,7 +220,7 @@ impl Input {
         record
     }
 
-    /// Espera al siguiente suceso. Falla si se pulsa Ctrl+C o el hilo debe terminar.
+    /// Waits for the next event. Fails if Ctrl+C is pressed or the thread must end.
     fn next(&self, thread: &UserThread, interruptions: usize) -> Result<InputRecord, Status> {
         let interrupted = || self.interruptions.load(Relaxed) != interruptions;
         let waiting = thread.wait_io(self.wait_key());
@@ -243,7 +243,7 @@ impl Input {
         }
     }
 
-    /// Sucesos tal cual: espera a que haya alguno, salvo que se pida lo contrario.
+    /// Events as is: waits until there is one, unless asked otherwise.
     pub fn records(
         &self,
         thread: &UserThread,
@@ -277,7 +277,7 @@ impl Input {
     }
 }
 
-/// Turno para leer texto.
+/// Turn to read text.
 struct Turn<'a>(&'a AtomicBool);
 
 impl<'a> Turn<'a> {
@@ -301,7 +301,7 @@ impl Drop for Turn<'_> {
 }
 
 impl Console {
-    /// Lee texto UTF-16, como `ReadConsoleW`. `initial` es lo que ya hay escrito.
+    /// Reads UTF-16 text, like `ReadConsoleW`. `initial` is what is already written.
     pub fn read(
         &self,
         thread: &UserThread,
@@ -333,7 +333,7 @@ impl Console {
         Ok(text.units.drain(..count).collect())
     }
 
-    /// Lee texto UTF-8, como `ReadFile`. Vacío es el final de la entrada.
+    /// Reads UTF-8 text, like `ReadFile`. Empty is the end of the input.
     pub fn read_bytes(&self, thread: &UserThread, maximum: usize) -> Result<Vec<u8>, Status> {
         let _turn = Turn::take(thread, &self.input.reading)?;
         let text = &self.input.text;
@@ -355,7 +355,7 @@ impl Console {
         Ok(text.bytes.drain(..count).collect())
     }
 
-    /// Sin edición de líneas: los caracteres que haya, y al menos uno.
+    /// Without line editing: the characters there are, and at least one.
     fn characters(&self, thread: &UserThread) -> Result<Vec<u16>, Status> {
         let input = &self.input;
         let interruptions = input.interruptions.load(Relaxed);
@@ -381,7 +381,7 @@ impl Console {
     }
 }
 
-/// Lo que manda un terminal por las teclas que no escriben nada.
+/// What a terminal sends for the keys that write nothing.
 fn escape_sequence(record: &InputRecord) -> Option<&'static str> {
     Some(match record.key {
         key::UP => "\x1B[A",
@@ -412,14 +412,14 @@ fn escape_sequence(record: &InputRecord) -> Option<&'static str> {
     })
 }
 
-/// Edición de una línea en pantalla.
+/// Editing of a line on screen.
 struct Editor<'a> {
     console: &'a Console,
     line: Vec<u16>,
     cursor: usize,
     wakeup: u32,
     echo: Option<Line>,
-    /// Entrada del historial que se está viendo.
+    /// History entry being viewed.
     entry: usize,
 }
 
@@ -461,7 +461,7 @@ impl<'a> Editor<'a> {
         }
     }
 
-    /// Atiende una tecla. Devuelve si la línea está terminada.
+    /// Handles a key. Returns whether the line is finished.
     fn press(&mut self, record: &InputRecord) -> bool {
         let is_control =
             record.state & (LEFT_CONTROL | RIGHT_CONTROL) != 0 && record.state & RIGHT_ALT == 0;

@@ -1,6 +1,6 @@
-//! Avisos de cambios (`SHChangeNotifyRegister`): una ventana se entera de lo que cambia en unas
-//! carpetas. Lo del disco lo cuenta el núcleo, lo haga quien lo haga; lo que se anuncia con
-//! `SHChangeNotify` solo llega a las ventanas del mismo programa.
+//! Change notifications (`SHChangeNotifyRegister`): a window learns of what changes in some
+//! folders. Changes on disk are reported by the kernel, whoever makes them; what is announced with
+//! `SHChangeNotify` only reaches the windows of the same program.
 
 use crate::bin;
 use crate::items::{self, Place};
@@ -63,7 +63,7 @@ lazy! { c"user32.dll":
     fn SendMessageW(window: u64, message: u32, wide: u64, long: u64) -> i64;
 }
 
-// Qué ha pasado (`SHCNE_*`).
+// What has happened (`SHCNE_*`).
 const RENAMED: u32 = 1;
 const CREATED: u32 = 2;
 const DELETED: u32 = 4;
@@ -71,7 +71,7 @@ const FOLDER_CREATED: u32 = 8;
 const FOLDER_DELETED: u32 = 0x10;
 const CHANGED: u32 = 0x2000;
 const FOLDER_RENAMED: u32 = 0x2_0000;
-/// Los que interesan se mire la carpeta que se mire.
+/// Those of interest whichever folder is watched.
 const FOR_ALL: u32 = 0x0C05_81E0;
 
 /// `SHChangeNotifyEntry`, which has no gap at the end: a list of them goes by 12 bytes.
@@ -81,7 +81,7 @@ pub struct Watched {
     with_folders: i32,
 }
 
-/// Una carpeta de las que se miran.
+/// One of the watched folders.
 struct Folder {
     path: Vec<u16>,
     with_folders: bool,
@@ -92,7 +92,7 @@ impl Folder {
         let with_folders = watched.with_folders != 0;
         let path = match unsafe { items::resolve(watched.list) }? {
             Place::Path(path) => path,
-            // Desde el escritorio y desde el equipo se llega a todo.
+            // From the desktop and from the computer everything is reachable.
             Place::Desktop | Place::Computer if with_folders => wide(r"C:\"),
             Place::Desktop => items::desktop(),
             Place::Computer => return None,
@@ -102,7 +102,7 @@ impl Folder {
         Some(Self { path, with_folders })
     }
 
-    /// ¿Es ella o está dentro?
+    /// Is it the folder itself or inside it?
     fn covers(&self, path: &[u16]) -> bool {
         let base = self.path.strip_suffix(&[BACKSLASH]).unwrap_or(&self.path);
         let Some((start, rest)) = path.split_at_checked(base.len()) else {
@@ -122,25 +122,25 @@ struct Registration {
     window: u64,
     message: u32,
     events: u32,
-    /// Quiere lo que se anuncia con `SHChangeNotify`.
+    /// It wants what is announced with `SHChangeNotify`.
     announced: bool,
-    /// Con la forma nueva recibe un identificador que abre con `SHChangeNotification_Lock`.
+    /// With the new form it receives a handle that it opens with `SHChangeNotification_Lock`.
     by_handle: bool,
     folders: Vec<Folder>,
-    /// Se activa para que acaben sus hilos.
+    /// It is set so that its threads end.
     stop: u64,
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        // SAFETY: ya no lo usa ningún hilo.
+        // SAFETY: no thread uses it any more.
         unsafe { CloseHandle(self.stop) };
     }
 }
 
 static REGISTRATIONS: Lock<Vec<Arc<Registration>>> = Lock::new(Vec::new());
 
-/// Un cambio, con las listas de lo que ha cambiado: dos si es un nombre nuevo.
+/// A change, with the lists of what has changed: two if it is a new name.
 pub struct Change {
     lists: [*const u8; 2],
     event: i32,
@@ -148,7 +148,7 @@ pub struct Change {
 }
 
 impl Change {
-    /// `items` van sin los dos ceros del final.
+    /// `items` go without the two zeros at the end.
     fn new(event: u32, items: [Option<Vec<u8>>; 2]) -> Self {
         let contents = items.map(|item| item.map(|list| [&list[..], &[0, 0]].concat()));
         let start = |list: &Option<Vec<u8>>| list.as_ref().map_or(ptr::null(), |l| l.as_ptr());
@@ -166,7 +166,7 @@ impl Registration {
             return;
         }
         let change = Box::new(Change::new(event, items));
-        // SAFETY: si la ventana ya no existe, solo falla.
+        // SAFETY: if the window no longer exists, it just fails.
         unsafe {
             if !self.by_handle {
                 let lists = change.lists.as_ptr() as u64;
@@ -189,10 +189,11 @@ struct Overlapped {
     event: u64,
 }
 
-/// En palabras de 32 bits, porque cada aviso empieza en una.
+/// In 32-bit words, because each notification starts at one.
 const ROOM: usize = 4096;
 
-/// Lo que se está mirando de una carpeta: los archivos o las carpetas, que el aviso no distingue.
+/// What is being watched in a folder: the files or the folders, which the notification does not
+/// tell apart.
 struct Look {
     folder: u64,
     is_folders: bool,
@@ -209,7 +210,7 @@ impl Look {
         const OPEN: u32 = 3;
         const FOLDER_OVERLAPPED: u32 = 0x4200_0000;
         let name = terminated(&folder.path);
-        // SAFETY: el nombre acaba en nulo.
+        // SAFETY: the name ends in a null.
         let (handle, event) = unsafe {
             let flags = FOLDER_OVERLAPPED;
             let handle = CreateFileW(name.as_ptr(), LIST, SHARE_ALL, 0, OPEN, flags, 0);
@@ -228,7 +229,7 @@ impl Look {
         }
     }
 
-    /// Pide el siguiente aviso. No se puede mover hasta que llegue.
+    /// Requests the next notification. It cannot be moved until it arrives.
     unsafe fn ask(&mut self) -> bool {
         const FILES: u32 =
             notify::FILE_NAME | notify::SIZE | notify::LAST_WRITE | notify::ATTRIBUTES;
@@ -237,7 +238,7 @@ impl Look {
             false => FILES,
         };
         let size = size_of_val(&self.buffer) as u32;
-        // SAFETY: quien llama no lo suelta hasta que acabe.
+        // SAFETY: the caller does not release it until it finishes.
         let asked = unsafe {
             ReadDirectoryChangesW(
                 self.folder,
@@ -254,18 +255,18 @@ impl Look {
         self.is_waiting
     }
 
-    /// Lo que ha llegado: qué ha pasado y a quién, con su nombre desde la carpeta.
+    /// What has arrived: what happened and to whom, with its name from the folder.
     unsafe fn news(&mut self) -> Vec<(u32, Vec<u16>)> {
         const HEADER: usize = 12;
         let mut count = 0;
         self.is_waiting = false;
-        // SAFETY: la operación es suya, y ya ha acabado.
+        // SAFETY: the operation is its own, and has already finished.
         let ok = unsafe { GetOverlappedResult(self.folder, &self.operation, &mut count, 1) };
         let mut news = Vec::new();
         if ok == 0 || count == 0 {
             return news;
         }
-        // SAFETY: es la misma memoria, vista byte a byte.
+        // SAFETY: it is the same memory, seen byte by byte.
         let bytes =
             unsafe { slice::from_raw_parts(self.buffer.as_ptr().cast::<u8>(), count as usize) };
         let mut at = 0;
@@ -290,7 +291,7 @@ impl Look {
 
 impl Drop for Look {
     fn drop(&mut self) {
-        // SAFETY: antes de soltar la memoria se espera a que el núcleo termine con ella.
+        // SAFETY: before freeing the memory it waits for the kernel to finish with it.
         unsafe {
             if self.is_waiting {
                 CancelIoEx(self.folder, &self.operation);
@@ -304,20 +305,20 @@ impl Drop for Look {
 
 struct Watcher {
     registration: Arc<Registration>,
-    /// Cuál de sus carpetas.
+    /// Which of its folders.
     folder: usize,
     looks: [Look; 2],
 }
 
-/// La lista de una ruta, que puede que ya no exista.
+/// The list of a path, which may no longer exist.
 fn list_of(path: &[u16]) -> Option<Vec<u8>> {
     let known = items::from_path(path).ok();
     known.or_else(|| items::simple(path))
 }
 
-/// El hilo que mira una carpeta.
+/// The thread that watches a folder.
 unsafe extern "system" fn watch(watcher: u64) -> u32 {
-    // SAFETY: es el que ha preparado `SHChangeNotifyRegister`, y se queda en su sitio.
+    // SAFETY: it is the one `SHChangeNotifyRegister` prepared, and it stays in its place.
     let mut watcher = unsafe { Box::from_raw(watcher as *mut Watcher) };
     let Watcher {
         registration,
@@ -334,21 +335,21 @@ unsafe extern "system" fn watch(watcher: u64) -> u32 {
     ];
     let mut before = [None, None];
     loop {
-        // SAFETY: los objetos viven mientras viva el hilo.
+        // SAFETY: the objects live as long as the thread does.
         let which = unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, u32::MAX) };
         let at = match which {
             1 | 2 => which as usize - 1,
             _ => return 0,
         };
         let look = &mut looks[at];
-        // SAFETY: su suceso dice que ha acabado.
+        // SAFETY: its event says it has finished.
         let news = unsafe { look.news() };
         let kinds = match look.is_folders {
             true => [FOLDER_CREATED, FOLDER_DELETED, FOLDER_RENAMED],
             false => [CREATED, DELETED, RENAMED],
         };
-        // Primero se pide lo siguiente, para no perderse nada.
-        // SAFETY: no se mueve hasta que el hilo acaba.
+        // The next one is requested first, so as not to miss anything. SAFETY: it does not move
+        // until the thread ends.
         let goes_on = unsafe { look.ask() };
         for (action, name) in news {
             let item = list_of(&whole(&name));
@@ -388,12 +389,12 @@ unsafe extern "system" fn SHChangeNotifyRegister(
     if window == 0 || count <= 0 || entries.is_null() {
         return 0;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let folders: Vec<Folder> = unsafe {
         let entries = slice::from_raw_parts(entries, count as usize);
         entries.iter().filter_map(|one| Folder::new(one)).collect()
     };
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     let stop = unsafe { CreateEventW(0, 1, 0, ptr::null()) };
     if folders.is_empty() || stop == 0 {
         return 0;
@@ -415,14 +416,14 @@ unsafe extern "system" fn SHChangeNotifyRegister(
     };
     for at in 0..watched {
         let folder = &registration.folders[at];
-        // SAFETY: desde que se pide el primer aviso, no se mueve de su sitio.
+        // SAFETY: once the first notification is requested, it does not move from its place.
         unsafe {
             let mut watcher = Box::new(Watcher {
                 registration: registration.clone(),
                 folder: at,
                 looks: [Look::new(folder, false), Look::new(folder, true)],
             });
-            // Desde aquí ya se cuenta todo, aunque el hilo tarde en empezar.
+            // From here on everything is reported, even if the thread takes a while to start.
             if !watcher.looks.iter_mut().all(|look| look.ask()) {
                 continue;
             }
@@ -445,12 +446,12 @@ extern "system" fn SHChangeNotifyDeregister(id: u32) -> i32 {
     };
     let registration = registrations.swap_remove(at);
     drop(registrations);
-    // SAFETY: es suyo, y sigue abierto.
+    // SAFETY: it is its own, and is still open.
     unsafe { SetEvent(registration.stop) };
     1
 }
 
-/// Avisa a una ventana de aquí de lo que cambie en una carpeta. Devuelve su número, o cero.
+/// Notifies a window from here of what changes in a folder. Returns its number, or zero.
 pub fn tell_window(window: u64, list: &[u8], message: u32) -> u32 {
     const DISK_AND_ANNOUNCED: u32 = 3;
     const EVENTS: u32 =
@@ -459,7 +460,7 @@ pub fn tell_window(window: u64, list: &[u8], message: u32) -> u32 {
         list: list.as_ptr(),
         with_folders: 0,
     };
-    // SAFETY: la lista acaba en ceros.
+    // SAFETY: the list ends in zeros.
     unsafe { SHChangeNotifyRegister(window, DISK_AND_ANNOUNCED, EVENTS, message, 1, &watched) }
 }
 
@@ -469,7 +470,8 @@ pub fn forget(id: u32) {
     }
 }
 
-/// Da las listas de un cambio y lo que ha pasado. Valen hasta `SHChangeNotification_Unlock`.
+/// Gives the lists of a change and what has happened. They are valid until
+/// `SHChangeNotification_Unlock`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHChangeNotification_Lock(
     change: *mut Change,
@@ -477,7 +479,7 @@ pub unsafe extern "system" fn SHChangeNotification_Lock(
     lists: *mut *const [*const u8; 2],
     event: *mut i32,
 ) -> *mut Change {
-    // SAFETY: es lo que recibió la ventana en su mensaje.
+    // SAFETY: it is what the window received in its message.
     unsafe {
         if change.is_null() || process != GetCurrentProcessId() {
             return ptr::null_mut();
@@ -497,12 +499,12 @@ pub unsafe extern "system" fn SHChangeNotification_Unlock(change: *mut Change) -
     if change.is_null() {
         return 0;
     }
-    // SAFETY: lo dio `SHChangeNotification_Lock`, y el programa ya no lo usa.
+    // SAFETY: `SHChangeNotification_Lock` gave it, and the program no longer uses it.
     drop(unsafe { Box::from_raw(change) });
     1
 }
 
-/// Un programa anuncia algo que ha cambiado.
+/// A program announces something that has changed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SHChangeNotify(event: u32, flags: u32, first: u64, second: u64) {
     const LIST: u32 = 0;
@@ -514,7 +516,7 @@ pub unsafe extern "system" fn SHChangeNotify(event: u32, flags: u32, first: u64,
     if registrations.is_empty() {
         return;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let item = |value: u64| unsafe {
         match flags & KIND {
             _ if value == 0 => None,
@@ -525,7 +527,7 @@ pub unsafe extern "system" fn SHChangeNotify(event: u32, flags: u32, first: u64,
         }
     };
     let changed = match flags & KIND {
-        // Los dos números van juntos en un elemento.
+        // The two numbers go together in one item.
         NUMBERS => {
             let numbers = [first as u32, second as u32];
             let bytes = numbers.iter().flat_map(|number| number.to_le_bytes());
@@ -538,7 +540,7 @@ pub unsafe extern "system" fn SHChangeNotify(event: u32, flags: u32, first: u64,
         .flatten()
         .filter_map(|list| {
             let list = [&list[..], &[0, 0]].concat();
-            // SAFETY: acaba en los dos ceros.
+            // SAFETY: it ends in the two zeros.
             match unsafe { items::resolve(list.as_ptr()) }? {
                 Place::Path(path) => Some(path),
                 Place::Desktop => Some(items::desktop()),

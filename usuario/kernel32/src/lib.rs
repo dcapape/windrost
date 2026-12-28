@@ -1,13 +1,13 @@
-//! `kernel32.dll` de mi-os: la parte de la API de Win32 que usan los programas de
-//! consola sencillos. Todo se apoya en `ntdll.dll`.
+//! `kernel32.dll` of mi-os: the part of the Win32 API used by simple console programs. Everything
+//! relies on `ntdll.dll`.
 //!
-//! Las funciones terminadas en `A` interpretan el texto como UTF-8, que es también
-//! la página de códigos que declara `GetACP`.
+//! Functions ending in `A` interpret the text as UTF-8, which is also the code page declared by
+//! `GetACP`.
 
 #![no_std]
 #![allow(non_snake_case)]
-// Las funciones exportadas siguen la documentación de Microsoft: quien llama
-// responde de los punteros, como en cualquier función de Windows.
+// The exported functions follow Microsoft's documentation: the caller is responsible for the
+// pointers, as in any Windows function.
 #![allow(clippy::missing_safety_doc)]
 
 extern crate alloc;
@@ -87,7 +87,7 @@ mod zone;
 
 use comun::nt::Status;
 
-/// `BOOL` de Win32.
+/// Win32 `BOOL`.
 type Bool = i32;
 const TRUE: Bool = 1;
 const FALSE: Bool = 0;
@@ -141,27 +141,27 @@ pub extern "system" fn inicio_kernel32(_module: u64, reason: u32, _reserved: u64
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetLastError() -> u32 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::RtlGetLastWin32Error() }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetLastError(error: u32) {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { native::RtlSetLastWin32Error(error) }
 }
 
-/// Anota un error de Win32 y devuelve `FALSE`.
+/// Records a Win32 error and returns `FALSE`.
 fn fail(error: u32) -> Bool {
     SetLastError(error);
     FALSE
 }
 
-/// Convierte el resultado de una llamada en `BOOL`, anotando el error.
+/// Converts the result of a call into a `BOOL`, recording the error.
 fn finish(result: Result<(), Status>) -> Bool {
     match result {
         Ok(()) => TRUE,
-        // SAFETY: no tiene requisitos.
+        // SAFETY: it has no requirements.
         Err(status) => fail(unsafe { native::RtlNtStatusToDosError(status) }),
     }
 }

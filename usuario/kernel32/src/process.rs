@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitProcess(code: u32) -> ! {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { RtlExitUserProcess(code) }
 }
 
@@ -29,13 +29,13 @@ pub extern "system" fn TerminateProcess(process: u64, code: u32) -> Bool {
     if process == 0 {
         return fail(error::INVALID_HANDLE);
     }
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     check(unsafe { NtTerminateProcess(process, code) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetCurrentProcessId() -> u32 {
-    // SAFETY: el bloque de entorno siempre es válido.
+    // SAFETY: the environment block is always valid.
     unsafe { (*teb()).process_id as u32 }
 }
 
@@ -43,7 +43,7 @@ fn information(process: u64) -> Result<ProcessBasicInformation, Status> {
     let mut information = ProcessBasicInformation::default();
     let size = size_of::<ProcessBasicInformation>() as u32;
     let buffer = (&raw mut information).cast();
-    // SAFETY: los punteros son válidos durante la llamada.
+    // SAFETY: the pointers are valid during the call.
     unsafe { NtQueryInformationProcess(process, 0, buffer, size, ptr::null_mut()) }.ok()?;
     Ok(information)
 }
@@ -64,7 +64,7 @@ pub extern "system" fn GetProcessId(process: u64) -> u32 {
 
 static ERROR_MODE: AtomicU32 = AtomicU32::new(0);
 
-/// Un error siempre termina el proceso sin preguntar, así que solo se recuerda.
+/// An error always ends the process without asking, so it is only remembered.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetErrorMode(mode: u32) -> u32 {
     ERROR_MODE.swap(mode, Ordering::Relaxed)
@@ -80,8 +80,7 @@ pub extern "system" fn GetThreadErrorMode() -> u32 {
     GetErrorMode()
 }
 
-/// Las clases de prioridad de Win32, que sirven también para `CreateProcessW`, y las del
-/// núcleo.
+/// The Win32 priority classes, which are also used for `CreateProcessW`, and those of the kernel.
 pub const PRIORITY_CLASSES: [(u32, u8); 6] = [
     (0x20, nt::priority::NORMAL),
     (0x40, nt::priority::IDLE),
@@ -104,8 +103,8 @@ pub extern "system" fn GetPriorityClass(process: u64) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetPriorityClass(process: u64, class: u32) -> Bool {
-    /// `PROCESS_MODE_BACKGROUND_BEGIN` y `END`: cambian también el orden en el disco, que
-    /// aquí es el de llegada.
+    /// `PROCESS_MODE_BACKGROUND_BEGIN` and `END`: they also change the order on the disk, which
+    /// here is that of arrival.
     const BACKGROUND: [u32; 2] = [0x10_0000, 0x20_0000];
     if BACKGROUND.contains(&class) {
         return TRUE;
@@ -114,17 +113,17 @@ pub extern "system" fn SetPriorityClass(process: u64, class: u32) -> Bool {
         return fail(error::INVALID_PARAMETER);
     };
     let (class, asked) = (nt::process::PRIORITY_CLASS, [0, native]);
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     check(unsafe { NtSetInformationProcess(process, class, asked.as_ptr(), 2) })
 }
 
-/// Se acepta, pero no hay modo de ahorro ni otras cosas que cambiar.
+/// It is accepted, but there is no power-saving mode or anything else to change.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessInformation(_process: u64, _: u32, _: u64, _size: u32) -> Bool {
     TRUE
 }
 
-/// Ninguno se lleva el sistema por delante al terminar.
+/// None takes the system down with it on ending.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsProcessCritical(_process: u64, critical: *mut Bool) -> Bool {
     unsafe { *critical = FALSE };
@@ -139,7 +138,7 @@ pub unsafe extern "system" fn GetProcessAffinityMask(
 ) -> Bool {
     let found = ask_process::<ProcessBasicInformation>(process, nt::process::BASIC);
     finish(found.map(|found| {
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         unsafe { (*process_mask, *system_mask) = (found.affinity, processor_mask()) }
     }))
 }
@@ -147,13 +146,13 @@ pub unsafe extern "system" fn GetProcessAffinityMask(
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessAffinityMask(process: u64, mask: u64) -> Bool {
     let (class, size) = (nt::process::AFFINITY, size_of::<u64>() as u32);
-    // SAFETY: el puntero es válido durante la llamada.
+    // SAFETY: the pointer is valid during the call.
     check(unsafe { NtSetInformationProcess(process, class, (&raw const mask).cast(), size) })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetCommandLineW() -> *const u16 {
-    // SAFETY: el núcleo la termina en nulo.
+    // SAFETY: the kernel ends it in a null.
     unsafe { (*parameters()).command_line.buffer }
 }
 
@@ -161,17 +160,17 @@ pub extern "system" fn GetCommandLineW() -> *const u16 {
 pub extern "system" fn GetCommandLineA() -> *const u8 {
     static CONVERTED: AtomicPtr<u8> = AtomicPtr::new(ptr::null_mut());
     if CONVERTED.load(Ordering::Acquire).is_null() {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         let text = units(unsafe { &(*parameters()).command_line });
         let mut text = String::from_utf16_lossy(text).into_bytes();
         text.push(0);
-        // Si dos hilos coinciden, vale la de cualquiera.
+        // If two threads coincide, either one's is valid.
         CONVERTED.store(text.leak().as_mut_ptr(), Ordering::Release);
     }
     CONVERTED.load(Ordering::Acquire)
 }
 
-/// `STARTUPINFO`; las versiones `A` y `W` solo cambian el tipo de los punteros.
+/// `STARTUPINFO`; the `A` and `W` versions only change the type of the pointers.
 #[repr(C)]
 pub struct StartupInfo {
     size: u32,
@@ -224,7 +223,7 @@ const DOT: u16 = b'.' as u16;
 fn is_file(path: &[u16]) -> bool {
     const DIRECTORY: u32 = 0x10;
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
-    // SAFETY: la ruta acaba en nulo.
+    // SAFETY: the path ends in a null.
     let attributes = unsafe { crate::file::GetFileAttributesW(path.as_ptr()) };
     attributes != u32::MAX && attributes & DIRECTORY == 0
 }
@@ -232,7 +231,7 @@ fn is_file(path: &[u16]) -> bool {
 fn full(path: &[u16]) -> Vec<u16> {
     let path: Vec<u16> = path.iter().copied().chain([0]).collect();
     let mut buffer = alloc::vec![0; path.len() + 600];
-    // SAFETY: el tamaño es el de la zona.
+    // SAFETY: the size is that of the area.
     let length = unsafe {
         crate::file::GetFullPathNameW(
             path.as_ptr(),
@@ -250,8 +249,8 @@ fn has_folder(name: &[u16]) -> bool {
         .any(|&c| c == SEPARATOR || c == b'/' as u16 || c == b':' as u16)
 }
 
-/// Busca un archivo donde lo haría Windows: junto al programa, en la carpeta actual,
-/// en las del sistema y en las de `PATH`.
+/// Looks for a file where Windows would: next to the program, in the current folder, in the system
+/// ones and in those of `PATH`.
 fn search(folders: Option<&[u16]>, name: &[u16], extension: &[u16]) -> Option<Vec<u16>> {
     let file_name = name
         .rsplit(|&c| c == SEPARATOR || c == b'/' as u16)
@@ -269,7 +268,7 @@ fn search(folders: Option<&[u16]>, name: &[u16], extension: &[u16]) -> Option<Ve
             candidates.extend(folders.split(|&c| c == b';' as u16).map(<[u16]>::to_vec))
         }
         None => {
-            // SAFETY: el núcleo rellena los parámetros.
+            // SAFETY: the kernel fills in the parameters.
             let program = units(unsafe { &(*parameters()).image_path });
             let end = program.iter().rposition(|&c| c == SEPARATOR).unwrap_or(0);
             candidates.push(program[..end].to_vec());
@@ -318,7 +317,7 @@ pub unsafe extern "system" fn SearchPathW(
     length
 }
 
-/// Encuentra el programa de una línea de órdenes.
+/// Finds the program of a command line.
 fn program_of(line: &[u16]) -> Option<Vec<u16>> {
     const QUOTE: u16 = b'"' as u16;
     let extension: Vec<u16> = ".exe".encode_utf16().collect();
@@ -327,7 +326,7 @@ fn program_of(line: &[u16]) -> Option<Vec<u16>> {
         let end = rest.iter().position(|&c| c == QUOTE).unwrap_or(rest.len());
         return search(None, &rest[..end], &extension);
     }
-    // Sin comillas, el nombre puede llevar espacios: se prueba cada corte.
+    // Without quotes, the name may contain spaces: each split is tried.
     let is_space = |c: u16| c == 32 || c == 9;
     let mut cuts = (1..=line.len()).filter(|&i| i == line.len() || is_space(line[i]));
     cuts.find_map(|end| search(None, &line[..end], &extension))
@@ -358,7 +357,7 @@ pub unsafe extern "system" fn CreateProcessW(
     const UNICODE_ENVIRONMENT: u32 = 0x400;
     const USE_STANDARD: u32 = 0x100;
     const NEW_GROUP: u32 = 0x200;
-    /// `DETACHED_PROCESS` y `CREATE_NO_WINDOW`: el proceso se queda sin consola.
+    /// `DETACHED_PROCESS` and `CREATE_NO_WINDOW`: the process is left without a console.
     const NO_CONSOLE: u32 = 0x8 | 0x0800_0000;
     const NEW_CONSOLE: u32 = 0x10;
     const EXTENDED_STARTUP: u32 = 0x8_0000;
@@ -367,7 +366,7 @@ pub unsafe extern "system" fn CreateProcessW(
     let path = if program.is_null() {
         program_of(line)
     } else {
-        // Aquí no se busca en ningún sitio ni se añade la extensión.
+        // Here nothing is searched for anywhere and the extension is not added.
         let program = unsafe { wide(program) };
         is_file(program).then(|| full(program))
     };
@@ -416,14 +415,14 @@ pub unsafe extern "system" fn CreateProcessW(
     }
 
     let own = unsafe { &*parameters() };
-    // `STARTUPINFOEX` lleva la lista detrás.
+    // `STARTUPINFOEX` has the list after it.
     let wanted = match flags & EXTENDED_STARTUP {
         0 => Default::default(),
         _ => unsafe { crate::pseudo::wanted(*startup.add(1).cast()) },
     };
     let standard = match unsafe { startup.as_ref() } {
         Some(startup) if startup.flags & USE_STANDARD != 0 => startup.standard,
-        // Los tres son los de la consola virtual.
+        // All three are those of the virtual console.
         _ if wanted.console != 0 => [0; 3],
         _ => [own.standard_input, own.standard_output, own.standard_error],
     };
@@ -490,7 +489,7 @@ pub unsafe extern "system" fn CreateProcessW(
     TRUE
 }
 
-/// Abre la ventana de una consola nueva. Si no se puede, el programa sigue sin que se le vea.
+/// Opens the window of a new console. If it cannot, the program continues without being seen.
 pub fn show_console(console: u32) {
     let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
     let line = units(&alloc::format!("consola.exe {console}"));
@@ -519,7 +518,7 @@ pub fn show_console(console: u32) {
         jobs: ptr::null(),
         job_count: 0,
     };
-    // SAFETY: los textos duran lo que la llamada, y los identificadores son de este proceso.
+    // SAFETY: the texts last as long as the call, and the handles belong to this process.
     unsafe {
         if NtCreateProcessFromRequest(&mut request) == Status::SUCCESS {
             crate::file::CloseHandle(request.process);
@@ -592,10 +591,10 @@ const HANDLE_FLAG_INHERIT: u32 = 1;
 #[unsafe(no_mangle)]
 pub extern "system" fn SetHandleInformation(handle: u64, mask: u32, flags: u32) -> Bool {
     let inherit = match mask & HANDLE_FLAG_INHERIT {
-        0 => 2, // sin cambios
+        0 => 2, // unchanged
         _ => flags & HANDLE_FLAG_INHERIT,
     };
-    // SAFETY: si el identificador no es válido, el núcleo lo rechaza.
+    // SAFETY: if the handle is not valid, the kernel rejects it.
     check(unsafe { NtSetHandleInherit(handle, inherit, ptr::null_mut()) })
 }
 
@@ -613,13 +612,13 @@ pub unsafe extern "system" fn SetThreadErrorMode(mode: u32, old: *mut u32) -> Bo
     TRUE
 }
 
-/// La máquina no se duerme. Devuelve el estado anterior, que es el normal.
+/// The machine does not sleep. Returns the previous state, which is the normal one.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadExecutionState(_state: u32) -> u32 {
     0x8000_0000
 }
 
-/// Sin preguntar al núcleo: solo reconoce el mismo identificador.
+/// Without asking the kernel: it only recognizes the same handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn CompareObjectHandles(a: u64, b: u64) -> Bool {
     const NOT_SAME_OBJECT: u32 = 1656;

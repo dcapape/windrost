@@ -1,4 +1,4 @@
-//! Medidas del sistema, monitores y otras preguntas.
+//! System metrics, monitors and other queries.
 
 use crate::graphics;
 use crate::native::*;
@@ -19,12 +19,12 @@ pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
         1 | 79 => screen.bottom,                       // CYSCREEN, CYVIRTUALSCREEN
         16 => work_area().width(),                     // CXFULLSCREEN
         17 => work_area().height() - frame::CAPTION,   // CYFULLSCREEN
-        2 | 3 | 20 | 21 => 17,                         // barras de desplazamiento
+        2 | 3 | 20 | 21 => 17,                         // scroll bars
         4 | 51 => frame::CAPTION,                      // CYCAPTION, CYSMCAPTION
         5 | 6 => 1,                                    // CXBORDER, CYBORDER
         7 | 8 => 3,                                    // CXFIXEDFRAME, CYFIXEDFRAME
         9 | 10 => 17,                                  // CYVTHUMB, CXHTHUMB
-        11..=14 => 32,                                 // iconos y punteros
+        11..=14 => 32,                                 // icons and pointers
         15 | 55 => frame::MENU - (index == 55) as i32, // CYMENU, CYMENUSIZE
         19 | 75 => 1,                                  // MOUSEPRESENT, MOUSEWHEELPRESENT
         28 | 34 => 136,                                // CXMIN, CXMINTRACK
@@ -56,7 +56,7 @@ pub extern "system" fn GetSystemMetricsForDpi(index: i32, _: u32) -> i32 {
     GetSystemMetrics(index)
 }
 
-/// `LOGFONTW` de los textos del sistema.
+/// `LOGFONTW` of the system texts.
 fn system_font() -> [u16; 46] {
     let mut font = [0u16; 46];
     font[0] = -12i16 as u16;
@@ -70,7 +70,7 @@ fn system_font() -> [u16; 46] {
     font
 }
 
-/// Cambia lo que dejan libre las barras. Sin rectángulo, es toda la pantalla.
+/// Changes what the bars leave free. Without a rectangle, it is the whole screen.
 unsafe fn set_work_area(area: *const Rect, flags: u32) -> Bool {
     const TELL_ALL: u32 = 2;
     const SET_WORK_AREA: u64 = 0x2F;
@@ -115,7 +115,7 @@ pub unsafe extern "system" fn SystemParametersInfoW(
             TRUE
         }
         0x29 => {
-            // SPI_GETNONCLIENTMETRICS: nueve medidas y cinco fuentes entre ellas.
+            // SPI_GETNONCLIENTMETRICS: nine metrics and five fonts among them.
             const FONT: usize = 92;
             const LEAST: u32 = 500;
             if parameter < LEAST {
@@ -157,7 +157,7 @@ pub unsafe extern "system" fn SystemParametersInfoW(
         0x26 => write(1),  // SPI_GETDRAGFULLWINDOWS
         0x4A => write(1),  // SPI_GETFONTSMOOTHING
         0x42 => FALSE,     // SPI_GETHIGHCONTRAST
-        // Con grises: las letras de mi-os no usan los tres colores de cada punto.
+        // With grays: mi-os fonts do not use the three colors of each pixel.
         0x200A => write(1),          // SPI_GETFONTSMOOTHINGTYPE
         0x200C => write(1400),       // SPI_GETFONTSMOOTHINGCONTRAST
         0x1002..=0x2000 => write(0), // efectos: ninguno
@@ -165,7 +165,7 @@ pub unsafe extern "system" fn SystemParametersInfoW(
     }
 }
 
-/// `LOGFONTA` a partir de `LOGFONTW`: 28 bytes de números y 32 del nombre.
+/// `LOGFONTA` from `LOGFONTW`: 28 bytes of numbers and 32 of the name.
 unsafe fn narrow_font(source: *const u8, target: *mut u8) {
     const NAME: usize = 28;
     unsafe {
@@ -177,7 +177,7 @@ unsafe fn narrow_font(source: *const u8, target: *mut u8) {
     }
 }
 
-/// Solo cambia lo que lleva textos: las letras.
+/// Only what carries texts changes: the fonts.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SystemParametersInfoA(
     action: u32,
@@ -203,7 +203,7 @@ pub unsafe extern "system" fn SystemParametersInfoA(
             let mut metrics = [0u8; SIZE];
             let source = metrics.as_mut_ptr();
             let done = SystemParametersInfoW(action, SIZE as u32, source, flags);
-            // Medidas que hay antes de cada letra, la primera de ellas el tamaño.
+            // Metrics that come before each font, the first of them the size.
             let (mut from, mut to) = (4, 4);
             for numbers in [5, 2, 2, 0, 0] {
                 let bytes = numbers * 4;
@@ -221,11 +221,11 @@ pub unsafe extern "system" fn SystemParametersInfoA(
     }
 }
 
-/// Aquí nadie se apunta a estos avisos, que son para los lectores de pantalla.
+/// Nobody subscribes to these notifications here, which are for screen readers.
 #[unsafe(no_mangle)]
 pub extern "system" fn NotifyWinEvent(_event: u32, _window: u64, _object: i32, _child: i32) {}
 
-/// Tampoco se pueden pedir: devuelve que no hay aviso.
+/// They cannot be requested either: it returns that there is no notification.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetWinEventHook(
     _first: u32,
@@ -240,7 +240,7 @@ pub extern "system" fn SetWinEventHook(
     0
 }
 
-/// Lo que nadie ha podido abrir o apuntar antes.
+/// What nobody can have opened or registered before.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -256,8 +256,8 @@ unsupported! {
     GetTouchInputInfo CloseTouchInputHandle
 }
 
-/// Estas devuelven el error en vez de anotarlo. El monitor que hay ya lo cuentan las
-/// funciones de antes.
+/// These return the error instead of recording it. The existing monitor is already reported by the
+/// older functions.
 macro_rules! no_paths {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -269,7 +269,8 @@ macro_rules! no_paths {
 
 no_paths! { GetDisplayConfigBufferSizes QueryDisplayConfig DisplayConfigGetDeviceInfo }
 
-/// Si el programa de la ventana lleva cinco segundos sin mirar sus mensajes ni esperarlos.
+/// Whether the program of the window has gone five seconds without looking at its messages or
+/// waiting for them.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsHungAppWindow(window: u64) -> Bool {
     let mut hung = 0u32;
@@ -289,7 +290,7 @@ pub unsafe extern "system" fn SystemParametersInfoForDpi(
     unsafe { SystemParametersInfoW(action, parameter, target, flags) }
 }
 
-// Solo hay un monitor.
+// There is only one monitor.
 
 const MONITOR: u64 = 0x3_0001;
 const NAME: &str = "\\\\.\\DISPLAY1";
@@ -315,7 +316,7 @@ pub unsafe extern "system" fn MonitorFromRect(area: *const Rect, flags: u32) -> 
     monitor_for(inside, flags)
 }
 
-/// `MONITORINFO`, al que puede seguir el nombre.
+/// `MONITORINFO`, which the name can follow.
 #[repr(C)]
 pub struct MonitorInfo {
     size: u32,
@@ -382,7 +383,7 @@ pub unsafe extern "system" fn EnumDisplayMonitors(
     unsafe { function(MONITOR, context, &area, parameter) }
 }
 
-/// Los números van sueltos: `DEVMODEW` mide 220 bytes y casi todo es de impresoras.
+/// The numbers go separately: `DEVMODEW` takes 220 bytes and almost all of it is about printers.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumDisplaySettingsW(_: u64, mode: u32, target: *mut u8) -> Bool {
     const CURRENT: u32 = u32::MAX;
@@ -406,7 +407,7 @@ pub unsafe extern "system" fn EnumDisplaySettingsW(_: u64, mode: u32, target: *m
     TRUE
 }
 
-/// En `DEVMODEA` los dos nombres ocupan la mitad, y lo demás va antes.
+/// In `DEVMODEA` the two names take up half, and the rest comes earlier.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumDisplaySettingsA(
     device: u64,
@@ -418,7 +419,7 @@ pub unsafe extern "system" fn EnumDisplaySettingsA(
         if EnumDisplaySettingsW(device, mode, wide.as_mut_ptr()) == FALSE {
             return FALSE;
         }
-        // De los campos a los nombres del papel, y de los colores a la frecuencia.
+        // From the fields to the paper names, and from the colors to the frequency.
         for (from, to, size) in [(72, 40, 12), (168, 104, 20)] {
             let from = wide.as_ptr().add(from);
             target.add(to).copy_from_nonoverlapping(from, size);
@@ -448,7 +449,7 @@ pub extern "system" fn ChangeDisplaySettingsW(mode: u64, _: u32) -> i32 {
     ChangeDisplaySettingsExW(0, mode, 0, 0, 0)
 }
 
-// Todo se ve a 96 puntos por pulgada, así que da igual lo que sepa el programa.
+// Everything is seen at 96 dots per inch, so what the program knows does not matter.
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetProcessDPIAware() -> Bool {
@@ -505,7 +506,7 @@ pub extern "system" fn GetDpiForWindow(_: u64) -> u32 {
     DPI
 }
 
-/// Es de `shcore.dll`, y devuelve un `HRESULT`.
+/// It is from `shcore.dll`, and returns an `HRESULT`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDpiForMonitor(
     _monitor: u64,
@@ -513,13 +514,13 @@ pub unsafe extern "system" fn GetDpiForMonitor(
     across: *mut u32,
     down: *mut u32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { (*across, *down) = (DPI, DPI) };
     0
 }
 
-/// `PROCESS_DPI_AWARENESS`: cada pantalla con su escala. Aquí todos son así desde el
-/// principio. Con una sola escala da igual lo que se pida, así que se acepta.
+/// `PROCESS_DPI_AWARENESS`: each screen with its scale. Here all are like that from the start. With
+/// a single scale it does not matter what is requested, so it is accepted.
 const PER_MONITOR: i32 = 2;
 
 #[unsafe(no_mangle)]
@@ -533,15 +534,15 @@ pub extern "system" fn SetProcessDpiAwareness(wanted: i32) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetProcessDpiAwareness(_process: u64, target: *mut i32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = PER_MONITOR };
     0
 }
 
-/// Por cuánto se amplía todo, en tanto por ciento.
+/// How much everything is enlarged, as a percentage.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetScaleFactorForMonitor(_monitor: u64, target: *mut u32) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = DPI * 100 / 96 };
     0
 }
@@ -587,12 +588,12 @@ pub unsafe extern "system" fn GetUserObjectInformationW(
     const FLAGS: i32 = 1;
     const NAME: i32 = 2;
     const KIND: i32 = 3;
-    /// Se ve en la pantalla.
+    /// It is visible on the screen.
     const VISIBLE: u16 = 1;
     let is_station = object == GetProcessWindowStation();
     let text = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let answer = match (what, is_station) {
-        // Se hereda, un hueco y las opciones, de cuatro bytes cada uno.
+        // Whether it is inherited, a gap and the options, four bytes each.
         (FLAGS, _) => [0, 0, 0, 0, is_station as u16 * VISIBLE, 0].into(),
         (NAME, true) => text("WinSta0"),
         (NAME, false) => text("Default"),
@@ -604,7 +605,7 @@ pub unsafe extern "system" fn GetUserObjectInformationW(
         }
     };
     let bytes = answer.len() * 2;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !needed.is_null() {
             *needed = bytes as u32;
@@ -623,13 +624,13 @@ pub extern "system" fn GetGuiResources(_: u64, _: u32) -> u32 {
     0
 }
 
-// El cursor de escribir: un rectángulo invertido, sin parpadeo.
+// The text cursor: an inverted rectangle, without blinking.
 
 struct Caret {
     window: u64,
     size: (i32, i32),
     at: (i32, i32),
-    /// Veces que se ha escondido menos las que se ha enseñado.
+    /// Times it has been hidden minus those it has been shown.
     hidden: i32,
 }
 
@@ -656,7 +657,7 @@ pub extern "system" fn CreateCaret(window: u64, _: u64, width: i32, height: i32)
     TRUE
 }
 
-/// Borra el cursor, cambia algo y lo vuelve a dibujar.
+/// Erases the cursor, changes something and draws it again.
 fn change_caret(change: impl FnOnce(&mut Caret)) -> Bool {
     let Some(mut caret) = CARET.lock().take() else {
         return FALSE;
@@ -668,7 +669,7 @@ fn change_caret(change: impl FnOnce(&mut Caret)) -> Bool {
     TRUE
 }
 
-/// Quita el cursor de una ventana mientras se dibuja, y lo vuelve a poner.
+/// Removes the cursor from a window while drawing, and puts it back.
 pub fn cover_caret(window: u64, covered: bool) {
     let is_here = CARET
         .lock()
@@ -718,7 +719,7 @@ pub extern "system" fn SetCaretBlinkTime(_: u32) -> Bool {
     TRUE
 }
 
-/// Apaga o reinicia. No hay sesiones que cerrar, y los demás programas no se enteran.
+/// Shuts down or restarts. There are no sessions to close, and the other programs are not told.
 #[unsafe(no_mangle)]
 pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
     const SHUTDOWN: u32 = 1;
@@ -733,7 +734,7 @@ pub extern "system" fn ExitWindowsEx(flags: u32, _reason: u32) -> Bool {
         set_error(NOT_SUPPORTED);
         return FALSE;
     };
-    // SAFETY: si sale bien, no vuelve.
+    // SAFETY: if it succeeds, it does not return.
     set_error(unsafe { RtlNtStatusToDosError(NtShutdownSystem(action)) });
     FALSE
 }
@@ -749,7 +750,7 @@ pub struct DisplayDevice {
     pub key: [u8; 128],
 }
 
-/// La única pantalla que hay, o su monitor si se da el nombre de la pantalla.
+/// The only screen there is, or its monitor if the name of the screen is given.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumDisplayDevicesA(
     adapter: *const u8,
@@ -782,26 +783,26 @@ pub unsafe extern "system" fn EnumDisplayDevicesA(
     TRUE
 }
 
-/// Cuánto se agranda todo en una pantalla, en tanto por ciento. También es de `shcore.dll`.
+/// How much everything is enlarged on a screen, as a percentage. It is also from `shcore.dll`.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetScaleFactorForDevice(_device: u32) -> i32 {
     100
 }
 
-/// ¿Se está destruyendo? Cuando se puede preguntar, o está entera o ya no está.
+/// Is it being destroyed? When it can be asked, either it is whole or it is no longer there.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsWindowInDestroy(_window: u64) -> Bool {
     FALSE
 }
 
-/// En qué capa está una ventana: todas, en la corriente del escritorio.
+/// Which layer a window is in: all of them, in the ordinary one of the desktop.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetWindowBand(window: u64, target: *mut u32) -> Bool {
     const DESKTOP: u32 = 1;
     if target.is_null() || crate::window::IsWindow(window) == FALSE {
         return FALSE;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = DESKTOP };
     TRUE
 }

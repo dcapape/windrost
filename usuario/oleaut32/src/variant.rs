@@ -1,4 +1,5 @@
-//! `VARIANT`: un valor con su tipo. Copiarlos, soltarlos y pasarlos de un tipo a otro.
+//! `VARIANT`: a value with its type. Copying them, releasing them and converting them from one type
+//! to another.
 
 use crate::array::{Array, SafeArrayCopy, SafeArrayDestroy};
 use crate::object::{add_reference, method, release};
@@ -9,7 +10,7 @@ use core::ptr;
 
 const BAD_KIND: i32 = 0x8002_0008_u32 as i32;
 
-/// Un tipo de dos bytes y, en el octavo, el valor.
+/// A two-byte type and, at the eighth byte, the value.
 pub const SIZE: usize = 24;
 
 /// `VARENUM`.
@@ -42,7 +43,7 @@ pub mod kind {
     pub const BY_REFERENCE: u16 = 0x4000;
 }
 
-/// Las estructuras las suelta y las copia el objeto que las describe (`IRecordInfo`).
+/// Structures are released and copied by the object that describes them (`IRecordInfo`).
 pub mod record_function {
     use super::method;
 
@@ -63,7 +64,7 @@ pub mod record_function {
         unsafe { method::<Copy>(information, 5)(information, from, target) }
     }
 
-    /// Una nueva, igual a otra.
+    /// A new one, equal to another.
     pub unsafe fn again(information: u64, from: *const u8, target: *mut *mut u8) -> i32 {
         unsafe { method::<Again>(information, 17)(information, from, target) }
     }
@@ -77,7 +78,7 @@ pub unsafe fn kind_of(variant: *const u8) -> u16 {
     unsafe { variant.cast::<u16>().read() }
 }
 
-/// El valor, que casi siempre cabe en ocho bytes.
+/// The value, which almost always fits in eight bytes.
 pub unsafe fn content<T: Copy>(variant: *const u8) -> T {
     unsafe { variant.add(8).cast::<T>().read() }
 }
@@ -85,7 +86,7 @@ pub unsafe fn content<T: Copy>(variant: *const u8) -> T {
 fn is_valid(kind: u16) -> bool {
     let simple = kind & !(kind::ARRAY | kind::BY_REFERENCE);
     match simple {
-        // Vacíos, solo tal cual, y otro `VARIANT`, solo de fuera.
+        // Empty ones, only as is, and another `VARIANT`, only from outside.
         kind::EMPTY | kind::NULL => kind == simple,
         kind::VARIANT => kind != simple,
         15 => false,
@@ -128,7 +129,7 @@ pub unsafe extern "system" fn VariantClear(variant: *mut u8) -> i32 {
     S_OK
 }
 
-/// Copia un valor en un sitio sin nada que soltar.
+/// Copies a value into a place with nothing to release.
 unsafe fn duplicate(source: *const u8, target: *mut u8) -> i32 {
     unsafe {
         let kind = kind_of(source);
@@ -170,7 +171,7 @@ unsafe fn duplicate(source: *const u8, target: *mut u8) -> i32 {
     S_OK
 }
 
-/// Pone en su sitio un valor recién hecho, después de soltar lo que hubiera.
+/// Puts a newly made value in its place, after releasing whatever was there.
 unsafe fn replace(target: *mut u8, status: i32, new: [u64; SIZE / 8]) -> i32 {
     if status != S_OK {
         return status;
@@ -201,7 +202,7 @@ pub unsafe extern "system" fn VariantCopy(target: *mut u8, source: *const u8) ->
     }
 }
 
-/// Lo que ocupa un valor al que se apunta.
+/// The size of a value that is pointed to.
 pub fn size_of_kind(kind: u16) -> Option<usize> {
     Some(match kind {
         kind::I1 | kind::UI1 => 1,
@@ -213,7 +214,7 @@ pub fn size_of_kind(kind: u16) -> Option<usize> {
     })
 }
 
-/// El valor que hay detrás de un puntero, sin copiar lo que tenga.
+/// The value behind a pointer, without copying what it holds.
 pub unsafe fn follow(source: *const u8) -> Result<[u64; SIZE / 8], i32> {
     unsafe {
         let kind = kind_of(source);
@@ -232,15 +233,15 @@ pub unsafe fn follow(source: *const u8) -> Result<[u64; SIZE / 8], i32> {
         match kind & !kind::BY_REFERENCE {
             kind::VARIANT => {
                 let inner = kind_of(inside);
-                // Uno que apunta a otro que apunta a otro no vale.
+                // One that points to another that points to another is not valid.
                 if inner == kind::VARIANT | kind::BY_REFERENCE {
                     return Err(E_INVALIDARG);
                 }
                 return follow(inside);
             }
-            // Ocupa el sitio del tipo, que se escribe después.
+            // It takes up the place of the type, which is written afterwards.
             kind::DECIMAL => start.copy_from_nonoverlapping(inside, 16),
-            // Con lo que la describe detrás.
+            // With what describes it behind.
             kind::RECORD => found = source.cast::<[u64; SIZE / 8]>().read(),
             simple if simple & kind::ARRAY != 0 => found[1] = inside.cast::<u64>().read(),
             simple => {
@@ -253,7 +254,7 @@ pub unsafe fn follow(source: *const u8) -> Result<[u64; SIZE / 8], i32> {
     }
 }
 
-/// Como `VariantCopy`, pero si apunta a un valor copia ese valor.
+/// Like `VariantCopy`, but if it points to a value it copies that value.
 pub unsafe extern "system" fn VariantCopyInd(target: *mut u8, source: *const u8) -> i32 {
     unsafe {
         if kind_of(source) & kind::BY_REFERENCE == 0 {
@@ -268,7 +269,7 @@ pub unsafe extern "system" fn VariantCopyInd(target: *mut u8, source: *const u8)
     }
 }
 
-/// Lee un valor sin punteros.
+/// Reads a value without pointers.
 pub unsafe fn read(source: *const u8) -> Result<Value<'static>, i32> {
     unsafe {
         Ok(match kind_of(source) {
@@ -293,7 +294,7 @@ pub unsafe fn read(source: *const u8) -> Result<Value<'static>, i32> {
     }
 }
 
-/// Las letras de un texto de COM. Sin él, ninguna.
+/// The letters of a COM string. Without one, none.
 pub unsafe fn text<'a>(text: *const u16) -> &'a [u16] {
     match text.is_null() {
         true => &[],
@@ -301,10 +302,10 @@ pub unsafe fn text<'a>(text: *const u16) -> &'a [u16] {
     }
 }
 
-/// Escribe `true` como «True» y no como «-1».
+/// Writes `true` as "True" and not as "-1".
 const ALPHA_BOOL: u16 = 2;
 
-/// Lo que vale un objeto: su propiedad principal. No se sigue si es otro objeto.
+/// The value of an object: its main property. It is not followed if it is another object.
 unsafe fn main_value(object: u64) -> Result<[u64; SIZE / 8], i32> {
     type Invoke = unsafe extern "system" fn(
         u64,
@@ -323,7 +324,7 @@ unsafe fn main_value(object: u64) -> Result<[u64; SIZE / 8], i32> {
         return Err(TYPE_MISMATCH);
     }
     let mut value = [0; SIZE / 8];
-    // SAFETY: lo garantiza quien llama: es un `IDispatch`. No se le pasa ningún argumento.
+    // SAFETY: the caller guarantees it: it is an `IDispatch`. No argument is passed to it.
     unsafe {
         let none = &mut [0; 3];
         let done =
@@ -348,7 +349,7 @@ pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64
                 status => Err(status),
             };
         }
-        // De una interfaz a otra del mismo objeto.
+        // From one interface to another of the same object.
         if let (kind::UNKNOWN | kind::DISPATCH, kind::UNKNOWN | kind::DISPATCH) = (kind, wanted) {
             type Query = unsafe extern "system" fn(u64, *const u8, *mut u64) -> i32;
             let mut id = [0; 16];
@@ -372,11 +373,11 @@ pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64
             return result;
         }
         if kind == kind::ERROR && content::<u32>(source) == NO_VALUE {
-            // El hueco de un argumento que no se ha dado.
+            // The slot of an argument that has not been given.
             return Err(0x8002_0004_u32 as i32);
         }
         let value = read(source)?;
-        // El tipo va antes: en un decimal se escribe encima.
+        // The type goes first: in a decimal it is overwritten.
         let data = target.add(8);
         macro_rules! integer {
             ($type:ty) => {
@@ -411,7 +412,7 @@ pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64
     }
 }
 
-/// El idioma da igual: en mi-os solo hay uno.
+/// The language does not matter: in mi-os there is only one.
 pub unsafe extern "system" fn VariantChangeTypeEx(
     target: *mut u8,
     source: *const u8,
@@ -445,7 +446,7 @@ pub unsafe fn compare(first: *const u8, second: *const u8) -> Result<core::cmp::
     unsafe { read(first)?.compare(&read(second)?) }
 }
 
-/// Menor, igual, mayor, o que uno de los dos no es nada. Un número va antes que un texto.
+/// Less, equal, greater, or that one of the two is nothing. A number goes before a text.
 pub unsafe extern "system" fn VarCmp(
     first: *const u8,
     second: *const u8,
@@ -479,7 +480,7 @@ pub unsafe extern "system" fn VarCmp(
     }
 }
 
-/// Un `VARIANT` con una lista, para `InitVariantFromBuffer`.
+/// A `VARIANT` with a list, for `InitVariantFromBuffer`.
 pub unsafe fn write_array(target: *mut u8, element: u16, array: *mut Array) {
     unsafe {
         VariantInit(target);

@@ -1,5 +1,5 @@
-//! Un texto colocado en su caja (`IDWriteTextLayout3`): lo que el programa le cambia, y lo
-//! que mide. Repartirlo es cosa de `shape` y de `place`; pintarlo, de `draw`.
+//! A text laid out in its box (`IDWriteTextLayout3`): what the program changes in it, and what it
+//! measures. Arranging it is up to `shape` and `place`; painting it, to `draw`.
 
 use crate::format::{self, FormatData};
 use crate::object::{Object, Table, query};
@@ -28,27 +28,27 @@ pub struct Range {
     length: u32,
 }
 
-/// Empieza por su formato, para compartir las funciones de `format`.
+/// It starts with its format, to share the functions of `format`.
 #[repr(C)]
 pub struct LayoutData {
     pub format: Lock<FormatData>,
     pub text: Vec<u16>,
-    /// Dónde empieza cada aspecto, y cuántas veces han cambiado. El primero, en cero; el
-    /// último llega más allá del texto.
+    /// Where each look starts, and how many times they have changed. The first one, at zero; the
+    /// last one goes beyond the text.
     looks: Lock<(Vec<(u32, Look)>, u32)>,
-    /// Ancho y alto disponibles.
+    /// Available width and height.
     room: Lock<[f32; 2]>,
-    /// Si las letras avanzan píxeles enteros, como en GDI, cuántos hay por unidad.
+    /// If glyphs advance whole pixels, as in GDI, how many there are per unit.
     density: Whole,
     /// `DWRITE_MEASURING_MODE`.
     pub measuring: u32,
-    /// Lo último que se colocó, con los cambios que había entonces.
+    /// The last thing laid out, with the changes there were at that moment.
     placed: Lock<Option<(Stamp, Arc<Laid>)>>,
 }
 
 type Stamp = (u32, u32, [f32; 2]);
 
-/// Un texto ya colocado, con lo que hace falta para pintarlo.
+/// A text already laid out, with what is needed to paint it.
 pub struct Laid {
     pub placed: Placed,
     pub looks: Vec<(u32, Look)>,
@@ -175,10 +175,10 @@ pub unsafe fn data<'a>(this: u64) -> &'a LayoutData {
 }
 
 impl LayoutData {
-    /// El texto colocado con lo que se le ha dicho hasta ahora.
+    /// The text laid out with what it has been told so far.
     ///
-    /// Mientras se coloca no se queda cogido ningún cerrojo: se pregunta a objetos del
-    /// programa, que pueden volver a llamar a este.
+    /// While laying out no lock is left held: objects of the program are asked, and they can call
+    /// this one again.
     pub unsafe fn placed(&self) -> Result<Arc<Laid>, i32> {
         let format = self.format.lock().clone();
         let (looks, changes) = self.looks.lock().clone();
@@ -191,7 +191,7 @@ impl LayoutData {
         }
         let paragraph = &format.paragraph;
         let axes = Axes::of(paragraph).ok_or(SAME_AXIS)?;
-        // De derecha a izquierda, o de abajo arriba.
+        // From right to left, or from bottom to top.
         let base = paragraph.reading as u8 % 2;
         let (fallback, density) = (*format.fallback, self.density);
         let shaped =
@@ -205,7 +205,7 @@ impl LayoutData {
                 cluster.flags |= DELIMITER;
             }
         }
-        // Una línea vacía mide lo que las letras que se escribirían en ella.
+        // An empty line measures the same as the glyphs that would be written on it.
         let end = self.text.len();
         let last = looks.partition_point(|(start, _)| *start as usize <= end) - 1;
         let style = &looks[last].1.style;
@@ -218,15 +218,15 @@ impl LayoutData {
             looks,
             sign: paragraph.sign.clone(),
         });
-        // El de antes se suelta ya sin el cerrojo.
+        // The previous one is released once without the lock.
         let _old = self.placed.lock().replace((stamp, laid.clone()));
         Ok(laid)
     }
 }
 
-// --- Cambios de un trozo ---
+// --- Changes to a piece ---
 
-/// Cambia el aspecto de ese trozo, partiendo los que toca.
+/// Changes the look of that piece, splitting the ones it touches.
 unsafe fn change(this: u64, Range { start, length }: Range, change: impl Fn(&mut Look)) -> i32 {
     let end = start.saturating_add(length);
     let mut old = Vec::new();
@@ -249,12 +249,12 @@ unsafe fn change(this: u64, Range { start, length }: Range, change: impl Fn(&mut
         }
         looks.dedup_by(|(_, next), (_, before)| next == before);
     }
-    // Lo que tenía puesto se suelta aquí, sin el cerrojo.
+    // What it had set is released here, without the lock.
     drop(old);
     S_OK
 }
 
-/// El aspecto de un carácter, y hasta dónde llega si se pregunta.
+/// The look of a character, and how far it reaches if asked.
 unsafe fn look(this: u64, at: u32, range: *mut Range) -> Look {
     let looks = unsafe { data(this) }.looks.lock();
     let next = looks.0.partition_point(|(start, _)| *start <= at);
@@ -379,19 +379,19 @@ unsafe extern "system" fn set_room<const WHICH: usize>(this: u64, room: f32) -> 
     S_OK
 }
 
-/// Un objeto de los de dentro ha cambiado de tamaño.
+/// One of the inline objects has changed size.
 unsafe extern "system" fn invalidate(this: u64) -> i32 {
     let _old = unsafe { data(this) }.placed.lock().take();
     S_OK
 }
 
-// --- Lo que tiene cada trozo ---
+// --- What each piece has ---
 
 unsafe extern "system" fn room<const WHICH: usize>(this: u64) -> f32 {
     unsafe { data(this) }.room.lock()[WHICH]
 }
 
-/// Las que dan un valor del aspecto de un carácter.
+/// The ones that give a value of a character's look.
 macro_rules! getters {
     ($($name:ident: $kind:ty = |$look:ident| $value:expr;)*) => {$(
         unsafe extern "system" fn $name(
@@ -421,7 +421,7 @@ getters! {
     locale_length: u32 = |look| text::length(&look.locale);
 }
 
-/// Y las que dan un objeto, con una referencia para quien llama.
+/// And the ones that give an object, with a reference for the caller.
 macro_rules! objects {
     ($($name:ident = |$look:ident| $value:expr;)*) => {$(
         unsafe extern "system" fn $name(
@@ -502,8 +502,8 @@ struct LineMetrics {
     is_trimmed: i32,
 }
 
-/// Las de siempre o, con `MORE`, `DWRITE_LINE_METRICS1`, que añade lo que se separa la
-/// línea por arriba y por abajo: aquí, nada.
+/// The usual ones or, with `MORE`, `DWRITE_LINE_METRICS1`, which adds how far the line is spaced
+/// above and below: here, nothing.
 unsafe extern "system" fn line_metrics<const MORE: bool>(
     this: u64,
     target: *mut u8,
@@ -556,7 +556,7 @@ struct TextMetrics {
     lines: u32,
 }
 
-/// Con `MORE`, `DWRITE_TEXT_METRICS1`, que añade el alto con los espacios del final.
+/// With `MORE`, `DWRITE_TEXT_METRICS1`, which adds the height with the trailing spaces.
 unsafe extern "system" fn metrics<const MORE: bool>(this: u64, target: *mut TextMetrics) -> i32 {
     unsafe {
         let data = data(this);
@@ -571,7 +571,7 @@ unsafe extern "system" fn metrics<const MORE: bool>(this: u64, target: *mut Text
             }
         };
         let [left, top, width, whole, height] = laid.placed.area;
-        // En columnas, los espacios del final alargan hacia abajo.
+        // In columns, trailing spaces lengthen downwards.
         let ([left, top, width, whole, height], tall) = match laid.placed.axes.is_vertical() {
             true => ([top, left, height, height, width], whole),
             false => (laid.placed.area, height),
@@ -593,7 +593,7 @@ unsafe extern "system" fn metrics<const MORE: bool>(this: u64, target: *mut Text
     S_OK
 }
 
-/// `DWRITE_OVERHANG_METRICS`: lo que se sale la tinta por cada lado de la caja.
+/// `DWRITE_OVERHANG_METRICS`: how far the ink goes outside each side of the box.
 unsafe extern "system" fn overhang(this: u64, target: *mut [f32; 4]) -> i32 {
     unsafe {
         let data = data(this);

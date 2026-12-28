@@ -1,4 +1,4 @@
-//! El contorno de lo que pinta un lápiz ancho al pasar por una línea.
+//! The outline of what a wide pen paints when going along a line.
 
 use crate::matrix::Spot;
 use crate::objects::Pen;
@@ -21,25 +21,25 @@ enum Join {
 }
 
 pub struct Stroke {
-    /// La mitad del ancho.
+    /// Half the width.
     half: f64,
     cap: Cap,
     join: Join,
     miter: f64,
-    /// Tramos pintados y huecos, en píxeles. Vacía si es continuo.
+    /// Painted dashes and gaps, in pixels. Empty if it is solid.
     dashes: Vec<f64>,
 }
 
 impl Stroke {
-    /// El de un lápiz, o `None` si pinta líneas de un píxel. `growth` es lo que agranda la
-    /// transformación.
+    /// That of a pen, or `None` if it paints one-pixel lines. `growth` is how much the transform
+    /// enlarges.
     pub fn of(pen: &Pen, growth: f64, miter: f32) -> Option<Self> {
         let width = pen.width as f64 * growth;
         if width < 1.5 || (pen.extended && !pen.geometric) {
             return None;
         }
-        // Los tramos de siempre van en anchos del lápiz; los del programa, en unidades. Los de
-        // `CreatePen` más anchos de un píxel son continuos.
+        // The usual dashes are in pen widths; those of the program, in units. Those of `CreatePen`
+        // wider than one pixel are solid.
         let usual: &[f64] = match pen.style {
             _ if !pen.extended => &[],
             1 => &[3.0, 1.0],
@@ -73,7 +73,7 @@ impl Stroke {
         })
     }
 
-    /// Los polígonos que rodean una línea: se rellenan todos juntos.
+    /// The polygons that surround a line: they are all filled together.
     pub fn around(&self, line: &Line) -> Vec<Vec<Spot>> {
         let mut points = line.points.clone();
         points.dedup_by(|a, b| distance(*a, *b) < 1e-6);
@@ -96,7 +96,7 @@ impl Stroke {
         alloc::vec![self.open(&points)]
     }
 
-    /// Los tramos pintados de una línea a trazos.
+    /// The painted dashes of a dashed line.
     fn dashed(&self, points: &[Spot]) -> Vec<Vec<Spot>> {
         const MOST: usize = 20_000;
         let mut parts: Vec<Vec<Spot>> = alloc::vec![alloc::vec![points[0]]];
@@ -132,11 +132,11 @@ impl Stroke {
         parts
     }
 
-    /// Una línea abierta: un lado, el remate, el otro lado y el otro remate.
+    /// An open line: one side, the cap, the other side and the other cap.
     fn open(&self, points: &[Spot]) -> Vec<Spot> {
         let (first, last) = (points[0], points[points.len() - 1]);
         if points.len() < 2 {
-            // Un punto solo: el remate entero, salvo que sea plano.
+            // A single point: the whole cap, unless it is flat.
             let h = self.half;
             return match self.cap {
                 Cap::Flat => Vec::new(),
@@ -162,7 +162,7 @@ impl Stroke {
         all
     }
 
-    /// El remate de una línea que llega a `at` desde `from`.
+    /// The cap of a line that reaches `at` from `from`.
     fn end(&self, all: &mut Vec<Spot>, from: Spot, at: Spot) {
         let normal = normal(from, at);
         let angle = libm::atan2(normal.1, normal.0);
@@ -170,7 +170,7 @@ impl Stroke {
             Cap::Flat => {}
             Cap::Round => self.sweep(all, at, angle, PI),
             Cap::Square => {
-                // Medio ancho más, en la dirección de la línea.
+                // Half a width more, in the direction of the line.
                 let (dx, dy) = (-normal.1 * self.half, normal.0 * self.half);
                 let (nx, ny) = (normal.0 * self.half, normal.1 * self.half);
                 all.push((at.0 + nx + dx, at.1 + ny + dy));
@@ -179,7 +179,7 @@ impl Stroke {
         }
     }
 
-    /// Un arco del lápiz alrededor de un punto.
+    /// An arc of the pen around a point.
     fn sweep(&self, all: &mut Vec<Spot>, at: Spot, start: f64, sweep: f64) {
         let parts = libm::ceil(libm::sqrt(self.half) * libm::fabs(sweep) * 1.5).clamp(2.0, 200.0);
         for part in 0..=parts as i32 {
@@ -188,7 +188,7 @@ impl Stroke {
         }
     }
 
-    /// La línea, apartada medio ancho hacia un lado.
+    /// The line, offset half a width to one side.
     fn side(&self, points: &[Spot], closed: bool) -> Vec<Spot> {
         let mut all = Vec::new();
         let count = points.len();
@@ -207,7 +207,8 @@ impl Stroke {
             let next = normal(to, after);
             let turn = here.0 * next.1 - here.1 * next.0;
             let along = here.0 * next.0 + here.1 * next.1;
-            // Por dentro de la esquina pasa por el punto mismo, y no sobra nada.
+            // On the inside of the corner it goes through the point itself, and nothing is left
+            // over.
             if turn < 0.0 {
                 all.push(to);
                 continue;
@@ -233,7 +234,7 @@ fn distance(a: Spot, b: Spot) -> f64 {
     libm::hypot(a.0 - b.0, a.1 - b.1)
 }
 
-/// La perpendicular de una recta, de largo uno.
+/// The perpendicular of a line, with length one.
 fn normal(from: Spot, to: Spot) -> Spot {
     let length = distance(from, to).max(1e-12);
     ((to.1 - from.1) / length, -(to.0 - from.0) / length)

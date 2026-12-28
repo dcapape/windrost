@@ -1,4 +1,4 @@
-//! El paquete: sus tablas y los archivos que lleva dentro.
+//! The package: its tables and the files it carries inside.
 
 use crate::{BAD_PACKAGE, NO_PACKAGE, Result, Stop};
 use std::fs::File;
@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 
 pub struct Package {
     inner: msi::Package<Ahead>,
-    /// Donde está, por si trae archivos sueltos.
+    /// Where it is, in case it comes with loose files.
     pub path: PathBuf,
 }
 
 pub struct Row(msi::Row);
 
 impl Row {
-    /// Vacío si no tiene nada, o si la tabla no tiene esa columna.
+    /// Empty if it has nothing, or if the table does not have that column.
     pub fn text(&self, column: &str) -> &str {
         match self.0.has_column(column) {
             true => self.0[column].as_str().unwrap_or(""),
@@ -27,7 +27,7 @@ impl Row {
     }
 }
 
-/// El nombre largo de los dos que se escriben juntos, `NOMBRE~1.TXT|nombre largo.txt`.
+/// The long name of the two that are written together, `NOMBRE~1.TXT|nombre largo.txt`.
 pub fn long_name(names: &str) -> &str {
     names.rsplit('|').next().unwrap_or(names)
 }
@@ -45,7 +45,7 @@ impl Package {
         Ok(Self { inner, path })
     }
 
-    /// Las filas de una tabla. Ninguna si no la tiene.
+    /// The rows of a table. None if the package does not have it.
     pub fn rows(&mut self, table: &str) -> Result<Vec<Row>> {
         if !self.inner.has_table(table) {
             return Ok(Vec::new());
@@ -66,25 +66,25 @@ impl Package {
         self.inner.read_stream(name)
     }
 
-    /// Para qué procesador es: `x64`, `Intel`, `Arm64`…
+    /// Which processor it is for: `x64`, `Intel`, `Arm64`…
     pub fn processor(&self) -> &str {
         self.inner.summary_info().arch().unwrap_or("Intel")
     }
 }
 
-/// Lee por adelantado. La biblioteca del formato pide los sectores de uno en uno, que pueden
-/// ser de 512 bytes, y casi siempre van seguidos.
+/// Reads ahead. The format library asks for sectors one at a time, which can be 512 bytes, and they
+/// are almost always consecutive.
 struct Ahead {
     file: File,
     data: Vec<u8>,
-    /// Dónde empieza lo que hay en `data`.
+    /// Where the contents of `data` start.
     start: u64,
     at: u64,
 }
 
 impl Ahead {
     const SIZE: usize = 1 << 20;
-    /// Lo primero que se lee en un sitio nuevo, por si solo se quiere eso.
+    /// The first read at a new position, in case only that is wanted.
     const FIRST: usize = 1 << 14;
 
     fn new(file: File) -> Self {

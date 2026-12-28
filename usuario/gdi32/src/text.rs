@@ -1,4 +1,4 @@
-//! Texto: medidas y dibujo de las letras de `face`.
+//! Text: measuring and drawing the letters of `face`.
 
 use crate::context::State;
 use crate::face::{Glyph, Sized};
@@ -10,7 +10,7 @@ use crate::{Bool, FALSE, INVALID_HANDLE, Point, TRUE, fail, wide};
 use alloc::vec::Vec;
 use comun::window::Rect;
 
-/// `LOGFONTW` y, con otro tipo de carácter, `LOGFONTA`.
+/// `LOGFONTW` and, with another character type, `LOGFONTA`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AnyLogFont<T> {
@@ -58,7 +58,7 @@ impl<T: Copy + Default> AnyLogFont<T> {
 }
 
 impl AnyLogFont<u8> {
-    /// Con su nulo, si lo tiene.
+    /// With its null, if it has one.
     pub fn name(&self) -> &[u8] {
         &self.face
     }
@@ -76,7 +76,7 @@ impl LogFont {
         &self.face[..end.unwrap_or(self.face.len())]
     }
 
-    /// Una de las que hay, para contarla.
+    /// One of those available, for enumerating it.
     pub fn listed(height: i32, name: &str, weight: i32, italic: bool, charset: u8) -> Self {
         Self {
             weight,
@@ -120,7 +120,7 @@ impl LogFont {
         }
     }
 
-    /// La misma con el nombre en UTF-8.
+    /// The same one with the name in UTF-8.
     pub fn narrow(&self) -> AnyLogFont<u8> {
         let mut face = [0; 32];
         let mut at = 0;
@@ -139,7 +139,7 @@ impl LogFont {
 pub struct Font {
     pub log: LogFont,
     pub letters: Sized,
-    /// El dibujo ya es cursivo.
+    /// The drawing is already italic.
     italic: bool,
 }
 
@@ -184,7 +184,7 @@ impl Font {
         }
     }
 
-    /// Hay que inclinarla, porque la fuente no tiene cursiva.
+    /// It has to be slanted, because the font has no italic.
     pub fn slants(&self) -> bool {
         self.log.italic != 0 && !self.italic
     }
@@ -232,7 +232,7 @@ pub unsafe extern "system" fn CreateFontIndirectA(font: *const AnyLogFont<u8>) -
     unsafe { CreateFontIndirectW(&font.with_face(face)) }
 }
 
-/// Las dos versiones de `CreateFont`, que solo cambian en el nombre.
+/// The two versions of `CreateFont`, which only differ in the name.
 macro_rules! create_font {
     ($name:ident, $unit:ty, $indirect:ident) => {
         #[unsafe(no_mangle)]
@@ -294,10 +294,10 @@ const GLYPH_INDEX: u32 = 0x10;
 
 const PAIRS: u32 = 0x2000;
 
-/// Lo que ocupa un texto y dónde va cada letra, sin girar: el cero es el punto que ha dado el
-/// programa.
+/// What a text takes up and where each letter goes, unrotated: zero is the point given by the
+/// program.
 struct Layout {
-    /// Cada letra, dónde se pone y cuánto sube.
+    /// Each letter, where it is put and how far it goes up.
     letters: Vec<(Glyph, i32, i32)>,
     left: i32,
     top: i32,
@@ -306,7 +306,7 @@ struct Layout {
     base: i32,
 }
 
-/// Coloca las letras. `spacing` es lo que avanza cada una, si lo dice el programa.
+/// Places the letters. `spacing` is how much each one advances, if the program says so.
 unsafe fn arrange(
     font: &Font,
     state: &State,
@@ -323,7 +323,7 @@ unsafe fn arrange(
     let (mut at, mut x, mut y) = (0, 0, 0);
     let mut place = |glyph: Glyph, length: usize| {
         let here = (glyph, x, y);
-        // SAFETY: hay uno por cada carácter, o dos con `ETO_PDY`.
+        // SAFETY: there is one for each character, or two with `ETO_PDY`.
         unsafe {
             match (spacing.is_null(), options & PAIRS != 0) {
                 (true, _) => x += font.advance(glyph) + state.extra + spare.next(glyph),
@@ -369,7 +369,7 @@ unsafe fn arrange(
     }
 }
 
-/// Reparte entre los espacios lo que pidió `SetTextJustification`.
+/// Distributes among the spaces what `SetTextJustification` asked for.
 struct Spare {
     left: i32,
     breaks: i32,
@@ -392,7 +392,7 @@ impl Spare {
     }
 }
 
-/// Las rayas de un texto subrayado o tachado: dónde empiezan y su grosor.
+/// The lines of an underlined or struck out text: where they start and their thickness.
 fn strokes(font: &Font) -> impl Iterator<Item = (i32, i32)> {
     let size = font.letters.size;
     let thickness = (size / 14).max(1);
@@ -401,7 +401,7 @@ fn strokes(font: &Font) -> impl Iterator<Item = (i32, i32)> {
     under.into_iter().chain(across)
 }
 
-/// El contorno de un texto, sin girar.
+/// The outline of a text, unrotated.
 fn outline(font: &Font, layout: &Layout) -> Path {
     let mut whole = Path::default();
     for &(glyph, x, y) in &layout.letters {
@@ -419,7 +419,7 @@ fn outline(font: &Font, layout: &Layout) -> Path {
     whole
 }
 
-/// Mezcla el color de las letras con lo que hay debajo.
+/// Blends the color of the letters with what is underneath.
 fn blend(over: u32, under: u32, covered: u32) -> u32 {
     let part = |shift: u32| {
         let (over, under) = (over >> shift & 0xFF, under >> shift & 0xFF);
@@ -466,7 +466,7 @@ pub unsafe extern "system" fn ExtTextOutW(
         0 => Point { x, y },
         _ => state.position,
     };
-    // Primero gira el texto y luego lo coloca donde pide el programa.
+    // First it rotates the text and then places it where the program asks.
     let turned = font.log.escapement % 3600 != 0;
     let turn = match turned {
         true => Matrix::turn(font.log.escapement as f64 / 10.0),
@@ -478,7 +478,7 @@ pub unsafe extern "system" fn ExtTextOutW(
         y: 0,
     });
     if has_recorder {
-        // Las distancias, para que al repetirlo quede igual aunque cambie la fuente.
+        // The distances, so that it looks the same when repeated even if the font changes.
         let mut advances = Vec::with_capacity(units.len());
         for (index, &(glyph, x, _)) in layout.letters.iter().enumerate() {
             let next = layout
@@ -579,7 +579,7 @@ pub unsafe extern "system" fn ExtTextOutW(
             }
         }
         _ => {
-            // Girado o a otra escala: por el contorno.
+            // Rotated or at another scale: by the outline.
             let lines = outline(font, &layout).moved(&place.then(&matrix)).flat();
             let inside = crate::raster::bounds(&lines).intersect(&Region(visible.clone()).bounds());
             let covered = crate::raster::cover(&lines, &inside);
@@ -608,7 +608,7 @@ pub unsafe extern "system" fn ExtTextOutW(
     TRUE
 }
 
-/// Las distancias de un texto en bytes, para el mismo en UTF-16.
+/// The distances of a text in bytes, for the same one in UTF-16.
 unsafe fn wide_spacing(
     bytes: *const u8,
     count: usize,
@@ -622,7 +622,7 @@ unsafe fn wide_spacing(
     let bytes = unsafe { core::slice::from_raw_parts(bytes, count) };
     let (mut at, mut all) = (0, Vec::with_capacity(count * per));
     let mut add = |length: usize, units: usize| {
-        // Lo que avanza un carácter es la suma de lo de sus bytes, en su primera unidad.
+        // The advance of a character is the sum of those of its bytes, in its first unit.
         for part in 0..per {
             let parts = (at..at + length).map(|at| unsafe { *spacing.add(at * per + part) });
             all.push(parts.sum());
@@ -653,7 +653,7 @@ pub unsafe extern "system" fn ExtTextOutA(
     spacing: *const i32,
 ) -> Bool {
     if options & GLYPH_INDEX != 0 {
-        // No es texto, sino los números de 16 bits de los dibujos.
+        // It is not text, but the 16-bit glyph numbers.
         let units = bytes.cast();
         return unsafe { ExtTextOutW(context, x, y, options, area, units, count, spacing) };
     }
@@ -693,7 +693,7 @@ pub unsafe extern "system" fn TextOutA(
     unsafe { TextOutW(context, x, y, units.as_ptr(), units.len() as i32) }
 }
 
-/// Hace algo con la fuente de un contexto y lo demás que cambia cómo se coloca el texto.
+/// Does something with the font of a context and the rest of what changes how the text is placed.
 pub fn with_font<T>(context: u64, action: impl FnOnce(&Font, &State) -> T) -> Option<T> {
     let mut table = table();
     let state = table.context(context)?.state.clone();
@@ -753,7 +753,7 @@ pub unsafe extern "system" fn GetTextExtentExPointW(
     size: *mut Point,
 ) -> Bool {
     let all = unsafe { text(units, count) };
-    // Con un máximo negativo caben todos.
+    // With a negative maximum they all fit.
     let maximum = if maximum < 0 { i32::MAX } else { maximum };
     let done = with_font(context, |font, state| {
         let (mut width, mut at, mut fit) = (0, 0, 0);
@@ -781,7 +781,7 @@ pub unsafe extern "system" fn GetTextExtentExPointW(
     }
 }
 
-/// `TEXTMETRICW` y, con otro tipo de carácter, `TEXTMETRICA`.
+/// `TEXTMETRICW` and, with another character type, `TEXTMETRICA`.
 #[repr(C)]
 pub struct Metrics<T> {
     height: i32,
@@ -806,7 +806,7 @@ pub struct Metrics<T> {
 }
 
 pub fn metrics<T>(font: &Font, [first, last, default, word_break]: [T; 4]) -> Metrics<T> {
-    // En Windows, ese bit a uno significa que no todas miden lo mismo.
+    // In Windows, that bit set to one means that they do not all measure the same.
     const VARIABLE: u8 = 1;
     let letters = &font.letters;
     let (height, ascent) = (letters.height(), letters.ascent());
@@ -906,7 +906,7 @@ pub unsafe extern "system" fn GetCharWidthW(
     unsafe { GetCharWidth32W(context, first, last, widths) }
 }
 
-/// Las posiciones y los que caben van en bytes, como el texto.
+/// The positions and how many fit are in bytes, like the text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTextExtentExPointA(
     context: u64,
@@ -922,7 +922,7 @@ pub unsafe extern "system" fn GetTextExtentExPointA(
         false => unsafe { core::slice::from_raw_parts(bytes, count as usize) },
     };
     let units = unsafe { wide(bytes.as_ptr(), bytes.len()) };
-    // El ancho hasta el final de cada byte.
+    // The width up to the end of each byte.
     let ends = with_font(context, |font, state| {
         let (mut width, mut ends) = (0, Vec::with_capacity(bytes.len()));
         let mut spare = Spare::new(state);
@@ -946,7 +946,7 @@ pub unsafe extern "system" fn GetTextExtentExPointA(
         return fail(INVALID_HANDLE);
     };
     let mut fit = ends.len();
-    // Con un máximo negativo caben todos.
+    // With a negative maximum they all fit.
     if maximum >= 0 {
         fit = ends.iter().take_while(|&&end| end <= maximum).count();
     }

@@ -1,4 +1,4 @@
-//! Fechas y horas escritas como en Estados Unidos, el único idioma que hay.
+//! Dates and times written as in the United States, the only language there is.
 
 use crate::text::copy_text;
 use crate::time::{GetLocalTime, SystemTime, SystemTimeToFileTime};
@@ -32,15 +32,15 @@ pub const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// Sustituye cada grupo de letras iguales de un formato por lo que diga `field`, que
-/// recibe la letra y cuántas hay. Lo que va entre comillas simples se copia tal cual.
+/// Replaces each group of equal letters in a format with what `field` says, which receives the
+/// letter and how many there are. What is between single quotes is copied as is.
 fn fill(picture: &str, field: impl Fn(&mut String, char, usize) -> bool) -> String {
     let mut result = String::new();
     let mut rest = picture.chars().peekable();
     let mut quoted = false;
     while let Some(c) = rest.next() {
         if c == '\'' {
-            // Dos seguidas dentro de un texto son una comilla de verdad.
+            // Two in a row inside a text are a real quote.
             if quoted && rest.next_if_eq(&'\'').is_some() {
                 result.push('\'');
             } else {
@@ -108,11 +108,11 @@ fn time_text(time: &SystemTime, picture: &str) -> String {
     })
 }
 
-/// La fecha pedida o la de ahora. `None` si no existe.
+/// The requested date or the current one. `None` if it does not exist.
 unsafe fn given(time: *const SystemTime) -> Option<SystemTime> {
     if time.is_null() {
         let mut now = MaybeUninit::uninit();
-        // SAFETY: `GetLocalTime` la rellena entera.
+        // SAFETY: `GetLocalTime` fills it in entirely.
         return Some(unsafe {
             GetLocalTime(now.as_mut_ptr());
             now.assume_init()
@@ -130,7 +130,7 @@ unsafe fn picture(format: *const u16, usual: &str) -> String {
     String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(format, length) })
 }
 
-/// Copia el texto con su nulo y devuelve lo que ocupa. Con tamaño cero, solo lo mide.
+/// Copies the text with its null and returns its size. With size zero, it only measures it.
 unsafe fn give(text: &str, target: *mut u16, size: i32) -> i32 {
     let text: Vec<u16> = text.encode_utf16().collect();
     let needed = text.len() as i32 + 1;
@@ -166,7 +166,7 @@ pub unsafe extern "system" fn GetDateFormatW(
         let Some(mut time) = given(time) else {
             return fail(error::INVALID_PARAMETER);
         };
-        // El día de la semana se calcula: el que venga no cuenta.
+        // The day of the week is calculated: the one passed does not count.
         time.day_of_week = crate::time::day_of_week(&time);
         give(&date_text(&time, &picture(format, usual)), target, size)
     }
@@ -193,7 +193,7 @@ pub unsafe extern "system" fn GetTimeFormatW(
     };
     let marker = if flags & NO_MARKER != 0 { "" } else { " tt" };
     let usual = [hour, rest, marker].concat();
-    // Solo importa la hora: la fecha puede no existir.
+    // Only the time matters: the date may not exist.
     let now;
     let time = unsafe {
         if time.is_null() {
@@ -209,7 +209,7 @@ pub unsafe extern "system" fn GetTimeFormatW(
     unsafe { give(&time_text(time, &picture(format, &usual)), target, size) }
 }
 
-/// Como la que no acaba en `Ex`, con el idioma por su nombre.
+/// Like the one not ending in `Ex`, with the language given by name.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDateFormatEx(
     _locale: *const u16,

@@ -1,11 +1,11 @@
-//! Qué letras hay, para los programas que las ofrecen.
+//! Which fonts there are, for the programs that offer them.
 
 use crate::text::{AnyLogFont, Font, LogFont, Metrics, metrics};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Los dos nombres de cada una: el de siempre en Windows, que es el que piden los programas,
-/// y el del archivo con el que se dibuja.
+/// The two names of each one: the usual one in Windows, which is the one programs ask for, and that
+/// of the file it is drawn with.
 const FAMILIES: [&str; 6] = [
     "Courier New",
     "Cousine",
@@ -20,7 +20,7 @@ const STYLES: [(&str, i32, bool); 4] = [
     ("Negrita", 700, false),
     ("Negrita cursiva", 700, true),
 ];
-/// Alfabetos: occidental, griego, turco, báltico, cirílico y centroeuropeo.
+/// Charsets: Western, Greek, Turkish, Baltic, Cyrillic and Central European.
 const SCRIPTS: [(u8, &str); 6] = [
     (0, "Occidental"),
     (161, "Griego"),
@@ -33,7 +33,7 @@ const ANY_SCRIPT: u8 = 1;
 const TRUE_TYPE: u32 = 4;
 const HEIGHT: i32 = 32;
 
-/// `ENUMLOGFONTEXW` y `ENUMLOGFONTEXA`.
+/// `ENUMLOGFONTEXW` and `ENUMLOGFONTEXA`.
 #[repr(C)]
 struct Described<T> {
     font: AnyLogFont<T>,
@@ -42,7 +42,7 @@ struct Described<T> {
     script: [T; 32],
 }
 
-/// `NEWTEXTMETRICEXW` y `NEWTEXTMETRICEXA`.
+/// `NEWTEXTMETRICEXW` and `NEWTEXTMETRICEXA`.
 #[repr(C)]
 struct Measured<T> {
     metrics: Metrics<T>,
@@ -50,15 +50,15 @@ struct Measured<T> {
     em: u32,
     cell: u32,
     average: u32,
-    /// Qué letras tiene (`FONTSIGNATURE`).
+    /// Which letters it has (`FONTSIGNATURE`).
     signature: [u32; 6],
 }
 
 type Told = unsafe extern "system" fn(u64, u64, u32, u64) -> i32;
 
-/// Un tipo de carácter de los textos.
+/// A character type of the texts.
 trait Unit: Copy + Default {
-    /// Los límites de `metrics`.
+    /// The limits of `metrics`.
     const LIMITS: [Self; 4];
     fn all(text: &str) -> Vec<Self>;
     fn font(log: &LogFont) -> AnyLogFont<Self>;
@@ -93,7 +93,7 @@ fn filled<T: Unit, const N: usize>(text: &str) -> [T; N] {
     target
 }
 
-/// En minúsculas, para comparar los nombres. Solo cambia las letras inglesas.
+/// In lowercase, to compare the names. It only changes the English letters.
 pub fn lower(name: &[u16]) -> Vec<u16> {
     let one = |&unit: &u16| match u8::try_from(unit) {
         Ok(byte) => byte.to_ascii_lowercase() as u16,
@@ -107,12 +107,12 @@ fn same(first: &str, second: &[u16]) -> bool {
     lower(&first) == lower(second)
 }
 
-/// Con nombre, cuenta los estilos de esa letra; sin él, uno de cada una.
+/// With a name, enumerates the styles of that font; without it, one of each.
 unsafe fn tell<T: Unit>(name: &[u16], script: u8, by_script: bool, told: u64, data: u64) -> i32 {
-    // SAFETY: es la función que da el programa.
+    // SAFETY: it is the function given by the program.
     let told: Told = unsafe { core::mem::transmute(told) };
     let mut result = 1;
-    // Las de siempre y las que haya traído el programa.
+    // The usual ones and those the program may have brought.
     let mut families: Vec<String> = FAMILIES.iter().map(|&family| family.into()).collect();
     for (family, ..) in crate::face::installed() {
         let family = String::from_utf16_lossy(&family);
@@ -159,7 +159,7 @@ unsafe fn tell<T: Unit>(name: &[u16], script: u8, by_script: bool, told: u64, da
                     cell: crate::face::UNITS as u32,
                     signature: [0xE000_2AFF, 0xC000_7843, 9, 0, 0x2000_019F, 0],
                 };
-                // SAFETY: las dos estructuras viven hasta que vuelve.
+                // SAFETY: both structures live until it returns.
                 result = unsafe {
                     told(
                         &raw const described as u64,
@@ -223,7 +223,7 @@ pub unsafe extern "system" fn EnumFontFamiliesExA(
     }
 }
 
-/// Las dos de antes, que dan cada letra una sola vez.
+/// The two older ones, which give each font only once.
 macro_rules! families {
     ($($wide:ident $narrow:ident)*) => { $(
         #[unsafe(no_mangle)]

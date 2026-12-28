@@ -1,10 +1,10 @@
-//! `uiautomationcore`: contar a un lector de pantalla lo que hay en la ventana. mi-os no
-//! tiene ninguno, así que nadie escucha.
+//! `uiautomationcore`: telling a screen reader what is in the window. mi-os does not have one, so
+//! nobody is listening.
 
 const S_OK: i32 = 0;
 const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
 
-/// El número de una propiedad por su GUID. Cero: no se conoce.
+/// The number of a property by its GUID. Zero: it is not known.
 #[unsafe(no_mangle)]
 pub extern "system" fn UiaLookupId(_kind: i32, _guid: u64) -> i32 {
     0
@@ -36,13 +36,13 @@ no_objects! {
     UiaGetReservedMixedAttributeValue()
 }
 
-/// Nadie escucha: los programas lo preguntan para no preparar avisos en balde.
+/// Nobody is listening: programs ask this to avoid preparing notifications in vain.
 #[unsafe(no_mangle)]
 pub extern "system" fn UiaClientsAreListening() -> i32 {
     0
 }
 
-/// El intérprete de los objetos de la accesibilidad de antes, que tampoco está.
+/// The proxy for the objects of the older accessibility, which does not exist either.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn UiaProviderFromIAccessible(
     _object: u64,
@@ -50,7 +50,7 @@ pub unsafe extern "system" fn UiaProviderFromIAccessible(
     _flags: u32,
     target: *mut u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
@@ -62,12 +62,12 @@ pub unsafe extern "system" fn UiaIAccessibleFromProvider(
     target: *mut u64,
     _child: u64,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
     E_NOTIMPL
 }
 
-/// Avisos que no recoge nadie, y olvidar a quien los daba.
+/// Notifications that nobody collects, and forgetting whoever gave them.
 macro_rules! unheard {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]

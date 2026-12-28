@@ -1,5 +1,5 @@
-//! Lo que un programa cambia de sus sockets: hasta dónde llega lo que envía, y qué quiere saber
-//! de lo que recibe.
+//! What a program changes in its sockets: how far what it sends goes, and what it wants to know
+//! about what it receives.
 
 use super::packet::{TIME_TO_LIVE, Way};
 use super::{Class, Kind, Message, ORPHAN, Result, STACK, Socket, Stack};
@@ -13,7 +13,7 @@ pub struct Options {
     group_hops: u8,
     group_returns: bool,
     whole: bool,
-    /// En los de paquetes enteros.
+    /// In those of whole packets.
     pub own_header: bool,
     pub watch: bool,
     pub nobody_fails: bool,
@@ -23,7 +23,7 @@ pub struct Options {
 }
 
 impl Options {
-    /// Como empiezan en Windows. Lo de un grupo no sale de la red.
+    /// As they start in Windows. Group traffic does not leave the network.
     pub const NORMAL: Self = Self {
         hops: TIME_TO_LIVE,
         group_hops: 1,
@@ -48,13 +48,13 @@ impl Options {
         }
     }
 
-    /// Lo que se ha pedido saber de un mensaje, en varios `WSACMSGHDR`.
+    /// What has been asked to be known about a message, in several `WSACMSGHDR`.
     pub(super) fn control(&self, message: &Message) -> Vec<u8> {
-        /// Los niveles de las dos versiones, y lo que se dice.
+        /// The levels of the two versions, and what is said.
         const SHORT: u32 = 0;
         const LONG: u32 = 41;
         const PLACE: u32 = 19;
-        // El de IPv4 es el de la opción que los pone.
+        // The IPv4 one is that of the option that sets them.
         const HOPS: [u32; 2] = [4, 21];
         const HEADER: usize = 16;
         let mut all = Vec::new();
@@ -87,7 +87,7 @@ impl Options {
 }
 
 impl Stack {
-    /// Apunta si alguien quiere ver lo que sale.
+    /// Records whether someone wants to see what goes out.
     pub(super) fn mind_watchers(&mut self) {
         let mut sockets = self.sockets.values();
         self.link.is_watched = sockets.any(|entry| entry.options.watch);
@@ -139,8 +139,8 @@ impl Socket {
 }
 
 impl Stack {
-    /// Se despide de la conexión y deja el socket como recién abierto, con el puerto que se le
-    /// hubiera dado.
+    /// Says goodbye to the connection and leaves the socket as if newly opened, with the port it
+    /// had been given.
     fn reuse(&mut self, id: u64) -> Result {
         let (entry, link) = self.entry(id);
         let Kind::Tcp(tcp) = &mut entry.kind else {
@@ -157,7 +157,7 @@ impl Stack {
             entry.address = nowhere;
         }
         if !is_over {
-            // La conexión acaba de despedirse por su cuenta.
+            // The connection finishes saying goodbye on its own.
             let new = self.add(kind, family, owner);
             let mut old = self.sockets.remove(&new).expect("se acaba de poner");
             (old.port, old.address, old.is_accepted) = (port, address, true);

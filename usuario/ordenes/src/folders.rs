@@ -1,4 +1,4 @@
-//! `dir`, `md` y `rd`.
+//! `dir`, `md` and `rd`.
 
 use crate::words::{self, HIDDEN, SYSTEM, Words, matches, split};
 use crate::{Result, ask, failure, say};
@@ -34,7 +34,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Con puntos cada tres cifras.
+/// With dots every three digits.
 pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut text = String::new();
@@ -47,11 +47,11 @@ pub fn grouped(number: u64) -> String {
     text
 }
 
-/// Fecha y hora locales.
+/// Local date and time.
 pub fn date(time: u64) -> String {
     let mut local = 0;
     let mut parts = [0; 8];
-    // SAFETY: los punteros son válidos durante las llamadas.
+    // SAFETY: the pointers are valid during the calls.
     unsafe {
         FileTimeToLocalFileTime(&time, &mut local);
         FileTimeToSystemTime(&local, &mut parts);
@@ -63,7 +63,7 @@ pub fn date(time: u64) -> String {
 fn free_space(folder: &str) -> u64 {
     let folder: Vec<u16> = folder.encode_utf16().chain([0]).collect();
     let mut available = 0;
-    // SAFETY: los punteros son válidos durante la llamada, y los que no interesan, nulos.
+    // SAFETY: the pointers are valid during the call, and the ones of no interest, null.
     unsafe {
         GetDiskFreeSpaceExW(
             folder.as_ptr(),
@@ -75,15 +75,15 @@ fn free_space(folder: &str) -> u64 {
     available
 }
 
-/// Las dos primeras líneas de `dir`: cómo se llama el disco y su número.
+/// The first two lines of `dir`: the name of the disk and its number.
 pub fn show_volume(folder: &str) {
-    // Los de red (`\\\\equipo`) no tienen letra.
+    // Network ones (`\\\\equipo`) have no letter.
     let Some((drive, _)) = folder.split_once(':') else {
         return;
     };
     let root: Vec<u16> = format!("{drive}:\\\0").encode_utf16().collect();
     let (mut name, mut serial) = ([0; 261], 0);
-    // SAFETY: los punteros son válidos durante la llamada, y los que no interesan, nulos.
+    // SAFETY: the pointers are valid during the call, and the ones of no interest, null.
     let done = unsafe {
         GetVolumeInformationW(
             root.as_ptr(),
@@ -127,7 +127,7 @@ impl Entry {
     }
 }
 
-/// Las letras de `/a:hs-d` o `/o:-n`, cada una con su signo menos o sin él.
+/// The letters of `/a:hs-d` or `/o:-n`, each with its minus sign or without it.
 fn letters(text: &str) -> Vec<(char, bool)> {
     let mut negative = false;
     let mut letters = Vec::new();
@@ -159,13 +159,13 @@ fn is_option(option: &str) -> bool {
 
 struct Listing {
     words: Words,
-    /// Qué atributos deben tener (`false`) o no tener (`true`).
+    /// Which attributes they must have (`false`) or not have (`true`).
     attributes: Vec<(u32, bool)>,
     order: Vec<(char, bool)>,
     files: u64,
     bytes: u64,
     folders: u64,
-    /// Si aún no se ha enseñado ninguna carpeta.
+    /// Whether no folder has been shown yet.
     first: bool,
 }
 
@@ -186,7 +186,7 @@ impl Listing {
                     && self.attributes.iter().all(fits)
             })
             .collect();
-        // La primera letra es la que más manda.
+        // The first letter takes precedence.
         for &(letter, reverse) in self.order.iter().rev() {
             entries.sort_by(|one, other| {
                 let order = match letter {
@@ -209,13 +209,13 @@ impl Listing {
         let bare = self.words.has("b");
         let deep = self.words.has("s");
         let mut place = words::full(folder);
-        // La raíz (`C:\`) sí lleva la barra.
+        // The root (`C:\`) does have the backslash.
         if place.len() > 3 && place.ends_with('\\') {
             place.pop();
         }
         let entries = self.entries(folder, patterns);
         let (mut files, mut bytes, mut folders) = (0, 0, 0);
-        // Lo primero sale aunque no haya nada, para que se vea dónde se ha buscado.
+        // The first part appears even if there is nothing, to show where the search was made.
         if !bare && (!entries.is_empty() || self.first) {
             say!("");
             say!(" Directorio de {place}");
@@ -278,7 +278,7 @@ pub fn list(arguments: &[String]) -> Result {
         options.rfind(|option: &&String| option.starts_with(letter))
     };
     let attributes = match last('a') {
-        // Los ocultos y los del sistema solo salen si se piden.
+        // Hidden and system ones only appear if requested.
         None => vec![(HIDDEN, true), (SYSTEM, true)],
         Some(option) => letters(&option[1..])
             .into_iter()
@@ -297,7 +297,7 @@ pub fn list(arguments: &[String]) -> Result {
     };
     let order = match last('o') {
         Some(option) if option.len() > 1 => letters(&option[1..]),
-        // Las carpetas delante.
+        // Folders first.
         Some(_) => vec![('g', false), ('n', false)],
         None => vec![],
     };
@@ -314,11 +314,11 @@ pub fn list(arguments: &[String]) -> Result {
         folders: 0,
         first: true,
     };
-    // Los de una misma carpeta van juntos: el intérprete cambia `*.txt` por todos sus nombres.
+    // Those of the same folder go together: the interpreter replaces `*.txt` with all their names.
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
     for path in &paths {
         let (folder, pattern) = match path.is_empty() || Path::new(path).is_dir() {
-            // `C:` es la carpeta actual de esa unidad, y no lleva barra.
+            // `C:` is the current folder of that drive, and has no backslash.
             true if path.is_empty() || path.ends_with(['\\', ':']) => (path.clone(), "*"),
             true => (format!("{path}\\"), "*"),
             false => {
@@ -339,7 +339,7 @@ pub fn list(arguments: &[String]) -> Result {
         listing.show(&folder, &patterns);
         place = folder;
     }
-    // Una carpeta vacía sí existe.
+    // An empty folder does exist.
     let asked = |path: &String| path.is_empty() || Path::new(path).is_dir();
     if listing.files + listing.folders == 0 && (listing.words.has("b") || !paths.iter().any(asked))
     {

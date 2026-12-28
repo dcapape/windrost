@@ -1,5 +1,5 @@
-//! `bcrypt.dll`: resúmenes, AES, RSA y curvas elípticas, con las bibliotecas de RustCrypto,
-//! que son las mismas con las que se comprueban los certificados.
+//! `bcrypt.dll`: hashes, AES, RSA and elliptic curves, with the RustCrypto libraries, which are the
+//! same ones used to check certificates.
 
 mod agree;
 mod asymmetric;
@@ -40,9 +40,9 @@ enum Algorithm {
     Rsa {
         can_encrypt: bool,
     },
-    /// Los bytes de cada coordenada; cero si lo dice la clave.
+    /// The bytes of each coordinate; zero if the key says it.
     Curve(u32),
-    /// Lo mismo, para acordar una clave en vez de firmar.
+    /// The same, for agreeing on a key instead of signing.
     Exchange(u32),
     Random,
     Pbkdf2,
@@ -73,10 +73,10 @@ const ALGORITHMS: [(&str, Algorithm); 20] = [
     ("HKDF", Algorithm::Hkdf),
 ];
 
-/// Lo que hay detrás de un `BCRYPT_ALG_HANDLE`.
+/// What is behind a `BCRYPT_ALG_HANDLE`.
 struct Provider {
     algorithm: Algorithm,
-    /// Sus resúmenes llevan clave.
+    /// Its hashes have a key.
     is_keyed: bool,
     is_reusable: bool,
     mode: AtomicU8,
@@ -87,17 +87,17 @@ struct Key {
     mode: AtomicU8,
 }
 
-/// Todos los objetos se dan como un puntero a uno de estos: el tamaño da igual, porque
-/// siempre van en su propio bloque.
+/// All objects are given as a pointer to one of these: the size does not matter, because they
+/// always go in their own block.
 #[allow(clippy::large_enum_variant)]
 enum Object {
     Provider(Provider),
     Hash(Hash),
     Key(Key),
     Pair(Pair),
-    /// Lo que se da para derivar claves, y con qué algoritmo.
+    /// What is given to derive keys, and with which algorithm.
     Seed(derive::Seed),
-    /// Lo acordado entre dos claves.
+    /// What was agreed between two keys.
     Agreed(Vec<u8>),
 }
 
@@ -105,13 +105,13 @@ fn give(object: Object) -> u64 {
     Box::into_raw(Box::new(object)) as u64
 }
 
-/// Los números fijos con los que se nombra un algoritmo sin abrirlo.
+/// The fixed numbers that name an algorithm without opening it.
 fn fixed(handle: u64) -> Option<Provider> {
     const KEYED: u64 = 0x80;
     let (algorithm, is_keyed, mode) = match handle {
         0x21 | 0x31 | 0x41 | 0x51 | 0x61 | 0x91 | 0xA1 | 0xB1 | 0xC1 | 0xD1 => {
             let is_keyed = handle & KEYED != 0;
-            // Van en el mismo orden, y las que llevan clave, siete puestos después.
+            // They go in the same order, and the keyed ones, seven places later.
             let index = (handle >> 4) as usize - if is_keyed { 9 } else { 2 };
             (ALGORITHMS[index].1, is_keyed, Mode::Cbc)
         }
@@ -140,7 +140,7 @@ fn fixed(handle: u64) -> Option<Provider> {
     })
 }
 
-/// Hace algo con un algoritmo, abierto o de los fijos.
+/// Does something with an algorithm, either opened or one of the fixed ones.
 unsafe fn with_provider<T>(handle: u64, action: impl FnOnce(&Provider) -> Result<T>) -> Result<T> {
     const LAST_FIXED: u64 = 0x1000;
     if handle < LAST_FIXED {
@@ -154,14 +154,14 @@ unsafe fn with_provider<T>(handle: u64, action: impl FnOnce(&Provider) -> Result
 
 /// Cualquier otro objeto.
 unsafe fn object<'a>(handle: u64) -> Result<&'a Object> {
-    // Un puntero siempre es par; los algoritmos fijos, impares.
+    // A pointer is always even; the fixed algorithms, odd.
     if handle == 0 || handle & 1 != 0 {
         return Err(Status::INVALID_HANDLE);
     }
     Ok(unsafe { &*(handle as *const Object) })
 }
 
-/// Un resumen, que un programa no usa desde dos hilos a la vez.
+/// A hash, which a program does not use from two threads at once.
 unsafe fn hash<'a>(handle: u64) -> Result<&'a mut Hash> {
     unsafe { object(handle)? };
     match unsafe { &mut *(handle as *mut Object) } {
@@ -187,7 +187,7 @@ unsafe fn wide<'a>(text: *const u16) -> &'a [u16] {
     unsafe { slice::from_raw_parts(text, length) }
 }
 
-/// Copia un resultado, si cabe. Sin sitio dice cuánto hace falta.
+/// Copies a result, if it fits. With no space it says how much is needed.
 unsafe fn deliver(data: &[u8], target: *mut u8, room: u32, size: *mut u32) -> Result {
     unsafe {
         if !size.is_null() {
@@ -199,7 +199,7 @@ unsafe fn deliver(data: &[u8], target: *mut u8, room: u32, size: *mut u32) -> Re
         if (room as usize) < data.len() {
             return Err(BUFFER_TOO_SMALL);
         }
-        // Quizá se escribe donde estaba lo de entrada.
+        // The output may be written where the input was.
         target.copy_from(data.as_ptr(), data.len());
     }
     Ok(())
@@ -247,7 +247,7 @@ pub unsafe extern "system" fn BCryptCloseAlgorithmProvider(handle: u64, _flags: 
     }
 }
 
-/// Aquí solo hay una biblioteca de cifrado, y no se elige.
+/// Here there is only one encryption library, and it is not chosen.
 #[unsafe(no_mangle)]
 pub extern "system" fn BCryptResolveProviders(
     _context: u64,
@@ -262,7 +262,7 @@ pub extern "system" fn BCryptResolveProviders(
     NOT_FOUND
 }
 
-/// Lo que dan las funciones que hacen listas.
+/// What the functions that make lists give.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptFreeBuffer(buffer: *mut u8) {
     unsafe { crate::memory::CryptMemFree(buffer) }
@@ -280,7 +280,7 @@ unsafe extern "system" {
 }
 
 pub fn random(target: &mut [u8]) {
-    // SAFETY: el tamaño es el suyo. No falla.
+    // SAFETY: the size is its own. It does not fail.
     unsafe { ProcessPrng(target.as_mut_ptr(), target.len()) };
 }
 
@@ -300,7 +300,8 @@ pub unsafe extern "system" fn BCryptGenRandom(
 
 // --- Propiedades ---
 
-/// Lo que ocupan los objetos en Windows. Aquí van aparte, pero hay quien reserva el sitio.
+/// The space objects take up in Windows. Here they go separately, but some programs reserve the
+/// space.
 const HASH_OBJECT: u32 = 0x200;
 const KEY_OBJECT: u32 = 0x400;
 
@@ -437,7 +438,7 @@ pub unsafe extern "system" fn BCryptSetProperty(
     })
 }
 
-// --- Resúmenes ---
+// --- Hashes ---
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptCreateHash(
@@ -515,7 +516,7 @@ pub unsafe extern "system" fn BCryptDestroyHash(handle: u64) -> Status {
     }
 }
 
-/// Todo de una vez.
+/// Everything in one go.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BCryptHash(
     algorithm: u64,
@@ -544,7 +545,7 @@ pub unsafe extern "system" fn BCryptHash(
 
 // --- Claves ---
 
-/// `BCRYPT_KEY_DATA_BLOB_HEADER`: «KDBM», la versión y el tamaño.
+/// `BCRYPT_KEY_DATA_BLOB_HEADER`: "KDBM", the version and the size.
 const KEY_BLOB: [u32; 2] = [0x4D42_444B, 1];
 
 fn new_key(provider: &Provider, secret: &[u8]) -> Result<Object> {
@@ -686,7 +687,7 @@ pub unsafe extern "system" fn BCryptDestroyKey(key: u64) -> Status {
 
 const BLOCK_PADDING: u32 = 1;
 
-/// Dónde y con qué se cifra: los argumentos que comparten las dos funciones.
+/// Where and with what it is encrypted: the arguments shared by the two functions.
 struct Call {
     key: u64,
     padding: *const u8,
@@ -755,7 +756,7 @@ impl Call {
             }
         }
         key.secret.blocks(mode, &mut start, &mut data, encrypts);
-        // Quien sigue por donde iba da el mismo sitio en la siguiente llamada.
+        // Whoever continues from where it was gives the same place in the next call.
         if mode == Mode::Cbc && !self.start.is_null() {
             unsafe { self.start.copy_from_nonoverlapping(start.as_ptr(), 16) };
         }

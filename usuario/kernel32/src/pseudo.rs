@@ -1,6 +1,6 @@
-//! Consolas virtuales: un programa abre a otro en una consola que enseña él, como hace un
-//! terminal. Lo que se teclea le llega al otro por una tubería, y lo que escribe sale por la
-//! otra. Dos hilos de este proceso las atienden; lo demás lo hace el núcleo.
+//! Virtual consoles: a program opens another in a console that it shows itself, as a terminal does.
+//! What is typed reaches the other one through a pipe, and what it writes comes out through the
+//! other pipe. Two threads of this process serve them; the kernel does the rest.
 
 use crate::console::Coordinates;
 use crate::native::NtConsoleControl;
@@ -20,19 +20,19 @@ const E_INVALIDARG: Hresult = 0x8007_0057;
 const E_HANDLE: Hresult = 0x8007_0006;
 const E_UNEXPECTED: Hresult = 0x8000_FFFF;
 
-/// Lo que hay detrás de un `HPCON`.
+/// What is behind an `HPCON`.
 pub struct Console {
-    /// El del núcleo.
+    /// The kernel one.
     handle: u64,
-    /// El hilo que lee lo que se teclea.
+    /// The thread that reads what is typed.
     reader: u64,
 }
 
-/// Los `HPCON` abiertos, para no hacer caso de otros.
+/// The open `HPCON`s, so as to ignore others.
 static OPEN: Lock<Vec<u64>> = Lock::new(Vec::new());
 
 fn control(operation: u32, console: u64, [a, b, c]: [u64; 3]) -> Result<(), Status> {
-    // SAFETY: el núcleo comprueba las direcciones.
+    // SAFETY: the kernel checks the addresses.
     unsafe { NtConsoleControl(operation, console, a, b, c, 0) }
         .ok()
         .map(drop)
@@ -42,18 +42,18 @@ fn close(handle: u64) {
     crate::file::CloseHandle(handle);
 }
 
-/// El identificador del núcleo de un `HPCON`.
+/// The kernel handle of an `HPCON`.
 pub unsafe fn kernel_handle(console: u64) -> Option<u64> {
     let is_open = OPEN.lock().contains(&console);
-    // SAFETY: los de la lista siguen vivos.
+    // SAFETY: those in the list are still alive.
     is_open.then(|| unsafe { (*(console as *const Console)).handle })
 }
 
-/// Lo que recibe cada hilo: su identificador de la consola y su extremo de la tubería.
+/// What each thread receives: its handle to the console and its end of the pipe.
 struct Work {
     console: u64,
     pipe: u64,
-    /// Hay que preguntar al terminal dónde está el cursor.
+    /// The terminal has to be asked where the cursor is.
     asks: bool,
 }
 
@@ -73,7 +73,7 @@ pub unsafe extern "system" fn CreatePseudoConsole(
         const ALL: u64 = u64::MAX;
         const SAME_ACCESS: u32 = 2;
         let mut new = 0;
-        // SAFETY: el núcleo comprueba el identificador.
+        // SAFETY: the kernel checks the handle.
         let done = unsafe { DuplicateHandle(ALL, handle, ALL, &mut new, 0, 0, SAME_ACCESS) };
         (done != 0).then_some(new)
     };
@@ -95,7 +95,7 @@ pub unsafe extern "system" fn CreatePseudoConsole(
             pipe,
             asks,
         }));
-        // SAFETY: el hilo se queda con lo suyo.
+        // SAFETY: the thread keeps what is its own.
         unsafe {
             let (routine, work) = (routine as usize as u64, work as u64);
             crate::thread::CreateThread(ptr::null(), 0, routine, work, 0, ptr::null_mut())
@@ -108,7 +108,7 @@ pub unsafe extern "system" fn CreatePseudoConsole(
         reader,
     })) as u64;
     OPEN.lock().push(console);
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { *target = console };
     0
 }
@@ -118,7 +118,7 @@ pub unsafe extern "system" fn ResizePseudoConsole(console: u64, size: Coordinate
     if size.x <= 0 || size.y <= 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: la lista dice si es uno de verdad.
+    // SAFETY: the list says whether it is a real one.
     let Some(console) = (unsafe { kernel_handle(console) }) else {
         return E_INVALIDARG;
     };
@@ -128,16 +128,16 @@ pub unsafe extern "system" fn ResizePseudoConsole(console: u64, size: Coordinate
     }
 }
 
-/// Acaba con los programas que hay en ella. Lo que quede por escribir aún sale.
+/// Ends the programs in it. Whatever is left to write still comes out.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ClosePseudoConsole(console: u64) {
     finish(console, false);
 }
 
-/// Deja que siga hasta que salgan todos sus programas.
+/// Lets it continue until all its programs exit.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ReleasePseudoConsole(console: u64) -> Hresult {
-    // SAFETY: la lista dice si es uno de verdad.
+    // SAFETY: the list says whether it is a real one.
     match unsafe { kernel_handle(console) } {
         Some(console) => match control(CLOSE_PSEUDO, console, [1, 0, 0]) {
             Ok(()) => 0,
@@ -154,18 +154,18 @@ fn finish(console: u64, wait: bool) {
     };
     open.swap_remove(at);
     drop(open);
-    // SAFETY: estaba en la lista, y ya no lo encuentra nadie más.
+    // SAFETY: it was in the list, and nobody else can find it any more.
     let console = unsafe { Box::from_raw(console as *mut Console) };
     let _ = control(CLOSE_PSEUDO, console.handle, [wait as u64, 0, 0]);
-    // Quien lee lo que se teclea puede estar esperando para siempre.
+    // Whoever reads what is typed may be waiting forever.
     crate::power::CancelSynchronousIo(console.reader);
     close(console.reader);
     close(console.handle);
 }
 
-/// El hilo que manda al terminal lo que se escribe.
+/// The thread that sends to the terminal what is written.
 unsafe extern "system" fn send_output(work: *mut Work) -> u32 {
-    // SAFETY: es el que ha preparado `CreatePseudoConsole`.
+    // SAFETY: it is the one that `CreatePseudoConsole` has prepared.
     let work = unsafe { Box::from_raw(work) };
     let mut buffer = alloc::vec![0_u8; 32 << 10];
     let mut is_listening = true;
@@ -173,9 +173,9 @@ unsafe extern "system" fn send_output(work: *mut Work) -> u32 {
         let (mut rest, mut written) = (data, 0);
         while is_listening && !rest.is_empty() {
             let (start, count) = (rest.as_ptr(), rest.len() as u32);
-            // SAFETY: los datos duran lo que la llamada.
+            // SAFETY: the data lasts as long as the call.
             let done = unsafe { WriteFile(work.pipe, start, count, &mut written, ptr::null_mut()) };
-            // Aunque ya no escuche nadie, los programas siguen.
+            // Even if nobody is listening any more, the programs continue.
             is_listening = done != 0 && written > 0;
             rest = &rest[(written as usize).min(rest.len())..];
         }
@@ -201,9 +201,9 @@ unsafe extern "system" fn send_output(work: *mut Work) -> u32 {
     0
 }
 
-/// El hilo que convierte en teclas lo que manda el terminal.
+/// The thread that turns what the terminal sends into keys.
 unsafe extern "system" fn take_input(work: *mut Work) -> u32 {
-    // SAFETY: es el que ha preparado `CreatePseudoConsole`.
+    // SAFETY: it is the one that `CreatePseudoConsole` has prepared.
     let work = unsafe { Box::from_raw(work) };
     let mut keys = Keys {
         console: work.console,
@@ -214,7 +214,7 @@ unsafe extern "system" fn take_input(work: *mut Work) -> u32 {
     let (mut buffer, mut bytes) = ([0_u8; 4096], Vec::new());
     loop {
         let (mut count, size) = (0, buffer.len() as u32);
-        // SAFETY: la memoria dura lo que la llamada.
+        // SAFETY: the memory lasts as long as the call.
         let done = unsafe {
             let start = buffer.as_mut_ptr();
             ReadFile(work.pipe, start, size, &mut count, ptr::null_mut())
@@ -223,7 +223,7 @@ unsafe extern "system" fn take_input(work: *mut Work) -> u32 {
             break;
         }
         bytes.extend_from_slice(&buffer[..count as usize]);
-        // Un carácter partido espera al resto.
+        // A split character waits for the rest.
         let whole = match core::str::from_utf8(&bytes) {
             Err(error) if error.error_len().is_none() => error.valid_up_to(),
             _ => bytes.len(),
@@ -245,13 +245,13 @@ const ESCAPE: char = '\x1B';
 struct Keys {
     console: u64,
     asks: bool,
-    /// Una secuencia a medias.
+    /// An incomplete sequence.
     pending: String,
-    /// La primera mitad de un carácter mandado como tecla de Win32.
+    /// The first half of a character sent as a Win32 key.
     half: Option<u16>,
 }
 
-/// Lo que mide la secuencia de escape con la que empieza un texto, o nada si está a medias.
+/// The length of the escape sequence that a text starts with, or nothing if it is incomplete.
 fn sequence_length(text: &str) -> Option<usize> {
     let mut chars = text.char_indices().skip(1);
     let (at, first) = chars.next()?;
@@ -265,7 +265,7 @@ fn sequence_length(text: &str) -> Option<usize> {
 }
 
 impl Keys {
-    /// Devuelve si se sigue.
+    /// Returns whether to continue.
     fn take(&mut self, new: &str) -> bool {
         self.pending.push_str(new);
         let text = core::mem::take(&mut self.pending);
@@ -273,7 +273,7 @@ impl Keys {
         let mut records = Vec::new();
         while let Some(first) = rest.chars().next() {
             if first != ESCAPE || rest.len() == 1 {
-                // Un escape suelto es la tecla.
+                // A lone escape is the key.
                 self.character(first, 0, &mut records);
                 rest = &rest[first.len_utf8()..];
                 continue;
@@ -290,7 +290,7 @@ impl Keys {
     }
 
     fn send(&self, mut records: &[InputRecord]) -> bool {
-        /// Lo que cabe de una vez en la cola del núcleo.
+        /// What fits at once in the queue of the kernel.
         const ROOM: usize = 256;
         const AT_ONCE: usize = 64;
         while !records.is_empty() {
@@ -298,7 +298,7 @@ impl Keys {
             if control(COUNT, self.console, [&raw mut waiting as u64, 0, 0]).is_err() {
                 return false;
             }
-            // Al pegar mucho, hay que esperar a que el programa lo vaya leyendo.
+            // When pasting a lot, it has to wait for the program to read it.
             if waiting as usize + AT_ONCE > ROOM {
                 crate::thread::Sleep(5);
                 continue;
@@ -313,7 +313,7 @@ impl Keys {
         true
     }
 
-    /// Las secuencias le llegan como tales al programa que las quiere.
+    /// Sequences reach the program that wants them as such.
     fn wants_sequences(&self) -> bool {
         let mut mode = 0_u32;
         control(GET_MODE, self.console, [&raw mut mode as u64, 0, 0]).is_ok()
@@ -360,7 +360,7 @@ impl Keys {
             }
             return;
         }
-        // Alt y otra tecla.
+        // Alt and another key.
         if !is_control && !text.starts_with("\x1BO") {
             self.character(last, LEFT_ALT, records);
             return;
@@ -394,7 +394,7 @@ impl Keys {
                 self.both(press(0x09, 0x09, SHIFT), records);
                 return;
             }
-            // Las demás no son de ninguna tecla.
+            // The others do not belong to any key.
             _ => return,
         };
         if (0x21..=0x2E).contains(&key) {
@@ -403,7 +403,7 @@ impl Keys {
         self.both(press(key, 0, state), records);
     }
 
-    /// Lo que se teclea para escribir un carácter.
+    /// What is typed to write a character.
     fn character(&mut self, c: char, state: u32, records: &mut Vec<InputRecord>) {
         let mut units = [0; 2];
         let units = c.encode_utf16(&mut units);
@@ -414,7 +414,7 @@ impl Keys {
             '\x08' => (0x08, 0x7F, LEFT_CONTROL),
             ESCAPE => (0x1B, 0x1B, 0),
             '\0' => (0x20, 0, LEFT_CONTROL),
-            // Ctrl y una letra.
+            // Ctrl and a letter.
             '\x01'..='\x1A' => (c as u16 + 0x40, c as u16, LEFT_CONTROL),
             '\x1C'..='\x1F' => (0, c as u16, LEFT_CONTROL),
             'A'..='Z' => (c as u16, c as u16, SHIFT),
@@ -430,7 +430,7 @@ impl Keys {
         self.both(press(key, unit, state | more), records);
     }
 
-    /// Pulsa una tecla y la suelta.
+    /// Presses a key and releases it.
     fn both(&mut self, record: InputRecord, records: &mut Vec<InputRecord>) {
         self.half = None;
         records.extend([record, InputRecord { down: 0, ..record }]);
@@ -449,9 +449,9 @@ fn press(key: u16, character: u16, state: u32) -> InputRecord {
     }
 }
 
-// --- Los atributos de un proceso nuevo ---
+// --- The attributes of a new process ---
 
-/// `PROC_THREAD_ATTRIBUTE_LIST`, que es de cada sistema.
+/// `PROC_THREAD_ATTRIBUTE_LIST`, which is specific to each system.
 #[repr(C)]
 pub struct Attributes {
     room: u32,
@@ -459,7 +459,7 @@ pub struct Attributes {
     flags: u64,
 }
 
-/// Uno de los que van detrás.
+/// One of those that follow.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Attribute {
@@ -474,7 +474,7 @@ const JOB_LIST: u64 = 0x2_000D;
 const PSEUDO_CONSOLE: u64 = 0x2_0016;
 
 unsafe fn slots(list: *mut Attributes) -> *mut Attribute {
-    // SAFETY: van justo detrás.
+    // SAFETY: they go right after it.
     unsafe { list.add(1).cast() }
 }
 
@@ -490,7 +490,7 @@ pub unsafe extern "system" fn InitializeProcThreadAttributeList(
         return crate::fail(crate::error::INVALID_PARAMETER);
     }
     let needed = size_of::<Attributes>() + count as usize * size_of::<Attribute>();
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let given = core::mem::replace(&mut *size, needed);
         if list.is_null() || given < needed {
@@ -528,7 +528,7 @@ pub unsafe extern "system" fn UpdateProcThreadAttribute(
     if !fits {
         return crate::fail(BAD_LENGTH);
     }
-    // SAFETY: la lista la preparó `InitializeProcThreadAttributeList`.
+    // SAFETY: `InitializeProcThreadAttributeList` prepared the list.
     unsafe {
         let used = core::slice::from_raw_parts(slots(list), (*list).count as usize);
         if used.iter().any(|one| one.kind == kind) {
@@ -547,7 +547,7 @@ pub unsafe extern "system" fn UpdateProcThreadAttribute(
 #[unsafe(no_mangle)]
 pub extern "system" fn DeleteProcThreadAttributeList(_list: *mut Attributes) {}
 
-/// Lo que mi-os entiende de una lista. Lo demás son límites de seguridad que no tiene.
+/// What mi-os understands of a list. The rest are security limits that it does not have.
 #[derive(Default)]
 pub struct Wanted {
     pub console: u64,
@@ -561,11 +561,11 @@ pub unsafe fn wanted(list: *mut Attributes) -> Wanted {
     if list.is_null() {
         return wanted;
     }
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         for one in core::slice::from_raw_parts(slots(list), (*list).count as usize) {
             match one.kind {
-                // El valor es el propio identificador, no su dirección.
+                // The value is the handle itself, not its address.
                 PSEUDO_CONSOLE => wanted.console = kernel_handle(one.value).unwrap_or(u64::MAX),
                 PARENT_PROCESS => wanted.parent = *(one.value as *const u64),
                 HANDLE_LIST => wanted.handles = Some((one.value as *const u64, one.size / 8)),

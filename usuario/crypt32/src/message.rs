@@ -1,4 +1,4 @@
-//! `CryptMsg…` y `CryptQueryObject`: abrir algo firmado y preguntar por sus partes.
+//! `CryptMsg…` and `CryptQueryObject`: opening something signed and asking about its parts.
 
 use crate::bcrypt::Pair;
 use crate::certificate::{self, Certificate, Data, X509};
@@ -15,18 +15,18 @@ use core::{ptr, slice};
 
 const PKCS7: u32 = 0x1_0000;
 
-/// Lo que hay detrás de un `HCRYPTMSG`: el mensaje entero, que se trocea al preguntar.
+/// What is behind an `HCRYPTMSG`: the whole message, which is split up when asked about.
 #[derive(Default)]
 pub struct Message {
     data: Lock<Vec<u8>>,
-    /// Es una firma suelta: lo firmado va aparte.
+    /// It is a detached signature: what is signed goes separately.
     is_detached: bool,
     detached: Lock<Option<Vec<u8>>>,
     complete: AtomicBool,
 }
 
 impl Message {
-    /// Una firma suelta, con lo que se firmó.
+    /// A detached signature, with what was signed.
     pub fn apart(signature: Vec<u8>, content: Vec<u8>) -> Self {
         Self {
             is_detached: true,
@@ -49,7 +49,7 @@ impl Message {
         Some(list.filter_map(Data::parse).collect())
     }
 
-    /// Comprueba una firma con la clave de un certificado o con el propio certificado.
+    /// Verifies a signature with the key of a certificate or with the certificate itself.
     pub fn verify(&self, index: usize, key: &Pair) -> Result {
         let data = self.data.lock().clone();
         let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
@@ -59,7 +59,7 @@ impl Message {
         keys::verify_signer(signer, content, key)
     }
 
-    /// Lo que se firmó, comparado con su resumen: no dice nada de quién lo hizo.
+    /// What was signed, compared with its hash: it says nothing about who did it.
     fn verify_hash(&self) -> Result {
         let data = self.data.lock().clone();
         let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
@@ -73,7 +73,7 @@ impl Message {
     }
 }
 
-/// Por qué se puede preguntar.
+/// What can be asked about.
 mod parameter {
     pub const KIND: u32 = 1;
     pub const CONTENT: u32 = 2;
@@ -95,7 +95,7 @@ pub fn oid(id: &[u8]) -> alloc::string::String {
     der::oid_to_text(id).unwrap_or_else(|| "\0".into())
 }
 
-/// Los números de serie van en Windows del byte menos importante al más importante.
+/// In Windows, serial numbers go from the least significant byte to the most significant.
 pub fn reversed(serial: &[u8]) -> Vec<u8> {
     serial.iter().rev().copied().collect()
 }
@@ -106,7 +106,7 @@ pub fn put_algorithm(layout: &mut Layout, at: usize, algorithm: &Algorithm) {
     layout.blob(at + 8, algorithm.parameters);
 }
 
-/// `CRYPT_ATTRIBUTES`: cuántos y dónde. Cada uno, su nombre y sus valores.
+/// `CRYPT_ATTRIBUTES`: how many and where. Each one, its name and its values.
 pub fn put_attributes(layout: &mut Layout, at: usize, attributes: &[Attribute]) {
     const SIZE: usize = 24;
     const BLOB: usize = size_of::<Blob>();
@@ -202,10 +202,10 @@ pub unsafe extern "system" fn CryptMsgGetParam(
     target: *mut u8,
     size: *mut u32,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let message = unsafe { message.as_ref() }.ok_or(error::INVALID_ARGUMENT);
     match message.and_then(|message| message.answer(kind, index as usize)) {
-        // SAFETY: igual que arriba.
+        // SAFETY: same as above.
         Ok(layout) => unsafe { layout.give(target, size) },
         Err(error) => finish(Err(error)),
     }
@@ -213,12 +213,12 @@ pub unsafe extern "system" fn CryptMsgGetParam(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptMsgClose(message: *const Message) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { release(message) };
     1
 }
 
-/// Lo que se ha encontrado al mirar unos datos.
+/// What has been found when looking at some data.
 struct Found {
     kind: u32,
     format: u32,
@@ -227,7 +227,7 @@ struct Found {
     certificate: Option<Arc<Data>>,
 }
 
-/// Clases de contenido. Se piden con un bit por cada una.
+/// Kinds of content. They are requested with one bit for each.
 const CERTIFICATE: u32 = 1;
 const SIGNED: u32 = 8;
 const EMBEDDED: u32 = 10;
@@ -242,7 +242,7 @@ fn look(data: &[u8], kinds: u32, formats: u32) -> Option<Found> {
             kind,
             format: BINARY,
             certificates: certificates.into_iter().filter_map(Data::parse).collect(),
-            // Detrás puede haber relleno.
+            // There may be padding after it.
             message: Some(Reader(message).next()?.whole.to_vec()),
             certificate: None,
         })
@@ -279,8 +279,8 @@ fn look(data: &[u8], kinds: u32, formats: u32) -> Option<Found> {
     None
 }
 
-/// Mira qué hay en un archivo o en un bloque de memoria y abre lo que entiende: un
-/// certificado, algo firmado o la firma de un programa.
+/// Looks at what is in a file or a memory block and opens what it understands: a certificate,
+/// something signed or the signature of a program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptQueryObject(
     object_kind: u32,
@@ -297,7 +297,7 @@ pub unsafe extern "system" fn CryptQueryObject(
 ) -> Bool {
     const FILE: u32 = 1;
     const BLOB: u32 = 2;
-    // SAFETY: lo garantiza quien llama; los que no quiere son nulos.
+    // SAFETY: the caller guarantees it; the ones it does not want are null.
     unsafe {
         let data = match object_kind {
             _ if object.is_null() => Err(error::INVALID_ARGUMENT),
@@ -350,11 +350,11 @@ pub unsafe extern "system" fn CryptQueryObject(
     }
 }
 
-// --- Ir dando el mensaje a trozos ---
+// --- Giving the message in pieces ---
 
 const DETACHED: u32 = 4;
 
-/// Solo se entienden los firmados. La clase se sabe al leerlo.
+/// Only signed ones are understood. The kind is known when reading it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptMsgOpenToDecode(
     _encoding: u32,
@@ -366,7 +366,7 @@ pub extern "system" fn CryptMsgOpenToDecode(
 ) -> *const Message {
     const ANY: u32 = 0;
     const SIGNED: u32 = 2;
-    // Avisar según llega no se sabe: hace falta entero.
+    // Reporting as it arrives is not supported: the whole thing is needed.
     if !matches!(kind, ANY | SIGNED) || stream != 0 {
         finish(Err(error::NOT_SUPPORTED));
         return ptr::null();
@@ -377,8 +377,8 @@ pub extern "system" fn CryptMsgOpenToDecode(
     }))
 }
 
-/// Con la última parte se comprueba que se entiende. Si es una firma suelta, lo que se da
-/// después es lo firmado.
+/// With the last part, it is checked that it is understood. If it is a detached signature, what is
+/// given afterwards is what was signed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptMsgUpdate(
     message: *const Message,
@@ -386,7 +386,7 @@ pub unsafe extern "system" fn CryptMsgUpdate(
     size: u32,
     is_last: Bool,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     let (message, data) = unsafe { (message.as_ref(), Blob { size, data }.bytes()) };
     let Some(message) = message else {
         return finish(Err(error::INVALID_ARGUMENT));
@@ -412,11 +412,11 @@ pub unsafe extern "system" fn CryptMsgUpdate(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptMsgDuplicate(message: *const Message) -> *const Message {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe { duplicate(message) }
 }
 
-/// Cómo se dice con qué clave: `CMSG_CTRL_VERIFY_SIGNATURE_EX_PARA`.
+/// How to say which key to use: `CMSG_CTRL_VERIFY_SIGNATURE_EX_PARA`.
 #[repr(C)]
 struct VerifyWith {
     size: u32,
@@ -437,7 +437,7 @@ pub unsafe extern "system" fn CryptMsgControl(
     const DECRYPT: u32 = 2;
     const VERIFY_HASH: u32 = 5;
     const VERIFY_SIGNATURE_EX: u32 = 19;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(message) = message.as_ref() else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -446,7 +446,7 @@ pub unsafe extern "system" fn CryptMsgControl(
             VERIFY_HASH => message.verify_hash(),
             _ if parameter.is_null() => Err(error::INVALID_ARGUMENT),
             VERIFY_SIGNATURE => {
-                // El certificado de quién es, que se busca entre los firmantes.
+                // The certificate of whoever it is, which is looked up among the signers.
                 let info = &*parameter.cast::<certificate::Info>();
                 keys::from_info(&info.key_algorithm, &info.key).and_then(|key| {
                     let data = message.data.lock().clone();
@@ -470,7 +470,7 @@ pub unsafe extern "system" fn CryptMsgControl(
     }
 }
 
-/// Busca el certificado de quien firma y comprueba la firma con él.
+/// Looks for the signer's certificate and verifies the signature with it.
 pub fn check(
     message: &Message,
     index: usize,
@@ -506,7 +506,7 @@ pub unsafe extern "system" fn CryptMsgGetAndVerifySigner(
     const TRUSTED_ONLY: u32 = 1;
     const ONLY_FIND: u32 = 2;
     const USE_INDEX: u32 = 4;
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(message) = message.as_ref() else {
             return finish(Err(error::INVALID_ARGUMENT));
@@ -538,7 +538,7 @@ pub unsafe extern "system" fn CryptMsgGetAndVerifySigner(
     }
 }
 
-/// Todo de una vez: abre el mensaje, comprueba quién lo firma y da lo firmado.
+/// All at once: opens the message, checks who signs it and gives what is signed.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptVerifyMessageSignature(
     _parameters: u64,
@@ -549,7 +549,7 @@ pub unsafe extern "system" fn CryptVerifyMessageSignature(
     target_size: *mut u32,
     signer: *mut *const Certificate,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let data = Blob { size, data }.bytes().to_vec();
         let message = Message::whole(data.clone());
@@ -573,7 +573,7 @@ pub unsafe extern "system" fn CryptVerifyMessageSignature(
     }
 }
 
-/// Una firma sobre otra: la de quien pone la fecha.
+/// A signature over another: that of whoever sets the date.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptMsgVerifyCountersignatureEncodedEx(
     _provider: u64,
@@ -587,7 +587,7 @@ pub unsafe extern "system" fn CryptMsgVerifyCountersignatureEncodedEx(
     _flags: u32,
     _extra: u64,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let read = |data, size| Reader(Blob { size, data }.bytes()).next();
         let first = read(signer, signer_size).and_then(crate::signed::signer);
@@ -610,7 +610,7 @@ pub unsafe extern "system" fn CryptMsgVerifyCountersignatureEncoded(
     counter_size: u32,
     with: *const certificate::Info,
 ) -> Bool {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let key = (&raw const (*with).key_algorithm).cast();
         CryptMsgVerifyCountersignatureEncodedEx(

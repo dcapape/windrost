@@ -1,5 +1,5 @@
-//! Lo que se llama de cada DLL. Se busca al ejecutar porque Rust no trae la biblioteca
-//! de importación de `shlwapi`.
+//! What is called from each DLL. It is looked up at run time because Rust does not come with the
+//! import library of `shlwapi`.
 
 #![allow(non_snake_case)]
 
@@ -107,7 +107,7 @@ lazy! { c"user32.dll":
     fn RegisterClassW(class: *const WindowClass) -> u16;
 }
 
-/// `STRRET`, con el sitio de la unión.
+/// `STRRET`, with the room for the union.
 #[repr(C)]
 pub struct StrRet {
     pub kind: u32,
@@ -198,12 +198,12 @@ pub struct WindowClass {
     pub name: *const u16,
 }
 
-/// Texto UTF-16 con su nulo.
+/// UTF-16 text with its null.
 pub fn w(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Lo mismo, con sitio para que la función escriba.
+/// The same, with room for the function to write.
 pub fn room(text: &str) -> Vec<u16> {
     let mut units = w(text);
     units.resize(600, 0);
@@ -215,7 +215,7 @@ pub fn text(units: &[u16]) -> String {
     String::from_utf16_lossy(&units[..end])
 }
 
-/// Texto que ha reservado la función: lo copia y lo suelta.
+/// Text allocated by the function: copies it and frees it.
 pub unsafe fn taken(block: *mut u16) -> Option<String> {
     if block.is_null() {
         return None;
@@ -228,7 +228,7 @@ pub unsafe fn taken(block: *mut u16) -> Option<String> {
     }
 }
 
-/// Función número `index` de un objeto COM.
+/// Function number `index` of a COM object.
 pub unsafe fn method<F: Copy>(object: u64, index: usize) -> F {
     unsafe {
         let table = *(object as *const *const u64);

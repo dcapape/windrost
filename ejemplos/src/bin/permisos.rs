@@ -1,5 +1,5 @@
-//! Prueba de lo de `advapi32` que no es el registro: permisos e identificadores escritos
-//! como texto, resúmenes (`CryptCreateHash`) e `IsTextUnicode`. No cambia nada del equipo.
+//! Test of the part of `advapi32` that is not the registry: permissions and identifiers written as
+//! text, hashes (`CryptCreateHash`) and `IsTextUnicode`. It changes nothing on the machine.
 
 use std::ffi::CStr;
 use std::io::Error;
@@ -62,7 +62,7 @@ fn last_error() -> u32 {
 
 fn descriptor(text: &str) {
     let (mut result, mut size) = (null_mut(), 0);
-    // SAFETY: los punteros son válidos, y el bloque tiene el tamaño que se dice.
+    // SAFETY: the pointers are valid, and the block has the stated size.
     unsafe {
         let text = wide(text);
         let target = &mut result;
@@ -86,7 +86,7 @@ fn descriptor(text: &str) {
 
 fn identifier(text: &str) {
     let (mut sid, mut back) = (null_mut(), null_mut());
-    // SAFETY: los punteros son válidos, y los bloques son de las propias funciones.
+    // SAFETY: the pointers are valid, and the blocks come from the functions themselves.
     unsafe {
         if ConvertStringSidToSidW(wide(text).as_ptr(), &mut sid) == 0 {
             println!("{text:?}: error {}", last_error());
@@ -102,7 +102,7 @@ fn identifier(text: &str) {
 
 fn hash(provider: u64, algorithm: u32) {
     let mut hash = 0;
-    // SAFETY: los punteros son válidos durante cada llamada.
+    // SAFETY: the pointers are valid during each call.
     unsafe {
         if CryptCreateHash(provider, algorithm, 0, 0, &mut hash) == 0 {
             println!("{algorithm:#x}: error {:#x}", last_error());
@@ -193,7 +193,7 @@ fn main() {
 
     println!("-- resúmenes");
     let mut provider = 0;
-    // SAFETY: los punteros son válidos, o nulos a propósito.
+    // SAFETY: the pointers are valid, or null on purpose.
     unsafe {
         const AES: u32 = 24;
         const VERIFY_CONTEXT: u32 = 0xF000_0000;
@@ -203,7 +203,7 @@ fn main() {
     for algorithm in [0x8003, 0x8004, 0x800C, 0x800D, 0x800E, 0x1234] {
         hash(provider, algorithm);
     }
-    // SAFETY: es el que se acaba de abrir.
+    // SAFETY: it is the one just opened.
     println!("cerrar: {}", unsafe { CryptReleaseContext(provider, 0) });
 
     println!("-- ¿UTF-16?");
@@ -227,7 +227,7 @@ fn main() {
         ("un byte", b"a".to_vec()),
     ];
     for (name, data) in cases {
-        // SAFETY: los datos tienen ese tamaño.
+        // SAFETY: the data has that size.
         let result = unsafe { IsTextUnicode(data.as_ptr(), data.len() as i32, null_mut()) };
         println!("{name}: {result}");
     }

@@ -1,5 +1,5 @@
-//! Las consolas virtuales (`CreatePseudoConsole`): este programa se abre a sí mismo en una y
-//! hace de terminal.
+//! Virtual consoles (`CreatePseudoConsole`): this program opens itself in one and acts as the
+//! terminal.
 
 use crate::{check, wide};
 use std::fs::File;
@@ -91,22 +91,22 @@ unsafe extern "system" {
 const PSEUDO_CONSOLE: usize = 0x2_0016;
 
 fn output() -> u64 {
-    // SAFETY: no tiene requisitos.
+    // SAFETY: it has no requirements.
     unsafe { GetStdHandle(-11_i32 as u32) }
 }
 
 fn screen() -> Screen {
     let mut screen = Screen::default();
-    // SAFETY: la estructura dura lo que la llamada.
+    // SAFETY: the structure lasts as long as the call.
     unsafe { GetConsoleScreenBufferInfo(output(), &mut screen) };
     screen
 }
 
-/// Lo que hace el programa que está dentro.
+/// What the program inside does.
 pub fn child() {
     print!("hola\nadiós\n");
     let input = std::io::stdin();
-    // SAFETY: los punteros duran lo que cada llamada.
+    // SAFETY: the pointers last as long as each call.
     unsafe {
         SetConsoleCursorPosition(output(), Place { x: 10, y: 5 });
         SetConsoleTextAttribute(output(), 0x1C);
@@ -121,7 +121,7 @@ pub fn child() {
         input.read_line(&mut line).unwrap();
         println!("leído [{}]", line.trim_end());
 
-        // Con las secuencias activadas, las preguntas las contesta la consola.
+        // With sequences enabled, the console answers the queries.
         SetConsoleMode(output(), 7);
         println!("\x1B[32mverde\x1B[m\x1B[6n");
         let console = GetStdHandle(-10_i32 as u32);
@@ -130,7 +130,7 @@ pub fn child() {
             let (mut record, mut count) = ([0_u16; 10], 0);
             loop {
                 ReadConsoleInputW(console, &mut record, 1, &mut count);
-                // Una tecla pulsada, con su número y su letra.
+                // A pressed key, with its number and its letter.
                 if record[0] == 1 && record[2] != 0 {
                     return (record[5], record[7], record[8] & 0x1F);
                 }
@@ -147,7 +147,7 @@ pub fn child() {
         println!("ahora mide {:?}", screen().size);
         SetConsoleMode(console, 7);
     }
-    // Hasta que cierren la consola, o llegue Ctrl+C.
+    // Until the console is closed, or Ctrl+C arrives.
     input.read_line(&mut String::new()).unwrap();
     std::thread::sleep(Duration::from_secs(60));
 }
@@ -161,7 +161,7 @@ struct Terminal {
 
 impl Terminal {
     fn new() -> Self {
-        // SAFETY: los identificadores que se dan a `File` son suyos.
+        // SAFETY: the handles given to `File` are its own.
         unsafe {
             let [mut input, mut to_input, mut from_output, mut output] = [0; 4];
             CreatePipe(&mut input, &mut to_input, 0, 0);
@@ -170,7 +170,7 @@ impl Terminal {
             let size = Place { x: 60, y: 20 };
             let done = CreatePseudoConsole(size, input, output, 0, &mut console);
             check("consola virtual", (done, console != 0), (0, true));
-            // La consola se queda con sus copias.
+            // The console keeps its copies.
             let own = |handle: u64| File::from(OwnedHandle::from_raw_handle(handle as _));
             drop((own(input), own(output)));
             let (sender, news) = channel();
@@ -190,7 +190,7 @@ impl Terminal {
         }
     }
 
-    /// Espera a que salga un texto, y da lo que ha salido hasta él.
+    /// Waits for a text to come out, and gives what has come out up to it.
     fn until(&mut self, text: &str) -> String {
         loop {
             if let Some(at) = self.seen.find(text) {
@@ -215,10 +215,10 @@ impl Terminal {
         self.input.write_all(text.as_bytes()).unwrap();
     }
 
-    /// Se abre a sí mismo dentro.
+    /// Opens itself inside.
     fn open(&self, argument: &str) -> Created {
         let mut created = Created::default();
-        // SAFETY: la lista y los textos duran lo que la llamada.
+        // SAFETY: the list and the texts last as long as the call.
         unsafe {
             let mut size = 0;
             InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
@@ -257,7 +257,7 @@ impl Terminal {
 
 pub fn run() {
     let mut terminal = Terminal::new();
-    let created = terminal.open("consola-hija");
+    let created = terminal.open("console-child");
     let first = terminal.until("mide 60x20\r\n");
     let expected = "hola\r\nadiós\r\n\x1B[6;11H\x1B[0;91;44mrojo";
     check("lo que escribe", first.starts_with(expected), true);
@@ -272,9 +272,9 @@ pub fn run() {
     check("color", green.contains("\x1B[32mverde\x1B[m"), true);
     check("pregunta contestada", green.contains("\x1B[6n"), false);
     terminal.send("a\x1B[1;5C\x1B[24~");
-    // La flecha derecha con Ctrl, y F12.
+    // The right arrow with Ctrl, and F12.
     terminal.until("teclas [(65, 97, 0), (39, 0, 8), (123, 0, 0)]\r\n");
-    // SAFETY: la consola y los identificadores siguen abiertos.
+    // SAFETY: the console and the handles are still open.
     unsafe {
         let size = Place { x: 100, y: 20 };
         check(
@@ -289,8 +289,8 @@ pub fn run() {
         GetExitCodeProcess(created.process, &mut code);
         check("código", code, 0xC000_013A);
 
-        // Al cerrarla acaban los programas que queden, y luego se acaba lo que sale.
-        let created = terminal.open("consola-hija");
+        // Closing it ends any remaining programs, and then the output ends.
+        let created = terminal.open("console-child");
         terminal.until("mide 100x20\r\n");
         ClosePseudoConsole(terminal.console);
         check("cerrada", WaitForSingleObject(created.process, 5000), 0);
@@ -303,18 +303,18 @@ pub fn run() {
         check("final", last, "Disconnected".into());
     }
 
-    // Un hilo que espera a una tubería se puede interrumpir.
+    // A thread waiting for a pipe can be interrupted.
     let (mut reader, _writer) = std::io::pipe().unwrap();
     let thread = std::thread::spawn(move || reader.read(&mut [0]).unwrap_err().raw_os_error());
     use std::os::windows::io::AsRawHandle;
     let handle = thread.as_raw_handle() as u64;
-    // SAFETY: el hilo sigue sin recoger.
+    // SAFETY: the thread has not been joined yet.
     while unsafe { CancelSynchronousIo(handle) } == 0 {
         std::thread::sleep(Duration::from_millis(5));
     }
     check("lectura interrumpida", thread.join().unwrap(), Some(995));
 
-    // Lo mismo, con otro programa de mi-os dentro de lo normal.
+    // The same, with another mi-os program run the ordinary way.
     let answer = Command::new("ver").output();
     check("sin consola virtual", answer.is_ok(), true);
 }

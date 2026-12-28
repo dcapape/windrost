@@ -1,5 +1,4 @@
-//! `msimg32.dll` de mi-os: los nombres con los que se conocen tres funciones de
-//! `gdi32.dll`.
+//! `msimg32.dll` of mi-os: the names by which three functions of `gdi32.dll` are known.
 
 #![no_std]
 #![allow(non_snake_case)]

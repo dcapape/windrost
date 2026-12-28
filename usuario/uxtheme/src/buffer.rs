@@ -1,10 +1,11 @@
-//! Pintar aparte y copiarlo de una vez, para que no parpadee. No depende de los temas.
+//! Painting separately and copying it at once, so that it does not flicker. It does not depend on
+//! themes.
 
 use crate::{E_INVALIDARG, Rect, S_OK};
 use alloc::boxed::Box;
 use core::ptr;
 
-/// `BITMAPINFOHEADER`, sin los colores, que con 32 bits no hay.
+/// `BITMAPINFOHEADER`, without the colors, which do not exist with 32 bits.
 #[repr(C)]
 struct Header {
     size: u32,
@@ -85,10 +86,10 @@ impl Buffer {
         self.area.bottom - self.area.top
     }
 
-    /// Los puntos de una zona, o de todo.
+    /// The pixels of an area, or of everything.
     unsafe fn pixels(&mut self, area: *const Rect, mut change: impl FnMut(&mut [u8; 4])) {
         let (width, height) = (self.width(), self.height());
-        // SAFETY: lo garantiza quien llama.
+        // SAFETY: the caller guarantees it.
         let (left, top, right, bottom) = match unsafe { area.as_ref() } {
             Some(area) => (
                 (area.left - self.area.left).max(0),
@@ -100,7 +101,7 @@ impl Buffer {
         };
         for y in top..bottom {
             for x in left..right {
-                // SAFETY: está dentro de la imagen.
+                // SAFETY: it is inside the image.
                 change(unsafe { &mut *self.bits.add((y * width + x) as usize) });
             }
         }
@@ -108,11 +109,11 @@ impl Buffer {
 }
 
 unsafe fn of<'a>(buffer: u64) -> Option<&'a mut Buffer> {
-    // SAFETY: quien llama da lo que devolvió `BeginBufferedPaint`, o nada.
+    // SAFETY: the caller gives what `BeginBufferedPaint` returned, or nothing.
     unsafe { (buffer as *mut Buffer).as_mut() }
 }
 
-/// Siempre es una imagen de 32 bits de arriba abajo, que vale para todos los formatos.
+/// It is always a 32-bit image from top to bottom, which works for all formats.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BeginBufferedPaint(
     target: u64,
@@ -121,7 +122,7 @@ pub unsafe extern "system" fn BeginBufferedPaint(
     parameters: *const Parameters,
     context: *mut u64,
 ) -> u64 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         if !context.is_null() {
             *context = 0;
@@ -149,7 +150,7 @@ pub unsafe extern "system" fn BeginBufferedPaint(
             return 0;
         }
         let old = SelectObject(memory, bitmap);
-        // El programa dibuja con las mismas coordenadas que en su ventana.
+        // The program draws with the same coordinates as in its window.
         SetWindowOrgEx(memory, area.left, area.top, 0);
         let mut blend = None;
         if let Some(parameters) = parameters.as_ref() {
@@ -178,7 +179,7 @@ pub unsafe extern "system" fn EndBufferedPaint(buffer: u64, update: i32) -> i32 
     if buffer == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: lo hizo `BeginBufferedPaint`, y no se vuelve a usar.
+    // SAFETY: `BeginBufferedPaint` made it, and it is not used again.
     unsafe {
         let buffer = Box::from_raw(buffer as *mut Buffer);
         let (x, y) = (buffer.area.left, buffer.area.top);
@@ -218,14 +219,14 @@ pub unsafe extern "system" fn EndBufferedPaint(buffer: u64, update: i32) -> i32 
     S_OK
 }
 
-/// El largo de una fila va en puntos.
+/// The length of a row is in pixels.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetBufferedPaintBits(
     buffer: u64,
     bits: *mut *mut [u8; 4],
     row: *mut i32,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(buffer) = of(buffer) else {
             return E_INVALIDARG;
@@ -247,7 +248,7 @@ pub unsafe extern "system" fn GetBufferedPaintTargetDC(buffer: u64) -> u64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetBufferedPaintTargetRect(buffer: u64, area: *mut Rect) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(buffer) = of(buffer) else {
             return E_INVALIDARG;
@@ -259,7 +260,7 @@ pub unsafe extern "system" fn GetBufferedPaintTargetRect(buffer: u64, area: *mut
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BufferedPaintClear(buffer: u64, area: *const Rect) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(buffer) = of(buffer) else {
             return E_INVALIDARG;
@@ -269,14 +270,14 @@ pub unsafe extern "system" fn BufferedPaintClear(buffer: u64, area: *const Rect)
     S_OK
 }
 
-/// Cuánto tapa cada punto. Los colores van multiplicados por ello, como los quiere GDI.
+/// How much each pixel covers. The colors are multiplied by it, as GDI wants them.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn BufferedPaintSetAlpha(
     buffer: u64,
     area: *const Rect,
     alpha: u8,
 ) -> i32 {
-    // SAFETY: lo garantiza quien llama.
+    // SAFETY: the caller guarantees it.
     unsafe {
         let Some(buffer) = of(buffer) else {
             return E_INVALIDARG;

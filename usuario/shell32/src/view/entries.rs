@@ -1,5 +1,5 @@
-//! Lo que hay en la carpeta que enseña una vista. La carpeta puede ser de un programa: se le
-//! pregunta con `IShellFolder`, y lo que está en el disco se mira además de una vez.
+//! What is in the folder that a view shows. The folder may belong to a program: it is queried with
+//! `IShellFolder`, and what is on the disk is also read in one go.
 
 use crate::columns::{self, Facts};
 use crate::folder::{Details, FOLDER_2};
@@ -17,7 +17,7 @@ use core::cmp::Ordering;
 use core::ptr;
 
 pub struct Entry {
-    /// Su lista desde la carpeta, sin los dos ceros del final.
+    /// Its list from the folder, without the two final zeros.
     pub id: Vec<u8>,
     pub name: Vec<u16>,
     pub path: Option<Vec<u16>>,
@@ -32,12 +32,12 @@ impl Entry {
     }
 }
 
-/// Atributos del explorador (`SFGAO`).
+/// Explorer attributes (`SFGAO`).
 pub const CAN_RENAME: u32 = 0x10;
 const FOLDER: u32 = 0x2000_0000;
 const ON_DISK: u32 = 0x4000_0000;
 
-/// Una lista de identificadores entera, como la quieren las funciones.
+/// A whole identifier list, the way the functions want it.
 pub fn whole(id: &[u8]) -> Vec<u8> {
     [id, &[0, 0]].concat()
 }
@@ -60,7 +60,7 @@ pub mod form {
     pub const EDITED: u32 = 0x1001;
 }
 
-/// El nombre de algo de la carpeta. Con la lista vacía, el de la propia carpeta.
+/// The name of something in the folder. With the empty list, that of the folder itself.
 pub unsafe fn name(folder: u64, id: &[u8], form: u32) -> Option<Vec<u16>> {
     type Name = unsafe extern "system" fn(u64, *const u8, u32, *mut StrRet) -> i32;
     let mut value = StrRet::empty();
@@ -82,7 +82,7 @@ pub unsafe fn attributes(folder: u64, id: &[u8], wanted: u32) -> u32 {
     }
 }
 
-/// Los elementos de una carpeta, uno detrás de otro.
+/// The items of a folder, one after another.
 unsafe fn ids(folder: u64, owner: u64, hidden: bool) -> Result<Vec<Vec<u8>>, i32> {
     type Contents = unsafe extern "system" fn(u64, u64, u32, *mut u64) -> i32;
     type Next = unsafe extern "system" fn(u64, u32, *mut *mut u8, *mut u32) -> i32;
@@ -95,7 +95,7 @@ unsafe fn ids(folder: u64, owner: u64, hidden: bool) -> Result<Vec<Vec<u8>>, i32
         if status < 0 {
             return Err(status);
         }
-        // Una carpeta vacía puede no dar ninguna lista.
+        // An empty folder may not return any list.
         let list = Owned(list);
         let mut ids = Vec::new();
         if list.0 == 0 {
@@ -113,13 +113,13 @@ unsafe fn ids(folder: u64, owner: u64, hidden: bool) -> Result<Vec<Vec<u8>>, i32
     }
 }
 
-/// Lo que hay en la carpeta, sin ordenar.
+/// What is in the folder, unsorted.
 pub unsafe fn list(folder: u64, owner: u64, hidden: bool) -> Result<Vec<Entry>, i32> {
     let ids = unsafe { ids(folder, owner, hidden) }?;
     let mut known: BTreeMap<Vec<u16>, Facts> = BTreeMap::new();
     let own_path = unsafe { name(folder, &[], form::PATH) };
     if let Some(path) = own_path.filter(|path| matches!(path[..], [_, COLON, ..])) {
-        // Si no se puede leer, se pregunta por cada uno.
+        // If it cannot be read, each one is asked for.
         let _ = look(&path, |found| {
             known.insert(found.name().to_vec(), Facts::new(found));
         });
@@ -158,7 +158,7 @@ pub unsafe fn list(folder: u64, owner: u64, hidden: bool) -> Result<Vec<Entry>, 
     Ok(ids.into_iter().map(entry).collect())
 }
 
-/// Los pone en orden, siempre con las carpetas delante.
+/// Sorts them, always with the folders first.
 pub unsafe fn sort(folder: u64, entries: &mut [Entry], column: usize, descending: bool) {
     type Compare = unsafe extern "system" fn(u64, u64, *const u8, *const u8) -> i32;
     entries.sort_by(|a, b| {
@@ -166,7 +166,7 @@ pub unsafe fn sort(folder: u64, entries: &mut [Entry], column: usize, descending
             (Some(one), Some(other)) => columns::compare((&a.name, one), (&b.name, other), column),
             _ => {
                 let (one, other) = (whole(&a.id), whole(&b.id));
-                // SAFETY: las dos listas acaban en ceros.
+                // SAFETY: both lists end in zeros.
                 let order = unsafe {
                     let compare = method::<Compare>(folder, 7);
                     compare(folder, column as u64, one.as_ptr(), other.as_ptr())
@@ -174,7 +174,7 @@ pub unsafe fn sort(folder: u64, entries: &mut [Entry], column: usize, descending
                 (order as i16).cmp(&0)
             }
         };
-        // «Este equipo», en el escritorio, va antes que lo del disco.
+        // "This PC", on the desktop, goes before what is on the disk.
         let by_kind = b.is_folder.cmp(&a.is_folder);
         let by_place = a.path.is_some().cmp(&b.path.is_some());
         let order = if descending { order.reverse() } else { order };
@@ -185,7 +185,7 @@ pub unsafe fn sort(folder: u64, entries: &mut [Entry], column: usize, descending
     });
 }
 
-/// Lo que se lee en una columna que no es la del nombre.
+/// What is read in a column that is not that of the name.
 pub unsafe fn text(folder: u64, entry: &Entry, column: usize) -> Vec<u16> {
     if let (Some(path), Some(facts)) = (&entry.path, &entry.facts) {
         return facts.text(path, column);
@@ -193,7 +193,8 @@ pub unsafe fn text(folder: u64, entry: &Entry, column: usize) -> Vec<u16> {
     unsafe { details(folder, Some(&entry.id), column) }.map_or(Vec::new(), |(text, ..)| text)
 }
 
-/// El título de una columna, su ancho en letras y si va a la derecha; o el texto de algo.
+/// The title of a column, its width in characters and whether it is right-aligned; or the text of
+/// something.
 pub unsafe fn details(
     folder: u64,
     id: Option<&[u8]>,
@@ -205,7 +206,7 @@ pub unsafe fn details(
     let list = list.as_ref().map_or(ptr::null(), |list| list.as_ptr());
     unsafe {
         let Some(folder) = ask(folder, FOLDER_2) else {
-            // Sin columnas: solo el nombre.
+            // Without columns: only the name.
             return (column == 0 && id.is_none()).then(|| (wide("Nombre"), 32, false));
         };
         let mut details = Details {
@@ -224,7 +225,7 @@ pub unsafe fn details(
     }
 }
 
-/// Cambia el nombre de algo, y da su lista nueva.
+/// Changes the name of something, and gives its new list.
 pub unsafe fn rename(folder: u64, owner: u64, id: &[u8], new: &[u16]) -> Result<Vec<u8>, i32> {
     type Rename =
         unsafe extern "system" fn(u64, u64, *const u8, *const u16, u32, *mut *mut u8) -> i32;
@@ -247,7 +248,7 @@ pub unsafe fn rename(folder: u64, owner: u64, id: &[u8], new: &[u16]) -> Result<
     }
 }
 
-/// Lo que hace la carpeta con varias cosas suyas: un menú, datos…
+/// What the folder does with several of its things: a menu, data…
 pub unsafe fn object(
     folder: u64,
     owner: u64,
@@ -275,7 +276,7 @@ pub unsafe fn object(
     }
 }
 
-/// ¿Es algo que se puede copiar como archivo?
+/// Is it something that can be copied as a file?
 pub unsafe fn is_file(folder: u64, id: &[u8]) -> bool {
     unsafe { attributes(folder, id, ON_DISK) != 0 }
 }

@@ -1,10 +1,10 @@
-//! `GetOpenFileName` y `GetSaveFileName`.
+//! `GetOpenFileName` and `GetSaveFileName`.
 
 use crate::*;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-/// `OPENFILENAMEW`; con textos de un byte es igual.
+/// `OPENFILENAMEW`; with single-byte texts it is the same.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Asked {
@@ -95,7 +95,7 @@ const NAME: u64 = 0x480;
 thread_local! {
     pub static STEPS: RefCell<Vec<Vec<u16>>> = const { RefCell::new(Vec::new()) };
     pub static ANSWER: Cell<u64> = const { Cell::new(0) };
-    /// Vueltas del reloj sin que pase nada.
+    /// Timer ticks without anything happening.
     pub static QUIET: Cell<u32> = const { Cell::new(0) };
     static LAST_ASKED: Cell<Handle> = const { Cell::new(0) };
     static REFUSE: Cell<bool> = const { Cell::new(false) };
@@ -106,7 +106,7 @@ pub fn base() -> PathBuf {
     std::env::temp_dir().join(own).join("mi-os cuadros")
 }
 
-/// Las rutas, sin la parte que cambia de un sistema a otro.
+/// The paths, without the part that changes from one system to another.
 pub fn short(path: &str) -> String {
     let base = base();
     let path = path.replace(&base.display().to_string(), "<base>");
@@ -116,7 +116,7 @@ pub fn short(path: &str) -> String {
 
 fn given(dialog: Handle, message: u32) -> String {
     let mut text = [0u16; 400];
-    // SAFETY: cabe lo que se dice.
+    // SAFETY: what is stated fits.
     let count = unsafe { SendMessageW(dialog, message, 400, text.as_mut_ptr() as u64) } as i32;
     match count {
         ..0 => format!("({count})"),
@@ -124,7 +124,7 @@ fn given(dialog: Handle, message: u32) -> String {
     }
 }
 
-/// Contesta a la pregunta que el cuadro tenga abierta.
+/// Answers the question that the dialog box has open.
 pub unsafe fn answer(dialog: Handle) {
     const CLICK_BUTTON: u32 = 0x466;
     // SAFETY: no llevan punteros.
@@ -132,12 +132,13 @@ pub unsafe fn answer(dialog: Handle) {
         let asked = GetLastActivePopup(dialog);
         if asked != dialog && asked != 0 && IsWindow(asked) != 0 {
             QUIET.set(0);
-            // La primera vez se elige la respuesta; si sigue abierta, es que solo avisa.
+            // The first time the answer is chosen; if it is still open, it is just a notice.
             if LAST_ASKED.replace(asked) != asked {
                 hide(asked);
                 println!("    pregunta");
                 match GetDlgItem(asked, ANSWER.get() as i32) {
-                    // Así se pulsan los botones de un `TaskDialog`, que es lo que usa Windows.
+                    // This is how the buttons of a `TaskDialog` are pressed, which is what Windows
+                    // uses.
                     0 => SendMessageW(asked, CLICK_BUTTON, ANSWER.get(), 0),
                     _ => PostMessageW(asked, COMMAND, ANSWER.get(), 0) as u64,
                 };
@@ -148,14 +149,14 @@ pub unsafe fn answer(dialog: Handle) {
     }
 }
 
-/// Escribe el siguiente nombre y pulsa el botón de aceptar. Cuando no quedan, cancela.
+/// Types the next name and presses the accept button. When there are none left, it cancels.
 unsafe fn step(dialog: Handle) {
     QUIET.set(0);
     let next = STEPS.with_borrow_mut(|steps| match steps.len() {
         0 => None,
         _ => Some(steps.remove(0)),
     });
-    // SAFETY: el texto vive hasta que vuelve.
+    // SAFETY: the text lives until it returns.
     unsafe {
         match next {
             Some(text) => {
@@ -173,7 +174,7 @@ unsafe fn step(dialog: Handle) {
 
 unsafe extern "system" fn hook(window: Handle, message: u32, _: u64, l: u64) -> u64 {
     const POLL: u64 = 5;
-    // SAFETY: son los datos que manda Windows.
+    // SAFETY: it is the data that Windows sends.
     unsafe {
         let dialog = GetParent(window);
         match message {
@@ -184,7 +185,7 @@ unsafe extern "system" fn hook(window: Handle, message: u32, _: u64, l: u64) -> 
             }
             TIMER => {
                 answer(dialog);
-                // Lo que se escribe tarda en atenderse: se espera a que esté quieto.
+                // What is typed takes a while to be handled: it waits until it is idle.
                 if QUIET.replace(QUIET.get() + 1) == 5 {
                     step(dialog);
                 }
@@ -192,7 +193,7 @@ unsafe extern "system" fn hook(window: Handle, message: u32, _: u64, l: u64) -> 
             NOTIFY => {
                 let code = ((l + 16) as *const i32).read();
                 QUIET.set(0);
-                // CDN_SELCHANGE llega cuando la lista se llena, y cuándo no está definido.
+                // CDN_SELCHANGE arrives when the list is filled, and exactly when is not defined.
                 match code {
                     -601 => {
                         hide(dialog);
@@ -221,7 +222,7 @@ unsafe extern "system" fn hook(window: Handle, message: u32, _: u64, l: u64) -> 
     }
 }
 
-/// Lo que ocupa la ruta elegida, con su nulo.
+/// What the chosen path takes up, with its null.
 fn narrow_length(asked: &Asked, title: &[u16]) -> usize {
     asked.file_offset as usize + narrow(title).encode_utf16().count() + 1
 }
@@ -279,7 +280,7 @@ fn try_case(case: &Case, room: u32) {
         hook: Some(hook),
         ..ZERO
     };
-    // SAFETY: todo lo que lleva vive hasta que vuelve.
+    // SAFETY: everything it carries lives until it returns.
     let result = unsafe {
         match case.save {
             true => GetSaveFileNameW(&mut asked),
@@ -288,7 +289,7 @@ fn try_case(case: &Case, room: u32) {
     };
     println!("  = {result} {}", error());
     if room < 100 {
-        // En los primeros dos bytes deja cuánto hace falta, que depende de la carpeta.
+        // It leaves in the first two bytes how much is needed, which depends on the folder.
         println!(
             "  {}",
             file[0] as usize == narrow_length(&asked, &title) && file[1] == 0
@@ -297,7 +298,7 @@ fn try_case(case: &Case, room: u32) {
         let end = file.windows(2).position(|pair| pair == [0, 0]).unwrap_or(0);
         let all = String::from_utf16_lossy(&file[..end]).replace('\0', "|");
         println!("  «{}»", short(&all));
-        // Desde el final, que lo de antes cambia de un sistema a otro.
+        // From the end, since what comes before changes from one system to another.
         let length = narrow(&file).encode_utf16().count() as i32;
         let from_end = |at: u16| if at == 0 { 0 } else { at as i32 - length };
         println!(
@@ -316,7 +317,7 @@ fn try_case(case: &Case, room: u32) {
     }
 }
 
-/// Los archivos con los que se prueba.
+/// The files it is tested with.
 pub fn prepare() {
     let base = base();
     let _ = std::fs::remove_dir_all(&base);
@@ -589,7 +590,7 @@ pub fn compare() {
 
     println!("sin cuadro");
     let mut wrong = Asked { size: 10, ..ZERO };
-    // SAFETY: las estructuras son válidas.
+    // SAFETY: the structures are valid.
     unsafe {
         println!("  {} {}", GetOpenFileNameW(&mut wrong), error());
         println!("  {} {}", GetOpenFileNameA(&mut wrong), error());
@@ -617,7 +618,7 @@ pub fn clean() {
 }
 
 pub fn interactive(arguments: &[&str]) {
-    let save = arguments.first() == Some(&"guardar");
+    let save = arguments.first() == Some(&"save");
     let filter = wide("Textos (*.txt)\0*.txt\0Imágenes\0*.png;*.bmp\0Todos los archivos\0*.*\0");
     let mut file = vec![0u16; 4000];
     let extension = wide("txt");
@@ -638,7 +639,7 @@ pub fn interactive(arguments: &[&str]) {
         ..ZERO
     };
     println!("cuadro de {}", if save { "guardar" } else { "abrir" });
-    // SAFETY: todo lo que lleva vive hasta que vuelve.
+    // SAFETY: everything it carries lives until it returns.
     let result = unsafe {
         match save {
             true => GetSaveFileNameW(&mut asked),
