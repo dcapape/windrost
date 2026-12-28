@@ -459,6 +459,10 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - lavapipe ocupa 55 MB y la OpenGL de Mesa, 58, en el disco. En la memoria solo están las
   partes que se usan, una vez para todos los programas, pero para arrancar tiene que caber la
   imagen entera. La máquina «mi-os» tiene 1024 MB.
+- mi-os pone `GALLIVM_PERF=nopt`, con lo que las dos compilan los sombreadores en la mitad de
+  tiempo: arke se abre un segundo antes. A cambio dibujan algo más despacio, entre un 6 y un
+  10 % en las pruebas del triángulo. Con `set GALLIVM_PERF=` antes de abrir un programa desde
+  la consola, los optimiza.
 - Mesa no publica estas DLL compiladas. Salen de
   [build-mesa](https://github.com/mmozeiko/build-mesa), que las compila en GitHub.
 - El administrador de tareas que viene con mi-os lleva al lado, en `C:\Windows\Taskman`, una

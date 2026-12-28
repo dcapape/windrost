@@ -666,15 +666,17 @@ pub fn wait(process: &Process) -> Status {
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// El de Windows y `HOME`, que `ssh` y otros programas nacidos en Unix buscan sin mirar
 /// `USERPROFILE`. Sin `DXVK_LOG_LEVEL`, cada programa con Direct3D dejaría un archivo con sus
-/// avisos en la carpeta actual. A los programas hechos con GPUI hay que decirles que pongan la
-/// imagen en la ventana directamente, porque no hay `dcomp.dll`. `PINGET_SOURCE_MODE` evita que
-/// Pinget, que aquí es `winget`, le pregunte sus fuentes al `winget` del sistema: se llamaría a
-/// sí mismo sin fin. En las dos últimas carpetas del `PATH` están las órdenes de lo que instalan
-/// él y Rustyard.
+/// avisos en la carpeta actual. Con `GALLIVM_PERF=nopt`, lavapipe y llvmpipe compilan los
+/// sombreadores en la mitad de tiempo, que es lo que más tarda al abrir un programa con ventana,
+/// y a cambio dibujan algo más despacio. A los programas hechos con GPUI hay que decirles que
+/// pongan la imagen en la ventana directamente, porque no hay `dcomp.dll`. `PINGET_SOURCE_MODE`
+/// evita que Pinget, que aquí es `winget`, le pregunte sus fuentes al `winget` del sistema: se
+/// llamaría a sí mismo sin fin. En las dos últimas carpetas del `PATH` están las órdenes de lo
+/// que instalan él y Rustyard.
 pub const DEFAULT_ENVIRONMENT: &str = "APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
     DXVK_LOG_LEVEL=none\0\
-    GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
+    GALLIVM_PERF=nopt\0GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
     HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0\
     LOCALAPPDATA=C:\\Users\\usuario\\AppData\\Local\0OS=Windows_NT\0\
     PATH=C:\\Windows\\System32;C:\\Windows;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix;\
