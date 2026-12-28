@@ -1,5 +1,5 @@
-//! Escritor mínimo de ISO 9660 con arranque El Torito para BIOS y UEFI.
-//! Evita depender de xorriso, que no tiene versión oficial para Windows.
+//! Minimal ISO 9660 writer with El Torito boot for BIOS and UEFI.
+//! Avoids depending on xorriso, which has no official Windows version.
 
 const SECTOR: usize = 2048;
 const PVD_LBA: u32 = 16;
@@ -14,7 +14,7 @@ struct Node {
     name: String,
     iso_name: String,
     parent: usize,
-    /// `None` si es un directorio.
+    /// `None` if it is a directory.
     data: Option<Vec<u8>>,
     children: Vec<usize>,
     lba: u32,
@@ -37,7 +37,7 @@ impl Iso {
         Self { nodes: vec![root] }
     }
 
-    /// Añade un archivo y crea los directorios que falten.
+    /// Adds a file and creates any missing directories.
     pub fn add(&mut self, path: &str, data: Vec<u8>) {
         let (dirs, file) = path.rsplit_once('/').unwrap_or(("", path));
         let mut dir = 0;
@@ -47,7 +47,7 @@ impl Iso {
                 None => self.insert(dir, name, None),
             };
         }
-        assert!(self.child(dir, file).is_none(), "{path} está repetido");
+        assert!(self.child(dir, file).is_none(), "{path} is duplicated");
         self.insert(dir, file, Some(data));
     }
 
@@ -87,9 +87,9 @@ impl Iso {
         id
     }
 
-    /// Genera la imagen. `bios` y `uefi` son rutas de archivos ya añadidos.
+    /// Generates the image. `bios` and `uefi` are paths of files already added.
     pub fn build(mut self, bios: &str, uefi: &str) -> Vec<u8> {
-        // El estándar pide los directorios ordenados, por niveles.
+        // The standard requires the directories sorted, level by level.
         let mut dirs = vec![0];
         let mut next = 0;
         while next < dirs.len() {
@@ -125,7 +125,7 @@ impl Iso {
 
         let path_table_l = self.path_table(&dirs, false);
         let path_table_m = self.path_table(&dirs, true);
-        assert!(path_table_l.len() <= SECTOR, "demasiados directorios");
+        assert!(path_table_l.len() <= SECTOR, "too many directories");
         put(0, &self.partition_table(uefi));
         put(PVD_LBA, &self.primary_descriptor(total, path_table_l.len()));
         put(BOOT_RECORD_LBA, &boot_record());
@@ -147,11 +147,11 @@ impl Iso {
     fn find(&self, path: &str) -> usize {
         path.split('/').fold(0, |dir, name| {
             self.child(dir, name)
-                .unwrap_or_else(|| panic!("{path} no está en la imagen"))
+                .unwrap_or_else(|| panic!("{path} is not in the image"))
         })
     }
 
-    /// Tabla de información que el arranque de Limine espera en el byte 8.
+    /// Information table that Limine boot expects at byte 8.
     fn patch_boot_info(&mut self, node: usize) {
         let lba = self.nodes[node].lba;
         let data = self.nodes[node].data.as_mut().unwrap();
@@ -167,15 +167,15 @@ impl Iso {
         data[24..64].fill(0);
     }
 
-    /// MBR con la imagen UEFI como partición. El firmware no la necesita, pero
-    /// Limine la usa para reconocer de qué volumen ha arrancado.
+    /// MBR with the UEFI image as a partition. The firmware does not need it, but
+    /// Limine uses it to recognise which volume it booted from.
     fn partition_table(&self, uefi: usize) -> [u8; 512] {
         let node = &self.nodes[uefi];
         let sectors = node.data.as_ref().unwrap().len().div_ceil(512) as u32;
         let mut mbr = [0; 512];
         let entry = &mut mbr[446..462];
-        entry[1..4].fill(0xFF); // sin dirección CHS: se usa la LBA
-        entry[4] = 0xEF; // partición de sistema EFI
+        entry[1..4].fill(0xFF); // no CHS address: the LBA is used
+        entry[4] = 0xEF; // EFI system partition
         entry[5..8].fill(0xFF);
         entry[8..12].copy_from_slice(&(node.lba * (SECTOR / 512) as u32).to_le_bytes());
         entry[12..].copy_from_slice(&sectors.to_le_bytes());
@@ -186,7 +186,7 @@ impl Iso {
     fn boot_catalog(&self, bios: usize, uefi: usize) -> Vec<u8> {
         let entry = |node: usize, sectors: u16| {
             let mut e = [0u8; 32];
-            e[0] = 0x88; // arrancable, sin emulación de disquete
+            e[0] = 0x88; // bootable, no floppy emulation
             e[6..8].copy_from_slice(&sectors.to_le_bytes());
             e[8..12].copy_from_slice(&self.nodes[node].lba.to_le_bytes());
             e
@@ -200,10 +200,10 @@ impl Iso {
         validation[28..30].copy_from_slice(&sum.wrapping_neg().to_le_bytes());
 
         let mut section = [0u8; 32];
-        section[..4].copy_from_slice(&[0x91, 0xEF, 1, 0]); // última sección: UEFI
+        section[..4].copy_from_slice(&[0x91, 0xEF, 1, 0]); // last section: UEFI
 
         let uefi_len = self.nodes[uefi].data.as_ref().unwrap().len();
-        let uefi_sectors = u16::try_from(uefi_len.div_ceil(512)).expect("imagen UEFI enorme");
+        let uefi_sectors = u16::try_from(uefi_len.div_ceil(512)).expect("UEFI image too large");
         [
             validation,
             entry(bios, 4),
@@ -236,8 +236,8 @@ impl Iso {
 
     fn directory(&self, dir: usize) -> Vec<u8> {
         let node = &self.nodes[dir];
-        // SP anuncia que las entradas llevan datos adicionales, y ER, que son los
-        // nombres largos de Rock Ridge (NM).
+        // SP announces that the entries carry extra data, and ER that they are the
+        // long Rock Ridge names (NM).
         let mut extensions = vec![];
         if dir == 0 {
             let (id, description) = (
@@ -257,7 +257,7 @@ impl Iso {
             nm.extend(name.bytes());
             out.extend(self.record(child, self.nodes[child].iso_name.as_bytes(), &nm));
         }
-        assert!(out.len() <= SECTOR, "demasiados archivos en un directorio");
+        assert!(out.len() <= SECTOR, "too many files in a directory");
         out
     }
 
@@ -267,7 +267,7 @@ impl Iso {
         let mut r = vec![0, 0];
         r.extend(both32(node.lba));
         r.extend(both32(size));
-        r.extend([126, 1, 1, 0, 0, 0, 0]); // fecha fija: imágenes reproducibles
+        r.extend([126, 1, 1, 0, 0, 0, 0]); // fixed date: reproducible images
         r.push(if node.data.is_none() { 2 } else { 0 });
         r.extend([0, 0]);
         r.extend(both16(1));
@@ -280,7 +280,7 @@ impl Iso {
         if r.len() % 2 == 1 {
             r.push(0);
         }
-        r[0] = u8::try_from(r.len()).expect("nombre demasiado largo");
+        r[0] = u8::try_from(r.len()).expect("name too long");
         r
     }
 
@@ -300,7 +300,7 @@ impl Iso {
         put(156, &self.record(0, b"\0", &[]));
         put(190, &[b' '; 623]);
         for at in [813, 830, 847, 864] {
-            put(at, &[b'0'; 16]); // fecha sin especificar
+            put(at, &[b'0'; 16]); // unspecified date
         }
         put(881, &[1]);
         d

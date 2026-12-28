@@ -1,6 +1,6 @@
-//! `cargo xtask apps`: instala cada app del gestor en una máquina temporal, la usa y
-//! dice cuáles funcionan. Los discos se conservan en `target/apps`, para no volver a
-//! bajarlas; para empezar de cero basta con borrar esa carpeta.
+//! `cargo xtask apps`: installs each manager app on a temporary machine, uses it and
+//! says which ones work. The disks are kept in `target/apps`, so they are not downloaded
+//! again; to start from scratch, just delete that folder.
 
 use crate::{
     BOOT_TIMEOUT, Build, Installed, MANAGER, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario,
@@ -12,27 +12,27 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-/// Máquinas a la vez: gastan más memoria que las de `test`.
+/// Machines at once: they use more memory than those of `test`.
 const PARALLEL: usize = 3;
-/// Las más grandes ocupan decenas de megabytes.
+/// The largest ones take up tens of megabytes.
 const TIMEOUT: Duration = Duration::from_secs(150);
-/// Lo que se espera a que una app interactiva dibuje su pantalla.
+/// How long to wait for an interactive app to draw its screen.
 const DRAWING_TIME: Duration = Duration::from_secs(6);
 const SCREEN: &str = "pantalla";
 
 struct App {
     id: String,
-    /// La última es la que se comprueba siempre.
+    /// The last one is the one that is always checked.
     orders: Vec<Order>,
-    /// Lo que se teclea, y tras qué texto.
+    /// What is typed, and after which text.
     keys: Vec<(String, String)>,
-    /// En cuál de los discos se instala: siempre en el mismo.
+    /// Which disk it is installed on: always the same one.
     disk: usize,
 }
 
 struct Order {
     line: String,
-    /// Lo que debe escribir, en este orden. Vacío, da igual cómo acabe.
+    /// What it must write, in this order. Empty: it does not matter how it ends.
     expected: Vec<String>,
 }
 
@@ -47,13 +47,15 @@ fn parse(list: &str) -> Result<Vec<App>> {
     let lines = list.lines().map(str::trim);
     for line in lines.filter(|line| !line.is_empty() && !line.starts_with('#')) {
         if let Some(step) = line.strip_prefix("tras ") {
-            let app = apps.last_mut().ok_or("«tras» va debajo de una app")?;
-            let (text, keys) = step.rsplit_once(" | ").ok_or("faltan las teclas")?;
+            let app = apps.last_mut().ok_or("\"tras\" must go below an app")?;
+            let (text, keys) = step.rsplit_once(" | ").ok_or("the keys are missing")?;
             app.keys.push((text.trim().to_owned(), keys.to_owned()));
             continue;
         }
-        let (id, rest) = line.split_once('|').ok_or("faltan campos en pruebas.txt")?;
-        let (commands, expected) = rest.rsplit_once('|').ok_or("faltan campos")?;
+        let (id, rest) = line
+            .split_once('|')
+            .ok_or("missing fields in pruebas.txt")?;
+        let (commands, expected) = rest.rsplit_once('|').ok_or("missing fields")?;
         let id = id.trim().to_owned();
         let order = |text: &str| {
             let (arguments, expected) = text.split_once(" => ").unwrap_or((text, ""));
@@ -71,7 +73,7 @@ fn parse(list: &str) -> Result<Vec<App>> {
             }
         };
         let mut orders: Vec<Order> = commands.split(" ;; ").map(order).collect();
-        let last = orders.last_mut().ok_or("faltan las órdenes")?;
+        let last = orders.last_mut().ok_or("the orders are missing")?;
         last.expected = texts(expected);
         apps.push(App {
             orders,
@@ -83,7 +85,7 @@ fn parse(list: &str) -> Result<Vec<App>> {
     Ok(apps)
 }
 
-/// Los textos de un campo. Con `\e`, el carácter de escape.
+/// The texts of a field. With `\e`, the escape character.
 fn texts(field: &str) -> Vec<String> {
     let texts = field.split(" ;; ").map(str::trim);
     let texts = texts.filter(|text| !text.is_empty());
@@ -92,7 +94,7 @@ fn texts(field: &str) -> Vec<String> {
 
 impl App {
     fn last(&self) -> &Order {
-        self.orders.last().expect("cada app tiene una orden")
+        self.orders.last().expect("every app has an order")
     }
 
     fn is_drawing(&self) -> bool {
@@ -101,12 +103,12 @@ impl App {
 }
 
 impl Order {
-    /// Lo que hay en el registro desde que empieza.
+    /// What is in the log since it starts.
     fn start<'a>(&self, log: &'a str) -> Option<&'a str> {
         Some(log.rsplit_once(format!("> {}\n", self.line).as_str())?.1)
     }
 
-    /// Lo que escribe la app, sin lo que dice el gestor al instalarla.
+    /// What the app writes, without what the manager says when installing it.
     fn output<'a>(&self, log: &'a str) -> Option<&'a str> {
         let output = self.start(log)?;
         let output = output.split_once("\n> C:\\").map_or(output, |(one, _)| one);
@@ -117,8 +119,8 @@ impl Order {
         )
     }
 
-    /// Si ha hecho lo que debía. `log` lleva los colores, que solo cuentan cuando se
-    /// buscan.
+    /// Whether it did what it should. `log` carries the colors, which only count when they are
+    /// searched for.
     fn has_worked(&self, log: &str) -> bool {
         if self.expected.is_empty() {
             return true;
@@ -142,7 +144,7 @@ impl Order {
     }
 }
 
-/// Quita los colores y demás órdenes para la terminal.
+/// Removes the colors and other terminal orders.
 fn plain(text: &str) -> String {
     let mut plain = String::new();
     let mut chars = text.chars().filter(|&c| c != '\r').peekable();
@@ -152,7 +154,7 @@ fn plain(text: &str) -> String {
         } else if chars.next_if_eq(&'[').is_some() {
             while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {}
         } else if chars.next_if(|c| "]PX^_".contains(*c)).is_some() {
-            // Un texto, que acaba con un pitido o con otro escape.
+            // A text, which ends with a beep or with another escape.
             while chars.next().is_some_and(|c| c != '\x07' && c != '\x1b') {}
             chars.next_if_eq(&'\\');
         } else {
@@ -162,8 +164,8 @@ fn plain(text: &str) -> String {
     plain
 }
 
-/// La app ha arrancado y ha acabado por su cuenta. El texto buscado también podría
-/// aparecer en un mensaje de error.
+/// The app has started and finished on its own. The searched-for text could also
+/// appear in an error message.
 fn has_ended(output: &str) -> bool {
     let code = output
         .rsplit_once("[código de salida: 0x")
@@ -171,12 +173,12 @@ fn has_ended(output: &str) -> bool {
     code.is_some_and(|code| code < 0x100) && !output.contains("Error: no se puede ejecutar")
 }
 
-/// Con la máquina encendida, espera el resultado.
+/// With the machine on, wait for the result.
 fn watch(vm: &Vm, app: &App) -> Result {
     let start = Instant::now();
     let mut drawing_since = None;
     let mut keys = app.keys.iter().peekable();
-    // Cuánto había escrito al teclear lo anterior: lo que se espera sale después.
+    // How much had been written when typing the previous thing: what is expected comes out afterwards.
     let mut typed_at = 0;
     loop {
         thread::sleep(Duration::from_millis(300));
@@ -189,7 +191,7 @@ fn watch(vm: &Vm, app: &App) -> Result {
         {
             let output = app.orders[0].start(&log).unwrap_or_default();
             if output.get(typed_at..).is_some_and(|new| new.contains(text)) {
-                // Un carácter a medio llegar puede ocupar otra cosa cuando esté entero.
+                // A half-arrived character may occupy something else once it is complete.
                 typed_at = output.trim_end_matches('\u{FFFD}').len();
                 vm.type_keys(typed)?;
                 keys.next();
@@ -198,7 +200,7 @@ fn watch(vm: &Vm, app: &App) -> Result {
             let started = log.contains(&app.last().line)
                 && (log.contains("Instalada en") || !log.contains("bajando"));
             if !started {
-                // La descarga acaba de empezar: aún no cuenta.
+                // The download has just started: it does not count yet.
                 drawing_since = None;
             } else if !done {
                 let since = *drawing_since.get_or_insert_with(Instant::now);
@@ -211,7 +213,7 @@ fn watch(vm: &Vm, app: &App) -> Result {
             }
         } else if done {
             if let Some((text, _)) = keys.peek() {
-                return Err(format!("no sale «{text}»; lo último: {}", reason(&log)).into());
+                return Err(format!("\"{text}\" does not appear; last: {}", reason(&log)).into());
             }
             let failed = app.orders.iter().find(|order| !order.has_worked(&colored));
             return match failed {
@@ -220,15 +222,15 @@ fn watch(vm: &Vm, app: &App) -> Result {
             };
         }
         if log.contains("PÁNICO") || vm.crash().is_ok_and(|state| state.is_some()) {
-            return Err("se cae mi-os".into());
+            return Err("mi-os crashes".into());
         }
         if start.elapsed() > TIMEOUT || (log.is_empty() && start.elapsed() > BOOT_TIMEOUT) {
-            return Err(format!("no termina; lo último: {}", reason(&log)).into());
+            return Err(format!("does not finish; last: {}", reason(&log)).into());
         }
     }
 }
 
-/// Las líneas que mejor explican un fallo.
+/// The lines that best explain a failure.
 fn reason(log: &str) -> String {
     let lines: Vec<&str> = log
         .lines()
@@ -245,7 +247,7 @@ fn reason(log: &str) -> String {
 }
 
 fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
-    // Al final, qué le falta: así queda apuntado en el registro.
+    // At the end, what it is missing: that is how it is recorded in the log.
     let lines: Vec<&str> = app.orders.iter().map(|order| order.line.as_str()).collect();
     let commands = lines.join(";");
     let scenario = Scenario {
@@ -267,12 +269,12 @@ fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
     )
 }
 
-/// GitHub admite pocas consultas, y las máquinas temporales lo olvidan todo. Las hace
-/// aquí el mismo gestor, que las guarda, y cada máquina recibe el resultado.
+/// GitHub allows few queries, and the temporary machines forget everything. The manager itself
+/// makes them here, stores them, and each machine receives the result.
 fn ask_versions(apps: &[App], folder: &Path) -> Result<Installed> {
     let folder = folder.join("consultas");
     fs::create_dir_all(&folder)?;
-    // Las del escritorio prueban varias cosas a la vez, y no están en el catálogo.
+    // The desktop ones test several things at once, and they are not in the catalog.
     for app in apps.iter().filter(|app| !app.id.ends_with("-escritorio")) {
         let output = Command::new(programs_dir().join("gestor.exe"))
             .args(["info", &app.id])
@@ -289,7 +291,7 @@ fn ask_versions(apps: &[App], folder: &Path) -> Result<Installed> {
     })
 }
 
-/// Los archivos con los que trabajan las apps.
+/// The files the apps work with.
 fn samples() -> Result<Vec<Installed>> {
     let files = fs::read_dir(root().join("usuario/gestor/pruebas"))?;
     files
@@ -310,7 +312,7 @@ pub fn run(names: &[&str]) -> Result {
         .iter()
         .find(|name| apps.iter().all(|a| a.id != **name))
     {
-        return Err(format!("{unknown} no está en usuario/gestor/pruebas.txt").into());
+        return Err(format!("{unknown} is not in usuario/gestor/pruebas.txt").into());
     }
     apps.retain(|app| names.is_empty() || names.contains(&app.id.as_str()));
 
@@ -329,7 +331,7 @@ pub fn run(names: &[&str]) -> Result {
                 for app in apps.iter().filter(|app| app.disk == number) {
                     match try_app(app, build, folder, &disk) {
                         Ok(()) if app.is_drawing() => {
-                            println!("[mirar] {}: {}.png", app.id, app.id)
+                            println!("[look] {}: {}.png", app.id, app.id)
                         }
                         Ok(()) => println!("[ok] {}", app.id),
                         Err(e) => {
@@ -342,8 +344,8 @@ pub fn run(names: &[&str]) -> Result {
         }
     });
     let failed = failed.into_inner().unwrap();
-    println!("Salida y capturas: {}", folder.display());
-    println!("No funcionan {} de {}", failed.len(), apps.len());
+    println!("Output and screenshots: {}", folder.display());
+    println!("{} of {} do not work", failed.len(), apps.len());
     Ok(())
 }
 

@@ -1,0 +1,68 @@
+# Third-party components that mi-os uses and what for. Library versions are in
+# `Cargo.toml` (the direct ones) and `Cargo.lock` (all of them), and app versions are decided by the
+# manager when it installs them (see `usuario/gestor/catalog.txt`).
+#
+# With this, `cargo xtask components` generates COMPONENTS.md.
+
+[Tools]
+# name | version | origin | license | purpose
+rust | 1.101.0 | https://github.com/rust-lang/rust | MIT OR Apache-2.0 | compiler and the `core` and `alloc` libraries
+limine | 12.12.0 | https://github.com/limine-bootloader/limine | BSD-2-Clause | bootloader, inside the ISO
+mesa | 26.3.3 | https://github.com/mmozeiko/build-mesa | MIT AND Apache-2.0 WITH LLVM-exception | CPU-drawn OpenGL, shipped with mi-os as `opengl32.dll`; that address is that of whoever builds it, and the code is from https://gitlab.freedesktop.org/mesa/mesa
+lavapipe | 26.3.3 | https://github.com/mmozeiko/build-mesa | MIT AND Apache-2.0 WITH LLVM-exception | CPU-drawn Vulkan, also from Mesa, shipped with mi-os as `vulkan_lvp.dll`; used by mi-os's own `vulkan-1.dll`
+dxvk | 3.2.1 | https://github.com/doitsujin/dxvk | Zlib AND MIT | Direct3D 8, 9, 10 and 11, translated to Vulkan; shipped with mi-os
+coreutils | 0.13.0 | https://github.com/uutils/coreutils | MIT | `ls`, `cp`, `cat`, `sort` and the other Unix commands, shipped with mi-os
+notepad0 | 0.2.0 | https://github.com/claudehenchoz/notepad0 | GPL-3.0-or-later | the notepad shipped with mi-os, a separate program opened with `notepad`
+taskman | 0.1.47 | https://github.com/aufkrawall/taskman | MIT | the task manager shipped with mi-os, a separate program opened with `taskmgr`
+pinget | 0.16.0 | https://github.com/Devolutions/pinget | MIT | installs programs from the Windows catalog; shipped with mi-os, a separate program opened with `winget`
+rustshell | 7cc23c3fd9cb | https://github.com/dcapape/RustShell | MIT | the desktop, with its taskbar and Start menu, shipped with mi-os and opened at boot; it is a copy with changes of https://github.com/Alttrest/RustShell, on branch `mi-os`
+rustyard | 0.55.0-mios.1 | https://github.com/dcapape/rustyard | MIT | store for programs written in Rust, with a window and with commands; shipped with mi-os, a separate program; it is Rustyard (rustyardorg/rustyard) with the changes on branch `mi-os` of that copy, which builds it
+brotli | RFC 7932 | https://github.com/google/brotli | MIT | only its word dictionary (`usuario/dwrite/brotli/diccionario.bin`), with which `dwrite.dll` opens WOFF2 fonts; the code that uses it is our own
+
+[Fonts]
+# name | version | origin | license | purpose
+selawik | 1.01 | https://github.com/microsoft/Selawik | OFL-1.1 | window font, with the metrics of Segoe UI
+cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine | OFL-1.1 | console and monospace font, with the metrics of Courier New
+notosanssymbols2 | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols2 | OFL-1.1 | symbols the other fonts do not have, such as ★ and ✓
+notosanssymbols | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols | OFL-1.1 | more symbols, such as ⚙ and ↗
+iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT | the icon font, with the codes of "Segoe Fluent Icons"; only what is in `usuario/gestor/iconos.txt` is shipped from it
+
+[Libraries]
+# name | purpose
+aes | AES encryption of `BCryptEncrypt` and `BCryptDecrypt`, in `crypt32.dll`
+ash | talk to Vulkan from `vulkan.exe`, the test program
+cab | create the compressed files of the test `.msi` packages, in `paquetes.exe`
+compcol | decompress 7z files in the manager
+fontdue | draw font glyphs
+getrandom | entry point for random numbers, provided by the CPU
+ghash | check in AES-GCM that the data has not changed, in `crypt32.dll`
+harfrust | choose and join the glyphs of each run in `dwrite.dll`
+hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll`
+libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`
+lzxd | decompress the files of `.msi` packages in `msiexec.exe`
+md-5 | MD5 digests of `CryptCreateHash`, in `kernel32.dll`
+miniz_oxide | decompress ZIPs, the PNG icons of `user32.dll`, the WOFF fonts of `dwrite.dll` and the images of `gdiplus.dll`
+msi | read `.msi` packages in `msiexec.exe`, and create the test ones
+p256 | P-256 curve signatures and keys, in `crypt32.dll`
+p384 | P-384 curve signatures and keys, in `crypt32.dll`
+puressh | the `scp.exe` program, to copy files over SSH
+rsa | RSA signatures and encryption of the `BCrypt` functions, in `crypt32.dll`
+rustls | TLS 1.3 protocol in the manager, and its types in `crypt32.dll`
+rustls-rustcrypto | joins `rustls` with the RustCrypto algorithms
+rustls-webpki | check certificates in `crypt32.dll`; the one `rustls` uses
+schannel | test encrypted connections from `certificados.exe`, as Rust programs use them
+sha1 | SHA-1 digests of `CryptCreateHash`, in `kernel32.dll`
+sha2 | check the SHA-256 of each download, and the SHA-2 digests of `CryptCreateHash`
+tar-no-std | read tar archives in the manager
+tiny-skia | fill Direct2D shapes, in `d2d1.dll`
+tiny-skia-path | the outline of thick and dashed lines in `gdiplus.dll`
+tokio | test named pipes from `tuberias_tokio.exe`, as Rust programs use them
+ttf-parser | read font metrics and outlines in `dwrite.dll`
+unicode-bidi | order texts that mix both directions, in `dwrite.dll`
+unicode-linebreak | where a line can be broken, in `dwrite.dll`
+unicode-normalization | join and separate letters and accents in `NormalizeString` and `FoldStringW`, of `kernel32.dll`
+unicode-script | which script each character is in, in `dwrite.dll`
+webpki-roots | trusted certificate authorities
+weezl | decompress GIFs in `oleaut32.dll`, and TIFFs too in `gdiplus.dll`
+zune-core | what `zune-jpeg` has in common
+zune-jpeg | read JPEGs in `oleaut32.dll` and `gdiplus.dll`

@@ -74,7 +74,7 @@ winget install Oracle.VirtualBox
 
 git clone https://github.com/dcapape/windrost.git
 cd windrost
-cargo xtask componentes preparar   # download the third-party components and build the desktop
+cargo xtask components prepare   # download the third-party components and build the desktop
 cargo xtask run                    # build the ISO, create the virtual machine and start it
 ```
 
@@ -110,9 +110,9 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask run C:\path\program.exe a b` | Copies a program into mi-os and runs it at startup |
 | `cargo xtask build` | Only generates `target/mi-os.iso` |
 | `cargo xtask gestor instalar ripgrep` | Starts mi-os and runs its package manager |
-| `cargo xtask test bios-disco ventanas` | Runs specific test scenarios |
+| `cargo xtask test bios-disk windows` | Runs specific test scenarios |
 | `cargo xtask apps ripgrep` | Installs an app in a temporary machine and tests it |
-| `cargo xtask medir` | Measures disk, processor and program startup speed |
+| `cargo xtask measure` | Measures disk, processor and program startup speed |
 
 Run `cargo xtask` with no arguments for the full list. The [user guide](docs/user-guide.md) covers
 what you can do inside mi-os.
@@ -176,17 +176,16 @@ The [development guide](docs/development.md) describes the source code in more d
 The tests start temporary virtual machines, separate from your own, and check their output:
 
 ```powershell
-cargo xtask test bios-nucleo bios-usuario    # kernel and user-mode basics
-cargo xtask test escritorio ventanas         # desktop and windows
-cargo xtask test cortes                      # simulated and real power cuts
+cargo xtask test bios-kernel bios-user    # kernel and user-mode basics
+cargo xtask test desktop windows          # desktop and windows
+cargo xtask test power-cuts               # simulated and real power cuts
 ```
 
 > [!WARNING]
-> `cargo xtask test` with no names runs every scenario. Some of them, such as `comparar`, also run
+> `cargo xtask test` with no names runs every scenario. Some of them, such as `compare`, also run
 > test programs on your own Windows to compare the results, and open windows on it.
 
-Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) explains why (in
-Spanish).
+Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) explains why.
 
 ## Current limitations
 
@@ -206,7 +205,7 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 | [User guide](docs/user-guide.md) | Desktop, command line, installing software, registry, disk and shutdown |
 | [Compatibility](docs/compatibility.md) | What each library supports, graphics and known limitations |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
-| [Component inventory](COMPONENTES.md) | Version, license and purpose of everything third-party (in Spanish) |
+| [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
 
 ## Third-party components
 
@@ -220,7 +219,7 @@ mi-os builds on the work of other open-source projects, including
 [Rustyard](https://github.com/rustyardorg/rustyard),
 [taskman](https://github.com/aufkrawall/taskman) and
 [notepad0](https://github.com/claudehenchoz/notepad0).
-[COMPONENTES.md](COMPONENTES.md) lists all of them with their versions and licenses.
+[COMPONENTS.md](COMPONENTS.md) lists all of them with their versions and licenses.
 
 mi-os is written using public documentation only. It contains no leaked or decompiled Windows code.
 
@@ -236,5 +235,5 @@ mi-os is free software: you can use, modify and distribute it under the terms of
 warranty. If you distribute mi-os, modified or not, you must also provide its source code under this
 license.
 
-The programs that run on mi-os are not affected: an [additional permission](EXCEPCION.md) lets them
+The programs that run on mi-os are not affected: an [additional permission](EXCEPTION.md) lets them
 use any license. Third-party components keep their own licenses.

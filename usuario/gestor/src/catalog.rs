@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const TEXT: &str = include_str!("../catalogo.txt");
+const TEXT: &str = include_str!("../catalog.txt");
 
 #[derive(Clone, Copy)]
 pub struct App {

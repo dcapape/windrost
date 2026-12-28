@@ -1,4 +1,4 @@
-//! Tareas del proyecto: `cargo xtask <build|run|test>`.
+//! Project tasks: `cargo xtask <build|run|test>`.
 
 extern crate alloc;
 
@@ -7,7 +7,7 @@ mod benchmark;
 mod components;
 mod disk;
 mod folder;
-// La misma conversión que hace el gestor.
+// The same conversion the manager does.
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
 mod iso;
@@ -33,7 +33,7 @@ use vbox::{Firmware, Vm};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
-/// Paquetes que se compilan, en orden: cada uno usa los anteriores.
+/// Packages that are built, in order: each one uses the previous ones.
 const PACKAGES: [&str; 31] = [
     "ntdll",
     "kernel32",
@@ -67,25 +67,25 @@ const PACKAGES: [&str; 31] = [
     "tzutil",
     "consola",
 ];
-/// Programas corrientes de Rust, enlazados como en cualquier Windows. Alguno necesita
-/// `dlltool`, por las DLL de las que Rust no trae la biblioteca de importación.
+/// Ordinary Rust programs, linked as on any Windows. Some need
+/// `dlltool`, because of the DLLs whose import library Rust does not ship.
 const EXAMPLES: &str = "ejemplos";
-/// También es corriente, y necesita lo mismo.
+/// Also ordinary, and needs the same.
 const SCP: &str = "scp";
-/// Corriente también: las órdenes de Windows, como `dir` o `tasklist`, y `cmd.exe`.
+/// Also ordinary: the Windows commands, such as `dir` or `tasklist`, and `cmd.exe`.
 const ORDERS: &str = "ordenes";
-/// Y el editor del registro, que en Windows no está en `System32`.
+/// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
-/// La ventana de las carpetas, que está con él.
+/// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
-/// Y el que instala los paquetes `.msi`, que también necesita `dlltool`.
+/// And the one that installs the `.msi` packages, which also needs `dlltool`.
 const INSTALLER: &str = "msiexec";
 const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
-/// Los programas de prueba, y el que se le da a `run`.
+/// The test programs, and the one given to `run`.
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
-/// Nombre y carpeta de destino.
+/// Name and destination folder.
 const PROGRAMS: [(&str, &str); 87] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
@@ -175,77 +175,77 @@ const PROGRAMS: [(&str, &str); 87] = [
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
 ];
-/// Otros nombres de `shutdown.exe`, que mira con cuál lo han llamado.
+/// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
 const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
-/// La `vulkan-1.dll` de mi-os. Rust no admite el guion en el nombre de una biblioteca.
+/// mi-os's `vulkan-1.dll`. Rust does not allow a hyphen in a library name.
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
-/// Las órdenes de `ordenes.exe`. Se llaman como en Windows, menos `autoria`, `clear` y
+/// The commands of `ordenes.exe`. They are called as on Windows, except `autoria`, `clear` and
 /// `limpiar`.
-/// No están las que en Unix son otra cosa y ya hace coreutils, como `sort` o `mkdir`.
+/// Missing are those that mean something else on Unix and coreutils already provides, such as `sort` or `mkdir`.
 const ORDER_NAMES: [&str; 21] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
     "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// Las órdenes de coreutils, los programas ajenos y las DLL que dibujan en 3D. Es la última
-/// carpeta del `PATH`: si el gestor instala otra versión, vale más la suya.
+/// The coreutils commands, the third-party programs and the DLLs that draw in 3D. It is the last
+/// folder in the `PATH`: if the manager installs another version, its own takes precedence.
 const UNIX: &str = r"C:\Windows\Unix";
-/// Prueba que las lleva: a las demás no les hacen falta, y son 17 MB para cada disco.
+/// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
 
-/// Lo que abre el núcleo al encender si está instalado y no se le pide otra cosa.
+/// What the kernel opens at startup if it is installed and nothing else is asked for.
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
-/// Prueba en la que un programa propio ocupa el lugar de brush.
-const STARTUP: &str = "arranque";
-/// Prueba en la que se enciende con el escritorio.
-const DESKTOP: &str = "escritorio";
-const TASKBAR: &str = "barra";
-/// Línea del núcleo que indica que los programas han terminado.
+/// Test in which an own program takes brush's place.
+const STARTUP: &str = "startup";
+/// Test in which it starts with the desktop.
+const DESKTOP: &str = "desktop";
+const TASKBAR: &str = "taskbar";
+/// Kernel line indicating that the programs have finished.
 const PROGRAMS_DONE: &str = "[ok] programas completados";
-/// Pruebas en las que se corta la corriente mientras se escribe: en el disco, donde además
-/// se simulan muchos más cortes, y en el registro.
-const POWER_CUTS: [&str; 2] = ["cortes", "cortes-registro"];
-/// Cuántas veces.
+/// Tests in which the power is cut while writing: on the disk, where furthermore
+/// many more cuts are simulated, and in the registry.
+const POWER_CUTS: [&str; 2] = ["power-cuts", "power-cuts-registry"];
+/// How many times.
 const CUTS: u64 = 5;
-/// En lugar de una línea de órdenes: ejecuta `COMPARED`.
-const COMPARE: &str = "comparar";
-/// La otra que se conecta con este Windows. Su programa solo se ejecuta en mi-os.
-const WATCHING: &str = "vigilancia";
-/// Lo que se compara con Windows de las funciones que completan varias DLL. Va aparte de
-/// `COMPARED` para poder probarlo solo.
-const COMPLETED: &str = "completas";
+/// Instead of a command line: runs `COMPARED`.
+const COMPARE: &str = "compare";
+/// The other one that connects with this Windows. Its program only runs in mi-os.
+const WATCHING: &str = "watching";
+/// What is compared with Windows, of the functions that complete several DLLs. Kept apart from
+/// `COMPARED` so it can be tried on its own.
+const COMPLETED: &str = "completed";
 const COMPLETED_LINE: &str = "completas.exe comparar <servidor>";
-/// La prueba del registro. Solo se ejecuta en mi-os, y se compara con `REGISTRY_OUTPUT`.
-const REGISTRY: &str = "registro";
-/// Lo que respondía Windows. Ya no se le pregunta: probar el registro en el de verdad puede
-/// estropearlo, y una de esas pruebas coincidió con un pantallazo azul.
+/// The registry test. It only runs in mi-os, and is compared with `REGISTRY_OUTPUT`.
+const REGISTRY: &str = "registry";
+/// What Windows used to answer. It is no longer asked: testing the real registry can
+/// break it, and one of those tests coincided with a blue screen.
 const REGISTRY_OUTPUT: &str = include_str!("registro.txt");
-/// La de `oleaut32.dll`. Se compara con lo que contestaba Windows a `tipos.exe todo`, con los
-/// números en inglés de Estados Unidos.
-const TYPES: &str = "tipos";
+/// The `oleaut32.dll` one. Compared with what Windows answered to `tipos.exe todo`, with the
+/// numbers in US English.
+const TYPES: &str = "types";
 const TYPES_OUTPUT: &str = include_str!("tipos.txt");
-/// Los trabajos (`CreateJobObject`), comparados con lo que contestaba Windows.
-const JOBS: &str = "trabajos";
+/// The jobs (`CreateJobObject`), compared with what Windows answered.
+const JOBS: &str = "jobs";
 const JOBS_OUTPUT: &str = include_str!("trabajos.txt");
-/// `ITextDocument`, comparado con lo que contestaba Windows.
-const MODEL: &str = "modelo";
+/// `ITextDocument`, compared with what Windows answered.
+const MODEL: &str = "model";
 const MODEL_OUTPUT: &str = include_str!("modelo.txt");
-/// Lo que añade la segunda versión de las interfaces del texto.
+/// What the second version of the text interfaces adds.
 const MODEL_2_OUTPUT: &str = include_str!("modelo2.txt");
-/// El control sin ventana, también comparado con Windows.
+/// The windowless control, also compared with Windows.
 const SERVICES_OUTPUT: &str = include_str!("servicios.txt");
-/// Direct2D, comparado con lo que contestaba Windows: primero las cuentas y luego los colores.
+/// Direct2D, compared with what Windows answered: first the counts and then the colours.
 const DIRECT2D: &str = "direct2d";
 const DIRECT2D_OUTPUT: &str = include_str!("direct2d.txt");
 const DIRECT2D_CONTEXTS: &str = include_str!("direct2d-contextos.txt");
 const DIRECT2D_EFFECTS: &str = include_str!("direct2d-dibujos.txt");
-/// Direct2D encima de lo que dibuja Direct3D.
+/// Direct2D on top of what Direct3D draws.
 const SURFACE_OUTPUT: &str = include_str!("direct3d-superficie.txt");
-/// DirectWrite, con las mismas fuentes en los dos sitios: textos en cajas, y lo demás.
+/// DirectWrite, with the same fonts in both places: texts in boxes, and the rest.
 const DIRECTWRITE: &str = "directwrite";
-/// Lo demás de DirectWrite, que en un solo arranque no da tiempo.
-const LETTERS: &str = "tipografia";
+/// The rest of DirectWrite, which does not fit in a single boot.
+const LETTERS: &str = "typography";
 const DIRECTWRITE_LAID: &str = include_str!("directwrite-colocar.txt");
 const DIRECTWRITE_ANALYZED: &str = include_str!("directwrite-analizar.txt");
 const DIRECTWRITE_COLORS: &str = include_str!("directwrite-colores.txt");
@@ -253,8 +253,8 @@ const DIRECTWRITE_WOFF2: &str = include_str!("directwrite-woff2.txt");
 const DIRECTWRITE_REMOTE: &str = include_str!("directwrite-remotas.txt");
 const DIRECTWRITE_SETS: &str = include_str!("directwrite-conjuntos.txt");
 const DIRECTWRITE_VERTICAL: &str = include_str!("directwrite-vertical.txt");
-/// Programas que deben dar el mismo resultado en Windows y en mi-os. Aquí no puede haber
-/// ninguno que use el registro.
+/// Programs that must give the same result on Windows and on mi-os. None here may
+/// use the registry.
 const COMPARED: [&str; 38] = [
     "hola-nt.exe",
     "hola.exe",
@@ -295,8 +295,8 @@ const COMPARED: [&str; 38] = [
     "tuberias_asincronas.exe",
     "tuberias_tokio.exe",
 ];
-/// Con esto Windows usa los controles comunes de la versión 6, que son los que tiene mi-os.
-/// Sin un manifiesto usa los antiguos.
+/// With this, Windows uses the common controls version 6, which are the ones mi-os has.
+/// Without a manifest it uses the old ones.
 const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
@@ -308,22 +308,22 @@ const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone
   </dependency>
 </assembly>
 "#;
-/// En una línea de órdenes, la dirección de un `LocalServer`, que no es la misma desde mi-os
-/// que desde aquí.
+/// In a command line, the address of a `LocalServer`, which is not the same from mi-os
+/// as from here.
 const SERVER: &str = "<servidor>";
-/// Con la que VirtualBox lleva a este Windows.
+/// With which VirtualBox reaches this Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
 
-/// Las únicas pruebas con las DLL que dibujan en 3D: las más grandes ocupan 58 MB cada una.
+/// The only tests with the DLLs that draw in 3D: the largest occupy 58 MB each.
 const DIRECT3D: &str = "direct3d";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
-/// Muchos hilos y procesos a la vez, con varios procesadores y con uno.
-const STRESS: [&str; 2] = ["bios-esfuerzo", "efi-esfuerzo"];
+/// Many threads and processes at once, with several processors and with one.
+const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
-/// Pruebas en las que mi-os se reinicia y después se apaga solo.
-const SHUTDOWN: [&str; 4] = ["bios-apagar", "efi-apagar", "bios-registro", "zona"];
+/// Tests in which mi-os restarts and then shuts itself down.
+const SHUTDOWN: [&str; 4] = ["bios-shutdown", "efi-shutdown", "bios-registry", "zone"];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
     "Reiniciando.",
@@ -335,8 +335,8 @@ const SHUTDOWN_EXPECTED: &[&str] = &[
     "Apagando.",
 ];
 
-/// Nombre de la máquina virtual. Cada copia de trabajo de git (`git worktree`) usa
-/// las suyas, para no apagar las de otra.
+/// Name of the virtual machine. Each git worktree uses
+/// its own, so as not to shut down another's.
 fn vm_name() -> String {
     let folder = root().file_name().and_then(|name| name.to_str());
     match folder {
@@ -346,51 +346,51 @@ fn vm_name() -> String {
 }
 
 const DISK_MEGABYTES: u32 = 4096;
-/// El de cada prueba, que se crea y se borra.
+/// Each test's, which is created and deleted.
 const TEST_DISK_MEGABYTES: u32 = 1024;
-/// El de una de las pruebas, con otro tamaño de grupo y que se puede llenar.
+/// One of the tests', with a different cluster size and that can be filled.
 const SMALL_DISK_MEGABYTES: u32 = 64;
-/// Con 512 funciona hasta arke, un explorador de archivos que dibuja con Direct3D, pero al
-/// arrancar tiene que caber la imagen entera.
+/// With 512 even arke works, a file explorer that draws with Direct3D, but at
+/// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
-/// En las pruebas, para que quepan varias máquinas a la vez.
+/// In the tests, so several machines fit at once.
 const TEST_MEMORY_MEGABYTES: u32 = 256;
-/// Las que dibujan con las DLL de Mesa, que están dos veces: en la ISO y en el programa.
+/// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
-/// Máquinas de prueba encendidas a la vez.
+/// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-/// Las pruebas con red dependen de Internet y de servidores ajenos.
+/// The network tests depend on the Internet and on third-party servers.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(90);
 const USAGE: &str = "\
-Uso: cargo xtask <orden>
+Usage: cargo xtask <command>
 
-  build         compila el núcleo y genera target/mi-os.iso
-  run [--efi] [programa.exe [argumentos]]
-                arranca la máquina virtual «mi-os», con ese programa si se indica.
-                Si no, abre brush, en cuanto se haya instalado con el gestor
-  gestor <orden> [apps]
-                arranca «mi-os» y ejecuta en ella el gestor de aplicaciones
-  componentes [orden]
-                inventario de lo ajeno: listarlo, ver novedades y actualizarlo
-  apps [nombre] prueba dentro de mi-os las apps que instala el gestor
-  probar <carpeta> <orden> [teclas]…
-                ejecuta un programa de este Windows en una máquina temporal, con
-                una captura tras cada tanda de teclas
-  test [nombre] ejecuta las pruebas en máquinas virtuales temporales
-  medir [veces] mide lo rápido que va mi-os en una máquina temporal
+  build         builds the kernel and generates target/mi-os.iso
+  run [--efi] [program.exe [arguments]]
+                starts the «mi-os» virtual machine, with that program if given.
+                Otherwise it opens brush, as soon as it has been installed with the manager
+  gestor <command> [apps]
+                starts «mi-os» and runs the application manager in it
+  components [command]
+                inventory of third-party stuff: list it, see what's new and update it
+  apps [name]   tries, inside mi-os, the apps the manager installs
+  try <folder> <command> [keys]…
+                runs a program from this Windows in a temporary machine, with
+                a screenshot after each batch of keys
+  test [name]   runs the tests in temporary virtual machines
+  measure [times] measures how fast mi-os runs in a temporary machine
 
-Tras «run», «apps», «test» o «medir», «--cpu <número>» cambia los procesadores de la
-máquina. Si no, son 4, salvo en las pruebas con UEFI, que llevan uno";
+After «run», «apps», «test» or «measure», «--cpu <number>» changes the machine's
+processors. Otherwise there are 4, except in the UEFI tests, which have one";
 
-/// Los que se piden con `--cpu`.
+/// The ones requested with `--cpu`.
 static PROCESSORS: OnceLock<u32> = OnceLock::new();
 
-/// Procesadores de una máquina de prueba. Las de UEFI llevan uno, y así cada vez que se
-/// pasan todas se prueban las dos cosas.
+/// Processors of a test machine. The UEFI ones have one, and so every time they all run
+/// both things get tested.
 fn processors(firmware: Firmware) -> u32 {
     let usual = || match firmware {
-        // Sin pasar de los que tenga este equipo.
+        // Without exceeding what this machine has.
         Firmware::Bios => thread::available_parallelism().map_or(1, |n| n.get().min(4) as u32),
         Firmware::Efi => 1,
     };
@@ -400,9 +400,9 @@ fn processors(firmware: Firmware) -> u32 {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["run" | "apps" | "test" | "medir", "--cpu", number, ..] = args[..] {
+    if let ["run" | "apps" | "test" | "measure", "--cpu", number, ..] = args[..] {
         let Some(number) = number.parse().ok().filter(|n| (1..=64).contains(n)) else {
-            eprintln!("«--cpu» necesita un número del 1 al 64");
+            eprintln!("«--cpu» needs a number from 1 to 64");
             return ExitCode::FAILURE;
         };
         PROCESSORS.get_or_init(|| number);
@@ -413,12 +413,12 @@ fn main() -> ExitCode {
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
-        ["probar", carpeta, orden, ref pasos @ ..] => folder::run(carpeta, orden, pasos),
+        ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["apps", ref names @ ..] => apps::run(names),
-        ["medir", ref arguments @ ..] => benchmark::run(arguments),
-        ["componentes", ref arguments @ ..] => components::run(arguments),
+        ["measure", ref arguments @ ..] => benchmark::run(arguments),
+        ["components", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
-        // Así llama rustc a `dlltool` (ver `build_programs`).
+        // This is how rustc calls `dlltool` (see `build_programs`).
         ["-d", definition, "-D", dll, "-l", library, ..] => {
             import_library(Path::new(definition), dll, library)
         }
@@ -438,10 +438,10 @@ fn root() -> &'static Path {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|e| format!("no se pudo leer {}: {e}", path.display()).into())
+    fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()).into())
 }
 
-/// Compila el núcleo y devuelve el ejecutable.
+/// Builds the kernel and returns the executable.
 fn build_kernel() -> Result<Vec<u8>> {
     let status = Command::new(env!("CARGO"))
         .current_dir(root())
@@ -454,27 +454,27 @@ fn build_kernel() -> Result<Vec<u8>> {
         ])
         .status()?;
     if !status.success() {
-        return Err("el núcleo no compila".into());
+        return Err("the kernel does not build".into());
     }
 
     read(&root().join("target/x86_64-unknown-none/debug/kernel"))
 }
 
-/// Un archivo que se instala en el disco de mi-os.
+/// A file installed on mi-os's disk.
 #[derive(Clone)]
 struct Installed {
     destination: String,
     data: Vec<u8>,
 }
 
-/// Todo lo que hace falta para generar una ISO.
+/// Everything needed to generate an ISO.
 #[derive(Clone)]
 struct Build {
     kernel: Vec<u8>,
     files: Vec<Installed>,
 }
 
-/// Carpeta de Rust con lo necesario para enlazar programas de Windows.
+/// Rust folder with what is needed to link Windows programs.
 fn windows_tools() -> Result<String> {
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
@@ -483,11 +483,11 @@ fn windows_tools() -> Result<String> {
     Ok(format!("{sysroot}/lib/rustlib/{WINDOWS}"))
 }
 
-/// Hace de `dlltool`: crea la biblioteca de importación de una DLL. El que trae Rust
-/// necesita un ensamblador que Rust no incluye; su enlazador no.
+/// Acts as `dlltool`: creates a DLL's import library. The one Rust ships
+/// needs an assembler Rust does not include; its linker does not.
 fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
     let functions = String::from_utf8(read(definition)?)?;
-    let named = definition.with_extension("con-nombre.def");
+    let named = definition.with_extension("with-name.def");
     fs::write(&named, format!("LIBRARY \"{dll}\"\n{functions}"))?;
     let output = Command::new(format!("{}/bin/gcc-ld/lld-link.exe", windows_tools()?))
         .args(["/lib", "/machine:x64"])
@@ -496,18 +496,18 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
         .output()?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("no se pudo crear {library}: {error}").into());
+        return Err(format!("could not create {library}: {error}").into());
     }
     Ok(())
 }
 
-/// Compila los programas de Windows. Se enlazan con `ld.lld`, sin el arranque de
-/// la biblioteca de C que añade el enlazador por defecto.
+/// Builds the Windows programs. Linked with `ld.lld`, without the startup of
+/// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
     let tools = windows_tools()?;
-    // Las DLL propias tienen funciones que no están en las bibliotecas de
-    // importación de Rust: cada una se compila antes que las que la usan, y se
-    // enlaza con la biblioteca que deja al lado.
+    // Our own DLLs have functions not in Rust's import
+    // libraries: each is built before the ones that use it, and is
+    // linked with the library it leaves next to it.
     let own = programs_dir().display().to_string().replace('\\', "/");
     let flags = [
         format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
@@ -515,7 +515,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         "-Clink-self-contained=no".into(),
         format!("-L{own}"),
         format!("-L{tools}/lib/self-contained"),
-        // El gestor obtiene los números aleatorios de la CPU (ver `tls.rs`).
+        // The manager gets random numbers from the CPU (see `tls.rs`).
         r#"--cfg=getrandom_backend="custom""#.into(),
     ];
     let build = |package: &str, flags: &[String], panic: &str| -> Result {
@@ -527,7 +527,7 @@ fn build_programs() -> Result<Vec<Installed>> {
             .args(["--package", package])
             .status()?;
         if !status.success() {
-            return Err("los programas no compilan".into());
+            return Err("the programs do not build".into());
         }
         Ok(())
     };
@@ -588,13 +588,13 @@ fn build_programs() -> Result<Vec<Installed>> {
     files.collect()
 }
 
-/// La letra de iconos, con los códigos que tienen en Windows, y su licencia.
+/// The icon font, with the codes they have on Windows, and its licence.
 fn icon_font() -> Result<[Installed; 2]> {
     let [font, license] = components::icons();
     let (data, missing) =
-        icons::convert(&read(&font)?).ok_or("la letra de iconos no se entiende")?;
+        icons::convert(&read(&font)?).ok_or("the icon font cannot be understood")?;
     if !missing.is_empty() {
-        return Err(format!("no están estos iconos: {}", missing.join(", ")).into());
+        return Err(format!("these icons are missing: {}", missing.join(", ")).into());
     }
     let file = |name: &str, data| Installed {
         destination: format!("C:\\Windows\\Fonts\\{name}"),
@@ -617,8 +617,8 @@ fn build_all() -> Result<Build> {
     })
 }
 
-/// Con las órdenes de Unix, los programas con ventana, Direct3D, Vulkan y OpenGL. Es lo que se
-/// arranca con `run`.
+/// With the Unix commands, the windowed programs, Direct3D, Vulkan and OpenGL. It is what
+/// starts with `run`.
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
@@ -629,8 +629,8 @@ fn build_complete() -> Result<Build> {
     Ok(build)
 }
 
-/// Las DLL ajenas con las que dibujan los programas de Direct3D, de Vulkan o de OpenGL, con su
-/// licencia.
+/// The third-party DLLs that Direct3D, Vulkan or OpenGL programs draw with, with their
+/// licence.
 fn graphics(name: &str) -> Result<Vec<Installed>> {
     let file = |destination, data| Installed { destination, data };
     let mut files = Vec::new();
@@ -652,7 +652,7 @@ fn graphics(name: &str) -> Result<Vec<Installed>> {
 
 fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
     let sources = match name {
-        // DXVK dibuja con Vulkan.
+        // DXVK draws with Vulkan.
         DIRECT3D => vec![components::lavapipe()?, components::dxvk()?],
         VULKAN => vec![components::lavapipe()?],
         _ => vec![components::mesa()?],
@@ -662,8 +662,8 @@ fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
     } in &sources
     {
         if !libraries.iter().all(|library| library.exists()) {
-            let order = "cargo xtask componentes preparar";
-            return Err(format!("falta {folder}: ejecuta «{order}»").into());
+            let order = "cargo xtask components prepare";
+            return Err(format!("missing {folder}: run «{order}»").into());
         }
     }
     Ok(sources)
@@ -675,14 +675,14 @@ fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
 
 type Bundled = ([PathBuf; 2], String);
 
-/// Los programas ajenos que vienen con mi-os en su propia carpeta: el bloc de notas, el
-/// administrador de tareas, Pinget, que es el `winget`, y Rustyard.
+/// The third-party programs that come with mi-os in their own folder: the notepad, the
+/// task manager, Pinget, which is the `winget`, and Rustyard.
 fn separate() -> Result<Vec<Installed>> {
     let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
-    // El escritorio y `taskmgr` lo abren de su carpeta, sin lanzador.
+    // The desktop and `taskmgr` open it from its folder, without a launcher.
     let mut tasks = bundled("Taskman", "taskman", components::tasks()?)?;
     tasks.retain(|file| !file.destination.starts_with(UNIX));
-    // Solo pregunta qué tarjetas hay: con la de DXVK gastaría el triple de memoria.
+    // It only asks which cards there are: with DXVK's it would use three times the memory.
     let no_adapters = Installed {
         destination: r"C:\Windows\Taskman\dxgi.dll".into(),
         data: read(&programs_dir().join("dxgi.dll"))?,
@@ -693,7 +693,7 @@ fn separate() -> Result<Vec<Installed>> {
     Ok(all.chain(pinget).chain(rustyard).collect())
 }
 
-/// El escritorio, que el núcleo abre al encender si está.
+/// The desktop, which the kernel opens at startup if present.
 fn desktop() -> Result<Vec<Installed>> {
     let ([program, license], origin) = components::desktop()?;
     let file = |name: &str, data| Installed {
@@ -707,8 +707,8 @@ fn desktop() -> Result<Vec<Installed>> {
     ])
 }
 
-/// Un programa ajeno en su carpeta, con su licencia, y un lanzador donde lo encuentran
-/// `notepad`, `winget` y la consola si el gestor no ha instalado otra versión.
+/// A third-party program in its folder, with its licence, and a launcher where
+/// `notepad`, `winget` and the console find it if the manager has not installed another version.
 fn bundled(
     folder: &str,
     name: &str,
@@ -716,7 +716,7 @@ fn bundled(
 ) -> Result<Vec<Installed>> {
     let folder = format!("C:\\Windows\\{folder}");
     if !executable.exists() {
-        return Err(format!("falta {name}: ejecuta «cargo xtask componentes preparar»").into());
+        return Err(format!("missing {name}: run «cargo xtask components prepare»").into());
     }
     let program = format!("{folder}\\{name}.exe");
     let target = shortcut::Target {
@@ -736,13 +736,13 @@ fn bundled(
     ])
 }
 
-/// `coreutils.exe`, su licencia y un lanzador con el nombre de cada orden.
+/// `coreutils.exe`, its licence and a launcher per command name.
 fn coreutils() -> Result<Vec<Installed>> {
     let program = format!("{SYSTEM}\\coreutils.exe");
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
     let [executable, license] = components::coreutils();
     if !executable.exists() {
-        return Err("falta coreutils: ejecuta «cargo xtask componentes preparar»".into());
+        return Err("missing coreutils: run «cargo xtask components prepare»".into());
     }
     let mut files = vec![
         Installed {
@@ -771,14 +771,14 @@ fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
 
-/// Genera la ISO. Si se indica un programa, lo incluye y lo ejecuta al arrancar.
+/// Generates the ISO. If a program is given, includes it and runs it at startup.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
     let mut build = build_complete()?;
     let mut command_line = String::new();
     if let [path, arguments @ ..] = program {
         let path = Path::new(path);
         let name = path.file_name().and_then(|name| name.to_str());
-        let name = name.ok_or("el nombre del programa no es válido")?;
+        let name = name.ok_or("the program name is not valid")?;
         let destination = format!("{TESTS}\\{name}");
         command_line = execute(&destination, arguments)?;
         build.files.push(Installed {
@@ -795,16 +795,16 @@ fn save_iso(build: &Build, command_line: &str) -> Result<PathBuf> {
     Ok(iso)
 }
 
-/// Línea de órdenes del núcleo que ejecuta un programa ya instalado.
+/// Kernel command line that runs an already installed program.
 fn execute(program: &str, arguments: &[&str]) -> Result<String> {
     if program.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
-        return Err("de momento no se admiten espacios en el nombre ni «;»".into());
+        return Err("spaces in the name and «;» are not supported yet".into());
     }
     let line = format!("ejecutar={program} {}", arguments.join(" "));
     Ok(line.trim_end().into())
 }
 
-/// Arranca la máquina con uno de los programas que ya lleva mi-os.
+/// Starts the machine with one of the programs mi-os already carries.
 fn run_installed(program: &str, arguments: &[&str]) -> Result {
     let command_line = execute(program, arguments)?;
     start(Firmware::Bios, || {
@@ -812,15 +812,15 @@ fn run_installed(program: &str, arguments: &[&str]) -> Result {
     })
 }
 
-/// Genera una ISO que arranca el núcleo con la línea de órdenes indicada.
-/// Junta los archivos en unos pocos, que es lo que carga Limine: si se le dan más de unos
-/// 245, llena su tabla de memoria y no arranca, sin decir nada.
+/// Generates an ISO that boots the kernel with the given command line.
+/// Packs the files into a few, which is what Limine loads: if given more than about
+/// 245, it fills its memory table and does not boot, saying nothing.
 ///
-/// Cada uno empieza por una línea por archivo, con su tamaño y su destino, y un byte nulo.
-/// Detrás van los archivos, cada uno al principio de una página. Lo lee `kernel/src/limine.rs`.
+/// Each starts with one line per file, with its size and destination, and a null byte.
+/// Afterwards come the files, each at the start of a page. Read by `kernel/src/limine.rs`.
 fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
     const PAGE: usize = 4096;
-    /// Los archivos más grandes van solos.
+    /// The largest files go alone.
     const SIZE: usize = 16 << 20;
     let mut groups: Vec<(usize, Vec<&Installed>)> = Vec::new();
     for file in files {
@@ -850,7 +850,7 @@ fn packs(files: &[Installed]) -> Vec<Vec<u8>> {
 fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     let limine = root().join("third_party/limine");
     if !limine.exists() {
-        return Err("falta Limine: ejecuta «cargo xtask componentes preparar»".into());
+        return Err("missing Limine: run «cargo xtask components prepare»".into());
     }
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
     let mut image = iso::Iso::new();
@@ -875,14 +875,14 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
         "boot/limine/limine-bios-cd.bin",
         "boot/limine/limine-uefi-cd.bin",
     );
-    fs::write(iso, bytes).map_err(|e| format!("no se pudo escribir {}: {e}", iso.display()).into())
+    fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
 }
 
 fn run(firmware: Firmware, program: &[&str]) -> Result {
     start(firmware, || build_iso(program))
 }
 
-/// Enciende la máquina virtual con la ISO que se genere, una vez apagada.
+/// Starts the virtual machine with the generated ISO, once it is off.
 fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result {
     let folder = root().join("vm");
     fs::create_dir_all(&folder)?;
@@ -899,13 +899,13 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     if !vm.exists()? {
         vm.create()?;
     } else if vm.is_on()? {
-        // Encendida tiene bloqueada la ISO. El disco aguanta el corte: como mucho se
-        // pierde lo del último segundo.
+        // While on, the ISO is locked. The disk survives the cut: at most
+        // the last second's worth is lost.
         vm.power_off()?;
         wait_off(&vm)?;
     }
     let iso = build()?;
-    // El disco se conserva de una vez para otra.
+    // The disk is kept from one run to the next.
     let disk = folder.join("disco.vhd");
     enlarge_disk(Some(&vm), &disk)?;
     if !disk.exists() {
@@ -913,19 +913,19 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
     vm.start("gui")?;
-    println!("Puerto serie: {}", serial_log.display());
+    println!("Serial port: {}", serial_log.display());
     Ok(())
 }
 
-/// Los discos de versiones anteriores eran más pequeños. Lo que tenían pasa a uno del tamaño
-/// de ahora, y ellos se guardan con otro nombre.
+/// Disks from earlier versions were smaller. Their contents move to one of the current size,
+/// and they are kept under another name.
 fn enlarge_disk(vm: Option<&Vm>, disk: &Path) -> Result {
     let new = disk.with_extension("nuevo.vhd");
     if !disk.exists() && new.exists() {
-        // Se cortó justo entre los dos cambios de nombre.
+        // It was cut right between the two renames.
         return vbox::move_disk(&new, disk);
     }
-    // El archivo lleva 512 bytes además del contenido.
+    // The file carries 512 bytes on top of the contents.
     let megabytes = match fs::metadata(disk) {
         Ok(data) => data.len() >> 20,
         Err(_) => return Ok(()),
@@ -936,38 +936,38 @@ fn enlarge_disk(vm: Option<&Vm>, disk: &Path) -> Result {
     let name = disk.file_stem().and_then(|name| name.to_str());
     let old = disk.with_file_name(format!("{}-{megabytes}.vhd", name.unwrap_or("disco")));
     if old.exists() {
-        return Err(format!("{} ya existe: cámbiale el nombre", old.display()).into());
+        return Err(format!("{} already exists: rename it", old.display()).into());
     }
     if new.exists() {
-        // Lo que quedó a medias. Puede no estar en la lista de VirtualBox.
+        // Whatever was left half-done. It may not be in VirtualBox's list.
         let _ = vbox::forget_disk(&new);
         fs::remove_file(&new)?;
     }
-    println!("El disco pasa de {megabytes} a {DISK_MEGABYTES} MB…");
+    println!("The disk goes from {megabytes} to {DISK_MEGABYTES} MB…");
     if let Some(vm) = vm {
         vm.remove_disk()?;
     }
     vbox::create_disk(&new, DISK_MEGABYTES)?;
     if !disk::grow(disk, &new)? {
-        println!("No es un disco de mi-os: se empieza con uno vacío");
+        println!("Not a mi-os disk: starting with an empty one");
     }
     vbox::move_disk(disk, &old)?;
     vbox::move_disk(&new, disk)?;
-    println!("El anterior queda en {}", old.display());
+    println!("The previous one stays at {}", old.display());
     Ok(())
 }
 
 fn wait_off(vm: &Vm) -> Result {
     let start = Instant::now();
     loop {
-        // Mientras se cierra la ventana, VirtualBox puede rechazar la consulta.
+        // While the window closes, VirtualBox may reject the query.
         let busy = vm.is_on().and_then(|on| Ok(on || vm.is_locked()?));
         if let Ok(false) = busy {
             return Ok(());
         }
         if start.elapsed() > Duration::from_secs(10) {
             busy?;
-            return Err(format!("la máquina {} no se apaga", vm.name).into());
+            return Err(format!("the machine {} does not shut down", vm.name).into());
         }
         thread::sleep(Duration::from_millis(200));
     }
@@ -978,11 +978,11 @@ struct Scenario<'a> {
     firmware: Firmware,
     command_line: &'a str,
     disk: bool,
-    /// Con tarjeta de red y salida a Internet.
+    /// With a network card and Internet access.
     network: bool,
-    /// Lo que se teclea, y tras qué texto del puerto serie.
+    /// What is typed, and after which serial-port text.
     keys: &'static [(&'static str, &'static str)],
-    /// Textos que deben aparecer en el puerto serie. El último cierra la prueba.
+    /// Texts that must appear on the serial port. The last one ends the test.
     expected: &'static [&'static str],
 }
 
@@ -994,7 +994,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: false,
         keys: &[],
-        // Lo demás lo mira `compare_saved`.
+        // The rest is checked by `compare_saved`.
         expected: &["en memoria: 2904", "en el disco: 2904", PROGRAMS_DONE],
     },
     Scenario {
@@ -1004,7 +1004,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: false,
         keys: &[],
-        // Lo demás lo mira `compare_saved`.
+        // The rest is checked by `compare_saved`.
         expected: &[
             "de uno que no está: 800A0035",
             "potencia: 80070057",
@@ -1018,7 +1018,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: false,
         keys: &[],
-        // Lo demás lo mira `compare_saved`.
+        // The rest is checked by `compare_saved`.
         expected: &["frenado: true", PROGRAMS_DONE],
     },
     Scenario {
@@ -1066,7 +1066,7 @@ const SCENARIOS: [Scenario; 61] = [
             "\"Número\"=dword:000000ff",
             "\"Nombre\"=\"cambiado\"",
             r"[HKEY_CURRENT_USER\Software\mi-os-regedit\Delta]",
-            // La que ha cambiado de nombre la había creado el otro programa.
+            // The one that changed name had been created by the other program.
             "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
@@ -1074,7 +1074,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "paquetes",
+        name: "packages",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\paquetes.exe",
         disk: true,
@@ -1105,7 +1105,7 @@ const SCENARIOS: [Scenario; 61] = [
             "acceso directo false",
             "queda la carpeta: false",
             "falla: 1603",
-            // Lo que hace un programa del paquete no lo sabe nadie más que él.
+            // What a package program does, nobody but it knows.
             r#"deshecho: ["accion.txt"] []"#,
             "otra carpeta: 0",
             "quitar con el paquete: 0",
@@ -1116,7 +1116,7 @@ const SCENARIOS: [Scenario; 61] = [
     Scenario {
         name: WITH_COREUTILS,
         firmware: Firmware::Bios,
-        // `env` busca las otras por el `PATH`, y `where` dice dónde están.
+        // `env` looks the others up in the `PATH`, and `where` says where they are.
         command_line: r"ejecutar=C:\Windows\Unix\env.exe ls C:\Windows;C:\Windows\Unix\env.exe seq 41 42;C:\Windows\System32\where.exe sort;C:\Windows\System32\gestor.exe lista coreutils;C:\Windows\System32\where.exe notepad0;C:\Windows\System32\gestor.exe lista notepad0;C:\Windows\System32\gestor.exe lista taskman;C:\Windows\System32\taskmgr.exe --selfcheck;C:\Windows\System32\where.exe pinget;C:\Windows\System32\gestor.exe lista pinget;C:\Windows\System32\winget.exe --version;C:\Windows\System32\where.exe rustyard;C:\Windows\System32\gestor.exe lista rustyard;C:\Windows\Unix\rustyard.exe --version",
         disk: true,
         network: false,
@@ -1144,7 +1144,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "comunes",
+        name: "common",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\comunes.exe",
         disk: true,
@@ -1176,7 +1176,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["adiós", PROGRAMS_DONE],
     },
     Scenario {
-        name: "enriquecido",
+        name: "rich",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\enriquecido.exe",
         disk: true,
@@ -1215,7 +1215,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "comunes-barras",
+        name: "common-bars",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\comunes.exe",
         disk: true,
@@ -1235,7 +1235,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["adiós", PROGRAMS_DONE],
     },
     Scenario {
-        name: "comunes-otros",
+        name: "common-others",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\comunes.exe otros",
         disk: true,
@@ -1276,13 +1276,13 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "piezas",
+        name: "parts",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\piezas.exe;C:\Pruebas\piezas.exe tareas;C:\Pruebas\piezas.exe formas;C:\Pruebas\piezas.exe cuadros;C:\Pruebas\piezas.exe sistema;C:\Pruebas\piezas.exe consola",
         disk: true,
         network: false,
         keys: &[
-            // Poner «Pegar» delante de «Copiar» y quitar «Guardar».
+            // Put «Paste» before «Copy» and remove «Save».
             (
                 "ventana lista",
                 "<foto piezas-ventana><ir 400,85><doble><foto piezas-elegir><ir 140,238><clic><ir 470,238><clic><ir 363,303><clic><ir 470,310><clic><ir 363,335><clic><foto piezas-elegidos><ir 688,214><clic>",
@@ -1323,7 +1323,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "cuadros",
+        name: "dialogs",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\cuadros.exe guardar;C:\Pruebas\cuadros.exe abrir",
         disk: true,
@@ -1345,7 +1345,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "cuadros-nuevos",
+        name: "dialogs-new",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\cuadros.exe nuevo guardar;C:\Pruebas\cuadros.exe nuevo abrir;C:\Pruebas\cuadros.exe nuevo carpeta;C:\Pruebas\cuadros.exe nuevo cambios",
         disk: true,
@@ -1374,7 +1374,7 @@ const SCENARIOS: [Scenario; 61] = [
             "letras 1, copia 0",
             r"0x0
 «C:\Pruebas»",
-            // Lo escrito y el teclado siguen en su sitio aunque el programa cambie los controles.
+            // The typed text and keyboard stay put even if the program changes the controls.
             "control 3: marcado 1\n    control 3: marcado 0\n    control 2: se abre",
             "escrito «hola»",
             "elegido 8",
@@ -1382,7 +1382,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "cuadros-otros",
+        name: "dialogs-others",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\cuadros.exe color;C:\Pruebas\cuadros.exe letra;C:\Pruebas\cuadros.exe buscar;C:\Pruebas\cuadros.exe reemplazar;C:\Pruebas\cuadros.exe tareas",
         disk: true,
@@ -1398,7 +1398,7 @@ const SCENARIOS: [Scenario; 61] = [
                 "cuadro de reemplazar",
                 "casa<tab>nido<foto cuadros-reemplazar><intro><esc>",
             ),
-            // La primera vez que se pulsa «Guardar», el programa no deja cerrar.
+            // The first time «Save» is pressed, the program will not let it close.
             (
                 "cuadro de tareas",
                 "<foto cuadros-tareas><alt+o><alt+v><alt+g><foto cuadros-tareas-elegido><alt+g>",
@@ -1438,13 +1438,13 @@ const SCENARIOS: [Scenario; 61] = [
                 "<esperar 8000><foto escritorio-recien><win><esperar 1500><foto escritorio-menu>terminal<esperar 1000><foto escritorio-inicio><intro>",
             ),
             (r"C:\>", "echo hola desde su ventana<intro>"),
-            // Al cerrar el menú, el teclado vuelve a la ventana de antes.
+            // When the menu closes, the keyboard returns to the previous window.
             (
                 "\nhola desde su ventana",
                 "<foto escritorio-consola><win><esperar 1500><esc><esperar 1500>echo de vuelta<intro>",
             ),
-            // El menú del escritorio, que no tapa la consola, el de una carpeta, cambiarle el nombre
-            // y lo que se resalta al pasar.
+            // The desktop menu, which does not cover the console, a folder's menu, renaming it
+            // and what is highlighted on hover.
             (
                 "\nde vuelta",
                 "<ir 1000,700><derecho><esperar 1000><foto escritorio-esquina><esc><ir 400,300><clic>exit<intro><esperar 1500><ir 300,100><derecho><esperar 1000><foto escritorio-derecho><arriba><arriba><arriba><arriba><arriba><arriba><arriba><arriba><derecha><intro><esperar 2000><ir 60,60><esperar 500><foto escritorio-encima><derecho><esperar 1000><foto escritorio-carpeta><arriba><arriba><intro><esperar 1000>Cosas<foto escritorio-nombre><intro><esperar 1500><f2><esperar 1000>Mis cosas<intro><esperar 1500><foto escritorio-nombrada><derecho><esperar 1000><abajo><abajo><intro>",
@@ -1453,8 +1453,8 @@ const SCENARIOS: [Scenario; 61] = [
                 r"Desktop\Mis cosas>",
                 "echo hola> carta.txt<intro>exit<intro>",
             ),
-            // Copiar y pegar al lado, comprimir, crear un acceso directo, cortar la copia y pegarla
-            // en la carpeta, y las propiedades de la carpeta y del acceso directo.
+            // Copy and paste alongside, compress, create a shortcut, cut the copy and paste it
+            // in the folder, and the properties of the folder and of the shortcut.
             (
                 "carta.txt",
                 "<esperar 2000><ir 60,60><derecho><esperar 1000><abajo><abajo><abajo><abajo><intro><esperar 500><ctrl+v><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><arriba><arriba><arriba><intro><esperar 1500><foto escritorio-copias><ir 60,155><clic><ctrl+x><esperar 500><ir 60,60><derecho><esperar 1000><foto escritorio-pegar><arriba><arriba><arriba><arriba><arriba><arriba><intro><esperar 2000><ir 60,60><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-propiedades><esc><esperar 1000><ir 60,250><derecho><esperar 1000><arriba><intro><esperar 2500><foto escritorio-acceso><esc><esperar 1000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><arriba><arriba><intro>",
@@ -1464,7 +1464,7 @@ const SCENARIOS: [Scenario; 61] = [
                 "\\Mis cosas - copia\\carta.txt",
                 "<esperar 2000><ir 300,100><derecho><esperar 1000><arriba><arriba><arriba><derecha><abajo><esperar 500><foto escritorio-efectos><intro><esperar 1000><derecho><esperar 1000><arriba><arriba><intro><esperar 1500><foto escritorio-tiempo><esc><esperar 1000><ir 672,744><esperar 500><foto escritorio-barra><win><esperar 1500><ir 400,280><esperar 500><foto escritorio-anclado>terminal<esperar 1000><intro>",
             ),
-            // Sus ajustes, en la carpeta del usuario.
+            // Its settings, in the user's folder.
             (r"C:\>", r"dir /b %LOCALAPPDATA%\RustShell<intro>"),
         ],
         expected: &[
@@ -1489,8 +1489,8 @@ const SCENARIOS: [Scenario; 61] = [
                 r"C:\>",
                 "echo la primera<intro><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro><esperar 3000>echo la segunda<intro>",
             ),
-            // El administrador de tareas, cada opción de su menú y los cuatro lados de la
-            // pantalla.
+            // The task manager, each option of its menu and the four sides of the
+            // screen.
             (
                 "\nla segunda",
                 r"<foto barra-dos><ir 581,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 680,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 680,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 680,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
@@ -1531,7 +1531,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "comparar",
+        name: "compare",
         firmware: Firmware::Bios,
         command_line: COMPARE,
         disk: true,
@@ -1574,7 +1574,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "sueltas",
+        name: "loose",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\sueltas.exe",
         disk: true,
@@ -1605,7 +1605,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: true,
         keys: &[],
-        // Lo demás lo mira `compare_with_windows`.
+        // The rest is checked by `compare_with_windows`.
         expected: &["todo bien", PROGRAMS_DONE],
     },
     Scenario {
@@ -1615,7 +1615,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: true,
         keys: &[],
-        // Si algo va mal, termina con otro código.
+        // If something goes wrong, it ends with another code.
         expected: &[
             "parar: 0 1",
             "clase de otro: 0x40",
@@ -1635,18 +1635,18 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "teclado",
+        name: "keyboard",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\teclado.exe",
         disk: true,
         network: false,
         keys: &[
-            // Acento, borrado, flechas y mayúsculas al editar una línea.
+            // Accents, deletion, arrows and capitals when editing a line.
             (
                 "nombre: ",
                 "jos´exx<atrás><atrás> pèrez<inicio><supr>J<fin> ñ@<intro>",
             ),
-            // La línea anterior, del historial.
+            // The previous line, from history.
             ("otra vez: ", "<arriba>!<intro>"),
             ("pulsa teclas", "a<arriba>€<f1><intro>"),
             ("modo terminal", "x<izquierda>ñ<supr>."),
@@ -1676,7 +1676,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: false,
         keys: &[],
-        // Lo primero, con los números que da Windows con las mismas fuentes.
+        // The first part, with the numbers Windows gives with the same fonts.
         expected: &[
             "  tramo 0 3 en 0.000 17.000, tamaño 14: [2, 100, 2] 9.030 8.695 9.030 [0, 1, 2]",
             "directwrite: hecho",
@@ -1693,7 +1693,7 @@ const SCENARIOS: [Scenario; 61] = [
         disk: true,
         network: false,
         keys: &[],
-        // Lo que da Windows con las mismas fuentes.
+        // What Windows gives with the same fonts.
         expected: &[
             "borde suavizado: [0, 0, 64, 128, 128, 128, 64, 0] 0xffff0000",
             "mezcla: 0xc05500aa",
@@ -1736,7 +1736,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "moderno",
+        name: "modern",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\moderno.exe",
         disk: true,
@@ -1771,7 +1771,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "operaciones",
+        name: "operations",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\operaciones.exe",
         disk: true,
@@ -1784,7 +1784,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "letras",
+        name: "letters",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\letras.exe",
         disk: true,
@@ -1793,27 +1793,27 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[código de salida: 0x0]", PROGRAMS_DONE],
     },
     Scenario {
-        name: "ventanas",
+        name: "windows",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\ventanas.exe",
         disk: true,
         network: false,
-        // La zona de dibujo empieza en (58, 101), tras el marco, el título y el menú.
+        // The drawing area starts at (58, 101), after the frame, title and menu.
         keys: &[
             ("ventana lista", "ñ<ir 268,301><clic>"),
             ("suelto: 210 200", "<rueda 1>"),
-            // Casilla, botón y respuesta con el teclado.
+            // Checkbox, button and keyboard response.
             ("rueda: 120", "<ir 90,171><clic>"),
             ("casilla: 1", "<ir 128,136><clic>"),
             ("orden: 0x1\n", "<foto mensaje><tab><intro>"),
-            // El menú, con el ratón, con el teclado y con un atajo.
+            // The menu, with the mouse, with the keyboard and with a shortcut.
             (
                 "respuesta: 7",
                 "<ir 75,91><clic><ir 110,115><foto menu><clic>",
             ),
-            // Alt sola marca la barra sin abrir nada, y desde ella se elige una orden.
+            // Alt alone marks the bar without opening anything, and from it a command is chosen.
             ("orden: 0x64", "<alt><foto menu-marcado><derecha><intro>"),
-            // Se baja a un menú, y al dejarlo se vuelve a la barra.
+            // Down into a menu, and on leaving it back to the bar.
             ("orden: 0x66", "<alt><abajo>"),
             (
                 "menú: se abre",
@@ -1823,7 +1823,7 @@ const SCENARIOS: [Scenario; 61] = [
             ("menú: sale", "<f5>"),
             ("orden: 0x10064", "<ir 298,301><derecho>"),
             ("menú suelto", "<ir 320,336><clic>"),
-            // Mover, cambiar de tamaño, maximizar y cerrar.
+            // Move, resize, maximise and close.
             ("elegido: 32", "<ir 200,65><arrastrar 100,40>"),
             (
                 "colocada: Rect { left: 150,",
@@ -1850,7 +1850,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "vista",
+        name: "view",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\explorador.exe vista",
         disk: true,
@@ -1892,7 +1892,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["dibujado: 0x0\nquedan 0\nfábrica: quedan 0", PROGRAMS_DONE],
     },
     Scenario {
-        name: "papelera",
+        name: "recycle-bin",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\explorador.exe papelera",
         disk: true,
@@ -1924,12 +1924,12 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "arrastrar",
+        name: "drag",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\explorador.exe arrastrar",
         disk: true,
         network: false,
-        // Hasta la zona que admite datos, hasta una que no, y uno que se cancela.
+        // To the zone that accepts data, to one that does not, and one that is cancelled.
         keys: &[
             (
                 "ventana lista",
@@ -1938,7 +1938,7 @@ const SCENARIOS: [Scenario; 61] = [
             ("arrastre 1:", "<ir 120,250><arrastrar 60,40>"),
             ("arrastre 2:", "<ir 120,250><clic>"),
             ("arrastre 3:", "<alt+f4>"),
-            // Reemplazar: no y sí. Borrar: no y sí.
+            // Replace: no and yes. Delete: no and yes.
             ("pregunta 0", "<foto pregunta><tab><intro>"),
             ("pregunta 1", "<intro>"),
             ("pregunta 2", "<foto borrar><tab><intro>"),
@@ -1964,7 +1964,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "controles",
+        name: "controls",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\controles.exe",
         disk: true,
@@ -2110,7 +2110,7 @@ const SCENARIOS: [Scenario; 61] = [
         keys: &[],
         expected: &[
             "sin archivos: true",
-            // De un registro anterior a que se apuntara quién lo cambia.
+            // From a registry from before who changes it was recorded.
             "| último cambio: <2024> programa desconocido  usuario desconocido\n|     x\n\
              | creación: no se sabe\n",
             "versión: Some('1')",
@@ -2131,7 +2131,7 @@ const SCENARIOS: [Scenario; 61] = [
             "Reiniciando.",
             "tras reiniciar: ([], 259) 21",
             "está todo: true (0, 1, 38, [])",
-            // Tras reiniciar y pasar por varias copias del registro.
+            // After restarting and going through several copies of the registry.
             "autores tras reiniciar: true",
             "equipo: 0",
             "ha crecido: true",
@@ -2172,7 +2172,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "bios-nucleo",
+        name: "bios-kernel",
         firmware: Firmware::Bios,
         command_line: "prueba=nucleo",
         disk: true,
@@ -2181,7 +2181,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
-        name: "bios-usuario",
+        name: "bios-user",
         firmware: Firmware::Bios,
         command_line: "prueba=usuario",
         disk: true,
@@ -2190,7 +2190,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
-        name: "bios-disco",
+        name: "bios-disk",
         firmware: Firmware::Bios,
         command_line: "prueba=disco",
         disk: true,
@@ -2199,7 +2199,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["Disco: con DMA", "[ok] pruebas completadas"],
     },
     Scenario {
-        name: "efi-nucleo",
+        name: "efi-kernel",
         firmware: Firmware::Efi,
         command_line: "prueba=nucleo",
         disk: true,
@@ -2208,7 +2208,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
-        name: "efi-usuario",
+        name: "efi-user",
         firmware: Firmware::Efi,
         command_line: "prueba=usuario",
         disk: true,
@@ -2217,7 +2217,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
-        name: "efi-disco",
+        name: "efi-disk",
         firmware: Firmware::Efi,
         command_line: "prueba=disco",
         disk: true,
@@ -2244,7 +2244,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
-        name: "sin-dma",
+        name: "no-dma",
         firmware: Firmware::Bios,
         command_line: "prueba=disco-sin-dma",
         disk: true,
@@ -2271,7 +2271,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["recuperada: ", "asegurada: "],
     },
     Scenario {
-        name: "fallo-pagina",
+        name: "page-fault",
         firmware: Firmware::Bios,
         command_line: "prueba=fallo-pagina",
         disk: false,
@@ -2285,7 +2285,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "desbordamiento",
+        name: "overflow",
         firmware: Firmware::Bios,
         command_line: "prueba=desbordamiento",
         disk: false,
@@ -2299,7 +2299,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "interbloqueo",
+        name: "deadlock",
         firmware: Firmware::Bios,
         command_line: "prueba=interbloqueo",
         disk: false,
@@ -2312,7 +2312,7 @@ const SCENARIOS: [Scenario; 61] = [
         ],
     },
     Scenario {
-        name: "red",
+        name: "network",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet",
         disk: true,
@@ -2321,7 +2321,7 @@ const SCENARIOS: [Scenario; 61] = [
         expected: &["[ok] red", "descarga cifrada: 200 true", PROGRAMS_DONE],
     },
     Scenario {
-        name: "gestor",
+        name: "manager",
         firmware: Firmware::Bios,
         command_line: r"ejecutar=C:\Windows\System32\gestor.exe ejecutar ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\Windows\System32\gestor.exe novedades;C:\Windows\System32\gestor.exe quitar ripgrep;C:\Apps\bin\rg.exe",
         disk: true,
@@ -2329,9 +2329,9 @@ const SCENARIOS: [Scenario; 61] = [
         keys: &[],
         expected: &[
             "Comprobada con su SHA-256",
-            // Lo encuentra el propio ripgrep en su carpeta.
+            // ripgrep itself finds it in its folder.
             "=Unlicense OR MIT",
-            // La orden que pone el gestor, y que quita con la app.
+            // The command the manager adds, and removes with the app.
             "\nC:\\Apps\\bin\\rg.exe\n",
             "[no se puede ejecutar: error 0xc0000034]",
             "al día",
@@ -2348,7 +2348,7 @@ fn test(names: &[&str]) -> Result {
         .collect();
     if selected.is_empty() {
         let all = SCENARIOS.map(|s| s.name).join(", ");
-        return Err(format!("no existe esa prueba; hay: {all}").into());
+        return Err(format!("no such test; there is: {all}").into());
     }
     if names.is_empty() {
         components::check()?;
@@ -2366,21 +2366,21 @@ fn test(names: &[&str]) -> Result {
                         Ok(()) => println!("[ok] {}", scenario.name),
                         Err(e) => {
                             failures.fetch_add(1, Ordering::Relaxed);
-                            println!("[FALLO] {}: {e}", scenario.name);
+                            println!("[FAIL] {}: {e}", scenario.name);
                         }
                     }
                 }
             });
         }
     });
-    println!("Salida y capturas: {}", folder.display());
+    println!("Output and screenshots: {}", folder.display());
     match failures.into_inner() {
         0 => Ok(()),
-        n => Err(format!("fallan {n} de {} pruebas", selected.len()).into()),
+        n => Err(format!("{n} of {} tests fail", selected.len()).into()),
     }
 }
 
-/// Con quién habla `sockets.exe`: él mismo en este Windows, mientras duren las pruebas.
+/// Who `sockets.exe` talks to: itself on this Windows, while the tests last.
 struct LocalServer {
     process: Child,
     port: u16,
@@ -2393,17 +2393,17 @@ impl LocalServer {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let output = process.stdout.take().ok_or("sin salida")?;
+        let output = process.stdout.take().ok_or("no output")?;
         let mut line = String::new();
         BufReader::new(output).read_line(&mut line)?;
         let port = line.trim().parse();
-        // Aunque no se entienda lo que dice, hay que cerrarlo.
+        // Even if what it says is not understood, it must be closed.
         let mut server = Self { process, port: 0 };
-        server.port = port.map_err(|_| "el servidor de sockets.exe no arranca")?;
+        server.port = port.map_err(|_| "the sockets.exe server does not start")?;
         Ok(server)
     }
 
-    /// La línea con la dirección con la que se le llama desde un sitio.
+    /// The line with the address it is called by from somewhere.
     fn fill(&self, line: &str, address: &str) -> String {
         line.replace(SERVER, &format!("{address}:{}", self.port))
     }
@@ -2416,13 +2416,13 @@ impl Drop for LocalServer {
     }
 }
 
-/// Corta la corriente en momentos distintos y vuelve a encender. La máquina ya está
-/// escribiendo.
+/// Cuts the power at various moments and turns it back on. The machine is already
+/// writing.
 fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
     let last = |what: &str| -> Result<Option<u64>> {
         let log = read(vm.serial_log)?;
         let log = String::from_utf8_lossy(&log);
-        // El corte puede haber dejado a medias la última línea: vale la anterior.
+        // The cut may have left the last line half-done: the previous one counts.
         let mut numbers = log.rsplit(what).filter_map(|rest| rest.split_once('.'));
         Ok(numbers.find_map(|(number, _)| number.trim().parse().ok()))
     };
@@ -2437,7 +2437,7 @@ fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
         let found = last("recuperada: ")?;
         if saved.is_none() || found < saved {
             return Err(
-                format!("se había asegurado {saved:?} y tras el corte hay {found:?}").into(),
+                format!("{saved:?} had been secured and after the cut there is {found:?}").into(),
             );
         }
     }
@@ -2446,14 +2446,14 @@ fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
 
 fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == POWER_CUTS[0] {
-        // Primero en este Windows, con muchos más cortes y también dentro del disco.
+        // First on this Windows, with many more cuts and also inside the disk.
         let output = Command::new(env!("CARGO"))
             .current_dir(root())
             .args(["run", "--quiet", "--release", "--package", "cortes"])
             .output()?;
         if !output.status.success() {
             let text = [output.stdout, output.stderr].concat();
-            return Err(format!("simulados:\n{}", String::from_utf8_lossy(&text)).into());
+            return Err(format!("simulated:\n{}", String::from_utf8_lossy(&text)).into());
         }
     }
     if scenario.command_line == COMPARE {
@@ -2475,7 +2475,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == WITH_COREUTILS {
         build.files.extend(coreutils()?);
     }
-    // En la otra, para ver sus iconos.
+    // In the other one, to see its icons.
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(separate()?);
     }
@@ -2552,7 +2552,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         let end = "fábrica: quedan 0\n";
         let (shapes, colors) = DIRECT2D_OUTPUT
             .split_once(end)
-            .ok_or("a lo guardado de Direct2D le falta el final")?;
+            .ok_or("Direct2D's saved output is missing its ending")?;
         let shapes = format!("{shapes}{end}");
         compare_saved(folder, DIRECT2D, "direct2d.exe cuentas", &shapes)?;
         compare_saved(folder, DIRECT2D, "direct2d.exe pintar", colors)?;
@@ -2578,8 +2578,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         )?;
     }
     if draws {
-        // Windows tiene las suyas, pero prefiere las que estén junto al programa. Cada prueba
-        // usa su carpeta: no se puede reemplazar una DLL que otra esté usando.
+        // Windows has its own, but prefers ones next to the program. Each test
+        // uses its own folder: a DLL another test is using cannot be replaced.
         let programs = windows_programs(&folder.join(scenario.name))?;
         for library in graphics_sources(scenario.name)?
             .iter()
@@ -2595,7 +2595,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     Ok(())
 }
 
-/// Ejecuta `COMPARED` en mi-os y después aquí.
+/// Runs `COMPARED` in mi-os and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
     let lines = COMPARED.map(|line| format!("{TESTS}\\{} <nul", server.fill(line, HOST_FROM_VM)));
@@ -2611,9 +2611,9 @@ fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     compare_with_windows(scenario, folder, &programs, &COMPARED, Some(&server))
 }
 
-/// Arranca en una máquina temporal, que se borra al acabar. `watch` espera el
-/// resultado con ella encendida, y después se guarda una captura. El disco también es
-/// temporal, salvo que se dé uno para conservar.
+/// Starts in a temporary machine, deleted when done. `watch` waits for the
+/// result with it on, and a screenshot is saved afterwards. The disk is also
+/// temporary, unless one to keep is given.
 fn run_temporary(
     scenario: &Scenario,
     build: &Build,
@@ -2635,7 +2635,7 @@ fn run_temporary(
         processors: processors(scenario.firmware),
     };
 
-    // Restos de una prueba interrumpida.
+    // Leftovers of an interrupted test.
     if vm.exists()? {
         if vm.is_on()? {
             vm.power_off()?;
@@ -2660,7 +2660,7 @@ fn run_temporary(
         }
         if scenario.disk && !disk.exists() {
             let megabytes = match scenario.name {
-                "bios-disco" => SMALL_DISK_MEGABYTES,
+                "bios-disk" => SMALL_DISK_MEGABYTES,
                 _ if kept_disk.is_some() => DISK_MEGABYTES,
                 _ => TEST_DISK_MEGABYTES,
             };
@@ -2674,7 +2674,7 @@ fn run_temporary(
         let started = vm.start("headless");
         let output = started.and_then(|()| watch(&vm));
         if output.is_err() {
-            // Por si es cosa de VirtualBox. Con la máquina se borrarían.
+            // In case it is a VirtualBox thing. They would be deleted with the machine.
             for (log, copy) in vm.logs().iter().zip(["vbox.log", "encendido.log"]) {
                 let _ = fs::copy(log, file(copy));
             }
@@ -2687,7 +2687,7 @@ fn run_temporary(
         wait_off(&vm)?;
         output.and(shot)
     })();
-    // Al borrar la máquina se borra el disco que tenga puesto.
+    // Deleting the machine also deletes the attached disk.
     let kept = match kept_disk {
         Some(disk) => vm.remove_disk().and_then(|()| vbox::forget_disk(disk)),
         None => Ok(()),
@@ -2697,8 +2697,8 @@ fn run_temporary(
     result.and(deleted)
 }
 
-/// Copia los programas de prueba a una carpeta sin las DLL de mi-os. Donde se compilan,
-/// Windows usaría algunas, como `version.dll`, en lugar de las suyas.
+/// Copies the test programs to a folder without mi-os's DLLs. Where they are built,
+/// Windows would use some of them, such as `version.dll`, instead of its own.
 fn windows_programs(folder: &Path) -> Result<PathBuf> {
     let folder = folder.join("programas");
     fs::create_dir_all(&folder)?;
@@ -2709,8 +2709,8 @@ fn windows_programs(folder: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
-/// Ejecuta en este Windows los mismos programas y compara lo que escriben y el
-/// código con el que terminan.
+/// Runs the same programs on this Windows and compares what they write and the
+/// exit code.
 fn compare_with_windows(
     scenario: &Scenario,
     folder: &Path,
@@ -2743,7 +2743,7 @@ fn compare_with_windows(
     no_differences(&differences)
 }
 
-/// Compara lo que ha escrito un programa en mi-os con lo que escribía en Windows.
+/// Compares what a program wrote in mi-os with what it wrote on Windows.
 fn compare_saved(folder: &Path, scenario: &str, line: &str, expected: &str) -> Result {
     let bytes = read(&folder.join(format!("{scenario}.log")))?;
     let log = String::from_utf8_lossy(&bytes).replace('\r', "");
@@ -2752,8 +2752,8 @@ fn compare_saved(folder: &Path, scenario: &str, line: &str, expected: &str) -> R
     no_differences(&differences_in(&log, &start, line, &expected, 0))
 }
 
-/// ¿Dicen lo mismo dos líneas? Los colores de Direct2D (`rojo.verde.azul/opacidad`, de 8 en 8)
-/// pueden cambiar un poco, porque la tarjeta gráfica redondea a su manera.
+/// Do two lines say the same thing? Direct2D colours (`red.green.blue/alpha`, 8 at a time)
+/// may change a little, because the graphics card rounds its own way.
 fn is_same(actual: &str, expected: &str) -> bool {
     const LITTLE: i32 = 2;
     let color = |word: &str| -> Option<Vec<i32>> {
@@ -2776,31 +2776,31 @@ fn is_same(actual: &str, expected: &str) -> bool {
     words(actual) == words(expected) && actual.split(' ').zip(expected.split(' ')).all(is_near)
 }
 
-/// En qué se diferencia de Windows lo que ha escrito un programa en mi-os. Empieza
-/// después de `start`.
+/// How what a program wrote in mi-os differs from Windows. Starts
+/// after `start`.
 fn differences_in(log: &str, start: &str, line: &str, expected: &str, code: u32) -> String {
     let result = log
         .split_once(start)
         .and_then(|(_, rest)| rest.split_once("[código de salida: "))
         .and_then(|(output, rest)| Some((output, rest.split_once(']')?.0)));
     let Some((actual, actual_code)) = result else {
-        return format!("{line}: no ha terminado en mi-os\n");
+        return format!("{line}: did not finish in mi-os\n");
     };
     let mut differences = String::new();
-    // Cuando un programa falla, el núcleo de mi-os añade una explicación.
+    // When a program fails, mi-os's kernel adds an explanation.
     let failed = code >= 0x8000_0000;
     let mut actual_lines = actual.lines();
     for expected in expected.lines() {
-        let actual = actual_lines.next().unwrap_or("(nada)");
+        let actual = actual_lines.next().unwrap_or("(nothing)");
         if !is_same(actual, expected) {
             differences += &format!("{line}:\n  Windows: {expected}\n  mi-os:   {actual}\n");
         }
     }
     if let (Some(extra), false) = (actual_lines.next(), failed) {
-        differences += &format!("{line}: en mi-os sobra «{extra}»\n");
+        differences += &format!("{line}: mi-os has extra «{extra}»\n");
     }
     if actual_code != format!("{code:#x}") {
-        differences += &format!("{line}: código {code:#x} en Windows y {actual_code} en mi-os\n");
+        differences += &format!("{line}: code {code:#x} on Windows and {actual_code} on mi-os\n");
     }
     differences
 }
@@ -2809,36 +2809,36 @@ fn no_differences(differences: &str) -> Result {
     if differences.is_empty() {
         Ok(())
     } else {
-        Err(format!("no coincide con Windows:\n{differences}").into())
+        Err(format!("does not match Windows:\n{differences}").into())
     }
 }
 
 fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let expected = scenario.expected;
     let timeout = if scenario.name == COMPARE {
-        // Son muchos programas seguidos, y a la vez que otras máquinas.
+        // Many programs in a row, and at the same time as other machines.
         2 * NETWORK_TIMEOUT
     } else if scenario.network {
         NETWORK_TIMEOUT
     } else if scenario.name == benchmark::NAME {
-        // Aquí lo lento no es un fallo.
+        // Here slowness is not a failure.
         5 * BOOT_TIMEOUT
     } else if scenario.name == LETTERS {
-        // Escribe miles de líneas y baja letras.
+        // Writes thousands of lines and downloads fonts.
         3 * BOOT_TIMEOUT
     } else if scenario.name == REGISTRY {
-        // Escribe miles de valores.
+        // Writes thousands of values.
         3 * BOOT_TIMEOUT
     } else if scenario.name == JOBS {
-        // Mide durante unos segundos lo que gasta un programa.
+        // Measures for a few seconds what a program spends.
         2 * BOOT_TIMEOUT
     } else if STRESS.contains(&scenario.name) {
         4 * BOOT_TIMEOUT
     } else if SHUTDOWN.contains(&scenario.name) {
-        // Arranca tres veces.
+        // Boots three times.
         3 * BOOT_TIMEOUT
     } else if !scenario.keys.is_empty() {
-        // Se va tecleando y haciendo fotos, y con otras máquinas encendidas va despacio.
+        // It types and takes photos along the way, and with other machines on it is slow.
         3 * BOOT_TIMEOUT
     } else {
         BOOT_TIMEOUT
@@ -2847,8 +2847,8 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let start = Instant::now();
     let mut failed_at = None;
     loop {
-        // Antes de leer: si se acaba de apagar, ya está todo escrito. Mientras se cierra,
-        // VirtualBox puede rechazar la consulta.
+        // Before reading: if it just shut down, everything is already written. While it closes,
+        // VirtualBox may reject the query.
         let crashed = vm.crash().unwrap_or(None);
         let bytes = fs::read(vm.serial_log).unwrap_or_default();
         let output = String::from_utf8_lossy(&bytes);
@@ -2860,7 +2860,7 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
         let Some(missing) = missing else {
             return Ok(());
         };
-        // Tras un pánico se deja un momento para que acabe de salir el mensaje.
+        // After a panic, wait a moment for the message to finish coming out.
         if failed_at.is_none() && (output.contains("PÁNICO") || output.contains("EXCEPCIÓN")) {
             failed_at = Some(Instant::now());
         }
@@ -2869,9 +2869,11 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
             || start.elapsed() > timeout
         {
             let cause = crashed.map_or(String::new(), |state| {
-                format!("la máquina virtual se ha detenido («{state}»); ")
+                format!("the virtual machine has stopped («{state}»); ")
             });
-            return Err(format!("{cause}no aparece «{missing}». Puerto serie:\n{output}").into());
+            return Err(
+                format!("{cause}«{missing}» does not appear. Serial port:\n{output}").into(),
+            );
         }
         thread::sleep(Duration::from_millis(200));
     }

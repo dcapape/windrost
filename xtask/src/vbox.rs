@@ -1,4 +1,4 @@
-//! Manejo de VirtualBox a través de VBoxManage.
+//! Handling of VirtualBox through VBoxManage.
 
 use crate::Result;
 use std::path::{Path, PathBuf};
@@ -21,10 +21,10 @@ impl Firmware {
 
 pub struct Vm<'a> {
     pub name: &'a str,
-    /// Carpeta donde VirtualBox guarda la máquina.
+    /// Folder where VirtualBox stores the machine.
     pub folder: &'a Path,
     pub serial_log: &'a Path,
-    /// Memoria.
+    /// Memory.
     pub megabytes: u32,
     pub processors: u32,
 }
@@ -38,7 +38,7 @@ fn manage(args: &[&str]) -> Result<String> {
     let out = Command::new(&exe)
         .args(args)
         .output()
-        .map_err(|e| format!("no se pudo ejecutar {}: {e}", exe.display()))?;
+        .map_err(|e| format!("could not run {}: {e}", exe.display()))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!("VBoxManage {}:\n{stderr}", args.join(" ")).into());
@@ -47,11 +47,11 @@ fn manage(args: &[&str]) -> Result<String> {
 }
 
 fn text(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| "ruta no válida".into())
+    path.to_str().ok_or_else(|| "invalid path".into())
 }
 
-/// Crea un disco en blanco. De tamaño fijo, el archivo es el contenido tal cual,
-/// con 512 bytes más al final.
+/// Creates a blank disk. With a fixed size, the file is the content as-is,
+/// with 512 bytes more at the end.
 pub fn create_disk(path: &Path, megabytes: u32) -> Result {
     manage(&[
         "createmedium",
@@ -68,18 +68,18 @@ pub fn create_disk(path: &Path, megabytes: u32) -> Result {
     .map(drop)
 }
 
-/// Cambia de nombre un disco que no usa ninguna máquina encendida.
+/// Renames a disk that no running machine is using.
 pub fn move_disk(from: &Path, to: &Path) -> Result {
     manage(&["modifymedium", "disk", text(from)?, "--move", text(to)?]).map(drop)
 }
 
-/// Quita un disco de la lista de VirtualBox. El archivo se conserva.
+/// Removes a disk from VirtualBox's list. The file is kept.
 pub fn forget_disk(path: &Path) -> Result {
     manage(&["closemedium", "disk", text(path)?]).map(drop)
 }
 
-/// Cifras y signos de la distribución española: código de la tecla y lo que escribe
-/// sola, con mayúsculas y con AltGr.
+/// Digits and signs of the Spanish layout: the key code and what it writes
+/// alone, with uppercase and with AltGr.
 const SIGNS: [(u8, [char; 3]); 18] = [
     (0x29, ['º', 'ª', '\\']),
     (0x02, ['1', '!', '|']),
@@ -101,7 +101,7 @@ const SIGNS: [(u8, [char; 3]); 18] = [
     (0x35, ['-', '_', '\0']),
 ];
 
-/// Códigos de una tecla al pulsarla y al soltarla.
+/// A key's codes when pressed and when released.
 fn scancodes(key: &str) -> Option<Vec<u8>> {
     const SHIFT: u8 = 0x2A;
     const CONTROL: u8 = 0x1D;
@@ -121,7 +121,7 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
             |(row, first): (&str, u8)| Some(first + row.chars().position(|k| k == c)? as u8);
         ROWS.into_iter().find_map(place)
     };
-    // Con otra tecla pulsada: `<mayús+fin>`, `<ctrl+v>`.
+    // With another key held down: `<mayús+fin>`, `<ctrl+v>`.
     let combined = key.strip_prefix('<').and_then(|key| key.strip_suffix('>'));
     if let Some((modifier, key)) = combined.and_then(|key| key.split_once('+')) {
         let modifier = match modifier {
@@ -183,14 +183,14 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// Pasa una acción del ratón a los movimientos y botones que la forman. El ratón de
-/// la máquina solo sabe moverse respecto a donde está.
+/// Turns a mouse action into the moves and buttons that make it up. The machine's mouse
+/// only knows how to move relative to where it is.
 fn mouse_events(action: &str) -> Option<Vec<[i32; 4]>> {
     const LEFT: i32 = 1;
     const RIGHT: i32 = 2;
-    /// Lo más que cabe en un aviso del ratón es 255.
+    /// The most that fits in a mouse event is 255.
     const STEP: i32 = 200;
-    /// Más que cualquier pantalla: lleva a la esquina.
+    /// More than any screen: it takes the pointer to the corner.
     const FAR: i32 = 4000;
     let (name, arguments) = action.split_once(' ').unwrap_or((action, ""));
     let numbers = || {
@@ -209,8 +209,8 @@ fn mouse_events(action: &str) -> Option<Vec<[i32; 4]>> {
     let click = |button: i32| vec![[0, 0, 0, button], [0, 0, 0, 0]];
     Some(match name {
         "ir" => {
-            // En la esquina, un momento sin moverse: VirtualBox suma lo que aún no ha
-            // entregado, y lo que sobra de la llegada se comería parte de la salida.
+            // In the corner, a moment without moving: VirtualBox adds up what it has not yet
+            // delivered, and the leftover from the arrival would eat part of the departure.
             let rest = vec![[0; 4]; 20];
             [travel((-FAR, -FAR), 0), rest, travel(numbers()?, 0)].concat()
         }
@@ -223,7 +223,7 @@ fn mouse_events(action: &str) -> Option<Vec<[i32; 4]>> {
             events.push([0, 0, 0, 0]);
             events
         }
-        // Hacia arriba, como la cuenta Windows: al revés que VirtualBox.
+        // Upwards, like the Windows count: the reverse of VirtualBox.
         "rueda" => vec![[0, 0, -arguments.parse::<i32>().ok()?, 0]],
         _ => return None,
     })
@@ -250,21 +250,21 @@ impl Vm<'_> {
         Ok(!matches!(state.as_str(), "poweroff" | "aborted" | "saved"))
     }
 
-    /// En qué estado está si se ha detenido por un error, como un triple fallo. Muy de vez
-    /// en cuando VirtualBox contesta a medias, sin el estado: entonces no se sabe.
+    /// The state it is in if it stopped because of an error, such as a triple fault. Every now
+    /// and then VirtualBox answers halfway, without the state: then it is unknown.
     pub fn crash(&self) -> Result<Option<String>> {
         let state = self.info("VMState")?;
         Ok(state.filter(|state| !matches!(state.as_str(), "running" | "starting")))
     }
 
-    /// Lo que va apuntando VirtualBox, y lo que apunta al encender. Se borra con la máquina.
+    /// What VirtualBox keeps logging, and what it logs when starting. Deleted with the machine.
     pub fn logs(&self) -> [PathBuf; 2] {
         let folder = self.folder.join(self.name).join("Logs");
         ["VBox.log", "VBoxHardening.log"].map(|name| folder.join(name))
     }
 
-    /// Un proceso (la ventana, por ejemplo) puede seguir usando la máquina un
-    /// rato después de apagarla, y mientras tanto no se puede modificar.
+    /// A process (the window, for example) may keep using the machine for a while
+    /// after it is switched off, and meanwhile it cannot be modified.
     pub fn is_locked(&self) -> Result<bool> {
         Ok(self
             .info("SessionName")?
@@ -308,8 +308,8 @@ impl Vm<'_> {
         Ok(())
     }
 
-    /// La máquina debe estar apagada. El disco va en el canal IDE principal y la
-    /// ISO en el secundario.
+    /// The machine must be switched off. The disk goes on the primary IDE channel and the
+    /// ISO on the secondary one.
     pub fn configure(
         &self,
         iso: &Path,
@@ -317,8 +317,8 @@ impl Vm<'_> {
         firmware: Firmware,
         network: bool,
     ) -> Result {
-        // La tarjeta sale a Internet a través de Windows, y desde fuera no se puede
-        // entrar. El reloj va en hora universal, como lo lee el núcleo.
+        // The card goes out to the Internet through Windows, and it cannot be entered
+        // from outside. The clock is set to universal time, as the kernel reads it.
         manage(&[
             "modifyvm",
             self.name,
@@ -337,28 +337,28 @@ impl Vm<'_> {
         ])?;
         self.attach("1", "dvddrive", text(iso)?)?;
         if let Some(disk) = disk {
-            // Las primeras versiones ponían aquí la ISO.
+            // Early versions put the ISO here.
             let current = self.info("\"IDE-0-0\"")?.unwrap_or_default();
             if current.to_lowercase().ends_with(".iso") {
                 self.attach("0", "dvddrive", "none")?;
             }
             self.attach("0", "hdd", text(disk)?)?;
-            // De fábrica no hace caso cuando el núcleo pide que lo escrito llegue al disco
-            // de verdad, y un corte de luz en este equipo podría desordenarlo.
+            // By default it ignores it when the kernel asks for what was written to really
+            // reach the disk, and a power cut on this machine could scramble it.
             const HEED_FLUSH: &str = "VBoxInternal/Devices/piix3ide/0/LUN#0/Config/IgnoreFlush";
             manage(&["setextradata", self.name, HEED_FLUSH, "0"])?;
         }
         Ok(())
     }
 
-    /// Deja que la máquina llegue a los servidores de este Windows que solo atienden
-    /// conexiones locales, por la dirección de la puerta de enlace.
+    /// Lets the machine reach the servers of this Windows that only accept
+    /// local connections, through the gateway address.
     pub fn reach_localhost(&self) -> Result {
         let option = "--nat-localhostreachable1";
         manage(&["modifyvm", self.name, option, "on"]).map(drop)
     }
 
-    /// Deja la máquina sin disco. El archivo se conserva.
+    /// Leaves the machine without a disk. The file is kept.
     pub fn remove_disk(&self) -> Result {
         let current = self.info("\"IDE-0-0\"")?.unwrap_or_default();
         if current.is_empty() || current == "none" {
@@ -393,7 +393,7 @@ impl Vm<'_> {
         manage(&["controlvm", self.name, "poweroff"]).map(drop)
     }
 
-    /// `VBoxManage` no sabe mover el ratón, pero la interfaz COM de VirtualBox sí.
+    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can.
     fn move_mouse(&self, events: &[[i32; 4]]) -> Result {
         let mut script = format!(
             "$ErrorActionPreference = 'Stop'
@@ -415,14 +415,14 @@ impl Vm<'_> {
             .output()?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("no se pudo mover el ratón:\n{stderr}").into());
+            return Err(format!("could not move the mouse:\n{stderr}").into());
         }
         Ok(())
     }
 
-    /// Teclea un texto con la distribución española. Las teclas sin carácter y las
-    /// acciones del ratón van entre ángulos, y también `<foto nombre>`, que guarda la
-    /// pantalla en la carpeta de la máquina.
+    /// Types a text with the Spanish layout. Characterless keys and mouse
+    /// actions go between angle brackets, as does `<foto nombre>`, which saves the
+    /// screen in the machine's folder.
     pub fn type_keys(&self, text: &str) -> Result {
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
@@ -432,7 +432,7 @@ impl Vm<'_> {
             };
             rest = &rest[key.len()..];
             if let Some(name) = key.strip_prefix("<foto ") {
-                // Un momento, para que la pantalla esté al día.
+                // A moment, so the screen is up to date.
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 let name = name.trim_end_matches('>');
                 self.screenshot(&self.folder.join(format!("{name}.png")))?;
@@ -444,7 +444,7 @@ impl Vm<'_> {
                 continue;
             }
             if let Some(ms) = key.strip_prefix("<mantener ") {
-                // Con el botón pulsado un rato, y una foto antes de soltarlo.
+                // With the button held down for a while, and a screenshot before releasing it.
                 let ms = ms.trim_end_matches('>').parse()?;
                 self.move_mouse(&[[0, 0, 0, 1]])?;
                 std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -456,7 +456,7 @@ impl Vm<'_> {
                 self.move_mouse(&events)?;
                 continue;
             }
-            let codes = scancodes(key).ok_or_else(|| format!("no sé teclear {key}"))?;
+            let codes = scancodes(key).ok_or_else(|| format!("do not know how to type {key}"))?;
             let codes: Vec<String> = codes.iter().map(|code| format!("{code:02x}")).collect();
             let mut args = vec!["controlvm", self.name, "keyboardputscancode"];
             args.extend(codes.iter().map(String::as_str));
@@ -469,8 +469,8 @@ impl Vm<'_> {
         manage(&["controlvm", self.name, "screenshotpng", text(png)?]).map(drop)
     }
 
-    /// Da de baja la máquina y borra sus archivos, incluido el disco. La ISO se
-    /// conserva.
+    /// Deregisters the machine and deletes its files, including the disk. The ISO is
+    /// kept.
     pub fn delete(&self) -> Result {
         manage(&["unregistervm", self.name, "--delete"]).map(drop)
     }

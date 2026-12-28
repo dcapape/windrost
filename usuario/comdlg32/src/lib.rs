@@ -1,6 +1,6 @@
 //! `comdlg32.dll` de mi-os: los cuadros de abrir y guardar, color, letra, buscar y
 //! reemplazar. Contestan como los de Windows 10, que es contra lo que se comparan con
-//! `cargo xtask test comparar`. Los controles son los de `user32` y `comctl32`.
+//! `cargo xtask test compare`. Los controles son los de `user32` y `comctl32`.
 
 #![no_std]
 #![allow(non_snake_case)]

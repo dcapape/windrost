@@ -1,17 +1,17 @@
-# Normas para trabajar en mi-os
+# Rules for working on mi-os
 
-## Registro: se prueba solo en mi-os
+## Registry: test only inside mi-os
 
-No hagas pruebas del registro en el Windows del usuario, ni siquiera con claves temporales en
-`HKCU`. Eso incluye las API (`Reg*`, `Nt*Key`), `reg.exe`, `regedit`, los scripts y nuestros
-propios programas. Todo se prueba dentro de mi-os, en una máquina virtual.
+Do not test the registry on the user's Windows, not even with temporary keys in
+`HKCU`. That includes the APIs (`Reg*`, `Nt*Key`), `reg.exe`, `regedit`, scripts and our
+own programs. Everything is tested inside mi-os, in a virtual machine.
 
-El 27-12-2026, una prueba que creaba y renombraba claves en `HKCU` coincidió con un pantallazo
-azul: falló `CmpKeySecurityIncrementReferenceCount`, del código del registro de Windows.
+On 27-12-2026, a test that created and renamed keys in `HKCU` coincided with a blue
+screen: `CmpKeySecurityIncrementReferenceCount`, from the Windows registry code, failed.
 
-- Para saber cómo responde Windows, usa la documentación de Microsoft. Si no basta, pregunta al
-  usuario.
-- `cargo xtask test comparar` ejecuta en Windows los programas de `COMPARED`
-  (`xtask/src/main.rs`), y `cargo xtask test`, sin nombres, la incluye. Ahí no puede haber
-  ninguno que use el registro. En las ramas donde aún esté `registro.exe`, no lances ninguna
-  de las dos.
+- To find out how Windows responds, use Microsoft's documentation. If that is not enough, ask the
+  user.
+- `cargo xtask test compare` runs the programs in `COMPARED` on Windows
+  (`xtask/src/main.rs`), and `cargo xtask test`, with no names, includes it. There must be
+  none there that uses the registry. On branches where `registro.exe` is still present, run neither
+  of the two.

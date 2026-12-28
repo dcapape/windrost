@@ -1,4 +1,4 @@
-//! Medidas de rendimiento, para `cargo xtask medir`. Cada una sale en una línea del
+//! Medidas de rendimiento, para `cargo xtask measure`. Cada una sale en una línea del
 //! puerto serie: `medida: nombre: valor unidad`.
 
 use crate::fs::{self, OpenFile, OpenOptions};

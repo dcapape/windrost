@@ -30,7 +30,7 @@ fn main() {
 fn draw_letters() {
     let load = |path| {
         let font = fs::read(path);
-        let font = font.expect("falta la fuente: ejecuta «cargo xtask componentes preparar»");
+        let font = font.expect("falta la fuente: ejecuta «cargo xtask components prepare»");
         Font::from_bytes(font, FontSettings::default()).unwrap()
     };
     let font = load(FONT);

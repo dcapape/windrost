@@ -1,0 +1,144 @@
+# Apps the manager knows how to install, and the pieces that have been studied and are not
+# installed. They are read by `gestor.exe` and `cargo xtask components`.
+#
+# id | official repository on GitHub | program | file | license | purpose
+#
+# "file" is a chunk of the name of the published file to download, or several
+# separated by spaces; empty, the manager chooses. With "-" as the program it is not
+# installable, and the reason goes in "file".
+#
+# If the author does not put the files on GitHub, "file" is "winget name domain chunk": the
+# address and the SHA-256 come from that name's entry in the winget repository, and it only
+# downloads from that domain.
+#
+# If the program is "one.exe = other.exe", the download contains one.exe and it is installed as other.exe. A
+# "*" stands for anything, for those that carry the version in the name.
+#
+# If the program is "one.dll = other.dll", it is a library for other programs: from the
+# download only one.dll is extracted, and it is placed under the name other.dll where everyone finds it. If
+# more names follow other.dll, separated by spaces, they are extracted too: they are already called that, and
+# they are in the same folder as one.dll, which may carry that folder's name in front of it.
+#
+# If "file" contains a path with "/", it is a file from the project's source code, which publishes no
+# releases: the version is the latest change of that file. And if the program ends in ".ttf",
+# it is the icon font, which is converted when installed.
+
+[Console]
+coreutils | uutils/coreutils | coreutils.exe | | MIT | ls, cp, cat, sort and other basic commands
+ripgrep | BurntSushi/ripgrep | rg.exe | | Unlicense OR MIT | search text, very fast
+grep | uutils/grep | grep.exe | | MIT | GNU-compatible grep
+fd | sharkdp/fd | fd.exe | | MIT OR Apache-2.0 | find files by name
+findutils | uutils/findutils | find.exe | | MIT | find and xargs
+sd | chmln/sd | sd.exe | | MIT | search and replace
+sed | uutils/sed | sed.exe | | MIT | edit text line by line
+diffutils | uutils/diffutils | diffutils.exe | | MIT OR Apache-2.0 | diff and cmp
+tar | uutils/tar | - | no published releases | MIT | tar archives
+bat | sharkdp/bat | bat.exe | | MIT OR Apache-2.0 | cat with colors
+eza | eza-community/eza | eza.exe | | EUPL-1.2 | modern ls
+lsd | lsd-rs/lsd | lsd.exe | | Apache-2.0 | ls with icons
+hexyl | sharkdp/hexyl | hexyl.exe | | MIT OR Apache-2.0 | hexadecimal viewer
+viu | atanunq/viu | viu.exe | | MIT | view images in the console
+dust | bootandy/dust | dust.exe | | Apache-2.0 | what takes up the disk
+dfdu | jordond/dfdu | dfdu.exe | dfdu-x86_64 | MIT | interactive disk map
+ouch | ouch-org/ouch | ouch.exe | | MIT | compress and decompress
+jaq | 01mf02/jaq | jaq.exe | | MIT | query JSON, like jq
+xan | medialab/xan | xan.exe | | Unlicense OR MIT | CSV tables
+frawk | ezrosent/frawk | - | publishes no Windows executable | MIT OR Apache-2.0 | similar to awk
+choose | theryangeary/choose | choose.exe | | GPL-3.0-or-later | a simpler cut
+fend | printfn/fend | fend.exe | windows-x64-exe.zip | MIT | calculator with units
+hyperfine | sharkdp/hyperfine | hyperfine.exe | | MIT OR Apache-2.0 | measure times
+tokei | XAMPPRocky/tokei | - | publishes no Windows executable | MIT OR Apache-2.0 | count lines of code
+just | casey/just | just.exe | | CC0-1.0 | task launcher
+difftastic | Wilfred/difftastic | difft.exe | | MIT | differences that understand code
+rage | str4d/rage | rage.exe | | MIT OR Apache-2.0 | encrypt files
+bingrep | m4b/bingrep | - | no published releases | MIT | inspect executables
+typst | typst/typst | typst.exe | | Apache-2.0 | generate PDF
+procs | dalance/procs | procs.exe | | MIT | process list
+pinget | Devolutions/pinget | pinget.exe | | MIT | install programs from the winget catalog
+rustyard | dcapape/rustyard | rustyard.exe | | MIT | store for apps written in Rust, with a window and with commands
+
+[Interactive console]
+edit | microsoft/edit | edit.exe | | MIT | Microsoft text editor
+kibi | ilai-deutel/kibi | kibi.exe | | MIT OR Apache-2.0 | minimal editor
+nushell | nushell/nushell | nu.exe | | MIT | command interpreter
+brush | reubeno/brush | brush.exe | | MIT | bash-compatible interpreter
+yazi | sxyazi/yazi | yazi.exe | | MIT | file manager
+broot | Canop/broot | - | publishes no single Windows file | MIT | browse folders
+bottom | ClementTsang/bottom | btm.exe | | MIT | system monitor
+helix | helix-editor/helix | hx.exe | | MPL-2.0 | advanced editor
+skim | skim-rs/skim | sk.exe | | MIT | fuzzy search
+zoxide | ajeetdsouza/zoxide | zoxide.exe | | MIT | smart cd
+starship | starship/starship | starship.exe | | ISC | command prompt indicator
+gitui | gitui-org/gitui | - | only publishes tar.gz and an installer | MIT | Git fullscreen
+zellij | zellij-org/zellij | zellij.exe | | MIT | multiple panes
+
+[Languages and data]
+rustpython | RustPython/RustPython | - | no published releases | MIT | Python
+boa | boa-dev/boa | boa.exe | | Unlicense OR MIT | JavaScript
+rhai | rhaiscript/rhai | - | is a library | MIT OR Apache-2.0 | scripting language
+wasmi | wasmi-labs/wasmi | wasmi.exe | windows-full.zip | MIT OR Apache-2.0 | run WebAssembly
+turso | tursodatabase/turso | tursodb.exe | turso_cli | MIT | SQLite-compatible database
+
+[Network]
+xh | ducaale/xh | xh.exe | | MIT | HTTP requests
+miniserve | svenstaro/miniserve | miniserve.exe | | MIT | share files over HTTP
+trippy | fujiapple852/trippy | trip.exe | | Apache-2.0 | ping and traceroute
+puressh | KarpelesLab/puressh | ssh.exe | | MIT | log into another machine over SSH; it does not bring scp
+smoltcp | smoltcp-rs/smoltcp | - | is a library | 0BSD | TCP/IP stack
+rustls | rustls/rustls | - | is a library | Apache-2.0 OR ISC OR MIT | TLS; already built into the manager
+hickory-dns | hickory-dns/hickory-dns | - | is a library | MIT OR Apache-2.0 | DNS
+russh | Eugeny/russh | - | is a library | Apache-2.0 | SSH
+
+[Graphics]
+resvg | linebender/resvg | resvg.exe | resvg-win-x86_64 | Apache-2.0 OR MIT | convert SVG to PNG
+gameboy | libraries/gameboy | - | publishes no Windows executable | MIT | Game Boy emulator
+doukutsu-rs | doukutsu-rs/doukutsu-rs | doukutsu-rs.exe | | MIT | Cave Story engine
+rust-doom | cristicbz/rust-doom | - | no published releases | Apache-2.0 | Doom maps
+oculante | woelper/oculante | oculante.exe | oculante.exe | MIT | image viewer
+sumatrapdf | sumatrapdfreader/sumatrapdf | SumatraPDF-*-64.exe = SumatraPDF.exe | winget SumatraPDF.SumatraPDF sumatrapdfreader.org -64.zip | GPL-3.0-only | PDF, ePub and comic viewer
+miro | vincent-uden/miro | miro-pdf.exe | windows-msvc.exe | AGPL-3.0-only | PDF viewer
+alacritty | alacritty/alacritty | alacritty.exe | portable.exe | Apache-2.0 OR MIT | terminal
+arke | Koimsurai/Arke | arke.exe | arke.exe | AGPL-3.0-only | file explorer
+rustyfiles | gelenmedya/rustyfiles | rustyfiles.exe | win-Portable.zip | MIT | file explorer
+argus | Ray-lea/Argus | argus.exe | _x64.exe | AGPL-3.0-or-later | task manager
+taskman | aufkrawall/taskman | taskman.exe | | MIT | windowed task manager; opened with "taskmgr"
+photoview | HuhDept/WinRust | - | only comes inside the WinRust installer; it must be compiled | MIT OR Apache-2.0 | image viewer
+rtaskmgr-win32 | HuhDept/WinRust | - | only comes inside the WinRust installer; it must be compiled | MIT OR Apache-2.0 | task manager
+wiztree | HuhDept/WinRust | - | only comes inside the WinRust installer; it must be compiled | MIT OR Apache-2.0 | map of what takes up the disk
+notepad0 | claudehenchoz/notepad0 | notepad0.exe | portable.zip | GPL-3.0-or-later | notepad like the Windows 7 one; opened with "notepad"
+lapce | lapce/lapce | lapce.exe | windows-portable.zip | Apache-2.0 | code editor
+zed | zed-industries/zed | - | only publishes an installer | GPL-3.0-or-later | code editor
+swiftshader | google/swiftshader | - | lacks what Direct3D needs; lavapipe is used instead | Apache-2.0 | CPU-drawn Vulkan
+mesa | mmozeiko/build-mesa | opengl32.dll = opengl32.dll | mesa-llvmpipe-x64 .7z | MIT | CPU-drawn OpenGL, from Mesa
+lavapipe | mmozeiko/build-mesa | vulkan_lvp.dll = vulkan_lvp.dll | mesa-lavapipe-x64 .7z | MIT | CPU-drawn Vulkan, from Mesa
+dxvk | doitsujin/dxvk | x64/d3d11.dll = d3d11.dll d3d8.dll d3d9.dll d3d10core.dll dxgi.dll | dxvk- .tar.gz | Zlib | Direct3D 8, 9, 10 and 11, translated to Vulkan
+servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | web engine
+
+[Fonts]
+iconos | microsoft/fluentui-system-icons | iconos.ttf = iconos.ttf | fonts/FluentSystemIcons-Regular.ttf | MIT | the Windows 11 icons, for programs that ask for "Segoe Fluent Icons"; already shipped with mi-os
+
+[Parts for the system]
+ash | ash-rs/ash | - | is a library | MIT OR Apache-2.0 | use Vulkan from Rust
+minifb | emoon/rust_minifb | - | is a library | MIT OR Apache-2.0 | window with pixels
+softbuffer | rust-windowing/softbuffer | - | is a library | MIT OR Apache-2.0 | pixels in windows
+winit | rust-windowing/winit | - | is a library | Apache-2.0 | windows
+cpui | DEEIX-AI/cpui | - | is a library | Apache-2.0 | CPU-drawn interface
+tiny-skia | linebender/tiny-skia | - | is a library | BSD-3-Clause | 2D drawing
+fontdue | mooman219/fontdue | - | is a library | MIT OR Apache-2.0 OR Zlib | glyphs
+cosmic-text | pop-os/cosmic-text | - | is a library | MIT OR Apache-2.0 | paragraphs
+image | image-rs/image | - | is a library | MIT OR Apache-2.0 | image formats
+hayro | LaurenzV/hayro | - | is a library | Apache-2.0 OR MIT | render PDF
+orbital | redox-os/orbital | - | is the Redox desktop | MIT | reference for windows
+egui | emilk/egui | - | is a library | MIT OR Apache-2.0 | interface
+iced | iced-rs/iced | - | is a library | MIT | interface
+slint | slint-ui/slint | - | is a library | GPL-3.0-only or its own license | interface
+symphonia | pdeljanov/Symphonia | - | is a library | MPL-2.0 | decode audio
+cpal | RustAudio/cpal | - | is a library | Apache-2.0 | play audio
+pc-keyboard | rust-embedded-community/pc-keyboard | - | is a library | MIT OR Apache-2.0 | keyboard
+ps2-mouse | rust-osdev/ps2-mouse | - | is a library | MIT OR Apache-2.0 | mouse
+acpi | rust-osdev/acpi | - | is a library | MIT OR Apache-2.0 | shutdown and hardware
+ntfs | ColinFinck/ntfs | - | is a library | MIT OR Apache-2.0 | NTFS disks
+virtio-drivers | rcore-os/virtio-drivers | - | is a library | MIT | virtual devices
+gdbstub | daniel5151/gdbstub | - | is a library | MIT OR Apache-2.0 | debug with GDB
+moros | vinc/moros | - | is another system | MIT | reference
+retrowin32 | evmar/retrowin32 | - | is an abandoned emulator | Apache-2.0 | reference for the Windows API

@@ -1,5 +1,5 @@
-//! Control de los componentes ajenos: cuáles hay, qué versiones nuevas tienen y
-//! cómo cambiarlos sin romper nada.
+//! Control of third-party components: which there are, what new versions they have and
+//! how to change them without breaking anything.
 
 use crate::{Result, WINDOWS, read, root};
 use std::cmp::Ordering;
@@ -10,20 +10,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-// El mismo catálogo que lleva el gestor.
+// The same catalog the manager carries.
 #[allow(dead_code)]
 #[path = "../../usuario/gestor/src/catalog.rs"]
 mod catalog;
 
-const INVENTORY: &str = "componentes.txt";
-const REPORT: &str = "COMPONENTES.md";
+const INVENTORY: &str = "components.txt";
+const REPORT: &str = "COMPONENTS.md";
 const LIMINE: &str = "https://github.com/limine-bootloader/limine";
 const LIMINE_FILES: [&str; 3] = [
     "limine-bios.sys",
     "limine-bios-cd.bin",
     "limine-uefi-cd.bin",
 ];
-/// Las fuentes, con los archivos que se usan de cada una y su licencia.
+/// The fonts, with the files used from each one and their license.
 const FONTS: [(&str, &[&str]); 4] = [
     ("selawik", &["selawk.ttf", "selawkb.ttf", "LICENSE.txt"]),
     (
@@ -36,43 +36,43 @@ const FONTS: [(&str, &[&str]); 4] = [
     ),
     ("notosanssymbols", &["NotoSansSymbols[wght].ttf", "OFL.txt"]),
 ];
-/// Las órdenes de Unix, que vienen con mi-os.
+/// The Unix commands, shipped with mi-os.
 const COREUTILS: &str = "https://github.com/uutils/coreutils";
 const COREUTILS_FILES: [&str; 2] = ["coreutils.exe", "LICENSE"];
-/// El bloc de notas, que también viene con mi-os.
+/// The notepad, also shipped with mi-os.
 const NOTEPAD: &str = "https://github.com/claudehenchoz/notepad0";
 const NOTEPAD_FILES: [&str; 2] = ["notepad0.exe", "LICENSE"];
-/// Y el administrador de tareas.
+/// And the task manager.
 const TASKS: &str = "https://github.com/aufkrawall/taskman";
 const TASKS_FILES: [&str; 2] = ["taskman.exe", "LICENSE"];
-/// Y el que instala programas del catálogo de Windows.
+/// And the one that installs programs from the Windows catalog.
 const PINGET: &str = "https://github.com/Devolutions/pinget";
 const PINGET_FILES: [&str; 2] = ["pinget.exe", "LICENSE"];
-/// Y el escritorio, de la copia con los cambios para mi-os. Se compila aquí.
+/// And the desktop, from the copy with the changes for mi-os. It is built here.
 const DESKTOP: &str = "https://github.com/dcapape/RustShell";
 const DESKTOP_BRANCH: &str = "mi-os";
 const DESKTOP_NAME: &str = "rustshell";
 const DESKTOP_FILES: [&str; 2] = ["rust-shell.exe", "LICENSE"];
-/// Y la letra de la que salen los iconos, que no publica versiones.
+/// And the font the icons come from, which publishes no releases.
 const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
 const ICONS_NAME: &str = "iconos";
 const ICONS_FILES: [&str; 2] = ["FluentSystemIcons-Regular.ttf", "LICENSE"];
-/// Y la tienda de programas hechos en Rust. La compila con cambios para mi-os, cada vez que sale
-/// una versión, la rama `mi-os` de esta copia.
+/// And the store for programs written in Rust. It is built with changes for mi-os, each time a
+/// version comes out, by branch `mi-os` of this copy.
 const RUSTYARD: &str = "https://github.com/dcapape/rustyard";
 const RUSTYARD_SOURCE: &str = "https://github.com/rustyardorg/rustyard";
 const RUSTYARD_FILES: [&str; 2] = ["rustyard.exe", "LICENSE"];
-/// Al lado de cada fuente y de los programas ajenos, la versión que se bajó.
+/// Next to each font and third-party program, the version that was downloaded.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
 const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
-/// De aquí sale Mesa ya compilada: ellos solo publican el código. De todo lo que hay se usan
-/// las dos partes que dibujan con la CPU: llvmpipe para OpenGL y lavapipe para Vulkan.
+/// Prebuilt Mesa comes from here: upstream only publishes the code. Of everything there, the
+/// two parts that draw on the CPU are used: llvmpipe for OpenGL and lavapipe for Vulkan.
 const MESA: &str = "https://github.com/mmozeiko/build-mesa";
 const MESA_SOURCE: &str = "https://gitlab.freedesktop.org/mesa/mesa";
 const MESA_FILES: [&str; 2] = ["opengl32.dll", "LICENSE.txt"];
 const LAVAPIPE_FILES: [&str; 2] = ["vulkan_lvp.dll", "LICENSE.txt"];
-/// Direct3D, convertido en Vulkan.
+/// Direct3D, translated to Vulkan.
 const DXVK: &str = "https://github.com/doitsujin/dxvk";
 const DXVK_FILES: [&str; 6] = [
     "d3d8.dll",
@@ -82,35 +82,35 @@ const DXVK_FILES: [&str; 6] = [
     "dxgi.dll",
     "LICENSE.txt",
 ];
-/// Donde GitHub sirve los archivos sueltos de un repositorio.
+/// Where GitHub serves the individual files of a repository.
 const RAW: &str = "https://raw.githubusercontent.com";
 
 pub const USAGE: &str = "\
-Uso: cargo xtask componentes [orden]
+Usage: cargo xtask components [order]
 
-  (sin orden)   regenera COMPONENTES.md con todo lo que se usa
-  comprobar     falla si COMPONENTES.md no está al día
-  preparar      baja Limine, las fuentes, coreutils, notepad0, taskman, Pinget,
-                Rustyard, Mesa, lavapipe y DXVK, si no están ya
-  novedades     muestra qué componentes tienen una versión nueva
-  actualizar [nombre [versión]]
-                cambia ese componente, pasa todas las pruebas y, si alguna falla,
-                lo deja como estaba. Sin nombre, todas las bibliotecas que tengan
-                una versión compatible";
+  (no order)    regenerates COMPONENTS.md with everything that is used
+  check         fails if COMPONENTS.md is not up to date
+  prepare       downloads Limine, the fonts, coreutils, notepad0, taskman, Pinget,
+                Rustyard, Mesa, lavapipe and DXVK, if not already there
+  news          shows which components have a new version
+  update [name [version]]
+                changes that component, runs all the tests and, if any fails,
+                puts everything back as it was. With no name, every library with
+                a compatible version";
 
 pub fn run(args: &[&str]) -> Result {
     match *args {
         [] => {
             fs::write(root().join(REPORT), report()?)?;
-            println!("{REPORT} generado");
+            println!("{REPORT} generated");
             Ok(())
         }
-        ["comprobar"] => check(),
-        ["preparar"] => prepare(),
-        ["novedades"] => news(),
-        ["actualizar"] => update_compatible(),
-        ["actualizar", name] => update(name, None),
-        ["actualizar", name, version] => update(name, Some(version)),
+        ["check"] => check(),
+        ["prepare"] => prepare(),
+        ["news"] => news(),
+        ["update"] => update_compatible(),
+        ["update", name] => update(name, None),
+        ["update", name, version] => update(name, Some(version)),
         _ => Err(USAGE.into()),
     }
 }
@@ -133,7 +133,7 @@ fn text(name: &str) -> Result<String> {
     Ok(String::from_utf8(read(&root().join(name))?)?)
 }
 
-/// Líneas de una sección del inventario, separadas en campos.
+/// Lines of a section of the inventory, split into fields.
 fn section(name: &str) -> Result<Vec<Vec<String>>> {
     let inventory = text(INVENTORY)?;
     let start = format!("[{name}]");
@@ -145,7 +145,7 @@ fn section(name: &str) -> Result<Vec<Vec<String>>> {
         .collect())
 }
 
-/// Lo que no son bibliotecas de Rust: las secciones «Herramientas» y «Fuentes».
+/// Lo que no son bibliotecas de Rust: las secciones «Tools» y «Fonts».
 fn tools(name: &str) -> Result<Vec<Tool>> {
     let tool = |fields: Vec<String>| match <[String; 5]>::try_from(fields) {
         Ok([name, version, origin, license, purpose]) => Ok(Tool {
@@ -155,12 +155,12 @@ fn tools(name: &str) -> Result<Vec<Tool>> {
             license,
             purpose,
         }),
-        Err(fields) => Err(format!("{INVENTORY}: línea incompleta: {fields:?}").into()),
+        Err(fields) => Err(format!("{INVENTORY}: incomplete line: {fields:?}").into()),
     };
     section(name)?.into_iter().map(tool).collect()
 }
 
-/// Principio de la línea que fija la versión de una biblioteca en `Cargo.toml`.
+/// Start of the line that pins a library's version in `Cargo.toml`.
 fn pin(name: &str) -> String {
     format!("\n{name} = {{ version = \"=")
 }
@@ -170,16 +170,16 @@ fn pinned(manifest: &str, name: &str) -> Option<String> {
     Some(rest.split_once('"')?.0.into())
 }
 
-/// Bibliotecas elegidas a propósito. Todas deben tener la versión fijada y decir
-/// para qué están.
+/// Deliberately chosen libraries. All must have a pinned version and say
+/// what they are for.
 fn libraries() -> Result<Vec<Library>> {
     let manifest = text("Cargo.toml")?.replace('\r', "");
     let mut libraries = Vec::new();
-    for fields in section("Bibliotecas")? {
+    for fields in section("Libraries")? {
         let [name, purpose] = <[String; 2]>::try_from(fields)
-            .map_err(|fields| format!("{INVENTORY}: línea incompleta: {fields:?}"))?;
+            .map_err(|fields| format!("{INVENTORY}: incomplete line: {fields:?}"))?;
         let version = pinned(&manifest, &name)
-            .ok_or_else(|| format!("Cargo.toml no fija la versión de {name} con «=»"))?;
+            .ok_or_else(|| format!("Cargo.toml does not pin the version of {name} with \"=\""))?;
         libraries.push(Library {
             name,
             version,
@@ -191,13 +191,13 @@ fn libraries() -> Result<Vec<Library>> {
     let names = declared.lines().filter(|line| !line.starts_with('#'));
     for name in names.filter_map(|line| Some(line.split_once(" = ")?.0)) {
         if !libraries.iter().any(|library| library.name == name) {
-            return Err(format!("{name} está en Cargo.toml y falta en {INVENTORY}").into());
+            return Err(format!("{name} is in Cargo.toml and missing from {INVENTORY}").into());
         }
     }
     Ok(libraries)
 }
 
-/// Algunas versiones llevan detrás, tras un «+», un dato que no cuenta al compararlas.
+/// Some versions carry, after a '+', data that does not count when comparing them.
 fn without_metadata(version: &str) -> &str {
     version.split('+').next().unwrap_or(version)
 }
@@ -207,19 +207,19 @@ fn output(command: &mut Command) -> Result<String> {
     let output = command
         .current_dir(root())
         .output()
-        .map_err(|e| format!("no se pudo ejecutar {name}: {e}"))?;
+        .map_err(|e| format!("could not run {name}: {e}"))?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{name} ha fallado:\n{error}").into());
+        return Err(format!("{name} has failed:\n{error}").into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Todas las bibliotecas que acaban en algún paquete, con las que arrastran:
-/// nombre, versión, licencia y origen.
+/// Every library that ends up in some package, with the ones they drag in:
+/// name, version, license and origin.
 fn compiled() -> Result<BTreeSet<[String; 4]>> {
     let mut result = BTreeSet::new();
-    // El núcleo se compila para otro sistema: así se ve si llega a depender de algo.
+    // The kernel is built for another target: that shows whether it ends up depending on anything.
     for target in [WINDOWS, "x86_64-unknown-none"] {
         let tree = output(Command::new(env!("CARGO")).args([
             "tree",
@@ -236,11 +236,11 @@ fn compiled() -> Result<BTreeSet<[String; 4]>> {
             let mut fields = line.split('|');
             let mut next = || fields.next().unwrap_or_default().trim();
             let (package, license, origin) = (next(), next(), next());
-            // Los paquetes propios llevan detrás su carpeta.
+            // Our own packages carry their folder after them.
             let own = package.contains(['/', '\\']);
             if let (false, Some((name, version))) = (own, package.split_once(" v")) {
                 let version = version.split(' ').next().unwrap_or_default();
-                // Algunos usan la barra con el significado de «OR».
+                // Some use the slash to mean "OR".
                 let license = license.replace(" / ", "/").replace('/', " OR ");
                 let fields = [name, version, &license, origin];
                 result.insert(fields.map(str::to_owned));
@@ -252,18 +252,18 @@ fn compiled() -> Result<BTreeSet<[String; 4]>> {
 
 fn report() -> Result<String> {
     let mut report = String::from(
-        "# Componentes de mi-os\n\n\
-         Todo lo ajeno que usa mi-os. Este archivo lo genera `cargo xtask componentes`: \
-         no lo edites a mano.\n\n\
-         - `cargo xtask componentes novedades` dice qué tiene una versión nueva.\n\
-         - `cargo xtask componentes actualizar <nombre>` la cambia y pasa las pruebas; si \
-         fallan, lo deja como estaba.\n",
+        "# mi-os components\n\n\
+         Everything third-party that mi-os uses. This file is generated by `cargo xtask components`: \
+         do not edit it by hand.\n\n\
+         - `cargo xtask components news` says what has a new version.\n\
+         - `cargo xtask components update <name>` changes it and runs the tests; if \
+         they fail, it puts everything back as it was.\n",
     );
-    for name in ["Herramientas", "Fuentes"] {
+    for name in ["Tools", "Fonts"] {
         write!(
             report,
             "\n## {name}\n\n\
-             | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
+             | Name | Version | License | Purpose |\n|---|---|---|---|\n"
         )?;
         for tool in tools(name)? {
             writeln!(
@@ -278,14 +278,14 @@ fn report() -> Result<String> {
     let compiled = compiled()?;
     write!(
         report,
-        "\n## Bibliotecas elegidas\n\n\
-         `fontdue` dibuja las letras: al compilar, las de la consola, y dentro de `gdi32.dll`, \
-         las de las ventanas. `ttf-parser` lee las fuentes en `dwrite.dll`. \
-         `tiny-skia` rellena las figuras de `d2d1.dll`, y `tiny-skia-path` es de `gdiplus.dll`. \
-         `weezl` y `zune-jpeg` abren las imágenes GIF y JPEG de `oleaut32.dll` y `gdiplus.dll`. \
-         `puressh` trae `scp.exe`, `ash` solo la usa `vulkan.exe`, y las \
-         demás, `gestor.exe` y, para comprobar certificados, `crypt32.dll`.\n\n\
-         | Nombre | Versión | Licencia | Para qué |\n|---|---|---|---|\n"
+        "\n## Chosen libraries\n\n\
+         `fontdue` draws the glyphs: at build time, the console ones, and inside `gdi32.dll`, \
+         the window ones. `ttf-parser` reads fonts in `dwrite.dll`. \
+         `tiny-skia` fills the shapes of `d2d1.dll`, and `tiny-skia-path` is `gdiplus.dll`'s. \
+         `weezl` and `zune-jpeg` open the GIF and JPEG images of `oleaut32.dll` and `gdiplus.dll`. \
+         `puressh` brings `scp.exe`, `ash` is only used by `vulkan.exe`, and the \
+         rest, `gestor.exe` and, to check certificates, `crypt32.dll`.\n\n\
+         | Name | Version | License | Purpose |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {
         let same = |found: &&[String; 4]| {
@@ -295,7 +295,7 @@ fn report() -> Result<String> {
     };
     for library in &direct {
         let [name, version, license, origin] = find(library)
-            .ok_or_else(|| format!("{} {} no se usa", library.name, library.version))?;
+            .ok_or_else(|| format!("{} {} is not used", library.name, library.version))?;
         let purpose = &library.purpose;
         writeln!(
             report,
@@ -309,9 +309,9 @@ fn report() -> Result<String> {
         .collect();
     write!(
         report,
-        "\n## Bibliotecas que traen las anteriores\n\n\
-         Son {}, con la versión exacta fijada en `Cargo.lock`.\n\n\
-         | Nombre | Versión | Licencia |\n|---|---|---|\n",
+        "\n## Libraries brought in by the above\n\n\
+         There are {}, with the exact version pinned in `Cargo.lock`.\n\n\
+         | Name | Version | License |\n|---|---|---|\n",
         indirect.len()
     )?;
     for [name, version, license, origin] in indirect {
@@ -320,10 +320,10 @@ fn report() -> Result<String> {
 
     write!(
         report,
-        "\n## Apps que instala el gestor\n\n\
-         No van dentro de mi-os. `gestor instalar` baja la última versión del repositorio \
-         oficial, y `gestor novedades` y `gestor actualizar` las mantienen al día.\n\n\
-         | Nombre | Licencia | Para qué |\n|---|---|---|\n"
+        "\n## Apps the manager installs\n\n\
+         They do not ship inside mi-os. `gestor instalar` downloads the latest version from the \
+         official repository, and `gestor novedades` and `gestor actualizar` keep them up to date.\n\n\
+         | Name | License | Purpose |\n|---|---|---|\n"
     )?;
     for app in catalog::apps().filter(|app| app.program.is_ok()) {
         let (id, repository) = (app.id, app.repository);
@@ -336,17 +336,17 @@ fn report() -> Result<String> {
     Ok(report)
 }
 
-/// Comprueba que lo que se usa es lo que dice el inventario.
+/// Checks that what is used matches what the inventory says.
 pub fn check() -> Result {
     let current = text(REPORT).unwrap_or_default().replace('\r', "");
     if current != report()? {
-        return Err(format!("{REPORT} no está al día: ejecuta «cargo xtask componentes»").into());
+        return Err(format!("{REPORT} is not up to date: run \"cargo xtask components\"").into());
     }
     let limine = tool("limine")?;
     if !limine_is(&root().join("third_party/limine"), &limine.version)? {
         let version = limine.version;
         return Err(format!(
-            "third_party/limine no es la {version}: ejecuta «cargo xtask componentes preparar»"
+            "third_party/limine is not {version}: run \"cargo xtask components prepare\""
         )
         .into());
     }
@@ -354,7 +354,7 @@ pub fn check() -> Result {
         let version = tool(name)?.version;
         if !font_is(&font_folder(name), name, &version) {
             return Err(format!(
-                "third_party/{name} no es la {version}: ejecuta «cargo xtask componentes preparar»"
+                "third_party/{name} is not {version}: run \"cargo xtask components prepare\""
             )
             .into());
         }
@@ -363,19 +363,19 @@ pub fn check() -> Result {
     let installed = rust.split(' ').nth(1).unwrap_or_default();
     let expected = tool("rust")?.version;
     if installed != expected {
-        println!("Aviso: el inventario dice Rust {expected} y está instalada la {installed}");
+        println!("Warning: the inventory says Rust {expected} and {installed} is installed");
     }
     Ok(())
 }
 
 fn tool(name: &str) -> Result<Tool> {
-    let mut all = tools("Herramientas")?;
-    all.extend(tools("Fuentes")?);
+    let mut all = tools("Tools")?;
+    all.extend(tools("Fonts")?);
     let found = all.into_iter().find(|tool| tool.name == name);
-    Ok(found.ok_or_else(|| format!("{name} no está en {INVENTORY}"))?)
+    Ok(found.ok_or_else(|| format!("{name} is not in {INVENTORY}"))?)
 }
 
-/// Limine lleva dentro su versión.
+/// Limine carries its version inside.
 fn limine_is(folder: &Path, version: &str) -> Result<bool> {
     let wanted = format!("Limine {version}");
     let data = read(&folder.join(LIMINE_FILES[0]))?;
@@ -384,7 +384,7 @@ fn limine_is(folder: &Path, version: &str) -> Result<bool> {
         .any(|part| part == wanted.as_bytes()))
 }
 
-/// Lo que se baja y lleva al lado su versión: las fuentes y los programas ajenos.
+/// What is downloaded and carries its version beside it: the fonts and third-party programs.
 fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
     let mesa: (_, &'static [_]) = ("mesa", &MESA_FILES);
     let lavapipe: (_, &'static [_]) = ("lavapipe", &LAVAPIPE_FILES);
@@ -408,35 +408,35 @@ pub fn coreutils() -> [PathBuf; 2] {
     COREUTILS_FILES.map(|file| font_folder("coreutils").join(file))
 }
 
-/// `notepad0.exe`, su licencia y de dónde sale su código, que la GPL pide decir.
+/// `notepad0.exe`, its license and where its code comes from, which the GPL requires stating.
 pub fn notepad() -> Result<([PathBuf; 2], String)> {
     let version = tool("notepad0")?.version;
     let files = NOTEPAD_FILES.map(|file| font_folder("notepad0").join(file));
     let origin = format!(
-        "Notepad Zero {version}, sin cambios. Es software libre, con la licencia GPL, versión 3 \
-         o posterior (LICENSE.txt).\r\nSu código fuente: {NOTEPAD}/tree/v{version}\r\n"
+        "Notepad Zero {version}, , unchanged. It is free software, under the GPL, version 3 \
+         or later (LICENSE.txt).\r\nIts source code: {NOTEPAD}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
 
-/// `taskman.exe`, su licencia y de dónde sale.
+/// `taskman.exe`, its license and where it comes from.
 pub fn tasks() -> Result<([PathBuf; 2], String)> {
     let version = tool("taskman")?.version;
     let files = TASKS_FILES.map(|file| font_folder("taskman").join(file));
     let origin = format!(
-        "TRusty Task Man {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
-         Su código fuente: {TASKS}/tree/v{version}\r\n"
+        "TRusty Task Man {version}, , unchanged, under the MIT license (LICENSE.txt).\r\n\
+         Its source code: {TASKS}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
 
-/// `pinget.exe`, su licencia y de dónde sale.
+/// `pinget.exe`, its license and where it comes from.
 pub fn pinget() -> Result<([PathBuf; 2], String)> {
     let version = tool("pinget")?.version;
     let files = PINGET_FILES.map(|file| font_folder("pinget").join(file));
     let origin = format!(
-        "Pinget {version}, sin cambios, con la licencia MIT (LICENSE.txt).\r\n\
-         Su código fuente: {PINGET}/tree/v{version}\r\n"
+        "Pinget {version}, , unchanged, under the MIT license (LICENSE.txt).\r\n\
+         Its source code: {PINGET}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
@@ -446,35 +446,35 @@ pub fn icons() -> [PathBuf; 2] {
     ICONS_FILES.map(|file| font_folder(ICONS_NAME).join(file))
 }
 
-/// `rust-shell.exe`, su licencia y de dónde sale.
+/// `rust-shell.exe`, its license and where it comes from.
 pub fn desktop() -> Result<([PathBuf; 2], String)> {
     let version = tool(DESKTOP_NAME)?.version;
     let folder = font_folder(DESKTOP_NAME);
     if !font_is(&folder, DESKTOP_NAME, &version) {
-        let order = "cargo xtask componentes preparar";
-        return Err(format!("el escritorio no está al día: ejecuta «{order}»").into());
+        let order = "cargo xtask components prepare";
+        return Err(format!("the desktop is not up to date: run «{order}»").into());
     }
     let origin = format!(
-        "RustShell, con cambios para mi-os, y con la licencia MIT (LICENSE.txt).\r\n\
-         Su código fuente: {DESKTOP}/tree/{version}\r\n"
+        "RustShell, with changes for mi-os, and under the MIT license (LICENSE.txt).\r\n\
+         Its source code: {DESKTOP}/tree/{version}\r\n"
     );
     Ok((DESKTOP_FILES.map(|file| folder.join(file)), origin))
 }
 
-/// Baja el código del escritorio, le aplica los cambios y lo compila en `folder`.
+/// Downloads the desktop's code, applies the changes and builds it in `folder`.
 fn build_desktop(folder: &Path, version: &str) -> Result {
-    let archive = folder.join("codigo.zip");
+    let archive = folder.join("source.zip");
     save(&format!("{DESKTOP}/archive/{version}.zip"), &archive)?;
-    let source = folder.join("codigo");
-    // Sin lo que dejara otra vez a medias.
+    let source = folder.join("source");
+    // Without leaving half-done remains.
     if source.exists() {
         fs::remove_dir_all(&source)?;
     }
     fs::create_dir(&source)?;
     extract(&archive, &source)?;
     let inner = fs::read_dir(&source)?.next();
-    let inner = inner.ok_or("el código del escritorio está vacío")??.path();
-    let target = folder.join("compilado");
+    let inner = inner.ok_or("the desktop source is empty")??.path();
+    let target = folder.join("built");
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let mut cargo = Command::new(env!("CARGO"));
     cargo
@@ -482,13 +482,13 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
         .args(["--target", WINDOWS])
         .arg("--target-dir")
         .arg(&target)
-        // Los avisos son de su autor.
+        // The warnings are its author's.
         .env(
             "CARGO_ENCODED_RUSTFLAGS",
             format!("{dlltool}\x1F-Awarnings"),
         );
     if !cargo.current_dir(&inner).status()?.success() {
-        return Err("no se puede compilar el escritorio".into());
+        return Err("the desktop cannot be built".into());
     }
     let program = target.join(WINDOWS).join("release").join(DESKTOP_FILES[0]);
     fs::copy(program, folder.join(DESKTOP_FILES[0]))?;
@@ -496,22 +496,22 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
     Ok(())
 }
 
-/// `rustyard.exe`, su licencia y de dónde sale.
+/// `rustyard.exe`, its license and where it comes from.
 pub fn rustyard() -> Result<([PathBuf; 2], String)> {
     let version = tool("rustyard")?.version;
     let files = RUSTYARD_FILES.map(|file| font_folder("rustyard").join(file));
     let official = version.split('-').next().unwrap_or_default();
     let origin = format!(
-        "Rustyard {version}, con cambios para mi-os, y con la licencia MIT (LICENSE.txt).\r\n\
-         Su código fuente: {RUSTYARD_SOURCE}/tree/v{official}\r\n\
-         Los cambios, y cómo se compila: {RUSTYARD}/tree/v{version}\r\n"
+        "Rustyard {version}, with changes for mi-os, and under the MIT license (LICENSE.txt).\r\n\
+         Its source code: {RUSTYARD_SOURCE}/tree/v{official}\r\n\
+         The changes, and how it is built: {RUSTYARD}/tree/v{version}\r\n"
     );
     Ok((files, origin))
 }
 
 /// Unas DLL ajenas para dibujar en 3D.
 pub struct Graphics {
-    /// Su carpeta dentro de `C:\Windows`, con la licencia y el origen.
+    /// Its folder inside `C:\Windows`, with the license and the origin.
     pub folder: &'static str,
     pub libraries: Vec<PathBuf>,
     pub license: PathBuf,
@@ -519,10 +519,10 @@ pub struct Graphics {
 }
 
 impl Graphics {
-    /// La licencia es el último de los archivos.
+    /// The license is the last of the files.
     fn new(folder: &'static str, name: &str, files: &[&str], origin: String) -> Self {
         let mut libraries: Vec<_> = files.iter().map(|f| font_folder(name).join(f)).collect();
-        let license = libraries.pop().expect("al menos la licencia");
+        let license = libraries.pop().expect("at least the license");
         Self {
             folder,
             libraries,
@@ -534,31 +534,31 @@ impl Graphics {
 
 fn mesa_origin(what: &str, version: &str) -> String {
     format!(
-        "{what} {version}, sin cambios, con la licencia MIT, y con LLVM dentro (LICENSE.txt).\r\n\
-         Su código fuente: {MESA_SOURCE}/-/tree/mesa-{version}\r\n\
-         Quién la ha compilado, y cómo: {MESA}/releases/tag/{version}\r\n"
+        "{what} {version}, , unchanged, under the MIT license, and with LLVM inside (LICENSE.txt).\r\n\
+         Its source code: {MESA_SOURCE}/-/tree/mesa-{version}\r\n\
+         Who built it, and how: {MESA}/releases/tag/{version}\r\n"
     )
 }
 
-/// La `opengl32.dll` de Mesa.
+/// Mesa's `opengl32.dll`.
 pub fn mesa() -> Result<Graphics> {
     let origin = mesa_origin("Mesa", &tool("mesa")?.version);
     Ok(Graphics::new("Mesa", "mesa", &MESA_FILES, origin))
 }
 
-/// Lo que dibuja con Vulkan: lo usa la `vulkan-1.dll` de mi-os.
+/// What draws with Vulkan: mi-os's `vulkan-1.dll` uses it.
 pub fn lavapipe() -> Result<Graphics> {
-    let origin = mesa_origin("lavapipe, de Mesa", &tool("lavapipe")?.version);
+    let origin = mesa_origin("lavapipe, from Mesa", &tool("lavapipe")?.version);
     let files = &LAVAPIPE_FILES;
     Ok(Graphics::new("Lavapipe", "lavapipe", files, origin))
 }
 
-/// Las DLL de Direct3D.
+/// The Direct3D DLLs.
 pub fn dxvk() -> Result<Graphics> {
     let version = tool("dxvk")?.version;
     let origin = format!(
-        "DXVK {version}, sin cambios, con la licencia zlib (LICENSE.txt).\r\n\
-         Su código fuente: {DXVK}/tree/v{version}\r\n"
+        "DXVK {version}, , unchanged, under the zlib license (LICENSE.txt).\r\n\
+         Its source code: {DXVK}/tree/v{version}\r\n"
     );
     Ok(Graphics::new("DXVK", "dxvk", &DXVK_FILES, origin))
 }
@@ -567,7 +567,7 @@ fn font_folder(name: &str) -> PathBuf {
     root().join("third_party").join(name)
 }
 
-/// Una fuente está si tiene todos sus archivos y son de esa versión.
+/// A font is there if it has all its files and they are of that version.
 fn font_is(folder: &Path, name: &str, version: &str) -> bool {
     let files = pinned_files().find(|font| font.0 == name);
     let installed = fs::read_to_string(folder.join(FONT_VERSION)).unwrap_or_default();
@@ -575,7 +575,7 @@ fn font_is(folder: &Path, name: &str, version: &str) -> bool {
         && files.is_some_and(|font| font.1.iter().all(|file| folder.join(file).exists()))
 }
 
-/// Las fuentes en sí, sin las licencias: nombre y ruta. Van a `C:\\Windows\\Fonts`.
+/// The fonts themselves, without the licenses: name and path. They go to `C:\\Windows\\Fonts`.
 pub fn font_files() -> Vec<(&'static str, PathBuf)> {
     let files = |&(name, files): &(&'static str, &'static [&'static str])| {
         let fonts = files.iter().filter(|file| file.ends_with(".ttf"));
@@ -584,9 +584,9 @@ pub fn font_files() -> Vec<(&'static str, PathBuf)> {
     FONTS.iter().flat_map(files).collect()
 }
 
-// --- Versiones ---
+// --- Versions ---
 
-/// Compara versiones según SemVer; una versión previa va antes que la definitiva.
+/// Compares versions per SemVer; a pre-release goes before the final one.
 fn compare(a: &str, b: &str) -> Ordering {
     let split = |version: &str| {
         let version = version.split('+').next().unwrap_or_default().to_owned();
@@ -626,7 +626,7 @@ fn compare_previous(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Según SemVer no debería romper nada: mismo primer número que no sea cero.
+/// Per SemVer it should not break anything: same first non-zero number.
 fn is_compatible(from: &str, to: &str) -> bool {
     let key = |version: &str| {
         let numbers = version.split(['-', '+']).next().unwrap_or_default();
@@ -634,7 +634,7 @@ fn is_compatible(from: &str, to: &str) -> bool {
         let first = numbers.iter().position(|&n| n != 0);
         numbers[..first.map_or(numbers.len(), |first| first + 1)].to_vec()
     };
-    // Una versión previa no promete compatibilidad con la siguiente.
+    // A pre-release promises no compatibility with the next one.
     !from.contains('-') && key(from) == key(to)
 }
 
@@ -642,7 +642,7 @@ fn fetch(url: &str) -> Result<String> {
     output(Command::new("curl").args(["-sSfL", "-m", "30", "-A", "xtask/1.0", url]))
 }
 
-/// Versiones publicadas de una biblioteca, sin las retiradas.
+/// Published versions of a library, without the yanked ones.
 fn published(name: &str) -> Result<Vec<String>> {
     let folder = match name.len() {
         1 | 2 => name.len().to_string(),
@@ -659,8 +659,8 @@ fn published(name: &str) -> Result<Vec<String>> {
     Ok(index.lines().filter_map(version).collect())
 }
 
-/// La más nueva que sirve en lugar de `current`. Las versiones previas solo se
-/// tienen en cuenta si ya se usa una.
+/// The newest one that stands in place of `current`. Pre-releases only
+/// count if one is already in use.
 fn newest(versions: &[String], current: &str, only_compatible: bool) -> Option<String> {
     let previous = current.contains('-');
     versions
@@ -672,7 +672,7 @@ fn newest(versions: &[String], current: &str, only_compatible: bool) -> Option<S
         .cloned()
 }
 
-/// Etiqueta de la última versión publicada en un repositorio de GitHub.
+/// Tag of the latest version published in a GitHub repository.
 fn latest_release(repository: &str) -> Result<String> {
     let page = format!("{repository}/releases/latest");
     let mut command = Command::new("curl");
@@ -691,22 +691,22 @@ fn latest_release(repository: &str) -> Result<String> {
     let version = headers.split_once("/releases/tag/").map(|(_, rest)| rest);
     let version = version.and_then(|rest| rest.split_whitespace().next());
     Ok(version
-        .ok_or_else(|| format!("no se puede saber la última versión de {repository}"))?
+        .ok_or_else(|| format!("cannot find out the latest version of {repository}"))?
         .into())
 }
 
-/// El principio del último cambio de una rama, o de una de sus carpetas.
+/// The start of a branch's latest change, or of one of its folders.
 fn latest_change(repository: &str, branch: &str) -> Result<String> {
-    // Esta lista no gasta las consultas por hora de la API de GitHub.
+    // This listing does not spend GitHub API hourly queries.
     let changes = fetch(&format!("{repository}/commits/{branch}.atom"))?;
     let change = changes.split_once("Commit/").map(|(_, rest)| rest);
     let change = change.and_then(|rest| rest.get(..12));
-    let error = || format!("GitHub no dice el último cambio de {repository}");
+    let error = || format!("GitHub does not say the latest change of {repository}");
     Ok(change.ok_or_else(error)?.into())
 }
 
-/// Última versión de una herramienta o una fuente. Las de las letras de Google, el escritorio
-/// y los iconos, que se publican sin número, son el principio del último cambio.
+/// Latest version of a tool or a font. Google's fonts, the desktop
+/// and the icons, which publish no number, are the start of the latest change.
 fn latest(name: &str) -> Result<String> {
     match name {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
@@ -723,7 +723,7 @@ fn latest(name: &str) -> Result<String> {
         }
         DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
         ICONS_NAME => latest_change(ICONS, &format!("main/fonts/{}", ICONS_FILES[0])),
-        _ => Err(format!("no se sabe buscar versiones de {name}").into()),
+        _ => Err(format!("do not know how to look up versions of {name}").into()),
     }
 }
 
@@ -737,7 +737,7 @@ fn news() -> Result {
         let rust = s.spawn(|| {
             let mut command = Command::new("rustup");
             command.arg("check");
-            // Termina con otro código cuando hay novedades.
+            // It ends with another code when there are news.
             let text = command.output().map_err(|e| e.to_string())?.stdout;
             Ok::<_, String>(String::from_utf8_lossy(&text).into_owned())
         });
@@ -760,14 +760,14 @@ fn news() -> Result {
             };
             println!("limine: {current} -> {last}{big}");
         }
-        Ok(_) => println!("limine: {current}, al día"),
+        Ok(_) => println!("limine: {current}, up to date"),
         Err(error) => println!("limine: {error}"),
     }
     for ((name, _), last) in pinned_files().zip(fonts) {
         let current = tool(name)?.version;
         match last {
             Ok(last) if last != current => println!("{name}: {current} -> {last}"),
-            Ok(_) => println!("{name}: {current}, al día"),
+            Ok(_) => println!("{name}: {current}, up to date"),
             Err(error) => println!("{name}: {error}"),
         }
     }
@@ -776,9 +776,9 @@ fn news() -> Result {
     match rust.lines().find(|line| line.starts_with("stable-")) {
         Some(line) => {
             let (_, state) = line.split_once(" - ").unwrap_or(("", line));
-            println!("rust: el inventario dice {used}; rustup: {state}");
+            println!("rust: the inventory says {used}; rustup: {state}");
         }
-        None => println!("rust: {used}; rustup no responde"),
+        None => println!("rust: {used}; rustup does not answer"),
     }
     for (library, versions) in libraries.iter().zip(found) {
         let (name, current) = (&library.name, &library.version);
@@ -788,15 +788,15 @@ fn news() -> Result {
                 newest(&versions, current, true),
                 newest(&versions, current, false),
             ) {
-                (None, None) => println!("{name}: {current}, al día"),
+                (None, None) => println!("{name}: {current}, up to date"),
                 (Some(near), far) if far.as_ref() == Some(&near) => {
                     println!("{name}: {current} -> {near}");
                 }
                 (near, Some(far)) => {
-                    let near = near.map_or(String::new(), |near| format!("{near}, o "));
+                    let near = near.map_or(String::new(), |near| format!("{near}, or "));
                     println!("{name}: {current} -> {near}{far}{BIG_CHANGE}");
                 }
-                (Some(_), None) => unreachable!("una compatible también es la más nueva"),
+                (Some(_), None) => unreachable!("a compatible one is also the newest"),
             },
         }
     }
@@ -810,20 +810,17 @@ fn news() -> Result {
         .filter(|line| line.contains(" -> "))
         .map(str::trim)
         .collect();
-    println!(
-        "Bibliotecas indirectas con versión nueva: {}",
-        changes.len()
-    );
+    println!("Indirect libraries with a new version: {}", changes.len());
     changes.iter().for_each(|change| println!("  {change}"));
-    println!("Las apps se miran desde mi-os, con «gestor novedades».");
+    println!("Apps are checked from mi-os, with \"gestor novedades\".");
     Ok(())
 }
 
-const BIG_CHANGE: &str = " (cambio grande: puede pedir retocar código)";
+const BIG_CHANGE: &str = " (big change: may require touching code)";
 
-// --- Actualización ---
+// --- Updating ---
 
-/// Archivos que cambian al actualizar, para poder volver atrás.
+/// Files that change when updating, so it can be undone.
 struct Backup(Vec<(PathBuf, Vec<u8>)>);
 
 impl Backup {
@@ -851,7 +848,7 @@ impl Backup {
     }
 }
 
-/// Hace un cambio y pasa todas las pruebas. Si algo falla, lo deshace.
+/// Makes a change and runs all the tests. If anything fails, it undoes it.
 fn attempt(change: impl FnOnce() -> Result) -> Result {
     let backup = Backup::new()?;
     let result = change().and_then(|()| {
@@ -860,9 +857,11 @@ fn attempt(change: impl FnOnce() -> Result) -> Result {
     });
     if let Err(error) = result {
         backup.restore()?;
-        return Err(format!("{error}\nNo se acepta el cambio: todo queda como estaba").into());
+        return Err(
+            format!("{error}\nThe change is not accepted: everything stays as it was").into(),
+        );
     }
-    println!("Cambio aceptado. Revísalo con «git diff» antes de guardarlo.");
+    println!("Change accepted. Review it with \"git diff\" before committing it.");
     Ok(())
 }
 
@@ -889,33 +888,33 @@ fn update(name: &str, version: Option<&str>) -> Result {
         return update_download(name, &version);
     }
     if name == "rust" {
-        let text = "Rust es del equipo entero: actualízalo con «rustup update stable», pasa \
-                    «cargo xtask test» y cambia la versión en componentes.txt";
+        let text = "Rust belongs to the whole team: update it with \"rustup update stable\", run \
+                    \"cargo xtask test\" and change the version in components.txt";
         return Err(text.into());
     }
     let libraries = libraries()?;
     let library = libraries.iter().find(|library| library.name == name);
-    let library = library.ok_or_else(|| format!("{name} no está en {INVENTORY}"))?;
+    let library = library.ok_or_else(|| format!("{name} is not in {INVENTORY}"))?;
     let current = &library.version;
     let versions = published(name)?;
     let next = match version {
         Some(version) if versions.iter().any(|known| known == version) => version.to_owned(),
-        Some(version) => return Err(format!("{name} no tiene ninguna versión {version}").into()),
+        Some(version) => return Err(format!("{name} has no version {version}").into()),
         None => match newest(&versions, current, false) {
             Some(next) => next,
             None => {
-                println!("{name}: {current}, al día");
+                println!("{name}: {current}, up to date");
                 return Ok(());
             }
         },
     };
     if next == *current {
-        println!("{name}: ya es la {current}");
+        println!("{name}: already is {current}");
         return Ok(());
     }
     attempt(|| {
         set_pin(name, current, &next)?;
-        // Solo cambia lo que haga falta para esa versión.
+        // Only change what that version needs.
         cargo_update(&["--workspace"])
     })
 }
@@ -935,8 +934,8 @@ fn update_compatible() -> Result {
     })
 }
 
-/// Pone en `third_party` las versiones del inventario de Limine, de las fuentes y de los
-/// programas ajenos, si no están ya.
+/// Puts the inventory versions of Limine, the fonts and the
+/// third-party programs into `third_party`, if not already there.
 fn prepare() -> Result {
     for name in ["limine"]
         .into_iter()
@@ -949,22 +948,22 @@ fn prepare() -> Result {
             _ => font_is(&folder, name, &version),
         };
         if ready {
-            println!("{name}: ya está la {version}");
+            println!("{name}: {version} is already there");
             continue;
         }
-        println!("{name}: bajando la {version}");
+        println!("{name}: downloading {version}");
         install(name, &download(name, &version)?)?;
     }
     Ok(())
 }
 
-/// Copia a `third_party` lo que ha bajado `download`.
+/// Copies what `download` fetched into `third_party`.
 fn install(name: &str, from: &Path) -> Result {
     let folder = root().join("third_party").join(name);
     fs::create_dir_all(&folder)?;
     let font = pinned_files().find(|font| font.0 == name);
     let files = font.map_or(&LIMINE_FILES[..], |font| font.1);
-    // La versión, lo último: si algo falla antes, se vuelve a bajar.
+    // The version, last: if anything fails before, it is downloaded again.
     for file in files.iter().chain(font.map(|_| &FONT_VERSION)) {
         fs::write(folder.join(file), read(&from.join(file))?)?;
     }
@@ -974,7 +973,7 @@ fn install(name: &str, from: &Path) -> Result {
 fn update_download(name: &str, version: &str) -> Result {
     let current = tool(name)?.version;
     if version == current {
-        println!("{name}: ya es la {current}");
+        println!("{name}: already is {current}");
         return Ok(());
     }
     println!("{name}: {current} -> {version}");
@@ -984,18 +983,18 @@ fn update_download(name: &str, version: &str) -> Result {
         let old = format!("{name} | {current} |");
         let inventory = text(INVENTORY)?;
         if !inventory.contains(&old) {
-            return Err(format!("no encuentro «{old}» en {INVENTORY}").into());
+            return Err(format!("cannot find \"{old}\" in {INVENTORY}").into());
         }
         let inventory = inventory.replacen(&old, &format!("{name} | {version} |"), 1);
         Ok(fs::write(root().join(INVENTORY), inventory)?)
     })
 }
 
-/// Baja una versión y devuelve la carpeta donde están sus archivos.
+/// Downloads a version and returns the folder holding its files.
 fn download(name: &str, version: &str) -> Result<PathBuf> {
     let valid = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
     if version.is_empty() || !version.chars().all(valid) {
-        return Err(format!("versión de {name} no válida").into());
+        return Err(format!("invalid version of {name}").into());
     }
     let folder = root().join("target").join(format!("{name}-{version}"));
     fs::create_dir_all(&folder)?;
@@ -1007,7 +1006,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let inner = folder.join("limine-binary");
             let folder = if inner.is_dir() { inner } else { folder };
             if !limine_is(&folder, version)? {
-                return Err(format!("lo que se ha bajado no es Limine {version}").into());
+                return Err(format!("what was downloaded is not Limine {version}").into());
             }
             return Ok(folder);
         }
@@ -1016,7 +1015,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let url = format!("{SELAWIK}/releases/download/{version}/Selawik_Release.zip");
             save(&url, &archive)?;
             extract(&archive, &folder)?;
-            // El ZIP no lleva la licencia.
+            // The ZIP carries no license.
             let url = format!("{RAW}/microsoft/Selawik/{version}/LICENSE.txt");
             save(&url, &folder.join("LICENSE.txt"))?;
         }
@@ -1033,7 +1032,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             )?;
             check_published(&archive, MESA, version, &file)?;
             extract_only(&archive, &folder, &[library])?;
-            // No lleva licencias: la de Mesa, y la de LLVM, que va dentro de la DLL.
+            // It carries no licenses: Mesa's, and LLVM's, which goes inside the DLL.
             let mesa = fetch(&format!("{MESA_SOURCE}/-/raw/mesa-{version}/licenses/MIT"))?;
             let llvm = fetch(&format!("{RAW}/llvm/llvm-project/main/llvm/LICENSE.TXT"))?;
             let license = format!("Mesa\n====\n\n{mesa}\n\nLLVM\n====\n\n{llvm}");
@@ -1052,7 +1051,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 extract_only(&archive, &folder, &[&format!("{inner}/{library}")])?;
                 fs::rename(folder.join(&inner).join(library), folder.join(library))?;
             }
-            // No lleva licencias: la suya, y las de las dos bibliotecas que van dentro.
+            // It carries no licenses: its own, and those of the two libraries inside.
             let mut text = String::new();
             for (title, place) in [
                 ("DXVK", format!("dxvk/{tag}")),
@@ -1074,7 +1073,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 &archive,
             )?;
             check_published(&archive, COREUTILS, version, &file)?;
-            // Trae además cada orden suelta, y ocupan diez veces más.
+            // It also brings each command separately, and they take ten times more room.
             let files = COREUTILS_FILES.map(|name| format!("{inner}/{name}"));
             extract_only(&archive, &folder, &files.each_ref().map(String::as_str))?;
             for name in COREUTILS_FILES {
@@ -1098,7 +1097,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let archive = folder.join(&file);
             save(&format!("{TASKS}/releases/download/{tag}/{file}"), &archive)?;
             check_published(&archive, TASKS, &tag, &file)?;
-            // Lleva además su servicio, que mi-os no puede tener, y no la licencia.
+            // It also carries its service, which mi-os cannot have, and no license.
             extract_only(&archive, &folder, &TASKS_FILES[..1])?;
             let url = format!("{RAW}/aufkrawall/taskman/{tag}/LICENSE");
             save(&url, &folder.join(TASKS_FILES[1]))?;
@@ -1112,7 +1111,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 &archive,
             )?;
             check_published(&archive, PINGET, &tag, file)?;
-            // No lleva la licencia.
+            // It carries no license.
             extract_only(&archive, &folder, &PINGET_FILES[..1])?;
             let url = format!("{RAW}/Devolutions/pinget/{tag}/LICENSE");
             save(&url, &folder.join(PINGET_FILES[1]))?;
@@ -1149,7 +1148,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 }
             }
         }
-        _ => return Err(format!("no se sabe bajar {name}").into()),
+        _ => return Err(format!("do not know how to download {name}").into()),
     }
     fs::write(folder.join(FONT_VERSION), version)?;
     Ok(folder)
@@ -1161,33 +1160,33 @@ fn save(url: &str, path: &Path) -> Result {
     output(command.arg(path).arg(url)).map(drop)
 }
 
-/// Comprueba un archivo con el SHA-256 que da GitHub, que solo está en la ficha de la
-/// versión.
+/// Checks a file against the SHA-256 GitHub gives, which is only on the
+/// version's page.
 fn check_published(path: &Path, repository: &str, tag: &str, file: &str) -> Result {
     let api = repository.replace("github.com", "api.github.com/repos");
     let release = fetch(&format!("{api}/releases/tags/{tag}"))?;
     let asset = release.split_once(&format!("\"{file}\""));
     let digest = asset.and_then(|(_, rest)| rest.split_once("\"sha256:"));
     let digest = digest.and_then(|(_, rest)| rest.get(..64));
-    let digest = digest.ok_or_else(|| format!("no está publicado el SHA-256 de {file}"))?;
+    let digest = digest.ok_or_else(|| format!("the SHA-256 of {file} is not published"))?;
     check_hash(path, &format!("{digest}  {file}"), file)
 }
 
-/// Comprueba un archivo con una lista de SHA-256, con el formato de `sha256sum`.
+/// Checks a file against a list of SHA-256 hashes, in `sha256sum` format.
 fn check_hash(path: &Path, list: &str, name: &str) -> Result {
     let expected = list
         .lines()
         .filter_map(|line| line.split_once(' '))
         .find(|(_, file)| file.trim_start_matches([' ', '*']) == name)
         .map(|(hash, _)| hash)
-        .ok_or_else(|| format!("no está publicado el SHA-256 de {name}"))?;
+        .ok_or_else(|| format!("the SHA-256 of {name} is not published"))?;
     let mut command = Command::new("certutil");
     let text = output(command.arg("-hashfile").arg(path).arg("SHA256"))?;
     if !text
         .lines()
         .any(|line| line.trim().eq_ignore_ascii_case(expected))
     {
-        return Err(format!("{name} no coincide con su SHA-256").into());
+        return Err(format!("{name} does not match its SHA-256").into());
     }
     Ok(())
 }
@@ -1196,9 +1195,9 @@ fn extract(archive: &Path, folder: &Path) -> Result {
     extract_only(archive, folder, &[])
 }
 
-/// Saca de un archivo solo lo que se pide, o todo si no se pide nada.
+/// Extracts from an archive only what is asked for, or everything if nothing is.
 fn extract_only(archive: &Path, folder: &Path, files: &[&str]) -> Result {
-    // El `tar` de Windows también abre ZIP; el de Git, no.
+    // Windows' `tar` also opens ZIPs; Git's does not.
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let mut command = Command::new(Path::new(&system).join(r"System32\tar.exe"));
     command
@@ -1259,11 +1258,11 @@ mod tests {
     #[test]
     fn catalog_is_complete() {
         let apps: Vec<_> = catalog::apps().collect();
-        let lines = include_str!("../../usuario/gestor/catalogo.txt").lines();
+        let lines = include_str!("../../usuario/gestor/catalog.txt").lines();
         let count = lines.filter(|line| line.contains(" | ") && !line.starts_with('#'));
-        assert_eq!(apps.len(), count.count(), "hay líneas incompletas");
+        assert_eq!(apps.len(), count.count(), "there are incomplete lines");
         let ids: BTreeSet<_> = apps.iter().map(|app| app.id).collect();
-        assert_eq!(ids.len(), apps.len(), "hay nombres repetidos");
+        assert_eq!(ids.len(), apps.len(), "there are repeated names");
         for app in &apps {
             assert_eq!(app.repository.split('/').count(), 2, "{}", app.id);
             assert!(
@@ -1281,7 +1280,7 @@ mod tests {
         Some(names[index].into())
     }
 
-    /// Con los nombres reales de algunas versiones publicadas.
+    /// With the real names of some published versions.
     #[test]
     fn right_file_is_chosen() {
         let ripgrep = [

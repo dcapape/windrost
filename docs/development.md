@@ -13,7 +13,7 @@ your computer, see [Getting started](../README.md#getting-started).
 
 - **Public documentation only.** No leaked or decompiled Windows code.
 - **The registry is only tested inside mi-os.** Never create, change or delete registry keys on the
-  host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule, in Spanish.
+  host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
 - Identifiers are in English. Comments, messages and commits are in Spanish.
@@ -74,8 +74,8 @@ Other folders:
 ## Tests
 
 ```powershell
-cargo xtask test bios-disco ventanas        # specific scenarios
-cargo xtask test --cpu 2 bios-esfuerzo      # with a given number of processors
+cargo xtask test bios-disk windows        # specific scenarios
+cargo xtask test --cpu 2 bios-stress      # with a given number of processors
 ```
 
 Scenarios run in temporary virtual machines that are deleted afterwards. Logs and screenshots are kept
@@ -85,41 +85,41 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 
 | Scenario | What it tests |
 |---|---|
-| `bios-nucleo`, `efi-nucleo` | Kernel tests |
-| `bios-usuario`, `efi-usuario` | User mode and system calls |
-| `bios-disco`, `efi-disco` | File system |
-| `bios-esfuerzo` | Many threads and programs at the same time |
-| `cortes`, `cortes-registro` | Power cuts while writing to the disk and the registry |
-| `escritorio`, `barra` | Desktop and taskbar |
-| `ventanas`, `controles`, `comunes` | Windows and controls |
-| `piezas` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
-| `completas` | Individual functions of many libraries |
-| `vista`, `papelera`, `arrastrar` | Folder views, Recycle Bin, and drag and drop |
-| `directwrite`, `tipografia`, `direct2d`, `gdiplus` | Text and 2D drawing |
-| `tipos`, `modelo`, `trabajos` | Type libraries, text object model and job objects |
-| `registro`, `reg`, `regedit` | Registry, only inside mi-os |
-| `paquetes` | `.msi` packages |
+| `bios-kernel`, `efi-kernel` | Kernel tests |
+| `bios-user`, `efi-user` | User mode and system calls |
+| `bios-disk`, `efi-disk` | File system |
+| `bios-stress` | Many threads and programs at the same time |
+| `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry |
+| `desktop`, `taskbar` | Desktop and taskbar |
+| `windows`, `controls`, `common` | Windows and controls |
+| `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
+| `completed` | Individual functions of many libraries |
+| `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
+| `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
+| `types`, `model`, `jobs` | Type libraries, text object model and job objects |
+| `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
-| `red`, `gestor` | Network and package manager. They need the Internet |
+| `network`, `manager` | Network and package manager. They need the Internet |
 
 ### Comparing with Windows
 
-`comparar` runs the same programs on mi-os and on your Windows, and requires the same output and exit
-code. Drawing is compared pixel by pixel. `completas`, `direct3d`, `vulkan` and `opengl` also run a part
+`compare` runs the same programs on mi-os and on your Windows, and requires the same output and exit
+code. Drawing is compared pixel by pixel. `completed`, `direct3d`, `vulkan` and `opengl` also run a part
 on Windows.
 
 > [!WARNING]
-> `cargo xtask test` with no names includes `comparar`. Programs that use the registry must never be
-> added to the `COMPARED` list. The `registro` scenario compares with the answers saved in
-> `xtask/src/registro.txt` instead. `tipos`, `modelo`, `trabajos`, `directwrite`, `tipografia` and
+> `cargo xtask test` with no names includes `compare`. Programs that use the registry must never be
+> added to the `COMPARED` list. The `registry` scenario compares with the answers saved in
+> `xtask/src/registro.txt` instead. `types`, `model`, `jobs`, `directwrite`, `typography` and
 > `direct2d` also compare with saved answers from Windows.
 
 ### Trying a program
 
 `cargo xtask run C:\path\program.exe` starts the program in your `mi-os` machine.
 
-To test one with its whole folder in a temporary machine, use `cargo xtask probar`, with the folder, the
-command to run and the keys to press. It saves a screenshot after each step in `target/probar`.
+To test one with its whole folder in a temporary machine, use `cargo xtask try`, with the folder, the
+command to run and the keys to press. It saves a screenshot after each step in `target/try`.
 
 ## Testing applications
 
@@ -127,28 +127,28 @@ command to run and the keys to press. It saves a screenshot after each step in `
 `usuario/gestor/pruebas.txt`: it runs commands, types, clicks and checks the output. For interactive
 programs, it saves screenshots in `target/apps`, which must be reviewed by hand.
 
-To add an app to the package manager, add a line to `usuario/gestor/catalogo.txt`. The format is
+To add an app to the package manager, add a line to `usuario/gestor/catalog.txt`. The format is
 described at the top of the file.
 
 ## Third-party components
 
-[COMPONENTES.md](../COMPONENTES.md) lists everything that is not part of mi-os. It is generated from
-`componentes.txt`, `Cargo.toml`, `Cargo.lock` and the package manager's catalog, so do not edit it by
+[COMPONENTS.md](../COMPONENTS.md) lists everything that is not part of mi-os. It is generated from
+`components.txt`, `Cargo.toml`, `Cargo.lock` and the package manager's catalog, so do not edit it by
 hand. The tests fail if it is out of date.
 
 | Command | What it does |
 |---|---|
-| `cargo xtask componentes` | Regenerate the inventory |
-| `cargo xtask componentes preparar` | Download the required versions and build the desktop |
-| `cargo xtask componentes novedades` | List components with a new version |
-| `cargo xtask componentes actualizar rustls` | Update one and run all the tests |
-| `cargo xtask componentes actualizar` | Update all those that do not break compatibility |
+| `cargo xtask components` | Regenerate the inventory |
+| `cargo xtask components prepare` | Download the required versions and build the desktop |
+| `cargo xtask components news` | List components with a new version |
+| `cargo xtask components update rustls` | Update one and run all the tests |
+| `cargo xtask components update` | Update all those that do not break compatibility |
 
-If a test fails, `actualizar` restores the previous files. Because it runs all the tests, it also runs
+If a test fails, `update` restores the previous files. Because it runs all the tests, it also runs
 programs on your Windows.
 
 Versions are exact, so nothing changes unless you ask for it. To use a new library, pin its version in
-`Cargo.toml` and explain its purpose in `componentes.txt`. Rust itself is updated with
+`Cargo.toml` and explain its purpose in `components.txt`. Rust itself is updated with
 `rustup update stable`.
 
 The desktop and Rustyard come from forks with changes for mi-os:

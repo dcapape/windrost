@@ -1,5 +1,5 @@
 //! `comctl32.dll` de mi-os: los controles comunes de la versión 6. Se portan como los de
-//! Windows 10, que es contra lo que se comparan con `cargo xtask test comparar`, y se
+//! Windows 10, que es contra lo que se comparan con `cargo xtask test compare`, y se
 //! dibujan planos.
 //!
 //! Cada control es una clase de ventana corriente. Guarda su estado en memoria propia, a la
