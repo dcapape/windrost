@@ -1,0 +1,368 @@
+//! Sound: one card and a mixer. Each program that sounds opens a stream, always with the same
+//! format: whatever comes in another one is converted by the DLLs (`winmm` and `mmdevapi`).
+//!
+//! While something sounds, a thread keeps the card's buffer a little ahead of what is being heard.
+//! When there is nothing it stops the card and sleeps.
+
+mod hda;
+
+use crate::process;
+use crate::scheduler::{self, WaitFor, ticks};
+use crate::sync::Mutex;
+use crate::time;
+use crate::wait::Event;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
+use comun::nt::{SoundInformation, SoundSession, Status, sound};
+use core::sync::atomic::{AtomicU64, Ordering};
+use hda::{Card, FRAMES, Failure};
+pub use hda::{Frame, RATE};
+
+type Result<T = ()> = core::result::Result<T, Status>;
+
+/// Above the network and the programs: a delay is heard.
+const PRIORITY: u8 = 24;
+/// How far ahead of what is being heard it is mixed: 40 ms. A tick lasts ten, and VirtualBox reads
+/// the buffer in bites.
+const AHEAD: u64 = RATE as u64 / 25;
+/// Rounds with nothing to sound after which the card stops.
+const REST: u32 = 2 * scheduler::TICKS_PER_SECOND as u32;
+/// Largest buffer of a stream: two seconds.
+const LARGEST: usize = 2 * RATE as usize;
+
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+/// How many times something has started. Its address is also the wait key.
+static STARTS: AtomicU64 = AtomicU64::new(0);
+
+struct Engine {
+    card: Card,
+    streams: Vec<Weak<Stream>>,
+    /// The volume of each process that has touched it, and whether it is muted.
+    sessions: BTreeMap<u64, (u32, bool)>,
+    /// Frames heard since power-on, and those already mixed. The second is always ahead.
+    played: u64,
+    written: u64,
+    /// What `played` was when the card started.
+    base: u64,
+    is_playing: bool,
+    resting: u32,
+    volume: [u32; 2],
+    is_muted: bool,
+    /// It is reused in each round.
+    mix: Vec<[i32; 2]>,
+}
+
+pub struct Stream {
+    /// The process that has opened it.
+    owner: u64,
+    state: Mutex<State>,
+}
+
+struct State {
+    /// It is set each time some of the sound is taken.
+    event: Option<Arc<Event>>,
+    queue: VecDeque<Frame>,
+    capacity: usize,
+    is_running: bool,
+    volume: [u32; 2],
+    /// Frames taken from the queue since the last reset.
+    taken: u64,
+    /// The value of `written` after the last one that was taken.
+    end: u64,
+}
+
+/// Starts the card, if there is one.
+pub fn init() -> core::result::Result<bool, &'static str> {
+    let card = match Card::find() {
+        Ok(Some(card)) => card,
+        Ok(None) => return Ok(false),
+        Err(Failure::NoMemory) => return Err("no hay memoria"),
+        Err(Failure::Broken(what)) => return Err(what),
+    };
+    *ENGINE.lock() = Some(Engine {
+        card,
+        streams: Vec::new(),
+        sessions: BTreeMap::new(),
+        played: 0,
+        written: 0,
+        base: 0,
+        is_playing: false,
+        resting: 0,
+        volume: [sound::FULL; 2],
+        is_muted: false,
+        mix: Vec::new(),
+    });
+    let thread = scheduler::spawn("sonido", PRIORITY, || {
+        loop {
+            let starts = STARTS.load(Ordering::Relaxed);
+            if ENGINE.lock().as_mut().is_some_and(Engine::round) {
+                let next = ticks() + 1;
+                scheduler::block(WaitFor::Key(0), Some(next), || ticks() < next);
+            } else {
+                scheduler::block_while(STARTS.as_ptr() as usize, || {
+                    STARTS.load(Ordering::Relaxed) == starts
+                });
+            }
+        }
+    });
+    thread.map(|_| true).map_err(|_| "no hay memoria")
+}
+
+fn scale(sample: i32, volume: u32) -> i32 {
+    (sample as i64 * volume as i64 / sound::FULL as i64) as i32
+}
+
+impl Engine {
+    /// Mixes what is missing. Returns whether there has to be another round.
+    fn round(&mut self) -> bool {
+        self.streams.retain(|stream| stream.strong_count() > 0);
+        let streams: Vec<_> = self.streams.iter().filter_map(Weak::upgrade).collect();
+        if streams.iter().any(|stream| stream.state.lock().is_running) {
+            self.resting = 0;
+        } else {
+            self.resting += 1;
+            if !self.is_playing || self.resting > REST {
+                self.card.stop();
+                self.is_playing = false;
+                return false;
+            }
+        }
+        if self.is_playing {
+            self.advance();
+        } else {
+            self.base = self.written;
+            self.played = self.written;
+            self.is_playing = true;
+            self.fill(&streams);
+            return match self.card.play() {
+                Ok(()) => true,
+                Err(_) => {
+                    self.is_playing = false;
+                    false
+                }
+            };
+        }
+        self.fill(&streams);
+        true
+    }
+
+    /// Looks at what has been heard since the last time.
+    fn advance(&mut self) {
+        let before = (self.played - self.base) % FRAMES as u64;
+        let now = self.card.position() as u64;
+        self.played += (now + FRAMES as u64 - before) % FRAMES as u64;
+        // If it was late, what was not there is lost.
+        self.written = self.written.max(self.played);
+    }
+
+    fn fill(&mut self, streams: &[Arc<Stream>]) {
+        let missing = (self.played + AHEAD).saturating_sub(self.written);
+        self.mix.clear();
+        self.mix.resize(missing as usize, [0; 2]);
+        for stream in streams {
+            let mut state = stream.state.lock();
+            if !state.is_running {
+                continue;
+            }
+            let count = state.queue.len().min(self.mix.len());
+            let volume = match self.sessions.get(&stream.owner) {
+                Some((_, true)) => [0; 2],
+                Some(&(volume, _)) => state.volume.map(|side| scale(side as i32, volume) as u32),
+                None => state.volume,
+            };
+            for (total, frame) in self.mix.iter_mut().zip(state.queue.drain(..count)) {
+                total[0] += scale(frame[0] as i32, volume[0]);
+                total[1] += scale(frame[1] as i32, volume[1]);
+            }
+            if count > 0 {
+                state.taken += count as u64;
+                state.end = self.written + count as u64;
+            }
+            let event = state.event.clone();
+            drop(state);
+            if let Some(event) = event {
+                event.set(true);
+            }
+        }
+        let volume = if self.is_muted { [0; 2] } else { self.volume };
+        for (index, total) in self.mix.iter().enumerate() {
+            let sample = |side: usize| {
+                scale(total[side], volume[side]).clamp(i16::MIN as i32, i16::MAX as i32) as i16
+            };
+            let at = (self.written - self.base) as usize + index;
+            self.card.put(at, [sample(0), sample(1)]);
+        }
+        self.written += missing;
+    }
+}
+
+fn check_volume(value: u64) -> Result<[u32; 2]> {
+    let volume = [value as u32, (value >> 32) as u32];
+    match volume.iter().all(|&side| side <= sound::FULL) {
+        true => Ok(volume),
+        false => Err(Status::INVALID_PARAMETER),
+    }
+}
+
+/// Whether there is a card, and its volume.
+pub fn information() -> SoundInformation {
+    match &*ENGINE.lock() {
+        Some(engine) => SoundInformation {
+            is_present: 1,
+            is_running: engine.is_playing as u32,
+            is_muted: engine.is_muted as u32,
+            capacity: LARGEST as u32,
+            volume: engine.volume,
+            position: engine.played,
+            time: time::uptime(),
+            ..SoundInformation::default()
+        },
+        None => SoundInformation::default(),
+    }
+}
+
+/// Changes something of the card itself.
+pub fn control(action: u32, value: u64) -> Result {
+    let mut engine = ENGINE.lock();
+    let engine = engine.as_mut().ok_or(Status::INVALID_DEVICE_REQUEST)?;
+    match action {
+        sound::VOLUME => engine.volume = check_volume(value)?,
+        sound::MUTE => engine.is_muted = value != 0,
+        sound::PROCESS_VOLUME | sound::PROCESS_MUTE => {
+            let (process, value) = (value & 0xFFFF_FFFF, (value >> 32) as u32);
+            // Those of processes that have already ended are of no use.
+            engine
+                .sessions
+                .retain(|&process, _| process::find(process).is_some());
+            if process::find(process).is_none() || value > sound::FULL {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let session = engine.sessions.entry(process);
+            let (volume, is_muted) = session.or_insert((sound::FULL, false));
+            match action {
+                sound::PROCESS_VOLUME => *volume = value,
+                _ => *is_muted = value != 0,
+            }
+        }
+        _ => return Err(Status::INVALID_PARAMETER),
+    }
+    Ok(())
+}
+
+/// The processes that have something open or that have changed their volume.
+pub fn sessions() -> Vec<SoundSession> {
+    let engine = ENGINE.lock();
+    let Some(engine) = engine.as_ref() else {
+        return Vec::new();
+    };
+    let mut found: BTreeMap<u64, bool> = BTreeMap::new();
+    for stream in engine.streams.iter().filter_map(Weak::upgrade) {
+        *found.entry(stream.owner).or_default() |= stream.state.lock().is_running;
+    }
+    for &process in engine.sessions.keys() {
+        if process::find(process).is_some() {
+            found.entry(process).or_default();
+        }
+    }
+    let sessions = found.into_iter().map(|(process, is_active)| {
+        let (volume, is_muted) = engine
+            .sessions
+            .get(&process)
+            .copied()
+            .unwrap_or((sound::FULL, false));
+        SoundSession {
+            process: process as u32,
+            is_active: is_active as u32,
+            is_muted: is_muted as u32,
+            volume,
+        }
+    });
+    sessions.collect()
+}
+
+impl Stream {
+    pub fn open(owner: u64, frames: usize) -> Result<Arc<Self>> {
+        if !(1..=LARGEST).contains(&frames) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut engine = ENGINE.lock();
+        let engine = engine.as_mut().ok_or(Status::INVALID_DEVICE_REQUEST)?;
+        let stream = Arc::new(Self {
+            owner,
+            state: Mutex::new(State {
+                event: None,
+                queue: VecDeque::new(),
+                capacity: frames,
+                is_running: false,
+                volume: [sound::FULL; 2],
+                taken: 0,
+                end: 0,
+            }),
+        });
+        engine.streams.push(Arc::downgrade(&stream));
+        Ok(stream)
+    }
+
+    /// How many more frames fit.
+    pub fn room(&self) -> usize {
+        let state = self.state.lock();
+        state.capacity - state.queue.len()
+    }
+
+    /// Queues what fits and returns how much it was.
+    pub fn write(&self, frames: impl ExactSizeIterator<Item = Frame>) -> usize {
+        let mut state = self.state.lock();
+        let count = frames.len().min(state.capacity - state.queue.len());
+        state.queue.extend(frames.take(count));
+        count
+    }
+
+    pub fn set_event(&self, event: Option<Arc<Event>>) {
+        self.state.lock().event = event;
+    }
+
+    pub fn control(&self, action: u32, value: u64) -> Result {
+        let mut state = self.state.lock();
+        match action {
+            sound::START => {
+                state.is_running = true;
+                drop(state);
+                STARTS.fetch_add(1, Ordering::Relaxed);
+                scheduler::wake(STARTS.as_ptr() as usize);
+            }
+            sound::STOP => state.is_running = false,
+            sound::RESET => {
+                state.queue.clear();
+                (state.taken, state.end) = (0, 0);
+            }
+            sound::VOLUME => state.volume = check_volume(value)?,
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(())
+    }
+
+    pub fn information(&self) -> SoundInformation {
+        // In the same order as the mixer: first the card and then the stream.
+        let mut engine = ENGINE.lock();
+        let played = engine.as_mut().map_or(0, |engine| {
+            if engine.is_playing {
+                engine.advance();
+            }
+            engine.played
+        });
+        let state = self.state.lock();
+        // Taken, but not heard yet.
+        let coming = state.end.saturating_sub(played).min(state.taken);
+        SoundInformation {
+            is_present: 1,
+            is_running: state.is_running as u32,
+            is_muted: 0,
+            capacity: state.capacity as u32,
+            queued: state.queue.len() as u32,
+            volume: state.volume,
+            position: state.taken - coming,
+            time: time::uptime(),
+        }
+    }
+}

@@ -34,8 +34,18 @@ pub extern "C" fn ___lc_handle_func() -> *const u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ___lc_locale_name_func() -> *const u64 {
-    static NAMES: [u64; 6] = [0; 6];
-    NAMES.as_ptr()
+    /// Whoever asks takes a null as "C", with characters of one byte: in UTF-8 the category of the
+    /// characters, the third, is the invariant locale.
+    struct Names([*const u16; 6]);
+    // SAFETY: they point to a constant.
+    unsafe impl Sync for Names {}
+    static INVARIANT: u16 = 0;
+    static NAMES: [Names; 2] = {
+        let mut utf8 = [ptr::null(); 6];
+        utf8[2] = &raw const INVARIANT;
+        [Names([ptr::null(); 6]), Names(utf8)]
+    };
+    NAMES[is_utf8() as usize].0.as_ptr().cast()
 }
 
 #[unsafe(no_mangle)]

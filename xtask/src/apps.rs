@@ -3,8 +3,9 @@
 //! again; to start from scratch, just delete that folder.
 
 use crate::{
-    BOOT_TIMEOUT, Build, Installed, MANAGER, MEMORY_MEGABYTES, PROGRAMS_DONE, Result, Scenario,
-    TESTS, build_complete, programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
+    BOOT_TIMEOUT, Build, Installed, MANAGER, MEMORY_MEGABYTES, PROFILE, PROGRAMS_DONE, Result,
+    Scenario, TESTS, build_complete, programs_dir, read, root, run_temporary, vbox::Firmware,
+    vbox::Vm,
 };
 use std::path::Path;
 use std::process::Command;
@@ -315,6 +316,7 @@ pub fn run(names: &[&str]) -> Result {
         return Err(format!("{unknown} is not in usuario/gestor/pruebas.txt").into());
     }
     apps.retain(|app| names.is_empty() || names.contains(&app.id.as_str()));
+    PROFILE.get_or_init(|| if names.is_empty() { "usuario" } else { "quick" });
 
     let mut build = build_complete()?;
     let folder = root().join("target/apps");

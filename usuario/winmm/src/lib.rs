@@ -1,5 +1,5 @@
-//! `winmm.dll` of mi-os: the time in milliseconds, the periodic notifications (`timer`) and sound,
-//! which answers like a Windows without a sound card.
+//! `winmm.dll` of mi-os: the time in milliseconds, the periodic notifications (`timer`) and playing
+//! sound (`wave`). There is nothing to record with.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -8,14 +8,21 @@
 
 extern crate alloc;
 
+#[path = "../../mmdevapi/src/convert.rs"]
+mod convert;
+#[path = "../../mmdevapi/src/stream.rs"]
+mod stream;
+
 mod codecs;
 mod devices;
 mod foundation;
 mod leftover;
 mod media;
 mod pieces;
+mod play;
 mod text;
 mod timer;
+mod wave;
 
 use core::ptr;
 
@@ -29,60 +36,9 @@ pub extern "system" fn inicio_winmm(_module: u64, _reason: u32, _reserved: u64) 
     1
 }
 
-// --- Sonido ---
-
-#[unsafe(no_mangle)]
-pub extern "system" fn waveOutGetNumDevs() -> u32 {
-    0
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn waveInGetNumDevs() -> u32 {
     0
-}
-
-/// The requested card does not exist, nor is there a default one.
-#[unsafe(no_mangle)]
-pub extern "system" fn waveOutOpen(
-    _device: u64,
-    _number: u32,
-    format: u64,
-    _callback: u64,
-    _instance: u64,
-    _flags: u32,
-) -> u32 {
-    const BAD_DEVICE: u32 = 2;
-    const INVALID_PARAMETER: u32 = 11;
-    if format == 0 {
-        INVALID_PARAMETER
-    } else {
-        BAD_DEVICE
-    }
-}
-
-/// Without sound, going silent is possible: it is what is requested without a name.
-fn play(sound: u64) -> i32 {
-    (sound == 0) as i32
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn PlaySoundW(sound: u64, _module: u64, _flags: u32) -> i32 {
-    play(sound)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn PlaySoundA(sound: u64, _module: u64, _flags: u32) -> i32 {
-    play(sound)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn sndPlaySoundW(sound: u64, _flags: u32) -> i32 {
-    play(sound)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn sndPlaySoundA(sound: u64, _flags: u32) -> i32 {
-    play(sound)
 }
 
 /// Text commands like `open musica.mp3 alias m`. There are no drivers, so nothing is opened, and

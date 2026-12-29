@@ -1,8 +1,12 @@
 //! Handling of VirtualBox through VBoxManage.
 
 use crate::Result;
+use std::fs::File;
+use std::io::{Seek, SeekFrom, Write};
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::ptr;
 
 #[derive(Clone, Copy)]
 pub enum Firmware {
@@ -66,6 +70,88 @@ pub fn create_disk(path: &Path, megabytes: u32) -> Result {
         "Fixed",
     ])
     .map(drop)
+}
+
+/// The same for a test, which hardly writes to it: what has not been written takes up no room, and
+/// VirtualBox does not have to fill it with zeros.
+pub fn create_test_disk(path: &Path, megabytes: u32) -> Result {
+    const COOKIE: &[u8; 8] = b"conectix";
+    const NOTHING_FOLLOWS: u64 = u64::MAX;
+    const FIXED: u32 = 2;
+    const SECTOR: u64 = 512;
+    let size = (megabytes as u64) << 20;
+    // The geometry that the format asks for, which VirtualBox does not use.
+    let total = (size / SECTOR) as u32;
+    let (heads, sectors) = (16, 63);
+    let cylinders = (total / (heads * sectors)).min(u16::MAX as u32);
+    let geometry = cylinders << 16 | heads << 8 | sectors;
+    // It only has to be different from those of the other disks.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&(path, now), &mut hasher);
+    let unique = [
+        std::hash::Hasher::finish(&hasher),
+        now.as_nanos() as u64 ^ std::process::id() as u64,
+    ];
+
+    let mut footer = Vec::from(COOKIE);
+    for value in [2, 0x1_0000_u32] {
+        footer.extend(value.to_be_bytes());
+    }
+    footer.extend(NOTHING_FOLLOWS.to_be_bytes());
+    footer.extend([0; 4]);
+    footer.extend(b"mios\0\x01\0\0Wi2k");
+    footer.extend(size.to_be_bytes());
+    footer.extend(size.to_be_bytes());
+    footer.extend(geometry.to_be_bytes());
+    footer.extend(FIXED.to_be_bytes());
+    let checksum_at = footer.len();
+    footer.extend([0; 4]);
+    footer.extend(unique.iter().flat_map(|half| half.to_be_bytes()));
+    footer.resize(SECTOR as usize, 0);
+    let checksum = !footer.iter().map(|&byte| byte as u32).sum::<u32>();
+    footer[checksum_at..][..4].copy_from_slice(&checksum.to_be_bytes());
+
+    let mut file = File::create(path)?;
+    make_sparse(&file)?;
+    file.seek(SeekFrom::Start(size))?;
+    file.write_all(&footer)?;
+    Ok(())
+}
+
+fn make_sparse(file: &File) -> Result {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn DeviceIoControl(
+            file: RawHandle,
+            code: u32,
+            input: *const u8,
+            input_size: u32,
+            output: *mut u8,
+            output_size: u32,
+            written: *mut u32,
+            overlapped: *const u8,
+        ) -> i32;
+    }
+    const FSCTL_SET_SPARSE: u32 = 0x900C4;
+    let mut written = 0;
+    // SAFETY: the file is open, and this order has neither input nor output.
+    let done = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+            0,
+            &mut written,
+            ptr::null(),
+        )
+    };
+    match done {
+        0 => Err(std::io::Error::last_os_error().into()),
+        _ => Ok(()),
+    }
 }
 
 /// Renames a disk that no running machine is using.
@@ -347,6 +433,34 @@ impl Vm<'_> {
             // reach the disk, and a power cut on this machine could scramble it.
             const HEED_FLUSH: &str = "VBoxInternal/Devices/piix3ide/0/LUN#0/Config/IgnoreFlush";
             manage(&["setextradata", self.name, HEED_FLUSH, "0"])?;
+        }
+        Ok(())
+    }
+
+    /// Plugs an Intel HD Audio card into the machine, which must be switched off. It is heard on
+    /// this Windows or, if a folder is given, it is saved there without being heard.
+    pub fn plug_sound(&self, folder: Option<&Path>) -> Result {
+        let driver = if folder.is_some() { "null" } else { "default" };
+        manage(&[
+            "modifyvm",
+            self.name,
+            "--audio-enabled",
+            "on",
+            "--audio-controller",
+            "hda",
+            "--audio-driver",
+            driver,
+            "--audio-out",
+            "on",
+            "--audio-in",
+            "off",
+        ])?;
+        if let Some(folder) = folder {
+            const DEBUG: &str = "VBoxInternal2/Audio/Debug";
+            let folder = text(folder)?;
+            for (key, value) in [("Enabled", "1"), ("Level", "4"), ("PathOut", folder)] {
+                manage(&["setextradata", self.name, &format!("{DEBUG}/{key}"), value])?;
+            }
         }
         Ok(())
     }

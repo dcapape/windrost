@@ -37,6 +37,7 @@ pub unsafe fn add_reference(object: u64) {
     unsafe { method::<unsafe extern "system" fn(u64) -> u32>(object, 1)(object) };
 }
 
+#[allow(dead_code)]
 pub unsafe fn release(object: u64) {
     if object != 0 {
         unsafe { method::<unsafe extern "system" fn(u64) -> u32>(object, 2)(object) };

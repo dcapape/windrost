@@ -1,0 +1,106 @@
+--- excepciones
+  nada: Whole
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  dentro: uno
+  runtime_error: Typed
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  dentro: 0
+  out_of_range: Any
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  dentro: not enough memory: not enough memory
+  system_error: Typed
+  otra vez
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  primero: tres
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  después: tres
+  relanzada: Typed
+  otra dentro
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  la de dentro: Any, cuatro
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  sale: seis
+  anidada: Typed
+  guardada
+  fuera hay: false
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  dentro hay: true
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  lanzada: siete
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  lanzada: siete
+--- flujos
+entero -42, decimal 1.23457e+06
+******1234567.891000
+beef
+1234567.891000 1000000
+1000000
+--- hilos
+  cuenta: 4004000, códigos: 28
+  libre: 0
+  otra vez: 3
+  reloj: 1
+  a su hora: 2
+  distinto: 1
+  se acaba: 0
+  avisado: 1
+--- archivos
+  carpeta: 1
+  otra vez: 0
+  escrito: Ok("uno dos\r\ntres\r\n")
+  no está: 0
+  búfer: u 12 1
+  atrás: r 10 5
+  devuelta: 81 81
+  copia: 0
+  tamaño: 0
+  sin copia: 2
+  iguales: 1 0
+  "a.txt": 1 777 15
+  "ñ.txt": 1 777 1000
+  "": 2 777 0
+  "b.txt": -1 0 -1
+  dentro: [("a.txt", 1), ("ñ.txt", 1)], 0
+  nombre: 0
+  llena: false
+  borrar: 0
+  borrar: 0
+  borrar: 2
+  vacía: true
+--- las otras
+  alineado a 8: 0
+  alineado a 4096: 0
+  el de antes: true
+    destruido: 222
+    destruido: 111
+    limpieza: 222
+  sin memoria: Any
+  J(0,5; 3): 0.065008182877
+  zeta(3): 1.202056903160
+  P5(0,3): 0.345386250000
+  K(0,5): 1.685750354813
+  Ei(1): 1.895117816356
+  gamma: 52.3427777846 361.435540467778

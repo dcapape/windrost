@@ -385,7 +385,7 @@ name_lists! {
     _Getmonths _W_Getmonths = &crate::time::MONTHS;
 }
 
-/// `strftime` with the names given by `_Gettnames`, which are the same.
+/// `strftime` with the names given by `_Gettnames`, which are the same. Only `%r` and `%c` change.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _Strftime(
     target: *mut u8,
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn _Strftime(
     date: *const Date,
     _names: u64,
 ) -> usize {
-    unsafe { crate::time::strftime(target, size, pattern, date) }
+    unsafe { crate::time::format(target, size, pattern, date, true) }
 }
 
 #[unsafe(no_mangle)]
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn _Wcsftime(
     date: *const Date,
     _names: u64,
 ) -> usize {
-    unsafe { crate::time::wcsftime(target, size, pattern, date) }
+    unsafe { crate::time::format(target, size, pattern, date, true) }
 }
 
 /// What is passed to the two above. The caller only stores it and frees it.

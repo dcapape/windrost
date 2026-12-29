@@ -4,6 +4,7 @@
 //! to be destroyed on leaving each one and which states each `try` covers. The body of each `catch`
 //! and each destruction is a separate function, which receives the frame of its own.
 
+use crate::compact::{Action, Compact};
 use crate::errno::thread_data;
 use crate::memory::{free, malloc};
 use crate::sys::RtlUnwindEx;
@@ -52,25 +53,39 @@ struct Unwind {
 }
 
 #[repr(C)]
-struct Try {
-    low: i32,
-    high: i32,
+#[derive(Clone, Copy)]
+pub struct Try {
+    pub low: i32,
+    pub high: i32,
     /// The `catch` blocks take the states from `high` to this one.
-    catch_high: i32,
-    catch_count: u32,
-    catches: u32,
+    pub catch_high: i32,
+    pub catch_count: u32,
+    pub catches: u32,
 }
 
 #[repr(C)]
-struct Catch {
+#[derive(Clone, Copy)]
+struct WideCatch {
     flags: u32,
-    /// Zero in `catch (...)`.
     kind: u32,
-    /// Where the object goes in the function's frame, or zero.
     object: i32,
     code: u32,
-    /// Where its own frame stores that of the function.
     parent: i32,
+}
+
+/// A `catch`, from either form of the tables.
+#[derive(Clone, Copy)]
+pub struct Catch {
+    pub flags: u32,
+    /// Zero in `catch (...)`.
+    pub kind: u32,
+    /// Where the object goes in the function's frame, or zero.
+    pub object: i32,
+    pub code: u32,
+    /// Where its own frame stores that of the function.
+    pub parent: i32,
+    /// Where the function goes on, if the code of the `catch` only says which one of these.
+    pub goes_on: [u64; 2],
 }
 
 const BY_REFERENCE: u32 = 8;
@@ -243,6 +258,8 @@ pub struct Catching {
     state: i32,
     /// Nothing if it was not from C++.
     thrown: Option<Thrown>,
+    /// What `__current_exception` said before.
+    previous: [u64; 2],
 }
 
 /// Ends the `catch` of a frame, if there is one. `flying` is what is being thrown, which must not
@@ -252,8 +269,11 @@ unsafe fn finish_catch(frame: u64, flying: Option<Thrown>) {
     let Some(index) = catches.iter().rposition(|catch| catch.frame == frame) else {
         return;
     };
-    let thrown = catches.remove(index).thrown;
+    let Catching {
+        thrown, previous, ..
+    } = catches.remove(index);
     let used = thrown == flying || catches.iter().any(|catch| catch.thrown == thrown);
+    thread_data().exception = previous;
     if let Some(thrown) = thrown
         && !used
     {
@@ -263,42 +283,64 @@ unsafe fn finish_catch(frame: u64, flying: Option<Thrown>) {
 
 // --- The stack walk ---
 
+/// The tables of a function, in one of their two forms.
+#[derive(Clone, Copy)]
+enum Tables {
+    Wide(&'static FunctionInfo),
+    Compact(Compact),
+}
+
 /// At which point of a function with tables a stack frame is.
 struct Place {
     image: u64,
-    info: &'static FunctionInfo,
+    tables: Tables,
+    /// Where the function starts, or the piece of it that has this frame.
+    begin: u32,
     /// Frame of the function, also if it is that of one of its `catch` blocks.
     function: u64,
     state: i32,
-    /// If it is a `catch`, of which `try`.
-    inside: Option<&'static Try>,
+    /// If it is a `catch` that shares the states of its function, of which `try`.
+    inside: Option<Try>,
 }
 
 impl Place {
-    unsafe fn new(dispatcher: &Dispatcher, frame: u64) -> Self {
+    unsafe fn new(dispatcher: &Dispatcher, frame: u64, compact: bool) -> Self {
         unsafe {
             let image = dispatcher.image_base;
-            let info = *(dispatcher.handler_data as *const u32);
-            let info = &*((image + info as u64) as *const FunctionInfo);
+            let table_at = *(dispatcher.handler_data as *const u32);
             let pc = (dispatcher.control_pc - image) as u32;
-            let ranges = table::<Range>(image, info.ranges, info.range_count);
-            let range = ranges.iter().take_while(|range| range.start <= pc).last();
-            let mut place = Self {
-                image,
-                info,
-                function: frame,
-                state: range.map_or(NO_STATE, |range| range.state),
-                inside: None,
-            };
             let begin = (*dispatcher.function).begin;
-            for block in place.tries() {
-                let catches = place.catches(block);
-                if let Some(catch) = catches.iter().find(|catch| catch.code == begin) {
-                    place.function =
-                        *(frame.wrapping_add_signed(catch.parent as i64) as *const u64);
-                    place.inside = Some(block);
+            let mut place = if compact {
+                let tables = Compact::new(image, table_at);
+                Self {
+                    image,
+                    tables: Tables::Compact(tables),
+                    begin,
+                    function: tables.function(frame),
+                    state: tables.state(begin, pc),
+                    inside: None,
                 }
-            }
+            } else {
+                let info = &*((image + table_at as u64) as *const FunctionInfo);
+                let ranges = table::<Range>(image, info.ranges, info.range_count);
+                let range = ranges.iter().take_while(|range| range.start <= pc).last();
+                let mut place = Self {
+                    image,
+                    tables: Tables::Wide(info),
+                    begin,
+                    function: frame,
+                    state: range.map_or(NO_STATE, |range| range.state),
+                    inside: None,
+                };
+                for block in table::<Try>(image, info.tries, info.try_count) {
+                    if let Some(catch) = place.catches(block).find(|catch| catch.code == begin) {
+                        place.function =
+                            *(frame.wrapping_add_signed(catch.parent as i64) as *const u64);
+                        place.inside = Some(*block);
+                    }
+                }
+                place
+            };
             let catches = &thread_data().catches;
             if let Some(catch) = catches.iter().rfind(|catch| catch.frame == frame) {
                 place.state = catch.state;
@@ -307,20 +349,61 @@ impl Place {
         }
     }
 
-    unsafe fn tries(&self) -> &'static [Try] {
-        unsafe { table(self.image, self.info.tries, self.info.try_count) }
+    unsafe fn tries(&self) -> impl Iterator<Item = Try> + use<> {
+        let (wide, compact) = match self.tables {
+            Tables::Wide(info) => {
+                let tries = unsafe { table::<Try>(self.image, info.tries, info.try_count) };
+                (Some(tries.iter().copied()), None)
+            }
+            Tables::Compact(tables) => (None, Some(unsafe { tables.tries() })),
+        };
+        wide.into_iter()
+            .flatten()
+            .chain(compact.into_iter().flatten())
     }
 
-    unsafe fn catches(&self, block: &Try) -> &'static [Catch] {
-        unsafe { table(self.image, block.catches, block.catch_count) }
+    unsafe fn catches(&self, block: &Try) -> impl Iterator<Item = Catch> + use<> {
+        let (wide, compact) = match self.tables {
+            Tables::Wide(_) => {
+                let catches =
+                    unsafe { table::<WideCatch>(self.image, block.catches, block.catch_count) };
+                let catches = catches.iter().map(|catch| Catch {
+                    flags: catch.flags,
+                    kind: catch.kind,
+                    object: catch.object,
+                    code: catch.code,
+                    parent: catch.parent,
+                    goes_on: [0; 2],
+                });
+                (Some(catches), None)
+            }
+            Tables::Compact(tables) => (None, Some(unsafe { tables.catches(block, self.begin) })),
+        };
+        wide.into_iter()
+            .flatten()
+            .chain(compact.into_iter().flatten())
     }
 
-    fn flags(&self) -> u32 {
+    fn wide_flags(info: &FunctionInfo) -> u32 {
         // The tables of the first version end earlier.
-        if self.info.version as u64 & 0x1FFF_FFFF == LAST_VERSION {
-            self.info.flags
+        if info.version as u64 & 0x1FFF_FFFF == LAST_VERSION {
+            info.flags
         } else {
             0
+        }
+    }
+
+    fn only_cxx(&self) -> bool {
+        match &self.tables {
+            Tables::Wide(info) => Self::wide_flags(info) & ONLY_CXX != 0,
+            Tables::Compact(tables) => tables.only_cxx(),
+        }
+    }
+
+    fn noexcept(&self) -> bool {
+        match &self.tables {
+            Tables::Wide(info) => Self::wide_flags(info) & NOEXCEPT != 0,
+            Tables::Compact(tables) => tables.noexcept(),
         }
     }
 
@@ -333,33 +416,63 @@ impl Place {
         }
     }
 
-    unsafe fn next(&self, state: i32) -> &'static Unwind {
-        let states = unsafe { table::<Unwind>(self.image, self.info.unwind, self.info.states) };
-        &states[state as usize]
+    /// On leaving a state: which one to move to and what to do.
+    unsafe fn next(&self, state: i32) -> (i32, Action) {
+        match self.tables {
+            Tables::Wide(info) => {
+                let states = unsafe { table::<Unwind>(self.image, info.unwind, info.states) };
+                let next = &states[state as usize];
+                let action = match next.action {
+                    0 => Action::Nothing,
+                    action => Action::Run(self.image + action as u64),
+                };
+                (next.to, action)
+            }
+            Tables::Compact(tables) => unsafe { tables.next(state) },
+        }
     }
 
     /// Destroys whatever there is until it reaches `target` or leaves the frame.
     unsafe fn unwind(&self, target: i32) {
         let mut state = self.state;
+        // As in Windows, an exception is pending only while the destructors run: if a filter of
+        // the program keeps it, nothing is left counted.
+        thread_data().flying += 1;
         while state != target && self.owns(state) {
             unsafe {
-                let next = self.next(state);
-                if next.action != 0 {
-                    call(self.image + next.action as u64, self.function);
+                let (to, action) = self.next(state);
+                match action {
+                    Action::Nothing => {}
+                    Action::Run(code) => {
+                        call(code, self.function);
+                    }
+                    Action::Destroy {
+                        code,
+                        object,
+                        pointer,
+                    } => {
+                        let mut object = self.function + object as u64;
+                        if pointer {
+                            object = *(object as *const u64);
+                        }
+                        let destructor: extern "system" fn(u64) = transmute(code);
+                        destructor(object);
+                    }
                 }
-                state = next.to;
+                state = to;
             }
         }
+        thread_data().flying -= 1;
     }
 
     /// The first `catch` that wants the exception. Inner `try` blocks go before outer ones.
-    unsafe fn find(&self, thrown: Option<&Thrown>) -> Option<(&'static Try, &'static Catch)> {
+    unsafe fn find(&self, thrown: Option<&Thrown>) -> Option<(Try, Catch)> {
         unsafe {
             for block in self.tries() {
                 if !(block.low..=block.high).contains(&self.state) || !self.owns(block.low) {
                     continue;
                 }
-                for catch in self.catches(block) {
+                for catch in self.catches(&block) {
                     let any = catch.kind == 0 || type_name(self.image, catch.kind).is_empty();
                     if any && (thrown.is_some() || catch.flags & STANDARD == 0) {
                         return Some((block, catch));
@@ -367,10 +480,10 @@ impl Place {
                     let Some(thrown) = thrown else {
                         continue;
                     };
-                    if let Some(kind) = thrown.kind_for(catch, self.image) {
+                    if let Some(kind) = thrown.kind_for(&catch, self.image) {
                         if catch.object != 0 {
                             let target = self.function.wrapping_add_signed(catch.object as i64);
-                            thrown.give(catch, kind, target);
+                            thrown.give(&catch, kind, target);
                         }
                         return Some((block, catch));
                     }
@@ -397,16 +510,26 @@ mod saved {
     pub const FUNCTION: usize = 3;
     pub const STATE: usize = 4;
     pub const THROWN: usize = 5; // and the next two
-    pub const COUNT: u32 = 8;
+    pub const GOES_ON: usize = 8; // and the next one
+    /// The record and the context of what was caught, which are still on the stack.
+    pub const RECORD: usize = 10;
+    pub const CONTEXT: usize = 11;
+    pub const COUNT: u32 = 12;
 }
 
 /// Nothing is left below the target's frame: runs the `catch`.
 unsafe extern "system" fn run_catch(record: *const ExceptionRecord) -> u64 {
     unsafe {
         let saved = (*record).parameters;
+        thread_data().exception = [saved[saved::RECORD], saved[saved::CONTEXT]];
         let next = call(saved[saved::CODE], saved[saved::FUNCTION]);
         finish_catch(saved[saved::FRAME], None);
-        next
+        // With the compact tables it can be which one of two addresses.
+        if saved[saved::GOES_ON] != 0 && next < 2 {
+            saved[saved::GOES_ON + next as usize]
+        } else {
+            next
+        }
     }
 }
 
@@ -429,23 +552,44 @@ fn flying(record: &ExceptionRecord) -> Option<Thrown> {
 pub unsafe extern "system" fn __CxxFrameHandler3(
     record: *mut ExceptionRecord,
     frame: u64,
-    _context: *mut Context,
+    context: *mut Context,
     dispatcher: *mut Dispatcher,
+) -> i32 {
+    unsafe { handle(record, frame, context, &*dispatcher, false) }
+}
+
+/// The same, for functions with the compact tables.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn __CxxFrameHandler4(
+    record: *mut ExceptionRecord,
+    frame: u64,
+    context: *mut Context,
+    dispatcher: *mut Dispatcher,
+) -> i32 {
+    unsafe { handle(record, frame, context, &*dispatcher, true) }
+}
+
+unsafe fn handle(
+    record: *mut ExceptionRecord,
+    frame: u64,
+    context: *mut Context,
+    dispatcher: &Dispatcher,
+    compact: bool,
 ) -> i32 {
     unsafe {
         let record = &mut *record;
-        let place = Place::new(&*dispatcher, frame);
+        let place = Place::new(dispatcher, frame, compact);
         if record.flags & (ExceptionRecord::UNWINDING | ExceptionRecord::EXIT_UNWIND) != 0 {
             unwind_frame(record, frame, &place);
             return CONTINUE_SEARCH;
         }
 
         let thrown = Thrown::of(record);
-        if thrown.is_none() && place.flags() & ONLY_CXX != 0 {
+        if thrown.is_none() && place.only_cxx() {
             return CONTINUE_SEARCH;
         }
         let Some((block, catch)) = place.find(thrown.as_ref()) else {
-            if thrown.is_some() && place.flags() & NOEXCEPT != 0 {
+            if thrown.is_some() && place.noexcept() {
                 terminate();
             }
             return CONTINUE_SEARCH;
@@ -463,6 +607,9 @@ pub unsafe extern "system" fn __CxxFrameHandler3(
         parameters[saved::CODE] = code;
         parameters[saved::FUNCTION] = place.function;
         parameters[saved::STATE] = block.low as u64;
+        parameters[saved::GOES_ON..][..2].copy_from_slice(&catch.goes_on);
+        parameters[saved::RECORD] = record as *const ExceptionRecord as u64;
+        parameters[saved::CONTEXT] = context as u64;
         if let Some(thrown) = thrown {
             let values = [thrown.object, thrown.info, thrown.image];
             parameters[saved::THROWN..][..3].copy_from_slice(&values);
@@ -491,11 +638,11 @@ unsafe fn unwind_frame(record: &ExceptionRecord, frame: u64, place: &Place) {
             finish_catch(frame, thrown);
             place.unwind(state);
             let data = thread_data();
-            data.flying = (data.flying - thrown.is_some() as i32).max(0);
             data.catches.push(Catching {
                 frame,
-                state: place.next(state).to,
+                state: place.next(state).0,
                 thrown,
+                previous: data.exception,
             });
         }
     }
@@ -538,7 +685,6 @@ pub unsafe fn throw_from(image: u64, object: u64, info: *const ThrowInfo) -> ! {
 }
 
 fn raise(thrown: &Thrown) -> ! {
-    thread_data().flying += 1;
     let parameters = [VERSION, thrown.object, thrown.info, thrown.image];
     // SAFETY: the parameters are those the handler expects.
     unsafe { RaiseException(CXX, ExceptionRecord::NONCONTINUABLE, 4, parameters.as_ptr()) };
@@ -575,7 +721,8 @@ pub extern "C" fn __std_terminate() -> ! {
     terminate()
 }
 
-/// Where the program's startup code stores the exception nobody has handled.
+/// The exception of the `catch` that is running. The program's startup code also stores here the one
+/// nobody has handled.
 #[unsafe(no_mangle)]
 pub extern "C" fn __current_exception() -> *mut u64 {
     &raw mut thread_data().exception[0]

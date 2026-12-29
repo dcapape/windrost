@@ -128,6 +128,8 @@ unsafe impl GlobalAlloc for ProcessHeap {
 #[macro_export]
 macro_rules! runtime {
     () => {
+        $crate::crt!();
+
         #[global_allocator]
         static ALLOCATOR: $crate::user::ProcessHeap = $crate::user::ProcessHeap;
 

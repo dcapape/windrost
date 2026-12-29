@@ -15,6 +15,7 @@ use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
+use crate::sound::{self, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{desktop, exception, information, power, scheduler, time};
 use alloc::string::String;
@@ -69,6 +70,13 @@ pub fn dispatch(frame: &mut TrapFrame) {
                 code: Status::ACCESS_VIOLATION.0,
                 ..ExceptionRecord::default()
             });
+            // A call to nowhere does not say who made it: that is still on the stack.
+            if record.address == 0
+                && let Ok(context) = call.read::<Context>(call.frame.rdx)
+                && let Ok(caller) = call.read::<u64>(context.registers[Context::RSP])
+            {
+                crate::println!("  llamado desde {caller:#x}");
+            }
             drop(thread);
             exception::crash(&record);
         } else {
@@ -137,6 +145,11 @@ impl Call<'_> {
             syscall::CREATE_USER_PROCESS => self.create_process(),
             syscall::NETWORK_INFORMATION => self.network_information(),
             syscall::SET_NETWORK => self.set_network(),
+            syscall::CREATE_SOUND => self.create_sound(),
+            syscall::WRITE_SOUND => self.write_sound(),
+            syscall::CONTROL_SOUND => self.control_sound(),
+            syscall::QUERY_SOUND => self.query_sound(),
+            syscall::LIST_SOUND => self.list_sound(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -2125,6 +2138,77 @@ impl Call<'_> {
             network::RELEASE => net::renew(true)?,
             _ => return Err(Status::INVALID_PARAMETER),
         }
+        Ok(Status::SUCCESS)
+    }
+
+    fn sound(&self) -> Result<Arc<Stream>> {
+        match self.object(0)? {
+            Object::Sound(stream) => Ok(stream),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    // (*stream, frames that fit)
+    fn create_sound(&self) -> Result<Status> {
+        let stream = Stream::open(self.process.id, self.arg(1)? as u32 as usize)?;
+        self.insert(self.arg(0)?, Object::Sound(stream), 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (stream, frames, how many, *how many have been queued)
+    fn write_sound(&self) -> Result<Status> {
+        const SIZE: usize = size_of::<sound::Frame>();
+        let stream = self.sound()?;
+        let count = (self.arg(2)? as u32 as usize).min(stream.room());
+        let mut data = alloc::vec![0; count * SIZE];
+        self.process.space.lock().read(self.arg(1)?, &mut data)?;
+        let frames = data.as_chunks::<SIZE>().0.iter();
+        let written = stream.write(
+            frames.map(|&[a, b, c, d]| [i16::from_le_bytes([a, b]), i16::from_le_bytes([c, d])]),
+        );
+        self.write(self.arg(3)?, written as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (stream or zero, action, value)
+    fn control_sound(&self) -> Result<Status> {
+        let (action, value) = (self.arg(1)? as u32, self.arg(2)?);
+        if self.arg(0)? == 0 {
+            sound::control(action, value)?;
+        } else if action == nt::sound::EVENT {
+            let event = match value {
+                0 => None,
+                _ => match self.object(2)? {
+                    Object::Event(event) => Some(event),
+                    _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+                },
+            };
+            self.sound()?.set_event(event);
+        } else {
+            self.sound()?.control(action, value)?;
+        }
+        Ok(Status::SUCCESS)
+    }
+
+    // (*sessions, how many fit, *how many there are)
+    fn list_sound(&self) -> Result<Status> {
+        let sessions = sound::sessions();
+        let most = self.arg(1)? as u32 as usize;
+        for (index, &session) in sessions.iter().take(most).enumerate() {
+            let offset = index * size_of::<nt::SoundSession>();
+            self.write(self.arg(0)?.wrapping_add(offset as u64), session)?;
+        }
+        self.write(self.arg(2)?, sessions.len() as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (stream or zero, *information)
+    fn query_sound(&self) -> Result<Status> {
+        let information = match self.arg(0)? {
+            0 => sound::information(),
+            _ => self.sound()?.information(),
+        };
+        self.write(self.arg(1)?, information)?;
         Ok(Status::SUCCESS)
     }
 

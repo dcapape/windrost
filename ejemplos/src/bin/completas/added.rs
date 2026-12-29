@@ -74,7 +74,7 @@ unsafe extern "system" {
     fn ParseNetworkString(
         text: *const u16,
         kinds: u32,
-        found: *mut [u32; 80],
+        found: *mut [u32; 132],
         port: *mut u16,
         prefix: *mut u8,
     ) -> u32;
@@ -374,7 +374,7 @@ unsafe fn network() {
         check("escribir otra", read(target.as_ptr()), "::1".into());
 
         const IPV4_SERVICE: u32 = 2;
-        let (mut found, mut port, mut prefix) = ([0; 80], 0, 0);
+        let (mut found, mut port, mut prefix) = ([0; 132], 0, 0);
         let whole = wide("127.0.0.1:80");
         let status = ParseNetworkString(
             whole.as_ptr(),

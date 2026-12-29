@@ -25,6 +25,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
 use programas::say;
 
+programas::comun::crt!();
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetProcAddress(module: u64, name: *const u8) -> u64;

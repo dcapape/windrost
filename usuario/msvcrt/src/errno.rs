@@ -36,7 +36,7 @@ pub struct ThreadData {
     pub date: crate::time::Date,
     pub date_text: [u8; 32],
     pub wide_date_text: [u16; 32],
-    /// Unhandled exception and its context (`__current_exception`).
+    /// The exception being handled and its context (`__current_exception`).
     pub exception: [u64; 2],
     pub catches: Vec<crate::cxx::Catching>,
     /// The C++ exceptions it has thrown and nobody has caught yet.

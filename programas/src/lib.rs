@@ -3,7 +3,8 @@
 
 #![no_std]
 
-// Provides `memcpy` and company, which would otherwise come from the C library.
+// Each program provides `memcpy` and company with `comun::crt!()`: they would otherwise come from the
+// C library.
 pub use comun;
 use core::fmt::{self, Write};
 
@@ -14,6 +15,14 @@ unsafe extern "system" {
     fn GetStdHandle(which: u32) -> u64;
     fn WriteFile(file: u64, data: *const u8, size: u32, written: *mut u32, overlapped: u64) -> i32;
 }
+
+// `core` mentions this one, although here nothing unwinds the stack.
+core::arch::global_asm!(
+    ".globl rust_eh_personality",
+    "rust_eh_personality:",
+    "mov eax, 1",
+    "ret",
+);
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {

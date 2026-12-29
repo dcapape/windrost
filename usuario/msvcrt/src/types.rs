@@ -566,7 +566,7 @@ unsafe extern "C" fn mios_exception_what(object: *const Exception) -> *const u8 
 
 // --- What is left pending ---
 
-/// The thrown exceptions nobody has caught yet.
+/// The exceptions whose destructors are running.
 #[unsafe(no_mangle)]
 pub extern "C" fn __uncaught_exceptions() -> i32 {
     crate::errno::thread_data().flying

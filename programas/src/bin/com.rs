@@ -7,6 +7,8 @@
 use core::ptr;
 use programas::{Text, say, w};
 
+programas::comun::crt!();
+
 // The `kernel32` of mi-os also has what is in `advapi32`: this one goes first so that the linker
 // does not take it from there.
 #[link(name = "advapi32")]

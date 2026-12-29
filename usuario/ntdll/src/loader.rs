@@ -352,8 +352,27 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("iphlpapi.dll")
     } else if is("dnsapi.dll") {
         Some("ws2_32.dll")
-    } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
+    } else if starts("api-ms-win-crt-")
+        || [
+            "ucrtbase.dll",
+            "vcruntime140.dll",
+            // Only `__CxxFrameHandler4`.
+            "vcruntime140_1.dll",
+        ]
+        .into_iter()
+        .any(is)
+    {
         Some("msvcrt.dll")
+    } else if [
+        "msvcp140_1.dll",
+        "msvcp140_2.dll",
+        "msvcp140_atomic_wait.dll",
+        "msvcp140_codecvt_ids.dll",
+    ]
+    .into_iter()
+    .any(is)
+    {
+        Some("msvcp140.dll")
     } else if starts("api-ms-win-")
         || starts("ext-ms-win-advapi32-")
         || [
@@ -438,7 +457,7 @@ fn is_expected_later(name: &[u16]) -> bool {
 
 /// Windows DLLs that mi-os may not have. A program that asks for them starts anyway, and only ends
 /// if it gets to use one of their functions.
-const OPTIONAL: [&str; 27] = [
+const OPTIONAL: [&str; 25] = [
     "cabinet",
     "cfgmgr32",
     "comctl32",
@@ -449,7 +468,6 @@ const OPTIONAL: [&str; 27] = [
     "gdi32",
     "iphlpapi",
     "msi",
-    "msvcp140",
     "mswsock",
     "oleaut32",
     "opengl32",
@@ -460,7 +478,6 @@ const OPTIONAL: [&str; 27] = [
     "shlwapi",
     "uiautomationcore",
     "user32",
-    "vcruntime140_1",
     "wininet",
     "wintrust",
     "wlanapi",

@@ -16,6 +16,7 @@ mod nations;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
+mod sound;
 mod vbox;
 mod zones;
 
@@ -36,11 +37,12 @@ use vbox::{Firmware, Vm};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
-/// Packages that are built, in order: each one uses the previous ones.
-const PACKAGES: [&str; 38] = [
+/// The DLLs and the programs that only use them.
+const PACKAGES: [&str; 41] = [
     "ntdll",
     "kernel32",
     "msvcrt",
+    "msvcp140",
     "gdi32",
     "msimg32",
     "user32",
@@ -65,9 +67,11 @@ const PACKAGES: [&str; 38] = [
     "uxtheme",
     "dwrite",
     "d2d1",
+    "d3dcompiler",
     "gdiplus",
     "winmm",
     "dsound",
+    "mmdevapi",
     "d3d12",
     "dxgi",
     "vulkan-1",
@@ -96,11 +100,12 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 105] = [
+const PROGRAMS: [(&str, &str); 110] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
     ("msvcrt.dll", SYSTEM),
+    ("msvcp140.dll", SYSTEM),
     ("ws2_32.dll", SYSTEM),
     ("gdi32.dll", SYSTEM),
     ("msimg32.dll", SYSTEM),
@@ -120,6 +125,7 @@ const PROGRAMS: [(&str, &str); 105] = [
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
     ("d2d1.dll", SYSTEM),
+    ("d3dcompiler_47.dll", SYSTEM),
     ("gdiplus.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("wsock32.dll", SYSTEM),
@@ -128,6 +134,7 @@ const PROGRAMS: [(&str, &str); 105] = [
     ("oleacc.dll", SYSTEM),
     ("usp10.dll", SYSTEM),
     ("dsound.dll", SYSTEM),
+    ("mmdevapi.dll", SYSTEM),
     ("d3d12.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -177,6 +184,7 @@ const PROGRAMS: [(&str, &str); 105] = [
     ("settings_network.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
+    ("sound.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
@@ -190,6 +198,7 @@ const PROGRAMS: [(&str, &str); 105] = [
     ("sueltas.exe", TESTS),
     ("completas.exe", TESTS),
     ("tipos.exe", TESTS),
+    ("msvcp.exe", TESTS),
     ("trabajos.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
@@ -268,6 +277,10 @@ const REGISTRY: &str = "registry";
 /// What Windows used to answer. It is no longer asked: testing the real registry can
 /// break it, and one of those tests coincided with a blue screen.
 const REGISTRY_OUTPUT: &str = include_str!("registro.txt");
+/// The C++ library: `msvcp140.dll` and the exceptions with compact tables. Compared with what Windows
+/// answered to `msvcp.exe`.
+const CPP_LIBRARY: &str = "cpp-library";
+const CPP_LIBRARY_OUTPUT: &str = include_str!("msvcp.txt");
 /// The `oleaut32.dll` one. Compared with what Windows answered to `tipos.exe all`, with the
 /// numbers in US English.
 const TYPES: &str = "types";
@@ -375,8 +388,13 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 
 /// The only tests with the DLLs that draw in 3D: the largest occupy 58 MB each.
 const DIRECT3D: &str = "direct3d";
+/// What the machine's sound card plays is saved, and `sound` looks at it.
+const SOUND: &str = "sound";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
+
+/// Where `sound` leaves what is heard.
+const SOUND_FOLDER: &str = "sound-heard";
 
 /// Many threads and processes at once, with several processors and with one.
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
@@ -414,7 +432,7 @@ const DISK_MEGABYTES: u32 = 4096;
 /// Each test's, which is created and deleted.
 const TEST_DISK_MEGABYTES: u32 = 1024;
 /// One of the tests', with a different cluster size and that can be filled.
-const SMALL_DISK_MEGABYTES: u32 = 64;
+const SMALL_DISK_MEGABYTES: u32 = 160;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
@@ -446,7 +464,10 @@ Usage: cargo xtask <command>
   measure [times] measures how fast mi-os runs in a temporary machine
 
 After «run», «apps», «test» or «measure», «--cpu <number>» changes the machine's
-processors. Otherwise there are 4, except in the UEFI tests, which have one";
+processors. Otherwise there are 4, except in the UEFI tests, which have one.
+
+With names, «test» and «apps» use programs built quickly. After them, «--final»
+builds them as they go in the ISO, which is also what is used without names";
 
 /// The ones requested with `--cpu`.
 static PROCESSORS: OnceLock<u32> = OnceLock::new();
@@ -472,6 +493,10 @@ fn main() -> ExitCode {
         };
         PROCESSORS.get_or_init(|| number);
         args.drain(1..3);
+    }
+    if let ["apps" | "test", "--final", ..] = args[..] {
+        PROFILE.get_or_init(|| "usuario");
+        args.remove(1);
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
@@ -506,23 +531,53 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()).into())
 }
 
+/// How the Windows programs are built: `usuario`, as they go in the ISO, or `quick`, for the tests of
+/// each day. They are in `Cargo.toml`.
+static PROFILE: OnceLock<&str> = OnceLock::new();
+
+fn profile() -> &'static str {
+    PROFILE.get_or_init(|| "usuario")
+}
+
 /// Builds the kernel and returns the executable.
 fn build_kernel() -> Result<Vec<u8>> {
-    let status = Command::new(env!("CARGO"))
-        .current_dir(root())
-        .args([
-            "build",
-            "--package",
-            "kernel",
-            "--target",
-            "x86_64-unknown-none",
-        ])
-        .status()?;
-    if !status.success() {
-        return Err("the kernel does not build".into());
-    }
-
+    cargo(&[
+        "build",
+        "--package",
+        "kernel",
+        "--target",
+        "x86_64-unknown-none",
+    ])?
+    .map_err(|errors| format!("{errors}\nthe kernel does not build"))?;
     read(&root().join("target/x86_64-unknown-none/debug/kernel"))
+}
+
+/// Runs Cargo and shows only what it is building. If it fails, returns all the rest.
+fn cargo(arguments: &[&str]) -> Result<std::result::Result<(), String>> {
+    let mut process = Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args(arguments)
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let output = process.stderr.take().ok_or("Cargo has no output")?;
+    let mut rest = String::new();
+    for line in BufReader::new(output).split(b'\n') {
+        let line = line?;
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end();
+        match line.trim_start().split(' ').next() {
+            Some("Compiling") => eprintln!("{line}"),
+            // They would be repeated for each group of packages.
+            Some("Finished") => {}
+            _ => rest += &format!("{line}\n"),
+        }
+    }
+    let is_built = process.wait()?.success();
+    if is_built && !rest.trim().is_empty() {
+        // Warnings.
+        eprint!("{rest}");
+    }
+    Ok(if is_built { Ok(()) } else { Err(rest) })
 }
 
 /// A file installed on mi-os's disk.
@@ -571,10 +626,12 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
 fn build_programs() -> Result<Vec<Installed>> {
     let tools = windows_tools()?;
     // Our own DLLs have functions not in Rust's import
-    // libraries: each is built before the ones that use it, and is
-    // linked with the library it leaves next to it.
+    // libraries: the ones that use it are linked with the library it
+    // leaves next to it.
     let own = programs_dir().display().to_string().replace('\\', "/");
+    let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let flags = [
+        dlltool.clone(),
         format!("-Clinker={tools}/bin/gcc-ld/ld.lld.exe"),
         "-Clinker-flavor=ld".into(),
         "-Clink-self-contained=no".into(),
@@ -583,29 +640,31 @@ fn build_programs() -> Result<Vec<Installed>> {
         // The manager gets random numbers from the CPU (see `tls.rs`).
         r#"--cfg=getrandom_backend="custom""#.into(),
     ];
-    let build = |package: &str, flags: &[String], panic: &str| -> Result {
-        let status = Command::new(env!("CARGO"))
-            .current_dir(root())
-            .args(["build", "--profile", "usuario", "--target", WINDOWS])
-            .args(["--config", &format!("target.{WINDOWS}.rustflags={flags:?}")])
-            .args(["--config", &format!("profile.usuario.panic={panic:?}")])
-            .args(["--package", package])
-            .status()?;
-        if !status.success() {
-            return Err("the programs do not build".into());
+    let build = |packages: &[&str], flags: &[String], panic: &str| {
+        let flags = format!("target.{WINDOWS}.rustflags={flags:?}");
+        let panic = format!("profile.{}.panic={panic:?}", profile());
+        let mut arguments = vec!["build", "--keep-going", "--profile", profile()];
+        arguments.extend(["--target", WINDOWS, "--config", &flags, "--config", &panic]);
+        for package in packages {
+            arguments.extend(["--package", package]);
         }
-        Ok(())
+        cargo(&arguments)
     };
-    for package in PACKAGES {
-        build(package, &flags, "abort")?;
+    let failed = |errors: String| format!("{errors}\nthe programs do not build");
+    // All at once, with every processor. A DLL that starts using a new function of another one may
+    // be linked before that one leaves its library: then it is enough to repeat, while there are
+    // fewer and fewer that fail.
+    let count = |errors: &str| errors.matches("could not compile").count();
+    let mut last = usize::MAX;
+    loop {
+        match build(&PACKAGES, &flags, "abort")? {
+            Ok(()) => break,
+            Err(errors) if count(&errors) < last => last = count(&errors),
+            Err(errors) => return Err(failed(errors).into()),
+        }
     }
-    let dlltool = [format!("-Cdlltool={}", std::env::current_exe()?.display())];
-    build(EXAMPLES, &dlltool, "unwind")?;
-    build(SCP, &dlltool, "unwind")?;
-    build(ORDERS, &[], "unwind")?;
-    build(EDITOR, &[], "unwind")?;
-    build(EXPLORER, &dlltool, "unwind")?;
-    build(INSTALLER, &dlltool, "unwind")?;
+    build(&[EXAMPLES, SCP, EXPLORER, INSTALLER], &[dlltool], "unwind")?.map_err(failed)?;
+    build(&[ORDERS, EDITOR], &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -681,13 +740,15 @@ fn icon_font() -> Result<[Installed; 2]> {
 }
 
 fn programs_dir() -> PathBuf {
-    root().join("target").join(WINDOWS).join("usuario")
+    root().join("target").join(WINDOWS).join(profile())
 }
 
 fn build_all() -> Result<Build> {
-    Ok(Build {
-        files: build_programs()?,
-        kernel: build_kernel()?,
+    thread::scope(|s| {
+        let kernel = s.spawn(build_kernel);
+        let files = build_programs()?;
+        let kernel = kernel.join().map_err(|_| "the kernel does not build")??;
+        Ok(Build { files, kernel })
     })
 }
 
@@ -1002,6 +1063,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
+    vm.plug_sound(None)?;
     vm.start("gui")?;
     println!("Serial port: {}", serial_log.display());
     Ok(())
@@ -1076,7 +1138,17 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 74] = [
+const SCENARIOS: [Scenario; 76] = [
+    Scenario {
+        name: CPP_LIBRARY,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\msvcp.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["zeta(3): 1.202056903160", PROGRAMS_DONE],
+    },
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -2342,9 +2414,23 @@ const SCENARIOS: [Scenario; 74] = [
         ],
     },
     Scenario {
+        name: SOUND,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Sonido: Intel HD Audio",
+            "ondas reproducidas",
+            "sonido compartido",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2356,6 +2442,7 @@ const SCENARIOS: [Scenario; 74] = [
         ],
         expected: &[
             "triángulos dibujados",
+            "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",
             PROGRAMS_DONE,
@@ -2835,13 +2922,16 @@ const SCENARIOS: [Scenario; 74] = [
 ];
 
 fn test(names: &[&str]) -> Result {
+    // To test everything, as they go in the ISO.
+    PROFILE.get_or_init(|| if names.is_empty() { "usuario" } else { "quick" });
     let selected: Vec<&Scenario> = SCENARIOS
         .iter()
         .filter(|s| names.is_empty() || names.contains(&s.name))
         .collect();
-    if selected.is_empty() {
+    let is_unknown = |name: &&&str| SCENARIOS.iter().all(|s| s.name != **name);
+    if let Some(name) = names.iter().find(is_unknown) {
         let all = SCENARIOS.map(|s| s.name).join(", ");
-        return Err(format!("no such test; there is: {all}").into());
+        return Err(format!("no such test: {name}; there is: {all}").into());
     }
     if names.is_empty() {
         components::check()?;
@@ -2855,8 +2945,12 @@ fn test(names: &[&str]) -> Result {
         for _ in 0..PARALLEL_VMS {
             s.spawn(|| {
                 while let Some(scenario) = selected.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let start = Instant::now();
                     match test_scenario(scenario, &build, &folder) {
-                        Ok(()) => println!("[ok] {}", scenario.name),
+                        Ok(()) => {
+                            let time = start.elapsed().as_secs_f32();
+                            println!("[ok] {} ({time:.0} s)", scenario.name);
+                        }
                         Err(e) => {
                             failures.fetch_add(1, Ordering::Relaxed);
                             println!("[FAIL] {}: {e}", scenario.name);
@@ -3073,6 +3167,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == TYPES {
         compare_saved(folder, TYPES, "tipos.exe all", TYPES_OUTPUT)?;
     }
+    if scenario.name == CPP_LIBRARY {
+        compare_saved(folder, CPP_LIBRARY, "msvcp.exe", CPP_LIBRARY_OUTPUT)?;
+    }
     if scenario.name == JOBS {
         compare_saved(folder, JOBS, "trabajos.exe", JOBS_OUTPUT)?;
     }
@@ -3129,6 +3226,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             GDIPLUS_MORE,
             GDIPLUS_EDGES,
         )?;
+    }
+    if scenario.name == SOUND {
+        sound::check(&folder.join(SOUND_FOLDER))?;
     }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
@@ -3230,10 +3330,18 @@ fn run_temporary(
                 _ if kept_disk.is_some() => DISK_MEGABYTES,
                 _ => TEST_DISK_MEGABYTES,
             };
-            vbox::create_disk(disk, megabytes)?;
+            match kept_disk {
+                Some(_) => vbox::create_disk(disk, megabytes)?,
+                None => vbox::create_test_disk(disk, megabytes)?,
+            }
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
+        if scenario.name == SOUND {
+            let sounds = folder.join(SOUND_FOLDER);
+            sound::prepare(&sounds)?;
+            vm.plug_sound(Some(&sounds))?;
+        }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
         if asks_here.contains(&scenario.name) {
             vm.reach_localhost()?;
@@ -3454,11 +3562,17 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     let mut keys = scenario.keys.iter().peekable();
     let start = Instant::now();
     let mut failed_at = None;
+    // With other machines on it can be slow. While it keeps writing, it has not hung.
+    let (mut written, mut last_change) = (0, Instant::now());
     loop {
         // Before reading: if it just shut down, everything is already written. While it closes,
         // VirtualBox may reject the query.
         let crashed = vm.crash().unwrap_or(None);
         let bytes = fs::read(vm.serial_log).unwrap_or_default();
+        if bytes.len() != written {
+            (written, last_change) = (bytes.len(), Instant::now());
+        }
+        let is_late = start.elapsed() > timeout && last_change.elapsed() > BOOT_TIMEOUT / 2;
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
             vm.type_keys(typed)?;
@@ -3474,7 +3588,8 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
         }
         if crashed.is_some()
             || failed_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1))
-            || start.elapsed() > timeout
+            || is_late
+            || start.elapsed() > 4 * timeout
         {
             let cause = crashed.map_or(String::new(), |state| {
                 format!("the virtual machine has stopped («{state}»); ")

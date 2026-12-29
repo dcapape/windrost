@@ -19,6 +19,9 @@ rustshell | 6c40464adec4 | https://github.com/dcapape/RustShell | MIT | the desk
 windrost-settings | b8a25205f61f | https://github.com/dcapape/windrost-settings | GPL-3.0-or-later | the settings window shipped with mi-os, opened with `configuracion`; it is ours, and has its own repository because it is also for Windows 10 and 11
 rustyard | 0.55.0-mios.1 | https://github.com/dcapape/rustyard | MIT | store for programs written in Rust, with a window and with commands; shipped with mi-os, a separate program; it is Rustyard (rustyardorg/rustyard) with the changes on branch `mi-os` of that copy, which builds it
 brotli | RFC 7932 | https://github.com/google/brotli | MIT | only its word dictionary (`usuario/dwrite/brotli/diccionario.bin`), with which `dwrite.dll` opens WOFF2 fonts; the code that uses it is our own
+microsoft-stl | f023531d8fd0 | https://github.com/microsoft/STL | Apache-2.0 WITH LLVM-exception | parts of `msvcp140.dll` are adapted from it to Rust, and each file says which; nothing of it is shipped as is
+wie | c5c95fde9d35 | https://github.com/dcapape/wie | LGPL-3.0-or-later | the shader compiler that `d3dcompiler_47.dll` starts from, changed; only its folder `crates/wie-winapi/src/d3dcompiler`, in a DLL of its own (`usuario/d3dcompiler`) that keeps this license; it is a copy of https://github.com/wie-project/wie
+redox-base | 9397a4ee3621 | https://github.com/dcapape/redox-base | MIT | the Intel HD Audio driver of Redox OS (`drivers/audio/ihdad`), from which the kernel's sound driver starts (`kernel/src/sound/hda.rs`), changed; it is a copy of https://gitlab.redox-os.org/redox-os/base
 
 [Fonts]
 # name | version | origin | license | purpose
@@ -39,7 +42,7 @@ getrandom | entry point for random numbers, provided by the CPU
 ghash | check in AES-GCM that the data has not changed, in `crypt32.dll`
 harfrust | choose and join the glyphs of each run in `dwrite.dll`
 hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll`
-libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`
+libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`, and mathematics of `msvcrt.dll` and `msvcp140.dll`
 lzxd | decompress the files of `.msi` packages in `msiexec.exe`
 md-5 | MD5 digests of `CryptCreateHash`, in `kernel32.dll`
 miniz_oxide | decompress ZIPs, the PNG icons of `user32.dll`, the WOFF fonts of `dwrite.dll` and the images of `gdiplus.dll`

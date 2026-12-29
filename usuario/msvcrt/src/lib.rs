@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod compact;
 mod conio;
 mod convert;
 mod ctype;

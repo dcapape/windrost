@@ -16,7 +16,8 @@ your computer, see [Getting started](../README.md#getting-started).
   host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
-- Identifiers are in English. Comments, messages and commits are in Spanish.
+- Identifiers are in English. Comments, messages and commits are in Spanish, except the comments of
+  `usuario/msvcp140`, which are in English.
 
 ## Source code
 
@@ -76,10 +77,15 @@ Other folders:
 ```powershell
 cargo xtask test bios-disk windows        # specific scenarios
 cargo xtask test --cpu 2 bios-stress      # with a given number of processors
+cargo xtask test --final bios-disk        # with the same build as the ISO
 ```
 
 Scenarios run in temporary virtual machines that are deleted afterwards. Logs and screenshots are kept
 in `target/test-vm`. The scenarios are defined in `xtask/src/main.rs`, and several run at once.
+
+With names, the tests use the `quick` build: a change in a DLL is compiled in seconds instead of half a
+minute. `--final` uses the optimised one of the ISO, which is worth running before publishing. Without
+names it is always the optimised one.
 
 UEFI machines use a single processor and BIOS ones up to four, so that both cases are always tested.
 
@@ -94,6 +100,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |
+| `cpp-library` | The C++ library, `MSVCP140.dll`, and its exceptions |
 | `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
@@ -117,8 +124,8 @@ on Windows.
 > [!WARNING]
 > `cargo xtask test` with no names includes `compare`. Programs that use the registry must never be
 > added to the `COMPARED` list. The `registry` scenario compares with the answers saved in
-> `xtask/src/registro.txt` instead. `types`, `model`, `jobs`, `directwrite`, `typography` and
-> `direct2d` also compare with saved answers from Windows.
+> `xtask/src/registro.txt` instead. `types`, `model`, `jobs`, `directwrite`, `typography`,
+> `direct2d` and `cpp-library` also compare with saved answers from Windows.
 
 ### Trying a program
 
@@ -174,9 +181,9 @@ the window, push the change there, update its commit in `components.txt` and run
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).
 
-These other forks are unmodified copies, kept to take useful parts from later. None of their code is in
-mi-os yet, so they are not in `components.txt`. When a part comes in, note its origin, commit and
-license there.
+These other forks are unmodified copies, kept to take useful parts from. So far mi-os has wie's shader
+compiler, in `usuario/d3dcompiler`, and Redox's Intel HD Audio driver, in `kernel/src/sound`. When a part comes in, note its origin, commit and license in
+`components.txt`.
 
 | Fork | Original and commit | License | What for |
 |---|---|---|---|
@@ -186,10 +193,13 @@ license there.
 | [redox-drivers](https://github.com/dcapape/redox-drivers) | [redox-os/drivers](https://github.com/redox-os/drivers), `20ffe4d7` | MIT | Older sound drivers, for reference |
 | [redox-base](https://github.com/dcapape/redox-base) | [redox-os/base](https://gitlab.redox-os.org/redox-os/base) on GitLab, `9397a4ee` | MIT | Sound: `ihdad` (Intel HD Audio) and `ac97d` |
 
-- wie is LGPL, so what comes from it goes in a DLL of its own. Leave out `d3dcompiler/native.rs`, which
+- wie is LGPL, so what comes from it goes in a DLL of its own, as `usuario/d3dcompiler` does, with its
+  `LICENSE` and its `NOTICE`. Leave out `d3dcompiler/native.rs`, which
   calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
 - `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
   redox-drivers does not have, so take them from redox-base.
+- `kernel/src/sound/hda.rs` comes from `ihdad`, with its license in `LICENSE-redox`. `ac97d` is not in
+  mi-os.
 - redox-base is a plain copy, because the original is not on GitHub, and it does not update itself. To
   bring it up to date, run this in a clone of it:
   `git pull --ff-only https://gitlab.redox-os.org/redox-os/base.git main`, and then `git push`.

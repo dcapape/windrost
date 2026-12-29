@@ -10,6 +10,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 use programas::{GetLastError, say, show, show_valid, w};
 
+programas::comun::crt!();
+
 const INFINITE: u32 = u32::MAX;
 const SUSPENDED: u32 = 4;
 

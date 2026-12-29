@@ -16,13 +16,13 @@ that feature would return, so that programs can continue without it.
 | Area | Libraries |
 |---|---|
 | System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
-| C runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140` |
-| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
+| C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
+| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
-| Multimedia | `winmm`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
+| Multimedia | `winmm`, `mmdevapi`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
 
 Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
 `ole32` is part of `combase`.
@@ -83,6 +83,14 @@ behind them, and say so with the error that Windows gives in that case:
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
   (`RpcStringBindingCompose`).
 - There are no calls between programs or computers: they raise "the server is unavailable".
+
+### C and C++ runtime
+
+- `MSVCP140.dll` has the 1515 functions and objects of the one for Visual Studio 2015 to 2026: streams,
+  locales, threads, clocks, files and exceptions. It is compared with the Windows one.
+- The only locale is "C", with its texts in UTF-8 if the program asks for `.utf8`. `std::locale("es-ES")`
+  throws an exception, as with a locale that Windows does not have.
+- `<chrono>` has no time zones, because there is no `icu.dll`. The functions return an error.
 
 ### Windows and drawing
 
@@ -271,7 +279,17 @@ behind them, and say so with the error that Windows gives in that case:
 
 ### Multimedia and printing
 
-- `winmm` provides timers, with a resolution of 10 milliseconds. There is no sound or video.
+- Sound comes out through Intel HD Audio cards, tested only with the one VirtualBox emulates. All
+  the programs are mixed at 48 kHz, with 16 bits and two channels, and are heard about 40 ms later.
+- `winmm` plays sound with `waveOut` and `PlaySound`, in any PCM or floating-point format of up to
+  eight channels. There are no system sounds, `mciSendString` or MIDI. Its timers have a resolution of
+  10 milliseconds.
+- `mmdevapi` is WASAPI in shared mode: `IAudioClient` up to version 3, its clock, and the volume of
+  each program and of everything. There is no exclusive mode, and recording what is being played
+  (loopback) gives an error. A program is not notified of the volume changes that another one makes.
+- The volume goes back to the maximum when mi-os restarts.
+- `dsound` still answers that there is no sound card, and there is no XAudio2.
+- Nothing can be recorded, and there is no video.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.
@@ -295,9 +313,13 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
 
-- `d3d10.dll` and `d3dcompiler_47.dll` are missing. `d3d12.dll` only says that no graphics card
-  supports Direct3D 12. A program that compiles its shaders at startup must include the compiler.
-  Direct3D 8 and 10 have not been tested.
+- `d3dcompiler_47.dll` compiles vertex, pixel, geometry and compute shaders, from model 2.0 to 5.0, and
+  answers `D3DReflect` and `D3DDisassemble`. Programs that import `d3dcompiler_43.dll` or
+  `d3dcompiler_46.dll` get the same one. It cannot do hull and domain shaders, `double`, effects
+  (`fx_*`), shader libraries (`lib_*`), or loops of unknown length in `vs_2_0`. The `*_level_9_*`
+  targets only include the Direct3D 10 version of the shader.
+- `d3d10.dll` is missing. `d3d12.dll` only says that no graphics card supports Direct3D 12. Direct3D 8
+  and 10 have not been tested.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
 - mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
@@ -321,6 +343,8 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 
 The [README](../README.md#application-compatibility) has the summary of results.
 
+- **miro:** starts, but closes when it prepares its drawing. `wgpu` needs the F16C instructions to draw with
+  lavapipe, and those need the AVX registers, which the kernel neither turns on nor saves.
 - **arke:** creates, copies, renames, deletes and opens files, and lets you choose the program to open
   them with. It uses about 110 MB of memory.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. Printing from it is untested. Other
