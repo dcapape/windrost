@@ -109,6 +109,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
+| `settings-tree` | Tree of the settings window: each row opens its page, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |
