@@ -28,7 +28,7 @@ it, update the pin and run `cargo xtask components prepare`.
   texts there are in Turkish, with their English.
 - Say in each pull request what has not been tested on a real Windows.
 
-Pull requests opened on 28-12-2026 in `Alttrest/RustShell`:
+Pull requests opened on 28-12-2026, and #12 on 29-12-2026, in `Alttrest/RustShell`:
 
 | PR | Branch of the fork | What |
 | --- | --- | --- |
@@ -43,6 +43,8 @@ Pull requests opened on 28-12-2026 in `Alttrest/RustShell`:
 | [#9](https://github.com/Alttrest/RustShell/pull/9) | `pr/desktop-refresh` | Follow the changes other programs make to the desktop |
 | [#10](https://github.com/Alttrest/RustShell/pull/10) | `pr/recycle-bin` | The Recycle Bin on the desktop, on top of #9 |
 | [#11](https://github.com/Alttrest/RustShell/pull/11) | `pr/notification-area` | Notification area without Explorer, on top of #8 |
+| [#12](https://github.com/Alttrest/RustShell/pull/12) | `pr/clock-settings` | Regional formats, seconds and hiding the clock |
 
-#3 and #4 conflict a little: whichever is merged second needs a rebase. If both #7 and #10 are
-merged, the file actions of #7 have to leave the Recycle Bin out, as in our branch.
+#3 and #4 conflict a little: whichever is merged second needs a rebase. So does #12 with #3, #6, #8 and
+#11. If both #7 and #10 are merged, the file actions of #7 have to leave the Recycle Bin
+out, as in our branch.
