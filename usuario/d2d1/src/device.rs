@@ -6,21 +6,24 @@ use crate::object::{Object, Table, method, query};
 use crate::owned::{Owned, ask, id_bytes};
 use crate::surface::{DXGI_DEVICE, SURFACE};
 use crate::target::{self, State, state};
-use crate::types::{COLOR_CONTEXT, DEVICE, FACTORY, RESOURCE};
+use crate::types::{COLOR_CONTEXT, COLOR_CONTEXT_1, DEVICE, FACTORY, NEWER_DEVICES, RESOURCE};
 use crate::{E_INVALIDARG, E_NOTIMPL, S_OK, bitmap, give};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 pub struct Data {
     factory: Owned,
     /// The `IDXGIDevice` it came from, if it came from one.
-    _source: Owned,
+    source: Owned,
     memory: AtomicU64,
+    glyph_memory: AtomicU64,
+    /// `D2D1_RENDERING_PRIORITY`, which makes no difference.
+    priority: AtomicU32,
 }
 
 type Device = Object<Data>;
 
-static TABLE: Table<9> = Table([
+static TABLE: Table<20> = Table([
     query_device as *const (),
     Device::add_reference as *const (),
     Device::release as *const (),
@@ -30,14 +33,32 @@ static TABLE: Table<9> = Table([
     set_memory as *const (),
     memory as *const (),
     clear as *const (),
+    // ID2D1Device1
+    priority as *const (),
+    set_priority as *const (),
+    create as *const (),
+    // ID2D1Device2
+    create as *const (),
+    flush as *const (),
+    dxgi_device as *const (),
+    // ID2D1Device3
+    create as *const (),
+    // ID2D1Device4
+    create as *const (),
+    set_glyph_memory as *const (),
+    glyph_memory as *const (),
+    // ID2D1Device5
+    create as *const (),
 ]);
 
 pub fn new(factory: &Owned, source: Owned) -> u64 {
     const USUAL: u64 = 256 << 20;
     let data = Data {
         factory: factory.clone(),
-        _source: source,
+        source,
         memory: AtomicU64::new(USUAL),
+        glyph_memory: AtomicU64::new(USUAL),
+        priority: AtomicU32::new(0),
     };
     Device::create(&TABLE, data)
 }
@@ -115,7 +136,8 @@ pub unsafe extern "system" fn create_context(surface: u64, options: u64, target:
 }
 
 unsafe extern "system" fn query_device(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[RESOURCE, DEVICE]) }
+    let [a, b, c, d, e] = NEWER_DEVICES;
+    unsafe { query(this, id, target, &[RESOURCE, DEVICE, a, b, c, d, e]) }
 }
 
 unsafe extern "system" fn factory(this: u64, target: *mut u64) {
@@ -153,13 +175,62 @@ unsafe extern "system" fn memory(this: u64) -> u64 {
 /// Nothing is kept here between one drawing and the next.
 extern "system" fn clear(_: u64, _milliseconds: u32) {}
 
+unsafe extern "system" fn priority(this: u64) -> u32 {
+    unsafe { Device::at(this) }.data.priority.load(Relaxed)
+}
+
+unsafe extern "system" fn set_priority(this: u64, priority: u32) {
+    let own = unsafe { Device::at(this) };
+    own.data.priority.store(priority, Relaxed);
+}
+
+/// Nothing is left half done.
+extern "system" fn flush(_: u64, _bitmap: u64) {}
+
+unsafe extern "system" fn dxgi_device(this: u64, target: *mut u64) -> i32 {
+    unsafe {
+        *target = 0;
+        let source = &Device::at(this).data.source;
+        if source.0 == 0 {
+            return E_INVALIDARG;
+        }
+        give(source, target);
+    }
+    S_OK
+}
+
+unsafe extern "system" fn set_glyph_memory(this: u64, most: u64) {
+    let own = unsafe { Device::at(this) };
+    own.data.glyph_memory.store(most, Relaxed);
+}
+
+unsafe extern "system" fn glyph_memory(this: u64) -> u64 {
+    unsafe { Device::at(this) }.data.glyph_memory.load(Relaxed)
+}
+
 // --- Colors ---
 
-/// Which colors they are (`D2D1_COLOR_SPACE`: 0 those of the profile, 1 sRGB, 2 scRGB) and their
-/// profile.
-type Colors = Object<(Owned, u32, Vec<u8>)>;
+/// `D2D1_SIMPLE_COLOR_PROFILE`: where red, green, blue and white are, and the curve.
+pub type Simple = [f32; 9];
 
-static COLORS_TABLE: Table<7> = Table([
+/// Where some colors come from.
+enum Origin {
+    Profile(Vec<u8>),
+    Simple(Simple),
+    /// One of the DXGI ones.
+    Space(u32),
+}
+
+struct ColorData {
+    factory: Owned,
+    /// `D2D1_COLOR_SPACE`: 0 those of the profile, 1 sRGB, 2 scRGB.
+    space: u32,
+    origin: Origin,
+}
+
+type Colors = Object<ColorData>;
+
+static COLORS_TABLE: Table<10> = Table([
     query_colors as *const (),
     Colors::add_reference as *const (),
     Colors::release as *const (),
@@ -167,41 +238,118 @@ static COLORS_TABLE: Table<7> = Table([
     space as *const (),
     profile_size as *const (),
     profile as *const (),
+    // ID2D1ColorContext1
+    origin as *const (),
+    dxgi_space as *const (),
+    simple as *const (),
 ]);
 
+/// `DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709` and `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709`.
+const DXGI_SRGB: u32 = 0;
+const DXGI_SCRGB: u32 = 1;
+const DXGI_CUSTOM: u32 = u32::MAX;
+
+fn made_colors(factory: &Owned, space: u32, origin: Origin) -> u64 {
+    let data = ColorData {
+        factory: factory.clone(),
+        space,
+        origin,
+    };
+    Colors::create(&COLORS_TABLE, data)
+}
+
 pub fn new_colors(factory: &Owned, space: u32, profile: Vec<u8>) -> u64 {
-    Colors::create(&COLORS_TABLE, (factory.clone(), space, profile))
+    made_colors(factory, space, Origin::Profile(profile))
+}
+
+pub fn colors_from_space(factory: &Owned, space: u32) -> u64 {
+    let known = match space {
+        DXGI_SRGB => 1,
+        DXGI_SCRGB => 2,
+        _ => 0,
+    };
+    made_colors(factory, known, Origin::Space(space))
+}
+
+pub fn simple_colors(factory: &Owned, given: Simple) -> u64 {
+    made_colors(factory, 0, Origin::Simple(given))
 }
 
 /// Which colors an object states, if it is one of these.
 pub unsafe fn space_of(colors: u64) -> Option<u32> {
     // SAFETY: the caller guarantees it.
-    unsafe { Colors::is(colors, &COLORS_TABLE).then(|| Colors::at(colors).data.1) }
+    unsafe { Colors::is(colors, &COLORS_TABLE).then(|| Colors::at(colors).data.space) }
 }
 
 unsafe extern "system" fn query_colors(this: u64, id: *const u8, target: *mut u64) -> i32 {
-    unsafe { query(this, id, target, &[RESOURCE, COLOR_CONTEXT]) }
+    unsafe {
+        query(
+            this,
+            id,
+            target,
+            &[RESOURCE, COLOR_CONTEXT, COLOR_CONTEXT_1],
+        )
+    }
 }
 
 unsafe extern "system" fn colors_factory(this: u64, target: *mut u64) {
-    unsafe { give(&Colors::at(this).data.0, target) }
+    unsafe { give(&Colors::at(this).data.factory, target) }
 }
 
 unsafe extern "system" fn space(this: u64) -> u32 {
-    unsafe { Colors::at(this) }.data.1
+    unsafe { Colors::at(this) }.data.space
+}
+
+/// The bytes of its profile, if it came from one.
+unsafe fn profile_of<'a>(this: u64) -> &'a [u8] {
+    // SAFETY: the caller guarantees it.
+    match &unsafe { Colors::at(this) }.data.origin {
+        Origin::Profile(profile) => profile,
+        _ => &[],
+    }
 }
 
 unsafe extern "system" fn profile_size(this: u64) -> u32 {
-    unsafe { Colors::at(this) }.data.2.len() as u32
+    unsafe { profile_of(this) }.len() as u32
 }
 
 unsafe extern "system" fn profile(this: u64, target: *mut u8, size: u32) -> i32 {
     unsafe {
-        let own = &Colors::at(this).data.2;
+        let own = profile_of(this);
         if (size as usize) < own.len() {
             return E_INVALIDARG;
         }
         core::ptr::copy_nonoverlapping(own.as_ptr(), target, own.len());
+    }
+    S_OK
+}
+
+/// `D2D1_COLOR_CONTEXT_TYPE`.
+unsafe extern "system" fn origin(this: u64) -> u32 {
+    match unsafe { Colors::at(this) }.data.origin {
+        Origin::Profile(_) => 0,
+        Origin::Simple(_) => 1,
+        Origin::Space(_) => 2,
+    }
+}
+
+unsafe extern "system" fn dxgi_space(this: u64) -> u32 {
+    match unsafe { Colors::at(this) }.data.origin {
+        Origin::Space(space) => space,
+        _ => match unsafe { Colors::at(this) }.data.space {
+            1 => DXGI_SRGB,
+            2 => DXGI_SCRGB,
+            _ => DXGI_CUSTOM,
+        },
+    }
+}
+
+unsafe extern "system" fn simple(this: u64, target: *mut Simple) -> i32 {
+    unsafe {
+        match Colors::at(this).data.origin {
+            Origin::Simple(own) => *target = own,
+            _ => return E_INVALIDARG,
+        }
     }
     S_OK
 }

@@ -3,53 +3,17 @@
 //! The quality modes average, when shrinking, all the points that fall in each pixel. The others
 //! only look at those around it, as in Windows.
 
+use crate::attributes::{Attributes, BITMAP};
 use crate::bitmap::Image;
-use crate::graphics::Graphics;
+use crate::graphics::{Graphics, pixels};
 use crate::matrix::Matrix;
-use crate::raster::{Area, cover};
+use crate::metafile::moved;
+use crate::player;
+use crate::raster::{Area, Edges, cover};
 use crate::surface::{divide, multiply};
-use crate::{Failure, Point, Rect, Result, WholePoint, WholeRect, api, at, discard, give, list};
+use crate::{Failure, Point, Rect, Result, WholePoint, WholeRect, api, at, list};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-
-/// `ImageAttributes`: here, only what is beyond the edge.
-#[derive(Clone)]
-pub struct Attributes {
-    wrap: i32,
-    color: u32,
-}
-
-const CLAMP: i32 = 4;
-
-impl Attributes {
-    const NONE: Self = Self {
-        wrap: CLAMP,
-        color: 0,
-    };
-
-    /// The point of the image that stands in for another one outside it.
-    fn place(&self, at: i32, size: i32, is_flipped: bool) -> Option<i32> {
-        if (0..size).contains(&at) {
-            return Some(at);
-        }
-        if self.wrap == CLAMP {
-            return None;
-        }
-        let (turn, rest) = (at.div_euclid(size), at.rem_euclid(size));
-        Some(match is_flipped && turn & 1 != 0 {
-            true => size - 1 - rest,
-            false => rest,
-        })
-    }
-
-    fn across(&self, x: i32, width: i32) -> Option<i32> {
-        self.place(x, width, matches!(self.wrap, 1 | 3))
-    }
-
-    fn down(&self, y: i32, height: i32) -> Option<i32> {
-        self.place(y, height, matches!(self.wrap, 2 | 3))
-    }
-}
 
 /// `InterpolationMode`.
 const BICUBIC: i32 = 4;
@@ -73,6 +37,25 @@ fn cubic(away: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// The area below `triangle` from the center to a point.
+fn triangle_area(end: f32) -> f32 {
+    let x = f32::abs(end).min(1.0);
+    libm::copysignf(x - x * x / 2.0, end)
+}
+
+/// The same with `cubic`, but sharper: it is what Windows does when quality matters.
+fn cubic_area(end: f32) -> f32 {
+    /// What there is up to 1.
+    const FIRST: f32 = 7.0 / 12.0;
+    let x = f32::abs(end).min(2.0);
+    let area = if x < 1.0 {
+        ((x / 4.0 - 2.0 / 3.0) * x * x + 1.0) * x
+    } else {
+        FIRST - (((x / 4.0 - 5.0 / 3.0) * x + 4.0) * x - 4.0) * x - 17.0 / 12.0
+    };
+    libm::copysignf(area, end)
 }
 
 /// A color multiplied by its opacity, with decimals.
@@ -128,20 +111,59 @@ fn mixtures(
     mode: i32,
     place: impl Fn(i32) -> Option<i32>,
 ) -> Vec<Mixture> {
-    let (kernel, reach): (fn(f32) -> f32, f32) = match mode {
-        FINE_BICUBIC => (cubic, 2.0),
-        _ => (triangle, 1.0),
+    let (area, reach): (fn(f32) -> f32, f32) = match mode {
+        FINE_BICUBIC => (cubic_area, 2.0),
+        _ => (triangle_area, 1.0),
     };
     let wide = f32::abs(step).max(1.0);
     let mix = |center: f32| {
-        let first = libm::ceilf(center - reach * wide) as i32;
-        let last = libm::floorf(center + reach * wide) as i32;
-        let weight = |at: i32| kernel((at as f32 - center) / wide);
+        let first = libm::ceilf(center - reach * wide - 0.5) as i32;
+        let last = libm::floorf(center + reach * wide + 0.5) as i32;
+        // Points are not only their center: they are as wide as they are.
+        let weight = |at: i32| {
+            let away = at as f32 - center;
+            area((away + 0.5) / wide) - area((away - 0.5) / wide)
+        };
         let total: f32 = (first..=last).map(weight).sum();
         let points = (first..=last).filter_map(|at| Some((place(at)?, weight(at) / total)));
         Mixture(points.filter(|&(_, weight)| weight != 0.0).collect())
     };
     centers.map(mix).collect()
+}
+
+/// The color of a point of an image of that size, looking at those around it. `get` gives them
+/// multiplied by their opacity.
+pub fn near(
+    point: Point,
+    (width, height): (i32, i32),
+    attributes: &Attributes,
+    mode: i32,
+    mut get: impl FnMut(i32, i32) -> u32,
+) -> u32 {
+    let mut color = |x: i32, y: i32| {
+        let place = attributes.across(x, width);
+        let place = place.zip(attributes.down(y, height));
+        place.map_or(multiply(attributes.color), |(x, y)| get(x, y))
+    };
+    if mode == NEAREST {
+        let near = |value: f32| libm::floorf(value + 0.5) as i32;
+        return divide(color(near(point.x), near(point.y)));
+    }
+    let (kernel, around): (fn(f32) -> f32, i32) = match mode {
+        BICUBIC | FINE_BICUBIC => (cubic, 2),
+        _ => (triangle, 1),
+    };
+    let (left, top) = (libm::floorf(point.x) as i32, libm::floorf(point.y) as i32);
+    let mut sum = [0.0; 4];
+    for y in top + 1 - around..=top + around {
+        for x in left + 1 - around..=left + around {
+            let weight = kernel(x as f32 - point.x) * kernel(y as f32 - point.y);
+            if weight != 0.0 {
+                add(&mut sum, color(x, y), weight);
+            }
+        }
+    }
+    finish(sum)
 }
 
 /// What is needed to draw an image.
@@ -155,10 +177,22 @@ struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
+    /// How far from its place Windows leaves an image with these modes when it does not start at
+    /// a whole pixel: what is missing for the next one counts the other way around. Only sideways.
+    fn slip(start: f32) -> f32 {
+        const PARTS: f32 = 16.0;
+        let near = libm::floorf(start * PARTS + 0.5) / PARTS;
+        let middle = libm::ceilf(near - 0.5) + libm::floorf(near + 0.5);
+        middle - 2.0 * start
+    }
+
     /// With straight edges, the rows are blended first and then the columns: that way, the more it
     /// is shrunk, the less it costs per point.
     fn fine(&self, area: Area, mode: i32, mut done: impl FnMut(i32, i32, u32)) {
-        let [a, b, c, d, dx, dy] = self.back.0;
+        let [a, b, c, d, mut dx, dy] = self.back.0;
+        if a > 0.0 && d > 0.0 {
+            dx -= a * Self::slip(self.figure[0][0].x);
+        }
         // When rotated a quarter turn, the rows of the image are columns of the drawing.
         let is_turned = a == 0.0;
         let (columns, rows) = (area.left..area.right, area.top..area.bottom);
@@ -223,33 +257,10 @@ impl Drawing<'_> {
 
     /// The color of a point of the image, looking at those around it.
     fn point(&self, rows: &mut Rows, point: Point, mode: i32) -> u32 {
-        let (width, height) = (self.image.width, self.image.height);
-        let mut color = |x: i32, y: i32| {
-            let place = self.attributes.across(x, width);
-            let place = place.zip(self.attributes.down(y, height));
-            place.map_or(multiply(self.attributes.color), |(x, y)| {
-                rows.get(y)[x as usize]
-            })
-        };
-        if mode == NEAREST {
-            let near = |value: f32| libm::floorf(value + 0.5) as i32;
-            return divide(color(near(point.x), near(point.y)));
-        }
-        let (kernel, around): (fn(f32) -> f32, i32) = match mode {
-            BICUBIC | FINE_BICUBIC => (cubic, 2),
-            _ => (triangle, 1),
-        };
-        let (left, top) = (libm::floorf(point.x) as i32, libm::floorf(point.y) as i32);
-        let mut sum = [0.0; 4];
-        for y in top + 1 - around..=top + around {
-            for x in left + 1 - around..=left + around {
-                let weight = kernel(x as f32 - point.x) * kernel(y as f32 - point.y);
-                if weight != 0.0 {
-                    add(&mut sum, color(x, y), weight);
-                }
-            }
-        }
-        finish(sum)
+        let size = (self.image.width, self.image.height);
+        near(point, size, self.attributes, mode, |x, y| {
+            rows.get(y)[x as usize]
+        })
     }
 
     fn draw(&self, graphics: &mut Graphics) -> Result {
@@ -278,7 +289,7 @@ impl Drawing<'_> {
                 ready: VecDeque::new(),
             };
             let mut line = alloc::vec![0; width];
-            cover(&self.figure, true, false, &area, |y, mask| {
+            cover(&self.figure, true, Edges::Sharp, &area, |y, mask| {
                 state.clip.clip(y, area.left, mask);
                 if is_fine {
                     let start = (y - area.top) as usize * width;
@@ -301,7 +312,7 @@ impl Drawing<'_> {
 
 /// Draws a piece of the image in the parallelogram that starts at `corner` and has the other two
 /// corners at `right` and `below`.
-fn draw(
+pub fn draw(
     graphics: &mut Graphics,
     image: &Image,
     [corner, right, below]: [Point; 3],
@@ -310,6 +321,35 @@ fn draw(
 ) -> Result {
     if source.width == 0.0 || source.height == 0.0 {
         return Ok(());
+    }
+    let corners = [corner, right, below];
+    let usual = Attributes::new();
+    let attributes = attributes.unwrap_or(&usual);
+    let drawn;
+    let (mut image, mut source) = (image, source);
+    if let Some(metafile) = &image.metafile {
+        metafile.check()?;
+        // To change its colors it has to be drawn first.
+        if !attributes.has_changes(BITMAP) {
+            if graphics.is_recording() {
+                return graphics.record(
+                    |recorder| recorder.image(image, corners, source, attributes),
+                    |shadow| player::draw(shadow, metafile, corners, source),
+                );
+            }
+            return player::draw(graphics, metafile, corners, source);
+        }
+        source = moved(image, source);
+        drawn = image.drawn()?;
+        image = &drawn;
+    }
+    if graphics.is_recording() {
+        let changed = attributes.changed(image, BITMAP)?;
+        let (image, attributes) = (changed.as_ref().unwrap_or(image), attributes.only_wrap());
+        return graphics.record(
+            |recorder| recorder.image(image, corners, source, &attributes),
+            |shadow| draw(shadow, image, corners, source, Some(&attributes)),
+        );
     }
     let to_program = Matrix([
         (right.x - corner.x) / source.width,
@@ -338,16 +378,17 @@ fn draw(
         Point::new(source.x, source.bottom()),
     ];
     let placed = to_pixels.then(&Matrix::moving(half, half));
+    let changed = attributes.changed(image, BITMAP)?;
     let drawing = Drawing {
-        image,
-        attributes: attributes.unwrap_or(&Attributes::NONE),
+        image: changed.as_ref().unwrap_or(image),
+        attributes,
         back,
         figure: [corners.map(|corner| placed.apply(corner)).to_vec()],
     };
     drawing.draw(graphics)
 }
 
-fn in_rect(rect: Rect) -> [Point; 3] {
+pub fn in_rect(rect: Rect) -> [Point; 3] {
     [
         Point::new(rect.x, rect.y),
         Point::new(rect.right(), rect.y),
@@ -355,8 +396,25 @@ fn in_rect(rect: Rect) -> [Point; 3] {
     ]
 }
 
-/// `UnitPixel`, the only one the piece of the image can be measured in.
+/// `UnitPixel`.
 const PIXEL: i32 = 2;
+
+/// A piece of the image that was measured in another unit, in its points.
+pub fn in_points(image: &Image, source: Rect, unit: i32) -> Result<Rect> {
+    /// `UnitMillimeter`.
+    const LAST: i32 = 6;
+    if !(PIXEL..=LAST).contains(&unit) {
+        return Err(Failure::InvalidParameter);
+    }
+    let across = pixels(unit, image.density.0);
+    let down = pixels(unit, image.density.1);
+    Ok(Rect::new(
+        source.x * across,
+        source.y * down,
+        source.width * across,
+        source.height * down,
+    ))
+}
 
 unsafe fn part(
     graphics: *mut Graphics,
@@ -366,12 +424,10 @@ unsafe fn part(
     unit: i32,
     attributes: *const Attributes,
 ) -> Result {
-    if unit != PIXEL {
-        return Err(Failure::NotImplemented);
-    }
     unsafe {
-        let attributes = attributes.as_ref();
-        draw(at(graphics)?, at(image)?, target, source, attributes)
+        let (image, attributes) = (at(image)?, attributes.as_ref());
+        let source = in_points(image, source, unit)?;
+        draw(at(graphics)?, image, target, source, attributes)
     }
 }
 
@@ -390,25 +446,57 @@ unsafe fn whole(graphics: *mut Graphics, image: *mut Image, target: Rect) -> Res
     }
 }
 
-/// What an image measures in the units of the drawing, according to its dots per inch.
-unsafe fn natural(graphics: *mut Graphics, image: *mut Image) -> Result<(f32, f32)> {
-    let (graphics, image) = unsafe { (at(graphics)?, at(image)?) };
+/// What a piece of the image measures in the units of the drawing, according to its dots per inch.
+pub fn natural(graphics: &Graphics, image: &Image, source: Rect) -> (f32, f32) {
     let (across, down) = image.density;
-    Ok((
-        image.width as f32 * graphics.density / across,
-        image.height as f32 * graphics.density / down,
-    ))
+    let density = graphics.density / graphics.state.page(graphics.density);
+    (
+        source.width * density / across,
+        source.height * density / down,
+    )
+}
+
+/// Whole, with its own size.
+unsafe fn in_place(graphics: *mut Graphics, image: *mut Image, x: f32, y: f32) -> Result {
+    unsafe {
+        let (width, height) = natural(at(graphics)?, at(image)?, at(image)?.bounds());
+        whole(graphics, image, Rect::new(x, y, width, height))
+    }
+}
+
+/// A piece, with its own size.
+unsafe fn part_in_place(
+    graphics: *mut Graphics,
+    image: *mut Image,
+    place: Point,
+    source: Rect,
+    unit: i32,
+) -> Result {
+    unsafe {
+        let source = in_points(at(image)?, source, unit)?;
+        let (width, height) = natural(at(graphics)?, at(image)?, source);
+        let target = in_rect(Rect::new(place.x, place.y, width, height));
+        part(graphics, image, target, source, PIXEL, core::ptr::null())
+    }
+}
+
+/// The three corners there have to be: with four it would be in perspective, and Windows does not
+/// do it either.
+pub fn corners(points: &[Point]) -> Result<[Point; 3]> {
+    match points {
+        &[corner, right, below] => Ok([corner, right, below]),
+        [_, _, _, _] => Err(Failure::NotImplemented),
+        _ => Err(Failure::InvalidParameter),
+    }
 }
 
 api! {
     fn GdipDrawImage(graphics: *mut Graphics, image: *mut Image, x: f32, y: f32) {
-        let (width, height) = natural(graphics, image)?;
-        whole(graphics, image, Rect::new(x, y, width, height))?;
+        in_place(graphics, image, x, y)?;
     }
 
     fn GdipDrawImageI(graphics: *mut Graphics, image: *mut Image, x: i32, y: i32) {
-        let (width, height) = natural(graphics, image)?;
-        whole(graphics, image, Rect::new(x as f32, y as f32, width, height))?;
+        in_place(graphics, image, x as f32, y as f32)?;
     }
 
     fn GdipDrawImageRect(
@@ -426,19 +514,58 @@ api! {
     fn GdipDrawImagePoints(
         graphics: *mut Graphics, image: *mut Image, points: *const Point, count: i32,
     ) {
-        let points = list(points, count)?.first_chunk().ok_or(Failure::InvalidParameter)?;
+        let points = corners(list(points, count)?)?;
         let source = at(image)?.bounds();
-        part(graphics, image, *points, source, PIXEL, core::ptr::null())?;
+        part(graphics, image, points, source, PIXEL, core::ptr::null())?;
     }
 
     fn GdipDrawImagePointsI(
         graphics: *mut Graphics, image: *mut Image, points: *const WholePoint, count: i32,
     ) {
-        let points: &[_; 3] = list(points, count)?
-            .first_chunk()
-            .ok_or(Failure::InvalidParameter)?;
+        let points: Vec<Point> = list(points, count)?.iter().map(|&point| point.into()).collect();
         let source = at(image)?.bounds();
-        part(graphics, image, points.map(Point::from), source, PIXEL, core::ptr::null())?;
+        part(graphics, image, corners(&points)?, source, PIXEL, core::ptr::null())?;
+    }
+
+    fn GdipDrawImagePointRect(
+        graphics: *mut Graphics, image: *mut Image, x: f32, y: f32,
+        source_x: f32, source_y: f32, source_width: f32, source_height: f32, unit: i32,
+    ) {
+        let source = Rect::new(source_x, source_y, source_width, source_height);
+        part_in_place(graphics, image, Point::new(x, y), source, unit)?;
+    }
+
+    fn GdipDrawImagePointRectI(
+        graphics: *mut Graphics, image: *mut Image, x: i32, y: i32,
+        source_x: i32, source_y: i32, source_width: i32, source_height: i32, unit: i32,
+    ) {
+        let source = WholeRect {
+            x: source_x,
+            y: source_y,
+            width: source_width,
+            height: source_height,
+        };
+        part_in_place(graphics, image, WholePoint { x, y }.into(), source.into(), unit)?;
+    }
+
+    fn GdipDrawImagePointsRect(
+        graphics: *mut Graphics, image: *mut Image, points: *const Point, count: i32,
+        x: f32, y: f32, width: f32, height: f32,
+        unit: i32, attributes: *const Attributes, _stop: u64, _data: u64,
+    ) {
+        let points = corners(list(points, count)?)?;
+        let source = Rect::new(x, y, width, height);
+        part(graphics, image, points, source, unit, attributes)?;
+    }
+
+    fn GdipDrawImagePointsRectI(
+        graphics: *mut Graphics, image: *mut Image, points: *const WholePoint, count: i32,
+        x: i32, y: i32, width: i32, height: i32,
+        unit: i32, attributes: *const Attributes, _stop: u64, _data: u64,
+    ) {
+        let points: Vec<Point> = list(points, count)?.iter().map(|&point| point.into()).collect();
+        let source = WholeRect { x, y, width, height };
+        part(graphics, image, corners(&points)?, source.into(), unit, attributes)?;
     }
 
     fn GdipDrawImageRectRect(
@@ -466,30 +593,5 @@ api! {
         };
         let target = in_rect(WholeRect { x, y, width, height }.into());
         part(graphics, image, target, source.into(), unit, attributes)?;
-    }
-
-    fn GdipCreateImageAttributes(target: *mut *mut Attributes) {
-        give(target, Attributes::NONE)?;
-    }
-
-    fn GdipCloneImageAttributes(attributes: *mut Attributes, target: *mut *mut Attributes) {
-        give(target, at(attributes)?.clone())?;
-    }
-
-    fn GdipDisposeImageAttributes(attributes: *mut Attributes) {
-        discard(attributes)?;
-    }
-
-    fn GdipResetImageAttributes(attributes: *mut Attributes, _kind: i32) {
-        *at(attributes)? = Attributes::NONE;
-    }
-
-    fn GdipSetImageAttributesWrapMode(
-        attributes: *mut Attributes, wrap: i32, color: u32, _clamp: i32,
-    ) {
-        if !(0..=CLAMP).contains(&wrap) {
-            return Err(Failure::InvalidParameter);
-        }
-        *at(attributes)? = Attributes { wrap, color };
     }
 }

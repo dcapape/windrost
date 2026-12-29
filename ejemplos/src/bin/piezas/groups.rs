@@ -30,11 +30,28 @@ const HEADER: u32 = 1;
 const FOOTER: u32 = 2;
 const STATE: u32 = 4;
 const ID: u32 = 0x10;
+const ALIGN: u32 = 8;
 const SUBTITLE: u32 = 0x100;
+const ABOVE: u32 = 0x400;
+const BELOW: u32 = 0x800;
+const IMAGE: u32 = 0x1000;
+const SUBSET: u32 = 0x8000;
 const TASK: u32 = 0x200;
 const ITEMS: u32 = 0x4000;
 const COLLAPSED: u32 = 1;
 const COLLAPSIBLE: u32 = 8;
+const PARTIAL: u32 = 0x40;
+
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn ImageList_Create(width: i32, height: i32, flags: u32, count: i32, grow: i32) -> u64;
+    fn ImageList_ReplaceIcon(images: u64, at: i32, icon: u64) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn LoadIconW(module: u64, name: u64) -> u64;
+}
 
 /// `LVITEMW`.
 #[repr(C)]
@@ -117,6 +134,9 @@ pub fn told(code: i32, l: u64) -> u64 {
             ),
             -188 => {
                 let [id, new, old] = field::<[i32; 3]>(l, 24);
+                if (new ^ old) & PARTIAL as i32 != 0 {
+                    println!("grupo {id}: entero");
+                }
                 if (new ^ old) & COLLAPSED as i32 != 0 {
                     println!("grupo {id}: plegado {}", new & 1);
                 }
@@ -306,4 +326,72 @@ pub fn build(window: Handle) {
     insert(list, "sobra", "", 3);
     list.send(DELETE, 5, 0);
     check("quedan cinco", list.send(COUNT, 0, 0), 5);
+    described(list);
+}
+
+/// A group with an image and descriptions, which only shows its first row.
+fn described(list: Control) {
+    const SET_IMAGES: u32 = 0x1003;
+    const OF_GROUPS: u64 = 3;
+    const SET_ROWS: u32 = 0x10BE;
+    const ROWS: u32 = 0x10BF;
+    const INFORMATION: u64 = 32516;
+    // SAFETY: the icon is one of the system.
+    let images = unsafe {
+        let images = ImageList_Create(32, 32, 0x21, 1, 1);
+        ImageList_ReplaceIcon(images, -1, LoadIconW(0, INFORMATION));
+        images
+    };
+    list.send(SET_IMAGES, OF_GROUPS, images);
+    let texts = [
+        "Con más",
+        "Descripción de arriba",
+        "Y la de abajo",
+        "Ver los tres",
+    ];
+    let [name, above, below, subset] = texts.map(wide);
+    let mut group = Group {
+        header: name.as_ptr() as u64,
+        above: above.as_ptr() as u64,
+        below: below.as_ptr() as u64,
+        subset: subset.as_ptr() as u64,
+        id: 9,
+        align: 2,
+        state: PARTIAL,
+        state_mask: PARTIAL,
+        ..Group::new(HEADER | STATE | ALIGN | ID | ABOVE | BELOW | IMAGE | SUBSET)
+    };
+    check(
+        "con descripciones",
+        list.with(INSERT_GROUP, u64::MAX, &mut group),
+        2,
+    );
+    for name in ["uno", "dos", "tres"] {
+        insert(list, name, "", 9);
+    }
+    let link = || {
+        let mut link = Rect {
+            top: 3,
+            ..Rect::default()
+        };
+        list.with(GROUP_AREA, 9, &mut link);
+        link
+    };
+    check("sin límite no hay enlace", link().bottom - link().top, 0);
+    list.send(SET_ROWS, 1, 0);
+    check("filas", list.send(ROWS, 0, 0), 1);
+    check(
+        "el enlace, tras la primera",
+        link().top,
+        area(list, 5).bottom,
+    );
+    check("la segunda no se ve", area(list, 6).top < 0, true);
+    let mut above = [0u16; 40];
+    let mut group = Group {
+        above: above.as_mut_ptr() as u64,
+        above_room: 40,
+        ..Group::new(ABOVE)
+    };
+    list.with(GROUP, 9, &mut group);
+    check("la descripción", narrow(&above), texts[1].into());
 }

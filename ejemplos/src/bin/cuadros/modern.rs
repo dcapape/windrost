@@ -58,6 +58,8 @@ unsafe extern "system" {
     fn SHCreateShellItemArrayFromIDLists(count: u32, lists: *const u64, array: *mut u64) -> i32;
     fn SHGetNameFromIDList(list: u64, form: u32, text: *mut *mut u16) -> i32;
     fn ILFree(list: u64);
+    fn SHBrowseForFolderW(asked: *mut Browse) -> u64;
+    fn SHGetPathFromIDListW(list: u64, target: *mut u16) -> i32;
 }
 
 fn guid(id: Id) -> [u8; 16] {
@@ -1208,10 +1210,87 @@ pub fn compare(part: Option<&str>) {
 }
 
 /// Opens it for use: `open`, `save`, `folder` or `changes`.
+/// `BROWSEINFOW`.
+#[repr(C)]
+struct Browse {
+    owner: u64,
+    root: u64,
+    name: *mut u16,
+    title: *const u16,
+    flags: u32,
+    callback: unsafe extern "system" fn(u64, u32, u64, u64) -> i32,
+    data: u64,
+    image: i32,
+}
+
+/// Starts in `C:\Pruebas`, and does not want `C:\Windows`.
+unsafe extern "system" fn on_browse(window: u64, what: u32, list: u64, data: u64) -> i32 {
+    const READY: u32 = 1;
+    const CHANGED: u32 = 2;
+    const ENABLE: u32 = 0x465;
+    const SELECT: u32 = 0x467;
+    const ACCEPT_TEXT: u32 = 0x469;
+    // SAFETY: the texts end in a null.
+    unsafe {
+        match what {
+            READY => {
+                println!("empieza, {data}");
+                let folder = wide(r"C:\Windows");
+                SendMessageW(window, SELECT, 1, folder.as_ptr() as u64);
+                let text = wide("&Esta");
+                SendMessageW(window, ACCEPT_TEXT, 0, text.as_ptr() as u64);
+            }
+            CHANGED => {
+                let mut path = [0u16; 260];
+                SHGetPathFromIDListW(list, path.as_mut_ptr());
+                let path = text_of(&path);
+                println!("elige «{path}»");
+                let is_good = !path.eq_ignore_ascii_case(r"C:\Windows");
+                SendMessageW(window, ENABLE, 0, is_good as u64);
+            }
+            _ => {}
+        }
+    }
+    0
+}
+
+fn text_of(text: &[u16]) -> String {
+    let end = text.iter().position(|&unit| unit == 0);
+    String::from_utf16_lossy(&text[..end.unwrap_or(text.len())])
+}
+
+/// `SHBrowseForFolderW`, with a function that follows it.
+fn browse() {
+    let mut name = [0u16; 260];
+    let title = wide("Elige una carpeta");
+    let mut asked = Browse {
+        owner: 0,
+        root: 0,
+        name: name.as_mut_ptr(),
+        title: title.as_ptr(),
+        flags: 0x41,
+        callback: on_browse,
+        data: 77,
+        image: 0,
+    };
+    // SAFETY: everything lives until the end.
+    unsafe {
+        println!("cuadro de carpetas");
+        let list = SHBrowseForFolderW(&mut asked);
+        let mut path = [0u16; 260];
+        SHGetPathFromIDListW(list, path.as_mut_ptr());
+        println!("«{}» «{}»", text_of(&name), text_of(&path));
+        ILFree(list);
+    }
+}
+
 pub fn interactive(arguments: &[&str]) {
     // SAFETY: it is valid for the whole program.
     unsafe { CoInitializeEx(0, 2) };
     let kind = arguments.first().copied().unwrap_or("open");
+    if kind == "browse" {
+        return browse();
+    }
     let class = match kind {
         "save" | "changes" => SAVE,
         _ => OPEN,

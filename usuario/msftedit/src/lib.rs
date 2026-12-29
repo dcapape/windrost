@@ -30,6 +30,7 @@ mod object;
 
 mod clipboard;
 mod document;
+mod drag;
 mod drop;
 mod format;
 mod host;

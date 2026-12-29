@@ -6,8 +6,10 @@
 mod com;
 mod context;
 mod effects;
+mod newer;
 mod paint;
 mod shapes;
+mod svg;
 mod window;
 
 use std::process::ExitCode;
@@ -25,6 +27,8 @@ fn main() -> ExitCode {
         Some("effects") => effects::list(factory),
         Some("drawings") => effects::draw(factory),
         Some("contexts") => context::run(factory),
+        Some("newer") => newer::run(factory),
+        Some("svg") => svg::run(factory),
         Some("paint") => paint::run(factory),
         Some(other) => {
             eprintln!("direct2d: no se conoce «{other}»");

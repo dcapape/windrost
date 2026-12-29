@@ -30,6 +30,22 @@ pub struct Properties {
     pub scaling: u32,
 }
 
+impl Properties {
+    /// The same cap everywhere, with its own dashes if there are any.
+    pub fn new(cap: u32, join: u32, miter: f32, dashes: &[f32], offset: f32) -> Self {
+        Self {
+            start: cap,
+            end: cap,
+            dash: cap,
+            join,
+            miter,
+            pattern: if dashes.is_empty() { 0 } else { CUSTOM },
+            offset,
+            scaling: 0,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Style {
     pub properties: Properties,

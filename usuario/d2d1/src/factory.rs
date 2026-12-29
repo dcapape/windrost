@@ -7,14 +7,14 @@ use crate::state::{Drawing, new_block};
 use crate::stroke::{self, Properties};
 use crate::target::{self, Kind};
 use crate::types::{
-    Ellipse, FACTORY, FACTORY_1, Format, MULTITHREAD, Matrix, Pixels, Rect, Rounded,
-    TargetProperties,
+    Ellipse, FACTORY, FACTORY_1, Format, MULTITHREAD, Matrix, NEWER_FACTORIES, Pixels, Rect,
+    Rounded, TargetProperties,
 };
-use crate::{E_INVALIDARG, E_NOTIMPL, S_OK, bitmap, effect, error, geometry, hand_over, not_done};
+use crate::{E_INVALIDARG, S_OK, bitmap, effect, error, geometry, hand_over, not_done};
 
 type Factory = Object<()>;
 
-static TABLE: Table<27> = Table([
+static TABLE: Table<32> = Table([
     query_factory as *const (),
     Factory::add_reference as *const (),
     Factory::release as *const (),
@@ -43,6 +43,12 @@ static TABLE: Table<27> = Table([
     unregister as *const (),
     effect::registered as *const (),
     effect::properties as *const (),
+    // From ID2D1Factory2 to ID2D1Factory6, which only give a newer device.
+    device::from_factory as *const (),
+    device::from_factory as *const (),
+    device::from_factory as *const (),
+    device::from_factory as *const (),
+    device::from_factory as *const (),
 ]);
 
 /// `ID2D1Multithread`: each object has its own lock, so this one is not needed for anything.
@@ -91,7 +97,8 @@ unsafe extern "system" fn query_factory(this: u64, id: *const u8, target: *mut u
             *target = Part::create(&THREADS_TABLE, own(this));
             return S_OK;
         }
-        query(this, id, target, &[FACTORY, FACTORY_1])
+        let [a, b, c, d, e] = NEWER_FACTORIES;
+        query(this, id, target, &[FACTORY, FACTORY_1, a, b, c, d, e])
     }
 }
 
@@ -330,8 +337,8 @@ unsafe extern "system" fn device_target(
     }
 }
 
-unsafe extern "system" fn metafile(_: u64, _stream: u64, target: *mut u64) -> i32 {
-    unsafe { nothing(target, E_NOTIMPL) }
+unsafe extern "system" fn metafile(this: u64, stream: u64, target: *mut u64) -> i32 {
+    unsafe { crate::metafile::create(&own(this), stream, target) }
 }
 
 extern "system" fn unregister(_: u64, _id: u64) -> i32 {

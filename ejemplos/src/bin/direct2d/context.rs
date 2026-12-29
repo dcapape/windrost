@@ -198,8 +198,6 @@ unsafe fn told(context: Object, name: &str) {
 unsafe fn formats(context: Object) {
     unsafe {
         let all: Vec<u32> = (0..132)
-            // Without the compressed ones (BC1, BC2 and BC3), which mi-os lacks.
-            .filter(|format| ![71, 74, 77].contains(format))
             .filter(|&format| call!(context, 68, u32: format => i32) != 0)
             .collect();
         println!("  formatos {all:?}");

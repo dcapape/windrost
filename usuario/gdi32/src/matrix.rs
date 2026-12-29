@@ -154,6 +154,14 @@ pub mod mode {
     pub const ANISOTROPIC: i32 = 8;
 }
 
+/// How big a page is.
+#[derive(Clone, Copy)]
+pub struct Device {
+    pub pixels: (i32, i32),
+    /// In tenths of a millimeter.
+    pub tenths: (i64, i64),
+}
+
 /// The part of `State` that changes the coordinates.
 #[derive(Clone)]
 pub struct Mapping {
@@ -165,6 +173,8 @@ pub struct Mapping {
     pub world: Matrix,
     /// `GM_ADVANCED`.
     pub advanced: bool,
+    /// What it draws on, if it is not the screen.
+    pub device: Option<Device>,
     /// What places a metafile while it is played: it goes at the end.
     pub after: Option<Matrix>,
 }
@@ -180,6 +190,7 @@ impl Default for Mapping {
             viewport_extent: one,
             world: Matrix::SAME,
             advanced: false,
+            device: None,
             after: None,
         }
     }
@@ -216,13 +227,19 @@ impl Mapping {
     }
 
     fn set_mode(&mut self, mode: i32) -> bool {
-        // Millimeters of the screen, at 96 dots per inch.
-        let (width, height) = screen_size();
-        let size = |pixels: i32| pixels as i64 * 254 / 960;
+        let ((width, height), (wide, high)) = match self.device {
+            Some(device) => (device.pixels, device.tenths),
+            None => {
+                // Whole millimeters of the screen, at 96 dots per inch.
+                let (width, height) = screen_size();
+                let size = |pixels: i32| pixels as i64 * 254 / 960 * 10;
+                ((width, height), (size(width), size(height)))
+            }
+        };
         // Units in a millimeter, as a fraction.
         let units = |up: i64, down: i64| Point {
-            x: (size(width) * up / down).max(1) as i32,
-            y: (size(height) * up / down).max(1) as i32,
+            x: (wide * up / down / 10).max(1) as i32,
+            y: (high * up / down / 10).max(1) as i32,
         };
         let whole = Point {
             x: width.max(1),

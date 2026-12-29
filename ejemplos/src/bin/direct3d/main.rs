@@ -1,6 +1,7 @@
 //! One triangle with Direct3D 11 and another with Direct3D 9. With `compare`, it draws them in
 //! memory and describes the result, which must be the same on Windows and on mi-os. With nothing,
-//! it spins the Direct3D 11 one in a window. With `surface`, Direct2D draws on top.
+//! it spins the Direct3D 11 one in a window. With `surface`, Direct2D draws on top. With `parts`,
+//! the window only receives what changes.
 //!
 //! The Direct3D DLLs of mi-os are those of DXVK, which turns it into Vulkan, and lavapipe draws
 //! that with the CPU.
@@ -8,6 +9,7 @@
 mod com;
 mod nueve;
 mod once;
+mod parts;
 mod superficie;
 
 use std::error::Error;
@@ -201,6 +203,9 @@ fn main() -> Result {
     unsafe {
         if std::env::args().nth(1).as_deref() == Some("surface") {
             return superficie::run();
+        }
+        if std::env::args().nth(1).as_deref() == Some("parts") {
+            return parts::run();
         }
         if std::env::args().nth(1).as_deref() != Some("compare") {
             return once::show(create_window([400, 300], true)?);

@@ -2,38 +2,40 @@
 //! copying images.
 
 use crate::bitmap::InfoHeader;
-use crate::context::CreateDCW;
 use crate::objects::{CreatePatternBrush, Object, table};
 use crate::text::ExtTextOutW;
 use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, Point, TRUE, fail};
 use comun::window::Rect;
 
-const FAILED: i32 = -1;
+macro_rules! contexts {
+    ($($name:ident: $narrow:literal;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(
+            driver: *const u8,
+            device: *const u8,
+            _port: u64,
+            mode: *const u8,
+        ) -> u64 {
+            unsafe { crate::context::create(driver, device, mode, $narrow) }
+        }
+    )* };
+}
 
+contexts! {
+    CreateICW: false;
+    CreateDCA: true;
+    CreateICA: true;
+}
+
+/// It only changes something on the printer.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateICW(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    unsafe { CreateDCW(a, b, c, d) }
+pub unsafe extern "system" fn ResetDCW(context: u64, mode: *const u8) -> u64 {
+    unsafe { crate::printer::reset(context, mode, false) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDCA(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    unsafe { CreateDCW(a, b, c, d) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateICA(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    unsafe { CreateDCW(a, b, c, d) }
-}
-
-/// It only changes something on a printer.
-#[unsafe(no_mangle)]
-pub extern "system" fn ResetDCW(_: u64, _: u64) -> u64 {
-    fail(INVALID_HANDLE) as u64
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ResetDCA(_: u64, _: u64) -> u64 {
-    fail(INVALID_HANDLE) as u64
+pub unsafe extern "system" fn ResetDCA(context: u64, mode: *const u8) -> u64 {
+    unsafe { crate::printer::reset(context, mode, true) }
 }
 
 #[unsafe(no_mangle)]
@@ -45,28 +47,26 @@ pub extern "system" fn CancelDC(context: u64) -> Bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn StartDocA(context: u64, _document: u64) -> i32 {
-    if table().context(context).is_none() {
-        fail(INVALID_HANDLE);
-    }
-    FAILED
-}
-
-/// It is only useful while printing.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetAbortProc(_: u64, _: u64) -> i32 {
-    FAILED
-}
-
-/// Requests to the driver. Zero means it does not know the request, and it knows none.
-#[unsafe(no_mangle)]
-pub extern "system" fn ExtEscape(_: u64, _: i32, _: i32, _: u64, _: i32, _: u64) -> i32 {
-    0
+pub unsafe extern "system" fn ExtEscape(
+    context: u64,
+    what: i32,
+    size: i32,
+    input: *const u8,
+    _room: i32,
+    output: *mut u8,
+) -> i32 {
+    unsafe { crate::printer::escape(context, what, size, input, output) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Escape(_: u64, _: i32, _: i32, _: u64, _: u64) -> i32 {
-    0
+pub unsafe extern "system" fn Escape(
+    context: u64,
+    what: i32,
+    size: i32,
+    input: *const u8,
+    output: *mut u8,
+) -> i32 {
+    unsafe { crate::printer::escape(context, what, size, input, output) }
 }
 
 #[unsafe(no_mangle)]

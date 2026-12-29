@@ -7,7 +7,7 @@ use crate::object::{Object, Table, method, query};
 use crate::owned::Owned;
 use crate::surface::Texture;
 use crate::types::{Area, BITMAP, BITMAP_1, Format, IMAGE, Pixels, RESOURCE, Size};
-use crate::{E_INVALIDARG, NO_MEMORY, S_OK, formats, give, target};
+use crate::{E_INVALIDARG, NO_MEMORY, S_OK, blocks, formats, give, target};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -208,7 +208,11 @@ pub unsafe fn from_surface(
     if format.alpha == 0 {
         format.alpha = Format::PREMULTIPLIED;
     }
-    if format.kind != texture.kind() || !formats::is_usable(*format, own.options & TARGET != 0) {
+    let is_compressed = blocks::size_of(format.kind).is_some();
+    if is_compressed
+        || format.kind != texture.kind()
+        || !formats::is_usable(*format, own.options & TARGET != 0)
+    {
         return UNSUPPORTED;
     }
     let size = texture.size();
@@ -235,7 +239,7 @@ pub unsafe fn create(
     if !formats::is_usable(format, given.options & TARGET != 0) {
         return UNSUPPORTED;
     }
-    if !is_possible(given.options) {
+    if !is_possible(given.options) || !fits_blocks(&whole(size), format) {
         return E_INVALIDARG;
     }
     let pixels = match empty(size) {
@@ -267,6 +271,42 @@ pub fn stored(pixmap: &Pixmap, size: Pixels, format: Format) -> (Vec<u8>, u32) {
     (data, pitch as u32)
 }
 
+/// In the compressed ones, everything goes by whole blocks.
+fn fits_blocks(area: &Area, format: Format) -> bool {
+    let edges = [area.left, area.top, area.right, area.bottom];
+    let is_whole = edges.iter().all(|edge| edge % blocks::SIDE as u32 == 0);
+    is_whole || blocks::size_of(format.kind).is_none()
+}
+
+/// Opens some compressed blocks from the program.
+unsafe fn load_blocks(
+    pixmap: &mut Pixmap,
+    area: &Area,
+    data: *const u8,
+    pitch: usize,
+    format: Format,
+    each: usize,
+) {
+    let width = pixmap.width() as usize;
+    let pixels = pixmap.data_mut().as_chunks_mut::<4>().0;
+    for (row, top) in (area.top as usize..area.bottom as usize)
+        .step_by(blocks::SIDE)
+        .enumerate()
+    {
+        let places = (area.left as usize..area.right as usize).step_by(blocks::SIDE);
+        for (column, left) in places.enumerate() {
+            // SAFETY: the caller guarantees it.
+            let block =
+                unsafe { core::slice::from_raw_parts(data.add(row * pitch + column * each), each) };
+            for (at, mut pixel) in blocks::open(format.kind, block).into_iter().enumerate() {
+                formats::settle(&mut pixel, format);
+                let (x, y) = (left + at % blocks::SIDE, top + at / blocks::SIDE);
+                pixels[y * width + x] = pixel;
+            }
+        }
+    }
+}
+
 /// Copies some pixels from the program.
 pub unsafe fn load(
     pixmap: &mut Pixmap,
@@ -275,6 +315,11 @@ pub unsafe fn load(
     pitch: usize,
     format: Format,
 ) {
+    if let Some(each) = blocks::size_of(format.kind) {
+        // SAFETY: the caller guarantees it.
+        unsafe { load_blocks(pixmap, area, data, pitch, format, each) };
+        return;
+    }
     let row = pixmap.width() as usize * 4;
     let width = (area.right - area.left) as usize;
     for y in 0..(area.bottom - area.top) as usize {
@@ -420,7 +465,7 @@ unsafe extern "system" fn copy_memory(
             || area.top > area.bottom
             || area.right > whole.right
             || area.bottom > whole.bottom;
-        if is_bad || data.is_null() {
+        if is_bad || data.is_null() || !fits_blocks(&area, own.format) {
             return E_INVALIDARG;
         }
         load(
@@ -467,7 +512,9 @@ unsafe extern "system" fn map(this: u64, how: u32, target: *mut Mapped) -> i32 {
     const READ: u32 = 1;
     unsafe {
         let own = &Bitmap::at(this).data;
-        if own.options & CPU_READ == 0 || how != READ || target.is_null() {
+        // The compressed ones are not kept as they came.
+        let is_open = blocks::size_of(own.format.kind).is_some();
+        if own.options & CPU_READ == 0 || how != READ || target.is_null() || is_open {
             return E_INVALIDARG;
         }
         let mut mapped = own.mapped.lock();

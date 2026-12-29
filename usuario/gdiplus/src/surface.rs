@@ -105,9 +105,7 @@ pub unsafe fn read(format: i32, palette: &[u32], row: *const u8, x: usize) -> u3
                 let [b, g, r] = row.add(x * 3).cast::<[u8; 3]>().read();
                 u32::from_be_bytes([255, r, g, b])
             }
-            BIT_8 => entry(*row.add(x)),
-            BIT_4 => entry(*row.add(x / 2) >> (4 - x % 2 * 4) & 15),
-            BIT_1 => entry(*row.add(x / 8) >> (7 - x % 8) & 1),
+            BIT_1 | BIT_4 | BIT_8 => entry(read_index(format, row, x)),
             RGB_565 => {
                 let value = half();
                 let (r, g, b) = (widen(value >> 11, 5), widen(value >> 5, 6), widen(value, 5));
@@ -124,9 +122,22 @@ pub unsafe fn read(format: i32, palette: &[u32], row: *const u8, x: usize) -> u3
     }
 }
 
+/// The number of the color of a pixel, for those that have a palette.
+pub unsafe fn read_index(format: i32, row: *const u8, x: usize) -> u8 {
+    unsafe {
+        match format {
+            BIT_4 => *row.add(x / 2) >> (4 - x % 2 * 4) & 15,
+            BIT_1 => *row.add(x / 8) >> (7 - x % 8) & 1,
+            _ => *row.add(x),
+        }
+    }
+}
+
 /// Changes a pixel. In those that have a palette, it sets the color in it that is most similar.
 pub unsafe fn write(format: i32, palette: &[u32], row: *mut u8, x: usize, color: u32) {
     let nearest = || {
+        // GDI+ only looks at the first four bits of each part.
+        let color = (color >> 4 & 0x0F0F_0F0F) * 0x11;
         let away = |entry: &u32| {
             let of = |shift: u32| (entry >> shift & 0xFF).abs_diff(color >> shift & 0xFF);
             of(16) * of(16) + of(8) * of(8) + of(0) * of(0)
@@ -139,10 +150,6 @@ pub unsafe fn write(format: i32, palette: &[u32], row: *mut u8, x: usize, color:
     unsafe {
         let put = |value: u32| row.cast::<u32>().add(x).write_unaligned(value);
         let put_half = |value: u32| row.cast::<u16>().add(x).write_unaligned(value as u16);
-        let change = |at: usize, shift: usize, mask: u8| {
-            let byte = &mut *row.add(at);
-            *byte = *byte & !(mask << shift) | (nearest() & mask) << shift;
-        };
         match format {
             ARGB => put(color),
             RGB_32 => put(color | OPAQUE),
@@ -151,9 +158,7 @@ pub unsafe fn write(format: i32, palette: &[u32], row: *mut u8, x: usize, color:
                 .add(x * 3)
                 .cast::<[u8; 3]>()
                 .write([b as u8, g as u8, r as u8]),
-            BIT_8 => *row.add(x) = nearest(),
-            BIT_4 => change(x / 2, 4 - x % 2 * 4, 15),
-            BIT_1 => change(x / 8, 7 - x % 8, 1),
+            BIT_1 | BIT_4 | BIT_8 => write_index(format, row, x, nearest()),
             RGB_565 => put_half(r >> 3 << 11 | g >> 2 << 5 | b >> 3),
             _ => {
                 let alpha = (format == ARGB_1555 && color >> 31 != 0) as u32;
@@ -163,8 +168,23 @@ pub unsafe fn write(format: i32, palette: &[u32], row: *mut u8, x: usize, color:
     }
 }
 
+/// Changes a pixel of those that have a palette, with the number of the color.
+pub unsafe fn write_index(format: i32, row: *mut u8, x: usize, index: u8) {
+    let change = |at: usize, shift: usize, mask: u8| {
+        let byte = unsafe { &mut *row.add(at) };
+        *byte = *byte & !(mask << shift) | (index & mask) << shift;
+    };
+    match format {
+        BIT_4 => change(x / 2, 4 - x % 2 * 4, 15),
+        BIT_1 => change(x / 8, 7 - x % 8, 1),
+        _ => change(x, 0, 0xFF),
+    }
+}
+
 /// `CompositingModeSourceCopy`: the new replaces what was there, even if it is transparent.
 pub const COPY: i32 = 1;
+/// `CompositingModeSourceOver`.
+pub const OVER: i32 = 0;
 
 /// The color that results from putting `new` over `old`, covering from 0 to 255.
 fn mix(old: u32, new: u32, covered: u32, mode: i32) -> u32 {
@@ -193,6 +213,8 @@ pub struct Surface {
     pub data: *mut u8,
     pub stride: isize,
     pub format: i32,
+    /// Of the image, if it has one.
+    pub palette: *const [u32],
     pub left: i32,
     pub top: i32,
 }
@@ -210,6 +232,7 @@ impl Surface {
     ) {
         unsafe {
             let row = self.data.offset((y - self.top) as isize * self.stride);
+            let palette = &*self.palette;
             let first = (x - self.left) as usize;
             for (index, &covered) in mask.iter().enumerate() {
                 if covered == 0 {
@@ -218,11 +241,11 @@ impl Surface {
                 let new = color(index);
                 let at = first + index;
                 if covered == 255 && (mode == COPY || new >> 24 == 255) {
-                    write(self.format, &[], row, at, new);
+                    write(self.format, palette, row, at, new);
                 } else if mode == COPY || new >> 24 != 0 {
-                    let old = read(self.format, &[], row, at);
+                    let old = read(self.format, palette, row, at);
                     let color = mix(old, new, covered as u32, mode);
-                    write(self.format, &[], row, at, color);
+                    write(self.format, palette, row, at, color);
                 }
             }
         }

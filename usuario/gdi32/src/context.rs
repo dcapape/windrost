@@ -3,6 +3,7 @@
 use crate::matrix::{Mapping, Matrix, whole};
 use crate::objects::{self, DEFAULT_BITMAP, Object, stock_handle, table};
 use crate::path::Path;
+use crate::printer::Printer;
 use crate::record::Recorder;
 use crate::region::Region;
 use crate::{Bool, FALSE, INVALID_HANDLE, NtUserWindowControl, Point, TRUE, fail, swap};
@@ -97,6 +98,8 @@ pub struct Context {
     pub in_path: bool,
     /// A metafile, which stores what is asked of it instead of drawing it.
     pub recorder: Option<Box<Recorder>>,
+    /// It draws on the pages of the printer.
+    pub printer: Option<Box<Printer>>,
     /// `SetBoundsRect`: where it has been drawn on, if that is being tracked.
     pub bounds: Rect,
     pub counts_bounds: bool,
@@ -118,9 +121,15 @@ impl Context {
             path: None,
             in_path: false,
             recorder: None,
+            printer: None,
             bounds: Rect::default(),
             counts_bounds: false,
         }
+    }
+
+    pub fn set_printer(&mut self, printer: Box<Printer>) {
+        self.state.mapping.device = Some(crate::printer::device(&printer));
+        self.printer = Some(printer);
     }
 
     /// How many times it has been saved and not restored.
@@ -129,7 +138,7 @@ impl Context {
     }
 
     pub fn is_memory(&self) -> bool {
-        self.window == 0 && !self.screen && self.recorder.is_none()
+        self.window == 0 && !self.screen && self.recorder.is_none() && self.printer.is_none()
     }
 
     /// How far it moves from program coordinates to bitmap ones, if it does nothing else.
@@ -443,7 +452,27 @@ pub extern "system" fn CreateCompatibleDC(_: u64) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CreateDCW(_: u64, _: u64, _: u64, _: u64) -> u64 {
+pub unsafe extern "system" fn CreateDCW(
+    driver: *const u8,
+    device: *const u8,
+    _port: u64,
+    mode: *const u8,
+) -> u64 {
+    // SAFETY: the caller guarantees it.
+    unsafe { create(driver, device, mode, false) }
+}
+
+/// That of the printer or that of the screen, whichever is asked for.
+pub unsafe fn create(driver: *const u8, device: *const u8, mode: *const u8, narrow: bool) -> u64 {
+    const INVALID_PRINTER_NAME: u32 = 1801;
+    // SAFETY: igual.
+    unsafe {
+        match crate::printer::is_asked(driver, device, narrow) {
+            Some(true) => return crate::printer::create(mode, narrow),
+            Some(false) => {}
+            None => return fail(INVALID_PRINTER_NAME) as u64,
+        }
+    }
     let (width, height) = screen_size();
     MiosCreateScreenDC(width, height)
 }
@@ -451,6 +480,7 @@ pub unsafe extern "system" fn CreateDCW(_: u64, _: u64, _: u64, _: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "system" fn DeleteDC(context: u64) -> Bool {
     present(context);
+    crate::printer::forget(context);
     match objects::remove_context(context) {
         true => TRUE,
         false => fail(INVALID_HANDLE),
@@ -499,6 +529,9 @@ pub extern "system" fn GetDeviceCaps(context: u64, index: i32) -> i32 {
     let Some(context) = table.context(context) else {
         return 0;
     };
+    if let Some(printer) = &context.printer {
+        return printer.capability(index);
+    }
     let (width, height) = match context.screen {
         true => (context.area.right, context.area.bottom),
         false => screen_size(),

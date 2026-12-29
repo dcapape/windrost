@@ -204,6 +204,9 @@ pub unsafe extern "system" fn GetPrivateProfileStringW(
             .and_then(|content| value(content, &section, &text(key)))
         {
             return give(without_quotes(found), target, size);
+        } else if file.is_null() && same(&section, "windows") && same(&text(key), "device") {
+            // Where programs used to look for the default printer: it is that of `gdi32`.
+            return give("Guardar como PDF,winspool,PORTPROMPT:", target, size);
         }
         SetLastError(error::FILE_NOT_FOUND);
         give(text(default).trim_end_matches(' '), target, size)

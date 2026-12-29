@@ -6,6 +6,7 @@ use crate::error::{CANNOT_DRAW, POP_DID_NOT_MATCH, UNBALANCED, WRONG_BRUSH, WRON
 use crate::image::{self, Image, Scene};
 use crate::lean::{Border, Lean, lean_with, placed};
 use crate::owned::Owned;
+use crate::patches::Patch;
 use crate::picture::{self, Cells, Picture};
 use crate::shape::Shape;
 use crate::state::Drawing;
@@ -13,7 +14,9 @@ use crate::target::{Entry, Kept, State};
 use crate::types::{
     Color, Ellipse, Format, Matrix, Point, Rect, Rounded, SAME, matrix_of, multiplied, transform,
 };
-use crate::{E_INVALIDARG, S_OK, brush, geometry, list, raster, stroke, text};
+use crate::{
+    E_INVALIDARG, S_OK, brush, geometry, ink, list, metafile, patches, raster, stroke, text,
+};
 use alloc::sync::Arc;
 use comun::window::Rect as Area;
 use tiny_skia::{
@@ -29,6 +32,8 @@ pub enum Figure {
     Ellipse(Ellipse),
     Geometry(Owned),
     Mesh(Owned),
+    /// The line and the nib.
+    Ink(Owned, Owned),
 }
 
 impl Figure {
@@ -43,6 +48,8 @@ impl Figure {
             Self::Mesh(mesh) if mesh.0 == 0 => return Err(E_INVALIDARG),
             // SAFETY: the same.
             Self::Mesh(mesh) => unsafe { geometry::mesh_shape(mesh.0) },
+            // SAFETY: the same.
+            Self::Ink(line, style) => unsafe { ink::shape(line.0, style.0) }?,
         })
     }
 }
@@ -84,6 +91,14 @@ pub enum Op {
         part: Option<Rect>,
         how: u32,
         mode: u32,
+    },
+    Gradients(Owned),
+    /// Either moved somewhere, or a piece of it stretched to fill a rectangle.
+    Metafile {
+        file: Owned,
+        at: Option<Point>,
+        area: Option<Rect>,
+        part: Option<Rect>,
     },
     PushClip(Rect, u32),
     PopClip,
@@ -289,6 +304,22 @@ impl State {
                     mode,
                 } => {
                     let status = self.image(image.0, *at, *part, *how, *mode);
+                    self.fail(status);
+                }
+                Op::Gradients(mesh) => match patches::of(mesh.0) {
+                    Some(patches) => self.gradients(patches),
+                    None => self.fail(E_INVALIDARG),
+                },
+                Op::Metafile {
+                    file,
+                    at,
+                    area,
+                    part,
+                } => {
+                    let status = match metafile::of(file.0) {
+                        Ok(data) => self.metafile(data, *at, *area, *part),
+                        Err(status) => status,
+                    };
                     self.fail(status);
                 }
                 Op::PushClip(rect, is_rough) => self.push_rect(rect, *is_rough != 0),
@@ -782,6 +813,50 @@ impl State {
             }
             _ => self.put_image(&own, &scene, &shown, part, how, mode),
         };
+        self.drawing.matrix = before;
+        status
+    }
+
+    fn gradients(&mut self, patches: &[Patch]) {
+        let place = matrix_of(&self.place());
+        let taken = image::outer(&patches::bounds(patches, &place)).grown(1, 1);
+        let cells = taken.within(&image::outer(&self.visible()));
+        if cells.is_empty() {
+            return;
+        }
+        if let Some(colors) = patches::paint(patches, &place, cells).to_pixmap() {
+            let area = Area::new(cells.left, cells.top, cells.right, cells.bottom);
+            self.blend(&area, &colors, |_| 255);
+        }
+    }
+
+    /// GDI draws it with as many pixels as will be seen.
+    fn metafile(
+        &mut self,
+        data: &[u8],
+        at: Option<Point>,
+        area: Option<Rect>,
+        part: Option<Rect>,
+    ) -> i32 {
+        let whole = metafile::taken(data).unwrap_or_default();
+        let part = part.unwrap_or(whole);
+        let at = at.unwrap_or_default();
+        let area = area.unwrap_or(part.moved(at.x, at.y));
+        let (x, y) = (
+            (area.right - area.left) / (part.right - part.left),
+            (area.bottom - area.top) / (part.bottom - part.top),
+        );
+        if !x.is_finite() || !y.is_finite() {
+            return S_OK;
+        }
+        let shift = [area.left - part.left * x, area.top - part.top * y];
+        let before = self.drawing.matrix;
+        self.drawing.matrix = multiplied(&[x, 0.0, 0.0, y, shift[0], shift[1]], &before);
+        let [a, b, c, d, ..] = matrix_of(&self.place());
+        let scale = [libm::hypotf(a, b), libm::hypotf(c, d)].map(|scale| scale.max(1e-3));
+        let own = Image::Metafile(data);
+        let shown = part.within(&whole);
+        let status = self.put_image(&own, &Scene::new(scale), &shown, None, 1, picture::OVER);
         self.drawing.matrix = before;
         status
     }

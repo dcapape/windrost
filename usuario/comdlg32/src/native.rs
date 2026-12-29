@@ -254,6 +254,33 @@ unsafe extern "system" {
         info: *const BitmapHeader,
         usage: u32,
     ) -> i32;
+    pub fn CreateDCW(driver: *const u8, device: *const u8, port: u64, mode: *const u8) -> u64;
+    pub fn CreateDCA(driver: *const u8, device: *const u8, port: u64, mode: *const u8) -> u64;
+    // In Windows they are from `winspool.drv`, which here is the same DLL.
+    pub fn GetDefaultPrinterA(name: *mut u8, size: *mut u32) -> i32;
+    pub fn DocumentPropertiesW(
+        window: u64,
+        printer: u64,
+        name: *const u16,
+        target: *mut u8,
+        source: *const u8,
+        mode: u32,
+    ) -> i32;
+    pub fn DocumentPropertiesA(
+        window: u64,
+        printer: u64,
+        name: *const u8,
+        target: *mut u8,
+        source: *const u8,
+        mode: u32,
+    ) -> i32;
+    pub fn DeviceCapabilitiesW(
+        name: *const u16,
+        port: u64,
+        what: u16,
+        target: *mut u8,
+        mode: u64,
+    ) -> i32;
     pub fn EnumFontFamiliesExW(
         context: u64,
         wanted: *const LogFont,
@@ -307,6 +334,10 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn GetCurrentThreadId() -> u32;
     pub fn GlobalLock(block: u64) -> u64;
+    pub fn GlobalAlloc(flags: u32, size: usize) -> u64;
+    pub fn GlobalSize(block: u64) -> usize;
+    pub fn GlobalFree(block: u64) -> u64;
+    pub fn GetLocaleInfoW(locale: u32, what: u32, target: *mut u16, size: i32) -> i32;
     pub fn GlobalUnlock(block: u64) -> i32;
     pub fn FindFirstFileW(pattern: *const u16, found: *mut Found) -> u64;
     pub fn FindNextFileW(search: u64, found: *mut Found) -> i32;
