@@ -106,6 +106,13 @@ pub mod syscall {
     pub const SET_SYSTEM_TIME: u32 = 92;
     pub const SET_NETWORK: u32 = 93;
 
+    // Sound. On Windows these are requests to the drivers and to the audio service.
+    pub const CREATE_SOUND: u32 = 94;
+    pub const WRITE_SOUND: u32 = 95;
+    pub const CONTROL_SOUND: u32 = 96;
+    pub const QUERY_SOUND: u32 = 97;
+    pub const LIST_SOUND: u32 = 98;
+
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
 }
@@ -267,6 +274,56 @@ pub mod object {
     pub const SECTION: u32 = 5;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
+}
+
+/// What a sound stream is told, or the card if there is no handle.
+pub mod sound {
+    /// Frames per second. Each one has two 16-bit samples, left and right.
+    pub const RATE: u32 = 48_000;
+    /// The volume that leaves the sound as it is, on each side.
+    pub const FULL: u32 = 1 << 16;
+
+    pub const START: u32 = 0;
+    pub const STOP: u32 = 1;
+    /// Forgets what was queued and counts from zero.
+    pub const RESET: u32 = 2;
+    /// The left one in the lower half and the right one in the upper half.
+    pub const VOLUME: u32 = 3;
+    /// Only for the card.
+    pub const MUTE: u32 = 4;
+    /// The event that is set each time some of the sound of a stream is taken, or none.
+    pub const EVENT: u32 = 5;
+    /// Volume of all the streams of a process, equal on both sides, and whether it is muted. The
+    /// process goes in the lower half and the value in the upper half.
+    pub const PROCESS_VOLUME: u32 = 6;
+    pub const PROCESS_MUTE: u32 = 7;
+}
+
+/// The sound of a process: how it is and how loud.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SoundSession {
+    pub process: u32,
+    pub is_active: u32,
+    pub is_muted: u32,
+    pub volume: u32,
+}
+
+/// State of a sound stream or of the card.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SoundInformation {
+    pub is_present: u32,
+    pub is_running: u32,
+    pub is_muted: u32,
+    /// Frames that fit, and those that are waiting.
+    pub capacity: u32,
+    pub queued: u32,
+    pub volume: [u32; 2],
+    /// Frames already heard.
+    pub position: u64,
+    /// When, in units of the performance counter.
+    pub time: i64,
 }
 
 /// Jobs: groups of processes with common limits.

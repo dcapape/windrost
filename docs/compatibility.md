@@ -22,7 +22,7 @@ that feature would return, so that programs can continue without it.
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
-| Multimedia | `winmm`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
+| Multimedia | `winmm`, `mmdevapi`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
 
 Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
 `ole32` is part of `combase`.
@@ -271,7 +271,17 @@ behind them, and say so with the error that Windows gives in that case:
 
 ### Multimedia and printing
 
-- `winmm` provides timers, with a resolution of 10 milliseconds. There is no sound or video.
+- Sound comes out through Intel HD Audio cards, tested only with the one VirtualBox emulates. All
+  the programs are mixed at 48 kHz, with 16 bits and two channels, and are heard about 40 ms later.
+- `winmm` plays sound with `waveOut` and `PlaySound`, in any PCM or floating-point format of up to
+  eight channels. There are no system sounds, `mciSendString` or MIDI. Its timers have a resolution of
+  10 milliseconds.
+- `mmdevapi` is WASAPI in shared mode: `IAudioClient` up to version 3, its clock, and the volume of
+  each program and of everything. There is no exclusive mode, and recording what is being played
+  (loopback) gives an error. A program is not notified of the volume changes that another one makes.
+- The volume goes back to the maximum when mi-os restarts.
+- `dsound` still answers that there is no sound card, and there is no XAudio2.
+- Nothing can be recorded, and there is no video.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.

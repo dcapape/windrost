@@ -9,6 +9,7 @@ use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
 use crate::section::Section;
+use crate::sound::Stream;
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Timer, Waitable};
 use crate::window::Signal;
@@ -50,6 +51,8 @@ pub enum Object {
     /// The message queue of a thread, to wait on it.
     Messages(Arc<Signal>),
     Job(Arc<job::Handle>),
+    /// Something that sounds.
+    Sound(Arc<Stream>),
 }
 
 impl Object {
@@ -65,6 +68,7 @@ impl Object {
             | Self::Section(_)
             | Self::PipeFolder
             | Self::Socket(_)
+            | Self::Sound(_)
             | Self::PseudoConsole(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }

@@ -984,6 +984,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mmdevapi"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "libm",
+]
+
+[[package]]
 name = "msftedit"
 version = "0.1.0"
 dependencies = [
@@ -2019,6 +2027,7 @@ name = "winmm"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "libm",
 ]
 
 [[package]]

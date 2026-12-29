@@ -1,4 +1,4 @@
-//! Sound cards, instruments, mixers and joysticks. There are none: nothing is opened, and whatever
+//! Recording, instruments, mixers and joysticks. There are none: nothing is opened, and whatever
 //! is requested on an open one is not valid.
 
 use crate::text::{give, give_narrow};
@@ -24,22 +24,6 @@ answer! { NONE: midiInGetNumDevs(); midiOutGetNumDevs(); mixerGetNumDevs(); auxG
 
 answer! {
     INVALID_HANDLE:
-    waveOutClose(u64);
-    waveOutPrepareHeader(u64, u64, u32);
-    waveOutUnprepareHeader(u64, u64, u32);
-    waveOutWrite(u64, u64, u32);
-    waveOutReset(u64);
-    waveOutPause(u64);
-    waveOutRestart(u64);
-    waveOutBreakLoop(u64);
-    waveOutGetPosition(u64, u64, u32);
-    waveOutGetVolume(u64, u64);
-    waveOutSetVolume(u64, u32);
-    waveOutGetPitch(u64, u64);
-    waveOutSetPitch(u64, u32);
-    waveOutGetPlaybackRate(u64, u64);
-    waveOutSetPlaybackRate(u64, u32);
-    waveOutGetID(u64, u64);
     waveInClose(u64);
     waveInPrepareHeader(u64, u64, u32);
     waveInUnprepareHeader(u64, u64, u32);
@@ -80,8 +64,6 @@ answer! {
 
 answer! {
     BAD_DEVICE:
-    waveOutGetDevCapsW(u64, u64, u32);
-    waveOutGetDevCapsA(u64, u64, u32);
     waveInGetDevCapsW(u64, u64, u32);
     waveInGetDevCapsA(u64, u64, u32);
     midiInGetDevCapsW(u64, u64, u32);
@@ -107,7 +89,6 @@ answer! {
 // The messages for the driver, which is not there.
 answer! {
     NO_DRIVER:
-    waveOutMessage(u64, u32, u64, u64);
     waveInMessage(u64, u32, u64, u64);
     midiOutMessage(u64, u32, u64, u64);
     midiInMessage(u64, u32, u64, u64);

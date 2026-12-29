@@ -26,6 +26,7 @@ mod process;
 mod scheduler;
 mod section;
 mod serial;
+mod sound;
 mod stack;
 mod stress;
 mod sync;
@@ -118,6 +119,11 @@ extern "C" fn kmain() -> ! {
         }
         Ok(None) => println!("Red: no hay"),
         Err(_) => println!("Red: no hay memoria"),
+    }
+    match sound::init() {
+        Ok(true) => println!("Sonido: Intel HD Audio"),
+        Ok(false) => println!("Sonido: no hay"),
+        Err(error) => println!("Sonido: {error}"),
     }
 
     let command = limine::command_line();

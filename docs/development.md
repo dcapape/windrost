@@ -173,8 +173,8 @@ the window, push the change there, update its commit in `components.txt` and run
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).
 
-These other forks are unmodified copies, kept to take useful parts from. Only wie's shader compiler is in
-mi-os so far, in `usuario/d3dcompiler`. When a part comes in, note its origin, commit and license in
+These other forks are unmodified copies, kept to take useful parts from. So far mi-os has wie's shader
+compiler, in `usuario/d3dcompiler`, and Redox's Intel HD Audio driver, in `kernel/src/sound`. When a part comes in, note its origin, commit and license in
 `components.txt`.
 
 | Fork | Original and commit | License | What for |
@@ -190,6 +190,8 @@ mi-os so far, in `usuario/d3dcompiler`. When a part comes in, note its origin, c
   calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
 - `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
   redox-drivers does not have, so take them from redox-base.
+- `kernel/src/sound/hda.rs` comes from `ihdad`, with its license in `LICENSE-redox`. `ac97d` is not in
+  mi-os.
 - redox-base is a plain copy, because the original is not on GitHub, and it does not update itself. To
   bring it up to date, run this in a clone of it:
   `git pull --ff-only https://gitlab.redox-os.org/redox-os/base.git main`, and then `git push`.

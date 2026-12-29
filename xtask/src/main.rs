@@ -16,6 +16,7 @@ mod nations;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
+mod sound;
 mod vbox;
 mod zones;
 
@@ -37,7 +38,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Packages that are built, in order: each one uses the previous ones.
-const PACKAGES: [&str; 39] = [
+const PACKAGES: [&str; 40] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -69,6 +70,7 @@ const PACKAGES: [&str; 39] = [
     "gdiplus",
     "winmm",
     "dsound",
+    "mmdevapi",
     "d3d12",
     "dxgi",
     "vulkan-1",
@@ -97,7 +99,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 105] = [
+const PROGRAMS: [(&str, &str); 107] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -130,6 +132,7 @@ const PROGRAMS: [(&str, &str); 105] = [
     ("oleacc.dll", SYSTEM),
     ("usp10.dll", SYSTEM),
     ("dsound.dll", SYSTEM),
+    ("mmdevapi.dll", SYSTEM),
     ("d3d12.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -178,6 +181,7 @@ const PROGRAMS: [(&str, &str); 105] = [
     ("ajustes.exe", TESTS),
     ("settings_network.exe", TESTS),
     ("direct3d.exe", TESTS),
+    ("sound.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
@@ -374,8 +378,13 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 
 /// The only tests with the DLLs that draw in 3D: the largest occupy 58 MB each.
 const DIRECT3D: &str = "direct3d";
+/// What the machine's sound card plays is saved, and `sound` looks at it.
+const SOUND: &str = "sound";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
+
+/// Where `sound` leaves what is heard.
+const SOUND_FOLDER: &str = "sound-heard";
 
 /// Many threads and processes at once, with several processors and with one.
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
@@ -1001,6 +1010,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
+    vm.plug_sound(None)?;
     vm.start("gui")?;
     println!("Serial port: {}", serial_log.display());
     Ok(())
@@ -1075,7 +1085,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 73] = [
+const SCENARIOS: [Scenario; 74] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -2341,6 +2351,20 @@ const SCENARIOS: [Scenario; 73] = [
         ],
     },
     Scenario {
+        name: SOUND,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Sonido: Intel HD Audio",
+            "ondas reproducidas",
+            "sonido compartido",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
@@ -3098,6 +3122,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             GDIPLUS_EDGES,
         )?;
     }
+    if scenario.name == SOUND {
+        sound::check(&folder.join(SOUND_FOLDER))?;
+    }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
     }
@@ -3202,6 +3229,11 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
+        if scenario.name == SOUND {
+            let sounds = folder.join(SOUND_FOLDER);
+            sound::prepare(&sounds)?;
+            vm.plug_sound(Some(&sounds))?;
+        }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
         if asks_here.contains(&scenario.name) {
             vm.reach_localhost()?;
