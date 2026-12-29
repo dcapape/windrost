@@ -2,10 +2,13 @@
 //! and by `gestor`, the package manager, which has to know what an app is missing.
 
 /// Only valid for programs that state in their file which functions they are going to use.
-pub const STAND_INS: [(&str, &str); 14] = [
+pub const STAND_INS: [(&str, &str); 17] = [
     ("dbghelp.dll", "kernel32.dll"),
+    ("dxva2.dll", "winmm.dll"),
     ("lz32.dll", "kernel32.dll"),
+    ("mf.dll", "winmm.dll"),
     ("mfplat.dll", "winmm.dll"),
+    ("mfreadwrite.dll", "winmm.dll"),
     ("mscms.dll", "gdi32.dll"),
     ("mswsock.dll", "ws2_32.dll"),
     ("opengl32.dll", "gdi32.dll"),

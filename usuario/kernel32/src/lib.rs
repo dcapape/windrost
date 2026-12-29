@@ -80,6 +80,7 @@ mod time;
 mod topology;
 mod traces;
 mod unusual;
+mod usb;
 mod volume;
 mod waiter;
 mod watch;

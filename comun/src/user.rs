@@ -170,6 +170,20 @@ macro_rules! numbered {
     )* };
 }
 
+/// Exports, with their number, functions that another DLL has. Whoever asks for them gets those of
+/// the other one directly, as on Windows.
+#[macro_export]
+macro_rules! forwarded {
+    ($library:literal: $($name:ident = $number:literal;)*) => { $(
+        core::arch::global_asm!(
+            ".section .drectve,\"yn\"",
+            concat!(".ascii \" -export:", stringify!($name), "=", $library, ".", stringify!($name),
+                ",@", $number, "\""),
+            ".text",
+        );
+    )* };
+}
+
 /// The linker gives functions without a fixed number the ones that follow the highest of the fixed
 /// ones. Here it is given one above those of Windows: otherwise, whoever looks up by number a
 /// function that does not exist would find another one.

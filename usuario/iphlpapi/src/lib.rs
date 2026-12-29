@@ -21,6 +21,7 @@ use core::ptr;
 comun::runtime!();
 
 mod changes;
+mod dhcp;
 mod echo;
 mod interfaces;
 mod leftover;

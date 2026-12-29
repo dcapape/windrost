@@ -11,6 +11,7 @@ extern crate alloc;
 mod devices;
 mod foundation;
 mod leftover;
+mod media;
 mod pieces;
 mod text;
 mod timer;

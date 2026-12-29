@@ -96,6 +96,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `completed` | Individual functions of many libraries |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
+| `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `packages` | `.msi` packages |

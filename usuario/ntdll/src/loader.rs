@@ -340,12 +340,14 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("winmm.dll")
     } else if is("propsys.dll") {
         Some("oleaut32.dll")
-    } else if is("shlwapi.dll") {
+    } else if is("shlwapi.dll") || is("winhttp.dll") {
         Some("shell32.dll")
-    } else if is("bcrypt.dll") {
+    } else if is("bcrypt.dll") || is("ncrypt.dll") {
         Some("crypt32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
         Some("secur32.dll")
+    } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") {
+        Some("iphlpapi.dll")
     } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
         Some("msvcrt.dll")
     } else if starts("api-ms-win-")
@@ -361,6 +363,8 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "setupapi.dll",
             "cfgmgr32.dll",
             "netapi32.dll",
+            "hid.dll",
+            "winusb.dll",
         ]
         .into_iter()
         .any(is)
@@ -418,7 +422,7 @@ fn is_expected_later(name: &[u16]) -> bool {
 
 /// Windows DLLs that mi-os may not have. A program that asks for them starts anyway, and only ends
 /// if it gets to use one of their functions.
-const OPTIONAL: [&str; 34] = [
+const OPTIONAL: [&str; 31] = [
     "cabinet",
     "cfgmgr32",
     "comctl32",
@@ -434,12 +438,10 @@ const OPTIONAL: [&str; 34] = [
     "msi",
     "msvcp140",
     "mswsock",
-    "ncrypt",
     "normaliz",
     "oleaut32",
     "opengl32",
     "propsys",
-    "rpcrt4",
     "secur32",
     "sensapi",
     "shell32",
@@ -447,7 +449,6 @@ const OPTIONAL: [&str; 34] = [
     "uiautomationcore",
     "user32",
     "vcruntime140_1",
-    "winhttp",
     "wininet",
     "wintrust",
     "wlanapi",

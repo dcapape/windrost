@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use comun::user::Lock;
 
 struct Cookie {
+    jar: u64,
     name: String,
     value: String,
     domain: String,
@@ -18,6 +19,9 @@ struct Cookie {
     /// In `FILETIME` units.
     expires: Option<u64>,
 }
+
+/// The jar of `wininet`. Each session of `winhttp` has its own.
+pub const COMMON: u64 = 0;
 
 static JAR: Lock<Vec<Cookie>> = Lock::new(Vec::new());
 
@@ -32,7 +36,7 @@ fn in_path(path: &str, folder: &str) -> bool {
 }
 
 /// Records one, written as in the `Set-Cookie` header (RFC 6265).
-pub fn store(host: &str, path: &str, text: &str) -> bool {
+pub fn store(jar: u64, host: &str, path: &str, text: &str) -> bool {
     let mut parts = text.split(';');
     let first = parts.next().unwrap_or("");
     let (name, value) = first.split_once('=').unwrap_or(("", first));
@@ -44,6 +48,7 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
     let folder = path.rfind('/').unwrap_or(0);
     let now = dates::now();
     let mut cookie = Cookie {
+        jar,
         name: name.into(),
         value: value.into(),
         domain: host.clone(),
@@ -84,32 +89,41 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
             _ => {}
         }
     }
-    let mut jar = JAR.lock();
-    jar.retain(|old| {
-        let is_same =
-            old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path;
+    let mut all = JAR.lock();
+    all.retain(|old| {
+        let is_same = old.jar == jar
+            && old.name == cookie.name
+            && old.domain == cookie.domain
+            && old.path == cookie.path;
         !is_same && old.expires.is_none_or(|end| end > now)
     });
     if cookie.expires.is_none_or(|end| end > now) {
-        jar.push(cookie);
+        all.push(cookie);
     }
     true
 }
 
 /// Those that go to that address, as in the `Cookie` header. Programs are not shown the ones that
 /// are HTTP only.
-pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Option<String> {
+pub fn matching(
+    jar: u64,
+    host: &str,
+    path: &str,
+    secure: bool,
+    for_program: bool,
+) -> Option<String> {
     let host = host.to_ascii_lowercase();
     let now = dates::now();
-    let jar = JAR.lock();
-    let mut found: Vec<&Cookie> = jar
+    let all = JAR.lock();
+    let mut found: Vec<&Cookie> = all
         .iter()
         .filter(|cookie| {
             let same_place = match cookie.inside {
                 true => in_domain(&host, &cookie.domain),
                 false => host == cookie.domain,
             };
-            same_place
+            cookie.jar == jar
+                && same_place
                 && in_path(path, &cookie.path)
                 && (secure || !cookie.secure)
                 && !(for_program && cookie.only_http)
@@ -126,4 +140,9 @@ pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Opti
         })
         .collect();
     (!texts.is_empty()).then(|| texts.join("; "))
+}
+
+/// Its session has been closed.
+pub fn empty(jar: u64) {
+    JAR.lock().retain(|cookie| cookie.jar != jar);
 }
