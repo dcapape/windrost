@@ -1,0 +1,245 @@
+  quedan 0
+  figuras: 0x0 32.0.0/32 0.32.0/32 0.0.32/32 32.21.0/32 16.0.16/32 0.16.16/32 16.16.16/32 32.32.32/32 32.32.32/32
+  caminos: 0x0 32.0.0/32 0.0.32/32 32.32.32/32 0.16.0/32 0.0.16/32 32.32.32/32 16.0.0/32 16.0.0/32
+  herencia: 0x0 32.0.0/32 0.0.32/32 32.0.0/32 32.0.0/32 0.32.0/32 0.32.32/32 0.0.32/32
+  opacidad: 0x0 16.16.16/32 24.24.24/32 32.16.16/32 16.16.32/32 16.16.32/32
+  transformaciones: 0x0 32.0.0/32 0.0.32/32 0.16.0/32 0.0.0/32 32.32.32/32 32.32.32/32
+  vista: 0x0 32.0.0/32 32.32.32/32 32.32.32/32 0.0.32/32 0.0.32/32 0.16.0/32 0.16.0/32 32.32.32/32
+  porcentajes: 0x0 32.0.0/32 32.32.32/32 0.0.32/32 0.0.32/32 32.32.32/32
+  gradiente: 0x0 31.0.1/32 16.0.16/32 1.0.31/32 31.0.1/32 16.0.16/32 1.0.31/32 0.32.0/32 0.0.0/32 0.32.0/32
+  gradiente redondo: 0x0 31.31.31/32 20.20.20/32 16.16.16/32 31.0.1/32 17.0.15/32 0.0.32/32
+  sin el gradiente: 0x0 32.0.0/32 0.0.0/32 32.32.32/32
+  recortes: 0x0 32.0.0/32 32.32.32/32 0.0.32/32 32.32.32/32
+  repetidos: 0x0 32.0.0/32 32.32.32/32 0.16.0/32 32.32.32/32
+  rayas: 0x0 0.0.0/32 32.32.32/32 0.0.0/32 32.32.32/32 0.0.0/32 32.32.32/32 0.0.0/32 32.32.32/32 0.0.0/32
+  esquinas: 0x0 0.0.0/32 32.32.32/32 0.0.0/32 32.32.32/32 0.0.0/32 0.0.0/32
+  escondidos: 0x0 32.32.32/32 32.32.32/32 0.0.32/32
+  imagen: 0x0 30.0.2/32 1.31.1/32 0.0.32/32 16.16.16/32 32.32.32/32 32.0.0/32 0.32.0/32 0.0.32/32 32.32.32/32
+  unidades: 0x0 32.0.0/32 32.32.32/32 0.0.32/32 0.0.32/32 32.32.32/32
+  texto: 0x0 32.32.32/32
+  otros: 0x0 32.32.32/32 32.32.32/32 32.32.32/32 32.32.32/32
+  fuera: 0x0 32.0.0/32 32.32.32/32 0.0.32/32
+  mal un valor: 0x0 0.0.0/32 32.0.0/32 0.0.32/32
+  un css: 0x0 0.0.0/32
+  máscara: 0x0 32.0.0/32 32.0.0/32
+  marcado: 0x0 32.0.0/32
+  alfa: 0x0 0.0.0/32 0.0.0/32 0.0.0/32 0.0.0/32
+  raya fina: 0x0 32.0.0/32 32.0.0/32
+  con medidas: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.32.32/32 32.32.32/32
+  sin medidas: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32
+  con sitio: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32
+  se sale: 0x0 32.0.0/32 32.0.0/32 32.32.32/32 32.32.32/32 32.32.32/32
+  cortado por fuera: 0x0 32.0.0/32 32.0.0/32 32.32.32/32 32.32.32/32 32.32.32/32
+  sin lengua: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32
+  sin svg: no se abre true
+  vacío: no se abre true
+  cortado: no se abre true
+  mal cerrado: no se abre true
+  con cabecera: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32
+  con entidades: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32
+  con prefijo: 0x0 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32 32.0.0/32
+  mide 100 100
+  svg tiene ["title", "g", "path", "polygon", "linearGradient"]
+  vista true [0.0, 0.0, 50.0, 50.0]
+  no está: nada
+  uno: rect, dentro de g
+  x Ok([1.0])
+  y Ok((10.0, 1))
+  no dicho Err(false)
+  no existe Err(false)
+  matriz Ok([1.0, 0.0, 0.0, 1.0, 3.0, 4.0])
+  raya Ok([0.0, 0.0, 1.0, 1.0])
+  ancho Ok("20")
+  x: dicho 1, heredado 0
+  rx: dicho 0, heredado 0
+  stroke: dicho 1, heredado 0
+  fill: dicho 0, heredado 0
+  dice ["height", "id", "stroke", "transform", "width", "x", "y"]
+  x como longitud true
+  y como número Ok([5.0])
+  raya como número Err(false)
+  dos: dicho 1, heredado 1
+  tres: extremos Ok(2)
+  esquinas Ok(1)
+  relleno Ok(0)
+  raya Ok("url(#grad) #FF0000") Err(false)
+  identificador Ok("tres") Ok("tres")
+  objeto stroke: true true
+  pintura 5 [1.0, 0.0, 0.0, 1.0] grad
+  de path
+  ahora Ok([0.0, 1.0, 0.0, 1.0])
+  objeto stroke-dasharray: true true
+  rayas 3 [(1.0, 0), (2.0, 0), (3.0, 1)]
+  objeto d: true true
+  camino [1, 3, 11, 0] [1.0, 2.0, 3.0, 4.0, 5.0]
+  ocupa [1.0, 2.0, 5.0, 4.0]
+  objeto points: true true
+  puntos 2 [[1.0, 2.0], [3.0, 4.0]]
+  de más false
+  objeto stroke: false false
+  poner true y otra vez true
+  puesto Ok([1.0, 0.0, 0.0, 1.0])
+  y a otro false
+  escribir true Ok([0.0, 1.0, 0.0, 1.0])
+  mal escrito false
+  otro nombre false
+  a otro false Err(false)
+  número true Ok([7.5])
+  de otro tamaño false
+  quitar true y otra vez true
+  mover true
+  primero circle
+  dentro de sí false
+  sacar true
+  sin nadie nada
+  nuevo true
+  leer otro true nada
+  añadirlo true
+  ya está rect
+  guardar true y volver a leer true
+  con lo mismo polygon
+<svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <title>Un título</title>
+  <g fill="#FF0000" id="grupo" opacity="0.5">
+    <rect fill="#00FF00" height="30" id="uno" stroke="#0000FF" transform="matrix(1 0 0 1 3 4)" width="20" y="10%">
+    </rect>
+    <rect>
+    </rect>
+  </g>
+  <path d="M1,2L3,4H5Z" fill-rule="evenodd" id="tres" stroke="#00FF00" stroke-dasharray="1 2 3%" stroke-linecap="round" stroke-linejoin="bevel">
+  </path>
+  <polygon fill="#FF0000" id="cuatro" points="1,2 3,4">
+  </polygon>
+  <linearGradient id="grad" spreadMethod="reflect">
+  </linearGradient>
+  <svg>
+    <rect id="nuevo" width="9">
+    </rect>
+  </svg>
+</svg>
+  líneas de Windows true
+  documento: quedan 0
+  svg: dice ["id", "x", "y", "width", "height", "viewBox", "preserveAspectRatio", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["svg", "g", "defs", "use", "title", "desc", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "linearGradient", "radialGradient", "clipPath"]
+  g: dice ["id", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["svg", "g", "defs", "use", "title", "desc", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "linearGradient", "radialGradient", "clipPath"]
+  defs: dice ["id", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["svg", "g", "defs", "use", "title", "desc", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "image", "linearGradient", "radialGradient", "clipPath"]
+  use: dice ["id", "x", "y", "width", "height", "xlink:href", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  title: dice ["id"], tiene []
+  desc: dice ["id"], tiene []
+  path: dice ["id", "d", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  rect: dice ["id", "x", "y", "width", "height", "rx", "ry", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  circle: dice ["id", "cx", "cy", "r", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  ellipse: dice ["id", "rx", "ry", "cx", "cy", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  line: dice ["id", "x1", "y1", "x2", "y2", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  polyline: dice ["id", "points", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  polygon: dice ["id", "points", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  image: dice ["id", "x", "y", "width", "height", "preserveAspectRatio", "transform", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc"]
+  linearGradient: dice ["id", "x1", "y1", "x2", "y2", "xlink:href", "gradientTransform", "gradientUnits", "spreadMethod", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc", "stop"]
+  radialGradient: dice ["id", "cx", "cy", "r", "fx", "fy", "xlink:href", "gradientTransform", "gradientUnits", "spreadMethod", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["title", "desc", "stop"]
+  stop: no se crea
+  clipPath: dice ["id", "transform", "clipPathUnits", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "overflow", "clip-path", "clip-rule", "stop-color", "stop-opacity"], tiene ["use", "title", "desc", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]
+  text: no se crea
+  a: no se crea
+  symbol: no se crea
+  switch: no se crea
+  style: no se crea
+  mask: no se crea
+  pattern: no se crea
+  raro: no se crea
+  fill «red»: true Ok("#FF0000")
+  fill «RED»: true Ok("#FF0000")
+  fill «#abc»: true Ok("#AABBCC")
+  fill «rgb(1,2,3)»: true Ok("#010203")
+  fill «rgb(10%, 20%, 30%)»: true Ok("#1A334D")
+  fill «rgb( 300 , -5 , 1.5 )»: false Err(false)
+  fill «none»: true Ok("none")
+  fill «currentColor»: true Ok("currentColor")
+  fill «currentcolor»: true Ok("currentColor")
+  fill «url(#a)»: true Ok("url(#a)")
+  fill «url(#a) none»: true Ok("url(#a) none")
+  fill «url(#a) currentColor»: true Ok("url(#a) currentColor")
+  fill «url('#a')»: false Err(false)
+  fill « red »: true Ok("#FF0000")
+  fill «inherit»: true Ok("inherit")
+  fill «»: false Err(false)
+  stroke-width «3px»: true Ok("3")
+  stroke-width «1em»: false Err(false)
+  stroke-width «1ex»: false Err(false)
+  stroke-width «2pt»: true Ok("2.66667")
+  stroke-width «1mm»: true Ok("3.77953")
+  stroke-width «50%»: true Ok("50%")
+  stroke-width «-1»: true Ok("-1")
+  stroke-width «1e1»: true Ok("10")
+  stroke-width «.5»: true Ok("0.5")
+  stroke-width «0.1»: true Ok("0.1")
+  stroke-width «3 px»: false Err(false)
+  stroke-width «1rem»: false Err(false)
+  stroke-width «inherit»: true Ok("inherit")
+  stroke-miterlimit «0.5»: true Ok("0.5")
+  opacity «2»: true Ok("2")
+  opacity «50%»: false Err(false)
+  opacity «-1»: true Ok("-1")
+  stroke-dasharray «none»: true Ok("")
+  stroke-dasharray «1,2 , 3px»: true Ok("1 2 3")
+  stroke-dasharray «1 -2»: false Err(false)
+  d «M1 2l3-4H5V6h7v8C1 2 3 4 5 6c1 2 3 4 5 6S1 2 3 4s1 2 3 4Q1 2 3 4q1 2 3 4T1 2t1 2A1 2 3 0 1 4 5a1 2 3 104 5z»: true Ok("M1,2l3,-4H5V6h7v8C1,2 3,4 5,6c1,2 3,4 5,6S1,2 3,4s1,2 3,4Q1,2 3,4q1,2 3,4T1,2t1,2A1,2 3 0 1 4,5a1,2 3 1 0 4,5Z")
+  d «m1 2 3 4 5 6»: true Ok("m1,2l3,4l5,6")
+  d «M1 2 L3»: true Ok("M1,2")
+  d «L1 2»: true Ok("")
+  d «»: true Ok("")
+  d «M1.5.5-1e2 3»: true Ok("M1.5,0.5L-100,3")
+  transform «translate(1)»: true Ok("matrix(1 0 0 1 1 0)")
+  transform «translate(1,2) scale(2)»: true Ok("matrix(2 0 0 2 1 2)")
+  transform «rotate(90)»: true Ok("matrix(0 1 -1 0 0 0)")
+  transform «rotate(90 1 2)»: true Ok("matrix(0 1 -1 0 3 1)")
+  transform «scale(2»: false Err(false)
+  transform «»: true Ok("matrix(1 0 0 1 0 0)")
+  transform «matrix(1,0,0,1,0.5,0)»: true Ok("matrix(1 0 0 1 0.5 0)")
+  visibility «collapse»: true Ok("hidden")
+  display «block»: true Ok("inline")
+  fill-rule «nonzero»: true Ok("nonzero")
+  fill-rule «Nonzero»: true Ok("nonzero")
+  stroke-linejoin «miter»: true Ok("miter")
+  clip-path «url(#a)»: true Ok("url(#a)")
+  clip-path «none»: true Ok("url(#)")
+  id «a b»: true Ok("a b")
+  stroke-dashoffset «-3»: true Ok("-3")
+  fill «rgb(300,0,0)»: true Ok("#FF0000")
+  fill «rgb(-5,0,0)»: true Ok("#000000")
+  fill «rgb(1.5,0,0)»: false Err(false)
+  fill «rgb(110%,0%,0%)»: true Ok("#FF0000")
+  fill «rgb(1 2 3)»: false Err(false)
+  fill «rgb(10%,2,3)»: false Err(false)
+  fill «rgb(1,2)»: false Err(false)
+  fill «RGB(1,2,3)»: true Ok("#010203")
+  fill «#ABCD»: false Err(false)
+  fill «url(#a»: false Err(false)
+  fill «url( #a )»: true Ok("url(#a)")
+  fill «url(#a) azul»: false Err(false)
+  fill «url(#a) inherit»: false Err(false)
+  stroke-width «1pc»: true Ok("16")
+  stroke-width «1PX»: true Ok("1")
+  stroke-width «123456.78»: true Ok("123457")
+  stroke-width «0.00001»: true Ok("1e-005")
+  stroke-width «1234567»: true Ok("1.23457e+006")
+  stroke-linejoin «arcs»: false Err(false)
+  stop-color «currentColor»: true Ok("currentColor")
+  transform «translate(1,2),scale(2)»: true Ok("matrix(2 0 0 2 1 2)")
+  d «M1 2 3 4z5 6»: true Ok("M1,2L3,4Z")
+  a viewBox: [Ok("0 0 -1 1"), Err(false)]
+  a preserveAspectRatio: [Ok("defer xMinYMin slice"), Err(false)]
+  b xlink:href: [Ok("#a"), Ok("a")]
+  b href: [Err(false), Err(false)]
+  b x1: [Ok("1%"), Err(false)]
+  b x2: [Err(false), Err(false)]
+  otro true Ok("#d")
+  c offset: [Ok("50%"), Err(false)]
+  d points: [Err(false), Err(false)]
+  e clipPathUnits: [Err(false), Err(false)]
+  raíz viewBox: Ok("0 0 5.5 6")
+  raíz preserveAspectRatio: Ok("xMidYMid meet")
+  raíz overflow: Ok("hidden")
+  añadidos true 3
+  cambiado true
+  trozos: 0x0 32.0.0/32 0.0.32/32 32.32.32/32 0.16.0/32
+  quedan [0, 0, 0]
+fábrica: quedan 0

@@ -244,6 +244,15 @@ const DIRECT2D: &str = "direct2d";
 const DIRECT2D_OUTPUT: &str = include_str!("direct2d.txt");
 const DIRECT2D_CONTEXTS: &str = include_str!("direct2d-contextos.txt");
 const DIRECT2D_EFFECTS: &str = include_str!("direct2d-dibujos.txt");
+const DIRECT2D_SVG: &str = include_str!("direct2d-svg.txt");
+
+/// That of `direct2d.exe newer`: ink, gradient meshes, compressed images, metafiles and colors.
+const DIRECT2D_NEWER: &str = include_str!("direct2d-nuevo.txt");
+const GDIPLUS: &str = "gdiplus";
+/// That of `gdiplus.exe more`, with the fonts of mi-os.
+const GDIPLUS_MORE: &str = include_str!("gdiplus.txt");
+/// How many of its 27,000 words may be different: pixels on the edge of a curve or of an image.
+const GDIPLUS_EDGES: usize = 120;
 /// Direct2D on top of what Direct3D draws.
 const SURFACE_OUTPUT: &str = include_str!("direct3d-superficie.txt");
 /// DirectWrite, with the same fonts in both places: texts in boxes, and the rest.
@@ -990,7 +999,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 63] = [
+const SCENARIOS: [Scenario; 64] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1202,7 +1211,13 @@ const SCENARIOS: [Scenario; 63] = [
             ),
             (
                 "guardado y leído, igual: true",
-                "<ir 82,187><arrastrar 200,17><foto enriquecido-elegido><alt+f4>",
+                "<ir 82,187><arrastrar 200,17><foto enriquecido-elegido>",
+            ),
+            ("elegido \"Este párrafo", "<ir 356,362><doble>"),
+            // A word is moved to another line, and then undone.
+            (
+                "elegido \"nueva \"",
+                "<arrastrar -236,-136><foto enriquecido-arrastrado><ctrl+z><foto enriquecido-devuelto><ctrl+y><alt+f4>",
             ),
         ],
         expected: &[
@@ -1214,6 +1229,7 @@ const SCENARIOS: [Scenario; 63] = [
             r#"modelo: historia 0x0 Some("uno dos\r")"#,
             r#"modelo: pegar texto 0x0 "uno \rtresdos""#,
             "modelo: copiar nada 0x1",
+            "«nueva Pan»",
             "adiós",
             PROGRAMS_DONE,
         ],
@@ -1293,7 +1309,7 @@ const SCENARIOS: [Scenario; 63] = [
             ),
             (
                 "acaba de elegir",
-                "<ir 762,283><clic><ir 724,169><clic><ir 480,169><clic><ir 70,277><clic><foto piezas-usada><alt+f4>",
+                "<ir 762,283><clic><ir 724,169><clic><ir 480,169><clic><ir 70,277><clic><ir 475,408><clic><foto piezas-usada><alt+f4>",
             ),
             ("cuadro abierto", "<foto piezas-tareas><ir 393,433><clic>"),
             ("detalles a la vista: 1", "<foto piezas-detalles><alt+r>"),
@@ -1311,6 +1327,7 @@ const SCENARIOS: [Scenario; 63] = [
             "grupo 7: plegado 1",
             "orden del grupo 3",
             "pestaña cambiada en 1",
+            "grupo 9: entero",
             "adiós",
             "cuadro cerrado: 0x0 2",
             "atajo 9: 0x4b0003",
@@ -1351,7 +1368,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: "dialogs-new",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\cuadros.exe new save;C:\Pruebas\cuadros.exe new open;C:\Pruebas\cuadros.exe new folder;C:\Pruebas\cuadros.exe new changes",
+        command_line: r"run=C:\Pruebas\cuadros.exe new save;C:\Pruebas\cuadros.exe new open;C:\Pruebas\cuadros.exe new folder;C:\Pruebas\cuadros.exe new changes;C:\Pruebas\cuadros.exe new browse",
         disk: true,
         network: false,
         keys: &[
@@ -1371,6 +1388,10 @@ const SCENARIOS: [Scenario; 63] = [
                 "cuadro nuevo de cambios",
                 "<ir 260,574><clic>hola<ir 365,574><clic> <ir 610,574><clic><foto cuadros-nuevos-cambios><abajo><abajo><intro><ir 420,541><clic>otra<ir 700,608><clic>",
             ),
+            (
+                "cuadro de carpetas",
+                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,276><clic><ir 683,592><clic>",
+            ),
         ],
         expected: &[
             r"0x0
@@ -1378,10 +1399,31 @@ const SCENARIOS: [Scenario; 63] = [
             "letras 1, copia 0",
             r"0x0
 «C:\Pruebas»",
+            // The first folder is refused by the program, and the dialog opens again.
+            "empieza, 77\nelige «C:\\Windows»\nelige «C:\\Pruebas»\n«Pruebas» «C:\\Pruebas»",
             // The typed text and keyboard stay put even if the program changes the controls.
             "control 3: marcado 1\n    control 3: marcado 0\n    control 2: se abre",
             "escrito «hola»",
             "elegido 8",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "printing",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\completas.exe print",
+        disk: true,
+        network: false,
+        keys: &[
+            ("> C:", "<foto imprimir-pagina><intro>"),
+            ("página: 1", "<foto imprimir-cuadro><intro>"),
+            ("imprimir: 1", "<foto imprimir-archivo><intro>"),
+        ],
+        expected: &[
+            "página: 1 [21000, 29700] Rect { left: 1000, top: 1500, right: 1000, bottom: 1550 }",
+            "imprimir: 1 0x0 1-20, 1 copias",
+            "documento: Ok(())",
+            r#"archivo: "Mi informe.pdf" true"#,
             PROGRAMS_DONE,
         ],
     },
@@ -1760,9 +1802,9 @@ const SCENARIOS: [Scenario; 63] = [
         ],
     },
     Scenario {
-        name: "gdiplus",
+        name: GDIPLUS,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\gdiplus.exe",
+        command_line: r"run=C:\Pruebas\gdiplus.exe;C:\Pruebas\gdiplus.exe more",
         disk: true,
         network: false,
         keys: &[],
@@ -1958,7 +2000,7 @@ const SCENARIOS: [Scenario; 63] = [
     Scenario {
         name: DIRECT2D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct2d.exe counts;C:\Pruebas\direct2d.exe paint;C:\Pruebas\direct2d.exe contexts;C:\Pruebas\direct2d.exe drawings;C:\Pruebas\direct2d.exe",
+        command_line: r"run=C:\Pruebas\direct2d.exe counts;C:\Pruebas\direct2d.exe paint;C:\Pruebas\direct2d.exe contexts;C:\Pruebas\direct2d.exe drawings;C:\Pruebas\direct2d.exe svg;C:\Pruebas\direct2d.exe newer;C:\Pruebas\direct2d.exe",
         disk: true,
         network: false,
         keys: &[("dibujado: 0x0", "<foto direct2d-ventana><alt+f4>")],
@@ -2631,6 +2673,17 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         compare_saved(folder, DIRECT2D, "direct2d.exe paint", colors)?;
         compare_saved(folder, DIRECT2D, "direct2d.exe contexts", DIRECT2D_CONTEXTS)?;
         compare_saved(folder, DIRECT2D, "direct2d.exe drawings", DIRECT2D_EFFECTS)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe svg", DIRECT2D_SVG)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe newer", DIRECT2D_NEWER)?;
+    }
+    if scenario.name == GDIPLUS {
+        compare_drawings(
+            folder,
+            GDIPLUS,
+            "gdiplus.exe more",
+            GDIPLUS_MORE,
+            GDIPLUS_EDGES,
+        )?;
     }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
@@ -2820,6 +2873,47 @@ fn compare_saved(folder: &Path, scenario: &str, line: &str, expected: &str) -> R
     no_differences(&differences_in(&log, &start, line, &expected, 0))
 }
 
+/// The same, when a few colours may be others: at most `allowed` in the whole output.
+fn compare_drawings(
+    folder: &Path,
+    scenario: &str,
+    line: &str,
+    expected: &str,
+    allowed: usize,
+) -> Result {
+    let bytes = read(&folder.join(format!("{scenario}.log")))?;
+    let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let expected = expected.replace('\r', "");
+    let start = format!("> {TESTS}\\{line}\n");
+    let output = log.split_once(&start).map_or("", |(_, rest)| rest);
+    let is_color = |word: &str| word == "-" || (word.contains('/') && word.contains('.'));
+    let mut others = 0;
+    let mut actual = String::new();
+    // Where only colours change, they are counted and taken as equal.
+    let mut lines = output.lines();
+    for expected in expected.lines() {
+        let own = lines.next().unwrap_or("(nothing)");
+        let pairs = || own.split(' ').zip(expected.split(' '));
+        let different = pairs().filter(|(one, other)| !is_same(one, other));
+        let is_drawing = own.split(' ').count() == expected.split(' ').count()
+            && different
+                .clone()
+                .all(|(one, other)| is_color(one) && is_color(other));
+        if is_drawing {
+            others += different.count();
+        }
+        actual += if is_drawing { expected } else { own };
+        actual.push('\n');
+    }
+    let rest: Vec<&str> = lines.collect();
+    let log = format!("{start}{actual}{}", rest.join("\n"));
+    no_differences(&differences_in(&log, &start, line, &expected, 0))?;
+    if others > allowed {
+        return Err(format!("{line}: {others} colours are not those of Windows").into());
+    }
+    Ok(())
+}
+
 /// Do two lines say the same thing? Direct2D colours (`red.green.blue/alpha`, 8 at a time)
 /// may change a little, because the graphics card rounds its own way.
 fn is_same(actual: &str, expected: &str) -> bool {
@@ -2891,7 +2985,7 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     } else if scenario.name == benchmark::NAME {
         // Here slowness is not a failure.
         5 * BOOT_TIMEOUT
-    } else if scenario.name == LETTERS {
+    } else if [LETTERS, GDIPLUS].contains(&scenario.name) {
         // Writes thousands of lines and downloads fonts.
         3 * BOOT_TIMEOUT
     } else if scenario.name == REGISTRY {

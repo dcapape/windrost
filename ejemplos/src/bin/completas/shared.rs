@@ -42,6 +42,89 @@ unsafe extern "system" {
     ) -> u64;
     fn CloseHandle(handle: u64) -> i32;
     fn GetLastError() -> u32;
+    fn GlobalAddAtomW(name: *const u16) -> u16;
+    fn GlobalDeleteAtom(atom: u16) -> u16;
+    fn GlobalFindAtomW(name: *const u16) -> u16;
+    fn GlobalGetAtomNameW(atom: u16, target: *mut u16, size: i32) -> u32;
+}
+
+#[link(name = "wininet", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn InternetSetCookieW(url: *const u16, name: *const u16, data: *const u16) -> i32;
+    fn InternetGetCookieW(
+        url: *const u16,
+        name: *const u16,
+        target: *mut u16,
+        size: *mut u32,
+    ) -> i32;
+}
+
+const ATOM: &str = "mi-os átomo compartido";
+const ANSWER: &str = "mi-os respuesta";
+const SITE: &str = "http://galletas.test/carpeta/pagina";
+
+fn cookies() -> String {
+    let mut text = [0u16; 200];
+    let mut size = 200;
+    let url = wide(SITE);
+    unsafe {
+        match InternetGetCookieW(url.as_ptr(), null(), text.as_mut_ptr(), &mut size) {
+            0 => format!("error {}", GetLastError()),
+            _ => String::from_utf16_lossy(&text[..size as usize - 1]),
+        }
+    }
+}
+
+fn set_cookie(name: &str, data: &str) -> i32 {
+    let (url, name, data) = (wide(SITE), wide(name), wide(data));
+    unsafe { InternetSetCookieW(url.as_ptr(), name.as_ptr(), data.as_ptr()) }
+}
+
+/// The other process of `kept`: sees what the first one left, and leaves something else.
+pub fn keep(atom: u16) {
+    let mut name = [0u16; 60];
+    unsafe {
+        let count = GlobalGetAtomNameW(atom, name.as_mut_ptr(), 60) as usize;
+        check(
+            "el átomo del otro",
+            String::from_utf16_lossy(&name[..count]),
+            ATOM.into(),
+        );
+        check("se encuentra", GlobalFindAtomW(wide(ATOM).as_ptr()), atom);
+        GlobalDeleteAtom(atom);
+        GlobalAddAtomW(wide(ANSWER).as_ptr());
+    }
+    check("solo las guardadas", cookies(), "dura=mucho".into());
+    set_cookie("otra", "más; expires=Fri, 01 Jan 2100 00:00:00 GMT");
+    set_cookie("dura", "x; max-age=0");
+    if crate::own::has_failed() {
+        std::process::exit(1);
+    }
+}
+
+/// Global atoms and saved cookies are for all programs.
+fn kept() {
+    unsafe {
+        let atom = GlobalAddAtomW(wide(ATOM).as_ptr());
+        set_cookie("dura", "mucho; expires=Fri, 01 Jan 2100 00:00:00 GMT");
+        set_cookie("breve", "poco");
+        check("las dos", cookies(), "dura=mucho; breve=poco".into());
+        let program = std::env::current_exe().unwrap();
+        let status = Command::new(program)
+            .args(["keep", &atom.to_string()])
+            .status();
+        check("lo ve otro programa", status.unwrap().code(), Some(0));
+        check("átomo borrado", GlobalFindAtomW(wide(ATOM).as_ptr()), 0);
+        let answer = GlobalFindAtomW(wide(ANSWER).as_ptr());
+        check("el que ha puesto", answer >= 0xC000, true);
+        GlobalDeleteAtom(answer);
+        check(
+            "lo que ha cambiado",
+            cookies(),
+            "breve=poco; otra=más".into(),
+        );
+        set_cookie("otra", "x; max-age=0");
+    }
 }
 
 unsafe fn open_file() -> u64 {
@@ -123,6 +206,7 @@ pub fn child() -> i32 {
 }
 
 pub fn run() {
+    kept();
     unsafe {
         let name = wide(NAME);
         let mapping = CreateFileMappingW(u64::MAX, 0, READ_WRITE, 0, SIZE as u32, name.as_ptr());

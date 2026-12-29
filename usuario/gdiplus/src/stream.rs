@@ -113,9 +113,31 @@ pub struct Stream {
 
 #[repr(C)]
 struct Table {
-    unknown: [u64; 3],
+    query: u64,
+    /// `AddRef` and `Release`.
+    hold: unsafe extern "system" fn(*mut Stream) -> u32,
+    release: unsafe extern "system" fn(*mut Stream) -> u32,
     read: unsafe extern "system" fn(*mut Stream, *mut u8, u32, *mut u32) -> i32,
     write: unsafe extern "system" fn(*mut Stream, *const u8, u32, *mut u32) -> i32,
+}
+
+/// A stream that does not go away while it is held.
+pub struct Held(pub *mut Stream);
+
+impl Held {
+    pub unsafe fn new(stream: *mut Stream) -> Result<Self> {
+        unsafe {
+            ((*crate::at(stream)?.table).hold)(stream);
+        }
+        Ok(Self(stream))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: it was held when creating this.
+        unsafe { ((*(*self.0).table).release)(self.0) };
+    }
 }
 
 pub unsafe fn read_stream(stream: *mut Stream) -> Result<Vec<u8>> {

@@ -143,6 +143,10 @@ const PATH: &str = r"Software\mi-os-completas";
 
 thread_local! { static WRONG: Cell<u32> = const { Cell::new(0) } }
 
+pub fn has_failed() -> bool {
+    WRONG.get() != 0
+}
+
 pub fn check<T: PartialEq + Debug>(what: &str, found: T, expected: T) {
     if found == expected {
         println!("{what}: bien");

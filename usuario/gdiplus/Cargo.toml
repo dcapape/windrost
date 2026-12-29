@@ -8,7 +8,6 @@ license.workspace = true
 comun = { path = "../../comun" }
 libm = { workspace = true }
 miniz_oxide = { workspace = true }
-tiny-skia-path = { workspace = true }
 ttf-parser = { workspace = true, features = ["no-std-float", "opentype-layout"] }
 weezl = { workspace = true }
 zune-core = { workspace = true }

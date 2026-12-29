@@ -1,6 +1,6 @@
 //! Matrices: they rotate, stretch and move points.
 
-use crate::{Failure, Point, WholePoint, api, at, discard, give, list, put};
+use crate::{Failure, Point, Rect, WholePoint, WholeRect, api, at, discard, give, list, put};
 
 /// `[m11, m12, m21, m22, dx, dy]`: `x' = x·m11 + y·m21 + dx`, `y' = x·m12 + y·m22 + dy`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -14,6 +14,23 @@ impl Matrix {
 
     pub const fn moving(x: f32, y: f32) -> Self {
         Self([1.0, 0.0, 0.0, 1.0, x, y])
+    }
+
+    /// The one that takes a rectangle to the parallelogram with those corners: the first one, the
+    /// one on its right and the one below.
+    pub fn between(from: Rect, [corner, right, below]: [Point; 3]) -> Option<Self> {
+        if from.width == 0.0 || from.height == 0.0 {
+            return None;
+        }
+        let to = Self([
+            (right.x - corner.x) / from.width,
+            (right.y - corner.y) / from.width,
+            (below.x - corner.x) / from.height,
+            (below.y - corner.y) / from.height,
+            corner.x,
+            corner.y,
+        ]);
+        Some(Self::moving(-from.x, -from.y).then(&to))
     }
 
     pub const fn scaling(x: f32, y: f32) -> Self {
@@ -192,6 +209,33 @@ api! {
             let point = &mut *points.add(index);
             *point = matrix.apply(*point);
         }
+    }
+
+    fn GdipVectorTransformMatrixPointsI(
+        matrix: *mut Matrix, points: *mut WholePoint, count: i32,
+    ) {
+        let [a, b, c, d, ..] = at(matrix)?.0;
+        let matrix = Matrix([a, b, c, d, 0.0, 0.0]);
+        for index in 0..list(points, count)?.len() {
+            let point = &mut *points.add(index);
+            *point = matrix.apply((*point).into()).rounded();
+        }
+    }
+
+    /// The one that takes a rectangle to a parallelogram: its first three corners are given.
+    fn GdipCreateMatrix3(rect: *const Rect, points: *const Point, target: *mut *mut Matrix) {
+        let rect = *rect.as_ref().ok_or(Failure::InvalidParameter)?;
+        let points = points.cast::<[Point; 3]>().as_ref().ok_or(Failure::InvalidParameter)?;
+        give(target, Matrix::between(rect, *points).ok_or(Failure::InvalidParameter)?)?;
+    }
+
+    fn GdipCreateMatrix3I(
+        rect: *const WholeRect, points: *const WholePoint, target: *mut *mut Matrix,
+    ) {
+        let rect = *rect.as_ref().ok_or(Failure::InvalidParameter)?;
+        let points = points.cast::<[WholePoint; 3]>().as_ref().ok_or(Failure::InvalidParameter)?;
+        let matrix = Matrix::between(rect.into(), points.map(Point::from));
+        give(target, matrix.ok_or(Failure::InvalidParameter)?)?;
     }
 }
 

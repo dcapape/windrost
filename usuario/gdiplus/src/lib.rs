@@ -1,9 +1,9 @@
 //! `gdiplus.dll` of mi-os (GDI+): fills, strokes, text and images with antialiased edges, in a GDI
-//! context or in a bitmap.
+//! context, in a bitmap or in a metafile.
 //!
-//! It has what SumatraPDF uses. Gradients, textures, curves that go through points, metafiles and
-//! almost all the hatches are missing; of the image formats, it reads PNG, JPEG, GIF, BMP and TIFF,
-//! and saves PNG and BMP.
+//! It has all the documented functions. The colors always have 8 bits per channel: the formats of 48
+//! and 64 bits are missing, and so are 16-bit grays. It reads PNG, JPEG, GIF, BMP, TIFF, icons and
+//! metafiles, and saves all of them but icons.
 //!
 //! C++ programs do not call these functions by hand, but from the classes in `gdiplus.h`, which
 //! only store the pointer they are given here.
@@ -15,35 +15,61 @@
 
 extern crate alloc;
 
+mod attributes;
 mod bitmap;
 mod brush;
+mod caps;
 mod codec;
+mod container;
+mod convert;
+mod curves;
 mod decode;
+mod driver;
+mod effects;
 mod faces;
+mod fax;
 mod font;
 mod format;
 mod gdi;
 mod gif;
+mod gradient;
 mod graphics;
+mod icon;
+mod jpeg;
 mod matrix;
+mod metafile;
+mod objects;
 #[path = "../../dwrite/src/raster.rs"]
 #[allow(dead_code)]
 mod outline;
+mod pages;
 mod path;
+mod pen;
+mod player;
 #[path = "../../user32/src/png.rs"]
 mod png;
 mod properties;
 mod raster;
+mod recorder;
+mod records;
 mod region;
 mod sample;
+mod saving;
+mod scans;
 mod startup;
 mod stream;
 mod string;
+mod stroke;
 mod surface;
 #[path = "../../dwrite/src/text.rs"]
 #[allow(dead_code)]
 mod text;
+mod texture;
+#[path = "../../dwrite/src/thick.rs"]
+mod thick;
 mod tiff;
+mod walk;
+mod warp;
 
 use alloc::boxed::Box;
 
@@ -66,6 +92,8 @@ pub enum Failure {
     NotImplemented = 6,
     Win32 = 7,
     WrongState = 8,
+    /// The program has asked to stop.
+    Aborted = 9,
     FileNotFound = 10,
     UnknownImageFormat = 13,
     FontFamilyNotFound = 14,
@@ -177,6 +205,34 @@ impl From<WholeRect> for Rect {
             height,
         } = rect;
         Self::new(x as f32, y as f32, width as f32, height as f32)
+    }
+}
+
+impl From<Point> for WholePoint {
+    fn from(point: Point) -> Self {
+        Self {
+            x: matrix::round(point.x),
+            y: matrix::round(point.y),
+        }
+    }
+}
+
+impl Point {
+    /// To the nearest whole numbers.
+    pub fn rounded(self) -> WholePoint {
+        self.into()
+    }
+}
+
+impl Rect {
+    /// To the nearest whole numbers, each of the four.
+    pub fn rounded(self) -> WholeRect {
+        WholeRect {
+            x: matrix::round(self.x),
+            y: matrix::round(self.y),
+            width: matrix::round(self.width),
+            height: matrix::round(self.height),
+        }
     }
 }
 

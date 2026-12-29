@@ -55,7 +55,6 @@ sha1 | SHA-1 digests of `CryptCreateHash`, in `kernel32.dll`
 sha2 | check the SHA-256 of each download, and the SHA-2 digests of `CryptCreateHash`
 tar-no-std | read tar archives in the manager
 tiny-skia | fill Direct2D shapes, in `d2d1.dll`
-tiny-skia-path | the outline of thick and dashed lines in `gdiplus.dll`
 tokio | test named pipes from `tuberias_tokio.exe`, as Rust programs use them
 ttf-parser | read font metrics and outlines in `dwrite.dll`
 unicode-bidi | order texts that mix both directions, in `dwrite.dll`

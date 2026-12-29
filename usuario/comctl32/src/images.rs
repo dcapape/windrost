@@ -169,8 +169,10 @@ impl List {
             let at = (y * width + x) as usize;
             let color = pixels[at];
             if has_alpha {
-                // `user32` already gives them multiplied.
-                return color;
+                // The images of the list are multiplied.
+                let alpha = color >> 24;
+                let part = |shift: u32| ((color >> shift & 0xFF) * alpha / 255) << shift;
+                return alpha << 24 | part(16) | part(8) | part(0);
             }
             let hidden = mask
                 .as_ref()

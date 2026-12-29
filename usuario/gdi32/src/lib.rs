@@ -20,6 +20,9 @@ mod draw;
 mod face;
 mod fonts;
 mod glyphs;
+#[allow(dead_code)] // the names are those of the functions
+#[path = "../../combase/src/lazy.rs"]
+mod lazy;
 mod leftover;
 mod matrix;
 mod metafile;
@@ -28,6 +31,8 @@ mod objects;
 mod old_metafile;
 mod opengl;
 mod path;
+mod pdf;
+mod printer;
 mod printing;
 mod profiles;
 mod raster;

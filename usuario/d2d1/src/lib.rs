@@ -3,8 +3,7 @@
 //! from `dwrite.dll`.
 //!
 //! There are also device contexts, with their effects and their lists, and Direct3D surfaces. Still
-//! missing are each program's own effects, which are written with shaders, metafiles, printing, SVG
-//! and compressed images (BC1 to BC3).
+//! missing are each program's own effects, which are written with shaders, and printing.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -14,6 +13,7 @@
 extern crate alloc;
 
 mod bitmap;
+mod blocks;
 mod brush;
 mod context;
 mod device;
@@ -23,22 +23,29 @@ mod factory;
 mod formats;
 mod geometry;
 mod image;
+mod ink;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 mod lean;
 mod list;
+mod lookup;
 mod maths;
+mod metafile;
+mod newer;
 #[path = "../../combase/src/object.rs"]
 mod object;
 #[path = "../../shell32/src/owned.rs"]
 mod owned;
 mod paint;
+mod patches;
 mod picture;
 mod shape;
 mod sink;
+mod source;
 mod state;
 mod stroke;
 mod surface;
+mod svg;
 mod sweep;
 mod target;
 mod text;
@@ -67,6 +74,7 @@ const NO_MEMORY: i32 = 0x8007_000E_u32 as i32;
 /// Direct2D's own errors.
 mod error {
     pub const WRONG_STATE: i32 = 0x8899_0001_u32 as i32;
+    pub const UNSUPPORTED_OPERATION: i32 = 0x8899_0003_u32 as i32;
     pub const BAD_NUMBER: i32 = 0x8899_0011_u32 as i32;
     pub const POP_DID_NOT_MATCH: i32 = 0x8899_0014_u32 as i32;
     pub const UNBALANCED: i32 = 0x8899_0016_u32 as i32;

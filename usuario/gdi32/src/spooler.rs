@@ -1,4 +1,4 @@
-//! The rest of `winspool.drv`, which has no printers to manage, and the drawing functions used by
+//! The rest of `winspool.drv`, which only has one printer and nothing to manage in it, and the drawing functions used by
 //! printer drivers, which mi-os does not load.
 
 use crate::{Bool, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail};
@@ -75,23 +75,23 @@ macro_rules! empty_short {
 }
 
 refusals! {
-    // For an open printer, and none is ever opened.
+    // Of a printer that is managed: those of this one only draw.
     INVALID_HANDLE => {
         AbortPrinter AddFormA AddFormW AddJobA AddJobW CloseSpoolFileHandle ConfigurePortA
         ConfigurePortW DeleteFormA DeleteFormW DeletePrinter DeletePrinterIC DevQueryPrint
-        DevQueryPrintEx EndDocPrinter EndPagePrinter EnumFormsA EnumFormsW EnumJobsA
-        EnumJobsW EnumPrintProcessorDatatypesA EnumPrintProcessorDatatypesW EnumPrintersA
+        DevQueryPrintEx EndDocPrinter EndPagePrinter
+        EnumPrintProcessorDatatypesA EnumPrintProcessorDatatypesW
         FindClosePrinterChangeNotification FindNextPrinterChangeNotification FlushPrinter
-        FreePrinterNotifyInfo GetDefaultPrinterA GetFormA GetFormW GetJobA GetJobW
+        FreePrinterNotifyInfo GetFormA GetFormW GetJobA GetJobW
         GetPrintExecutionData GetPrintProcessorDirectoryA GetPrintProcessorDirectoryW
-        GetPrinterA GetPrinterDriver2A GetPrinterDriver2W GetPrinterDriverA
+        GetPrinterDriver2A GetPrinterDriver2W
         GetPrinterDriverDirectoryA GetPrinterDriverDirectoryW
-        IsValidDevmodeA IsValidDevmodeW OpenPrinter2A OpenPrinter2W OpenPrinterA
+
         PlayGdiScriptOnPrinterIC PrinterProperties ReadPrinter ResetPrinterA ResetPrinterW
-        ScheduleJob SetDefaultPrinterA SetDefaultPrinterW SetFormA SetFormW SetJobA SetJobW
+        ScheduleJob SetFormA SetFormW SetJobA SetJobW
         SetPortA SetPortW SetPrinterA SetPrinterW StartPagePrinter WritePrinter XcvDataW
         CommitSpoolData CreatePrinterIC FindFirstPrinterChangeNotification
-        GetSpoolFileHandle StartDocPrinterA StartDocPrinterW WaitForPrinterChange
+        GetSpoolFileHandle WaitForPrinterChange
     }
     INVALID_PRINTER_NAME => {
         AddPrinterA AddPrinterW ConnectToPrinterDlg
@@ -143,8 +143,8 @@ answers! {
         UploadPrinterDriverPackageW
     }
     -1 => i32 {
-        AdvancedDocumentPropertiesA AdvancedDocumentPropertiesW DeviceCapabilitiesA
-        DocumentPropertiesA ExtDeviceMode
+        AdvancedDocumentPropertiesA AdvancedDocumentPropertiesW
+        ExtDeviceMode
     }
     0 => u32 {
         RouterFreeBidiResponseContainer

@@ -1,6 +1,7 @@
 //! How a text is laid out: aligned, trimmed, with which margin.
 
-use crate::{Failure, api, at, discard, give, list, put};
+use crate::records::{MAGIC, Reader, floats, number};
+use crate::{Failure, Result, api, at, discard, give, list, put};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
@@ -42,6 +43,8 @@ pub struct Format {
     /// `CharacterRange`: the first one and how many.
     pub ranges: Vec<[i32; 2]>,
     language: u16,
+    /// Which digits the numbers are written with. Only kept.
+    digits: (u16, i32),
 }
 
 impl Format {
@@ -58,7 +61,56 @@ impl Format {
             tabs: Vec::new(),
             ranges: Vec::new(),
             language,
+            digits: (0, 0),
         }
+    }
+
+    pub fn write(&self, target: &mut Vec<u8>) {
+        let (language, substitution) = self.digits;
+        for value in [
+            MAGIC,
+            self.flags as u32,
+            self.language as u32,
+            self.align as u32,
+            self.line_align as u32,
+            substitution as u32,
+            language as u32,
+            self.first_tab.to_bits(),
+            self.hotkey as u32,
+            self.margin.to_bits(),
+            self.margin.to_bits(),
+            self.tracking.to_bits(),
+            self.trimming as u32,
+            self.tabs.len() as u32,
+            self.ranges.len() as u32,
+        ] {
+            number(target, value);
+        }
+        floats(target, &self.tabs);
+        let ranges = self.ranges.as_flattened();
+        ranges
+            .iter()
+            .for_each(|&value| number(target, value as u32));
+    }
+
+    pub fn read(reader: &mut Reader) -> Result<Self> {
+        reader.version()?;
+        let flags = reader.whole()?;
+        let mut format = Self::new(flags, reader.number()? as u16);
+        format.align = reader.whole()?;
+        format.line_align = reader.whole()?;
+        let substitution = reader.whole()?;
+        format.digits = (reader.number()? as u16, substitution);
+        format.first_tab = reader.float()?;
+        format.hotkey = reader.whole()?;
+        // Both margins are always the same.
+        [format.margin, _, format.tracking] = reader.floats()?;
+        format.trimming = reader.whole()?;
+        let (tabs, ranges) = (reader.count()?, reader.count()?);
+        format.tabs = (0..tabs).map(|_| reader.float()).collect::<Result<_>>()?;
+        let mut range = || Ok([reader.whole()?, reader.whole()?]);
+        format.ranges = (0..ranges).map(|_| range()).collect::<Result<_>>()?;
+        Ok(format)
     }
 
     /// Without margins: the text measures what its letters do.
@@ -173,7 +225,19 @@ api! {
         }
     }
 
-    fn GdipSetStringFormatDigitSubstitution(format: *mut Format, language: u16, _digits: i32) {
-        at(format)?.language = language;
+    fn GdipSetStringFormatDigitSubstitution(format: *mut Format, language: u16, digits: i32) {
+        at(format)?.digits = (language, digits);
+    }
+
+    fn GdipGetStringFormatDigitSubstitution(
+        format: *mut Format, language: *mut u16, digits: *mut i32,
+    ) {
+        let own = at(format)?.digits;
+        if !language.is_null() {
+            put(language, own.0)?;
+        }
+        if !digits.is_null() {
+            put(digits, own.1)?;
+        }
     }
 }
