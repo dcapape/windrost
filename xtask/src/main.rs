@@ -1599,7 +1599,7 @@ const SCENARIOS: [Scenario; 68] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 8000><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-internet> <alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-internet> <alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
             (
                 r"C:\>",
@@ -1617,7 +1617,7 @@ const SCENARIOS: [Scenario; 68] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-on><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
             (
                 r"C:\>",
