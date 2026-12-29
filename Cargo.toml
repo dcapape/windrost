@@ -12,6 +12,8 @@ members = [
     "usuario/comdlg32",
     "usuario/crypt32",
     "usuario/d2d1",
+    "usuario/d3d12",
+    "usuario/dsound",
     "usuario/dwmapi",
     "usuario/dxgi",
     "usuario/gdi32",
@@ -25,22 +27,27 @@ members = [
     "usuario/msimg32",
     "usuario/msvcrt",
     "usuario/ntdll",
+    "usuario/oleacc",
     "usuario/oleaut32",
     "usuario/ordenes",
     "usuario/explorer",
     "usuario/regedit",
+    "usuario/rpcrt4",
     "usuario/scp",
     "usuario/secur32",
     "usuario/shell32",
     "usuario/shutdown",
     "usuario/tzutil",
     "usuario/user32",
+    "usuario/usp10",
     "usuario/dwrite",
     "usuario/uxtheme",
     "usuario/version",
     "usuario/vulkan",
     "usuario/winmm",
+    "usuario/wldap32",
     "usuario/ws2_32",
+    "usuario/wsock32",
     "xtask",
 ]
 default-members = ["xtask"]
@@ -53,7 +60,7 @@ license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `puressh` trae `scp.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
-# `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`), `tiny-skia`, de `d2d1.dll`, `tiny-skia-path`, de `gdiplus.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
+# `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`), `tiny-skia`, de `d2d1.dll`, `tiny-skia-path`, de `gdiplus.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll` (`unicode-bidi`, también de `usp10.dll`), y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 aes = { version = "=0.9.4", default-features = false }
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }

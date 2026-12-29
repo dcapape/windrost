@@ -26,6 +26,7 @@ mod certificate;
 mod chain;
 mod decode;
 mod der;
+mod dialogs;
 mod encode;
 mod fields;
 mod file;

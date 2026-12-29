@@ -2431,6 +2431,8 @@ unsafe extern "system" fn full_procedure(window: Handle, message: u32, w: u64, l
                 send(item(209), 0xF1, 1, 0);
                 send(item(211), 0xF1, 1, 0);
                 SetScrollInfo(item(208), 2, &scroll_info(7, [0, 100, 25, 30]), 1);
+                // Windows gives `WS_EX_CONTROLPARENT` to the ones that are not children.
+                println!("estilo {:#x}", GetWindowLongPtrW(window, -20));
                 println!("diálogo listo");
                 return 1;
             }

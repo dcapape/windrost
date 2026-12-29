@@ -15,6 +15,7 @@ mod native;
 mod old;
 mod overlapped;
 mod providers;
+mod queries;
 mod records;
 mod settings;
 mod socket;

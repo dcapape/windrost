@@ -253,7 +253,13 @@ pub extern "system" fn InternetSetStatusCallback(handle: u64, callback: u64) -> 
 
 pub fn cookies_for(url: &[u16], with_hidden: bool) -> Result<String> {
     let place = crate::crack::Place::parse(url)?;
-    let found = cookies::matching(&place.host, &place.path, place.secure, !with_hidden);
+    let found = cookies::matching(
+        cookies::COMMON,
+        &place.host,
+        &place.path,
+        place.secure,
+        !with_hidden,
+    );
     found.ok_or(error::NO_MORE_ITEMS)
 }
 
@@ -263,7 +269,7 @@ pub fn set_cookie(url: &[u16], name: &str, data: &str) -> Result {
         true => data.into(),
         false => alloc::format!("{name}={data}"),
     };
-    match cookies::store(&place.host, &place.path, &text) {
+    match cookies::store(cookies::COMMON, &place.host, &place.path, &text) {
         true => Ok(()),
         false => Err(error::INVALID_PARAMETER),
     }

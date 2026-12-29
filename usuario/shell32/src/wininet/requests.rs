@@ -163,7 +163,7 @@ pub fn add_headers(handle: u64, text: &str, how: u32) -> Result {
     thing.request()?.with(|exchange| merge(exchange, text, how))
 }
 
-fn merge(exchange: &mut Exchange, text: &str, how: u32) -> Result {
+pub fn merge(exchange: &mut Exchange, text: &str, how: u32) -> Result {
     const ADD_NEW: u32 = 0x1000_0000;
     const ADD: u32 = 0x2000_0000;
     const REPLACE: u32 = 0x8000_0000;
@@ -593,10 +593,10 @@ pub fn query(handle: u64, what: u32, custom: &str, index: *mut u32) -> Result<An
     })
 }
 
-const OF_REQUEST: u32 = 0x8000_0000;
+pub const OF_REQUEST: u32 = 0x8000_0000;
 
 /// `sent` are the request headers, if they are what is being asked about.
-fn answer(
+pub fn answer(
     exchange: &Exchange,
     sent: Option<String>,
     what: u32,

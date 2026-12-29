@@ -15,17 +15,30 @@ that feature would return, so that programs can continue without it.
 
 | Area | Libraries |
 |---|---|
-| System | `ntdll`, `kernel32`, `advapi32`, `version`, `dbghelp` |
+| System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
 | C runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140` |
-| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `uxtheme`, `dwmapi`, `imm32` |
+| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
-| Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys` |
-| Network and security | `ws2_32`, `iphlpapi`, `wininet`, `secur32`, `crypt32`, `bcrypt`, `wintrust` |
-| 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `dxgi`, `vulkan-1`, `opengl32` |
-| Multimedia | `winmm` |
+| Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
+| Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
+| 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
+| Multimedia | `winmm`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
 
 Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
 `ole32` is part of `combase`.
+
+Some are there only so that the programs that ask for them can start. They have no device or service
+behind them, and say so with the error that Windows gives in that case:
+
+- Devices: `hid`, `winusb`, `bthprops.cpl` and `bluetoothapis` (Bluetooth), `winscard` (smart
+  cards), `winbio` (fingerprints), `tbs` (security chip), `dinput8` and `newdev` (drivers).
+- Sound, video and graphics: `d3d12`, `dcomp`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `evr`,
+  `dxva2`, `msacm32`, `msvfw32` and `avifil32`.
+- Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
+- Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
+  `rstrtmgr`, `dbgeng` and `sas`.
+- Windows that mi-os does not draw yet: `credui` (asking for a password), `cryptui` (certificates)
+  and `oledlg` (inserting objects).
 
 ## Library details
 
@@ -55,7 +68,31 @@ Some of them are provided by another library. For example, `advapi32` is part of
 - Memory dumps (`MiniDumpWriteDump`) contain threads, modules, the exception and, if requested, all
   the memory and its map.
 
+**`imagehlp`**
+- Reads the signatures of a program and calculates its checksum, but does not add or remove
+  signatures. The rest is that of `dbghelp`.
+
+**`avrt`**
+- Gives more priority to the threads that ask for it, but does not reserve processor time for them.
+
+**`authz`**
+- Like `AccessCheck`, it grants everything: mi-os does not enforce permissions.
+
+**`rpcrt4`**
+- Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
+  (`RpcStringBindingCompose`).
+- There are no calls between programs or computers: they raise "the server is unavailable".
+
 ### Windows and drawing
+
+**`usp10`**
+- Orders texts that mix both directions, and measures, draws, breaks and justifies them.
+- Each character is one glyph: Arabic letters are not joined, and the syllables of the scripts of
+  India are not composed. `dwrite` does both.
+
+**`oleacc`**
+- Describes each window as a whole: its name, role, state, place and children. The items inside a
+  control, such as the rows of a list, are not described one by one.
 
 **`user32`**
 - Provides window classes, messages, frames, menus, dialogs and the basic controls.
@@ -168,6 +205,15 @@ Some of them are provided by another library. For example, `advapi32` is part of
 - Raw sockets are supported and see whole packets.
 - Programs based on `tokio` work.
 
+**`dnsapi`**
+- Asks the DNS server of the network for any kind of record (`DnsQuery_W`), over TCP when the answer
+  does not fit in a packet. Nothing is kept from one query to the next.
+- There are no asynchronous queries (`DnsQueryEx`), dynamic updates or service discovery.
+
+**`mpr`**
+- No drive is connected to a shared folder, and none can be: `WNetGetConnection` says that each
+  drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
+
 **`crypt32`, `bcrypt` and `wintrust`**
 - Server certificates are validated against Mozilla's root certificates: signature, dates, usage and
   name. Revocation is not checked, and programs that ask are told so.
@@ -179,11 +225,22 @@ Some of them are provided by another library. For example, `advapi32` is part of
 - `WinVerifyTrust` distinguishes unsigned, modified and intact programs, but **never reports a
   signature as trusted**, because mi-os does not have the root certificates used for signing software.
 
+**`ncrypt`**
+- RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,
+  signing, encrypting and agreeing on a key.
+- Keys cannot be saved with a name, because there is nowhere safe to keep them. There is no TPM and
+  there are no smart cards.
+
 **`secur32`**
 - TLS through Schannel. Kerberos and NTLM are not available.
 
 **`wininet`**
 - HTTP and HTTPS downloads, without a cache, saved cookies or FTP.
+
+**`winhttp`**
+- HTTP and HTTPS, waiting or with notifications (`WINHTTP_FLAG_ASYNC`). Each session has its own
+  cookies.
+- There are no proxies, automatic decompression, WebSocket or HTTP/2, and only Basic authentication.
 
 ### Multimedia and printing
 
@@ -209,8 +266,9 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
 
-- Direct3D 12, `d3d10.dll` and `d3dcompiler_47.dll` are missing. A program that compiles its shaders
-  at startup must include the compiler. Direct3D 8 and 10 have not been tested.
+- `d3d10.dll` and `d3dcompiler_47.dll` are missing. `d3d12.dll` only says that no graphics card
+  supports Direct3D 12. A program that compiles its shaders at startup must include the compiler.
+  Direct3D 8 and 10 have not been tested.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
 - mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
@@ -238,6 +296,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
   them with. It uses about 110 MB of memory.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. It cannot print. Other
   formats have not been tested.
+- **FileZilla:** opens, shows the folders of this computer and tries to connect. Transferring files
+  with a real server has not been tested. The links in its welcome dialog are too narrow.
 - **PhotoCraft:** can be installed from Rustyard as an `.msi` and takes up about half a gigabyte. When
   it warns "Switched to CPU rendering", close the message with Escape. If you choose "Keep Using CPU",
   it will no longer open, because that mode needs Direct3D 12. To fix it, delete

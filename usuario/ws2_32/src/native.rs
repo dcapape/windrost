@@ -115,6 +115,8 @@ unsafe extern "system" {
         done: *mut u32,
         wait: i32,
     ) -> i32;
+    pub fn LocalAlloc(flags: u32, size: usize) -> *mut u8;
+    pub fn LocalFree(block: *mut u8) -> *mut u8;
     pub fn GetProcAddress(module: u64, name: *const c_char) -> u64;
     pub fn GetQueuedCompletionStatusEx(
         port: u64,

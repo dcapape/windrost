@@ -5,6 +5,7 @@ mod agree;
 mod asymmetric;
 mod derive;
 mod digest;
+mod ncrypt;
 mod symmetric;
 
 use crate::ansi_wide::same;
