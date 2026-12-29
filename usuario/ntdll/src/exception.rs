@@ -225,9 +225,9 @@ unsafe extern "system" fn dispatch_and_continue(
     unreachable!()
 }
 
-// The kernel enters here. The stack has, in this order, 32 bytes of the calling convention, the
-// `CONTEXT`, the `EXCEPTION_RECORD` and a frame like that of an interrupt. The `.seh` directives
-// describe it so that unwinding can cross it. `consolidate` uses the same layout.
+// The kernel enters here. The stack has an `ExceptionFrame`: as on Windows, the `CONTEXT` begins with
+// the 32 bytes of the calling convention. The `.seh` directives describe it so that unwinding can
+// cross it. `consolidate` uses the same layout.
 macro_rules! context_frame {
     ($name:literal, $body:literal) => {
         concat!(
@@ -244,24 +244,24 @@ macro_rules! context_frame {
             ":\n",
             ".seh_pushframe\n",
             ".seh_stackalloc 0x590\n",
-            ".seh_savereg rbx, 0xB0\n",
-            ".seh_savereg rbp, 0xC0\n",
-            ".seh_savereg rsi, 0xC8\n",
-            ".seh_savereg rdi, 0xD0\n",
-            ".seh_savereg r12, 0xF8\n",
-            ".seh_savereg r13, 0x100\n",
-            ".seh_savereg r14, 0x108\n",
-            ".seh_savereg r15, 0x110\n",
-            ".seh_savexmm xmm6, 0x220\n",
-            ".seh_savexmm xmm7, 0x230\n",
-            ".seh_savexmm xmm8, 0x240\n",
-            ".seh_savexmm xmm9, 0x250\n",
-            ".seh_savexmm xmm10, 0x260\n",
-            ".seh_savexmm xmm11, 0x270\n",
-            ".seh_savexmm xmm12, 0x280\n",
-            ".seh_savexmm xmm13, 0x290\n",
-            ".seh_savexmm xmm14, 0x2A0\n",
-            ".seh_savexmm xmm15, 0x2B0\n",
+            ".seh_savereg rbx, 0x90\n",
+            ".seh_savereg rbp, 0xA0\n",
+            ".seh_savereg rsi, 0xA8\n",
+            ".seh_savereg rdi, 0xB0\n",
+            ".seh_savereg r12, 0xD8\n",
+            ".seh_savereg r13, 0xE0\n",
+            ".seh_savereg r14, 0xE8\n",
+            ".seh_savereg r15, 0xF0\n",
+            ".seh_savexmm xmm6, 0x200\n",
+            ".seh_savexmm xmm7, 0x210\n",
+            ".seh_savexmm xmm8, 0x220\n",
+            ".seh_savexmm xmm9, 0x230\n",
+            ".seh_savexmm xmm10, 0x240\n",
+            ".seh_savexmm xmm11, 0x250\n",
+            ".seh_savexmm xmm12, 0x260\n",
+            ".seh_savexmm xmm13, 0x270\n",
+            ".seh_savexmm xmm14, 0x280\n",
+            ".seh_savexmm xmm15, 0x290\n",
             ".seh_endprologue\n",
             $body,
             "\n",
@@ -275,12 +275,12 @@ global_asm!(
     ".text",
     context_frame!(
         "KiUserExceptionDispatcher",
-        "nop\nlea rcx, [rsp + 0x4F0]\nlea rdx, [rsp + 0x20]\ncall {dispatch}"
+        "nop\nlea rcx, [rsp + 0x4F0]\nmov rdx, rsp\ncall {dispatch}"
     ),
     // Calls the consolidation function and continues where it says.
     context_frame!(
         "consolidate_frames",
-        "nop\nlea rcx, [rsp + 0x4F0]\ncall qword ptr [rcx + 0x20]\nmov [rsp + 0x118], rax\nlea rcx, [rsp + 0x20]\nxor edx, edx\ncall NtContinue"
+        "nop\nlea rcx, [rsp + 0x4F0]\ncall qword ptr [rcx + 0x20]\nmov [rsp + 0xF8], rax\nmov rcx, rsp\nxor edx, edx\ncall NtContinue"
     ),
     // rcx: frame prepared with that layout.
     ".globl enter_consolidation",
@@ -567,7 +567,7 @@ pub unsafe extern "system" fn RtlRestoreContext(
             context.float[256..416].copy_from_slice(buffer.vector.as_flattened());
         }
         if code == UNWIND_CONSOLIDATE && (*record).parameter_count >= 1 {
-            let mut frame = ExceptionFrame::new(*context, *record);
+            let mut frame = ExceptionFrame::new(*context, None, *record);
             enter_consolidation(&mut frame);
         }
         NtContinue(context, 0);

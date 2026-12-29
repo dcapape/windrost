@@ -103,7 +103,7 @@ const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 112] = [
+const PROGRAMS: [(&str, &str); 114] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -187,6 +187,7 @@ const PROGRAMS: [(&str, &str); 112] = [
     ("explorador.exe", TESTS),
     ("ajustes.exe", TESTS),
     ("settings_network.exe", TESTS),
+    ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
     ("direct3d12.exe", TESTS),
     ("sound.exe", TESTS),
@@ -204,6 +205,7 @@ const PROGRAMS: [(&str, &str); 112] = [
     ("completas.exe", TESTS),
     ("tipos.exe", TESTS),
     ("msvcp.exe", TESTS),
+    ("avx.exe", TESTS),
     ("trabajos.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
@@ -250,6 +252,8 @@ const TIME_SYNC: &str = "time-sync";
 const TIME_STARTUP: &str = "time-startup";
 /// The network pages of the settings.
 const SETTINGS_NETWORK: &str = "settings-network";
+/// The tree of the settings, with the mouse.
+const SETTINGS_TREE: &str = "settings-tree";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
@@ -1198,7 +1202,36 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 77] = [
+const SCENARIOS: [Scenario; 79] = [
+    // What Windows answers. The machine has the registers if this computer does.
+    Scenario {
+        name: "avx",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\avx.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "avx: true",
+            "xsave y avx: [true, true]",
+            "registros activos: 0x7",
+            "sin AVX: (0, 0) (1, 3)",
+            "ponerlos: 0",
+            "sitios: [(256, 160), (416, 256), (0, 256)]",
+            "máscara: (1, 3)",
+            "ponerla: 1 (1, 7)",
+            "copiar: 1",
+            "copiado: 1234 (1, 7)",
+            "copiar sin sitio: 0",
+            "cada hilo con los suyos: true",
+            "tras una excepción: [77, 77, 77, 77]",
+            "los ha visto: 77",
+            "cambiados: [78, 78, 78, 99]",
+            "otro hilo: 1 4321 true",
+            "AVX: todo bien",
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: CPP_LIBRARY,
         firmware: Firmware::Bios,
@@ -2854,7 +2887,39 @@ const SCENARIOS: [Scenario; 77] = [
             PROGRAMS_DONE,
         ],
     },
-    // The same, from the settings window and with the keyboard.
+    // Each row of the tree opens its page, however fast they are pressed.
+    Scenario {
+        name: SETTINGS_TREE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_tree.exe",
+        disk: true,
+        network: true,
+        keys: &[
+            ("pulsa fila 1.", "<ir 110,111><clic>"),
+            ("pulsa fila 2.", "<ir 110,143><clic>"),
+            ("pulsa fila 3.", "<ir 110,175><clic>"),
+            ("pulsa fila 4.", "<ir 110,207><clic>"),
+            ("pulsa fila 5.", "<ir 110,239><clic>"),
+            ("pulsa fila 6.", "<ir 110,271><clic>"),
+            ("pulsa fila 7.", "<ir 110,303><clic>"),
+            ("pulsa fila 8.", "<ir 110,335><clic>"),
+            ("pulsa fila 3 otra vez.", "<ir 110,175><clic>"),
+            ("pulsa plegar.", "<foto settings-tree><ir 44,111><clic>"),
+            ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
+            ("pulsa tres abajo.", "<abajo><abajo><abajo>"),
+            ("pulsa dos arriba.", "<arriba><arriba>"),
+            ("cerrar", "<alt+f4>"),
+        ],
+        expected: &[
+            "empieza bien: true",
+            "árbol: 13 pasos, 0 fallos",
+            "saltos: 72 de 72",
+            "ráfagas: 9 de 9",
+            "cerrada: Ok(Some(0))",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The network, from the settings window and with the keyboard.
     Scenario {
         name: SETTINGS_NETWORK,
         firmware: Firmware::Bios,
@@ -3186,7 +3251,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
-    if [SETTINGS, SETTINGS_NETWORK, DESKTOP_SETTINGS].contains(&scenario.name) {
+    if [SETTINGS, SETTINGS_NETWORK, SETTINGS_TREE, DESKTOP_SETTINGS].contains(&scenario.name) {
         build.files.extend(settings()?);
     }
     let draws = [DIRECT3D, DIRECT3D12, VULKAN, OPENGL].contains(&scenario.name);

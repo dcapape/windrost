@@ -101,6 +101,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |
 | `cpp-library` | The C++ library, `MSVCP140.dll`, and its exceptions |
+| `avx` | The AVX registers with threads and exceptions. The processor must have them |
 | `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
@@ -108,6 +109,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
+| `settings-tree` | Tree of the settings window: each row opens its page, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |

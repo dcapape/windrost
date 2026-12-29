@@ -60,6 +60,9 @@ behind them, and say so with the error that Windows gives in that case:
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
 - Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
   no DDE.
+- Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
+  `GetThreadContext` give their registers (`LocateXStateFeature`). AVX-512 is not available, and
+  `SetThreadContext` fails.
 - Timers (`SetWaitableTimer`) can also call a function in the program. Their resolution is 10
   milliseconds.
 
@@ -359,8 +362,8 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 
 The [README](../README.md#application-compatibility) has the summary of results.
 
-- **miro:** starts, but closes when it prepares its drawing. `wgpu` needs the F16C instructions to draw with
-  lavapipe, and those need the AVX registers, which the kernel neither turns on nor saves.
+- **miro:** opens PDF files and shows its menus. It draws with `wgpu` on lavapipe, which needs a processor
+  with F16C, and takes a few seconds to show the first page.
 - **arke:** creates, copies, renames, deletes and opens files, and lets you choose the program to open
   them with. It uses about 110 MB of memory.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. Printing from it is untested. Other

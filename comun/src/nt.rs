@@ -1456,16 +1456,84 @@ pub struct Context {
 impl Context {
     /// Full context: control, integer, segments and floating point.
     pub const FULL: u32 = 0x10_000F;
+    /// `CONTEXT_XSTATE`: a `ContextExtension` comes right after it.
+    pub const EXTENDED: u32 = 0x10_0040;
     pub const RSP: usize = 4;
+
+    pub fn is_extended(&self) -> bool {
+        self.flags & Self::EXTENDED == Self::EXTENDED
+    }
 }
 
-/// What is on the stack on entry to the exception dispatcher: the context, the exception and a
-/// frame like the one an interrupt leaves.
+/// `CONTEXT_CHUNK`: a part of an extended context, from its `ContextExtension`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContextPart {
+    pub offset: i32,
+    pub length: u32,
+}
+
+/// `CONTEXT_EX`: where the registers that do not fit in a `CONTEXT` are.
 #[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContextExtension {
+    pub all: ContextPart,
+    pub legacy: ContextPart,
+    pub extended: ContextPart,
+}
+
+impl ContextExtension {
+    /// For the one that goes right after a `CONTEXT`, with the registers at that distance from it.
+    pub const fn new(registers: usize) -> Self {
+        const LEGACY: usize = size_of::<Context>();
+        const EXTENDED: usize = size_of::<ExtendedRegisters>();
+        Self {
+            all: ContextPart {
+                offset: -(LEGACY as i32),
+                length: (registers + EXTENDED) as u32,
+            },
+            legacy: ContextPart {
+                offset: -(LEGACY as i32),
+                length: LEGACY as u32,
+            },
+            extended: ContextPart {
+                offset: (registers - LEGACY) as i32,
+                length: EXTENDED as u32,
+            },
+        }
+    }
+
+    /// Distance from this structure to the registers, if there is room for them.
+    pub fn registers(&self) -> Option<i64> {
+        let fits = self.extended.length as usize >= size_of::<ExtendedRegisters>();
+        fits.then_some(self.extended.offset as i64)
+    }
+}
+
+/// What `xsave` leaves after the x87 and SSE registers: its header and the upper half of the AVX
+/// ones.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExtendedRegisters {
+    /// Which of them are not at zero.
+    pub mask: u64,
+    pub compaction: u64,
+    pub reserved: [u64; 6],
+    pub high: [u128; 16],
+}
+
+impl ExtendedRegisters {
+    /// The bit of the AVX registers in the masks.
+    pub const AVX: u64 = 1 << 2;
+}
+
+/// What is on the stack on entry to the exception dispatcher: the context, the exception, a frame
+/// like the one an interrupt leaves and the AVX registers.
+#[repr(C, align(64))]
 #[derive(Clone, Copy)]
 pub struct ExceptionFrame {
-    pub home: [u64; 4],
     pub context: Context,
+    pub extension: ContextExtension,
     pub record: ExceptionRecord,
     pub padding: u64,
     pub rip: u64,
@@ -1474,13 +1542,23 @@ pub struct ExceptionFrame {
     pub rsp: u64,
     pub ss: u64,
     pub end: u64,
+    pub registers: ExtendedRegisters,
 }
 
 impl ExceptionFrame {
-    pub fn new(context: Context, record: ExceptionRecord) -> Self {
+    pub fn new(
+        mut context: Context,
+        registers: Option<ExtendedRegisters>,
+        record: ExceptionRecord,
+    ) -> Self {
+        // It may be a copy of one that was extended.
+        context.flags &= !(Context::EXTENDED & !Context::FULL);
+        if registers.is_some() {
+            context.flags |= Context::EXTENDED;
+        }
         Self {
-            home: [0; 4],
             context,
+            extension: ContextExtension::new(core::mem::offset_of!(Self, registers)),
             record,
             padding: 0,
             rip: context.rip,
@@ -1489,6 +1567,7 @@ impl ExceptionFrame {
             rsp: context.registers[Context::RSP],
             ss: context.ss as u64,
             end: 0,
+            registers: registers.unwrap_or_default(),
         }
     }
 }
@@ -1797,6 +1876,9 @@ const _: () = {
     assert!(offset_of!(Context, rip) == 0xF8);
     assert!(offset_of!(Context, float) == 0x100);
     assert!(size_of::<ExceptionRecord>() == 0x98);
+    assert!(size_of::<ContextExtension>() == 0x20);
+    assert!(size_of::<ExtendedRegisters>() == 0x140);
+    assert!(offset_of!(ExceptionFrame, extension) == size_of::<Context>());
     // `ntdll` repeats these two in assembly.
     assert!(offset_of!(ExceptionFrame, record) == 0x4F0);
     assert!(offset_of!(ExceptionFrame, rip) == 0x590);

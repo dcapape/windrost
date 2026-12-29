@@ -1,5 +1,7 @@
+use comun::nt::ExtendedRegisters;
 use core::arch::asm;
 use core::arch::x86_64::{__cpuid, __cpuid_count};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const RFLAGS_IF: u64 = 1 << 9;
 pub const MSR_GS_BASE: u32 = 0xC000_0101;
@@ -117,7 +119,7 @@ pub fn timestamp() -> u64 {
     unsafe { core::arch::x86_64::_rdtsc() }
 }
 
-/// Enables SSE, which every 64-bit program takes for granted, and forbids the kernel from executing
+/// Enables SSE, which every 64-bit program takes for granted, and AVX, and forbids the kernel from executing
 /// or touching user memory, if the CPU can do so.
 ///
 /// # Safety
@@ -148,46 +150,144 @@ pub unsafe fn enable_user_features() {
             cr4 |= CR4_SMAP;
         }
         asm!("mov cr0, {}", "mov cr4, {}", in(reg) cr0, in(reg) cr4);
+        enable_avx();
     }
 }
 
-/// x87 and SSE registers of a user thread. The kernel does not use them, so they are only saved
-/// when switching threads.
+/// Whether programs can use the AVX registers. All the processors of a machine are the same.
+static AVX: AtomicBool = AtomicBool::new(false);
+
+pub fn has_avx() -> bool {
+    AVX.load(Ordering::Relaxed)
+}
+
+/// Lets programs use the AVX registers, if the CPU has them and saves them where it is expected.
+///
+/// # Safety
+/// The same condition as `enable_user_features`.
+unsafe fn enable_avx() {
+    const XSAVE: u32 = 1 << 26;
+    const AVX_REGISTERS: u32 = 1 << 28;
+    const CR4_XSAVE: u64 = 1 << 18;
+    const STATE_LEAF: u32 = 0xD;
+
+    let wanted = XSAVE | AVX_REGISTERS;
+    if __cpuid(1).ecx & wanted != wanted || __cpuid(0).eax < STATE_LEAF {
+        return;
+    }
+    let place = __cpuid_count(STATE_LEAF, 2);
+    if (place.eax, place.ebx) != (256, FpuState::EXTENDED as u32 + 64) {
+        return;
+    }
+    unsafe {
+        let mut cr4: u64;
+        asm!("mov {}, cr4", out(reg) cr4);
+        cr4 |= CR4_XSAVE;
+        asm!("mov cr4, {}", in(reg) cr4);
+        // XCR0 chooses which registers are used and saved.
+        asm!("xsetbv", in("ecx") 0, in("eax") FpuState::ALL, in("edx") 0, options(nostack));
+    }
+    AVX.store(true, Ordering::Relaxed);
+}
+
+/// x87, SSE and AVX registers of a user thread, as `xsave` leaves them or, without AVX, `fxsave`.
+/// The kernel does not use them, so they are only saved when switching threads.
 #[derive(Clone)]
-#[repr(C, align(16))]
-pub struct FpuState([u8; 512]);
+#[repr(C, align(64))]
+pub struct FpuState {
+    legacy: [u8; 512],
+    extended: ExtendedRegisters,
+}
 
 impl FpuState {
+    const EXTENDED: usize = size_of::<[u8; 512]>();
+    /// The bits of the x87 and SSE registers.
+    const LEGACY: u32 = 3;
+    const ALL: u32 = Self::LEGACY | ExtendedRegisters::AVX as u32;
+
     /// Initial state of a 64-bit Windows process.
     pub fn new() -> Self {
-        let mut state = [0; 512];
-        state[..2].copy_from_slice(&0x027F_u16.to_le_bytes()); // FCW
-        state[24..28].copy_from_slice(&0x1F80_u32.to_le_bytes()); // MXCSR
-        Self(state)
+        let mut legacy = [0; 512];
+        legacy[..2].copy_from_slice(&0x027F_u16.to_le_bytes()); // FCW
+        legacy[24..28].copy_from_slice(&0x1F80_u32.to_le_bytes()); // MXCSR
+        Self {
+            legacy,
+            extended: ExtendedRegisters {
+                // Without them, `xrstor` would ignore what is above.
+                mask: Self::LEGACY as u64,
+                ..ExtendedRegisters::default()
+            },
+        }
     }
 
-    /// From a `CONTEXT`, which may contain anything.
-    pub fn from_bytes(mut state: [u8; 512], mxcsr: u32) -> Self {
-        // The reserved bits would make `fxrstor` fault.
-        state[24..28].copy_from_slice(&(mxcsr & 0xFFBF).to_le_bytes());
-        Self(state)
+    /// The registers of the program that is running.
+    pub fn current() -> Self {
+        let mut state = Self::new();
+        state.save();
+        state
     }
 
-    pub fn into_bytes(self) -> [u8; 512] {
-        self.0
+    /// Sets those of a `CONTEXT`, which may contain anything. If the AVX ones do not come with it,
+    /// they stay as they are.
+    pub fn load(legacy: [u8; 512], mxcsr: u32, extended: Option<&ExtendedRegisters>) {
+        let mut state = Self::new();
+        state.legacy = legacy;
+        // The reserved bits would make `fxrstor` and `xrstor` fault, and so would the rest of the
+        // header.
+        state.legacy[24..28].copy_from_slice(&(mxcsr & 0xFFBF).to_le_bytes());
+        match extended {
+            Some(extended) if has_avx() => {
+                state.extended.mask |= extended.mask & ExtendedRegisters::AVX;
+                state.extended.high = extended.high;
+                state.restore();
+            }
+            _ => state.restore_legacy(),
+        }
+    }
+
+    pub fn legacy(&self) -> [u8; 512] {
+        self.legacy
+    }
+
+    /// The AVX ones, if there are any.
+    pub fn extended(&self) -> Option<ExtendedRegisters> {
+        has_avx().then(|| ExtendedRegisters {
+            mask: self.extended.mask & ExtendedRegisters::AVX,
+            high: self.extended.high,
+            ..ExtendedRegisters::default()
+        })
     }
 
     pub fn mxcsr(&self) -> u32 {
-        u32::from_le_bytes([self.0[24], self.0[25], self.0[26], self.0[27]])
+        let bytes = &self.legacy[24..28];
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
     pub fn save(&mut self) {
-        // SAFETY: they are 512 bytes aligned to 16.
-        unsafe { asm!("fxsave64 [{}]", in(reg) &raw mut self.0, options(nostack)) };
+        let state = &raw mut *self;
+        // SAFETY: there is room for all of them, aligned to 64, and the header is valid.
+        unsafe {
+            match has_avx() {
+                true => asm!("xsave64 [{}]", in(reg) state, in("eax") Self::ALL, in("edx") 0,
+                    options(nostack)),
+                false => asm!("fxsave64 [{}]", in(reg) state, options(nostack)),
+            }
+        }
     }
 
     pub fn restore(&self) {
-        // SAFETY: the content comes from `new` or from `save`.
-        unsafe { asm!("fxrstor64 [{}]", in(reg) &raw const self.0, options(nostack)) };
+        if !has_avx() {
+            return self.restore_legacy();
+        }
+        // SAFETY: the content comes from `new`, from `save` or from `load`.
+        unsafe {
+            asm!("xrstor64 [{}]", in(reg) &raw const *self, in("eax") Self::ALL, in("edx") 0,
+                options(nostack));
+        }
+    }
+
+    fn restore_legacy(&self) {
+        // SAFETY: the same as in `restore`.
+        unsafe { asm!("fxrstor64 [{}]", in(reg) &raw const *self, options(nostack)) };
     }
 }
