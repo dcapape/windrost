@@ -491,12 +491,15 @@ pub unsafe extern "system" fn DnsQueryConfig(
         12 | 15 => text_bytes(HOST_NAME, Texts::Wide),
         13 | 14 | 16 | 17 => text_bytes(HOST_NAME, Texts::Utf8),
         SERVERS => {
-            let server = names::network_ready().map_or([0; 4], |network| network.dns);
-            if server == [0; 4] {
+            let all = names::network_ready().map(|network| [network.dns, network.other_dns]);
+            let mut all = all.unwrap_or_default().to_vec();
+            all.retain(|&server| server != [0; 4]);
+            if all.is_empty() {
                 return NO_SERVERS;
             }
             // `IP4_ARRAY`: how many there are and each one.
-            [[1, 0, 0, 0], server].concat()
+            all.insert(0, (all.len() as u32).to_le_bytes());
+            all.concat()
         }
         _ => return INVALID_PARAMETER,
     };

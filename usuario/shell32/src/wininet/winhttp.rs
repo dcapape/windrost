@@ -6,6 +6,7 @@ use super::cookies;
 use super::dates::{InternetTimeFromSystemTimeW, InternetTimeToSystemTimeW, SystemTime};
 use super::exchange::{Exchange, Next, flag};
 use super::handles::{Kind as Inner, Thing};
+use super::proxy::{self, Choice};
 use super::requests::{OF_REQUEST, answer, counted, give, merge, text};
 use super::{Result, error};
 use crate::crack::{Components, InternetCrackUrlW};
@@ -160,6 +161,7 @@ impl Handle {
         let copy_long = |value: &AtomicU64| AtomicU64::new(value.load(Relaxed));
         let mut thing = Thing::new(Inner::Session, None, 0);
         thing.agent.clone_from(&above.thing.agent);
+        thing.set_proxy(above.thing.proxy());
         for (own, other) in thing.timeouts.iter().zip(&above.thing.timeouts) {
             own.store(other.load(Relaxed), Relaxed);
         }
@@ -414,20 +416,26 @@ fn run(
 pub unsafe extern "system" fn WinHttpOpen(
     agent: *const u16,
     access: u32,
-    _proxy: *const u16,
-    _direct: *const u16,
+    servers: *const u16,
+    bypass: *const u16,
     flags: u32,
 ) -> u64 {
-    const NAMED_PROXY: u32 = 3;
     const ASYNC: u32 = 0x1000_0000;
-    if access == NAMED_PROXY {
-        return finish_handle(Err(error::NOT_SUPPORTED));
-    }
     // SAFETY: the caller guarantees it.
-    let agent = unsafe { text(agent) };
+    let (agent, proxy) = unsafe {
+        (
+            text(agent),
+            Choice::from_wide(access, servers, bypass, Choice::Direct),
+        )
+    };
+    let proxy = match proxy {
+        Ok(proxy) => proxy,
+        Err(error) => return finish_handle(Err(error)),
+    };
     let number = new_number();
     let mut session = Handle::new(Kind::Session, None, agent, flags & ASYNC != 0);
     session.jar = number;
+    session.thing.set_proxy(proxy);
     finish_handle(Ok(add(number, session)))
 }
 
@@ -749,6 +757,7 @@ const SCHEMES: [(&str, u32); 5] = [
 ];
 const BASIC: u32 = 1;
 const SERVER: u32 = 0;
+const PROXY: u32 = 1;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WinHttpQueryAuthSchemes(
@@ -757,7 +766,6 @@ pub unsafe extern "system" fn WinHttpQueryAuthSchemes(
     first: *mut u32,
     target: *mut u32,
 ) -> i32 {
-    const PROXY: u32 = 1;
     if supported.is_null() || first.is_null() || target.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
@@ -789,12 +797,22 @@ pub unsafe extern "system" fn WinHttpQueryAuthSchemes(
     }))
 }
 
-fn set_user(request: u64, user: Option<String>, password: Option<String>) -> Result {
+/// The one for the server or, with `of_proxy`, for the proxy.
+fn set_user(
+    request: u64,
+    of_proxy: bool,
+    user: Option<String>,
+    password: Option<String>,
+) -> Result {
     let handle = find(request)?;
     handle.request()?.with(|exchange| {
-        let (old_user, old_password) = exchange.user.take().unwrap_or_default();
+        let place = match of_proxy {
+            true => &mut exchange.proxy_user,
+            false => &mut exchange.user,
+        };
+        let (old_user, old_password) = place.take().unwrap_or_default();
         let (user, password) = (user.unwrap_or(old_user), password.unwrap_or(old_password));
-        exchange.user = Some((user, password));
+        *place = Some((user, password));
         Ok(())
     })
 }
@@ -809,12 +827,17 @@ pub unsafe extern "system" fn WinHttpSetCredentials(
     password: *const u16,
     _parameters: u64,
 ) -> i32 {
-    if target != SERVER || scheme != BASIC || user.is_null() {
+    if ![SERVER, PROXY].contains(&target) || scheme != BASIC || user.is_null() {
         return finish(Err(error::NOT_SUPPORTED));
     }
     // SAFETY: the caller guarantees it.
     let (user, password) = unsafe { (text(user), text(password)) };
-    finish(set_user(request, Some(user), Some(password)))
+    finish(set_user(
+        request,
+        target == PROXY,
+        Some(user),
+        Some(password),
+    ))
 }
 
 // --- Options ---
@@ -851,6 +874,8 @@ mod option {
     pub const MOST_DRAINED: u32 = 92;
     pub const USER: u32 = 0x1000;
     pub const PASSWORD: u32 = 0x1001;
+    pub const PROXY_USER: u32 = 0x1002;
+    pub const PROXY_PASSWORD: u32 = 0x1003;
 }
 
 const INVALID_OPTION: u32 = 12009;
@@ -913,13 +938,18 @@ unsafe fn set(number: u64, what: u32, data: *const u8, size: u32) -> Result {
         option::DISABLE => {
             handle.disabled.fetch_or(value()?, Relaxed);
         }
-        option::USER if !data.is_null() => set_user(number, Some(own_text()), None)?,
-        option::PASSWORD if !data.is_null() => set_user(number, None, Some(own_text()))?,
+        option::USER if !data.is_null() => set_user(number, false, Some(own_text()), None)?,
+        option::PASSWORD if !data.is_null() => set_user(number, false, None, Some(own_text()))?,
         option::PROXY => {
-            const NAMED: u32 = 3;
-            if value()? == NAMED {
-                return Err(error::NOT_SUPPORTED);
-            }
+            // SAFETY: the caller guarantees it.
+            let choice = unsafe { proxy::from_info(data, size, true, Choice::Direct)? };
+            handle.thing.set_proxy(choice);
+        }
+        option::PROXY_USER if !data.is_null() => {
+            set_user(number, true, Some(own_text()), None)?;
+        }
+        option::PROXY_PASSWORD if !data.is_null() => {
+            set_user(number, true, None, Some(own_text()))?;
         }
         // Saying that there is none is fine.
         option::CLIENT_CERTIFICATE if data.is_null() => {}
@@ -961,6 +991,21 @@ unsafe fn query(number: u64, what: u32, target: *mut u8, size: *mut u32) -> Resu
     let number = |value: u32| Ok(Answer::Number(value as u64, false));
     let long = |value: u64| Ok(Answer::Number(value, true));
     let answer = match what {
+        option::PROXY => {
+            if size.is_null() {
+                return Err(error::INVALID_PARAMETER);
+            }
+            // SAFETY: the caller guarantees it. It frees the texts.
+            unsafe {
+                let room = core::mem::replace(&mut *size, proxy::INFO);
+                if target.is_null() || room < proxy::INFO {
+                    return Err(error::INSUFFICIENT_BUFFER);
+                }
+                let info = proxy::to_info(&handle.thing.proxy(), |text| proxy::copy(text, true));
+                target.cast::<proxy::Info>().write_unaligned(info);
+            }
+            return Ok(());
+        }
         option::CALLBACK => long(handle.callback.load(Relaxed)),
         option::RESOLVE_TIMEOUT => number(0),
         option::CONNECT_TIMEOUT => number(handle.thing.timeouts[0].load(Relaxed)),
@@ -1046,7 +1091,7 @@ pub extern "system" fn WinHttpSetStatusCallback(
     }
 }
 
-// --- Proxies: there are none ---
+// --- Proxies: that of the user, or the one each program names ---
 
 /// `WINHTTP_CURRENT_USER_IE_PROXY_CONFIG`: whether to look for one, and three texts.
 #[unsafe(no_mangle)]
@@ -1054,12 +1099,19 @@ pub unsafe extern "system" fn WinHttpGetIEProxyConfigForCurrentUser(target: *mut
     if target.is_null() {
         return finish(Err(error::INVALID_PARAMETER));
     }
-    // SAFETY: the caller guarantees it.
-    unsafe { *target = [0; 4] };
+    let settings = proxy::Settings::read();
+    let text = |text| proxy::copy(text, true);
+    let (servers, bypass) = match settings.is_on {
+        true => (text(&settings.names.servers), text(&settings.names.bypass)),
+        false => (0, 0),
+    };
+    // SAFETY: the caller guarantees it. It frees the texts.
+    unsafe { *target = [0, text(&settings.script), servers, bypass] };
     finish(Ok(()))
 }
 
-/// `WINHTTP_PROXY_INFO`: how to connect, and two texts.
+/// `WINHTTP_PROXY_INFO`: how to connect, and two texts. The one of this DLL alone, which nobody can
+/// choose yet.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WinHttpGetDefaultProxyConfiguration(target: *mut [u64; 3]) -> i32 {
     const NO_PROXY: u64 = 1;

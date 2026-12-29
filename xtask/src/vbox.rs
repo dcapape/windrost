@@ -437,6 +437,34 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// Plugs an Intel HD Audio card into the machine, which must be switched off. It is heard on
+    /// this Windows or, if a folder is given, it is saved there without being heard.
+    pub fn plug_sound(&self, folder: Option<&Path>) -> Result {
+        let driver = if folder.is_some() { "null" } else { "default" };
+        manage(&[
+            "modifyvm",
+            self.name,
+            "--audio-enabled",
+            "on",
+            "--audio-controller",
+            "hda",
+            "--audio-driver",
+            driver,
+            "--audio-out",
+            "on",
+            "--audio-in",
+            "off",
+        ])?;
+        if let Some(folder) = folder {
+            const DEBUG: &str = "VBoxInternal2/Audio/Debug";
+            let folder = text(folder)?;
+            for (key, value) in [("Enabled", "1"), ("Level", "4"), ("PathOut", folder)] {
+                manage(&["setextradata", self.name, &format!("{DEBUG}/{key}"), value])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Lets the machine reach the servers of this Windows that only accept
     /// local connections, through the gateway address.
     pub fn reach_localhost(&self) -> Result {

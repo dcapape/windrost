@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 const FACTORY: u128 = interface(1);
 
 /// Each class and the DLL that makes it, which is the same as in Windows except for gestures.
-const CLASSES: [(u128, &CStr); 8] = [
+const CLASSES: [(u128, &CStr); 9] = [
     // Shortcuts.
     (0x00021401_0000_0000_C000_000000000046, c"shell32.dll"),
     // The image of what is being dragged.
@@ -25,6 +25,8 @@ const CLASSES: [(u128, &CStr); 8] = [
     (0xE44E9428_BDBC_4987_A099_40DC8FD255E7, c"shell32.dll"),
     // The explorer that is embedded in a window.
     (0x71F96385_DDD6_48D3_A0C1_AE06E8B055FB, c"shell32.dll"),
+    // The sound devices.
+    (0xBCDE0395_E52F_467C_8E3D_C4579291692E, c"mmdevapi.dll"),
     // The open and save dialogs.
     (0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7, c"comdlg32.dll"),
     (0xC0B4E2F3_BA21_4773_8DBA_335EC946EB8B, c"comdlg32.dll"),

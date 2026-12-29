@@ -1,6 +1,7 @@
 //! The forms with single-byte texts.
 
 use super::options::{self, escaping};
+use super::proxy::Choice;
 use super::requests::{self, Parts, give, query};
 use super::{Result, error, finish, finish_handle};
 use crate::text::wide;
@@ -29,11 +30,15 @@ unsafe fn counted(text: *const u8, length: u32) -> String {
 pub unsafe extern "system" fn InternetOpenA(
     agent: *const u8,
     access: u32,
-    _proxy: *const u8,
-    _direct: *const u8,
+    servers: *const u8,
+    bypass: *const u8,
     flags: u32,
 ) -> u64 {
-    finish_handle(requests::open(unsafe { text(agent) }, access, flags))
+    let open = || unsafe {
+        let proxy = Choice::new(access, text(servers), text(bypass), Choice::User)?;
+        requests::open(text(agent), proxy, flags)
+    };
+    finish_handle(open())
 }
 
 #[unsafe(no_mangle)]

@@ -104,6 +104,14 @@ pub mod syscall {
 
     pub const FLUSH_VIRTUAL_MEMORY: u32 = 91;
     pub const SET_SYSTEM_TIME: u32 = 92;
+    pub const SET_NETWORK: u32 = 93;
+
+    // Sound. On Windows these are requests to the drivers and to the audio service.
+    pub const CREATE_SOUND: u32 = 94;
+    pub const WRITE_SOUND: u32 = 95;
+    pub const CONTROL_SOUND: u32 = 96;
+    pub const QUERY_SOUND: u32 = 97;
+    pub const LIST_SOUND: u32 = 98;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -268,6 +276,56 @@ pub mod object {
     pub const INHERIT: u32 = 2;
 }
 
+/// What a sound stream is told, or the card if there is no handle.
+pub mod sound {
+    /// Frames per second. Each one has two 16-bit samples, left and right.
+    pub const RATE: u32 = 48_000;
+    /// The volume that leaves the sound as it is, on each side.
+    pub const FULL: u32 = 1 << 16;
+
+    pub const START: u32 = 0;
+    pub const STOP: u32 = 1;
+    /// Forgets what was queued and counts from zero.
+    pub const RESET: u32 = 2;
+    /// The left one in the lower half and the right one in the upper half.
+    pub const VOLUME: u32 = 3;
+    /// Only for the card.
+    pub const MUTE: u32 = 4;
+    /// The event that is set each time some of the sound of a stream is taken, or none.
+    pub const EVENT: u32 = 5;
+    /// Volume of all the streams of a process, equal on both sides, and whether it is muted. The
+    /// process goes in the lower half and the value in the upper half.
+    pub const PROCESS_VOLUME: u32 = 6;
+    pub const PROCESS_MUTE: u32 = 7;
+}
+
+/// The sound of a process: how it is and how loud.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SoundSession {
+    pub process: u32,
+    pub is_active: u32,
+    pub is_muted: u32,
+    pub volume: u32,
+}
+
+/// State of a sound stream or of the card.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SoundInformation {
+    pub is_present: u32,
+    pub is_running: u32,
+    pub is_muted: u32,
+    /// Frames that fit, and those that are waiting.
+    pub capacity: u32,
+    pub queued: u32,
+    pub volume: [u32; 2],
+    /// Frames already heard.
+    pub position: u64,
+    /// When, in units of the performance counter.
+    pub time: i64,
+}
+
 /// Jobs: groups of processes with common limits.
 pub mod job {
     use super::IoCounters;
@@ -373,6 +431,14 @@ pub mod job {
 
 /// What `ws2_32` and the kernel share.
 pub mod network {
+    // What is asked of `NtSetNetwork`.
+    /// Uses the settings that go with it.
+    pub const SET: u32 = 0;
+    /// Asks the DHCP server again.
+    pub const RENEW: u32 = 1;
+    /// Gives back the address it had given, and does not ask for another one until told to.
+    pub const RELEASE: u32 = 2;
+
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
     /// ICMP echoes. The port of the other endpoint is the echo number, and four bytes go before the
@@ -498,6 +564,54 @@ pub struct NetworkInformation {
     pub reserved: u16,
     pub traffic: Traffic,
     pub long: LongInformation,
+    /// The second one, if there is one.
+    pub other_dns: [u8; 4],
+    /// It changes every time any address does.
+    pub changes: u32,
+    /// How many times the DHCP server has given or extended the address.
+    pub leases: u32,
+    pub settings: NetworkSettings,
+}
+
+/// What someone has chosen for the card. What is left at zero is asked of the network.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NetworkSettings {
+    /// Nothing goes in or out through the card.
+    pub is_off: u32,
+    /// How many bits of the IPv6 address belong to the network.
+    pub long_length: u32,
+    pub address: [u8; 4],
+    pub mask: [u8; 4],
+    pub gateway: [u8; 4],
+    pub dns: [[u8; 4]; 2],
+    /// It is added to those the router allows.
+    pub long_address: [u8; 16],
+    pub long_gateway: [u8; 16],
+    pub long_dns: [[u8; 16]; 2],
+    /// How the card is called. The kernel only keeps it, and it ends in a null.
+    pub name: [u16; 40],
+}
+
+impl NetworkSettings {
+    pub const NONE: Self = Self {
+        is_off: 0,
+        long_length: 0,
+        address: [0; 4],
+        mask: [0; 4],
+        gateway: [0; 4],
+        dns: [[0; 4]; 2],
+        long_address: [0; 16],
+        long_gateway: [0; 16],
+        long_dns: [[0; 16]; 2],
+        name: [0; 40],
+    };
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self::NONE
+    }
 }
 
 /// The IPv6 part, which is found out separately and may be missing: then it is zero.
@@ -509,9 +623,10 @@ pub struct LongInformation {
     pub addresses: [LongAddress; 4],
     pub gateway: [u8; 16],
     pub dns: [u8; 16],
+    pub other_dns: [u8; 16],
 }
 
-/// One of those given by the router.
+/// One of those given by the router, or the chosen one, which never expires.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct LongAddress {

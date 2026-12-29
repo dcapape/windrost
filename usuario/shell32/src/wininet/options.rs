@@ -2,7 +2,8 @@
 //! connection.
 
 use super::handles::{Kind, Thing};
-use super::requests::{Answer, give, text};
+use super::proxy::{self, Choice};
+use super::requests::{self, Answer, give, text};
 use super::{Result, cookies, error, find, finish};
 use crate::text::{put, units, wide};
 use alloc::string::String;
@@ -21,35 +22,13 @@ mod option {
     pub const URL: u32 = 34;
     pub const PROXY: u32 = 38;
     pub const VERSION: u32 = 40;
+    pub const PROXY_USER: u32 = 43;
+    pub const PROXY_PASSWORD: u32 = 44;
     pub const USER_AGENT: u32 = 41;
     pub const CONTEXT: u32 = 45;
     pub const CONNECTED_STATE: u32 = 50;
     pub const PER_CONNECTION: u32 = 75;
     pub const HTTP_VERSION: u32 = 59;
-}
-
-/// `INTERNET_PER_CONN_OPTION_LIST`: each one, its number and its value.
-unsafe fn per_connection(target: *mut u8) -> Result {
-    const DIRECT: u32 = 1;
-    const FLAGS: u32 = 1;
-    const FLAGS_SHOWN: u32 = 10;
-    const COUNT: usize = 16;
-    const LIST: usize = 24;
-    const EACH: usize = 16;
-    unsafe {
-        let count = target.add(COUNT).cast::<u32>().read_unaligned() as usize;
-        let list = target.add(LIST).cast::<*mut u8>().read_unaligned();
-        for at in 0..count {
-            let one = list.add(at * EACH);
-            let value = match one.cast::<u32>().read_unaligned() {
-                FLAGS | FLAGS_SHOWN => DIRECT as u64,
-                // Neither proxies nor addresses that say which ones to use.
-                _ => 0,
-            };
-            one.add(8).cast::<u64>().write_unaligned(value);
-        }
-    }
-    Ok(())
 }
 
 fn number(value: u32) -> Result<Answer> {
@@ -110,9 +89,6 @@ fn ask(thing: Option<&Thing>, what: u32) -> Result<Answer> {
 }
 
 pub unsafe fn query(handle: u64, what: u32, target: *mut u8, size: *mut u32, wide: bool) -> Result {
-    /// `INTERNET_PROXY_INFO`: direct, with nothing else.
-    const PROXY_INFO: u32 = 24;
-    const DIRECT: u32 = 1;
     if size.is_null() {
         return Err(error::INVALID_PARAMETER);
     }
@@ -123,15 +99,13 @@ pub unsafe fn query(handle: u64, what: u32, target: *mut u8, size: *mut u32, wid
     unsafe {
         match what {
             option::PROXY => {
-                let room = core::mem::replace(&mut *size, PROXY_INFO);
-                if target.is_null() || room < PROXY_INFO {
-                    return Err(error::INSUFFICIENT_BUFFER);
-                }
-                target.write_bytes(0, PROXY_INFO as usize);
-                target.cast::<u32>().write_unaligned(DIRECT);
-                Ok(())
+                let choice = thing.map_or(Choice::User, |thing| thing.proxy());
+                proxy::give_info(&choice, target, size, wide)
             }
-            option::PER_CONNECTION if !target.is_null() => per_connection(target),
+            option::PER_CONNECTION => {
+                let choice = thing.map(|thing| thing.proxy());
+                proxy::query_list(target, choice.as_ref(), wide)
+            }
             _ => give(ask(thing.as_deref(), what)?, target, size, wide),
         }
     }
@@ -159,15 +133,28 @@ pub unsafe extern "system" fn InternetQueryOptionA(
 
 /// Those that only tune how it works inside are simply accepted, as Windows does with the ones it
 /// cannot honor.
-unsafe fn set(handle: u64, what: u32, data: *const u8, size: u32) -> Result {
+unsafe fn set(handle: u64, what: u32, data: *const u8, size: u32, wide: bool) -> Result {
     let value = || match data.is_null() || size < 4 {
         true => Err(error::INVALID_PARAMETER),
         // SAFETY: the caller guarantees it.
         false => Ok(unsafe { data.cast::<u32>().read_unaligned() }),
     };
     let thing = match handle {
-        // Without saying whose, they are for everyone: they are not stored.
-        0 => return Ok(()),
+        // Without saying whose, they are for everyone: only the proxy is stored.
+        0 => {
+            // SAFETY: the caller guarantees it.
+            unsafe {
+                match what {
+                    option::PROXY => {
+                        let choice = proxy::from_info(data, size, wide, Choice::User)?;
+                        proxy::set_for_process(choice);
+                    }
+                    option::PER_CONNECTION => _ = proxy::set_list(data, None, wide)?,
+                    _ => {}
+                }
+            }
+            return Ok(());
+        }
         handle => find(handle)?,
     };
     match what {
@@ -184,6 +171,37 @@ unsafe fn set(handle: u64, what: u32, data: *const u8, size: u32) -> Result {
             let context = unsafe { data.cast::<u64>().read_unaligned() };
             thing.context.store(context, Relaxed);
         }
+        // SAFETY: the caller guarantees it.
+        option::PROXY => {
+            thing.set_proxy(unsafe { proxy::from_info(data, size, wide, Choice::User)? });
+        }
+        option::PER_CONNECTION => {
+            // SAFETY: same as above.
+            if let Some(choice) = unsafe { proxy::set_list(data, Some(&thing.proxy()), wide)? } {
+                thing.set_proxy(choice);
+            }
+        }
+        option::PROXY_USER | option::PROXY_PASSWORD if !data.is_null() => {
+            // SAFETY: same as above. The size is in characters.
+            let text = unsafe {
+                match wide {
+                    true => requests::counted(data.cast(), size),
+                    false => {
+                        let bytes = core::slice::from_raw_parts(data, size as usize);
+                        String::from_utf8_lossy(bytes).into_owned()
+                    }
+                }
+            };
+            let text: String = text.trim_end_matches('\0').into();
+            thing.request()?.with(|exchange| {
+                let both = exchange.proxy_user.get_or_insert_default();
+                match what {
+                    option::PROXY_USER => both.0 = text,
+                    _ => both.1 = text,
+                }
+                Ok(())
+            })?;
+        }
         option::HANDLE_TYPE | option::PARENT | option::URL => return Err(error::INVALID_OPTION),
         _ => {}
     }
@@ -197,7 +215,7 @@ pub unsafe extern "system" fn InternetSetOptionW(
     data: *const u8,
     size: u32,
 ) -> i32 {
-    finish(unsafe { set(handle, what, data, size) })
+    finish(unsafe { set(handle, what, data, size, true) })
 }
 
 #[unsafe(no_mangle)]
@@ -207,7 +225,7 @@ pub unsafe extern "system" fn InternetSetOptionA(
     data: *const u8,
     size: u32,
 ) -> i32 {
-    finish(unsafe { set(handle, what, data, size) })
+    finish(unsafe { set(handle, what, data, size, false) })
 }
 
 #[unsafe(no_mangle)]
@@ -218,7 +236,7 @@ pub unsafe extern "system" fn InternetSetOptionExW(
     size: u32,
     _flags: u32,
 ) -> i32 {
-    finish(unsafe { set(handle, what, data, size) })
+    finish(unsafe { set(handle, what, data, size, true) })
 }
 
 const INVALID_CALLBACK: u64 = u64::MAX;
@@ -412,7 +430,9 @@ pub fn check(url: &[u16]) -> Result {
         return is_connected().then_some(()).ok_or(NOT_CONNECTED);
     }
     let place = crate::crack::Place::parse(url)?;
-    super::channel::Channel::open(&place.host, place.port, false, 0, CONNECT_ONLY).map(|_| ())
+    let way = Choice::User.way(place.secure, &place.host, place.port);
+    let (host, port) = way.unwrap_or((place.host, place.port));
+    super::channel::Channel::open(&host, port, CONNECT_ONLY).map(|_| ())
 }
 
 #[unsafe(no_mangle)]

@@ -16,6 +16,7 @@ mod nations;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
+mod sound;
 mod vbox;
 mod zones;
 
@@ -37,7 +38,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 39] = [
+const PACKAGES: [&str; 41] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -66,9 +67,11 @@ const PACKAGES: [&str; 39] = [
     "uxtheme",
     "dwrite",
     "d2d1",
+    "d3dcompiler",
     "gdiplus",
     "winmm",
     "dsound",
+    "mmdevapi",
     "d3d12",
     "dxgi",
     "vulkan-1",
@@ -97,7 +100,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 102] = [
+const PROGRAMS: [(&str, &str); 109] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -122,6 +125,7 @@ const PROGRAMS: [(&str, &str); 102] = [
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
     ("d2d1.dll", SYSTEM),
+    ("d3dcompiler_47.dll", SYSTEM),
     ("gdiplus.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("wsock32.dll", SYSTEM),
@@ -130,6 +134,7 @@ const PROGRAMS: [(&str, &str); 102] = [
     ("oleacc.dll", SYSTEM),
     ("usp10.dll", SYSTEM),
     ("dsound.dll", SYSTEM),
+    ("mmdevapi.dll", SYSTEM),
     ("d3d12.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
@@ -149,6 +154,8 @@ const PROGRAMS: [(&str, &str); 102] = [
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
+    ("netsh.exe", SYSTEM),
+    ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("explorer.exe", WINDOWS_FOLDER),
     ("msiexec.exe", SYSTEM),
@@ -174,7 +181,9 @@ const PROGRAMS: [(&str, &str); 102] = [
     ("certificados.exe", TESTS),
     ("explorador.exe", TESTS),
     ("ajustes.exe", TESTS),
+    ("settings_network.exe", TESTS),
     ("direct3d.exe", TESTS),
+    ("sound.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
@@ -200,6 +209,7 @@ const PROGRAMS: [(&str, &str); 102] = [
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
+    ("network_settings.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -232,6 +242,10 @@ const SETTINGS: &str = "settings";
 const TIME_SYNC: &str = "time-sync";
 /// The time is set when it starts, which is only done with nothing else to run.
 const TIME_STARTUP: &str = "time-startup";
+/// The network pages of the settings.
+const SETTINGS_NETWORK: &str = "settings-network";
+/// And so is using the address that has been chosen for the card.
+const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
 const TIME_STARTUP_PORT: u16 = 41_231;
 /// Opened from the Start menu.
@@ -371,8 +385,13 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 
 /// The only tests with the DLLs that draw in 3D: the largest occupy 58 MB each.
 const DIRECT3D: &str = "direct3d";
+/// What the machine's sound card plays is saved, and `sound` looks at it.
+const SOUND: &str = "sound";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
+
+/// Where `sound` leaves what is heard.
+const SOUND_FOLDER: &str = "sound-heard";
 
 /// Many threads and processes at once, with several processors and with one.
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
@@ -1041,6 +1060,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
+    vm.plug_sound(None)?;
     vm.start("gui")?;
     println!("Serial port: {}", serial_log.display());
     Ok(())
@@ -1115,7 +1135,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 71] = [
+const SCENARIOS: [Scenario; 75] = [
     Scenario {
         name: CPP_LIBRARY,
         firmware: Firmware::Bios,
@@ -2377,6 +2397,7 @@ const SCENARIOS: [Scenario; 71] = [
             ),
         ],
         expected: &[
+            "estilo 0x10101",
             "200: \"Ana\"",
             "201: \"1234\"",
             "202: \"Málaga\"",
@@ -2390,9 +2411,23 @@ const SCENARIOS: [Scenario; 71] = [
         ],
     },
     Scenario {
+        name: SOUND,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Sonido: Intel HD Audio",
+            "ondas reproducidas",
+            "sonido compartido",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2404,6 +2439,7 @@ const SCENARIOS: [Scenario; 71] = [
         ],
         expected: &[
             "triángulos dibujados",
+            "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",
             PROGRAMS_DONE,
@@ -2719,6 +2755,103 @@ const SCENARIOS: [Scenario; 71] = [
         ],
     },
     Scenario {
+        name: "network-settings",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\network_settings.exe;C:\Pruebas\network_settings.exe internet",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[
+            "red elegida: todo bien",
+            "internet: todo bien",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The same, from the settings window and with the keyboard.
+    Scenario {
+        name: SETTINGS_NETWORK,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_network.exe",
+        disk: true,
+        network: true,
+        keys: &[
+            (
+                "escribe en red",
+                "<foto settings-network><tab><tab><tab>Casa<esperar 300><foto settings-network-name><tab> ",
+            ),
+            // After changing the name, the focus is in the field.
+            (
+                "apagar la tarjeta",
+                "<mayús+tab> <esperar 3000><foto settings-network-off>",
+            ),
+            ("encender la tarjeta", " "),
+            (
+                "escribe en ipv4",
+                "<foto settings-ipv4><tab><tab><abajo><tab>10.0.2.77<tab><tab><tab><tab>9.9.9.9<esperar 300><foto settings-ipv4-manual><tab> ",
+            ),
+            // Now it is in the last field.
+            (
+                "volver a la automática",
+                "<esperar 2000><foto settings-ipv4-saved><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><arriba><tab><arriba><esperar 300><foto settings-ipv4-automatic><tab> ",
+            ),
+            (
+                "escribe en ipv6",
+                "<foto settings-ipv6><tab><tab><abajo><tab>2001:db8::5<tab><tab><tab><tab><esperar 300><foto settings-ipv6-manual> ",
+            ),
+            (
+                "escribe en proxy",
+                "<foto settings-proxy><tab> <tab>proxy.casa<tab>8080<tab>*.casa<tab> <esperar 300><foto settings-proxy-on><tab> <esperar 1500><foto settings-proxy-saved>",
+            ),
+            ("cerrar", "<alt+f4>"),
+        ],
+        expected: &[
+            "Estado: Conectado a 1 Gbps",
+            "Dirección IPv4: 10.0.2.15/24, automática",
+            "Puerta de enlace: 10.0.2.2",
+            "cambia de nombre: true",
+            "se apaga: true",
+            "se enciende: true",
+            "otra vez con dirección: true",
+            "IPv4 a mano: true",
+            "IPv4 automática: true",
+            "IPv6 a mano: true",
+            "proxy: true",
+            "servidor: true",
+            "excepciones: true",
+            "cerrada: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    // What is chosen is still there after restarting.
+    Scenario {
+        name: NETWORK_STARTUP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: true,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                r#"netsh interface ipv4 set address "Ethernet" static 10.0.2.88 255.255.255.0 10.0.2.2<intro><esperar 1000>netsh interface set interface "Ethernet" newname=Casa<intro><esperar 2000>reboot<intro>"#,
+            ),
+            ("Reiniciando.", "<esperar 100>"),
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                // What it waits for is already there from the first time.
+                "<esperar 20000><win><esperar 1500>terminal<esperar 1000><intro><esperar 5000>ipconfig /all<intro>",
+            ),
+        ],
+        expected: &[
+            "Reiniciando.",
+            "Adaptador de Ethernet Casa:",
+            ".: 10.0.2.88",
+        ],
+    },
+    Scenario {
         name: "network",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet;C:\Windows\System32\w32tm.exe /resync",
@@ -2956,6 +3089,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP,
         DESKTOP_SETTINGS,
         TIME_STARTUP,
+        NETWORK_STARTUP,
         TASKBAR,
         TRAY,
         DESKTOP_BIN,
@@ -2965,7 +3099,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
-    if [SETTINGS, DESKTOP_SETTINGS].contains(&scenario.name) {
+    if [SETTINGS, SETTINGS_NETWORK, DESKTOP_SETTINGS].contains(&scenario.name) {
         build.files.extend(settings()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
@@ -3057,6 +3191,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             GDIPLUS_MORE,
             GDIPLUS_EDGES,
         )?;
+    }
+    if scenario.name == SOUND {
+        sound::check(&folder.join(SOUND_FOLDER))?;
     }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
@@ -3165,6 +3302,11 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
+        if scenario.name == SOUND {
+            let sounds = folder.join(SOUND_FOLDER);
+            sound::prepare(&sounds)?;
+            vm.plug_sound(Some(&sounds))?;
+        }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
         if asks_here.contains(&scenario.name) {
             vm.reach_localhost()?;

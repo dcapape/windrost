@@ -1,0 +1,227 @@
+//! How numbers go in memory, and what the program binds to the shader: constant blocks, textures,
+//! samplers and buffers.
+
+use super::ast::*;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// The two ways of placing things.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Packing {
+    /// In a `cbuffer`: registers of 16 bytes that nothing crosses.
+    Registers,
+    /// In a structured buffer: one after another.
+    Tight,
+    /// In Direct3D 9: each row in its own register.
+    Rows,
+}
+
+/// Bytes it takes. Those that are left over at the end of the last register do not count.
+pub fn size(ty: &Type, packing: Packing) -> u32 {
+    match (ty, packing) {
+        (Type::Void | Type::Object(_), _) => 0,
+        (Type::Numeric(numeric), Packing::Registers) => {
+            let (registers, lanes) = shape(*numeric);
+            (registers - 1) * 16 + lanes * 4
+        }
+        (Type::Numeric(numeric), Packing::Tight) => numeric.count() as u32 * 4,
+        (Type::Numeric(numeric), Packing::Rows) => shape(*numeric).0 * 16,
+        (Type::Array(inner, count), _) => {
+            let one = size(inner, packing);
+            match count {
+                0 => 0,
+                count => stride(inner, packing) * (count - 1) + one,
+            }
+        }
+        (Type::Struct(one), _) => {
+            let last = one.fields.len();
+            place(&one.fields, last, packing)
+        }
+    }
+}
+
+/// How many registers a value takes, and how many lanes of each one.
+pub fn shape(numeric: Numeric) -> (u32, u32) {
+    match (numeric.shape, numeric.is_row_major) {
+        (Shape::Matrix, false) => (numeric.columns as u32, numeric.rows as u32),
+        _ => (numeric.rows as u32, numeric.columns as u32),
+    }
+}
+
+/// From one element of an array to the next one.
+pub fn stride(inner: &Type, packing: Packing) -> u32 {
+    let one = size(inner, packing);
+    match packing {
+        Packing::Registers => one.next_multiple_of(16),
+        Packing::Tight | Packing::Rows => one,
+    }
+}
+
+/// Where something of that type goes if it is free from `at` on.
+pub fn align(at: u32, ty: &Type, packing: Packing) -> u32 {
+    if packing != Packing::Registers {
+        return at;
+    }
+    let starts_register = match ty {
+        Type::Array(..) | Type::Struct(_) => true,
+        Type::Numeric(numeric) => numeric.shape == Shape::Matrix && shape(*numeric).0 > 1,
+        _ => false,
+    };
+    let size = size(ty, packing);
+    match starts_register || at % 16 + size > 16 {
+        true => at.next_multiple_of(16),
+        false => at,
+    }
+}
+
+/// Where field `index` starts; with one more than there are, where they end.
+pub fn place(fields: &[Field], index: usize, packing: Packing) -> u32 {
+    let mut at = 0;
+    for (number, field) in fields.iter().enumerate() {
+        at = align(at, &field.ty, packing);
+        if number == index {
+            return at;
+        }
+        at += size(&field.ty, packing);
+    }
+    at
+}
+
+/// The byte of a number inside its value.
+pub fn number(numeric: Numeric, row: u32, column: u32, packing: Packing) -> u32 {
+    let (register, lane) = match numeric.shape == Shape::Matrix && !numeric.is_row_major {
+        true => (column, row),
+        false => (row, column),
+    };
+    let (_, lanes) = shape(numeric);
+    match packing {
+        Packing::Registers | Packing::Rows => register * 16 + lane * 4,
+        Packing::Tight => (register * lanes + lane) * 4,
+    }
+}
+
+/// A member of a block.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub name: String,
+    pub ty: Type,
+    pub offset: u32,
+    pub is_used: bool,
+    /// What it has if the program says nothing, for whoever asks for it.
+    pub value: Option<Vec<u32>>,
+    /// The one asked for, in Direct3D 9.
+    pub register: Option<Register>,
+}
+
+/// A `cbuffer`.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub name: String,
+    pub is_texture: bool,
+    pub members: Vec<Member>,
+    pub asked: Option<u32>,
+    pub register: u32,
+    pub is_used: bool,
+    /// Read with a row that is not known until it runs.
+    pub is_dynamic: bool,
+}
+
+impl Block {
+    pub fn size(&self) -> u32 {
+        let ends = self.members.iter();
+        let ends = ends.map(|one| one.offset + size(&one.ty, Packing::Registers));
+        ends.max().unwrap_or(0).next_multiple_of(16)
+    }
+}
+
+/// A texture, a sampler or a buffer.
+#[derive(Clone, Debug)]
+pub struct Resource {
+    pub name: String,
+    pub object: Object,
+    /// How many, for arrays, and whether it is one.
+    pub count: u32,
+    /// For arrays, how many in each dimension.
+    pub sizes: Vec<u32>,
+    pub asked: Option<Register>,
+    pub register: u32,
+    /// Which ones are used, a bit for each one.
+    pub used: u128,
+    pub is_coherent: bool,
+    /// `IncrementCounter`, `Append` and `Consume`.
+    pub has_counter: bool,
+    /// In a texture made from a Direct3D 9 sampler, the sampler.
+    pub sampler: Option<u32>,
+}
+
+impl Resource {
+    pub fn is_used(&self) -> bool {
+        self.used != 0
+    }
+
+    pub fn uses(&self, index: u32) -> bool {
+        index > 127 || self.used & 1 << index != 0
+    }
+
+    /// Up to the last one that is used.
+    pub fn reach(&self) -> u32 {
+        128 - self.used.leading_zeros()
+    }
+
+    /// `t`, `s` or `u`.
+    pub fn class(&self) -> char {
+        match self.object.kind {
+            Kind::Sampler(_) | Kind::Comparison => 's',
+            _ if self.object.is_writable => 'u',
+            _ => 't',
+        }
+    }
+}
+
+/// Gives a register to each thing that is used and did not ask for one: the first free one.
+pub fn assign(
+    blocks: &mut [Block],
+    resources: &mut [Resource],
+    first_writable: u32,
+    is_legacy: bool,
+) {
+    let asked = blocks
+        .iter()
+        .filter(|one| one.is_used)
+        .filter_map(|one| one.asked);
+    let mut taken: Vec<u32> = asked.collect();
+    for block in blocks.iter_mut().filter(|one| one.is_used) {
+        block.register = block.asked.unwrap_or_else(|| free(&mut taken, 1));
+    }
+    for class in ['t', 's', 'u'] {
+        let mut taken = Vec::new();
+        // Of an array of samplers, the ones at the end that nobody uses are free.
+        let count = |one: &Resource| if class == 's' { one.reach() } else { one.count };
+        let is_there = |one: &&Resource| one.class() == class && (one.is_used() || is_legacy);
+        for one in resources.iter().filter(is_there) {
+            if let Some(asked) = one.asked {
+                taken.extend(asked.index..asked.index + count(one).max(1));
+            }
+        }
+        if class == 'u' {
+            // Pixel shaders share them with what they paint.
+            taken.extend(0..first_writable);
+        }
+        for one in resources
+            .iter_mut()
+            .filter(|one| one.is_used() && one.class() == class)
+        {
+            one.register = match one.asked {
+                Some(asked) => asked.index,
+                None => free(&mut taken, count(one)),
+            };
+        }
+    }
+}
+
+fn free(taken: &mut Vec<u32>, count: u32) -> u32 {
+    let fits = |first: &u32| (*first..first + count).all(|one| !taken.contains(&one));
+    let first = (0..).find(fits).unwrap_or(0);
+    taken.extend(first..first + count);
+    first
+}

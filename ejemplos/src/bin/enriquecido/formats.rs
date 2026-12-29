@@ -50,6 +50,45 @@ pub fn describe_paragraph(format: &Paragraph) -> String {
     )
 }
 
+/// Whether it is underlined when a program gives the effect, the kind of line or both. Giving back
+/// what was read from something that is not underlined must not underline it.
+pub fn underlines() {
+    const KIND: u32 = 0x80_0000;
+    const BOTH: u32 = UNDERLINE | KIND;
+    let rich = Rich::new();
+    rich.set("hola");
+    for before in [0, UNDERLINE] {
+        let mut all = Vec::new();
+        for (mask, effects, kind) in [
+            (KIND, 0, 0),
+            (KIND, 0, 1),
+            (KIND, 0, 8),
+            (BOTH, 0, 0),
+            (BOTH, 0, 1),
+            (BOTH, 0, 8),
+            (BOTH, UNDERLINE, 0),
+            (BOTH, UNDERLINE, 1),
+            (BOTH, UNDERLINE, 8),
+            (UNDERLINE, UNDERLINE, 0),
+            (UNDERLINE, 0, 8),
+        ] {
+            rich.set_format(ALL, Format::new(UNDERLINE, before));
+            let mut asked = Format::new(mask, effects);
+            asked.underline = kind;
+            rich.set_format(ALL, asked);
+            let now = rich.format(false);
+            all.push((now.effects & UNDERLINE != 0, now.underline));
+        }
+        println!("  subrayado, antes {before}: {all:?}");
+    }
+    let mut same = rich.format(false);
+    rich.set_format(ALL, Format::new(UNDERLINE, 0));
+    same.effects = rich.format(false).effects;
+    rich.set_format(ALL, same);
+    let now = rich.format(false).effects & UNDERLINE != 0;
+    println!("  subrayado al devolver lo leído: {now}");
+}
+
 fn letters() {
     let rich = Rich::new();
     println!("  normal: {}", describe(&rich.format(false)));

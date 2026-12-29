@@ -79,6 +79,18 @@ pub struct Renderer {
 impl Renderer {
     /// With a window, also the images that are shown in it.
     pub unsafe fn new(window: Option<Handle>) -> Result<(Self, Option<Object>)> {
+        let shaders = [
+            &include_bytes!("vertices.bin")[..],
+            include_bytes!("pixeles.bin"),
+        ];
+        unsafe { Self::with(window, shaders) }
+    }
+
+    /// With other shaders, already compiled.
+    pub unsafe fn with(
+        window: Option<Handle>,
+        shaders: [&[u8]; 2],
+    ) -> Result<(Self, Option<Object>)> {
         const HARDWARE: u32 = 1;
         const BGRA: u32 = 0x20;
         const LEVELS: [u32; 2] = [0xB100, 0xB000];
@@ -158,8 +170,8 @@ impl Renderer {
                     ) -> i32)
                 })
             };
-            let vertices = shader("CreateVertexShader", 12, include_bytes!("vertices.bin"))?;
-            let pixels = shader("CreatePixelShader", 15, include_bytes!("pixeles.bin"))?;
+            let vertices = shader("CreateVertexShader", 12, shaders[0])?;
+            let pixels = shader("CreatePixelShader", 15, shaders[1])?;
             let description = Buffer {
                 size: size_of::<[f32; 4]>() as u32,
                 usage: 0,
@@ -251,13 +263,17 @@ impl Renderer {
 }
 
 pub unsafe fn compare() -> Result {
+    unsafe { picture(&Renderer::new(None)?.0) }
+}
+
+/// Draws the triangle in memory and shows it.
+pub unsafe fn picture(renderer: &Renderer) -> Result {
     const SIDE: u32 = 64;
     const RENDER_TARGET: u32 = 0x20;
     const STAGING: u32 = 3;
     const CPU_READ: u32 = 0x20000;
     const READ: u32 = 1;
     unsafe {
-        let (renderer, _) = Renderer::new(None)?;
         let description = Texture {
             size: [SIDE; 2],
             levels: 1,

@@ -1,8 +1,8 @@
-//! Notifying of network changes. Here there is only one: at startup, when the address arrives. If
-//! it is already there, whoever asks to be notified keeps waiting.
+//! Notifying of network changes: the address arrives, is no longer there, or someone chooses another
+//! one.
 
 use crate::routes::interface;
-use crate::{NO_WAIT, TYPE_LOOPBACK, cards, error, set_error};
+use crate::{NO_WAIT, TYPE_LOOPBACK, all_cards, cards, error, network_now, set_error};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -10,8 +10,6 @@ use comun::nt::Endpoint;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use core::{ffi::c_void, ptr};
-
-const FOREVER: u32 = u32::MAX;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -30,16 +28,66 @@ unsafe extern "system" {
     fn Sleep(ms: u32);
 }
 
-fn is_ready() -> bool {
+/// It is not the same if any address changes. Zero while there is none.
+fn version() -> u32 {
+    network_now().map_or(0, |found| found.changes)
+}
+
+/// How often it is looked at.
+const TURN: u32 = 250;
+
+fn has_address() -> bool {
     cards(NO_WAIT).iter().any(|card| card.kind != TYPE_LOOPBACK)
 }
 
-fn wait_until_ready() {
-    /// How often it is checked, in units of 100 ns.
-    const TURN: i64 = -60 * 10_000_000;
-    while !cards(TURN).iter().any(|card| card.kind != TYPE_LOOPBACK) {
-        // Without a card it answers without waiting. SAFETY: it has no requirements.
-        unsafe { Sleep(1000) };
+fn wait_for_change() {
+    let before = version();
+    while version() == before {
+        // SAFETY: it has no requirements.
+        unsafe { Sleep(TURN) };
+    }
+}
+
+/// What has to be done on a change. It says whether it is wanted again on the next one.
+type Notice = Box<dyn FnMut() -> bool + Send>;
+
+struct Watchers {
+    all: Vec<(u32, Notice)>,
+    is_running: bool,
+}
+
+static WATCHERS: Lock<Watchers> = Lock::new(Watchers {
+    all: Vec::new(),
+    is_running: false,
+});
+
+/// One thread looks for everyone, and only while there is someone.
+fn watch(notice: Notice) {
+    let mut watchers = WATCHERS.lock();
+    watchers.all.push((version(), notice));
+    if !watchers.is_running {
+        watchers.is_running = spawn(Box::new(look));
+    }
+}
+
+fn look() {
+    loop {
+        // SAFETY: it has no requirements.
+        unsafe { Sleep(TURN) };
+        let now = version();
+        let mut watchers = WATCHERS.lock();
+        if watchers.all.is_empty() {
+            watchers.is_running = false;
+            return;
+        }
+        let due: Vec<_> = watchers.all.extract_if(.., |one| one.0 != now).collect();
+        // The programs may ask for more notices from theirs.
+        drop(watchers);
+        for (_, mut notice) in due {
+            if notice() {
+                WATCHERS.lock().all.push((now, notice));
+            }
+        }
     }
 }
 
@@ -110,10 +158,7 @@ unsafe fn notify(handle: *mut u64, overlapped: *mut Overlapped) -> u32 {
     static HANDLE: AtomicU64 = AtomicU64::new(0);
     if overlapped.is_null() {
         // Without it, the wait happens right here.
-        match is_ready() {
-            true => unsafe { Sleep(FOREVER) },
-            false => wait_until_ready(),
-        }
+        wait_for_change();
         return 0;
     }
     if handle.is_null() {
@@ -132,12 +177,10 @@ unsafe fn notify(handle: *mut u64, overlapped: *mut Overlapped) -> u32 {
     }
     let overlapped = overlapped as u64;
     WAITING.lock().push(overlapped);
-    if !is_ready() {
-        spawn(Box::new(move || {
-            wait_until_ready();
-            finish(overlapped, 0);
-        }));
-    }
+    watch(Box::new(move || {
+        finish(overlapped, 0);
+        false
+    }));
     error::IO_PENDING
 }
 
@@ -180,30 +223,37 @@ unsafe fn call_on_change(
     handle: *mut u64,
     with_row: bool,
 ) -> u32 {
+    const CHANGED: u32 = 0;
     const ADDED: u32 = 1;
+    const REMOVED: u32 = 2;
     const INITIAL: u32 = 3;
     let Some(callback) = callback.filter(|_| !handle.is_null()) else {
         return error::INVALID_PARAMETER;
     };
     let wanted = Arc::new(Wanted(AtomicBool::new(true)));
-    if !is_ready() {
-        let wanted = wanted.clone();
-        spawn(Box::new(move || {
-            wait_until_ready();
-            let cards = cards(NO_WAIT);
-            let card = cards.iter().find(|card| card.kind != TYPE_LOOPBACK);
-            let row = card.map(|card| interface(card, Endpoint::V4));
-            if let Some(row) = row.filter(|_| wanted.0.load(Relaxed)) {
-                let row = if with_row {
-                    (&raw const row).cast()
-                } else {
-                    ptr::null()
-                };
-                // SAFETY: the program has not canceled it.
-                unsafe { callback(context, row, ADDED) };
-            }
-        }));
-    }
+    let still = wanted.clone();
+    let mut was_there = has_address();
+    watch(Box::new(move || {
+        let is_there = has_address();
+        let kind = match (was_there, is_there) {
+            (false, true) => ADDED,
+            (true, false) => REMOVED,
+            _ => CHANGED,
+        };
+        was_there = is_there;
+        let cards = all_cards(NO_WAIT);
+        let card = cards.iter().find(|card| card.kind != TYPE_LOOPBACK);
+        let row = card.map(|card| interface(card, Endpoint::V4));
+        let row = match &row {
+            Some(row) if with_row => ptr::from_ref(row).cast(),
+            _ => ptr::null(),
+        };
+        if still.0.load(Relaxed) {
+            // SAFETY: the program has not canceled it.
+            unsafe { callback(context, row, kind) };
+        }
+        still.0.load(Relaxed)
+    }));
     // SAFETY: the caller guarantees it.
     unsafe {
         *handle = Arc::into_raw(wanted) as u64;

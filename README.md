@@ -189,7 +189,8 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 
 ## Current limitations
 
-- **Hardware:** tested only on VirtualBox. There is no sound and no GPU acceleration.
+- **Hardware:** tested only on VirtualBox. Sound can be played but not recorded, and
+  there is no GPU acceleration.
 - **Programs:** only 64-bit ones. Direct3D 12 is missing.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the

@@ -1,5 +1,5 @@
-//! `dsound.dll` of mi-os. There is no sound yet: it answers like a Windows without a sound card,
-//! with empty lists and no device to open.
+//! `dsound.dll` of mi-os. It does not use the sound card yet: it answers like a Windows
+//! without one, with empty lists and no device to open.
 
 #![no_std]
 #![allow(clippy::missing_safety_doc)]

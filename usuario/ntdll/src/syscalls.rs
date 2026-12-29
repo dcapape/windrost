@@ -1,7 +1,7 @@
 use comun::nt::{
     ClientId, CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation,
-    NewProcess, ObjectAttributes, SocketInformation, SocketRequest, Status, UnicodeString, file,
-    syscall,
+    NetworkSettings, NewProcess, ObjectAttributes, SocketInformation, SocketRequest,
+    SoundInformation, SoundSession, Status, UnicodeString, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -143,6 +143,7 @@ system_calls! {
         = CONSOLE_CONTROL;
     #[unsafe(no_mangle)] NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
         = NETWORK_INFORMATION;
+    #[unsafe(no_mangle)] NtSetNetwork(operation: u32, settings: *const NetworkSettings) = SET_NETWORK;
     #[unsafe(no_mangle)] NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
     #[unsafe(no_mangle)] NtBindSocket(socket: u64, local: *const Endpoint) = BIND_SOCKET;
     #[unsafe(no_mangle)] NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;
@@ -151,6 +152,11 @@ system_calls! {
     #[unsafe(no_mangle)] NtReceiveSocket(socket: u64, data: *mut u8, size: u32, options: u32, from: *mut Endpoint,
         received: *mut u32, timeout: *const i64) = RECEIVE_SOCKET;
     #[unsafe(no_mangle)] NtFinishSocket(socket: u64) = FINISH_SOCKET;
+    #[unsafe(no_mangle)] NtCreateSound(stream: *mut u64, frames: u32) = CREATE_SOUND;
+    #[unsafe(no_mangle)] NtWriteSound(stream: u64, frames: *const [i16; 2], count: u32, written: *mut u32) = WRITE_SOUND;
+    #[unsafe(no_mangle)] NtControlSound(stream: u64, action: u32, value: u64) = CONTROL_SOUND;
+    #[unsafe(no_mangle)] NtQuerySound(stream: u64, information: *mut SoundInformation) = QUERY_SOUND;
+    #[unsafe(no_mangle)] NtListSound(sessions: *mut SoundSession, most: u32, count: *mut u32) = LIST_SOUND;
     #[unsafe(no_mangle)] NtQuerySocket(socket: u64, information: *mut SocketInformation) = QUERY_SOCKET;
     #[unsafe(no_mangle)] NtCreateJobObject(job: *mut u64, access: u32, attributes: *const ObjectAttributes)
         = CREATE_JOB_OBJECT;

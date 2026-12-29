@@ -930,6 +930,9 @@ unsafe fn create(
     }
     if style & ds::CONTROL != 0 {
         style &= !(ws::CAPTION | ws::SYSTEM_MENU);
+    }
+    // There are programs that look at it before moving the focus with the keyboard.
+    if style & ds::CONTROL != 0 || style & style::CHILD == 0 {
         ex_style |= ws::EX_CONTROL_PARENT;
     }
     let (font, base) = template.font.map_or((0, SYSTEM_BASE), create_font);

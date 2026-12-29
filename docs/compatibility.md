@@ -17,12 +17,12 @@ that feature would return, so that programs can continue without it.
 |---|---|
 | System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
 | C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
-| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
+| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
-| Multimedia | `winmm`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
+| Multimedia | `winmm`, `mmdevapi`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
 
 Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
 `ole32` is part of `combase`.
@@ -231,6 +231,19 @@ behind them, and say so with the error that Windows gives in that case:
   does not fit in a packet. Nothing is kept from one query to the next.
 - There are no asynchronous queries (`DnsQueryEx`), dynamic updates or service discovery.
 
+**`iphlpapi`**
+- Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
+  `NotifyIpInterfaceChange` and the others).
+- The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
+  back. Functions that create addresses or routes one by one are not supported: that is done with
+  `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and
+  state.
+
+**`wininet` and `winhttp`**
+- They use the proxy the user has chosen or the one of the program, also for encrypted connections
+  (`CONNECT`), and introduce themselves to it with a name and a password (`Basic`).
+- There is no automatic detection and no configuration scripts: `WinHttpGetProxyForUrl` finds none.
+
 **`mpr`**
 - No drive is connected to a shared folder, and none can be: `WNetGetConnection` says that each
   drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
@@ -266,7 +279,17 @@ behind them, and say so with the error that Windows gives in that case:
 
 ### Multimedia and printing
 
-- `winmm` provides timers, with a resolution of 10 milliseconds. There is no sound or video.
+- Sound comes out through Intel HD Audio cards, tested only with the one VirtualBox emulates. All
+  the programs are mixed at 48 kHz, with 16 bits and two channels, and are heard about 40 ms later.
+- `winmm` plays sound with `waveOut` and `PlaySound`, in any PCM or floating-point format of up to
+  eight channels. There are no system sounds, `mciSendString` or MIDI. Its timers have a resolution of
+  10 milliseconds.
+- `mmdevapi` is WASAPI in shared mode: `IAudioClient` up to version 3, its clock, and the volume of
+  each program and of everything. There is no exclusive mode, and recording what is being played
+  (loopback) gives an error. A program is not notified of the volume changes that another one makes.
+- The volume goes back to the maximum when mi-os restarts.
+- `dsound` still answers that there is no sound card, and there is no XAudio2.
+- Nothing can be recorded, and there is no video.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.
@@ -290,9 +313,13 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
 
-- `d3d10.dll` and `d3dcompiler_47.dll` are missing. `d3d12.dll` only says that no graphics card
-  supports Direct3D 12. A program that compiles its shaders at startup must include the compiler.
-  Direct3D 8 and 10 have not been tested.
+- `d3dcompiler_47.dll` compiles vertex, pixel, geometry and compute shaders, from model 2.0 to 5.0, and
+  answers `D3DReflect` and `D3DDisassemble`. Programs that import `d3dcompiler_43.dll` or
+  `d3dcompiler_46.dll` get the same one. It cannot do hull and domain shaders, `double`, effects
+  (`fx_*`), shader libraries (`lib_*`), or loops of unknown length in `vs_2_0`. The `*_level_9_*`
+  targets only include the Direct3D 10 version of the shader.
+- `d3d10.dll` is missing. `d3d12.dll` only says that no graphics card supports Direct3D 12. Direct3D 8
+  and 10 have not been tested.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
 - mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
@@ -323,8 +350,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. Printing from it is untested. Other
   formats have not been tested.
 - **FileZilla:** opens, shows the folders of this computer and tries to connect. Transferring files
-  with a real server has not been tested. In its welcome dialog Enter and Tab do nothing (Escape and
-  the mouse do), the links are too narrow, and the log appears underlined.
+  with a real server has not been tested. The links in its welcome dialog are too narrow.
 - **PhotoCraft:** can be installed from Rustyard as an `.msi` and takes up about half a gigabyte. When
   it warns "Switched to CPU rendering", close the message with Escape. If you choose "Keep Using CPU",
   it will no longer open, because that mode needs Direct3D 12. To fix it, delete

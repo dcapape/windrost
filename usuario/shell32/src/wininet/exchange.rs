@@ -51,9 +51,13 @@ pub struct Exchange {
     /// The program's.
     pub headers: Vec<(String, String)>,
     pub user: Option<(String, String)>,
+    /// The one for the proxy.
+    pub proxy_user: Option<(String, String)>,
     /// Whose cookies it uses.
     pub jar: u64,
     channel: Option<Channel>,
+    /// The proxy did not want to connect to the server, and the response is its own.
+    is_refused: bool,
     /// The response: its first line and the others.
     pub status: u16,
     pub status_line: String,
@@ -105,8 +109,10 @@ impl Exchange {
             path,
             headers: Vec::new(),
             user: None,
+            proxy_user: None,
             jar: cookies::COMMON,
             channel: None,
+            is_refused: false,
             status: 0,
             status_line: String::new(),
             answer: Vec::new(),
@@ -170,6 +176,31 @@ impl Exchange {
         text
     }
 
+    /// The header that says who asks the proxy, if it has to be said.
+    fn proxy_header(&self) -> String {
+        match &self.proxy_user {
+            Some((user, password)) if find(&self.headers, "Proxy-Authorization").is_none() => {
+                let both = base64(alloc::format!("{user}:{password}").as_bytes());
+                alloc::format!("Proxy-Authorization: Basic {both}\r\n")
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// How the proxy is asked to connect to the server. The port always goes.
+    fn tunnel_text(&self, thing: &Thing) -> String {
+        let place = alloc::format!("{}:{}", self.host, self.port);
+        let mut text = alloc::format!("CONNECT {place} HTTP/1.1\r\nHost: {place}\r\n");
+        if !thing.agent.is_empty() {
+            text.push_str(&alloc::format!("User-Agent: {}\r\n", thing.agent));
+        }
+        let own = find(&self.headers, "Proxy-Authorization");
+        if let Some(own) = own {
+            text.push_str(&alloc::format!("Proxy-Authorization: {own}\r\n"));
+        }
+        text + &self.proxy_header() + "\r\n"
+    }
+
     /// Connects and sends the request, with whatever there already is of the body.
     pub fn start(
         &mut self,
@@ -181,22 +212,48 @@ impl Exchange {
     ) -> Result {
         let ignored = thing.ignored.load(Relaxed) | flags & flag::IGNORE_CERTIFICATE;
         let timeouts = [0, 1, 2].map(|at| thing.timeouts[at].load(Relaxed));
-        let mut channel = Channel::open(&self.host, self.port, self.secure, ignored, timeouts)?;
+        let way = thing.proxy().way(self.secure, &self.host, self.port);
+        let (host, port) = match &way {
+            Some((host, port)) => (host, *port),
+            None => (&self.host, self.port),
+        };
+        let mut channel = Channel::open(host, port, timeouts)?;
+        self.is_refused = false;
+        self.raw.clear();
+        self.ready.clear();
+        self.answer.clear();
+        if self.secure {
+            if way.is_some()
+                && let Some(answer) = channel.tunnel(&self.tunnel_text(thing))?
+            {
+                (self.raw, self.is_refused) = (answer, true);
+                self.channel = Some(channel);
+                return Ok(());
+            }
+            channel.encrypt(&self.host, ignored)?;
+        }
         let sends_body = total > 0 || !matches!(self.verb.as_str(), "GET" | "HEAD" | "DELETE");
-        let head = self.request_text(thing, flags, sends_body.then_some(total));
+        let mut head = self.request_text(thing, flags, sends_body.then_some(total));
+        if way.is_some() && !self.secure {
+            // A proxy has to be told the whole address, and who asks.
+            let start = self.verb.len() + 1;
+            head.replace_range(start..start + self.path.len(), &self.url());
+            head.insert_str(head.len() - 2, &self.proxy_header());
+        }
         thing.notify(handle, event::SENDING_REQUEST, &[]);
         channel.send(&[head.as_bytes(), data].concat())?;
         let sent = (head.len() + data.len()) as u32;
         thing.notify(handle, event::REQUEST_SENT, &sent.to_le_bytes());
         self.channel = Some(channel);
-        self.raw.clear();
-        self.ready.clear();
-        self.answer.clear();
         Ok(())
     }
 
     /// More body of the request.
     pub fn write(&mut self, data: &[u8]) -> Result {
+        if self.is_refused {
+            // The one that has answered does not want it.
+            return Ok(());
+        }
         let channel = self.channel.as_mut();
         channel.ok_or(error::INCORRECT_HANDLE_STATE)?.send(data)
     }
@@ -253,7 +310,7 @@ impl Exchange {
             _ if is_chunked => Body::Chunks(0),
             _ => length.map_or(Body::ToEnd, Body::Counted),
         };
-        if flags & flag::NO_COOKIES == 0 {
+        if flags & flag::NO_COOKIES == 0 && !self.is_refused {
             let given = self.answer.iter();
             for (_, value) in given.filter(|(name, _)| name.eq_ignore_ascii_case("Set-Cookie")) {
                 cookies::store(self.jar, &self.host, &self.path, value);
@@ -293,7 +350,7 @@ impl Exchange {
     /// If the response sends it to another address, prepares the request for it. It fails if it
     /// would stop being encrypted, unless that is allowed.
     pub fn follow(&mut self, allows_plain: bool) -> Result<Next> {
-        let is_redirect = matches!(self.status, 301 | 302 | 303 | 307 | 308);
+        let is_redirect = matches!(self.status, 301 | 302 | 303 | 307 | 308) && !self.is_refused;
         let Some(next) = find(&self.answer, "Location").filter(|_| is_redirect) else {
             return Ok(Next::Stay);
         };

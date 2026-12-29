@@ -1,0 +1,26 @@
+d3dcompiler_47.dll of mi-os
+===========================
+
+This DLL is free software under the GNU Lesser General Public License, version 3 or, at your option,
+any later version: see LICENSE. That licence adds to the GNU General Public License, version 3, which
+is in the LICENSE file at the root of mi-os.
+
+It starts from the shader compiler of WIE:
+
+    WIE (Wie Is Emulator)
+    Copyright (C) 2026 Vladislav Kalinkin
+    https://github.com/wie-project/wie
+    commit c5c95fde9d3551e3c8fe0f6ec096d09de3f4618f, folder crates/wie-winapi/src/d3dcompiler
+    LGPL-3.0-or-later
+
+Changes made for mi-os, in December 2026:
+
+- It is a real DLL, with real COM objects, and does not need the rest of WIE.
+- The language, the intermediate code, the optimizer and the output were written again on that base:
+  shader models 2.0 to 5.0, matrices, structures, textures, buffers of all kinds, geometry and compute
+  shaders, and the constant table of Direct3D 9.
+- Reflection covers types, default values and signatures, and the listing uses Microsoft's format.
+- Not taken: `native.rs`, which calls Microsoft's DLL, and `kept.rs`.
+
+`src/object.rs` is not here: it is `usuario/combase/src/object.rs`, and `comun` is the library shared by
+the DLLs of mi-os. Both are part of mi-os and keep its licence.
