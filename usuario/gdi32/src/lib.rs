@@ -123,5 +123,8 @@ no_adapter! {
     D3DKMTDestroyAllocation D3DKMTDestroySynchronizationObject D3DKMTOpenResource2
     D3DKMTOpenResourceFromNtHandle D3DKMTOpenSyncObjectFromNtHandle
     D3DKMTOpenSynchronizationObject D3DKMTQueryResourceInfo
-    D3DKMTQueryResourceInfoFromNtHandle D3DKMTShareObjects
+    D3DKMTQueryResourceInfoFromNtHandle D3DKMTShareObjects D3DKMTOpenAdapterFromHdc
+    D3DKMTOpenAdapterFromDeviceName D3DKMTOpenAdapterFromGdiDisplayName D3DKMTEnumAdapters
+    D3DKMTEnumAdapters2 D3DKMTQueryStatistics D3DKMTWaitForVerticalBlankEvent
+    D3DKMTWaitForVerticalBlankEvent2 D3DKMTGetScanLine
 }

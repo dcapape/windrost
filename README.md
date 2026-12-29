@@ -127,18 +127,14 @@ mi-os runs 64-bit programs whose functions are provided by its libraries. That i
 programs, C++ programs with exceptions, and many published Windows applications. If a program calls a
 missing function, mi-os shows its name on screen.
 
-Of the 51 applications tested up to December 27, 2026:
+Of the 51 applications tested on December 29, 2026:
 
 | Result | Count | Applications |
 |---|:---:|---|
-| Do their job | 37 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, nushell, ouch, pinget, procs, rage, resvg, ripgrep, sd, sed, skim, starship, turso, typst, viu, wasmi, xan, xh, zoxide |
-| Display their interface | 10 | arke, bottom, edit, helix, kibi, notepad0, Rustyard, SumatraPDF, taskman, yazi (without its icons) |
-| Work in part | 1 | zellij, which stopped responding when it opened a session |
-| Do not do their job | 2 | miniserve needed incoming connections, and trippy needed raw sockets |
+| Do their job | 39 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, miniserve, nushell, ouch, pinget, procs, rage, resvg, ripgrep, sd, sed, skim, starship, trippy, turso, typst, viu, wasmi, xan, xh, zoxide |
+| Display their interface | 10 | arke, bottom, edit, helix, kibi, notepad0, Rustyard, SumatraPDF, taskman (0.1.47, the one shipped; 0.1.49 closes when it starts to draw), yazi (without its icons) |
+| Tested in part | 1 | zellij: its commands work, but opening a session has not been tested again since it stopped responding |
 | Do not start | 1 | miro needs `MSVCP140.dll` |
-
-mi-os has since gained pseudoconsoles, incoming connections and raw sockets, but zellij, miniserve and
-trippy have not been tested again.
 
 See [Compatibility](docs/compatibility.md) for what each library supports and what is missing.
 
