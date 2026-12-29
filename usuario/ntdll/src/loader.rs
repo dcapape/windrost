@@ -352,6 +352,26 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("iphlpapi.dll")
     } else if is("dnsapi.dll") {
         Some("ws2_32.dll")
+    } else if [
+        "mf.dll",
+        "mfcore.dll",
+        "mfmediaengine.dll",
+        "mfplay.dll",
+        "mfreadwrite.dll",
+        "evr.dll",
+        // Its decoders and what goes from one format to another.
+        "colorcnv.dll",
+        "mp3dmod.dll",
+        "msauddecmft.dll",
+        "msmpeg2adec.dll",
+        "msmpeg2vdec.dll",
+        "msvproc.dll",
+        "resampledmo.dll",
+    ]
+    .into_iter()
+    .any(is)
+    {
+        Some("mfplat.dll")
     } else if starts("api-ms-win-crt-")
         || [
             "ucrtbase.dll",

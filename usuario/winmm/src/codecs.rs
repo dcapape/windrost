@@ -1,6 +1,5 @@
 //! `msacm32`, `msvfw32` and `avifil32`: the codecs of old, for sound and video, and AVI files.
-//! None are installed. `dinput8` and `evr` are also here: game controllers with force feedback and
-//! the video window of Media Foundation.
+//! None are installed. `dinput8` is also here: game controllers with force feedback.
 
 /// `ACMERR_NOTPOSSIBLE`: no codec knows how to do it.
 const NOT_POSSIBLE: u32 = 512;
@@ -83,10 +82,6 @@ no_objects! {
     }
     E_NOTIMPL => i32 {
         DirectInput8Create(_module _version _interface)
-        MFCreateVideoSampleFromSurface(_surface)
-        MFCreateVideoPresenter(_owner _device _interface)
-        MFCreateVideoMixer(_owner _device _interface)
-        MFCreateVideoSampleAllocator(_interface)
     }
 }
 

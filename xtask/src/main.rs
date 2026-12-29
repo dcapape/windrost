@@ -96,6 +96,8 @@ const EXPLORER: &str = "explorer";
 const INSTALLER: &str = "msiexec";
 /// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
 const SIGN_IN: &str = "sspi_rs";
+/// Media Foundation, and what decodes for it. Also with the standard library.
+const VIDEO: [&str; 2] = ["mfplat", "mfcodecs"];
 const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// The test programs, and the one given to `run`.
@@ -103,7 +105,7 @@ const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 114] = [
+const PROGRAMS: [(&str, &str); 117] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -122,6 +124,8 @@ const PROGRAMS: [(&str, &str); 114] = [
     ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
     ("sspi_rs.dll", SYSTEM),
+    ("mfplat.dll", SYSTEM),
+    ("mfcodecs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
     ("imm32.dll", SYSTEM),
@@ -191,6 +195,7 @@ const PROGRAMS: [(&str, &str); 114] = [
     ("direct3d.exe", TESTS),
     ("direct3d12.exe", TESTS),
     ("sound.exe", TESTS),
+    ("video.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
     ("apagado.exe", TESTS),
@@ -404,11 +409,26 @@ const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
 const SOUND: &str = "sound";
+/// And `video`.
+const VIDEO_TEST: &str = "video";
+/// The video in textures of Direct3D 11.
+const VIDEO_TEXTURES: &str = "video-textures";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
-/// Where `sound` leaves what is heard.
-const SOUND_FOLDER: &str = "sound-heard";
+/// What has to be heard in a test, if anything.
+fn heard(name: &str) -> Option<&'static sound::Wanted> {
+    match name {
+        SOUND => Some(&sound::TONES),
+        VIDEO_TEST => Some(&sound::VIDEO),
+        _ => None,
+    }
+}
+
+/// Where it is left.
+fn sound_folder(name: &str) -> String {
+    format!("{name}-heard")
+}
 
 /// Many threads and processes at once, with several processors and with one.
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
@@ -568,7 +588,12 @@ fn build_kernel() -> Result<Vec<u8>> {
 
 /// Runs Cargo and shows only what it is building. If it fails, returns all the rest.
 fn cargo(arguments: &[&str]) -> Result<std::result::Result<(), String>> {
+    let mut folders = vec![dlltool_folder()?];
+    folders.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
     let mut process = Command::new(env!("CARGO"))
+        .env("PATH", std::env::join_paths(folders)?)
         .current_dir(root())
         .args(arguments)
         .stderr(Stdio::piped())
@@ -615,6 +640,20 @@ fn windows_tools() -> Result<String> {
         .output()?;
     let sysroot = String::from_utf8(sysroot.stdout)?.trim().replace('\\', "/");
     Ok(format!("{sysroot}/lib/rustlib/{WINDOWS}"))
+}
+
+/// A folder where this program is called `dlltool.exe`. What a library needs only while it is being
+/// built is not given the options of the rest, and looks for it by its name.
+fn dlltool_folder() -> Result<PathBuf> {
+    let folder = root().join("target/dlltool");
+    fs::create_dir_all(&folder)?;
+    let (own, copy) = (std::env::current_exe()?, folder.join("dlltool.exe"));
+    let age = |path: &Path| fs::metadata(path).and_then(|data| data.modified()).ok();
+    if age(&copy).is_none_or(|copy| age(&own).is_some_and(|own| own > copy)) {
+        // The copy has the same date.
+        fs::copy(&own, &copy)?;
+    }
+    Ok(folder)
 }
 
 /// Acts as `dlltool`: creates a DLL's import library. The one Rust ships
@@ -702,7 +741,9 @@ fn build_programs() -> Result<Vec<Installed>> {
     // The default linker adds the startup of the C library.
     let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
     build(
-        &[EXAMPLES, SCP, EXPLORER, INSTALLER, SIGN_IN],
+        &[
+            EXAMPLES, SCP, EXPLORER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
+        ],
         &with_startup,
         "unwind",
     )?
@@ -847,7 +888,7 @@ fn graphics(name: &str) -> Result<Vec<Installed>> {
 fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
     let sources = match name {
         // DXVK and vkd3d-proton draw with Vulkan.
-        DIRECT3D | DIRECT3D12 => vec![
+        DIRECT3D | DIRECT3D12 | VIDEO_TEXTURES => vec![
             components::lavapipe()?,
             components::dxvk()?,
             components::vkd3d()?,
@@ -1202,7 +1243,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 79] = [
+const SCENARIOS: [Scenario; 81] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2530,6 +2571,28 @@ const SCENARIOS: [Scenario; 79] = [
         ],
     },
     Scenario {
+        name: VIDEO_TEST,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\video.exe",
+        disk: true,
+        network: false,
+        keys: &[("cambia de color", "<foto video-session>")],
+        expected: &["Sonido: Intel HD Audio", "vídeo terminado", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: VIDEO_TEXTURES,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\video.exe texturas",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "una textura con el color 2",
+            "vídeo terminado",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
@@ -3254,7 +3317,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [SETTINGS, SETTINGS_NETWORK, SETTINGS_TREE, DESKTOP_SETTINGS].contains(&scenario.name) {
         build.files.extend(settings()?);
     }
-    let draws = [DIRECT3D, DIRECT3D12, VULKAN, OPENGL].contains(&scenario.name);
+    let draws = [DIRECT3D, DIRECT3D12, VULKAN, OPENGL, VIDEO_TEXTURES].contains(&scenario.name);
     if draws {
         build.add_graphics(scenario.name)?;
     }
@@ -3347,8 +3410,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == SIGN_IN_TEST {
         compare_saved(folder, SIGN_IN_TEST, "sign_in.exe", SIGN_IN_OUTPUT)?;
     }
-    if scenario.name == SOUND {
-        sound::check(&folder.join(SOUND_FOLDER))?;
+    if let Some(wanted) = heard(scenario.name) {
+        sound::check(&folder.join(sound_folder(scenario.name)), wanted)?;
     }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
@@ -3367,7 +3430,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         for line in ["direct3d12.exe", "direct3d12.exe model6"] {
             compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
         }
-    } else if draws {
+    } else if draws && scenario.name != VIDEO_TEXTURES {
         // Windows has its own, but prefers ones next to the program. Each test
         // uses its own folder: a DLL another test is using cannot be replaced.
         let programs = windows_programs(&folder.join(scenario.name))?;
@@ -3461,8 +3524,8 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
-        if scenario.name == SOUND {
-            let sounds = folder.join(SOUND_FOLDER);
+        if heard(scenario.name).is_some() {
+            let sounds = folder.join(sound_folder(scenario.name));
             sound::prepare(&sounds)?;
             vm.plug_sound(Some(&sounds))?;
         }

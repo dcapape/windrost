@@ -61,12 +61,16 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `msiexec/` | `.msi` installer |
 | `shutdown/`, `tzutil/`, `scp/` | Shutdown, time zone and file copying over SSH |
 
+Three libraries use Rust's standard library, because the crates that they are made with need it:
+`sspi_rs/`, `mfplat/` (Media Foundation) and `mfcodecs/`. The last one reads the video files and decodes
+them, and only `mfplat.dll` uses it. What they pass to each other is in `mfcodecs/src/shared.rs`.
+
 Other folders:
 
 | Folder | Contents |
 |---|---|
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
-| `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program |
+| `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
 

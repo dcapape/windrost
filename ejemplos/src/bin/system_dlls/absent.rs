@@ -1,6 +1,6 @@
 //! What mi-os does not have: it has to say so with the right error, and not end the program.
 
-use crate::{check, hex, wide};
+use crate::{check, hex};
 use std::ptr::null;
 
 #[link(name = "dsound", kind = "raw-dylib")]
@@ -16,13 +16,7 @@ unsafe extern "system" {
 
 #[link(name = "mf", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn MFCreateMediaSession(settings: u64, target: *mut u64) -> i32;
     fn MFEnumDeviceSources(attributes: u64, target: *mut u64, count: *mut u32) -> i32;
-}
-
-#[link(name = "mfreadwrite", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn MFCreateSourceReaderFromURL(url: *const u16, attributes: u64, target: *mut u64) -> i32;
 }
 
 #[link(name = "dxva2", kind = "raw-dylib")]
@@ -65,7 +59,6 @@ unsafe extern "C" {
 pub unsafe fn run() {
     const NO_DRIVER: u32 = 0x8878_0078;
     const UNSUPPORTED: u32 = 0x887A_0004;
-    const NOT_IMPLEMENTED: u32 = 0x8000_4001;
     unsafe {
         let mut made = 1;
         let status = DirectSoundCreate8(0, &mut made, 0);
@@ -82,21 +75,9 @@ pub unsafe fn run() {
         let status = D3D12CreateDevice(0, 0xB000, &[0; 16], &mut made);
         check("sin Direct3D 12", hex(status as u32), hex(UNSUPPORTED));
 
-        made = 1;
-        let status = MFCreateMediaSession(0, &mut made);
-        let expected = (hex(NOT_IMPLEMENTED), 0);
-        check("sin reproductor", (hex(status as u32), made), expected);
         let mut cameras = 1;
         let status = MFEnumDeviceSources(0, &mut made, &mut cameras);
         check("sin cámaras", (status, cameras), (0, 0));
-        let url = wide("C:\\nada.mp4");
-        let status = MFCreateSourceReaderFromURL(url.as_ptr(), 0, &mut made);
-        check(
-            "sin lector de vídeo",
-            hex(status as u32),
-            hex(NOT_IMPLEMENTED),
-        );
-
         check(
             "sin control del monitor",
             GetNumberOfPhysicalMonitorsFromHMONITOR(0, &mut cameras),

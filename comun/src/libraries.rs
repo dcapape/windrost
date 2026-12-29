@@ -2,7 +2,7 @@
 //! and by `gestor`, the package manager, which has to know what an app is missing.
 
 /// Only valid for programs that state in their file which functions they are going to use.
-pub const STAND_INS: [(&str, &str); 39] = [
+pub const STAND_INS: [(&str, &str); 35] = [
     ("avifil32.dll", "winmm.dll"),
     ("cldapi.dll", "kernel32.dll"),
     ("d3dcompiler_43.dll", "d3dcompiler_47.dll"),
@@ -12,14 +12,10 @@ pub const STAND_INS: [(&str, &str); 39] = [
     ("dcomp.dll", "dwmapi.dll"),
     ("dinput8.dll", "winmm.dll"),
     ("dxva2.dll", "winmm.dll"),
-    ("evr.dll", "winmm.dll"),
     ("fwpuclnt.dll", "kernel32.dll"),
     ("httpapi.dll", "kernel32.dll"),
     ("ktmw32.dll", "kernel32.dll"),
     ("lz32.dll", "kernel32.dll"),
-    ("mf.dll", "winmm.dll"),
-    ("mfplat.dll", "winmm.dll"),
-    ("mfreadwrite.dll", "winmm.dll"),
     ("msacm32.dll", "winmm.dll"),
     ("mscms.dll", "gdi32.dll"),
     ("msvfw32.dll", "winmm.dll"),

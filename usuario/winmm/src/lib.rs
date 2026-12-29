@@ -15,7 +15,6 @@ mod stream;
 
 mod codecs;
 mod devices;
-mod foundation;
 mod leftover;
 mod media;
 mod pieces;

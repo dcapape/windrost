@@ -5,8 +5,33 @@ use std::f64::consts::TAU;
 use std::fs;
 use std::path::Path;
 
-/// The tones of `sound.exe`, in order: hertz, milliseconds and how loud they are.
-const TONES: [(f64, f64, f64); 7] = [
+/// What has to be heard: the tones in order, with their hertz, their milliseconds and how loud they
+/// are, and how much each thing can be off.
+pub struct Wanted {
+    tones: &'static [(f64, f64, f64)],
+    milliseconds: f64,
+    loudness: f64,
+    /// Decibels.
+    noise: f64,
+}
+
+/// What `video.exe` plays. AAC itself leaves this noise in its clip: with FFmpeg, it is -25 dB.
+pub const VIDEO: Wanted = Wanted {
+    tones: &[(440.0, 3000.0, 0.5)],
+    milliseconds: 60.0,
+    loudness: 0.05,
+    noise: -23.0,
+};
+
+/// And `sound.exe`.
+pub const TONES: Wanted = Wanted {
+    tones: &OWN,
+    milliseconds: 3.0,
+    loudness: 0.02,
+    noise: -40.0,
+};
+
+const OWN: [(f64, f64, f64); 7] = [
     // `waveOut` in blocks, in a loop and `PlaySound`.
     (440.0, 500.0, 0.5),
     (630.0, 400.0, 0.5),
@@ -120,7 +145,7 @@ fn fit(samples: &[f64], pitch: f64, rate: f64) -> (f64, f64) {
 }
 
 /// Checks that the tones are there, whole and clean.
-pub fn check(folder: &Path) -> Result {
+pub fn check(folder: &Path, expected: &Wanted) -> Result {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
@@ -140,16 +165,16 @@ pub fn check(folder: &Path) -> Result {
     let mut failures = 0;
     for (index, &(start, end)) in pieces.iter().enumerate() {
         let length = (end - start) as f64 * 1000.0 / sound.rate;
-        let Some(&(pitch, wanted, loud)) = TONES.get(index) else {
+        let Some(&(pitch, wanted, loud)) = expected.tones.get(index) else {
             println!("  one tone too many, of {length:.0} ms");
             failures += 1;
             continue;
         };
         for side in &sound.sides {
             let (loudness, noise) = fit(&side[start..end], pitch, sound.rate);
-            let is_good = (length - wanted).abs() < 3.0
-                && (loudness / loud - 1.0).abs() < 0.02
-                && noise < -40.0;
+            let is_good = (length - wanted).abs() < expected.milliseconds
+                && (loudness / loud - 1.0).abs() < expected.loudness
+                && noise < expected.noise;
             failures += !is_good as u32;
             println!(
                 "  {pitch} Hz: {length:.1} ms, loudness {loudness:.3}, noise {noise:.0} dB{}",
@@ -157,7 +182,7 @@ pub fn check(folder: &Path) -> Result {
             );
         }
     }
-    if failures > 0 || pieces.len() < TONES.len() {
+    if failures > 0 || pieces.len() < expected.tones.len() {
         return Err(format!("the sound is not right: {failures} failures").into());
     }
     Ok(())

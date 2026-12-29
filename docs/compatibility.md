@@ -22,7 +22,7 @@ that feature would return, so that programs can continue without it.
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
-| Multimedia | `winmm`, `mmdevapi`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
+| Multimedia | `winmm`, `mmdevapi`, `dsound`, `mf`, `mfplat`, `mfplay`, `mfreadwrite`, `evr`, `dxva2`, `msacm32` |
 
 Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
 `ole32` is part of `combase`.
@@ -32,8 +32,7 @@ behind them, and say so with the error that Windows gives in that case:
 
 - Devices: `hid`, `winusb`, `bthprops.cpl` and `bluetoothapis` (Bluetooth), `winscard` (smart
   cards), `winbio` (fingerprints), `tbs` (security chip), `dinput8` and `newdev` (drivers).
-- Sound, video and graphics: `dcomp`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `evr`,
-  `dxva2`, `msacm32`, `msvfw32` and `avifil32`.
+- Sound, video and graphics: `dcomp`, `dsound`, `dxva2`, `msacm32`, `msvfw32` and `avifil32`.
 - Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
 - Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
   `rstrtmgr`, `dbgeng` and `sas`.
@@ -303,7 +302,26 @@ behind them, and say so with the error that Windows gives in that case:
   (loopback) gives an error. A program is not notified of the volume changes that another one makes.
 - The volume goes back to the maximum when mi-os restarts.
 - `dsound` still answers that there is no sound card, and there is no XAudio2.
-- Nothing can be recorded, and there is no video.
+- `mfplat` is Media Foundation, and plays video. The processor decodes it, never the graphics card:
+
+  | | What can be played |
+  |---|---|
+  | Files | MP4, MOV, MKV, WebM, AVI, MP3, AAC, FLAC, Ogg and WAV, from the disk or over HTTP |
+  | Video | H.264, H.265, VP8, VP9, AV1, Motion JPEG and uncompressed |
+  | Sound | AAC, MP3, Opus, Vorbis, FLAC, ALAC, ADPCM and uncompressed |
+
+  - Programs can use the source reader (`IMFSourceReader`), a session (`IMFMediaSession`) with its
+    topology, `mfplay` (`IMFPMediaPlayer`), the player of the browsers (`IMFMediaEngine`), or the
+    decoders one by one (`IMFTransform`). Images go to a window, to a Direct3D 11 texture or to a
+    function of the program.
+  - WMV, WMA, MPEG-1, MPEG-2, DivX, AC-3, transport streams (`.ts`) and protected content cannot be
+    played, and say so with the usual error.
+  - H.264 at 1080p and 30 images per second plays at its pace in VirtualBox with four processors.
+    Larger videos have not been tested.
+  - Changing the speed also changes the pitch of the sound. It cannot go backwards.
+  - Several files at once in a session, one stream to several outputs, effects, and the pieces that a
+    web page gives (`IMFMediaSourceExtension`) are not supported.
+- Nothing can be recorded or encoded, there are no cameras, and there is no DirectShow (`quartz`).
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.

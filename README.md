@@ -186,9 +186,10 @@ missing.
 | `crypt32` | Certificates, signatures, hashes and encryption | `bcrypt`, `ncrypt`, `wintrust`, `cryptui`¹ |
 | `secur32` | TLS through Schannel | `sspicli`, `security` |
 | `wldap32`¹ | LDAP directories | |
-| **Sound and 3D** | | |
-| `winmm` | Timers, and playing sound with `waveOut` and `PlaySound` | `dinput8`¹, `mf`¹, `mfplat`¹, `mfreadwrite`¹, `evr`¹, `dxva2`¹, `msacm32`¹, `msvfw32`¹, `avifil32`¹ |
+| **Sound, video and 3D** | | |
+| `winmm` | Timers, and playing sound with `waveOut` and `PlaySound` | `dinput8`¹, `dxva2`¹, `msacm32`¹, `msvfw32`¹, `avifil32`¹ |
 | `mmdevapi` | Sound devices and WASAPI | |
+| `mfplat` | Media Foundation: playing video and sound files | `mf`, `mfplay`, `mfreadwrite`, `evr` |
 | `dsound`¹ | DirectSound | |
 | `vulkan-1` | The Vulkan loader, in front of lavapipe | |
 | `d3d12`¹ | Direct3D 12 | |

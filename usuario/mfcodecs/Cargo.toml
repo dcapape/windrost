@@ -1,0 +1,22 @@
+[package]
+name = "mfcodecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rav1d = { workspace = true }
+rust_h264 = { workspace = true }
+rust_h265 = { workspace = true }
+rusty-opus = { workspace = true }
+rusty_aac = { workspace = true }
+rusty_vp9 = { workspace = true }
+symphonia = { workspace = true }
+vp8-decoder = { workspace = true }
+zune-core = { workspace = true, features = ["std"] }
+zune-jpeg = { workspace = true, features = ["std"] }
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

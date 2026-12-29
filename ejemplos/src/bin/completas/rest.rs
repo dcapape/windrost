@@ -928,9 +928,9 @@ unsafe fn sundry() {
         let mut time = 0;
         MFFrameRateToAverageTimePerFrame(25, 1, &mut time);
         check(
-            "sin vídeo",
-            (MFStartup(0x2_0070, 0) < 0, time),
-            (true, 400_000),
+            "Media Foundation",
+            (MFStartup(0x2_0070, 0), time),
+            (0, 400_000),
         );
 
         let mut table = [0; 13];

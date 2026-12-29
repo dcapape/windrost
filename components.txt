@@ -51,15 +51,22 @@ msi | read `.msi` packages in `msiexec.exe`, and create the test ones
 p256 | P-256 curve signatures and keys, in `crypt32.dll`
 p384 | P-384 curve signatures and keys, in `crypt32.dll`
 puressh | the `scp.exe` program, to copy files over SSH
+rav1d | decode AV1 video, in `mfcodecs.dll`, which `mfplat.dll` loads when needed
 rsa | RSA signatures and encryption of the `BCrypt` functions, in `crypt32.dll`
+rust_h264 | decode H.264 video, in `mfcodecs.dll`
+rust_h265 | decode H.265 video, in `mfcodecs.dll`
 rustls | TLS 1.3 protocol in the manager, and its types in `crypt32.dll`
 rustls-rustcrypto | joins `rustls` with the RustCrypto algorithms
 rustls-webpki | check certificates in `crypt32.dll`; the one `rustls` uses
+rusty_aac | decode AAC sound, in `mfcodecs.dll`
+rusty-opus | decode Opus sound, in `mfcodecs.dll`
+rusty_vp9 | decode VP9 video, in `mfcodecs.dll`
 schannel | test encrypted connections from `certificados.exe`, as Rust programs use them
 secrecy | the passwords and keys that `sspi` gives, in `sspi_rs.dll`
 sha1 | SHA-1 digests of `CryptCreateHash`, in `kernel32.dll`
 sha2 | check the SHA-256 of each download, and the SHA-2 digests of `CryptCreateHash`
 sspi | signing in with NTLM, Kerberos and Negotiate, in `sspi_rs.dll`, which `secur32.dll` loads when needed; we have a copy in https://github.com/dcapape/sspi-rs
+symphonia | read MP3, AAC, FLAC, Ogg and WAV files, and decode their sound, in `mfcodecs.dll`
 tar-no-std | read tar archives in the manager
 tiny-skia | fill Direct2D shapes, in `d2d1.dll`
 tokio | test named pipes from `tuberias_tokio.exe`, as Rust programs use them
@@ -68,8 +75,10 @@ unicode-bidi | order texts that mix both directions, in `dwrite.dll` and `usp10.
 unicode-linebreak | where a line can be broken, in `dwrite.dll`
 unicode-normalization | join and separate letters and accents in `NormalizeString` and `FoldStringW`, of `kernel32.dll`
 unicode-script | which script each character is in, in `dwrite.dll`
+vp8-decoder | decode VP8 video, in `mfcodecs.dll`
 webpki-roots | trusted certificate authorities
 weezl | decompress GIFs in `oleaut32.dll`, and TIFFs too in `gdiplus.dll`
-windows | test Direct3D 12 from `direct3d12.exe`, as Rust programs use it
+windows | the interfaces of Media Foundation in `mfplat.dll`, and testing them and Direct3D 12 from `video.exe` and `direct3d12.exe`
+windows-core | the COM objects of `mfplat.dll`
 zune-core | what `zune-jpeg` has in common
-zune-jpeg | read JPEGs in `oleaut32.dll` and `gdiplus.dll`
+zune-jpeg | read JPEGs in `oleaut32.dll` and `gdiplus.dll`, and Motion JPEG video in `mfcodecs.dll`

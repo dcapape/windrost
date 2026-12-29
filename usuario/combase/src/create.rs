@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 const FACTORY: u128 = interface(1);
 
 /// Each class and the DLL that makes it, which is the same as in Windows except for gestures.
-const CLASSES: [(u128, &CStr); 9] = [
+const CLASSES: [(u128, &CStr); 20] = [
     // Shortcuts.
     (0x00021401_0000_0000_C000_000000000046, c"shell32.dll"),
     // The image of what is being dragged.
@@ -27,6 +27,20 @@ const CLASSES: [(u128, &CStr); 9] = [
     (0x71F96385_DDD6_48D3_A0C1_AE06E8B055FB, c"shell32.dll"),
     // The sound devices.
     (0xBCDE0395_E52F_467C_8E3D_C4579291692E, c"mmdevapi.dll"),
+    // The decoders of Media Foundation: H.264, H.265, VP8 and VP9, AAC and MP3.
+    (0x62CE7E72_4C71_4D20_B15D_452831A87D9D, c"mfplat.dll"),
+    (0x420A51A3_D605_430C_B4FC_45274FA6C562, c"mfplat.dll"),
+    (0xE3AAF548_C9A4_4C6E_234D_5ADA374B0000, c"mfplat.dll"),
+    (0x32D186A7_218F_4C75_8876_DD77273A8999, c"mfplat.dll"),
+    (0xBBEEA841_0A63_4F52_A7AB_A9B3A84ED38A, c"mfplat.dll"),
+    // The ones that change the sound, the colors and the size.
+    (0xF447B69E_1884_4A7E_8055_346F74D6EDB3, c"mfplat.dll"),
+    (0x98230571_0087_4204_B020_3282538E57D3, c"mfplat.dll"),
+    (0x88753B26_5B24_49BD_B2E7_0C445C78C982, c"mfplat.dll"),
+    // What opens files, the readers and the player of the browsers.
+    (0x90EAB60F_E43A_4188_BCC4_E47FDF04868C, c"mfplat.dll"),
+    (0x48E2ED0F_98C2_4A37_BED5_166312DDD83F, c"mfplat.dll"),
+    (0xB44392DA_499B_446B_A4CB_005FEAD0E6D5, c"mfplat.dll"),
     // The open and save dialogs.
     (0xDC1C5A9C_E88A_4DDE_A5A1_60F82A20AEF7, c"comdlg32.dll"),
     (0xC0B4E2F3_BA21_4773_8DBA_335EC946EB8B, c"comdlg32.dll"),
