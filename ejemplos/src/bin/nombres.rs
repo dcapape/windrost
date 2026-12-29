@@ -182,6 +182,39 @@ fn main() {
             child.wait().unwrap().code()
         );
     }
+
+    println!("-- Módulos");
+    let mut child = start();
+    let id = child.id();
+    // Until it has loaded them all.
+    thread::sleep(Duration::from_millis(500));
+    let modules = |arguments: &str| {
+        let line = format!("tasklist /m {arguments} /fi \"pid eq {id}\"");
+        let output = call(&line, &root);
+        let text = String::from_utf8_lossy(&output.stdout).to_lowercase();
+        (
+            output.status.code(),
+            text.replace(&id.to_string(), "<pid>").trim().to_owned(),
+        )
+    };
+    println!("una: {:?}", modules("kernel32.dll /nh /fo csv"));
+    println!("comodín: {:?}", modules("ntd* /nh /fo csv"));
+    // Of the table, the names: its columns depend on the length of the PID.
+    let (code, table) = modules("ntdll.dll /nh");
+    let words: Vec<_> = table.split_whitespace().collect();
+    println!("tabla: {code:?} {words:?}");
+    let (code, all) = modules("/nh /fo csv");
+    println!(
+        "todas: {code:?} {}",
+        all.starts_with("\"nombres.exe\",\"<pid>\",\"ntdll.dll,kernel32.dll,")
+    );
+    for name in ["no-esta.dll", "kernel32", "nombres.exe"] {
+        let (code, text) = modules(&format!("{name} /nh /fo csv"));
+        println!("{name}: {code:?} {}", text.contains("<pid>"));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
     let code = |line| call(line, &root).status.code();
     println!(
         "no existe: {:?}",

@@ -2,9 +2,9 @@
 
 **An NT-style operating system written from scratch in Rust that runs unmodified 64-bit Windows programs.**
 
-mi-os has its own kernel, its own `ntdll.dll`, `kernel32.dll`, `user32.dll` and more than twenty
-other system libraries, and a desktop with a taskbar and a Start menu. It boots on BIOS and UEFI and
-is developed and tested on VirtualBox.
+mi-os has its own kernel, [35 system libraries of its own](#libraries), such as `ntdll.dll`,
+`kernel32.dll` and `user32.dll`, and a desktop with a taskbar and a Start menu. It boots on BIOS and
+UEFI and is developed and tested on VirtualBox.
 
 ![The mi-os desktop with the Start menu open](docs/images/desktop.png)
 
@@ -21,6 +21,7 @@ is developed and tested on VirtualBox.
 - [Getting started](#getting-started)
 - [Everyday commands](#everyday-commands)
 - [Application compatibility](#application-compatibility)
+- [Libraries](#libraries)
 - [Architecture](#architecture)
 - [Testing](#testing)
 - [Current limitations](#current-limitations)
@@ -136,6 +137,75 @@ Of the 51 applications tested on December 29, 2026:
 | Tested in part | 1 | zellij: its commands work, but opening a session has not been tested again since it stopped responding |
 
 See [Compatibility](docs/compatibility.md) for what each library supports and what is missing.
+
+## Libraries
+
+mi-os has 35 system libraries of its own, written in Rust. Windows splits the same functions among
+more files, so some of them also answer to other names: a program that asks for `advapi32.dll` gets
+`kernel32.dll`. The `api-ms-win-*` and `ext-ms-win-*` names are resolved in the same way.
+
+They implement what the tested programs need, not everything in Windows.
+[Compatibility](docs/compatibility.md#library-details) says what each one supports and what is
+missing.
+
+| Library | What it provides | Also answers to |
+|---|---|---|
+| **System** | | |
+| `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`¹, `bthprops.cpl`¹, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`¹, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `wevtapi`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `rpcrt4` | Unique identifiers (UUID) and the addresses of remote services; calls always fail | |
+| `version` | The version information of programs and DLLs | |
+| **C and C++ runtime** | | |
+| `msvcrt` | The C library and C++ exceptions | `ucrtbase`, `vcruntime140`, `vcruntime140_1` |
+| `msvcp140`² | The C++ standard library of Visual Studio 2015 and later | `msvcp140_1`, `msvcp140_2`, `msvcp140_atomic_wait`, `msvcp140_codecvt_ids` |
+| **Windows and drawing** | | |
+| `user32` | Windows, messages, menus, dialogs and basic controls | `uiautomationcore` |
+| `gdi32` | GDI drawing, fonts and printing to PDF | `winspool.drv`, `mscms` |
+| `gdiplus` | GDI+: smoothed shapes, text, images and metafiles | |
+| `msimg32` | Gradients, and images with transparency | |
+| `d2d1` | Direct2D | |
+| `dwrite` | DirectWrite: fonts, text layout and glyphs | |
+| `d3dcompiler_47`² | The HLSL shader compiler | `d3dcompiler_43`, `d3dcompiler_46` |
+| `usp10` | Uniscribe: text in several scripts and directions | |
+| `uxtheme` | Visual styles; answers that they are turned off | |
+| `dwmapi` | Desktop composition; there are no transparent frames | `dcomp`¹ |
+| `imm32` | Input methods; answers that there are none | |
+| `oleacc` | Accessibility (`IAccessible`) | |
+| **Controls and dialogs** | | |
+| `comctl32` | Common controls, version 6 | |
+| `comdlg32` | Open, save, color, font, find, replace and print dialogs | |
+| `msftedit` | The rich text control | |
+| **Shell and COM** | | |
+| `shell32` | Folders, shortcuts, file operations; also HTTP downloads | `shlwapi`, `urlmon`, `wininet`, `winhttp` |
+| `combase` | COM, the clipboard, drag and drop, compound documents | `ole32`, `oledlg`¹ |
+| `oleaut32` | `BSTR`, `VARIANT`, `SAFEARRAY` and type libraries | `propsys` |
+| **Network and security** | | |
+| `ws2_32` | Winsock 2 and DNS queries | `mswsock`, `dnsapi` |
+| `wsock32` | The sockets of the oldest programs | |
+| `iphlpapi` | Network cards, addresses, routes and connections | `dhcpcsvc`, `dhcpcsvc6`, `sensapi`, `wlanapi`¹ |
+| `crypt32` | Certificates, signatures, hashes and encryption | `bcrypt`, `ncrypt`, `wintrust`, `cryptui`¹ |
+| `secur32` | TLS through Schannel | `sspicli`, `security` |
+| `wldap32`¹ | LDAP directories | |
+| **Sound and 3D** | | |
+| `winmm` | Timers, and playing sound with `waveOut` and `PlaySound` | `dinput8`¹, `mf`¹, `mfplat`¹, `mfreadwrite`¹, `evr`¹, `dxva2`¹, `msacm32`¹, `msvfw32`¹, `avifil32`¹ |
+| `mmdevapi` | Sound devices and WASAPI | |
+| `dsound`¹ | DirectSound | |
+| `vulkan-1` | The Vulkan loader, in front of lavapipe | |
+| `d3d12`¹ | Direct3D 12 | |
+
+¹ Only there so that the programs that ask for it can start. It has no device, service or window
+behind it, and says so with the error that Windows gives in that case.
+
+² Based in part on other projects: `msvcp140` on Microsoft's STL, and `d3dcompiler_47` on the shader
+compiler of [wie](https://github.com/dcapape/wie). [COMPONENTS.md](COMPONENTS.md) gives the details.
+
+These seven are not ours. They are included as their projects publish them:
+
+| Library | What it provides | Project |
+|---|---|---|
+| `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `dxgi` | Direct3D 8 to 11, translated to Vulkan | [DXVK](https://github.com/doitsujin/dxvk) |
+| `vulkan_lvp` | Vulkan 1.4 on the CPU (lavapipe) | [Mesa](https://gitlab.freedesktop.org/mesa/mesa) |
+| `opengl32` | OpenGL 4.6 on the CPU (llvmpipe) | [Mesa](https://gitlab.freedesktop.org/mesa/mesa) |
 
 ## Architecture
 

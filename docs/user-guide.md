@@ -111,7 +111,7 @@ return the same exit codes.
 | `del` (`erase`) | Delete files: `/s`, `/q`, `/f`, `/p` |
 | `md`, `rd` | Create and delete folders; `rd /s /q` deletes their contents too |
 | `type`, `where`, `ver` | Show a file, find a program and show the version |
-| `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
+| `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t`. `tasklist /m` shows the DLLs each one has loaded, and `tasklist /m d3d11.dll`, which ones use that DLL |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
