@@ -12,6 +12,7 @@ members = [
     "usuario/comdlg32",
     "usuario/crypt32",
     "usuario/d2d1",
+    "usuario/d3dcompiler",
     "usuario/d3d12",
     "usuario/dsound",
     "usuario/dwmapi",

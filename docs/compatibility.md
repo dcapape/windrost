@@ -17,7 +17,7 @@ that feature would return, so that programs can continue without it.
 |---|---|
 | System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
 | C runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140` |
-| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
+| Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
@@ -282,9 +282,13 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
 
-- `d3d10.dll` and `d3dcompiler_47.dll` are missing. `d3d12.dll` only says that no graphics card
-  supports Direct3D 12. A program that compiles its shaders at startup must include the compiler.
-  Direct3D 8 and 10 have not been tested.
+- `d3dcompiler_47.dll` compiles vertex, pixel, geometry and compute shaders, from model 2.0 to 5.0, and
+  answers `D3DReflect` and `D3DDisassemble`. Programs that import `d3dcompiler_43.dll` or
+  `d3dcompiler_46.dll` get the same one. It cannot do hull and domain shaders, `double`, effects
+  (`fx_*`), shader libraries (`lib_*`), or loops of unknown length in `vs_2_0`. The `*_level_9_*`
+  targets only include the Direct3D 10 version of the shader.
+- `d3d10.dll` is missing. `d3d12.dll` only says that no graphics card supports Direct3D 12. Direct3D 8
+  and 10 have not been tested.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
 - mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run

@@ -1,5 +1,5 @@
-// Los sombreadores de `direct3d.exe`. Van ya compilados, porque mi-os no tiene el compilador,
-// que en Windows es `d3dcompiler_47.dll`. Para volver a hacerlo, con el SDK de Windows:
+// Los sombreadores de `direct3d.exe`. Van también ya compilados, para probar por separado el dibujo
+// y el compilador, que es `d3dcompiler_47.dll`. Para volver a hacerlo, con el SDK de Windows:
 //
 //   fxc /T vs_4_0 /E vertices /Fo vertices.bin triangulo.hlsl
 //   fxc /T ps_4_0 /E pixeles /Fo pixeles.bin triangulo.hlsl

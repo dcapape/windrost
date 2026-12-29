@@ -1,4 +1,4 @@
-//! The triangle with Direct3D 9, without shaders: DXVK supplies them on its own.
+//! The triangle with Direct3D 9. Without shaders, DXVK supplies them on its own.
 
 use super::com::{Object, call, check};
 use super::{Handle, Result, create_window, describe, library};
@@ -40,13 +40,15 @@ struct Vertex {
     color: u32,
 }
 
-pub unsafe fn compare() -> Result {
+pub unsafe fn compare(shaders: Option<[&[u8]; 2]>) -> Result {
     const VERSION: u32 = 32;
     const HARDWARE: u32 = 1;
     const SOFTWARE_VERTICES: u32 = 0x20;
     const DISCARD: u32 = 1;
     const TARGET: u32 = 1;
     const POSITION_AND_COLOR: u32 = 0x44;
+    /// `D3DFVF_XYZW`, which does not go directly to the image.
+    const FOR_SHADER: u32 = 0x4042;
     const TRIANGLES: u32 = 4;
     const SYSTEM_MEMORY: u32 = 2;
     const READ_ONLY: u32 = 0x10;
@@ -93,8 +95,37 @@ pub unsafe fn compare() -> Result {
         check("BeginScene", call!(device, 41, () -> i32))?;
         check(
             "SetFVF",
-            call!(device, 89, (POSITION_AND_COLOR => u32) -> i32),
+            call!(device, 89, (if shaders.is_some() { FOR_SHADER } else { POSITION_AND_COLOR } => u32) -> i32),
         )?;
+        // Kept until the end: the device uses them.
+        let mut used = Vec::new();
+        if let Some([vertices, pixels]) = shaders {
+            for (what, create, code) in [
+                ("CreateVertexShader", 91, vertices),
+                ("CreatePixelShader", 106, pixels),
+            ] {
+                let shader = Object::create(what, |target| {
+                    call!(device, create, (
+                        code.as_ptr() => *const u8, target => *mut *mut c_void,
+                    ) -> i32)
+                })?;
+                // The one that uses it goes after the one that creates it.
+                check(
+                    what,
+                    call!(device, create + 1, (shader.raw() => *mut c_void) -> i32),
+                )?;
+                used.push(shader);
+            }
+            // The size of the image, to undo that the points are given in pixels.
+            for index in [94, 109] {
+                check(
+                    "SetShaderConstantF",
+                    call!(device, index, (
+                        0 => u32, &[side, side, 0.0, 1.0] => *const [f32; 4], 1 => u32,
+                    ) -> i32),
+                )?;
+            }
+        }
         check(
             "DrawPrimitiveUP",
             call!(device, 83, (

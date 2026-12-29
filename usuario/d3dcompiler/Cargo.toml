@@ -1,0 +1,16 @@
+[package]
+name = "d3dcompiler"
+version.workspace = true
+edition.workspace = true
+# It starts from the shader compiler of WIE: see NOTICE.
+license = "LGPL-3.0-or-later"
+
+[dependencies]
+comun = { path = "../../comun" }
+libm = { workspace = true }
+
+[lib]
+name = "d3dcompiler_47"
+crate-type = ["cdylib"]
+test = false
+doctest = false

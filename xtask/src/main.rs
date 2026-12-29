@@ -37,7 +37,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Packages that are built, in order: each one uses the previous ones.
-const PACKAGES: [&str; 38] = [
+const PACKAGES: [&str; 39] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -65,6 +65,7 @@ const PACKAGES: [&str; 38] = [
     "uxtheme",
     "dwrite",
     "d2d1",
+    "d3dcompiler",
     "gdiplus",
     "winmm",
     "dsound",
@@ -96,7 +97,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 100] = [
+const PROGRAMS: [(&str, &str); 101] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -120,6 +121,7 @@ const PROGRAMS: [(&str, &str); 100] = [
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
     ("d2d1.dll", SYSTEM),
+    ("d3dcompiler_47.dll", SYSTEM),
     ("gdiplus.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
     ("wsock32.dll", SYSTEM),
@@ -2333,7 +2335,7 @@ const SCENARIOS: [Scenario; 70] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2345,6 +2347,7 @@ const SCENARIOS: [Scenario; 70] = [
         ],
         expected: &[
             "triángulos dibujados",
+            "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",
             PROGRAMS_DONE,

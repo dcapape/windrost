@@ -170,9 +170,9 @@ push the change there, update its commit in `components.txt` and run
 The languages of the formats, like the time zones and the countries, are not in the repository:
 `xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).
 
-These other forks are unmodified copies, kept to take useful parts from later. None of their code is in
-mi-os yet, so they are not in `components.txt`. When a part comes in, note its origin, commit and
-license there.
+These other forks are unmodified copies, kept to take useful parts from. Only wie's shader compiler is in
+mi-os so far, in `usuario/d3dcompiler`. When a part comes in, note its origin, commit and license in
+`components.txt`.
 
 | Fork | Original and commit | License | What for |
 |---|---|---|---|
@@ -182,7 +182,8 @@ license there.
 | [redox-drivers](https://github.com/dcapape/redox-drivers) | [redox-os/drivers](https://github.com/redox-os/drivers), `20ffe4d7` | MIT | Older sound drivers, for reference |
 | [redox-base](https://github.com/dcapape/redox-base) | [redox-os/base](https://gitlab.redox-os.org/redox-os/base) on GitLab, `9397a4ee` | MIT | Sound: `ihdad` (Intel HD Audio) and `ac97d` |
 
-- wie is LGPL, so what comes from it goes in a DLL of its own. Leave out `d3dcompiler/native.rs`, which
+- wie is LGPL, so what comes from it goes in a DLL of its own, as `usuario/d3dcompiler` does, with its
+  `LICENSE` and its `NOTICE`. Leave out `d3dcompiler/native.rs`, which
   calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
 - `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
   redox-drivers does not have, so take them from redox-base.
