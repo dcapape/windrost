@@ -27,6 +27,21 @@ struct ProcessEntry {
     name: [u16; 260],
 }
 
+/// `MODULEENTRY32W`.
+#[repr(C)]
+struct ModuleEntry {
+    size: u32,
+    id: u32,
+    process: u32,
+    global_usage: u32,
+    process_usage: u32,
+    base: usize,
+    base_size: u32,
+    handle: usize,
+    name: [u16; 256],
+    path: [u16; 260],
+}
+
 /// `PROCESS_MEMORY_COUNTERS`.
 #[repr(C)]
 #[derive(Default)]
@@ -52,6 +67,8 @@ unsafe extern "system" {
     fn CreateToolhelp32Snapshot(flags: u32, id: u32) -> Handle;
     fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
     fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+    fn Module32FirstW(snapshot: Handle, entry: *mut ModuleEntry) -> i32;
+    fn Module32NextW(snapshot: Handle, entry: *mut ModuleEntry) -> i32;
     fn OpenProcess(access: u32, inherit: i32, id: u32) -> Handle;
     fn TerminateProcess(process: Handle, code: u32) -> i32;
     fn K32GetProcessMemoryInfo(process: Handle, info: *mut MemoryCounters, size: u32) -> i32;
@@ -82,17 +99,48 @@ fn processes() -> Result<Vec<Process>> {
         entry.size = size_of::<ProcessEntry>() as u32;
         let mut more = Process32FirstW(snapshot, &mut entry);
         while more != 0 {
-            let end = entry.name.iter().position(|&c| c == 0).unwrap_or(260);
             found.push(Process {
                 id: entry.id,
                 parent: entry.parent,
-                name: String::from_utf16_lossy(&entry.name[..end]),
+                name: until_null(&entry.name),
             });
             more = Process32NextW(snapshot, &mut entry);
         }
         CloseHandle(snapshot);
     }
     Ok(found)
+}
+
+fn until_null(text: &[u16]) -> String {
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..end])
+}
+
+/// The DLLs a process has loaded, in load order, or `None` if it does not let them be read.
+fn modules(id: u32) -> Option<Vec<String>> {
+    const MODULES: u32 = 8;
+    if id == 0 {
+        // For `CreateToolhelp32Snapshot`, zero is whoever calls it.
+        return None;
+    }
+    let mut found = Vec::new();
+    // SAFETY: the structure carries its size, and the snapshot is closed at the end.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(MODULES, id);
+        if snapshot.addr() == usize::MAX {
+            return None;
+        }
+        let mut entry: ModuleEntry = std::mem::zeroed();
+        entry.size = size_of::<ModuleEntry>() as u32;
+        let mut more = Module32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            found.push(until_null(&entry.name));
+            more = Module32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    // The first one is the program itself, which Windows does not show.
+    (!found.is_empty()).then(|| found.split_off(1))
 }
 
 /// Memory a process takes up, in KB.
@@ -165,22 +213,108 @@ fn option(word: &str) -> Option<String> {
     word.strip_prefix(['/', '-']).map(str::to_lowercase)
 }
 
+const NO_TASKS: &str = "INFORMACIÓN: no hay tareas ejecutándose que coincidan con los criterios.";
+
+/// `tasklist /m`: the DLLs of each process or, with a pattern, only those that match it and the
+/// processes that have one.
+fn list_modules(
+    processes: &[Process],
+    pattern: Option<&str>,
+    format: &str,
+    header: bool,
+) -> Result {
+    /// Of the column, in a table.
+    const WIDTH: usize = 45;
+    let mut found = Vec::new();
+    for process in processes {
+        let mut names = modules(process.id);
+        if let Some(pattern) = pattern {
+            let names = names.get_or_insert_default();
+            names.retain(|name| matches(pattern, name));
+            if names.is_empty() {
+                continue;
+            }
+        }
+        let names = names.filter(|names| !names.is_empty());
+        found.push((process, names.unwrap_or_else(|| vec!["N/D".into()])));
+    }
+    if found.is_empty() {
+        say!("{NO_TASKS}");
+        return Ok(());
+    }
+    if header && format == "csv" {
+        say!("\"Nombre de imagen\",\"PID\",\"Módulos\"");
+    } else if header && format == "table" {
+        say!("");
+        say!("{:<25} {:>8} Módulos", "Nombre de imagen", "PID");
+        say!("{:=<25} {:=<8} {:=<WIDTH$}", "", "", "");
+    }
+    for (Process { id, name, .. }, names) in &found {
+        match format {
+            "csv" => say!("\"{name}\",\"{id}\",\"{}\"", names.join(",")),
+            "list" => {
+                say!("");
+                say!("Nombre de imagen:   {name}");
+                say!("PID:                {id}");
+                for (index, module) in names.iter().enumerate() {
+                    let title = if index == 0 { "Módulos:" } else { "" };
+                    say!("{title:<19} {module}");
+                }
+            }
+            _ => {
+                let short: String = name.chars().take(25).collect();
+                let mut start = format!("{short:<25} {id:>8}");
+                for line in wrapped(names, WIDTH) {
+                    say!("{start:<34} {line}");
+                    start.clear();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The names separated by commas, in lines shorter than `width`. One that does not fit has its own.
+fn wrapped(names: &[String], width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for (index, name) in names.iter().enumerate() {
+        let comma = if index + 1 < names.len() { "," } else { "" };
+        let last = lines.last_mut().expect("there is always one");
+        // With the space between them.
+        let length = last.chars().count() + 1 + name.chars().count() + comma.len();
+        if last.is_empty() {
+            *last = format!("{name}{comma}");
+        } else if length < width {
+            *last += &format!(" {name}{comma}");
+        } else {
+            lines.push(format!("{name}{comma}"));
+        }
+    }
+    lines
+}
+
 pub fn list(arguments: &[String]) -> Result {
     let mut format = "table".to_owned();
     let mut header = true;
     let mut filters = Vec::new();
-    let mut words = arguments.iter();
+    // With `/m`, which modules: all of them if it does not say.
+    let mut wanted: Option<Option<&String>> = None;
+    let mut words = arguments.iter().peekable();
     while let Some(word) = words.next() {
         let mut value = || {
             let missing = || bad(&format!("falta un valor tras «{word}»"));
             words.next().ok_or_else(missing)
         };
         match option(word).as_deref() {
+            Some("m") => wanted = Some(words.next_if(|next| option(next).is_none())),
             Some("nh") => header = false,
             Some("fo") => format = value()?.to_lowercase(),
             Some("fi") => filters.push(Filter::parse(value()?)?),
             Some("?") => {
-                say!("Uso: tasklist [/fo table|list|csv] [/nh] [/fi \"imagename eq hola.exe\"]");
+                say!(
+                    "Uso: tasklist [/m [módulo.dll]] [/fo table|list|csv] [/nh] \
+                     [/fi \"imagename eq hola.exe\"]"
+                );
                 return Ok(());
             }
             _ => return Err(bad(&format!("argumento u opción no válido: «{word}»"))),
@@ -191,8 +325,11 @@ pub fn list(arguments: &[String]) -> Result {
     }
     let mut found = processes()?;
     found.retain(|process| filters.iter().all(|filter| filter.accepts(process)));
+    if let Some(pattern) = wanted {
+        return list_modules(&found, pattern.map(String::as_str), &format, header);
+    }
     if found.is_empty() {
-        say!("INFORMACIÓN: no hay tareas ejecutándose que coincidan con los criterios.");
+        say!("{NO_TASKS}");
         return Ok(());
     }
     if header && format == "csv" {
