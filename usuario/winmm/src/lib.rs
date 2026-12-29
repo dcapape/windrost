@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+mod codecs;
 mod devices;
 mod foundation;
 mod leftover;

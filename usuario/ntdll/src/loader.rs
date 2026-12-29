@@ -334,6 +334,8 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         "api-ms-win-shell-",
     ]) {
         Some("shell32.dll")
+    } else if starts("ext-ms-win-shell32-") {
+        Some("shell32.dll")
     } else if starts("api-ms-win-core-version-") || starts("api-ms-win-downlevel-version-") {
         Some("version.dll")
     } else if starts("api-ms-win-mm-") {
@@ -342,15 +344,18 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("oleaut32.dll")
     } else if is("shlwapi.dll") || is("winhttp.dll") {
         Some("shell32.dll")
-    } else if is("bcrypt.dll") || is("ncrypt.dll") {
+    } else if is("bcrypt.dll") || is("ncrypt.dll") || is("cryptui.dll") {
         Some("crypt32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
         Some("secur32.dll")
     } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") {
         Some("iphlpapi.dll")
+    } else if is("dnsapi.dll") {
+        Some("ws2_32.dll")
     } else if starts("api-ms-win-crt-") || is("ucrtbase.dll") || is("vcruntime140.dll") {
         Some("msvcrt.dll")
     } else if starts("api-ms-win-")
+        || starts("ext-ms-win-advapi32-")
         || [
             "kernelbase.dll",
             "advapi32.dll",
@@ -365,6 +370,17 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
             "netapi32.dll",
             "hid.dll",
             "winusb.dll",
+            "authz.dll",
+            "avrt.dll",
+            "bluetoothapis.dll",
+            "bthprops.cpl",
+            "credui.dll",
+            "cryptsp.dll",
+            "imagehlp.dll",
+            "mpr.dll",
+            "normaliz.dll",
+            "wevtapi.dll",
+            "winscard.dll",
         ]
         .into_iter()
         .any(is)
@@ -422,23 +438,19 @@ fn is_expected_later(name: &[u16]) -> bool {
 
 /// Windows DLLs that mi-os may not have. A program that asks for them starts anyway, and only ends
 /// if it gets to use one of their functions.
-const OPTIONAL: [&str; 31] = [
+const OPTIONAL: [&str; 27] = [
     "cabinet",
     "cfgmgr32",
     "comctl32",
     "comdlg32",
-    "credui",
     "crypt32",
     "dbghelp",
-    "dnsapi",
     "dwrite",
     "gdi32",
     "iphlpapi",
-    "mpr",
     "msi",
     "msvcp140",
     "mswsock",
-    "normaliz",
     "oleaut32",
     "opengl32",
     "propsys",

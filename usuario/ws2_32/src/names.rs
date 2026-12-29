@@ -28,18 +28,18 @@ impl Drop for Handle {
     }
 }
 
-fn u16_at(data: &[u8], at: usize) -> Option<u16> {
+pub fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
 }
 
 /// Asks for a single name. `None` if the name is not valid.
-fn question(id: u16, name: &str, kind: u16) -> Option<Vec<u8>> {
+pub fn question(name: &str, kind: u16) -> Option<Vec<u8>> {
     let name = name.strip_suffix('.').unwrap_or(name);
     if name.is_empty() || name.len() > 253 || !name.is_ascii() {
         return None;
     }
     let mut message = Vec::with_capacity(name.len() + 18);
-    message.extend(id.to_be_bytes());
+    message.extend((random::next() as u16).to_be_bytes());
     // Standard query, to be fully resolved by the server, and one question.
     message.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     for label in name.split('.') {
@@ -56,7 +56,7 @@ fn question(id: u16, name: &str, kind: u16) -> Option<Vec<u8>> {
 }
 
 /// Position after a name, which can end in a reference to another.
-fn skip_name(data: &[u8], mut at: usize) -> Option<usize> {
+pub fn skip_name(data: &[u8], mut at: usize) -> Option<usize> {
     loop {
         match *data.get(at)? {
             0 => return Some(at + 1),
@@ -67,7 +67,7 @@ fn skip_name(data: &[u8], mut at: usize) -> Option<usize> {
 }
 
 /// The name at a place, following the references.
-fn read_name(data: &[u8], mut at: usize) -> Option<String> {
+pub fn read_name(data: &[u8], mut at: usize) -> Option<String> {
     /// Only a malformed message makes more jumps.
     const JUMPS: usize = 16;
     let (mut name, mut jumps) = (String::new(), 0);
@@ -106,17 +106,18 @@ fn read_long_address(data: &[u8], at: usize, length: usize) -> Option<Ipv6Addr> 
     Some(Ipv6Addr::from(octets))
 }
 
-/// What an answer brings. `None` if it does not answer this question.
-fn answers<T>(data: &[u8], question: &[u8], wanted: u16, read: Read<T>) -> Option<Result<Vec<T>>> {
+/// Does this message answer this question?
+fn is_answer(data: &[u8], question: &[u8]) -> bool {
     const RESPONSE: u8 = 0x80;
-    const NAME_ERROR: u8 = 3;
-    let same = data.len() >= question.len()
+    data.len() >= question.len()
         && data[..2] == question[..2]
         && data[2] & RESPONSE != 0
-        && data[12..question.len()].eq_ignore_ascii_case(&question[12..]);
-    if !same {
-        return None;
-    }
+        && data[12..question.len()].eq_ignore_ascii_case(&question[12..])
+}
+
+/// The records of a kind that an answer brings. `None` if it is malformed.
+fn answers<T>(data: &[u8], question: &[u8], wanted: u16, read: Read<T>) -> Option<Result<Vec<T>>> {
+    const NAME_ERROR: u8 = 3;
     match data[3] & 0xF {
         0 => {}
         NAME_ERROR => return Some(Err(error::HOST_NOT_FOUND)),
@@ -140,70 +141,123 @@ fn answers<T>(data: &[u8], question: &[u8], wanted: u16, read: Read<T>) -> Optio
     })
 }
 
-/// Asks the DNS server the network has given.
 fn ask<T>(name: &str, kind: u16, read: Read<T>) -> Result<Vec<T>> {
-    const NETWORK_LIMIT: u32 = 15_000;
+    let question = question(name, kind).ok_or(error::HOST_NOT_FOUND)?;
+    let answer = converse(&question)?;
+    answers(&answer, &question, kind, read).unwrap_or(Err(error::TRY_AGAIN))
+}
+
+/// Asks the DNS server the network has given, and returns its whole answer.
+pub fn converse(question: &[u8]) -> Result<Vec<u8>> {
     const ATTEMPTS: u32 = 4;
     const ANSWER_LIMIT: u32 = 2_000;
-    let question = question(random::next() as u16, name, kind).ok_or(error::HOST_NOT_FOUND)?;
-    let mut information = NetworkInformation::default();
-    let mut socket = 0;
-    // SAFETY: the pointers are valid during each call.
-    unsafe {
-        check(native::NtQueryNetwork(
-            &mut information,
-            &milliseconds(NETWORK_LIMIT),
-        ))
-        .map_err(|_| error::TRY_AGAIN)?;
-    }
+    /// It did not fit in a packet: the whole one has to be asked for over a connection.
+    const TRUNCATED: u8 = 2;
+    let information = network_ready()?;
     // Both servers know the same: the IPv6 one is only needed if there is no other.
-    let (server, kind_of_socket) = match information.dns {
+    let (server, version) = match information.dns {
         [0, 0, 0, 0] if information.long.dns != [0; 16] => {
             let server = Ipv6Addr::from(information.long.dns);
-            (IpAddr::from(server), network::UDP | network::LONG)
+            (IpAddr::from(server), network::LONG)
         }
-        server => (IpAddr::from(server), network::UDP),
+        server => (IpAddr::from(server), 0),
     };
     let server = Endpoint::from(SocketAddr::new(server, DNS_PORT));
-    // SAFETY: the pointer is valid during the call.
-    check(unsafe { native::NtCreateSocket(&mut socket, kind_of_socket, 0) })?;
-    let socket = Handle(socket);
     let limit = milliseconds(ANSWER_LIMIT);
-    // SAFETY: same as above.
-    unsafe {
-        check(native::NtConnectSocket(socket.0, &server, &limit))
-            .map_err(|_| error::NO_RECOVERY)?;
-        for _ in 0..ATTEMPTS {
-            let (data, size) = (question.as_ptr(), question.len() as u32);
-            let mut sent = 0;
-            check(native::NtSendSocket(
-                socket.0,
-                data,
-                size,
-                ptr::null(),
-                &mut sent,
-                &limit,
-            ))?;
-            let mut answer = [0; 1500];
-            let mut received = 0;
-            while native::NtReceiveSocket(
-                socket.0,
-                answer.as_mut_ptr(),
-                answer.len() as u32,
-                0,
-                ptr::null_mut(),
-                &mut received,
-                &limit,
-            ) == Status::SUCCESS
-            {
-                let answer = &answer[..received as usize];
-                if let Some(result) = answers(answer, &question, kind, read) {
-                    return result;
-                }
+    let socket = connect(&server, network::UDP | version, &limit)?;
+    for _ in 0..ATTEMPTS {
+        send(&socket, question, &limit)?;
+        let mut answer = [0; 1500];
+        while let Some(received) = receive(&socket, &mut answer, &limit) {
+            let answer = &answer[..received];
+            if !is_answer(answer, question) {
+                continue;
             }
+            if answer[2] & TRUNCATED != 0 {
+                let whole = converse_connected(&server, version, question, &limit);
+                // What did fit is better than nothing.
+                return Ok(whole.unwrap_or_else(|| answer.to_vec()));
+            }
+            return Ok(answer.to_vec());
         }
     }
     Err(error::TRY_AGAIN)
+}
+
+/// The same over TCP, where each message carries its size in front.
+fn converse_connected(
+    server: &Endpoint,
+    version: u32,
+    question: &[u8],
+    limit: &i64,
+) -> Option<Vec<u8>> {
+    let socket = connect(server, network::TCP | version, limit).ok()?;
+    let size = (question.len() as u16).to_be_bytes();
+    send(&socket, &[&size, question].concat(), limit).ok()?;
+    let mut message = Vec::new();
+    loop {
+        if let Some(size) = u16_at(&message, 0)
+            && let Some(answer) = message.get(2..2 + size as usize)
+        {
+            return is_answer(answer, question).then(|| answer.to_vec());
+        }
+        let mut piece = [0; 1500];
+        let received = receive(&socket, &mut piece, limit).filter(|&received| received > 0)?;
+        message.extend(&piece[..received]);
+    }
+}
+
+fn connect(server: &Endpoint, kind: u32, limit: &i64) -> Result<Handle> {
+    let mut socket = 0;
+    // SAFETY: the pointers are valid during each call.
+    unsafe {
+        check(native::NtCreateSocket(&mut socket, kind, 0))?;
+        let socket = Handle(socket);
+        check(native::NtConnectSocket(socket.0, server, limit)).map_err(|_| error::NO_RECOVERY)?;
+        Ok(socket)
+    }
+}
+
+fn send(socket: &Handle, data: &[u8], limit: &i64) -> Result {
+    let mut sent = 0;
+    // SAFETY: same as above.
+    check(unsafe {
+        native::NtSendSocket(
+            socket.0,
+            data.as_ptr(),
+            data.len() as u32,
+            ptr::null(),
+            &mut sent,
+            limit,
+        )
+    })
+}
+
+fn receive(socket: &Handle, target: &mut [u8], limit: &i64) -> Option<usize> {
+    let mut received = 0;
+    // SAFETY: same as above.
+    let status = unsafe {
+        native::NtReceiveSocket(
+            socket.0,
+            target.as_mut_ptr(),
+            target.len() as u32,
+            0,
+            ptr::null_mut(),
+            &mut received,
+            limit,
+        )
+    };
+    (status == Status::SUCCESS).then_some(received as usize)
+}
+
+/// What the network has given, waiting for it if the computer has just started.
+pub fn network_ready() -> Result<NetworkInformation> {
+    const LIMIT: u32 = 15_000;
+    let mut information = NetworkInformation::default();
+    // SAFETY: the pointers are valid during the call.
+    let status = unsafe { native::NtQueryNetwork(&mut information, &milliseconds(LIMIT)) };
+    check(status).map_err(|_| error::TRY_AGAIN)?;
+    Ok(information)
 }
 
 /// What is already known about the network, without waiting.

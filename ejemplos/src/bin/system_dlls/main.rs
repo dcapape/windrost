@@ -1,13 +1,16 @@
 //! The DLLs without which many programs did not start. This one asks for all of them in its file,
 //! so that starting is already part of the test. It says what does not go as expected and ends
-//! with an error. With `internet` it downloads an encrypted page with `winhttp`. It only runs on
-//! mi-os.
+//! with an error. With `internet` it asks for DNS records and downloads an encrypted page with
+//! `winhttp`. It only runs on mi-os.
 
 mod absent;
 mod accessible;
+mod dns;
 mod http;
+mod images;
 mod keys;
 mod names;
+mod services;
 mod text;
 
 use std::cell::Cell;
@@ -58,9 +61,13 @@ fn main() {
     let is_online = std::env::args().nth(1).as_deref() == Some("internet");
     unsafe {
         if is_online {
+            dns::online();
             http::encrypted();
         } else {
             absent::run();
+            services::run();
+            images::run();
+            dns::run();
             names::run();
             accessible::run();
             text::run();

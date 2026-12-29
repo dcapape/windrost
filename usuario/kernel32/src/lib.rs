@@ -12,12 +12,16 @@
 
 extern crate alloc;
 
+mod absent;
 mod acl;
 mod activation;
 mod ansi;
 mod atoms;
+mod authz;
 mod barrier;
+mod bluetooth;
 mod calendar;
+mod cards;
 mod console;
 mod counters;
 mod credentials;
@@ -34,6 +38,7 @@ mod fiber;
 mod file;
 mod fold;
 mod hash;
+mod images;
 mod job;
 mod last;
 mod leftover;
@@ -70,10 +75,12 @@ mod seldom;
 mod serial;
 mod services;
 mod sessions;
+mod shares;
 mod store;
 mod symbols;
 mod sync;
 mod system;
+mod tasks;
 mod text;
 mod thread;
 mod time;
