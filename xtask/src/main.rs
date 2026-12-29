@@ -2332,7 +2332,7 @@ const SCENARIOS: [Scenario; 70] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2342,7 +2342,12 @@ const SCENARIOS: [Scenario; 70] = [
             ),
             ("en pantalla: 1024x", "<foto direct3d-maximizada><alt+f4>"),
         ],
-        expected: &["triángulos dibujados", "ventana cerrada", PROGRAMS_DONE],
+        expected: &[
+            "triángulos dibujados",
+            "por trozos: 10 de 10 en pantalla",
+            "ventana cerrada",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: VULKAN,

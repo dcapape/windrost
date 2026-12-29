@@ -132,7 +132,7 @@ Of the 51 applications tested on December 29, 2026:
 | Result | Count | Applications |
 |---|:---:|---|
 | Do their job | 39 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, miniserve, nushell, ouch, pinget, procs, rage, resvg, ripgrep, sd, sed, skim, starship, trippy, turso, typst, viu, wasmi, xan, xh, zoxide |
-| Display their interface | 10 | arke, bottom, edit, helix, kibi, notepad0, Rustyard, SumatraPDF, taskman (0.1.47, the one shipped; 0.1.49 closes when it starts to draw), yazi (without its icons) |
+| Display their interface | 10 | arke, bottom, edit, helix, kibi, notepad0, Rustyard, SumatraPDF, taskman, yazi (without its icons) |
 | Tested in part | 1 | zellij: its commands work, but opening a session has not been tested again since it stopped responding |
 | Do not start | 1 | miro needs `MSVCP140.dll` |
 
