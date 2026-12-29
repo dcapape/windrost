@@ -7,7 +7,9 @@ use crate::arch::interrupts::TrapFrame;
 use crate::memory::user::HIGHEST;
 use crate::process::{self, Process};
 use crate::{println, scheduler};
-use comun::nt::{Context, ExceptionFrame, ExceptionRecord, Status};
+use comun::nt::{
+    Context, ContextExtension, ExceptionFrame, ExceptionRecord, ExtendedRegisters, Status,
+};
 
 /// RFLAGS bits a program can change: the arithmetic ones, the direction one, the single-step one
 /// and the alignment one.
@@ -43,7 +45,10 @@ fn deliver(
     }
     let size = size_of::<ExceptionFrame>() as u64;
     let address = frame.rsp.wrapping_sub(size + 0x80) & !63;
-    let state = ExceptionFrame::new(current_context(frame), *record);
+    // The registers are still its own: the kernel does not use the floating-point ones, and on
+    // switching threads they are saved and restored.
+    let float = FpuState::current();
+    let state = ExceptionFrame::new(context(frame, &float), float.extended(), *record);
     process.space.lock().write_value(address, &state)?;
     frame.rsp = address;
     frame.rip = dispatcher;
@@ -51,16 +56,7 @@ fn deliver(
     Ok(())
 }
 
-/// The registers of the program that entered the kernel with that frame.
-pub fn current_context(frame: &TrapFrame) -> Context {
-    // The floating-point ones are still its own: the kernel does not use them, and on switching
-    // threads they are saved and restored.
-    let mut float = FpuState::new();
-    float.save();
-    context(frame, float)
-}
-
-pub fn context(frame: &TrapFrame, float: FpuState) -> Context {
+pub fn context(frame: &TrapFrame, float: &FpuState) -> Context {
     Context {
         home: [0; 6],
         flags: Context::FULL,
@@ -78,7 +74,7 @@ pub fn context(frame: &TrapFrame, float: FpuState) -> Context {
             frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15,
         ],
         rip: frame.rip,
-        float: float.into_bytes(),
+        float: float.legacy(),
         vector: [0; 26],
         vector_control: 0,
         debug_control: 0,
@@ -86,8 +82,49 @@ pub fn context(frame: &TrapFrame, float: FpuState) -> Context {
     }
 }
 
-/// Leaves the current thread with the registers of a `CONTEXT`.
-pub fn resume(frame: &mut TrapFrame, context: &Context) -> Result<(), Status> {
+/// Where the program has the AVX registers of the `CONTEXT` it keeps at that address, if it says
+/// that they come with it.
+fn extended_place(process: &Process, address: u64, context: &Context) -> Option<u64> {
+    if !context.is_extended() {
+        return None;
+    }
+    let extension = address.wrapping_add(size_of::<Context>() as u64);
+    // SAFETY: it is a structure of integers.
+    let found: Result<ContextExtension, _> = unsafe { process.space.lock().read_value(extension) };
+    let found = found.ok()?;
+    // A program may have copied the context alone: what comes after it is then anything.
+    if found.legacy.offset != -(size_of::<Context>() as i32) {
+        return None;
+    }
+    Some(extension.wrapping_add_signed(found.registers()?))
+}
+
+/// Gives a program the registers of a thread, and the AVX ones if it has prepared a place for them.
+pub fn give(
+    process: &Process,
+    address: u64,
+    mut context: Context,
+    float: &FpuState,
+) -> Result<(), Status> {
+    // SAFETY: it is a structure of integers.
+    let asked: Context = unsafe { process.space.lock().read_value(address)? };
+    if let Some(place) = extended_place(process, address, &asked)
+        && let Some(registers) = float.extended()
+    {
+        process.space.lock().write_value(place, &registers)?;
+        context.flags |= Context::EXTENDED;
+    }
+    process.space.lock().write_value(address, &context)
+}
+
+/// Leaves the current thread with the registers of the `CONTEXT` at that address.
+pub fn resume(process: &Process, frame: &mut TrapFrame, address: u64) -> Result<(), Status> {
+    // SAFETY: they are structures of integers.
+    let context: Context = unsafe { process.space.lock().read_value(address)? };
+    let extended: Option<ExtendedRegisters> = match extended_place(process, address, &context) {
+        Some(place) => Some(unsafe { process.space.lock().read_value(place)? }),
+        None => None,
+    };
     // Returning to a non-canonical address would cause the fault inside the kernel.
     if context.rip >= HIGHEST {
         return Err(Status::ACCESS_VIOLATION);
@@ -98,7 +135,7 @@ pub fn resume(frame: &mut TrapFrame, context: &Context) -> Result<(), Status> {
     ] = context.registers;
     frame.rip = context.rip;
     frame.rflags = context.rflags as u64 & USER_FLAGS | RFLAGS_FIXED;
-    FpuState::from_bytes(context.float, context.mxcsr).restore();
+    FpuState::load(context.float, context.mxcsr, extended.as_ref());
     Ok(())
 }
 

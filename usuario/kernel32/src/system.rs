@@ -7,9 +7,10 @@ use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    CURRENT_PROCESS, Peb, SystemBasicInformation, SystemPerformanceInformation, VmCounters,
-    WINDOWS_VERSION as VERSION, process, system,
+    CURRENT_PROCESS, ExtendedRegisters, Peb, SystemBasicInformation, SystemPerformanceInformation,
+    VmCounters, WINDOWS_VERSION as VERSION, process, system,
 };
+use core::arch::asm;
 use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 /// `SYSTEM_INFO`.
@@ -102,16 +103,34 @@ pub extern "system" fn IsProcessorFeaturePresent(feature: u32) -> Bool {
         36 => basic.ecx & 1 << 9 != 0,            // SSSE3
         37 => basic.ecx & 1 << 19 != 0,           // SSE4.1
         38 => basic.ecx & 1 << 20 != 0,           // SSE4.2
-        // Nor AVX: the kernel does not save its registers.
+        17 => basic.ecx & USED_XSAVE != 0,
+        39 => has_avx(),
+        40 => has_avx() && __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx & 1 << 5 != 0, // AVX2
+        // Nor AVX-512: the kernel does not save its registers.
         _ => false,
     };
     present as Bool
 }
 
-/// Without active AVX registers: only x87 and SSE.
+/// The bit of `cpuid` with which the kernel says that it saves the registers with `xsave`.
+const USED_XSAVE: u32 = 1 << 27;
+
+/// The registers that the kernel saves: x87, SSE and, if the processor has them, AVX.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetEnabledXStateFeatures() -> u64 {
-    3
+    if __cpuid(1).ecx & USED_XSAVE == 0 {
+        return 3;
+    }
+    let (low, high): (u32, u32);
+    // SAFETY: that bit says that the instruction exists.
+    unsafe {
+        asm!("xgetbv", in("ecx") 0, out("eax") low, out("edx") high, options(nomem, nostack));
+    }
+    (high as u64) << 32 | low as u64
+}
+
+pub fn has_avx() -> bool {
+    GetEnabledXStateFeatures() & ExtendedRegisters::AVX != 0
 }
 
 /// Random bytes from the CPU or, if it cannot provide them, derived from the clock.

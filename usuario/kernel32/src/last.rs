@@ -147,13 +147,6 @@ pub unsafe extern "system" fn QueryThreadpoolStackInformation(
     TRUE
 }
 
-/// Without AVX registers, only the usual ones are there: x87 and SSE.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetXStateFeaturesMask(_context: u64, mask: *mut u64) -> Bool {
-    unsafe { *mask = 0 };
-    fail(error::NOT_SUPPORTED)
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn GetThreadEnabledXStateFeatures() -> u64 {
     crate::system::GetEnabledXStateFeatures()

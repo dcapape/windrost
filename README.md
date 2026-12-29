@@ -132,9 +132,8 @@ Of the 51 applications tested on December 29, 2026:
 | Result | Count | Applications |
 |---|:---:|---|
 | Do their job | 39 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, miniserve, nushell, ouch, pinget, procs, rage, resvg, ripgrep, sd, sed, skim, starship, trippy, turso, typst, viu, wasmi, xan, xh, zoxide |
-| Display their interface | 10 | arke, bottom, edit, helix, kibi, notepad0, Rustyard, SumatraPDF, taskman, yazi (without its icons) |
+| Display their interface | 11 | arke, bottom, edit, helix, kibi, miro, notepad0, Rustyard, SumatraPDF, taskman, yazi (without its icons) |
 | Tested in part | 1 | zellij: its commands work, but opening a session has not been tested again since it stopped responding |
-| Do not start | 1 | miro: its drawing library needs the AVX registers of the processor, which mi-os does not use yet |
 
 See [Compatibility](docs/compatibility.md) for what each library supports and what is missing.
 

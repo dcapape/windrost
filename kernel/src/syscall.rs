@@ -1,6 +1,7 @@
 //! System calls. They follow the NT convention: the number in RAX, the first four arguments in R10,
 //! RDX, R8 and R9, and the rest on the stack.
 
+use crate::arch::cpu::FpuState;
 use crate::arch::interrupts::TrapFrame;
 use crate::arch::processor;
 use crate::console::{self, Pseudo, Shared};
@@ -58,10 +59,8 @@ pub fn dispatch(frame: &mut TrapFrame) {
         };
         if frame.rax as u32 == syscall::CONTINUE {
             // Replaces all the registers, including the one for the result.
-            let resumed = call
-                .read::<Context>(frame.r10)
-                .and_then(|context| exception::resume(frame, &context));
-            if let Err(error) = resumed {
+            let address = frame.r10;
+            if let Err(error) = exception::resume(&thread.process, frame, address) {
                 frame.rax = error.0 as u64;
             }
         } else if frame.rax as u32 == syscall::RAISE_EXCEPTION {
@@ -1172,7 +1171,9 @@ impl Call<'_> {
     fn thread_context(&self) -> Result<Status> {
         let thread = self.thread_arg(0)?;
         if thread.id == self.thread.id {
-            self.write(self.arg(1)?, exception::current_context(self.frame))?;
+            let float = FpuState::current();
+            let context = exception::context(self.frame, &float);
+            exception::give(self.process, self.arg(1)?, context, &float)?;
             return Ok(Status::SUCCESS);
         }
         // One that is running gives no time to look at it.
@@ -1188,7 +1189,8 @@ impl Call<'_> {
         if stopped {
             thread.resume();
         }
-        self.write(self.arg(1)?, context?)?;
+        let (context, float) = context?;
+        exception::give(self.process, self.arg(1)?, context, &float)?;
         Ok(Status::SUCCESS)
     }
 

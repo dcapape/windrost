@@ -11,7 +11,7 @@ use crate::text::{pointer, to_wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
-use comun::nt::{Context, Status};
+use comun::nt::{Context, ContextExtension, ExtendedRegisters, Status};
 use core::ptr;
 
 // --- `advapi32` ---
@@ -332,7 +332,7 @@ pub extern "system" fn SetSearchPathMode(flags: u32) -> Bool {
     }
 }
 
-/// Prepares a place for the registers of a thread. The AVX ones are not saved separately.
+/// Prepares a place for the registers of a thread, with the AVX ones if they are asked for.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeContext(
     buffer: *mut u8,
@@ -340,13 +340,19 @@ pub unsafe extern "system" fn InitializeContext(
     target: *mut *mut Context,
     size: *mut u32,
 ) -> Bool {
-    const SPARE: usize = align_of::<Context>() - 1;
-    const EXTENDED: u32 = 0x40;
-    let needed = (size_of::<Context>() + SPARE) as u32;
+    // The registers go aligned to 64, and with them the context: the rest is of fixed size.
+    const REGISTERS: usize =
+        (size_of::<Context>() + size_of::<ContextExtension>()).next_multiple_of(64);
+    let is_extended = flags & Context::EXTENDED == Context::EXTENDED;
+    let (all, alignment) = match is_extended {
+        true => (REGISTERS + size_of::<ExtendedRegisters>(), 64),
+        false => (size_of::<Context>(), align_of::<Context>()),
+    };
+    let needed = (all + alignment - 1) as u32;
     if size.is_null() {
         return fail(error::INVALID_PARAMETER);
     }
-    if flags & EXTENDED != 0 {
+    if is_extended && !crate::system::has_avx() {
         return fail(error::NOT_SUPPORTED);
     }
     unsafe {
@@ -354,10 +360,14 @@ pub unsafe extern "system" fn InitializeContext(
         if buffer.is_null() || room < needed {
             return fail(error::INSUFFICIENT_BUFFER);
         }
-        let context = buffer.add(buffer.align_offset(align_of::<Context>()));
-        context.write_bytes(0, size_of::<Context>());
+        let context = buffer.add(buffer.align_offset(alignment));
+        context.write_bytes(0, all);
         let context = context.cast::<Context>();
         (*context).flags = flags;
+        if is_extended {
+            let extension = context.add(1).cast::<ContextExtension>();
+            *extension = ContextExtension::new(REGISTERS);
+        }
         *target = context;
     }
     TRUE
@@ -368,7 +378,7 @@ pub unsafe extern "system" fn InitializeContext(
 pub unsafe extern "system" fn CopyContext(
     target: *mut Context,
     flags: u32,
-    source: *const Context,
+    source: *mut Context,
 ) -> Bool {
     const CONTROL: u32 = 1;
     const INTEGERS: u32 = 2;
@@ -378,6 +388,14 @@ pub unsafe extern "system" fn CopyContext(
     const RSP: usize = Context::RSP;
     if target.is_null() || source.is_null() {
         return fail(error::INVALID_PARAMETER);
+    }
+    if flags & Context::EXTENDED == Context::EXTENDED {
+        match unsafe { (extended(target), extended(source)) } {
+            (Some(target), Some(source)) => {
+                (target.mask, target.high) = (source.mask, source.high);
+            }
+            _ => return fail(error::INVALID_PARAMETER),
+        }
     }
     let (target, source) = unsafe { (&mut *target, &*source) };
     let has = |group| flags & group != 0;
@@ -409,13 +427,79 @@ pub unsafe extern "system" fn CopyContext(
     TRUE
 }
 
-/// Where the AVX registers are: nowhere (see `GetEnabledXStateFeatures`).
+/// The AVX registers of a context, if it has a place for them.
+unsafe fn extended<'a>(context: *mut Context) -> Option<&'a mut ExtendedRegisters> {
+    // SAFETY: the caller guarantees that it is one of `InitializeContext` or of an exception, and
+    // then what the flag announces comes after it.
+    unsafe {
+        if !(*context).is_extended() {
+            return None;
+        }
+        let extension = context.add(1).cast::<ContextExtension>();
+        let distance = (*extension).registers()? as isize;
+        Some(&mut *extension.byte_offset(distance).cast())
+    }
+}
+
+/// `CONTEXT_FLOATING_POINT`, and the bits of the x87 and SSE registers, which go with it.
+const FLOATING_POINT: u32 = 0x10_0008;
+const LEGACY_FEATURES: u64 = 3;
+
+/// Where some registers are in a context: the x87 ones, the SSE ones or the upper halves of the AVX
+/// ones.
 #[unsafe(no_mangle)]
-pub extern "system" fn LocateXStateFeature(_context: u64, _feature: u32, _length: u64) -> u64 {
-    0
+pub unsafe extern "system" fn LocateXStateFeature(
+    context: *mut Context,
+    feature: u32,
+    length: *mut u32,
+) -> *mut u8 {
+    const SSE_REGISTERS: usize = 0xA0;
+    let found = unsafe {
+        let float = (&raw mut (*context).float).cast::<u8>();
+        match feature {
+            0 => (float, SSE_REGISTERS),
+            1 => (float.add(SSE_REGISTERS), 0x100),
+            2 => match extended(context) {
+                Some(registers) => (
+                    (&raw mut registers.high).cast(),
+                    size_of_val(&registers.high),
+                ),
+                None => return ptr::null_mut(),
+            },
+            _ => return ptr::null_mut(),
+        }
+    };
+    if !length.is_null() {
+        unsafe { *length = found.1 as u32 };
+    }
+    found.0
+}
+
+/// Which registers of a context are set.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetXStateFeaturesMask(context: *mut Context, mask: *mut u64) -> Bool {
+    unsafe {
+        let legacy = match (*context).flags & FLOATING_POINT == FLOATING_POINT {
+            true => LEGACY_FEATURES,
+            false => 0,
+        };
+        *mask = legacy | extended(context).map_or(0, |registers| registers.mask);
+    }
+    TRUE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SetXStateFeaturesMask(_context: u64, _mask: u64) -> Bool {
-    FALSE
+pub unsafe extern "system" fn SetXStateFeaturesMask(context: *mut Context, mask: u64) -> Bool {
+    unsafe {
+        let rest = mask & !LEGACY_FEATURES;
+        match extended(context) {
+            Some(registers) => registers.mask = rest & ExtendedRegisters::AVX,
+            None if rest != 0 => return FALSE,
+            None => {}
+        }
+        if mask & LEGACY_FEATURES != 0 {
+            (*context).flags |= FLOATING_POINT;
+        }
+    }
+    TRUE
 }

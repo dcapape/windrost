@@ -100,7 +100,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 109] = [
+const PROGRAMS: [(&str, &str); 110] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -198,6 +198,7 @@ const PROGRAMS: [(&str, &str); 109] = [
     ("completas.exe", TESTS),
     ("tipos.exe", TESTS),
     ("msvcp.exe", TESTS),
+    ("avx.exe", TESTS),
     ("trabajos.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
@@ -1135,7 +1136,36 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 75] = [
+const SCENARIOS: [Scenario; 76] = [
+    // What Windows answers. The machine has the registers if this computer does.
+    Scenario {
+        name: "avx",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\avx.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "avx: true",
+            "xsave y avx: [true, true]",
+            "registros activos: 0x7",
+            "sin AVX: (0, 0) (1, 3)",
+            "ponerlos: 0",
+            "sitios: [(256, 160), (416, 256), (0, 256)]",
+            "máscara: (1, 3)",
+            "ponerla: 1 (1, 7)",
+            "copiar: 1",
+            "copiado: 1234 (1, 7)",
+            "copiar sin sitio: 0",
+            "cada hilo con los suyos: true",
+            "tras una excepción: [77, 77, 77, 77]",
+            "los ha visto: 77",
+            "cambiados: [78, 78, 78, 99]",
+            "otro hilo: 1 4321 true",
+            "AVX: todo bien",
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: CPP_LIBRARY,
         firmware: Firmware::Bios,

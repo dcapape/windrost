@@ -897,7 +897,7 @@ pub fn find(id: u64) -> Option<Arc<UserThread>> {
 
 /// The registers with which a thread other than the current one will return to its program. `None`
 /// if it is running.
-pub fn context(target: &UserThread) -> Result<Option<Context>, Status> {
+pub fn context(target: &UserThread) -> Result<Option<(Context, FpuState)>, Status> {
     let scheduler = SCHEDULER.lock();
     let is_target = |thread: &UserThread| ptr::eq(thread, target);
     let mut threads = scheduler.threads.iter().flatten();
@@ -914,10 +914,8 @@ pub fn context(target: &UserThread) -> Result<Option<Context>, Status> {
         false => (stack.top() - size_of::<TrapFrame>() as u64) as *mut TrapFrame,
     };
     // SAFETY: it is stopped, so nobody changes its stack.
-    Ok(Some(exception::context(
-        unsafe { &*frame },
-        user.fpu.as_ref().clone(),
-    )))
+    let context = exception::context(unsafe { &*frame }, &user.fpu);
+    Ok(Some((context, user.fpu.as_ref().clone())))
 }
 
 /// Whether the thread is blocked waiting for something with that key.

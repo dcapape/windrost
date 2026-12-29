@@ -101,6 +101,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |
 | `cpp-library` | The C++ library, `MSVCP140.dll`, and its exceptions |
+| `avx` | The AVX registers with threads and exceptions. The processor must have them |
 | `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
