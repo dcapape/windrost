@@ -165,10 +165,13 @@ license there.
 | [wie](https://github.com/dcapape/wie) | [wie-project/wie](https://github.com/wie-project/wie), `c5c95fde` | LGPL-3.0 | Shader compiler for `d3dcompiler_47.dll`, and XAudio2 |
 | [sspi-rs](https://github.com/dcapape/sspi-rs) | [Devolutions/sspi-rs](https://github.com/Devolutions/sspi-rs), `77d42adb` | MIT or Apache-2.0 | NTLM and Kerberos sign-in |
 | [rust-dos](https://github.com/dcapape/rust-dos) | [dividebysandwich/rust-dos](https://github.com/dividebysandwich/rust-dos), `61c24a67` | GPL-2.0-or-later | DOS programs; not inside a DLL unless its author accepts our [exception](../EXCEPTION.md) |
-| [redox-drivers](https://github.com/dcapape/redox-drivers) | [redox-os/drivers](https://github.com/redox-os/drivers), `20ffe4d7` | MIT | Sound: `ihdad` (Intel HD Audio) and `ac97d` |
+| [redox-drivers](https://github.com/dcapape/redox-drivers) | [redox-os/drivers](https://github.com/redox-os/drivers), `20ffe4d7` | MIT | Older sound drivers, for reference |
+| [redox-base](https://github.com/dcapape/redox-base) | [redox-os/base](https://gitlab.redox-os.org/redox-os/base) on GitLab, `9397a4ee` | MIT | Sound: `ihdad` (Intel HD Audio) and `ac97d` |
 
 - wie is LGPL, so what comes from it goes in a DLL of its own. Leave out `d3dcompiler/native.rs`, which
   calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
-- `redox-os/drivers` is archived. Both sound drivers continue in
-  [redox-os/base](https://gitlab.redox-os.org/redox-os/base), on Redox's GitLab, with fixes that the
-  fork does not have.
+- `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
+  redox-drivers does not have, so take them from redox-base.
+- redox-base is a plain copy, because the original is not on GitHub, and it does not update itself. To
+  bring it up to date, run this in a clone of it:
+  `git pull --ff-only https://gitlab.redox-os.org/redox-os/base.git main`, and then `git push`.
