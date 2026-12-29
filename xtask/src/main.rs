@@ -171,7 +171,7 @@ const PROGRAMS: [(&str, &str); 88] = [
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
-    ("bandeja.exe", TESTS),
+    ("notification-area.exe", TESTS),
     ("tuberias.exe", TESTS),
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
@@ -1564,11 +1564,11 @@ const SCENARIOS: [Scenario; 64] = [
                 r"> C:\Windows\RustShell\rust-shell.exe",
                 "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
-            (r"C:\>", r"C:\Pruebas\bandeja.exe<intro>"),
+            (r"C:\>", r"C:\Pruebas\notification-area.exe<intro>"),
             // Its tip, and the notice that a click shows.
             (
                 "iconos puestos",
-                "<esperar 1000><ir 783,744><esperar 1500><foto bandeja-puestos><clic><esperar 1500><foto bandeja-aviso><ir 800,660><clic>",
+                "<esperar 1000><ir 783,744><esperar 1500><foto notification-area-icons><clic><esperar 1500><foto notification-area-notice><ir 800,660><clic>",
             ),
             (
                 "icono 1: 0x405",
@@ -1577,9 +1577,12 @@ const SCENARIOS: [Scenario; 64] = [
             // The one behind the arrow, that ends the program without taking its icons away.
             (
                 "quitar otra vez 3: 0",
-                "<esperar 1000><ir 758,744><clic><esperar 1500><foto bandeja-flecha><ir 758,690><clic>",
+                "<esperar 1000><ir 758,744><clic><esperar 1500><foto notification-area-arrow><ir 758,690><clic>",
             ),
-            ("icono 6: 0x202", "<esperar 2500><foto bandeja-fin>"),
+            (
+                "icono 6: 0x202",
+                "<esperar 2500><foto notification-area-end>",
+            ),
         ],
         expected: &[
             "quitar sin poner 1: 0",
