@@ -297,8 +297,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. It cannot print. Other
   formats have not been tested.
 - **FileZilla:** opens, shows the folders of this computer and tries to connect. Transferring files
-  with a real server has not been tested. In its welcome dialog Enter and Tab do nothing (Escape and
-  the mouse do), the links are too narrow, and the log appears underlined.
+  with a real server has not been tested. The links in its welcome dialog are too narrow.
 - **PhotoCraft:** can be installed from Rustyard as an `.msi` and takes up about half a gigabyte. When
   it warns "Switched to CPU rendering", close the message with Escape. If you choose "Keep Using CPU",
   it will no longer open, because that mode needs Direct3D 12. To fix it, delete

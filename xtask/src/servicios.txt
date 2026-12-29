@@ -70,3 +70,7 @@
   opciones: ("0x1", 0)
   secreto: ("0x1", 0)
   soltar: 0
+-- subrayado
+  subrayado, antes 0: [(false, 0), (true, 1), (true, 8), (false, 0), (false, 1), (false, 8), (true, 1), (true, 1), (true, 8), (true, 8), (false, 8)]
+  subrayado, antes 4: [(false, 0), (true, 1), (true, 8), (false, 0), (false, 1), (false, 8), (true, 1), (true, 1), (true, 8), (true, 8), (false, 8)]
+  subrayado al devolver lo leído: false

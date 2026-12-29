@@ -855,4 +855,7 @@ pub fn compare() {
     println!("  secreto: {:?}", services.send(0xD2, 0, 0));
     println!("  soltar: {}", unsafe { release(services.object) });
     unsafe { DestroyWindow(window) };
+
+    println!("-- subrayado");
+    crate::formats::underlines();
 }

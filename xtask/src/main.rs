@@ -2114,6 +2114,7 @@ const SCENARIOS: [Scenario; 64] = [
             ),
         ],
         expected: &[
+            "estilo 0x10101",
             "200: \"Ana\"",
             "201: \"1234\"",
             "202: \"Málaga\"",

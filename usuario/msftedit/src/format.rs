@@ -343,15 +343,21 @@ impl Asked {
         if given & effect::BOLD != 0 {
             letter.set_weight(if new.has(effect::BOLD) { BOLD } else { NORMAL });
         }
+        // The kind of line only decides by itself whether there is one when nothing else says it: a
+        // program may give back everything it has read, where what is not underlined has a kind.
+        if given & mask::UNDERLINE_KIND != 0 {
+            letter.underline = new.underline;
+            letter.underline_color = new.underline_color;
+            letter.set(effect::UNDERLINE, new.underline != 0);
+        }
         if given & effect::UNDERLINE != 0 {
-            letter.set_underline(new.has(effect::UNDERLINE) as u8);
+            letter.set(effect::UNDERLINE, new.has(effect::UNDERLINE));
+        }
+        if letter.has(effect::UNDERLINE) {
+            letter.underline = letter.underline.max(1);
         }
         if given & mask::WEIGHT != 0 {
             letter.set_weight(new.weight);
-        }
-        if given & mask::UNDERLINE_KIND != 0 {
-            letter.set_underline(new.underline);
-            letter.underline_color = new.underline_color;
         }
         if given & mask::COLOR != 0 {
             letter.set_color((!new.has(effect::AUTO_COLOR)).then_some(new.color));
