@@ -1,0 +1,31 @@
+hay Negotiate
+hay Kerberos
+hay NTLM
+hay Microsoft Unified Security Protocol Provider
+hay Schannel
+NTLM: sesión abierta con 3 mensajes
+  se comprueba también el servidor: false
+  con NTLM, estado 0
+  quiere entrar NINGUNO\prueba
+  ha entrado NINGUNO\prueba
+  la misma clave de 16: true
+  un mensaje cambiado: 0x8009030f
+ntlm: sesión abierta con 3 mensajes
+  se comprueba también el servidor: false
+  con NTLM, estado 0
+  quiere entrar NINGUNO\prueba
+  ha entrado NINGUNO\prueba
+  la misma clave de 16: true
+  un mensaje cambiado: 0x8009030f
+Negotiate: sesión abierta con 4 mensajes
+  se comprueba también el servidor: false
+  con NTLM, estado 0
+  quiere entrar NINGUNO\prueba
+  ha entrado NINGUNO\prueba
+  la misma clave de 16: true
+  un mensaje cambiado: 0x8009030f
+NTLM, otra contraseña: 0x8009030c
+Negotiate, otra contraseña: 0x8009030c
+Kerberos sin dominio: 0x80090311
+sin decir el usuario: 0x8009030e
+inicio de sesión terminado

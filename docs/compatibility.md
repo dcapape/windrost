@@ -32,7 +32,7 @@ behind them, and say so with the error that Windows gives in that case:
 
 - Devices: `hid`, `winusb`, `bthprops.cpl` and `bluetoothapis` (Bluetooth), `winscard` (smart
   cards), `winbio` (fingerprints), `tbs` (security chip), `dinput8` and `newdev` (drivers).
-- Sound, video and graphics: `d3d12`, `dcomp`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `evr`,
+- Sound, video and graphics: `dcomp`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `evr`,
   `dxva2`, `msacm32`, `msvfw32` and `avifil32`.
 - Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
 - Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
@@ -266,7 +266,18 @@ behind them, and say so with the error that Windows gives in that case:
   there are no smart cards.
 
 **`secur32`**
-- TLS through Schannel. Kerberos and NTLM are not available.
+- TLS through Schannel, only as a client.
+- Signing in with NTLM, Kerberos and Negotiate, with [sspi-rs](https://github.com/Devolutions/sspi-rs).
+  It is in `sspi_rs.dll`, which is loaded the first time a program asks for one of them.
+- The program has to give the user and the password, because mi-os has none of its own to offer.
+- NTLM can also check who signs in, but only against the user that the program gives. Kerberos cannot,
+  because mi-os does not belong to any domain.
+- `MakeSignature` and `VerifySignature` work with NTLM, but not with Kerberos. Acting as the user who has
+  signed in (`ImpersonateSecurityContext`) is missing.
+- The Kerberos server is looked up in the DNS of the domain, or taken from the variable `SSPI_KDC_URL`,
+  such as `tcp://server:88`. It has only been tested with the test server of sspi-rs, and NTLM against
+  itself: neither has been tested with a real Windows server.
+- `wininet` and `winhttp` do not use them: they only sign in with a plain password.
 
 **`wininet`**
 - HTTP and HTTPS downloads, without a cache or FTP. Cookies with an expiration date are saved, and all of the
@@ -301,6 +312,7 @@ mi-os does not use the graphics card. The processor draws everything:
 | API | Implementation |
 |---|---|
 | Direct3D 8, 9, 10 and 11 | [DXVK](https://github.com/doitsujin/dxvk), which translates it to Vulkan |
+| Direct3D 12 | [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton), which also translates it to Vulkan |
 | Vulkan 1.4 | lavapipe, from Mesa, through mi-os's own `vulkan-1.dll` |
 | OpenGL 4.6 | llvmpipe, from Mesa |
 
@@ -309,6 +321,7 @@ There is a test program for each one, which draws a rotating triangle:
 ```powershell
 cargo xtask build
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\direct3d.exe
+cargo xtask run target\x86_64-pc-windows-gnu\usuario\direct3d12.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
@@ -318,13 +331,16 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
   `d3dcompiler_46.dll` get the same one. It cannot do hull and domain shaders, `double`, effects
   (`fx_*`), shader libraries (`lib_*`), or loops of unknown length in `vs_2_0`. The `*_level_9_*`
   targets only include the Direct3D 10 version of the shader.
-- `d3d10.dll` is missing. `d3d12.dll` only says that no graphics card supports Direct3D 12. Direct3D 8
-  and 10 have not been tested.
+- `d3d10.dll` is missing. Direct3D 8 and 10 have not been tested.
+- Direct3D 12 has feature level 11_1 and shader model 6.0, without ray tracing or mesh shaders. Programs
+  that ask for level 12_0 will say that the card does not support it. Creating the device takes from 2
+  to 7 seconds. Only our test program has been tried.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
 - mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
   `set GALLIVM_PERF=` in the console before starting the program.
-- For DXVK messages, set `DXVK_LOG_LEVEL=info`. They are written to a file in the current folder.
+- For DXVK messages, set `DXVK_LOG_LEVEL=info`. They are written to a file in the current folder. For
+  those of vkd3d-proton, set `VKD3D_DEBUG=warn`, and `VKD3D_LOG_FILE` with the name of the file.
 - The Mesa binaries come from [build-mesa](https://github.com/mmozeiko/build-mesa), which builds them
   on GitHub.
 

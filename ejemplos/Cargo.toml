@@ -11,3 +11,4 @@ msi = { workspace = true }
 ordenes = { path = "../usuario/ordenes" }
 schannel = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+windows = { workspace = true }

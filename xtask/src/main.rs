@@ -94,13 +94,16 @@ const EDITOR: &str = "regedit";
 const EXPLORER: &str = "explorer";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
 const INSTALLER: &str = "msiexec";
+/// What `secur32.dll` loads to sign in with NTLM and Kerberos: a DLL, but with the standard library.
+const SIGN_IN: &str = "sspi_rs";
 const WINDOWS_FOLDER: &str = r"C:\Windows";
 const SYSTEM: &str = r"C:\Windows\System32";
 /// The test programs, and the one given to `run`.
 const TESTS: &str = r"C:\Pruebas";
+const D3D12: &str = "d3d12.dll";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 109] = [
+const PROGRAMS: [(&str, &str); 112] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -118,6 +121,7 @@ const PROGRAMS: [(&str, &str); 109] = [
     ("iphlpapi.dll", SYSTEM),
     ("crypt32.dll", SYSTEM),
     ("secur32.dll", SYSTEM),
+    ("sspi_rs.dll", SYSTEM),
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
     ("imm32.dll", SYSTEM),
@@ -135,7 +139,7 @@ const PROGRAMS: [(&str, &str); 109] = [
     ("usp10.dll", SYSTEM),
     ("dsound.dll", SYSTEM),
     ("mmdevapi.dll", SYSTEM),
-    ("d3d12.dll", SYSTEM),
+    (D3D12, SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
     ("hola.exe", TESTS),
@@ -179,10 +183,12 @@ const PROGRAMS: [(&str, &str); 109] = [
     ("puertos.exe", TESTS),
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
+    ("sign_in.exe", TESTS),
     ("explorador.exe", TESTS),
     ("ajustes.exe", TESTS),
     ("settings_network.exe", TESTS),
     ("direct3d.exe", TESTS),
+    ("direct3d12.exe", TESTS),
     ("sound.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
@@ -385,6 +391,13 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 
 /// The only tests with the DLLs that draw in 3D: the largest occupy 58 MB each.
 const DIRECT3D: &str = "direct3d";
+/// Direct3D 12 has its own, translated to Vulkan by others.
+const DIRECT3D12: &str = "direct3d12";
+/// What it gives in memory, with both kinds of shaders.
+const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
+/// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
+const SIGN_IN_TEST: &str = "sign-in";
+const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
 const SOUND: &str = "sound";
 const VULKAN: &str = "vulkan";
@@ -618,6 +631,28 @@ fn import_library(definition: &Path, dll: &str, library: &str) -> Result {
     Ok(())
 }
 
+/// A folder where `gcc` finds LLVM's linker as if it were its own, since the `gcc` that Rust ships
+/// ignores `-fuse-ld`. When two crates import from the same DLL, GNU's linker leaves the functions of
+/// one of them without an address.
+fn llvm_linker(tools: &str) -> Result<String> {
+    let folder = root().join("target/linker");
+    fs::create_dir_all(&folder)?;
+    let linker = folder.join("ld.exe");
+    let original = PathBuf::from(format!("{tools}/bin/rust-lld.exe"));
+    let size = |path: &Path| fs::metadata(path).map(|data| data.len()).ok();
+    // The one that is there may be that of another version of Rust. If it is not, it stays, because
+    // someone may be using it.
+    if size(&linker) != size(&original) {
+        if linker.exists() {
+            fs::remove_file(&linker)?;
+        }
+        if fs::hard_link(&original, &linker).is_err() {
+            fs::copy(&original, &linker)?;
+        }
+    }
+    Ok(folder.display().to_string().replace('\\', "/"))
+}
+
 /// Builds the Windows programs. Linked with `ld.lld`, without the startup of
 /// the C library that the default linker adds.
 fn build_programs() -> Result<Vec<Installed>> {
@@ -660,7 +695,14 @@ fn build_programs() -> Result<Vec<Installed>> {
             Err(errors) => return Err(failed(errors).into()),
         }
     }
-    build(&[EXAMPLES, SCP, EXPLORER, INSTALLER], &[dlltool], "unwind")?.map_err(failed)?;
+    // The default linker adds the startup of the C library.
+    let with_startup = [dlltool, format!("-Clink-arg=-B{}", llvm_linker(&tools)?)];
+    build(
+        &[EXAMPLES, SCP, EXPLORER, INSTALLER, SIGN_IN],
+        &with_startup,
+        "unwind",
+    )?
+    .map_err(failed)?;
     build(&[ORDERS, EDITOR], &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
@@ -757,9 +799,24 @@ fn build_complete() -> Result<Build> {
     build.files.extend(separate()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
-    build.files.extend(graphics(DIRECT3D)?);
-    build.files.extend(graphics(OPENGL)?);
+    build.add_graphics(DIRECT3D)?;
+    build.add_graphics(OPENGL)?;
     Ok(build)
+}
+
+impl Build {
+    /// Adds what draws. The one of Direct3D 12 replaces ours, which only says that there is no
+    /// card for it, and which programs would find first.
+    fn add_graphics(&mut self, name: &str) -> Result {
+        let files = graphics(name)?;
+        let real = format!("{UNIX}\\{D3D12}");
+        if files.iter().any(|file| file.destination == real) {
+            let ours = format!("{SYSTEM}\\{D3D12}");
+            self.files.retain(|file| file.destination != ours);
+        }
+        self.files.extend(files);
+        Ok(())
+    }
 }
 
 /// The third-party DLLs that Direct3D, Vulkan or OpenGL programs draw with, with their
@@ -785,8 +842,12 @@ fn graphics(name: &str) -> Result<Vec<Installed>> {
 
 fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
     let sources = match name {
-        // DXVK draws with Vulkan.
-        DIRECT3D => vec![components::lavapipe()?, components::dxvk()?],
+        // DXVK and vkd3d-proton draw with Vulkan.
+        DIRECT3D | DIRECT3D12 => vec![
+            components::lavapipe()?,
+            components::dxvk()?,
+            components::vkd3d()?,
+        ],
         VULKAN => vec![components::lavapipe()?],
         _ => vec![components::mesa()?],
     };
@@ -831,12 +892,14 @@ fn separate() -> Result<Vec<Installed>> {
     let mut tasks = bundled("Taskman", "taskman", components::tasks()?)?;
     tasks.retain(|file| !file.destination.starts_with(UNIX));
     // It only asks which cards there are: with DXVK's it would use three times the memory.
-    let no_adapters = Installed {
-        destination: r"C:\Windows\Taskman\dxgi.dll".into(),
-        data: read(&programs_dir().join("dxgi.dll"))?,
-    };
+    for name in ["dxgi.dll", D3D12] {
+        tasks.push(Installed {
+            destination: format!(r"C:\Windows\Taskman\{name}"),
+            data: read(&programs_dir().join(name))?,
+        });
+    }
     let pinget = bundled("Pinget", "pinget", components::pinget()?)?;
-    let all = notepad.into_iter().chain(tasks).chain([no_adapters]);
+    let all = notepad.into_iter().chain(tasks);
     let rustyard = bundled("Rustyard", "rustyard", components::rustyard()?)?;
     Ok(all.chain(pinget).chain(rustyard).collect())
 }
@@ -1135,7 +1198,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 75] = [
+const SCENARIOS: [Scenario; 77] = [
     Scenario {
         name: CPP_LIBRARY,
         firmware: Firmware::Bios,
@@ -2411,6 +2474,15 @@ const SCENARIOS: [Scenario; 75] = [
         ],
     },
     Scenario {
+        name: SIGN_IN_TEST,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\sign_in.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["inicio de sesión terminado", PROGRAMS_DONE],
+    },
+    Scenario {
         name: SOUND,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi",
@@ -2444,6 +2516,21 @@ const SCENARIOS: [Scenario; 75] = [
             "ventana cerrada",
             PROGRAMS_DONE,
         ],
+    },
+    Scenario {
+        name: DIRECT3D12,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "en pantalla: 400x300",
+                "<foto direct3d12-window><ir 300,65><doble>",
+            ),
+            ("en pantalla: 1024x", "<foto direct3d12-maximized><alt+f4>"),
+        ],
+        expected: &["Direct3D 12 terminado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
         name: VULKAN,
@@ -3102,9 +3189,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [SETTINGS, SETTINGS_NETWORK, DESKTOP_SETTINGS].contains(&scenario.name) {
         build.files.extend(settings()?);
     }
-    let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
+    let draws = [DIRECT3D, DIRECT3D12, VULKAN, OPENGL].contains(&scenario.name);
     if draws {
-        build.files.extend(graphics(scenario.name)?);
+        build.add_graphics(scenario.name)?;
     }
     if scenario.name == STARTUP {
         build.files.push(Installed {
@@ -3192,6 +3279,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             GDIPLUS_EDGES,
         )?;
     }
+    if scenario.name == SIGN_IN_TEST {
+        compare_saved(folder, SIGN_IN_TEST, "sign_in.exe", SIGN_IN_OUTPUT)?;
+    }
     if scenario.name == SOUND {
         sound::check(&folder.join(SOUND_FOLDER))?;
     }
@@ -3208,7 +3298,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             server.as_ref(),
         )?;
     }
-    if draws {
+    if scenario.name == DIRECT3D12 {
+        for line in ["direct3d12.exe", "direct3d12.exe model6"] {
+            compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
+        }
+    } else if draws {
         // Windows has its own, but prefers ones next to the program. Each test
         // uses its own folder: a DLL another test is using cannot be replaced.
         let programs = windows_programs(&folder.join(scenario.name))?;

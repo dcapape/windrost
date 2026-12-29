@@ -88,6 +88,10 @@ const DXVK_FILES: [&str; 6] = [
     "dxgi.dll",
     "LICENSE.txt",
 ];
+/// And Direct3D 12, by others and also translated to Vulkan.
+const VKD3D: &str = "https://github.com/HansKristian-Work/vkd3d-proton";
+const VKD3D_NAME: &str = "vkd3d-proton";
+const VKD3D_FILES: [&str; 3] = ["d3d12.dll", "d3d12core.dll", "LICENSE.txt"];
 /// Where GitHub serves the individual files of a repository.
 const RAW: &str = "https://raw.githubusercontent.com";
 
@@ -97,8 +101,8 @@ Usage: cargo xtask components [order]
   (no order)    regenerates COMPONENTS.md with everything that is used
   check         fails if COMPONENTS.md is not up to date
   prepare       downloads Limine, the fonts, coreutils, notepad0, taskman, Pinget,
-                Rustyard, the desktop, the settings, Mesa, lavapipe and DXVK, if not
-                already there
+                Rustyard, the desktop, the settings, Mesa, lavapipe, DXVK and
+                vkd3d-proton, if not already there
   news          shows which components have a new version
   update [name [version]]
                 changes that component, runs all the tests and, if any fails,
@@ -396,6 +400,7 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let mesa: (_, &'static [_]) = ("mesa", &MESA_FILES);
     let lavapipe: (_, &'static [_]) = ("lavapipe", &LAVAPIPE_FILES);
     let dxvk: (_, &'static [_]) = ("dxvk", &DXVK_FILES);
+    let vkd3d: (_, &'static [_]) = (VKD3D_NAME, &VKD3D_FILES);
     let coreutils: (_, &'static [_]) = ("coreutils", &COREUTILS_FILES);
     let notepad: (_, &'static [_]) = ("notepad0", &NOTEPAD_FILES);
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
@@ -409,7 +414,7 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     ];
     FONTS
         .into_iter()
-        .chain([icons, mesa, lavapipe, dxvk])
+        .chain([icons, mesa, lavapipe, dxvk, vkd3d])
         .chain(programs)
 }
 
@@ -597,6 +602,18 @@ pub fn dxvk() -> Result<Graphics> {
     Ok(Graphics::new("DXVK", "dxvk", &DXVK_FILES, origin))
 }
 
+/// Those of Direct3D 12.
+pub fn vkd3d() -> Result<Graphics> {
+    let version = tool(VKD3D_NAME)?.version;
+    let origin = format!(
+        "vkd3d-proton {version}, unchanged. It is free software, under the LGPL, version 2.1 or \
+         later (LICENSE.txt).\r\nIts source code: {VKD3D}/tree/v{version}\r\n\
+         You can use another build of it: put its DLLs in this same place, or next to the \
+         program.\r\n"
+    );
+    Ok(Graphics::new("Vkd3d", VKD3D_NAME, &VKD3D_FILES, origin))
+}
+
 fn font_folder(name: &str) -> PathBuf {
     root().join("third_party").join(name)
 }
@@ -751,6 +768,7 @@ fn latest(name: &str) -> Result<String> {
         "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
         "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
+        VKD3D_NAME => Ok(latest_release(VKD3D)?.trim_start_matches('v').into()),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
         "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             latest_change(GOOGLE_FONTS, &format!("main/ofl/{name}"))
@@ -1094,6 +1112,42 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 ("libdisplay-info", "libdisplay-info/dxvk".into()),
             ] {
                 let license = fetch(&format!("{RAW}/doitsujin/{place}/LICENSE"))?;
+                writeln!(text, "{title}\n====\n\n{license}\n")?;
+            }
+            fs::write(folder.join(license), text)?;
+            fs::remove_file(&archive)?;
+        }
+        VKD3D_NAME => {
+            let tag = format!("v{version}");
+            let inner = format!("vkd3d-proton-{version}");
+            let file = format!("{inner}.tar.zst");
+            let archive = folder.join(&file);
+            save(&format!("{VKD3D}/releases/download/{tag}/{file}"), &archive)?;
+            check_published(&archive, VKD3D, &tag, &file)?;
+            let [libraries @ .., license] = &VKD3D_FILES;
+            let inner = format!("{inner}/x64");
+            for library in libraries {
+                extract_only(&archive, &folder, &[&format!("{inner}/{library}")])?;
+                fs::rename(folder.join(&inner).join(library), folder.join(library))?;
+            }
+            // It carries no licenses: its own, and those of the two libraries inside.
+            let mut text = String::new();
+            for (title, place) in [
+                (
+                    "vkd3d-proton",
+                    format!("HansKristian-Work/vkd3d-proton/{tag}/COPYING"),
+                ),
+                (
+                    "LGPL 2.1",
+                    format!("HansKristian-Work/vkd3d-proton/{tag}/LICENSE"),
+                ),
+                (
+                    "dxil-spirv",
+                    "HansKristian-Work/dxil-spirv/master/LICENSE.MIT".into(),
+                ),
+                ("dxbc-spirv", "doitsujin/dxbc-spirv/main/LICENSE".into()),
+            ] {
+                let license = fetch(&format!("{RAW}/{place}"))?;
                 writeln!(text, "{title}\n====\n\n{license}\n")?;
             }
             fs::write(folder.join(license), text)?;

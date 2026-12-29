@@ -618,7 +618,7 @@ pub unsafe fn query(handle: *const Handle, attribute: u32, target: *mut u8, wide
             }),
             PACKAGE_INFO | NEGOTIATION_INFO => {
                 const COMPLETE: u32 = 0;
-                let info = crate::package_info(&[crate::PACKAGES[0]], wide);
+                let info = crate::package_info(&[crate::TLS_NAMES[0]], wide);
                 target.cast::<*mut u8>().write_unaligned(info);
                 if attribute == NEGOTIATION_INFO {
                     target.add(8).cast::<u32>().write_unaligned(COMPLETE);

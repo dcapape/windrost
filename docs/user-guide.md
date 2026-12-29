@@ -194,7 +194,7 @@ From Windows, use `cargo xtask gestor <command>`.
   continue.
 
 It also installs newer versions of what mi-os already includes, such as `coreutils`, `notepad0`,
-`mesa`, `lavapipe` or `dxvk`. Your version takes priority, and removing it restores the original.
+`mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original.
 
 ### `winget`
 

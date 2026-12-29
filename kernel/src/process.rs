@@ -736,13 +736,14 @@ pub fn wait(process: &Process) -> Status {
 const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// The Windows one and `HOME`, which `ssh` and other programs born in Unix look for without
 /// checking `USERPROFILE`. Without `DXVK_LOG_LEVEL`, each program with Direct3D would leave a file
-/// with its messages in the current folder. With `GALLIVM_PERF=nopt`, lavapipe and llvmpipe compile
-/// the shaders in half the time, which is what takes longest when opening a program with a window,
-/// and in exchange they draw somewhat more slowly. Programs made with GPUI have to be told to put
-/// the image in the window directly, because there is no `dcomp.dll`. `PINGET_SOURCE_MODE` prevents
-/// Pinget, which here is `winget`, from asking the system's `winget` for its sources: it would call
-/// itself endlessly. The last two folders of the `PATH` hold the commands of what it and Rustyard
-/// install.
+/// with its messages in the current folder; without the two of `VKD3D`, those with Direct3D 12
+/// would write theirs in the console, and leave there a file with their shaders. With
+/// `GALLIVM_PERF=nopt`, lavapipe and llvmpipe compile the shaders in half the time, which is what
+/// takes longest when opening a program with a window, and in exchange they draw somewhat more
+/// slowly. Programs made with GPUI have to be told to put the image in the window directly, because
+/// there is no `dcomp.dll`. `PINGET_SOURCE_MODE` prevents Pinget, which here is `winget`, from
+/// asking the system's `winget` for its sources: it would call itself endlessly. The last two
+/// folders of the `PATH` hold the commands of what it and Rustyard install.
 pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=MI-OS\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
@@ -759,6 +760,7 @@ pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     PUBLIC=C:\\Users\\Public\0SystemDrive=C:\0\
     SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0\
     USERNAME=usuario\0USERPROFILE=C:\\Users\\usuario\0\
+    VKD3D_DEBUG=none\0VKD3D_SHADER_CACHE_PATH=0\0\
     windir=C:\\Windows\0\0";
 const TEB_OFFSET: u64 = 0x1000;
 const TEB_SIZE: u64 = 0x2000;

@@ -1,0 +1,14 @@
+[package]
+name = "sspi_rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+secrecy = { workspace = true }
+sspi = { workspace = true }
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false

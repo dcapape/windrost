@@ -38,6 +38,7 @@ members = [
     "usuario/rpcrt4",
     "usuario/scp",
     "usuario/secur32",
+    "usuario/sspi_rs",
     "usuario/shell32",
     "usuario/shutdown",
     "usuario/tzutil",
@@ -87,12 +88,15 @@ rustls = { version = "=0.23.49", default-features = false }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }
 schannel = { version = "=0.1.31" }
+secrecy = { version = "=0.10.3" }
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 tar-no-std = { version = "=0.6.0", default-features = false }
+# Without its `aws-lc-rs`, which is in C, nor what looks for servers through HTTP.
+sspi = { version = "=0.24.0", default-features = false }
 # La última que no necesita `dlltool` para enlazar.
 tiny-skia = { version = "=0.11.4", default-features = false }
-tokio = { version = "=1.47.1", default-features = false }
+tokio = { version = "=1.55.1", default-features = false }
 ttf-parser = { version = "=0.25.1", default-features = false }
 unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
 unicode-linebreak = { version = "=0.1.5" }
@@ -100,6 +104,18 @@ unicode-normalization = { version = "=0.1.26", default-features = false }
 unicode-script = { version = "=0.5.9", default-features = false }
 webpki-roots = { version = "=1.0.12" }
 weezl = { version = "=0.2.1", default-features = false, features = ["alloc"] }
+windows = { version = "=0.62.2", features = [
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Credentials",
+    "Win32_System_Rpc",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 zune-core = { version = "=0.5.6", default-features = false }
 zune-jpeg = { version = "=0.5.19", default-features = false }
 

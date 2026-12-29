@@ -37,8 +37,8 @@ is developed and tested on VirtualBox.
   dialogs, GDI, GDI+, Direct2D and DirectWrite, COM, sockets, TLS and certificates, among others.
 - **A crash-safe disk.** A standard FAT32 volume with a write-ahead journal that keeps the file
   system consistent if the power goes out.
-- **3D graphics without a GPU.** Direct3D 8 to 11, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
-  DXVK and Mesa.
+- **3D graphics without a GPU.** Direct3D 8 to 12, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
+  DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
   manager, text editor and registry editor.
 - **Four ways to install software.** The built-in package manager, `winget`, the Rustyard app store
@@ -144,7 +144,7 @@ See [Compatibility](docs/compatibility.md) for what each library supports and wh
 ┌──────────────────────────────────────────────────────────────────┐
 │  Windows programs       desktop, consoles, apps, command line    │
 ├──────────────────────────────────────────────────────────────────┤
-│  3D graphics            DXVK · lavapipe · llvmpipe               │
+│  3D graphics            DXVK · vkd3d-proton · Mesa               │
 ├──────────────────────────────────────────────────────────────────┤
 │  Win32 libraries        user32 · gdi32 · shell32 · comctl32      │
 │                         combase · ws2_32 · crypt32 · …           │
@@ -191,7 +191,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 
 - **Hardware:** tested only on VirtualBox. Sound can be played but not recorded, and
   there is no GPU acceleration.
-- **Programs:** only 64-bit ones. Direct3D 12 is missing.
+- **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the
   system, so do not use mi-os with sensitive data.
@@ -217,6 +217,8 @@ mi-os builds on the work of other open-source projects, including
 [RustShell](https://github.com/Alttrest/RustShell),
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa),
 [DXVK](https://github.com/doitsujin/dxvk),
+[vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton),
+[sspi-rs](https://github.com/Devolutions/sspi-rs),
 [uutils coreutils](https://github.com/uutils/coreutils),
 [Pinget](https://github.com/Devolutions/pinget),
 [Rustyard](https://github.com/rustyardorg/rustyard),

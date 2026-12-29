@@ -181,7 +181,8 @@ The languages of the formats, like the time zones and the countries, are not in 
 `xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).
 
 These other forks are unmodified copies, kept to take useful parts from. So far mi-os has wie's shader
-compiler, in `usuario/d3dcompiler`, and Redox's Intel HD Audio driver, in `kernel/src/sound`. When a part comes in, note its origin, commit and license in
+compiler, in `usuario/d3dcompiler`, Redox's Intel HD Audio driver, in `kernel/src/sound`, and sspi-rs, in
+`usuario/sspi_rs`. When a part comes in, note its origin, commit and license in
 `components.txt`.
 
 | Fork | Original and commit | License | What for |
@@ -195,6 +196,8 @@ compiler, in `usuario/d3dcompiler`, and Redox's Intel HD Audio driver, in `kerne
 - wie is LGPL, so what comes from it goes in a DLL of its own, as `usuario/d3dcompiler` does, with its
   `LICENSE` and its `NOTICE`. Leave out `d3dcompiler/native.rs`, which
   calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
+- sspi-rs is used as published on crates.io, not from the fork. Its `network_client` is off, because it
+  brings an HTTP client: `usuario/sspi_rs/src/network.rs` talks to the Kerberos server.
 - `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
   redox-drivers does not have, so take them from redox-base.
 - `kernel/src/sound/hda.rs` comes from `ihdad`, with its license in `LICENSE-redox`. `ac97d` is not in

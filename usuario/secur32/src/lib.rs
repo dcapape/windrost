@@ -1,6 +1,6 @@
 //! `secur32.dll` of mi-os: the security protocols of Windows. It has the TLS of `Schannel`, for
-//! programs that do not bring their own. Those of domains, such as `Kerberos` and `NTLM`, are not
-//! there: whoever asks for one receives the error that it is missing.
+//! programs that do not bring their own. `NTLM`, `Kerberos` and `Negotiate`, with which one signs in
+//! with a password, are in `sspi_rs.dll`.
 //!
 //! It also acts as `sspicli.dll`.
 
@@ -15,6 +15,7 @@ mod accounts;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 mod schannel;
+mod sign_in;
 mod tls;
 mod trust;
 
@@ -22,6 +23,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::slice;
 use schannel::{Buffers, Handle};
+use sign_in::Action;
 
 comun::runtime!();
 
@@ -98,34 +100,61 @@ fn allocate(data: &[u8]) -> *mut u8 {
 // --- Which protocols there are ---
 
 /// It is the same one with its two names.
-const PACKAGES: [&str; 2] = ["Microsoft Unified Security Protocol Provider", "Schannel"];
+const TLS_NAMES: [&str; 2] = ["Microsoft Unified Security Protocol Provider", "Schannel"];
 
-fn is_known(name: &str) -> bool {
+/// In the order of Windows.
+const PACKAGES: [&str; 5] = [
+    sign_in::NAMES[2],
+    sign_in::NAMES[1],
+    sign_in::NAMES[0],
+    TLS_NAMES[0],
+    TLS_NAMES[1],
+];
+
+/// Who takes care of each protocol.
+enum Package {
+    Tls,
+    SignIn(u32),
+}
+
+fn package(name: &str) -> Option<Package> {
     /// The one that chooses for the program. Without a domain, it can only be this one.
     const DEFAULT: &str = "Default TLS SSP";
-    PACKAGES.iter().any(|own| own.eq_ignore_ascii_case(name)) || name.eq_ignore_ascii_case(DEFAULT)
+    let mut names = TLS_NAMES.iter().chain([&DEFAULT]);
+    match names.any(|own| own.eq_ignore_ascii_case(name)) {
+        true => Some(Package::Tls),
+        false => sign_in::number(name).map(Package::SignIn),
+    }
+}
+
+/// What it can do, its number in remote calls, its largest message and its comment. Of what those
+/// of Windows can do, acting as the user who signs in is missing.
+fn details(name: &str) -> (u32, u32, u32, &'static str) {
+    match sign_in::number(name) {
+        Some(0) => (0x0A37, 10, 2888, "NTLM Security Package"),
+        // Only for who signs in.
+        Some(1) => (0x1_1A57, 16, 48_000, "Microsoft Kerberos V1.0"),
+        Some(_) => (0x1A33, 9, 48_256, "Microsoft Package Negotiator"),
+        // Connection-oriented, with a stream and with more than one step.
+        None => (0x1_07B3, 14, 0x6000, "Schannel Security Package"),
+    }
 }
 
 /// `SecPkgInfo`, one after another, and then their texts.
 fn package_info(names: &[&str], wide: bool) -> *mut u8 {
     const SIZE: usize = 32;
-    const COMMENT: &str = "Schannel Security Package";
-    /// Connection-oriented, with a stream and with more than one step.
-    const CAPABILITIES: u32 = 0x1_07B3;
     const VERSION: u32 = 1;
-    /// `UNISP_RPC_ID`.
-    const REMOTE_ID: u32 = 14;
-    const LARGEST_TOKEN: u32 = 0x6000;
     let start = names.len() * SIZE;
     let mut data = alloc::vec![0u8; start];
     let mut places = Vec::new();
     for (at, name) in names.iter().enumerate() {
-        let numbers = [CAPABILITIES, VERSION | REMOTE_ID << 16, LARGEST_TOKEN];
+        let (capabilities, remote, largest, comment) = details(name);
+        let numbers = [capabilities, VERSION | remote << 16, largest];
         for (field, number) in numbers.iter().enumerate() {
             let place = at * SIZE + field * 4;
             data[place..place + 4].copy_from_slice(&number.to_le_bytes());
         }
-        for (field, text) in [(16, *name), (24, COMMENT)] {
+        for (field, text) in [(16, *name), (24, comment)] {
             places.push((at * SIZE + field, data.len()));
             match wide {
                 true => data.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes)),
@@ -175,9 +204,12 @@ pub unsafe extern "system" fn EnumerateSecurityPackagesA(
 }
 
 unsafe fn describe(name: &str, target: *mut *mut u8, wide: bool) -> u32 {
-    if !is_known(name) {
+    if package(name).is_none() {
         return status::PACKAGE_NOT_FOUND;
     }
+    // As it is written, however it has been asked for.
+    let own = PACKAGES.iter().find(|own| own.eq_ignore_ascii_case(name));
+    let name = own.unwrap_or(&name);
     unsafe { *target = package_info(&[name], wide) };
     status::OK
 }
@@ -206,6 +238,22 @@ pub unsafe extern "system" fn FreeContextBuffer(block: *mut u8) -> u32 {
 
 // --- Credenciales ---
 
+unsafe fn acquire(
+    name: &str,
+    uses: u32,
+    data: *const u8,
+    target: *mut Handle,
+    expires: *mut u64,
+) -> u32 {
+    unsafe {
+        match package(name) {
+            Some(Package::Tls) => schannel::acquire(uses, data, target, expires),
+            Some(Package::SignIn(number)) => sign_in::acquire(number, uses, data, target, expires),
+            None => status::PACKAGE_NOT_FOUND,
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn AcquireCredentialsHandleW(
     _who: *const u16,
@@ -218,12 +266,7 @@ pub unsafe extern "system" fn AcquireCredentialsHandleW(
     target: *mut Handle,
     expires: *mut u64,
 ) -> u32 {
-    unsafe {
-        match is_known(&text(package)) {
-            true => schannel::acquire(uses, data, target, expires),
-            false => status::PACKAGE_NOT_FOUND,
-        }
-    }
+    unsafe { acquire(&text(package), uses, data, target, expires) }
 }
 
 #[unsafe(no_mangle)]
@@ -238,20 +281,30 @@ pub unsafe extern "system" fn AcquireCredentialsHandleA(
     target: *mut Handle,
     expires: *mut u64,
 ) -> u32 {
-    unsafe {
-        match is_known(&narrow(package)) {
-            true => schannel::acquire(uses, data, target, expires),
-            false => status::PACKAGE_NOT_FOUND,
-        }
-    }
+    unsafe { acquire(&narrow(package), uses, data, target, expires) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn FreeCredentialsHandle(handle: *mut Handle) -> u32 {
-    unsafe { schannel::free_credential(handle) }
+    unsafe {
+        match sign_in::credential(handle) {
+            Some(credential) => sign_in::free_credential(handle, credential),
+            None => schannel::free_credential(handle),
+        }
+    }
 }
 
 // --- The conversation ---
+
+/// Whether a step belongs to the protocols of `sspi_rs.dll`: the first time only the credential
+/// says it, and later some programs do not give it.
+unsafe fn is_sign_in(credential: *const Handle, old: *const Handle) -> bool {
+    unsafe {
+        sign_in::context(old)
+            .or(sign_in::credential(credential))
+            .is_some()
+    }
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InitializeSecurityContextW(
@@ -269,6 +322,21 @@ pub unsafe extern "system" fn InitializeSecurityContextW(
     expires: *mut u64,
 ) -> u32 {
     unsafe {
+        if is_sign_in(credential, old) {
+            let step = sign_in::Step {
+                credential,
+                old,
+                target: name,
+                is_server: false,
+                wanted,
+                input,
+                new,
+                output,
+                attributes,
+                expires,
+            };
+            return step.take();
+        }
         let name = schannel::server(&text(name));
         schannel::initialize(
             credential, old, &name, wanted, input, new, output, attributes, expires,
@@ -292,10 +360,59 @@ pub unsafe extern "system" fn InitializeSecurityContextA(
     expires: *mut u64,
 ) -> u32 {
     unsafe {
+        if is_sign_in(credential, old) {
+            let wide: Vec<u16> = narrow(name).encode_utf16().chain([0]).collect();
+            let step = sign_in::Step {
+                credential,
+                old,
+                target: wide.as_ptr(),
+                is_server: false,
+                wanted,
+                input,
+                new,
+                output,
+                attributes,
+                expires,
+            };
+            return step.take();
+        }
         let name = schannel::server(&narrow(name));
         schannel::initialize(
             credential, old, &name, wanted, input, new, output, attributes, expires,
         )
+    }
+}
+
+/// The side that lets in. That of TLS is missing.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AcceptSecurityContext(
+    credential: *const Handle,
+    old: *mut Handle,
+    input: *mut Buffers,
+    wanted: u32,
+    _representation: u32,
+    new: *mut Handle,
+    output: *mut Buffers,
+    attributes: *mut u32,
+    expires: *mut u64,
+) -> u32 {
+    unsafe {
+        if !is_sign_in(credential, old) {
+            return status::UNSUPPORTED;
+        }
+        let step = sign_in::Step {
+            credential,
+            old,
+            target: core::ptr::null(),
+            is_server: true,
+            wanted,
+            input,
+            new,
+            output,
+            attributes,
+            expires,
+        };
+        step.take()
     }
 }
 
@@ -306,10 +423,15 @@ pub unsafe extern "system" fn ApplyControlToken(handle: *const Handle, input: *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DeleteSecurityContext(handle: *mut Handle) -> u32 {
-    unsafe { schannel::free_context(handle) }
+    unsafe {
+        match sign_in::context(handle) {
+            Some(context) => sign_in::free_context(handle, context),
+            None => schannel::free_context(handle),
+        }
+    }
 }
 
-/// Nothing to finish: only other protocols ask for it.
+/// Nothing to finish: no step asks for it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CompleteAuthToken(_handle: *const Handle, _token: *mut Buffers) -> u32 {
     status::OK
@@ -318,11 +440,16 @@ pub extern "system" fn CompleteAuthToken(_handle: *const Handle, _token: *mut Bu
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EncryptMessage(
     handle: *const Handle,
-    _quality: u32,
+    quality: u32,
     message: *mut Buffers,
     _number: u32,
 ) -> u32 {
-    unsafe { schannel::encrypt(handle, message) }
+    unsafe {
+        match sign_in::context(handle) {
+            Some(context) => sign_in::message(context, Action::Seal, quality, message),
+            None => schannel::encrypt(handle, message),
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -330,9 +457,61 @@ pub unsafe extern "system" fn DecryptMessage(
     handle: *const Handle,
     message: *mut Buffers,
     _number: u32,
-    _quality: *mut u32,
+    quality: *mut u32,
 ) -> u32 {
-    unsafe { schannel::decrypt(handle, message) }
+    unsafe {
+        let Some(context) = sign_in::context(handle) else {
+            return schannel::decrypt(handle, message);
+        };
+        if !quality.is_null() {
+            *quality = 0;
+        }
+        sign_in::message(context, Action::Open, 0, message)
+    }
+}
+
+/// Each protocol keeps its own count of the messages: the number of the program is only for those
+/// that can arrive out of order.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MakeSignature(
+    handle: *const Handle,
+    quality: u32,
+    message: *mut Buffers,
+    _number: u32,
+) -> u32 {
+    unsafe {
+        match sign_in::context(handle) {
+            Some(context) => sign_in::message(context, Action::Sign, quality, message),
+            None => status::UNSUPPORTED,
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn VerifySignature(
+    handle: *const Handle,
+    message: *mut Buffers,
+    _number: u32,
+    quality: *mut u32,
+) -> u32 {
+    unsafe {
+        let Some(context) = sign_in::context(handle) else {
+            return status::UNSUPPORTED;
+        };
+        if !quality.is_null() {
+            *quality = 0;
+        }
+        sign_in::message(context, Action::Verify, 0, message)
+    }
+}
+
+unsafe fn query(handle: *const Handle, attribute: u32, target: *mut u8, wide: bool) -> u32 {
+    unsafe {
+        match sign_in::context(handle) {
+            Some(context) => sign_in::query(context, attribute, target, wide),
+            None => schannel::query(handle, attribute, target, wide),
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -341,7 +520,7 @@ pub unsafe extern "system" fn QueryContextAttributesW(
     attribute: u32,
     target: *mut u8,
 ) -> u32 {
-    unsafe { schannel::query(handle, attribute, target, true) }
+    unsafe { query(handle, attribute, target, true) }
 }
 
 #[unsafe(no_mangle)]
@@ -350,7 +529,7 @@ pub unsafe extern "system" fn QueryContextAttributesA(
     attribute: u32,
     target: *mut u8,
 ) -> u32 {
-    unsafe { schannel::query(handle, attribute, target, false) }
+    unsafe { query(handle, attribute, target, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -360,10 +539,10 @@ pub unsafe extern "system" fn QueryContextAttributesExW(
     target: *mut u8,
     _size: u32,
 ) -> u32 {
-    unsafe { schannel::query(handle, attribute, target, true) }
+    unsafe { query(handle, attribute, target, true) }
 }
 
-/// What only other protocols have, or the server side.
+/// What is missing.
 macro_rules! unsupported {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -381,12 +560,12 @@ unsupported! {
     SspiDecryptAuthIdentity SspiEncryptAuthIdentity SspiExcludePackage SspiGetTargetHostName
     SspiPrepareForCredRead SspiValidateAuthIdentity CredMarshalTargetInfo
     CredUnmarshalTargetInfo
-    AcceptSecurityContext AddCredentialsA AddCredentialsW ChangeAccountPasswordA
+    AddCredentialsA AddCredentialsW ChangeAccountPasswordA
     ChangeAccountPasswordW ExportSecurityContext ImpersonateSecurityContext
-    ImportSecurityContextA ImportSecurityContextW MakeSignature QueryCredentialsAttributesA
+    ImportSecurityContextA ImportSecurityContextW QueryCredentialsAttributesA
     QueryCredentialsAttributesExW QueryCredentialsAttributesW QuerySecurityContextToken
     RevertSecurityContext SetContextAttributesA SetContextAttributesW SetCredentialsAttributesA
-    SetCredentialsAttributesW VerifySignature
+    SetCredentialsAttributesW
 }
 
 // --- The table ---

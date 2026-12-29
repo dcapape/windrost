@@ -1,12 +1,14 @@
 //! `vulkan-1.dll` of mi-os. In Windows it finds the drivers of each graphics card and distributes
 //! the work; here there is only one, lavapipe, the part of Mesa that draws with the CPU, and almost
-//! everything goes directly to it. What changes is three things of its own that do not work well. The
+//! everything goes directly to it. What changes is four things of its own that do not work well. The
 //! first two are not offered to programs:
 //!
 //! - It shows windows of the formats that start with red with red and blue swapped. In Windows too.
 //! - `VK_EXT_graphics_pipeline_library`: with it DXVK waits forever when drawing with Direct3D 9.
 //! - It fails if a view reads as an input attachment an image that was not created for that. DXVK does
 //!   it when a window only shows what has changed, so here all those drawn on are created for that.
+//! - It never says that the window has another size, and vkd3d-proton waits for that to change that
+//!   of its images.
 
 #![no_std]
 #![allow(non_snake_case, non_upper_case_globals)]
@@ -21,6 +23,8 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{offset_of, transmute};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
+
+mod windows;
 
 comun::runtime!();
 
@@ -139,7 +143,7 @@ unsafe fn keep(place: &AtomicPtr<c_void>, instance: *mut c_void, name: &str) {
 }
 
 forwarded! {
-    vkAcquireNextImage2KHR vkAcquireNextImageKHR vkAllocateCommandBuffers
+    vkAllocateCommandBuffers
     vkAllocateDescriptorSets vkAllocateMemory vkBeginCommandBuffer vkBindBufferMemory
     vkBindBufferMemory2 vkBindImageMemory vkBindImageMemory2 vkCmdBeginQuery
     vkCmdBeginRenderPass vkCmdBeginRenderPass2 vkCmdBeginRendering vkCmdBindDescriptorSets
@@ -174,14 +178,14 @@ forwarded! {
     vkCreateImageView vkCreatePipelineCache vkCreatePipelineLayout vkCreatePrivateDataSlot
     vkCreateQueryPool vkCreateRenderPass vkCreateRenderPass2 vkCreateSampler
     vkCreateSamplerYcbcrConversion vkCreateSemaphore vkCreateShaderModule
-    vkCreateSharedSwapchainsKHR vkCreateSwapchainKHR vkCreateWin32SurfaceKHR vkDestroyBuffer
+    vkCreateSharedSwapchainsKHR vkDestroyBuffer
     vkDestroyBufferView vkDestroyCommandPool vkDestroyDescriptorPool
     vkDestroyDescriptorSetLayout vkDestroyDescriptorUpdateTemplate vkDestroyDevice
     vkDestroyEvent vkDestroyFence vkDestroyFramebuffer vkDestroyImage vkDestroyImageView
     vkDestroyInstance vkDestroyPipeline vkDestroyPipelineCache vkDestroyPipelineLayout
     vkDestroyPrivateDataSlot vkDestroyQueryPool vkDestroyRenderPass vkDestroySampler
     vkDestroySamplerYcbcrConversion vkDestroySemaphore vkDestroyShaderModule
-    vkDestroySurfaceKHR vkDestroySwapchainKHR vkDeviceWaitIdle vkEndCommandBuffer
+    vkDeviceWaitIdle vkEndCommandBuffer
     vkEnumerateDeviceLayerProperties vkEnumeratePhysicalDeviceGroups
     vkEnumeratePhysicalDevices vkFlushMappedMemoryRanges vkFreeCommandBuffers
     vkFreeDescriptorSets vkFreeMemory vkGetBufferDeviceAddress vkGetBufferMemoryRequirements
@@ -412,9 +416,13 @@ pub unsafe extern "system" fn vkGetDeviceProcAddr(
     unsafe {
         let ask = transmute::<Function, Find>(DEVICE_FUNCTIONS.load(Relaxed));
         let found = ask(device, name);
-        match !found.is_null() && CStr::from_ptr(name) == c"vkCreateImage" {
+        let corrected = match CStr::from_ptr(name) == c"vkCreateImage" {
             true => vkCreateImage as Function,
-            false => found,
+            false => windows::corrected(CStr::from_ptr(name)),
+        };
+        match found.is_null() || corrected.is_null() {
+            true => found,
+            false => corrected,
         }
     }
 }
@@ -443,7 +451,7 @@ pub unsafe extern "system" fn vkCreateInstance(
                 (&FORMATS, "vkGetPhysicalDeviceSurfaceFormatsKHR\0"),
                 (&FORMATS_2, "vkGetPhysicalDeviceSurfaceFormats2KHR\0"),
             ];
-            for (place, name) in corrected {
+            for (place, name) in corrected.into_iter().chain(windows::replaced()) {
                 keep(place, instance, name);
             }
         }
@@ -530,6 +538,10 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
         vkGetPhysicalDeviceSurfaceFormats2KHR
         vkGetPhysicalDeviceSurfaceFormatsKHR
     );
+    let corrected = match corrected.is_null() {
+        true => windows::corrected(name),
+        false => corrected,
+    };
     // If the instance does not have it, neither is the corrected one there.
     match found.is_null() || corrected.is_null() {
         true => found,
