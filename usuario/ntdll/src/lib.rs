@@ -30,6 +30,8 @@ mod unwind;
 use comun::nt::{Peb, Teb};
 use core::arch::asm;
 
+comun::crt!();
+
 // `alloc` comes compiled to be able to unwind the stack and mentions these symbols, although here a
 // panic terminates the process and they are never used. In assembly they do not appear among the
 // exported functions.

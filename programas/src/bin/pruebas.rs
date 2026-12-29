@@ -9,6 +9,8 @@ use core::arch::asm;
 use core::ptr;
 use programas::{Text, say, show, show_valid, w};
 
+programas::comun::crt!();
+
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const APPEND_DATA: u32 = 4;

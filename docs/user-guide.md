@@ -207,8 +207,8 @@ winget uninstall --id sharkdp.hexyl --exact
 
 - It installs programs distributed as a `.zip` or as a portable `.exe`. It cannot install `.msi` or
   `.msix` packages or 32-bit installers. No 64-bit `.exe` installers have been tested.
-- mi-os reports the Visual C++ package as installed, because it provides `VCRUNTIME140.dll`. Programs
-  that also need `MSVCP140.dll` do not work.
+- mi-os reports the Visual C++ package as installed, because it provides `VCRUNTIME140.dll`,
+  `MSVCP140.dll` and the libraries that go with them.
 
 ### Rustyard
 

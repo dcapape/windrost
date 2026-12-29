@@ -113,7 +113,7 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
 | `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
 | `cargo xtask gestor install ripgrep` | Starts mi-os and runs its package manager |
-| `cargo xtask test bios-disk windows` | Runs specific test scenarios |
+| `cargo xtask test bios-disk windows` | Runs specific test scenarios, with a quick build |
 | `cargo xtask apps ripgrep` | Installs an app in a temporary machine and tests it |
 | `cargo xtask try C:\path\folder program.exe [keys]` | Runs a program with its whole folder in a temporary machine |
 | `cargo xtask measure` | Measures disk, processor and program startup speed |
@@ -134,7 +134,7 @@ Of the 51 applications tested on December 29, 2026:
 | Do their job | 39 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, miniserve, nushell, ouch, pinget, procs, rage, resvg, ripgrep, sd, sed, skim, starship, trippy, turso, typst, viu, wasmi, xan, xh, zoxide |
 | Display their interface | 10 | arke, bottom, edit, helix, kibi, notepad0, Rustyard, SumatraPDF, taskman, yazi (without its icons) |
 | Tested in part | 1 | zellij: its commands work, but opening a session has not been tested again since it stopped responding |
-| Do not start | 1 | miro needs `MSVCP140.dll` |
+| Do not start | 1 | miro: its drawing library needs the AVX registers of the processor, which mi-os does not use yet |
 
 See [Compatibility](docs/compatibility.md) for what each library supports and what is missing.
 
@@ -190,7 +190,7 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 ## Current limitations
 
 - **Hardware:** tested only on VirtualBox. There is no sound and no GPU acceleration.
-- **Programs:** only 64-bit ones. `MSVCP140.dll` and Direct3D 12 are missing.
+- **Programs:** only 64-bit ones. Direct3D 12 is missing.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the
   system, so do not use mi-os with sensitive data.

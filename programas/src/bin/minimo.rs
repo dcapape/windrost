@@ -9,6 +9,8 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 use programas as _;
 
+programas::comun::crt!();
+
 /// First output handle that mi-os gives.
 const STANDARD_OUTPUT: u64 = 8;
 

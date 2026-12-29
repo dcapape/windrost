@@ -9,6 +9,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use programas::{GetLastError, SetLastError, Text, say, show, w};
 
+programas::comun::crt!();
+
 /// Address of a piece of data, for the functions that accept anything.
 type Address = u64;
 

@@ -10,6 +10,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use programas as _;
 
+programas::comun::crt!();
+
 type File = *mut u64;
 type Text = *const i8;
 

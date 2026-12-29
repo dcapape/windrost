@@ -13,7 +13,8 @@ use comun::user::Lock;
 use core::ptr;
 
 /// `FILE` of `msvcrt`. Programs compiled with its macros look at `flags` and, on seeing `count` at
-/// zero, call `_filbuf` or `_flsbuf`.
+/// zero, call `_filbuf` or `_flsbuf`. It is only something else in the streams of the C++ library,
+/// which reads by itself what is between `base` and `next` plus `count`: see [`share`].
 #[repr(C)]
 pub struct File {
     next: u64,
@@ -21,7 +22,7 @@ pub struct File {
     stream: *mut Stream,
     flags: i32,
     file: i32,
-    rest: [i32; 2],
+    base: u64,
     name: u64,
 }
 
@@ -32,6 +33,8 @@ const WRITE: i32 = 2;
 const END: i32 = 0x10;
 const ERROR: i32 = 0x20;
 const BOTH: i32 = 0x80;
+/// The C++ library has asked where the buffer is.
+const SHARED: i32 = 0x100_0000;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Buffering {
@@ -47,6 +50,8 @@ struct Stream {
     /// Bytes of the file: to be read from `at`, or to be written.
     buffer: Vec<u8>,
     at: usize,
+    /// Positions of the line feeds whose carriage return has already been removed from `buffer`.
+    lines: Vec<usize>,
     writing: bool,
     /// What was returned with `ungetc`.
     returned: Vec<u16>,
@@ -54,6 +59,8 @@ struct Stream {
     half: Option<u16>,
     /// Process of `_popen`.
     process: u64,
+    /// How many times the thread that has it has locked it.
+    uses: u32,
 }
 
 const CAPACITY: usize = 4096;
@@ -74,7 +81,7 @@ impl File {
         stream: ptr::null_mut(),
         flags: 0,
         file: -1,
-        rest: [0; 2],
+        base: 0,
         name: 0,
     };
 }
@@ -86,10 +93,12 @@ fn attach(file: *mut File, number: i32, flags: i32, buffering: Buffering) {
         capacity: CAPACITY,
         buffer: Vec::new(),
         at: 0,
+        lines: Vec::new(),
         writing: false,
         returned: Vec::new(),
         half: None,
         process: 0,
+        uses: 0,
     });
     // SAFETY: `file` is an own block not used yet.
     unsafe {
@@ -151,14 +160,99 @@ pub struct Locked(*mut File);
 
 /// Locks the stream until the result is released.
 pub unsafe fn lock(file: *mut File) -> Locked {
-    unsafe { _lock_file(file) };
+    unsafe {
+        _lock_file(file);
+        if let Some(stream) = (*file).stream.as_mut() {
+            stream.uses += 1;
+            if stream.uses == 1 {
+                take_back(&mut *file, stream);
+            }
+        }
+    }
     Locked(file)
+}
+
+/// Notes what the C++ library has read by itself since the last time.
+fn take_back(file: &mut File, stream: &mut Stream) {
+    if file.base != 0 {
+        stream.at = (file.next - stream.buffer.as_ptr() as u64) as usize;
+        (file.base, file.next, file.count) = (0, 0, 0);
+    }
+}
+
+/// Lets the C++ library read by itself, and go back over what has been read. It only sees up to the
+/// next byte that text mode would change: for that one it has to call.
+fn share(file: &mut File, stream: &Stream) {
+    if file.flags & SHARED == 0 || stream.writing || !stream.returned.is_empty() {
+        return;
+    }
+    if let Some((start, end)) = stream.plain(file.file) {
+        let base = stream.buffer.as_ptr() as u64;
+        file.base = base + start as u64;
+        file.next = base + stream.at as u64;
+        file.count = (end - stream.at) as i32;
+    }
+}
+
+impl Stream {
+    /// Bytes of the file that have been read ahead.
+    fn unread(&self) -> usize {
+        let removed = self.lines.iter().filter(|&&line| line >= self.at).count();
+        self.buffer.len() - self.at + removed
+    }
+
+    fn forget(&mut self) {
+        self.buffer.clear();
+        self.lines.clear();
+        self.at = 0;
+    }
+
+    /// Removes the carriage returns of the line endings starting from `start`.
+    fn join_lines(&mut self, start: usize) {
+        let mut to = start;
+        for from in start..self.buffer.len() {
+            let byte = self.buffer[from];
+            if byte == b'\r' && self.buffer.get(from + 1) == Some(&b'\n') {
+                self.lines.push(to);
+                continue;
+            }
+            self.buffer[to] = byte;
+            to += 1;
+        }
+        self.buffer.truncate(to);
+    }
+
+    /// The bytes around the current one that are read as they are; `None` if there are none.
+    fn plain(&self, number: i32) -> Option<(usize, usize)> {
+        let entry = files::entry(number)?;
+        if self.buffer.is_empty() || entry.encoding != Encoding::Local {
+            return None;
+        }
+        if !entry.text {
+            return Some((0, self.buffer.len()));
+        }
+        // Those already have the line endings of `join_lines`, except one that is cut in half.
+        let changes = |at: usize| match self.buffer[at] {
+            b'\r' => at + 1 == self.buffer.len(),
+            byte => byte == 0x1A,
+        };
+        let end = (self.at..self.buffer.len()).find(|&at| changes(at));
+        Some((0, end.unwrap_or(self.buffer.len())))
+    }
 }
 
 impl Drop for Locked {
     fn drop(&mut self) {
         // SAFETY: this thread locked it.
-        unsafe { _unlock_file(self.0) };
+        unsafe {
+            if let Some(stream) = (*self.0).stream.as_mut() {
+                stream.uses -= 1;
+                if stream.uses == 0 {
+                    share(&mut *self.0, stream);
+                }
+            }
+            _unlock_file(self.0);
+        }
     }
 }
 
@@ -229,12 +323,11 @@ impl Locked {
             return false;
         }
         if !stream.writing {
-            let unread = stream.buffer.len() - stream.at;
+            let unread = stream.unread();
             if unread > 0 {
                 files::seek(entry, -(unread as i64), 1);
             }
-            stream.buffer.clear();
-            stream.at = 0;
+            stream.forget();
             stream.returned.clear();
             stream.writing = true;
         }
@@ -278,12 +371,21 @@ impl Locked {
             // SAFETY: `stdout` existe siempre.
             unsafe { fflush(output()) };
         }
-        stream.buffer.drain(..stream.at);
+        let read = stream.at;
+        stream.buffer.drain(..read);
+        stream.lines.retain_mut(|line| {
+            let is_unread = *line >= read;
+            *line = line.wrapping_sub(read);
+            is_unread
+        });
         stream.at = 0;
         let start = stream.buffer.len();
         stream.buffer.resize(start + stream.capacity.max(16), 0);
         let count = files::read_raw(entry, &mut stream.buffer[start..]);
         stream.buffer.truncate(start + count.unwrap_or(0));
+        if file.flags & SHARED != 0 && entry.text && entry.encoding == Encoding::Local {
+            stream.join_lines(start.saturating_sub(1));
+        }
         match count {
             None => file.flags |= ERROR,
             Some(0) if ahead == 0 => file.flags |= END,
@@ -315,8 +417,15 @@ impl Locked {
         }
         if byte == b'\r' && self.fill(1) {
             let (_, stream, _) = self.parts()?;
+            // Both may already have been joined into one.
+            let is_joined = stream.buffer[stream.at] == b'\n';
             stream.at += 1;
-            if stream.buffer[stream.at] == b'\n' {
+            if is_joined {
+                return Some(b'\n');
+            }
+            // The return of a joined line feed has already been removed: this one is another.
+            let is_whole = stream.lines.contains(&stream.at);
+            if stream.buffer[stream.at] == b'\n' && !is_whole {
                 stream.at += 1;
                 return Some(b'\n');
             }
@@ -436,7 +545,7 @@ impl Locked {
         if stream.writing {
             return position + stream.buffer.len() as i64;
         }
-        let unread = stream.buffer.len() - stream.at + stream.returned.len();
+        let unread = stream.unread() + stream.returned.len();
         position - unread as i64
     }
 
@@ -452,8 +561,7 @@ impl Locked {
         let Some((file, stream, entry)) = self.parts() else {
             return false;
         };
-        stream.buffer.clear();
-        stream.at = 0;
+        stream.forget();
         stream.writing = false;
         stream.returned.clear();
         stream.half = None;
@@ -627,6 +735,7 @@ unsafe fn reopen(path: &[u16], mode: &[u16], file: *mut File) -> *mut File {
     };
     unsafe {
         let old = (*file).file;
+        let shared = (*file).flags & SHARED;
         close(file);
         let mut number = files::open(path, flags, 0x40, 0x180);
         if number < 0 {
@@ -647,7 +756,7 @@ unsafe fn reopen(path: &[u16], mode: &[u16], file: *mut File) -> *mut File {
         } else {
             Buffering::Full
         };
-        attach(file, number, flags, buffering);
+        attach(file, number, flags | shared, buffering);
     }
     file
 }
@@ -886,8 +995,18 @@ pub unsafe extern "C" fn ungetc(c: i32, file: *mut File) -> i32 {
     let Some((file, stream, _)) = file.parts() else {
         return -1;
     };
-    stream.returned.push(c as u8 as u16);
     file.flags &= !END;
+    // As in Windows, it takes the place of what was read, so it can still go back further.
+    if file.flags & SHARED != 0
+        && stream.returned.is_empty()
+        && let Some((start, _)) = stream.plain(file.file)
+        && start < stream.at
+    {
+        stream.at -= 1;
+        stream.buffer[stream.at] = c as u8;
+    } else {
+        stream.returned.push(c as u8 as u16);
+    }
     c & 0xFF
 }
 
@@ -902,11 +1021,18 @@ pub unsafe extern "C" fn ungetwc(c: u16, file: *mut File) -> u16 {
         return c;
     }
     let mut file = unsafe { lock(file) };
-    let Some((file, stream, _)) = file.parts() else {
+    let Some((file, stream, entry)) = file.parts() else {
         return u16::MAX;
     };
-    stream.returned.push(c);
     file.flags &= !END;
+    let takes_two = entry.encoding == Encoding::Utf16 || !entry.text;
+    if takes_two && !stream.writing && stream.returned.is_empty() && stream.at >= 2 {
+        // In its place, so that the position of the file is right.
+        stream.at -= 2;
+        stream.buffer[stream.at..][..2].copy_from_slice(&c.to_le_bytes());
+    } else {
+        stream.returned.push(c);
+    }
     c
 }
 
@@ -1213,26 +1339,41 @@ pub extern "C" fn _set_output_format(_format: u32) -> u32 {
     0
 }
 
-/// Where a stream stores what it has read, so that the C++ library can read it without calling.
-/// Here it always looks empty, and then it asks for them one at a time.
+/// Where a stream says what it has read ahead, so that the C++ library reads it without calling.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _get_stream_buffer_pointers(
-    _file: *mut File,
+    file: *mut File,
     base: *mut *mut u64,
     next: *mut *mut u64,
     count: *mut *mut i32,
 ) -> i32 {
-    static EMPTY: Global<(u64, u64, i32)> = Global::new((0, 0, 0));
-    let empty = EMPTY.get();
+    if file.is_null() {
+        errno::set(EINVAL);
+        return EINVAL;
+    }
     unsafe {
+        let mut locked = lock(file);
+        if locked.file().flags & SHARED == 0 {
+            locked.file().flags |= SHARED;
+            if let Some((_, stream, entry)) = locked.parts()
+                && !stream.writing
+                && entry.text
+                && entry.encoding == Encoding::Local
+            {
+                stream.buffer.drain(..stream.at);
+                stream.at = 0;
+                stream.join_lines(0);
+            }
+        }
+        drop(locked);
         if !base.is_null() {
-            *base = &raw mut (*empty).0;
+            *base = &raw mut (*file).base;
         }
         if !next.is_null() {
-            *next = &raw mut (*empty).1;
+            *next = &raw mut (*file).next;
         }
         if !count.is_null() {
-            *count = &raw mut (*empty).2;
+            *count = &raw mut (*file).count;
         }
     }
     0

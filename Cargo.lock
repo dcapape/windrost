@@ -1012,10 +1012,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "msvcp140"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "libm",
+]
+
+[[package]]
 name = "msvcrt"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "libm",
 ]
 
 [[package]]

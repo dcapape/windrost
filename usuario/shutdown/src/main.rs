@@ -8,6 +8,8 @@ use comun::nt::{Status, power};
 use core::fmt::Write;
 use programas::{Text, say};
 
+programas::comun::crt!();
+
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtShutdownSystem(action: u32) -> Status;

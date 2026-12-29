@@ -69,6 +69,13 @@ pub fn dispatch(frame: &mut TrapFrame) {
                 code: Status::ACCESS_VIOLATION.0,
                 ..ExceptionRecord::default()
             });
+            // A call to nowhere does not say who made it: that is still on the stack.
+            if record.address == 0
+                && let Ok(context) = call.read::<Context>(call.frame.rdx)
+                && let Ok(caller) = call.read::<u64>(context.registers[Context::RSP])
+            {
+                crate::println!("  llamado desde {caller:#x}");
+            }
             drop(thread);
             exception::crash(&record);
         } else {

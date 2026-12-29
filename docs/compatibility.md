@@ -16,7 +16,7 @@ that feature would return, so that programs can continue without it.
 | Area | Libraries |
 |---|---|
 | System | `ntdll`, `kernel32`, `advapi32`, `rpcrt4`, `version`, `dbghelp`, `imagehlp`, `normaliz`, `authz`, `avrt`, `hid`, `winusb` |
-| C runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140` |
+| C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
 | Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
@@ -83,6 +83,14 @@ behind them, and say so with the error that Windows gives in that case:
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
   (`RpcStringBindingCompose`).
 - There are no calls between programs or computers: they raise "the server is unavailable".
+
+### C and C++ runtime
+
+- `MSVCP140.dll` has the 1515 functions and objects of the one for Visual Studio 2015 to 2026: streams,
+  locales, threads, clocks, files and exceptions. It is compared with the Windows one.
+- The only locale is "C", with its texts in UTF-8 if the program asks for `.utf8`. `std::locale("es-ES")`
+  throws an exception, as with a locale that Windows does not have.
+- `<chrono>` has no time zones, because there is no `icu.dll`. The functions return an error.
 
 ### Windows and drawing
 
@@ -308,6 +316,8 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 
 The [README](../README.md#application-compatibility) has the summary of results.
 
+- **miro:** starts, but closes when it prepares its drawing. `wgpu` needs the F16C instructions to draw with
+  lavapipe, and those need the AVX registers, which the kernel neither turns on nor saves.
 - **arke:** creates, copies, renames, deletes and opens files, and lets you choose the program to open
   them with. It uses about 110 MB of memory.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. Printing from it is untested. Other

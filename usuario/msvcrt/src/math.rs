@@ -995,6 +995,7 @@ single! {
     floorf = floor(x); ceilf = ceil(x); truncf = trunc(x); roundf = round(x); rintf = rint(x);
     nearbyintf = rint(x); fmodf = fmod(x, y); remainderf = remainder(x, y);
     erff = erf(x); erfcf = erfc(x);
+    tgammaf = tgamma(x); lgammaf = lgamma(x);
     fmaxf = fmax(x, y); fminf = fmin(x, y); fdimf = fdim(x, y);
     copysignf = copysign(x, y); _copysignf = copysign(x, y); fabsf = fabs(x);
 }
@@ -1341,4 +1342,26 @@ pub extern "C" fn _dpcomp(x: f64, y: f64) -> i32 {
         Some(core::cmp::Ordering::Greater) => 4,
         None => 0,
     }
+}
+
+/// `Γ(x)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn tgamma(x: f64) -> f64 {
+    let value = libm::tgamma(x);
+    if value.is_nan() && !x.is_nan() {
+        errno::set(EDOM);
+    } else if value.is_infinite() && x.is_finite() {
+        errno::set(ERANGE);
+    }
+    value
+}
+
+/// `ln |Γ(x)|`.
+#[unsafe(no_mangle)]
+pub extern "C" fn lgamma(x: f64) -> f64 {
+    let value = libm::lgamma(x);
+    if value.is_infinite() && x.is_finite() {
+        errno::set(ERANGE);
+    }
+    value
 }

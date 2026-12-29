@@ -366,8 +366,8 @@ fn iso_week(date: &Date) -> (i32, i32) {
     (year, thursday / 7 + 1)
 }
 
-/// `None` if the format is not valid.
-fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<()> {
+/// `None` if the format is not valid. With `names` it is `_Strftime`, that takes the names apart.
+fn describe<T: Unit>(pattern: &[T], date: &Date, names: bool, output: &mut String) -> Option<()> {
     let name = |list: &'static [&'static str], index: i32| {
         usize::try_from(index)
             .ok()
@@ -395,7 +395,7 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
             write!(output, "{value:0width$}").ok()
         };
         let nested =
-            |output: &mut String, pattern: &str| describe(pattern.as_bytes(), date, output);
+            |output: &mut String, pattern: &str| describe(pattern.as_bytes(), date, names, output);
         match letter {
             'd' => number(output, date.day, 2)?,
             'H' => number(output, date.hour, 2)?,
@@ -414,6 +414,7 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
             'g' => number(output, iso_week(date).0 % 100, 2)?,
             'G' => number(output, iso_week(date).0, 4)?,
             'Y' => number(output, year as i32, 4)?,
+            'e' if short => number(output, date.day, 0)?,
             'e' => write!(output, "{:2}", date.day).ok()?,
             'a' => output.push_str(&name(&DAYS, date.week_day)?[..3]),
             'A' => output.push_str(name(&DAYS, date.week_day)?),
@@ -422,8 +423,17 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
             'p' => output.push_str(if date.hour < 12 { "AM" } else { "PM" }),
             'c' if short => nested(output, "%A, %B %d, %Y %H:%M:%S")?,
             'x' if short => nested(output, "%A, %B %d, %Y")?,
-            'c' if crate::convert::modern() => nested(output, "%a %b %e %H:%M:%S %Y")?,
+            'c' if crate::convert::modern() && !names => nested(output, "%a %b %e %H:%M:%S %Y")?,
             'c' => nested(output, "%m/%d/%y %H:%M:%S")?,
+            // In these the "#" passes to each number.
+            'D' if short => nested(output, "%#m/%#d/%#y")?,
+            'F' if short => nested(output, "%Y-%#m-%#d")?,
+            'R' if short => nested(output, "%#H:%#M")?,
+            'T' if short => nested(output, "%#H:%#M:%#S")?,
+            // As in Windows: with the names apart it is no longer the "C" locale. In the others the
+            // hour goes up to 23, and "%c" is the short date.
+            'r' if names => nested(output, "%H:%M:%S")?,
+            'r' if short => nested(output, "%#I:%#M:%#S %p")?,
             'x' | 'D' => nested(output, "%m/%d/%y")?,
             'X' | 'T' => nested(output, "%H:%M:%S")?,
             'F' => nested(output, "%Y-%m-%d")?,
@@ -455,11 +465,12 @@ fn describe<T: Unit>(pattern: &[T], date: &Date, output: &mut String) -> Option<
     Some(())
 }
 
-unsafe fn format<T: Unit>(
+pub unsafe fn format<T: Unit>(
     target: *mut T,
     size: usize,
     pattern: *const T,
     date: *const Date,
+    names: bool,
 ) -> usize {
     if target.is_null() || size == 0 || pattern.is_null() {
         errno::set(EINVAL);
@@ -468,7 +479,7 @@ unsafe fn format<T: Unit>(
     unsafe {
         *target = T::default();
         let mut output = String::new();
-        if describe(slice(pattern), &*date, &mut output).is_none() {
+        if describe(slice(pattern), &*date, names, &mut output).is_none() {
             errno::set(EINVAL);
             return 0;
         }
@@ -497,7 +508,7 @@ pub unsafe extern "C" fn strftime(
     pattern: *const u8,
     date: *const Date,
 ) -> usize {
-    unsafe { format(target, size, pattern, date) }
+    unsafe { format(target, size, pattern, date, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -508,7 +519,7 @@ pub unsafe extern "C" fn _strftime_l(
     date: *const Date,
     _locale: u64,
 ) -> usize {
-    unsafe { format(target, size, pattern, date) }
+    unsafe { format(target, size, pattern, date, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -518,20 +529,20 @@ pub unsafe extern "C" fn wcsftime(
     pattern: *const u16,
     date: *const Date,
 ) -> usize {
-    unsafe { format(target, size, pattern, date) }
+    unsafe { format(target, size, pattern, date, false) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _strdate(target: *mut u8) -> *mut u8 {
     let date = local(from_windows(now())).unwrap_or_default();
-    unsafe { format(target, 9, c"%m/%d/%y".as_ptr().cast(), &date) };
+    unsafe { format(target, 9, c"%m/%d/%y".as_ptr().cast(), &date, false) };
     target
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn _strtime(target: *mut u8) -> *mut u8 {
     let date = local(from_windows(now())).unwrap_or_default();
-    unsafe { format(target, 9, c"%H:%M:%S".as_ptr().cast(), &date) };
+    unsafe { format(target, 9, c"%H:%M:%S".as_ptr().cast(), &date, false) };
     target
 }
 

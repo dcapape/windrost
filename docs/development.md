@@ -16,7 +16,8 @@ your computer, see [Getting started](../README.md#getting-started).
   host Windows, not even temporary ones. [CLAUDE.md](../CLAUDE.md) has the full rule.
 - **Do not pretend.** When something is not supported, a function returns an appropriate error instead
   of claiming success.
-- Identifiers are in English. Comments, messages and commits are in Spanish.
+- Identifiers are in English. Comments, messages and commits are in Spanish, except the comments of
+  `usuario/msvcp140`, which are in English.
 
 ## Source code
 
@@ -76,10 +77,15 @@ Other folders:
 ```powershell
 cargo xtask test bios-disk windows        # specific scenarios
 cargo xtask test --cpu 2 bios-stress      # with a given number of processors
+cargo xtask test --final bios-disk        # with the same build as the ISO
 ```
 
 Scenarios run in temporary virtual machines that are deleted afterwards. Logs and screenshots are kept
 in `target/test-vm`. The scenarios are defined in `xtask/src/main.rs`, and several run at once.
+
+With names, the tests use the `quick` build: a change in a DLL is compiled in seconds instead of half a
+minute. `--final` uses the optimised one of the ISO, which is worth running before publishing. Without
+names it is always the optimised one.
 
 UEFI machines use a single processor and BIOS ones up to four, so that both cases are always tested.
 
@@ -94,6 +100,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |
+| `cpp-library` | The C++ library, `MSVCP140.dll`, and its exceptions |
 | `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
@@ -114,8 +121,8 @@ on Windows.
 > [!WARNING]
 > `cargo xtask test` with no names includes `compare`. Programs that use the registry must never be
 > added to the `COMPARED` list. The `registry` scenario compares with the answers saved in
-> `xtask/src/registro.txt` instead. `types`, `model`, `jobs`, `directwrite`, `typography` and
-> `direct2d` also compare with saved answers from Windows.
+> `xtask/src/registro.txt` instead. `types`, `model`, `jobs`, `directwrite`, `typography`,
+> `direct2d` and `cpp-library` also compare with saved answers from Windows.
 
 ### Trying a program
 

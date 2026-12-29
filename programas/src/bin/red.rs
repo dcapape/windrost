@@ -6,6 +6,8 @@
 use core::ptr;
 use programas::say;
 
+programas::comun::crt!();
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn ExitProcess(code: u32) -> !;

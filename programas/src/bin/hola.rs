@@ -6,6 +6,8 @@
 use core::ptr;
 use programas as _;
 
+programas::comun::crt!();
+
 const STD_OUTPUT_HANDLE: u32 = -11_i32 as u32;
 
 #[link(name = "kernel32")]

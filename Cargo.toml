@@ -25,6 +25,7 @@ members = [
     "usuario/msftedit",
     "usuario/msiexec",
     "usuario/msimg32",
+    "usuario/msvcp140",
     "usuario/msvcrt",
     "usuario/ntdll",
     "usuario/oleacc",
@@ -58,7 +59,7 @@ edition = "2024"
 # Con el permiso adicional de EXCEPTION.md.
 license = "GPL-3.0-or-later"
 
-# Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `puressh` trae `scp.exe`, `ash` es de
+# Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `msvcrt.dll` y `msvcp140.dll`, `puressh` trae `scp.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
 # `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`; la primera, también de `gdi32.dll`, para los PDF), `tiny-skia`, de `d2d1.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll` (`unicode-bidi`, también de `usp10.dll`), y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
@@ -114,3 +115,13 @@ panic = "abort"
 # Quita también las referencias de `core` al desenrollado de la pila.
 lto = true
 codegen-units = 1
+
+# The same for the tests of each day: a DLL takes seconds instead of half a minute.
+[profile.quick]
+inherits = "usuario"
+opt-level = "s"
+lto = "off"
+codegen-units = 16
+incremental = true
+# All of it goes to the memory of the machine, and without `lto` it is already larger.
+strip = true

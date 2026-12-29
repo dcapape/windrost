@@ -8,6 +8,8 @@ use comun::nt::{IoStatus, Peb, Status};
 use core::ptr;
 use programas as _;
 
+programas::comun::crt!();
+
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtWriteFile(
