@@ -13,6 +13,8 @@ pub mod theme {
     pub const TEXT_FAINT: u32 = 0xA0_A0A0;
     /// Selected without the keyboard, and under the mouse.
     pub const SELECTED_AWAY: u32 = 0xD9_D9D9;
+    /// The whole row of a tree, with its icon and its button, which stay as they are.
+    pub const SELECTED_ROW: u32 = 0xFF_E8CC;
     pub const HOT: u32 = 0xFB_F1E5;
     pub const HOT_BORDER: u32 = 0xF0_B400;
     pub const PRESSED: u32 = 0xF7_E4CC;

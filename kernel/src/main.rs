@@ -126,11 +126,17 @@ extern "C" fn kmain() -> ! {
     } else {
         let programs = command.strip_prefix("run=");
         if programs.is_none() {
-            // It waits for the network, and here nobody waits for it. Without memory for it, the
-            // time stays as it is.
-            _ = scheduler::spawn("hora", scheduler::NORMAL, || {
+            // What has been chosen for the card is in the registry, and the clock waits for the
+            // network: here nobody waits for either. Without memory for it, the time stays as it is.
+            net::hold();
+            let start = scheduler::spawn("hora", scheduler::NORMAL, || {
+                _ = process::run(NETWORK, "arranque", false);
+                net::go_on();
                 _ = process::run(CLOCK, "/arranque", false);
             });
+            if start.is_err() {
+                net::go_on();
+            }
             if is_installed(DESKTOP) {
                 keep_desktop();
             }
@@ -165,6 +171,9 @@ const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
 /// And before it, the desktop, which comes with mi-os.
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
+
+/// It uses the address that has been chosen for the card, if there is one.
+const NETWORK: &str = r"C:\Windows\System32\netsh.exe";
 
 /// It sets the time over the network, if the user has asked for it.
 const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";

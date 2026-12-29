@@ -9,8 +9,8 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Endpoint, Status, Traffic, network};
-use core::net::{IpAddr, Ipv6Addr, SocketAddr};
+use comun::nt::{Endpoint, NetworkSettings, Status, Traffic, network};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// The frames that a card has sent and those that have reached it.
 #[derive(Default)]
@@ -311,6 +311,129 @@ pub fn long_addresses() {
     }
     carry(&mut [&mut a, &mut b]);
     assert_eq!(a.stack.link.reaches(FAR.into()), none);
+}
+
+/// Two machines whose addresses someone has chosen, and a DHCP server.
+pub fn chosen() {
+    const LONG: Ipv6Addr = Ipv6Addr::new(0x2001, 0xDB8, 5, 0, 0, 0, 0, 0);
+    let settings = |last: u8| NetworkSettings {
+        address: [10, 1, 0, last],
+        mask: [255, 255, 255, 0],
+        dns: [[1, 1, 1, 1], [8, 8, 8, 8]],
+        long_address: (LONG | Ipv6Addr::from_bits(last as u128)).octets(),
+        long_length: 64,
+        long_dns: [NAMES.octets(), [0; 16]],
+        ..NetworkSettings::NONE
+    };
+    let (mut a, mut b) = (Computer::new(7), Computer::new(8));
+    a.stack.choose(settings(1));
+    b.stack.choose(settings(2));
+    let short = |last| IpAddr::from([10, 1, 0, last]);
+    let long = |last: u128| IpAddr::from(LONG | Ipv6Addr::from_bits(last));
+    let seen = run(&mut [&mut a, &mut b], |all| {
+        all[0].stack.link.is_here(long(1)) && all[1].stack.link.is_here(long(2))
+    });
+    // Nobody asks for an address any more.
+    let asks = |frame: &Vec<u8>| {
+        let packet = Packet::parse(&frame[14..]).filter(|packet| packet.protocol == UDP);
+        packet.is_some_and(|packet| packet::u16_at(packet.data, 2) == 67)
+    };
+    assert!(!seen.iter().any(asks));
+    let found = a.stack.link.discovery.information();
+    assert_eq!(Ipv6Addr::from(found.dns), NAMES);
+
+    assert_eq!(a.stack.link.reaches(FAR.into()), Ok(false));
+
+    // They talk with both versions, and the connection ends when the address goes away.
+    let mut open = Vec::new();
+    for (family, to) in [(Family::Short, short(2)), (Family::Long, long(2))] {
+        let listener = b.stack.add(Kind::Listening(4), family, 1);
+        b.stack.entry(listener).0.port = 80;
+        let id = a.stack.add(Kind::Idle, family, 1);
+        a.stack.entry(id).0.port = 5003;
+        let to = SocketAddr::new(to, 80);
+        run(&mut [&mut a, &mut b], |all| {
+            all[0].stack.connect(id, to) == Ok(Some(()))
+        });
+        open.push(id);
+    }
+    a.stack.choose(settings(3));
+    for id in open {
+        let tcp = a.stack.entry(id).0.tcp().unwrap();
+        assert_eq!(tcp.is_open(), Err(Status::CONNECTION_ABORTED));
+    }
+    run(&mut [&mut a, &mut b], |all| {
+        all[0].stack.link.is_here(long(3))
+    });
+    assert!(!a.stack.link.is_here(long(1)) && !a.stack.link.is_here(short(1)));
+
+    // Switched off, it neither sends nor receives.
+    let off = NetworkSettings {
+        is_off: 1,
+        ..NetworkSettings::NONE
+    };
+    a.stack.choose(off);
+    a.wire.lock().sent.clear();
+    let end = ticks() + TICKS_PER_SECOND;
+    let seen = run(&mut [&mut a], |_| ticks() >= end);
+    assert!(seen.is_empty());
+    let none = Err(Status::NETWORK_UNREACHABLE);
+    assert_eq!(a.stack.link.reaches(short(2)), none);
+
+    // On again, it asks for everything, except whom to ask for names.
+    a.stack.choose(NetworkSettings {
+        dns: [[9, 9, 9, 9], [0; 4]],
+        ..NetworkSettings::NONE
+    });
+    let server = b.stack.add(datagrams(false), Family::Short, 1);
+    b.stack.entry(server).0.port = 67;
+    let mut asked = Vec::new();
+    let mut answer = |all: &mut [&mut Computer], given: [u8; 4]| {
+        let Some((message, _)) = all[1].read(server, 1000) else {
+            return;
+        };
+        let kind = message[242];
+        asked.push(kind);
+        let answer = match kind {
+            1 => 2,
+            3 => 5,
+            _ => return,
+        };
+        let mut data = message[..240].to_vec();
+        data[0] = 2;
+        data[16..20].copy_from_slice(&given);
+        data.extend([53, 1, answer, 54, 4, 10, 1, 0, 2, 1, 4, 255, 255, 255, 0]);
+        data.extend([3, 4, 10, 1, 0, 2, 6, 8, 1, 1, 1, 1, 8, 8, 8, 8, 255]);
+        let to = SocketAddr::new(Ipv4Addr::BROADCAST.into(), 68);
+        assert!(all[1].stack.send(server, &data, Some(to)).is_ok());
+    };
+    run(&mut [&mut a, &mut b], |all| {
+        answer(all, [10, 1, 0, 50]);
+        all[0].stack.link.is_here(short(50))
+    });
+    let names = [[9, 9, 9, 9].into(), Ipv4Addr::UNSPECIFIED];
+    assert_eq!(a.stack.link.config.dns, names);
+    a.stack.choose(NetworkSettings::NONE);
+    let names = [[1, 1, 1, 1], [8, 8, 8, 8]].map(Ipv4Addr::from);
+    assert_eq!(a.stack.link.config.dns, names);
+    assert!(a.stack.link.is_here(short(50)));
+
+    // It asks again when told to, and gives the address back.
+    a.stack.dhcp.renew();
+    run(&mut [&mut a, &mut b], |all| {
+        answer(all, [10, 1, 0, 51]);
+        all[0].stack.link.is_here(short(51))
+    });
+    assert_eq!(a.stack.dhcp.leases, 2);
+    let (dhcp, link) = (&mut a.stack.dhcp, &mut a.stack.link);
+    dhcp.release(link);
+    let end = ticks() + 3 * TICKS_PER_SECOND;
+    run(&mut [&mut a, &mut b], |all| {
+        answer(all, [10, 1, 0, 52]);
+        ticks() >= end
+    });
+    assert!(!a.stack.link.config.is_ready());
+    assert_eq!(asked, [1, 3, 3, 7]);
 }
 
 /// Echoes, UDP and TCP between the two.

@@ -21,3 +21,14 @@ test = false
 [[bin]]
 name = "w32tm"
 path = "src/w32tm/main.rs"
+
+[[bin]]
+name = "netsh"
+path = "src/netsh/main.rs"
+
+[[bin]]
+name = "ipconfig"
+path = "src/ipconfig/main.rs"
+
+[dependencies]
+comun = { path = "../../comun" }

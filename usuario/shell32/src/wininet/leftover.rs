@@ -2,6 +2,7 @@
 //! sites with their own cookies, modem), which does not exist here.
 
 use super::options::{InternetCreateUrlW, cookies_for, set_cookie};
+use super::proxy::Choice;
 use super::requests::InternetWriteFile;
 use super::{error, finish};
 use crate::lazy::lazy;
@@ -586,8 +587,25 @@ pub unsafe extern "system" fn InternetGetProxyForUrl(
 pub extern "system" fn InternetFreeProxyInfoList(_list: *mut [u64; 2]) {}
 
 #[unsafe(no_mangle)]
-pub extern "system" fn IsHostInProxyBypassList(_scheme: i32, _host: *const u8, _size: u32) -> i32 {
-    1
+pub unsafe extern "system" fn IsHostInProxyBypassList(
+    scheme: i32,
+    host: *const u8,
+    size: u32,
+) -> i32 {
+    /// `INTERNET_SCHEME_HTTPS`.
+    const SECURE: i32 = 4;
+    if host.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees it.
+    let host = unsafe { core::slice::from_raw_parts(host, size as usize) };
+    let host = alloc::string::String::from_utf8_lossy(host);
+    let (secure, port) = match scheme {
+        SECURE => (true, 443),
+        _ => (false, 80),
+    };
+    let way = Choice::User.way(secure, &host, port);
+    way.is_none() as i32
 }
 
 #[unsafe(no_mangle)]

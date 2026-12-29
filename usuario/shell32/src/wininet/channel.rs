@@ -223,25 +223,34 @@ fn certificate_error(status: u32) -> u32 {
 }
 
 impl Channel {
-    /// `ignored` are the certificate errors that are forgiven.
-    pub fn open(
-        host: &str,
-        port: u16,
-        secure: bool,
-        ignored: u32,
-        timeouts: [u32; 3],
-    ) -> Result<Self> {
-        let mut channel = Self {
+    /// Not encrypted yet.
+    pub fn open(host: &str, port: u16, timeouts: [u32; 3]) -> Result<Self> {
+        Ok(Self {
             socket: Socket::open(host, port, timeouts)?,
             secure: None,
-        };
-        if secure {
-            channel.present(host, ignored)?;
-        }
-        Ok(channel)
+        })
     }
 
-    fn present(&mut self, host: &str, ignored: u32) -> Result {
+    /// Asks the proxy it is connected to, with `request`, to pass on what is sent from now on. If
+    /// it does not want to, returns what it has answered.
+    pub fn tunnel(&mut self, request: &str) -> Result<Option<Vec<u8>>> {
+        const LONGEST: usize = 64 * 1024;
+        self.socket.send(request.as_bytes())?;
+        let mut answer = Vec::new();
+        while !answer.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            if answer.len() > LONGEST || !self.socket.receive(&mut answer)? {
+                return Err(error::INVALID_RESPONSE);
+            }
+        }
+        // `HTTP/1.1 200 …`
+        let mut words = answer.split(|&byte| byte == b' ');
+        let is_open = words.nth(1).is_some_and(|code| code.starts_with(b"2"));
+        Ok((!is_open).then_some(answer))
+    }
+
+    /// From now on, what is sent is encrypted for that server. `ignored` are the certificate errors
+    /// that are forgiven.
+    pub fn encrypt(&mut self, host: &str, ignored: u32) -> Result {
         const OUTGOING: u32 = 2;
         const VERSION: u32 = 4;
         /// The certificate is checked here, where it is known what is forgiven.

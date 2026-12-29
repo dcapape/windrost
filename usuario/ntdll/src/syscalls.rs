@@ -1,7 +1,7 @@
 use comun::nt::{
     ClientId, CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation,
-    NewProcess, ObjectAttributes, SocketInformation, SocketRequest, Status, UnicodeString, file,
-    syscall,
+    NetworkSettings, NewProcess, ObjectAttributes, SocketInformation, SocketRequest, Status,
+    UnicodeString, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -143,6 +143,7 @@ system_calls! {
         = CONSOLE_CONTROL;
     #[unsafe(no_mangle)] NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
         = NETWORK_INFORMATION;
+    #[unsafe(no_mangle)] NtSetNetwork(operation: u32, settings: *const NetworkSettings) = SET_NETWORK;
     #[unsafe(no_mangle)] NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
     #[unsafe(no_mangle)] NtBindSocket(socket: u64, local: *const Endpoint) = BIND_SOCKET;
     #[unsafe(no_mangle)] NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;

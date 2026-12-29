@@ -223,6 +223,19 @@ behind them, and say so with the error that Windows gives in that case:
   does not fit in a packet. Nothing is kept from one query to the next.
 - There are no asynchronous queries (`DnsQueryEx`), dynamic updates or service discovery.
 
+**`iphlpapi`**
+- Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
+  `NotifyIpInterfaceChange` and the others).
+- The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
+  back. Functions that create addresses or routes one by one are not supported: that is done with
+  `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and
+  state.
+
+**`wininet` and `winhttp`**
+- They use the proxy the user has chosen or the one of the program, also for encrypted connections
+  (`CONNECT`), and introduce themselves to it with a name and a password (`Basic`).
+- There is no automatic detection and no configuration scripts: `WinHttpGetProxyForUrl` finds none.
+
 **`mpr`**
 - No drive is connected to a shared folder, and none can be: `WNetGetConnection` says that each
   drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.

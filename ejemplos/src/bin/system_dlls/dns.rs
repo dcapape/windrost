@@ -83,13 +83,14 @@ pub unsafe fn run() {
 /// With the servers of the network.
 pub unsafe fn online() {
     unsafe {
-        let mut servers = [0u32; 2];
-        let mut size = 8;
+        // How many there are, and room for some more than the two of a network.
+        let mut servers = [0u32; 8];
+        let mut size = 32;
         let status = DnsQueryConfig(6, 0, null(), 0, servers.as_mut_ptr().cast(), &mut size);
         check(
             "servidor de DNS",
-            (status, servers[0], servers[1] != 0),
-            (0, 1, true),
+            (status, servers[0] > 0, servers[1] != 0),
+            (0, true, true),
         );
 
         let look = |records: &[&Record]| {

@@ -1,6 +1,6 @@
 //! From one name of the card to another: its number, its identifier, its GUID and its texts.
 
-use crate::{Card, NO_WAIT, TYPE_ETHERNET, cards, error, luid, set_error};
+use crate::{Card, NO_WAIT, TYPE_ETHERNET, all_cards, error, luid, set_error};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -29,7 +29,7 @@ impl Card {
 }
 
 fn search(is_it: impl Fn(&Card) -> bool) -> Option<Card> {
-    cards(NO_WAIT).into_iter().find(is_it)
+    all_cards(NO_WAIT).into_iter().find(is_it)
 }
 
 /// Writes the value of the card, or zero and an error if there is no such card.
@@ -146,7 +146,7 @@ pub unsafe extern "system" fn ConvertInterfaceLuidToAlias(
     unsafe {
         let id = read(id);
         let found = search(|card| Some(card.luid()) == id);
-        give_text(found.map(|card| wide(card.text)), target, size)
+        give_text(found.map(|card| wide(&card.alias)), target, size)
     }
 }
 
@@ -183,7 +183,7 @@ pub unsafe extern "system" fn ConvertInterfaceAliasToLuid(name: *const u16, id: 
     }
     unsafe {
         let name = String::from_utf16_lossy(&wide_text(name));
-        let found = search(|card| card.text.eq_ignore_ascii_case(&name));
+        let found = search(|card| card.alias.to_lowercase() == name.to_lowercase());
         give(found.map(|card| card.luid()), id, error::INVALID_PARAMETER)
     }
 }

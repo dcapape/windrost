@@ -136,6 +136,7 @@ impl Call<'_> {
             syscall::WAKE_BY_ADDRESS => self.wake_by_address(),
             syscall::CREATE_USER_PROCESS => self.create_process(),
             syscall::NETWORK_INFORMATION => self.network_information(),
+            syscall::SET_NETWORK => self.set_network(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -2113,6 +2114,17 @@ impl Call<'_> {
     fn network_information(&self) -> Result<Status> {
         let until = self.deadline(self.arg(1)?)?;
         self.write(self.arg(0)?, net::information(self.thread, until)?)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (operation, *settings)
+    fn set_network(&self) -> Result<Status> {
+        match self.arg(0)? as u32 {
+            network::SET => net::choose(self.read(self.arg(1)?)?)?,
+            network::RENEW => net::renew(false)?,
+            network::RELEASE => net::renew(true)?,
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
         Ok(Status::SUCCESS)
     }
 

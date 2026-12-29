@@ -876,11 +876,13 @@ fn draw_item(window: u64, context: u64, item: u64, row: &Row, asked: u64, back: 
     let shows = is_selected
         && (found.has_focus || style & style::SHOW_SELECTION != 0 || state & is::DROP_TARGET != 0);
     let is_strong = found.has_focus || state & is::DROP_TARGET != 0;
+    let is_full = style & style::FULL_ROW != 0 && style & style::LINES == 0;
     let normal = match is_enabled(window) {
         true => color_or(found.text_color, theme::TEXT),
         false => theme::TEXT_DISABLED,
     };
     let (mut text_color, mut label_back) = match (shows, is_strong) {
+        (true, true) if is_full => (theme::TEXT, theme::SELECTED_ROW),
         (true, true) => (theme::WINDOW, theme::ACCENT),
         (true, false) => (theme::TEXT, theme::SELECTED_AWAY),
         _ if found.hot == item => (theme::ACCENT, back),
@@ -926,8 +928,10 @@ fn draw_item(window: u64, context: u64, item: u64, row: &Row, asked: u64, back: 
     };
     if reply & answer::SKIP == 0 {
         (text_color, label_back) = (custom.text, custom.back);
+        if is_full && label_back != back {
+            fill(context, &row.whole, label_back);
+        }
         draw_parts(window, context, item, row, &given, state);
-        let is_full = style & style::FULL_ROW != 0 && style & style::LINES == 0;
         let label = match is_full {
             true => Rect {
                 right: row.whole.right.max(row.label.right),

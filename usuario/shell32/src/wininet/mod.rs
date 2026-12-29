@@ -1,6 +1,6 @@
 //! `wininet.dll`: downloading things from the Internet, as Internet Explorer did. HTTP and HTTPS
-//! are real; the encryption is provided by `secur32.dll`. There is no FTP, no pages stored on the
-//! disk and no proxies.
+//! are real; the encryption is provided by `secur32.dll`. There is no FTP and no pages stored on
+//! the disk.
 
 mod absent;
 mod channel;
@@ -11,6 +11,7 @@ mod handles;
 mod leftover;
 mod narrow;
 mod options;
+mod proxy;
 mod requests;
 mod winhttp;
 

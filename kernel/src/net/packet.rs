@@ -6,7 +6,7 @@ use super::fragments::{seal, split};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use comun::nt::{Status, Traffic};
+use comun::nt::{NetworkSettings, Status, Traffic};
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -207,12 +207,12 @@ pub fn long_address_at(data: &[u8], at: usize) -> Ipv6Addr {
     octets.into()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Config {
     pub address: Ipv4Addr,
     pub mask: Ipv4Addr,
     pub gateway: Ipv4Addr,
-    pub dns: Ipv4Addr,
+    pub dns: [Ipv4Addr; 2],
 }
 
 impl Config {
@@ -220,8 +220,28 @@ impl Config {
         address: Ipv4Addr::UNSPECIFIED,
         mask: Ipv4Addr::UNSPECIFIED,
         gateway: Ipv4Addr::UNSPECIFIED,
-        dns: Ipv4Addr::UNSPECIFIED,
+        dns: [Ipv4Addr::UNSPECIFIED; 2],
     };
+
+    /// What someone has chosen, over what the network has given.
+    fn chosen(settings: &NetworkSettings, given: Self) -> Self {
+        if settings.is_off != 0 {
+            return Self::NONE;
+        }
+        let dns = settings.dns.map(Ipv4Addr::from);
+        if settings.address != [0; 4] {
+            return Self {
+                address: settings.address.into(),
+                mask: settings.mask.into(),
+                gateway: settings.gateway.into(),
+                dns,
+            };
+        }
+        match dns[0].is_unspecified() {
+            true => given,
+            false => Self { dns, ..given },
+        }
+    }
 
     pub fn is_ready(&self) -> bool {
         !self.address.is_unspecified()
@@ -250,7 +270,10 @@ pub trait Nic: Send {
 /// The card, if there is one, and what is needed to send packets through it.
 pub struct Link {
     pub nic: Option<Box<dyn Nic>>,
+    /// What is used: what has been chosen and, for the rest, what the network has given.
     pub config: Config,
+    given: Config,
+    pub settings: NetworkSettings,
     pub discovery: Discovery,
     neighbors: Vec<(IpAddr, Mac)>,
     waiting: Vec<(IpAddr, Vec<u8>)>,
@@ -279,6 +302,8 @@ impl Link {
         Self {
             nic,
             config: Config::NONE,
+            given: Config::NONE,
+            settings: NetworkSettings::NONE,
             discovery: Discovery::new(),
             neighbors: Vec::new(),
             waiting: Vec::new(),
@@ -320,6 +345,7 @@ impl Link {
         match (to, &self.nic) {
             _ if to.is_loopback() => Ok(true),
             (_, None) => Err(Status::NETWORK_UNREACHABLE),
+            _ if self.is_off() => Err(Status::NETWORK_UNREACHABLE),
             (IpAddr::V4(_), _) => Ok(self.config.is_ready()),
             (IpAddr::V6(to), _) => self.discovery.reaches(to),
         }
@@ -370,6 +396,9 @@ impl Link {
     }
 
     fn transmit(&mut self, to: Mac, kind: u16, payload: &[u8]) {
+        if self.is_off() {
+            return;
+        }
         if let Some(nic) = &mut self.nic {
             let frame = [&to[..], &nic.mac(), &kind.to_be_bytes(), payload].concat();
             nic.send(&frame);
@@ -591,7 +620,31 @@ impl Link {
     }
 
     /// With another configuration, the known neighbors are no longer valid.
-    pub fn configure(&mut self, config: Config) {
+    pub fn is_off(&self) -> bool {
+        self.settings.is_off != 0
+    }
+
+    /// Does the IPv4 address have to be asked for?
+    pub fn wants_dhcp(&self) -> bool {
+        !self.is_off() && self.settings.address == [0; 4]
+    }
+
+    /// Whoever was around may not be there any more.
+    pub fn forget_neighbors(&mut self) {
+        self.neighbors.clear();
+        self.waiting.clear();
+        self.paths.clear();
+    }
+
+    /// Uses what the network has given, except for what has been chosen.
+    pub fn configure(&mut self, given: Config) {
+        self.given = given;
+        self.reconfigure();
+    }
+
+    /// Looks again at what has been chosen.
+    pub fn reconfigure(&mut self) {
+        let config = Config::chosen(&self.settings, self.given);
         if config.address != self.config.address {
             self.neighbors.retain(|(address, _)| address.is_ipv6());
             self.waiting.retain(|(hop, _)| hop.is_ipv6());

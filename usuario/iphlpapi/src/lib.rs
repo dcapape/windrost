@@ -8,10 +8,11 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    ConnectionInformation, Endpoint, LongInformation, NetworkInformation, Status, Traffic, network,
-    system,
+    ConnectionInformation, Endpoint, LongInformation, NetworkInformation, NetworkSettings, Status,
+    Traffic, network, system,
 };
 use core::alloc::Layout;
 use core::mem::offset_of;
@@ -27,6 +28,7 @@ mod interfaces;
 mod leftover;
 mod old;
 mod routes;
+mod settings;
 
 mod error {
     pub const FILE_NOT_FOUND: u32 = 2;
@@ -52,6 +54,7 @@ const TYPE_LOOPBACK: u32 = 24;
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64) -> Status;
+    fn NtSetNetwork(operation: u32, settings: *const NetworkSettings) -> Status;
     fn NtQuerySystemInformation(class: u32, buffer: *mut u8, size: u32, needed: *mut u32)
     -> Status;
 }
@@ -243,6 +246,10 @@ const _: () = {
 
 /// How many addresses fit: the IPv4 one, the one of the network itself and those of the router.
 const UNICASTS: usize = 6;
+/// How many servers of names: two of each version.
+const NAMERS: usize = 4;
+/// And ways out, one of each.
+const GATEWAYS: usize = 2;
 
 /// A card with everything it points to, which travels together in the memory of the program.
 #[repr(C)]
@@ -250,12 +257,13 @@ const UNICASTS: usize = 6;
 struct Entry {
     adapter: Adapter,
     unicast: [Unicast; UNICASTS],
-    dns: [Server; 2],
-    gateways: [Server; 2],
+    dns: [Server; NAMERS],
+    gateways: [Server; GATEWAYS],
     /// Those of the ones above, in that order.
-    addresses: [Address; UNICASTS + 4],
+    addresses: [Address; UNICASTS + NAMERS + GATEWAYS],
     /// The identifier of the card, in the form of a GUID.
     name: [u8; 40],
+    alias: [u16; 40],
     text: [u16; 24],
 }
 
@@ -283,17 +291,25 @@ mod origin {
 struct Card {
     index: u32,
     kind: u32,
+    /// What it is, and how the user calls it.
     text: &'static str,
+    alias: String,
+    /// Someone has switched it off.
+    is_off: bool,
+    /// The IPv4 address comes from the network.
+    is_automatic: bool,
     mac: Option<[u8; 6]>,
     /// Zeros if there is none yet.
     address: [u8; 4],
     mask: [u8; 4],
-    dns: Option<[u8; 4]>,
+    dns: Vec<[u8; 4]>,
     gateway: Option<[u8; 4]>,
     /// The IPv6 ones.
     long: Vec<Own>,
-    long_dns: Option<Ipv6Addr>,
+    long_dns: Vec<Ipv6Addr>,
     long_gateway: Option<Ipv6Addr>,
+    /// Someone has chosen it.
+    is_long_gateway_manual: bool,
     traffic: Traffic,
 }
 
@@ -309,8 +325,8 @@ fn known_long(address: [u8; 16]) -> Option<Ipv6Addr> {
     (address != [0; 16]).then(|| address.into())
 }
 
-/// The one of the network itself and those that the router has allowed.
-fn long_addresses(found: &LongInformation) -> Vec<Own> {
+/// The one of the network itself, those that the router has allowed and the chosen one.
+fn long_addresses(found: &LongInformation, chosen: [u8; 16]) -> Vec<Own> {
     let near = known_long(found.local).map(|address| Own {
         address: address.into(),
         length: 64,
@@ -320,46 +336,89 @@ fn long_addresses(found: &LongInformation) -> Vec<Own> {
         preferred: u32::MAX,
     });
     let given = found.addresses.iter().filter(|one| one.length != 0);
-    let given = given.map(|one| Own {
-        address: Ipv6Addr::from(one.address).into(),
-        length: one.length as u8,
-        prefix_origin: origin::ROUTER,
-        suffix_origin: origin::PHYSICAL_ADDRESS,
-        valid: one.valid,
-        preferred: one.preferred,
+    let given = given.map(|one| {
+        let (prefix_origin, suffix_origin) = match one.address == chosen {
+            true => (origin::MANUAL, origin::MANUAL),
+            false => (origin::ROUTER, origin::PHYSICAL_ADDRESS),
+        };
+        Own {
+            address: Ipv6Addr::from(one.address).into(),
+            length: one.length as u8,
+            prefix_origin,
+            suffix_origin,
+            valid: one.valid,
+            preferred: one.preferred,
+        }
     });
     near.into_iter().chain(given).collect()
 }
 
-fn cards(limit: i64) -> Vec<Card> {
+/// What the kernel knows of the network, if there is an address before that time.
+fn network_within(limit: i64) -> Option<NetworkInformation> {
     let mut found = NetworkInformation::default();
-    let mut cards = Vec::new();
     // SAFETY: the pointers are valid during the call.
-    if unsafe { NtQueryNetwork(&mut found, &limit) } == Status::SUCCESS {
+    let status = unsafe { NtQueryNetwork(&mut found, &limit) };
+    (status == Status::SUCCESS).then_some(found)
+}
+
+fn network_now() -> Option<NetworkInformation> {
+    network_within(NO_WAIT)
+}
+
+/// How the user calls the card.
+fn alias(settings: &NetworkSettings) -> String {
+    let name = &settings.name;
+    let end = name.iter().position(|&unit| unit == 0).unwrap_or(0);
+    match end {
+        0 => "Ethernet".into(),
+        end => String::from_utf16_lossy(&name[..end]),
+    }
+}
+
+/// Those that are on.
+fn cards(limit: i64) -> Vec<Card> {
+    let mut cards = all_cards(limit);
+    cards.retain(|card| !card.is_off);
+    cards
+}
+
+fn all_cards(limit: i64) -> Vec<Card> {
+    let mut cards = Vec::new();
+    if let Some(found) = network_within(limit) {
         let known = |address: [u8; 4]| (address != [0; 4]).then_some(address);
+        let dns = [found.dns, found.other_dns].into_iter().filter_map(known);
+        let long_dns = [found.long.dns, found.long.other_dns].into_iter();
+        let settings = &found.settings;
         cards.push(Card {
-            index: 2,
+            index: network::CARD,
             kind: TYPE_ETHERNET,
-            text: "Ethernet",
+            text: "Intel(R) PRO/1000",
+            alias: alias(settings),
+            is_off: settings.is_off != 0,
+            is_automatic: settings.address == [0; 4],
             mac: Some(found.mac),
             address: found.address,
             mask: found.mask,
-            dns: known(found.dns),
+            dns: dns.collect(),
             gateway: known(found.gateway),
-            long: long_addresses(&found.long),
-            long_dns: known_long(found.long.dns),
+            long: long_addresses(&found.long, settings.long_address),
+            long_dns: long_dns.filter_map(known_long).collect(),
             long_gateway: known_long(found.long.gateway),
+            is_long_gateway_manual: settings.long_gateway != [0; 16],
             traffic: found.traffic,
         });
     }
     cards.push(Card {
         index: 1,
         kind: TYPE_LOOPBACK,
-        text: "Loopback Pseudo-Interface 1",
+        text: "Software Loopback Interface 1",
+        alias: "Loopback Pseudo-Interface 1".into(),
+        is_off: false,
+        is_automatic: false,
         mac: None,
         address: [127, 0, 0, 1],
         mask: [255, 0, 0, 0],
-        dns: None,
+        dns: Vec::new(),
         gateway: None,
         long: [Own {
             address: Ipv6Addr::LOCALHOST.into(),
@@ -370,8 +429,9 @@ fn cards(limit: i64) -> Vec<Card> {
             preferred: u32::MAX,
         }]
         .into(),
-        long_dns: None,
+        long_dns: Vec::new(),
         long_gateway: None,
+        is_long_gateway_manual: false,
         traffic: Traffic::default(),
     });
     cards
@@ -385,9 +445,9 @@ impl Card {
 
     /// The IPv4 one, if there is one already.
     fn short(&self) -> Option<Own> {
-        let origin = match self.kind {
-            TYPE_LOOPBACK => origin::MANUAL,
-            _ => origin::DHCP,
+        let origin = match self.is_automatic {
+            true => origin::DHCP,
+            false => origin::MANUAL,
         };
         (self.address != [0; 4]).then(|| Own {
             address: self.address.into(),
@@ -417,7 +477,7 @@ impl Card {
         let wants_long = family != AF_INET as u32;
 
         // The addresses go together, and each element points to the one with its same number.
-        let mut addresses = [Address::default(); UNICASTS + 4];
+        let mut addresses = [Address::default(); UNICASTS + NAMERS + GATEWAYS];
         let mut put = |index: usize, address: IpAddr| {
             let address = Address::from(endpoint(address, self.index));
             addresses[index] = address;
@@ -453,48 +513,48 @@ impl Card {
             unicast[index - 1].next = at(place);
         }
 
-        // One of each version at most.
-        let mut servers = |start: usize,
-                           offset: usize,
-                           short: Option<[u8; 4]>,
-                           long: Option<Ipv6Addr>,
-                           wanted: bool| {
-            let mut list = [NO_SERVER; 2];
-            let long = long.filter(|_| wants_long).map(IpAddr::from);
-            let short = short.filter(|_| wants_short).map(IpAddr::from);
-            let all = short.into_iter().chain(long).filter(|_| wanted);
-            let mut count = 0;
-            for (index, address) in all.enumerate() {
+        // Writes a linked list, and says where its first element is.
+        let mut servers = |list: &mut [Server], start: usize, offset: usize, all: Vec<IpAddr>| {
+            let count = all.len().min(list.len());
+            for (index, address) in all.into_iter().take(count).enumerate() {
                 list[index].address = put(start + index, address);
-                count = index + 1;
+                if index + 1 < count {
+                    list[index].next = at(offset + (index + 1) * size_of::<Server>());
+                }
             }
-            if count == 2 {
-                list[0].next = at(offset + size_of::<Server>());
-            }
-            (list, if count > 0 { at(offset) } else { 0 })
+            if count > 0 { at(offset) } else { 0 }
         };
-        let (dns, first_dns) = servers(
-            UNICASTS,
-            offset_of!(Entry, dns),
-            self.dns,
-            self.long_dns,
-            flags & SKIP_DNS == 0,
-        );
-        let (gateways, first_gateway) = servers(
-            UNICASTS + 2,
-            offset_of!(Entry, gateways),
-            self.gateway,
-            self.long_gateway,
+        let both = |short: &[[u8; 4]], long: &[Ipv6Addr], is_wanted: bool| -> Vec<IpAddr> {
+            let short = short.iter().filter(|_| wants_short);
+            let long = long.iter().filter(|_| wants_long);
+            let short = short.map(|&one| IpAddr::from(one));
+            let all = short.chain(long.map(|&one| IpAddr::from(one)));
+            all.filter(|_| is_wanted).collect()
+        };
+        let mut dns = [NO_SERVER; NAMERS];
+        let all = both(&self.dns, &self.long_dns, flags & SKIP_DNS == 0);
+        let first_dns = servers(&mut dns, UNICASTS, offset_of!(Entry, dns), all);
+        let mut gateways = [NO_SERVER; GATEWAYS];
+        let all = both(
+            self.gateway.as_slice(),
+            self.long_gateway.as_slice(),
             flags & INCLUDE_GATEWAYS != 0,
+        );
+        let first_gateway = servers(
+            &mut gateways,
+            UNICASTS + NAMERS,
+            offset_of!(Entry, gateways),
+            all,
         );
 
         let mut physical_address = [0; 8];
         if let Some(mac) = self.mac {
             physical_address[..6].copy_from_slice(&mac);
         }
-        let (dhcp, speed, mtu) = match self.kind {
-            TYPE_ETHERNET => (DHCP_ENABLED, 1_000_000_000, 1500),
-            _ => (0, 1_073_741_824, u32::MAX),
+        let dhcp = if self.is_automatic { DHCP_ENABLED } else { 0 };
+        let (speed, mtu) = match self.kind {
+            TYPE_ETHERNET => (1_000_000_000, 1500),
+            _ => (1_073_741_824, u32::MAX),
         };
         let has_long = !self.long.is_empty();
         let mut zones = [0; 16];
@@ -507,6 +567,10 @@ impl Card {
         let mut text = [0; 24];
         let limit = text.len() - 1;
         for (unit, c) in text[..limit].iter_mut().zip(self.text.encode_utf16()) {
+            *unit = c;
+        }
+        let mut alias = [0; 40];
+        for (unit, c) in alias[..39].iter_mut().zip(self.alias.encode_utf16()) {
             *unit = c;
         }
         let empty = at(offset_of!(Entry, text) + limit * 2);
@@ -526,7 +590,7 @@ impl Card {
                 dns: first_dns,
                 dns_suffix: empty,
                 description: at(offset_of!(Entry, text)),
-                friendly_name: at(offset_of!(Entry, text)),
+                friendly_name: at(offset_of!(Entry, alias)),
                 physical_address,
                 physical_length: if self.mac.is_some() { 6 } else { 0 },
                 flags: IPV4_ENABLED | dhcp | if has_long { IPV6_ENABLED } else { 0 },
@@ -559,6 +623,7 @@ impl Card {
             gateways,
             addresses,
             name,
+            alias,
             text,
         }
     }
@@ -689,22 +754,31 @@ const _: () = {
 impl Card {
     fn row(&self) -> Row {
         const UP: u32 = 1;
+        const DOWN: u32 = 2;
+        const NOT_PRESENT: u32 = 6;
+        /// A real card, connected to something that works.
+        const HARDWARE: u32 = 1;
+        const CONNECTOR: u32 = 4;
+        let is_real = self.kind != TYPE_LOOPBACK;
         let mut physical_address = [0; 32];
         if let Some(mac) = self.mac {
             physical_address[..6].copy_from_slice(&mac);
         }
-        let mut text = [0; 257];
-        for (unit, c) in text[..256].iter_mut().zip(self.text.encode_utf16()) {
-            *unit = c;
-        }
+        let units = |text: &str| {
+            let mut units = [0; 257];
+            for (unit, c) in units[..256].iter_mut().zip(text.encode_utf16()) {
+                *unit = c;
+            }
+            units
+        };
         // The same data as in `GetAdaptersAddresses`.
         let adapter = self.entry(0, 0, AF_UNSPEC, 0).adapter;
         Row {
             luid: adapter.luid,
             index: self.index,
             id: [0, 0, 0, self.index.swap_bytes()],
-            alias: text,
-            description: text,
+            alias: units(&self.alias),
+            description: units(self.text),
             physical_length: adapter.physical_length,
             physical_address,
             permanent_address: physical_address,
@@ -715,10 +789,10 @@ impl Card {
             physical_media: 0,
             access: 2,
             direction: 0,
-            flags: 0,
-            status: UP,
-            administrative_status: UP,
-            connected: UP,
+            flags: if is_real { HARDWARE | CONNECTOR } else { 0 },
+            status: if self.is_off { NOT_PRESENT } else { UP },
+            administrative_status: if self.is_off { DOWN } else { UP },
+            connected: if self.is_off { DOWN } else { UP },
             network: [0; 4],
             connection: adapter.connection,
             transmit_speed: adapter.transmit_speed,
@@ -784,7 +858,7 @@ pub unsafe extern "system" fn FreeMibTable(table: *mut u8) {
 /// The cards and their traffic.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIfTable2(target: *mut *mut u8) -> u32 {
-    let rows: Vec<Row> = cards(NO_WAIT).iter().map(Card::row).collect();
+    let rows: Vec<Row> = all_cards(NO_WAIT).iter().map(Card::row).collect();
     // SAFETY: the caller guarantees it.
     unsafe { new_table(&rows, target) }
 }
@@ -798,7 +872,7 @@ pub unsafe extern "system" fn GetIfTable2Ex(_level: u32, target: *mut *mut u8) -
 
 /// The card with that identifier or, if it is zero, that number.
 fn find(id: u64, index: u32) -> Option<Card> {
-    let mut cards = cards(NO_WAIT).into_iter();
+    let mut cards = all_cards(NO_WAIT).into_iter();
     cards.find(|card| match id {
         0 => card.index == index,
         id => luid(card.kind, card.index) == id,

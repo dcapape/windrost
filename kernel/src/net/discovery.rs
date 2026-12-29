@@ -11,7 +11,7 @@ use super::packet::{
 };
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::vec::Vec;
-use comun::nt::{LongAddress, LongInformation, Status};
+use comun::nt::{LongAddress, LongInformation, NetworkSettings, Status};
 use core::net::{IpAddr, Ipv6Addr};
 
 /// ICMP messages understood here.
@@ -56,6 +56,8 @@ struct Own {
     ready: u64,
     preferred: u64,
     valid: u64,
+    /// Someone has chosen it.
+    is_manual: bool,
 }
 
 impl Own {
@@ -79,6 +81,9 @@ pub struct Discovery {
     /// Each one, and until when.
     gateway: Option<(Ipv6Addr, u64)>,
     dns: Option<(Ipv6Addr, u64)>,
+    /// Those someone has chosen, which go before the ones above. If there are none, zeros.
+    manual_gateway: Ipv6Addr,
+    manual_dns: [Ipv6Addr; 2],
     /// What fits in a packet over this network.
     largest: usize,
     /// And to some machines, if less fits along the way.
@@ -136,6 +141,8 @@ impl Discovery {
             networks: Vec::new(),
             gateway: None,
             dns: None,
+            manual_gateway: Ipv6Addr::UNSPECIFIED,
+            manual_dns: [Ipv6Addr::UNSPECIFIED; 2],
             largest: LARGEST,
             paths: Vec::new(),
             asked: 0,
@@ -154,6 +161,12 @@ impl Discovery {
     /// Whom to ask for names, and until when.
     pub fn set_names(&mut self, server: Ipv6Addr, until: u64) {
         self.dns = Some((server, until));
+    }
+
+    /// Those that can already be used.
+    pub fn addresses(&self) -> Vec<IpAddr> {
+        let ready = self.own.iter().filter(|own| own.is_ready());
+        ready.map(|own| own.address.into()).collect()
     }
 
     pub fn has(&self, address: Ipv6Addr) -> bool {
@@ -185,9 +198,26 @@ impl Discovery {
     /// Who is given what goes to that machine.
     pub fn hop(&self, to: Ipv6Addr) -> Option<Ipv6Addr> {
         let is_here = |network: &Network| same_network(network.address, to, network.length);
-        match is_near(to) || self.networks.iter().any(is_here) {
+        let is_beside = |own: &Own| own.is_manual && same_network(own.address, to, own.length);
+        let is_in = self.networks.iter().any(is_here) || self.own.iter().any(is_beside);
+        match is_near(to) || is_in {
             true => Some(to),
-            false => self.gateway.map(|gateway| gateway.0),
+            false => self.gateway(),
+        }
+    }
+
+    fn gateway(&self) -> Option<Ipv6Addr> {
+        match self.manual_gateway.is_unspecified() {
+            true => self.gateway.map(|gateway| gateway.0),
+            false => Some(self.manual_gateway),
+        }
+    }
+
+    fn dns(&self) -> [Ipv6Addr; 2] {
+        let given = self.dns.map_or(Ipv6Addr::UNSPECIFIED, |one| one.0);
+        match self.manual_dns[0].is_unspecified() {
+            true => [given, Ipv6Addr::UNSPECIFIED],
+            false => self.manual_dns,
         }
     }
 
@@ -218,9 +248,11 @@ impl Discovery {
     }
 
     pub fn information(&self) -> LongInformation {
+        let [dns, other_dns] = self.dns().map(|one| one.octets());
         let mut found = LongInformation {
-            gateway: self.gateway.map_or([0; 16], |one| one.0.octets()),
-            dns: self.dns.map_or([0; 16], |one| one.0.octets()),
+            gateway: self.gateway().map_or([0; 16], |one| one.octets()),
+            dns,
+            other_dns,
             ..LongInformation::default()
         };
         let mut places = found.addresses.iter_mut();
@@ -257,6 +289,7 @@ pub fn tick(link: &mut Link) {
         link.discovery.patience = now + CHECK + PATIENCE;
         let address = 0xFE80 << 112 | identifier(link.mac());
         add(link, address.into(), 64, u64::MAX, u64::MAX);
+        choose(link);
     }
     link.discovery.forget();
     let known = &mut link.discovery;
@@ -310,6 +343,7 @@ fn add(link: &mut Link, address: Ipv6Addr, length: u8, preferred: u64, valid: u6
         ready: ticks() + CHECK,
         preferred,
         valid,
+        is_manual: false,
     });
     let group = group_of(address);
     report(link, group);
@@ -318,11 +352,35 @@ fn add(link: &mut Link, address: Ipv6Addr, length: u8, preferred: u64, valid: u6
     send(link, nobody, group, NEIGHBOR_SOLICITATION, 0, &body);
 }
 
+/// Uses what someone has chosen. Without having started yet, it is done when starting.
+pub fn choose(link: &mut Link) {
+    let settings: NetworkSettings = link.settings;
+    let known = &mut link.discovery;
+    if !known.has_started {
+        return;
+    }
+    known.manual_gateway = settings.long_gateway.into();
+    known.manual_dns = settings.long_dns.map(Ipv6Addr::from);
+    let (address, length) = (Ipv6Addr::from(settings.long_address), settings.long_length);
+    let is_same = |own: &Own| own.address == address && own.length as u32 == length;
+    known.own.retain(|own| !own.is_manual || is_same(own));
+    if address.is_unspecified() || known.own.iter().any(|own| own.is_manual) {
+        return;
+    }
+    // The same one could have come from the router.
+    known.own.retain(|own| own.address != address);
+    add(link, address, length as u8, u64::MAX, u64::MAX);
+    if let Some(own) = link.discovery.own.last_mut() {
+        own.is_manual = true;
+    }
+}
+
 /// Takes the address that a server has given it, or extends its lifetimes, which are in seconds.
 pub fn set_address(link: &mut Link, address: Ipv6Addr, preferred: u32, valid: u32) {
     let (preferred, valid) = (after(preferred), after(valid));
     let mut own = link.discovery.own.iter_mut();
     match own.find(|own| own.address == address) {
+        Some(own) if own.is_manual => {}
         Some(own) => (own.preferred, own.valid) = (preferred, valid),
         // It is only known that this one is its own, not what else is on the network.
         None => add(link, address, 128, preferred, valid),
@@ -477,6 +535,7 @@ fn receive_prefix(link: &mut Link, option: &[u8]) {
     if length > 128 || prefix.is_multicast() || is_near(prefix) || preferred > valid {
         return;
     }
+    let own = identifier(link.mac());
     let known = &mut link.discovery;
     if flags & IS_HERE != 0 {
         let is_same = |one: &Network| one.length == length && one.address == prefix;
@@ -493,8 +552,9 @@ fn receive_prefix(link: &mut Link, option: &[u8]) {
         return;
     }
     // Those given by a server do not come from here.
-    let is_same =
-        |own: &&mut Own| own.length == length && same_network(own.address, prefix, length);
+    let is_same = |own: &&mut Own| {
+        !own.is_manual && own.length == length && same_network(own.address, prefix, length)
+    };
     if let Some(own) = known.own.iter_mut().find(is_same) {
         own.preferred = after(preferred);
         let left = seconds_until(own.valid);
@@ -505,7 +565,11 @@ fn receive_prefix(link: &mut Link, option: &[u8]) {
         }
     } else if valid > 0 && known.own.len() < MOST {
         let network = prefix.to_bits() >> 64 << 64;
-        let address = network | identifier(link.mac());
+        let address = network | own;
+        // It is the one that someone has chosen.
+        if known.own.iter().any(|own| own.address.to_bits() == address) {
+            return;
+        }
         add(link, address.into(), length, after(preferred), after(valid));
     }
 }
