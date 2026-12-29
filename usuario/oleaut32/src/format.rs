@@ -1,8 +1,9 @@
 //! Writing values with a format, as `Format` does in Visual Basic (`VarFormat`): `#,##0.00`,
-//! `dd-mmm-yy`, `(@@@) @@@`, `Long Date`… The names of the months and days and the order of dates
-//! are those of the United States, the only language of mi-os.
+//! `dd-mmm-yy`, `(@@@) @@@`, `Long Date`… The formats are written as in the United States, but what
+//! comes out has the names, the separators and the order of the language of `language.rs`.
 
 use crate::errors::put_text;
+use crate::language::{self, Marks, with};
 use crate::value::{self, Value};
 use crate::variant::{follow, kind, kind_of, read};
 use crate::{E_INVALIDARG, OVERFLOW, S_OK, dates, new_text};
@@ -14,31 +15,6 @@ type Result<T> = core::result::Result<T, i32>;
 
 const BUFFER_TOO_SMALL: i32 = 0x8002_8016_u32 as i32;
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const DAYS: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
-const SHORT_NAME: usize = 3;
-
 /// How the caller counts weeks.
 #[derive(Clone, Copy)]
 struct Weeks {
@@ -49,21 +25,37 @@ struct Weeks {
 
 impl Weeks {
     fn new(first_day: i32, first_week: i32) -> Result<Self> {
-        match (first_day, first_week) {
-            (0..=7, 0..=3) => Ok(Self {
-                first_day: (first_day.max(1) - 1) as i64,
-                first_week,
-            }),
-            _ => Err(E_INVALIDARG),
+        if !(0..=7).contains(&first_day) || !(0..=3).contains(&first_week) {
+            return Err(E_INVALIDARG);
         }
+        // With zero, those of the language, which counts the days from Monday.
+        let first_day = match first_day {
+            0 => (language::number(language::FIRST_DAY) as i64 + 1) % 7,
+            _ => i64::from(first_day) - 1,
+        };
+        let first_week = match (first_week, language::number(language::FIRST_WEEK)) {
+            (0, 1) => WHOLE,
+            (0, 2) => FOUR_DAYS,
+            _ => first_week,
+        };
+        Ok(Self {
+            first_day,
+            first_week,
+        })
     }
 }
+
+/// Which week is the first one of the year: the first with four days, or the first whole one.
+const FOUR_DAYS: i32 = 2;
+const WHOLE: i32 = 3;
 
 // --- Reading the format ---
 
 /// A piece of the format.
 enum Part {
     Literal(char),
+    /// What separates the parts of a date or of a time, which depends on the language.
+    Separator(char),
     /// A digit, which if missing becomes a zero (`0`) or nothing (`#`).
     Digit(bool),
     Point,
@@ -73,6 +65,8 @@ enum Part {
     Date(char, usize),
     /// Morning or afternoon, written like this.
     Half(&'static str, &'static str),
+    /// As the language says.
+    OwnHalf,
     /// A letter of the text, which if missing becomes a space (`@`) or nothing (`&`).
     Letter(bool),
 }
@@ -215,6 +209,7 @@ impl Reader {
                 };
                 self.what = What::Date;
                 let half = match (letter, *morning) {
+                    _ if *written == "AMPM" => Part::OwnHalf,
                     ('a', "AM") => Part::Half("am", "pm"),
                     ('a', _) => Part::Half("a", "p"),
                     _ => Part::Half(morning, evening),
@@ -239,6 +234,7 @@ impl Reader {
                 self.section.parts.push(Part::Date('t', 5));
                 return 5;
             }
+            '/' | ':' => self.section.parts.push(Part::Separator(letter)),
             _ => self.literal(letter),
         }
         1
@@ -349,7 +345,7 @@ impl Number {
 }
 
 /// Writes a number in a section. Also says whether it ended up as zero.
-fn write_number(section: &Section, number: &Number) -> (String, bool) {
+fn write_number(section: &Section, number: &Number, marks: &Marks) -> (String, bool) {
     let mut number = number.clone();
     number.whole = number.whole.saturating_add(section.scale);
     let parts = &section.parts;
@@ -394,7 +390,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
         if place < written {
             text.push(number.digit(place).unwrap_or(b'0') as char);
             if section.grouped && place > 0 && place % 3 == 0 {
-                text.push(',');
+                text.push_str(&marks.thousands);
             }
         }
     };
@@ -404,7 +400,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
     let (mut seen, mut after) = (0, 0);
     for (at, part) in parts.iter().enumerate() {
         match part {
-            Part::Literal(letter) => text.push(*letter),
+            Part::Literal(letter) | Part::Separator(letter) => text.push(*letter),
             Part::Point => {
                 // With no place in front, they go here.
                 if places == 0 {
@@ -412,7 +408,7 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
                         .rev()
                         .for_each(|place| whole_digit(&mut text, place));
                 }
-                text.push('.');
+                text.push_str(&marks.decimal);
             }
             Part::Digit(_) if at < point => {
                 let place = places as i32 - 1 - seen;
@@ -449,8 +445,8 @@ fn write_number(section: &Section, number: &Number) -> (String, bool) {
 }
 
 /// With the section that corresponds to its sign. What ends up as zero no longer has one.
-fn with_number(format: &Format, number: &Number) -> String {
-    let (text, is_zero) = write_number(&format.sections[0], number);
+fn with_number(format: &Format, number: &Number, marks: &Marks) -> String {
+    let (text, is_zero) = write_number(&format.sections[0], number, marks);
     if number.is_zero() || is_zero {
         let zero = Number {
             negative: false,
@@ -459,12 +455,12 @@ fn with_number(format: &Format, number: &Number) -> String {
         };
         let own = format
             .section(2)
-            .map(|section| write_number(section, &zero).0);
+            .map(|section| write_number(section, &zero, marks).0);
         return own.unwrap_or(text);
     }
     match format.section(1) {
         _ if !number.negative || text.is_empty() => text,
-        Some(section) => write_number(section, number).0,
+        Some(section) => write_number(section, number, marks).0,
         None => alloc::format!("-{text}"),
     }
 }
@@ -499,8 +495,6 @@ fn week_day(day: i64, weeks: Weeks) -> i64 {
 
 /// Which week of the year it is.
 fn week(day: i64, year: i64, weeks: Weeks) -> i64 {
-    const FOUR_DAYS: i32 = 2;
-    const WHOLE: i32 = 3;
     let start = start_of(year);
     let before = week_day(start, weeks);
     let first = match weeks.first_week {
@@ -534,7 +528,6 @@ impl Moment {
     }
 
     fn write(&self, section: &Section, weeks: Weeks) -> Result<String> {
-        const ONLY_TIME: u32 = 1;
         let Date {
             year,
             month,
@@ -547,7 +540,7 @@ impl Moment {
         let has_half = section
             .parts
             .iter()
-            .any(|one| matches!(one, Part::Half(..)));
+            .any(|one| matches!(one, Part::Half(..) | Part::OwnHalf));
         let mut text = String::new();
         // After the hour, `m` is the minutes.
         let mut last = ' ';
@@ -555,6 +548,18 @@ impl Moment {
             let (letter, count) = match part {
                 Part::Literal(letter) => {
                     text.push(*letter);
+                    continue;
+                }
+                Part::Separator(letter) => {
+                    let kind = match letter {
+                        '/' => language::DATE_SEPARATOR,
+                        _ => language::TIME_SEPARATOR,
+                    };
+                    text.push_str(&language::text(kind));
+                    continue;
+                }
+                Part::OwnHalf => {
+                    text.push_str(&language::half(hour));
                     continue;
                 }
                 Part::Half(morning, evening) => {
@@ -566,39 +571,30 @@ impl Moment {
                 _ => continue,
             };
             last = letter;
-            let month_name = MONTHS[(month - 1) as usize % 12];
-            let day_name = DAYS[(today + 1).rem_euclid(7) as usize];
+            let own = |kind| language::write_date(self.units, &language::text(kind));
             let number = match (letter, count) {
                 ('c', _) => {
                     text.push_str(&dates::text(self.value, 0)?);
                     continue;
                 }
                 ('t', _) => {
-                    text.push_str(&dates::text(self.value, ONLY_TIME)?);
+                    text.push_str(&own(language::LONG_TIME));
                     continue;
                 }
-                ('d', 3) => {
-                    text.push_str(&day_name[..SHORT_NAME]);
-                    continue;
-                }
-                ('d', 4) => {
-                    text.push_str(day_name);
+                ('d', 3 | 4) => {
+                    text.push_str(&language::day_name(today + 1, count == 3));
                     continue;
                 }
                 ('d', 5) => {
-                    text.push_str(&alloc::format!("{month}/{day}/{year}"));
+                    text.push_str(&own(language::SHORT_DATE));
                     continue;
                 }
                 ('d', 6) => {
-                    text.push_str(&alloc::format!("{day_name}, {month_name} {day}, {year}"));
+                    text.push_str(&own(language::LONG_DATE));
                     continue;
                 }
-                ('m', 3) => {
-                    text.push_str(&month_name[..SHORT_NAME]);
-                    continue;
-                }
-                ('m', 4) => {
-                    text.push_str(month_name);
+                ('m', 3 | 4) => {
+                    text.push_str(&language::month_name(month, count == 3));
                     continue;
                 }
                 ('d', _) => day,
@@ -647,7 +643,7 @@ fn write_text(section: &Section, text: &str) -> String {
     let mut written = String::new();
     for part in &section.parts {
         match part {
-            Part::Literal(letter) => written.push(*letter),
+            Part::Literal(letter) | Part::Separator(letter) => written.push(*letter),
             Part::Letter(has_space) => {
                 let next = match blank {
                     0 => letters.next(),
@@ -676,9 +672,8 @@ fn write_text(section: &Section, text: &str) -> String {
 
 /// A named format: what it means, or which two words it chooses.
 fn named(name: &str) -> Option<(&'static str, Option<[&'static str; 2]>)> {
-    const NAMES: [(&str, &str); 13] = [
+    const NAMES: [(&str, &str); 12] = [
         ("General Number", ""),
-        ("Currency", "$#,##0.00;($#,##0.00)"),
         ("Fixed", "0.00"),
         ("Standard", "#,##0.00"),
         ("Percent", "0.00%"),
@@ -710,6 +705,39 @@ fn named(name: &str) -> Option<(&'static str, Option<[&'static str; 2]>)> {
     found.or_else(words)
 }
 
+/// The money one, which the language says how it is: positive and negative.
+fn money_format() -> String {
+    let (positive, negative) = language::money_pictures();
+    let number = number_format(language::number(language::MONEY_DIGITS), true, true);
+    let [positive, negative] = [positive, negative].map(|picture| money(picture, &number));
+    alloc::format!("{positive};{negative}")
+}
+
+/// Puts a number and the symbol of the currency where a picture says.
+fn money(picture: &str, number: &str) -> String {
+    let symbol = alloc::format!("\"{}\"", language::text(language::CURRENCY));
+    // One by one: the symbol can have an `n`.
+    let mut text = String::new();
+    for letter in picture.chars() {
+        match letter {
+            '$' => text.push_str(&symbol),
+            'n' => text.push_str(number),
+            _ => text.push(letter),
+        }
+    }
+    text
+}
+
+fn number_format(decimals: usize, leading_zero: bool, grouped: bool) -> String {
+    let mut wanted = String::from(if grouped { "#,##" } else { "#" });
+    wanted.push(if leading_zero { '0' } else { '#' });
+    if decimals > 0 {
+        wanted.push('.');
+        (0..decimals).for_each(|_| wanted.push('0'));
+    }
+    wanted
+}
+
 fn letters(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
@@ -720,7 +748,17 @@ unsafe fn format(source: *const u8, wanted: &str, weeks: Weeks) -> Result<Option
     let source = (&raw const source).cast::<u8>();
     let kind = unsafe { kind_of(source) };
     let is_named = !wanted.is_empty();
-    let (wanted, words) = named(wanted).unwrap_or((wanted, None));
+    let is_money = wanted.eq_ignore_ascii_case("Currency");
+    let money = is_money.then(money_format);
+    let marks = if is_money {
+        Marks::money
+    } else {
+        Marks::numbers
+    };
+    let (wanted, words) = match &money {
+        Some(format) => (&**format, None),
+        None => named(wanted).unwrap_or((wanted, None)),
+    };
     let format = Format::read(wanted);
     let is_empty = matches!(kind, kind::NULL | kind::EMPTY);
     if is_empty && format.what != What::Text {
@@ -736,7 +774,7 @@ unsafe fn format(source: *const u8, wanted: &str, weeks: Weeks) -> Result<Option
                     digits: Vec::new(),
                     whole: 0,
                 };
-                Ok(section.map(|section| write_number(section, &zero).0))
+                Ok(section.map(|section| write_number(section, &zero, &Marks::numbers()).0))
             }
             _ => Ok(None),
         };
@@ -795,7 +833,7 @@ unsafe fn format(source: *const u8, wanted: &str, weeks: Weeks) -> Result<Option
                 }
             };
             match number {
-                Ok(number) => Ok(Some(with_number(&format, &number))),
+                Ok(number) => Ok(Some(with_number(&format, &number, &marks()))),
                 Err(_) => as_is(text()?),
             }
         }
@@ -880,7 +918,7 @@ pub unsafe extern "system" fn VarFormatFromTokens(
     tokens: *const u8,
     flags: u32,
     target: *mut *mut u16,
-    _language: u32,
+    language: u32,
 ) -> i32 {
     if tokens.is_null() {
         return E_INVALIDARG;
@@ -888,7 +926,9 @@ pub unsafe extern "system" fn VarFormatFromTokens(
     unsafe {
         let [_, first_day, first_week] = tokens.cast::<Tokens>().read();
         let (first_day, first_week) = (first_day as i32, first_week as i32);
-        VarFormat(value, wanted, first_day, first_week, flags, target)
+        with(language, || {
+            VarFormat(value, wanted, first_day, first_week, flags, target)
+        })
     }
 }
 
@@ -914,60 +954,76 @@ struct Style {
     grouped: i32,
 }
 
-/// `before` and `after` go at the sides of the number; parentheses are the normal thing for money.
-unsafe fn styled(
-    value: *const u8,
-    style: Style,
-    (before, after, usual_parentheses): (&str, &str, bool),
-    target: *mut *mut u16,
-) -> i32 {
+/// What the number is.
+#[derive(Clone, Copy, PartialEq)]
+enum Styled {
+    Number,
+    Percent,
+    Money,
+}
+
+unsafe fn styled(value: *const u8, style: Style, what: Styled, target: *mut *mut u16) -> i32 {
     const USUAL: i32 = -2;
-    let chosen = |given: i32, usual| if given == USUAL { usual } else { given != 0 };
     if value.is_null() || !(-1..=255).contains(&style.decimals) {
         return E_INVALIDARG;
     }
-    let decimals = if style.decimals < 0 {
-        2
-    } else {
-        style.decimals as usize
+    let is_money = what == Styled::Money;
+    let decimals = usize::try_from(style.decimals).unwrap_or_else(|_| {
+        language::number(match is_money {
+            true => language::MONEY_DIGITS,
+            false => language::DIGITS,
+        })
+    });
+    let leading_zero = match style.leading_zero {
+        USUAL => language::number(language::LEADING_ZERO) != 0,
+        given => given != 0,
     };
-    let mut wanted = String::from(if chosen(style.grouped, true) {
-        "#,##"
-    } else {
-        "#"
-    });
-    wanted.push(if chosen(style.leading_zero, true) {
-        '0'
-    } else {
-        '#'
-    });
-    if decimals > 0 {
-        wanted.push('.');
-        (0..decimals).for_each(|_| wanted.push('0'));
-    }
-    let wanted = alloc::format!("{before}{wanted}{after}");
+    let number = number_format(decimals, leading_zero, style.grouped != 0);
+    // The negative one also ends up with the text of the positive one.
+    let (positive, negative) = match what {
+        Styled::Money => language::money_pictures(),
+        _ => (
+            "n",
+            if language::number(language::NEGATIVE_ORDER) == 0 {
+                "(n)"
+            } else {
+                "-n"
+            },
+        ),
+    };
+    let negative = match style.parentheses {
+        USUAL => negative.into(),
+        0 if !negative.starts_with('(') => negative.into(),
+        0 => alloc::format!("-{positive}"),
+        _ => alloc::format!("({positive})"),
+    };
+    let after = if what == Styled::Percent { "%" } else { "" };
+    let wanted = alloc::format!("{number}{after}");
     let run = || {
         // What ends up as zero after rounding is no longer negative.
         let source = unsafe { follow(value) }?;
         let read = unsafe { read((&raw const source).cast()) }?;
         let mut number = Number::new(&read.text(false)?)?;
-        let format = Format::read(&wanted);
-        number.round(decimals + format.sections[0].scale as usize);
+        let scale = Format::read(&wanted).sections[0].scale as usize;
+        number.round(decimals + scale);
         let is_negative = core::mem::take(&mut number.negative) && !number.is_zero();
-        let text = with_number(&format, &number);
-        Ok(Some(
-            match (is_negative, chosen(style.parentheses, usual_parentheses)) {
-                (true, true) => alloc::format!("({text})"),
-                (true, false) => alloc::format!("-{text}"),
-                _ => text,
-            },
-        ))
+        let picture = if is_negative { &negative } else { positive };
+        let format = Format::read(&match is_money {
+            true => money(picture, &wanted),
+            false => picture.replace('n', &wanted),
+        });
+        let marks = if is_money {
+            Marks::money
+        } else {
+            Marks::numbers
+        };
+        Ok(Some(with_number(&format, &number, &marks())))
     };
     unsafe { give(target, run()) }
 }
 
 macro_rules! with_style {
-    ($($name:ident = $around:expr;)*) => { $(
+    ($($name:ident = $what:expr;)*) => { $(
         #[allow(clippy::too_many_arguments)]
         pub unsafe extern "system" fn $name(
             value: *const u8,
@@ -979,24 +1035,15 @@ macro_rules! with_style {
             target: *mut *mut u16,
         ) -> i32 {
             let style = Style { decimals, leading_zero, parentheses, grouped };
-            unsafe { styled(value, style, $around, target) }
+            unsafe { styled(value, style, $what, target) }
         }
     )* };
 }
 
 with_style! {
-    VarFormatNumber = ("", "", false);
-    VarFormatPercent = ("", "%", false);
-    VarFormatCurrency = ("$", "", true);
-}
-
-fn name(name: &str, is_short: i32) -> Result<Option<String>> {
-    let name = if is_short != 0 {
-        &name[..SHORT_NAME]
-    } else {
-        name
-    };
-    Ok(Some(name.into()))
+    VarFormatNumber = Styled::Number;
+    VarFormatPercent = Styled::Percent;
+    VarFormatCurrency = Styled::Money;
 }
 
 pub unsafe extern "system" fn VarMonthName(
@@ -1006,7 +1053,12 @@ pub unsafe extern "system" fn VarMonthName(
     target: *mut *mut u16,
 ) -> i32 {
     match month {
-        1..=12 => unsafe { give(target, name(MONTHS[month as usize - 1], is_short)) },
+        1..=12 => unsafe {
+            give(
+                target,
+                Ok(Some(language::month_name(month.into(), is_short != 0))),
+            )
+        },
         _ => E_INVALIDARG,
     }
 }
@@ -1021,7 +1073,7 @@ pub unsafe extern "system" fn VarWeekdayName(
     match (day, Weeks::new(first_day, 0)) {
         (1..=7, Ok(weeks)) => {
             let day = (day as i64 - 1 + weeks.first_day) % 7;
-            unsafe { give(target, name(DAYS[day as usize], is_short)) }
+            unsafe { give(target, Ok(Some(language::day_name(day, is_short != 0)))) }
         }
         _ => E_INVALIDARG,
     }

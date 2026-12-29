@@ -1,6 +1,7 @@
 //! Functions that very few programs ask for: single-byte versions, shutting down the machine, and
 //! queries about things mi-os does not have.
 
+use crate::locale::Locale;
 use crate::process::{CreateProcessA, ProcessInformation, StartupInfo};
 use crate::regions::{
     CurrencyFormat, FindNLSStringEx, GetCurrencyFormatW, GetNumberFormatW, NumberFormat,
@@ -142,11 +143,11 @@ pub extern "system" fn PerfDeleteInstance(_: u64, _: u64) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumCalendarInfoW(
     callback: extern "system" fn(*mut u16) -> Bool,
-    _locale: u32,
+    locale: u32,
     _calendar: u32,
     kind: u32,
 ) -> Bool {
-    let Some(text) = calendar_text(kind) else {
+    let Some(text) = calendar_text(Locale::by_number_or_english(locale), kind) else {
         return fail(error::INVALID_FLAGS);
     };
     let mut text: Vec<u16> = text.encode_utf16().chain([0]).collect();
@@ -155,16 +156,19 @@ pub extern "system" fn EnumCalendarInfoW(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn EnumCalendarInfoExEx(
+pub unsafe extern "system" fn EnumCalendarInfoExEx(
     callback: extern "system" fn(*mut u16, u32, *mut u16, u64) -> Bool,
-    _locale: *const u16,
+    locale: *const u16,
     _calendar: u32,
     _reserved: u64,
     kind: u32,
     context: u64,
 ) -> Bool {
     const GREGORIAN: u32 = 1;
-    let Some(text) = calendar_text(kind) else {
+    let Some(locale) = (unsafe { Locale::by_name(locale) }) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let Some(text) = calendar_text(locale, kind) else {
         return fail(error::INVALID_FLAGS);
     };
     let mut text: Vec<u16> = text.encode_utf16().chain([0]).collect();

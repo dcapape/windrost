@@ -123,7 +123,8 @@ unsafe fn arithmetic() {
         check("textos", two(VarAdd, text("1"), text("2")), give(8, "12"));
         check(
             "texto y número",
-            two(VarAdd, text("1.5"), short(2)),
+            // As it is written in Spain, which is what the user has.
+            two(VarAdd, text("1,5"), short(2)),
             give(5, "3.5"),
         );
         check("con nada", two(VarAdd, NULL, short(2)), give(1, ""));

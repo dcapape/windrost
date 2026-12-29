@@ -102,26 +102,6 @@ pub unsafe extern "system" fn LoadModule(name: *const u8, with: *const LoadWith)
     }
 }
 
-/// Countries, by their two-letter name.
-#[unsafe(no_mangle)]
-pub extern "system" fn EnumSystemGeoNames(
-    class: u32,
-    callback: extern "system" fn(*const u16, u64) -> Bool,
-    data: u64,
-) -> Bool {
-    const NATION: u32 = 16;
-    if class != NATION {
-        return fail(error::INVALID_FLAGS);
-    }
-    for name in crate::regions::names() {
-        let name: alloc::vec::Vec<u16> = name.encode_utf16().chain([0]).collect();
-        if callback(name.as_ptr(), data) == 0 {
-            break;
-        }
-    }
-    TRUE
-}
-
 /// One processor, in the first group.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumaNodeProcessorMask2(

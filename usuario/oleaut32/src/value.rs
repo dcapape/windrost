@@ -1,7 +1,8 @@
 //! The values inside and how to go from one to another: numbers, currency, dates and texts. They
-//! are written and read as in the United States, which is the only language of mi-os.
+//! are written and read in the language of `language.rs`.
 
 use crate::dates;
+use crate::language::{self, Marks};
 use crate::{OVERFLOW, TYPE_MISMATCH};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -401,7 +402,21 @@ impl Written {
         } else if let Some(rest) = text.strip_suffix(['-', '+']) {
             (negative, text) = (text.ends_with('-'), rest.trim_end());
         }
-        text = text.strip_prefix('$').unwrap_or(text).trim_start();
+        // The most common ones need nothing from the language.
+        let is_simple = |c: char| c.is_ascii_digit() || "-+eE".contains(c);
+        let marks = match text.chars().all(is_simple) {
+            true => None,
+            false => {
+                let symbol = language::text(language::CURRENCY);
+                let is_money = text.contains(&symbol);
+                text = language::without(text, &symbol);
+                Some(if is_money {
+                    Marks::money()
+                } else {
+                    Marks::numbers()
+                })
+            }
+        };
         if let (false, Some(rest)) = (negative, text.strip_prefix('-')) {
             (negative, text) = (true, rest);
         }
@@ -409,12 +424,30 @@ impl Written {
             Some((number, exponent)) => (number, exponent.parse::<i32>().ok()?),
             None => (text, 0),
         };
-        let (whole, rest) = number.split_once('.').unwrap_or((number, ""));
+        let split = marks
+            .as_ref()
+            .and_then(|marks| number.split_once(&*marks.decimal));
+        let (whole, rest) = split.unwrap_or((number, ""));
         // Thousands separators are accepted anywhere after a digit.
-        if whole.starts_with(',') {
-            return None;
-        }
-        let whole = whole.replace(',', "");
+        let whole = match &marks {
+            Some(Marks { thousands, .. }) if !thousands.is_empty() => {
+                if whole.starts_with(&**thousands) {
+                    return None;
+                }
+                let whole = whole.replace(&**thousands, "");
+                // There are several spaces, but only one on the keyboard.
+                match thousands.chars().all(char::is_whitespace) {
+                    true => whole.replace(char::is_whitespace, ""),
+                    false => whole,
+                }
+            }
+            _ => whole.into(),
+        };
+        // Windows also skips them after the decimal separator.
+        let rest = match &marks {
+            Some(marks) if !marks.thousands.is_empty() => rest.replace(&*marks.thousands, ""),
+            _ => rest.into(),
+        };
         let digits = alloc::format!("{whole}{rest}");
         if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
             return None;
@@ -592,13 +625,21 @@ impl Value<'_> {
             Self::Bool(false) if alpha => "False".into(),
             Self::Bool(value) => if *value { "-1" } else { "0" }.into(),
             Self::Integer(value) => value.to_string(),
-            Self::Single(value) => real_text(*value as f64, 7),
-            Self::Real(value) => real_text(*value, 15),
+            Self::Single(value) => localized(real_text(*value as f64, 7)),
+            Self::Real(value) => localized(real_text(*value, 15)),
             Self::Date(value) => dates::text(*value, 0)?,
-            Self::Decimal(value) => value.text(),
-            Self::Money(_) => self.decimal()?.text(),
+            Self::Decimal(value) => localized(value.text()),
+            Self::Money(_) => localized(self.decimal()?.text()),
         };
         Ok(text.encode_utf16().collect())
+    }
+}
+
+/// With the decimal separator of the language.
+fn localized(text: String) -> String {
+    match text.contains('.') {
+        true => text.replace('.', &language::text(language::DECIMAL)),
+        false => text,
     }
 }
 

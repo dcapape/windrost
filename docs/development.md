@@ -98,6 +98,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `settings` | Settings window: time zone, country, and date, number and money formats |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
 | `network`, `manager` | Network and package manager. They need the Internet |
@@ -139,7 +140,7 @@ hand. The tests fail if it is out of date.
 | Command | What it does |
 |---|---|
 | `cargo xtask components` | Regenerate the inventory |
-| `cargo xtask components prepare` | Download the required versions and build the desktop |
+| `cargo xtask components prepare` | Download the required versions, and build the desktop and the settings window |
 | `cargo xtask components news` | List components with a new version |
 | `cargo xtask components update rustls` | Update one and run all the tests |
 | `cargo xtask components update` | Update all those that do not break compatibility |
@@ -154,3 +155,15 @@ Versions are exact, so nothing changes unless you ask for it. To use a new libra
 The desktop and Rustyard come from forks with changes for mi-os:
 [RustShell](https://github.com/dcapape/RustShell/tree/mi-os) and
 [Rustyard](https://github.com/dcapape/rustyard/tree/mi-os).
+
+The settings window is ours, in
+[windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10
+and 11. It only talks to mi-os through Windows functions and two of `kernel32.dll` that Windows does
+not have: `MiosVersion`, which it also uses to know where it is, and `MiosSetUserLocale`, which chooses
+the language of the formats. The clock of the taskbar and Internet time have no functions in Windows:
+the window writes the same registry values as Windows, which RustShell and `w32tm` read. To change it,
+push the change there, update its commit in `components.txt` and run
+`cargo xtask components prepare`.
+
+The languages of the formats, like the time zones and the countries, are not in the repository:
+`xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).

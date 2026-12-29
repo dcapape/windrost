@@ -152,7 +152,7 @@ Some of them are provided by another library. For example, `advapi32` is part of
 
 **`oleaut32` and `propsys`**
 - Support `VARIANT`, `SAFEARRAY`, dates, `PROPVARIANT`, conversions and arithmetic. Numbers and dates
-  always use US formats.
+  use the requested language or that of the user.
 - Type libraries can be read, created and registered (`LoadTypeLib`, `CreateTypeLib2`), and used to call
   objects by function name (`IDispatch`).
 - `OleLoadPicture` opens BMP, GIF, JPEG, icons and metafiles.

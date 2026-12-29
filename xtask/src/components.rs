@@ -53,6 +53,12 @@ const DESKTOP: &str = "https://github.com/dcapape/RustShell";
 const DESKTOP_BRANCH: &str = "mi-os";
 const DESKTOP_NAME: &str = "rustshell";
 const DESKTOP_FILES: [&str; 2] = ["rust-shell.exe", "LICENSE"];
+/// And the settings, which are ours but are also for Windows, and so have a repository of their own.
+/// They are built here too.
+const SETTINGS: &str = "https://github.com/dcapape/windrost-settings";
+const SETTINGS_BRANCH: &str = "main";
+const SETTINGS_NAME: &str = "windrost-settings";
+const SETTINGS_FILES: [&str; 2] = ["windrost-settings.exe", "LICENSE"];
 /// And the font the icons come from, which publishes no releases.
 const ICONS: &str = "https://github.com/microsoft/fluentui-system-icons";
 const ICONS_NAME: &str = "iconos";
@@ -91,7 +97,8 @@ Usage: cargo xtask components [order]
   (no order)    regenerates COMPONENTS.md with everything that is used
   check         fails if COMPONENTS.md is not up to date
   prepare       downloads Limine, the fonts, coreutils, notepad0, taskman, Pinget,
-                Rustyard, Mesa, lavapipe and DXVK, if not already there
+                Rustyard, the desktop, the settings, Mesa, lavapipe and DXVK, if not
+                already there
   news          shows which components have a new version
   update [name [version]]
                 changes that component, runs all the tests and, if any fails,
@@ -395,8 +402,11 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
     let rustyard: (_, &'static [_]) = ("rustyard", &RUSTYARD_FILES);
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
+    let settings: (_, &'static [_]) = (SETTINGS_NAME, &SETTINGS_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
-    let programs = [coreutils, notepad, tasks, pinget, rustyard, desktop];
+    let programs = [
+        coreutils, notepad, tasks, pinget, rustyard, desktop, settings,
+    ];
     FONTS
         .into_iter()
         .chain([icons, mesa, lavapipe, dxvk])
@@ -446,25 +456,47 @@ pub fn icons() -> [PathBuf; 2] {
     ICONS_FILES.map(|file| font_folder(ICONS_NAME).join(file))
 }
 
+/// The one of the texts of windows.
+pub fn interface_font() -> PathBuf {
+    font_folder("selawik").join("selawk.ttf")
+}
+
 /// `rust-shell.exe`, its license and where it comes from.
 pub fn desktop() -> Result<([PathBuf; 2], String)> {
-    let version = tool(DESKTOP_NAME)?.version;
-    let folder = font_folder(DESKTOP_NAME);
-    if !font_is(&folder, DESKTOP_NAME, &version) {
-        let order = "cargo xtask components prepare";
-        return Err(format!("the desktop is not up to date: run «{order}»").into());
-    }
+    let (version, files) = built_here(DESKTOP_NAME, DESKTOP_FILES)?;
     let origin = format!(
         "RustShell, with changes for mi-os, and under the MIT license (LICENSE.txt).\r\n\
          Its source code: {DESKTOP}/tree/{version}\r\n"
     );
-    Ok((DESKTOP_FILES.map(|file| folder.join(file)), origin))
+    Ok((files, origin))
 }
 
-/// Downloads the desktop's code, applies the changes and builds it in `folder`.
-fn build_desktop(folder: &Path, version: &str) -> Result {
+/// `windrost-settings.exe`, its license and where it comes from.
+pub fn settings() -> Result<([PathBuf; 2], String)> {
+    let (version, files) = built_here(SETTINGS_NAME, SETTINGS_FILES)?;
+    let origin = format!(
+        "Windrost Settings. It is free software, under the GPL, version 3 or later \
+         (LICENSE.txt).\r\nIts source code: {SETTINGS}/tree/{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// The version and the files of a program that `prepare` builds.
+fn built_here(name: &str, files: [&str; 2]) -> Result<(String, [PathBuf; 2])> {
+    let version = tool(name)?.version;
+    let folder = font_folder(name);
+    if !font_is(&folder, name, &version) {
+        let order = "cargo xtask components prepare";
+        return Err(format!("{name} is not up to date: run «{order}»").into());
+    }
+    Ok((version, files.map(|file| folder.join(file))))
+}
+
+/// Downloads the code of a program and builds it in `folder`. `files` are the program and its
+/// license.
+fn build_source(folder: &Path, repository: &str, version: &str, files: [&str; 2]) -> Result {
     let archive = folder.join("source.zip");
-    save(&format!("{DESKTOP}/archive/{version}.zip"), &archive)?;
+    save(&format!("{repository}/archive/{version}.zip"), &archive)?;
     let source = folder.join("source");
     // Without leaving half-done remains.
     if source.exists() {
@@ -473,7 +505,9 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
     fs::create_dir(&source)?;
     extract(&archive, &source)?;
     let inner = fs::read_dir(&source)?.next();
-    let inner = inner.ok_or("the desktop source is empty")??.path();
+    let inner = inner
+        .ok_or_else(|| format!("the source of {repository} is empty"))??
+        .path();
     let target = folder.join("built");
     let dlltool = format!("-Cdlltool={}", std::env::current_exe()?.display());
     let mut cargo = Command::new(env!("CARGO"));
@@ -488,11 +522,11 @@ fn build_desktop(folder: &Path, version: &str) -> Result {
             format!("{dlltool}\x1F-Awarnings"),
         );
     if !cargo.current_dir(&inner).status()?.success() {
-        return Err("the desktop cannot be built".into());
+        return Err(format!("{repository} cannot be built").into());
     }
-    let program = target.join(WINDOWS).join("release").join(DESKTOP_FILES[0]);
-    fs::copy(program, folder.join(DESKTOP_FILES[0]))?;
-    fs::copy(inner.join(DESKTOP_FILES[1]), folder.join(DESKTOP_FILES[1]))?;
+    let program = target.join(WINDOWS).join("release").join(files[0]);
+    fs::copy(program, folder.join(files[0]))?;
+    fs::copy(inner.join(files[1]), folder.join(files[1]))?;
     Ok(())
 }
 
@@ -705,8 +739,8 @@ fn latest_change(repository: &str, branch: &str) -> Result<String> {
     Ok(change.ok_or_else(error)?.into())
 }
 
-/// Latest version of a tool or a font. Google's fonts, the desktop
-/// and the icons, which publish no number, are the start of the latest change.
+/// Latest version of a tool or a font. Google's fonts, the desktop,
+/// the settings and the icons, which publish no number, are the start of the latest change.
 fn latest(name: &str) -> Result<String> {
     match name {
         "limine" => Ok(latest_release(LIMINE)?.trim_start_matches('v').into()),
@@ -722,6 +756,7 @@ fn latest(name: &str) -> Result<String> {
             latest_change(GOOGLE_FONTS, &format!("main/ofl/{name}"))
         }
         DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
+        SETTINGS_NAME => latest_change(SETTINGS, SETTINGS_BRANCH),
         ICONS_NAME => latest_change(ICONS, &format!("main/fonts/{}", ICONS_FILES[0])),
         _ => Err(format!("do not know how to look up versions of {name}").into()),
     }
@@ -1116,7 +1151,8 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let url = format!("{RAW}/Devolutions/pinget/{tag}/LICENSE");
             save(&url, &folder.join(PINGET_FILES[1]))?;
         }
-        DESKTOP_NAME => build_desktop(&folder, version)?,
+        DESKTOP_NAME => build_source(&folder, DESKTOP, version, DESKTOP_FILES)?,
+        SETTINGS_NAME => build_source(&folder, SETTINGS, version, SETTINGS_FILES)?,
         ICONS_NAME => {
             for (inner, file) in [("fonts/", ICONS_FILES[0]), ("", ICONS_FILES[1])] {
                 let url = format!("{RAW}/microsoft/fluentui-system-icons/{version}/{inner}{file}");

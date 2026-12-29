@@ -3,6 +3,7 @@
 
 use crate::arch::apic;
 use crate::arch::port::{inb, outb};
+use crate::sync::SpinLock;
 pub use comun::date::{Date, UNITS_PER_SECOND};
 use core::sync::atomic::{AtomicI64, Ordering};
 
@@ -14,6 +15,46 @@ fn read_cmos(register: u8) -> u8 {
         outb(0x70, register);
         inb(0x71)
     }
+}
+
+fn write_cmos(register: u8, value: u8) {
+    // SAFETY: only the clock's registers are written, and only from `write_clock`.
+    unsafe {
+        outb(0x70, register);
+        outb(0x71, value);
+    }
+}
+
+/// The machine's clock, so that the time is still right at the next boot.
+fn write_clock(date: Date) {
+    const STOPPED: u8 = 0x80;
+    let format = read_cmos(0x0B);
+    // While it is stopped, it does not change halfway through.
+    write_cmos(0x0B, format | STOPPED);
+    let hour = match format & 2 {
+        0 => (date.hour + 11) % 12 + 1,
+        _ => date.hour,
+    };
+    let values = [
+        (0, date.second),
+        (2, date.minute),
+        (4, hour),
+        (7, date.day),
+        (8, date.month),
+        (9, date.year % 100),
+    ];
+    for (register, value) in values {
+        let value = value as u8;
+        let mut value = match format & 4 {
+            0 => value / 10 << 4 | value % 10,
+            _ => value,
+        };
+        if register == 4 && format & 2 == 0 && date.hour >= 12 {
+            value |= 0x80;
+        }
+        write_cmos(register, value);
+    }
+    write_cmos(0x0B, format & !STOPPED);
 }
 
 fn read_clock() -> Date {
@@ -59,6 +100,20 @@ pub fn init() {
 
 pub fn now() -> i64 {
     boot_time() + uptime()
+}
+
+/// Sets the time and returns the one there was. `None` if the machine's clock cannot keep it.
+pub fn set(new: i64) -> Option<i64> {
+    static SETTING: SpinLock<()> = SpinLock::new(());
+    let date = Date::from_units(new);
+    if !(2000..2100).contains(&date.year) {
+        return None;
+    }
+    let _guard = SETTING.lock();
+    let before = now();
+    BOOT_TIME.fetch_add(new - before, Ordering::Relaxed);
+    write_clock(date);
+    Some(before)
 }
 
 pub fn boot_time() -> i64 {

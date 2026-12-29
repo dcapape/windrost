@@ -1,6 +1,7 @@
 //! Dates counted in a calendar (`CALDATETIME`), and what is known of each one. Only the Gregorian
 //! one exists, which is also the answer for its variants in other languages.
 
+use crate::locale::Locale;
 use crate::regions::calendar_text;
 use crate::time::SystemTime;
 use crate::{Bool, FALSE, TRUE, error, fail};
@@ -203,7 +204,7 @@ pub unsafe extern "system" fn GetCalendarSupportedDateRange(
 /// Writes the date as the format says, like `GetDateFormatEx`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCalendarDateFormatEx(
-    _locale: *const u16,
+    locale: *const u16,
     flags: u32,
     date: *const Date,
     format: *const u16,
@@ -216,33 +217,15 @@ pub unsafe extern "system" fn GetCalendarDateFormatEx(
             return fail(error::INVALID_PARAMETER);
         };
         let time = SystemTime::from_units(units);
-        crate::dates::GetDateFormatEx(ptr::null(), flags, &time, format, target, size, ptr::null())
+        crate::dates::GetDateFormatEx(locale, flags, &time, format, target, size, ptr::null())
     }
 }
 
 // --- Lists of formats ---
 
-/// Which formats dates are written with, depending on what is requested (`DATE_SHORTDATE`…).
-fn date_formats(flags: u32) -> Option<&'static [&'static str]> {
-    Some(match flags {
-        0 | 1 => &["M/d/yyyy", "M/d/yy", "MM/dd/yy", "MM/dd/yyyy", "yyyy-MM-dd"],
-        2 => &["dddd, MMMM d, yyyy", "MMMM d, yyyy"],
-        8 => &["MMMM yyyy"],
-        _ => return None,
-    })
-}
-
-fn time_formats(flags: u32) -> Option<&'static [&'static str]> {
-    Some(match flags {
-        0 => &["h:mm:ss tt", "hh:mm:ss tt", "H:mm:ss", "HH:mm:ss"],
-        2 => &["h:mm tt", "hh:mm tt", "H:mm", "HH:mm"],
-        _ => return None,
-    })
-}
-
 /// Gives them one by one, until the program wants no more.
 fn offer<T: From<u8>>(
-    texts: Option<&[&str]>,
+    texts: Option<Vec<&str>>,
     units: impl Fn(&str) -> Vec<T>,
     mut callback: impl FnMut(*mut T) -> Bool,
 ) -> Bool {
@@ -267,16 +250,26 @@ fn narrow(text: &str) -> Vec<u8> {
     String::from(text).into_bytes()
 }
 
+fn date_formats(locale: u32, flags: u32) -> Option<Vec<&'static str>> {
+    let locale = Locale::by_number_or_english(locale);
+    locale.language.date_formats(flags)
+}
+
+fn time_formats(locale: u32, flags: u32) -> Option<Vec<&'static str>> {
+    let locale = Locale::by_number_or_english(locale);
+    locale.language.time_formats(flags)
+}
+
 macro_rules! lists {
     ($($name:ident $formats:ident $units:ident $char:ty;)*) => { $(
         #[unsafe(no_mangle)]
         pub extern "system" fn $name(
             callback: Option<extern "system" fn(*mut $char) -> Bool>,
-            _locale: u32,
+            locale: u32,
             flags: u32,
         ) -> Bool {
             match callback {
-                Some(callback) => offer($formats(flags), $units, |text| callback(text)),
+                Some(callback) => offer($formats(locale, flags), $units, |text| callback(text)),
                 None => fail(error::INVALID_PARAMETER),
             }
         }
@@ -295,12 +288,12 @@ macro_rules! with_calendar {
         #[unsafe(no_mangle)]
         pub extern "system" fn $dates(
             callback: Option<extern "system" fn(*mut $char, u32) -> Bool>,
-            _locale: u32,
+            locale: u32,
             flags: u32,
         ) -> Bool {
             match callback {
                 Some(callback) => {
-                    offer(date_formats(flags), $units, |text| callback(text, GREGORIAN))
+                    offer(date_formats(locale, flags), $units, |text| callback(text, GREGORIAN))
                 }
                 None => fail(error::INVALID_PARAMETER),
             }
@@ -309,15 +302,15 @@ macro_rules! with_calendar {
         #[unsafe(no_mangle)]
         pub extern "system" fn $facts(
             callback: Option<extern "system" fn(*mut $char, u32) -> Bool>,
-            _locale: u32,
+            locale: u32,
             _calendar: u32,
             kind: u32,
         ) -> Bool {
             let Some(callback) = callback else {
                 return fail(error::INVALID_PARAMETER);
             };
-            let text = calendar_text(kind);
-            let text = text.as_ref().map(core::slice::from_ref);
+            let text = calendar_text(Locale::by_number_or_english(locale), kind);
+            let text = text.as_deref().map(|text| Vec::from([text]));
             offer(text, $units, |text| callback(text, GREGORIAN))
         }
     )* };
@@ -330,7 +323,7 @@ with_calendar! {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCalendarInfoA(
-    _locale: u32,
+    locale: u32,
     calendar: u32,
     kind: u32,
     target: *mut u8,
@@ -342,9 +335,9 @@ pub unsafe extern "system" fn GetCalendarInfoA(
     unsafe {
         if kind & AS_NUMBER != 0 {
             let null = ptr::null_mut();
-            return crate::regions::GetCalendarInfoW(0, calendar, kind, null, 0, value);
+            return crate::regions::GetCalendarInfoW(locale, calendar, kind, null, 0, value);
         }
-        let Some(text) = calendar_text(kind) else {
+        let Some(text) = calendar_text(Locale::by_number_or_english(locale), kind) else {
             return fail(error::INVALID_FLAGS);
         };
         let text = [text.as_bytes(), &[0]].concat();

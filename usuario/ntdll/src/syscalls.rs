@@ -60,6 +60,7 @@ system_calls! {
         = FLUSH_VIRTUAL_MEMORY;
     #[unsafe(no_mangle)] NtYieldExecution() = YIELD_EXECUTION;
     #[unsafe(no_mangle)] NtQuerySystemTime(time: *mut i64) = QUERY_SYSTEM_TIME;
+    #[unsafe(no_mangle)] NtSetSystemTime(new: *const i64, before: *mut i64) = SET_SYSTEM_TIME;
     #[unsafe(no_mangle)] NtQueryPerformanceCounter(counter: *mut i64, frequency: *mut i64)
         = QUERY_PERFORMANCE_COUNTER;
     #[unsafe(no_mangle)] NtQueryVirtualMemory(process: u64, address: u64, class: u32, buffer: *mut u8, length: u64,

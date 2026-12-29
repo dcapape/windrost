@@ -103,7 +103,7 @@ macro_rules! unsupported {
 
 unsupported! {
     OpenFileById
-    SetSystemTime SetLocalTime SetComputerNameExW
+    SetComputerNameExW
     GetSystemFirmwareTable
     GetProcessInformation GetProcessDEPPolicy GetProcessMitigationPolicy
     SetTokenInformation ImpersonateAnonymousToken

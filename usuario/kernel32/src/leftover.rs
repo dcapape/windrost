@@ -2,6 +2,7 @@
 //! notifications of things that do not change and parts of Windows that mi-os does not have.
 
 use crate::exception::{DecodePointer, EncodePointer};
+use crate::locale::Language;
 use crate::misc::{
     _lread, _lwrite, CreateBoundaryDescriptorW, CreatePrivateNamespaceW, OpenPrivateNamespaceW,
 };
@@ -101,7 +102,7 @@ absent! {
     error::INVALID_PARAMETER => Bool = FALSE; {
         // The segment tables, which only 32-bit programs have.
         GetThreadSelectorEntry Wow64GetThreadSelectorEntry
-        SetLocaleInfoA SetLocaleInfoW SetCalendarInfoA SetCalendarInfoW
+        SetCalendarInfoA SetCalendarInfoW
     }
     error::NO_MORE_FILES => Bool = FALSE; {
         FindNextVolumeMountPointA FindNextVolumeMountPointW FindNextVolumeA
@@ -126,7 +127,7 @@ absent! {
         FindVolumeMountPointClose SetConsoleNumberOfCommandsA SetConsoleNumberOfCommandsW
         SetConsoleHistoryInfo SetMessageWaitingIndicator SetProcessAffinityUpdateMode
         NotifyUILanguageChange RequestWakeupLatency SetThreadpoolStackInformation
-        EnableProcessOptionalXStateFeatures SetUserGeoName UnregisterWaitUntilOOBECompleted
+        EnableProcessOptionalXStateFeatures UnregisterWaitUntilOOBECompleted
         // Choosing processors is a hint.
         SetProcessDefaultCpuSets SetProcessDefaultCpuSetMasks SetThreadSelectedCpuSets
         SetThreadSelectedCpuSetMasks
@@ -415,7 +416,7 @@ pub extern "system" fn EnumSystemLanguageGroupsA(
     TRUE
 }
 
-/// Those that use those letters: here only the existing one is known.
+/// Those that use those letters.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumLanguageGroupLocalesW(
     callback: extern "system" fn(u32, u32, *mut u16, i64) -> Bool,
@@ -426,8 +427,13 @@ pub extern "system" fn EnumLanguageGroupLocalesW(
     if group != 1 {
         return fail(error::INVALID_PARAMETER);
     }
-    let mut text: Vec<u16> = "00000409\0".encode_utf16().collect();
-    callback(group, 0x409, text.as_mut_ptr(), context);
+    for language in Language::all() {
+        let number = alloc::format!("{:08X}\0", language.number());
+        let mut text: Vec<u16> = number.encode_utf16().collect();
+        if callback(group, language.number(), text.as_mut_ptr(), context) == 0 {
+            break;
+        }
+    }
     TRUE
 }
 
@@ -441,8 +447,13 @@ pub extern "system" fn EnumLanguageGroupLocalesA(
     if group != 1 {
         return fail(error::INVALID_PARAMETER);
     }
-    let mut text = *b"00000409\0";
-    callback(group, 0x409, text.as_mut_ptr(), context);
+    for language in Language::all() {
+        let number = alloc::format!("{:08X}\0", language.number());
+        let mut text: Vec<u8> = number.into_bytes();
+        if callback(group, language.number(), text.as_mut_ptr(), context) == 0 {
+            break;
+        }
+    }
     TRUE
 }
 
