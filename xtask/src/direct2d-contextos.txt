@@ -7,7 +7,7 @@ contexto suelto
   con imagen: tiene true, mide 40 30 [40.0, 30.0], puntos [96.0, 96.0], formato [87, 1], mezcla 0, unidades 0, lo mayor 16384
   sin nada: tiene false, mide 0 0 [0.0, 0.0], puntos [96.0, 96.0], formato [0, 0], mezcla 0, unidades 0, lo mayor 16384
   dibujar sin destino 0x88990001
-  formatos [2, 10, 11, 24, 28, 29, 49, 61, 65, 87, 88, 91]
+  formatos [2, 10, 11, 24, 28, 29, 49, 61, 65, 71, 74, 77, 87, 88, 91]
   precisiones [1, 2, 3, 4, 5]
   [87 1 0] 0x0  [87 1 1] 0x0
   [87 3 0] 0x0  [87 3 1] 0x0

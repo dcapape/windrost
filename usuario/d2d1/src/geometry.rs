@@ -349,6 +349,11 @@ fn split(shape: &Shape, tolerance: f32) -> Vec<sweep::Band> {
     })
 }
 
+/// The outline of everything a figure covers, without pieces on top of others.
+pub fn joined(shape: &Shape, tolerance: f32) -> Shape {
+    sweep::outline(&split(shape, tolerance))
+}
+
 unsafe extern "system" fn tessellate(
     this: u64,
     matrix: *const Matrix,
@@ -405,7 +410,7 @@ unsafe extern "system" fn outline(
 ) -> i32 {
     unsafe {
         match placed(this, matrix) {
-            Ok(shape) => sink::send(&sweep::outline(&split(&shape, tolerance)), sink),
+            Ok(shape) => sink::send(&joined(&shape, tolerance), sink),
             Err(status) => status,
         }
     }

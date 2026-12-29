@@ -11,11 +11,11 @@ use crate::owned::{Owned, Part, part_query};
 use crate::paint::{Figure, Layer, Op};
 use crate::state::{Block, Drawing, USUAL};
 use crate::types::{
-    BITMAP_TARGET, BrushProperties, CONTEXT, CONTEXT_1, Color, DC_TARGET, Ellipse, Format,
-    GDI_INTEROP, Matrix, Pixels, Point, RESOURCE, Rect, Rounded, Size, TARGET, TargetProperties,
-    WINDOW_TARGET, matrix_at,
+    BITMAP_TARGET, BrushProperties, CONTEXT, CONTEXT_1, CONTEXT_2, CONTEXT_3, CONTEXT_4, CONTEXT_5,
+    Color, DC_TARGET, Ellipse, Format, GDI_INTEROP, Matrix, Pixels, Point, RESOURCE, Rect, Rounded,
+    Size, TARGET, TargetProperties, WINDOW_TARGET, matrix_at,
 };
-use crate::{E_INVALIDARG, E_NOTIMPL, S_OK, context, extend, geometry, give, list, state, text};
+use crate::{E_INVALIDARG, E_NOTIMPL, S_OK, extend, geometry, give, list, newer, state, text};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -376,7 +376,7 @@ pub fn made(factory: &Owned, is_for_gdi: bool, state: State, device: Owned) -> u
         Kind::Window(_) => (&raw const WINDOW_TABLE).cast(),
         Kind::Device(_) => (&raw const DEVICE_TABLE).cast(),
         Kind::Memory | Kind::Wic(_) => (&raw const MEMORY_TABLE).cast(),
-        Kind::Bound(_) => (&raw const context::TABLE).cast(),
+        Kind::Bound(_) => (&raw const newer::TABLE).cast(),
     };
     let data = Data {
         factory: factory.clone(),
@@ -409,7 +409,10 @@ unsafe extern "system" fn query_target(this: u64, id: *const u8, target: *mut u6
     unsafe {
         let own = &Target::at(this).data;
         let wanted = crate::object::guid(id);
-        let is_context = matches!(wanted, CONTEXT | CONTEXT_1);
+        let is_context = matches!(
+            wanted,
+            CONTEXT | CONTEXT_1 | CONTEXT_2 | CONTEXT_3 | CONTEXT_4 | CONTEXT_5
+        );
         if own.whole.0 != 0 && !is_context {
             return query_target(own.whole.0, id, target);
         }
@@ -434,14 +437,17 @@ unsafe extern "system" fn query_target(this: u64, id: *const u8, target: *mut u6
                 whole: Owned::new(this),
                 device: own.device.clone(),
             };
-            *target = Target::create(&context::TABLE, data);
+            *target = Target::create(&newer::TABLE, data);
             return S_OK;
         }
         crate::object::query(
             this,
             id,
             target,
-            &[RESOURCE, TARGET, kind, CONTEXT, CONTEXT_1],
+            &[
+                RESOURCE, TARGET, kind, CONTEXT, CONTEXT_1, CONTEXT_2, CONTEXT_3, CONTEXT_4,
+                CONTEXT_5,
+            ],
         )
     }
 }

@@ -36,6 +36,35 @@ pub struct Drag {
     base: (usize, usize),
     /// When and where it was double-clicked, in case it turns out to be three.
     double: Option<(u32, Point)>,
+    /// Where the selected text was pressed: if the mouse moves it is dragged, and if not, the caret
+    /// goes there.
+    pressed: Option<Point>,
+    /// The text of this control that is being dragged.
+    pub taken: Option<(usize, usize)>,
+    /// Where what is dragged over the control would be dropped, and whether at the end of a line.
+    landing: Option<(usize, bool)>,
+    pub is_registered: bool,
+    pub refuses_drops: bool,
+}
+
+impl Drag {
+    /// With the style of the window.
+    pub fn new(style: u32) -> Self {
+        const NO_DROPS: u32 = 8;
+        Self {
+            refuses_drops: style & NO_DROPS != 0,
+            ..Self::default()
+        }
+    }
+
+    pub fn landing(&self) -> Option<(usize, bool)> {
+        self.landing
+    }
+
+    /// Changes where it would be dropped. Returns where it was.
+    pub fn land(&mut self, at: Option<(usize, bool)>) -> Option<(usize, bool)> {
+        core::mem::replace(&mut self.landing, at)
+    }
 }
 
 fn is_shift() -> bool {
@@ -390,6 +419,10 @@ pub fn mouse_down(window: u64, x: i32, y: i32, is_double: bool) {
         (_, true, _) => Unit::Word,
         _ => Unit::Letter,
     };
+    if unit == Unit::Letter && !is_shift() && rich.is_over_selection(x, y) {
+        rich.drag.pressed = Some(Point { x, y });
+        return;
+    }
     let (at, at_end) = rich.at_point(x, y);
     rich.drag.is_on = true;
     rich.drag.unit = unit;
@@ -407,7 +440,18 @@ pub fn mouse_down(window: u64, x: i32, y: i32, is_double: bool) {
 
 pub fn mouse_move(window: u64, x: i32, y: i32) {
     const PACE_MS: u32 = 60;
+    /// What the mouse can move without it being a drag.
+    const STILL: i32 = 4;
     let Some(rich) = rich(window) else { return };
+    if let Some(at) = rich.drag.pressed {
+        if (at.x - x).abs() >= STILL || (at.y - y).abs() >= STILL {
+            rich.drag.pressed = None;
+            // The state is not used again.
+            host::capture(window, false);
+            crate::drag::start(window);
+        }
+        return;
+    }
     if !rich.drag.is_on {
         return;
     }
@@ -430,6 +474,12 @@ pub fn tick(window: u64, timer: u64) -> bool {
 
 pub fn mouse_up(window: u64) {
     let Some(rich) = rich(window) else { return };
+    if let Some(at) = rich.drag.pressed.take() {
+        let (at, at_end) = rich.at_point(at.x, at.y);
+        rich.select_at(at, at, at_end);
+        host::capture(window, false);
+        return;
+    }
     if core::mem::take(&mut rich.drag.is_on) {
         // The state is not used again.
         host::timer(window, DRAG_TIMER, None);
@@ -441,6 +491,7 @@ pub fn mouse_up(window: u64) {
 pub fn lose_capture(window: u64) {
     if let Some(rich) = rich(window) {
         rich.drag.is_on = false;
+        rich.drag.pressed = None;
         host::timer(window, DRAG_TIMER, None);
     }
 }
@@ -540,6 +591,16 @@ impl Rich {
         Some(start + at)
     }
 
+    /// Whether what can be dragged is at a point.
+    fn is_over_selection(&mut self, x: i32, y: i32) -> bool {
+        let (from, to) = self.range();
+        let is_shown = from != to && self.password == 0;
+        is_shown
+            && self
+                .letter_at(x, y)
+                .is_some_and(|at| (from..to).contains(&at))
+    }
+
     pub fn link_at(&mut self, x: i32, y: i32) -> Option<(usize, usize)> {
         let at = self.letter_at(x, y)?;
         match self.document.letter(at).has(effect::LINK) {
@@ -579,6 +640,7 @@ pub fn set_cursor_at(window: u64, at: Point) -> bool {
     let shape = match rich.link_at(at.x, at.y) {
         Some(_) => HAND,
         None if at.x < rich.area().left + rich.bar() && rich.bar() > 0 => ARROW,
+        None if rich.is_over_selection(at.x, at.y) => ARROW,
         None => TEXT,
     };
     // SAFETY: they are system pointers.

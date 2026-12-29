@@ -81,22 +81,24 @@ pub fn copy(window: u64) {
     }
 }
 
-pub fn copy_range(window: u64, (from, to): (usize, usize)) {
-    let Some(rich) = rich(window) else { return };
-    if from == to || rich.password != 0 {
-        return;
-    }
+/// A range in the two forms in which it leaves the control, with their nulls.
+pub fn text_and_rtf(rich: &mut Rich, from: usize, to: usize) -> (Vec<u8>, Option<Vec<u8>>) {
     let text = visible_text(rich, from, to.min(rich.document.length()));
-    let text: Vec<u8> = text
-        .into_iter()
-        .chain([0])
-        .flat_map(u16::to_le_bytes)
-        .collect();
+    let text = text.into_iter().chain([0]).flat_map(u16::to_le_bytes);
     let rich_text = (!rich.is_plain).then(|| {
         let mut data = rtf::write::write(rich, from, to);
         data.push(0);
         data
     });
+    (text.collect(), rich_text)
+}
+
+pub fn copy_range(window: u64, (from, to): (usize, usize)) {
+    let Some(rich) = rich(window) else { return };
+    if from == to || rich.password != 0 {
+        return;
+    }
+    let (text, rich_text) = text_and_rtf(rich, from, to);
     // SAFETY: it is opened and closed here. Emptying it may send messages, and the state is no
     // longer used.
     unsafe {
@@ -161,7 +163,7 @@ pub fn paste(window: u64, message: (u32, u64, u64), format: u32) {
     }
     let taken = taken(window, format);
     if let Some(rich) = rich(window) {
-        rich.put(taken);
+        rich.put(Kind::Paste, taken);
     }
 }
 
@@ -210,16 +212,16 @@ impl Rich {
     }
 
     /// Puts it in place of the selection, if it fits. Returns how much it has put in.
-    pub fn put(&mut self, taken: Option<Taken>) -> usize {
+    pub fn put(&mut self, kind: Kind, taken: Option<Taken>) -> usize {
         match taken {
             Some(Taken::Piece(piece)) if self.has_room(piece.text.len()) => {
                 let count = piece.text.len();
-                self.replace_piece(Kind::Paste, piece, true);
+                self.replace_piece(kind, piece, true);
                 count
             }
             Some(Taken::Text(text)) if self.has_room(text.len()) => {
                 let count = text.len();
-                self.replace(Kind::Paste, text, true);
+                self.replace(kind, text, true);
                 count
             }
             _ => 0,

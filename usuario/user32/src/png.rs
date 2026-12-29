@@ -93,7 +93,11 @@ impl Format {
             }
         };
         match self.kind {
-            INDEXED => self.palette.get(raw(0) as usize).copied().unwrap_or(0),
+            INDEXED => self
+                .palette
+                .get(raw(0) as usize)
+                .copied()
+                .unwrap_or(0xFF00_0000),
             GRAY => argb(opaque([raw(0); 3]), level(0), level(0), level(0)),
             GRAY_ALPHA => argb(level(1), level(0), level(0), level(0)),
             RGB => {

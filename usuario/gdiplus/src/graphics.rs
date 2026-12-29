@@ -1,50 +1,137 @@
 //! Where things are drawn: a bitmap or a GDI context, with its view, its clip and its modes.
 
 use crate::bitmap::Image;
-use crate::brush::{Brush, Pen};
+use crate::brush::Brush;
 use crate::gdi::{self, Canvas};
 use crate::matrix::Matrix;
-use crate::path::{Path, WINDING};
-use crate::raster::{Area, cover};
-use crate::region::Region;
+use crate::path::{FLATNESS, Path, WINDING};
+use crate::pen::Pen;
+use crate::raster::{Area, Edges, cover, near_rectangle, next_part};
+use crate::recorder::Recorder;
+use crate::scans::Scans;
 use crate::surface::{self, Surface};
 use crate::{
     Failure, Point, Rect, Result, WholePoint, WholeRect, api, at, discard, give, list, put,
 };
+use alloc::boxed::Box;
 use alloc::vec::Vec;
-use tiny_skia_path::{LineCap, LineJoin, PathSegment, Stroke, StrokeDash};
 
 enum Target {
     Image(*mut Image),
     Context(u64),
+    /// A metafile: what is drawn is recorded.
+    Recorder(Box<Recorder>),
+    /// The part for GDI of a metafile.
+    Trace(Trace),
+}
+
+/// Draws in a metafile that GDI records, or only finds out how much what is drawn takes up.
+pub struct Trace {
+    context: u64,
+    is_drawn: bool,
+    touched: Option<Area>,
+}
+
+impl Trace {
+    pub fn new(context: u64, is_drawn: bool) -> Self {
+        Self {
+            context,
+            is_drawn,
+            touched: None,
+        }
+    }
+
+    /// There are no edges, but what goes further is not worth it.
+    const LIMITS: Area = Area {
+        left: -(1 << 14),
+        top: -(1 << 14),
+        right: 1 << 14,
+        bottom: 1 << 14,
+    };
+
+    fn touch(&mut self, area: Area) {
+        self.touched = Some(self.touched.map_or(area, |before| Area {
+            left: before.left.min(area.left),
+            top: before.top.min(area.top),
+            right: before.right.max(area.right),
+            bottom: before.bottom.max(area.bottom),
+        }));
+    }
 }
 
 /// What `GdipSaveGraphics` saves.
 #[derive(Clone)]
 pub struct State {
-    world: Matrix,
+    pub world: Matrix,
     /// In pixels.
-    pub clip: Region,
-    smoothing: i32,
+    pub clip: Scans,
+    /// What there was before the container: neither its matrix nor its clip can be touched.
+    pub base: Matrix,
+    pub outer: Scans,
+    pub smoothing: i32,
     pub hint: i32,
     pub mode: i32,
-    quality: i32,
+    pub quality: i32,
     pub interpolation: i32,
-    offset: i32,
-    unit: i32,
-    scale: f32,
+    pub offset: i32,
+    pub unit: i32,
+    pub scale: f32,
+    /// Where the hatches start.
+    pub origin: (i32, i32),
+    /// That of the letters, from 0 to 12. It is only kept.
+    pub contrast: u32,
+}
+
+/// From where a brush is looked at.
+pub struct Lens {
+    view: Matrix,
+    /// Where the center of the pixel (0, 0) is.
+    center: f32,
+    pub origin: (i32, i32),
+    pub interpolation: i32,
+}
+
+impl Lens {
+    /// From a pixel to the brush, which has its own matrix.
+    pub fn back(&self, own: &Matrix) -> Option<Matrix> {
+        let back = own.then(&self.view).inverse()?;
+        Some(Matrix::moving(self.center, self.center).then(&back))
+    }
+
+    /// The same, to the pixels of an image, which have the center in the same place.
+    pub fn back_to_image(&self, own: &Matrix) -> Option<Matrix> {
+        let back = self.back(own)?;
+        Some(back.then(&Matrix::moving(-self.center, -self.center)))
+    }
 }
 
 pub struct Graphics {
     target: Target,
     pub state: State,
-    saved: Vec<State>,
+    saved: Vec<(Saved, State)>,
     pub density: f32,
     /// Where what goes to a context is drawn, before passing it on.
     canvas: Option<Canvas>,
     /// The context given to the program with `GdipGetDC`. While the program has it, drawing is not
     /// possible.
     lent: Option<Lent>,
+    /// The window its context belongs to, if it is not the program's.
+    window: Option<u64>,
+}
+
+impl Drop for Graphics {
+    fn drop(&mut self) {
+        let nothing = Target::Context(0);
+        if let Target::Recorder(_) = self.target
+            && let Target::Recorder(recorder) = core::mem::replace(&mut self.target, nothing)
+        {
+            recorder.finish();
+        }
+        if let (Some(window), Target::Context(context)) = (self.window, &self.target) {
+            // SAFETY: it was asked of that window.
+            unsafe { gdi::leave(window, *context) };
+        }
+    }
 }
 
 enum Lent {
@@ -53,38 +140,200 @@ enum Lent {
     Copy(Canvas, Vec<u32>),
 }
 
+impl State {
+    /// How a drawing or a container starts.
+    pub fn new() -> Self {
+        Self {
+            world: Matrix::SAME,
+            clip: Scans::everything(),
+            base: Matrix::SAME,
+            outer: Scans::everything(),
+            smoothing: NOT_SMOOTH,
+            hint: 0,
+            mode: 0,
+            quality: 0,
+            interpolation: 3,
+            offset: 0,
+            unit: 1,
+            scale: 1.0,
+            origin: (0, 0),
+            contrast: 4,
+        }
+    }
+
+    /// The clip of a new container, which already counts that of this state.
+    pub fn inside(&self, base: Matrix) -> Self {
+        Self {
+            base,
+            outer: self.clipped(),
+            ..Self::new()
+        }
+    }
+
+    /// All that is clipped.
+    pub fn clipped(&self) -> Scans {
+        match self.outer.is_everything() {
+            true => self.clip.clone(),
+            false => self.clip.within(&self.outer),
+        }
+    }
+
+    pub fn edges(&self) -> Edges {
+        const FINEST: i32 = 5;
+        match self.smoothing {
+            NOT_SMOOTH => Edges::Sharp,
+            FINEST => Edges::Smoothest,
+            _ => Edges::Smooth,
+        }
+    }
+
+    pub fn is_smooth(&self) -> bool {
+        self.smoothing != NOT_SMOOTH
+    }
+
+    pub fn set_smoothing(&mut self, mode: i32) -> Result {
+        // The first three are names for others.
+        self.smoothing = match mode {
+            0 | 1 => NOT_SMOOTH,
+            2 => SMOOTH,
+            3..=5 => mode,
+            _ => return Err(Failure::InvalidParameter),
+        };
+        Ok(())
+    }
+
+    pub fn set_interpolation(&mut self, mode: i32) -> Result {
+        // The first three are names for others.
+        self.interpolation = match mode {
+            0 | 1 => 3,
+            2 => 7,
+            3..=7 => mode,
+            _ => return Err(Failure::InvalidParameter),
+        };
+        Ok(())
+    }
+
+    /// From program coordinates to pixels.
+    pub fn view(&self, density: f32) -> Matrix {
+        let size = self.page(density);
+        let page = match size {
+            1.0 => self.world,
+            _ => self.world.then(&Matrix::scaling(size, size)),
+        };
+        match self.base == Matrix::SAME {
+            true => page,
+            false => page.then(&self.base),
+        }
+    }
+
+    /// From page units to pixels, without counting the containers.
+    pub fn page(&self, density: f32) -> f32 {
+        pixels(self.unit, density) * self.scale
+    }
+}
+
+/// `SmoothingModeNone` and `SmoothingModeAntiAlias`.
+const NOT_SMOOTH: i32 = 3;
+const SMOOTH: i32 = 4;
+
+/// What was saved is recovered with the function that corresponds to how it was saved.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Saved {
+    State,
+    Container,
+}
+
 impl Graphics {
     fn new(target: Target, density: f32) -> Self {
         Self {
             target,
-            state: State {
-                world: Matrix::SAME,
-                clip: Region::everything(),
-                smoothing: 0,
-                hint: 0,
-                mode: 0,
-                quality: 0,
-                interpolation: 3,
-                offset: 0,
-                unit: 1,
-                scale: 1.0,
-            },
+            state: State::new(),
             saved: Vec::new(),
             density,
             canvas: None,
             lent: None,
+            window: None,
         }
+    }
+
+    /// On the pixels of an image, which has to last longer.
+    pub fn on(image: &mut Image) -> Self {
+        Self::new(Target::Image(image), 96.0)
+    }
+
+    pub fn traced(trace: Trace, density: f32) -> Self {
+        Self::new(Target::Trace(trace), density)
+    }
+
+    /// The only drawing there can be on a metafile, while it is new.
+    pub fn on_metafile(image: &mut Image) -> Result<Self> {
+        let place: *mut Image = image;
+        let metafile = image.metafile.as_mut().ok_or(Failure::InvalidParameter)?;
+        let mut recorder = metafile.start()?;
+        recorder.image = place;
+        let density = recorder.logical[0] as f32;
+        Ok(Self::new(Target::Recorder(recorder), density))
+    }
+
+    /// The image is deleted before the drawing.
+    pub fn forget_image(&mut self) {
+        if let Target::Recorder(recorder) = &mut self.target {
+            recorder.image = core::ptr::null_mut();
+        }
+    }
+
+    pub fn recorder(&mut self) -> Option<&mut Recorder> {
+        match &mut self.target {
+            Target::Recorder(recorder) => Some(recorder),
+            _ => None,
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        matches!(self.target, Target::Recorder(_))
+    }
+
+    /// What has been drawn, if it was only a trace.
+    pub fn touched(&self) -> Option<Area> {
+        match &self.target {
+            Target::Trace(trace) => trace.touched,
+            _ => None,
+        }
+    }
+
+    /// Records something: `write` for GDI+ and `play` for GDI.
+    pub fn record(
+        &mut self,
+        write: impl FnOnce(&mut Recorder),
+        play: impl FnOnce(&mut Self) -> Result,
+    ) -> Result {
+        if self.lent.is_some() {
+            return Err(Failure::Busy);
+        }
+        let Target::Recorder(recorder) = &mut self.target else {
+            return Err(Failure::Generic);
+        };
+        recorder.draw(&self.state, self.density, write, play)
     }
 
     /// From program coordinates to pixels.
     pub fn view(&self) -> Matrix {
-        let State {
-            world, unit, scale, ..
-        } = self.state;
-        let size = pixels(unit, self.density) * scale;
-        match size {
-            1.0 => world,
-            _ => world.then(&Matrix::scaling(size, size)),
+        self.state.view(self.density)
+    }
+
+    pub fn save(&mut self, kind: Saved) -> u32 {
+        self.saved.push((kind, self.state.clone()));
+        self.saved.len() as u32
+    }
+
+    /// Goes back to how it was when saved, and forgets whatever was saved afterwards.
+    pub fn restore(&mut self, kind: Saved, saved: u32) {
+        let index = (saved as usize).wrapping_sub(1);
+        if let Some((own, state)) = self.saved.get(index)
+            && *own == kind
+        {
+            self.state = state.clone();
+            self.saved.truncate(index);
         }
     }
 
@@ -99,21 +348,28 @@ impl Graphics {
         }
     }
 
-    fn is_smooth(&self) -> bool {
-        matches!(self.state.smoothing, 2 | 4 | 5)
+    pub fn lens(&self) -> Lens {
+        Lens {
+            view: self.view(),
+            center: 0.5 - self.half(),
+            origin: self.state.origin,
+            interpolation: self.state.interpolation,
+        }
     }
 
     /// The pixels that can be touched.
-    fn limits(&self) -> Area {
+    pub fn limits(&self) -> Area {
         let all = match self.target {
             // SAFETY: the program does not delete the image while it draws on it.
             Target::Image(image) => unsafe { &*image }.area(),
             // SAFETY: nor the context.
             Target::Context(context) => unsafe { gdi::limits(context) },
+            Target::Recorder(_) | Target::Trace(_) => Trace::LIMITS,
         };
-        match self.state.clip.is_everything() {
+        let clip = self.state.clipped();
+        match clip.is_everything() {
             true => all,
-            false => all.within(&self.state.clip.area()),
+            false => all.within(&clip.area()),
         }
     }
 
@@ -126,13 +382,44 @@ impl Graphics {
         if area.is_empty() {
             return Ok(());
         }
-        match self.target {
+        let whole;
+        let state = match self.state.outer.is_everything() {
+            true => &self.state,
+            false => {
+                whole = State {
+                    clip: self.state.clipped(),
+                    ..self.state.clone()
+                };
+                &whole
+            }
+        };
+        match &mut self.target {
             Target::Image(image) => {
+                let image = *image;
                 // SAFETY: it is the one of this drawing, and `area` fits in it.
                 let surface = unsafe { &*image }.surface();
-                paint(&surface, &self.state, area);
+                paint(&surface, state, area);
+            }
+            // What has no steps of its own is recorded as an image.
+            Target::Recorder(_) => {
+                let image = painted(area, state, paint)?;
+                let state = State::new();
+                let before = core::mem::replace(&mut self.state, state);
+                let answer = self.place(&image, area.left, area.top);
+                self.state = before;
+                return answer;
+            }
+            Target::Trace(trace) => {
+                trace.touch(area);
+                if trace.is_drawn {
+                    let image = painted(area, state, paint)?;
+                    let rows = (0..image.height).flat_map(|y| image.row(y));
+                    let colors: Vec<u32> = rows.map(surface::multiply).collect();
+                    gdi::blend(trace.context, &area, &colors)?;
+                }
             }
             Target::Context(context) => {
+                let context = *context;
                 let (width, height) = (area.width() as i32, area.bottom - area.top);
                 let canvas = match self.canvas.take() {
                     Some(canvas) if canvas.width >= width && canvas.height >= height => canvas,
@@ -150,10 +437,11 @@ impl Graphics {
                         data: canvas.bits,
                         stride: canvas.width as isize * 4,
                         format: surface::RGB_32,
+                        palette: &[],
                         left: area.left,
                         top: area.top,
                     };
-                    paint(&surface, &self.state, area);
+                    paint(&surface, state, area);
                     canvas.give_back(context, &area);
                 }
                 self.canvas = Some(canvas);
@@ -163,17 +451,44 @@ impl Graphics {
     }
 
     /// Fills polygons that are already in pixels.
-    fn fill(
-        &mut self,
-        polygons: &[Vec<Point>],
-        mode: i32,
-        is_smooth: bool,
-        brush: &Brush,
-    ) -> Result {
+    fn fill(&mut self, polygons: &[Vec<Point>], mode: i32, edges: Edges, brush: &Brush) -> Result {
+        const COPY: i32 = surface::COPY;
+        if let Target::Trace(trace) = &mut self.target {
+            // Windows counts what is clipped too.
+            let whole = Area::around(polygons).within(&Trace::LIMITS);
+            if !whole.is_empty() {
+                trace.touch(whole);
+            }
+        }
+        // GDI knows how to fill with a color that hides what is below.
+        let color = match (brush, self.state.mode) {
+            (Brush::Solid(color), COPY) => Some(*color),
+            _ => brush.opaque(),
+        };
+        if let (Target::Trace(trace), Some(color)) = (&mut self.target, color) {
+            let clip = self.state.clipped();
+            let whole = Area::around(polygons).within(&Trace::LIMITS);
+            let area = match clip.is_everything() {
+                true => whole,
+                false => whole.within(&clip.area()),
+            };
+            if area.is_empty() || !trace.is_drawn {
+                return Ok(());
+            }
+            let clip = (!clip.is_everything()).then_some(&clip);
+            return gdi::polygons(trace.context, polygons, mode == WINDING, color, clip);
+        }
+        let paint = brush.ready(&self.lens());
+        let placed;
+        let mut polygons = polygons;
+        if edges != Edges::Letters {
+            placed = next_part(polygons);
+            polygons = &placed;
+        }
         self.draw(Area::around(polygons), |surface, state, area| {
-            cover(polygons, mode == WINDING, is_smooth, &area, |y, mask| {
+            cover(polygons, mode == WINDING, edges, &area, |y, mask| {
                 state.clip.clip(y, area.left, mask);
-                let color = |x: usize| brush.color(area.left + x as i32, y);
+                let color = |x: usize| paint.color(area.left + x as i32, y);
                 // SAFETY: the row is inside `area`.
                 unsafe { surface.paint(area.left, y, mask, state.mode, color) };
             });
@@ -181,13 +496,41 @@ impl Graphics {
     }
 
     pub fn fill_path(&mut self, path: &Path, brush: &Brush) -> Result {
+        if self.is_recording() {
+            return self.record(
+                |recorder| recorder.fill(path, brush),
+                |shadow| shadow.fill_path(path, brush),
+            );
+        }
         let half = self.half();
         let view = self.view().then(&Matrix::moving(half, half));
-        self.fill(&path.polygons(&view), path.mode, self.is_smooth(), brush)
+        let edges = self.state.edges();
+        let mut polygons = path.polygons(&view);
+        if edges == Edges::Sharp {
+            near_rectangle(&mut polygons);
+        }
+        self.fill(&polygons, path.mode, edges, brush)
+    }
+
+    /// The same with letters, which have their own mode for the edges.
+    pub fn fill_text(&mut self, path: &Path, brush: &Brush) -> Result {
+        let is_sharp = matches!(self.state.hint, 1 | 2);
+        let edges = if is_sharp {
+            Edges::Sharp
+        } else {
+            Edges::Letters
+        };
+        self.fill(&path.polygons(&self.view()), path.mode, edges, brush)
     }
 
     /// Strokes a path with a pen.
     pub fn stroke(&mut self, path: &Path, pen: &Pen) -> Result {
+        if self.is_recording() {
+            return self.record(
+                |recorder| recorder.stroke(path, pen),
+                |shadow| shadow.stroke(path, pen),
+            );
+        }
         let view = self.view();
         if pen.unit == 0 {
             return self.stroke_in(path, pen, pen.width, view);
@@ -201,26 +544,20 @@ impl Graphics {
 
     fn stroke_in(&mut self, path: &Path, pen: &Pen, width: f32, view: Matrix) -> Result {
         let scale = view.scale();
-        let is_smooth = self.is_smooth();
+        let is_smooth = self.state.is_smooth();
         let is_thin = width * scale <= 1.0;
         // Less than one pixel is not visible: GDI+ always strokes at least one.
         let width = match is_thin && scale > 0.0 {
             true => 1.0 / scale,
             false => width,
         };
-        let Some(mut line) = path.build() else {
-            return Ok(());
-        };
-        if !pen.dashes().is_empty() {
-            let dashes = pen.dashes().iter().map(|dash| dash * width).collect();
-            let dash = StrokeDash::new(even(dashes), pen.offset * width);
-            match dash.and_then(|dash| line.dash(&dash, scale)) {
-                Some(dashed) => line = dashed,
-                None => return Ok(()),
+        // Pixel by pixel it would not be possible to enlarge it.
+        let is_traced = matches!(self.target, Target::Trace(_));
+        if is_thin && !is_smooth && !is_traced {
+            let mut figures = pen.lines(path.flatten(&Matrix::SAME, 0.25 / scale), width);
+            for point in figures.iter_mut().flat_map(|figure| &mut figure.points) {
+                *point = view.apply(*point);
             }
-        }
-        if is_thin && !is_smooth {
-            let figures = from_segments(&line).flatten(&view, 0.25);
             let mut dots = Vec::new();
             // The last pixel of each dash is not shown; otherwise, it would cover the gap.
             let is_dashed = !pen.dashes().is_empty();
@@ -238,44 +575,79 @@ impl Graphics {
                     }
                 }
             }
-            return self.fill(&dots, WINDING, false, &pen.brush);
+            return self.fill(&dots, WINDING, Edges::Sharp, &pen.brush);
         }
         let half = self.half();
         let to_pixels = view.then(&Matrix::moving(half, half));
-        let is_whole = is_thin && pen.dashes().is_empty();
-        if let (true, &[from, to]) = (is_whole, path.points()) {
+        if let (true, &[from, to]) = (is_thin && pen.is_plain(), path.points()) {
             let ends = [from, to].map(|point| to_pixels.apply(point));
-            return self.fill(&[thin_smooth_line(ends)], WINDING, true, &pen.brush);
+            return self.fill(
+                &[thin_smooth_line(ends)],
+                WINDING,
+                self.state.edges(),
+                &pen.brush,
+            );
         }
-        let stroke = Stroke {
-            width,
-            miter_limit: pen.miter,
-            line_cap: match pen.start {
-                1 => LineCap::Square,
-                2 => LineCap::Round,
-                _ => LineCap::Butt,
-            },
-            line_join: match pen.join {
-                1 => LineJoin::Bevel,
-                2 => LineJoin::Round,
-                _ => LineJoin::Miter,
-            },
-            dash: None,
-        };
-        let Some(outline) = line.stroke(&stroke, scale) else {
-            return Ok(());
-        };
-        let polygons = from_segments(&outline).polygons(&to_pixels);
-        self.fill(&polygons, WINDING, is_smooth, &pen.brush)
+        let figures = path.flatten(&Matrix::SAME, FLATNESS / scale);
+        let polygons = pen.outline(figures, width).polygons(&to_pixels);
+        self.fill(&polygons, WINDING, self.state.edges(), &pen.brush)
     }
 }
 
-/// Dashes and gaps go in pairs: an odd list is repeated.
-fn even(mut dashes: Vec<f32>) -> Vec<f32> {
-    if dashes.len() % 2 != 0 {
-        dashes.extend_from_within(..);
+/// What is drawn in some pixels where there was nothing.
+fn painted(area: Area, state: &State, paint: impl FnOnce(&Surface, &State, Area)) -> Result<Image> {
+    let mut image = Image::new(area.width() as i32, area.bottom - area.top, surface::ARGB)?;
+    let mut surface = image.surface();
+    (surface.left, surface.top) = (area.left, area.top);
+    paint(&surface, state, area);
+    image.density = (96.0, 96.0);
+    Ok(image)
+}
+
+impl Graphics {
+    /// Everything of a color, if it is not clipped.
+    pub fn clear(&mut self, color: u32) -> Result {
+        let area = match &self.target {
+            Target::Recorder(_) => {
+                return self.record(
+                    |recorder| recorder.clear(color),
+                    |shadow| shadow.clear(color),
+                );
+            }
+            Target::Trace(trace) => {
+                let (right, bottom) = gdi::size(trace.context);
+                Area {
+                    left: 0,
+                    top: 0,
+                    right,
+                    bottom,
+                }
+            }
+            _ => self.limits(),
+        };
+        self.draw(area, |surface, state, area| {
+            let mut mask = alloc::vec![0; area.width()];
+            for y in area.top..area.bottom {
+                mask.fill(255);
+                state.clip.clip(y, area.left, &mut mask);
+                // SAFETY: the row is inside `area`.
+                unsafe { surface.paint(area.left, y, &mask, surface::COPY, |_| color) };
+            }
+        })
     }
-    dashes
+
+    /// `GdipGetDC` of a metafile.
+    pub fn lend(&mut self) -> Result<u64> {
+        let context = self.recorder().ok_or(Failure::Generic)?.lend()?;
+        self.lent = Some(Lent::Same);
+        Ok(context)
+    }
+
+    pub fn recover(&mut self) -> Result {
+        self.lent = None;
+        self.recorder().ok_or(Failure::Generic)?.recover();
+        Ok(())
+    }
 }
 
 /// How many pixels a unit measures.
@@ -287,40 +659,6 @@ pub fn pixels(unit: i32, density: f32) -> f32 {
         6 => density / 25.4,
         _ => 1.0,
     }
-}
-
-fn from_segments(path: &tiny_skia_path::Path) -> Path {
-    let mut result = Path::new(WINDING);
-    let mut last = Point::default();
-    let convert = |point: tiny_skia_path::Point| Point::new(point.x, point.y);
-    for segment in path.segments() {
-        match segment {
-            PathSegment::MoveTo(to) => {
-                result.start();
-                last = convert(to);
-                result.lines(&[last]);
-            }
-            PathSegment::LineTo(to) => {
-                last = convert(to);
-                result.lines(&[last]);
-            }
-            PathSegment::QuadTo(by, to) => {
-                let (by, to) = (convert(by), convert(to));
-                let near = |end: Point| {
-                    let mix = |end: f32, by: f32| end + (by - end) * 2.0 / 3.0;
-                    Point::new(mix(end.x, by.x), mix(end.y, by.y))
-                };
-                result.curve([last, near(last), near(to), to]);
-                last = to;
-            }
-            PathSegment::CubicTo(one, other, to) => {
-                result.curve([last, convert(one), convert(other), convert(to)]);
-                last = convert(to);
-            }
-            PathSegment::Close => result.close(),
-        }
-    }
-    result
 }
 
 /// The pixels of a one-pixel-wide line, as squares. They include both ends, except the last one if
@@ -411,15 +749,15 @@ fn thin_smooth_line([from, to]: [Point; 2]) -> Vec<Point> {
     ]
 }
 
-unsafe fn fill(graphics: *mut Graphics, brush: *mut Brush, path: &Path) -> Result {
+pub unsafe fn fill(graphics: *mut Graphics, brush: *mut Brush, path: &Path) -> Result {
     unsafe { at(graphics)?.fill_path(path, at(brush)?) }
 }
 
-unsafe fn stroke(graphics: *mut Graphics, pen: *mut Pen, path: &Path) -> Result {
+pub unsafe fn stroke(graphics: *mut Graphics, pen: *mut Pen, path: &Path) -> Result {
     unsafe { at(graphics)?.stroke(path, at(pen)?) }
 }
 
-fn rectangle(rect: Rect) -> Path {
+pub fn rectangle(rect: Rect) -> Path {
     let mut path = Path::new(WINDING);
     path.rectangle(rect);
     path
@@ -464,7 +802,6 @@ macro_rules! modes {
 }
 
 modes! {
-    GdipSetSmoothingMode GdipGetSmoothingMode smoothing: i32;
     GdipSetTextRenderingHint GdipGetTextRenderingHint hint: i32;
     GdipSetCompositingMode GdipGetCompositingMode mode: i32;
     GdipSetCompositingQuality GdipGetCompositingQuality quality: i32;
@@ -473,6 +810,24 @@ modes! {
 }
 
 api! {
+    fn GdipSetSmoothingMode(graphics: *mut Graphics, mode: i32) {
+        at(graphics)?.state.set_smoothing(mode)?;
+    }
+
+    fn GdipGetSmoothingMode(graphics: *mut Graphics, target: *mut i32) {
+        put(target, at(graphics)?.state.smoothing)?;
+    }
+
+    fn GdipSetRenderingOrigin(graphics: *mut Graphics, x: i32, y: i32) {
+        at(graphics)?.state.origin = (x, y);
+    }
+
+    fn GdipGetRenderingOrigin(graphics: *mut Graphics, x: *mut i32, y: *mut i32) {
+        let origin = at(graphics)?.state.origin;
+        put(x, origin.0)?;
+        put(y, origin.1)?;
+    }
+
     fn GdipCreateFromHDC(context: u64, target: *mut *mut Graphics) {
         if context == 0 {
             return Err(Failure::OutOfMemory);
@@ -487,9 +842,28 @@ api! {
         give(target, Graphics::new(Target::Context(context), gdi::density(context)))?;
     }
 
+    fn GdipCreateFromHWND(window: u64, target: *mut *mut Graphics) {
+        let mut graphics = Graphics::new(Target::Context(gdi::window(window)?), 96.0);
+        graphics.window = Some(window);
+        give(target, graphics)?;
+    }
+
+    fn GdipCreateFromHWNDICM(window: u64, target: *mut *mut Graphics) {
+        let mut graphics = Graphics::new(Target::Context(gdi::window(window)?), 96.0);
+        graphics.window = Some(window);
+        give(target, graphics)?;
+    }
+
     fn GdipGetImageGraphicsContext(image: *mut Image, target: *mut *mut Graphics) {
+        if at(image)?.metafile.is_some() {
+            let place = Box::into_raw(Box::new(Graphics::on_metafile(at(image)?)?));
+            if let Some(metafile) = &mut at(image)?.metafile {
+                metafile.set_graphics(place);
+            }
+            return put(target, place);
+        }
         let format = at(image)?.format;
-        if surface::is_indexed(format) || format == surface::ARGB_1555 {
+        if format == surface::ARGB_1555 {
             return Err(Failure::OutOfMemory);
         }
         let density = at(image)?.density.0;
@@ -525,13 +899,7 @@ api! {
     }
 
     fn GdipSetInterpolationMode(graphics: *mut Graphics, mode: i32) {
-        // The first three are names for others.
-        at(graphics)?.state.interpolation = match mode {
-            0 | 1 => 3,
-            2 => 7,
-            3..=7 => mode,
-            _ => return Err(Failure::InvalidParameter),
-        };
+        at(graphics)?.state.set_interpolation(mode)?;
     }
 
     fn GdipGetInterpolationMode(graphics: *mut Graphics, target: *mut i32) {
@@ -568,33 +936,15 @@ api! {
     }
 
     fn GdipSaveGraphics(graphics: *mut Graphics, target: *mut u32) {
-        let graphics = at(graphics)?;
-        graphics.saved.push(graphics.state.clone());
-        put(target, graphics.saved.len() as u32)?;
+        put(target, at(graphics)?.save(Saved::State))?;
     }
 
-    /// Goes back to how it was when saved, and forgets whatever was saved afterwards.
     fn GdipRestoreGraphics(graphics: *mut Graphics, saved: u32) {
-        let graphics = at(graphics)?;
-        let index = (saved as usize).wrapping_sub(1);
-        if let Some(state) = graphics.saved.get(index) {
-            graphics.state = state.clone();
-            graphics.saved.truncate(index);
-        }
+        at(graphics)?.restore(Saved::State, saved);
     }
 
     fn GdipGraphicsClear(graphics: *mut Graphics, color: u32) {
-        let graphics = at(graphics)?;
-        let area = graphics.limits();
-        graphics.draw(area, |surface, state, area| {
-            let mut mask = alloc::vec![0; area.width()];
-            for y in area.top..area.bottom {
-                mask.fill(255);
-                state.clip.clip(y, area.left, &mut mask);
-                // SAFETY: the row is inside `area`.
-                unsafe { surface.paint(area.left, y, &mask, surface::COPY, |_| color) };
-            }
-        })?;
+        at(graphics)?.clear(color)?;
     }
 
     fn GdipGetDC(graphics: *mut Graphics, target: *mut u64) {
@@ -602,10 +952,14 @@ api! {
         if graphics.lent.is_some() {
             return Err(Failure::Busy);
         }
-        let (context, lent) = match graphics.target {
-            Target::Context(context) => (context, Lent::Same),
+        if graphics.is_recording() {
+            return put(target, graphics.lend()?);
+        }
+        let (context, lent) = match &graphics.target {
+            Target::Context(context) => (*context, Lent::Same),
+            Target::Recorder(_) | Target::Trace(_) => return Err(Failure::Generic),
             Target::Image(image) => {
-                let image = &*image;
+                let image = &**image;
                 let canvas = Canvas::new(image.width, image.height)?;
                 let mut colors = Vec::new();
                 for y in 0..image.height {
@@ -624,6 +978,9 @@ api! {
     fn GdipReleaseDC(graphics: *mut Graphics, _context: u64) {
         let graphics = at(graphics)?;
         let lent = graphics.lent.take().ok_or(Failure::InvalidParameter)?;
+        if graphics.is_recording() {
+            return graphics.recover();
+        }
         if let (Lent::Copy(canvas, before), Target::Image(image)) = (lent, &graphics.target) {
             let image = &mut **image;
             let after = core::slice::from_raw_parts(canvas.bits.cast::<u32>(), before.len());

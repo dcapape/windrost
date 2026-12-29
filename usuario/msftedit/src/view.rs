@@ -424,14 +424,25 @@ pub fn update(window: u64, show: bool) {
 
 fn place_caret(window: u64) {
     let Some(rich) = rich(window) else { return };
-    if !rich.has_focus {
-        return;
+    // While something is dragged over, the caret says where it would be dropped.
+    let landing = rich.drag.landing();
+    if !rich.has_focus && landing.is_none() {
+        return rich.drop_caret();
     }
-    let place = rich.caret_box().offset(rich.origin().x, rich.origin().y);
+    let place = match landing {
+        Some((at, at_end)) => {
+            let at = at.min(rich.document.length());
+            rich.caret_box_at(at, at_end, rich.letter_between(at, at))
+        }
+        None => rich.caret_box(),
+    };
+    let place = place.offset(rich.origin().x, rich.origin().y);
     let area = rich.area();
     let is_wanted = rich.model.caret.get() != crate::model::NO_CARET;
-    let is_seen =
-        is_wanted && rich.is_empty() && place.bottom > area.top && place.top < area.bottom;
+    let is_seen = is_wanted
+        && (rich.is_empty() || landing.is_some())
+        && place.bottom > area.top
+        && place.top < area.bottom;
     if !is_seen {
         return rich.drop_caret();
     }

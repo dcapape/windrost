@@ -53,7 +53,7 @@ license = "GPL-3.0-or-later"
 
 # Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `puressh` trae `scp.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
-# `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`), `tiny-skia`, de `d2d1.dll`, `tiny-skia-path`, de `gdiplus.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
+# `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`; la primera, también de `gdi32.dll`, para los PDF), `tiny-skia`, de `d2d1.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll`, y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
 aes = { version = "=0.9.4", default-features = false }
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
@@ -80,7 +80,6 @@ schannel = { version = "=0.1.31" }
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 tar-no-std = { version = "=0.6.0", default-features = false }
-tiny-skia-path = { version = "=0.12.0", default-features = false, features = ["no-std-float"] }
 # La última que no necesita `dlltool` para enlazar.
 tiny-skia = { version = "=0.11.4", default-features = false }
 tokio = { version = "=1.47.1", default-features = false }

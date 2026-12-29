@@ -6,6 +6,62 @@
 use crate::Point;
 use alloc::vec::Vec;
 
+/// How many parts a pixel has for GDI+, whatever the edges look like.
+const PARTS: f32 = 16.0;
+
+/// If it is only an upright rectangle, on the nearest part of a pixel.
+pub fn near_rectangle(polygons: &mut [Vec<Point>]) {
+    let [polygon] = polygons else {
+        return;
+    };
+    let &[a, b, c, d] = &polygon[..] else {
+        return;
+    };
+    let is_level = a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x;
+    let is_standing = a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y;
+    if is_level || is_standing {
+        let near = |value: f32| libm::floorf(value * PARTS + 0.5) / PARTS;
+        for point in polygon {
+            *point = Point::new(near(point.x), near(point.y));
+        }
+    }
+}
+
+/// How the edges look.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Edges {
+    /// Each pixel is inside or outside.
+    Sharp,
+    /// By the points inside of a grid of 8 by 4, or of 8 by 8.
+    Smooth,
+    Smoothest,
+    /// The grid of 8 by 4 of the letters, which is half a point further.
+    Letters,
+}
+
+impl Edges {
+    /// The points in a pixel, and where the first one is.
+    fn grid(self) -> ((i32, i32), f32) {
+        match self {
+            Self::Sharp => ((1, 1), 0.5),
+            Self::Smooth => ((8, 4), 0.0),
+            Self::Smoothest => ((8, 8), 0.0),
+            Self::Letters => ((8, 4), 0.5),
+        }
+    }
+}
+
+/// On the next part of a pixel, except for what a calculation error can add.
+pub fn next_part(polygons: &[Vec<Point>]) -> Vec<Vec<Point>> {
+    const ERROR: f32 = 1.0 / 64.0;
+    let next = |value: f32| libm::ceilf(value * PARTS - ERROR) / PARTS;
+    let point = |point: &Point| Point::new(next(point.x), next(point.y));
+    let polygons = polygons.iter();
+    polygons
+        .map(|polygon| polygon.iter().map(point).collect())
+        .collect()
+}
+
 /// A rectangle of pixels: left, top, right and bottom, the last two excluded.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Area {
@@ -29,6 +85,12 @@ impl Area {
         }
     }
 
+    pub fn rect(&self) -> crate::Rect {
+        let [left, top, right, bottom] =
+            [self.left, self.top, self.right, self.bottom].map(|edge| edge as f32);
+        crate::Rect::new(left, top, right - left, bottom - top)
+    }
+
     pub fn width(&self) -> usize {
         (self.right - self.left).max(0) as usize
     }
@@ -45,10 +107,6 @@ impl Area {
     }
 }
 
-/// Columns and rows looked at in each pixel.
-const FINE: (i32, i32) = (8, 4);
-const COARSE: (i32, i32) = (1, 1);
-
 struct Edge {
     top: f32,
     bottom: f32,
@@ -63,13 +121,13 @@ struct Edge {
 pub fn cover(
     polygons: &[Vec<Point>],
     is_winding: bool,
-    is_smooth: bool,
+    looks: Edges,
     area: &Area,
     mut row_done: impl FnMut(i32, &mut [u8]),
 ) {
-    let (across, down) = if is_smooth { FINE } else { COARSE };
+    let ((across, down), first) = looks.grid();
     /// The points are rounded, so that a calculation error does not change anything.
-    const STEP: f32 = 256.0;
+    const STEP: f32 = 1024.0;
     let snap = |point: &Point| {
         Point::new(
             libm::roundf(point.x * STEP) / STEP,
@@ -107,7 +165,7 @@ pub fn cover(
     for y in area.top..area.bottom {
         let mut is_touched = false;
         for part in 0..down {
-            let level = y as f32 + (part as f32 + 0.5) / down as f32;
+            let level = y as f32 + (part as f32 + first) / down as f32;
             while edges.get(waiting).is_some_and(|edge| edge.top <= level) {
                 active.push(waiting);
                 waiting += 1;
@@ -134,7 +192,7 @@ pub fn cover(
                     (true, false) => {
                         // From points inside the pixel to points from the edge of `area`.
                         let place = |x: f32| {
-                            let x = (x - area.left as f32) * across as f32 - 0.5;
+                            let x = (x - area.left as f32) * across as f32 - first;
                             libm::ceilf(x).clamp(0.0, (width as i32 * across) as f32) as i32
                         };
                         let (from, to) = (place(start), place(x));

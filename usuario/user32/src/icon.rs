@@ -97,6 +97,15 @@ struct Icon {
     is_icon: bool,
     /// If it is animated, and then `pixels` is the first image.
     moving: Option<Moving>,
+    /// If a program made it from two bitmaps, what they had, to give it back.
+    given: Option<Given>,
+}
+
+#[derive(Clone)]
+struct Given {
+    colors: Vec<u32>,
+    /// What cannot be seen of the icon.
+    mask: Vec<bool>,
 }
 
 #[derive(Clone)]
@@ -177,6 +186,7 @@ fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
             hot,
             is_icon,
             moving: None,
+            given: None,
         });
     }
     let word =
@@ -234,6 +244,7 @@ fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
         hot,
         is_icon,
         moving: None,
+        given: None,
     })
 }
 
@@ -241,6 +252,16 @@ fn decode(data: &[u8], hot: (i32, i32), is_icon: bool) -> Option<Icon> {
 fn multiplied(color: u32) -> u32 {
     let alpha = color >> 24;
     let part = |shift: u32| ((color >> shift & 0xFF) * alpha / 255) << shift;
+    alpha << 24 | part(16) | part(8) | part(0)
+}
+
+/// The other way around.
+fn divided(color: u32) -> u32 {
+    let alpha = color >> 24;
+    if alpha == 0 {
+        return 0;
+    }
+    let part = |shift: u32| (((color >> shift & 0xFF) * 255 + alpha / 2) / alpha).min(255) << shift;
     alpha << 24 | part(16) | part(8) | part(0)
 }
 
@@ -337,6 +358,7 @@ fn default_icon() -> u64 {
             hot: (0, 0),
             is_icon: true,
             moving: None,
+            given: None,
         });
     }
     *default
@@ -407,6 +429,7 @@ fn draw_sign(sign: Sign) -> Icon {
         hot: (0, 0),
         is_icon: true,
         moving: None,
+        given: None,
     }
 }
 
@@ -735,6 +758,7 @@ fn animated(data: &[u8], size: i32, is_icon: bool) -> Option<Icon> {
         hot,
         is_icon,
         moving: (steps.len() > 1).then_some(Moving { pixels, steps }),
+        given: None,
     })
 }
 
@@ -908,13 +932,20 @@ pub unsafe extern "system" fn CreateIconIndirect(info: *const IconInfo) -> u64 {
             (false, false) => color | 0xFF00_0000,
         }
     });
+    let pixels = pixels.collect();
+    let hidden = |at: usize| mask.get(at).is_some_and(|mask| mask & 0xFF_FFFF != 0);
+    let given = Given {
+        mask: (0..colors.len()).map(hidden).collect(),
+        colors,
+    };
     add(Icon {
         width,
         height,
-        pixels: pixels.collect(),
+        pixels,
         hot: (info.hot_x as i32, info.hot_y as i32),
         is_icon: info.is_icon != 0,
         moving: None,
+        given: Some(given),
     })
 }
 
@@ -951,12 +982,21 @@ pub unsafe extern "system" fn GetIconInfo(icon: u64, target: *mut IconInfo) -> B
     let stride = (icon.width as usize).div_ceil(16) * 2;
     let mut mask = alloc::vec![0u8; stride * icon.height as usize];
     for (at, pixel) in icon.pixels.iter().enumerate() {
-        if pixel >> 24 == 0 {
+        let hidden = match &icon.given {
+            Some(given) => given.mask.get(at).copied().unwrap_or(false),
+            None => pixel >> 24 == 0,
+        };
+        if hidden {
             let (x, y) = (at % icon.width as usize, at / icon.width as usize);
             mask[y * stride + x / 8] |= 0x80 >> (x % 8);
         }
     }
-    let pixels = icon.pixels.as_ptr().cast();
+    // Programs expect the color without multiplying.
+    let colors = match &icon.given {
+        Some(given) => given.colors.clone(),
+        None => icon.pixels.iter().copied().map(divided).collect(),
+    };
+    let pixels = colors.as_ptr().cast();
     unsafe {
         *target = IconInfo {
             is_icon: icon.is_icon as Bool,
@@ -1014,6 +1054,7 @@ pub fn from_picture(width: i32, height: i32, pixels: Vec<u32>) -> u64 {
         hot: (width / 2, height / 2),
         is_icon: true,
         moving: None,
+        given: None,
     })
 }
 
@@ -1042,6 +1083,7 @@ pub extern "system" fn CopyIcon(icon: u64) -> u64 {
             hot: icon.hot,
             is_icon: icon.is_icon,
             moving: icon.moving.clone(),
+            given: icon.given.clone(),
         }),
         None => icon,
     }
@@ -1238,6 +1280,7 @@ pub unsafe extern "system" fn CopyImage(
             },
             steps: moving.steps.clone(),
         }),
+        given: None,
     });
     if flags & DELETE_ORIGINAL != 0 {
         DestroyIcon(image);

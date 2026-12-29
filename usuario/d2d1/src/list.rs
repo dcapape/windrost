@@ -9,8 +9,8 @@ use crate::owned::Owned;
 use crate::paint::{Figure, Op, Step, around};
 use crate::state::USUAL;
 use crate::target::LayerParameters;
-use crate::types::{COMMANDS, Color, IMAGE, Matrix, Point, RESOURCE, Rect};
-use crate::{E_INVALIDARG, S_OK, geometry, give, stroke, text};
+use crate::types::{COMMAND_SINK_2, COMMANDS, Color, IMAGE, Matrix, Point, RESOURCE, Rect, SAME};
+use crate::{E_INVALIDARG, E_NOTIMPL, S_OK, geometry, give, metafile, patches, stroke, text};
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::ptr;
@@ -172,6 +172,23 @@ unsafe fn extent(op: &Op, scene: &Scene) -> Result<Rect, i32> {
             let at = at.unwrap_or_default();
             shown.moved(at.x - corner.0, at.y - corner.1)
         }
+        // SAFETY: the caller guarantees it.
+        Op::Gradients(mesh) => match unsafe { patches::of(mesh.0) } {
+            Some(patches) => patches::bounds(patches, &SAME),
+            None => return Err(E_INVALIDARG),
+        },
+        Op::Metafile {
+            file,
+            at,
+            area,
+            part,
+        } => {
+            // SAFETY: the caller guarantees it.
+            let data = unsafe { metafile::of(file.0) }?;
+            let at = at.unwrap_or_default();
+            let whole = metafile::taken(data).unwrap_or_default();
+            area.unwrap_or(part.unwrap_or(whole).moved(at.x, at.y))
+        }
         Op::PushClip(..) | Op::PopClip | Op::PushLayer(_) | Op::PopLayer => Rect::default(),
     })
 }
@@ -198,6 +215,10 @@ type DrawBitmap = unsafe extern "system" fn(
 ) -> i32;
 type DrawImage = unsafe extern "system" fn(u64, u64, *const Point, *const Rect, u32, u32) -> i32;
 type Two = unsafe extern "system" fn(u64, u64, u64) -> i32;
+type One = unsafe extern "system" fn(u64, u64) -> i32;
+type Three = unsafe extern "system" fn(u64, u64, u64, u64) -> i32;
+type Moved = unsafe extern "system" fn(u64, u64, *const Point) -> i32;
+type Stretched = unsafe extern "system" fn(u64, u64, *const Rect, *const Rect) -> i32;
 type Mask = unsafe extern "system" fn(u64, u64, u64, *const Rect, *const Rect) -> i32;
 type FillGeometry = unsafe extern "system" fn(u64, u64, u64, u64) -> i32;
 type FillRectangle = unsafe extern "system" fn(u64, *const Rect, u64) -> i32;
@@ -260,8 +281,25 @@ fn object(factory: &Owned, figure: &Figure) -> Owned {
         Figure::Ellipse(ellipse) => Owned(geometry::new_ellipse(factory, ellipse)),
         Figure::Rectangle(rect) => Owned(geometry::new_rectangle(factory, rect)),
         Figure::Geometry(object) | Figure::Mesh(object) => object.clone(),
+        // For the sinks that do not know about ink.
+        Figure::Ink(..) => {
+            let shape = figure.shape().unwrap_or_default();
+            Owned(geometry::from_shape(
+                factory,
+                geometry::joined(&shape, 0.05),
+            ))
+        }
         Figure::Line(..) => Owned(0),
     }
+}
+
+/// The sink as an `ID2D1CommandSink2`, if it is one.
+unsafe fn newer(sink: u64) -> Option<Owned> {
+    type Query = unsafe extern "system" fn(u64, *const [u8; 16], *mut u64) -> i32;
+    let (id, mut found) = (metafile::bytes_of(COMMAND_SINK_2), 0);
+    // SAFETY: the caller guarantees it.
+    let status = unsafe { method::<Query>(sink, 0)(sink, &id, &mut found) };
+    (status >= 0 && found != 0).then_some(Owned(found))
 }
 
 unsafe fn tell(factory: &Owned, sink: u64, op: &Op) -> i32 {
@@ -274,6 +312,9 @@ unsafe fn tell(factory: &Owned, sink: u64, op: &Op) -> i32 {
             }
             Op::Fill(Figure::Mesh(mesh), brush, _) => {
                 method::<Two>(sink, 20)(sink, mesh.0, brush.0)
+            }
+            Op::Fill(Figure::Ink(line, style), brush, _) if let Some(sink) = newer(sink) => {
+                method::<Three>(sink.0, 29)(sink.0, line.0, brush.0, style.0)
             }
             Op::Fill(figure, brush, opacity) => {
                 let figure = object(factory, figure);
@@ -329,6 +370,25 @@ unsafe fn tell(factory: &Owned, sink: u64, op: &Op) -> i32 {
                 method::<DrawImage>(sink, 18)(sink, image.0, at, part, *how, *mode)
             }
             Op::PushClip(rect, is_rough) => method::<PushClip>(sink, 24)(sink, rect, *is_rough),
+            Op::Gradients(mesh) => match newer(sink) {
+                Some(sink) => method::<One>(sink.0, 30)(sink.0, mesh.0),
+                None => E_NOTIMPL,
+            },
+            Op::Metafile {
+                file,
+                at,
+                area: None,
+                part: None,
+            } => method::<Moved>(sink, 19)(sink, file.0, pointer(at)),
+            Op::Metafile {
+                file, area, part, ..
+            } => match newer(sink) {
+                Some(sink) => {
+                    let (area, part) = (pointer(area), pointer(part));
+                    method::<Stretched>(sink.0, 31)(sink.0, file.0, area, part)
+                }
+                None => E_NOTIMPL,
+            },
             Op::PopClip => method::<Plain>(sink, 26)(sink),
             Op::PushLayer(layer) => {
                 let given = LayerParameters {

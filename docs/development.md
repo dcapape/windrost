@@ -94,6 +94,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |
+| `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |

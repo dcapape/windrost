@@ -5,18 +5,20 @@
 
 use crate::brush::Brush;
 use crate::faces;
-use crate::font::{Font, STRIKEOUT, UNDERLINE};
+use crate::font::{Family, Font, STRIKEOUT, UNDERLINE};
 use crate::format::*;
 use crate::graphics::Graphics;
 use crate::matrix::{Matrix, round};
-use crate::outline::Outline;
+use crate::outline::{Outline, SLANT};
 use crate::path::{Path, WINDING};
 use crate::raster::Area;
-use crate::region::{Region, edge};
-use crate::{Failure, Point, Rect, Result, api, at, put};
+use crate::region::Region;
+use crate::scans::{Scans, edge};
+use crate::thick::thick;
+use crate::{Failure, Point, Rect, Result, WholeRect, api, at, put};
 use alloc::vec::Vec;
 use core::ops::Range;
-use ttf_parser::GlyphId;
+use ttf_parser::{GlyphId, OutlineBuilder};
 
 struct Letter {
     /// Where it is in the text of the program.
@@ -48,11 +50,14 @@ impl Letter {
             }
             glyph => (own, glyph),
         };
+        /// How much a faked bold is widened.
+        const EXTRA: f32 = 1.0 / 48.0;
+        let grown = if font.is_bold { size * EXTRA } else { 0.0 };
         // They are stretched in units of the file, without decimals.
         let advance = face.advance(glyph) as f32 * tracking;
         let advance = match code {
             NEW_LINE | RETURN => 0.0,
-            _ => libm::floorf(advance + 0.5) * size / face.units(),
+            _ => libm::floorf(advance + 0.5) * size / face.units() + grown,
         };
         Self {
             unit,
@@ -342,11 +347,11 @@ impl Layout {
                 rects.push(Rect::new(left, top, right - left, bottom - top));
             }
         }
-        let region = Region::of(rects);
-        match format.flags & NO_CLIP {
-            0 => region.within(&Region::of([area])),
-            _ => region,
-        }
+        let scans = Scans::of(rects);
+        Region::of(&match format.flags & NO_CLIP {
+            0 => scans.within(&Scans::of([area])),
+            _ => scans,
+        })
     }
 
     /// Where a line starts and the advance of each letter, all adjusted to the pixels. Only the
@@ -400,7 +405,7 @@ impl Layout {
                 advances = fitted.into_iter().map(|advance| advance as f32).collect();
             }
             let mut run: Option<(&faces::Font, Outline)> = None;
-            let mut marks = Path::new(WINDING);
+            let mut underlined = Path::new(WINDING);
             for (letter, advance) in line.letters.iter().zip(advances) {
                 let scale = self.size / letter.face.units();
                 // The outlines are joined as long as the font file does not change.
@@ -424,22 +429,187 @@ impl Layout {
                         add(x + self.size * EXTRA);
                     }
                 }
-                let mark = letter.is_hot || font.style & UNDERLINE != 0;
-                let metrics = letter.face.face.underline_metrics().filter(|_| mark);
-                let struck = letter.face.face.strikeout_metrics();
-                let struck = struck.filter(|_| font.style & STRIKEOUT != 0);
-                for metrics in [metrics, struck].into_iter().flatten() {
-                    let thick = (metrics.thickness as f32 * scale).max(1.0);
-                    let y = baseline - metrics.position as f32 * scale;
-                    marks.rectangle(Rect::new(x, y, advance, thick));
+                for rect in marks(letter, font, x, baseline, advance, scale, 1.0) {
+                    underlined.rectangle(rect);
                 }
                 x += advance;
             }
             if let Some((_, outline)) = run {
                 graphics.cover_text(&outline, brush)?;
             }
-            graphics.fill_path(&marks, brush)?;
+            graphics.fill_path(&underlined, brush)?;
         }
+        Ok(())
+    }
+}
+
+/// Adds a letter that has its pen at the origin.
+pub fn add_glyph(path: &mut Path, font: &Font, glyph: u16, scale: f32) {
+    let face = font.face;
+    let slant = if face.is_simulated { SLANT } else { 0.0 };
+    let (pen, last) = (Point::default(), Point::default());
+    let mut letters = Letters {
+        path,
+        scale,
+        slant,
+        pen,
+        last,
+    };
+    match font.is_bold {
+        true => thick(&face.face, GlyphId(glyph), &mut letters),
+        false => {
+            face.face.outline_glyph(GlyphId(glyph), &mut letters);
+        }
+    }
+}
+
+/// Puts the outline of the letters in a path, without changing their curves.
+struct Letters<'a> {
+    path: &'a mut Path,
+    scale: f32,
+    slant: f32,
+    pen: Point,
+    last: Point,
+}
+
+impl Letters<'_> {
+    fn place(&self, x: f32, y: f32) -> Point {
+        Point::new(
+            self.pen.x + (x + y * self.slant) * self.scale,
+            self.pen.y - y * self.scale,
+        )
+    }
+}
+
+impl OutlineBuilder for Letters<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.last = self.place(x, y);
+        self.path.start();
+        self.path.lines(&[self.last]);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.last = self.place(x, y);
+        self.path.lines(&[self.last]);
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (from, by, to) = (self.last, self.place(x1, y1), self.place(x, y));
+        let near = |end: Point| {
+            let mix = |end: f32, by: f32| end + (by - end) * 2.0 / 3.0;
+            Point::new(mix(end.x, by.x), mix(end.y, by.y))
+        };
+        self.path.curve([from, near(from), near(to), to]);
+        self.last = to;
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let to = self.place(x, y);
+        let (one, other) = (self.place(x1, y1), self.place(x2, y2));
+        self.path.curve([self.last, one, other, to]);
+        self.last = to;
+    }
+
+    fn close(&mut self) {
+        self.path.close_neatly();
+    }
+}
+
+impl Layout {
+    /// The outline of all the letters, wherever they fall.
+    fn add_to(&self, path: &mut Path, font: &Font) {
+        let ascent = font.face.line().0 as f32 / font.face.units() * self.size;
+        for line in &self.lines {
+            let baseline = line.y + ascent;
+            let mut x = line.x;
+            path.mark();
+            // The marks of letters in a row are only one.
+            let mut lines: [Option<Rect>; 2] = [None; 2];
+            for letter in &line.letters {
+                let scale = self.size / letter.face.units();
+                let slant = if letter.face.is_simulated { SLANT } else { 0.0 };
+                if !letter.is_blank() {
+                    let pen = Point::new(x, baseline);
+                    let last = pen;
+                    let mut letters = Letters {
+                        path,
+                        scale,
+                        slant,
+                        pen,
+                        last,
+                    };
+                    let glyph = GlyphId(letter.glyph);
+                    match font.is_bold {
+                        true => thick(&letter.face.face, glyph, &mut letters),
+                        false => {
+                            letter.face.face.outline_glyph(glyph, &mut letters);
+                        }
+                    }
+                    path.mark();
+                }
+                let own = marks(letter, font, x, baseline, letter.advance, scale, 0.0);
+                for (rect, line) in own.zip(&mut lines) {
+                    match line {
+                        Some(line) if line.right() >= rect.x && line.y == rect.y => {
+                            line.width = rect.right() - line.x;
+                        }
+                        _ => {
+                            if let Some(line) = line.replace(rect) {
+                                path.rectangle(line);
+                            }
+                        }
+                    }
+                }
+                x += letter.advance;
+            }
+            lines
+                .into_iter()
+                .flatten()
+                .for_each(|line| path.rectangle(line));
+        }
+    }
+}
+
+/// The lines that go below a letter or through it.
+fn marks(
+    letter: &Letter,
+    font: &Font,
+    x: f32,
+    baseline: f32,
+    advance: f32,
+    scale: f32,
+    least: f32,
+) -> impl Iterator<Item = Rect> {
+    let face = &letter.face.face;
+    let mark = letter.is_hot || font.style & UNDERLINE != 0;
+    let below = face.underline_metrics().filter(|_| mark);
+    let through = face.strikeout_metrics();
+    let through = through.filter(|_| font.style & STRIKEOUT != 0);
+    // The file says where the middle of the lower one is, and the top of the other.
+    let below = below.map(|metrics| (metrics.thickness, metrics.thickness as f32 / 2.0, metrics));
+    let through = through.map(|metrics| (metrics.thickness, 0.0, metrics));
+    let marks = [below, through].into_iter().flatten();
+    marks.map(move |(thick, half, metrics)| {
+        let thick = (thick as f32 * scale).max(least);
+        let y = baseline - (metrics.position as f32 + half) * scale;
+        Rect::new(x, y, advance, thick)
+    })
+}
+
+unsafe fn add_string(
+    path: *mut Path,
+    text: &[u16],
+    family: *mut Family,
+    (style, size): (i32, f32),
+    area: Rect,
+    format: *const Format,
+) -> Result {
+    unsafe {
+        let path = at(path)?;
+        let font = Font::new(at(family)?, size, style, 0)?;
+        let format = format.as_ref().unwrap_or(&USUAL);
+        Layout::new(text, &font, 1.0, area, format).add_to(path, &font);
+        path.start();
         Ok(())
     }
 }
@@ -461,6 +631,7 @@ impl Graphics {
             right,
             bottom,
         };
+        let paint = brush.ready(&self.lens());
         self.draw(area, |surface, state, area| {
             let edges = [area.left, area.top, area.right, area.bottom];
             let covered = outline.cover(edges, 1);
@@ -473,7 +644,7 @@ impl Graphics {
                     };
                 }
                 state.clip.clip(y, area.left, &mut mask);
-                let color = |x: usize| brush.color(area.left + x as i32, y);
+                let color = |x: usize| paint.color(area.left + x as i32, y);
                 // SAFETY: the row is inside `area`.
                 unsafe { surface.paint(area.left, y, &mask, state.mode, color) };
             }
@@ -481,8 +652,37 @@ impl Graphics {
     }
 }
 
+/// A text inside a rectangle, which cuts what does not fit.
+pub fn draw(
+    graphics: &mut Graphics,
+    text: &[u16],
+    font: &Font,
+    area: Rect,
+    format: &Format,
+    brush: &Brush,
+) -> Result {
+    if graphics.is_recording() {
+        return graphics.record(
+            |recorder| recorder.text(text, font, area, format, brush),
+            |shadow| draw(shadow, text, font, area, format, brush),
+        );
+    }
+    let layout = Layout::new(text, font, graphics.density, area, format);
+    let is_clipped = area.width > 0.0 && area.height > 0.0 && format.flags & NO_CLIP == 0;
+    let before = is_clipped.then(|| graphics.state.clip.clone());
+    if let Some(clip) = &before {
+        let view: Matrix = graphics.view();
+        graphics.state.clip = clip.within(&Scans::of_rect(area, &view));
+    }
+    let answer = layout.draw(graphics, font, format, brush);
+    if let Some(clip) = before {
+        graphics.state.clip = clip;
+    }
+    answer
+}
+
 /// The text given by a program: with its length, or with -1 if it ends in a zero.
-unsafe fn units<'a>(text: *const u16, length: i32) -> Result<&'a [u16]> {
+pub unsafe fn units<'a>(text: *const u16, length: i32) -> Result<&'a [u16]> {
     if text.is_null() {
         return Err(Failure::InvalidParameter);
     }
@@ -499,13 +699,30 @@ unsafe fn units<'a>(text: *const u16, length: i32) -> Result<&'a [u16]> {
 
 /// The one used if the program gives none. It differs from the normal one in that it does not split
 /// words to fill the last line.
-static USUAL: Format = {
+pub static USUAL: Format = {
     let mut format = Format::new(0, 0);
     format.trimming = TRIM_WORD;
     format
 };
 
 api! {
+    /// The size is in the units of the path.
+    fn GdipAddPathString(
+        path: *mut Path, text: *const u16, length: i32, family: *mut Family, style: i32,
+        size: f32, area: *const Rect, format: *const Format,
+    ) {
+        let area = *area.as_ref().ok_or(Failure::InvalidParameter)?;
+        add_string(path, units(text, length)?, family, (style, size), area, format)?;
+    }
+
+    fn GdipAddPathStringI(
+        path: *mut Path, text: *const u16, length: i32, family: *mut Family, style: i32,
+        size: f32, area: *const WholeRect, format: *const Format,
+    ) {
+        let area = *area.as_ref().ok_or(Failure::InvalidParameter)?;
+        add_string(path, units(text, length)?, family, (style, size), area.into(), format)?;
+    }
+
     fn GdipMeasureString(
         graphics: *mut Graphics, text: *const u16, length: i32, font: *mut Font,
         area: *const Rect, format: *const Format, bounds: *mut Rect, fitted: *mut i32,
@@ -548,17 +765,6 @@ api! {
         let (graphics, font, brush) = (at(graphics)?, at(font)?, at(brush)?);
         let area = *area.as_ref().ok_or(Failure::InvalidParameter)?;
         let format = format.as_ref().unwrap_or(&USUAL);
-        let layout = Layout::new(units(text, length)?, font, graphics.density, area, format);
-        let is_clipped = area.width > 0.0 && area.height > 0.0 && format.flags & NO_CLIP == 0;
-        let before = is_clipped.then(|| graphics.state.clip.clone());
-        if let Some(clip) = &before {
-            let view: Matrix = graphics.view();
-            graphics.state.clip = clip.within(&Region::of_rect(area, &view));
-        }
-        let answer = layout.draw(graphics, font, format, brush);
-        if let Some(clip) = before {
-            graphics.state.clip = clip;
-        }
-        answer?;
+        draw(graphics, units(text, length)?, font, area, format, brush)?;
     }
 }

@@ -170,7 +170,13 @@ pub unsafe extern "system" fn CreateRectRgnIndirect(area: *const Rect) -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn CreateEllipticRgn(left: i32, top: i32, right: i32, bottom: i32) -> u64 {
-    add(crate::draw::ellipse(Rect::new(left, top, right, bottom)))
+    // Unlike `Ellipse`, it does not include the right or bottom edge.
+    add(crate::draw::ellipse(Rect::new(
+        left,
+        top,
+        right - 1,
+        bottom - 1,
+    )))
 }
 
 #[unsafe(no_mangle)]
@@ -446,7 +452,8 @@ pub extern "system" fn PtVisible(context: u64, x: i32, y: i32) -> Bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateEllipticRgnIndirect(area: *const Rect) -> u64 {
     // SAFETY: the caller guarantees it.
-    add(crate::draw::ellipse(unsafe { *area }))
+    let area = unsafe { *area };
+    CreateEllipticRgn(area.left, area.top, area.right, area.bottom)
 }
 
 #[unsafe(no_mangle)]

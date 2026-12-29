@@ -21,6 +21,9 @@ mod network;
 #[allow(clashing_extern_declarations)]
 mod options;
 mod own;
+// The same.
+#[allow(clashing_extern_declarations)]
+mod printing;
 mod rest;
 mod security;
 // It has its own structures, different from those of `network`.
@@ -118,13 +121,16 @@ fn main() {
         ["own"] if is_mi_os() => {
             long::everywhere();
             options::own();
+            printing::run();
             own::run();
         }
-        ["own"] => println!("Esto usa el registro: solo se prueba en mi-os."),
+        ["print"] if is_mi_os() => printing::dialogs(),
+        ["own" | "print"] => println!("Esto solo se prueba en mi-os."),
+        ["keep", atom] => shared::keep(atom.parse().unwrap()),
         ["share"] => std::process::exit(shared::child()),
         ["internet"] => rest::internet(),
         _ => println!(
-            "Uso: completas.exe compare <dirección>:<puerto> | documents | servers | six | options | own | internet"
+            "Uso: completas.exe compare <dirección>:<puerto> | documents | servers | six | options | own | print | internet"
         ),
     }
 }

@@ -22,17 +22,17 @@ use tiny_skia::{
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct LinearProperties {
-    start: Point,
-    end: Point,
+    pub start: Point,
+    pub end: Point,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RadialProperties {
-    center: Point,
-    offset: Point,
-    x: f32,
-    y: f32,
+    pub center: Point,
+    pub offset: Point,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// What is done outside the image horizontally and vertically, and when enlarging it.
@@ -699,8 +699,8 @@ unsafe extern "system" fn stops(this: u64, target: *mut u64) {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Stop {
-    position: f32,
-    color: Color,
+    pub position: f32,
+    pub color: Color,
 }
 
 /// Which colors they are blended in and which ones they are converted to afterwards

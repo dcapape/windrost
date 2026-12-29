@@ -1,10 +1,33 @@
-//! The cookies that servers send, for as long as the program lasts: they are not stored on the
-//! disk, so they are forgotten like session ones.
+//! The cookies that servers send. Those with an expiration date are kept in a file of the user, which
+//! all programs share, and the others last as long as the program.
 
 use super::dates;
+use crate::operation::{create_folders, split};
+use crate::text::{terminated, units, wide};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use comun::user::Lock;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CloseHandle(handle: u64) -> i32;
+    fn CreateFileW(
+        path: *const u16,
+        access: u32,
+        share: u32,
+        security: u64,
+        creation: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64;
+    fn CreateMutexW(security: u64, owned: i32, name: *const u16) -> u64;
+    fn GetFileSizeEx(file: u64, size: *mut u64) -> i32;
+    fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    fn ReadFile(file: u64, data: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
+    fn ReleaseMutex(mutex: u64) -> i32;
+    fn WaitForSingleObject(handle: u64, time: u32) -> u32;
+    fn WriteFile(file: u64, data: *const u8, size: u32, done: *mut u32, overlapped: u64) -> i32;
+}
 
 struct Cookie {
     name: String,
@@ -17,9 +40,152 @@ struct Cookie {
     only_http: bool,
     /// In `FILETIME` units.
     expires: Option<u64>,
+    /// The same, although no two are equal: the oldest ones go first.
+    created: u64,
 }
 
 static JAR: Lock<Vec<Cookie>> = Lock::new(Vec::new());
+
+/// A file is not read if it is larger than this: it is not ours.
+const LARGEST: u64 = 4 << 20;
+
+/// Where they are kept.
+fn file_path() -> Vec<u16> {
+    /// `CSIDL_LOCAL_APPDATA`.
+    const LOCAL_DATA: i32 = 0x1C;
+    let mut folder = [0u16; crate::text::MAX_PATH];
+    // SAFETY: the path fits.
+    unsafe {
+        crate::SHGetFolderPathW(0, LOCAL_DATA, 0, 0, folder.as_mut_ptr());
+        let folder = units(folder.as_ptr());
+        [folder, &wide(r"\Microsoft\Windows\INetCookies\cookies.txt")].concat()
+    }
+}
+
+/// While it lives, no other program changes the file.
+struct Turn(u64);
+
+impl Turn {
+    fn take() -> Self {
+        const FOREVER: u32 = u32::MAX;
+        let name = terminated(&wide("MiosSavedCookies"));
+        // SAFETY: the name ends in a null.
+        unsafe {
+            let mutex = CreateMutexW(0, 0, name.as_ptr());
+            if mutex != 0 {
+                WaitForSingleObject(mutex, FOREVER);
+            }
+            Self(mutex)
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // SAFETY: the mutex is ours.
+        unsafe {
+            if self.0 != 0 {
+                ReleaseMutex(self.0);
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+const NO_FILE: u64 = u64::MAX;
+
+fn read_file() -> Option<String> {
+    const READ: u32 = 0x8000_0000;
+    const SHARED: u32 = 7;
+    const EXISTING: u32 = 3;
+    let path = terminated(&file_path());
+    // SAFETY: the path ends in a null, and the buffer has the size that is said.
+    unsafe {
+        let file = CreateFileW(path.as_ptr(), READ, SHARED, 0, EXISTING, 0, 0);
+        if file == NO_FILE {
+            return None;
+        }
+        let (mut size, mut read) = (0, 0);
+        let mut data = Vec::new();
+        let mut is_whole = GetFileSizeEx(file, &mut size) != 0 && size <= LARGEST;
+        if is_whole {
+            data.resize(size as usize, 0);
+            is_whole = ReadFile(file, data.as_mut_ptr(), size as u32, &mut read, 0) != 0
+                && read as u64 == size;
+        }
+        CloseHandle(file);
+        is_whole.then(|| String::from_utf8(data).ok()).flatten()
+    }
+}
+
+/// Writes them all in another file that then takes the place of the old one: a power cut does not
+/// leave half of them.
+fn write_file(text: &str) {
+    const WRITE: u32 = 0x4000_0000;
+    const ALWAYS: u32 = 2;
+    /// Replace the old one, and wait until it is on the disk.
+    const REPLACE: u32 = 1 | 8;
+    let path = file_path();
+    if create_folders(split(&path).0).is_err() {
+        return;
+    }
+    let new = terminated(&[&path[..], &wide(".new")].concat());
+    let path = terminated(&path);
+    // SAFETY: the paths end in a null.
+    unsafe {
+        let file = CreateFileW(new.as_ptr(), WRITE, 0, 0, ALWAYS, 0, 0);
+        if file == NO_FILE {
+            return;
+        }
+        let mut done = 0;
+        let size = text.len() as u32;
+        let is_done = WriteFile(file, text.as_ptr(), size, &mut done, 0) != 0 && done == size;
+        CloseHandle(file);
+        if is_done {
+            MoveFileExW(new.as_ptr(), path.as_ptr(), REPLACE);
+        }
+    }
+}
+
+impl Cookie {
+    /// A line of the file, with tabs between its fields.
+    fn line(&self) -> Option<String> {
+        let expires = self.expires?;
+        let (inside, secure, hidden) = (self.inside as u8, self.secure as u8, self.only_http as u8);
+        Some(alloc::format!(
+            "{}\t{inside}\t{}\t{secure}\t{hidden}\t{expires}\t{}\t{}\t{}\n",
+            self.domain,
+            self.path,
+            self.created,
+            self.name,
+            self.value
+        ))
+    }
+
+    fn from_line(line: &str) -> Option<Self> {
+        let mut fields = line.split('\t');
+        let mut next = || fields.next();
+        Some(Self {
+            domain: next()?.into(),
+            inside: next()? == "1",
+            path: next()?.into(),
+            secure: next()? == "1",
+            only_http: next()? == "1",
+            expires: Some(next()?.parse().ok()?),
+            created: next()?.parse().ok()?,
+            name: next()?.into(),
+            value: next()?.into(),
+        })
+    }
+}
+
+/// Takes the saved ones from the file, where another program may have changed them.
+fn refresh(jar: &mut Vec<Cookie>) {
+    if let Some(text) = read_file() {
+        jar.retain(|cookie| cookie.expires.is_none());
+        jar.extend(text.lines().filter_map(Cookie::from_line));
+    }
+}
 
 fn in_domain(host: &str, domain: &str) -> bool {
     host.strip_suffix(domain)
@@ -37,7 +203,8 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
     let first = parts.next().unwrap_or("");
     let (name, value) = first.split_once('=').unwrap_or(("", first));
     let (name, value) = (name.trim(), value.trim());
-    if name.is_empty() && value.is_empty() {
+    // With control characters it could pass for several in the file.
+    if name.is_empty() && value.is_empty() || text.contains(|c: char| c.is_ascii_control()) {
         return false;
     }
     let host = host.to_ascii_lowercase();
@@ -56,6 +223,7 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
         secure: false,
         only_http: false,
         expires: None,
+        created: 0,
     };
     let mut has_age = false;
     for part in parts {
@@ -84,14 +252,29 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
             _ => {}
         }
     }
+    let _turn = Turn::take();
     let mut jar = JAR.lock();
+    refresh(&mut jar);
+    let last = jar.iter().map(|old| old.created).max().unwrap_or(0);
+    cookie.created = now.max(last + 1);
+    let mut has_changed = false;
     jar.retain(|old| {
         let is_same =
             old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path;
-        !is_same && old.expires.is_none_or(|end| end > now)
+        let stays = !is_same && old.expires.is_none_or(|end| end > now);
+        has_changed |= !stays && old.expires.is_some();
+        if is_same {
+            cookie.created = old.created;
+        }
+        stays
     });
     if cookie.expires.is_none_or(|end| end > now) {
+        has_changed |= cookie.expires.is_some();
         jar.push(cookie);
+    }
+    if has_changed {
+        let lines: Vec<String> = jar.iter().filter_map(Cookie::line).collect();
+        write_file(&lines.concat());
     }
     true
 }
@@ -101,7 +284,8 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
 pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Option<String> {
     let host = host.to_ascii_lowercase();
     let now = dates::now();
-    let jar = JAR.lock();
+    let mut jar = JAR.lock();
+    refresh(&mut jar);
     let mut found: Vec<&Cookie> = jar
         .iter()
         .filter(|cookie| {
@@ -117,7 +301,7 @@ pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Opti
         })
         .collect();
     // Those with more specific folders first.
-    found.sort_by_key(|cookie| core::cmp::Reverse(cookie.path.len()));
+    found.sort_by_key(|cookie| (core::cmp::Reverse(cookie.path.len()), cookie.created));
     let texts: Vec<String> = found
         .iter()
         .map(|cookie| match cookie.name.is_empty() {

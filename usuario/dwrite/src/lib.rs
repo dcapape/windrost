@@ -48,6 +48,7 @@ mod simple;
 mod stretch;
 mod strings;
 mod text;
+mod thick;
 mod upright;
 mod woff;
 

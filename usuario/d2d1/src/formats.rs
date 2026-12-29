@@ -1,6 +1,7 @@
 //! The pixel formats (`DXGI_FORMAT`) the program gives or wants. Inside, all images are the same:
 //! 32 bits, with blue first and already multiplied.
 
+use crate::blocks;
 use crate::picture::{self, Pixel};
 use crate::types::Format;
 
@@ -29,6 +30,7 @@ pub fn is_usable(format: Format, is_target: bool) -> bool {
         }
         Format::ALPHA_ONLY => matches!(format.alpha, 1..=3),
         Format::RGB_10 => matches!(format.alpha, 1 | 3) && !is_target,
+        kind if blocks::size_of(kind).is_some() => matches!(format.alpha, 1 | 3) && !is_target,
         kind => size_of(kind).is_some() && matches!(format.alpha, 1 | 3),
     }
 }
@@ -56,7 +58,7 @@ fn to_half(value: f32) -> u16 {
 }
 
 /// A pixel of those that are not like the inside ones, exactly as it comes.
-fn read(kind: u32, bytes: &[u8]) -> Pixel {
+pub fn read(kind: u32, bytes: &[u8]) -> Pixel {
     let short = |at: usize| u16::from_le_bytes([bytes[at * 2], bytes[at * 2 + 1]]);
     let long =
         |at: usize| u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().unwrap_or([0; 4]));
@@ -72,6 +74,7 @@ fn read(kind: u32, bytes: &[u8]) -> Pixel {
         }
         Format::RED => [byte(0), 0.0, 0.0, 1.0],
         Format::RED_GREEN => [byte(0), byte(1), 0.0, 1.0],
+        Format::RGBA | Format::RGBA_SRGB => core::array::from_fn(byte),
         _ => [0.0, 0.0, 0.0, byte(0)],
     }
 }
@@ -125,13 +128,17 @@ pub fn load(format: Format, source: &[u8], target: &mut [u8]) {
         } else {
             *pixel = picture::store(&read(format.kind, source));
         }
-        if format.alpha == Format::IGNORED {
-            pixel[3] = 255;
-        }
-        // A color greater than its opacity is not possible, and `tiny-skia` relies on that.
-        for part in 0..3 {
-            pixel[part] = pixel[part].min(pixel[3]);
-        }
+        settle(pixel, format);
+    }
+}
+
+/// A color greater than its opacity is not possible, and `tiny-skia` relies on that.
+pub fn settle(pixel: &mut [u8; 4], format: Format) {
+    if format.alpha == Format::IGNORED {
+        pixel[3] = 255;
+    }
+    for part in 0..3 {
+        pixel[part] = pixel[part].min(pixel[3]);
     }
 }
 

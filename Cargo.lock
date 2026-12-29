@@ -700,6 +700,7 @@ dependencies = [
  "comun",
  "fontdue",
  "libm",
+ "miniz_oxide",
  "ttf-parser",
 ]
 
@@ -710,7 +711,6 @@ dependencies = [
  "comun",
  "libm",
  "miniz_oxide",
- "tiny-skia-path 0.12.0",
  "ttf-parser",
  "weezl",
  "zune-core",
@@ -1644,7 +1644,7 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "log",
- "tiny-skia-path 0.11.4",
+ "tiny-skia-path",
 ]
 
 [[package]]
@@ -1652,18 +1652,6 @@ name = "tiny-skia-path"
 version = "0.11.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c9e7fc0c2e86a30b117d0462aa261b72b7a99b7ebd7deb3a14ceda95c5bdc93"
-dependencies = [
- "arrayref",
- "bytemuck",
- "libm",
- "strict-num",
-]
-
-[[package]]
-name = "tiny-skia-path"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edca365c3faccca67d06593c5980fa6c57687de727a03131735bb85f01fdeeb9"
 dependencies = [
  "arrayref",
  "bytemuck",
