@@ -295,6 +295,11 @@ impl<T> Field<T> {
 }
 
 impl Components {
+    /// `winhttp.dll` numbers the schemes in another way.
+    pub fn kind_mut(&mut self) -> &mut i32 {
+        &mut self.scheme.other
+    }
+
     /// The whole address. Nothing if it lacks the scheme.
     pub unsafe fn join(&self) -> Option<Vec<u16>> {
         // SAFETY: the caller guarantees it.

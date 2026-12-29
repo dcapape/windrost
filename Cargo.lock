@@ -451,6 +451,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "d3d12"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -478,6 +485,13 @@ dependencies = [
  "crypto-common",
  "ctutils",
  "zeroize",
+]
+
+[[package]]
+name = "dsound"
+version = "0.1.0"
+dependencies = [
+ "comun",
 ]
 
 [[package]]
@@ -1042,6 +1056,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oleacc"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "oleaut32"
 version = "0.1.0"
 dependencies = [
@@ -1278,6 +1299,13 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rpcrt4"
+version = "0.1.0"
+dependencies = [
+ "comun",
 ]
 
 [[package]]
@@ -1774,6 +1802,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "usp10"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "unicode-bidi",
+]
+
+[[package]]
 name = "uuid"
 version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1975,6 +2011,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wldap32"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
 name = "wnaf"
 version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1988,6 +2031,13 @@ dependencies = [
 
 [[package]]
 name = "ws2_32"
+version = "0.1.0"
+dependencies = [
+ "comun",
+]
+
+[[package]]
+name = "wsock32"
 version = "0.1.0"
 dependencies = [
  "comun",

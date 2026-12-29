@@ -19,6 +19,7 @@ mod composite;
 mod compound;
 mod context;
 mod create;
+mod dialogs;
 mod drag;
 mod embed;
 mod hstring;

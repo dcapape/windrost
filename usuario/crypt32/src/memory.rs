@@ -6,8 +6,8 @@ use core::ptr;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn LocalAlloc(flags: u32, size: usize) -> *mut u8;
-    fn LocalFree(block: *mut u8) -> *mut u8;
+    pub fn LocalAlloc(flags: u32, size: usize) -> *mut u8;
+    pub fn LocalFree(block: *mut u8) -> *mut u8;
     fn LocalReAlloc(block: *mut u8, size: usize, flags: u32) -> *mut u8;
 }
 

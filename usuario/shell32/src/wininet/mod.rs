@@ -12,6 +12,7 @@ mod leftover;
 mod narrow;
 mod options;
 mod requests;
+mod winhttp;
 
 use handles::Thing;
 pub use requests::{HttpQueryInfoW, InternetOpenUrlW, InternetOpenW, InternetReadFile};

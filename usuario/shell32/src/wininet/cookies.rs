@@ -30,6 +30,7 @@ unsafe extern "system" {
 }
 
 struct Cookie {
+    jar: u64,
     name: String,
     value: String,
     domain: String,
@@ -43,6 +44,9 @@ struct Cookie {
     /// The same, although no two are equal: the oldest ones go first.
     created: u64,
 }
+
+/// The jar of `wininet`. Each session of `winhttp` has its own.
+pub const COMMON: u64 = 0;
 
 static JAR: Lock<Vec<Cookie>> = Lock::new(Vec::new());
 
@@ -148,9 +152,9 @@ fn write_file(text: &str) {
 }
 
 impl Cookie {
-    /// A line of the file, with tabs between its fields.
+    /// A line of the file, with tabs between its fields, if it is one of those saved.
     fn line(&self) -> Option<String> {
-        let expires = self.expires?;
+        let expires = self.expires.filter(|_| self.jar == COMMON)?;
         let (inside, secure, hidden) = (self.inside as u8, self.secure as u8, self.only_http as u8);
         Some(alloc::format!(
             "{}\t{inside}\t{}\t{secure}\t{hidden}\t{expires}\t{}\t{}\t{}\n",
@@ -166,6 +170,7 @@ impl Cookie {
         let mut fields = line.split('\t');
         let mut next = || fields.next();
         Some(Self {
+            jar: COMMON,
             domain: next()?.into(),
             inside: next()? == "1",
             path: next()?.into(),
@@ -180,10 +185,10 @@ impl Cookie {
 }
 
 /// Takes the saved ones from the file, where another program may have changed them.
-fn refresh(jar: &mut Vec<Cookie>) {
+fn refresh(all: &mut Vec<Cookie>) {
     if let Some(text) = read_file() {
-        jar.retain(|cookie| cookie.expires.is_none());
-        jar.extend(text.lines().filter_map(Cookie::from_line));
+        all.retain(|cookie| cookie.jar != COMMON || cookie.expires.is_none());
+        all.extend(text.lines().filter_map(Cookie::from_line));
     }
 }
 
@@ -198,7 +203,7 @@ fn in_path(path: &str, folder: &str) -> bool {
 }
 
 /// Records one, written as in the `Set-Cookie` header (RFC 6265).
-pub fn store(host: &str, path: &str, text: &str) -> bool {
+pub fn store(jar: u64, host: &str, path: &str, text: &str) -> bool {
     let mut parts = text.split(';');
     let first = parts.next().unwrap_or("");
     let (name, value) = first.split_once('=').unwrap_or(("", first));
@@ -211,6 +216,7 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
     let folder = path.rfind('/').unwrap_or(0);
     let now = dates::now();
     let mut cookie = Cookie {
+        jar,
         name: name.into(),
         value: value.into(),
         domain: host.clone(),
@@ -252,15 +258,21 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
             _ => {}
         }
     }
-    let _turn = Turn::take();
-    let mut jar = JAR.lock();
-    refresh(&mut jar);
-    let last = jar.iter().map(|old| old.created).max().unwrap_or(0);
+    // Those of a `winhttp` session are never saved.
+    let is_saved = jar == COMMON;
+    let _turn = is_saved.then(Turn::take);
+    let mut all = JAR.lock();
+    if is_saved {
+        refresh(&mut all);
+    }
+    let last = all.iter().map(|old| old.created).max().unwrap_or(0);
     cookie.created = now.max(last + 1);
     let mut has_changed = false;
-    jar.retain(|old| {
-        let is_same =
-            old.name == cookie.name && old.domain == cookie.domain && old.path == cookie.path;
+    all.retain(|old| {
+        let is_same = old.jar == jar
+            && old.name == cookie.name
+            && old.domain == cookie.domain
+            && old.path == cookie.path;
         let stays = !is_same && old.expires.is_none_or(|end| end > now);
         has_changed |= !stays && old.expires.is_some();
         if is_same {
@@ -270,10 +282,10 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
     });
     if cookie.expires.is_none_or(|end| end > now) {
         has_changed |= cookie.expires.is_some();
-        jar.push(cookie);
+        all.push(cookie);
     }
-    if has_changed {
-        let lines: Vec<String> = jar.iter().filter_map(Cookie::line).collect();
+    if is_saved && has_changed {
+        let lines: Vec<String> = all.iter().filter_map(Cookie::line).collect();
         write_file(&lines.concat());
     }
     true
@@ -281,19 +293,28 @@ pub fn store(host: &str, path: &str, text: &str) -> bool {
 
 /// Those that go to that address, as in the `Cookie` header. Programs are not shown the ones that
 /// are HTTP only.
-pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Option<String> {
+pub fn matching(
+    jar: u64,
+    host: &str,
+    path: &str,
+    secure: bool,
+    for_program: bool,
+) -> Option<String> {
     let host = host.to_ascii_lowercase();
     let now = dates::now();
-    let mut jar = JAR.lock();
-    refresh(&mut jar);
-    let mut found: Vec<&Cookie> = jar
+    let mut all = JAR.lock();
+    if jar == COMMON {
+        refresh(&mut all);
+    }
+    let mut found: Vec<&Cookie> = all
         .iter()
         .filter(|cookie| {
             let same_place = match cookie.inside {
                 true => in_domain(&host, &cookie.domain),
                 false => host == cookie.domain,
             };
-            same_place
+            cookie.jar == jar
+                && same_place
                 && in_path(path, &cookie.path)
                 && (secure || !cookie.secure)
                 && !(for_program && cookie.only_http)
@@ -310,4 +331,9 @@ pub fn matching(host: &str, path: &str, secure: bool, for_program: bool) -> Opti
         })
         .collect();
     (!texts.is_empty()).then(|| texts.join("; "))
+}
+
+/// Its session has been closed.
+pub fn empty(jar: u64) {
+    JAR.lock().retain(|cookie| cookie.jar != jar);
 }

@@ -37,7 +37,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// Packages that are built, in order: each one uses the previous ones.
-const PACKAGES: [&str; 31] = [
+const PACKAGES: [&str; 38] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -47,8 +47,13 @@ const PACKAGES: [&str; 31] = [
     "comctl32",
     "msftedit",
     "ws2_32",
+    "wsock32",
+    "wldap32",
     "combase",
+    "rpcrt4",
     "oleaut32",
+    "oleacc",
+    "usp10",
     "iphlpapi",
     "crypt32",
     "secur32",
@@ -62,6 +67,8 @@ const PACKAGES: [&str; 31] = [
     "d2d1",
     "gdiplus",
     "winmm",
+    "dsound",
+    "d3d12",
     "dxgi",
     "vulkan-1",
     "programas",
@@ -89,7 +96,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 92] = [
+const PROGRAMS: [(&str, &str); 100] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -115,6 +122,13 @@ const PROGRAMS: [(&str, &str); 92] = [
     ("d2d1.dll", SYSTEM),
     ("gdiplus.dll", SYSTEM),
     ("winmm.dll", SYSTEM),
+    ("wsock32.dll", SYSTEM),
+    ("wldap32.dll", SYSTEM),
+    ("rpcrt4.dll", SYSTEM),
+    ("oleacc.dll", SYSTEM),
+    ("usp10.dll", SYSTEM),
+    ("dsound.dll", SYSTEM),
+    ("d3d12.dll", SYSTEM),
     ("minimo.exe", TESTS),
     ("hola-nt.exe", TESTS),
     ("hola.exe", TESTS),
@@ -182,6 +196,7 @@ const PROGRAMS: [(&str, &str); 92] = [
     ("tuberias.exe", TESTS),
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
+    ("system_dlls.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -1050,7 +1065,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 69] = [
+const SCENARIOS: [Scenario; 70] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -2623,6 +2638,19 @@ const SCENARIOS: [Scenario; 69] = [
             "PÁNICO",
             "tests.rs",
             "interbloqueo: el cerrojo ya estaba tomado",
+        ],
+    },
+    Scenario {
+        name: "system-dlls",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\system_dlls.exe;C:\Pruebas\system_dlls.exe internet",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[
+            "bibliotecas: todo bien",
+            "internet: todo bien",
+            PROGRAMS_DONE,
         ],
     },
     Scenario {

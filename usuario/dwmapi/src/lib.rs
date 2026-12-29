@@ -194,3 +194,26 @@ pub unsafe extern "system" fn DwmGetUnmetTabRequirements(_window: u64, unmet: *m
         }
     }
 }
+
+// --- `dcomp`: layers that the compositor joins ---
+
+macro_rules! no_layers {
+    ($($name:ident($($argument:ident)*))*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name($($argument: u64,)* target: *mut u64) -> i32 {
+            if target.is_null() {
+                return E_INVALIDARG;
+            }
+            // SAFETY: the caller guarantees it.
+            unsafe { *target = 0 };
+            COMPOSITION_DISABLED
+        }
+    )* };
+}
+
+no_layers! {
+    DCompositionCreateDevice(_dxgi _interface)
+    DCompositionCreateDevice2(_device _interface)
+    DCompositionCreateDevice3(_device _interface)
+    DCompositionCreateSurfaceHandle(_access _security)
+}

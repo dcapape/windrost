@@ -129,6 +129,11 @@ impl Thing {
         }
     }
 
+    /// Whatever is waiting for the server gives up.
+    pub fn cancel(&self) {
+        self.closed.store(true, Relaxed);
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed.load(Relaxed)
     }

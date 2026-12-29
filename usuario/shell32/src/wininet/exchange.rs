@@ -32,6 +32,16 @@ enum Body {
     Finished,
 }
 
+/// What to do after a response.
+pub enum Next {
+    /// It is the good one.
+    Stay,
+    /// The same request, to another address.
+    Again,
+    /// And without its body.
+    AgainEmpty,
+}
+
 pub struct Exchange {
     pub secure: bool,
     pub host: String,
@@ -41,6 +51,8 @@ pub struct Exchange {
     /// The program's.
     pub headers: Vec<(String, String)>,
     pub user: Option<(String, String)>,
+    /// Whose cookies it uses.
+    pub jar: u64,
     channel: Option<Channel>,
     /// The response: its first line and the others.
     pub status: u16,
@@ -93,6 +105,7 @@ impl Exchange {
             path,
             headers: Vec::new(),
             user: None,
+            jar: cookies::COMMON,
             channel: None,
             status: 0,
             status_line: String::new(),
@@ -136,7 +149,8 @@ impl Exchange {
         }
         if flags & flag::NO_COOKIES == 0
             && missing("Cookie")
-            && let Some(cookies) = cookies::matching(&self.host, &self.path, self.secure, false)
+            && let Some(cookies) =
+                cookies::matching(self.jar, &self.host, &self.path, self.secure, false)
         {
             add("Cookie", &cookies);
         }
@@ -242,7 +256,7 @@ impl Exchange {
         if flags & flag::NO_COOKIES == 0 {
             let given = self.answer.iter();
             for (_, value) in given.filter(|(name, _)| name.eq_ignore_ascii_case("Set-Cookie")) {
-                cookies::store(&self.host, &self.path, value);
+                cookies::store(self.jar, &self.host, &self.path, value);
             }
         }
         Ok(())
@@ -254,41 +268,15 @@ impl Exchange {
         for _ in 0..=MAX_REDIRECTS {
             self.start(handle, thing, flags, data, data.len() as u64)?;
             self.finish(handle, thing, flags)?;
-            let is_redirect = matches!(self.status, 301 | 302 | 303 | 307 | 308);
-            let Some(next) = find(&self.answer, "Location").filter(|_| is_redirect) else {
-                return Ok(());
-            };
             if flags & flag::NO_REDIRECT != 0 {
                 return Ok(());
             }
-            let whole = crate::address::combine(
-                &crate::text::wide(&self.url()),
-                &crate::text::wide(next),
-                0x2000_0000,
-            );
-            let Ok(place) = crate::crack::Place::parse(&whole) else {
-                return Ok(());
-            };
             // An encrypted connection does not move on to one that is not.
-            if self.secure && !place.secure {
-                return Err(error::REDIRECT_FAILED);
+            match self.follow(false)? {
+                Next::Stay => return Ok(()),
+                Next::Again => {}
+                Next::AgainEmpty => data = &[],
             }
-            if matches!(self.status, 301..=303) && !matches!(&self.verb[..], "GET" | "HEAD") {
-                self.verb = "GET".into();
-                data = &[];
-                self.headers
-                    .retain(|(name, _)| !name.to_ascii_lowercase().starts_with("content-"));
-            }
-            if !place.host.eq_ignore_ascii_case(&self.host) {
-                // The credentials were for the other server.
-                self.user = None;
-                self.headers.retain(|(name, _)| {
-                    !["host", "authorization", "cookie"]
-                        .contains(&name.to_ascii_lowercase().as_str())
-                });
-            }
-            (self.secure, self.host) = (place.secure, place.host);
-            (self.port, self.path) = (place.port, place.path);
             let url = self.url();
             let bytes: Vec<u8> = match thing.narrow_callback.load(Relaxed) {
                 true => url.bytes().chain([0]).collect(),
@@ -300,6 +288,44 @@ impl Exchange {
             thing.notify(handle, event::REDIRECT, &bytes);
         }
         Err(error::REDIRECT_FAILED)
+    }
+
+    /// If the response sends it to another address, prepares the request for it. It fails if it
+    /// would stop being encrypted, unless that is allowed.
+    pub fn follow(&mut self, allows_plain: bool) -> Result<Next> {
+        let is_redirect = matches!(self.status, 301 | 302 | 303 | 307 | 308);
+        let Some(next) = find(&self.answer, "Location").filter(|_| is_redirect) else {
+            return Ok(Next::Stay);
+        };
+        let whole = crate::address::combine(
+            &crate::text::wide(&self.url()),
+            &crate::text::wide(next),
+            0x2000_0000,
+        );
+        let Ok(place) = crate::crack::Place::parse(&whole) else {
+            return Ok(Next::Stay);
+        };
+        if self.secure && !place.secure && !allows_plain {
+            return Err(error::REDIRECT_FAILED);
+        }
+        let mut result = Next::Again;
+        if matches!(self.status, 301..=303) && !matches!(&self.verb[..], "GET" | "HEAD") {
+            self.verb = "GET".into();
+            result = Next::AgainEmpty;
+            self.headers
+                .retain(|(name, _)| !name.to_ascii_lowercase().starts_with("content-"));
+        }
+        let is_exposed = self.secure && !place.secure;
+        if is_exposed || !place.host.eq_ignore_ascii_case(&self.host) {
+            // The credentials were for the other server, and not to be seen on the way.
+            self.user = None;
+            self.headers.retain(|(name, _)| {
+                !["host", "authorization", "cookie"].contains(&name.to_ascii_lowercase().as_str())
+            });
+        }
+        (self.secure, self.host) = (place.secure, place.host);
+        (self.port, self.path) = (place.port, place.path);
+        Ok(result)
     }
 
     /// Brings more body into `ready`. `false` if there is no more.
