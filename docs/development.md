@@ -155,3 +155,20 @@ Versions are exact, so nothing changes unless you ask for it. To use a new libra
 The desktop and Rustyard come from forks with changes for mi-os:
 [RustShell](https://github.com/dcapape/RustShell/tree/mi-os) and
 [Rustyard](https://github.com/dcapape/rustyard/tree/mi-os).
+
+These other forks are unmodified copies, kept to take useful parts from later. None of their code is in
+mi-os yet, so they are not in `components.txt`. When a part comes in, note its origin, commit and
+license there.
+
+| Fork | Original and commit | License | What for |
+|---|---|---|---|
+| [wie](https://github.com/dcapape/wie) | [wie-project/wie](https://github.com/wie-project/wie), `c5c95fde` | LGPL-3.0 | Shader compiler for `d3dcompiler_47.dll`, and XAudio2 |
+| [sspi-rs](https://github.com/dcapape/sspi-rs) | [Devolutions/sspi-rs](https://github.com/Devolutions/sspi-rs), `77d42adb` | MIT or Apache-2.0 | NTLM and Kerberos sign-in |
+| [rust-dos](https://github.com/dcapape/rust-dos) | [dividebysandwich/rust-dos](https://github.com/dividebysandwich/rust-dos), `61c24a67` | GPL-2.0-or-later | DOS programs; not inside a DLL unless its author accepts our [exception](../EXCEPTION.md) |
+| [redox-drivers](https://github.com/dcapape/redox-drivers) | [redox-os/drivers](https://github.com/redox-os/drivers), `20ffe4d7` | MIT | Sound: `ihdad` (Intel HD Audio) and `ac97d` |
+
+- wie is LGPL, so what comes from it goes in a DLL of its own. Leave out `d3dcompiler/native.rs`, which
+  calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
+- `redox-os/drivers` is archived. Both sound drivers continue in
+  [redox-os/base](https://gitlab.redox-os.org/redox-os/base), on Redox's GitLab, with fixes that the
+  fork does not have.
