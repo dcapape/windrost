@@ -29,7 +29,8 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use comun::nt::{
-    ConnectionInformation, Endpoint, NetworkInformation, SocketInformation, Status, network,
+    ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
+    Status, network,
 };
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
@@ -40,8 +41,8 @@ use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
 use options::Options;
 use packet::{
-    ETHERTYPE_ARP, ETHERTYPE_IP, ETHERTYPE_LONG, ICMP, ICMP6, IGMP, LONG_HEADER, Link, Mac, Nic,
-    Packet, TCP, UDP, Way,
+    Config, ETHERTYPE_ARP, ETHERTYPE_IP, ETHERTYPE_LONG, ICMP, ICMP6, IGMP, LONG_HEADER, Link, Mac,
+    Nic, Packet, TCP, UDP, Way,
 };
 use tcp::{Segment, Tcp};
 
@@ -229,6 +230,12 @@ struct Stack {
     /// Esperas pendientes pedidas a `\Device\Afd`.
     polls: Vec<afd::Poll>,
     buffer: Vec<u8>,
+    /// Nothing is done with the card until it is known what has been chosen for it.
+    is_held: bool,
+    /// The addresses that were being used the last time they were looked at, and how many times
+    /// they have changed.
+    last: (Config, Vec<IpAddr>),
+    changes: u32,
 }
 
 /// What the handle table of a process holds. It is closed when dropped.
@@ -277,16 +284,68 @@ impl Stack {
             next_id: 1,
             polls: Vec::new(),
             buffer: Vec::new(),
+            is_held: false,
+            last: (Config::NONE, Vec::new()),
+            changes: 0,
         }
+    }
+
+    /// Uses what someone has chosen.
+    fn choose(&mut self, settings: NetworkSettings) {
+        let was_off = self.link.is_off();
+        let had_dhcp = self.link.wants_dhcp();
+        self.link.settings = settings;
+        self.is_held = false;
+        if self.link.is_off() && !was_off {
+            // On turning it on, everything is found out again.
+            self.link.forget_neighbors();
+            self.link.discovery = discovery::Discovery::new();
+            self.long_dhcp = LongDhcp::new();
+        }
+        if self.link.wants_dhcp() != had_dhcp {
+            self.dhcp.restart(&mut self.link);
+        } else {
+            self.link.reconfigure();
+        }
+        discovery::choose(&mut self.link);
+        self.look_at_addresses();
+        self.settle(true);
+    }
+
+    /// If the addresses are no longer the same, the connections of those that are gone are over.
+    /// Says whether anything has changed.
+    fn look_at_addresses(&mut self) -> bool {
+        let now = (self.link.config, self.link.discovery.addresses());
+        if now == self.last {
+            return false;
+        }
+        self.last = now;
+        self.changes = self.changes.wrapping_add(1);
+        for entry in self.sockets.values_mut() {
+            if let Kind::Tcp(tcp) = &mut entry.kind
+                && tcp.is_open().is_ok()
+                && !self.link.is_here(tcp.local().ip())
+            {
+                tcp.reset(&mut self.link);
+            }
+        }
+        let link = &self.link;
+        self.incoming
+            .retain(|incoming| link.is_here(incoming.tcp.local().ip()));
+        true
     }
 
     /// Handles what has been received and the expired timeouts.
     fn poll(&mut self) {
         let mut news = false;
         let mut frame = core::mem::take(&mut self.buffer);
+        let is_closed = self.is_held || self.link.is_off();
         while let Some(nic) = &mut self.link.nic
             && nic.receive(&mut frame)
         {
+            if is_closed {
+                continue;
+            }
             news = true;
             if frame.len() < 14 {
                 continue;
@@ -316,11 +375,12 @@ impl Stack {
             }
         }
         self.buffer = frame;
-        if self.link.nic.is_some() {
+        if self.link.nic.is_some() && !is_closed {
             self.dhcp.tick(&mut self.link);
             discovery::tick(&mut self.link);
             self.long_dhcp.tick(&mut self.link);
         }
+        news |= self.look_at_addresses();
         for entry in self.sockets.values_mut() {
             entry.start(&mut self.link);
             if let Kind::Tcp(tcp) = &mut entry.kind {
@@ -948,18 +1008,76 @@ pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInf
         let nic = stack.link.nic.as_ref().ok_or(Status::NETWORK_UNREACHABLE)?;
         let long = stack.link.discovery.information();
         // There are networks on which only IPv6 addresses are handed out.
-        let is_ready = config.is_ready() || long.addresses[0].length != 0;
+        let has_address = config.is_ready() || long.addresses[0].length != 0;
+        // While it is off there is nothing to wait for.
+        let is_ready = (has_address || stack.link.is_off()) && !stack.is_held;
+        let [dns, other_dns] = config.dns.map(|one| one.octets());
         Ok(is_ready.then(|| NetworkInformation {
             address: config.address.octets(),
             mask: config.mask.octets(),
             gateway: config.gateway.octets(),
-            dns: config.dns.octets(),
+            dns,
             mac: nic.mac(),
             reserved: 0,
             traffic: nic.traffic(),
             long,
+            other_dns,
+            changes: stack.changes,
+            leases: stack.dhcp.leases,
+            settings: stack.link.settings,
         }))
     })
+}
+
+/// Leaves the card still until `choose` or `go_on`.
+pub fn hold() {
+    if let Some(stack) = &mut *STACK.lock() {
+        stack.is_held = true;
+    }
+}
+
+/// Nobody has chosen anything: everything is asked of the network.
+pub fn go_on() {
+    if let Some(stack) = &mut *STACK.lock() {
+        stack.is_held = false;
+    }
+}
+
+/// Uses what someone has chosen for the card, if it makes sense.
+pub fn choose(settings: NetworkSettings) -> Result {
+    let address = Ipv4Addr::from(settings.address);
+    let mask = u32::from_be_bytes(settings.mask);
+    let is_unusable = |one: Ipv4Addr| one.is_loopback() || one.is_multicast() || one.is_broadcast();
+    let is_mask = mask != 0 && mask.leading_ones() + mask.trailing_zeros() == 32;
+    if !address.is_unspecified() && (is_unusable(address) || !is_mask) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let long = Ipv6Addr::from(settings.long_address);
+    let is_unusable = long.is_loopback() || long.is_multicast() || long.is_unicast_link_local();
+    let is_length = (1..=128).contains(&settings.long_length);
+    if !long.is_unspecified() && (is_unusable || !is_length) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let mut stack = STACK.lock();
+    let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
+    stack.choose(settings);
+    Ok(())
+}
+
+/// Asks the DHCP server again, or gives back the address it had given.
+pub fn renew(is_release: bool) -> Result {
+    let mut stack = STACK.lock();
+    let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
+    if !stack.link.wants_dhcp() {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    match is_release {
+        true => stack.dhcp.release(&mut stack.link),
+        false => stack.dhcp.renew(),
+    }
+    let news = stack.look_at_addresses();
+    stack.settle(news);
+    Ok(())
 }
 
 /// The TCP connections and the UDP ports in use, and whose they are.

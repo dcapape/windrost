@@ -147,39 +147,60 @@ fn ask<T>(name: &str, kind: u16, read: Read<T>) -> Result<Vec<T>> {
     answers(&answer, &question, kind, read).unwrap_or(Err(error::TRY_AGAIN))
 }
 
-/// Asks the DNS server the network has given, and returns its whole answer.
+/// Whom to ask, in order: those of IPv4 go first, unless only those of IPv6 have been chosen.
+pub fn servers(information: &NetworkInformation) -> Vec<IpAddr> {
+    let short = [information.dns, information.other_dns].map(IpAddr::from);
+    let long = [information.long.dns, information.long.other_dns].map(IpAddr::from);
+    let settings = &information.settings;
+    let mut all = match settings.dns[0] == [0; 4] && settings.long_dns[0] != [0; 16] {
+        true => [long, short].concat(),
+        false => [short, long].concat(),
+    };
+    all.retain(|server| !server.is_unspecified());
+    all
+}
+
+/// Asks the DNS servers, one after another, and returns the whole answer.
 pub fn converse(question: &[u8]) -> Result<Vec<u8>> {
-    const ATTEMPTS: u32 = 4;
+    const ROUNDS: usize = 2;
     const ANSWER_LIMIT: u32 = 2_000;
+    let servers = servers(&network_ready()?);
+    let limit = milliseconds(ANSWER_LIMIT);
+    let mut last = error::NO_RECOVERY;
+    // With only one, it is insisted on more.
+    let attempts = if servers.len() == 1 {
+        2 * ROUNDS
+    } else {
+        ROUNDS
+    };
+    for server in servers.iter().cycle().take(attempts * servers.len()) {
+        match converse_with(*server, question, &limit) {
+            Ok(answer) => return Ok(answer),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+fn converse_with(server: IpAddr, question: &[u8], limit: &i64) -> Result<Vec<u8>> {
     /// It did not fit in a packet: the whole one has to be asked for over a connection.
     const TRUNCATED: u8 = 2;
-    let information = network_ready()?;
-    // Both servers know the same: the IPv6 one is only needed if there is no other.
-    let (server, version) = match information.dns {
-        [0, 0, 0, 0] if information.long.dns != [0; 16] => {
-            let server = Ipv6Addr::from(information.long.dns);
-            (IpAddr::from(server), network::LONG)
-        }
-        server => (IpAddr::from(server), 0),
-    };
+    let version = if server.is_ipv6() { network::LONG } else { 0 };
     let server = Endpoint::from(SocketAddr::new(server, DNS_PORT));
-    let limit = milliseconds(ANSWER_LIMIT);
-    let socket = connect(&server, network::UDP | version, &limit)?;
-    for _ in 0..ATTEMPTS {
-        send(&socket, question, &limit)?;
-        let mut answer = [0; 1500];
-        while let Some(received) = receive(&socket, &mut answer, &limit) {
-            let answer = &answer[..received];
-            if !is_answer(answer, question) {
-                continue;
-            }
-            if answer[2] & TRUNCATED != 0 {
-                let whole = converse_connected(&server, version, question, &limit);
-                // What did fit is better than nothing.
-                return Ok(whole.unwrap_or_else(|| answer.to_vec()));
-            }
-            return Ok(answer.to_vec());
+    let socket = connect(&server, network::UDP | version, limit)?;
+    send(&socket, question, limit)?;
+    let mut answer = [0; 1500];
+    while let Some(received) = receive(&socket, &mut answer, limit) {
+        let answer = &answer[..received];
+        if !is_answer(answer, question) {
+            continue;
         }
+        if answer[2] & TRUNCATED != 0 {
+            let whole = converse_connected(&server, version, question, limit);
+            // What did fit is better than nothing.
+            return Ok(whole.unwrap_or_else(|| answer.to_vec()));
+        }
+        return Ok(answer.to_vec());
     }
     Err(error::TRY_AGAIN)
 }

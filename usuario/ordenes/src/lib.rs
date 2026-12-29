@@ -7,6 +7,7 @@
 pub mod authors;
 mod files;
 pub mod folders;
+pub mod network;
 mod processes;
 pub mod regfile;
 pub mod registry;

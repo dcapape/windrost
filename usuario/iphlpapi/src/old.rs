@@ -1,7 +1,7 @@
 //! The tables from before Windows Vista, only for version 4 and with the addresses written as
 //! letters or in a number.
 
-use crate::{Card, NO_WAIT, PATIENT, TYPE_LOOPBACK, cards, error, give_table};
+use crate::{Card, NO_WAIT, PATIENT, TYPE_LOOPBACK, all_cards, cards, error, give_table};
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::net::Ipv4Addr;
@@ -102,6 +102,42 @@ const _: () = {
     assert!(size_of::<Parameters>() == 600 && size_of::<PerAdapter>() == 64);
 };
 
+/// A structure whose list of servers has one more, which goes right after it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Followed<T> {
+    row: T,
+    other: AddressText,
+}
+
+/// Gives a structure with its servers. `link` says where in it the first one is.
+unsafe fn give_servers<T: Copy>(
+    mut row: T,
+    link: impl Fn(&mut T) -> &mut AddressText,
+    servers: &[[u8; 4]],
+    target: *mut u8,
+    size: *mut u32,
+) -> u32 {
+    let target: *mut Followed<T> = target.cast();
+    let first = link(&mut row);
+    *first = AddressText::one(servers.first().copied());
+    let Some(&other) = servers.get(1) else {
+        // SAFETY: the caller guarantees it.
+        return unsafe { give(&[row], target.cast(), size, error::BUFFER_OVERFLOW) };
+    };
+    first.next = target as u64 + core::mem::offset_of!(Followed<T>, other) as u64;
+    let other = AddressText::one(Some(other));
+    // SAFETY: same as above.
+    unsafe {
+        give(
+            &[Followed { row, other }],
+            target,
+            size,
+            error::BUFFER_OVERFLOW,
+        )
+    }
+}
+
 /// Writes `rows` if they fit, and says how much is needed.
 unsafe fn give<T: Copy>(rows: &[T], target: *mut T, size: *mut u32, short: u32) -> u32 {
     if size.is_null() {
@@ -151,7 +187,7 @@ pub unsafe extern "system" fn GetAdaptersInfo(target: *mut u8, size: *mut u32) -
             address,
             index: card.index,
             kind: card.kind,
-            dhcp: 1,
+            dhcp: card.is_automatic as u32,
             current: 0,
             addresses: AddressText::new(card.address, card.mask, card.index),
             gateways: AddressText::one(card.gateway),
@@ -188,19 +224,20 @@ pub unsafe extern "system" fn GetNetworkParams(target: *mut u8, size: *mut u32) 
     let mut room = host.len() as u32;
     // SAFETY: what is stated fits.
     unsafe { GetComputerNameA(host.as_mut_ptr(), &mut room) };
-    let dns = real_cards(PATIENT).first().and_then(|card| card.dns);
+    let dns = real_cards(PATIENT).into_iter().next().map(|card| card.dns);
+    let dns = dns.unwrap_or_default();
     let row = Parameters {
         host,
         domain: [0; 132],
         current_dns: 0,
-        dns: AddressText::one(dns),
+        dns: AddressText::NONE,
         node: HYBRID,
         scope: [0; 260],
         routing: 0,
         proxy: 0,
-        dns_enabled: dns.is_some() as u32,
+        dns_enabled: !dns.is_empty() as u32,
     };
-    unsafe { give(&[row], target.cast(), size, error::BUFFER_OVERFLOW) }
+    unsafe { give_servers(row, |row| &mut row.dns, &dns, target, size) }
 }
 
 #[unsafe(no_mangle)]
@@ -217,16 +254,16 @@ pub unsafe extern "system" fn GetPerAdapterInfo(
         automatic: 0,
         automatic_now: 0,
         current_dns: 0,
-        dns: AddressText::one(card.dns),
+        dns: AddressText::NONE,
     };
-    unsafe { give(&[row], target.cast(), size, error::BUFFER_OVERFLOW) }
+    unsafe { give_servers(row, |row| &mut row.dns, &card.dns, target, size) }
 }
 
 /// `IP_ADAPTER_INDEX_MAP`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Map {
-    index: u32,
+    pub index: u32,
     name: [u16; 128],
 }
 
@@ -250,20 +287,6 @@ pub unsafe extern "system" fn GetInterfaceInfo(target: *mut u32, size: *mut u32)
     unsafe { give_table(&rows, 4, target, size) }
 }
 
-/// The system renews it by itself before it expires: having it is enough.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn IpRenewAddress(map: *const Map) -> u32 {
-    if map.is_null() {
-        return error::INVALID_PARAMETER;
-    }
-    // SAFETY: the caller guarantees it.
-    let index = unsafe { (*map).index };
-    match real_cards(PATIENT).iter().any(|card| card.index == index) {
-        true => 0,
-        false => error::INVALID_PARAMETER,
-    }
-}
-
 /// `MIB_IPADDRTABLE`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpAddrTable(
@@ -278,8 +301,7 @@ pub unsafe extern "system" fn GetIpAddrTable(
         return error::INVALID_PARAMETER;
     }
     let row = |card: &Card| {
-        let is_dynamic = card.kind != TYPE_LOOPBACK;
-        let how = PRIMARY | if is_dynamic { DYNAMIC } else { 0 };
+        let how = PRIMARY | if card.is_automatic { DYNAMIC } else { 0 };
         let mut row = card.address.to_vec();
         row.extend(card.index.to_le_bytes());
         row.extend(card.mask);
@@ -301,7 +323,13 @@ const ENTRY_INDEX: usize = 512;
 
 fn entry(card: &Card) -> Vec<u8> {
     const UP: u32 = 1;
+    const DOWN: u32 = 2;
+    const NOT_OPERATIONAL: u32 = 0;
     const OPERATIONAL: u32 = 5;
+    let (wanted, state) = match card.is_off {
+        true => (DOWN, NOT_OPERATIONAL),
+        false => (UP, OPERATIONAL),
+    };
     let new = card.row();
     let name = alloc::format!("\\DEVICE\\TCPIP_{}", card.id());
     let mut row: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -313,8 +341,8 @@ fn entry(card: &Card) -> Vec<u8> {
     row.extend(&new.physical_address[..8]);
     let traffic = &card.traffic;
     let numbers = [
-        UP as u64,
-        OPERATIONAL as u64,
+        wanted as u64,
+        state as u64,
         0,
         traffic.received_bytes,
         traffic.received,
@@ -344,7 +372,7 @@ pub unsafe extern "system" fn GetIfTable(target: *mut u32, size: *mut u32, _sort
     if size.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let rows: Vec<Vec<u8>> = cards(NO_WAIT).iter().map(entry).collect();
+    let rows: Vec<Vec<u8>> = all_cards(NO_WAIT).iter().map(entry).collect();
     unsafe { give_table(&rows, 4, target, size) }
 }
 
@@ -357,7 +385,7 @@ pub unsafe extern "system" fn GetIfEntry(row: *mut u8) -> u32 {
     // SAFETY: the caller guarantees it.
     unsafe {
         let index = row.add(ENTRY_INDEX).cast::<u32>().read_unaligned();
-        let cards = cards(NO_WAIT);
+        let cards = all_cards(NO_WAIT);
         let Some(card) = cards.iter().find(|card| card.index == index) else {
             return error::FILE_NOT_FOUND;
         };
@@ -372,6 +400,6 @@ pub extern "system" fn GetNumberOfInterfaces(target: *mut u32) -> u32 {
         return error::INVALID_PARAMETER;
     }
     // SAFETY: the caller guarantees it.
-    unsafe { *target = cards(NO_WAIT).len() as u32 };
+    unsafe { *target = all_cards(NO_WAIT).len() as u32 };
     0
 }

@@ -114,11 +114,13 @@ return the same exit codes.
 | `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t` |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
+| `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
+| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
 | `taskmgr` | Open the task manager, [taskman](https://github.com/aufkrawall/taskman) |
 
-`ipconfig`, `ping`, `findstr` and `xcopy` are not available.
+`ping`, `findstr` and `xcopy` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -255,7 +257,8 @@ msiexec                                 list installed products
 
 ## Settings
 
-`configuracion` opens the settings window. Changes are applied as soon as you choose something:
+`configuracion` opens the settings window. Changes are applied as soon as you choose
+something, except the addresses and the proxy, which have a **Guardar** button:
 
 | Page | What it has |
 |---|---|
@@ -263,6 +266,9 @@ msiexec                                 list installed products
 | `configuracion región` | Country, language of the formats, first day of the week, and how dates and times are written |
 | `configuracion números` | Decimal and thousands separators, digits, groups, negative numbers, lists and measures |
 | `configuracion moneda` | Symbol, position, separators and digits of the amounts of money |
+| `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
+| `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
+| `configuracion proxy` | Proxy server and its exceptions |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
@@ -370,6 +376,27 @@ it in `configuracion hora`, when it starts or at that moment. From the command l
 | `w32tm /query /status` | Show the server, whether it is asked at startup and the last time it answered |
 | `w32tm /config /syncfromflags:manual` | Ask at every startup. With `no`, stop doing it |
 | `w32tm /config /manualpeerlist:server` | Choose the server, which is `time.cloudflare.com` at first |
+
+## Network
+
+mi-os asks the network for its address and its DNS servers. To choose them, open `configuracion ipv4`
+or `configuracion ipv6`, or use the command line:
+
+| Command | What it does |
+|---|---|
+| `ipconfig`, `ipconfig /all` | Show the addresses, and also the DNS servers and the rest |
+| `ipconfig /renew`, `ipconfig /release` | Ask for the address again, or give it back |
+| `netsh interface ipv4 set address "Ethernet" static 192.168.1.50 255.255.255.0 192.168.1.1` | Choose the address, the mask and the gateway |
+| `netsh interface ipv4 set address "Ethernet" dhcp` | Ask the network for it |
+| `netsh interface ipv4 set dnsservers "Ethernet" static 1.1.1.1` | Choose the DNS server. `add dnsservers` adds the second one |
+| `netsh interface set interface "Ethernet" disabled` | Turn the card off. With `enabled`, turn it on |
+| `netsh interface set interface "Ethernet" newname=Casa` | Change its name |
+
+What you choose is kept between restarts. Each card has one chosen address of each version and two DNS
+servers.
+
+The proxy is used by the programs that ask Windows for it, as in Windows. mi-os does not detect it by
+itself and does not run configuration scripts (`.pac`).
 
 ## Copying files over SSH
 

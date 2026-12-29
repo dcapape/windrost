@@ -96,7 +96,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 100] = [
+const PROGRAMS: [(&str, &str); 104] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -147,6 +147,8 @@ const PROGRAMS: [(&str, &str); 100] = [
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
+    ("netsh.exe", SYSTEM),
+    ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("explorer.exe", WINDOWS_FOLDER),
     ("msiexec.exe", SYSTEM),
@@ -172,6 +174,7 @@ const PROGRAMS: [(&str, &str); 100] = [
     ("certificados.exe", TESTS),
     ("explorador.exe", TESTS),
     ("ajustes.exe", TESTS),
+    ("settings_network.exe", TESTS),
     ("direct3d.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
@@ -197,6 +200,7 @@ const PROGRAMS: [(&str, &str); 100] = [
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
+    ("network_settings.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -229,6 +233,10 @@ const SETTINGS: &str = "settings";
 const TIME_SYNC: &str = "time-sync";
 /// The time is set when it starts, which is only done with nothing else to run.
 const TIME_STARTUP: &str = "time-startup";
+/// The network pages of the settings.
+const SETTINGS_NETWORK: &str = "settings-network";
+/// And so is using the address that has been chosen for the card.
+const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
 const TIME_STARTUP_PORT: u16 = 41_231;
 /// Opened from the Start menu.
@@ -1056,7 +1064,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 69] = [
+const SCENARIOS: [Scenario; 72] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -2610,6 +2618,103 @@ const SCENARIOS: [Scenario; 69] = [
         ],
     },
     Scenario {
+        name: "network-settings",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\network_settings.exe;C:\Pruebas\network_settings.exe internet",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[
+            "red elegida: todo bien",
+            "internet: todo bien",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The same, from the settings window and with the keyboard.
+    Scenario {
+        name: SETTINGS_NETWORK,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_network.exe",
+        disk: true,
+        network: true,
+        keys: &[
+            (
+                "escribe en red",
+                "<foto settings-network><tab><tab><tab>Casa<esperar 300><foto settings-network-name><tab> ",
+            ),
+            // After changing the name, the focus is in the field.
+            (
+                "apagar la tarjeta",
+                "<mayús+tab> <esperar 3000><foto settings-network-off>",
+            ),
+            ("encender la tarjeta", " "),
+            (
+                "escribe en ipv4",
+                "<foto settings-ipv4><tab><tab><abajo><tab>10.0.2.77<tab><tab><tab><tab>9.9.9.9<esperar 300><foto settings-ipv4-manual><tab> ",
+            ),
+            // Now it is in the last field.
+            (
+                "volver a la automática",
+                "<esperar 2000><foto settings-ipv4-saved><mayús+tab><mayús+tab><mayús+tab><mayús+tab><mayús+tab><arriba><tab><arriba><esperar 300><foto settings-ipv4-automatic><tab> ",
+            ),
+            (
+                "escribe en ipv6",
+                "<foto settings-ipv6><tab><tab><abajo><tab>2001:db8::5<tab><tab><tab><tab><esperar 300><foto settings-ipv6-manual> ",
+            ),
+            (
+                "escribe en proxy",
+                "<foto settings-proxy><tab> <tab>proxy.casa<tab>8080<tab>*.casa<tab> <esperar 300><foto settings-proxy-on><tab> <esperar 1500><foto settings-proxy-saved>",
+            ),
+            ("cerrar", "<alt+f4>"),
+        ],
+        expected: &[
+            "Estado: Conectado a 1 Gbps",
+            "Dirección IPv4: 10.0.2.15/24, automática",
+            "Puerta de enlace: 10.0.2.2",
+            "cambia de nombre: true",
+            "se apaga: true",
+            "se enciende: true",
+            "otra vez con dirección: true",
+            "IPv4 a mano: true",
+            "IPv4 automática: true",
+            "IPv6 a mano: true",
+            "proxy: true",
+            "servidor: true",
+            "excepciones: true",
+            "cerrada: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    // What is chosen is still there after restarting.
+    Scenario {
+        name: NETWORK_STARTUP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: true,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                r#"netsh interface ipv4 set address "Ethernet" static 10.0.2.88 255.255.255.0 10.0.2.2<intro><esperar 1000>netsh interface set interface "Ethernet" newname=Casa<intro><esperar 2000>reboot<intro>"#,
+            ),
+            ("Reiniciando.", "<esperar 100>"),
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                // What it waits for is already there from the first time.
+                "<esperar 20000><win><esperar 1500>terminal<esperar 1000><intro><esperar 5000>ipconfig /all<intro>",
+            ),
+        ],
+        expected: &[
+            "Reiniciando.",
+            "Adaptador de Ethernet Casa:",
+            ".: 10.0.2.88",
+        ],
+    },
+    Scenario {
         name: "network",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet;C:\Windows\System32\w32tm.exe /resync",
@@ -2840,6 +2945,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP,
         DESKTOP_SETTINGS,
         TIME_STARTUP,
+        NETWORK_STARTUP,
         TASKBAR,
         TRAY,
         DESKTOP_BIN,
@@ -2849,7 +2955,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
-    if [SETTINGS, DESKTOP_SETTINGS].contains(&scenario.name) {
+    if [SETTINGS, SETTINGS_NETWORK, DESKTOP_SETTINGS].contains(&scenario.name) {
         build.files.extend(settings()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);

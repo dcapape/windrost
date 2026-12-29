@@ -42,17 +42,17 @@ macro_rules! answers {
 }
 
 answers! {
-    // The network is configured by the system, through DHCP, and is not filtered.
+    // Only the address and the names can be chosen (see `settings.rs`), and nothing is filtered.
     error::NOT_SUPPORTED => {
         CreateAnycastIpAddressEntry CreateIpNetEntry CreateIpNetEntry2 CreateProxyArpEntry
         DeleteAnycastIpAddressEntry DeleteIpNetEntry DeleteIpNetEntry2 DeleteProxyArpEntry
         DisableMediaSense EnableRouter FlushIpPathTable ResolveNeighbor
-        SetCurrentThreadCompartmentScope SetDnsSettings SetInterfaceDnsSettings SetIpNetEntry
+        SetCurrentThreadCompartmentScope SetDnsSettings SetIpNetEntry
         SetIpNetEntry2 SetIpStatistics SetIpStatisticsEx SetIpTTL SetJobCompartmentId
         SetNetworkInformation SetPerTcp6ConnectionEStats SetPerTcpConnectionEStats
         SetSessionCompartmentId UnenableRouter GetPerTcp6ConnectionEStats
         GetPerTcpConnectionEStats GetIpNetworkConnectionBandwidthEstimates GetDnsSettings
-        GetInterfaceDnsSettings GetNetworkInformation NhpAllocateAndGetInterfaceInfoFromStack
+        GetNetworkInformation NhpAllocateAndGetInterfaceInfoFromStack
         CaptureInterfaceHardwareCrossTimestamp GetInterfaceActiveTimestampCapabilities
         GetInterfaceCurrentTimestampCapabilities GetInterfaceHardwareTimestampCapabilities
         GetInterfaceSupportedTimestampCapabilities RegisterInterfaceTimestampConfigChange
@@ -74,7 +74,7 @@ answers! {
     error::NO_DATA => { GetUniDirectionalAdapterInfo }
     0 => {
         CancelIfTimestampConfigChange UnregisterInterfaceTimestampConfigChange FreeDnsSettings
-        FreeInterfaceDnsSettings RestoreMediaSense
+        RestoreMediaSense
     }
     // Everything is in the same compartment, the first one.
     1 => { GetDefaultCompartmentId GetJobCompartmentId GetSessionCompartmentId }

@@ -18,6 +18,8 @@ pub struct Route {
     next: IpAddr,
     metric: u32,
     loopback: bool,
+    /// `NL_ROUTE_ORIGIN`: who has said it.
+    origin: u32,
 }
 
 /// The bits aligned to the left, whatever version they are of.
@@ -52,6 +54,9 @@ impl Route {
 fn routes_of(card: &Card) -> Vec<Route> {
     const METRIC: u32 = 25;
     const LINK: u32 = 256;
+    const MANUAL: u32 = 0;
+    const DHCP: u32 = 2;
+    const ROUTER: u32 = 3;
     let route = |to: IpAddr, length, next, metric| Route {
         card: card.index,
         id: card.luid(),
@@ -60,11 +65,15 @@ fn routes_of(card: &Card) -> Vec<Route> {
         next,
         metric,
         loopback: card.kind == TYPE_LOOPBACK,
+        origin: MANUAL,
     };
     let mut routes = Vec::new();
     let nowhere = Ipv4Addr::UNSPECIFIED.into();
     if let Some(gateway) = card.gateway {
-        routes.push(route(nowhere, 0, gateway.into(), METRIC));
+        routes.push(Route {
+            origin: if card.is_automatic { DHCP } else { MANUAL },
+            ..route(nowhere, 0, gateway.into(), METRIC)
+        });
     }
     if let Some(own) = card.short() {
         let (address, mask) = (Ipv4Addr::from(card.address), Ipv4Addr::from(card.mask));
@@ -78,7 +87,11 @@ fn routes_of(card: &Card) -> Vec<Route> {
     }
     let nowhere = Ipv6Addr::UNSPECIFIED.into();
     if let Some(gateway) = card.long_gateway {
-        routes.push(route(nowhere, 0, gateway.into(), METRIC));
+        let is_manual = card.is_long_gateway_manual;
+        routes.push(Route {
+            origin: if is_manual { MANUAL } else { ROUTER },
+            ..route(nowhere, 0, gateway.into(), METRIC)
+        });
     }
     let direct = |to: Ipv6Addr, length| route(to.into(), length, nowhere, LINK);
     for own in &card.long {
@@ -304,7 +317,6 @@ const _: () = {
 pub fn forward(route: &Route) -> Forward {
     const LOCAL: u32 = 2;
     const BY_USER: u32 = 3;
-    const MANUAL: u32 = 0;
     Forward {
         id: route.id,
         index: route.card,
@@ -321,7 +333,7 @@ pub fn forward(route: &Route) -> Forward {
         published: 0,
         immortal: 1,
         age: 0,
-        origin: MANUAL,
+        origin: route.origin,
     }
 }
 
@@ -570,7 +582,7 @@ pub unsafe extern "system" fn InitializeIpInterfaceEntry(row: *mut Interface) {
     unsafe { row.write(empty) };
 }
 
-/// The network is configured by the system, through DHCP: it cannot be changed by hand.
+/// What can be chosen is in `settings.rs`: one address for the card, and not more routes.
 macro_rules! fixed {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -585,6 +597,6 @@ fixed! {
     CreatePersistentUdpPortReservation CreateUnicastIpAddressEntry DeleteIPAddress
     DeleteIpForwardEntry DeleteIpForwardEntry2 DeletePersistentTcpPortReservation
     DeletePersistentUdpPortReservation DeleteUnicastIpAddressEntry FlushIpNetTable
-    FlushIpNetTable2 IpReleaseAddress ResolveIpNetEntry2 SendARP SetIfEntry SetIpForwardEntry
+    FlushIpNetTable2 ResolveIpNetEntry2 SendARP SetIfEntry SetIpForwardEntry
     SetIpForwardEntry2 SetIpInterfaceEntry SetTcpEntry SetUnicastIpAddressEntry
 }

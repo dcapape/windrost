@@ -100,6 +100,8 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
+| `settings-network` | Network pages of the settings window, typed as a person would |
+| `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
 | `network`, `manager` | Network and package manager. They need the Internet |
@@ -162,8 +164,9 @@ The settings window is ours, in
 and 11. It only talks to mi-os through Windows functions and two of `kernel32.dll` that Windows does
 not have: `MiosVersion`, which it also uses to know where it is, and `MiosSetUserLocale`, which chooses
 the language of the formats. The clock of the taskbar and Internet time have no functions in Windows:
-the window writes the same registry values as Windows, which RustShell and `w32tm` read. To change it,
-push the change there, update its commit in `components.txt` and run
+the window writes the same registry values as Windows, which RustShell and `w32tm` read.
+The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
+the window, push the change there, update its commit in `components.txt` and run
 `cargo xtask components prepare`.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:

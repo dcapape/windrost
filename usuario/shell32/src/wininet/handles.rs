@@ -2,6 +2,7 @@
 //! given to the program.
 
 use super::exchange::Exchange;
+use super::proxy::Choice;
 use super::{Result, error};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -61,6 +62,7 @@ pub struct Thing {
     /// Certificate errors that are forgiven, and how long to wait, in ms.
     pub ignored: AtomicU32,
     pub timeouts: [AtomicU32; 3],
+    proxy: Lock<Choice>,
     closed: AtomicBool,
 }
 
@@ -93,10 +95,19 @@ impl Thing {
             ignored: AtomicU32::new(of_parent(|p| p.ignored.load(Relaxed) as u64) as u32),
             context: AtomicU64::new(context),
             timeouts,
+            proxy: Lock::new(parent.as_ref().map_or(Choice::User, |p| p.proxy())),
             closed: AtomicBool::new(false),
             kind,
             parent,
         }
+    }
+
+    pub fn proxy(&self) -> Choice {
+        self.proxy.lock().clone()
+    }
+
+    pub fn set_proxy(&self, choice: Choice) {
+        *self.proxy.lock() = choice;
     }
 
     pub fn callback(&self) -> Option<Callback> {

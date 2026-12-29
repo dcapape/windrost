@@ -13,6 +13,7 @@ const OFFER: u8 = 2;
 const REQUEST: u8 = 3;
 const ACCEPTED: u8 = 5;
 const REJECTED: u8 = 6;
+const RELEASED: u8 = 7;
 
 /// The options come after this number, at this distance from the beginning.
 const MAGIC: [u8; 4] = [99, 130, 83, 99];
@@ -27,6 +28,8 @@ enum State {
     Requesting(Ipv4Addr, Ipv4Addr),
     /// Until the tick at which it stops being valid.
     Bound(u64),
+    /// It has been given back, and no other one is wanted.
+    Released,
 }
 
 pub struct Dhcp {
@@ -35,6 +38,9 @@ pub struct Dhcp {
     /// When something has to be sent again.
     next: u64,
     attempts: u32,
+    server: Ipv4Addr,
+    /// How many times the server has said yes.
+    pub leases: u32,
 }
 
 impl Dhcp {
@@ -44,12 +50,39 @@ impl Dhcp {
             transaction,
             next: 0,
             attempts: 0,
+            server: Ipv4Addr::UNSPECIFIED,
+            leases: 0,
         }
+    }
+
+    /// Forgets the address it had, and asks for one if that is still wanted.
+    pub fn restart(&mut self, link: &mut Link) {
+        link.configure(Config::NONE);
+        self.state = State::Searching;
+        self.next = 0;
+    }
+
+    /// Asks for an extension now or, without an address, for one.
+    pub fn renew(&mut self) {
+        if let State::Released = self.state {
+            self.state = State::Searching;
+        }
+        self.next = 0;
+    }
+
+    /// Gives the address back.
+    pub fn release(&mut self, link: &mut Link) {
+        if let State::Bound(_) = self.state {
+            let server = self.server.octets();
+            self.send(link, RELEASED, &[&[54, 4][..], &server].concat());
+        }
+        link.configure(Config::NONE);
+        self.state = State::Released;
     }
 
     pub fn tick(&mut self, link: &mut Link) {
         let now = ticks();
-        if now < self.next {
+        if now < self.next || !link.wants_dhcp() {
             return;
         }
         self.next = now + RETRY;
@@ -71,6 +104,7 @@ impl Dhcp {
             }
             // Halfway through the lease, an extension is requested, with the address in use.
             State::Bound(_) => self.send(link, REQUEST, &[]),
+            State::Released => {}
         }
     }
 
@@ -101,7 +135,7 @@ impl Dhcp {
             && u32_at(data, 4) == self.transaction
             && data[28..34] == link.mac()
             && data[OPTIONS - 4..OPTIONS] == MAGIC;
-        if !ours {
+        if !ours || !link.wants_dhcp() {
             return;
         }
         let address = address_at(data, 16);
@@ -123,12 +157,18 @@ impl Dhcp {
                 let seconds = seconds.map_or(DAY, |value| u32_at(value, 0) as u64);
                 let lease = seconds.max(60) * TICKS_PER_SECOND;
                 self.state = State::Bound(ticks() + lease);
+                self.server = option_address(54);
+                self.leases = self.leases.wrapping_add(1);
+                // One after another.
+                let names = option(6).unwrap_or_default().chunks_exact(4);
+                let mut names = names.map(|name| address_at(name, 0));
+                let mut name = || names.next().unwrap_or(Ipv4Addr::UNSPECIFIED);
                 self.next = ticks() + lease / 2;
                 link.configure(Config {
                     address,
                     mask: option_address(1),
                     gateway: option_address(3),
-                    dns: option_address(6),
+                    dns: [name(), name()],
                 });
             }
             (State::Requesting(..) | State::Bound(_), Some(&[REJECTED])) => {

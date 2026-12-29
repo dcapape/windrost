@@ -2,6 +2,7 @@
 
 use super::exchange::{self, Exchange, flag};
 use super::handles::{self, Kind, Request, Server, Thing};
+use super::proxy::Choice;
 use super::{Result, dates, error, find, finish, finish_handle};
 use crate::text::units;
 use alloc::boxed::Box;
@@ -23,26 +24,31 @@ pub unsafe fn counted(text: *const u16, length: u32) -> String {
     }
 }
 
-pub fn open(agent: String, access: u32, flags: u32) -> Result<u64> {
+pub fn open(agent: String, proxy: Choice, flags: u32) -> Result<u64> {
     const ASYNC: u32 = 0x1000_0000;
     const OFFLINE: u32 = 0x0100_0000;
-    const WITH_PROXY: u32 = 3;
-    // Without stored pages it is not possible to work offline, nor through another server.
-    if flags & OFFLINE != 0 || access == WITH_PROXY {
+    // Without stored pages it is not possible to work offline.
+    if flags & OFFLINE != 0 {
         return Err(error::NOT_SUPPORTED);
     }
-    Ok(handles::add(Thing::session(agent, flags & ASYNC != 0)))
+    let session = Thing::session(agent, flags & ASYNC != 0);
+    session.set_proxy(proxy);
+    Ok(handles::add(session))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn InternetOpenW(
     agent: *const u16,
     access: u32,
-    _proxy: *const u16,
-    _direct: *const u16,
+    servers: *const u16,
+    bypass: *const u16,
     flags: u32,
 ) -> u64 {
-    finish_handle(open(unsafe { text(agent) }, access, flags))
+    let open = || unsafe {
+        let proxy = Choice::from_wide(access, servers, bypass, Choice::User)?;
+        open(text(agent), proxy, flags)
+    };
+    finish_handle(open())
 }
 
 pub fn connect(
