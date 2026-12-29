@@ -1,6 +1,7 @@
 //! Documented functions that only the odd program asks for. Almost all of them ask about parts of
 //! Windows that mi-os does not have, and answer that they are not there.
 
+use crate::locale::Locale;
 use crate::mapping::OpenFileMappingW;
 use crate::memory::VirtualQuery;
 use crate::security::AccessCheck;
@@ -603,42 +604,43 @@ fn offer(patterns: &[&str], mut callback: impl FnMut(*mut u16) -> Bool) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn EnumDateFormatsExEx(
+pub unsafe extern "system" fn EnumDateFormatsExEx(
     callback: Option<extern "system" fn(*mut u16, u32, u64) -> Bool>,
-    _locale: *const u16,
+    locale: *const u16,
     flags: u32,
     context: u64,
 ) -> Bool {
     const GREGORIAN: u32 = 1;
-    let patterns: &[&str] = match flags {
-        0 | 1 => &["M/d/yyyy", "M/d/yy", "MM/dd/yy", "MM/dd/yyyy", "yyyy-MM-dd"],
-        2 => &["dddd, MMMM d, yyyy", "MMMM d, yyyy"],
-        8 => &["MMMM yyyy"],
-        _ => return fail(error::INVALID_FLAGS),
+    let Some(locale) = (unsafe { Locale::by_name(locale) }) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let Some(patterns) = locale.language.date_formats(flags) else {
+        return fail(error::INVALID_FLAGS);
     };
     let Some(callback) = callback else {
         return fail(error::INVALID_PARAMETER);
     };
-    offer(patterns, |pattern| callback(pattern, GREGORIAN, context));
+    offer(&patterns, |pattern| callback(pattern, GREGORIAN, context));
     TRUE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn EnumTimeFormatsEx(
+pub unsafe extern "system" fn EnumTimeFormatsEx(
     callback: Option<extern "system" fn(*mut u16, u64) -> Bool>,
-    _locale: *const u16,
+    locale: *const u16,
     flags: u32,
     context: u64,
 ) -> Bool {
-    let patterns: &[&str] = match flags {
-        0 => &["h:mm:ss tt", "hh:mm:ss tt", "H:mm:ss", "HH:mm:ss"],
-        2 => &["h:mm tt", "hh:mm tt", "H:mm", "HH:mm"],
-        _ => return fail(error::INVALID_FLAGS),
+    let Some(locale) = (unsafe { Locale::by_name(locale) }) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let Some(patterns) = locale.language.time_formats(flags) else {
+        return fail(error::INVALID_FLAGS);
     };
     let Some(callback) = callback else {
         return fail(error::INVALID_PARAMETER);
     };
-    offer(patterns, |pattern| callback(pattern, context));
+    offer(&patterns, |pattern| callback(pattern, context));
     TRUE
 }
 

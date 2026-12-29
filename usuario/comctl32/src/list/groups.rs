@@ -34,6 +34,8 @@ mod state {
     pub const NO_HEADER: u32 = 0x4;
     pub const COLLAPSIBLE: u32 = 0x8;
     pub const FOCUSED: u32 = 0x10;
+    /// Only its first rows are shown, and a link that shows the others.
+    pub const SUBSET: u32 = 0x40;
 }
 
 /// Parts of a group that are returned when looking up a point.
@@ -41,6 +43,7 @@ pub mod hit {
     pub const HEADER: u32 = 0x1000_0000;
     pub const FOOTER: u32 = 0x2000_0000;
     pub const COLLAPSE: u32 = 0x4000_0000;
+    pub const SUBSET: u32 = 0x200_0000;
 }
 
 /// The item has no group.
@@ -113,6 +116,9 @@ const HEADER: usize = 0;
 const FOOTER: usize = 1;
 const SUBTITLE: usize = 2;
 const TASK: usize = 3;
+const ABOVE: usize = 4;
+const BELOW: usize = 5;
+const SUBSET: usize = 6;
 const FIELDS: [u32; 7] = [
     field::HEADER,
     field::FOOTER,
@@ -144,7 +150,7 @@ pub struct Group {
     state: u32,
     align: u32,
     image: Option<i32>,
-    extended_image: i32,
+    extended_image: Option<i32>,
     /// In a list whose items are kept by the program: the first of this group and how many there
     /// are.
     range: Option<(i32, u32)>,
@@ -158,6 +164,17 @@ impl Group {
 
     fn is(&self, state: u32) -> bool {
         self.state & state != 0
+    }
+
+    /// The descriptions, which only go with an image and a centered title.
+    fn descriptions(&self) -> impl Iterator<Item = &[u16]> {
+        const CENTER: u32 = 2;
+        let has_place = self.image.is_some_and(|image| image >= 0)
+            && self.extended_image.is_none_or(|image| image < 0)
+            && self.align & 7 == CENTER;
+        let texts = [&self.texts[ABOVE], &self.texts[BELOW]];
+        let texts = texts.into_iter().map(Vec::as_slice);
+        texts.filter(move |text| has_place && !text.is_empty())
     }
 
     unsafe fn change(&mut self, raw: &Raw) {
@@ -180,7 +197,7 @@ impl Group {
             self.image = Some(raw.image);
         }
         if raw.mask & field::EXTENDED_IMAGE != 0 {
-            self.extended_image = raw.extended_image;
+            self.extended_image = Some(raw.extended_image);
         }
         if raw.mask & field::ITEMS != 0 {
             self.range = Some((raw.first, raw.count));
@@ -204,6 +221,8 @@ pub struct Layout {
 struct Areas {
     header: Rect,
     footer: Rect,
+    /// The link that shows the rows that are missing.
+    subset: Rect,
     whole: Rect,
 }
 
@@ -238,6 +257,8 @@ pub struct Groups {
     all: Vec<Group>,
     pub is_on: bool,
     metrics: Metrics,
+    /// How many rows are shown of the groups that do not show all of them.
+    rows: i32,
     /// The ones that go in the titles.
     pub images: u64,
 }
@@ -274,7 +295,8 @@ impl List {
             Some(0..) => size_of_images(self.groups.images).map_or(0, |size| size.1 + 4),
             _ => 0,
         };
-        let lines = 1 + !group.texts[SUBTITLE].is_empty() as i32;
+        let below = group.descriptions().count() as i32;
+        let lines = 1 + !group.texts[SUBTITLE].is_empty() as i32 + below;
         (line * lines + 10).max(image)
     }
 
@@ -312,21 +334,33 @@ impl List {
             let height = group.map_or(0, |group| self.header_height(group, grid.line));
             let header = Rect::sized(left, y, wide, height);
             y += height;
+            let mut subset = Rect::default();
             if !group.is_some_and(|group| group.is(state::COLLAPSED)) {
                 let columns = if grid.is_report {
                     1
                 } else {
                     grid.columns.max(1)
                 };
-                for (order, &item) in (0..).zip(members) {
+                let mut rows = (members.len() as i32 + columns - 1) / columns;
+                let most = self.groups.rows;
+                let is_cut =
+                    most > 0 && rows > most && group.is_some_and(|group| group.is(state::SUBSET));
+                if is_cut {
+                    rows = most;
+                }
+                let shown = members.iter().take((rows * columns) as usize);
+                for (order, &item) in (0..).zip(shown) {
                     layout.places[item as usize] = Point {
                         x: left + order % columns * grid.cell.x,
                         y: y + order / columns * grid.cell.y,
                     };
                     layout.order.push(item);
                 }
-                let rows = (members.len() as i32 + columns - 1) / columns;
                 y += rows * grid.cell.y;
+                if is_cut {
+                    subset = Rect::sized(left, y, wide, grid.line + 6);
+                    y += subset.height();
+                }
                 layout.right = layout
                     .right
                     .max(left + columns.min(members.len() as i32) * grid.cell.x);
@@ -342,6 +376,7 @@ impl List {
                 layout.areas.push(Areas {
                     header,
                     footer,
+                    subset,
                     whole,
                 });
             }
@@ -371,6 +406,7 @@ impl List {
         Some(Areas {
             header: self.shown(areas.header),
             footer: self.shown(areas.footer),
+            subset: self.shown(areas.subset),
             whole: self.shown(areas.whole),
         })
     }
@@ -394,6 +430,9 @@ impl List {
                         hit::HEADER
                     },
                 ));
+            }
+            if contains(&areas.subset, x, y) {
+                return Some((at, hit::SUBSET));
             }
             contains(&areas.footer, x, y).then_some((at, hit::FOOTER))
         })
@@ -553,6 +592,11 @@ pub fn left_down(window: u64, at: Point, keys: u64) -> bool {
         toggle(window, group);
         return true;
     }
+    if part == hit::SUBSET {
+        end_edit(window);
+        set_state(window, group, 0, state::SUBSET);
+        return true;
+    }
     if found
         .task_area(window, group)
         .is_some_and(|area| contains(&area, at.x, at.y))
@@ -693,6 +737,20 @@ pub fn draw(window: u64, context: u64) {
         if !areas.header.is_empty() {
             draw_header(window, found, context, at, group, &areas.header);
         }
+        if !areas.subset.is_empty() {
+            let area = Rect {
+                left: areas.subset.left + MARGIN,
+                right: areas.subset.right - MARGIN,
+                ..areas.subset
+            };
+            let own: Vec<u16> = "Mostrar todos".encode_utf16().collect();
+            let link = match &group.texts[SUBSET] {
+                link if link.is_empty() => &own,
+                link => link,
+            };
+            let options = format::ONE_LINE | format::MIDDLE | format::END_ELLIPSIS;
+            text(context, link, &area, options, theme::ACCENT);
+        }
         if !areas.footer.is_empty() {
             let color = match found.groups.metrics.footer_color {
                 0 => theme::TEXT,
@@ -782,19 +840,17 @@ fn draw_header(window: u64, found: &List, context: u64, at: usize, group: &Group
             fill(context, &rule, theme::LINE);
         }
     }
-    if !group.texts[SUBTITLE].is_empty() {
+    let subtitle = &group.texts[SUBTITLE][..];
+    let below = [subtitle].into_iter().filter(|text| !text.is_empty());
+    let mut top = title.bottom;
+    for line_text in below.chain(group.descriptions()) {
         let below = Rect {
-            top: title.bottom,
-            bottom: title.bottom + line,
+            top,
+            bottom: top + line,
             ..title
         };
-        text(
-            context,
-            &group.texts[SUBTITLE],
-            &below,
-            options,
-            theme::TEXT,
-        );
+        text(context, line_text, &below, options, theme::TEXT);
+        top += line;
     }
 }
 
@@ -822,6 +878,8 @@ pub mod lvm {
     pub const REMOVE_ALL: u32 = 0x10A0;
     pub const HAS: u32 = 0x10A1;
     pub const IS_ENABLED: u32 = 0x10AF;
+    pub const SET_SUBSET_ROWS: u32 = 0x10BE;
+    pub const SUBSET_ROWS: u32 = 0x10BF;
 }
 
 /// Compares two groups by their number.
@@ -873,7 +931,7 @@ unsafe fn give(found: &List, at: usize, raw: *mut Raw) -> bool {
         whole.image = group.image.unwrap_or(-1);
     }
     if whole.mask & field::EXTENDED_IMAGE != 0 {
-        whole.extended_image = group.extended_image;
+        whole.extended_image = group.extended_image.unwrap_or(-1);
     }
     if whole.mask & field::ITEMS != 0 {
         let members = found.members(group.id);
@@ -935,10 +993,12 @@ fn area(found: &List, at: usize, part: i32) -> Option<Rect> {
     const WHOLE: i32 = 0;
     const HEADER_AREA: i32 = 1;
     const LABEL: i32 = 2;
+    const SUBSET_LINK: i32 = 3;
     let areas = found.areas_of(at)?;
     match part {
         WHOLE => Some(areas.whole),
         HEADER_AREA => Some(areas.header),
+        SUBSET_LINK => Some(areas.subset),
         LABEL => {
             let title = &found.groups.all[at].texts[HEADER];
             let width = crate::draw::measuring(found.font, |context| measure(context, title).x);
@@ -970,6 +1030,12 @@ pub unsafe fn handle(window: u64, message: u32, w: u64, l: u64) -> Option<u64> {
                 1
             }
             lvm::IS_ENABLED => found.groups.is_on as u64,
+            lvm::SET_SUBSET_ROWS => {
+                found.groups.rows = (w as i32).max(0);
+                rearrange(window);
+                1
+            }
+            lvm::SUBSET_ROWS => found.groups.rows as u64,
             lvm::INSERT => insert(window, w as i32, l as *const Raw),
             lvm::INSERT_SORTED => {
                 insert_sorted(window, w);

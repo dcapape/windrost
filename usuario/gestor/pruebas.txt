@@ -32,9 +32,9 @@ viu | gestor install coreutils brush viu ;; orden C:\Apps\brush\brush.exe | \e[3
   tras # | viu -w 16 C:/Pruebas/apps/dibujo.png<intro>
   tras # | <foto viu-imagen>exit<intro>
 dust | C:\Windows | System32
-dfdu | scan C:\Pruebas\apps => receta.txt ;; C:\Windows | kernel32.dll
+dfdu | scan C:\Pruebas\apps => receta.txt ;; C:\Windows | opengl32.dll
   tras System32 | <foto dfdu-carpeta><intro>
-  tras kernel32.dll | <foto dfdu-dentro>q
+  tras opengl32.dll | <foto dfdu-dentro>q
 ouch | --yes compress C:\Pruebas\hola.exe C:\h.zip ;; list C:\h.zip | hola.exe
 jaq | -n 40+2 | 42
 xan | headers C:\Apps\xan\gestor.txt | 0
@@ -70,9 +70,9 @@ boa |  => 14 ;; C:\Pruebas\apps\guion.js | total: 860 ;; harina 58.1 %, agua 40.
 wasmi | --invoke fibonacci C:\Pruebas\apps\programa.wat 20 => 6765 ;; --dir C:\Pruebas\apps C:\Pruebas\apps\programa.wat | levadura: 5 g
 turso | :memory: "select 40 + 2" | 42
 xh | --ignore-stdin --follow https://www.rust-lang.org | Rust
-# Falla mientras la red no admita conexiones entrantes.
-miniserve | -i 127.0.0.1 C:\Pruebas\apps | Available at
-# Falla mientras no haya sockets RAW, con los que envía y recibe ICMP.
+# Es un servidor, que no acaba solo: otro programa le pide un archivo.
+miniserve | gestor install miniserve xh coreutils brush ;; orden C:\Apps\brush\brush.exe -c "miniserve -i 127.0.0.1 C:/Pruebas/apps & sleep 3 && xh --ignore-stdin http://127.0.0.1:8080/receta.txt" | levadura: 5 g
+# Envía y recibe ICMP con sockets RAW.
 trippy | --print-config-template => strategy ;; -m pretty -C 3 1.1.1.1 | 1.1.1.1
 iconos | gestor install iconos ;; gestor info iconos => en C:\Apps\iconos\iconos.ttf ;; gestor outdated | iconos: ;; al día
 resvg | C:\Pruebas\apps\dibujo.svg C:\Temp\dibujo.png ;; gestor install viu ;; orden C:\Apps\bin\viu.exe -b -w 16 C:\Temp\dibujo.png | \e[38;5;196m ;; \e[48;5;21m ;; \e[38;5;34m ;; \e[38;5;51m

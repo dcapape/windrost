@@ -201,6 +201,12 @@ pub unsafe extern "system" fn GetComputerNameExW(
     }
 }
 
+/// The version of mi-os, for whoever wants to say it. Windows does not have this function.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosVersion() -> *const u8 {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr()
+}
+
 /// Spanish from Spain.
 #[unsafe(no_mangle)]
 pub extern "system" fn GetUserDefaultLangID() -> u16 {
@@ -209,7 +215,7 @@ pub extern "system" fn GetUserDefaultLangID() -> u16 {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetUserDefaultLCID() -> u32 {
-    0x0C0A
+    crate::locale::user_language().number()
 }
 
 #[unsafe(no_mangle)]

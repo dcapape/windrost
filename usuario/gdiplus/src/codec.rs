@@ -1,8 +1,10 @@
 //! Image formats: which ones there are, opening files and saving them.
 
 use crate::bitmap::Image;
+use crate::metafile::{Metafile, flat};
+use crate::properties::ASCII;
 use crate::stream::{self, Stream};
-use crate::surface::{has_alpha, stride};
+use crate::surface::{PREMULTIPLIED, RGB_24, bits, is_indexed, multiply, stride};
 use crate::{Failure, Result, api, at, decode, give, list, put};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -17,6 +19,9 @@ pub enum Kind {
     Gif,
     Tiff,
     Png,
+    Icon,
+    Emf,
+    Wmf,
 }
 
 struct Codec {
@@ -33,7 +38,11 @@ struct Codec {
     patterns: &'static [&'static [u8]],
 }
 
-const CODECS: [Codec; 5] = [
+/// The mark is not at the start, but after 40 bytes that are not looked at.
+const EMF_PATTERN: &[u8] =
+    b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0 EMF";
+
+const CODECS: [Codec; 8] = [
     Codec {
         kind: Kind::Bmp,
         class: 0,
@@ -53,7 +62,7 @@ const CODECS: [Codec; 5] = [
         description: "JPEG",
         extensions: "*.JPG;*.JPEG;*.JPE;*.JFIF",
         mime: "image/jpeg",
-        can_write: false,
+        can_write: true,
         patterns: &[&[0xFF, 0xD8]],
     },
     Codec {
@@ -64,8 +73,30 @@ const CODECS: [Codec; 5] = [
         description: "GIF",
         extensions: "*.GIF",
         mime: "image/gif",
-        can_write: false,
+        can_write: true,
         patterns: &[b"GIF89a", b"GIF87a"],
+    },
+    Codec {
+        kind: Kind::Emf,
+        class: 3,
+        format: 0xAC,
+        name: "Built-in EMF Codec",
+        description: "EMF",
+        extensions: "*.EMF",
+        mime: "image/x-emf",
+        can_write: false,
+        patterns: &[EMF_PATTERN],
+    },
+    Codec {
+        kind: Kind::Wmf,
+        class: 4,
+        format: 0xAD,
+        name: "Built-in WMF Codec",
+        description: "WMF",
+        extensions: "*.WMF",
+        mime: "image/x-wmf",
+        can_write: false,
+        patterns: &[&[0xD7, 0xCD, 0xC6, 0x9A]],
     },
     Codec {
         kind: Kind::Tiff,
@@ -75,7 +106,7 @@ const CODECS: [Codec; 5] = [
         description: "TIFF",
         extensions: "*.TIF;*.TIFF",
         mime: "image/tiff",
-        can_write: false,
+        can_write: true,
         patterns: &[b"II", b"MM"],
     },
     Codec {
@@ -88,6 +119,17 @@ const CODECS: [Codec; 5] = [
         mime: "image/png",
         can_write: true,
         patterns: &[b"\x89PNG\r\n\x1A\n"],
+    },
+    Codec {
+        kind: Kind::Icon,
+        class: 7,
+        format: 0xB5,
+        name: "Built-in ICO Codec",
+        description: "ICO",
+        extensions: "*.ICO",
+        mime: "image/x-icon",
+        can_write: false,
+        patterns: &[&[0, 0, 1, 0]],
     },
 ];
 
@@ -146,6 +188,19 @@ pub struct Source {
 }
 
 impl Source {
+    /// Of an image that does not need its file.
+    pub fn alone(kind: Kind) -> Self {
+        Self {
+            kind,
+            data: Vec::new(),
+            count: 1,
+        }
+    }
+
+    pub fn is(&self, kind: Kind) -> bool {
+        self.kind == kind
+    }
+
     pub fn decode(&self, index: u32) -> Result<Image> {
         decode::decode(self.kind, &self.data, index)
     }
@@ -168,7 +223,10 @@ pub fn room(count: usize) -> Result<Vec<u32>> {
     Ok(data)
 }
 
-fn open(data: Vec<u8>) -> Result<Image> {
+pub fn open(data: Vec<u8>) -> Result<Image> {
+    if let Some(metafile) = Metafile::open(&data) {
+        return Ok(Image::of_metafile(metafile?));
+    }
     let kind = decode::kind(&data).ok_or(Failure::InvalidParameter)?;
     let mut image = decode::decode(kind, &data, 0)?;
     let count = decode::count(kind, &data);
@@ -180,27 +238,53 @@ fn open(data: Vec<u8>) -> Result<Image> {
 
 /// The PNG checksum.
 fn crc(parts: [&[u8]; 2]) -> u32 {
-    let mut sum = u32::MAX;
-    for &byte in parts.into_iter().flatten() {
+    !parts.into_iter().fold(u32::MAX, sum)
+}
+
+/// The same, without what PNG does before and after.
+pub fn sum(mut sum: u32, bytes: &[u8]) -> u32 {
+    for &byte in bytes {
         sum ^= byte as u32;
         for _ in 0..8 {
             sum = sum >> 1 ^ if sum & 1 != 0 { 0xEDB8_8320 } else { 0 };
         }
     }
-    !sum
+    sum
 }
 
-fn write_png(image: &Image) -> Vec<u8> {
-    let has_alpha = has_alpha(image.format);
-    let channels = if has_alpha { 4 } else { 3 };
-    let length = image.width as usize * channels;
+/// The format that a `CLSID` of those that write names.
+pub fn writer(class: &Guid) -> Result<Kind> {
+    let found = CODECS
+        .iter()
+        .find(|codec| codec.can_write && class_id(codec.class) == *class);
+    Ok(found.ok_or(Failure::FileNotFound)?.kind)
+}
+
+pub fn write_png(image: &Image) -> Vec<u8> {
+    // With a palette, what is stored is the numbers of the colors.
+    let depth = if is_indexed(image.format) {
+        bits(image.format) as usize
+    } else {
+        8
+    };
+    let is_plain = matches!(image.format, RGB_24);
+    let channels = match (is_indexed(image.format), is_plain) {
+        (true, _) => 1,
+        (_, true) => 3,
+        _ => 4,
+    };
+    let length = (image.width as usize * channels * depth).div_ceil(8);
     let mut raw = Vec::with_capacity((length + 1) * image.height as usize);
     let mut above = alloc::vec![0u8; length];
     for y in 0..image.height {
         let mut row = Vec::with_capacity(length);
-        for color in image.row(y) {
-            let [a, r, g, b] = color.to_be_bytes();
-            row.extend_from_slice(&[r, g, b, a][..channels]);
+        if channels == 1 {
+            image.pack_indexes(y, &mut row);
+        } else {
+            for color in image.row(y) {
+                let [a, r, g, b] = color.to_be_bytes();
+                row.extend_from_slice(&[r, g, b, a][..channels]);
+            }
         }
         // What changes with respect to the left or to the top is stored: whichever gives less.
         let left = |at: usize| if at < channels { 0 } else { row[at - channels] };
@@ -234,7 +318,12 @@ fn write_png(image: &Image) -> Vec<u8> {
     let mut header = Vec::new();
     header.extend_from_slice(&image.width.to_be_bytes());
     header.extend_from_slice(&image.height.to_be_bytes());
-    header.extend_from_slice(&[8, if has_alpha { 6 } else { 2 }, 0, 0, 0]);
+    let kind = match channels {
+        1 => 3,
+        3 => 2,
+        _ => 6,
+    };
+    header.extend_from_slice(&[depth as u8, kind, 0, 0, 0]);
     chunk(b"IHDR", &header);
     let per_meter = |density: f32| ((density / 0.0254 + 0.5) as u32).to_be_bytes();
     let mut density = Vec::new();
@@ -242,24 +331,52 @@ fn write_png(image: &Image) -> Vec<u8> {
     density.extend_from_slice(&per_meter(image.density.1));
     density.push(1);
     chunk(b"pHYs", &density);
+    if channels == 1 {
+        let count = image.palette.len().clamp(1, 1 << depth);
+        let color = |at: usize| image.palette.get(at).copied().unwrap_or(0xFF00_0000);
+        let colors: Vec<u8> = (0..count)
+            .flat_map(|at| {
+                let [_, r, g, b] = color(at).to_be_bytes();
+                [r, g, b]
+            })
+            .collect();
+        chunk(b"PLTE", &colors);
+        let clear: Vec<u8> = (0..count).map(|at| (color(at) >> 24) as u8).collect();
+        if clear.iter().any(|&alpha| alpha < 255) {
+            chunk(b"tRNS", &clear);
+        }
+    }
+    for property in &image.properties {
+        let text = decode::TEXTS.iter().find(|(_, id)| *id == property.id);
+        if let Some((name, _)) = text.filter(|_| property.kind == ASCII) {
+            let value = property.value.strip_suffix(&[0]).unwrap_or(&property.value);
+            chunk(b"tEXt", &[name, &[0][..], value].concat());
+        }
+    }
     chunk(b"IDAT", &compress_to_vec_zlib(&raw, 6));
     chunk(b"IEND", &[]);
     file
 }
 
-fn write_bmp(image: &Image) -> Vec<u8> {
+pub fn write_bmp(image: &Image) -> Vec<u8> {
+    /// Those of the file and of the image, without the palette.
     const HEADERS: u32 = 54;
-    let (format, bits) = match has_alpha(image.format) {
-        true => (crate::surface::ARGB, 32u16),
-        false => (crate::surface::RGB_24, 24),
+    let is_indexed = is_indexed(image.format);
+    let format = match image.format {
+        RGB_24 | crate::surface::ARGB_1555 => RGB_24,
+        format if is_indexed => format,
+        _ => crate::surface::ARGB,
     };
+    let bits = bits(format) as u16;
+    let count = if is_indexed { 1u32 << bits } else { 0 };
+    let start = HEADERS + count * 4;
     let stride = stride(image.width, format) as usize;
     let size = (stride * image.height as usize) as u32;
     let mut file = b"BM".to_vec();
     for value in [
-        HEADERS + size,
+        start + size,
         0,
-        HEADERS,
+        start,
         40,
         image.width as u32,
         image.height as u32,
@@ -270,28 +387,30 @@ fn write_bmp(image: &Image) -> Vec<u8> {
     file.extend_from_slice(&bits.to_le_bytes());
     let per_meter = |density: f32| (density / 0.0254 + 0.5) as u32;
     let (across, down) = (per_meter(image.density.0), per_meter(image.density.1));
-    for value in [0, size, across, down, 0, 0] {
+    for value in [0, size, across, down, count, count] {
         file.extend_from_slice(&value.to_le_bytes());
+    }
+    for at in 0..count as usize {
+        let color = image.palette.get(at).copied().unwrap_or(0) & 0xFF_FFFF;
+        file.extend_from_slice(&color.to_le_bytes());
     }
     for y in (0..image.height).rev() {
         let start = file.len();
-        for color in image.row(y) {
-            file.extend_from_slice(&color.to_le_bytes()[..bits as usize / 8]);
+        if is_indexed {
+            image.pack_indexes(y, &mut file);
+        } else {
+            for color in image.row(y) {
+                // Windows leaves these multiplied.
+                let color = match image.format {
+                    PREMULTIPLIED => multiply(color),
+                    _ => color,
+                };
+                file.extend_from_slice(&color.to_le_bytes()[..bits as usize / 8]);
+            }
         }
         file.resize(start + stride, 0);
     }
     file
-}
-
-/// The image in the format the program asks for.
-unsafe fn encode(image: *mut Image, class: *const Guid) -> Result<Vec<u8>> {
-    let image = unsafe { at(image) }?;
-    let class = unsafe { class.as_ref() }.ok_or(Failure::InvalidParameter)?;
-    let is_it = |codec: &&Codec| codec.can_write && class_id(codec.class) == *class;
-    match CODECS.iter().find(is_it).ok_or(Failure::FileNotFound)?.kind {
-        Kind::Png => Ok(write_png(image)),
-        _ => Ok(write_bmp(image)),
-    }
 }
 
 /// `ImageCodecInfo`.
@@ -367,6 +486,9 @@ unsafe fn describe(codecs: &[&Codec], count: u32, size: u32, target: *mut Inform
             let bytes = patterns.len();
             let first = add(patterns.as_ptr(), bytes);
             let mut masks = alloc::vec![0xFF; bytes];
+            if codec.kind == Kind::Emf {
+                masks[..bytes - 4].fill(0);
+            }
             masks.resize((bytes * 2).next_multiple_of(8) - bytes, 0);
             let information = Information {
                 class: class_id(codec.class),
@@ -400,6 +522,15 @@ unsafe fn from_file(path: *const u16, target: *mut *mut Image) -> Result {
     unsafe { give(target, open(stream::read_file(path)?)?) }
 }
 
+/// The same, always with pixels.
+unsafe fn flat_from_file(path: *const u16, target: *mut *mut Image) -> Result {
+    unsafe { give(target, flat(open(stream::read_file(path)?)?)?) }
+}
+
+unsafe fn flat_from_stream(stream: *mut Stream, target: *mut *mut Image) -> Result {
+    unsafe { give(target, flat(open(stream::read_stream(stream)?)?)?) }
+}
+
 unsafe fn from_stream(stream: *mut Stream, target: *mut *mut Image) -> Result {
     unsafe { give(target, open(stream::read_stream(stream)?)?) }
 }
@@ -414,11 +545,11 @@ api! {
     }
 
     fn GdipCreateBitmapFromFile(path: *const u16, target: *mut *mut Image) {
-        from_file(path, target)?;
+        flat_from_file(path, target)?;
     }
 
     fn GdipCreateBitmapFromFileICM(path: *const u16, target: *mut *mut Image) {
-        from_file(path, target)?;
+        flat_from_file(path, target)?;
     }
 
     fn GdipLoadImageFromStream(stream: *mut Stream, target: *mut *mut Image) {
@@ -430,23 +561,11 @@ api! {
     }
 
     fn GdipCreateBitmapFromStream(stream: *mut Stream, target: *mut *mut Image) {
-        from_stream(stream, target)?;
+        flat_from_stream(stream, target)?;
     }
 
     fn GdipCreateBitmapFromStreamICM(stream: *mut Stream, target: *mut *mut Image) {
-        from_stream(stream, target)?;
-    }
-
-    fn GdipSaveImageToFile(
-        image: *mut Image, path: *const u16, class: *const Guid, _parameters: u64,
-    ) {
-        stream::write_file(path, &encode(image, class)?)?;
-    }
-
-    fn GdipSaveImageToStream(
-        image: *mut Image, stream: *mut Stream, class: *const Guid, _parameters: u64,
-    ) {
-        stream::write_stream(stream, &encode(image, class)?)?;
+        flat_from_stream(stream, target)?;
     }
 
     fn GdipGetImageEncodersSize(count: *mut u32, size: *mut u32) {
@@ -466,7 +585,11 @@ api! {
     }
 
     fn GdipGetImageRawFormat(image: *mut Image, target: *mut Guid) {
-        let source = at(image)?.source.as_ref();
+        let image = at(image)?;
+        if let Some(metafile) = &image.metafile {
+            metafile.check()?;
+        }
+        let source = image.source.as_ref();
         let codec = source.and_then(|source| CODECS.iter().find(|codec| codec.kind == source.kind));
         put(target, format_id(codec.map_or(IN_MEMORY, |codec| codec.format)))?;
     }

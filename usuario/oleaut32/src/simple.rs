@@ -2,6 +2,7 @@
 //! `VarI4FromStr`, `VarBstrFromR8`…
 
 use crate::errors::put_text;
+use crate::language::with;
 use crate::value::{Decimal, Value};
 use crate::variant::{convert, kind, size_of_kind};
 use crate::{E_INVALIDARG, S_OK, dates, new_text, text};
@@ -22,11 +23,11 @@ macro_rules! from_text {
     ($($name:ident: $type:ty = $method:ident;)*) => { $(
         pub unsafe extern "system" fn $name(
             source: *const u16,
-            _language: u32,
+            language: u32,
             _flags: u32,
             target: *mut $type,
         ) -> i32 {
-            unsafe { put(target, Value::Text(text(source)).$method()) }
+            unsafe { put(target, with(language, || Value::Text(text(source)).$method())) }
         }
     )* };
 }
@@ -47,35 +48,35 @@ from_text! {
 
 pub unsafe extern "system" fn VarBoolFromStr(
     source: *const u16,
-    _language: u32,
+    language: u32,
     _flags: u32,
     target: *mut i16,
 ) -> i32 {
     unsafe {
-        let value = Value::Text(text(source)).boolean();
+        let value = with(language, || Value::Text(text(source)).boolean());
         put(target, value.map(|value| -(value as i16)))
     }
 }
 
 pub unsafe extern "system" fn VarDateFromStr(
     source: *const u16,
-    _language: u32,
+    language: u32,
     flags: u32,
     target: *mut f64,
 ) -> i32 {
     unsafe {
         let source = String::from_utf16_lossy(text(source));
-        put(target, dates::parse(&source, flags))
+        put(target, with(language, || dates::parse(&source, flags)))
     }
 }
 
 pub unsafe extern "system" fn VarDecFromStr(
     source: *const u16,
-    _language: u32,
+    language: u32,
     _flags: u32,
     target: *mut u8,
 ) -> i32 {
-    match unsafe { Value::Text(text(source)).decimal() } {
+    match unsafe { with(language, || Value::Text(text(source)).decimal()) } {
         _ if target.is_null() => E_INVALIDARG,
         Ok(value) => {
             unsafe { value.write(target) };
@@ -89,11 +90,14 @@ macro_rules! to_text {
     ($($name:ident($source:ident: $type:ty) = $value:expr;)*) => { $(
         pub unsafe extern "system" fn $name(
             $source: $type,
-            _language: u32,
+            language: u32,
             _flags: u32,
             target: *mut *mut u16,
         ) -> i32 {
-            unsafe { put_text(target, $value.text(false).and_then(|text| new_text(&text))) }
+            unsafe {
+                let text = with(language, || $value.text(false));
+                put_text(target, text.and_then(|text| new_text(&text)))
+            }
         }
     )* };
 }
@@ -126,11 +130,11 @@ pub unsafe extern "system" fn VarBstrFromBool(
 
 pub unsafe extern "system" fn VarBstrFromDate(
     value: f64,
-    _language: u32,
+    language: u32,
     flags: u32,
     target: *mut *mut u16,
 ) -> i32 {
-    let text = dates::text(value, flags).and_then(|text| {
+    let text = with(language, || dates::text(value, flags)).and_then(|text| {
         let text: alloc::vec::Vec<u16> = text.encode_utf16().collect();
         new_text(&text)
     });

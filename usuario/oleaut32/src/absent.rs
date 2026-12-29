@@ -16,7 +16,7 @@ lazy! { c"gdi32.dll":
     fn GetNearestPaletteIndex(palette: u64, color: u32) -> u32;
 }
 
-/// Months in the genitive: they only exist in some languages, and the one here is not one of them.
+/// Months in the genitive, for the languages that have them. Without them, the usual ones count.
 pub unsafe extern "system" fn GetAltMonthNames(_language: u32, target: *mut u64) -> i32 {
     // SAFETY: the caller guarantees it.
     unsafe { *target = 0 };
@@ -190,7 +190,7 @@ pub extern "system" fn DllRegisterServer() -> i32 {
 
 static CONVERSION: AtomicU32 = AtomicU32::new(0);
 
-/// Which language some values are converted to others with: here, always the only one there is.
+/// Whether the language of the user counts in the conversions that do not say it: here, always.
 pub extern "system" fn SetVarConversionLocaleSetting(setting: u32) -> i32 {
     CONVERSION.store(setting, Relaxed);
     S_OK

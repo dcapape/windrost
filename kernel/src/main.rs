@@ -125,8 +125,15 @@ extern "C" fn kmain() -> ! {
         tests::run(command);
     } else {
         let programs = command.strip_prefix("run=");
-        if programs.is_none() && is_installed(DESKTOP) {
-            keep_desktop();
+        if programs.is_none() {
+            // It waits for the network, and here nobody waits for it. Without memory for it, the
+            // time stays as it is.
+            _ = scheduler::spawn("hora", scheduler::NORMAL, || {
+                _ = process::run(CLOCK, "/arranque", false);
+            });
+            if is_installed(DESKTOP) {
+                keep_desktop();
+            }
         }
         match programs {
             Some(programs) => run_programs(programs),
@@ -158,6 +165,9 @@ const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 const SHELL: &str = r"C:\Apps\brush\brush.exe";
 /// And before it, the desktop, which comes with mi-os.
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
+
+/// It sets the time over the network, if the user has asked for it.
+const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";
 
 fn is_installed(program: &str) -> bool {
     let options = fs::OpenOptions {

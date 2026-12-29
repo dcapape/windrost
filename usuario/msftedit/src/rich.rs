@@ -147,6 +147,9 @@ pub struct Rich {
 impl Drop for Rich {
     fn drop(&mut self) {
         self.model.close();
+        if self.drag.is_registered {
+            crate::drag::revoke(self.window);
+        }
         // SAFETY: the reference is ours.
         unsafe {
             crate::object::release(self.ole);
@@ -272,7 +275,7 @@ impl Rich {
             effect_colors: crate::view::EFFECT_COLORS,
             bar_width: BAR,
             model: Model::new(window),
-            drag: Default::default(),
+            drag: crate::input::Drag::new(style),
             todo: Todo {
                 view: true,
                 ..Todo::default()
@@ -776,10 +779,14 @@ impl Rich {
 
     /// The caret: where it is in the text and its size.
     pub fn caret_box(&mut self) -> Rect {
-        let x = self.x_of(self.caret, self.at_end);
-        let letter = self.typing_letter();
+        self.caret_box_at(self.caret, self.at_end, self.typing_letter())
+    }
+
+    /// The same, in another place.
+    pub fn caret_box_at(&mut self, at: usize, at_end: bool, letter: Letter) -> Rect {
+        let x = self.x_of(at, at_end);
         let (height, ascent) = self.fonts.size(&self.faces, &letter);
-        let line = &self.layout.lines[self.layout.line_of(self.caret, self.at_end)];
+        let line = &self.layout.lines[self.layout.line_of(at, at_end)];
         Rect::sized(x, line.top + line.ascent - ascent, 1, height)
     }
 

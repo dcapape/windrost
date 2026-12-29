@@ -601,6 +601,9 @@ fn similar(c: char) -> Option<char> {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - WIDE),
         // Aspas.
         '\u{2715}' | '\u{2716}' | '\u{2A2F}' => Some('×'),
+        // The narrow ones and those where the line does not break, such as the French one between
+        // the thousands.
+        '\u{A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => Some(' '),
         _ => None,
     }
 }

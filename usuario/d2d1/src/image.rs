@@ -9,7 +9,7 @@ use crate::owned::Owned;
 use crate::picture::{Cells, Picture};
 use crate::target::{Kind, State};
 use crate::types::{Format, Pixels, Rect, Size};
-use crate::{effect, list::Data as ListData};
+use crate::{effect, list::Data as ListData, metafile, source};
 
 /// How drawing is being done.
 #[derive(Clone, Copy)]
@@ -42,6 +42,8 @@ pub enum Image<'a> {
     Bitmap(&'a bitmap::Data),
     List(&'a ListData),
     Effect(&'a effect::Data),
+    /// The data of one that is well made. The program never gives it as an image.
+    Metafile(&'a [u8]),
 }
 
 /// The pixels a rectangle touches, even if only a little.
@@ -78,6 +80,9 @@ impl<'a> Image<'a> {
             if bitmap::is_one(object) {
                 return Some(Self::Bitmap(&Bitmap::at(object).data));
             }
+            if let Some(bitmap) = source::bitmap_of(object) {
+                return Some(Self::Bitmap(bitmap));
+            }
             if list::is_one(object) {
                 return Some(Self::List(&List::at(object).data));
             }
@@ -103,6 +108,7 @@ impl<'a> Image<'a> {
             }
             Self::List(list) => list.bounds(scene),
             Self::Effect(effect) => effect.bounds(scene),
+            Self::Metafile(data) => Ok(metafile::taken(data).unwrap_or_default()),
         }
     }
 
@@ -165,6 +171,7 @@ impl<'a> Image<'a> {
                 Ok(made)
             }
             Self::Effect(effect) => effect.render(cells, scene),
+            Self::Metafile(data) => metafile::render(data, cells, scene.scale),
         }
     }
 }

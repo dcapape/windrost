@@ -276,7 +276,7 @@ unsafe extern "system" fn procedure(window: u64, message: u32, wparam: u64, lpar
 }
 
 fn main() {
-    let name = wide("bandeja");
+    let name = wide("notification-area");
     let class = Class {
         style: 0,
         procedure,

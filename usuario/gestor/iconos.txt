@@ -113,6 +113,7 @@ e8b7 folder
 e8b9 image
 e8bb dismiss
 e8c6 cut
+e8c7 payment
 e8c8 copy
 e8cb arrow_sort
 e8d6 music_note_2
@@ -121,6 +122,7 @@ e8da folder_open
 e8e1 thumb_like
 e8e5 folder_open
 e8ec tag
+e8ef calculator
 e8f1 library
 e8f4 folder_add
 e8fd text_bullet_list_ltr

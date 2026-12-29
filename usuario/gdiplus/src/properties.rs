@@ -13,8 +13,12 @@ pub struct Property {
 }
 
 /// `PropertyItem` types, the same as in TIFF.
+pub const BYTE: u16 = 1;
+pub const ASCII: u16 = 2;
 pub const SHORT: u16 = 3;
 pub const LONG: u16 = 4;
+/// Two numbers of 32 bits: one divided by the other.
+pub const RATIO: u16 = 5;
 
 /// `PropertyItem`.
 #[repr(C)]
@@ -54,12 +58,16 @@ impl Property {
 pub fn read(file: &File, directory: &Directory) -> Vec<Property> {
     /// Where the rest of what a camera records is.
     const EXIF: u16 = 0x8769;
+    /// Where the place it was taken from is.
+    const PLACE: u16 = 0x8825;
     let mut properties = file.properties(directory);
-    let more = directory
-        .number(EXIF)
-        .and_then(|at| file.directory(at as usize));
-    if let Some((more, _)) = more {
-        properties.extend(file.properties(&more));
+    for tag in [EXIF, PLACE] {
+        let more = directory
+            .number(tag)
+            .and_then(|at| file.directory(at as usize));
+        if let Some((more, _)) = more {
+            properties.extend(file.properties(&more));
+        }
     }
     properties
 }

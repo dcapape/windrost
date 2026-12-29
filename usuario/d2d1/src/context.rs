@@ -12,8 +12,7 @@ use crate::shape::Shape;
 use crate::target::{COMMON, Kind, Target, own_factory, push_layer, state, take};
 use crate::types::{BrushProperties, Pixels, Point, REALIZATION, RESOURCE, Rect};
 use crate::{
-    E_INVALIDARG, E_NOTIMPL, S_OK, device, effect, extend, formats, geometry, give, list, stroke,
-    text,
+    E_INVALIDARG, S_OK, blocks, device, effect, extend, formats, geometry, give, list, stroke, text,
 };
 use alloc::vec::Vec;
 
@@ -118,9 +117,64 @@ unsafe extern "system" fn create_colors(
     S_OK
 }
 
-/// Profiles are not read from files.
-unsafe extern "system" fn colors_from_file(_: u64, _name: u64, target: *mut u64) -> i32 {
-    unsafe { nothing(target, E_NOTIMPL) }
+unsafe extern "system" fn colors_from_file(this: u64, name: *const u16, target: *mut u64) -> i32 {
+    unsafe {
+        if name.is_null() {
+            return nothing(target, E_INVALIDARG);
+        }
+        match read_file(name) {
+            Ok(profile) if profile.is_empty() => nothing(target, E_INVALIDARG),
+            Ok(profile) => {
+                *target = device::new_colors(own_factory(this), 0, profile);
+                S_OK
+            }
+            Err(status) => nothing(target, status),
+        }
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        sharing: u32,
+        security: u64,
+        how: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64;
+    fn GetFileSizeEx(file: u64, size: *mut u64) -> i32;
+    fn ReadFile(file: u64, target: *mut u8, size: u32, read: *mut u32, overlapped: u64) -> i32;
+    fn CloseHandle(file: u64) -> i32;
+    fn GetLastError() -> u32;
+}
+
+/// A whole file, which must not be large.
+unsafe fn read_file(name: *const u16) -> Result<Vec<u8>, i32> {
+    const GENERIC_READ: u32 = 1 << 31;
+    const SHARE_READ: u32 = 1;
+    const OPEN_EXISTING: u32 = 3;
+    const NO_FILE: u64 = u64::MAX;
+    const MOST: u64 = 1 << 26;
+    // SAFETY: the caller guarantees the name, and the rest is ours.
+    unsafe {
+        let failure = || (GetLastError() & 0xFFFF | 0x8007_0000) as i32;
+        let file = CreateFileW(name, GENERIC_READ, SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+        if file == NO_FILE {
+            return Err(failure());
+        }
+        let (mut size, mut count, mut data) = (0, 0, Vec::new());
+        let mut is_read = GetFileSizeEx(file, &mut size) != 0;
+        if is_read {
+            data.resize(size.min(MOST) as usize, 0);
+            is_read = ReadFile(file, data.as_mut_ptr(), data.len() as u32, &mut count, 0) != 0;
+        }
+        let status = failure();
+        CloseHandle(file);
+        data.truncate(count as usize);
+        if is_read { Ok(data) } else { Err(status) }
+    }
 }
 
 /// Those of an `IWICColorContext`: the profile, or the Exif number that says it is sRGB.
@@ -225,7 +279,7 @@ unsafe extern "system" fn create_list(this: u64, target: *mut u64) -> i32 {
 }
 
 extern "system" fn is_format(_: u64, kind: u32) -> i32 {
-    formats::size_of(kind).is_some() as i32
+    (formats::size_of(kind).is_some() || blocks::size_of(kind).is_some()) as i32
 }
 
 /// `D2D1_BUFFER_PRECISION`, without the one that says nothing.
@@ -376,8 +430,17 @@ unsafe extern "system" fn draw_image(
     }
 }
 
-/// Metafiles are not opened, so none can arrive.
-extern "system" fn draw_metafile(_: u64, _metafile: u64, _at: u64) {}
+unsafe extern "system" fn draw_metafile(this: u64, file: u64, at: *const Point) {
+    unsafe {
+        let op = Op::Metafile {
+            file: Owned::new(file),
+            at: at.as_ref().copied(),
+            area: None,
+            part: None,
+        };
+        take(this, op);
+    }
+}
 
 unsafe extern "system" fn draw_bitmap(
     this: u64,

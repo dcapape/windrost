@@ -227,7 +227,7 @@ impl Table {
         self.slots[index].1.as_mut()
     }
 
-    fn remove(&mut self, handle: u64) -> Option<Object> {
+    pub fn remove(&mut self, handle: u64) -> Option<Object> {
         let index = self.index(handle)?;
         let slot = &mut self.slots[index];
         slot.0 = (slot.0 % 0x7FFE) + 1;

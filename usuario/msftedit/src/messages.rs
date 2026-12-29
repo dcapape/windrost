@@ -294,6 +294,7 @@ unsafe fn handle(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
                     let (from, to) = rich.range();
                     rich.dirty_range(from, to);
                 }
+                crate::drag::register(window);
                 view::paint_edge(window);
                 command(window, en::SET_FOCUS);
                 return 0;

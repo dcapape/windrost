@@ -17,3 +17,7 @@ path = "src/cmd/main.rs"
 name = "reg"
 path = "src/reg/main.rs"
 test = false
+
+[[bin]]
+name = "w32tm"
+path = "src/w32tm/main.rs"

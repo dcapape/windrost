@@ -6,6 +6,7 @@
 //! key, nor links between keys; the two views, the 32-bit and the 64-bit one, share the classes
 //! entirely; and neither `HKEY_CURRENT_CONFIG` nor the performance data exist.
 
+mod formats;
 mod former;
 pub mod more;
 mod notify;
@@ -23,6 +24,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::slice;
+pub use formats::{read_formats, save_formats};
 use store::{Store, with};
 use tree::{Change, Id, Key, Tree, Value};
 pub use zone::{read_zone, save_zone};

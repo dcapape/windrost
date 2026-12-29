@@ -8,6 +8,7 @@ license.workspace = true
 comun = { path = "../../comun" }
 fontdue = { workspace = true, features = ["hashbrown", "simd"] }
 libm = { workspace = true }
+miniz_oxide = { workspace = true }
 ttf-parser = { workspace = true, features = ["no-std-float", "opentype-layout"] }
 
 [lib]

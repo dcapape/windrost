@@ -1,308 +1,277 @@
 //! Regions: for clipping what is drawn and for saying what space a text takes up.
 //!
-//! A region is a list of rectangles that do not overlap, by rows and from left to right. Those that
-//! come from a path are converted to pixels.
+//! A region remembers what it is made of, and only when it is used is it known which pixels it has:
+//! it depends on the scale of the drawing.
 
 use crate::graphics::Graphics;
-use crate::matrix::Matrix;
+use crate::matrix::{Matrix, or_same};
 use crate::path::{Path, WINDING};
-use crate::raster::{Area, cover};
+use crate::records::{MAGIC, Reader, floats, number, read_path, write_path};
+use crate::scans::{Combine, Scans};
 use crate::{Failure, Point, Rect, Result, WholeRect, api, at, discard, gdi, give, put};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// Left, top, right and bottom.
-type Edges = [f32; 4];
-
-#[derive(Clone, PartialEq)]
-pub struct Region(Vec<Edges>);
-
-/// The region without limits is, as in GDI+, a huge rectangle.
-const FAR: f32 = 4_194_304.0;
-const EVERYTHING: Edges = [-FAR, -FAR, FAR, FAR];
-
-/// `CombineMode`.
-#[derive(Clone, Copy, PartialEq)]
-enum Combine {
-    Replace,
-    Intersect,
-    Union,
-    Xor,
-    Exclude,
-    Complement,
+#[derive(Clone)]
+pub enum Region {
+    Rect(Rect),
+    Path(Path),
+    Nothing,
+    Everything,
+    Joined(Combine, Box<Region>, Box<Region>),
 }
 
-impl Combine {
-    fn new(mode: i32) -> Result<Self> {
-        const MODES: [Combine; 6] = [
-            Combine::Replace,
-            Combine::Intersect,
-            Combine::Union,
-            Combine::Xor,
-            Combine::Exclude,
-            Combine::Complement,
-        ];
-        let mode = usize::try_from(mode).ok().and_then(|mode| MODES.get(mode));
-        mode.copied().ok_or(Failure::InvalidParameter)
-    }
-
-    fn keeps(self, one: bool, other: bool) -> bool {
-        match self {
-            Self::Replace => other,
-            Self::Intersect => one && other,
-            Self::Union => one || other,
-            Self::Xor => one != other,
-            Self::Exclude => one && !other,
-            Self::Complement => other && !one,
-        }
-    }
-}
+/// How they are written: the operations take the first numbers, in the order of `Combine`.
+const RECT: u32 = 0x1000_0000;
+const PATH: u32 = 0x1000_0001;
+const NOTHING: u32 = 0x1000_0002;
+const EVERYTHING: u32 = 0x1000_0003;
 
 impl Region {
-    pub fn everything() -> Self {
-        Self(alloc::vec![EVERYTHING])
-    }
-
-    pub const fn nothing() -> Self {
-        Self(Vec::new())
-    }
-
-    pub fn is_everything(&self) -> bool {
-        self.0 == [EVERYTHING]
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The one covered by several rectangles.
-    pub fn of(rects: impl IntoIterator<Item = Rect>) -> Self {
-        let mut region = Self::nothing();
-        for rect in rects {
-            if rect.width > 0.0 && rect.height > 0.0 {
-                let edges = [rect.x, rect.y, rect.right(), rect.bottom()];
-                region = region.combined(&Self(alloc::vec![edges]), Combine::Union);
-            }
+    /// The one that has those rectangles.
+    pub fn of(scans: &Scans) -> Self {
+        if scans.is_everything() {
+            return Self::Everything;
         }
-        region
-    }
-
-    /// That of a path, after passing it through the matrix.
-    pub fn of_path(path: &Path, matrix: &Matrix) -> Self {
-        let mut polygons = path.polygons(matrix);
-        for point in polygons.iter_mut().flatten() {
-            *point = Point::new(point.x + 0.5, point.y + 0.5);
-        }
-        /// There is no bitmap beyond this.
-        const FAR: i32 = 1 << 16;
-        let area = Area::around(&polygons).within(&Area {
-            left: -FAR,
-            top: -FAR,
-            right: FAR,
-            bottom: FAR,
-        });
-        let mut rows: Vec<Edges> = Vec::new();
-        // Where the previous row starts, to extend it if the next one is the same.
-        let mut last = 0;
-        cover(&polygons, path.mode == WINDING, false, &area, |y, mask| {
-            let start = rows.len();
-            let mut x = 0;
-            for run in mask.chunk_by(|a, b| a == b) {
-                if run[0] != 0 {
-                    let left = area.left + x as i32;
-                    let right = left + run.len() as i32;
-                    rows.push([left, y, right, y + 1].map(|value| value as f32));
-                }
-                x += run.len();
+        let mut rects = scans.rects();
+        match (rects.next(), rects.next()) {
+            (None, _) => Self::Nothing,
+            (Some(rect), None) => Self::Rect(rect),
+            _ => {
+                let mut path = Path::new(WINDING);
+                scans.rects().for_each(|rect| path.rectangle(rect));
+                Self::Path(path)
             }
-            let (above, new) = rows[last..].split_at(start - last);
-            let is_same = above.len() == new.len()
-                && above
-                    .iter()
-                    .zip(new)
-                    .all(|(a, b)| (a[0], a[2], a[3]) == (b[0], b[2], b[1]));
-            if is_same {
-                rows.truncate(start);
-                for row in &mut rows[last..] {
-                    row[3] += 1.0;
-                }
-            } else {
-                last = start;
-            }
-        });
-        Self(rows)
-    }
-
-    /// That of a rectangle of the program, which the matrix may have rotated.
-    pub fn of_rect(rect: Rect, matrix: &Matrix) -> Self {
-        let mut path = Path::new(WINDING);
-        path.rectangle(rect);
-        match matrix.is_square() {
-            true => Self::of([path.bounds(matrix)]),
-            false => Self::of_path(&path, matrix),
         }
     }
 
-    fn combined(&self, other: &Self, combine: Combine) -> Self {
-        let mut levels: Vec<f32> = [&self.0, &other.0]
-            .into_iter()
-            .flatten()
-            .flat_map(|edges| [edges[1], edges[3]])
-            .collect();
-        levels.sort_unstable_by(f32::total_cmp);
-        levels.dedup();
-        let mut result: Vec<Edges> = Vec::new();
-        let mut last = 0;
-        for level in levels.windows(2) {
-            let (top, bottom) = (level[0], level[1]);
-            let start = result.len();
-            // The edges of both in this band: which one they belong to, and whether they enter or
-            // leave.
-            let mut borders: Vec<(f32, usize)> = Vec::new();
-            for (which, region) in [self, other].into_iter().enumerate() {
-                let here = region.0.iter().filter(|e| e[1] <= top && bottom <= e[3]);
-                borders.extend(here.flat_map(|e| [(e[0], which), (e[2], which)]));
-            }
-            borders.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut inside = [false; 2];
-            let mut from = None;
-            for at in 0..borders.len() {
-                let (x, which) = borders[at];
-                inside[which] = !inside[which];
-                if borders.get(at + 1).is_some_and(|next| next.0 == x) {
-                    continue;
-                }
-                match (from, combine.keeps(inside[0], inside[1])) {
-                    (None, true) => from = Some(x),
-                    (Some(left), false) => {
-                        result.push([left, top, x, bottom]);
-                        from = None;
-                    }
-                    _ => {}
-                }
-            }
-            // If it is the same as the band above, they are joined.
-            let (above, new) = result[last..].split_at(start - last);
-            let is_same = !new.is_empty()
-                && above.len() == new.len()
-                && above
-                    .iter()
-                    .zip(new)
-                    .all(|(a, b)| (a[0], a[2], a[3]) == (b[0], b[2], b[1]));
-            if is_same {
-                result.truncate(start);
-                for edges in &mut result[last..] {
-                    edges[3] = bottom;
-                }
-            } else {
-                last = start;
+    pub fn scans(&self, matrix: &Matrix) -> Scans {
+        match self {
+            Self::Rect(rect) => Scans::of_rect(*rect, matrix),
+            Self::Path(path) => Scans::of_path(path, matrix),
+            Self::Nothing => Scans::nothing(),
+            Self::Everything => Scans::everything(),
+            Self::Joined(combine, one, other) => {
+                one.scans(matrix).combined(&other.scans(matrix), *combine)
             }
         }
-        Self(result)
     }
 
-    fn join(&mut self, other: &Self, mode: i32) -> Result {
-        *self = self.combined(other, Combine::new(mode)?);
+    fn join(&mut self, other: Self, mode: i32) -> Result {
+        let combine = Combine::new(mode)?;
+        *self = match combine {
+            Combine::Replace => other,
+            _ => {
+                let own = core::mem::replace(self, Self::Nothing);
+                Self::Joined(combine, Box::new(own), Box::new(other))
+            }
+        };
         Ok(())
     }
 
-    pub fn within(&self, other: &Self) -> Self {
-        self.combined(other, Combine::Intersect)
-    }
-
-    pub fn bounds(&self) -> Rect {
-        let corners = self.0.iter().flat_map(|&[left, top, right, bottom]| {
-            [Point::new(left, top), Point::new(right, bottom)]
-        });
-        Rect::around(corners)
-    }
-
-    /// The pixels between its edges.
-    pub fn area(&self) -> Area {
-        let bounds = self.bounds();
-        pixels([bounds.x, bounds.y, bounds.right(), bounds.bottom()])
-    }
-
-    /// Removes from a row, which starts at `left`, what is outside.
-    pub fn clip(&self, y: i32, left: i32, mask: &mut [u8]) {
-        if self.is_everything() {
-            return;
-        }
-        let mut done = 0;
-        for &edges in &self.0 {
-            let area = pixels(edges);
-            if !(area.top..area.bottom).contains(&y) {
-                continue;
+    fn transform(&mut self, matrix: &Matrix) {
+        match self {
+            Self::Rect(rect) => {
+                let mut path = Path::new(0);
+                let (right, bottom) = (rect.right(), rect.bottom());
+                path.lines(&[
+                    Point::new(rect.x, rect.y),
+                    Point::new(right, rect.y),
+                    Point::new(right, bottom),
+                    Point::new(rect.x, bottom),
+                ]);
+                path.transform(matrix);
+                match matrix.is_square() {
+                    true => *rect = path.bounds(&Matrix::SAME),
+                    false => *self = Self::Path(path),
+                }
             }
-            let place = |x: i32| (x - left).clamp(0, mask.len() as i32) as usize;
-            let (from, to) = (place(area.left), place(area.right));
-            if from > done {
-                mask[done..from].fill(0);
+            Self::Path(path) => path.transform(matrix),
+            Self::Nothing | Self::Everything => {}
+            Self::Joined(_, one, other) => {
+                one.transform(matrix);
+                other.transform(matrix);
             }
-            done = done.max(to);
-        }
-        mask[done..].fill(0);
-    }
-
-    fn moved(&mut self, x: f32, y: f32) {
-        if self.is_everything() {
-            return;
-        }
-        for [left, top, right, bottom] in &mut self.0 {
-            *left += x;
-            *right += x;
-            *top += y;
-            *bottom += y;
         }
     }
 
-    fn contains(&self, point: Point) -> bool {
-        let is_inside = |&[left, top, right, bottom]: &Edges| {
-            (left..right).contains(&point.x) && (top..bottom).contains(&point.y)
-        };
-        self.0.iter().any(is_inside)
+    /// How many regions there are inside, without itself.
+    fn inside(&self) -> u32 {
+        match self {
+            Self::Joined(_, one, other) => 2 + one.inside() + other.inside(),
+            _ => 0,
+        }
+    }
+
+    fn write(&self, target: &mut Vec<u8>) {
+        match self {
+            Self::Rect(rect) => {
+                number(target, RECT);
+                floats(target, &[rect.x, rect.y, rect.width, rect.height]);
+            }
+            Self::Path(path) => {
+                let mut own = Vec::new();
+                write_path(path, &mut own);
+                number(target, PATH);
+                number(target, own.len() as u32);
+                target.extend(own);
+            }
+            Self::Nothing => number(target, NOTHING),
+            Self::Everything => number(target, EVERYTHING),
+            Self::Joined(combine, one, other) => {
+                number(target, *combine as u32);
+                one.write(target);
+                other.write(target);
+            }
+        }
+    }
+
+    /// The nodes, after the version and how many there are. `depth` is how many more can be nested.
+    fn read(reader: &mut Reader, depth: u32) -> Result<Self> {
+        Ok(match reader.number()? {
+            RECT => Self::Rect(reader.rect()?),
+            PATH => {
+                let size = reader.number()? as usize;
+                Self::Path(read_path(&mut reader.piece(size)?)?)
+            }
+            NOTHING => Self::Nothing,
+            EVERYTHING => Self::Everything,
+            mode @ 1..=5 if depth > 0 => {
+                let combine = Combine::new(mode as i32)?;
+                let one = Self::read(reader, depth - 1)?;
+                let other = Self::read(reader, depth - 1)?;
+                Self::Joined(combine, Box::new(one), Box::new(other))
+            }
+            _ => return Err(Failure::InvalidParameter),
+        })
+    }
+
+    /// The same as `write_all`, without its size and its sum.
+    pub fn read_all(reader: &mut Reader) -> Result<Self> {
+        /// More than any program nests, and less than the stack can hold.
+        const DEPTH: u32 = 500;
+        reader.version()?;
+        reader.number()?;
+        Self::read(reader, DEPTH)
+    }
+
+    pub fn write_all(&self, target: &mut Vec<u8>) {
+        target.extend(MAGIC.to_le_bytes());
+        target.extend(self.inside().to_le_bytes());
+        self.write(target);
+    }
+
+    /// `GdipGetRegionData`: the size of the rest, its sum and the region.
+    fn data(&self) -> Vec<u8> {
+        let mut own = Vec::new();
+        self.write_all(&mut own);
+        let mut data = Vec::with_capacity(own.len() + 8);
+        data.extend((own.len() as u32).to_le_bytes());
+        data.extend(crate::codec::sum(0, &own).to_le_bytes());
+        data.extend(own);
+        data
     }
 }
 
-/// The first pixel whose center, which is at its number, is past an edge. GDI+ only looks at the
-/// sixteenths.
-pub fn edge(at: f32) -> i32 {
-    libm::ceilf(libm::roundf(at * 16.0) / 16.0) as i32
+/// In which pixels the coordinates of a drawing fall. Without one, they are the same.
+unsafe fn view(graphics: *mut Graphics) -> Matrix {
+    unsafe { graphics.as_ref() }.map_or(Matrix::SAME, Graphics::view)
 }
 
-/// The pixels that are inside.
-fn pixels(edges: Edges) -> Area {
-    let [left, top, right, bottom] = edges.map(edge);
-    Area {
-        left,
-        top,
-        right,
-        bottom,
+unsafe fn rect<R: Copy + Into<Rect>>(rect: *const R) -> Result<Region> {
+    let rect = unsafe { rect.as_ref() }.ok_or(Failure::InvalidParameter)?;
+    Ok(Region::Rect((*rect).into()))
+}
+
+unsafe fn from_gdi(handle: u64) -> Result<Region> {
+    let areas = unsafe { gdi::areas(handle) }?;
+    let rects = areas.into_iter().map(|area| area.rect());
+    Ok(Region::of(&Scans::of(rects)))
+}
+
+/// Does something of a region fall inside a rectangle of the program?
+fn is_seen(scans: &Scans, x: f32, y: f32, width: f32, height: f32, view: &Matrix) -> i32 {
+    if width <= 0.0 || height <= 0.0 {
+        return 0;
+    }
+    let other = Scans::of_rect(Rect::new(x, y, width, height), view);
+    !scans.within(&other).is_empty() as i32
+}
+
+/// The limits of a region. Those of a rectangle are its own, wherever it falls.
+fn limits(region: &Region, view: &Matrix) -> Result<Rect> {
+    match region {
+        Region::Rect(rect) => Ok(*rect),
+        _ => bounds(&region.scans(view), view),
+    }
+}
+
+/// The bounds of some pixels, in the coordinates of the program.
+fn bounds(scans: &Scans, view: &Matrix) -> Result<Rect> {
+    let back = view.inverse().ok_or(Failure::Generic)?;
+    let mut path = Path::new(WINDING);
+    path.rectangle(scans.bounds());
+    Ok(path.bounds(&back))
+}
+
+impl Graphics {
+    pub fn move_clip(&mut self, x: f32, y: f32) {
+        let [a, b, c, d, ..] = self.view().0;
+        self.state.clip.moved(x * a + y * c, x * b + y * d);
+    }
+
+    /// What can be seen: neither what is outside the clip nor what is outside the drawing.
+    fn seen(&self) -> Scans {
+        let limits = Scans::of([self.limits().rect()]);
+        self.state.clipped().within(&limits)
     }
 }
 
 api! {
     fn GdipCreateRegion(target: *mut *mut Region) {
-        give(target, Region::everything())?;
+        give(target, Region::Everything)?;
     }
 
-    fn GdipCreateRegionRect(rect: *const Rect, target: *mut *mut Region) {
-        let rect = *rect.as_ref().ok_or(Failure::InvalidParameter)?;
-        give(target, Region::of([rect]))?;
+    fn GdipCreateRegionRect(area: *const Rect, target: *mut *mut Region) {
+        give(target, rect(area)?)?;
     }
 
-    fn GdipCreateRegionRectI(rect: *const WholeRect, target: *mut *mut Region) {
-        let rect = *rect.as_ref().ok_or(Failure::InvalidParameter)?;
-        give(target, Region::of([rect.into()]))?;
+    fn GdipCreateRegionRectI(area: *const WholeRect, target: *mut *mut Region) {
+        give(target, rect(area)?)?;
     }
 
     fn GdipCreateRegionPath(path: *mut Path, target: *mut *mut Region) {
-        give(target, Region::of_path(at(path)?, &Matrix::SAME))?;
+        give(target, Region::Path(at(path)?.clone()))?;
     }
 
-    /// Only the rectangle of a GDI region is known: with the others it is not possible.
     fn GdipCreateRegionHrgn(handle: u64, target: *mut *mut Region) {
-        let rect = gdi::rect_of_region(handle)?;
-        give(target, Region::of([rect.into()]))?;
+        give(target, from_gdi(handle)?)?;
+    }
+
+    fn GdipCreateRegionRgnData(data: *const u8, size: i32, target: *mut *mut Region) {
+        let mut reader = Reader::new(crate::list(data, size)?);
+        // What it measures and its sum.
+        reader.number()?;
+        reader.number()?;
+        give(target, Region::read_all(&mut reader)?)?;
+    }
+
+    fn GdipGetRegionDataSize(region: *mut Region, target: *mut u32) {
+        put(target, at(region)?.data().len() as u32)?;
+    }
+
+    fn GdipGetRegionData(region: *mut Region, target: *mut u8, size: u32, filled: *mut u32) {
+        let data = at(region)?.data();
+        if target.is_null() {
+            return Err(Failure::InvalidParameter);
+        }
+        if (size as usize) < data.len() {
+            return Err(Failure::InsufficientBuffer);
+        }
+        target.copy_from_nonoverlapping(data.as_ptr(), data.len());
+        if !filled.is_null() {
+            put(filled, data.len() as u32)?;
+        }
     }
 
     fn GdipCloneRegion(region: *mut Region, target: *mut *mut Region) {
@@ -314,109 +283,155 @@ api! {
     }
 
     fn GdipSetInfinite(region: *mut Region) {
-        *at(region)? = Region::everything();
+        *at(region)? = Region::Everything;
     }
 
     fn GdipSetEmpty(region: *mut Region) {
-        *at(region)? = Region::nothing();
+        *at(region)? = Region::Nothing;
     }
 
-    fn GdipCombineRegionRect(region: *mut Region, rect: *const Rect, mode: i32) {
-        let rect = *rect.as_ref().ok_or(Failure::InvalidParameter)?;
-        at(region)?.join(&Region::of([rect]), mode)?;
+    fn GdipCombineRegionRect(region: *mut Region, area: *const Rect, mode: i32) {
+        at(region)?.join(rect(area)?, mode)?;
     }
 
-    fn GdipCombineRegionRectI(region: *mut Region, rect: *const WholeRect, mode: i32) {
-        let rect = *rect.as_ref().ok_or(Failure::InvalidParameter)?;
-        at(region)?.join(&Region::of([rect.into()]), mode)?;
+    fn GdipCombineRegionRectI(region: *mut Region, area: *const WholeRect, mode: i32) {
+        at(region)?.join(rect(area)?, mode)?;
     }
 
     fn GdipCombineRegionPath(region: *mut Region, path: *mut Path, mode: i32) {
-        at(region)?.join(&Region::of_path(at(path)?, &Matrix::SAME), mode)?;
+        at(region)?.join(Region::Path(at(path)?.clone()), mode)?;
     }
 
     fn GdipCombineRegionRegion(region: *mut Region, other: *mut Region, mode: i32) {
         let other = at(other)?.clone();
-        at(region)?.join(&other, mode)?;
+        at(region)?.join(other, mode)?;
+    }
+
+    fn GdipTransformRegion(region: *mut Region, matrix: *const Matrix) {
+        let matrix = matrix.as_ref().ok_or(Failure::InvalidParameter)?;
+        at(region)?.transform(matrix);
     }
 
     fn GdipTranslateRegion(region: *mut Region, x: f32, y: f32) {
-        at(region)?.moved(x, y);
+        at(region)?.transform(&Matrix::moving(x, y));
     }
 
     fn GdipTranslateRegionI(region: *mut Region, x: i32, y: i32) {
-        at(region)?.moved(x as f32, y as f32);
+        at(region)?.transform(&Matrix::moving(x as f32, y as f32));
     }
 
     fn GdipGetRegionBounds(region: *mut Region, graphics: *mut Graphics, target: *mut Rect) {
-        at(graphics)?;
-        put(target, at(region)?.bounds())?;
+        let view = at(graphics)?.view();
+        put(target, limits(at(region)?, &view)?)?;
     }
 
     fn GdipGetRegionBoundsI(
         region: *mut Region, graphics: *mut Graphics, target: *mut WholeRect,
     ) {
-        at(graphics)?;
-        let Area { left, top, right, bottom } = at(region)?.area();
-        put(target, WholeRect { x: left, y: top, width: right - left, height: bottom - top })?;
+        let view = at(graphics)?.view();
+        put(target, limits(at(region)?, &view)?.rounded())?;
+    }
+
+    fn GdipGetRegionScansCount(region: *mut Region, target: *mut u32, matrix: *const Matrix) {
+        put(target, at(region)?.scans(&or_same(matrix)).rects().count() as u32)?;
+    }
+
+    fn GdipGetRegionScans(
+        region: *mut Region, target: *mut Rect, count: *mut i32, matrix: *const Matrix,
+    ) {
+        let scans = at(region)?.scans(&or_same(matrix));
+        put(count, scans.rects().count() as i32)?;
+        if !target.is_null() {
+            for (index, rect) in scans.rects().enumerate() {
+                target.add(index).write(rect);
+            }
+        }
+    }
+
+    fn GdipGetRegionScansI(
+        region: *mut Region, target: *mut WholeRect, count: *mut i32, matrix: *const Matrix,
+    ) {
+        let scans = at(region)?.scans(&or_same(matrix));
+        put(count, scans.rects().count() as i32)?;
+        if !target.is_null() {
+            for (index, rect) in scans.rects().enumerate() {
+                target.add(index).write(rect.rounded());
+            }
+        }
     }
 
     /// The region as GDI uses it. The one without limits is a zero, which means the same in GDI.
     fn GdipGetRegionHRgn(region: *mut Region, graphics: *mut Graphics, target: *mut u64) {
-        at(graphics)?;
-        let region = at(region)?;
-        let handle = match region.is_everything() {
+        let scans = at(region)?.scans(&view(graphics));
+        let handle = match scans.is_everything() {
             true => 0,
-            false => gdi::region(region.0.iter().map(|&edges| pixels(edges)))?,
+            false => gdi::region(scans.areas())?,
         };
         put(target, handle)?;
     }
 
     fn GdipIsEmptyRegion(region: *mut Region, graphics: *mut Graphics, answer: *mut i32) {
-        at(graphics)?;
-        put(answer, at(region)?.is_empty() as i32)?;
+        let view = at(graphics)?.view();
+        put(answer, at(region)?.scans(&view).is_empty() as i32)?;
     }
 
     fn GdipIsInfiniteRegion(region: *mut Region, graphics: *mut Graphics, answer: *mut i32) {
-        at(graphics)?;
-        put(answer, at(region)?.is_everything() as i32)?;
+        let view = at(graphics)?.view();
+        put(answer, at(region)?.scans(&view).is_everything() as i32)?;
     }
 
     fn GdipIsEqualRegion(
         region: *mut Region, other: *mut Region, graphics: *mut Graphics, answer: *mut i32,
     ) {
-        at(graphics)?;
-        put(answer, (at(region)? == at(other)?) as i32)?;
+        let view = at(graphics)?.view();
+        put(answer, (at(region)?.scans(&view) == at(other)?.scans(&view)) as i32)?;
     }
 
     fn GdipIsVisibleRegionPoint(
-        region: *mut Region, x: f32, y: f32, _graphics: *mut Graphics, answer: *mut i32,
+        region: *mut Region, x: f32, y: f32, graphics: *mut Graphics, answer: *mut i32,
     ) {
-        put(answer, at(region)?.contains(Point::new(x, y)) as i32)?;
+        let view = view(graphics);
+        let point = view.apply(Point::new(x, y));
+        put(answer, at(region)?.scans(&view).contains(point) as i32)?;
+    }
+
+    fn GdipIsVisibleRegionPointI(
+        region: *mut Region, x: i32, y: i32, graphics: *mut Graphics, answer: *mut i32,
+    ) {
+        let view = view(graphics);
+        let point = view.apply(Point::new(x as f32, y as f32));
+        put(answer, at(region)?.scans(&view).contains(point) as i32)?;
+    }
+
+    fn GdipIsVisibleRegionRect(
+        region: *mut Region, x: f32, y: f32, width: f32, height: f32, graphics: *mut Graphics,
+        answer: *mut i32,
+    ) {
+        let view = view(graphics);
+        put(answer, is_seen(&at(region)?.scans(&view), x, y, width, height, &view))?;
+    }
+
+    fn GdipIsVisibleRegionRectI(
+        region: *mut Region, x: i32, y: i32, width: i32, height: i32, graphics: *mut Graphics,
+        answer: *mut i32,
+    ) {
+        let view = view(graphics);
+        let [x, y, width, height] = [x, y, width, height].map(|value| value as f32);
+        put(answer, is_seen(&at(region)?.scans(&view), x, y, width, height, &view))?;
     }
 
     fn GdipSetClipRegion(graphics: *mut Graphics, region: *mut Region, mode: i32) {
-        // The coordinates of the region are those of the program; here it can only be moved.
         let graphics = at(graphics)?;
-        let view = graphics.view();
-        let mut region = at(region)?.clone();
-        if !region.is_everything() && view != Matrix::SAME {
-            let rects = region.0.iter().map(|&[left, top, right, bottom]| {
-                Rect::new(left, top, right - left, bottom - top)
-            });
-            region = rects.fold(Region::nothing(), |all, rect| {
-                all.combined(&Region::of_rect(rect, &view), Combine::Union)
-            });
-        }
-        graphics.state.clip.join(&region, mode)?;
+        let scans = at(region)?.scans(&graphics.view());
+        graphics.state.clip.join(&scans, mode)?;
     }
 
     fn GdipSetClipRect(
         graphics: *mut Graphics, x: f32, y: f32, width: f32, height: f32, mode: i32,
     ) {
         let graphics = at(graphics)?;
-        let region = Region::of_rect(Rect::new(x, y, width, height), &graphics.view());
-        graphics.state.clip.join(&region, mode)?;
+        let scans = Scans::of_rect(Rect::new(x, y, width, height), &graphics.view());
+        graphics.state.clip.join(&scans, mode)?;
     }
 
     fn GdipSetClipRectI(
@@ -424,35 +439,44 @@ api! {
     ) {
         let graphics = at(graphics)?;
         let rect = WholeRect { x, y, width, height };
-        let region = Region::of_rect(rect.into(), &graphics.view());
-        graphics.state.clip.join(&region, mode)?;
+        let scans = Scans::of_rect(rect.into(), &graphics.view());
+        graphics.state.clip.join(&scans, mode)?;
     }
 
     fn GdipSetClipPath(graphics: *mut Graphics, path: *mut Path, mode: i32) {
         let graphics = at(graphics)?;
-        let region = Region::of_path(at(path)?, &graphics.view());
-        graphics.state.clip.join(&region, mode)?;
+        let scans = Scans::of_path(at(path)?, &graphics.view());
+        graphics.state.clip.join(&scans, mode)?;
+    }
+
+    fn GdipSetClipGraphics(graphics: *mut Graphics, other: *mut Graphics, mode: i32) {
+        let scans = at(other)?.state.clipped();
+        at(graphics)?.state.clip.join(&scans, mode)?;
+    }
+
+    fn GdipSetClipHrgn(graphics: *mut Graphics, handle: u64, mode: i32) {
+        let scans = from_gdi(handle)?.scans(&Matrix::SAME);
+        at(graphics)?.state.clip.join(&scans, mode)?;
     }
 
     fn GdipResetClip(graphics: *mut Graphics) {
-        at(graphics)?.state.clip = Region::everything();
+        at(graphics)?.state.clip = Scans::everything();
     }
 
     fn GdipTranslateClip(graphics: *mut Graphics, x: f32, y: f32) {
-        at(graphics)?.state.clip.moved(x, y);
+        at(graphics)?.move_clip(x, y);
+    }
+
+    fn GdipTranslateClipI(graphics: *mut Graphics, x: i32, y: i32) {
+        at(graphics)?.move_clip(x as f32, y as f32);
     }
 
     fn GdipGetClip(graphics: *mut Graphics, region: *mut Region) {
         let graphics = at(graphics)?;
-        let mut clip = graphics.state.clip.clone();
-        if !clip.is_everything() {
-            let back = graphics.view().inverse().ok_or(Failure::Generic)?;
-            let rects = clip.0.iter().map(|&[left, top, right, bottom]| {
-                Region::of_rect(Rect::new(left, top, right - left, bottom - top), &back)
-            });
-            clip = rects.fold(Region::nothing(), |all, rect| {
-                all.combined(&rect, Combine::Union)
-            });
+        let mut clip = Region::of(&graphics.state.clip);
+        let view = graphics.view();
+        if view != Matrix::SAME {
+            clip.transform(&view.inverse().ok_or(Failure::Generic)?);
         }
         *at(region)? = clip;
     }
@@ -461,11 +485,54 @@ api! {
         put(answer, at(graphics)?.state.clip.is_empty() as i32)?;
     }
 
+    fn GdipIsVisibleClipEmpty(graphics: *mut Graphics, answer: *mut i32) {
+        put(answer, at(graphics)?.seen().is_empty() as i32)?;
+    }
+
     fn GdipGetClipBounds(graphics: *mut Graphics, target: *mut Rect) {
         let graphics = at(graphics)?;
-        let back = graphics.view().inverse().ok_or(Failure::Generic)?;
-        let mut path = Path::new(WINDING);
-        path.rectangle(graphics.state.clip.bounds());
-        put(target, path.bounds(&back))?;
+        put(target, bounds(&graphics.state.clip, &graphics.view())?)?;
+    }
+
+    fn GdipGetClipBoundsI(graphics: *mut Graphics, target: *mut WholeRect) {
+        let graphics = at(graphics)?;
+        put(target, bounds(&graphics.state.clip, &graphics.view())?.rounded())?;
+    }
+
+    fn GdipGetVisibleClipBounds(graphics: *mut Graphics, target: *mut Rect) {
+        let graphics = at(graphics)?;
+        put(target, bounds(&graphics.seen(), &graphics.view())?)?;
+    }
+
+    fn GdipGetVisibleClipBoundsI(graphics: *mut Graphics, target: *mut WholeRect) {
+        let graphics = at(graphics)?;
+        put(target, bounds(&graphics.seen(), &graphics.view())?.rounded())?;
+    }
+
+    fn GdipIsVisiblePoint(graphics: *mut Graphics, x: f32, y: f32, answer: *mut i32) {
+        let graphics = at(graphics)?;
+        let point = graphics.view().apply(Point::new(x, y));
+        put(answer, graphics.seen().contains(point) as i32)?;
+    }
+
+    fn GdipIsVisiblePointI(graphics: *mut Graphics, x: i32, y: i32, answer: *mut i32) {
+        let graphics = at(graphics)?;
+        let point = graphics.view().apply(Point::new(x as f32, y as f32));
+        put(answer, graphics.seen().contains(point) as i32)?;
+    }
+
+    fn GdipIsVisibleRect(
+        graphics: *mut Graphics, x: f32, y: f32, width: f32, height: f32, answer: *mut i32,
+    ) {
+        let graphics = at(graphics)?;
+        put(answer, is_seen(&graphics.seen(), x, y, width, height, &graphics.view()))?;
+    }
+
+    fn GdipIsVisibleRectI(
+        graphics: *mut Graphics, x: i32, y: i32, width: i32, height: i32, answer: *mut i32,
+    ) {
+        let graphics = at(graphics)?;
+        let [x, y, width, height] = [x, y, width, height].map(|value| value as f32);
+        put(answer, is_seen(&graphics.seen(), x, y, width, height, &graphics.view()))?;
     }
 }

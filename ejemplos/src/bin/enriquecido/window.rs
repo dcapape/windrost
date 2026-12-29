@@ -123,7 +123,13 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, w: u64, l: u64
                 _ => {}
             },
             // WM_DESTROY.
-            2 => PostQuitMessage(0),
+            2 => {
+                let text = with_rich(Rich::raw);
+                for line in text.split('\r').filter(|line| line.contains("Pan")) {
+                    println!("«{line}»");
+                }
+                PostQuitMessage(0);
+            }
             _ => return DefWindowProcW(window, message, w, l),
         }
         0

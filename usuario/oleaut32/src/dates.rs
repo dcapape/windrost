@@ -1,6 +1,7 @@
 //! COM dates (`DATE`): the days elapsed since 30 December 1899 and, as the decimal part, the time.
 //! In earlier ones the time is not negative: -1.25 is six in the morning of the 29th.
 
+use crate::language;
 use crate::{E_INVALIDARG, S_OK, TYPE_MISMATCH};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -80,25 +81,23 @@ fn whole_year(year: i64) -> i64 {
 
 pub fn text(value: f64, flags: u32) -> Result<String, i32> {
     let units = units(value).ok_or(E_INVALIDARG)?;
-    let date = Date::from_units(units);
-    let half = if date.hour < 12 { "AM" } else { "PM" };
-    let hour = (date.hour + 11) % 12 + 1;
-    let day = alloc::format!("{}/{}/{}", date.month, date.day, date.year);
-    let time = alloc::format!("{hour}:{:02}:{:02} {half}", date.minute, date.second);
+    let write = |kind| language::write_date(units, &language::text(kind));
+    let day = || write(language::SHORT_DATE);
+    let time = || write(language::LONG_TIME);
     // Day zero means that it is only a time.
     let has_day = units.div_euclid(UNITS_PER_DAY) != START;
     let has_time = units.rem_euclid(UNITS_PER_DAY) != 0;
     Ok(match flags & (TIME_ONLY | DATE_ONLY) {
-        TIME_ONLY => time,
-        DATE_ONLY => day,
-        _ if !has_day => time,
-        _ if !has_time => day,
-        _ => alloc::format!("{day} {time}"),
+        TIME_ONLY => time(),
+        DATE_ONLY => day(),
+        _ if !has_day => time(),
+        _ if !has_time => day(),
+        _ => alloc::format!("{} {}", day(), time()),
     })
 }
 
-/// Reads a date, a time or both, in any order: `12/31/2026`, `2026-12-31`, `31 Dec 2026`, `14:30`,
-/// `2:30:15 PM`…
+/// Reads a date, a time or both, in any order: `2026-12-31`, `31 Dec 2026`, `14:30`, `2:30:15 PM`…
+/// Whether `1/2/2026` is in January or in February depends on the language.
 pub fn parse(text: &str, flags: u32) -> Result<f64, i32> {
     let (mut day, mut time) = (None, None);
     read(text, &mut day, &mut time).ok_or(TYPE_MISMATCH)?;
@@ -142,7 +141,7 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
             _ if first.is_ascii_digit() => {
                 found.push(Piece::Number(piece.parse().ok()?, piece.len()));
             }
-            _ if first.is_alphabetic() => found.push(Piece::Word(piece.to_ascii_lowercase())),
+            _ if first.is_alphabetic() => found.push(Piece::Word(piece.to_lowercase())),
             _ if first.is_whitespace() => {}
             _ => found.push(Piece::Mark(first)),
         }
@@ -151,38 +150,33 @@ fn pieces(text: &str) -> Option<Vec<Piece>> {
 }
 
 fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Option<()> {
-    const MONTHS: [&str; 12] = [
-        "january",
-        "february",
-        "march",
-        "april",
-        "may",
-        "june",
-        "july",
-        "august",
-        "september",
-        "october",
-        "november",
-        "december",
-    ];
-    let pieces = pieces(text)?;
+    let pieces = pieces(&language::with_english_halves(text))?;
     if let Some(Piece::Mark(_)) = pieces.first() {
         return None;
     }
     let mut numbers: Vec<(i64, usize)> = Vec::new();
     let mut month = None;
     let mut at = 0;
+    let date_marks = language::text(language::DATE_SEPARATOR);
+    let own_mark = |kind| language::text(kind).chars().next();
+    let time_mark = own_mark(language::TIME_SEPARATOR).unwrap_or(':');
+    let is_ambiguous = Some(time_mark) == own_mark(language::DATE_SEPARATOR);
     while at < pieces.len() {
+        // If the same mark separates both, the date goes first.
+        let has_date = numbers.len() + usize::from(month.is_some()) == 3;
+        let is_time = |mark: char| mark == ':' || mark == time_mark && (!is_ambiguous || has_date);
         match &pieces[at..] {
             // A time, with its minutes and perhaps the seconds.
             [
                 Piece::Number(hour, _),
-                Piece::Mark(':'),
+                Piece::Mark(mark),
                 Piece::Number(minute, _),
                 rest @ ..,
-            ] => {
+            ] if is_time(*mark) => {
                 let second = match rest {
-                    [Piece::Mark(':'), Piece::Number(second, _), ..] => Some(*second),
+                    [Piece::Mark(mark), Piece::Number(second, _), ..] if is_time(*mark) => {
+                        Some(*second)
+                    }
                     _ => None,
                 };
                 at += if second.is_some() { 5 } else { 3 };
@@ -207,23 +201,22 @@ fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Opti
                 }
                 at += 1;
             }
-            // What separates the date from the time in ISO 8601.
-            [Piece::Word(word), ..] if word == "t" && !numbers.is_empty() => at += 1,
             [Piece::Word(word), ..] => {
-                let mut names = MONTHS.iter();
-                let found = names.position(|name| {
-                    word == name || word.len() == 3 && name.starts_with(word.as_str())
-                });
-                if month.replace(found? as i64 + 1).is_some() {
+                if month.replace(language::read_month(word)?).is_some() {
                     return None;
                 }
                 at += 1;
+                // If it is shortened.
+                if let Some(Piece::Mark('.')) = pieces.get(at) {
+                    at += 1;
+                }
             }
             [Piece::Number(number, length), ..] => {
                 numbers.push((*number, *length));
                 at += 1;
             }
-            [Piece::Mark('/' | '-' | ',' | '.'), ..] => at += 1,
+            [Piece::Mark('/' | '-' | ','), ..] => at += 1,
+            [Piece::Mark(mark), ..] if date_marks.contains(*mark) => at += 1,
             _ => return None,
         }
     }
@@ -239,10 +232,21 @@ fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Opti
             true => (first.0, month, second.0),
             false => (second.0, month, first.0),
         },
-        (None, [first, second]) => fix_order(this_year, first.0, second.0),
+        (None, [first, second]) => match language::number(language::DATE_ORDER) {
+            DAY_FIRST => fix_order(this_year, second.0, first.0),
+            _ => fix_order(this_year, first.0, second.0),
+        },
         (None, [first, second, third]) => match is_year(first) {
             true => fix_order(first.0, second.0, third.0),
-            false => fix_order(third.0, first.0, second.0),
+            false => match language::number(language::DATE_ORDER) {
+                DAY_FIRST => fix_order(third.0, second.0, first.0),
+                YEAR_FIRST if !is_year(third) => fix_order(first.0, second.0, third.0),
+                // `26/3/5`, where 26 can only be the year.
+                MONTH_FIRST if first.0 > 12 && !is_year(third) => {
+                    fix_order(first.0, second.0, third.0)
+                }
+                _ => fix_order(third.0, first.0, second.0),
+            },
         },
         _ => return None,
     };
@@ -257,7 +261,12 @@ fn read(text: &str, day: &mut Option<Date>, time: &mut Option<[i64; 3]>) -> Opti
     Some(())
 }
 
-/// The month goes first, but if it cannot be one then it is the day.
+/// The orders of a date. If it is not one of these, the month goes first.
+const MONTH_FIRST: usize = 0;
+const DAY_FIRST: usize = 1;
+const YEAR_FIRST: usize = 2;
+
+/// If the month cannot be one, then it is the day.
 fn fix_order(year: i64, month: i64, day: i64) -> (i64, i64, i64) {
     match month > 12 && day <= 12 {
         true => (year, day, month),

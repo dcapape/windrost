@@ -21,6 +21,7 @@ mod font;
 mod format;
 mod image;
 mod keys;
+mod language;
 #[path = "../../combase/src/lazy.rs"]
 mod lazy;
 #[allow(dead_code)] // also has what only `combase` uses
@@ -470,7 +471,10 @@ pub extern "system" fn inicio_oleaut32(_module: u64, reason: u32, _reserved: u64
     const PROCESS_ATTACH: u32 = 1;
     const THREAD_DETACH: u32 = 3;
     match reason {
-        PROCESS_ATTACH => errors::start(),
+        PROCESS_ATTACH => {
+            errors::start();
+            language::start();
+        }
         THREAD_DETACH => errors::finish_thread(),
         _ => {}
     }

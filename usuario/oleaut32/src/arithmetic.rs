@@ -1,6 +1,7 @@
 //! Arithmetic with `VARIANT`, as done by the operators of Visual Basic: the type of the result
 //! comes from those of the two values, and if it does not fit it moves to a larger one.
 
+use crate::language::with;
 use crate::lazy::lazy;
 use crate::value::{Decimal, Value};
 use crate::variant::{content, convert, follow, kind, kind_of, read};
@@ -494,7 +495,7 @@ pub struct Parts {
 /// Reads a number and leaves its digits, without zeros at the sides. Only in decimal.
 pub unsafe extern "system" fn VarParseNumFromStr(
     text: *const u16,
-    _language: u32,
+    language: u32,
     _flags: u32,
     parts: *mut Parts,
     digits: *mut u8,
@@ -507,7 +508,7 @@ pub unsafe extern "system" fn VarParseNumFromStr(
     // SAFETY: the caller guarantees it. `digits` has room for `count` digits.
     unsafe {
         let text = crate::text(text);
-        let (negative, all, whole) = match crate::value::split(text) {
+        let (negative, all, whole) = match with(language, || crate::value::split(text)) {
             Ok(found) => found,
             Err(status) => return status,
         };

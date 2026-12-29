@@ -412,11 +412,10 @@ pub unsafe fn convert(source: *const u8, wanted: u16, flags: u16) -> Result<[u64
     }
 }
 
-/// The language does not matter: in mi-os there is only one.
 pub unsafe extern "system" fn VariantChangeTypeEx(
     target: *mut u8,
     source: *const u8,
-    _language: u32,
+    language: u32,
     flags: u16,
     wanted: u16,
 ) -> i32 {
@@ -424,8 +423,10 @@ pub unsafe extern "system" fn VariantChangeTypeEx(
         return E_INVALIDARG;
     }
     unsafe {
-        let result =
-            follow(source).and_then(|source| convert((&raw const source).cast(), wanted, flags));
+        let result = follow(source).and_then(|source| {
+            let source = (&raw const source).cast();
+            crate::language::with(language, || convert(source, wanted, flags))
+        });
         match result {
             Ok(new) => replace(target, S_OK, new),
             Err(status) => status,

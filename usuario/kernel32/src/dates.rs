@@ -1,5 +1,6 @@
-//! Dates and times written as in the United States, the only language there is.
+//! Dates and times written with the formats of a language (see `locale.rs`).
 
+use crate::locale::{self, Language, Locale};
 use crate::text::copy_text;
 use crate::time::{GetLocalTime, SystemTime, SystemTimeToFileTime};
 use crate::{FALSE, error, fail};
@@ -67,29 +68,43 @@ fn number(result: &mut String, value: u16, digits: usize) {
     let _ = write!(result, "{value:0digits$}");
 }
 
-fn date_text(time: &SystemTime, picture: &str) -> String {
+/// Whether a format has the number of the day.
+fn has_day(picture: &str) -> bool {
+    let mut parts = picture.split('\'').step_by(2);
+    parts.any(|part| {
+        let mut runs = part.split(|c| c != 'd');
+        runs.any(|run| matches!(run.len(), 1 | 2))
+    })
+}
+
+fn date_text(language: Language, time: &SystemTime, picture: &str) -> String {
+    let with_day = has_day(picture);
     fill(picture, |result, letter, count| {
         match (letter, count) {
             ('d', 1 | 2) => number(result, time.day, count),
             ('d', _) => {
-                let name = DAYS[time.day_of_week as usize % 7];
-                result.push_str(if count == 3 { &name[..3] } else { name });
+                let first = if count == 3 { 0x31 } else { 0x2A };
+                // They are kept from Monday.
+                let day = (u32::from(time.day_of_week) + 6) % 7;
+                result.push_str(language.data(first + day).unwrap_or_default());
             }
             ('M', 1 | 2) => number(result, time.month, count),
             ('M', _) => {
-                let name = MONTHS[(time.month as usize - 1) % 12];
-                result.push_str(if count == 3 { &name[..3] } else { name });
+                let month = (u32::from(time.month) - 1) % 12;
+                let name = language.month(month, count == 3, with_day);
+                result.push_str(name.unwrap_or_default());
             }
             ('y', 1 | 2) => number(result, time.year % 100, count),
             ('y', _) => number(result, time.year, 4),
-            ('g', _) => result.push_str("A.D."),
+            ('g', _) => result.push_str(language.data(locale::ERA).unwrap_or_default()),
             _ => return false,
         }
         true
     })
 }
 
-fn time_text(time: &SystemTime, picture: &str) -> String {
+/// `halves` is how the morning and the afternoon are called.
+fn time_text(halves: &[String; 2], time: &SystemTime, picture: &str) -> String {
     let twelve = (time.hour + 11) % 12 + 1;
     fill(picture, |result, letter, count| {
         let digits = count.min(2);
@@ -99,8 +114,11 @@ fn time_text(time: &SystemTime, picture: &str) -> String {
             'm' => number(result, time.minute, digits),
             's' => number(result, time.second, digits),
             't' => {
-                let half = if time.hour < 12 { "AM" } else { "PM" };
-                result.push_str(&half[..digits]);
+                let half = &halves[usize::from(time.hour >= 12)];
+                match count {
+                    1 => result.extend(half.chars().next()),
+                    _ => result.push_str(half),
+                }
             }
             _ => return false,
         }
@@ -122,9 +140,9 @@ unsafe fn given(time: *const SystemTime) -> Option<SystemTime> {
     unsafe { (SystemTimeToFileTime(time, &mut units) != FALSE).then(|| *time) }
 }
 
-unsafe fn picture(format: *const u16, usual: &str) -> String {
+unsafe fn picture(format: *const u16, usual: impl FnOnce() -> Option<String>) -> String {
     if format.is_null() {
-        return usual.into();
+        return usual().unwrap_or_default();
     }
     let length = unsafe { crate::text::lstrlenW(format) } as usize;
     String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(format, length) })
@@ -144,9 +162,29 @@ unsafe fn give(text: &str, target: *mut u16, size: i32) -> i32 {
     needed
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetDateFormatW(
-    _locale: u32,
+/// A format without the fields of those letters, nor what separates them from what comes before.
+fn without(picture: &str, letters: &str) -> String {
+    let mut result = String::new();
+    let (mut between, mut quoted) = (String::new(), false);
+    for c in picture.chars() {
+        quoted ^= c == '\'';
+        if quoted || !c.is_ascii_alphabetic() {
+            between.push(c);
+        } else if letters.contains(c) {
+            between.clear();
+        } else {
+            result.push_str(&between);
+            between.clear();
+            result.push(c);
+        }
+    }
+    // At the start there is nothing to separate from.
+    let result = result + &between;
+    String::from(result.trim())
+}
+
+unsafe fn write_date(
+    locale: Option<Locale>,
     flags: u32,
     time: *const SystemTime,
     format: *const u16,
@@ -156,25 +194,25 @@ pub unsafe extern "system" fn GetDateFormatW(
     const LONG: u32 = 2;
     const YEAR_MONTH: u32 = 8;
     const MONTH_DAY: u32 = 0x10;
-    let usual = match flags & (LONG | YEAR_MONTH | MONTH_DAY) {
-        LONG => "dddd, MMMM d, yyyy",
-        YEAR_MONTH => "MMMM yyyy",
-        MONTH_DAY => "MMMM d",
-        _ => "M/d/yyyy",
+    let kind = match flags & (LONG | YEAR_MONTH | MONTH_DAY) {
+        LONG => locale::LONG_DATE,
+        YEAR_MONTH => locale::YEAR_MONTH,
+        MONTH_DAY => locale::MONTH_DAY,
+        _ => locale::SHORT_DATE,
     };
     unsafe {
-        let Some(mut time) = given(time) else {
+        let Some((locale, mut time)) = locale.zip(given(time)) else {
             return fail(error::INVALID_PARAMETER);
         };
         // The day of the week is calculated: the one passed does not count.
         time.day_of_week = crate::time::day_of_week(&time);
-        give(&date_text(&time, &picture(format, usual)), target, size)
+        let picture = picture(format, || locale.text(kind | flags & locale::NO_CHANGES));
+        give(&date_text(locale.language, &time, &picture), target, size)
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetTimeFormatW(
-    _locale: u32,
+unsafe fn write_time(
+    locale: Option<Locale>,
     flags: u32,
     time: *const SystemTime,
     format: *const u16,
@@ -185,14 +223,6 @@ pub unsafe extern "system" fn GetTimeFormatW(
     const NO_SECONDS: u32 = 2;
     const NO_MARKER: u32 = 4;
     const FULL_DAY: u32 = 8;
-    let hour = if flags & FULL_DAY != 0 { "H" } else { "h" };
-    let rest = match flags {
-        _ if flags & NO_MINUTES != 0 => "",
-        _ if flags & NO_SECONDS != 0 => ":mm",
-        _ => ":mm:ss",
-    };
-    let marker = if flags & NO_MARKER != 0 { "" } else { " tt" };
-    let usual = [hour, rest, marker].concat();
     // Only the time matters: the date may not exist.
     let now;
     let time = unsafe {
@@ -203,34 +233,69 @@ pub unsafe extern "system" fn GetTimeFormatW(
             time.as_ref()
         }
     };
-    let Some(time) = time.filter(|t| t.hour < 24 && t.minute < 60 && t.second < 60) else {
+    let time = time.filter(|t| t.hour < 24 && t.minute < 60 && t.second < 60);
+    let Some((locale, time)) = locale.zip(time) else {
         return fail(error::INVALID_PARAMETER);
     };
-    unsafe { give(&time_text(time, &picture(format, &usual)), target, size) }
+    let text = |kind| locale.text(kind | flags & locale::NO_CHANGES);
+    let usual = || {
+        let mut picture = match flags & (NO_MINUTES | NO_SECONDS) {
+            NO_SECONDS => text(locale::SHORT_TIME)?,
+            _ => text(locale::LONG_TIME)?,
+        };
+        if flags & NO_MINUTES != 0 {
+            picture = without(&picture, "ms");
+        }
+        if flags & NO_MARKER != 0 {
+            picture = without(&picture, "t");
+        }
+        if flags & FULL_DAY != 0 {
+            picture = picture.replace('h', "H");
+        }
+        Some(picture)
+    };
+    let halves = [locale::MORNING, locale::AFTERNOON].map(|kind| text(kind).unwrap_or_default());
+    unsafe {
+        give(
+            &time_text(&halves, time, &picture(format, usual)),
+            target,
+            size,
+        )
+    }
 }
 
-/// Like the one not ending in `Ex`, with the language given by name.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetDateFormatEx(
-    _locale: *const u16,
-    flags: u32,
-    time: *const SystemTime,
-    format: *const u16,
-    target: *mut u16,
-    size: i32,
-    _calendar: *const u16,
-) -> i32 {
-    unsafe { GetDateFormatW(0, flags, time, format, target, size) }
+macro_rules! by_language {
+    ($($number:ident $name:ident $write:ident ($($calendar:ident)?);)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $number(
+            locale: u32,
+            flags: u32,
+            time: *const SystemTime,
+            format: *const u16,
+            target: *mut u16,
+            size: i32,
+        ) -> i32 {
+            let locale = Some(Locale::by_number_or_english(locale));
+            unsafe { $write(locale, flags, time, format, target, size) }
+        }
+
+        /// The same, with the language given by name.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(
+            locale: *const u16,
+            flags: u32,
+            time: *const SystemTime,
+            format: *const u16,
+            target: *mut u16,
+            size: i32,
+            $($calendar: *const u16,)?
+        ) -> i32 {
+            unsafe { $write(Locale::by_name(locale), flags, time, format, target, size) }
+        }
+    )* };
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetTimeFormatEx(
-    _locale: *const u16,
-    flags: u32,
-    time: *const SystemTime,
-    format: *const u16,
-    target: *mut u16,
-    size: i32,
-) -> i32 {
-    unsafe { GetTimeFormatW(0, flags, time, format, target, size) }
+by_language! {
+    GetDateFormatW GetDateFormatEx write_date (_calendar);
+    GetTimeFormatW GetTimeFormatEx write_time ();
 }

@@ -107,6 +107,7 @@ impl Call<'_> {
                 Ok(Status::SUCCESS)
             }
             syscall::QUERY_SYSTEM_TIME => self.system_time(),
+            syscall::SET_SYSTEM_TIME => self.set_system_time(),
             syscall::QUERY_PERFORMANCE_COUNTER => self.performance_counter(),
             syscall::CLOSE => self.close(),
             syscall::ALLOCATE_VIRTUAL_MEMORY => self.allocate_memory(),
@@ -832,6 +833,17 @@ impl Call<'_> {
                 _ => Status::SUCCESS,
             },
         )
+    }
+
+    // NtSetSystemTime(*nueva, *anterior)
+    fn set_system_time(&self) -> Result<Status> {
+        let new: i64 = self.read(self.arg(0)?)?;
+        let before = time::set(new).ok_or(Status::INVALID_PARAMETER)?;
+        match self.arg(1)? {
+            0 => {}
+            target => self.write(target, before)?,
+        }
+        Ok(Status::SUCCESS)
     }
 
     fn system_time(&self) -> Result<Status> {

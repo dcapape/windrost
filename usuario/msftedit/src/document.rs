@@ -322,6 +322,8 @@ pub enum Kind {
     Delete,
     Cut,
     Paste,
+    /// Dragged with the mouse.
+    Drop,
     /// Text that the program puts in without removing anything.
     Insert,
     Other,
@@ -334,6 +336,7 @@ impl Kind {
             Self::Other => 0,
             Self::Typing | Self::Backspace | Self::Insert => 1,
             Self::Delete => 2,
+            Self::Drop => 3,
             Self::Cut => 4,
             Self::Paste => 5,
         }
@@ -423,6 +426,10 @@ impl History {
         self.open = false;
     }
 
+    pub fn is_grouped(&self) -> bool {
+        self.group.is_some()
+    }
+
     pub fn end_group(&mut self) {
         self.group = None;
         self.open = false;
@@ -433,7 +440,9 @@ impl History {
         self.open = false;
         if let Some(last) = self.past.last_mut() {
             last.changes.extend(step.changes);
-            last.kind = Kind::Other;
+            if last.kind != Kind::Drop || step.kind != Kind::Drop {
+                last.kind = Kind::Other;
+            }
             last.after = step.after;
         }
     }

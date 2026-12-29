@@ -821,7 +821,7 @@ pub static ALL: &[Description] = &[
             own("Lut", kind::OBJECT, Start::Nothing),
             choice("AlphaMode", 1, 1..=2),
         ],
-        work: Work::Area(source::lookup_table),
+        work: Work::Color(source::lookup_table),
     },
     Description {
         id: 0x913E2BE4_FDCF_4FE2_A5F0_2454F14FF408,

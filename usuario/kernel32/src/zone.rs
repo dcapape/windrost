@@ -17,11 +17,16 @@ use comun::zone::{
 };
 use core::ptr;
 
-/// Reads the beginning of the list of zones, as far as needed. `enough` receives what has been read
-/// and whether that is all of it, and returns what it was looking for.
+/// Reads the beginning of the list of zones, as far as needed.
 fn read_list<T>(enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
+    read_lines(FILE, enough)
+}
+
+/// Reads the beginning of a list, as far as needed. `enough` receives the lines that have been read
+/// and whether they are all of them, and returns what it was looking for.
+pub fn read_lines<T>(path: &str, enough: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
     const STEP: usize = 16 << 10;
-    let path: Vec<u16> = FILE.encode_utf16().chain([0]).collect();
+    let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
     let request = Request {
         access: file::GENERIC_READ,
         attributes: 0,
@@ -255,6 +260,14 @@ pub unsafe extern "system" fn GetTimeZoneInformationForYear(
     TRUE
 }
 
+/// All the zones by name. In the list, the first one is not in its place.
+fn in_order(text: &str) -> Vec<DynamicZone> {
+    let mut zones: Vec<Entry> = entries(text).collect();
+    zones.sort_by_cached_key(|entry| entry.key.to_ascii_lowercase());
+    let zones = zones.iter().map(|entry| entry.describe(&entry.rule));
+    zones.collect()
+}
+
 /// The `advapi32` functions return the error.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn EnumDynamicTimeZoneInformation(
@@ -265,19 +278,20 @@ pub unsafe extern "system" fn EnumDynamicTimeZoneInformation(
     if target.is_null() {
         return error::INVALID_PARAMETER;
     }
-    let found = read_list(|text, all| {
-        if !all {
-            return None;
-        }
-        // In the list, the first one is not in its place.
-        let mut zones: Vec<Entry> = entries(text).collect();
-        zones.sort_by(|a, b| {
-            let lower = |entry: &Entry| entry.key.to_ascii_lowercase();
-            lower(a).cmp(&lower(b))
-        });
-        let entry = zones.get(index as usize)?;
-        Some(entry.describe(&entry.rule))
-    });
+    // Whoever asks for one asks for them all, one by one: they are kept until the end.
+    static ALL: Lock<Option<Vec<DynamicZone>>> = Lock::new(None);
+    let mut all = ALL.lock();
+    let zones = match all.take() {
+        Some(zones) if index != 0 => Some(zones),
+        _ => read_list(|text, is_whole| is_whole.then(|| in_order(text))),
+    };
+    let found = zones
+        .as_ref()
+        .and_then(|zones| zones.get(index as usize).copied());
+    if found.is_some() {
+        *all = zones;
+    }
+    drop(all);
     let Some(zone) = found else {
         return NO_MORE_ITEMS;
     };

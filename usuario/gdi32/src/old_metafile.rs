@@ -1098,6 +1098,42 @@ pub struct Picture {
     metafile: u64,
 }
 
+/// The modern metafile an old one was made from, if it carries it in its comments: whole, and with
+/// nothing changed since, because all its numbers add up to zero.
+fn carried(data: &[u8]) -> Option<Vec<u8>> {
+    /// `MFCOMMENT`, and what these comments start with.
+    const COMMENT: u16 = 15;
+    const NAME: &[u8] = b"WMFC";
+    /// Where the data of each piece starts, from the start of its record.
+    const START: usize = 44;
+    let half = |at: usize| Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?));
+    let word = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
+    let mut modern = Vec::new();
+    let mut whole = 0;
+    let mut at = HEADER;
+    while let (Some(size), Some(kind)) = (word(at), half(at + 4)) {
+        let length = (size as usize).checked_mul(2)?;
+        if kind == END || length < 6 {
+            break;
+        }
+        let record = data.get(at..at.checked_add(length)?)?;
+        let is_piece = kind == ESCAPE
+            && half(at + 6) == Some(COMMENT)
+            && record.get(10..14) == Some(NAME)
+            && length >= START;
+        if is_piece {
+            let piece = word(at + 32)? as usize;
+            whole = word(at + 40)? as usize;
+            modern.extend(record.get(START..START.checked_add(piece)?)?);
+        }
+        at += length;
+    }
+    let (numbers, _) = data.as_chunks::<2>();
+    let numbers = numbers.iter().map(|&pair| u16::from_le_bytes(pair));
+    let sum = numbers.fold(0, u16::wrapping_add);
+    (!modern.is_empty() && modern.len() == whole && sum == 0).then_some(modern)
+}
+
 /// A modern one that draws the same as an old one.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SetWinMetaFileBits(
@@ -1107,6 +1143,13 @@ pub unsafe extern "system" fn SetWinMetaFileBits(
     picture: *const Picture,
 ) -> u64 {
     const ANISOTROPIC: i32 = 8;
+    if size != 0 && !data.is_null() {
+        // SAFETY: the caller guarantees it.
+        let data = unsafe { core::slice::from_raw_parts(data, size as usize) };
+        if let Some(modern) = carried(data) {
+            return unsafe { metafile::SetEnhMetaFileBits(modern.len() as u32, modern.as_ptr()) };
+        }
+    }
     let old = unsafe { SetMetaFileBitsEx(size, data) };
     if old == 0 {
         return 0;

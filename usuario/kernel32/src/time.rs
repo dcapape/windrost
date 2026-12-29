@@ -1,6 +1,6 @@
 use crate::native::*;
 use crate::processes::{processor_times, total_times};
-use crate::{Bool, TRUE, check, error, fail, finish};
+use crate::{Bool, FALSE, TRUE, check, error, fail, finish};
 use comun::date::UNITS_PER_SECOND;
 pub use comun::zone::SystemTime;
 use comun::zone::{UNITS_PER_MS, week_day};
@@ -93,6 +93,27 @@ pub unsafe extern "system" fn GetSystemTime(time: *mut SystemTime) {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLocalTime(time: *mut SystemTime) {
     unsafe { *time = SystemTime::from_units(crate::zone::local_now()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetSystemTime(time: *const SystemTime) -> Bool {
+    let Some(units) = (unsafe { *time }).to_units() else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let status = unsafe { NtSetSystemTime(&units, core::ptr::null_mut()) };
+    check(status)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetLocalTime(time: *const SystemTime) -> Bool {
+    let mut universal = SystemTime::from_units(0);
+    unsafe {
+        let target = &mut universal;
+        match crate::zone::TzSpecificLocalTimeToSystemTime(core::ptr::null(), time, target) {
+            FALSE => FALSE,
+            _ => SetSystemTime(target),
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

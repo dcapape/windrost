@@ -1,10 +1,12 @@
 //! `vulkan-1.dll` of mi-os. In Windows it finds the drivers of each graphics card and distributes
 //! the work; here there is only one, lavapipe, the part of Mesa that draws with the CPU, and almost
-//! everything goes directly to it. What changes is two things of its own that do not work well, and
-//! that are therefore not offered to programs:
+//! everything goes directly to it. What changes is three things of its own that do not work well. The
+//! first two are not offered to programs:
 //!
 //! - It shows windows of the formats that start with red with red and blue swapped. In Windows too.
 //! - `VK_EXT_graphics_pipeline_library`: with it DXVK waits forever when drawing with Direct3D 9.
+//! - It fails if a view reads as an input attachment an image that was not created for that. DXVK does
+//!   it when a window only shows what has changed, so here all those drawn on are created for that.
 
 #![no_std]
 #![allow(non_snake_case, non_upper_case_globals)]
@@ -168,7 +170,7 @@ forwarded! {
     vkCreateCommandPool vkCreateComputePipelines vkCreateDescriptorPool
     vkCreateDescriptorSetLayout vkCreateDescriptorUpdateTemplate vkCreateDevice
     vkCreateDisplayModeKHR vkCreateDisplayPlaneSurfaceKHR vkCreateEvent vkCreateFence
-    vkCreateFramebuffer vkCreateGraphicsPipelines vkCreateHeadlessSurfaceEXT vkCreateImage
+    vkCreateFramebuffer vkCreateGraphicsPipelines vkCreateHeadlessSurfaceEXT
     vkCreateImageView vkCreatePipelineCache vkCreatePipelineLayout vkCreatePrivateDataSlot
     vkCreateQueryPool vkCreateRenderPass vkCreateRenderPass2 vkCreateSampler
     vkCreateSamplerYcbcrConversion vkCreateSemaphore vkCreateShaderModule
@@ -188,7 +190,7 @@ forwarded! {
     vkGetDeviceGroupPeerMemoryFeatures vkGetDeviceGroupPresentCapabilitiesKHR
     vkGetDeviceGroupSurfacePresentModesKHR vkGetDeviceImageMemoryRequirements
     vkGetDeviceImageSparseMemoryRequirements vkGetDeviceImageSubresourceLayout
-    vkGetDeviceMemoryCommitment vkGetDeviceMemoryOpaqueCaptureAddress vkGetDeviceProcAddr
+    vkGetDeviceMemoryCommitment vkGetDeviceMemoryOpaqueCaptureAddress
     vkGetDeviceQueue vkGetDeviceQueue2 vkGetDisplayModeProperties2KHR
     vkGetDisplayModePropertiesKHR vkGetDisplayPlaneCapabilities2KHR
     vkGetDisplayPlaneCapabilitiesKHR vkGetDisplayPlaneSupportedDisplaysKHR vkGetEventStatus
@@ -222,6 +224,8 @@ forwarded! {
 }
 
 // Those of the driver that are corrected here.
+static CREATE_IMAGE: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
+static DEVICE_FUNCTIONS: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
 static EXTENSIONS: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
 static FORMATS: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
 static FORMATS_2: AtomicPtr<c_void> = AtomicPtr::new(MISSING);
@@ -355,6 +359,66 @@ pub unsafe extern "system" fn vkGetPhysicalDeviceSurfaceFormats2KHR(
     }
 }
 
+/// `VkImageCreateInfo`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ImageInfo {
+    kind: u32,
+    next: *const c_void,
+    flags: u32,
+    image_type: u32,
+    format: u32,
+    size: [u32; 3],
+    levels: u32,
+    layers: u32,
+    samples: u32,
+    tiling: u32,
+    usage: u32,
+    sharing: u32,
+    family_count: u32,
+    families: *const u32,
+    layout: u32,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn vkCreateImage(
+    device: *mut c_void,
+    information: *const ImageInfo,
+    allocator: *const c_void,
+    image: *mut u64,
+) -> i32 {
+    type Create =
+        unsafe extern "system" fn(*mut c_void, *const ImageInfo, *const c_void, *mut u64) -> i32;
+    const COLOR_ATTACHMENT: u32 = 0x10;
+    const INPUT_ATTACHMENT: u32 = 0x80;
+    // SAFETY: it is that function of the driver, with the caller's parameters.
+    unsafe {
+        let mut information = *information;
+        if information.usage & COLOR_ATTACHMENT != 0 {
+            information.usage |= INPUT_ATTACHMENT;
+        }
+        let create = transmute::<Function, Create>(CREATE_IMAGE.load(Relaxed));
+        create(device, &information, allocator, image)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn vkGetDeviceProcAddr(
+    device: *mut c_void,
+    name: *const c_char,
+) -> Function {
+    // SAFETY: it is that function of the driver, with the caller's parameters, and the name ends in
+    // a null.
+    unsafe {
+        let ask = transmute::<Function, Find>(DEVICE_FUNCTIONS.load(Relaxed));
+        let found = ask(device, name);
+        match !found.is_null() && CStr::from_ptr(name) == c"vkCreateImage" {
+            true => vkCreateImage as Function,
+            false => found,
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vkCreateInstance(
     information: *const c_void,
@@ -373,6 +437,8 @@ pub unsafe extern "system" fn vkCreateInstance(
             let instance = *instance;
             fill(instance);
             let corrected = [
+                (&CREATE_IMAGE, "vkCreateImage\0"),
+                (&DEVICE_FUNCTIONS, "vkGetDeviceProcAddr\0"),
                 (&EXTENSIONS, "vkEnumerateDeviceExtensionProperties\0"),
                 (&FORMATS, "vkGetPhysicalDeviceSurfaceFormatsKHR\0"),
                 (&FORMATS_2, "vkGetPhysicalDeviceSurfaceFormats2KHR\0"),
@@ -458,6 +524,8 @@ pub unsafe extern "system" fn vkGetInstanceProcAddr(
     }
     let found = unsafe { find(instance, name) };
     let corrected = own!(name.to_bytes();
+        vkCreateImage
+        vkGetDeviceProcAddr
         vkEnumerateDeviceExtensionProperties
         vkGetPhysicalDeviceSurfaceFormats2KHR
         vkGetPhysicalDeviceSurfaceFormatsKHR

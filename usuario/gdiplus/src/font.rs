@@ -4,6 +4,7 @@ use crate::faces::{self, File};
 use crate::gdi::{self, LogicalFont};
 use crate::graphics::{Graphics, pixels};
 use crate::matrix::round;
+use crate::records::{MAGIC, Reader, fill_up, number};
 use crate::{Failure, Result, api, at, discard, give, put, stream, text};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -111,7 +112,7 @@ pub struct Font {
 }
 
 impl Font {
-    fn new(family: &Family, size: f32, style: i32, unit: i32) -> Result<Self> {
+    pub fn new(family: &Family, size: f32, style: i32, unit: i32) -> Result<Self> {
         /// `UnitDisplay` is not valid for fonts.
         const DISPLAY: i32 = 1;
         if size <= 0.0 || unit == DISPLAY || !(0..=6).contains(&unit) {
@@ -161,6 +162,29 @@ impl Font {
             }
         };
         Self::new(&family, size, style, 0)
+    }
+
+    pub fn write(&self, target: &mut Vec<u8>) {
+        let name: Vec<u16> = self.family.name.encode_utf16().collect();
+        let (size, length) = (self.size.to_bits(), name.len() as u32);
+        [MAGIC, size, self.unit as u32, self.style as u32, 0, length]
+            .into_iter()
+            .for_each(|value| number(target, value));
+        target.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
+        fill_up(target);
+    }
+
+    /// If there is none with that name, another one that looks like it.
+    pub fn read(reader: &mut Reader) -> Result<Self> {
+        reader.version()?;
+        let size = reader.float()?;
+        let (unit, style) = (reader.whole()?, reader.whole()?);
+        reader.number()?;
+        let length = reader.count()?;
+        let units = (0..length).map(|_| Ok(reader.short()? as u16));
+        let name = String::from_utf16_lossy(&units.collect::<Result<Vec<u16>>>()?);
+        let family = Family::nearest(&name, false).ok_or(Failure::FontFamilyNotFound)?;
+        Self::new(&family, size, style, unit)
     }
 
     /// What it measures in pixels.

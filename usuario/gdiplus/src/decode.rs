@@ -1,9 +1,10 @@
 //! From a file to an image: which format it is and what it has inside.
 
 use crate::bitmap::{self, Image};
-use crate::codec::Kind;
-use crate::surface::{ARGB, RGB_24};
-use crate::{Failure, Result, gif, png, properties, tiff};
+use crate::codec::{Kind, room};
+use crate::properties::{ASCII, BYTE, LONG, Property, RATIO, SHORT};
+use crate::surface::{ARGB, BIT_1, BIT_4, BIT_8, RGB_24, RGB_32, has_alpha};
+use crate::{Failure, Result, gif, jpeg, png, properties, tiff};
 use alloc::vec::Vec;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
@@ -15,6 +16,7 @@ pub fn kind(data: &[u8]) -> Option<Kind> {
     Some(match data {
         [b'B', b'M', ..] => Kind::Bmp,
         [0xFF, 0xD8, ..] => Kind::Jpeg,
+        [0, 0, 1, 0, ..] => Kind::Icon,
         [b'G', b'I', b'F', b'8', ..] => Kind::Gif,
         [b'I', b'I', b'*', 0, ..] | [b'M', b'M', 0, b'*', ..] => Kind::Tiff,
         _ if data.starts_with(&png::SIGNATURE) => Kind::Png,
@@ -39,47 +41,183 @@ pub fn decode(kind: Kind, data: &[u8], index: u32) -> Result<Image> {
         _ if index != 0 => Err(Failure::Win32),
         Kind::Bmp => read_bmp(data),
         Kind::Jpeg => read_jpeg(data),
+        Kind::Icon => read_icon(data),
         Kind::Png => read_png(data).ok_or(broken),
+        // They are not pixels.
+        Kind::Emf | Kind::Wmf => Err(Failure::InvalidParameter),
     }
 }
 
 /// The longest side allowed.
 const LARGEST: usize = 1 << 16;
 
-fn read_png(data: &[u8]) -> Option<Image> {
-    const RGB_ALPHA: u8 = 6;
-    const GRAY_ALPHA: u8 = 4;
-    let (width, height, colors) = png::decode(data, LARGEST)?;
-    let (mut has_alpha, mut density) = (false, None);
-    // Size, type, data and a checksum, one after another.
-    let mut rest = data.get(png::SIGNATURE.len()..)?;
-    while let Some((size, after)) = rest.split_first_chunk() {
-        let size = u32::from_be_bytes(*size) as usize;
-        let Some((chunk, body)) = after.split_first_chunk::<4>() else {
-            break;
-        };
-        let body = body.get(..size).unwrap_or_default();
-        match (chunk, body) {
-            (b"IHDR", body) => {
-                has_alpha = matches!(body.get(9), Some(&(RGB_ALPHA | GRAY_ALPHA)));
-            }
-            (b"tRNS", _) => has_alpha = true,
-            (b"pHYs", &[a, b, c, d, e, f, g, h, 1]) => {
-                /// Meters in an inch.
-                const INCH: f32 = 0.0254;
-                let per_inch = |bytes: [u8; 4]| u32::from_be_bytes(bytes) as f32 * INCH;
-                density = Some((per_inch([a, b, c, d]), per_inch([e, f, g, h])));
-            }
-            (b"IDAT", _) => break,
-            _ => {}
-        }
-        rest = after.get(size + 8..).unwrap_or_default();
+/// `ImageFlagsHasAlpha`.
+pub const ALPHA: u32 = 2;
+
+/// `ImageFlags` of what comes from a file.
+pub fn flags(image: &Image, is_gray: bool, has_density: bool) -> u32 {
+    const RGB: u32 = 0x10;
+    const GRAY: u32 = 0x40;
+    const REAL_DENSITY: u32 = 0x1000;
+    const REAL_SIZE: u32 = 0x2000;
+    const READ_ONLY: u32 = 0x1_0000;
+    let has_alpha = has_alpha(image.format) || image.palette.iter().any(|color| color >> 24 != 255);
+    let color = if is_gray { GRAY } else { RGB };
+    let mut flags = READ_ONLY | REAL_SIZE | color;
+    if has_alpha {
+        flags |= ALPHA;
     }
-    let format = if has_alpha { ARGB } else { RGB_24 };
-    let mut image = Image::from_colors(width as i32, height as i32, format, &colors).ok()?;
-    image.density = density
-        .filter(|&(a, b)| a > 0.0 && b > 0.0)
-        .unwrap_or(image.density);
+    if has_density {
+        flags |= REAL_DENSITY;
+    }
+    flags
+}
+
+/// A chunk of a PNG: what it is, where its data starts and what it carries.
+type Chunk<'a> = (&'a [u8; 4], usize, &'a [u8]);
+
+fn chunks(data: &[u8]) -> impl Iterator<Item = Chunk<'_>> {
+    let mut at = png::SIGNATURE.len();
+    // Size, type, data and a checksum, one after another.
+    core::iter::from_fn(move || {
+        let (size, after) = data.get(at..)?.split_first_chunk()?;
+        let size = u32::from_be_bytes(*size) as usize;
+        let (kind, body) = after.split_first_chunk::<4>()?;
+        let start = at + 8;
+        at = start.checked_add(size)?.checked_add(4)?;
+        Some((kind, start, body.get(..size)?))
+    })
+}
+
+/// The names of the texts of a PNG, and the number each one has here.
+pub const TEXTS: [(&[u8], u32); 8] = [
+    (b"Title", 0x320),
+    (b"Author", 0x13B),
+    (b"Description", 0x10E),
+    (b"Copyright", 0x8298),
+    (b"Software", 0x131),
+    (b"Source", 0x110),
+    (b"Comment", 0x9286),
+    (CREATED, 0x9003),
+];
+const CREATED: &[u8] = b"Creation Time";
+/// Year, month, day and time, with two points: the only way in which it is known.
+const DATE_LENGTH: usize = 19;
+
+/// What a PNG says of itself.
+fn read_text(kind: &[u8; 4], body: &[u8]) -> Option<Property> {
+    if let (b"gAMA", Some(&gamma)) = (kind, body.first_chunk()) {
+        const GAMMA: u32 = 0x301;
+        let whole = 100_000u32.to_le_bytes();
+        let value = u32::from_be_bytes(gamma).to_le_bytes();
+        return Some(Property {
+            id: GAMMA,
+            kind: RATIO,
+            value: [whole, value].concat(),
+        });
+    }
+    let end = body.iter().position(|&byte| byte == 0)?;
+    let (name, text) = (&body[..end], &body[end + 1..]);
+    let is_right = kind == b"tEXt" && (name != CREATED || text.len() == DATE_LENGTH);
+    let &(_, id) = TEXTS.iter().find(|(known, _)| *known == name)?;
+    is_right.then(|| Property {
+        id,
+        kind: ASCII,
+        value: [text, &[0]].concat(),
+    })
+}
+
+fn read_png(data: &[u8]) -> Option<Image> {
+    const GRAY: u8 = 0;
+    const RGB: u8 = 2;
+    const INDEXED: u8 = 3;
+    let [mut density, mut palette, mut clear] = [None; 3];
+    let mut header = None;
+    let mut texts = Vec::new();
+    for (kind, start, body) in chunks(data) {
+        match kind {
+            b"IHDR" => header = Some(body),
+            b"PLTE" => palette = Some((start, body)),
+            b"tRNS" => clear = Some((start, body)),
+            b"pHYs" => density = Some((start, body)),
+            b"IDAT" => break,
+            _ => texts.extend(read_text(kind, body)),
+        }
+    }
+    let &[_, _, _, _, _, _, _, _, depth, kind, ..] = header? else {
+        return None;
+    };
+    let is_opaque = clear.is_none();
+    let format = match (kind, depth) {
+        (INDEXED, 1) | (GRAY, 1) if is_opaque => BIT_1,
+        (INDEXED, 4) if is_opaque => BIT_4,
+        (INDEXED, 8) if is_opaque => BIT_8,
+        (RGB, 8) if is_opaque => RGB_24,
+        _ => ARGB,
+    };
+    let mut image = match palette {
+        Some((start, colors)) if format != ARGB && kind == INDEXED => {
+            // Each color is replaced by its number, and so that is what comes out.
+            let mut numbered = data.to_vec();
+            let (places, _) = numbered[start..start + colors.len()].as_chunks_mut::<3>();
+            for (index, place) in places.iter_mut().enumerate() {
+                *place = [0, 0, index as u8];
+            }
+            let (width, height, indexes) = png::decode(&numbered, LARGEST)?;
+            let mut image = Image::new(width as i32, height as i32, format).ok()?;
+            for (y, row) in indexes.chunks_exact(width).enumerate() {
+                for (x, &index) in row.iter().enumerate() {
+                    image.set_index(x as i32, y as i32, index as u8);
+                }
+            }
+            let colors = colors.as_chunks::<3>().0.iter();
+            image.palette = colors
+                .map(|&[r, g, b]| u32::from_be_bytes([255, r, g, b]))
+                .collect();
+            image
+        }
+        _ => {
+            let (width, height, colors) = png::decode(data, LARGEST)?;
+            let mut image = Image::new(width as i32, height as i32, format).ok()?;
+            if format == BIT_1 {
+                image.palette = [0xFF00_0000, 0xFFFF_FFFF].to_vec();
+            }
+            for (y, row) in colors.chunks_exact(width).enumerate() {
+                image.set_row(0, y as i32, row);
+            }
+            image
+        }
+    };
+    // How many points there are in each unit, and if it is the meter.
+    let (mut across, mut down, mut unit) = (0, 0, 1);
+    if let Some((_, &[a, b, c, d, e, f, g, h, own])) = density {
+        across = u32::from_be_bytes([a, b, c, d]);
+        down = u32::from_be_bytes([e, f, g, h]);
+        unit = own;
+    }
+    let is_real = unit == 1 && across > 0 && down > 0;
+    if is_real {
+        /// Meters in an inch.
+        const INCH: f32 = 0.0254;
+        image.density = (across as f32 * INCH, down as f32 * INCH);
+    }
+    /// `PropertyTagPixelUnit` and the two that follow.
+    const PIXEL_UNIT: u32 = 0x5110;
+    let numbers = [(PIXEL_UNIT + 1, across), (PIXEL_UNIT + 2, down)];
+    image.properties = texts;
+    image.properties.push(Property {
+        id: PIXEL_UNIT,
+        kind: BYTE,
+        value: [unit].to_vec(),
+    });
+    let numbers = numbers.map(|(id, value)| Property {
+        id,
+        kind: LONG,
+        value: value.to_le_bytes().to_vec(),
+    });
+    image.properties.extend(numbers);
+    let is_gray = kind == GRAY && depth != 1 && is_opaque;
+    image.flags = Some(flags(&image, is_gray, is_real));
     Some(image)
 }
 
@@ -101,25 +239,79 @@ fn segments(data: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     })
 }
 
-fn read_jpeg(data: &[u8]) -> Result<Image> {
+/// The size of the image, how many channels it has and all its points. Those with four come out
+/// with three.
+pub fn unpack_jpeg(data: &[u8]) -> Result<(usize, usize, usize, Vec<u8>)> {
     let options = DecoderOptions::default()
         .set_max_width(LARGEST)
         .set_max_height(LARGEST)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let bytes = decoder.decode().map_err(|_| Failure::InvalidParameter)?;
+    let mut bytes = decoder.decode().map_err(|_| Failure::InvalidParameter)?;
     let (width, height) = decoder.dimensions().ok_or(Failure::InvalidParameter)?;
-    let mut image = Image::new(width as i32, height as i32, RGB_24)?;
-    let channels = bytes.len() / (width * height).max(1);
-    if !matches!(channels, 1 | 3) {
-        return Err(Failure::InvalidParameter);
+    let mut channels = bytes.len() / (width * height).max(1);
+    if channels == 3 && decoder.input_colorspace() == Some(ColorSpace::Luma) {
+        // It repeats the only one there is.
+        bytes = bytes.iter().step_by(3).copied().collect();
+        channels = 1;
     }
-    for (row, line) in bytes.chunks_exact(width * channels).enumerate() {
-        for (x, color) in line.chunks_exact(channels).enumerate() {
-            let [r, g, b] = [color[0], color[channels / 2], color[channels - 1]];
-            image.set(x as i32, row as i32, u32::from_be_bytes([255, r, g, b]));
+    match channels {
+        1 | 3 => Ok((width, height, channels, bytes)),
+        _ => Err(Failure::InvalidParameter),
+    }
+}
+
+/// By how much each frequency is divided, as the program sees them.
+fn read_divisors(body: &[u8], tables: &mut [Option<Vec<u8>>; 2]) {
+    let mut rest = body;
+    while let Some((&kind, after)) = rest.split_first() {
+        let size = if kind >> 4 == 0 { 1 } else { 2 };
+        let Some((values, after)) = after.split_at_checked(64 * size) else {
+            return;
+        };
+        rest = after;
+        let Some(table) = tables.get_mut((kind & 15) as usize) else {
+            continue;
+        };
+        let mut ordered = [0u16; 64];
+        for (value, &at) in values.chunks_exact(size).zip(&jpeg::ZIGZAG) {
+            ordered[at as usize] = value.iter().fold(0, |sum, &byte| sum << 8 | byte as u16);
+        }
+        *table = Some(
+            ordered
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect(),
+        );
+    }
+}
+
+fn read_jpeg(data: &[u8]) -> Result<Image> {
+    let (width, height, channels, bytes) = unpack_jpeg(data)?;
+    let format = if channels == 1 { BIT_8 } else { RGB_24 };
+    let mut image = Image::new(width as i32, height as i32, format)?;
+    if channels == 1 {
+        image.palette = (0..256)
+            .map(|gray| 0xFF00_0000 | (gray * 0x1_0101))
+            .collect();
+    }
+    for (y, line) in bytes.chunks_exact(width * channels).enumerate() {
+        let y = y as i32;
+        match channels {
+            1 => {
+                for (x, &gray) in line.iter().enumerate() {
+                    image.set_index(x as i32, y, gray);
+                }
+            }
+            _ => {
+                for (x, &[r, g, b]) in line.as_chunks::<3>().0.iter().enumerate() {
+                    image.set(x as i32, y, u32::from_be_bytes([255, r, g, b]));
+                }
+            }
         }
     }
+    let mut has_density = false;
+    let mut tables = [None, None];
     for (kind, body) in segments(data) {
         match (kind, body) {
             // The number of dots, if it says per what: 1, per inch; 2, per centimeter.
@@ -146,20 +338,35 @@ fn read_jpeg(data: &[u8]) -> Result<Image> {
                 let down = u16::from_be_bytes([c, d]) as f32 * per_inch;
                 if across > 0.0 && down > 0.0 {
                     image.density = (across, down);
+                    has_density = true;
                 }
             }
+            (0xDB, body) => read_divisors(body, &mut tables),
             (0xE1, body) => {
                 let Some(file) = body.strip_prefix(b"Exif\0\0").and_then(tiff::File::new) else {
                     continue;
                 };
                 if let Some(directory) = file.first() {
-                    image.density = directory.density().unwrap_or(image.density);
+                    if let Some(density) = directory.density() {
+                        (image.density, has_density) = (density, true);
+                    }
                     image.properties = properties::read(&file, &directory);
                 }
             }
             _ => {}
         }
     }
+    /// `PropertyTagLuminanceTable`; that of the chrominance is the next one, and it goes first.
+    const TABLES: u32 = 0x5090;
+    let [luminance, chrominance] = tables;
+    for (id, table) in [(TABLES + 1, chrominance), (TABLES, luminance)] {
+        image.properties.extend(table.map(|value| Property {
+            id,
+            kind: SHORT,
+            value,
+        }));
+    }
+    image.flags = Some(flags(&image, channels == 1, has_density));
     Ok(image)
 }
 
@@ -178,7 +385,8 @@ fn read_bmp(data: &[u8]) -> Result<Image> {
     let bits = planes_bits >> 16;
     let used = word(46)? as usize;
     let is_deep = matches!(bits, 1 | 4 | 8 | 16 | 24 | 32);
-    let is_known = compression == 0 || compression == 3;
+    let is_packed = matches!((compression, bits), (1, 8) | (2, 4));
+    let is_known = compression == 0 || compression == 3 || is_packed;
     if size < 40 || width <= 0 || height == 0 || height == i32::MIN || !is_deep || !is_known {
         return Err(broken);
     }
@@ -220,8 +428,19 @@ fn read_bmp(data: &[u8]) -> Result<Image> {
     } else {
         bitmap::format_of(bits as u16)?
     };
+    let own: Vec<u8>;
+    let mut rows = rows;
+    let mut format = format;
+    if is_packed {
+        // It comes out without a palette, as in Windows.
+        own = unpack_bmp(rows, bits, (width as usize, high), stride)?;
+        rows = &own;
+        format = RGB_32;
+    }
     let mut image = Image::new(width, high as i32, format)?;
-    image.palette = palette.clone();
+    if !is_packed {
+        image.palette = palette.clone();
+    }
     for (index, row) in rows.chunks(stride).take(high).enumerate() {
         let y = if height > 0 { high - 1 - index } else { index };
         // The last one may come truncated.
@@ -232,6 +451,10 @@ fn read_bmp(data: &[u8]) -> Result<Image> {
                     let bit = x * bits as usize;
                     let shift = 8 - bits as usize - bit % 8;
                     let entry = byte(bit / 8) >> shift & ((1 << bits) - 1);
+                    if !is_packed {
+                        image.set_index(x as i32, y as i32, entry as u8);
+                        continue;
+                    }
                     palette.get(entry as usize).copied().unwrap_or(0xFF00_0000)
                 }
                 24 => {
@@ -253,8 +476,107 @@ fn read_bmp(data: &[u8]) -> Result<Image> {
     }
     let per_inch = |at: usize| word(at).map(|value| value as f32 * 0.0254);
     let density = (per_inch(38)?, per_inch(42)?);
-    if density.0 > 0.0 && density.1 > 0.0 {
+    let is_real = density.0 > 0.0 && density.1 > 0.0;
+    if is_real {
         image.density = density;
     }
+    image.flags = Some(flags(&image, false, is_real));
+    Ok(image)
+}
+
+/// `BI_RLE8` and `BI_RLE4`: runs of a color, or of two that alternate, and pieces as they are. The
+/// points that are skipped get the first color.
+fn unpack_bmp(
+    data: &[u8],
+    bits: u32,
+    (width, height): (usize, usize),
+    stride: usize,
+) -> Result<Vec<u8>> {
+    let mut rows = room(stride / 4 * height)?
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect::<Vec<u8>>();
+    let mut put = |x: usize, y: usize, value: u8| {
+        if x < width && y < height {
+            match bits {
+                8 => rows[y * stride + x] = value,
+                _ => rows[y * stride + x / 2] |= value << (4 - x % 2 * 4),
+            }
+        }
+    };
+    // The one that goes in a place, from the byte it comes in.
+    let part = |byte: u8, at: usize| match bits {
+        8 => byte,
+        _ => byte >> (4 - at % 2 * 4) & 15,
+    };
+    let (mut x, mut y) = (0usize, 0usize);
+    let mut rest = data;
+    while let [count, value, after @ ..] = rest {
+        rest = after;
+        match (*count, *value) {
+            (0, 0) => (x, y) = (0, y + 1),
+            (0, 1) => break,
+            (0, 2) => {
+                let [right, up, after @ ..] = rest else {
+                    break;
+                };
+                (x, y) = (x + *right as usize, y + *up as usize);
+                rest = after;
+            }
+            (0, count) => {
+                let count = count as usize;
+                let size = (count * bits as usize).div_ceil(8);
+                let Some(piece) = rest.get(..size) else {
+                    break;
+                };
+                for at in 0..count {
+                    put(x + at, y, part(piece[at * bits as usize / 8], at));
+                }
+                x += count;
+                rest = rest.get(size.next_multiple_of(2)..).unwrap_or_default();
+            }
+            (count, value) => {
+                for at in 0..count as usize {
+                    put(x + at, y, part(value, at));
+                }
+                x += count as usize;
+            }
+        }
+        if y >= height {
+            break;
+        }
+    }
+    Ok(rows)
+}
+
+/// A file with icons: the largest one, and of those, the one with most colors.
+fn read_icon(data: &[u8]) -> Result<Image> {
+    const ENTRY: usize = 16;
+    let broken = Failure::InvalidParameter;
+    let entries = data.get(6..).ok_or(broken)?.as_chunks::<ENTRY>().0;
+    let count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    let key = |entry: &&[u8; ENTRY]| {
+        // A 0 is 256.
+        let side = |side: u8| (side as u32).wrapping_sub(1) & 0xFF;
+        (
+            side(entry[0]),
+            side(entry[1]),
+            u16::from_le_bytes([entry[6], entry[7]]),
+        )
+    };
+    let best = entries.iter().take(count).max_by_key(key).ok_or(broken)?;
+    let word = |at: usize| {
+        u32::from_le_bytes([best[at], best[at + 1], best[at + 2], best[at + 3]]) as usize
+    };
+    let end = word(12).checked_add(word(8)).ok_or(broken)?;
+    let body = data.get(word(12)..end).ok_or(broken)?;
+    let mut image = match body.starts_with(&png::SIGNATURE) {
+        true => {
+            let (width, height, colors) = png::decode(body, LARGEST).ok_or(broken)?;
+            Image::from_colors(width as i32, height as i32, ARGB, &colors)?
+        }
+        false => bitmap::from_icon(body)?,
+    };
+    image.flags = Some(flags(&image, false, false));
     Ok(image)
 }

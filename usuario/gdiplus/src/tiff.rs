@@ -1,11 +1,11 @@
-//! TIFF images: uncompressed, or with LZW, Deflate or PackBits. The fax ones and those that carry a
-//! JPEG inside are missing.
+//! Reading TIFF images: uncompressed, with LZW, Deflate or PackBits, faxes and those that carry a
+//! JPEG inside. `pages` writes them.
 
 use crate::bitmap::Image;
 use crate::codec::room;
 use crate::properties::{self, Property};
-use crate::surface::{ARGB, RGB_24};
-use crate::{Failure, Result};
+use crate::surface::{ARGB, BIT_1, BIT_4, BIT_8, RGB_24};
+use crate::{Failure, Result, decode, fax};
 use alloc::vec::Vec;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use weezl::BitOrder;
@@ -42,6 +42,7 @@ const HEIGHT: u16 = 257;
 const DEPTH: u16 = 258;
 const COMPRESSION: u16 = 259;
 const PHOTOMETRIC: u16 = 262;
+const FILL_ORDER: u16 = 266;
 const STRIPS: u16 = 273;
 const CHANNELS: u16 = 277;
 const STRIP_ROWS: u16 = 278;
@@ -49,6 +50,7 @@ const STRIP_SIZES: u16 = 279;
 const ACROSS: u16 = 282;
 const DOWN: u16 = 283;
 const PLANES: u16 = 284;
+const T4_OPTIONS: u16 = 292;
 const UNIT: u16 = 296;
 const PREDICTOR: u16 = 317;
 const COLORS: u16 = 320;
@@ -57,6 +59,7 @@ const TILE_HEIGHT: u16 = 323;
 const TILES: u16 = 324;
 const TILE_SIZES: u16 = 325;
 const EXTRA: u16 = 338;
+const JPEG_TABLES: u16 = 347;
 
 impl Directory {
     fn numbers(&self, tag: u16) -> Vec<u32> {
@@ -82,6 +85,11 @@ impl Directory {
         }
     }
 
+    fn bytes(&self, tag: u16) -> &[u8] {
+        let found = self.0.iter().find(|entry| entry.tag == tag);
+        found.map_or(&[], |entry| &entry.value)
+    }
+
     pub fn number(&self, tag: u16) -> Option<u32> {
         self.numbers(tag).first().copied()
     }
@@ -93,7 +101,7 @@ impl Directory {
             .find(|entry| entry.tag == tag && entry.kind == 5)?;
         let half = |at: usize| Some(u32::from_ne_bytes(*entry.value.get(at..)?.first_chunk()?));
         let (over, under) = (half(0)?, half(4)?);
-        (over > 0 && under > 0).then(|| over as f32 / under as f32)
+        (over > 0 && under > 0).then_some(over as f32 / under as f32)
     }
 
     /// Dots per inch.
@@ -208,10 +216,24 @@ impl<'a> File<'a> {
         let directory = all.get(index as usize).ok_or(Failure::Win32)?;
         let layout = Layout::new(directory).ok_or(Failure::InvalidParameter)?;
         let colors = self.pixels(directory, &layout)?;
-        let format = if layout.has_alpha { ARGB } else { RGB_24 };
         let (width, height) = (layout.width as i32, layout.height as i32);
-        let mut image = Image::from_colors(width, height, format, &colors)?;
-        image.density = directory.density().unwrap_or(image.density);
+        let mut image = match layout.palette() {
+            Some((format, palette)) => {
+                let mut image = Image::new(width, height, format)?;
+                for (y, row) in colors.chunks_exact(layout.width).enumerate() {
+                    for (x, &index) in row.iter().enumerate() {
+                        image.set_index(x as i32, y as i32, index as u8);
+                    }
+                }
+                image.palette = palette;
+                image
+            }
+            None => Image::from_colors(width, height, layout.format(), &colors)?,
+        };
+        let density = directory.density();
+        image.density = density.unwrap_or(image.density);
+        let is_gray = layout.is_gray() && layout.depth != 1;
+        image.flags = Some(decode::flags(&image, is_gray, density.is_some()));
         image.properties = properties::read(self, directory);
         Ok(image)
     }
@@ -241,7 +263,14 @@ impl<'a> File<'a> {
             return Err(Failure::InvalidParameter);
         }
         let (places, sizes) = (directory.numbers(places), directory.numbers(sizes));
-        let compression = directory.number(COMPRESSION).unwrap_or(1);
+        let packing = Packing {
+            kind: directory.number(COMPRESSION).unwrap_or(1),
+            options: directory.number(T4_OPTIONS).unwrap_or(0),
+            is_reversed: directory.number(FILL_ORDER) == Some(2),
+            tables: directory.bytes(JPEG_TABLES),
+            photometric: layout.photometric,
+            channels: layout.channels,
+        };
         let is_predicted = directory.number(PREDICTOR) == Some(2);
         let columns = width.div_ceil(wide);
         let stride = layout.stride(wide);
@@ -258,7 +287,7 @@ impl<'a> File<'a> {
             let rest = self.data.get(place as usize..).unwrap_or_default();
             let size = sizes.get(index).map_or(rest.len(), |&size| size as usize);
             let packed = &rest[..size.min(rest.len())];
-            let mut raw = unpack(packed, compression, stride * rows)?;
+            let mut raw = packing.unpack(packed, (wide, rows), stride * rows)?;
             // If something is missing, it comes out black.
             raw.resize(stride * rows, 0);
             for (row, line) in raw.chunks_exact_mut(stride).take(height - top).enumerate() {
@@ -285,7 +314,9 @@ impl<'a> File<'a> {
                 }
             }
             16 => {
-                let (read, write): (fn([u8; 2]) -> u16, fn(u16) -> [u8; 2]) = match self.is_big {
+                type Read = fn([u8; 2]) -> u16;
+                type Write = fn(u16) -> [u8; 2];
+                let (read, write): (Read, Write) = match self.is_big {
                     true => (u16::from_be_bytes, u16::to_be_bytes),
                     false => (u16::from_le_bytes, u16::to_le_bytes),
                 };
@@ -297,6 +328,67 @@ impl<'a> File<'a> {
             }
             _ => {}
         }
+    }
+}
+
+/// How the data is compressed.
+struct Packing<'a> {
+    kind: u32,
+    /// Those of faxes.
+    options: u32,
+    /// The first point of a byte is the lowest bit.
+    is_reversed: bool,
+    /// What all the JPEG pieces share.
+    tables: &'a [u8],
+    photometric: u32,
+    channels: usize,
+}
+
+impl Packing<'_> {
+    /// Undoes it. A piece of `wide` by `high` points is expected, of at most `size` bytes.
+    fn unpack(&self, data: &[u8], (wide, high): (usize, usize), size: usize) -> Result<Vec<u8>> {
+        const JPEG: u32 = 7;
+        let reversed: Vec<u8>;
+        let data = match self.is_reversed {
+            true => {
+                reversed = data.iter().map(|byte| byte.reverse_bits()).collect();
+                &reversed
+            }
+            false => data,
+        };
+        match self.kind {
+            fax::ROWS | fax::GROUP_3 | fax::GROUP_4 => {
+                Ok(fax::unpack(data, self.kind, self.options, wide, high))
+            }
+            JPEG => self.unpack_jpeg(data, wide, high),
+            kind => unpack(data, kind, size),
+        }
+    }
+
+    fn unpack_jpeg(&self, data: &[u8], wide: usize, high: usize) -> Result<Vec<u8>> {
+        /// It says that the colors are as they are, and not as luminance and chrominance.
+        const AS_THEY_ARE: &[u8] = b"\xFF\xEE\0\x0EAdobe\0\x64\0\0\0\0\0";
+        let end = data.len().min(2);
+        let mut file = data[..end].to_vec();
+        if self.photometric == RGB {
+            file.extend_from_slice(AS_THEY_ARE);
+        }
+        // The tables come as another JPEG with nothing else.
+        if let [0xFF, 0xD8, tables @ .., 0xFF, 0xD9] = self.tables {
+            file.extend_from_slice(tables);
+        }
+        file.extend_from_slice(&data[end..]);
+        let (width, _, own, bytes) = decode::unpack_jpeg(&file)?;
+        if own != self.channels {
+            return Err(Failure::InvalidParameter);
+        }
+        let mut result = Vec::with_capacity(wide * high * own);
+        for row in bytes.chunks_exact(width * own).take(high) {
+            let start = result.len();
+            result.extend_from_slice(&row[..row.len().min(wide * own)]);
+            result.resize(start + wide * own, 0);
+        }
+        Ok(result)
     }
 }
 
@@ -359,6 +451,8 @@ struct Layout {
     has_alpha: bool,
     /// The colors come already multiplied by the opacity.
     is_premultiplied: bool,
+    /// The number of the color of each point is kept.
+    has_numbers: bool,
 }
 
 const WHITE_IS_ZERO: u32 = 0;
@@ -366,6 +460,8 @@ const BLACK_IS_ZERO: u32 = 1;
 const RGB: u32 = 2;
 const PALETTE: u32 = 3;
 const CMYK: u32 = 5;
+/// Luminance and chrominance. Only inside a JPEG, which already gives the colors.
+const YCBCR: u32 = 6;
 
 impl Layout {
     fn new(directory: &Directory) -> Option<Self> {
@@ -375,6 +471,7 @@ impl Layout {
         let own = match photometric {
             WHITE_IS_ZERO | BLACK_IS_ZERO | PALETTE => 1,
             RGB => 3,
+            YCBCR if directory.number(COMPRESSION) == Some(7) => 3,
             CMYK => 4,
             _ => return None,
         };
@@ -386,13 +483,19 @@ impl Layout {
         // First all the reds, then the greens and then the blues, 16 bits each.
         let values = directory.numbers(COLORS);
         let count = values.len() / 3;
-        let part = |at: usize| (values[at] * 255 + 32767) / 65535;
+        // Some old programs stored them from 0 to 255.
+        let by = if values.iter().any(|&value| value > 255) {
+            257
+        } else {
+            1
+        };
+        let part = |at: usize| values[at] / by;
         let color =
             |at: usize| 0xFF00_0000 | part(at) << 16 | part(at + count) << 8 | part(at + count * 2);
         let extra = directory
             .number(EXTRA)
             .filter(|_| channels > own && photometric != CMYK);
-        Some(Self {
+        let mut layout = Self {
             width: directory.number(WIDTH)? as usize,
             height: directory.number(HEIGHT)? as usize,
             depth,
@@ -401,7 +504,49 @@ impl Layout {
             colors: (0..count).map(color).collect(),
             has_alpha: matches!(extra, Some(1 | 2)),
             is_premultiplied: extra == Some(1),
-        })
+            has_numbers: false,
+        };
+        layout.has_numbers = layout.palette().is_some();
+        Some(layout)
+    }
+
+    fn is_gray(&self) -> bool {
+        self.channels == 1 && matches!(self.photometric, WHITE_IS_ZERO | BLACK_IS_ZERO)
+    }
+
+    /// The format and the colors, if what is stored are their numbers.
+    fn palette(&self) -> Option<(i32, Vec<u32>)> {
+        if self.channels != 1 {
+            return None;
+        }
+        let format = match (self.depth, self.is_gray()) {
+            (1, _) => BIT_1,
+            (4, false) => BIT_4,
+            (8, _) => BIT_8,
+            _ => return None,
+        };
+        if !self.is_gray() {
+            return Some((format, self.colors.clone()));
+        }
+        let most = (1u32 << self.depth) - 1;
+        let gray = |at: u32| {
+            let at = if self.photometric == WHITE_IS_ZERO {
+                most - at
+            } else {
+                at
+            };
+            0xFF00_0000 | (at * 255 / most * 0x1_0101)
+        };
+        Some((format, (0..=most).map(gray).collect()))
+    }
+
+    /// That of those that have no palette.
+    fn format(&self) -> i32 {
+        if self.has_alpha || self.is_gray() || self.photometric == PALETTE || self.depth == 16 {
+            ARGB
+        } else {
+            RGB_24
+        }
     }
 
     fn stride(&self, width: usize) -> usize {
@@ -411,7 +556,15 @@ impl Layout {
     fn sample(&self, line: &[u8], index: usize, is_big: bool) -> u32 {
         match self.depth {
             8 => line[index] as u32,
-            16 => line[index * 2 + !is_big as usize] as u32,
+            16 => {
+                let bytes = [line[index * 2], line[index * 2 + 1]];
+                let value = if is_big {
+                    u16::from_be_bytes(bytes)
+                } else {
+                    u16::from_le_bytes(bytes)
+                };
+                (value as u32 * 255 + 32767) / 65535
+            }
             depth => {
                 let bit = index * depth;
                 (line[bit / 8] >> (8 - depth - bit % 8)) as u32 & ((1 << depth) - 1)
@@ -421,6 +574,9 @@ impl Layout {
 
     fn pixel(&self, line: &[u8], x: usize, is_big: bool) -> u32 {
         let raw = |channel: usize| self.sample(line, x * self.channels + channel, is_big);
+        if self.has_numbers {
+            return raw(0);
+        }
         let level = |channel: usize| match self.depth {
             depth @ ..8 => raw(channel) * 255 / ((1 << depth) - 1),
             _ => raw(channel),
@@ -430,7 +586,7 @@ impl Layout {
                 let color = self.colors.get(raw(0) as usize);
                 (1, color.map_or(0, |color| color & 0xFF_FFFF))
             }
-            RGB => (3, level(0) << 16 | level(1) << 8 | level(2)),
+            RGB | YCBCR => (3, level(0) << 16 | level(1) << 8 | level(2)),
             CMYK => {
                 let black = 255 - level(3);
                 let part = |channel: usize| (255 - level(channel)) * black / 255;

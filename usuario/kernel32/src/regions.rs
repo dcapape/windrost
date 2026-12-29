@@ -1,180 +1,16 @@
-//! Countries, numbers and money, and the single-byte versions of the language functions. The
-//! formats are those of the United States; the country of the user, Spain, like their language.
+//! Numbers and money, which languages there are, and the single-byte versions of the language
+//! functions.
 
 use crate::dates::{GetDateFormatW, GetTimeFormatW};
-use crate::national::{
-    CompareStringW, GetStringTypeW, GetUserDefaultLocaleName, IGNORE_CASE, compare, deliver,
-    known_locale, narrow,
-};
+use crate::locale::{self, Language, Locale};
+use crate::national::{CompareStringW, GetStringTypeW, IGNORE_CASE, compare, deliver, narrow};
 use crate::text::{copy_text, pointer, to_wide, wide};
 use crate::time::SystemTime;
 use crate::{Bool, TRUE, error, fail};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-const NAME: &str = "en-US";
-const NUMBER: &str = "00000409";
-const ENGLISH: u16 = 0x409;
 const SPANISH: u16 = 0x0C0A;
-
-// --- Countries ---
-
-struct Nation {
-    id: i32,
-    /// What can be asked about it, starting from the latitude.
-    data: [&'static str; 17],
-}
-
-const NATIONS: [Nation; 2] = [
-    Nation {
-        id: 217,
-        data: [
-            "40.4",
-            "-3.683",
-            "ES",
-            "ESP",
-            "",
-            "",
-            "Spain",
-            "Kingdom of Spain",
-            "",
-            "",
-            "724",
-            "39070",
-            "34",
-            "EUR",
-            "€",
-            "ES",
-            "217",
-        ],
-    },
-    Nation {
-        id: 244,
-        data: [
-            "39.45",
-            "-98.908",
-            "US",
-            "USA",
-            "en-US",
-            "0409",
-            "United States",
-            "United States of America",
-            "",
-            "",
-            "840",
-            "39070",
-            "1",
-            "USD",
-            "$",
-            "US",
-            "244",
-        ],
-    },
-];
-
-/// With the classes for which the country has to be told; the machine does not know what region it
-/// is in.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetUserGeoID(class: u32) -> i32 {
-    const NATION: u32 = 16;
-    const UNKNOWN: i32 = -1;
-    match class {
-        NATION => NATIONS[0].id,
-        _ => UNKNOWN,
-    }
-}
-
-/// The two-letter names.
-pub fn names() -> impl Iterator<Item = &'static str> {
-    NATIONS.iter().map(|nation| nation.data[2])
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn SetUserGeoID(_nation: i32) -> Bool {
-    fail(error::ACCESS_DENIED)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetUserDefaultGeoName(target: *mut u16, size: i32) -> i32 {
-    let name: Vec<u16> = "ES\0".encode_utf16().collect();
-    unsafe { deliver(&name, target, size) }
-}
-
-fn nation_text(nation: impl Fn(&Nation) -> bool, kind: u32) -> Option<&'static str> {
-    const FIRST: u32 = 2;
-    let found = NATIONS.iter().find(|&known| nation(known))?;
-    let text = found.data.get(kind.checked_sub(FIRST)? as usize)?;
-    (!text.is_empty()).then_some(*text)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetGeoInfoW(
-    nation: i32,
-    kind: u32,
-    target: *mut u16,
-    size: i32,
-    _language: u16,
-) -> i32 {
-    match nation_text(|known| known.id == nation, kind) {
-        Some(text) => {
-            let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-            unsafe { deliver(&text, target, size) }
-        }
-        None => fail(error::INVALID_PARAMETER),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetGeoInfoA(
-    nation: i32,
-    kind: u32,
-    target: *mut u8,
-    size: i32,
-    _language: u16,
-) -> i32 {
-    match nation_text(|known| known.id == nation, kind) {
-        Some(text) => unsafe { deliver(&[text.as_bytes(), &[0]].concat(), target, size) },
-        None => fail(error::INVALID_PARAMETER),
-    }
-}
-
-/// With the country given by its two-letter name.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetGeoInfoEx(
-    nation: *const u16,
-    kind: u32,
-    target: *mut u16,
-    size: i32,
-) -> i32 {
-    const SHORT_NAME: usize = 2;
-    let name = String::from_utf16_lossy(unsafe { wide(nation) });
-    let is_it = |known: &Nation| known.data[SHORT_NAME].eq_ignore_ascii_case(&name);
-    match nation_text(is_it, kind) {
-        Some(text) => {
-            let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-            unsafe { deliver(&text, target, size) }
-        }
-        None => fail(error::INVALID_PARAMETER),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn EnumSystemGeoID(
-    class: u32,
-    _parent: i32,
-    callback: extern "system" fn(i32) -> Bool,
-) -> Bool {
-    const NATION: u32 = 16;
-    if class != NATION {
-        return fail(error::INVALID_FLAGS);
-    }
-    for nation in &NATIONS {
-        if callback(nation.id) == 0 {
-            break;
-        }
-    }
-    TRUE
-}
 
 // --- Idiomas ---
 
@@ -186,21 +22,24 @@ pub unsafe extern "system" fn ResolveLocaleName(
     size: i32,
 ) -> i32 {
     let asked = String::from_utf16_lossy(unsafe { wide(name) });
-    let language = asked.split('-').next().unwrap_or_default();
-    let known = name.is_null() || language.eq_ignore_ascii_case("en");
-    let found = if known { NAME } else { "" };
+    let language = match name.is_null() {
+        true => Some(locale::user_language()),
+        false => Language::closest(&asked),
+    };
+    let found = language.map_or("", Language::name);
     let text: Vec<u16> = found.encode_utf16().chain([0]).collect();
     unsafe { deliver(&text, target, size) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn IsValidLocaleName(name: *const u16) -> Bool {
-    unsafe { known_locale(name) as Bool }
+    unsafe { Locale::by_name(name).is_some() as Bool }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetSystemDefaultLocaleName(target: *mut u16, size: i32) -> i32 {
-    unsafe { GetUserDefaultLocaleName(target, size) }
+    let name = Language::SYSTEM.name().encode_utf16().chain([0]);
+    unsafe { deliver(&name.collect::<Vec<u16>>(), target, size) }
 }
 
 #[unsafe(no_mangle)]
@@ -212,8 +51,12 @@ pub extern "system" fn EnumSystemLocalesEx(
 ) -> Bool {
     /// Of those that Windows comes with, and with a country.
     const WINDOWS_SPECIFIC: u32 = 0x21;
-    let mut name: Vec<u16> = NAME.encode_utf16().chain([0]).collect();
-    callback(name.as_mut_ptr(), WINDOWS_SPECIFIC, context);
+    for language in Language::all() {
+        let mut name: Vec<u16> = language.name().encode_utf16().chain([0]).collect();
+        if callback(name.as_mut_ptr(), WINDOWS_SPECIFIC, context) == 0 {
+            break;
+        }
+    }
     TRUE
 }
 
@@ -222,8 +65,13 @@ pub extern "system" fn EnumSystemLocalesW(
     callback: extern "system" fn(*mut u16) -> Bool,
     _kinds: u32,
 ) -> Bool {
-    let mut number: Vec<u16> = NUMBER.encode_utf16().chain([0]).collect();
-    callback(number.as_mut_ptr());
+    for language in Language::all() {
+        let number = alloc::format!("{:08X}\0", language.number());
+        let mut number: Vec<u16> = number.encode_utf16().collect();
+        if callback(number.as_mut_ptr()) == 0 {
+            break;
+        }
+    }
     TRUE
 }
 
@@ -232,8 +80,12 @@ pub extern "system" fn EnumSystemLocalesA(
     callback: extern "system" fn(*mut u8) -> Bool,
     _kinds: u32,
 ) -> Bool {
-    let mut number: Vec<u8> = NUMBER.bytes().chain([0]).collect();
-    callback(number.as_mut_ptr());
+    for language in Language::all() {
+        let mut number = alloc::format!("{:08X}\0", language.number()).into_bytes();
+        if callback(number.as_mut_ptr()) == 0 {
+            break;
+        }
+    }
     TRUE
 }
 
@@ -258,11 +110,14 @@ pub extern "system" fn EnumSystemCodePagesA(
     TRUE
 }
 
-/// The neutral one, the user's one and the system's one become the existing one.
+/// The neutral one, the user's one, the system's one and those without a country become the one
+/// they stand for.
 #[unsafe(no_mangle)]
 pub extern "system" fn ConvertDefaultLocale(locale: u32) -> u32 {
     match locale {
-        0 | 0x400 | 0x800 | 0x9 => ENGLISH as u32,
+        0 | 0x400 => locale::user_language().number(),
+        0x800 => Language::SYSTEM.number(),
+        ..0x400 => Language::by_number(locale).map_or(locale, Language::number),
         _ => locale,
     }
 }
@@ -471,20 +326,49 @@ unsafe fn give(text: Option<String>, target: *mut u16, size: i32) -> i32 {
     }
 }
 
-fn usual() -> Style {
+/// The one of a language. `kinds` are the data with the decimals, the groups and the symbols of
+/// the decimals and the thousands.
+fn usual(locale: Locale, flags: u32, kinds: [u32; 4]) -> Style {
+    let text = |kind| {
+        locale
+            .text(kind | flags & locale::NO_CHANGES)
+            .unwrap_or_default()
+    };
+    let [decimals, groups, decimal, thousands] = kinds.map(text);
     Style {
-        decimals: 2,
-        leading_zero: true,
-        grouping: 3,
-        decimal: ".".into(),
-        thousands: ",".into(),
+        decimals: decimals.parse().unwrap_or(2),
+        leading_zero: text(0x12) != "0",
+        grouping: grouping(&groups),
+        decimal,
+        thousands,
     }
 }
 
-unsafe fn format_number(value: *const u16, format: *const NumberFormat) -> Option<String> {
+/// From "3;0" to 3 and from "3;2;0" to 32. Without the last zero the group is not repeated, which
+/// here is said with a zero at the end.
+fn grouping(text: &str) -> u32 {
+    let (text, repeats) = match text.strip_suffix(";0") {
+        Some(text) => (text, true),
+        None => (text, false),
+    };
+    let digits = text.bytes().filter(u8::is_ascii_digit).take(8);
+    let number = digits.fold(0, |all, digit| all * 10 + u32::from(digit - b'0'));
+    if repeats { number } else { number * 10 }
+}
+
+unsafe fn format_number(
+    locale: Option<Locale>,
+    flags: u32,
+    value: *const u16,
+    format: *const NumberFormat,
+) -> Option<String> {
+    let locale = locale?;
     const FURTHEST: u32 = 9;
     let (style, order) = match unsafe { format.as_ref() } {
-        None => (usual(), 1),
+        None => {
+            let style = usual(locale, flags, [0x11, 0x10, 0x0E, 0x0F]);
+            (style, locale.number(0x1010 | flags & locale::NO_CHANGES))
+        }
         Some(format) if format.decimals > FURTHEST || format.negative > 4 => return None,
         Some(format) => {
             let (decimal, thousands) = unsafe { (text(format.decimal), text(format.thousands)) };
@@ -507,10 +391,16 @@ unsafe fn format_number(value: *const u16, format: *const NumberFormat) -> Optio
         3 => "n-",
         _ => "n -",
     };
-    Some(picture.replace('n', &number))
+    Some(put(picture, &number, "", &negative_sign(locale, flags)))
 }
 
-unsafe fn format_currency(value: *const u16, format: *const CurrencyFormat) -> Option<String> {
+unsafe fn format_currency(
+    locale: Option<Locale>,
+    flags: u32,
+    value: *const u16,
+    format: *const CurrencyFormat,
+) -> Option<String> {
+    let locale = locale?;
     const FURTHEST: u32 = 9;
     const POSITIVE: [&str; 4] = ["$n", "n$", "$ n", "n $"];
     const NEGATIVE: [&str; 16] = [
@@ -518,7 +408,13 @@ unsafe fn format_currency(value: *const u16, format: *const CurrencyFormat) -> O
         "$ -n", "n- $", "($ n)", "(n $)",
     ];
     let (style, orders, symbol) = match unsafe { format.as_ref() } {
-        None => (usual(), [0, 0], "$".into()),
+        None => {
+            let flags = flags & locale::NO_CHANGES;
+            let style = usual(locale, flags, [0x19, 0x18, 0x16, 0x17]);
+            let orders = [0x1B, 0x1C].map(|kind| locale.number(kind | flags) as usize);
+            let symbol = locale.text(0x14 | flags).unwrap_or_default();
+            (style, orders, symbol)
+        }
         Some(format) if format.decimals > FURTHEST => return None,
         Some(format) => {
             let (decimal, thousands, symbol) = unsafe {
@@ -547,64 +443,113 @@ unsafe fn format_currency(value: *const u16, format: *const CurrencyFormat) -> O
         true => NEGATIVE.get(orders[1])?,
         false => POSITIVE.get(orders[0])?,
     };
+    Some(put(
+        picture,
+        &number,
+        &symbol,
+        &negative_sign(locale, flags),
+    ))
+}
+
+fn negative_sign(locale: Locale, flags: u32) -> String {
+    let sign = locale.text(locale::NEGATIVE_SIGN | flags & locale::NO_CHANGES);
+    sign.unwrap_or_default()
+}
+
+/// Writes a number as its picture says, such as `-n $`.
+fn put(picture: &str, number: &str, symbol: &str, sign: &str) -> String {
     let mut result = String::new();
     for c in picture.chars() {
         match c {
-            'n' => result.push_str(&number),
-            '$' => result.push_str(&symbol),
+            'n' => result.push_str(number),
+            '$' => result.push_str(symbol),
+            '-' => result.push_str(sign),
             other => result.push(other),
         }
     }
-    Some(result)
+    result
 }
 
-/// The options only serve to ignore the changes of the user, of which there are none.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumberFormatEx(
-    _locale: *const u16,
-    _flags: u32,
+    locale: *const u16,
+    flags: u32,
     value: *const u16,
     format: *const NumberFormat,
     target: *mut u16,
     size: i32,
 ) -> i32 {
-    unsafe { give(format_number(value, format), target, size) }
+    unsafe {
+        give(
+            format_number(Locale::by_name(locale), flags, value, format),
+            target,
+            size,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetNumberFormatW(
-    _locale: u32,
-    _flags: u32,
+    locale: u32,
+    flags: u32,
     value: *const u16,
     format: *const NumberFormat,
     target: *mut u16,
     size: i32,
 ) -> i32 {
-    unsafe { give(format_number(value, format), target, size) }
+    unsafe {
+        give(
+            format_number(
+                Some(Locale::by_number_or_english(locale)),
+                flags,
+                value,
+                format,
+            ),
+            target,
+            size,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrencyFormatEx(
-    _locale: *const u16,
-    _flags: u32,
+    locale: *const u16,
+    flags: u32,
     value: *const u16,
     format: *const CurrencyFormat,
     target: *mut u16,
     size: i32,
 ) -> i32 {
-    unsafe { give(format_currency(value, format), target, size) }
+    unsafe {
+        give(
+            format_currency(Locale::by_name(locale), flags, value, format),
+            target,
+            size,
+        )
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCurrencyFormatW(
-    _locale: u32,
-    _flags: u32,
+    locale: u32,
+    flags: u32,
     value: *const u16,
     format: *const CurrencyFormat,
     target: *mut u16,
     size: i32,
 ) -> i32 {
-    unsafe { give(format_currency(value, format), target, size) }
+    unsafe {
+        give(
+            format_currency(
+                Some(Locale::by_number_or_english(locale)),
+                flags,
+                value,
+                format,
+            ),
+            target,
+            size,
+        )
+    }
 }
 
 // --- With single-byte texts ---
@@ -726,6 +671,7 @@ type Writer =
 
 unsafe fn written(
     write: Writer,
+    locale: u32,
     flags: u32,
     time: *const SystemTime,
     format: *const u8,
@@ -734,38 +680,52 @@ unsafe fn written(
 ) -> i32 {
     unsafe {
         let format = to_wide(format);
-        let needed = write(0, flags, time, pointer(&format), core::ptr::null_mut(), 0);
+        let needed = write(
+            locale,
+            flags,
+            time,
+            pointer(&format),
+            core::ptr::null_mut(),
+            0,
+        );
         if needed == 0 {
             return 0;
         }
         let mut text = alloc::vec![0; needed as usize];
-        write(0, flags, time, pointer(&format), text.as_mut_ptr(), needed);
+        write(
+            locale,
+            flags,
+            time,
+            pointer(&format),
+            text.as_mut_ptr(),
+            needed,
+        );
         deliver(String::from_utf16_lossy(&text).as_bytes(), target, size)
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDateFormatA(
-    _locale: u32,
+    locale: u32,
     flags: u32,
     time: *const SystemTime,
     format: *const u8,
     target: *mut u8,
     size: i32,
 ) -> i32 {
-    unsafe { written(GetDateFormatW, flags, time, format, target, size) }
+    unsafe { written(GetDateFormatW, locale, flags, time, format, target, size) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetTimeFormatA(
-    _locale: u32,
+    locale: u32,
     flags: u32,
     time: *const SystemTime,
     format: *const u8,
     target: *mut u8,
     size: i32,
 ) -> i32 {
-    unsafe { written(GetTimeFormatW, flags, time, format, target, size) }
+    unsafe { written(GetTimeFormatW, locale, flags, time, format, target, size) }
 }
 
 /// Copies the text and its null. It is not checked whether it fits.
@@ -788,29 +748,33 @@ pub unsafe extern "system" fn lstrcatA(target: *mut u8, source: *const u8) -> *m
     target
 }
 
-/// Data of a calendar: only the Gregorian one is here, and of it, what is usually requested.
-pub fn calendar_text(kind: u32) -> Option<&'static str> {
-    use crate::dates::{DAYS, MONTHS};
-    // Here the week starts on Monday.
-    let day = |at: u32| DAYS[(at as usize + 1) % DAYS.len()];
+/// Data of a calendar: only the Gregorian one is here, and of it, what is usually requested. Almost
+/// all of it is also data of the language.
+pub fn calendar_text(locale: Locale, kind: u32) -> Option<String> {
     Some(match kind & 0xFFFF {
-        1 => "1",
-        2 => "Gregorian Calendar",
-        5 => "M/d/yyyy",
-        6 => "dddd, MMMM d, yyyy",
-        kind @ 7..=13 => day(kind - 7),
-        kind @ 14..=20 => &day(kind - 14)[..3],
-        kind @ 21..=32 => MONTHS[kind as usize - 21],
-        kind @ 34..=45 => &MONTHS[kind as usize - 34][..3],
-        47 => "MMMM yyyy",
-        48 => "2029",
-        _ => return None,
+        1 => "1".into(),
+        2 => locale.language.data(locale::CALENDAR_NAME)?.into(),
+        4 => locale.language.data(locale::ERA)?.into(),
+        48 => "2029".into(),
+        number => {
+            let data = match number {
+                5 => locale::SHORT_DATE,
+                6 => locale::LONG_DATE,
+                7..=13 => 0x2A + number - 7,
+                14..=20 => 0x31 + number - 14,
+                21..=32 => 0x38 + number - 21,
+                34..=45 => 0x44 + number - 34,
+                47 => locale::YEAR_MONTH,
+                _ => return None,
+            };
+            return locale.text(data | kind & (locale::NO_CHANGES | locale::GENITIVE));
+        }
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCalendarInfoEx(
-    _locale: *const u16,
+    locale: *const u16,
     _calendar: u32,
     _reserved: u64,
     kind: u32,
@@ -818,8 +782,21 @@ pub unsafe extern "system" fn GetCalendarInfoEx(
     size: i32,
     value: *mut u32,
 ) -> i32 {
+    let Some(locale) = (unsafe { Locale::by_name(locale) }) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    unsafe { calendar_info(locale, kind, target, size, value) }
+}
+
+unsafe fn calendar_info(
+    locale: Locale,
+    kind: u32,
+    target: *mut u16,
+    size: i32,
+    value: *mut u32,
+) -> i32 {
     const AS_NUMBER: u32 = 0x2000_0000;
-    let Some(text) = calendar_text(kind) else {
+    let Some(text) = calendar_text(locale, kind) else {
         return fail(error::INVALID_FLAGS);
     };
     if kind & AS_NUMBER != 0 {
@@ -835,24 +812,25 @@ pub unsafe extern "system" fn GetCalendarInfoEx(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetCalendarInfoW(
-    _locale: u32,
-    calendar: u32,
+    locale: u32,
+    _calendar: u32,
     kind: u32,
     target: *mut u16,
     size: i32,
     value: *mut u32,
 ) -> i32 {
-    unsafe { GetCalendarInfoEx(core::ptr::null(), calendar, 0, kind, target, size, value) }
+    let locale = Locale::by_number_or_english(locale);
+    unsafe { calendar_info(locale, kind, target, size, value) }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumCalendarInfoA(
     callback: extern "system" fn(*mut u8) -> Bool,
-    _locale: u32,
+    locale: u32,
     _calendar: u32,
     kind: u32,
 ) -> Bool {
-    let Some(text) = calendar_text(kind) else {
+    let Some(text) = calendar_text(Locale::by_number_or_english(locale), kind) else {
         return fail(error::INVALID_FLAGS);
     };
     let mut text: Vec<u8> = text.bytes().chain([0]).collect();

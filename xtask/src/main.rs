@@ -11,6 +11,8 @@ mod folder;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
 mod iso;
+mod languages;
+mod nations;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
@@ -21,11 +23,12 @@ use components::Graphics;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::net::UdpSocket;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use vbox::{Firmware, Vm};
@@ -93,7 +96,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 96] = [
+const PROGRAMS: [(&str, &str); 100] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -143,6 +146,7 @@ const PROGRAMS: [(&str, &str); 96] = [
     ("ordenes.exe", SYSTEM),
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
+    ("w32tm.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("explorer.exe", WINDOWS_FOLDER),
     ("msiexec.exe", SYSTEM),
@@ -167,6 +171,7 @@ const PROGRAMS: [(&str, &str); 96] = [
     ("sockets.exe", TESTS),
     ("certificados.exe", TESTS),
     ("explorador.exe", TESTS),
+    ("ajustes.exe", TESTS),
     ("direct3d.exe", TESTS),
     ("vulkan.exe", TESTS),
     ("opengl.exe", TESTS),
@@ -185,7 +190,9 @@ const PROGRAMS: [(&str, &str); 96] = [
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
-    ("bandeja.exe", TESTS),
+    ("hora.exe", TESTS),
+    ("languages.exe", TESTS),
+    ("notification-area.exe", TESTS),
     ("tuberias.exe", TESTS),
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
@@ -216,6 +223,16 @@ const SHELL: &str = r"C:\Apps\brush\brush.exe";
 const STARTUP: &str = "startup";
 /// Test in which it starts with the desktop.
 const DESKTOP: &str = "desktop";
+/// The one with the settings window, which is not in the others either.
+const SETTINGS: &str = "settings";
+/// The time is set by hand and by asking for it.
+const TIME_SYNC: &str = "time-sync";
+/// The time is set when it starts, which is only done with nothing else to run.
+const TIME_STARTUP: &str = "time-startup";
+/// Where it finds who says it, which is typed.
+const TIME_STARTUP_PORT: u16 = 41_231;
+/// Opened from the Start menu.
+const DESKTOP_SETTINGS: &str = "desktop-settings";
 const TASKBAR: &str = "taskbar";
 /// The icons of other programs in the taskbar, and the Recycle Bin of the desktop.
 const TRAY: &str = "notification-area";
@@ -259,6 +276,15 @@ const DIRECT2D: &str = "direct2d";
 const DIRECT2D_OUTPUT: &str = include_str!("direct2d.txt");
 const DIRECT2D_CONTEXTS: &str = include_str!("direct2d-contextos.txt");
 const DIRECT2D_EFFECTS: &str = include_str!("direct2d-dibujos.txt");
+const DIRECT2D_SVG: &str = include_str!("direct2d-svg.txt");
+
+/// That of `direct2d.exe newer`: ink, gradient meshes, compressed images, metafiles and colors.
+const DIRECT2D_NEWER: &str = include_str!("direct2d-nuevo.txt");
+const GDIPLUS: &str = "gdiplus";
+/// That of `gdiplus.exe more`, with the fonts of mi-os.
+const GDIPLUS_MORE: &str = include_str!("gdiplus.txt");
+/// How many of its 27,000 words may be different: pixels on the edge of a curve or of an image.
+const GDIPLUS_EDGES: usize = 120;
 /// Direct2D on top of what Direct3D draws.
 const SURFACE_OUTPUT: &str = include_str!("direct3d-superficie.txt");
 /// DirectWrite, with the same fonts in both places: texts in boxes, and the rest.
@@ -274,7 +300,7 @@ const DIRECTWRITE_SETS: &str = include_str!("directwrite-conjuntos.txt");
 const DIRECTWRITE_VERTICAL: &str = include_str!("directwrite-vertical.txt");
 /// Programs that must give the same result on Windows and on mi-os. None here may
 /// use the registry.
-const COMPARED: [&str; 38] = [
+const COMPARED: [&str; 39] = [
     "hola-nt.exe",
     "hola.exe",
     "pruebas.exe uno  \"dos tres\"",
@@ -309,6 +335,7 @@ const COMPARED: [&str; 38] = [
     "interprete.exe",
     "lotes.exe",
     "sueltas.exe compare",
+    "languages.exe compare",
     "zona.exe",
     "tuberias.exe",
     "tuberias_asincronas.exe",
@@ -330,6 +357,8 @@ const MODERN_CONTROLS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone
 /// In a command line, the address of a `LocalServer`, which is not the same from mi-os
 /// as from here.
 const SERVER: &str = "<server>";
+/// The same for the one that says what time it is.
+const TIME_SERVER: &str = "<hora>";
 /// With which VirtualBox reaches this Windows.
 const HOST_FROM_VM: &str = "10.0.2.2";
 
@@ -342,7 +371,13 @@ const OPENGL: &str = "opengl";
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 4] = ["bios-shutdown", "efi-shutdown", "bios-registry", "zone"];
+const SHUTDOWN: [&str; 5] = [
+    "bios-shutdown",
+    "efi-shutdown",
+    "bios-registry",
+    "zone",
+    TIME_SYNC,
+];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
     "Reiniciando.",
@@ -596,6 +631,15 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: comun::zone::FILE.into(),
         data: list.into_bytes(),
     });
+    let nations = nations::list().map(|list| Installed {
+        destination: comun::nation::FILE.into(),
+        data: list.into_bytes(),
+    });
+    let font = read(&components::interface_font())?;
+    let languages = languages::list(&font).map(|list| Installed {
+        destination: comun::language::FILE.into(),
+        data: list.into_bytes(),
+    });
     let programs = PROGRAMS.iter().map(install);
     let files = programs
         .chain(power)
@@ -603,7 +647,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones]);
+        .chain([zones, nations, languages]);
     files.collect()
 }
 
@@ -643,6 +687,7 @@ fn build_complete() -> Result<Build> {
     build.files.extend(coreutils()?);
     build.files.extend(separate()?);
     build.files.extend(desktop()?);
+    build.files.extend(settings()?);
     build.files.extend(graphics(DIRECT3D)?);
     build.files.extend(graphics(OPENGL)?);
     Ok(build)
@@ -690,6 +735,21 @@ fn graphics_sources(name: &str) -> Result<Vec<Graphics>> {
 
 fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
     path.file_name().unwrap_or_default().to_string_lossy()
+}
+
+/// The settings, which work on Windows too and are built separately. They are opened by their name
+/// in mi-os, without a launcher: they have to appear at once.
+fn settings() -> Result<Vec<Installed>> {
+    let ([program, license], origin) = components::settings()?;
+    let file = |name: &str, data| Installed {
+        destination: format!("{WINDOWS_FOLDER}\\{name}"),
+        data,
+    };
+    Ok(vec![
+        file("configuracion.exe", read(&program)?),
+        file(r"Configuracion\LICENSE.txt", read(&license)?),
+        file(r"Configuracion\ORIGEN.txt", origin.into_bytes()),
+    ])
 }
 
 type Bundled = ([PathBuf; 2], String);
@@ -1005,7 +1065,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 64] = [
+const SCENARIOS: [Scenario; 70] = [
     Scenario {
         name: REGISTRY,
         firmware: Firmware::Bios,
@@ -1089,6 +1149,67 @@ const SCENARIOS: [Scenario; 64] = [
             "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SETTINGS,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\ajustes.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("página de la hora", "<foto ajustes-hora><tab><abajo>"),
+            ("casilla del verano", "<tab> <foto ajustes-verano>"),
+            ("página de la región", "<foto ajustes-region>"),
+            ("formatos en inglés", "<foto ajustes-ingles>"),
+            ("página de los números", "<foto ajustes-numeros>"),
+            ("página de la moneda", "<foto ajustes-moneda>"),
+            (
+                "página del sistema",
+                "<foto ajustes-acerca><tab><intro><mayús+tab><arriba><foto ajustes-vuelta><alt+f4>",
+            ),
+        ],
+        expected: &[
+            "Zona horaria | ",
+            "cambia la zona: true",
+            "cambia el verano: true",
+            r#"Mostrar los segundos: Some("0x1") y luego Some("0x0")"#,
+            r#"Mostrar la hora y la fecha: Some("0x0") y luego Some("0x1")"#,
+            r#"Poner en hora al encender: Some("NTP") y luego Some("NoSync")"#,
+            "sin red: No se encuentra time.cloudflare.com\n",
+            "de fábrica: es-ES 05/04/2026 | domingo, 5 de abril de 2026 | 9:40 | 9:40:07 | \
+             -1.234.567,89 | -1.234.567,89 €",
+            "País o región: 217 -> ",
+            "en inglés: en-US 4/5/2026 | Sunday, April 5, 2026 | 9:40 AM | 9:40:07 AM | \
+             -1,234,567.89 | ($1,234,567.89)",
+            "Primer día de la semana: 6 de 6",
+            "Fecha corta: 4 de 4",
+            "Fecha larga: 1 de 1",
+            "Hora corta: 3 de 3",
+            "Hora larga: 3 de 3",
+            "Mañana y tarde: 3 de 3",
+            "Símbolo decimal: 1 de 1",
+            "Decimales: 9 de 9",
+            "Separador de miles: 3 de 3",
+            "Grupos de cifras: 2 de 2",
+            "Signo negativo: 1 de 1",
+            "Números negativos: 4 de 4",
+            "Menores que uno: 1 de 1",
+            "Separador de listas: 1 de 1",
+            "Sistema de medidas: 1 de 1",
+            "Símbolo: 3 de 3",
+            "Cantidades positivas: 3 de 3",
+            "Cantidades negativas: 15 de 15",
+            "cambiado: es-ES 2026-04-05 | 5 de abril de 2026 | 09:40 a. m. | 09:40:07 a. m. | \
+             -1 234 567.9 | -1'234'567.9 £",
+            "sin cambios: 05/04/2026",
+            "otra vez de fábrica: es-ES 05/04/2026 | ",
+            "la segunda se cierra: exit code: 0",
+            "Sistema | mi-os ",
+            "Licencia | GPL, versión 3 o posterior",
+            "copiado: Sistema: mi-os ",
+            "cerrada: exit code: 0",
             PROGRAMS_DONE,
         ],
     },
@@ -1217,7 +1338,13 @@ const SCENARIOS: [Scenario; 64] = [
             ),
             (
                 "guardado y leído, igual: true",
-                "<ir 82,187><arrastrar 200,17><foto enriquecido-elegido><alt+f4>",
+                "<ir 82,187><arrastrar 200,17><foto enriquecido-elegido>",
+            ),
+            ("elegido \"Este párrafo", "<ir 356,362><doble>"),
+            // A word is moved to another line, and then undone.
+            (
+                "elegido \"nueva \"",
+                "<arrastrar -236,-136><foto enriquecido-arrastrado><ctrl+z><foto enriquecido-devuelto><ctrl+y><alt+f4>",
             ),
         ],
         expected: &[
@@ -1229,6 +1356,7 @@ const SCENARIOS: [Scenario; 64] = [
             r#"modelo: historia 0x0 Some("uno dos\r")"#,
             r#"modelo: pegar texto 0x0 "uno \rtresdos""#,
             "modelo: copiar nada 0x1",
+            "«nueva Pan»",
             "adiós",
             PROGRAMS_DONE,
         ],
@@ -1265,7 +1393,7 @@ const SCENARIOS: [Scenario; 64] = [
                 "<foto comunes-otros-ventana><ir 150,85><clic><foto comunes-otros-meses><ir 297,227><clic><ir 173,178><clic>",
             ),
             (
-                "días (2026, 12, 15) a (2026, 12, 15)",
+                "días (2026, 12, 16) a (2026, 12, 16)",
                 "<ir 530,93><clic><foto comunes-otros-fecha><ir 545,213><clic>",
             ),
             ("se cierra el calendario", "<ir 370,127><clic><arriba>"),
@@ -1289,7 +1417,7 @@ const SCENARIOS: [Scenario; 64] = [
         ],
         expected: &[
             "fallos: 0",
-            "fecha 2: true (2026, 12, 18) 17:05",
+            "fecha 2: true (2026, 12, 19) 17:05",
             "adiós",
             PROGRAMS_DONE,
         ],
@@ -1308,7 +1436,7 @@ const SCENARIOS: [Scenario; 64] = [
             ),
             (
                 "acaba de elegir",
-                "<ir 762,283><clic><ir 724,169><clic><ir 480,169><clic><ir 70,277><clic><foto piezas-usada><alt+f4>",
+                "<ir 762,283><clic><ir 724,169><clic><ir 480,169><clic><ir 70,277><clic><ir 475,408><clic><foto piezas-usada><alt+f4>",
             ),
             ("cuadro abierto", "<foto piezas-tareas><ir 393,433><clic>"),
             ("detalles a la vista: 1", "<foto piezas-detalles><alt+r>"),
@@ -1326,6 +1454,7 @@ const SCENARIOS: [Scenario; 64] = [
             "grupo 7: plegado 1",
             "orden del grupo 3",
             "pestaña cambiada en 1",
+            "grupo 9: entero",
             "adiós",
             "cuadro cerrado: 0x0 2",
             "atajo 9: 0x4b0003",
@@ -1366,7 +1495,7 @@ const SCENARIOS: [Scenario; 64] = [
     Scenario {
         name: "dialogs-new",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\cuadros.exe new save;C:\Pruebas\cuadros.exe new open;C:\Pruebas\cuadros.exe new folder;C:\Pruebas\cuadros.exe new changes",
+        command_line: r"run=C:\Pruebas\cuadros.exe new save;C:\Pruebas\cuadros.exe new open;C:\Pruebas\cuadros.exe new folder;C:\Pruebas\cuadros.exe new changes;C:\Pruebas\cuadros.exe new browse",
         disk: true,
         network: false,
         keys: &[
@@ -1386,6 +1515,10 @@ const SCENARIOS: [Scenario; 64] = [
                 "cuadro nuevo de cambios",
                 "<ir 260,574><clic>hola<ir 365,574><clic> <ir 610,574><clic><foto cuadros-nuevos-cambios><abajo><abajo><intro><ir 420,541><clic>otra<ir 700,608><clic>",
             ),
+            (
+                "cuadro de carpetas",
+                "<ir 683,592><clic><foto cuadros-nuevos-carpetas><ir 250,399><clic><ir 420,276><clic><ir 683,592><clic>",
+            ),
         ],
         expected: &[
             r"0x0
@@ -1393,10 +1526,31 @@ const SCENARIOS: [Scenario; 64] = [
             "letras 1, copia 0",
             r"0x0
 «C:\Pruebas»",
+            // The first folder is refused by the program, and the dialog opens again.
+            "empieza, 77\nelige «C:\\Windows»\nelige «C:\\Pruebas»\n«Pruebas» «C:\\Pruebas»",
             // The typed text and keyboard stay put even if the program changes the controls.
             "control 3: marcado 1\n    control 3: marcado 0\n    control 2: se abre",
             "escrito «hola»",
             "elegido 8",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "printing",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\completas.exe print",
+        disk: true,
+        network: false,
+        keys: &[
+            ("> C:", "<foto imprimir-pagina><intro>"),
+            ("página: 1", "<foto imprimir-cuadro><intro>"),
+            ("imprimir: 1", "<foto imprimir-archivo><intro>"),
+        ],
+        expected: &[
+            "página: 1 [21000, 29700] Rect { left: 1000, top: 1500, right: 1000, bottom: 1550 }",
+            "imprimir: 1 0x0 1-20, 1 copias",
+            "documento: Ok(())",
+            r#"archivo: "Mi informe.pdf" true"#,
             PROGRAMS_DONE,
         ],
     },
@@ -1494,6 +1648,52 @@ const SCENARIOS: [Scenario; 64] = [
         ],
     },
     Scenario {
+        name: DESKTOP_SETTINGS,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-internet> <alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                r"reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced<intro><esperar 1500>w32tm /query /status<intro>",
+            ),
+        ],
+        expected: &["ShowSecondsInSystemClock", "0x1", "Al encender: no"],
+    },
+    Scenario {
+        name: TIME_STARTUP,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: true,
+        keys: &[
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-on><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
+            ),
+            (
+                r"C:\>",
+                "w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 2000>reboot<intro>",
+            ),
+            ("Reiniciando.", "<esperar 100>"),
+            (
+                r"> C:\Windows\RustShell\rust-shell.exe",
+                // What it waits for is already there from the first time.
+                "<esperar 20000><win><esperar 1500>terminal<esperar 1000><intro><esperar 5000>w32tm /query /status<intro>",
+            ),
+        ],
+        expected: &[
+            "Al encender: sí",
+            "Reiniciando.",
+            "Última vez: 14/03/2031 10:",
+        ],
+    },
+    Scenario {
         name: TASKBAR,
         firmware: Firmware::Bios,
         command_line: "",
@@ -1537,11 +1737,11 @@ const SCENARIOS: [Scenario; 64] = [
                 r"> C:\Windows\RustShell\rust-shell.exe",
                 "<esperar 8000><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
-            (r"C:\>", r"C:\Pruebas\bandeja.exe<intro>"),
+            (r"C:\>", r"C:\Pruebas\notification-area.exe<intro>"),
             // Its tip, and the notice that a click shows.
             (
                 "iconos puestos",
-                "<esperar 1000><ir 783,744><esperar 1500><foto bandeja-puestos><clic><esperar 1500><foto bandeja-aviso><ir 800,660><clic>",
+                "<esperar 1000><ir 783,744><esperar 1500><foto notification-area-icons><clic><esperar 1500><foto notification-area-notice><ir 800,660><clic>",
             ),
             (
                 "icono 1: 0x405",
@@ -1550,9 +1750,12 @@ const SCENARIOS: [Scenario; 64] = [
             // The one behind the arrow, that ends the program without taking its icons away.
             (
                 "quitar otra vez 3: 0",
-                "<esperar 1000><ir 758,744><clic><esperar 1500><foto bandeja-flecha><ir 758,690><clic>",
+                "<esperar 1000><ir 758,744><clic><esperar 1500><foto notification-area-arrow><ir 758,690><clic>",
             ),
-            ("icono 6: 0x202", "<esperar 2500><foto bandeja-fin>"),
+            (
+                "icono 6: 0x202",
+                "<esperar 2500><foto notification-area-end>",
+            ),
         ],
         expected: &[
             "quitar sin poner 1: 0",
@@ -1775,9 +1978,9 @@ const SCENARIOS: [Scenario; 64] = [
         ],
     },
     Scenario {
-        name: "gdiplus",
+        name: GDIPLUS,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\gdiplus.exe",
+        command_line: r"run=C:\Pruebas\gdiplus.exe;C:\Pruebas\gdiplus.exe more",
         disk: true,
         network: false,
         keys: &[],
@@ -1973,7 +2176,7 @@ const SCENARIOS: [Scenario; 64] = [
     Scenario {
         name: DIRECT2D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct2d.exe counts;C:\Pruebas\direct2d.exe paint;C:\Pruebas\direct2d.exe contexts;C:\Pruebas\direct2d.exe drawings;C:\Pruebas\direct2d.exe",
+        command_line: r"run=C:\Pruebas\direct2d.exe counts;C:\Pruebas\direct2d.exe paint;C:\Pruebas\direct2d.exe contexts;C:\Pruebas\direct2d.exe drawings;C:\Pruebas\direct2d.exe svg;C:\Pruebas\direct2d.exe newer;C:\Pruebas\direct2d.exe",
         disk: true,
         network: false,
         keys: &[("dibujado: 0x0", "<foto direct2d-ventana><alt+f4>")],
@@ -2130,7 +2333,7 @@ const SCENARIOS: [Scenario; 64] = [
     Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe",
+        command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
         disk: true,
         network: false,
         keys: &[
@@ -2140,7 +2343,12 @@ const SCENARIOS: [Scenario; 64] = [
             ),
             ("en pantalla: 1024x", "<foto direct3d-maximizada><alt+f4>"),
         ],
-        expected: &["triángulos dibujados", "ventana cerrada", PROGRAMS_DONE],
+        expected: &[
+            "triángulos dibujados",
+            "por trozos: 10 de 10 en pantalla",
+            "ventana cerrada",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: VULKAN,
@@ -2230,6 +2438,44 @@ const SCENARIOS: [Scenario; 64] = [
             "tercera vez: (0, 1, 32, [])",
             "sigue: 23 0",
             "[ok] registro",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "languages",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\languages.exe compare;C:\Pruebas\languages.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "hay más de cien: true",
+            "de quien lo usa: -1.234,50 | -1.234,50 € | 05/03/2026 14:07:09 | jueves, 5 de marzo de 2026 | marzo",
+            "[ok] languages",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SHUTDOWN[4],
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\hora.exe <hora>",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &[
+            "de fábrica: 0 Servidor: time.cloudflare.com | Al encender: no | Última vez: nunca",
+            "a mano, mes 1: 1 2028-1-15 11:30",
+            "a mano, mes 7: 1 2028-7-15 10:30",
+            "y aquí: 2028-7-15 12:30",
+            "imposible: 0 2028-7-15 10:30",
+            "nadie: 1 10.0.2.2:1 no ha contestado qué hora es.",
+            "mal: 1",
+            "| Al encender: sí | Última vez: nunca",
+            "red: 0 En hora. Se ha movido +",
+            "ahora: 2031-3-14 9:2",
+            "Reiniciando.",
+            "tras reiniciar: 2031-3-14 9:",
+            "| Al encender: sí | Última vez: 14/03/2031 10:2",
             "Apagando.",
         ],
     },
@@ -2416,11 +2662,16 @@ const SCENARIOS: [Scenario; 64] = [
     Scenario {
         name: "network",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet",
+        command_line: r"run=C:\Pruebas\red.exe;C:\Pruebas\completas.exe internet;C:\Windows\System32\w32tm.exe /resync",
         disk: true,
         network: true,
         keys: &[],
-        expected: &["[ok] red", "descarga cifrada: 200 true", PROGRAMS_DONE],
+        expected: &[
+            "[ok] red",
+            "descarga cifrada: 200 true",
+            "En hora. Se ha movido ",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: "manager",
@@ -2479,6 +2730,49 @@ fn test(names: &[&str]) -> Result {
     match failures.into_inner() {
         0 => Ok(()),
         n => Err(format!("{n} of {} tests fail", selected.len()).into()),
+    }
+}
+
+/// Who `w32tm.exe` asks the time: it answers that it is 14 March 2031, at 9:26:53.
+struct TimeServer {
+    port: u16,
+    is_over: Arc<AtomicBool>,
+}
+
+impl TimeServer {
+    /// With port zero, any that is free.
+    fn start(port: u16) -> Result<Self> {
+        /// In seconds since 1900.
+        const TIME: u64 = 4_140_235_613;
+        let socket = UdpSocket::bind(("127.0.0.1", port))?;
+        socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let port = socket.local_addr()?.port();
+        let is_over = Arc::new(AtomicBool::new(false));
+        let end = is_over.clone();
+        thread::spawn(move || {
+            let mut request = [0; 48];
+            while !end.load(Ordering::Relaxed) {
+                let Ok((48, from)) = socket.recv_from(&mut request) else {
+                    continue;
+                };
+                let mut answer = [0; 48];
+                // Version 4, a server, of the second level.
+                (answer[0], answer[1]) = (4 << 3 | 4, 2);
+                // Its question, when it arrived and when it is answered.
+                answer[24..32].copy_from_slice(&request[40..]);
+                answer[32..40].copy_from_slice(&(TIME << 32).to_be_bytes());
+                answer[40..].copy_from_slice(&(TIME << 32).to_be_bytes());
+                // If it is lost, it asks again.
+                _ = socket.send_to(&answer, from);
+            }
+        });
+        Ok(Self { port, is_over })
+    }
+}
+
+impl Drop for TimeServer {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
     }
 }
 
@@ -2569,6 +2863,17 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         Some(server) => server.fill(scenario.command_line, HOST_FROM_VM),
         None => scenario.command_line.into(),
     };
+    let time_server = match scenario.name {
+        TIME_STARTUP => Some(TimeServer::start(TIME_STARTUP_PORT)?),
+        _ if command_line.contains(TIME_SERVER) => Some(TimeServer::start(0)?),
+        _ => None,
+    };
+    let command_line = match &time_server {
+        Some(server) => {
+            command_line.replace(TIME_SERVER, &format!("{HOST_FROM_VM}:{}", server.port))
+        }
+        None => command_line,
+    };
     let scenario = &Scenario {
         command_line: &command_line,
         ..*scenario
@@ -2581,9 +2886,21 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [WITH_COREUTILS, WATCHING].contains(&scenario.name) {
         build.files.extend(separate()?);
     }
-    if [DESKTOP, TASKBAR, TRAY, DESKTOP_BIN].contains(&scenario.name) {
+    if [
+        DESKTOP,
+        DESKTOP_SETTINGS,
+        TIME_STARTUP,
+        TASKBAR,
+        TRAY,
+        DESKTOP_BIN,
+    ]
+    .contains(&scenario.name)
+    {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
+    }
+    if [SETTINGS, DESKTOP_SETTINGS].contains(&scenario.name) {
+        build.files.extend(settings()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
     if draws {
@@ -2660,6 +2977,17 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         compare_saved(folder, DIRECT2D, "direct2d.exe paint", colors)?;
         compare_saved(folder, DIRECT2D, "direct2d.exe contexts", DIRECT2D_CONTEXTS)?;
         compare_saved(folder, DIRECT2D, "direct2d.exe drawings", DIRECT2D_EFFECTS)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe svg", DIRECT2D_SVG)?;
+        compare_saved(folder, DIRECT2D, "direct2d.exe newer", DIRECT2D_NEWER)?;
+    }
+    if scenario.name == GDIPLUS {
+        compare_drawings(
+            folder,
+            GDIPLUS,
+            "gdiplus.exe more",
+            GDIPLUS_MORE,
+            GDIPLUS_EDGES,
+        )?;
     }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
@@ -2765,7 +3093,8 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
-        if [COMPARE, WATCHING, COMPLETED].contains(&scenario.name) {
+        let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
+        if asks_here.contains(&scenario.name) {
             vm.reach_localhost()?;
         }
         let started = vm.start("headless");
@@ -2849,6 +3178,47 @@ fn compare_saved(folder: &Path, scenario: &str, line: &str, expected: &str) -> R
     no_differences(&differences_in(&log, &start, line, &expected, 0))
 }
 
+/// The same, when a few colours may be others: at most `allowed` in the whole output.
+fn compare_drawings(
+    folder: &Path,
+    scenario: &str,
+    line: &str,
+    expected: &str,
+    allowed: usize,
+) -> Result {
+    let bytes = read(&folder.join(format!("{scenario}.log")))?;
+    let log = String::from_utf8_lossy(&bytes).replace('\r', "");
+    let expected = expected.replace('\r', "");
+    let start = format!("> {TESTS}\\{line}\n");
+    let output = log.split_once(&start).map_or("", |(_, rest)| rest);
+    let is_color = |word: &str| word == "-" || (word.contains('/') && word.contains('.'));
+    let mut others = 0;
+    let mut actual = String::new();
+    // Where only colours change, they are counted and taken as equal.
+    let mut lines = output.lines();
+    for expected in expected.lines() {
+        let own = lines.next().unwrap_or("(nothing)");
+        let pairs = || own.split(' ').zip(expected.split(' '));
+        let different = pairs().filter(|(one, other)| !is_same(one, other));
+        let is_drawing = own.split(' ').count() == expected.split(' ').count()
+            && different
+                .clone()
+                .all(|(one, other)| is_color(one) && is_color(other));
+        if is_drawing {
+            others += different.count();
+        }
+        actual += if is_drawing { expected } else { own };
+        actual.push('\n');
+    }
+    let rest: Vec<&str> = lines.collect();
+    let log = format!("{start}{actual}{}", rest.join("\n"));
+    no_differences(&differences_in(&log, &start, line, &expected, 0))?;
+    if others > allowed {
+        return Err(format!("{line}: {others} colours are not those of Windows").into());
+    }
+    Ok(())
+}
+
 /// Do two lines say the same thing? Direct2D colours (`red.green.blue/alpha`, 8 at a time)
 /// may change a little, because the graphics card rounds its own way.
 fn is_same(actual: &str, expected: &str) -> bool {
@@ -2920,7 +3290,7 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
     } else if scenario.name == benchmark::NAME {
         // Here slowness is not a failure.
         5 * BOOT_TIMEOUT
-    } else if scenario.name == LETTERS {
+    } else if [LETTERS, GDIPLUS].contains(&scenario.name) {
         // Writes thousands of lines and downloads fonts.
         3 * BOOT_TIMEOUT
     } else if scenario.name == REGISTRY {

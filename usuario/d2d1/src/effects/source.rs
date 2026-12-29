@@ -4,6 +4,7 @@ use super::{Call, Plan, Shade, multiplied, straight, unit};
 use crate::bitmap;
 use crate::image::{Image, outer};
 use crate::lean::{Border, Lean, lean_with, placed};
+use crate::lookup;
 use crate::owned::Owned;
 use crate::picture::{Cells, Picture, Pixel, mix};
 use crate::types::Rect;
@@ -89,9 +90,23 @@ pub fn vignette<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
     }))
 }
 
-/// Without a table, the colors stay as they are: nothing here can create one.
-pub fn lookup_table<'a>(call: &'a Call) -> Result<Plan<'a>, i32> {
-    Ok(Plan::new(call.area(0)?, |cells| call.pixels(0, cells)))
+/// Without a table, the colors stay as they are.
+pub fn lookup_table<'a>(call: &'a Call) -> Shade<'a> {
+    /// The colors go into the table as they are, already multiplied by the opacity.
+    const AS_IS: u32 = 2;
+    // SAFETY: the effect keeps the object it was given.
+    let Some(table) = (unsafe { lookup::of(call.object(0)) }) else {
+        return Box::new(|color| color);
+    };
+    let is_plain = call.number(1) == AS_IS;
+    Box::new(move |color| {
+        if is_plain {
+            let [red, green, blue, _] = table.find(color);
+            return [red, green, blue, color[3]];
+        }
+        let [red, green, blue, _] = table.find(straight(color));
+        multiplied([red, green, blue, color[3]])
+    })
 }
 
 /// Takes what shines too brightly to what the screen gives: up to half of what it gives stays the

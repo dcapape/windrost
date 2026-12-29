@@ -1,5 +1,8 @@
 //! Draws, measures texts and opens and saves images with `gdiplus.dll`, like SumatraPDF.
 //!
+//! `gdiplus.exe more [dll]` goes through the rest of the functions, and its reply is compared with
+//! the one saved from Windows.
+//!
 //! `gdiplus.exe <carpeta> [dll]` uses the mi-os fonts found in that folder. It only writes what
 //! must give exactly the same on Windows and on mi-os: smoothed edges and fractional sizes change a
 //! little, and for those it only checks that they are close.
@@ -26,6 +29,48 @@ unsafe extern "system" {
     fn GetRgnBox(region: Object, rect: *mut [i32; 4]) -> i32;
 }
 
+#[macro_use]
+mod macros {
+    /// Calls a GDI+ function and gives its reply.
+    macro_rules! call {
+        ($name:ident $(, $kind:ty: $value:expr)* $(,)?) => {{
+            type Function = unsafe extern "system" fn($($kind),*) -> i32;
+            let function: Function = std::mem::transmute(crate::function(stringify!($name)));
+            function($($value),*)
+        }};
+    }
+
+    /// The same, if it has to go well.
+    macro_rules! run {
+        ($name:ident $($rest:tt)*) => {{
+            let status = call!($name $($rest)*);
+            assert!(status == 0, "{}: {status}", stringify!($name));
+        }};
+    }
+
+    /// The same, for those that give something in the last pointer.
+    macro_rules! get {
+        ($result:ty, $name:ident $(, $kind:ty: $value:expr)* $(,)?) => {{
+            let mut result: $result = std::mem::zeroed();
+            run!($name $(, $kind: $value)*, *mut $result: &mut result);
+            result
+        }};
+    }
+}
+
+mod brushes;
+mod effects;
+mod images;
+mod metafiles;
+mod paths;
+mod pens;
+mod saving;
+
+mod states;
+
+type Point = [f32; 2];
+type Rect = [f32; 4];
+
 static LIBRARY: OnceLock<usize> = OnceLock::new();
 
 fn function(name: &str) -> *const c_void {
@@ -34,32 +79,6 @@ fn function(name: &str) -> *const c_void {
     let found = unsafe { GetProcAddress(module, format!("{name}\0").as_ptr()) };
     assert!(!found.is_null(), "falta {name}");
     found
-}
-
-/// Calls a GDI+ function and gives its reply.
-macro_rules! call {
-    ($name:ident $(, $kind:ty: $value:expr)* $(,)?) => {{
-        type Function = unsafe extern "system" fn($($kind),*) -> i32;
-        let function: Function = mem::transmute(function(stringify!($name)));
-        function($($value),*)
-    }};
-}
-
-/// The same, if it has to go well.
-macro_rules! run {
-    ($name:ident $($rest:tt)*) => {{
-        let status = call!($name $($rest)*);
-        assert!(status == 0, "{}: {status}", stringify!($name));
-    }};
-}
-
-/// The same, for those that give something in the last pointer.
-macro_rules! get {
-    ($result:ty, $name:ident $(, $kind:ty: $value:expr)* $(,)?) => {{
-        let mut result: $result = mem::zeroed();
-        run!($name $(, $kind: $value)*, *mut $result: &mut result);
-        result
-    }};
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -507,7 +526,55 @@ mod stream {
     unsafe extern "system" fn describe(this: *mut Memory, target: *mut u64, _: u32) -> i32 {
         unsafe {
             target.write_bytes(0, 10);
+            /// `STGTY_STREAM`.
+            const STREAM: u64 = 2;
+            *target.add(1) = STREAM;
             *target.add(2) = (*this).data.len() as u64;
+        }
+        0
+    }
+
+    unsafe extern "system" fn resize(this: *mut Memory, size: u64) -> i32 {
+        unsafe { (&mut *this).data.resize(size as usize, 0) };
+        0
+    }
+
+    /// Passes on some bytes to another stream.
+    unsafe extern "system" fn pass(
+        this: *mut Memory,
+        target: *mut *const [*const c_void; 5],
+        size: u64,
+        read: *mut u64,
+        written: *mut u64,
+    ) -> i32 {
+        type Write = unsafe extern "system" fn(Object, *const u8, u32, *mut u32) -> i32;
+        unsafe {
+            let this = &mut *this;
+            let rest = &this.data[this.at..];
+            let count = rest.len().min(size as usize);
+            let write: Write = mem::transmute((**target)[4]);
+            let mut done = 0;
+            let status = write(target.cast(), rest.as_ptr(), count as u32, &mut done);
+            this.at += count;
+            for place in [read, written] {
+                if !place.is_null() {
+                    *place = count as u64;
+                }
+            }
+            status
+        }
+    }
+
+    unsafe extern "system" fn commit(_: *mut Memory, _: u32) -> i32 {
+        0
+    }
+
+    /// Another one with the same, starting from the same place.
+    unsafe extern "system" fn copy(this: *mut Memory, target: *mut *mut Memory) -> i32 {
+        unsafe {
+            let other = new((*this).data.clone());
+            (*other).at = (*this).at;
+            *target = other;
         }
         0
     }
@@ -521,7 +588,11 @@ mod stream {
         table[3] = read as *const c_void;
         table[4] = write as *const c_void;
         table[5] = seek as *const c_void;
+        table[6] = resize as *const c_void;
+        table[7] = pass as *const c_void;
+        table[8] = commit as *const c_void;
         table[12] = describe as *const c_void;
+        table[13] = copy as *const c_void;
         let table = Box::leak(Box::new(table));
         Box::into_raw(Box::new(Memory { table, data, at: 0 }))
     }
@@ -554,7 +625,7 @@ unsafe fn files() {
     unsafe {
         let image = bitmap(5, 4, ARGB);
         for at in 0..20 {
-            let color = 0x1000_0000 * (at as u32 % 16) | 0x0A_1405 * at as u32;
+            let color = (0x1000_0000 * (at as u32 % 16)) | (0x0A_1405 * at as u32);
             run!(GdipBitmapSetPixel, Object: image, i32: at % 5, i32: at / 5, u32: color);
         }
         run!(GdipBitmapSetResolution, Object: image, f32: 200.0, f32: 100.0);
@@ -634,6 +705,7 @@ fn main() -> ExitCode {
         .first()
         .map_or(r"C:\Windows\Fonts", String::as_str);
     let library = arguments.get(1).map_or("gdiplus.dll", String::as_str);
+    let fonts = arguments.get(2).map_or(r"C:\Windows\Fonts", String::as_str);
     // SAFETY: the calls carry the arguments stated in the GDI+ documentation.
     unsafe {
         let module = LoadLibraryW(wide(library).as_ptr());
@@ -656,6 +728,43 @@ fn main() -> ExitCode {
         let mut token = 0u64;
         run!(GdiplusStartup, *mut u64: &mut token, *const Input: &input,
             Object: ptr::null_mut());
+        if folder == "more" {
+            brushes::lines();
+            brushes::centered();
+            brushes::textures();
+            brushes::hatches();
+            paths::curves();
+            paths::parts();
+            let fonts = collection(fonts);
+            paths::changes(fonts);
+            paths::shapes();
+            pens::caps();
+            pens::dashes();
+            pens::compounds();
+            pens::customs();
+            pens::matrices();
+            states::regions();
+            states::clips();
+            states::containers();
+            states::others();
+            states::letters(fonts);
+            images::attributes();
+            images::pieces();
+            images::histograms();
+            images::palettes();
+            effects::parameters();
+            effects::colors();
+            effects::shapes();
+            saving::parameters();
+            saving::formats();
+            saving::options_used();
+            saving::pages();
+            metafiles::plain_ones();
+            metafiles::recorded_ones();
+            metafiles::plus_ones();
+            println!("gdiplus: hecho");
+            return ExitCode::SUCCESS;
+        }
         shapes();
         regions();
         matrices();

@@ -58,7 +58,8 @@ behind them, and say so with the error that Windows gives in that case:
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
-- Global atoms are only visible to the program that creates them, and there is no DDE.
+- Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
+  no DDE.
 - Timers (`SetWaitableTimer`) can also call a function in the program. Their resolution is 10
   milliseconds.
 
@@ -104,8 +105,15 @@ behind them, and say so with the error that Windows gives in that case:
 - If a program stops responding, its window cannot be moved.
 
 **`gdiplus`**
-- Draws shapes, text and images. Opens PNG, JPEG, GIF, BMP and TIFF, and saves PNG and BMP. It does
-  not open icons or metafiles.
+- Has every documented function: shapes, gradients, textures, hatches, pens with caps and dashes, regions, text,
+  images with color changes, and effects. For the same drawing the pixels are those of Windows, except a few on the
+  edge of curves and thick lines.
+- Opens PNG, JPEG, GIF, BMP, TIFF, icons and metafiles (WMF, EMF and EMF+), and saves PNG, JPEG, GIF, BMP
+  and TIFF, with several pages in the last one.
+- Records and plays metafiles. When converting one of GDI to GDI+, the GDI records are kept inside instead of
+  being translated: it looks the same, but a program that goes through the steps finds others.
+- Works with 8 bits per color: there are no formats of 48 or 64 bits, nor 16-bit grays. JPEG and TIFF files
+  with CMYK colors open as RGB. Blur, red-eye and optimal palettes give similar colors, not the same ones.
 
 **`dwrite`**
 - Measures, lays out and draws text with the same metrics as Windows for the same fonts. Edges differ
@@ -120,8 +128,11 @@ behind them, and say so with the error that Windows gives in that case:
   surface. The processor does the drawing.
 - Includes device contexts (`ID2D1DeviceContext`), command lists and effects. Some photo effects do not
   produce the same colors as Windows. Colors are stored with 8 bits.
-- Effects with the program's own shaders, SVG, metafiles, printing and compressed images (BC1 to BC3)
-  are not supported, and requesting them fails.
+- Draws SVG documents (`ID2D1SvgDocument`), with the same elements and attributes as Windows: no text,
+  filters, masks or style sheets. Programs can read and change them.
+- Draws ink, gradient meshes, GDI metafiles, compressed images (BC1 to BC3) and image sources.
+- Effects with the program's own shaders, printing and image sources in video formats are not
+  supported, and requesting them fails.
 
 **`dwmapi`, `uxtheme` and `imm32`**
 - There is no desktop composition, so there are no transparent frames or dark title bars.
@@ -135,8 +146,8 @@ behind them, and say so with the error that Windows gives in that case:
   controls, tooltips, links, image lists, calendars, date pickers, IP addresses, hot keys, extended
   combo boxes, pagers, property sheets and wizards.
 - Uses version 6 behavior even if the program has no manifest, with a flat Windows 10 look.
-- Lists can have groups, tabs can be vertical, and users can customize toolbars. Group descriptions and
-  subsets are not drawn.
+- Lists can have groups, tabs can be vertical, and users can customize toolbars. Groups
+  can have descriptions and show only their first rows.
 - Provides task dialogs (`TaskDialogIndirect`).
 - Animations must be silent AVI files, uncompressed or in `BI_RLE8`. Calendars are Gregorian only.
 
@@ -145,9 +156,11 @@ behind them, and say so with the error that Windows gives in that case:
   through `IFileDialog`. Programs can add controls to the open and save dialogs.
 - `IFileDialog` and `IFileDialog2` lack file properties. The color, font and find dialogs accept
   program templates.
-- `SHBrowseForFolderW` opens the same dialog used to choose folders. It ignores the root folder and the
-  callback function.
-- Printing dialogs report that there are no printers.
+- `SHBrowseForFolderW` opens the same dialog used to choose folders. The program's callback function can set
+  the first folder and the text of the button, and refuse the chosen one. It is told which folder is chosen only
+  when the button is pressed, and a folder outside the root opens the dialog again.
+- The print and page setup dialogs work with the PDF printer. The property sheet version
+  (`PrintDlgExW`) shows the same dialog, without the program's own pages.
 
 **`msftedit`**
 - The rich text control (`RICHEDIT50W`) supports fonts, colors, paragraphs, lists, tabs, links,
@@ -155,7 +168,7 @@ behind them, and say so with the error that Windows gives in that case:
 - It does not store images or objects, and tables become tab-separated text.
 - It provides the text object model (`ITextDocument2`) and the windowless control
   (`CreateTextServices`), without formulas, drop caps or multiple selections.
-- Selected text cannot be dragged. The old classes in `riched20.dll` are not available.
+- Selected text can be dragged inside the control and to other programs. The old classes in `riched20.dll` are not available.
 
 ### Shell and COM
 
@@ -189,7 +202,7 @@ behind them, and say so with the error that Windows gives in that case:
 
 **`oleaut32` and `propsys`**
 - Support `VARIANT`, `SAFEARRAY`, dates, `PROPVARIANT`, conversions and arithmetic. Numbers and dates
-  always use US formats.
+  use the requested language or that of the user.
 - Type libraries can be read, created and registered (`LoadTypeLib`, `CreateTypeLib2`), and used to call
   objects by function name (`IDispatch`).
 - `OleLoadPicture` opens BMP, GIF, JPEG, icons and metafiles.
@@ -235,7 +248,8 @@ behind them, and say so with the error that Windows gives in that case:
 - TLS through Schannel. Kerberos and NTLM are not available.
 
 **`wininet`**
-- HTTP and HTTPS downloads, without a cache, saved cookies or FTP.
+- HTTP and HTTPS downloads, without a cache or FTP. Cookies with an expiration date are saved, and all of the
+  user's programs share them.
 
 **`winhttp`**
 - HTTP and HTTPS, waiting or with notifications (`WINHTTP_FLAG_ASYNC`). Each session has its own
@@ -245,7 +259,9 @@ behind them, and say so with the error that Windows gives in that case:
 ### Multimedia and printing
 
 - `winmm` provides timers, with a resolution of 10 milliseconds. There is no sound or video.
-- There are no printers: lists are empty and `StartDoc` always fails.
+- There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
+  an image at 300 dots per inch, so its text cannot be searched or copied.
+- Real printers are not supported, and programs cannot send data straight to the printer.
 
 ## 3D graphics
 
@@ -294,7 +310,7 @@ The [README](../README.md#application-compatibility) has the summary of results.
 
 - **arke:** creates, copies, renames, deletes and opens files, and lets you choose the program to open
   them with. It uses about 110 MB of memory.
-- **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. It cannot print. Other
+- **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. Printing from it is untested. Other
   formats have not been tested.
 - **FileZilla:** opens, shows the folders of this computer and tries to connect. Transferring files
   with a real server has not been tested. The links in its welcome dialog are too narrow.

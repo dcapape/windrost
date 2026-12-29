@@ -8,6 +8,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Console windows](#console-windows)
 - [Command line](#command-line)
 - [Installing software](#installing-software)
+- [Settings](#settings)
 - [Registry](#registry)
 - [Disk](#disk)
 - [Time zone](#time-zone)
@@ -49,7 +50,9 @@ English and Turkish.
 - **Right-click a desktop icon** to open, cut, copy, compress to `.zip`, delete or rename it (F2),
   create a shortcut or see its properties. On a folder, you can also open a terminal or paste into it.
 - **Right-click an empty part of the taskbar** to change the search box, tray icons, position on the
-  screen, alignment, size, auto-hide and grouping of windows.
+  screen, alignment, size, auto-hide and grouping of windows, or to open the settings of the clock.
+- **The clock** follows the formats of [the settings window](#settings), where you can also hide it or
+  show the seconds. The settings button of the Start menu opens that window.
 - **Notification area:** programs that put an icon next to the clock show it there, with its menu and
   its notices. From the fifth one on, they are behind the arrow.
 - **The desktop keeps up to date** when another program creates, renames or deletes something in it.
@@ -68,8 +71,7 @@ shows whether it is empty. You can also drop icons on it.
 > [!WARNING]
 > Commands such as `del`, `rd` and `rm` delete permanently.
 
-The Windows settings pages (display, network, sound and so on) do not exist, and there are no window
-previews on the taskbar.
+There are no window previews on the taskbar.
 
 ### File manager
 
@@ -251,6 +253,31 @@ msiexec                                 list installed products
 - Environment variables are saved in the registry, but new programs do not receive them yet.
 - The package itself is not kept, so you need the `.msi` file to install it again.
 
+## Settings
+
+`configuracion` opens the settings window. Changes are applied as soon as you choose something:
+
+| Page | What it has |
+|---|---|
+| `configuracion hora` | The [time zone](#time-zone), daylight saving time, the clock of the taskbar and [Internet time](#internet-time) |
+| `configuracion región` | Country, language of the formats, first day of the week, and how dates and times are written |
+| `configuracion números` | Decimal and thousands separators, digits, groups, negative numbers, lists and measures |
+| `configuracion moneda` | Symbol, position, separators and digits of the amounts of money |
+| `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
+
+The Windows names, such as `configuracion ms-settings:about`, are also valid.
+
+Formats start as they are written in Spain, and can be changed to those of another 150 languages and
+countries. Programs notice the change without being reopened. The texts of mi-os are still in Spanish.
+
+The languages come from the Windows computer mi-os was built on. The ones that need letters that the
+mi-os font does not have, such as Greek, Russian, Arabic or Chinese, are not included, nor are other
+calendars.
+
+The program is [Windrost Settings](https://github.com/dcapape/windrost-settings), which has its own
+repository because it is also for Windows 10 and 11. On Windows it changes the settings of that
+computer.
+
 ## Registry
 
 Programs can read and write `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`, `HKEY_CLASSES_ROOT` and
@@ -320,15 +347,29 @@ mi-os starts with the time zone of the Windows computer it was built on.
 
 | Command | What it does |
 |---|---|
+| `configuracion hora` | Open the [settings window](#settings) to see it or choose another |
 | `tzutil /g` | Show the current time zone |
 | `tzutil /l argentina` | Search the list; without text, show all of them |
 | `tzutil /s Madrid` | Choose one, by a city in its description or by its full name |
 
 Open programs notice the change immediately, except those that use the C library's time functions,
-which need to be reopened. Daylight saving time changes automatically.
+which need to be reopened. Daylight saving time changes automatically, unless you turn it off in
+`configuracion hora`.
 
 File times are stored in universal time. If you open the disk from Windows, which expects local time,
 they appear shifted by that difference.
+
+### Internet time
+
+mi-os keeps the time of the computer's clock, and does not ask the Internet for it unless you choose
+it in `configuracion hora`, when it starts or at that moment. From the command line:
+
+| Command | What it does |
+|---|---|
+| `w32tm /resync` | Set the time now. With `/computer:server`, it asks that server |
+| `w32tm /query /status` | Show the server, whether it is asked at startup and the last time it answered |
+| `w32tm /config /syncfromflags:manual` | Ask at every startup. With `no`, stop doing it |
+| `w32tm /config /manualpeerlist:server` | Choose the server, which is `time.cloudflare.com` at first |
 
 ## Copying files over SSH
 

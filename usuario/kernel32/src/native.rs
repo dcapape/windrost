@@ -103,6 +103,7 @@ unsafe extern "system" {
     ) -> Status;
     pub fn NtDelayExecution(alertable: u8, interval: *const i64) -> Status;
     pub fn NtQuerySystemTime(time: *mut i64) -> Status;
+    pub fn NtSetSystemTime(new: *const i64, before: *mut i64) -> Status;
     pub fn NtQueryPerformanceCounter(counter: *mut i64, frequency: *mut i64) -> Status;
 
     pub fn NtYieldExecution() -> Status;

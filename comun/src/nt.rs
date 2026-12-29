@@ -103,6 +103,7 @@ pub mod syscall {
     pub const IS_PROCESS_IN_JOB: u32 = 90;
 
     pub const FLUSH_VIRTUAL_MEMORY: u32 = 91;
+    pub const SET_SYSTEM_TIME: u32 = 92;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;

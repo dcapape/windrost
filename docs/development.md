@@ -94,11 +94,13 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
 | `completed` | Individual functions of many libraries |
+| `printing` | Print dialogs and the PDF printer |
 | `view`, `recycle-bin`, `drag` | Folder views, Recycle Bin, and drag and drop |
 | `directwrite`, `typography`, `direct2d`, `gdiplus` | Text and 2D drawing |
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `settings` | Settings window: time zone, country, and date, number and money formats |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |
 | `network`, `manager` | Network and package manager. They need the Internet |
@@ -140,7 +142,7 @@ hand. The tests fail if it is out of date.
 | Command | What it does |
 |---|---|
 | `cargo xtask components` | Regenerate the inventory |
-| `cargo xtask components prepare` | Download the required versions and build the desktop |
+| `cargo xtask components prepare` | Download the required versions, and build the desktop and the settings window |
 | `cargo xtask components news` | List components with a new version |
 | `cargo xtask components update rustls` | Update one and run all the tests |
 | `cargo xtask components update` | Update all those that do not break compatibility |
@@ -155,3 +157,35 @@ Versions are exact, so nothing changes unless you ask for it. To use a new libra
 The desktop and Rustyard come from forks with changes for mi-os:
 [RustShell](https://github.com/dcapape/RustShell/tree/mi-os) and
 [Rustyard](https://github.com/dcapape/rustyard/tree/mi-os).
+
+The settings window is ours, in
+[windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10
+and 11. It only talks to mi-os through Windows functions and two of `kernel32.dll` that Windows does
+not have: `MiosVersion`, which it also uses to know where it is, and `MiosSetUserLocale`, which chooses
+the language of the formats. The clock of the taskbar and Internet time have no functions in Windows:
+the window writes the same registry values as Windows, which RustShell and `w32tm` read. To change it,
+push the change there, update its commit in `components.txt` and run
+`cargo xtask components prepare`.
+
+The languages of the formats, like the time zones and the countries, are not in the repository:
+`xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).
+
+These other forks are unmodified copies, kept to take useful parts from later. None of their code is in
+mi-os yet, so they are not in `components.txt`. When a part comes in, note its origin, commit and
+license there.
+
+| Fork | Original and commit | License | What for |
+|---|---|---|---|
+| [wie](https://github.com/dcapape/wie) | [wie-project/wie](https://github.com/wie-project/wie), `c5c95fde` | LGPL-3.0 | Shader compiler for `d3dcompiler_47.dll`, and XAudio2 |
+| [sspi-rs](https://github.com/dcapape/sspi-rs) | [Devolutions/sspi-rs](https://github.com/Devolutions/sspi-rs), `77d42adb` | MIT or Apache-2.0 | NTLM and Kerberos sign-in |
+| [rust-dos](https://github.com/dcapape/rust-dos) | [dividebysandwich/rust-dos](https://github.com/dividebysandwich/rust-dos), `61c24a67` | GPL-2.0-or-later | DOS programs; not inside a DLL unless its author accepts our [exception](../EXCEPTION.md) |
+| [redox-drivers](https://github.com/dcapape/redox-drivers) | [redox-os/drivers](https://github.com/redox-os/drivers), `20ffe4d7` | MIT | Older sound drivers, for reference |
+| [redox-base](https://github.com/dcapape/redox-base) | [redox-os/base](https://gitlab.redox-os.org/redox-os/base) on GitLab, `9397a4ee` | MIT | Sound: `ihdad` (Intel HD Audio) and `ac97d` |
+
+- wie is LGPL, so what comes from it goes in a DLL of its own. Leave out `d3dcompiler/native.rs`, which
+  calls Wine's DLL, and `guest-dlls/wine`, which holds Wine's files.
+- `redox-os/drivers` is archived. Both sound drivers continue in `redox-os/base`, with fixes that
+  redox-drivers does not have, so take them from redox-base.
+- redox-base is a plain copy, because the original is not on GitHub, and it does not update itself. To
+  bring it up to date, run this in a clone of it:
+  `git pull --ff-only https://gitlab.redox-os.org/redox-os/base.git main`, and then `git push`.
