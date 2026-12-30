@@ -269,14 +269,12 @@ pub fn shape_of(image: &[u8]) -> Shape {
     }
 }
 
-/// A stick with an image that has the volume for records. Returns what it is like.
-pub fn from_image(image: &Path, tests: &Path) -> Result<Shape> {
+/// A stick with an image that has the volume for records.
+pub fn from_image(image: &Path, path: &Path) -> Result {
     let image = fs::read(image)?;
     let shape = shape_of(&image);
-    let path = shape.path(tests);
-    renew(&path, shape.megabytes)?;
-    File::options().write(true).open(&path)?.write_all(&image)?;
-    Ok(shape)
+    renew(path, shape.megabytes)?;
+    Ok(File::options().write(true).open(path)?.write_all(&image)?)
 }
 
 fn renew(path: &Path, megabytes: u32) -> Result {
@@ -351,7 +349,11 @@ fn read(disk: &mut File, at: u64, size: usize) -> Result<Vec<u8>> {
 /// What a file of the root has, in a stick that is unplugged. It also looks at whether the volume is
 /// as other systems expect it.
 pub fn look(shape: &Shape, tests: &Path, name: &str) -> Result<Vec<u8>> {
-    let mut disk = File::open(shape.path(tests))?;
+    look_at(shape, &shape.path(tests), name)
+}
+
+pub fn look_at(shape: &Shape, path: &Path, name: &str) -> Result<Vec<u8>> {
+    let mut disk = File::open(path)?;
     let size = shape.table() as usize * SECTOR;
     let start = u64::from(shape.start + RESERVED) * SECTOR as u64;
     let table = read(&mut disk, start, size)?;

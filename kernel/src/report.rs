@@ -70,8 +70,12 @@ fn keep_saving() {
         if let Some(letter) = fs::records()
             && let Err(error) = save_in(letter)
         {
-            failures += 1;
-            println!("Registros: error {:#x} al guardar", error.0);
+            if error == Status::NO_SUCH_DEVICE {
+                println!("Registros: ya no está la memoria USB, y mi-os sigue sin ella");
+            } else {
+                failures += 1;
+                println!("Registros: error {:#x} al guardar", error.0);
+            }
         }
         scheduler::sleep_ms(500);
     }
@@ -219,6 +223,7 @@ fn show_pci() {
 }
 
 /// Until Enter is pressed or, in case there is no keyboard, for a while. Meanwhile it says what arrives.
+/// With Escape the computer is turned off, without needing the desktop nor a mouse.
 fn wait_for_enter() {
     const LONGEST: u64 = 180;
     const SOURCES: [(u8, &str); 4] = [
@@ -228,9 +233,8 @@ fn wait_for_enter() {
         (input::OTHER_MOUSE, "Ratón USB o Bluetooth: funciona"),
     ];
     input::forget_seen();
-    println!(
-        "Mueve el ratón, pulsa una letra y HAZ UNA FOTO. Con Intro se sigue; si no, en 3 minutos."
-    );
+    println!("Pulsa una letra, mueve el ratón si lo hay y HAZ UNA FOTO.");
+    println!("Intro abre el escritorio, y Esc apaga. Sin pulsar nada, se abre solo en 3 minutos.");
     let mut said = 0;
     wait(LONGEST, || {
         let seen = input::seen();
@@ -240,8 +244,16 @@ fn wait_for_enter() {
             }
         }
         said |= seen;
-        seen & input::ENTER != 0
+        seen & (input::ENTER | input::ESCAPE) != 0
     });
+    if said & input::ESCAPE != 0 {
+        println!("Se apaga porque has pulsado Esc");
+        // For that to be kept too.
+        scheduler::sleep_ms(1500);
+        if let Err(error) = power::shut_down(comun::nt::power::OFF) {
+            println!("No se puede apagar: error {:#x}", error.0);
+        }
+    }
     // What has been typed is not for the first program.
     console::reset();
 }

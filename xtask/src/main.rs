@@ -515,6 +515,8 @@ const IN_MEMORY: &str = "memory";
 const SHOW_REPORT: &str = "report";
 /// Starts from a stick with the image for real computers.
 const REPORT: &str = "report";
+/// The same, but the stick is taken out, put back, and the computer turned off with the keyboard.
+const REPORT_UNPLUGGED: &str = "report-unplugged";
 /// With a disk that mi-os would format and a stick, neither of which it may touch then.
 const MEMORY_UNTOUCHED: &str = "memory-untouched";
 
@@ -523,7 +525,8 @@ const MEMORY_UNTOUCHED: &str = "memory-untouched";
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 18] = [
+const PARTS: [(&str, &[Part]); 19] = [
+    (REPORT_UNPLUGGED, &[Part::Disk(Storage::Nvme)]),
     (REPORT, &[Part::Disk(Storage::Nvme)]),
     (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
     (FOREIGN_DISKS[1], &[Part::Disk(Storage::Sata)]),
@@ -1801,7 +1804,29 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 129] = [
+const SCENARIOS: [Scenario; 130] = [
+    Scenario {
+        name: REPORT_UNPLUGGED,
+        firmware: Firmware::Efi,
+        command_line: "memory report commit=probando",
+        disk: true,
+        network: false,
+        keys: &[
+            ("HAZ UNA FOTO", "<sacar>"),
+            (
+                "Registros: ya no está la memoria USB",
+                "<meter report-unplugged-stick>",
+            ),
+            (r"D:\registro-2.txt", "<esperar 2000><esc>"),
+        ],
+        expected: &[
+            r"Registros: se guardan en D:\registro-1.txt",
+            "USB: D: ya no está",
+            r"Registros: se guardan en D:\registro-2.txt",
+            "Se apaga porque has pulsado Esc",
+            "Apagando.",
+        ],
+    },
     Scenario {
         name: REPORT,
         firmware: Firmware::Efi,
@@ -4801,7 +4826,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == MEMORY_UNTOUCHED {
         return test_untouched(scenario, build, folder);
     }
-    if scenario.name == REPORT {
+    if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
         return test_report(scenario, build, folder);
     }
     let server = match scenario.command_line.contains(SERVER) {
@@ -5152,45 +5177,69 @@ fn test_untouched(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     })
 }
 
-/// Starts from a stick with the image and looks from here at what it has left written. There are another
-/// one and a disk that mi-os would format, which it must not touch.
+/// Starts from a stick with the image and looks from here at what it has left written. There is also a
+/// disk that mi-os would format and, in one of them, another stick: it must not touch either.
 fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     /// Several times what it takes to save what is pending.
     const MARGIN: Duration = Duration::from_secs(4);
+    let is_unplugged = scenario.name == REPORT_UNPLUGGED;
     let other = stick::BESIDE.path(folder);
-    let files = [("suyo.txt", b"no se toca".to_vec())];
-    stick::make(&stick::BESIDE, folder, &files)?;
-    let before = read(&other)?;
+    let mut before = Vec::new();
+    if !is_unplugged {
+        let files = [("suyo.txt", b"no se toca".to_vec())];
+        stick::make(&stick::BESIDE, folder, &files)?;
+        before = read(&other)?;
+    }
     let memory = 2 * TEST_MEMORY_MEGABYTES;
-    let iso = folder.join(format!("{}.iso", scenario.name));
+    let file = |end: &str| folder.join(format!("{}{end}", scenario.name));
+    let (iso, stick) = (file(".iso"), file("-stick.vhd"));
     run_temporary(scenario, build, folder, memory, None, None, |vm| {
         wait_output(vm, scenario, None)?;
-        std::thread::sleep(MARGIN);
-        vm.power_off()?;
+        // The other one turns itself off.
+        if !is_unplugged {
+            std::thread::sleep(MARGIN);
+            vm.power_off()?;
+        }
         wait_off(vm)?;
-        if read(&other)? != before {
+        if !is_unplugged && read(&other)? != before {
             return Err("the other stick has changed".into());
         }
-        if !disk::is_unused(&folder.join(format!("{}.vhd", scenario.name)))? {
+        if !disk::is_unused(&file(".vhd"))? {
             return Err("the disk has changed".into());
         }
         let shape = stick::shape_of(&read(&iso)?);
-        let kept = stick::look(&shape, folder, "registro-1.txt")?;
-        let kept = String::from_utf8(kept)?;
-        fs::write(folder.join("report.txt"), &kept)?;
-        // From the first thing it says to the last one, with the same words.
-        for text in [
-            "Pantalla: ",
-            "mi-os probando",
-            "PCI: ",
-            "Teclado PS/2: funciona",
-        ] {
-            if !kept.contains(text) {
-                return Err(format!("the records do not have «{text}»").into());
+        // From the first thing it says to the last one.
+        let kept: &[(&str, &[&str])] = match is_unplugged {
+            false => &[(
+                "registro-1.txt",
+                &[
+                    "Pantalla: ",
+                    "mi-os probando",
+                    "PCI: ",
+                    "Teclado PS/2: funciona",
+                ],
+            )],
+            true => &[
+                ("registro-1.txt", &["Pantalla: ", "PCI: "]),
+                (
+                    "registro-2.txt",
+                    &[
+                        "Pantalla: ",
+                        "ya no está",
+                        "Se apaga porque has pulsado Esc",
+                    ],
+                ),
+            ],
+        };
+        for (name, texts) in kept {
+            let kept = String::from_utf8(stick::look_at(&shape, &stick, name)?)?;
+            fs::write(file(&format!("-{name}")), &kept)?;
+            if let Some(text) = texts.iter().find(|&&text| !kept.contains(text)) {
+                return Err(format!("{name} does not have «{text}»").into());
             }
         }
         // Nothing but the volume for records has changed in the stick.
-        let (image, stick) = (read(&iso)?, read(&shape.path(folder))?);
+        let (image, stick) = (read(&iso)?, read(&stick)?);
         let end = shape.start as usize * 512;
         match image[..end] == stick[..end] {
             true => Ok(()),
@@ -5379,12 +5428,15 @@ fn run_temporary(
             vm.add_sticks()?;
             vm.plug_stick("0", Some(&stick::ALONE.path(folder)))?;
         }
-        if scenario.name == REPORT {
+        if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
             vm.plug_usb()?;
             vm.add_sticks()?;
-            let stick = stick::from_image(&iso, folder)?;
-            vm.plug_stick("0", Some(&stick.path(folder)))?;
-            vm.plug_stick("1", Some(&stick::BESIDE.path(folder)))?;
+            let stick = folder.join(format!("{}-stick.vhd", scenario.name));
+            stick::from_image(&iso, &stick)?;
+            vm.plug_stick("0", Some(&stick))?;
+            if scenario.name == REPORT {
+                vm.plug_stick("1", Some(&stick::BESIDE.path(folder)))?;
+            }
             vm.take_disc_out()?;
         }
         if let Some(radio) = radio {

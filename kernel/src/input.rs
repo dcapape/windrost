@@ -67,12 +67,13 @@ impl Queue {
 }
 
 /// What has arrived since `forget_seen`: keys and movements of the PS/2 devices and of the others, and
-/// Enter from any of them.
+/// Enter and Escape from any of them.
 pub const KEYS: u8 = 1 << 0;
 pub const MOUSE: u8 = 1 << 1;
 pub const OTHER_KEYS: u8 = 1 << 2;
 pub const OTHER_MOUSE: u8 = 1 << 3;
 pub const ENTER: u8 = 1 << 4;
+pub const ESCAPE: u8 = 1 << 5;
 static SEEN: AtomicU8 = AtomicU8::new(0);
 
 pub fn seen() -> u8 {
@@ -85,9 +86,12 @@ pub fn forget_seen() {
 
 /// Of a key, its code when it is pressed.
 fn see(source: u8, code: Option<u8>) {
-    const ENTER_CODE: u8 = 0x1C;
-    let enter = if code == Some(ENTER_CODE) { ENTER } else { 0 };
-    SEEN.fetch_or(source | enter, Ordering::Relaxed);
+    let which = match code {
+        Some(0x1C) => ENTER,
+        Some(0x01) => ESCAPE,
+        _ => 0,
+    };
+    SEEN.fetch_or(source | which, Ordering::Relaxed);
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
