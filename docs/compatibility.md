@@ -336,7 +336,11 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - Windows use Selawik, with the metrics of Segoe UI. The console and fixed-width text use Cousine, with
   the metrics of Courier New. Symbols that they lack come from Noto Sans Symbols. There are no color
   emoji.
-- Italics are drawn by slanting the regular font.
+- Programs that ask for Arial or Times New Roman get Arimo and Tinos, which have the same metrics. They
+  are in `C:\Windows\Fonts` with the file names of Windows, such as `arial.ttf`, and so is Selawik, as
+  `segoeui.ttf`.
+- Italics are drawn by slanting the regular font, except in Arial and Times New Roman, which have their
+  own.
 - Programs can add their own fonts (`AddFontResource`), which only they can see.
 - Programs that use "Segoe Fluent Icons" or "Segoe MDL2 Assets" get equivalents from
   [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Only the icons listed in

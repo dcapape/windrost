@@ -33,7 +33,11 @@ const BOLD: usize = 1;
 const ICONS: usize = 4;
 /// The symbols (★, ✓, ⚙…), which are only used for what the others do not have.
 const SYMBOLS: [usize; 2] = [5, 6];
-const COUNT: usize = 7;
+/// Those that have an italic file: the regular one, its bold, its italic and its bold italic.
+const ARIAL: usize = 7;
+const TIMES: usize = 11;
+const ITALIC: usize = 2;
+const COUNT: usize = 15;
 /// It is made by `gestor` and `xtask`: see `usuario/gestor/src/icons.rs`.
 const ICONS_FILE: &str = "iconos.ttf";
 
@@ -52,6 +56,14 @@ static FACES: [Face; COUNT] = [
     },
     Face::symbols("NotoSansSymbols2-Regular.ttf"),
     Face::symbols("NotoSansSymbols[wght].ttf"),
+    Face::arial("arial.ttf", 904),
+    Face::arial("arialbd.ttf", 980),
+    Face::arial("ariali.ttf", 904),
+    Face::arial("arialbi.ttf", 980),
+    Face::times("times.ttf", 822),
+    Face::times("timesbd.ttf", 874),
+    Face::times("timesi.ttf", 824),
+    Face::times("timesbi.ttf", 844),
 ];
 
 impl Face {
@@ -74,6 +86,27 @@ impl Face {
             descent: 615,
             average: 1229,
             widest: 1229,
+        }
+    }
+
+    /// The file states more height, for its accents, and an average of all its alphabets. These are
+    /// those of Arial: the average is that of the lowercase letters, by how often they are used.
+    const fn arial(file: &'static str, average: i32) -> Self {
+        Self {
+            file,
+            units: UNITS,
+            ascent: 1854,
+            descent: 434,
+            average,
+            widest: 5810,
+        }
+    }
+
+    const fn times(file: &'static str, average: i32) -> Self {
+        Self {
+            ascent: 1825,
+            descent: 443,
+            ..Self::arial(file, average)
         }
     }
 
@@ -357,8 +390,27 @@ impl Sized {
         Some((sized, found.italic))
     }
 
+    /// Arial or Times New Roman, by their name in lowercase. It also says whether it is already
+    /// italic.
+    pub fn named(name: &[u16], bold: bool, italic: bool, height: i32) -> Option<(Self, bool)> {
+        const NAMES: [(&str, usize); 4] = [
+            ("arial", ARIAL),
+            ("arimo", ARIAL),
+            ("times new roman", TIMES),
+            ("tinos", TIMES),
+        ];
+        let is_it = |(own, _): &&(&str, usize)| own.encode_utf16().eq(name.iter().copied());
+        let (_, first) = NAMES.iter().find(is_it)?;
+        let index = first + bold as usize * BOLD + italic as usize * ITALIC;
+        Some((Self::of(index, height), italic))
+    }
+
     fn of(index: usize, height: i32) -> Self {
-        let bold = index < ICONS && index & BOLD != 0;
+        let bold = match index {
+            ..ICONS => index & BOLD != 0,
+            ARIAL.. => (index - ARIAL) & BOLD != 0,
+            _ => false,
+        };
         Self::with(index, FACES[index], bold, height)
     }
 
@@ -440,7 +492,7 @@ impl Sized {
     fn find_exact(&self, c: char) -> Option<(&'static File, u16)> {
         let others = match self.index {
             ICONS => [FIXED, FIXED],
-            ..COUNT => [self.index | FIXED; 2],
+            ..ICONS => [self.index | FIXED; 2],
             _ => [self.bold as usize, FIXED | self.bold as usize],
         };
         find_in(core::iter::once(self.index).chain(others), c)

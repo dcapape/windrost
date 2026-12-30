@@ -1995,7 +1995,7 @@ const SCENARIOS: [Scenario; 77] = [
             "atajos del registro: bien",
             "teclado en la ventana activa: bien",
             "dibujos del programa: bien",
-            r#"letras: 106 ["Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik"]"#,
+            r#"letras: 110 ["Arial", "Arimo", "Courier New", "Cousine", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI", "Selawik", "Times New Roman", "Tinos"]"#,
             r#"[("Segoe UI", "Normal", 400, 4), ("Segoe UI", "Cursiva", 400, 4), ("Segoe UI", "Negrita", 700, 4)"#,
             "hay red: 1 1",
             "[código de salida: 0x0]",

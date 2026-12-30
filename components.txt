@@ -27,6 +27,8 @@ redox-base | 9397a4ee3621 | https://github.com/dcapape/redox-base | MIT | the In
 # name | version | origin | license | purpose
 selawik | 1.01 | https://github.com/microsoft/Selawik | OFL-1.1 | window font, with the metrics of Segoe UI
 cousine | e7c22d9f3e21 | https://github.com/google/fonts/tree/main/ofl/cousine | OFL-1.1 | console and monospace font, with the metrics of Courier New
+arimo | 4a6255f26991 | https://github.com/googlefonts/arimo | OFL-1.1 | what programs and web pages get as Arial, with its metrics
+tinos | 3b4482a99b80 | https://github.com/googlefonts/tinos | OFL-1.1 | what they get as Times New Roman, with its metrics
 notosanssymbols2 | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols2 | OFL-1.1 | symbols the other fonts do not have, such as ★ and ✓
 notosanssymbols | 8b0a1d0f5983 | https://github.com/google/fonts/tree/main/ofl/notosanssymbols | OFL-1.1 | more symbols, such as ⚙ and ↗
 iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT | the icon font, with the codes of "Segoe Fluent Icons"; only what is in `usuario/gestor/iconos.txt` is shipped from it

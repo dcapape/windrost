@@ -24,17 +24,50 @@ const LIMINE_FILES: [&str; 3] = [
     "limine-uefi-cd.bin",
 ];
 /// The fonts, with the files used from each one and their license.
-const FONTS: [(&str, &[&str]); 4] = [
+const FONTS: [(&str, &[&str]); 6] = [
     ("selawik", &["selawk.ttf", "selawkb.ttf", "LICENSE.txt"]),
     (
         "cousine",
         &["Cousine-Regular.ttf", "Cousine-Bold.ttf", "OFL.txt"],
     ),
     (
+        "arimo",
+        &[
+            "Arimo-Regular.ttf",
+            "Arimo-Italic.ttf",
+            "Arimo-Bold.ttf",
+            "Arimo-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
+        "tinos",
+        &[
+            "Tinos-Regular.ttf",
+            "Tinos-Italic.ttf",
+            "Tinos-Bold.ttf",
+            "Tinos-BoldItalic.ttf",
+            "OFL.txt",
+        ],
+    ),
+    (
         "notosanssymbols2",
         &["NotoSansSymbols2-Regular.ttf", "OFL.txt"],
     ),
     ("notosanssymbols", &["NotoSansSymbols[wght].ttf", "OFL.txt"]),
+];
+/// The name in Windows of the ones that stand in for its fonts: some programs open the file itself.
+const WINDOWS_NAMES: [(&str, &str); 10] = [
+    ("selawk.ttf", "segoeui.ttf"),
+    ("selawkb.ttf", "segoeuib.ttf"),
+    ("Arimo-Regular.ttf", "arial.ttf"),
+    ("Arimo-Italic.ttf", "ariali.ttf"),
+    ("Arimo-Bold.ttf", "arialbd.ttf"),
+    ("Arimo-BoldItalic.ttf", "arialbi.ttf"),
+    ("Tinos-Regular.ttf", "times.ttf"),
+    ("Tinos-Italic.ttf", "timesi.ttf"),
+    ("Tinos-Bold.ttf", "timesbd.ttf"),
+    ("Tinos-BoldItalic.ttf", "timesbi.ttf"),
 ];
 /// The Unix commands, shipped with mi-os.
 const COREUTILS: &str = "https://github.com/uutils/coreutils";
@@ -72,6 +105,9 @@ const RUSTYARD_FILES: [&str; 2] = ["rustyard.exe", "LICENSE"];
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
 const GOOGLE_FONTS: &str = "https://github.com/google/fonts";
+/// Where Google Fonts takes Arimo and Tinos from. Here Arimo also has a file for each style, instead
+/// of a single variable one.
+const GOOGLE_FONTS_SOURCES: &str = "https://github.com/googlefonts";
 /// Prebuilt Mesa comes from here: upstream only publishes the code. Of everything there, the
 /// two parts that draw on the CPU are used: llvmpipe for OpenGL and lavapipe for Vulkan.
 const MESA: &str = "https://github.com/mmozeiko/build-mesa";
@@ -613,7 +649,13 @@ fn font_is(folder: &Path, name: &str, version: &str) -> bool {
 pub fn font_files() -> Vec<(&'static str, PathBuf)> {
     let files = |&(name, files): &(&'static str, &'static [&'static str])| {
         let fonts = files.iter().filter(|file| file.ends_with(".ttf"));
-        fonts.map(move |&file| (file, font_folder(name).join(file)))
+        fonts.flat_map(move |&file| {
+            let windows = WINDOWS_NAMES.iter().find(|(own, _)| *own == file);
+            // The window font, which is small, keeps its own name too.
+            let own = (windows.is_none() || name == "selawik").then_some(file);
+            let names = own.into_iter().chain(windows.map(|(_, name)| *name));
+            names.map(move |destination| (destination, font_folder(name).join(file)))
+        })
     };
     FONTS.iter().flat_map(files).collect()
 }
@@ -754,6 +796,9 @@ fn latest(name: &str) -> Result<String> {
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
         "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             latest_change(GOOGLE_FONTS, &format!("main/ofl/{name}"))
+        }
+        "arimo" | "tinos" => {
+            latest_change(&format!("{GOOGLE_FONTS_SOURCES}/{name}"), "main/fonts/ttf")
         }
         DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
         SETTINGS_NAME => latest_change(SETTINGS, SETTINGS_BRANCH),
@@ -1180,6 +1225,19 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
                 for file in *files {
                     let file_name = file.replace('[', "%5B").replace(']', "%5D");
                     let url = format!("{RAW}/google/fonts/{version}/ofl/{name}/{file_name}");
+                    save(&url, &folder.join(file))?;
+                }
+            }
+        }
+        "arimo" | "tinos" => {
+            for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
+                for file in *files {
+                    let inner = if file.ends_with(".ttf") {
+                        "fonts/ttf/"
+                    } else {
+                        ""
+                    };
+                    let url = format!("{RAW}/googlefonts/{name}/{version}/{inner}{file}");
                     save(&url, &folder.join(file))?;
                 }
             }
