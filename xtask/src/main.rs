@@ -5254,6 +5254,7 @@ fn run_temporary(
         {
             vm.plug_usb()?;
             match scenario.name {
+                adapter::NAME => {}
                 USB_KERNEL => vm.plug_usb_disc(&iso)?,
                 USB_STICK => {
                     let program = read(&programs_dir().join("shared_folders.exe"))?;
@@ -5269,7 +5270,6 @@ fn run_temporary(
                     vm.add_sticks()?;
                     vm.plug_stick("0", Some(&stick::PLAIN.path(folder)))?;
                 }
-                adapter::NAME => {}
                 _ => vm.use_usb_input()?,
             }
         }

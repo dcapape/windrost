@@ -1239,12 +1239,12 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
     pattern[p..].iter().all(|&c| c == '*')
 }
 
-/// Reads a whole file.
 /// There is a disk.
 pub fn is_ready() -> bool {
     FILES.lock().is_some()
 }
 
+/// Reads a whole file.
 pub fn read_file(path: &str) -> Result<Vec<u8>> {
     const MAX_SIZE: u64 = 256 << 20;
     let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;

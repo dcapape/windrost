@@ -92,10 +92,10 @@ pub enum Failure {
     Transfer(u8),
     /// What the device says of itself does not make sense.
     Nonsense,
-    /// It has been reset: it has to be met again.
-    Restarted,
     /// It is no longer plugged in.
     Gone,
+    /// It has been reset: it has to be met again.
+    Restarted,
 }
 
 impl From<OutOfMemory> for Failure {

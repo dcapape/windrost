@@ -718,7 +718,7 @@ fn adapter() {
     const BROKEN: u32 = 4;
     let start = Instant::now();
     println!("enchufa el adaptador.");
-    while ![ON, BROKEN].contains(&state()) && start.elapsed() < Duration::from_secs(180) {
+    while ![ON, BROKEN].contains(&state()) && start.elapsed() < Duration::from_secs(900) {
         sleep(Duration::from_millis(50));
     }
     println!("estado: {}", state());

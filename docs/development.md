@@ -185,8 +185,11 @@ command to run and the keys to press. It saves a screenshot after each step in `
 it into a temporary machine, shows what mi-os does with it and gives it back. Meanwhile, Windows does
 not have it. `VBoxManage list usbhost` says the numbers.
 
-Windows may not let go of an adapter that is inside the computer. The command then says so and waits
-for a while, in case it is plugged in again or restarted.
+VirtualBox can only take an adapter when Windows meets it again. For one that is inside the computer,
+the command says which USB hub has to be restarted, as administrator, and waits for it.
+
+It has not worked yet: on Windows 11 build 26300, with VirtualBox 7.2.24, Windows kept the MT7922 that is
+inside a laptop, also after restarting its hub. No other adapter has been tried.
 
 ## Testing applications
 
