@@ -1,0 +1,36 @@
+[package]
+name = "utiles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "utiles"
+path = "src/main.rs"
+
+[[bin]]
+name = "redes"
+path = "src/red/main.rs"
+
+[[bin]]
+name = "rundll32"
+path = "src/rundll32.rs"
+
+[[bin]]
+name = "regsvr32"
+path = "src/regsvr32.rs"
+test = false
+
+[[bin]]
+name = "keeper"
+path = "src/keeper.rs"
+test = false
+
+[[bin]]
+name = "regserver"
+path = "src/regserver.rs"
+test = false
+
+[dependencies]
+ordenes = { path = "../ordenes" }
+comun = { path = "../../comun" }

@@ -3,10 +3,14 @@
 
 use crate::routes::Forward;
 use crate::{
-    AF_INET, AF_INET6, Endpoint, NO_WAIT, cards, connections, error, network, routes, set_error,
+    AF_INET, AF_INET6, Endpoint, NO_WAIT, NtQueryNetworkCounters, cards, connections, error,
+    give_table, neighbors, network, routes, set_error,
 };
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::nt::{Neighbor, NetworkCounters, counter};
+use core::array;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::ptr;
 
@@ -86,10 +90,32 @@ pub extern "system" fn GetAdapterOrderMap() -> u64 {
     0
 }
 
-/// `MIB_IPNETTABLE`: the system keeps the neighbors to itself.
+/// `MIB_IPNETTABLE`: the computers of this network whose card is known.
 #[unsafe(no_mangle)]
-pub extern "system" fn GetIpNetTable() -> u32 {
-    error::NO_DATA
+pub unsafe extern "system" fn GetIpNetTable(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
+    const DYNAMIC: u32 = 3;
+    if size.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let mut neighbors = neighbors();
+    neighbors.retain(|one| one.family == Endpoint::V4);
+    if neighbors.is_empty() {
+        return error::NO_DATA;
+    }
+    // By number, as Windows does if asked to.
+    neighbors.sort_by_key(|one| one.address);
+    let row = |one: &Neighbor| {
+        let mut row = network::CARD.to_le_bytes().to_vec();
+        row.extend((one.mac.len() as u32).to_le_bytes());
+        row.extend(one.mac);
+        row.extend([0; 2]);
+        row.extend(&one.address[..4]);
+        row.extend(DYNAMIC.to_le_bytes());
+        row
+    };
+    let rows: Vec<Vec<u8>> = neighbors.iter().map(row).collect();
+    // SAFETY: the caller guarantees it.
+    unsafe { give_table(&rows, 4, target, size) }
 }
 
 #[unsafe(no_mangle)]
@@ -330,8 +356,24 @@ pub extern "system" fn GetRTTAndHopCount() -> i32 {
 
 // --- Cuentas ---
 
-/// `MIB_TCPSTATS`. The kernel does not count the packets of each protocol: they are zero, and what
-/// is known is how many connections there are now.
+/// What the kernel has counted since boot.
+fn counters() -> Box<NetworkCounters> {
+    let mut found = Box::new(NetworkCounters {
+        all: [[0; counter::COUNT]; 2],
+        messages: [[[0; 256]; 2]; 2],
+    });
+    // SAFETY: the pointer is valid. If it does not work, they stay at zero.
+    unsafe { NtQueryNetworkCounters(&mut *found) };
+    found
+}
+
+/// Those of one version, given by their number.
+fn counts(family: u16) -> impl Fn(usize) -> u64 {
+    let all = counters().all[(family == Endpoint::V6) as usize];
+    move |which| all[which]
+}
+
+/// `MIB_TCPSTATS`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct TcpNumbers {
@@ -356,20 +398,40 @@ pub struct LongTcpNumbers {
     connections: u32,
 }
 
+/// The repeated ones go apart.
+fn sent_segments(count: impl Fn(usize) -> u64) -> u64 {
+    let sent = count(counter::SEGMENTS_SENT);
+    sent.saturating_sub(count(counter::REPEATED))
+}
+
 fn tcp_numbers(family: u16) -> TcpNumbers {
     const VAN_JACOBSON: u32 = 4;
     const ESTABLISHED: u32 = 5;
     const CLOSE_WAIT: u32 = 8;
     let all = connections(network::TCP, family);
+    let count = counts(family);
     let is_up = |state| matches!(state, ESTABLISHED | CLOSE_WAIT);
     TcpNumbers {
         algorithm: VAN_JACOBSON,
         least: 300,
         most: 120_000,
         limit: u32::MAX,
+        opened: [
+            counter::OPENED,
+            counter::ACCEPTED,
+            counter::FAILED,
+            counter::CUT,
+        ]
+        .map(|which| count(which) as u32),
         established: all.iter().filter(|one| is_up(one.state)).count() as u32,
+        packets: [
+            count(counter::SEGMENTS) as u32,
+            sent_segments(&count) as u32,
+            count(counter::REPEATED) as u32,
+            count(counter::BAD_SEGMENTS) as u32,
+            count(counter::REFUSALS) as u32,
+        ],
         connections: all.len() as u32,
-        ..TcpNumbers::default()
     }
 }
 
@@ -389,18 +451,24 @@ pub unsafe extern "system" fn GetTcpStatistics(target: *mut TcpNumbers) -> u32 {
 pub unsafe extern "system" fn GetTcpStatisticsEx2(target: *mut LongTcpNumbers, family: u32) -> u32 {
     let convert = |family| {
         let found = tcp_numbers(family);
-        let TcpNumbers {
-            algorithm,
-            least,
-            most,
-            limit,
-            established,
-            ..
-        } = found;
+        let count = counts(family);
+        let [opened, accepted, failed, cut] = found.opened;
+        let [_, _, others @ ..] = found.packets;
         LongTcpNumbers {
-            start: [algorithm, least, most, limit, 0, 0, 0, 0, established],
+            start: [
+                found.algorithm,
+                found.least,
+                found.most,
+                found.limit,
+                opened,
+                accepted,
+                failed,
+                cut,
+                found.established,
+            ],
+            packets: [count(counter::SEGMENTS), sent_segments(&count)],
+            others,
             connections: found.connections,
-            ..LongTcpNumbers::default()
         }
     };
     // SAFETY: igual.
@@ -426,7 +494,16 @@ unsafe fn put<T>(target: *mut T, family: u32, count: impl Fn(u16) -> T) -> u32 {
 /// ports are open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUdpStatisticsEx(target: *mut [u32; 5], family: u32) -> u32 {
-    let count = |family| [0, 0, 0, 0, connections(network::UDP, family).len() as u32];
+    let count = |family| {
+        let count = counts(family);
+        [
+            count(counter::DATAGRAMS) as u32,
+            count(counter::NO_PORT) as u32,
+            count(counter::BAD_DATAGRAMS) as u32,
+            count(counter::DATAGRAMS_SENT) as u32,
+            connections(network::UDP, family).len() as u32,
+        ]
+    };
     // SAFETY: the caller guarantees it.
     unsafe { put(target, family, count) }
 }
@@ -437,9 +514,19 @@ pub unsafe extern "system" fn GetUdpStatistics(target: *mut [u32; 5]) -> u32 {
     unsafe { GetUdpStatisticsEx(target, AF_INET as u32) }
 }
 
+/// `MIB_UDPSTATS2`: the same, with what was received and what was sent in 64 bits.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUdpStatisticsEx2(target: *mut [u64; 4], family: u32) -> u32 {
-    let count = |family| [0, 0, 0, connections(network::UDP, family).len() as u64];
+    let count = |family| {
+        let count = counts(family);
+        let nobody = count(counter::NO_PORT) as u32 as u64;
+        [
+            count(counter::DATAGRAMS),
+            nobody | count(counter::BAD_DATAGRAMS) << 32,
+            count(counter::DATAGRAMS_SENT),
+            connections(network::UDP, family).len() as u64,
+        ]
+    };
     // SAFETY: igual.
     unsafe { put(target, family, count) }
 }
@@ -451,34 +538,65 @@ pub struct IpNumbers {
     forwards: u32,
     hops: u32,
     received: u32,
+    /// Bad headers, those for others, the forwarded ones, those of unknown protocols and those for
+    /// which there was no room.
     errors: [u32; 5],
     delivered: u32,
     sent: u32,
-    others: [u32; 9],
-    dropped: u32,
+    /// Those without a route as decided by a router, those for which there was no room and those
+    /// without a route.
+    lost: [u32; 3],
+    /// For how many seconds the pieces are kept, how many have arrived, the joined packets and
+    /// those that were not.
+    joined: [u32; 4],
+    /// Split packets, those that could not be and the pieces.
+    split: [u32; 3],
     cards: u32,
     addresses: u32,
     routes: u32,
 }
 const _: () = assert!(size_of::<IpNumbers>() == 23 * 4);
 
-/// What has gone through the cards, which is all from the Internet except for the odd query.
 fn ip_numbers(family: u16) -> IpNumbers {
     const HOPS: u32 = 128;
     const DOES_NOT_FORWARD: u32 = 2;
+    const PATIENCE: u32 = 60;
     let cards = cards(NO_WAIT);
     let own = cards
         .iter()
         .flat_map(|card| card.all().map(|own| own.address));
     let is_long = family == Endpoint::V6;
+    let count = counts(family);
+    let count = |which| count(which) as u32;
     let ways = routes::routes(NO_WAIT).into_iter();
     IpNumbers {
         forwards: DOES_NOT_FORWARD,
         hops: HOPS,
+        received: count(counter::RECEIVED),
+        errors: [
+            count(counter::BAD_HEADER),
+            count(counter::FOREIGN),
+            0,
+            count(counter::UNKNOWN_PROTOCOL),
+            0,
+        ],
+        delivered: count(counter::DELIVERED),
+        sent: count(counter::SENT),
+        lost: [0, count(counter::DROPPED), count(counter::NO_ROUTE)],
+        joined: [
+            PATIENCE,
+            count(counter::PIECES),
+            count(counter::JOINED),
+            count(counter::NOT_JOINED),
+        ],
+        split: [
+            count(counter::SPLIT),
+            count(counter::NOT_SPLIT),
+            count(counter::PIECES_MADE),
+        ],
         cards: cards.iter().filter(|card| card.has(family)).count() as u32,
         addresses: own.filter(|own| own.is_ipv6() == is_long).count() as u32,
         routes: ways.filter(|way| way.to.is_ipv6() == is_long).count() as u32,
-        ..IpNumbers::default()
     }
 }
 
@@ -494,12 +612,36 @@ pub unsafe extern "system" fn GetIpStatistics(target: *mut IpNumbers) -> u32 {
     unsafe { GetIpStatisticsEx(target, AF_INET as u32) }
 }
 
-/// `MIB_ICMP`: thirteen counters of what was received and as many of what was sent, which are not
-/// kept.
+/// The ICMP messages of each type received and sent, and how many of the received ones were wrong.
+fn messages(family: u16) -> ([[u32; 256]; 2], u32) {
+    let found = counters();
+    let which = (family == Endpoint::V6) as usize;
+    (
+        found.messages[which],
+        found.all[which][counter::BAD_MESSAGES] as u32,
+    )
+}
+
+/// `MIB_ICMP`: thirteen counters of what was received and as many of what was sent. How many there
+/// are, the wrong ones and those of each type, in this order.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetIcmpStatistics(target: *mut [u32; 26]) -> u32 {
+pub unsafe extern "system" fn GetIcmpStatistics(target: *mut [[u32; 13]; 2]) -> u32 {
+    const TYPES: [usize; 11] = [3, 11, 12, 4, 5, 8, 0, 13, 14, 17, 18];
+    let count = |family| {
+        let (all, wrong) = messages(family);
+        array::from_fn(|way| {
+            let mut numbers = [0; 13];
+            let wrong = if way == 0 { wrong } else { 0 };
+            numbers[0] = all[way].iter().sum::<u32>() + wrong;
+            numbers[1] = wrong;
+            for (place, kind) in numbers[2..].iter_mut().zip(TYPES) {
+                *place = all[way][kind];
+            }
+            numbers
+        })
+    };
     // SAFETY: the caller guarantees it.
-    unsafe { put(target, AF_INET as u32, |_| [0; 26]) }
+    unsafe { put(target, AF_INET as u32, count) }
 }
 
 /// `MIB_ICMP_EX`: two counters and one for each message type, in each direction.
@@ -508,8 +650,18 @@ pub unsafe extern "system" fn GetIcmpStatisticsEx(
     target: *mut [[u32; 258]; 2],
     family: u32,
 ) -> u32 {
+    let count = |family| {
+        let (all, wrong) = messages(family);
+        array::from_fn(|way| {
+            let mut numbers = [0; 258];
+            let wrong = if way == 0 { wrong } else { 0 };
+            numbers[..2].copy_from_slice(&[all[way].iter().sum::<u32>() + wrong, wrong]);
+            numbers[2..].copy_from_slice(&all[way]);
+            numbers
+        })
+    };
     // SAFETY: the caller guarantees it.
-    unsafe { put(target, family, |_| [[0; 258]; 2]) }
+    unsafe { put(target, family, count) }
 }
 
 // --- Who a connection belongs to ---

@@ -72,7 +72,7 @@ struct Turn(u64);
 impl Turn {
     fn take() -> Self {
         const FOREVER: u32 = u32::MAX;
-        let name = terminated(&wide("MiosSavedCookies"));
+        let name = terminated(&wide(comun::keeper::COOKIES_MUTEX));
         // SAFETY: the name ends in a null.
         unsafe {
             let mutex = CreateMutexW(0, 0, name.as_ptr());

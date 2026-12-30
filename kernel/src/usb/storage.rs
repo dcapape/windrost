@@ -517,6 +517,10 @@ fn mount(stick: &Arc<Stick>, unit: u8, card: u32, is_removable: bool) -> Option<
     let can_write = !matches!(mode, Ok(Some([_, _, flags, _])) if flags & PROTECTED != 0);
     match fs::plug(Box::new(disk), is_removable, can_write) {
         Ok(letter) => Some(letter),
+        Err(Status::UNRECOGNIZED_VOLUME) => {
+            println!("USB: una unidad que no es para los registros de mi-os: no se toca");
+            None
+        }
         Err(error) => {
             println!("USB: una unidad que no se puede usar ({:#x})", error.0);
             None

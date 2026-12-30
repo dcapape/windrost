@@ -8,6 +8,9 @@ use crate::layout::give;
 use crate::signed::{Algorithm as Parsed, Signer};
 use crate::{Blob, Bool, Result, ansi, error, finish, hash};
 use alloc::vec::Vec;
+use rustls::pki_types::{
+    AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm, alg_id,
+};
 
 /// `CERT_PUBLIC_KEY_INFO`.
 #[repr(C)]
@@ -20,6 +23,7 @@ const RSA: &str = "1.2.840.113549.1.1.1";
 const CURVE: &str = "1.2.840.10045.2.1";
 const P256: &str = "1.2.840.10045.3.1.7";
 const P384: &str = "1.3.132.0.34";
+const P521: &str = "1.3.132.0.35";
 
 /// Who signs, for verifying it (`CRYPT_VERIFY_CERT_SIGN_ISSUER_*`).
 pub const PUBLIC_KEY: u32 = 1;
@@ -65,6 +69,7 @@ fn export(id: &str, parameters: &[u8], key: &[u8]) -> Result<Exported> {
             let (algorithm, magic, size) = match curve.trim_end_matches('\0') {
                 P256 => ("ECDSA_P256", b"ECS1", 32u32),
                 P384 => ("ECDSA_P384", b"ECS3", 48),
+                P521 => ("ECDSA_P521", b"ECS5", 66),
                 _ => return Err(error::BAD_ALGORITHM),
             };
             // There is a 4 in front: both coordinates in full.
@@ -76,7 +81,7 @@ fn export(id: &str, parameters: &[u8], key: &[u8]) -> Result<Exported> {
                 algorithm,
                 kind: "ECCPUBLICBLOB",
                 blob: [&magic[..], &size.to_le_bytes(), point].concat(),
-                bits: size * 8,
+                bits: bcrypt::curve_bits(size),
             })
         }
         _ => Err(error::BAD_ALGORITHM),
@@ -87,7 +92,7 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-fn pair(id: &str, parameters: &[u8], key: &[u8]) -> Result<Pair> {
+pub fn pair(id: &str, parameters: &[u8], key: &[u8]) -> Result<Pair> {
     let Exported { kind, blob, .. } = export(id, parameters, key)?;
     let pair = match id {
         RSA => Pair::import_rsa(&units(kind), &blob, false),
@@ -118,18 +123,6 @@ pub fn of(certificate: &Data) -> Result<Pair> {
     unsafe { from_info(&info.key_algorithm, &info.key) }
 }
 
-/// The one of a root of which only the key is known: the contents of `SubjectPublicKeyInfo`.
-pub fn of_anchor(content: &[u8]) -> Result<Pair> {
-    let mut fields = Reader(content);
-    let read = || {
-        let algorithm = Parsed::parse(fields.expect(der::SEQUENCE)?.content)?;
-        let (_, key) = fields.expect(der::BIT_STRING)?.content.split_first()?;
-        Some((algorithm, key))
-    };
-    let (algorithm, key) = { read }().ok_or(error::BAD_TAG)?;
-    pair(&text(algorithm.id), algorithm.parameters, key)
-}
-
 /// The one of whoever is given.
 pub unsafe fn signer(kind: u32, who: *const u8) -> Result<Pair> {
     if who.is_null() {
@@ -152,7 +145,7 @@ pub unsafe fn signer(kind: u32, who: *const u8) -> Result<Pair> {
 // --- Firmas ---
 
 /// The hash of a signature algorithm.
-fn hash_of(id: &str) -> Option<(Kind, u32)> {
+pub fn hash_of(id: &str) -> Option<(Kind, u32)> {
     let name = match id {
         "1.2.840.113549.1.1.4" => "1.2.840.113549.2.5",
         "1.2.840.113549.1.1.5" | "1.3.14.3.2.29" | "1.2.840.10045.4.1" => "1.3.14.3.2.26",
@@ -203,6 +196,46 @@ fn text(id: &[u8]) -> alloc::string::String {
     let mut text = der::oid_to_text(id).unwrap_or_default();
     text.pop();
     text
+}
+
+/// The signatures with P-521 of the certificates of a chain, which `rustls-rustcrypto` does not
+/// check.
+#[derive(Debug)]
+struct WithP521(AlgorithmIdentifier, &'static str);
+
+impl SignatureVerificationAlgorithm for WithP521 {
+    fn verify_signature(
+        &self,
+        key: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> core::result::Result<(), InvalidSignature> {
+        let curve = bcrypt::pkcs8::oid(P521);
+        let key = pair(CURVE, &curve, key).map_err(|_| InvalidSignature)?;
+        verify(&key, self.1, &[message], signature).map_err(|_| InvalidSignature)
+    }
+
+    fn public_key_alg_id(&self) -> AlgorithmIdentifier {
+        alg_id::ECDSA_P521
+    }
+
+    fn signature_alg_id(&self) -> AlgorithmIdentifier {
+        self.0
+    }
+}
+
+/// All those that a chain can be signed with.
+pub fn algorithms() -> Vec<&'static dyn SignatureVerificationAlgorithm> {
+    static OWN: [WithP521; 3] = [
+        WithP521(alg_id::ECDSA_SHA512, "1.2.840.10045.4.3.4"),
+        WithP521(alg_id::ECDSA_SHA384, "1.2.840.10045.4.3.3"),
+        WithP521(alg_id::ECDSA_SHA256, "1.2.840.10045.4.3.2"),
+    ];
+    let known = rustls_rustcrypto::provider().signature_verification_algorithms;
+    let own = OWN
+        .iter()
+        .map(|one| one as &dyn SignatureVerificationAlgorithm);
+    known.all.iter().copied().chain(own).collect()
 }
 
 /// Whether what is signed is what the signer says. Without separate data it does not say.
@@ -388,8 +421,7 @@ macro_rules! no_containers {
     )* };
 }
 
-no_containers! { CryptImportPublicKeyInfo CryptImportPublicKeyInfoEx CryptExportPublicKeyInfo
-CryptExportPublicKeyInfoEx CryptExportPublicKeyInfoFromBCryptKeyHandle }
+no_containers! { CryptImportPublicKeyInfo CryptImportPublicKeyInfoEx }
 
 /// In bits. Zero if it is not understood.
 #[unsafe(no_mangle)]

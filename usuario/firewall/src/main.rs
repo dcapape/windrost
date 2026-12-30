@@ -12,7 +12,6 @@ mod dialogs;
 #[path = "../../regedit/src/form.rs"]
 mod form;
 mod icons;
-mod manifest;
 mod mios;
 mod model;
 #[allow(dead_code)]
@@ -25,6 +24,8 @@ mod table;
 mod tree;
 mod window;
 mod windows;
+
+ordenes::manifest!("manifest.xml");
 
 const TITLE: &str = "Firewall";
 const CLASS: &str = "MiOsFirewall";

@@ -1,12 +1,14 @@
-//! Certificate stores. They are all in the program's memory: the system ones are opened empty and
-//! cannot be changed, because there is nowhere to save them.
+//! Certificate stores. They are all in the program's memory; the changes of the system ones are also
+//! saved, as `system` says.
 
 use crate::certificate::{self, Certificate, Data};
 use crate::der;
+use crate::envelope::straight;
 use crate::layout::give;
 use crate::message::Message;
 use crate::property::Properties;
 use crate::signed::Signed;
+use crate::system::{self, Place, Watch, flag};
 use crate::{Blob, Bool, Result, duplicate, error, finish, release};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -24,6 +26,10 @@ pub struct Store {
     read_only: bool,
     /// The stores it joins, if it is a collection, and whether each one can be added to.
     children: Lock<Vec<Child>>,
+    /// Where it is saved, if it is.
+    place: Option<Place>,
+    /// For telling the program that it has changed.
+    watch: Lock<Option<Watch>>,
     pub properties: Properties,
 }
 
@@ -73,6 +79,81 @@ impl Store {
         })
     }
 
+    /// One that is saved there, with what it already has.
+    pub fn placed(place: Place) -> Arc<Self> {
+        let numbered = place.load().into_iter().map(|data| (next_id(), data));
+        Arc::new(Self {
+            certificates: Lock::new(numbered.collect()),
+            place: Some(place),
+            ..Self::default()
+        })
+    }
+
+    /// One that cannot be changed.
+    pub fn fixed(certificates: Vec<Arc<Data>>) -> Arc<Self> {
+        let numbered = certificates.into_iter().map(|data| (next_id(), data));
+        Arc::new(Self {
+            certificates: Lock::new(numbered.collect()),
+            read_only: true,
+            ..Self::default()
+        })
+    }
+
+    /// Several as one. What is added goes to the first one.
+    pub fn joined(stores: Vec<Arc<Self>>, read_only: bool) -> Arc<Self> {
+        let stores = stores.into_iter().enumerate();
+        let children = stores.map(|(at, store)| Child {
+            store,
+            writable: at == 0,
+            priority: 0,
+        });
+        Arc::new(Self {
+            children: Lock::new(children.collect()),
+            read_only,
+            ..Self::default()
+        })
+    }
+
+    /// Saves a certificate whose properties have changed, if it is of one that is saved.
+    pub fn save(&self, id: usize) -> Result {
+        let found = self
+            .certificates
+            .lock()
+            .iter()
+            .find(|one| one.0 == id)
+            .cloned();
+        match (found, &self.place) {
+            (Some((_, data)), Some(place)) => place.save(&data),
+            (Some(_), None) => Ok(()),
+            (None, _) => self.children().iter().try_for_each(|child| child.save(id)),
+        }
+    }
+
+    /// Reads again what is saved. The certificates that are still there keep their number.
+    fn reload(&self) {
+        if let Some(place) = &self.place {
+            let new = place.load();
+            let mut list = self.certificates.lock();
+            let number = |data: Arc<Data>| {
+                let old = list.iter().find(|(_, old)| old.der() == data.der());
+                (old.map_or_else(next_id, |old| old.0), data)
+            };
+            let mut new: Vec<_> = new.into_iter().map(number).collect();
+            new.sort_by_key(|one| one.0);
+            *list = new;
+        }
+        self.children().iter().for_each(|child| child.reload());
+    }
+
+    fn watch(&self, event: u64) -> Result {
+        if let Some(place) = &self.place {
+            *self.watch.lock() = Some(place.notify(event)?);
+        }
+        self.children()
+            .iter()
+            .try_for_each(|child| child.watch(event))
+    }
+
     /// Its own and those of the stores it joins.
     fn entries(&self) -> Vec<(usize, Arc<Data>)> {
         let mut all = self.certificates.lock().clone();
@@ -91,16 +172,40 @@ impl Store {
         self.entries().into_iter().map(|(_, data)| data).collect()
     }
 
+    /// The guardian asks the user if it is the roots that are going to change. With nothing locked:
+    /// the other threads of the program go on while the question is there.
+    fn ask(&self, data: &Data, is_new: bool) -> Result {
+        match self.place.as_ref().is_some_and(Place::needs_consent) {
+            true => crate::bcrypt::keeper::trust(&data.der(), is_new),
+            false => Ok(()),
+        }
+    }
+
     fn remove(&self, id: usize) -> Result {
+        let own = self
+            .certificates
+            .lock()
+            .iter()
+            .find(|one| one.0 == id)
+            .cloned();
+        if let Some((_, data)) = own {
+            self.ask(&data, false)?;
+        }
         let mut list = self.certificates.lock();
         if let Some(at) = list.iter().position(|(other, _)| *other == id) {
             if self.read_only {
                 return Err(error::ACCESS_DENIED);
             }
+            if let Some(place) = &self.place {
+                place.delete(&list[at].1)?;
+            }
             list.remove(at);
             return Ok(());
         }
         drop(list);
+        if self.read_only && self.entries().iter().any(|one| one.0 == id) {
+            return Err(error::ACCESS_DENIED);
+        }
         let mut children = self.children().into_iter();
         children
             .find_map(|child| match child.remove(id) {
@@ -124,21 +229,52 @@ impl Store {
             return first.ok_or(error::ACCESS_DENIED)?.add(data, disposition);
         }
         drop(children);
+        let old = self.certificates();
+        let old = old.iter().find(|old| old.is_same(&data));
+        let changes = match old {
+            // The same one, with other properties.
+            Some(old) if old.der() == data.der() => false,
+            Some(_) => !matches!(disposition, add::NEW | add::USE_EXISTING),
+            None => true,
+        };
+        if changes {
+            self.ask(&data, true)?;
+        }
         let mut list = self.certificates.lock();
+        // It is only added if it can be saved.
+        let save = |old: Option<&Data>| match &self.place {
+            Some(place) => {
+                place.save(&data)?;
+                match old.filter(|old| old.der() != data.der()) {
+                    Some(old) => place.delete(old),
+                    None => Ok(()),
+                }
+            }
+            None => Ok(()),
+        };
         let existing = list.iter().position(|(_, other)| other.is_same(&data));
         let index = match (disposition, existing) {
+            // One that is saved cannot be twice.
+            (add::ALWAYS, Some(index)) if self.place.is_some() => {
+                save(Some(&list[index].1))?;
+                list[index].1 = data;
+                index
+            }
             (add::ALWAYS, _) | (add::NEW..=add::NEWER_INHERIT, None) => {
+                save(None)?;
                 list.push((next_id(), data));
                 list.len() - 1
             }
             (add::USE_EXISTING, Some(index)) => index,
             (add::REPLACE_EXISTING | add::REPLACE_EXISTING_INHERIT, Some(index)) => {
+                save(Some(&list[index].1))?;
                 list[index].1 = data;
                 index
             }
             (add::NEWER | add::NEWER_INHERIT, Some(index))
                 if data.not_before() > list[index].1.not_before() =>
             {
+                save(Some(&list[index].1))?;
                 list[index].1 = data;
                 index
             }
@@ -183,8 +319,9 @@ unsafe fn add(
 }
 
 /// The name of a system store. Whose it is may go in front.
-unsafe fn system_name(name: *const u8, wide: bool) -> String {
-    let whole = unsafe { text(name, wide) }.to_ascii_uppercase();
+pub unsafe fn system_name(name: *const u8, wide: bool) -> String {
+    // SAFETY: the caller guarantees it.
+    let whole = unsafe { text(name, wide) };
     let last = whole.rsplit('\\').next();
     last.unwrap_or_default().into()
 }
@@ -209,7 +346,7 @@ pub unsafe extern "system" fn CertOpenStore(
     provider: *const u8,
     _encoding: u32,
     _cryptography: u64,
-    _flags: u32,
+    flags: u32,
     parameter: *const u8,
 ) -> *const Store {
     const MESSAGE: usize = 1;
@@ -221,20 +358,24 @@ pub unsafe extern "system" fn CertOpenStore(
     const FILE_A: usize = 7;
     const FILE: usize = 8;
     const COLLECTION: usize = 11;
+    /// Only what is in the registry of one place.
+    const REGISTRY_A: usize = 12;
+    const REGISTRY: usize = 13;
     // SAFETY: the caller guarantees it.
     let opened = unsafe {
         match provider.addr() {
             MEMORY | COLLECTION => Ok(Arc::new(Store::default())),
             _ if parameter.is_null() => Err(error::INVALID_ARGUMENT),
-            kind @ (SYSTEM_A | SYSTEM) => match system_name(parameter, kind == SYSTEM).as_str() {
-                // Only the name and the key of the roots are available, not the certificate that
-                // would have to be shown. Saying that there are none would be a lie.
-                "ROOT" | "AUTHROOT" => Err(error::FILE_NOT_FOUND),
-                _ => Ok(Arc::new(Store {
-                    read_only: true,
-                    ..Store::default()
-                })),
-            },
+            kind @ (SYSTEM_A | SYSTEM | REGISTRY_A | REGISTRY) => {
+                let name = system_name(parameter, matches!(kind, SYSTEM | REGISTRY));
+                let only_registry = matches!(kind, REGISTRY_A | REGISTRY);
+                match system::open(&name, flags, only_registry) {
+                    Ok(Some(store)) => Ok(store),
+                    // Deleted. The program knows it because there is no error.
+                    Ok(None) => Err(0),
+                    Err(error) => Err(error),
+                }
+            }
             MESSAGE => match (*parameter.cast::<Message>()).certificates() {
                 Some(list) => Ok(Store::with(list)),
                 None => Err(error::UNEXPECTED_ENCODING),
@@ -268,7 +409,7 @@ fn saved(bytes: &[u8]) -> Result<Vec<Arc<Data>>> {
     }
     let plain = crate::text::decode_any(bytes);
     let bytes = plain.as_deref().unwrap_or(bytes);
-    if let Some(message) = Signed::parse(bytes) {
+    if let Some(message) = Signed::parse(&straight(bytes)) {
         let list = message.certificates.into_iter();
         return Ok(list.filter_map(Data::parse).collect());
     }
@@ -284,7 +425,7 @@ pub unsafe extern "system" fn CertOpenSystemStoreW(
 ) -> *const Store {
     const SYSTEM: *const u8 = ptr::without_provenance(10);
     // SAFETY: the caller guarantees it.
-    unsafe { CertOpenStore(SYSTEM, 0, 0, 0, name.cast()) }
+    unsafe { CertOpenStore(SYSTEM, 0, 0, flag::OF_USER, name.cast()) }
 }
 
 #[unsafe(no_mangle)]
@@ -294,7 +435,7 @@ pub unsafe extern "system" fn CertOpenSystemStoreA(
 ) -> *const Store {
     const SYSTEM: *const u8 = ptr::without_provenance(9);
     // SAFETY: the caller guarantees it.
-    unsafe { CertOpenStore(SYSTEM, 0, 0, 0, name) }
+    unsafe { CertOpenStore(SYSTEM, 0, 0, flag::OF_USER, name) }
 }
 
 // --- Colecciones ---
@@ -340,20 +481,44 @@ pub unsafe extern "system" fn CertRemoveStoreFromCollection(
     }
 }
 
-/// A system store does not change, so it is always up to date and there is nothing to notify about.
+/// Everything is saved as it is changed. What other programs do is only seen when it is asked for.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertControlStore(
     store: *const Store,
     _flags: u32,
     control: u32,
-    _parameter: u64,
+    parameter: *const u64,
 ) -> Bool {
-    // SAFETY: the caller guarantees it.
-    finish(match unsafe { store.as_ref() } {
-        Some(store) if store.read_only && (1..=5).contains(&control) => Ok(()),
-        Some(_) => Err(error::NOT_SUPPORTED),
-        None => Err(error::INVALID_ARGUMENT),
-    })
+    const RESYNC: u32 = 1;
+    const NOTIFY_CHANGE: u32 = 2;
+    const COMMIT: u32 = 3;
+    const CANCEL_NOTIFY: u32 = 5;
+    // SAFETY: the caller guarantees it, and that if there is a parameter it is an event.
+    unsafe {
+        let Some(store) = store.as_ref() else {
+            return finish(Err(error::INVALID_ARGUMENT));
+        };
+        let event = parameter.as_ref().copied();
+        let is_saved = store.place.is_some()
+            || store.children().iter().any(|child| child.place.is_some())
+            || store.read_only;
+        finish(match (control, event) {
+            _ if !is_saved => Err(error::NOT_SUPPORTED),
+            (RESYNC, _) => {
+                store.reload();
+                event.map_or(Ok(()), |event| store.watch(event))
+            }
+            (NOTIFY_CHANGE, Some(event)) => store.watch(event),
+            (COMMIT, _) => Ok(()),
+            (CANCEL_NOTIFY, _) => {
+                for child in store.children() {
+                    child.watch.lock().take();
+                }
+                Ok(())
+            }
+            _ => Err(error::NOT_SUPPORTED),
+        })
+    }
 }
 
 // --- Guardarlos ---
@@ -364,7 +529,7 @@ const CONTENT: u32 = 32;
 const START: [u8; 8] = *b"\0\0\0\0CERT";
 
 /// Its properties and itself: for each one, its number, a one, its length and its value.
-fn serialize_one(data: &Data) -> Vec<u8> {
+pub fn serialize_one(data: &Data) -> Vec<u8> {
     let mut parts = data.properties.list();
     parts.push((CONTENT, data.der().to_vec()));
     let write = |(id, bytes): &(u32, Vec<u8>)| {
@@ -384,7 +549,7 @@ fn deserialize(bytes: &[u8]) -> Option<Vec<Arc<Data>>> {
     Some(list)
 }
 
-fn deserialize_one(mut bytes: &[u8]) -> Option<(Arc<Data>, &[u8])> {
+pub fn deserialize_one(mut bytes: &[u8]) -> Option<(Arc<Data>, &[u8])> {
     let mut properties = Vec::new();
     loop {
         let (head, rest) = bytes.split_first_chunk::<12>()?;

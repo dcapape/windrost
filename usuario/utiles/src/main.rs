@@ -1,0 +1,64 @@
+//! `utiles.exe`: the commands that on Windows are programs of their own and deal with text, files
+//! and the system: `findstr`, `xcopy`, `robocopy`… Those of the network are in `redes.exe`.
+//!
+//! As with `ordenes.exe`, in `C:\Windows\System32` there is a copy of `lanzador.exe` for each name,
+//! which gives it as the first argument. Those of `sort` and `timeout` are in a folder that only
+//! `cmd` looks at, because elsewhere those names are the Unix ones. Unlike the rest of mi-os, they
+//! write in English and with the words of Windows: there are scripts that look for them.
+
+mod attributes;
+mod certificates;
+mod certutil;
+mod compare;
+mod console;
+mod findstr;
+mod forfiles;
+mod robocopy;
+mod setx;
+mod sort;
+mod system;
+mod tree;
+mod xcopy;
+
+use ordenes::{Result, failure, help, report};
+use std::env;
+use std::process::ExitCode;
+
+fn run(order: &str, arguments: &[String]) -> Result<u8> {
+    let action = match order {
+        "attrib" => attributes::run,
+        "certutil" => certutil::run,
+        "chcp" => console::chcp,
+        "choice" => console::choice,
+        "clip" => console::clip,
+        "fc" => compare::run,
+        "findstr" => findstr::run,
+        "forfiles" => forfiles::run,
+        "help" => help::run,
+        "robocopy" => robocopy::run,
+        "setx" => setx::run,
+        "sort" => sort::run,
+        "systeminfo" => system::run,
+        "timeout" => console::timeout,
+        "tree" => tree::run,
+        "xcopy" => xcopy::run,
+        _ => {
+            return Err(failure(
+                1,
+                format!("{order} is not a command of utiles.exe"),
+            ));
+        }
+    };
+    if arguments.iter().any(|argument| argument == "/?") && help::show(order) {
+        return Ok(0);
+    }
+    action(arguments)
+}
+
+fn main() -> ExitCode {
+    let mut arguments = env::args_os().skip(1);
+    let mut next = || Some(arguments.next()?.to_string_lossy().into_owned());
+    let order = next().unwrap_or_default().to_lowercase();
+    let arguments: Vec<String> = std::iter::from_fn(next).collect();
+    report(run(&order, &arguments)).into()
+}

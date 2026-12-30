@@ -5,7 +5,11 @@ mod agree;
 mod asymmetric;
 mod derive;
 mod digest;
-mod ncrypt;
+mod guard;
+pub mod keeper;
+pub mod ncrypt;
+pub mod pkcs8;
+mod saved;
 mod symmetric;
 
 use crate::ansi_wide::same;
@@ -15,8 +19,9 @@ pub use asymmetric::{Padding, Pair};
 use comun::nt::Status;
 use core::sync::atomic::{AtomicU8, Ordering};
 use core::{ptr, slice};
+pub use derive::pbkdf2;
 use digest::Hash;
-pub use digest::{Kind, keyed};
+pub use digest::{Kind, keyed, plain};
 pub use symmetric::{Mode, Secret};
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -51,7 +56,7 @@ enum Algorithm {
     Hkdf,
 }
 
-const ALGORITHMS: [(&str, Algorithm); 20] = [
+const ALGORITHMS: [(&str, Algorithm); 22] = [
     ("MD5", Algorithm::Hash(Kind::Md5)),
     ("SHA1", Algorithm::Hash(Kind::Sha1)),
     ("SHA256", Algorithm::Hash(Kind::Sha256)),
@@ -62,9 +67,11 @@ const ALGORITHMS: [(&str, Algorithm); 20] = [
     ("RSA_SIGN", Algorithm::Rsa { can_encrypt: false }),
     ("ECDSA_P256", Algorithm::Curve(32)),
     ("ECDSA_P384", Algorithm::Curve(48)),
+    ("ECDSA_P521", Algorithm::Curve(66)),
     ("ECDSA", Algorithm::Curve(0)),
     ("ECDH_P256", Algorithm::Exchange(32)),
     ("ECDH_P384", Algorithm::Exchange(48)),
+    ("ECDH_P521", Algorithm::Exchange(66)),
     ("ECDH", Algorithm::Exchange(0)),
     ("RNG", Algorithm::Random),
     ("FIPS186DSARNG", Algorithm::Random),
@@ -73,6 +80,14 @@ const ALGORITHMS: [(&str, Algorithm); 20] = [
     ("SP800_108_CTR_HMAC", Algorithm::Counter),
     ("HKDF", Algorithm::Hkdf),
 ];
+
+/// The bits of a curve whose coordinates take up that many bytes.
+pub fn curve_bits(size: u32) -> u32 {
+    match size {
+        66 => 521,
+        size => size * 8,
+    }
+}
 
 /// What is behind a `BCRYPT_ALG_HANDLE`.
 struct Provider {
@@ -125,8 +140,10 @@ fn fixed(handle: u64) -> Option<Provider> {
         0x291 => (Algorithm::Exchange(0), false, Mode::Cbc),
         0x2A1 => (Algorithm::Exchange(32), false, Mode::Cbc),
         0x2B1 => (Algorithm::Exchange(48), false, Mode::Cbc),
+        0x2C1 => (Algorithm::Exchange(66), false, Mode::Cbc),
         0x2E1 => (Algorithm::Curve(32), false, Mode::Cbc),
         0x2F1 => (Algorithm::Curve(48), false, Mode::Cbc),
+        0x301 => (Algorithm::Curve(66), false, Mode::Cbc),
         0x311 => (Algorithm::Rsa { can_encrypt: false }, false, Mode::Cbc),
         0x331 => (Algorithm::Pbkdf2, false, Mode::Cbc),
         0x341 => (Algorithm::Counter, false, Mode::Cbc),
@@ -162,6 +179,15 @@ unsafe fn object<'a>(handle: u64) -> Result<&'a Object> {
     Ok(unsafe { &*(handle as *const Object) })
 }
 
+/// The key of a program, without its private part.
+pub unsafe fn pair_of(handle: u64) -> Result<Pair> {
+    // SAFETY: the caller guarantees it.
+    match unsafe { object(handle)? } {
+        Object::Pair(pair) => Ok(pair.public()),
+        _ => Err(Status::INVALID_HANDLE),
+    }
+}
+
 /// A hash, which a program does not use from two threads at once.
 unsafe fn hash<'a>(handle: u64) -> Result<&'a mut Hash> {
     unsafe { object(handle)? };
@@ -169,6 +195,11 @@ unsafe fn hash<'a>(handle: u64) -> Result<&'a mut Hash> {
         Object::Hash(hash) => Ok(hash),
         _ => Err(Status::INVALID_HANDLE),
     }
+}
+
+/// Where the guardian keeps its things.
+pub fn keeper_folder() -> alloc::string::String {
+    saved::folder("")
 }
 
 unsafe fn bytes<'a>(data: *const u8, size: u32) -> &'a [u8] {
@@ -340,7 +371,7 @@ fn provider_property(provider: &Provider, name: &[u16]) -> Option<Vec<u8>> {
         Algorithm::Curve(size @ 1..) | Algorithm::Exchange(size @ 1..)
             if same(name, "KeyLengths") =>
         {
-            numbers(&[size * 8, size * 8, 0])
+            numbers(&[curve_bits(size), curve_bits(size), 0])
         }
         _ => return None,
     })

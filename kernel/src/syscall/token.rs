@@ -48,6 +48,14 @@ impl Call<'_> {
                 };
                 self.insert_with(b, copy, access, 0)?;
             }
+            LINKED => {
+                let token = self.token(self.arg(1)?, rights::token::QUERY)?;
+                let (level, access) = match token.level() >= integrity::HIGH {
+                    true => (integrity::MEDIUM, rights::EVERYTHING),
+                    false => (integrity::HIGH, rights::token::QUERY),
+                };
+                self.insert_with(b, Object::Token(Token::new(level)), access, 0)?;
+            }
             GET_LEVEL => {
                 let token = self.token(self.arg(1)?, rights::token::QUERY)?;
                 self.write(a, token.level())?;

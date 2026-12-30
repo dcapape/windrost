@@ -10,7 +10,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Registry](#registry)
-- [Programs with fewer rights](#programs-with-fewer-rights)
+- [User Account Control](#user-account-control)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -139,20 +139,76 @@ return the same exit codes.
 | `md`, `rd` | Create and delete folders; `rd /s /q` deletes their contents too |
 | `type`, `where`, `ver` | Show a file, find a program and show the version |
 | `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t`. `tasklist /m` shows the DLLs each one has loaded, and `tasklist /m d3d11.dll`, which ones use that DLL |
+| `findstr` | Search text in files, also with regular expressions: `/s`, `/i`, `/n`, `/r`, `/c:`… |
+| `fc` | Compare two files, as text or with `/b` |
+| `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
+| `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
+| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. It asks for the password of a `.zip` or a `.7z` that has one, or takes it from `--passphrase`; `--options zip:encryption=aes256` makes a `.zip` with it. A `.7z` cannot be changed with `-r` or `-u` |
+| `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), certificates and private keys; see [Certificates](#certificates) |
+| `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
+| `systeminfo` | Show the system, the processor, the memory and the network cards |
+| `setx` | Save an environment variable for the programs that are opened later |
+| `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
+| `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
 | `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
 | `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network). It also changes the [firewall](#firewall) |
+| `ping`, `tracert` | Find out whether another computer answers, and the way to it |
+| `nslookup` | Ask a DNS server |
+| `netstat`, `arp` | Show the connections and the computers nearby. `netstat -s` counts what has been sent and received |
+| `route` | Show and change the routes: `print`, `add`, `delete`, `change`. With `-p`, they are kept after restarting |
+| `curl` | Download and send files; it is [rsurl](https://github.com/KarpelesLab/rsurl), with the most common options of curl |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
 | `playforge` | Open the video and music player; see [Video and music](#video-and-music) |
 | `taskmgr` | Open the task manager, [taskman](https://github.com/aufkrawall/taskman) |
 
-`ping`, `findstr` and `xcopy` are not available.
+Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
+and `timeout` are also there, but only inside `cmd`: see below.
+
+PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`, `dism` and
+`bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
+
+### Certificates
+
+`certutil` shows certificates (`.cer`, `.der`, `.pem` and `.p7b`), checks them, and changes the stores
+that programs use:
+
+```
+certutil server.cer
+certutil -verify server.cer intermediate.cer
+certutil -addstore Root company.cer
+certutil -store Root "My company"
+certutil -delstore Root "My company"
+certutil -user -importpfx mine.pfx
+certutil -user -exportpfx "My name" copy.pfx
+```
+
+- The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
+- A certificate in `Root` is trusted from then on by the programs that check certificates through
+  Windows, also for signed programs, and one in `Disallowed` never is. Only add those of someone you trust.
+  When a program is going to add one to `Root`, or delete it, mi-os asks you first and shows its name and
+  its digest. Only the keyboard and the mouse can answer, not another program.
+- Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
+  `Disallowed`.
+- `curl`, the package manager and the browsers bring their own root certificates, and do not look at
+  these.
+- `-verify` also asks whether the certificates have been revoked, and says so if there is no way to know.
+- `-importpfx` adds the certificates of a `.pfx` or `.p12` file and keeps their private keys, and
+  `-exportpfx` makes one of those files. They ask for the password, or take it from `-p`. With
+  `NoExport` at the end, an imported key cannot be exported again. RSA and the P-256, P-384 and P-521
+  curves are supported.
+- `-key` lists the private keys, and `-delkey` deletes one. Deleting a certificate leaves its key.
+- The program that made or imported a key can use it. When another one wants to, mi-os asks you: always,
+  until that program is closed, or no. Exporting a private key is always asked. Say no if you do not know
+  why a program wants it.
+- A program is known by where its file is, so this does not stop one that changes the files of
+  the others. See [what the guardian does not protect from](commands-and-certificates.md#what-it-does-not-protect-from).
 
 ### `cmd.exe`
 
@@ -163,9 +219,17 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
 - `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
 - `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
-  Save them as UTF-8 if they contain accented characters.
+  Save them as UTF-8 if they contain accented characters, or put `chcp` with their code page before
+  the lines that have them, such as `chcp 850`.
 
-Not supported: `assoc`, `ftype`, `mklink` and the `/?` help. `date` and `time` show the date and time
+- `assoc` and `ftype`, to see and change with which program each kind of file is opened.
+- `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.
+- `/?`, with the help of each command.
+
+`sort`, `find` and `timeout` are the Windows ones inside `cmd` and in `.bat` files, and the Unix ones
+everywhere else. They are in `C:\Windows\System32\cmd-only`.
+
+`date` and `time` show the date and time
 but cannot change them. `copy one+two three` does not add the final character 26 that Windows adds
 without `/b`.
 
@@ -195,7 +259,8 @@ Being able to install a program does not guarantee that it works on mi-os.
 ### `gestor`, the package manager
 
 `gestor` downloads apps from their official sources and installs them in
-`C:\Program Files\Gestor`. Its commands are:
+`C:\Program Files\Gestor`, after asking for [the rights of an administrator](#user-account-control). Its
+commands are:
 
 | Command | What it does |
 |---|---|
@@ -259,8 +324,8 @@ published. The changes are:
 - It updates itself from the modified build. The program catalog is still the official one.
 - To remove a program installed from an `.msi`, it opens the `msiexec` list.
 
-Rustyard and what it installs are in `C:\Program Files\Rustyard`. Rustyard itself works with
-`AppData\Local\rustyard`, which is a link to that folder.
+Rustyard and what it installs are in `AppData\Local\rustyard`, in your folder, so it does not need
+[the rights of an administrator](#user-account-control). `C:\Program Files\Rustyard` is a link to it.
 
 Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
 `gestor update rustyard`. The included copy stays updated after a restart, unless you start an
@@ -303,13 +368,17 @@ msiexec                                 list installed products
 
 - It copies files, writes to the registry, creates shortcuts, environment variables and file types,
   replaces earlier versions and checks the package conditions and the free space.
+- If the package is for the whole computer, it asks for
+  [the rights of an administrator](#user-account-control) after you say that you want to install it. If it is
+  only for you, it does not.
 - If something fails or you cancel, it undoes the changes. It returns the Windows exit codes.
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
   `INSTALLFOLDER` or `INSTALLDIR`.
 - It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
   or COM objects. If the package contains any, it tells you which ones at the end.
-- Environment variables are saved in the registry, but new programs do not receive them yet.
+- Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
+  them; the consoles that were already open do not, as on Windows.
 - The package itself is not kept, so you need the `.msi` file to install it again.
 
 ## Settings
@@ -324,6 +393,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion números` | Decimal and thousands separators, digits, groups, negative numbers, lists and measures |
 | `configuracion moneda` | Symbol, position, separators and digits of the amounts of money |
 | `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
+| `configuracion wifi` | Turning [wifi](#wifi) on and off, and the networks around and those that are known |
 | `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
 | `configuracion proxy` | Proxy server and its exceptions |
 | `configuracion bluetooth` | Turning [Bluetooth](#bluetooth) on and off, and the paired devices |
@@ -337,6 +407,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion teclado` | How long a key takes to repeat and how fast it does, with a field to try it |
 | `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
 | `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
+| `configuracion ratón` | Speed of the pointer, main button, lines of the wheel and time of the double click. With a touchpad, also its own speed |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
@@ -352,6 +423,21 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer mi-os was built on. The ones with letters that the
 mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Wifi
+
+No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) says which ones have a
+driver. With one:
+
+1. Open `configuracion wifi`, choose a network and press **Conectar**.
+2. Write its password. mi-os only remembers the network if it is right.
+
+From then on it connects by itself. **Desconectar** leaves it until you press **Conectar**, and
+**Olvidar** also forgets the password. **Red oculta** is for the networks that do not say their name.
+
+The same can be done with `netsh wlan`: `show networks` lists the networks, `connect name=Casa` goes into
+one that is known and `show profiles name=Casa key=clear` shows its password. `netsh wlan` alone lists
+all that it can do.
 
 ### Bluetooth
 
@@ -396,7 +482,8 @@ Programs can read and write `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`, `HKEY_CLA
 Unlike Windows, mi-os records **when each key and value was created and last changed, and by which
 program and user**.
 
-- `regedit` opens the registry editor, which shows that information in columns you can sort by.
+- `regedit` opens the registry editor, after asking for
+  [the rights of an administrator](#user-account-control). It shows that information in columns you can sort by.
   `regedit /s file.reg` imports without asking, and `regedit /e file.reg [key]` exports.
 - `.reg` files are compatible with Windows in both directions. They do not contain authorship:
   imported entries belong to whoever imports them.
@@ -410,25 +497,56 @@ program and user**.
 Each program records its own changes, so this is useful for guidance but is not proof against a
 program that lies. There is no change history, and deleting an entry deletes its information.
 
+Programs without the rights of an administrator can change what belongs to the user
+(`HKEY_CURRENT_USER`) and read the rest.
+
 The registry is stored in `C:\Windows\System32\config`, as a journal: an interrupted write only loses
 that change. A power cut can lose the last second, except for what a program saved with
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
 Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
 
-## Programs with fewer rights
+## User Account Control
 
-Programs can do anything unless you open them with fewer rights:
+The user is an administrator, but, as on Windows, **programs are opened without the rights of one**. They
+can change your files and your settings, and not Windows, the installed programs, the root of `C:`, what
+the registry has for the whole computer, the network, the firewall or the time.
+
+When a program needs those rights, the screen goes dark and mi-os asks. The question says which program it
+is, who signs it and where it is; **Mostrar más detalles** adds its folder and its arguments. While it is on
+the screen, no program can answer it, cover it or see what is typed.
+
+| To open | How |
+|---|---|
+| A program that always needs them | Open it: its manifest asks for them, as in the registry editor |
+| Any other one | Right button, **Ejecutar como administrador** |
+| A command, from a console | `sudo command`. It opens in a window of its own; with `-D`, in this one, but nothing can be typed in it |
+| A whole console | `sudo cmd` |
+
+- `gestor` and `msiexec` ask when they install, update or remove something for the whole computer. What
+  a package installs only for you, and what Rustyard installs, does not need it.
+- Settings asks when saving the addresses of the network or changing the Internet time. The time zone does
+  not need it.
+- `netsh`, `route`, `ipconfig /renew` and `w32tm` say that they need it, and `reg` and `setx /m` that access
+  is denied. Put `sudo` in front.
+- `UserAccountControlSettings` chooses whether to ask with the screen dark, to ask without it, or never to
+  ask. With the last one, **any program can change the computer without you noticing**.
+
+It protects the system and what other programs keep apart, not your files: a program without those rights
+can still read and change them, and also the programs that are in your folder, such as those of Rustyard.
+
+### Programs with fewer rights
+
+A program can be opened with even less, so that it cannot change your files either:
 
 ```
-runas /trustlevel:0x20000 program.exe
 runas /trustlevel:0x10000 "program.exe with arguments"
 ```
 
-- `0x20000`, basic user: it cannot change Windows, the installed programs, the root of `C:` or the
-  registry. It can change your files.
 - `0x10000`, confined: it can only write in `AppData\LocalLow` and in its temporary folder,
   `AppData\Local\Temp\Low`. Many programs do not expect this and fail to save their settings.
+- `0x20000`, basic user: what programs have when nobody asks for anything else. It is useful from a console
+  of an administrator.
 
 Both open in a console of their own if they need one. What they open has the same limits, and they
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
@@ -445,7 +563,7 @@ not delete anything else.
 |---|---|
 | `C:\Windows` | The system: libraries in `System32`, those that draw in 3D in `Graphics`, Unix commands in `Unix` and fonts in `Fonts` |
 | `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
-| `C:\Program Files\Rustyard` | Rustyard, and the programs that it installs in `apps` |
+| `AppData\Local\rustyard`, in the folder of the user | Rustyard, and the programs that it installs in `apps` |
 | `C:\Program Files\Pinget` | Pinget, which is `winget` |
 | `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
 | `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
@@ -480,10 +598,32 @@ cargo xtask disk C:\folder\disk.vhd
 `cargo xtask build --memory` generates `target/mi-os-memory.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
-- mi-os does not look for the disks of the computer nor write on them. USB sticks do not appear either,
-  not even the one that it starts from.
+- mi-os does not look for the disks of the computer nor write on them.
+- Of the USB sticks, it only opens the volume `REGISTROS` that the image itself brings, of 64 MB. It
+  reads the first sectors of any other one to know that it is not that, and leaves it alone.
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
+- The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
+  processor. It works as a plain mouse, without gestures. Its speed is in `configuracion ratón`.
+- The sound comes out of the first Intel HD Audio card that has loudspeakers or headphones. The TAS2563
+  amplifiers that some laptops have are turned on only while something sounds, and at nearly their lowest
+  level: the program with which their maker protects the loudspeakers is not free.
+
+Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices,
+Bluetooth, and the wifi card with how many access points it hears. It stays there so that you can take a
+photo, until you press Enter or three minutes go by. With Esc the computer turns off instead. No mouse is needed: from the desktop, the Windows key opens the
+Start menu, and `poweroff` in the command line turns it off.
+If it hangs before that, the last line that starts with `Ahora:` says what it was doing.
+
+Everything that the kernel says, from power-on until you turn it off, is also kept in the volume
+`REGISTROS`, in `registro-1.txt`, `registro-2.txt` and so on, one for each time. Unless it has stopped
+before finding the stick, you can read it in Windows afterwards. In mi-os that volume is usually `D:`,
+and you can keep other files there too. Writing the image to the stick again erases it.
+
+Take the stick out only once the computer is off. If you take it out before, mi-os says so and goes on,
+but that file may be left unfinished.
+
+Neither the photo nor the file shows names or whole addresses of the devices around.
 
 > [!WARNING]
 > It has only been tested in VirtualBox. The ISO of `cargo xtask build` is not for a real computer: it does
@@ -547,6 +687,9 @@ you have chosen another time. From the command line:
 | `w32tm /config /syncfromflags:manual` | Ask at every startup. With `no`, stop doing it |
 | `w32tm /config /manualpeerlist:server` | Choose the server, which is `time.cloudflare.com` at first |
 
+Except for looking at it, they need [the rights of an administrator](#user-account-control): put `sudo` in
+front.
+
 ## Network
 
 mi-os asks the network for its address and its DNS servers. To choose them, open `configuracion ipv4`
@@ -562,6 +705,7 @@ or `configuracion ipv6`, or use the command line:
 | `netsh interface set interface "Ethernet" disabled` | Turn the card off. With `enabled`, turn it on |
 | `netsh interface set interface "Ethernet" newname=Casa` | Change its name |
 
+Changing it needs [the rights of an administrator](#user-account-control): put `sudo` in front of the command.
 What you choose is kept between restarts. Each card has one chosen address of each version and two DNS
 servers.
 
@@ -589,6 +733,8 @@ The actions are on the right, in the menus and with the right button. `Ctrl+1` t
 shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
 
 Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+They need [the rights of an administrator](#user-account-control): the window offers to open again with them,
+and the commands need `sudo` in front.
 
 | Command | What it does |
 |---|---|

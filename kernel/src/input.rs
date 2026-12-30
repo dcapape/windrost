@@ -4,6 +4,7 @@
 use crate::arch::port::{inb, outb};
 use crate::host;
 use crate::keyboard::{self, Keyboard};
+use crate::pointer;
 use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
 use crate::window::{self, Movement};
@@ -29,6 +30,8 @@ enum Item {
     Keyboard(u8),
     /// What comes from a USB or a Bluetooth device.
     Other(Input),
+    /// The touchpad: the movement, the buttons and the wheel.
+    Touchpad((i32, i32), u8, i32),
     /// A key simulated by a thread: code, whether it is an extended one and whether it is pressed.
     Pretended(u64, u8, bool, bool),
     /// A character without a key, and whether it is pressed.
@@ -66,11 +69,39 @@ impl Queue {
     }
 }
 
+/// What has arrived since `forget_seen`: keys and movements of the PS/2 devices and of the others, and
+/// Enter and Escape from any of them.
+pub const KEYS: u8 = 1 << 0;
+pub const MOUSE: u8 = 1 << 1;
+pub const OTHER_KEYS: u8 = 1 << 2;
+pub const OTHER_MOUSE: u8 = 1 << 3;
+pub const ENTER: u8 = 1 << 4;
+pub const ESCAPE: u8 = 1 << 5;
+static SEEN: AtomicU8 = AtomicU8::new(0);
+
+pub fn seen() -> u8 {
+    SEEN.load(Ordering::Relaxed)
+}
+
+pub fn forget_seen() {
+    SEEN.store(0, Ordering::Relaxed);
+}
+
+/// Of a key, its code when it is pressed.
+fn see(source: u8, code: Option<u8>) {
+    let which = match code {
+        Some(0x1C) => ENTER,
+        Some(0x01) => ESCAPE,
+        _ => 0,
+    };
+    SEEN.fetch_or(source | which, Ordering::Relaxed);
+}
+
 static READY: AtomicBool = AtomicBool::new(false);
 /// The mouse sends a fourth byte with how far the wheel turns.
 static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
-/// The buttons that are pressed in the PS/2 mouse and in the others.
-static BUTTONS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+/// The buttons that are pressed in the PS/2 mouse, in the others and in the touchpad.
+static BUTTONS: [AtomicU8; 3] = [const { AtomicU8::new(0) }; 3];
 /// Those of the keyboards.
 static LIGHTS: AtomicU8 = AtomicU8::new(0);
 /// How long it takes a key to repeat and then how often it does, in milliseconds.
@@ -116,19 +147,24 @@ impl Mouse {
             // A program may have put the pointer elsewhere, and there it stays until it is moved.
             Some(_) if place == self.place => Movement::By(0, 0),
             Some(place) => Movement::To(place),
-            None => Movement::By(x, -y),
+            None => by_mouse(x, -y),
         };
         self.place = place;
         move_mouse(0, movement, buttons, -wheel)
     }
 }
 
+fn by_mouse(x: i32, y: i32) -> Movement {
+    let (x, y) = pointer::scale((x, y), false);
+    Movement::By(x, y)
+}
+
 /// Moves the pointer, which is the same for all of them. Returns whether a button has just been
 /// released.
 fn move_mouse(which: usize, movement: Movement, buttons: u8, wheel: i32) -> bool {
     let before = BUTTONS[which].swap(buttons, Ordering::Relaxed);
-    let others = BUTTONS[1 - which].load(Ordering::Relaxed);
-    window::mouse(movement, buttons | others, wheel);
+    let all = BUTTONS.iter().map(|one| one.load(Ordering::Relaxed));
+    window::mouse(movement, all.fold(0, |all, one| all | one), wheel);
     before & !buttons != 0
 }
 
@@ -221,8 +257,14 @@ pub fn poll() {
             // SAFETY: there is a byte waiting.
             let byte = unsafe { inb(DATA) };
             queue.push(match status & FROM_MOUSE {
-                0 => Item::Keyboard(byte),
-                _ => Item::Mouse(byte),
+                0 => {
+                    see(KEYS, Some(byte));
+                    Item::Keyboard(byte)
+                }
+                _ => {
+                    see(MOUSE, None);
+                    Item::Mouse(byte)
+                }
             });
             received = true;
         }
@@ -240,9 +282,23 @@ pub fn deliver(all: &[Input]) {
     {
         let mut queue = QUEUE.lock();
         for &one in all {
+            match one {
+                Input::Key(code, _, is_down) => see(OTHER_KEYS, is_down.then_some(code)),
+                Input::Mouse(..) => see(OTHER_MOUSE, None),
+            }
             queue.push(Item::Other(one));
         }
     }
+    scheduler::wake(key());
+}
+
+/// What has come from the touchpad.
+pub fn deliver_touch(by: (i32, i32), buttons: u8, wheel: i32) {
+    if !READY.load(Ordering::Relaxed) {
+        return;
+    }
+    see(OTHER_MOUSE, None);
+    QUEUE.lock().push(Item::Touchpad(by, buttons, wheel));
     scheduler::wake(key());
 }
 
@@ -382,7 +438,13 @@ fn serve() {
                 keyboard.handle((scan, extended), down, now_ms());
             }
             Some(Item::Other(Input::Mouse(x, y, buttons, wheel))) => {
-                if move_mouse(1, Movement::By(x, y), buttons, wheel) {
+                if move_mouse(1, by_mouse(x, y), buttons, wheel) {
+                    keyboard.release(false);
+                }
+            }
+            Some(Item::Touchpad(by, buttons, wheel)) => {
+                let (x, y) = pointer::scale(by, true);
+                if move_mouse(2, Movement::By(x, y), buttons, wheel) {
                     keyboard.release(false);
                 }
             }

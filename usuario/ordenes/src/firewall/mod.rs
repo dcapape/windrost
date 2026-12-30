@@ -45,8 +45,8 @@ fn explain(status: Status) -> crate::Failure {
         )
         .into(),
         Status::ACCESS_DENIED => either!(
-            "Este programa no puede cambiar el firewall.",
-            "This program cannot change the firewall."
+            "Para cambiar el firewall hacen falta permisos de administrador.",
+            "Changing the firewall takes the rights of an administrator."
         )
         .into(),
         Status(code) => either!(

@@ -14,6 +14,7 @@ mod exception;
 mod firmware;
 mod fs;
 mod host;
+mod i2c;
 mod information;
 mod input;
 mod job;
@@ -28,10 +29,13 @@ mod object;
 mod pe;
 mod picture;
 mod pipe;
+mod pointer;
 mod port;
 mod power;
 mod process;
+mod report;
 mod scheduler;
+mod second;
 mod section;
 mod security;
 mod serial;
@@ -43,13 +47,15 @@ mod syscall;
 mod terminal;
 mod tests;
 mod time;
+mod touchpad;
 mod usb;
 mod virtio;
 mod wait;
+mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
-use comun::nt::{Status, file};
+use comun::nt::{Status, file, integrity};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
 
@@ -74,12 +80,14 @@ extern "C" fn kmain() -> ! {
         None => println!("mi-os: sin framebuffer: solo hay salida por el puerto serie"),
     }
 
+    report::step("memoria");
     // SAFETY: it runs only once, in this order and without interrupts.
     unsafe {
         interrupts::init();
         memory::init();
         arch::syscall::init();
     }
+    report::step("temporizador");
     let (free, total) = frames::stats();
     let mib = |frames: usize| (frames as u64 * PAGE_SIZE) >> 20;
     println!("Memoria: {} MiB libres de {} MiB", mib(free), mib(total));
@@ -95,13 +103,17 @@ extern "C" fn kmain() -> ! {
     // SAFETY: the IDT is loaded and no locks are held.
     unsafe { cpu::enable_interrupts() };
 
+    report::step("reloj");
     time::init();
+    report::step("procesadores");
     match processor::start_others() {
         1 => println!("Procesadores: 1"),
         count => println!("Procesadores: {count}, todos en marcha"),
     }
+    report::step("teclado y ratón PS/2");
     desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");
+    report::step("archivos");
     match fs::init() {
         Ok(size) => {
             println!("Disco: C:, {} MiB", size >> 20);
@@ -128,29 +140,45 @@ extern "C" fn kmain() -> ! {
 
     display::restore();
     layouts::restore();
+    pointer::restore();
     kept::init();
     host::init();
     power::init().expect("sin memoria para el apagado");
 
+    report::step("red");
     match net::init() {
+        // The report may be shared: only who has made it.
+        Ok(Some([a, b, c, ..])) if report::is_on() => println!("Red: {a:02x}:{b:02x}:{c:02x}…"),
         Ok(Some([a, b, c, d, e, f])) => {
             println!("Red: {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
         }
         Ok(None) => println!("Red: no hay"),
         Err(_) => println!("Red: no hay memoria"),
     }
+    report::step("sonido");
     match sound::init() {
         Ok(Some(name)) => println!("Sonido: {name}"),
         Ok(None) => println!("Sonido: no hay"),
         Err(error) => println!("Sonido: {error}"),
     }
 
+    report::step("wifi");
+    let (wireless, serial) = wifi::init(second::Second::find());
+    if let Some((name, [a, b, c, d, e, f])) = wireless {
+        println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    }
+    wifi::slot::init();
+
+    report::step("USB y Bluetooth");
     bluetooth::init();
-    match usb::init() {
+    match usb::init(serial) {
         0 => println!("USB: no hay"),
         1 => println!("USB: xHCI"),
         count => println!("USB: xHCI, {count} controladores"),
     }
+    report::step("panel táctil");
+    touchpad::init().expect("sin memoria para el panel táctil");
+    report::show();
 
     let command = limine::command_line();
     if command.starts_with("prueba=") {
@@ -162,9 +190,9 @@ extern "C" fn kmain() -> ! {
             // network: here nobody waits for either. Without memory for it, the time stays as it is.
             net::hold();
             let start = scheduler::spawn("hora", scheduler::NORMAL, || {
-                _ = process::run(NETWORK, "arranque", false);
+                _ = process::run(NETWORK, "arranque", false, integrity::HIGH);
                 net::go_on();
-                _ = process::run(CLOCK, "/arranque", false);
+                _ = process::run(CLOCK, "/arranque", false, integrity::HIGH);
             });
             if start.is_err() {
                 net::go_on();
@@ -228,7 +256,9 @@ fn keep_desktop() {
     const TOO_SOON: i64 = 10 * 10_000_000;
     loop {
         let start = time::uptime();
-        run_program(DESKTOP);
+        // As in Windows, neither it nor what is opened from it can change the system: whatever
+        // needs to has to ask for permission (see `usuario/uac`).
+        run_program(DESKTOP, integrity::MEDIUM);
         if time::uptime() - start < TOO_SOON {
             break;
         }
@@ -242,7 +272,8 @@ fn keep_open(program: &str) {
     loop {
         let main = console::Shared::MAIN;
         let before = main.input.keys_read();
-        run_program(&alloc::format!("\"{program}\""));
+        // Without the desktop there is nowhere to ask for permission.
+        run_program(&alloc::format!("\"{program}\""), integrity::HIGH);
         if main.input.keys_read() == before {
             break;
         }
@@ -254,14 +285,16 @@ fn keep_open(program: &str) {
     println!("  cargo xtask run");
 }
 
-/// Several programs are separated with semicolons.
+/// Several programs are separated with semicolons. Whoever chooses them has the machine: they have no
+/// limits.
 fn run_programs(programs: &str) {
-    programs.split(';').for_each(run_program);
+    let programs = programs.split(';');
+    programs.for_each(|program| run_program(program, integrity::HIGH));
 }
 
 /// Runs a command line: the path of a program, in quotes if it has spaces, and its arguments. With
 /// `<nul` at the end, the program cannot read from the keyboard.
-fn run_program(line: &str) {
+fn run_program(line: &str, level: u32) {
     println!("> {line}");
     let (line, interactive) = match line.strip_suffix(" <nul") {
         Some(line) => (line, false),
@@ -274,7 +307,7 @@ fn run_program(line: &str) {
     };
     // Neither this one nor those after it are opened if the machine is about to be turned off.
     power::wait_if_ending();
-    let result = process::run(path, arguments, interactive);
+    let result = process::run(path, arguments, interactive, level);
     power::wait_if_ending();
     console::reset();
     match result {

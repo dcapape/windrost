@@ -1,0 +1,13 @@
+[package]
+name = "curl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "curl"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+rsurl.workspace = true

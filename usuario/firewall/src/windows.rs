@@ -44,17 +44,16 @@ pub fn is_mios() -> bool {
     }
 }
 
-/// The argument of the window that is opened as an administrator, so that it does not give way to
-/// the one that opens it.
-/// On mi-os, whether it has not been opened with fewer rights.
 pub fn is_administrator() -> bool {
     // SAFETY: it takes nothing.
     unsafe { IsUserAnAdmin() != 0 }
 }
 
+/// The argument of the window that is opened as an administrator, so that it does not give way to
+/// the one that opens it.
 pub const ELEVATED: &str = "/elevado";
 
-/// Opens the program again as an administrator. Windows asks the user first.
+/// Opens the program again as an administrator. The user is asked first.
 pub fn open_as_administrator(owner: usize) -> bool {
     const NORMAL: i32 = 1;
     const LAST_ERROR: isize = 32;
@@ -1037,10 +1036,6 @@ impl System for Windows {
 
     fn can_change(&self) -> bool {
         self.is_administrator
-    }
-
-    fn can_elevate(&self) -> bool {
-        true
     }
 
     fn is_quick(&self) -> bool {

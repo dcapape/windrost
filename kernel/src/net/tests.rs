@@ -1,7 +1,7 @@
 //! IPv6 tests between two fake machines, which share a cable that is also fake: the network of a
 //! virtual machine does not always have it.
 
-use super::packet::{ETHERTYPE_LONG, ICMP6, Mac, Nic, Packet, UDP};
+use super::packet::{ETHERTYPE_LONG, ICMP6, Link, Mac, Nic, Packet, UDP};
 use super::{Class, Entry, Family, Kind, Stack, discovery, fragments, packet};
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
 use crate::sync::Mutex;
@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Endpoint, NetworkSettings, Status, Traffic, network};
+use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, Traffic, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// The frames that a card has sent and those that have reached it.
@@ -565,6 +565,130 @@ fn talk(a: &mut Computer, b: &mut Computer) {
     }
     assert!(received == data, "los datos han cambiado por el camino");
     assert_eq!((largest, is_told), ([1514, 1314], true));
+}
+
+/// The routes that someone adds.
+pub fn routes() {
+    let route = |to: [u8; 4], length, through: [u8; 4], metric| {
+        let whole = |short: [u8; 4]| {
+            let mut whole = [0; 16];
+            whole[..4].copy_from_slice(&short);
+            whole
+        };
+        StaticRoute {
+            to: whole(to),
+            through: whole(through),
+            family: Endpoint::V4,
+            length,
+            metric,
+        }
+    };
+    let settings = |last: u8, gateway| NetworkSettings {
+        address: [10, 1, 0, last],
+        mask: [255, 255, 255, 0],
+        gateway,
+        ..NetworkSettings::NONE
+    };
+    let (mut a, mut b) = (Computer::new(7), Computer::new(8));
+    a.stack.choose(settings(1, [0; 4]));
+    b.stack.choose(settings(2, [0; 4]));
+    let id = a.stack.add(datagrams(false), Family::Short, 1);
+    let far = SocketAddr::from(([10, 9, 1, 1], 53));
+    let nowhere = Err(Status::NETWORK_UNREACHABLE);
+    let unknown = Err(Status::NETWORK_UNREACHABLE);
+    assert_eq!(a.stack.link.reaches(far.ip()), nowhere);
+
+    let link = &mut a.stack.link;
+    let far_router = route([10, 9, 0, 0], 16, [10, 3, 0, 1], 1);
+    assert_eq!(link.add_route(&far_router, false), unknown);
+    let bad = Err(Status::INVALID_PARAMETER);
+    for one in [
+        route([10, 9, 1, 0], 16, [10, 1, 0, 2], 1),
+        route([10, 9, 0, 0], 33, [10, 1, 0, 2], 1),
+        route([224, 0, 0, 0], 4, [10, 1, 0, 2], 1),
+        route([10, 9, 0, 0], 16, [127, 0, 0, 1], 1),
+    ] {
+        assert_eq!(link.add_route(&one, false), bad);
+    }
+    // One that was saved waits until its router can be reached.
+    link.add_route(&far_router, true).unwrap();
+    assert_eq!(link.reaches(far.ip()), nowhere);
+    assert_eq!(link.known_routes()[0], StaticRoute::default());
+
+    let near = route([10, 9, 0, 0], 16, [10, 1, 0, 2], 5);
+    link.add_route(&near, false).unwrap();
+    let again = Err(Status::ADDRESS_ALREADY_EXISTS);
+    assert_eq!(link.add_route(&near, false), again);
+    assert_eq!(link.known_routes()[..2], [near, StaticRoute::default()]);
+    assert_eq!(link.reaches(far.ip()), Ok(true));
+    assert_eq!(a.stack.send(id, b"lejos", Some(far)), Ok(Some(5)));
+    // First, its physical address is asked for.
+    run(&mut [&mut a, &mut b], |all| {
+        all[0].stack.link.known_neighbors()[0].family != 0
+    });
+    let sent = carry(&mut [&mut a, &mut b]);
+    let frame = sent.last().unwrap();
+    let packet = Packet::parse(&frame[14..]).unwrap();
+    assert_eq!(
+        (&frame[..6], packet.to),
+        (&b.stack.link.mac()[..], far.ip())
+    );
+
+    let link = &mut a.stack.link;
+    let hop = |link: &Link, to: [u8; 4]| link.hop_address(to.into());
+    let router = |last| Some(IpAddr::from([10, 1, 0, last]));
+    // The most specific one and, if tied, the one with the lowest metric.
+    link.add_route(&route([10, 9, 1, 0], 24, [10, 1, 0, 3], 50), false)
+        .unwrap();
+    link.add_route(&route([10, 9, 0, 0], 16, [10, 1, 0, 4], 2), false)
+        .unwrap();
+    assert_eq!(hop(link, [10, 9, 1, 1]), router(3));
+    assert_eq!(hop(link, [10, 9, 2, 1]), router(4));
+    link.change_route(&route([10, 9, 0, 0], 16, [10, 1, 0, 4], 9))
+        .unwrap();
+    assert_eq!(hop(link, [10, 9, 2, 1]), router(2));
+    // Those on this network do not go through anyone, unless they have one of their own.
+    assert_eq!(hop(link, [10, 1, 0, 9]), router(9));
+    link.add_route(&route([10, 1, 0, 9], 32, [10, 1, 0, 2], 1), false)
+        .unwrap();
+    assert_eq!(hop(link, [10, 1, 0, 9]), router(2));
+    // Directly, with one's own address or without any, and through someone who is there.
+    link.add_route(&route([10, 3, 0, 0], 24, [10, 1, 0, 1], 1), false)
+        .unwrap();
+    assert_eq!(hop(link, [10, 3, 0, 7]), Some([10, 3, 0, 7].into()));
+    assert_eq!(hop(link, [10, 9, 2, 1]), Some([10, 3, 0, 1].into()));
+
+    // To everywhere: the one of the card is preferred, but it can be removed.
+    a.stack.choose(settings(1, [10, 1, 0, 5]));
+    let link = &mut a.stack.link;
+    link.add_route(&route([0; 4], 0, [10, 1, 0, 6], 1), false)
+        .unwrap();
+    assert_eq!(hop(link, [8, 8, 8, 8]), router(5));
+    let whole = route([0; 4], 0, [10, 1, 0, 5], 0);
+    link.remove_route(&whole).unwrap();
+    assert_eq!(hop(link, [8, 8, 8, 8]), router(6));
+    assert_eq!(link.remove_route(&whole), Err(Status::NOT_FOUND));
+    // Without saying through where, all of them.
+    link.remove_route(&route([10, 9, 0, 0], 16, [0; 4], 0))
+        .unwrap();
+    assert_eq!(hop(link, [10, 9, 2, 1]), router(6));
+    link.remove_route(&route([0; 4], 0, [0; 4], 0)).unwrap();
+    assert_eq!(link.reaches([8, 8, 8, 8].into()), nowhere);
+
+    // And in IPv6.
+    let long = StaticRoute {
+        to: Ipv6Addr::new(0x2001, 0xDB8, 9, 0, 0, 0, 0, 0).octets(),
+        through: Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 2).octets(),
+        family: Endpoint::V6,
+        length: 48,
+        metric: 1,
+    };
+    link.add_route(&long, false).unwrap();
+    let to = Ipv6Addr::new(0x2001, 0xDB8, 9, 0, 0, 0, 0, 1);
+    assert_eq!(
+        link.hop_address(to.into()),
+        Some(Ipv6Addr::from(long.through).into())
+    );
 }
 
 /// What the firewall lets through, between a machine without it and another with it.

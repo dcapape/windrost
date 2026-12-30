@@ -8,7 +8,7 @@ use crate::chain::{Request, Revocation, Usages};
 use crate::der::{self, Reader};
 use crate::message::reversed;
 use crate::signed::{Algorithm, Signed, Signer};
-use crate::{GetSystemTimeAsFileTime, error, hash, keys};
+use crate::{GetSystemTimeAsFileTime, error, hash, keys, system};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -76,7 +76,7 @@ fn of_signer(signer: &Signer, known: &[Arc<Data>]) -> Option<Arc<Data>> {
     let serial = reversed(signer.serial);
     known
         .iter()
-        .find(|one| one.is_of(signer.issuer, &serial))
+        .find(|one| one.is_of(&signer.issuer, &serial))
         .cloned()
 }
 
@@ -164,11 +164,16 @@ fn lead(
     revocation: Option<Revocation>,
 ) -> (u32, Vec<Arc<Data>>) {
     // `webpki` does not look at the dates of a root.
-    roots.retain(|root| (root.not_before()..=root.not_after()).contains(&time));
+    let is_current = |root: &Arc<Data>| (root.not_before()..=root.not_after()).contains(&time);
+    roots.retain(is_current);
+    let mut added = system::added("Root", false);
+    added.retain(|root| root.is_self_issued() && is_current(root));
     let request = Request {
         certificate,
         others,
         roots: Some(roots),
+        added,
+        forbidden: system::added("Disallowed", false),
         time,
         revocation,
     };

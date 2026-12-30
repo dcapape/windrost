@@ -276,7 +276,7 @@ impl Stack {
                 let differ = address.to_bits() ^ config.address.to_bits();
                 config.is_ready() && differ & config.mask.to_bits() == 0
             }
-            IpAddr::V6(address) => self.link.discovery.hop(address) == Some(address),
+            IpAddr::V6(address) => self.link.discovery.beside(address).is_some(),
         }
     }
 

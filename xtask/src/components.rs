@@ -133,12 +133,24 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 6] = [
+const FIRMWARE_FILES: [&str; 18] = [
+    "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
+    "intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-Qu-b0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-Qu-c0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-QuZ-a0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-cc-a0-77.ucode",
     "mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1a_2_hdr.bin",
+    "mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin",
+    "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+    "mediatek/WIFI_RAM_CODE_MT7922_1.bin",
+    "mediatek/WIFI_RAM_CODE_MT7961_1.bin",
     "mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin",
 ];
 /// Next to each font and third-party program, the version that was downloaded.
@@ -370,8 +382,9 @@ fn report() -> Result<String> {
          the window ones. `ttf-parser` reads fonts in `dwrite.dll`. \
          `tiny-skia` fills the shapes of `d2d1.dll`. \
          `weezl` and `zune-jpeg` open the GIF and JPEG images of `oleaut32.dll` and `gdiplus.dll`. \
-         `puressh` brings `scp.exe`, `ash` is only used by `vulkan.exe`, and the \
-         rest, `gestor.exe` and, to check certificates, `crypt32.dll`.\n\n\
+         `puressh` brings `scp.exe`, `rsurl`, `curl.exe`, `ash` is only used by `vulkan.exe`, \
+         `tar`, `flate2` and `zip` are of `tar.exe`, and the rest, `gestor.exe` and, to \
+         check certificates, `crypt32.dll`.\n\n\
          | Name | Version | License | Purpose |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {
@@ -554,7 +567,11 @@ pub fn firmware() -> Result<(Vec<Firmware>, String)> {
     }
     let files = FIRMWARE_FILES.map(|file| {
         let name = file.rsplit('/').next().unwrap_or(file);
-        let license = file.strip_prefix("LICENSES/LICENCE.");
+        // They are called as each manufacturer has wanted.
+        let license = file.strip_prefix("LICENSES/LICENCE.").map(|of| match of {
+            "iwlwifi-firmware" => "intel",
+            maker => maker,
+        });
         let maker = license.or_else(|| file.split('/').next());
         Firmware {
             maker: maker.unwrap_or_default(),

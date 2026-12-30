@@ -4,7 +4,9 @@
 use crate::batch::Batch;
 use crate::expand::{current_folder, date, time, unquoted};
 use crate::parse::{self, Node, is_separator};
-use crate::{Shell, arithmetic, complain, launch, open_with_its_program, put, split_name};
+use crate::{
+    Shell, arithmetic, assoc, complain, launch, links, open_with_its_program, put, split_name,
+};
 use ordenes::words::variable;
 use ordenes::{folders, report, say};
 use std::io::{self, Read, Write};
@@ -19,10 +21,10 @@ const SHARED: [&str; 14] = [
     "cls", "copy", "del", "dir", "erase", "md", "mkdir", "move", "rd", "ren", "rename", "rmdir",
     "type", "ver",
 ];
-const OWN: [&str; 24] = [
-    "break", "call", "cd", "chdir", "color", "date", "echo", "endlocal", "exit", "goto", "path",
-    "pause", "popd", "prompt", "pushd", "rem", "set", "setlocal", "shift", "start", "time",
-    "title", "verify", "vol",
+const OWN: [&str; 27] = [
+    "assoc", "break", "call", "cd", "chdir", "color", "date", "echo", "endlocal", "exit", "ftype",
+    "goto", "mklink", "path", "pause", "popd", "prompt", "pushd", "rem", "set", "setlocal",
+    "shift", "start", "time", "title", "verify", "vol",
 ];
 
 #[link(name = "kernel32")]
@@ -283,6 +285,9 @@ impl Shell {
     /// Runs an internal command. Returns whether it went well, which is not always what is left in
     /// `ERRORLEVEL`: many do not touch it.
     pub fn inside(&mut self, name: &str, rest: &str) -> i32 {
+        if arguments(rest).first().is_some_and(|first| first == "/?") && ordenes::help::show(name) {
+            return self.set(0);
+        }
         if SHARED.contains(&name) {
             let code = report(ordenes::run(name, &arguments(rest))) as i32;
             if !matches!(name, "cls" | "rd" | "rmdir") {
@@ -355,6 +360,18 @@ impl Shell {
                 };
                 folders::show_volume(&folder);
                 self.set(0);
+            }
+            "assoc" => {
+                let code = report(assoc::assoc(text)) as i32;
+                return self.set(code);
+            }
+            "ftype" => {
+                let code = report(assoc::ftype(text)) as i32;
+                return self.set(code);
+            }
+            "mklink" => {
+                let code = report(links::mklink(&arguments(rest))) as i32;
+                return self.set(code);
             }
             "goto" => return self.goto(text),
             "shift" => return self.shift(trimmed),

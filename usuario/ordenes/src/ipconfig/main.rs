@@ -46,21 +46,35 @@ fn show(found: &NetworkInformation, is_whole: bool) {
         line("Nombre de host", &[name]);
     }
     say!("");
-    say!("Adaptador de Ethernet {}:", network::name(settings));
+    let kind = match network::is_wireless(found) {
+        true => "LAN inalámbrica",
+        false => "Ethernet",
+    };
+    say!("Adaptador de {kind} {}:", network::name(found));
     say!("");
     if settings.is_off != 0 {
         line("Estado de los medios", &["Deshabilitado".into()]);
         return;
     }
+    if network::is_down(found) {
+        line("Estado de los medios", &["medios desconectados".into()]);
+    }
     if is_whole {
         let mac: Vec<String> = found.mac.iter().map(|byte| format!("{byte:02X}")).collect();
         let is_automatic = settings.address == [0; 4];
-        line("Descripción", &["Intel(R) PRO/1000".into()]);
+        let description = match network::is_wireless(found) {
+            true => "Adaptador wifi",
+            false => "Intel(R) PRO/1000",
+        };
+        line("Descripción", &[description.into()]);
         line("Dirección física", &[mac.join("-")]);
         line(
             "DHCP habilitado",
             &[if is_automatic { "sí" } else { "no" }.into()],
         );
+    }
+    if network::is_down(found) {
+        return;
     }
     for one in found.long.addresses.iter().filter(|one| one.length != 0) {
         let address = Ipv6Addr::from(one.address);

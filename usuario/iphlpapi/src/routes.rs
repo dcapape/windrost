@@ -2,10 +2,10 @@
 
 use crate::{
     AF_INET, AF_INET6, AF_UNSPEC, Address, Card, NO_WAIT, Own, PATIENT, TYPE_LOOPBACK, cards,
-    endpoint, error, find, give_table, new_table,
+    endpoint, error, find, give_table, neighbors, network, network_now, new_table, settings,
 };
 use alloc::vec::Vec;
-use comun::nt::Endpoint;
+use comun::nt::{Endpoint, Neighbor, StaticRoute};
 use core::mem::offset_of;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -16,7 +16,10 @@ pub struct Route {
     /// How many bits have to be equal.
     length: u8,
     next: IpAddr,
+    /// That of the card goes apart.
     metric: u32,
+    /// Someone has added it.
+    is_added: bool,
     loopback: bool,
     /// `NL_ROUTE_ORIGIN`: who has said it.
     origin: u32,
@@ -44,15 +47,25 @@ impl Route {
         self.to.is_ipv4() == to.is_ipv4() && (bits(to) ^ bits(self.to)) & mask(self.length) == 0
     }
 
+    /// The one that is compared: the less, the better.
+    fn whole_metric(&self) -> u32 {
+        self.metric.saturating_add(card_metric(self.loopback))
+    }
+
     /// It has to go through another machine.
     fn is_indirect(&self) -> bool {
         !self.next.is_unspecified()
     }
 }
 
+/// That of each card, which is added to that of its routes.
+fn card_metric(loopback: bool) -> u32 {
+    if loopback { 75 } else { 25 }
+}
+
 /// Those of a card: its own address, its network, broadcast and whatever has no known route.
 fn routes_of(card: &Card) -> Vec<Route> {
-    const METRIC: u32 = 25;
+    const METRIC: u32 = 0;
     const LINK: u32 = 256;
     const MANUAL: u32 = 0;
     const DHCP: u32 = 2;
@@ -64,6 +77,7 @@ fn routes_of(card: &Card) -> Vec<Route> {
         length,
         next,
         metric,
+        is_added: false,
         loopback: card.kind == TYPE_LOOPBACK,
         origin: MANUAL,
     };
@@ -110,7 +124,39 @@ fn routes_of(card: &Card) -> Vec<Route> {
 }
 
 pub fn routes(limit: i64) -> Vec<Route> {
-    cards(limit).iter().flat_map(routes_of).collect()
+    let cards = cards(limit);
+    let mut all: Vec<Route> = cards.iter().flat_map(routes_of).collect();
+    if let Some(card) = cards.iter().find(|card| card.index == network::CARD) {
+        all.extend(added_routes(card));
+    }
+    all
+}
+
+/// Those that someone has added, the preferred ones first.
+fn added_routes(card: &Card) -> Vec<Route> {
+    let ip = |family, address| {
+        let known = Endpoint {
+            address,
+            family,
+            ..Endpoint::default()
+        };
+        known.ip()
+    };
+    let mut added = network_now().map_or_else(Vec::new, |found| found.routes.to_vec());
+    added.retain(|one| one.family != 0);
+    added.sort_by_key(|one| one.metric);
+    let route = |one: StaticRoute| Route {
+        card: card.index,
+        id: card.luid(),
+        to: ip(one.family, one.to),
+        length: one.length as u8,
+        next: ip(one.family, one.through),
+        metric: one.metric,
+        is_added: true,
+        loopback: false,
+        origin: 0,
+    };
+    added.into_iter().map(route).collect()
 }
 
 /// The most specific of the matching ones and, if tied, the first.
@@ -135,10 +181,15 @@ fn old_row(route: &Route) -> Vec<u8> {
     const INDIRECT: u32 = 4;
     const LOCAL: u32 = 2;
     const BY_USER: u32 = 3;
-    let how = match route.is_indirect() {
-        true => [INDIRECT, BY_USER],
-        false => [DIRECT, LOCAL],
-    };
+    let is_by_user = route.is_added || route.is_indirect();
+    let how = [
+        if route.is_indirect() {
+            INDIRECT
+        } else {
+            DIRECT
+        },
+        if is_by_user { BY_USER } else { LOCAL },
+    ];
     let octets = |address| (bits(address) >> 96) as u32;
     let mut row = octets(route.to).to_be_bytes().to_vec();
     row.extend(((mask(route.length) >> 96) as u32).to_be_bytes());
@@ -148,7 +199,7 @@ fn old_row(route: &Route) -> Vec<u8> {
     how.iter()
         .for_each(|number| row.extend(number.to_le_bytes()));
     row.extend([0; 8]);
-    row.extend(route.metric.to_le_bytes());
+    row.extend(route.whole_metric().to_le_bytes());
     // The other four metrics are not used.
     row.extend([0xFF; 16]);
     row
@@ -326,8 +377,11 @@ pub fn forward(route: &Route) -> Forward {
         site: 0,
         valid: u32::MAX,
         preferred: u32::MAX,
-        metric: if route.is_indirect() { 0 } else { route.metric },
-        protocol: if route.is_indirect() { BY_USER } else { LOCAL },
+        metric: route.metric,
+        protocol: match route.is_added || route.is_indirect() {
+            true => BY_USER,
+            false => LOCAL,
+        },
         loopback: route.loopback as u8,
         automatic: 0,
         published: 0,
@@ -381,7 +435,7 @@ pub fn interface(card: &Card, family: u16) -> Interface {
         retransmit: 1000,
         path_timeout: 600_000,
         site: 64,
-        metric: if card.kind == TYPE_LOOPBACK { 75 } else { 25 },
+        metric: card_metric(card.kind == TYPE_LOOPBACK),
         mtu: row.mtu,
         connected: 1,
         supports_neighbors: 1,
@@ -431,11 +485,56 @@ pub unsafe extern "system" fn GetIpInterfaceTable(family: u16, target: *mut *mut
     unsafe { table(family, target, rows, |row: &Interface| row.family) }
 }
 
-/// The system keeps the neighbors to itself.
+/// `MIB_IPNET_ROW2`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Near {
+    address: Address,
+    index: u32,
+    id: u64,
+    mac: [u8; 32],
+    mac_length: u32,
+    state: u32,
+    flags: u32,
+    reached: u32,
+}
+
+/// The computers of this network whose card is known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpNetTable2(family: u16, target: *mut *mut u8) -> u32 {
-    _ = (family, target);
-    error::NOT_FOUND
+    const REACHABLE: u32 = 5;
+    const IS_ROUTER: u32 = 1;
+    let cards = cards(NO_WAIT);
+    let Some(card) = cards.iter().find(|card| card.index == network::CARD) else {
+        return error::NOT_FOUND;
+    };
+    let row = |one: Neighbor| {
+        let mut mac = [0; 32];
+        mac[..one.mac.len()].copy_from_slice(&one.mac);
+        let known = Endpoint {
+            address: one.address,
+            family: one.family,
+            ..Endpoint::default()
+        };
+        let address = known.ip();
+        let is_router = match address {
+            IpAddr::V4(address) => card.gateway == Some(address.octets()),
+            IpAddr::V6(address) => card.long_gateway == Some(address),
+        };
+        Near {
+            address: endpoint(address, card.index).into(),
+            index: card.index,
+            id: card.luid(),
+            mac,
+            mac_length: one.mac.len() as u32,
+            state: REACHABLE,
+            flags: if is_router { IS_ROUTER } else { 0 },
+            reached: 0,
+        }
+    };
+    let rows = neighbors().into_iter().map(row).collect();
+    // SAFETY: the caller guarantees it.
+    unsafe { table(family, target, rows, |row: &Near| row.address.family) }
 }
 
 #[unsafe(no_mangle)]
@@ -582,7 +681,106 @@ pub unsafe extern "system" fn InitializeIpInterfaceEntry(row: *mut Interface) {
     unsafe { row.write(empty) };
 }
 
-/// What can be chosen is in `settings.rs`: one address for the card, and not more routes.
+// --- Adding routes ---
+
+/// Of the only card where they can be added.
+fn is_card(id: u64, index: u32) -> bool {
+    find(id, index).is_some_and(|card| card.index == network::CARD)
+}
+
+/// From a `MIB_IPFORWARD_ROW2`.
+unsafe fn read_forward(row: *const Forward) -> Result<StaticRoute, u32> {
+    if row.is_null() {
+        return Err(error::INVALID_PARAMETER);
+    }
+    // SAFETY: the caller guarantees it.
+    let row = unsafe { row.read_unaligned() };
+    // SAFETY: they are references.
+    let read = |address: &Address| unsafe { Address::read(address) };
+    let to = read(&row.to).ok_or(error::INVALID_PARAMETER)?;
+    // Without any, it goes straight.
+    let through = read(&row.next).unwrap_or(Endpoint {
+        family: to.family,
+        ..Endpoint::default()
+    });
+    if to.family != through.family {
+        return Err(error::INVALID_PARAMETER);
+    }
+    if !is_card(row.id, row.index) {
+        return Err(error::FILE_NOT_FOUND);
+    }
+    Ok(StaticRoute {
+        to: to.address,
+        through: through.address,
+        family: to.family,
+        length: row.length as u8 as u16,
+        metric: row.metric,
+    })
+}
+
+/// From a `MIB_IPFORWARDROW`, whose metric has that of the card already added.
+unsafe fn read_old(row: *const [u32; 14], needs_metric: bool) -> Result<StaticRoute, u32> {
+    if row.is_null() {
+        return Err(error::INVALID_PARAMETER);
+    }
+    // SAFETY: the caller guarantees it.
+    let row = unsafe { row.read_unaligned() };
+    let mask = u32::from_be(row[1]);
+    if mask.leading_ones() != mask.count_ones() {
+        return Err(error::INVALID_PARAMETER);
+    }
+    if !is_card(0, row[4]) {
+        return Err(error::FILE_NOT_FOUND);
+    }
+    let whole = |address: u32| {
+        let mut whole = [0; 16];
+        whole[..4].copy_from_slice(&address.to_ne_bytes());
+        whole
+    };
+    let metric = match row[9].checked_sub(card_metric(false)) {
+        Some(metric) => metric,
+        None if needs_metric => return Err(error::BAD_ARGUMENTS),
+        None => 0,
+    };
+    Ok(StaticRoute {
+        to: whole(row[0]),
+        through: whole(row[3]),
+        family: Endpoint::V4,
+        length: mask.count_ones() as u16,
+        metric,
+    })
+}
+
+fn finish(operation: u32, route: Result<StaticRoute, u32>) -> u32 {
+    match route {
+        Ok(route) => settings::change_route(operation, &route),
+        Err(error) => error,
+    }
+}
+
+macro_rules! route_functions {
+    ($($old:ident $new:ident = $operation:expr, $needs_metric:expr;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $old(row: *const [u32; 14]) -> u32 {
+            // SAFETY: the caller guarantees it.
+            finish($operation, unsafe { read_old(row, $needs_metric) })
+        }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $new(row: *const Forward) -> u32 {
+            // SAFETY: the caller guarantees it.
+            finish($operation, unsafe { read_forward(row) })
+        }
+    )* };
+}
+
+route_functions! {
+    CreateIpForwardEntry CreateIpForwardEntry2 = network::ADD_ROUTE, true;
+    SetIpForwardEntry SetIpForwardEntry2 = network::CHANGE_ROUTE, true;
+    DeleteIpForwardEntry DeleteIpForwardEntry2 = network::REMOVE_ROUTE, false;
+}
+
+/// What can be chosen is in `settings.rs`: one address for the card.
 macro_rules! fixed {
     ($($name:ident)*) => { $(
         #[unsafe(no_mangle)]
@@ -593,10 +791,10 @@ macro_rules! fixed {
 }
 
 fixed! {
-    AddIPAddress CreateIpForwardEntry CreateIpForwardEntry2 CreatePersistentTcpPortReservation
+    AddIPAddress CreatePersistentTcpPortReservation
     CreatePersistentUdpPortReservation CreateUnicastIpAddressEntry DeleteIPAddress
-    DeleteIpForwardEntry DeleteIpForwardEntry2 DeletePersistentTcpPortReservation
+    DeletePersistentTcpPortReservation
     DeletePersistentUdpPortReservation DeleteUnicastIpAddressEntry FlushIpNetTable
-    FlushIpNetTable2 ResolveIpNetEntry2 SendARP SetIfEntry SetIpForwardEntry
-    SetIpForwardEntry2 SetIpInterfaceEntry SetTcpEntry SetUnicastIpAddressEntry
+    FlushIpNetTable2 ResolveIpNetEntry2 SendARP SetIfEntry
+    SetIpInterfaceEntry SetTcpEntry SetUnicastIpAddressEntry
 }

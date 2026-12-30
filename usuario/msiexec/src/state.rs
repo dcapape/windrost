@@ -39,6 +39,8 @@ pub struct State {
     /// The folders of the package, ending in `\`.
     pub sources: HashMap<String, String>,
     pub machine: bool,
+    /// Only for the user, in the folders of the user.
+    pub own: bool,
     /// The properties that are folders computed here, and not set by anyone.
     computed: HashSet<String>,
 }
@@ -207,6 +209,7 @@ impl State {
                 .is_some_and(|found| found == value)
         };
         let redirected = is(&state, "ALLUSERS", "2") && is(&state, "MSIINSTALLPERUSER", "1");
+        state.own = redirected;
         state.machine = !redirected && (is(&state, "ALLUSERS", "1") || is(&state, "ALLUSERS", "2"));
         match state.machine {
             true => _ = state.properties.insert("ALLUSERS".into(), "1".into()),

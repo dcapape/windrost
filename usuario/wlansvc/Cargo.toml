@@ -1,0 +1,21 @@
+[package]
+name = "wlansvc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "wlansvc"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+comun = { path = "../../comun" }
+wifi = { path = "../../wifi" }
+wifi-keys = { path = "../../wifi/keys" }
+
+[dev-dependencies]
+wifi-keys = { path = "../../wifi/keys", features = ["simulator"] }

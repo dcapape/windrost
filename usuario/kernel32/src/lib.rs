@@ -31,6 +31,7 @@ mod descriptor;
 mod devices;
 mod dos;
 mod dump;
+mod elevation;
 mod entries;
 mod environment;
 mod exception;
@@ -56,6 +57,7 @@ mod nations;
 mod native;
 mod other;
 mod overlapped;
+mod pages;
 mod paths;
 mod pipe;
 mod pool;
@@ -76,6 +78,7 @@ mod search;
 mod security;
 mod seldom;
 mod serial;
+mod service;
 mod services;
 mod sessions;
 mod shares;
@@ -147,6 +150,7 @@ pub extern "system" fn inicio_kernel32(_module: u64, reason: u32, _reserved: u64
     const PROCESS_ATTACH: u32 = 1;
     if reason == PROCESS_ATTACH {
         console::start();
+        environment::start();
     }
     TRUE
 }

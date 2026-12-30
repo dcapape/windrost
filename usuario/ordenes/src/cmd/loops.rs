@@ -3,6 +3,7 @@
 use crate::expand::unquoted;
 use crate::parse::{Loop, Node, words};
 use crate::{Shell, complain, launch};
+use ordenes::pages;
 use ordenes::words::{children, expand, full, has_wildcards, matches, split};
 use std::fs;
 use std::path::Path;
@@ -230,7 +231,7 @@ impl Shell {
             for file in words(set) {
                 let file = unquoted(&file);
                 match fs::read(Path::new(file)) {
-                    Ok(data) => texts.push(String::from_utf8_lossy(&data).into_owned()),
+                    Ok(data) => texts.push(pages::decode(&data).into_owned()),
                     Err(_) => {
                         complain(&format!("El sistema no puede encontrar el archivo {file}."));
                         return 2;
@@ -256,7 +257,7 @@ impl Shell {
         let open = || {
             let own = std::env::current_exe().map_err(|error| error.to_string())?;
             let line = format!("\"{}\" /c {command}", own.display());
-            launch::spawn(&own, &line, None)
+            launch::spawn(&own, &line, None).map_err(|error| launch::explain(&error))
         };
         launch::capture(open).map(|(text, _)| text)
     }

@@ -27,6 +27,7 @@ dependencies = [
  "cipher",
  "cpubits",
  "cpufeatures",
+ "zeroize",
 ]
 
 [[package]]
@@ -236,6 +237,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cacrt"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de50c589220a5516d733d43e585df9489cd93f373e6f8deead9d16c50d3fa30d"
+
+[[package]]
 name = "cbc"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -270,6 +277,12 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chacha20"
@@ -311,6 +324,14 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "codepages"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "encoding_rs",
+]
 
 [[package]]
 name = "combase"
@@ -361,6 +382,15 @@ name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "core_detect"
@@ -414,18 +444,22 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "comun",
+ "des",
  "getrandom 0.4.4",
  "ghash",
  "hmac",
  "md-5",
  "p256",
  "p384",
+ "p521",
+ "rc2",
  "rsa",
  "rustls",
  "rustls-rustcrypto",
  "rustls-webpki",
  "sha1",
  "sha2",
+ "webpki-root-certs",
  "webpki-roots",
 ]
 
@@ -497,6 +531,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "curl"
+version = "0.1.0"
+dependencies = [
+ "rsurl",
+]
+
+[[package]]
 name = "curve25519-dalek"
 version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -547,6 +588,12 @@ dependencies = [
  "comun",
  "libm",
 ]
+
+[[package]]
+name = "deflate64"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
 
 [[package]]
 name = "der"
@@ -758,6 +805,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -815,7 +872,7 @@ version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e796cb6894e6418daacea84b28dd4f98d3b32c74d5bb452ba1ecfbf5ad8e84ca"
 dependencies = [
- "hashbrown",
+ "hashbrown 0.15.5",
  "ttf-parser",
 ]
 
@@ -954,12 +1011,12 @@ dependencies = [
 name = "gestor"
 version = "0.1.0"
 dependencies = [
- "compcol 0.8.3",
  "comun",
  "getrandom 0.4.4",
  "miniz_oxide",
  "rustls",
  "rustls-rustcrypto",
+ "sevenzip",
  "sha1",
  "sha2",
  "tar-no-std",
@@ -1039,6 +1096,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hash2curve"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
+dependencies = [
+ "digest",
+ "elliptic-curve",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1048,6 +1115,12 @@ dependencies = [
  "equivalent",
  "foldhash",
 ]
+
+[[package]]
+name = "hashbrown"
+version = "0.17.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "heck"
@@ -1089,6 +1162,10 @@ dependencies = [
  "typenum",
  "zeroize",
 ]
+
+[[package]]
+name = "i2c"
+version = "0.1.0"
 
 [[package]]
 name = "icu_collections"
@@ -1202,6 +1279,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "indexmap"
+version = "2.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
+dependencies = [
+ "equivalent",
+ "hashbrown 0.17.2",
+]
+
+[[package]]
 name = "inout"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,10 +1306,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "intl"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb4842b834ce672019651d2dab56a63cb3ab07d222d892eecbf90b45f21256b8"
+
+[[package]]
 name = "iphlpapi"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "wifi",
 ]
 
 [[package]]
@@ -1265,6 +1359,11 @@ dependencies = [
  "comun",
  "firmware",
  "fontdue",
+ "i2c",
+ "wifi",
+ "wifi-card",
+ "wifi-intel",
+ "wifi-mediatek",
 ]
 
 [[package]]
@@ -1470,10 +1569,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "ntdll"
 version = "0.1.0"
 dependencies = [
  "comun",
+]
+
+[[package]]
+name = "ntfind"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1567,6 +1685,7 @@ checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
  "ecdsa",
  "elliptic-curve",
+ "hash2curve",
  "primefield",
  "primeorder",
  "sha2",
@@ -1886,11 +2005,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "psl2"
+version = "0.1.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df6d10b890489c0b915518f173ee290bfc5fd15352eead44cdb4463de0c9d7bd"
+
+[[package]]
 name = "purecrypto"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b731129add2ff5c383543ad98bbd081c58c71df3debb0bfa3ca8e27b7ffa5102"
 dependencies = [
+ "cacrt",
  "compcol 0.8.3",
 ]
 
@@ -1971,6 +2097,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "rc2"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ceda21af1ae61033b63175653a1af86cae399d79cd03ca80ba347eb3a6c4a7fe"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]
@@ -2055,6 +2190,26 @@ dependencies = [
  "sha2",
  "signature",
  "spki",
+ "zeroize",
+]
+
+[[package]]
+name = "rsurl"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c8fec5f190d340fde790216c033e4c084eed9f3c691a39d82ddfca7b614afe75"
+dependencies = [
+ "compcol 0.8.3",
+ "futures-channel",
+ "futures-util",
+ "intl",
+ "js-sys",
+ "psl2",
+ "purecrypto",
+ "puressh",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "zeroize",
 ]
 
@@ -2285,6 +2440,15 @@ checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
 dependencies = [
  "base16ct",
  "serde",
+]
+
+[[package]]
+name = "sevenzip"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "compcol 0.8.3",
+ "sha2",
 ]
 
 [[package]]
@@ -2695,6 +2859,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
+]
+
+[[package]]
+name = "tar-mios"
+version = "0.1.0"
+dependencies = [
+ "compcol 0.8.3",
+ "flate2",
+ "ordenes",
+ "sevenzip",
+ "tar",
+ "zip",
+]
+
+[[package]]
 name = "tar-no-std"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2868,6 +3054,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2878,6 +3070,13 @@ name = "tzutil"
 version = "0.1.0"
 dependencies = [
  "comun",
+]
+
+[[package]]
+name = "uac"
+version = "0.1.0"
+dependencies = [
+ "ordenes",
 ]
 
 [[package]]
@@ -2973,6 +3172,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
+name = "utiles"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "ordenes",
+]
+
+[[package]]
 name = "uuid"
 version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3055,6 +3262,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasm-bindgen-futures"
+version = "0.4.81"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "251b574f4957d9436b8af2536b4a26570593b4d752187881b07d9e231d5e608c"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "wasm-bindgen-macro"
 version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3087,6 +3304,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-sys"
+version = "0.3.108"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "web-time"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3094,6 +3321,15 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webpki-root-certs"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]
@@ -3116,6 +3352,49 @@ name = "widestring"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
+name = "wifi"
+version = "0.1.0"
+
+[[package]]
+name = "wifi-card"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+]
+
+[[package]]
+name = "wifi-intel"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-keys"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "hash2curve",
+ "hmac",
+ "p256",
+ "sha1",
+ "sha2",
+ "wifi",
+ "wifi-keys",
+]
+
+[[package]]
+name = "wifi-mediatek"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
 
 [[package]]
 name = "winapi"
@@ -3363,6 +3642,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
+name = "wlansvc"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "wifi",
+ "wifi-keys",
+]
+
+[[package]]
 name = "wldap32"
 version = "0.1.0"
 dependencies = [
@@ -3428,6 +3716,8 @@ dependencies = [
  "comun",
  "firmware",
  "miniz_oxide",
+ "wifi",
+ "wifi-keys",
 ]
 
 [[package]]
@@ -3546,6 +3836,30 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "zip"
+version = "9.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
+dependencies = [
+ "aes",
+ "constant_time_eq",
+ "crc32fast",
+ "deflate64",
+ "flate2",
+ "getrandom 0.4.4",
+ "hmac",
+ "indexmap",
+ "libc",
+ "memchr",
+ "nix",
+ "pbkdf2",
+ "sha1",
+ "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

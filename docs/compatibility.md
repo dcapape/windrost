@@ -60,6 +60,9 @@ behind them, and say so with the error that Windows gives in that case:
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
+- Text is converted from and to 38 code pages. The tables of all but the usual ones are in
+  `codepages.dll`, which is specific to mi-os.
+  54936 and 51932 follow the current standards, which differ from Windows in a few characters.
 - Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
   no DDE.
 - Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
@@ -120,7 +123,8 @@ behind them, and say so with the error that Windows gives in that case:
 - Keyboard layouts are those of Windows, with their accents (`ToUnicodeEx`, `LoadKeyboardLayout`). The
   layout in use is the same for all programs, and there are no input methods.
 - `SystemParametersInfo` changes the repetition of the keyboard, the sticky keys, the filter keys and
-  the toggle keys. The other accessibility options are not available.
+  the toggle keys, and the speed, the buttons, the wheel and the double click of the mouse. The other
+  accessibility options are not available.
 - Messages with texts between programs carry only those of `WM_GETTEXT`, `WM_SETTEXT` and
   `WM_COPYDATA`, not those of the lists.
 - If a program stops responding, its window cannot be moved.
@@ -264,10 +268,15 @@ behind them, and say so with the error that Windows gives in that case:
 **`iphlpapi`**
 - Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
   `NotifyIpInterfaceChange` and the others).
+- `GetIpNetTable` and `GetIpNetTable2` give the last 16 computers of the network that have answered.
+  `GetIpStatistics`, `GetTcpStatistics` and the others count since mi-os started. What mi-os does not
+  measure is zero.
+- `CreateIpForwardEntry`, `DeleteIpForwardEntry`, `SetIpForwardEntry` and their modern versions change
+  the routes. Those of `route -p` are in the registry, where Windows has them.
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
-  back. Functions that create addresses or routes one by one are not supported: that is done with
-  `netsh`, which only has `advfirewall` and `interface`, the latter with addresses, DNS servers, routes to
-  everywhere, name and state.
+  back. Functions that create addresses one by one are not supported: that is done with
+  `netsh`, which only has `advfirewall`, `wlan` and `interface`, the latter with addresses, DNS servers,
+  routes to everywhere, name and state.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -279,8 +288,8 @@ behind them, and say so with the error that Windows gives in that case:
   drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
 
 **`crypt32`, `bcrypt` and `wintrust`**
-- Server certificates are validated against Mozilla's root certificates: signature, dates, usage and
-  name.
+- Server certificates are validated against Mozilla's root certificates and those added to the `ROOT`
+  store: signature, dates, usage and name.
 - Whether a certificate has been revoked is looked up, if the program asks, in the list that the
   certificate points to (its CRL). It is downloaded over HTTP, is only believed if whoever issued the
   certificate has signed it, and is kept until it expires. OCSP is not used, so for the certificates that
@@ -288,13 +297,22 @@ behind them, and say so with the error that Windows gives in that case:
 - `wininet` always looks it up, and `winhttp` and Schannel only if the program asks. The three
   reject a revoked certificate and accept one of which it is not known, as browsers do. Schannel does so
   even if the program did not ask for that.
-- The `ROOT` store cannot be opened, and there is nowhere to keep private keys, so `.pfx` files cannot
-  be imported.
+- The system stores are kept in the registry, in the format of Windows, for the user and for the
+  machine. Those of services, group policy and Active Directory are empty.
+- Before changing `ROOT`, that of the user or that of the machine, a window asks. Without an answer nothing
+  changes, and the function fails with `ERROR_CANCELLED`. Unlike in Windows, no program can press its
+  buttons, and an authority written in the registry without asking is not trusted.
+- `.pfx` files are imported with their keys, which `ncrypt` keeps, and exported with AES-256. Those
+  without a digest of their content, or protected for a group of a domain, are not opened.
+- Messages are signed, checked, encrypted and decrypted, whole or step by step, and certificates, requests
+  and lists of revoked ones are signed. There are no signed dates, countersignatures, RSA-PSS or AES-GCM.
+  [The whole list](commands-and-certificates.md#what-is-missing) of what is missing is apart.
+- An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
 - `bcrypt` provides hashes, AES, RSA and elliptic curves.
 - `WinVerifyTrust` trusts a program if its signature is intact and leads to one of the authorities that
-  Microsoft accepts for signing software, whose list comes from the .NET SDK. An expired certificate
+  Microsoft accepts for signing software, whose list comes from the .NET SDK, or to one added to `ROOT`. An expired certificate
   is accepted if a trusted authority vouches that it was signed before. Not trusted: signatures or dates
   with SHA-1 or MD5, and RSA-PSS. Signatures in a separate catalog, which is how most of the files of
   Windows are signed, are not looked at. It does not know which authorities Microsoft has stopped
@@ -303,10 +321,13 @@ behind them, and say so with the error that Windows gives in that case:
   without warning.
 
 **`ncrypt`**
-- RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,
-  signing, encrypting and agreeing on a key.
-- Keys cannot be saved with a name, because there is nowhere safe to keep them. There is no TPM and
-  there are no smart cards.
+- RSA and elliptic curve keys: creating, importing, exporting, signing, encrypting and agreeing on a
+  key.
+- Those created or imported with a name are kept, for the user or for the machine, by
+  [a program that guards them](commands-and-certificates.md#the-guardian-of-the-keys). The other programs
+  only have their public part, and the user is asked before one uses the key of another.
+- `NCRYPT_UI_POLICY` can make a key ask every time that it is used, but not for a password. There is no
+  TPM and there are no smart cards.
 
 **`secur32`**
 - TLS through Schannel, only as a client.
@@ -357,6 +378,43 @@ behind them, and say so with the error that Windows gives in that case:
   Windows (`BluetoothSelectDevices`), the `BluetoothGATT*` functions, giving services to other devices
   and Bluetooth sockets give an error.
 - The keys of the paired devices are in `C:\Windows\System32\config\bluetooth`, without encryption.
+
+### Wifi
+
+- **No real card has been tested yet.** What there is has been tested only with made-up ones. There is a
+  driver for two chips of MediaTek and for some cards of Intel:
+  - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
+    the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
+  - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
+    A8000, and TP-Link TXE50UH. They have to be plugged straight into the computer, not into a hub.
+  - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
+    processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
+    and `A0F0`).
+- No other card works: neither the other ones of MediaTek and Intel, such as the AX210, the AX211 and
+  those before the AX200, nor those of Realtek, Qualcomm and the rest. When it starts, mi-os writes which
+  one there is, if it is inside the computer.
+- With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
+  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
+  MediaTek send with 20 dBm at most, and those of Intel choose it on their own. In the channels where not
+  every country lets one speak first, they only listen until they hear a network. mi-os does not check the
+  signature of the frames that put everyone out (BIP), and ignores them.
+- If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
+  is left alone until it is unplugged and plugged in again or, inside the computer, until mi-os starts
+  again.
+- If a card of Intel is switched off with a switch or a key of the computer, mi-os says so when it starts
+  and uses it as soon as it is switched on.
+- Networks can be open or have a password, with WPA2 or WPA3. Those of companies, which ask for a user,
+  and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
+  encrypt (OWE).
+- Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
+  turned on and into a network, but nothing goes through it.
+- mi-os stays with the access point that it chose until it loses it. It does not change to a better one
+  of the same network while it is connected.
+- `wlanapi` lists the networks, goes in and out of them, keeps their profiles and tells what happens.
+  It does not know the speed of the connection. Sharing the connection, Wi-Fi Direct and the profiles
+  for all the users or only for one, which are the same here, are not supported.
+- The profiles are in `C:\ProgramData\Microsoft\Wlansvc\Profiles`, with their passwords encrypted for that
+  computer. Any program can ask for them, as an administrator can in Windows.
 
 ### Multimedia and printing
 
@@ -522,8 +580,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
     there.
   - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.
   - What arrives at raw sockets, such as the echoes of `ping`, is not filtered. What they send is.
-  - Any program can change the rules, except those opened with
-    [fewer rights](user-guide.md#programs-with-fewer-rights), which can only read them.
+  - Only programs with [the rights of an administrator](user-guide.md#user-account-control) can change the
+    rules. The others can read them.
   - The programming interfaces that installers use, such as `INetFwPolicy2`, are not there.
 - `firewall.exe` also runs on Windows, where it uses `INetFwPolicy2` and the events of the Windows Filtering
   Platform. This has only been tested on Wine, with libraries that imitate them.
@@ -531,18 +589,39 @@ The [README](../README.md#application-compatibility) has the summary of results.
 **Security**
 - There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
   the permissions of a file, so access control lists are not enforced.
-- Programs do have integrity levels, as on Windows, and the kernel enforces them. **All of them run at
-  the high level, without limits, unless they are opened with less**: with
-  [`runas /trustlevel`](user-guide.md#programs-with-fewer-rights) or with a token that has a lower one.
-  What they open inherits the level, which can never go back up.
-  - At the medium level, a program cannot change `C:\Windows`, `C:\Program Files`, the root of `C:` nor
-    the registry. It can still change the files of the user, including programs that the user may
-    open later without limits, so it protects from mistakes rather than from malicious programs.
+- Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
+  opens run at the medium level, and the high one, that of an administrator, has to be asked for with
+  [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
+  - At the medium level, a program cannot change `C:\Windows`, `C:\Program Files`, the shared Start menu, the
+    root of `C:` nor what the registry has outside `HKEY_CURRENT_USER`, except for the time zone. It can
+    still change the files of the user, including the programs that are among them. As on Windows, that
+    makes User Account Control a help rather than a barrier: whoever controls one of those programs can wait
+    until the user opens it as an administrator.
   - At the low level, it can only write in `AppData\LocalLow` and `AppData\Local\Temp\Low`. It can
     still **read** every file and use the network, as on Windows.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
     level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
     the network, the firewall or the screen. They cannot open raw sockets either.
+- Above all of them there are only three programs of the system, which the kernel opens when they are needed.
+  Nobody else can change their files, open their processes or answer what they ask:
+  - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
+  - `consent.exe` asks the user whether a program can have the rights of an administrator.
+  - `regserver.exe` writes in the registry for the programs that are not administrators, only in what belongs
+    to the user.
+- User Account Control:
+  - The manifest (`requireAdministrator`, `highestAvailable`), the `runas` verb of `ShellExecuteEx`,
+    `__COMPAT_LAYER=RunAsInvoker` and the `RUNASADMIN` layer of the registry work. `CreateProcessW` fails with
+    `ERROR_ELEVATION_REQUIRED` (740), and `TokenElevationType`, `TokenElevation` and `TokenLinkedToken` say what
+    they do on Windows.
+  - Of the policies, `PromptOnSecureDesktop` is obeyed, and `ConsentPromptBehaviorAdmin` only for not
+    asking (0): any other value asks. `EnableLUA` can be read, but turning it off does nothing.
+  - An installer without a manifest is not recognized by its name, and the files and registry entries that an
+    old program tries to put in the folders of the system are not sent to `VirtualStore`: it fails.
+  - No program of the system is opened with those rights without asking (`autoElevate`).
+  - A program is opened with a clean environment, and not with that of the one that asks, so that it cannot be
+    deceived with variables.
+  - There are no elevated COM objects (`Elevation:Administrator!new:`), and `sudo --inline` is refused: any
+    program can type in a console that is not of an administrator.
 - Handles keep the access that was requested, and each operation checks it.
 - Programs and libraries that allow it are loaded at a random address, which changes each time. The
   kernel is always at the same one.

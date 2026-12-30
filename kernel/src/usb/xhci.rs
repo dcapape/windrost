@@ -217,8 +217,9 @@ pub struct Controller {
 const EVENT_COUNT: usize = PAGE_SIZE as usize / 16;
 
 impl Controller {
-    /// The `number` is only so that each one has its place.
-    pub fn start(device: Device, number: u64) -> Result<Self> {
+    /// The `number` is only so that each one has its place. If it fails, `stage` says at what.
+    pub fn start(device: Device, number: u64, stage: &mut &'static str) -> Result<Self> {
+        *stage = "región de memoria";
         let phys = device.memory(0).ok_or(Failure::Nonsense)?;
         let base = USB_BASE + number * REGISTERS_SIZE;
         device.enable();
@@ -226,6 +227,7 @@ impl Controller {
             let flags = WRITE | NO_EXECUTE | NO_CACHE;
             paging::map(paging::current_root(), base + offset, phys + offset, flags)?;
         }
+        *stage = "registros";
         let registers = Registers(base);
         let abilities = registers.read(ABILITIES);
         let place = |offset: u32| match u64::from(offset) {
@@ -238,12 +240,15 @@ impl Controller {
         Self::take_over(registers, abilities);
 
         let status = |bit: u32, value: u32| wait(1000, || operational.read(STATUS) & bit == value);
+        *stage = "parada";
         operational.write(COMMAND, operational.read(COMMAND) & !RUN);
         status(HALTED, HALTED)?;
+        *stage = "reinicio";
         operational.write(COMMAND, RESET);
         wait(1000, || operational.read(COMMAND) & RESET == 0)?;
         status(NOT_READY, 0)?;
 
+        *stage = "memoria";
         let has_64_bits = abilities & 1 != 0;
         let page = || Page::new(has_64_bits);
         let counts = registers.read(COUNTS);
@@ -277,6 +282,7 @@ impl Controller {
         events_at.write_address(TABLE, segments.phys());
         own.push(segments);
         fence(Ordering::SeqCst);
+        *stage = "puesta en marcha";
         operational.write(COMMAND, RUN);
         status(HALTED, 0)?;
         Ok(Self {
@@ -430,17 +436,16 @@ impl Controller {
         let register = Self::port(port);
         let operational = self.operational;
         let keep = |value: u32| value & !(IS_ENABLED | PORT_CHANGES);
-        // The fastest ones are ready on their own.
-        if operational.read(register) & IS_ENABLED == 0 {
-            operational.write(
-                register,
-                keep(operational.read(register)) | IS_POWERED | PORT_RESET,
-            );
-            wait(500, || {
-                let value = operational.read(register);
-                value & PORT_RESET == 0 && value & (IS_ENABLED | IS_CONNECTED) != IS_CONNECTED
-            })?;
-        }
+        // The fastest ones are ready on their own, but perhaps halfway through something that the firmware
+        // was doing with them, such as starting from there.
+        operational.write(
+            register,
+            keep(operational.read(register)) | IS_POWERED | PORT_RESET,
+        );
+        wait(500, || {
+            let value = operational.read(register);
+            value & PORT_RESET == 0 && value & (IS_ENABLED | IS_CONNECTED) != IS_CONNECTED
+        })?;
         // What the device needs to recover.
         scheduler::sleep_ms(10);
         let value = operational.read(register);
@@ -696,6 +701,16 @@ impl Pipe {
             is_listening: false,
             has_refused: false,
         })
+    }
+
+    /// Gives it more buffers, a page for each one. It cannot be in use yet.
+    pub fn enlarge(&mut self, count: usize) -> core::result::Result<(), OutOfMemory> {
+        assert!(self.endpoint.is_bulk && self.queued == 0);
+        while self.pages.len() < count {
+            self.pages.push(Page::new(true)?);
+        }
+        self.count = self.pages.len();
+        Ok(())
     }
 
     /// What is asked for each time: whole packets.

@@ -16,7 +16,6 @@ mod json;
 mod link;
 mod net;
 mod pe;
-mod seven;
 mod shortcut;
 mod store;
 mod system;
@@ -62,6 +61,35 @@ Uso: gestor <orden>\r
 \r
 Para las del catálogo de Windows está winget.";
 
+/// What goes wrong while a 7z is gone over: of it, or of what is written.
+struct Problem(Error);
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        Self(error)
+    }
+}
+
+impl From<sevenzip::Error> for Problem {
+    fn from(error: sevenzip::Error) -> Self {
+        Self(seven_problem(error).into())
+    }
+}
+
+fn seven_problem(error: sevenzip::Error) -> &'static str {
+    use sevenzip::Error::*;
+    match error {
+        NotSevenZip => "no es un 7z",
+        Damaged => "el 7z está dañado",
+        Cut => "el 7z está cortado",
+        Unsupported => "compresión no admitida en el 7z",
+        NeedsPassword => "el 7z pide una contraseña",
+        WrongPassword => "la contraseña del 7z no es esa",
+        Checksum => "un archivo está dañado dentro del 7z",
+        NoMemory => "no hay memoria suficiente",
+    }
+}
+
 /// Reserves memory without stopping the program if there is not enough.
 fn reserve(size: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
@@ -88,6 +116,14 @@ extern "system" fn inicio() -> ! {
 
 fn run(order: &str, rest: &str) -> Result<u32> {
     let names: Vec<&str> = rest.split_whitespace().collect();
+    let changes = match order {
+        "install" | "instalar" | "remove" | "quitar" => !names.is_empty(),
+        "update" | "actualizar" => !all_installed().is_empty(),
+        _ => false,
+    };
+    if changes && store::needs_permission() {
+        return system::run_as_administrator(&alloc::format!("{order} {rest}"));
+    }
     match (order, &names[..]) {
         // The Spanish names still work: the desktop and its users already have them.
         ("list" | "lista", _) => list(rest.trim()),
@@ -116,6 +152,13 @@ fn run(order: &str, rest: &str) -> Result<u32> {
             }
             let installed = match store::installed(&app) {
                 Some(installed) => installed,
+                None if store::needs_permission() => {
+                    let order = alloc::format!("install {}", app.id);
+                    match system::run_as_administrator(&order)? {
+                        0 => store::installed(&app).ok_or("no se ha instalado")?,
+                        code => return Ok(code),
+                    }
+                }
                 None => install(&Client::new()?, &app, None)?,
             };
             return system::run(&installed.program, split_word(rest).1);
@@ -522,20 +565,33 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         }
         program
     } else if file_name.ends_with(".7z") {
-        let archive = seven::open(&data)?;
-        let items = archive.entries.iter();
-        let items = items.map(|entry| (&entry.path[..], entry.is_folder, entry.size));
+        let archive = sevenzip::open(&data, None).map_err(seven_problem)?;
+        let path = |entry: &sevenzip::Entry| {
+            let name = &entry.name;
+            zip::safe_path(name)
+                .ok_or_else(|| alloc::format!("el 7z lleva una ruta no válida: {name}"))
+        };
+        let paths = archive.entries.iter().map(path);
+        let paths: Vec<_> = paths.collect::<core::result::Result<_, _>>()?;
+        let items = paths.iter().zip(&archive.entries);
+        let items = items.map(|(path, entry)| (&path[..], entry.is_folder, entry.size));
         let (program, wanted) = select(app, items.collect(), folder)?;
-        let mut current = None;
-        archive.extract(&data, &wanted, |entry, content| {
-            if content.is_empty() {
-                current = Some(create_inside(folder, &entry.path)?);
+        let mut items = paths.iter().zip(wanted);
+        let mut window = reserve(1 << 18)?;
+        window.resize(1 << 18, 0);
+        let done = archive.visit(&data, |_, content| -> core::result::Result<(), Problem> {
+            let Some((path, true)) = items.next() else {
+                return Ok(());
+            };
+            let mut file = create_inside(folder, path)?;
+            loop {
+                match content.read(&mut window)? {
+                    0 => return Ok(()),
+                    size => file.write(&window[..size])?,
+                }
             }
-            match &mut current {
-                Some(file) => file.write(content),
-                None => Ok(()),
-            }
-        })?;
+        });
+        done.map_err(|problem| problem.0)?;
         program
     } else if file_name.ends_with(".tar.gz") {
         // It is read twice: the first time, to find out what there is.

@@ -167,6 +167,60 @@ pub fn item(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     whole
 }
 
+/// A list without an order: it is always written from the lowest to the highest.
+pub fn set(tag: u8, mut parts: Vec<Vec<u8>>) -> Vec<u8> {
+    parts.sort();
+    item(tag, &[&parts.concat()])
+}
+
+/// The same data with all its lengths stated and its texts in one piece, if it did not have them.
+/// Whoever writes a message as it goes does not know them.
+pub fn straighten(data: &[u8]) -> Option<Vec<u8>> {
+    /// The boxes inside boxes that are followed.
+    const DEEPEST: usize = 32;
+    let (whole, _) = straighten_one(data, DEEPEST)?;
+    Some(whole)
+}
+
+/// The first element, and what is left after it.
+fn straighten_one(data: &[u8], depth: usize) -> Option<(Vec<u8>, &[u8])> {
+    const UNKNOWN: u8 = 0x80;
+    const PIECES: u8 = 0x24;
+    let depth = depth.checked_sub(1)?;
+    let (&tag, rest) = data.split_first()?;
+    if tag & 0x20 == 0 {
+        let mut reader = Reader(data);
+        return Some((reader.next()?.whole.to_vec(), reader.0));
+    }
+    let is_unknown = rest.first() == Some(&UNKNOWN);
+    let (mut inside, after) = match is_unknown {
+        true => (&rest[1..], None),
+        false => {
+            let mut reader = Reader(data);
+            (reader.next()?.content, Some(reader.0))
+        }
+    };
+    let mut parts = Vec::new();
+    let after = loop {
+        match after {
+            Some(after) if inside.is_empty() => break after,
+            None if inside.starts_with(&[0, 0]) => break &inside[2..],
+            _ => {}
+        }
+        let (part, left) = straighten_one(inside, depth)?;
+        parts.push(part);
+        inside = left;
+    };
+    if tag == PIECES {
+        let texts = parts
+            .iter()
+            .map(|part| Some(Reader(part).expect(OCTET_STRING)?.content));
+        let texts: Vec<&[u8]> = texts.collect::<Option<_>>()?;
+        return Some((item(OCTET_STRING, &texts), after));
+    }
+    Some((item(tag, &[&parts.concat()]), after))
+}
+
 /// An unsigned number, from the most significant byte to the least significant.
 pub fn unsigned(number: &[u8]) -> Vec<u8> {
     let first = number.iter().position(|&byte| byte != 0);

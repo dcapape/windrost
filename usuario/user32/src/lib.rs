@@ -39,6 +39,7 @@ mod menu;
 mod menu_info;
 mod message;
 mod message_box;
+mod mouse;
 mod narrow;
 mod narrow_calls;
 mod narrow_text;

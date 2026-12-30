@@ -1,0 +1,24 @@
+[package]
+name = "wifi-keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aes.workspace = true
+hash2curve.workspace = true
+hmac.workspace = true
+p256 = { workspace = true, features = ["arithmetic", "hash2curve"] }
+sha1.workspace = true
+sha2.workspace = true
+wifi = { path = ".." }
+
+[features]
+# El lado de la red, para las pruebas.
+simulator = []
+
+[dev-dependencies]
+wifi-keys = { path = ".", features = ["simulator"] }
+
+[lib]
+doctest = false

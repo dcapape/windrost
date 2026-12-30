@@ -7,7 +7,8 @@
 //!
 //! It also opens signed content, such as program signatures, and acts as `wintrust.dll`.
 //!
-//! It also acts as `bcrypt.dll`, which is what programs use for encryption.
+//! It also acts as `bcrypt.dll`, which is what programs use for encryption, and as `ncrypt.dll`,
+//! which keeps their private keys.
 //!
 //! Whether a certificate has been revoked is looked up in the list of whoever issued it, if the
 //! program asks for it.
@@ -24,10 +25,12 @@ mod bcrypt;
 mod catalog;
 mod certificate;
 mod chain;
+mod compose;
 mod decode;
 mod der;
 mod dialogs;
 mod encode;
+mod envelope;
 mod fields;
 mod file;
 mod functions;
@@ -42,12 +45,15 @@ mod more;
 mod names;
 mod oids;
 mod personal;
+mod pfx;
 mod property;
 mod protect;
 mod publisher;
 mod revoked;
+mod sign;
 mod signed;
 mod store;
+mod system;
 mod text;
 mod trust;
 
@@ -82,6 +88,11 @@ mod error {
     pub const BAD_HASH: u32 = 0x8009_1007;
     pub const NO_SIGNER: u32 = 0x8009_200E;
     pub const SIGNER_NOT_FOUND: u32 = 0x8009_100E;
+    pub const NO_RECIPIENT: u32 = 0x8009_100B;
+    pub const NOT_DECRYPTED: u32 = 0x8009_100A;
+    pub const ALREADY_DECRYPTED: u32 = 0x8009_1009;
+    /// What is encrypted cannot be opened.
+    pub const BAD_ENCRYPTED: u32 = 0x8009_0005;
     pub const BAD_SIGNATURE: u32 = 0x8009_0006;
     pub const BAD_ALGORITHM: u32 = 0x8009_0008;
     pub const KEY_NOT_SUPPORTED: u32 = 0x8009_0029;

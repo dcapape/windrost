@@ -6,6 +6,7 @@ use crate::keyboard::key;
 use crate::process::{self, UserThread};
 use crate::scheduler;
 use crate::sync::{Mutex, SpinLock};
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::Status;
 use comun::nt::console::{
@@ -333,7 +334,7 @@ impl Console {
         Ok(text.units.drain(..count).collect())
     }
 
-    /// Reads UTF-8 text, like `ReadFile`. Empty is the end of the input.
+    /// Reads text as bytes, in the page of the console, like `ReadFile`. Empty is the end of the input.
     pub fn read_bytes(&self, thread: &UserThread, maximum: usize) -> Result<Vec<u8>, Status> {
         let _turn = Turn::take(thread, &self.input.reading)?;
         let text = &self.input.text;
@@ -343,11 +344,7 @@ impl Console {
             if units.first() == Some(&CONTROL_Z) && processed {
                 return Ok(Vec::new());
             }
-            let decoded = char::decode_utf16(units);
-            let mut bytes = Vec::new();
-            for c in decoded.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
-                bytes.extend(c.encode_utf8(&mut [0; 4]).bytes());
-            }
+            let bytes = self.typed_bytes(&String::from_utf16_lossy(&units));
             text.lock().bytes = bytes;
         }
         let mut text = text.lock();

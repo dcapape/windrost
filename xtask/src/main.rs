@@ -11,6 +11,7 @@ mod disk;
 mod folder;
 mod foreign;
 // The same conversion the manager does.
+mod air;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
 mod iso;
@@ -50,7 +51,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 43] = [
+const PACKAGES: [&str; 44] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -58,6 +59,7 @@ const PACKAGES: [&str; 43] = [
     "gdi32",
     "msimg32",
     "user32",
+    "codepages",
     "comctl32",
     "msftedit",
     "ws2_32",
@@ -102,6 +104,16 @@ const EXAMPLES: &str = "ejemplos";
 const SCP: &str = "scp";
 /// Also ordinary: the Windows commands, such as `dir` or `tasklist`, and `cmd.exe`.
 const ORDERS: &str = "ordenes";
+/// The one that knows the passwords of the wifi networks.
+const WIFI_SERVICE: &str = "wlansvc";
+/// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
+/// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
+/// (`keeper.exe`) and the one that writes in the registry for the programs (`regserver.exe`).
+const TOOLS: &str = "utiles";
+/// The one that asks the user whether a program can have more rights.
+const CONTROL: &str = "uac";
+/// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
+const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
 /// The rules of the firewall.
@@ -124,11 +136,14 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
 const PROGRAM_FILES: &str = r"C:\Program Files";
-/// The folder of Rustyard, with what it installs.
-const RUSTYARD: &str = r"C:\Program Files\Rustyard";
+/// The folder of Rustyard, with what it installs. It belongs to the user, like the one of its
+/// shortcuts.
+const RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
+const RUSTYARD_MENU: &str =
+    r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 135] = [
+const PROGRAMS: [(&str, &str); 154] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -138,6 +153,7 @@ const PROGRAMS: [(&str, &str); 135] = [
     ("gdi32.dll", SYSTEM),
     ("msimg32.dll", SYSTEM),
     ("user32.dll", SYSTEM),
+    ("codepages.dll", SYSTEM),
     ("comctl32.dll", SYSTEM),
     ("comdlg32.dll", SYSTEM),
     ("msftedit.dll", SYSTEM),
@@ -188,6 +204,7 @@ const PROGRAMS: [(&str, &str); 135] = [
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
+    ("wlansvc.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
@@ -220,6 +237,7 @@ const PROGRAMS: [(&str, &str); 135] = [
     ("settings_display.exe", TESTS),
     ("settings_network.exe", TESTS),
     ("settings_keyboard.exe", TESTS),
+    ("settings_mouse.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
@@ -261,9 +279,25 @@ const PROGRAMS: [(&str, &str); 135] = [
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
+    ("signed_messages.exe", TESTS),
+    ("saved_keys.exe", TESTS),
+    ("account_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
+    ("wifi.exe", TESTS),
     ("settings_bluetooth.exe", TESTS),
+    ("settings_wifi.exe", TESTS),
+    ("utiles.exe", SYSTEM),
+    ("redes.exe", SYSTEM),
+    ("rundll32.exe", SYSTEM),
+    ("regsvr32.exe", SYSTEM),
+    ("keeper.exe", SYSTEM),
+    ("regserver.exe", SYSTEM),
+    ("consent.exe", SYSTEM),
+    ("UserAccountControlSettings.exe", SYSTEM),
+    ("curl.exe", SYSTEM),
+    ("tar.exe", SYSTEM),
+    ("windows_commands.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -272,12 +306,37 @@ const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// The commands of `ordenes.exe`. They are called as on Windows, except `autoria`, `clear` and
 /// `limpiar`.
-/// Missing are those that mean something else on Unix and coreutils already provides, such as `sort` or `mkdir`.
-const ORDER_NAMES: [&str; 22] = [
+/// `mkdir` and `rmdir`, which coreutils provides, are missing; inside `cmd` they are the Windows
+/// ones.
+const ORDER_NAMES: [&str; 23] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
-    "rd", "ren", "rename", "runas", "taskkill", "tasklist", "taskmgr", "type", "ver", "where",
-    "winget",
+    "rd", "ren", "rename", "runas", "sudo", "taskkill", "tasklist", "taskmgr", "type", "ver",
+    "where", "winget",
 ];
+
+/// The commands of `utiles.exe` and those of `redes.exe`.
+const TOOL_NAMES: [&str; 14] = [
+    "attrib",
+    "certutil",
+    "chcp",
+    "choice",
+    "clip",
+    "fc",
+    "findstr",
+    "forfiles",
+    "help",
+    "robocopy",
+    "setx",
+    "systeminfo",
+    "tree",
+    "xcopy",
+];
+const NETWORK_NAMES: [&str; 6] = ["arp", "netstat", "nslookup", "ping", "route", "tracert"];
+/// Those of `utiles.exe` that mean something else on Unix, which coreutils provides. They are where
+/// only `cmd` looks (see `usuario/ordenes/src/cmd/launch.rs`), and so is `ntfind.exe`, which there
+/// is called `find.exe`.
+const ONLY_CMD: &str = r"C:\Windows\System32\cmd-only";
+const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 
 /// The coreutils commands and the third-party programs. It is one of the last folders in the `PATH`:
 /// if the manager installs another version, its own takes precedence.
@@ -308,9 +367,12 @@ const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
 const SETTINGS_BLUETOOTH: &str = "settings-bluetooth";
+/// And that of wifi, with the made-up card.
+const SETTINGS_WIFI: &str = "settings-wifi";
 const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
 const SETTINGS_KEYBOARD: &str = "settings-keyboard";
+const SETTINGS_MOUSE: &str = "settings-mouse";
 const SETTINGS_LANGUAGE: &str = "settings-language";
 const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
 /// The icon of Bluetooth in the taskbar.
@@ -471,6 +533,8 @@ const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
 /// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
 /// With a made-up radio.
 const BLUETOOTH: &str = "bluetooth";
+/// With a made-up wifi card, and access points around it.
+const WIFI: &str = "wifi";
 /// The devices that are plugged in by USB, and the kinds of transfers.
 const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
@@ -479,6 +543,7 @@ const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
 const SOUND: &str = "sound";
+const TWO_SOUND_CARDS: &str = "two-sound-cards";
 /// The same with an AC'97 card.
 const OLD_SOUND: &str = "ac97-sound";
 /// And `video`.
@@ -499,8 +564,9 @@ const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
-const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
+const HEARD: [(&str, &[sound::Tone], sound::Limits); 8] = [
     (SOUND, sound::TONES, sound::EXACT),
+    (TWO_SOUND_CARDS, sound::GAME_TONES, sound::EXACT),
     (OLD_SOUND, sound::TONES, sound::EXACT),
     (VIDEO_TEST, sound::VIDEO_TONES, sound::COMPRESSED),
     (GAME_SOUND, sound::GAME_TONES, sound::EXACT),
@@ -511,6 +577,12 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
 
 /// The option of the kernel that keeps `C:` in memory. It goes before what to run.
 const IN_MEMORY: &str = "memory";
+/// The one that shows what it finds in the computer, and keeps it in the image itself.
+const SHOW_REPORT: &str = "report";
+/// Starts from a stick with the image for real computers.
+const REPORT: &str = "report";
+/// The same, but the stick is taken out, put back, and the computer turned off with the keyboard.
+const REPORT_UNPLUGGED: &str = "report-unplugged";
 /// With a disk that mi-os would format and a stick, neither of which it may touch then.
 const MEMORY_UNTOUCHED: &str = "memory-untouched";
 
@@ -519,7 +591,9 @@ const MEMORY_UNTOUCHED: &str = "memory-untouched";
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 17] = [
+const PARTS: [(&str, &[Part]); 19] = [
+    (REPORT_UNPLUGGED, &[Part::Disk(Storage::Nvme)]),
+    (REPORT, &[Part::Disk(Storage::Nvme)]),
     (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
     (FOREIGN_DISKS[1], &[Part::Disk(Storage::Sata)]),
     (FOREIGN_DISKS[2], &[Part::Disk(Storage::Nvme)]),
@@ -594,7 +668,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 12] = [
+const SHUTDOWN: [&str; 13] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -604,6 +678,7 @@ const SHUTDOWN: [&str; 12] = [
     SETTINGS_SOUND,
     SETTINGS_DISPLAY,
     SETTINGS_KEYBOARD,
+    SETTINGS_MOUSE,
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
@@ -681,7 +756,7 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// In the tests, so several machines fit at once.
-const TEST_MEMORY_MEGABYTES: u32 = 256;
+const TEST_MEMORY_MEGABYTES: u32 = 320;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
@@ -697,7 +772,8 @@ Usage: cargo xtask <command>
   build         builds the kernel and generates target/mi-os.iso
   build --memory
                 generates target/mi-os-memory.iso, which keeps «C:» in memory and
-                does not touch any disk: for a real computer
+                does not touch any disk, except to record in its own stick what
+                it finds: for a real computer
   build --tests generates target/mi-os-test-*.iso, which run the tests of the kernel in a
                 machine that is not of VirtualBox, such as those of GitHub
   run [--efi] [program.exe [arguments]]
@@ -972,7 +1048,9 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    build(&[ORDERS, EDITOR, FIREWALL], &[], "unwind")?.map_err(failed)?;
+    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS, CONTROL];
+    commands.extend(OTHER_TOOLS);
+    build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -997,14 +1075,27 @@ fn build_programs() -> Result<Vec<Installed>> {
         data: read(&programs_dir().join(VULKAN_LIBRARY.0))?,
     })];
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
-    let orders = ORDER_NAMES.map(|name| {
-        let program = format!("{SYSTEM}\\{ORDERS}.exe");
-        let argument = Some(name.into());
-        Ok(Installed {
-            destination: format!("{SYSTEM}\\{name}.exe"),
-            data: shortcut::create(&launcher, &shortcut::Target { program, argument }),
+    let lists: [(&str, &str, &[&str]); 4] = [
+        (ORDERS, SYSTEM, &ORDER_NAMES),
+        (TOOLS, SYSTEM, &TOOL_NAMES),
+        ("redes", SYSTEM, &NETWORK_NAMES),
+        (TOOLS, ONLY_CMD, &ONLY_CMD_NAMES),
+    ];
+    let orders = lists.into_iter().flat_map(|(program, folder, names)| {
+        let launcher = &launcher;
+        names.iter().map(move |name| {
+            let program = format!("{SYSTEM}\\{program}.exe");
+            let argument = Some((*name).into());
+            Ok(Installed {
+                destination: format!("{folder}\\{name}.exe"),
+                data: shortcut::create(launcher, &shortcut::Target { program, argument }),
+            })
         })
     });
+    let find = Installed {
+        destination: format!("{ONLY_CMD}\\find.exe"),
+        data: read(&programs_dir().join("ntfind.exe"))?,
+    };
     let zones = zones::list().map(|list| Installed {
         destination: comun::zone::FILE.into(),
         data: list.into_bytes(),
@@ -1033,7 +1124,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages, keyboards, Ok(sample)]);
+        .chain([zones, nations, languages, keyboards, Ok(sample), Ok(find)]);
     files.collect()
 }
 
@@ -1232,8 +1323,8 @@ fn separate() -> Result<Vec<Installed>> {
     let pinget = bundled(PROGRAM_FILES, "Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks);
     let rustyard = bundled(
-        PROGRAM_FILES,
-        "Rustyard",
+        r"C:\Users\usuario\AppData\Local",
+        "rustyard",
         "rustyard",
         components::rustyard()?,
     )?;
@@ -1267,10 +1358,6 @@ const PLAYFORGE_COMMAND_HASH: &str =
 /// Rustyard would leave it, with its receipt: that way there is only one, and Rustyard updates it and
 /// removes it. The kernel only puts it the first time, or if it is newer.
 fn playforge() -> Result<Vec<Installed>> {
-    /// Where Rustyard believes that it is, which leads to `RUSTYARD`.
-    const OWN: &str = r"C:\Users\usuario\AppData\Local\rustyard";
-    const OWN_MENU: &str =
-        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
     let components::Player {
         version,
         files,
@@ -1287,7 +1374,7 @@ fn playforge() -> Result<Vec<Installed>> {
         let destination = format!(r"{RUSTYARD}\apps\playforge\{name}");
         all.push(file(destination, read(path)?));
     }
-    let program = format!(r"{OWN}\apps\playforge\PlayForge.exe");
+    let program = format!(r"{RUSTYARD}\apps\playforge\PlayForge.exe");
     let archive = components::playforge_archive(&version);
     let receipt = format!(
         "id = \"playforge\"\n\
@@ -1296,9 +1383,9 @@ fn playforge() -> Result<Vec<Installed>> {
          source = \"{archive}\"\n\
          verification = \"github-digest\"\n\
          installed_at = 0\n\
-         files = [\n    '{OWN}\\apps\\playforge',\n    \
-         '{OWN_MENU}\\Rustyard Apps\\PlayForge.lnk',\n]\n\
-         executables = ['{OWN}\\bin\\PlayForge.cmd']\n\
+         files = [\n    '{RUSTYARD}\\apps\\playforge',\n    \
+         '{RUSTYARD_MENU}\\PlayForge.lnk',\n]\n\
+         executables = ['{RUSTYARD}\\bin\\PlayForge.cmd']\n\
          launch = '{program}'\n\
          gui = true\n\
          sha256 = \"{digest}\"\n\n\
@@ -1312,7 +1399,7 @@ fn playforge() -> Result<Vec<Installed>> {
         ),
         file(PLAYFORGE_SETTINGS.into(), PLAYFORGE_LIGHT.into()),
         file(
-            format!(r"{START_MENU}\Rustyard Apps\PlayForge.lnk"),
+            format!(r"{RUSTYARD_MENU}\PlayForge.lnk"),
             link::create(&program),
         ),
         file(
@@ -1386,7 +1473,10 @@ const START_PROGRAMS: [(&str, &str); 8] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
-    ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
+    (
+        "Rustyard",
+        r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",
+    ),
 ];
 
 fn start_menu() -> impl Iterator<Item = Installed> {
@@ -1512,12 +1602,34 @@ fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
 
+/// What it is built from. With a `+` if there is something that is not in the commit.
+fn commit() -> Result<String> {
+    let git = |arguments: &[&str]| -> Result<String> {
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(root())
+            .output()?;
+        match output.status.success() {
+            true => Ok(String::from_utf8(output.stdout)?.trim().into()),
+            false => Err("git does not say which commit this is".into()),
+        }
+    };
+    let changes = git(&["status", "--porcelain", "--untracked-files=no"])?;
+    let mark = if changes.is_empty() { "" } else { "+" };
+    Ok(git(&["rev-parse", "--short", "HEAD"])? + mark)
+}
+
 /// Generates the ISO that does not touch any disk.
 fn build_in_memory() -> Result<PathBuf> {
     let mut build = build_complete()?;
     build.remove_tests();
     let iso = root().join("target/mi-os-memory.iso");
-    write_iso(&iso, &build, IN_MEMORY)?;
+    let commit = commit()?;
+    let options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
+    write_iso(&iso, &build, &options)?;
+    let records = stick::shape_of(&read(&iso)?);
+    let (start, total) = (records.start, records.total());
+    println!("The volume for records: {total} sectors, from {start}, up to the end");
     Ok(iso)
 }
 
@@ -1621,6 +1733,16 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     if !limine.exists() {
         return Err("missing Limine: run «cargo xtask components prepare»".into());
     }
+    // Different in each image, so that each one only writes in its own volume.
+    let records = command_line
+        .split(' ')
+        .any(|option| option == SHOW_REPORT)
+        .then(|| std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) as u32);
+    let mut command_line = command_line.to_owned();
+    if let Some(serial) = records {
+        let with_records = format!("{SHOW_REPORT} records={serial:08x}");
+        command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
+    }
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
     let mut image = iso::Iso::new();
     if !command_line.is_empty() {
@@ -1640,10 +1762,13 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     ] {
         image.add(&format!("boot/limine/{file}"), read(&limine.join(file))?);
     }
-    let bytes = image.build(
+    let mut bytes = image.build(
         "boot/limine/limine-bios-cd.bin",
         "boot/limine/limine-uefi-cd.bin",
     );
+    if let Some(serial) = records {
+        stick::add_records(&mut bytes, serial)?;
+    }
     fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
 }
 
@@ -1775,7 +1900,46 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 128] = [
+const SCENARIOS: [Scenario; 140] = [
+    Scenario {
+        name: REPORT_UNPLUGGED,
+        firmware: Firmware::Efi,
+        command_line: "memory report commit=probando",
+        disk: true,
+        network: false,
+        keys: &[
+            ("HAZ UNA FOTO", "<sacar>"),
+            (
+                "Registros: ya no está la memoria USB",
+                "<meter report-unplugged-stick>",
+            ),
+            (r"D:\registro-2.txt", "<esperar 2000><esc>"),
+        ],
+        expected: &[
+            r"Registros: se guardan en D:\registro-1.txt",
+            "USB: D: ya no está",
+            r"Registros: se guardan en D:\registro-2.txt",
+            "Se apaga porque has pulsado Esc",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: REPORT,
+        firmware: Firmware::Efi,
+        command_line: r"memory report commit=probando run=C:\Pruebas\hola.exe",
+        disk: true,
+        network: false,
+        keys: &[("HAZ UNA FOTO", "a<foto report-screen><intro>")],
+        expected: &[
+            "mi-os probando",
+            "PCI: ",
+            r"Registros: se guardan en D:\registro-1.txt",
+            "Registros: guardados",
+            "Teclado PS/2: funciona",
+            "[código de salida: 0x0]",
+            "[ok] programas completados",
+        ],
+    },
     Scenario {
         name: MEMORY_UNTOUCHED,
         firmware: Firmware::Bios,
@@ -2494,7 +2658,7 @@ const SCENARIOS: [Scenario; 128] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-internet> <alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-permiso><izquierda><intro><esperar 8000><foto reloj-sin-red><intro><esperar 2000><foto reloj-internet> <esperar 4000><izquierda><intro><esperar 4000><alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
             (
                 r"C:\>",
@@ -2516,7 +2680,7 @@ const SCENARIOS: [Scenario; 128] = [
             ),
             (
                 r"C:\>",
-                "w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 2000>reboot<intro>",
+                "sudo w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 5000><izquierda><intro><esperar 4000>reboot<intro>",
             ),
             ("Reiniciando.", "<esperar 100>"),
             (
@@ -2657,6 +2821,30 @@ const SCENARIOS: [Scenario; 128] = [
         network: true,
         keys: &[],
         expected: &[PROGRAMS_DONE],
+    },
+    // It writes in the registry: it cannot be compared with Windows.
+    Scenario {
+        name: "windows-commands",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\windows_commands.exe network",
+        disk: true,
+        network: true,
+        // What the guardian of the keys asks. The one that says no is the last one.
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-raiz><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><intro>"),
+            ("question 4 on", "<esperar 2500><izquierda><intro>"),
+            ("question 5 on", "<esperar 2500><izquierda><intro>"),
+            ("question 6 on", "<esperar 2500><izquierda><intro>"),
+            ("question 7 on", "<esperar 2500><izquierda><intro>"),
+            ("question 8 on", "<esperar 2500><izquierda><intro>"),
+            ("question 9 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        expected: &["lines, 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "extras",
@@ -3191,6 +3379,33 @@ const SCENARIOS: [Scenario; 128] = [
             PROGRAMS_DONE,
         ],
     },
+    // The first card has nowhere to sound, as when it is that of the screen.
+    Scenario {
+        name: TWO_SOUND_CARDS,
+        firmware: Firmware::Bios,
+        command_line: r"two-cards run=C:\Pruebas\sound.exe dsound;C:\Pruebas\sound.exe xaudio2;C:\Pruebas\sound.exe record",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "no se usa, no tiene salidas",
+            "Sonido: Intel HD Audio",
+            "sonido de DirectSound",
+            "partes: 10 empiezan, 10 acaban, fin: true",
+            "vueltas: 9, oídas: 24000",
+            "volumen antes de aplicarlo: 1, y después: 0.5",
+            "medido: 1.0 de pico y 0.7 de media",
+            "a 2.00 m: matriz 0.224 0.447, tono 1.1111, filtro 0.75",
+            "la reverberación sigue: true, y se apaga: true",
+            "fuentes al final: 0",
+            "otros nombres: 4 de 4",
+            "la 2.7: 1 dispositivo, Altavoces (mi-os)",
+            "sonido de XAudio2",
+            "1 para grabar: Micrófono (mi-os)",
+            "sonido grabado",
+            PROGRAMS_DONE,
+        ],
+    },
     Scenario {
         name: OLD_SOUND,
         firmware: Firmware::Bios,
@@ -3273,7 +3488,7 @@ const SCENARIOS: [Scenario; 128] = [
     Scenario {
         name: PLAYFORGE,
         firmware: Firmware::Bios,
-        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Program Files\Rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
+        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
         disk: true,
         network: false,
         keys: &[(
@@ -3866,6 +4081,20 @@ const SCENARIOS: [Scenario; 128] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
+        name: "touchpad",
+        firmware: Firmware::Bios,
+        command_line: "prueba=touchpad",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Panel táctil: 0001:0002, avisa",
+            "velocidad del panel: [10, 15, 15, 15]",
+            "movido: [1, 1]",
+            "[ok] pruebas completadas",
+        ],
+    },
+    Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\shared_folders.exe usb",
@@ -3952,6 +4181,24 @@ const SCENARIOS: [Scenario; 128] = [
         ],
     },
     Scenario {
+        name: WIFI,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\wifi.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("cambia la clave de todos.", "radio: rekey Casa"),
+            ("se va Estudio.", "radio: off Estudio ñ"),
+            ("la red echa a todos.", "radio: put-out Casa"),
+        ],
+        expected: &[
+            "[ok] wifi",
+            "Reiniciando.",
+            "[ok] wifi, otra vez",
+            "Apagando.",
+        ],
+    },
+    Scenario {
         name: "no-dma",
         firmware: Firmware::Bios,
         command_line: "prueba=disco-sin-dma",
@@ -4020,6 +4267,99 @@ const SCENARIOS: [Scenario; 128] = [
         ],
     },
     Scenario {
+        name: "saved-keys",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\saved_keys.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-clave><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><intro>"),
+            (
+                "question 4 on",
+                "<esperar 2500><izquierda><izquierda><intro>",
+            ),
+            (
+                "question 5 on",
+                "<esperar 1000><foto pregunta-llevarse><esperar 2500><intro>",
+            ),
+            ("question 6 on", "<esperar 2500><izquierda><intro>"),
+            ("question 7 on", "<esperar 2500><izquierda><intro>"),
+            ("question 8 on", "<esperar 2500><izquierda><intro>"),
+            (
+                "question 9 on",
+                "<esperar 2500><izquierda><izquierda><intro>",
+            ),
+        ],
+        expected: &["saved keys: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "account-control",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\account_control.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-administrador><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><izquierda><intro>"),
+            ("question 4 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        // What is tested goes on by itself.
+        expected: &[
+            "credentials of the test: ok",
+            "opening it for the user: ok",
+            PROGRAMS_DONE,
+            "account control: 0 wrong",
+        ],
+    },
+    Scenario {
+        name: "packages-as-user",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\paquetes.exe all",
+        disk: true,
+        network: false,
+        keys: &[
+            ("question 1 on", "<esperar 2500><intro>"),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        expected: &[
+            "sin permiso: 0",
+            r#"apuntado [Some("Prueba"), Some("1.0.0")"#,
+            "quitar sin permiso: 0",
+            "apuntado [None, None, None]",
+            "preguntas: 0",
+            "que no: 1602",
+            "  []",
+            "para todos: 0",
+            r#"["accion.txt", "datos", "grande.txt", "programa de prueba.exe"]"#,
+            r#"apuntado Some("Prueba")"#,
+            "quitar lo de todos: 0",
+            r#"["accion.txt"]"#,
+            "apuntado None",
+            "preguntas: 3",
+            "alguien más ha contestado: false",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "signed-messages",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\signed_messages.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["mensajes firmados: todo bien", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "system-dlls",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\system_dlls.exe;C:\Pruebas\system_dlls.exe internet",
@@ -4071,7 +4411,7 @@ const SCENARIOS: [Scenario; 128] = [
             ("pulsa Sonido.", "<ir 110,303><clic>"),
             ("pulsa Programas.", "<ir 110,335><clic>"),
             ("pulsa Red.", "<foto settings-tree><ir 110,175><clic>"),
-            ("pulsa Proxy.", "<ir 110,271><clic>"),
+            ("pulsa Proxy.", "<ir 110,303><clic>"),
             ("pulsa Región.", "<ir 110,111><clic>"),
             ("pulsa Moneda.", "<ir 110,175><clic>"),
             ("pulsa plegar.", "<ir 44,111><clic>"),
@@ -4087,8 +4427,8 @@ const SCENARIOS: [Scenario; 128] = [
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
-            "saltos: 420 de 420",
-            "ráfagas: 21 de 21",
+            "saltos: 506 de 506",
+            "ráfagas: 23 de 23",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -4125,6 +4465,45 @@ const SCENARIOS: [Scenario; 128] = [
             "encendido: true",
             "cerrada: Some(0)",
             "[ok] settings-bluetooth",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SETTINGS_WIFI,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_wifi.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto de las redes.", "<foto settings-wifi>"),
+            (
+                "escríbela mal.",
+                "equivocada<foto settings-wifi-password><tab> <esperar 500><foto settings-wifi-visible>",
+            ),
+            ("cierra el aviso.", "<foto settings-wifi-wrong><intro>"),
+            ("escríbela bien.", "contrasena"),
+            ("foto de la conexión.", "<foto settings-wifi-connected>"),
+            ("escribe la oculta.", "Secreta<tab><tab>contrasena"),
+            ("foto de la oculta.", "<foto settings-wifi-hidden>"),
+            ("cierra.", "<alt+f4>"),
+        ],
+        expected: &[
+            "redes: true",
+            "la oculta no sale: true",
+            "avisa del fallo: true",
+            "no la recuerda: true",
+            "dentro: true",
+            "la recuerda: true",
+            "fuera: true",
+            "dentro sin preguntar: true",
+            "en la oculta: true",
+            "avisa de que es abierta: true",
+            "en la abierta: true",
+            "olvidada: true",
+            "apagado: true",
+            "encendido, y vuelve a una conocida: true",
+            "cerrada: Some(0)",
+            "[ok] settings-wifi",
             PROGRAMS_DONE,
         ],
     },
@@ -4259,6 +4638,49 @@ const SCENARIOS: [Scenario; 128] = [
             "se repite: 3 0",
             "ayudas: 182 3 2",
             "en la consola: \"zyé\"",
+            "Apagando.",
+        ],
+    },
+    // The mouse, also from the settings window. It restarts in the middle.
+    Scenario {
+        name: SETTINGS_MOUSE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_mouse.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "pulsa la casilla.",
+                "<foto settings-mouse-start><ir 460,166><clic>",
+            ),
+            ("pulsa con el izquierdo.", "<clic>"),
+            ("pulsa con el derecho.", "<derecho>"),
+            ("foto del ratón.", "<foto settings-mouse>"),
+            ("foto de la red.", "<foto settings-mouse-no-network>"),
+        ],
+        expected: &[
+            "al empezar: velocidad 10, aceleración [0, 0, 0], rueda 3 y 3, doble clic 500, cambiados false",
+            "una muesca: 3",
+            "cambiar: [0, 0, 1, 1] [0, 1] [1, 1, 1]",
+            "doble clic: 1 5000",
+            "otro: 1",
+            "cambiado: velocidad 1, aceleración [6, 10, 1], rueda 7 y 5, doble clic 300, cambiados true",
+            "otra muesca: 7",
+            "una página: 1",
+            "y otra: true",
+            "ya estaban: 1",
+            "ya no: 0",
+            "como al principio: velocidad 10, aceleración [0, 0, 0], rueda 3 y 3, doble clic 500, cambiados false",
+            "se ve: [\"10\", \"3 líneas\", \"500 ms\"]",
+            "sin panel: true",
+            "casilla: true",
+            "arrastrado: [\"20\", \"Una página\", \"200 ms\"] velocidad 20, aceleración [6, 10, 1], rueda -1 y 3, doble clic 200, cambiados false",
+            "botón: true",
+            "con el izquierdo: true",
+            "con el derecho: true",
+            "desde fuera: true",
+            "Reiniciando.",
+            "tras reiniciar: velocidad 4, aceleración [6, 10, 1], rueda -1 y 3, doble clic 200, cambiados true",
             "Apagando.",
         ],
     },
@@ -4534,7 +4956,7 @@ const SCENARIOS: [Scenario; 128] = [
             ),
             (
                 r"C:\>",
-                r#"netsh interface ipv4 set address "Ethernet" static 10.0.2.88 255.255.255.0 10.0.2.2<intro><esperar 1000>netsh interface set interface "Ethernet" newname=Casa<intro><esperar 2000>reboot<intro>"#,
+                r#"sudo cmd /c "netsh interface ipv4 set address Ethernet static 10.0.2.88 255.255.255.0 10.0.2.2 & netsh interface set interface Ethernet newname=Casa"<intro><esperar 5000><izquierda><intro><esperar 5000>reboot<intro>"#,
             ),
             ("Reiniciando.", "<esperar 100>"),
             (
@@ -4758,6 +5180,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == MEMORY_UNTOUCHED {
         return test_untouched(scenario, build, folder);
     }
+    if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+        return test_report(scenario, build, folder);
+    }
     let server = match scenario.command_line.contains(SERVER) {
         true => Some(LocalServer::start()?),
         false => None,
@@ -4813,9 +5238,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_NETWORK,
         SETTINGS_TREE,
         SETTINGS_BLUETOOTH,
+        SETTINGS_WIFI,
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
         SETTINGS_KEYBOARD,
+        SETTINGS_MOUSE,
         SETTINGS_LANGUAGE,
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,
@@ -4859,7 +5286,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);
-    let radio = has_radio.then(Radio::start).transpose()?;
+    let radio = match scenario.name {
+        _ if has_radio => Some(Radio::bluetooth()?),
+        WIFI | SETTINGS_WIFI => Some(Radio::start(air::Air::new())?),
+        _ => None,
+    };
     let radio = radio.as_ref();
     let result = run_temporary(scenario, &build, folder, memory, None, radio, |vm| {
         wait_output(vm, scenario, radio)?;
@@ -5106,6 +5537,77 @@ fn test_untouched(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     })
 }
 
+/// Starts from a stick with the image and looks from here at what it has left written. There is also a
+/// disk that mi-os would format and, in one of them, another stick: it must not touch either.
+fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    /// Several times what it takes to save what is pending.
+    const MARGIN: Duration = Duration::from_secs(4);
+    let is_unplugged = scenario.name == REPORT_UNPLUGGED;
+    let other = stick::BESIDE.path(folder);
+    let mut before = Vec::new();
+    if !is_unplugged {
+        let files = [("suyo.txt", b"no se toca".to_vec())];
+        stick::make(&stick::BESIDE, folder, &files)?;
+        before = read(&other)?;
+    }
+    let memory = 2 * TEST_MEMORY_MEGABYTES;
+    let file = |end: &str| folder.join(format!("{}{end}", scenario.name));
+    let (iso, stick) = (file(".iso"), file("-stick.vhd"));
+    run_temporary(scenario, build, folder, memory, None, None, |vm| {
+        wait_output(vm, scenario, None)?;
+        // The other one turns itself off.
+        if !is_unplugged {
+            std::thread::sleep(MARGIN);
+            vm.power_off()?;
+        }
+        wait_off(vm)?;
+        if !is_unplugged && read(&other)? != before {
+            return Err("the other stick has changed".into());
+        }
+        if !disk::is_unused(&file(".vhd"))? {
+            return Err("the disk has changed".into());
+        }
+        let shape = stick::shape_of(&read(&iso)?);
+        // From the first thing it says to the last one.
+        let kept: &[(&str, &[&str])] = match is_unplugged {
+            false => &[(
+                "registro-1.txt",
+                &[
+                    "Pantalla: ",
+                    "mi-os probando",
+                    "PCI: ",
+                    "Teclado PS/2: funciona",
+                ],
+            )],
+            true => &[
+                ("registro-1.txt", &["Pantalla: ", "PCI: "]),
+                (
+                    "registro-2.txt",
+                    &[
+                        "Pantalla: ",
+                        "ya no está",
+                        "Se apaga porque has pulsado Esc",
+                    ],
+                ),
+            ],
+        };
+        for (name, texts) in kept {
+            let kept = String::from_utf8(stick::look_at(&shape, &stick, name)?)?;
+            fs::write(file(&format!("-{name}")), &kept)?;
+            if let Some(text) = texts.iter().find(|&&text| !kept.contains(text)) {
+                return Err(format!("{name} does not have «{text}»").into());
+            }
+        }
+        // Nothing but the volume for records has changed in the stick.
+        let (image, stick) = (read(&iso)?, read(&stick)?);
+        let end = shape.start as usize * 512;
+        match image[..end] == stick[..end] {
+            true => Ok(()),
+            false => Err("the image has changed in the stick".into()),
+        }
+    })
+}
+
 /// Runs `COMPARED` in mi-os and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
@@ -5285,6 +5787,17 @@ fn run_temporary(
             vm.plug_usb()?;
             vm.add_sticks()?;
             vm.plug_stick("0", Some(&stick::ALONE.path(folder)))?;
+        }
+        if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+            vm.plug_usb()?;
+            vm.add_sticks()?;
+            let stick = folder.join(format!("{}-stick.vhd", scenario.name));
+            stick::from_image(&iso, &stick)?;
+            vm.plug_stick("0", Some(&stick))?;
+            if scenario.name == REPORT {
+                vm.plug_stick("1", Some(&stick::BESIDE.path(folder)))?;
+            }
+            vm.take_disc_out()?;
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;

@@ -2,13 +2,14 @@
 //! for and store names. There are no revocation or trust lists.
 
 use crate::certificate::{Certificate, Data};
+use crate::envelope::{CryptDecryptMessage, DecryptWith, Enveloped, straight};
 use crate::fields::Group;
 use crate::layout::give;
 use crate::message::{Message, check};
 use crate::property::ENHANCED_USAGE;
 use crate::signed::Signed;
 use crate::store::Store;
-use crate::{Blob, Bool, Result, ansi, decode, der, error, finish, hash};
+use crate::{Blob, Bool, Result, ansi, decode, der, error, finish, hash, system};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -46,15 +47,14 @@ refusals! {
         CertAddEncodedCTLToStore CertCreateCTLEntryFromCertificateContextProperties
         CertOpenServerOcspResponse CertGetServerOcspResponseContext
         CryptCreateAsyncHandle CryptCreateKeyIdentifierFromCSP CryptExportPKCS8 CryptImportPKCS8
-        CryptInstallDefaultContext CryptMsgCalculateEncodedLength CryptMsgCountersign
-        CryptMsgCountersignEncoded CryptMsgSignCTL CryptSignAndEncryptMessage
+        CryptInstallDefaultContext CryptMsgCountersign CryptMsgCountersignEncoded CryptMsgSignCTL
         CryptSignMessageWithKey CryptCATCDFOpen CryptCATOpen
     }
     // What would be stored for all programs, which is up to the system.
     error::ACCESS_DENIED => {
         CertAddEncodedCertificateToSystemStoreA CertAddEncodedCertificateToSystemStoreW
-        CertRegisterPhysicalStore CertRegisterSystemStore CertUnregisterPhysicalStore
-        CertUnregisterSystemStore CryptSetKeyIdentifierProperty CryptCATAdminAddCatalog
+        CertRegisterPhysicalStore CertUnregisterPhysicalStore
+        CryptSetKeyIdentifierProperty CryptCATAdminAddCatalog
         CryptCATAdminRemoveCatalog WintrustAddDefaultForUsage OpenPersonalTrustDBDialog
         OpenPersonalTrustDBDialogEx
     }
@@ -312,17 +312,6 @@ pub unsafe extern "system" fn CertVerifyCRLTimeValidity(
 
 // --- Almacenes ---
 
-const STORES: [(&str, &str); 8] = [
-    ("MY", "Personal"),
-    ("Root", "Entidades de certificación raíz de confianza"),
-    ("Trust", "Confianza empresarial"),
-    ("CA", "Entidades de certificación intermedias"),
-    ("TrustedPublisher", "Editores de confianza"),
-    ("Disallowed", "Certificados en los que no se confía"),
-    ("AuthRoot", "Entidades de certificación raíz de terceros"),
-    ("TrustedPeople", "Personas de confianza"),
-];
-
 /// `CERT_SYSTEM_STORE_INFO`: only its size.
 type Info = u32;
 const INFO: Info = 4;
@@ -336,7 +325,10 @@ pub unsafe extern "system" fn CertEnumSystemStore(
     argument: u64,
     each: OnStore,
 ) -> Bool {
-    for (name, _) in STORES {
+    let Some(root) = system::root_of(flags) else {
+        return finish(Err(error::FILE_NOT_FOUND));
+    };
+    for name in system::names(root) {
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // SAFETY: likewise. The name is valid during the call.
         if unsafe { each(name.as_ptr(), flags, &INFO, 0, argument) } == 0 {
@@ -344,6 +336,27 @@ pub unsafe extern "system" fn CertEnumSystemStore(
         }
     }
     finish(Ok(()))
+}
+
+/// Creates it, if it is not there.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertRegisterSystemStore(
+    name: *const u16,
+    flags: u32,
+    _information: *const Info,
+    _reserved: u64,
+) -> Bool {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { crate::store::system_name(name.cast(), true) };
+    let deletes = flags & system::flag::DELETE;
+    finish(system::open(&name, flags & !deletes, true).map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertUnregisterSystemStore(name: *const u16, flags: u32) -> Bool {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { crate::store::system_name(name.cast(), true) };
+    finish(system::open(&name, flags | system::flag::DELETE, true).map(drop))
 }
 
 type OnPlace = unsafe extern "system" fn(*const u16, u32, u64, u64) -> Bool;
@@ -374,7 +387,7 @@ pub unsafe extern "system" fn CryptFindLocalizedName(name: *const u16) -> *const
         let length = (0..64).take_while(|&at| *name.add(at) != 0).count();
         String::from_utf16_lossy(slice::from_raw_parts(name, length))
     };
-    let Some(at) = STORES
+    let Some(at) = system::STORES
         .iter()
         .position(|own| own.0.eq_ignore_ascii_case(&name))
     else {
@@ -382,7 +395,7 @@ pub unsafe extern "system" fn CryptFindLocalizedName(name: *const u16) -> *const
     };
     let mut names = NAMES.lock();
     if names.is_empty() {
-        let all = STORES
+        let all = system::STORES
             .iter()
             .map(|own| own.1.encode_utf16().chain([0]).collect());
         names.extend(all);
@@ -441,7 +454,7 @@ pub unsafe extern "system" fn CryptGetMessageCertificates(
     size: u32,
 ) -> *const Store {
     // SAFETY: igual.
-    let message = Message::whole(unsafe { bytes(data, size) }.to_vec());
+    let message = Message::whole(unsafe { bytes(data, size) });
     match message.certificates() {
         Some(list) => Arc::into_raw(Store::with(list)),
         None => {
@@ -458,7 +471,7 @@ pub unsafe extern "system" fn CryptGetMessageSignerCount(
     size: u32,
 ) -> i32 {
     // SAFETY: igual.
-    match Signed::parse(unsafe { bytes(data, size) }) {
+    match Signed::parse(&straight(unsafe { bytes(data, size) })) {
         Some(signed) => signed.signers.len() as i32,
         None => {
             finish(Err(error::BAD_TAG));
@@ -468,7 +481,7 @@ pub unsafe extern "system" fn CryptGetMessageSignerCount(
 }
 
 /// The pieces, one after another.
-unsafe fn joined(count: u32, data: *const *const u8, sizes: *const u32) -> Vec<u8> {
+pub unsafe fn joined(count: u32, data: *const *const u8, sizes: *const u32) -> Vec<u8> {
     let mut whole = Vec::new();
     for at in 0..count as usize {
         // SAFETY: the caller guarantees it.
@@ -524,8 +537,8 @@ pub unsafe extern "system" fn CryptVerifyMessageSignatureWithKey(
 ) -> Bool {
     // SAFETY: igual.
     unsafe {
-        let data = bytes(data, size).to_vec();
-        let message = Message::whole(data.clone());
+        let data = straight(bytes(data, size));
+        let message = Message::whole(&data);
         let info = &*key;
         let checked = crate::keys::from_info(&info.algorithm, &info.key)
             .and_then(|key| message.verify(0, &key));
@@ -539,11 +552,11 @@ pub unsafe extern "system" fn CryptVerifyMessageSignatureWithKey(
     }
 }
 
-/// Looks at what kind it is and, if it is signed, verifies it. Encrypted ones cannot be opened.
+/// Looks at what kind it is and, if it is signed, verifies it. If it is encrypted, it opens it.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptDecodeMessage(
     kinds: u32,
-    _decrypt: u64,
+    decrypt: *const DecryptWith,
     verify: u64,
     index: u32,
     data: *const u8,
@@ -558,6 +571,8 @@ pub unsafe extern "system" fn CryptDecodeMessage(
 ) -> Bool {
     const SIGNED: u32 = 2;
     const SIGNED_FLAG: u32 = 1 << SIGNED;
+    const ENVELOPED: u32 = 3;
+    const ENVELOPED_FLAG: u32 = 1 << ENVELOPED;
     const DATA: u32 = 1;
     // SAFETY: igual.
     unsafe {
@@ -566,22 +581,25 @@ pub unsafe extern "system" fn CryptDecodeMessage(
                 *place = ptr::null();
             }
         }
-        if kinds & SIGNED_FLAG == 0 || Signed::parse(bytes(data, size)).is_none() {
+        let say = |of: u32| {
+            for (place, value) in [(kind, of), (inner, DATA)] {
+                if !place.is_null() {
+                    *place = value;
+                }
+            }
+        };
+        let whole = straight(bytes(data, size));
+        if kinds & ENVELOPED_FLAG != 0 && Enveloped::parse(&whole).is_some() {
+            say(ENVELOPED);
+            return CryptDecryptMessage(decrypt, data, size, target, target_size, exchange);
+        }
+        if kinds & SIGNED_FLAG == 0 || Signed::parse(&whole).is_none() {
             return finish(Err(error::INVALID_MESSAGE_TYPE));
         }
-        for (place, value) in [(kind, SIGNED), (inner, DATA)] {
-            if !place.is_null() {
-                *place = value;
-            }
-        }
+        say(SIGNED);
         let verify_message = crate::message::CryptVerifyMessageSignature;
         verify_message(verify, index, data, size, target, target_size, signer)
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn CryptDecryptAndVerifyMessageSignature() -> Bool {
-    finish(Err(error::NO_KEY))
 }
 
 // --- Hashes ---

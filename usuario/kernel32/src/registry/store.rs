@@ -20,7 +20,8 @@
 //! Each block starts by saying the date, the program and the user of its changes, and this is how
 //! it is known who created and who changed each key and each value. It is recorded by the process
 //! itself, which is the one that writes the file: it serves as guidance, not as proof against a
-//! program that lies. Version 1 did not have it; it is read all the same, and with the first write
+//! program that lies. That of the programs without the rights of an administrator, which cannot
+//! write the file, does not lie: `regserver.exe` writes for them (see `broker.rs`). Version 1 did not have it; it is read all the same, and with the first write
 //! it becomes version 2.
 //!
 //! The kernel secures what is written on disk every second, and in order: folders and sizes never
@@ -35,15 +36,15 @@
 //! Without files, the registry only has the factory contents: the fixed keys, the time zone and the
 //! Visual C++ package. The first write creates the first one.
 
-use super::tree::{Change, Tree, VISUAL_C, Value, decode};
-use super::{SZ, to_bytes, zone};
+use super::tree::{Change, Id, Tree, VISUAL_C, Value, decode};
+use super::{SZ, broker, to_bytes, zone};
 use crate::file::{
     CreateDirectoryW, DeleteFileW, FlushFileBuffers, Handle, Request, open, query, set,
 };
 use crate::module::program_path;
 use crate::native::RtlNtStatusToDosError;
 use crate::overlapped::{Overlapped, ReadFile, WriteFile};
-use crate::security::USER_TEXT;
+use crate::security::{self, USER_TEXT};
 use crate::sync::{
     CreateEventW, CreateMutexW, INFINITE, OpenEventW, ReleaseMutex, ResetEvent, SetEvent,
     WaitForSingleObject,
@@ -51,7 +52,8 @@ use crate::sync::{
 use crate::{FALSE, GetLastError, SetLastError, TRUE, time};
 use alloc::vec::Vec;
 use comun::date::UNITS_PER_SECOND;
-use comun::nt::{FileStandardInformation, Status, file, rights};
+use comun::keeper::REGISTRY_MUTEX;
+use comun::nt::{FileStandardInformation, Status, file, integrity, rights};
 use comun::user::Lock;
 use core::ptr;
 
@@ -60,7 +62,6 @@ const FILES: [&str; 2] = [
     r"C:\Windows\System32\config\registro.0",
     r"C:\Windows\System32\config\registro.1",
 ];
-const MUTEX: &str = "mi-os.registro";
 
 const MAGIC: &[u8; 16] = b"mi-os registro 2";
 /// Without authors. Nothing can be added to it: the mi-os that wrote it would not understand it.
@@ -77,7 +78,7 @@ const PEEK: usize = 4096;
 type Result<T = ()> = core::result::Result<T, u32>;
 
 /// Point of the journal up to which it has been read.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Position {
     /// Which of the two files.
     file: usize,
@@ -98,8 +99,9 @@ pub struct Store {
     /// If not, it all has to be read.
     loaded: bool,
     mutex: u64,
-    /// The mutex belongs to programs that are trusted more than this one, which can only read. It
-    /// does not need it: what is halfway written does not match its checksum.
+    /// This program does not have the rights of an administrator: it reads without the mutex, which
+    /// it does not need because what is halfway written does not match its checksum, and others
+    /// write for it.
     only_reads: bool,
 }
 
@@ -335,7 +337,13 @@ impl Store {
             return Ok(());
         }
         self.loaded = false;
-        let best = match (load(0)?, load(1)?) {
+        let mut found = (load(0)?, load(1)?);
+        // Without the mutex, the first one may not have been written yet when it was looked at, and
+        // the other one may already have been deleted.
+        if self.only_reads && found.0.is_none() && found.1.is_none() {
+            found.0 = load(0)?;
+        }
+        let best = match found {
             (Some(a), Some(b)) => {
                 let (best, old) = if a.1.generation > b.1.generation {
                     (a, b)
@@ -344,7 +352,9 @@ impl Store {
                 };
                 // It was left by someone who did not get to finish switching files. Other processes
                 // may still be reading it: this is how they find out that it is no longer valid.
-                delete(old.1.file);
+                if !self.only_reads {
+                    delete(old.1.file);
+                }
                 Some(best)
             }
             (a, b) => a.or(b),
@@ -402,12 +412,22 @@ impl Store {
 
     /// Makes some changes and saves them. If they cannot be saved, they are not made.
     pub fn commit(&mut self, changes: Vec<Change>) -> Result {
+        if self.only_reads {
+            broker::ask(self, &changes)?;
+            // It has to have what has just been written.
+            return self.refresh();
+        }
+        self.commit_as(program_path(), changes)
+    }
+
+    /// The same, for that program.
+    pub fn commit_as(&mut self, program: &[u16], changes: Vec<Change>) -> Result {
         let mut all = Vec::new();
         if self.tree.boot != boot() {
             all.push(Change::Boot(boot()));
         }
         let user: Vec<u16> = USER_TEXT.encode_utf16().collect();
-        all.extend(self.tree.sign(time::now(), program_path(), &user));
+        all.extend(self.tree.sign(time::now(), program, &user));
         all.extend(changes);
         // Notification is done before writing: whoever wakes up will not be able to look until the
         // mutex is released, and this way an interruption in between leaves nobody without
@@ -483,8 +503,22 @@ impl Store {
         Ok(())
     }
 
+    /// The point up to which it has been read, for telling whether another program has read the
+    /// same.
+    pub fn point(&self) -> [u64; 2] {
+        [self.position.generation, self.position.end as u64]
+    }
+
+    /// Whether this program can change a key.
+    pub fn may_change(&self, id: Id) -> bool {
+        !self.only_reads || broker::may_ask() && broker::is_open(&self.tree, id)
+    }
+
     /// Waits until everything written is on disk.
     pub fn flush(&self) -> Result {
+        if self.only_reads {
+            return broker::ask(self, &[]);
+        }
         if self.position.generation == 0 {
             return Ok(());
         }
@@ -522,14 +556,31 @@ pub fn with<T>(action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     result
 }
 
-fn locked<T>(store: &mut Store, action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
-    if store.mutex == 0 && !store.only_reads {
-        // SAFETY: the name ends in a null.
-        store.mutex = unsafe { CreateMutexW(ptr::null(), FALSE, terminated(MUTEX).as_ptr()) };
-        store.only_reads = store.mutex == 0 && GetLastError() == crate::error::ACCESS_DENIED;
+/// The same, for changing it. Without the rights of an administrator, another program may change it
+/// before what this one wants arrives, and then it is done again.
+pub fn change<T>(mut action: impl FnMut(&mut Store) -> Result<T>) -> Result<T> {
+    const TRIES: u32 = 1000;
+    for _ in 0..TRIES {
+        match with(&mut action) {
+            Err(broker::CHANGED) => {}
+            result => return result,
+        }
     }
+    Err(crate::error::TIMEOUT)
+}
+
+fn locked<T>(store: &mut Store, action: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+    store.only_reads = security::level() < integrity::HIGH;
     if store.only_reads {
         return store.refresh().and_then(|()| action(store));
+    }
+    if store.mutex == 0 {
+        let name = terminated(REGISTRY_MUTEX);
+        // SAFETY: the name ends in a null.
+        store.mutex = unsafe { CreateMutexW(ptr::null(), FALSE, name.as_ptr()) };
+        if store.mutex == 0 {
+            return Err(GetLastError());
+        }
     }
     match WaitForSingleObject(store.mutex, INFINITE) {
         WAIT_FAILED => return Err(GetLastError()),

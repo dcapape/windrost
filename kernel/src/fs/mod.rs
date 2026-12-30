@@ -38,7 +38,7 @@ use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
 pub use memory::taken as frames_of_disk;
 use plugged::Local;
-pub use plugged::{plug, save, unplug};
+pub use plugged::{plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::share;
 use watch::{Ended, Watch};
@@ -291,6 +291,13 @@ fn expand_access(access: u32) -> u32 {
     expanded
 }
 
+fn kind_of(is_folder: bool) -> security::Kind {
+    match is_folder {
+        true => security::Kind::Folder,
+        false => security::Kind::File,
+    }
+}
+
 /// Whether opening something like this is for changing it, if it already exists.
 fn changes(access: u32, disposition: u32) -> bool {
     access & (WRITE_ACCESS | file::WRITE_ATTRIBUTES | file::DELETE) != 0
@@ -470,9 +477,13 @@ impl Files {
             name,
             slash,
         } = self.look_up(path, request.options & file::OPEN_REPARSE_POINT == 0)?;
+        security::may_open(self.letter, &path, access)?;
         let creates = existing.is_none() && request.disposition != file::OPEN;
         if creates || changes(access, request.disposition) {
-            security::may_change(self.letter, &path)?;
+            let is_folder = existing
+                .as_ref()
+                .map_or(wants_directory, Entry::is_directory);
+            security::may_change(self.letter, &path, kind_of(is_folder))?;
         }
         let Some(entry) = existing else {
             return match request.disposition {
@@ -653,7 +664,8 @@ impl Files {
             return Err(Status::ACCESS_DENIED);
         }
         let found = self.look_up(target, false)?;
-        security::may_change(self.letter, &found.path)?;
+        security::may_open(self.letter, &found.path, file::DELETE)?;
+        security::may_change(self.letter, &found.path, kind_of(entry.is_directory()))?;
         let name = found.name.as_str();
         if name.is_empty() {
             return Err(Status::OBJECT_NAME_INVALID);
@@ -874,7 +886,8 @@ impl OpenFile {
         }
         if let Some(outside) = &self.outside {
             let parts = split_rest(rest)?.0;
-            security::may_change(letter, &alloc::format!("\\{}", parts.join("\\")))?;
+            let path = alloc::format!("\\{}", parts.join("\\"));
+            security::may_change(letter, &path, security::Kind::File)?;
             return outside.rename(&parts, replace);
         }
         if replace && self.local.is_none() {

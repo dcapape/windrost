@@ -1,8 +1,8 @@
 //! Comparison and classification of texts, without differences between languages.
 
 use crate::locale::{Language, Locale, user_language};
-use crate::text::{CP_UTF8, pointer, to_wide};
-use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
+use crate::text::{CP_UTF8, is_lead, pointer, real_page, to_wide};
+use crate::{Bool, FALSE, SetLastError, TRUE, error, fail, pages};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -485,20 +485,24 @@ pub unsafe extern "system" fn GetStringTypeExA(
     }
 }
 
-/// The double-byte code pages, Asian, are not supported.
+/// Those of the system are UTF-8, where this does not exist.
 #[unsafe(no_mangle)]
 pub extern "system" fn IsDBCSLeadByte(_byte: u8) -> Bool {
     FALSE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn IsDBCSLeadByteEx(_page: u32, _byte: u8) -> Bool {
-    FALSE
+pub extern "system" fn IsDBCSLeadByteEx(page: u32, byte: u8) -> Bool {
+    // Almost all the text is made of these.
+    if byte < 0x80 || real_page(page) == CP_UTF8 {
+        return FALSE;
+    }
+    is_lead(&pages::lead(page), byte) as Bool
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn IsValidCodePage(page: u32) -> Bool {
-    (page == CP_UTF8) as Bool
+    pages::size(page).is_some() as Bool
 }
 
 /// `CPINFO`.
@@ -510,12 +514,16 @@ pub struct CodePage {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetCPInfo(_page: u32, target: *mut CodePage) -> Bool {
+pub unsafe extern "system" fn GetCPInfo(page: u32, target: *mut CodePage) -> Bool {
+    let page = real_page(page);
+    let Some(maximum_size) = pages::size(page).filter(|_| !target.is_null()) else {
+        return fail(error::INVALID_PARAMETER);
+    };
     unsafe {
         *target = CodePage {
-            maximum_size: 4,
+            maximum_size,
             default: [b'?', 0],
-            lead: [0; 12],
+            lead: pages::lead(page),
         };
     }
     TRUE

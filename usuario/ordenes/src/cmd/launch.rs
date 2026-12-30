@@ -2,6 +2,7 @@
 
 use crate::expand::unquoted;
 use crate::parse::{Kind, Redirection};
+use ordenes::pages;
 use ordenes::words::variable;
 use std::ffi::c_char;
 use std::fs::File;
@@ -181,7 +182,7 @@ pub fn redirect(list: &[Redirection]) -> Result<Redirected, String> {
     Ok(redirected)
 }
 
-fn explain(error: &io::Error) -> String {
+pub fn explain(error: &io::Error) -> String {
     match error.raw_os_error() {
         Some(2) => "El sistema no puede encontrar el archivo especificado.".to_owned(),
         Some(3) => "El sistema no puede encontrar la ruta especificada.".to_owned(),
@@ -208,7 +209,7 @@ pub fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
 pub fn read_all(reader: OwnedHandle) -> String {
     let mut data = Vec::new();
     let _ = File::from(reader).read_to_end(&mut data);
-    String::from_utf8_lossy(&data).into_owned()
+    pages::decode(&data).into_owned()
 }
 
 /// A running program. When opening a shortcut to a document there may be no new one.
@@ -230,7 +231,7 @@ impl Child {
 }
 
 /// Opens a program with that command line, as is, and the current input and outputs.
-pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, String> {
+pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> io::Result<Child> {
     const USE_STANDARD: u32 = 0x100;
     let _ = io::stdout().flush();
     let program = wide(&program.display().to_string());
@@ -277,7 +278,7 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
             &mut created,
         );
         if done == 0 {
-            return Err(explain(&io::Error::last_os_error()));
+            return Err(io::Error::last_os_error());
         }
         drop(OwnedHandle::from_raw_handle(created.thread));
         Ok(Child(Some(OwnedHandle::from_raw_handle(created.process))))
@@ -326,6 +327,26 @@ pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Chil
     }
 }
 
+/// The programs that elsewhere have another meaning: outside `cmd`, `find` is the Unix one. Theirs
+/// are in a folder that is not in the `PATH`.
+const ONLY_HERE: [&str; 3] = ["find", "sort", "timeout"];
+const ONLY_HERE_FOLDER: &str = "cmd-only";
+
+/// One of those, also if it is written with its whole path in Windows.
+fn only_here(name: &str) -> Option<PathBuf> {
+    let lower = name.to_lowercase();
+    let (folder, file) = lower.rsplit_once(['\\', '/']).unwrap_or(("", &lower));
+    let file = file.strip_suffix(".exe").unwrap_or(file);
+    let system = Path::new(&variable("SystemRoot")).join("System32");
+    let is_there = folder.is_empty()
+        || Path::new(folder) == Path::new(&system.to_string_lossy().to_lowercase());
+    if !is_there || !ONLY_HERE.contains(&file) {
+        return None;
+    }
+    let path = system.join(ONLY_HERE_FOLDER).join(format!("{file}.exe"));
+    path.is_file().then_some(path)
+}
+
 /// Where a program is, if it is there: in the current folder or in those of `PATH`, with its
 /// extension or without it.
 pub fn find(name: &str) -> Option<PathBuf> {
@@ -351,6 +372,9 @@ pub fn find(name: &str) -> Option<PathBuf> {
     };
     let current = env::current_dir().unwrap_or_default();
     if let Some(found) = look(&current) {
+        return Some(found);
+    }
+    if let Some(found) = only_here(&name) {
         return Some(found);
     }
     if name.contains(['\\', ':']) {

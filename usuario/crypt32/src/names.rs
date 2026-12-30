@@ -181,11 +181,16 @@ pub unsafe extern "system" fn CertNameToStrW(
     }
 }
 
-/// The whole name, for finding a piece of it.
-pub fn searchable(name: &[u8]) -> String {
+/// The whole name, for a person.
+pub fn whole(name: &[u8]) -> String {
     const X500: u32 = 3;
     const NO_QUOTES: u32 = 0x1000_0000;
-    write(name, X500 | NO_QUOTES).to_lowercase()
+    write(name, X500 | NO_QUOTES)
+}
+
+/// The same, for finding a piece of it.
+pub fn searchable(name: &[u8]) -> String {
+    whole(name).to_lowercase()
 }
 
 /// The alternative names of a kind: 1 is an email; 2, a server, and 6, an address.
@@ -244,6 +249,9 @@ pub unsafe extern "system" fn CertGetNameStringW(
                     false => core::str::from_utf8(ansi(parameter)).unwrap_or_default(),
                 };
                 find(name, id)
+            }
+            FRIENDLY if data.properties.friendly_name().is_some() => {
+                data.properties.friendly_name()
             }
             DISPLAY | FRIENDLY => [COMMON_NAME, "2.5.4.11", "2.5.4.10", EMAIL]
                 .into_iter()

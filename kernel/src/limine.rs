@@ -239,7 +239,16 @@ pub fn framebuffer() -> Option<&'static Framebuffer> {
 pub const IN_MEMORY: &str = "memory";
 /// The timer is measured as if the computer did not have the oldest clock.
 pub const WITHOUT_PIT: &str = "no-pit";
-const OPTIONS: [&str; 2] = [IN_MEMORY, WITHOUT_PIT];
+/// What is found is shown before going on, for computers without a serial port.
+pub const REPORT: &str = "report";
+/// Followed by the commit it has been built from.
+pub const COMMIT: &str = "commit=";
+/// Followed by the serial number, in hexadecimal, of the volume for records that is in the same image.
+pub const RECORDS: &str = "records=";
+/// The first sound card is discarded as if it only had the output of the screen, and it is started again
+/// as if it were another one.
+pub const TWO_CARDS: &str = "two-cards";
+const OPTIONS: [&str; 4] = [IN_MEMORY, WITHOUT_PIT, REPORT, TWO_CARDS];
 
 /// Whether it has been started with one of the `OPTIONS`, which go before what to run.
 pub fn has(option: &str) -> bool {
@@ -247,15 +256,24 @@ pub fn has(option: &str) -> bool {
     options.split(' ').any(|one| one == option)
 }
 
+/// What follows an option such as `COMMIT`.
+pub fn option(start: &str) -> Option<&'static str> {
+    let (options, _) = split_options(whole_command_line());
+    options.split(' ').find_map(|one| one.strip_prefix(start))
+}
+
 /// What to run, without the options.
 pub fn command_line() -> &'static str {
     split_options(whole_command_line()).1
 }
 
-fn split_options(line: &str) -> (&str, &str) {
+fn split_options(line: &'static str) -> (&'static str, &'static str) {
     let mut rest = line;
     while let Some((option, after)) = rest.split_once(' ').or(Some((rest, "")))
-        && OPTIONS.contains(&option)
+        && (OPTIONS.contains(&option)
+            || [COMMIT, RECORDS]
+                .iter()
+                .any(|start| option.starts_with(start)))
     {
         rest = after;
     }

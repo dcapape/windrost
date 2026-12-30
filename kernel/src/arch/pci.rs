@@ -10,6 +10,7 @@ const COMMAND: u8 = 0x04;
 const COMMAND_PORTS: u32 = 1 << 0;
 const COMMAND_MEMORY: u32 = 1 << 1;
 const COMMAND_BUS_MASTER: u32 = 1 << 2;
+const COMMAND_SILENT: u32 = 1 << 10;
 const FIRST_BAR: u8 = 0x10;
 
 /// The two ports are always used together.
@@ -31,11 +32,18 @@ impl Device {
 
     fn write(self, register: u8, value: u32) {
         let _lock = PORTS.lock();
-        // SAFETY: only `enable` and `enable_ports` use it.
+        // SAFETY: only the functions below use it, for what they say.
         unsafe {
             outl(ADDRESS, self.0 | register as u32);
             outl(DATA, value);
         }
+    }
+
+    /// Bus, device and function, as they are usually written.
+    pub fn place(self) -> impl core::fmt::Display {
+        let Self(place) = self;
+        let (bus, device, function) = (place >> 16 & 0xFF, place >> 11 & 0x1F, place >> 8 & 7);
+        core::fmt::from_fn(move |f| write!(f, "{bus:02x}:{device:02x}.{function}"))
     }
 
     /// Vendor and model.
@@ -92,6 +100,54 @@ impl Device {
     /// Like `enable`, for those that respond on ports.
     pub fn enable_ports(self) {
         self.allow(COMMAND_PORTS | COMMAND_BUS_MASTER);
+    }
+
+    /// Makes a sound card of AMD see what the processor has not written to memory yet, and the other way
+    /// round. The others always do.
+    pub fn share_sound_memory(self) {
+        const AMD: [u16; 2] = [0x1002, 0x1022];
+        const REGISTER: u8 = 0x40;
+        /// Within the third byte.
+        const HOW: u32 = 0b111 << 16;
+        const SHARED: u32 = 0b010 << 16;
+        if AMD.contains(&self.id().0) {
+            self.write(REGISTER, self.read(REGISTER) & !HOW | SHARED);
+        }
+    }
+
+    /// It no longer interrupts, for those that are only looked at.
+    pub fn silence(self) {
+        self.allow(COMMAND_SILENT);
+    }
+
+    /// Turns it on, if whoever used it before left it asleep.
+    pub fn wake(self) {
+        const POWER: u32 = 1;
+        const STATE: u32 = 0b11;
+        /// Of the state, that something has happened is cleared by writing it.
+        const NOTICE: u32 = 1 << 15;
+        /// What the specification gives it to wake up, in milliseconds.
+        const PATIENCE: u64 = 10;
+        let mut all = self.capabilities();
+        let Some(at) = all.find(|&at| self.read(at) & 0xFF == POWER) else {
+            return;
+        };
+        let state = self.read(at + 4);
+        if state & STATE != 0 {
+            self.write(at + 4, state & !(STATE | NOTICE));
+            crate::scheduler::sleep_ms(PATIENCE);
+        }
+    }
+
+    /// The firmware of the computer wants it to say how long it can wait each time (LTR).
+    pub fn tells_latency(self) -> bool {
+        const EXPRESS: u32 = 0x10;
+        const CONTROL: u8 = 0x28;
+        const TELLS: u32 = 1 << 10;
+        let mut all = self.capabilities();
+        let at = all.find(|&at| self.read(at) & 0xFF == EXPRESS);
+        let control = at.and_then(|at| at.checked_add(CONTROL));
+        control.is_some_and(|control| self.read(control) & TELLS != 0)
     }
 
     fn allow(self, what: u32) {

@@ -8,6 +8,7 @@ use crate::desktop::{self, Canvas, Pointer};
 use crate::keyboard::Switch;
 use crate::layouts;
 use crate::picture;
+use crate::pointer;
 use crate::process::UserThread;
 use crate::scheduler;
 use crate::sync::Mutex;
@@ -16,10 +17,10 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::Status;
 use comun::nt::console::{
     ENHANCED, InputRecord, LEFT_ALT, LEFT_CONTROL, RIGHT_ALT, RIGHT_CONTROL, SHIFT,
 };
+use comun::nt::{Status, integrity};
 use comun::window::{
     ACTIVATED, CAPTURE_LOST, DEACTIVATED, InputState, LOW_KEY, LOW_MOUSE, Message, Placement, Rect,
     Retrieved, WindowInfo, cursor, message, operation, style, with_key,
@@ -86,8 +87,12 @@ struct Window {
     handle: u32,
     thread: u64,
     process: u64,
+    /// That of its process, see `security`.
+    level: u32,
     parent: u32,
     owner: u32,
+    /// Of the guardian of the keys: what it asks is only answered by whoever is at the computer.
+    is_guard: bool,
     /// From top to bottom.
     children: Vec<u32>,
     /// Relative to the parent's client area.
@@ -162,6 +167,8 @@ struct LowHook {
     /// `LOW_KEY` o `LOW_MOUSE`.
     kind: u32,
     thread: u64,
+    /// It is not told what is for windows of a higher one.
+    level: u32,
     /// The last thing it was asked, if it did not answer in time.
     late: Option<u64>,
 }
@@ -461,6 +468,7 @@ impl Desktop {
             return;
         };
         let (parent, topmost) = (window.parent, window.ex_style & style::EX_TOPMOST != 0);
+        let is_guard = window.is_guard && parent == 0;
         self.siblings(parent).retain(|&other| other != handle);
         let siblings = match parent {
             0 => &self.top,
@@ -468,15 +476,23 @@ impl Desktop {
         };
         let is_topmost = |&&other: &&u32| {
             self.find(other)
-                .is_some_and(|w| w.ex_style & style::EX_TOPMOST != 0)
+                .is_some_and(|w| w.is_guard || w.ex_style & style::EX_TOPMOST != 0)
         };
-        let pinned = match parent {
-            0 => siblings.iter().take_while(is_topmost).count(),
-            _ => 0,
+        let has_guard = |&&other: &&u32| self.find(other).is_some_and(|w| w.is_guard);
+        let (guards, pinned) = match parent {
+            0 => (
+                siblings.iter().take_while(has_guard).count(),
+                siblings.iter().take_while(is_topmost).count(),
+            ),
+            _ => (0, 0),
         };
         let count = siblings.len();
-        // The topmost ones always stay above the others.
-        let allowed = if topmost { 0..=pinned } else { pinned..=count };
+        // The topmost ones always stay above the others, and nothing covers the guardian.
+        let allowed = match (is_guard, topmost) {
+            (true, _) => 0..=guards,
+            (_, true) => guards..=pinned,
+            _ => pinned..=count,
+        };
         let at = match after {
             Placement::TOP | Placement::TOPMOST | Placement::NOT_TOPMOST => 0,
             Placement::BOTTOM => count,
@@ -886,8 +902,35 @@ impl Desktop {
         None
     }
 
+    fn receiver(&self, window: u32) -> Receiver {
+        self.find(window)
+            .map_or((0, None), |window| (window.level, window.console.clone()))
+    }
+
+    /// Whether the guardian is asking something.
+    fn is_guarded(&self) -> bool {
+        if !HAS_GUARD.load(Relaxed) {
+            return false;
+        }
+        let mut top = self.top.iter().filter_map(|&handle| self.find(handle));
+        top.any(|window| window.is_guard && self.is_visible(window))
+    }
+
+    /// The window that has the mouse wherever it is. While the guardian asks, only one of its own.
+    fn captured(&self) -> u32 {
+        let is_guard = |window: &Window| window.is_guard;
+        match self.capture != 0 && self.is_guarded() {
+            true if !self.find(self.capture).is_some_and(is_guard) => 0,
+            _ => self.capture,
+        }
+    }
+
     /// If it is a program's hotkey, notifies it.
     fn is_hot_key(&mut self, key: u16, was_down: bool) -> bool {
+        // They would keep the answer.
+        if self.is_guarded() {
+            return false;
+        }
         const KEYS: [(usize, u32); 5] = [
             (key::MENU as usize, with_key::ALT),
             (key::CONTROL as usize, with_key::CONTROL),
@@ -992,10 +1035,9 @@ impl Desktop {
                 self.set_shape(Pointer::Shape(cursor::ARROW));
             }
         }
-        let target = if self.capture != 0 {
-            self.capture
-        } else {
-            under
+        let target = match self.captured() {
+            0 => under,
+            capture => capture,
         };
         if target != 0 {
             let message = self.message(target, message::MOUSE_MOVE, 0, pack(x, y));
@@ -1040,7 +1082,7 @@ impl Desktop {
         );
         self.set_key(key, down);
         let (x, y) = self.pointer;
-        let target = match self.capture {
+        let target = match self.captured() {
             0 => self.at(x, y),
             capture => capture,
         };
@@ -1058,7 +1100,7 @@ impl Desktop {
         // Goes to the window with the focus, as in Windows without the option to scroll inactive
         // ones; here the one under the pointer is preferred.
         let (x, y) = self.pointer;
-        let target = match self.capture {
+        let target = match self.captured() {
             0 => self.at(x, y),
             capture => capture,
         };
@@ -1282,16 +1324,61 @@ impl Queue {
 /// thread that fakes it, or zero.
 pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
     let has_desktop = IN_USE.load(Relaxed) || HAS_HOT_KEYS.load(Relaxed);
+    let from = level_of_thread(by);
+    if is_above(under_keyboard, from) {
+        return None;
+    }
     if has_desktop && HOOKED.load(Relaxed) && ask_about_key(record, by) {
         return None;
     }
     if is_for_keyboards(record) {
         return None;
     }
+    // Whoever types there is at the computer, or could do anything anyway.
+    let main = || (from >= integrity::HIGH).then_some(Shared::MAIN);
     if !has_desktop {
-        return Some(Shared::MAIN);
+        return main();
     }
-    DESKTOP.lock().key(record)
+    match DESKTOP.lock().key(record) {
+        Some(console) if console == Shared::MAIN => main(),
+        console => console,
+    }
+}
+
+/// The level of whoever fakes something, by its thread. What comes from the devices can go anywhere.
+fn level_of_thread(by: u64) -> u32 {
+    match by {
+        0 => u32::MAX,
+        _ => scheduler::find(by).map_or(0, |thread| thread.level()),
+    }
+}
+
+/// The level of the window that is going to receive something, and the console that it shows.
+type Receiver = (u32, Option<Shared>);
+
+fn under_keyboard(desktop: &Desktop) -> Receiver {
+    desktop.receiver(desktop.foreground)
+}
+
+fn under_mouse(desktop: &Desktop) -> Receiver {
+    desktop.receiver(match desktop.captured() {
+        0 => desktop.at(desktop.pointer.0, desktop.pointer.1),
+        capture => capture,
+    })
+}
+
+/// Whether what a window receives is for a program of a higher level than that.
+fn is_above(window: impl Fn(&Desktop) -> Receiver, level: u32) -> bool {
+    level < integrity::SYSTEM && level_under(window) > level
+}
+
+/// The level of whoever is going to receive something. A console window receives it for all the
+/// programs of its console.
+fn level_under(window: impl Fn(&Desktop) -> Receiver) -> u32 {
+    let (own, console) = window(&DESKTOP.lock());
+    let programs = console.map(|console| crate::process::on_console(&console));
+    let levels = programs.iter().flatten().map(|program| program.level());
+    levels.fold(own, u32::max)
 }
 
 /// Alt with Shift and Windows with the space bar change the keyboard. Returns whether nobody else
@@ -1346,15 +1433,46 @@ fn ask_about_key(record: &InputRecord, by: u64) -> bool {
     ];
     let flags: u64 = flags.iter().filter(|flag| flag.0).map(|flag| flag.1).sum();
     let wparam = (key as u64) << 32 | kind as u64;
-    ask(LOW_KEY, wparam, flags << 32 | record.scan as u64, by, true)
+    // Alt with Tab and what goes with the Windows key are for the desktop, whatever is in front:
+    // nothing is typed with them.
+    let is_for_desktop = is_with_windows(record) || alt && record.key == key::TAB;
+    let level = match is_for_desktop {
+        true => 0,
+        false => level_under(under_keyboard),
+    };
+    ask(
+        LOW_KEY,
+        wparam,
+        flags << 32 | record.scan as u64,
+        by,
+        level,
+        true,
+    )
 }
 
-/// Asks the hooks, from the last one set to the first, not counting that of `by`, which is waiting.
+/// Whether that key is the Windows one, or goes with it. Only the input thread calls it.
+fn is_with_windows(record: &InputRecord) -> bool {
+    static PRESSED: AtomicBool = AtomicBool::new(false);
+    match record.key {
+        key::LEFT_WINDOWS | key::RIGHT_WINDOWS => {
+            PRESSED.store(record.down != 0, Relaxed);
+            true
+        }
+        _ => PRESSED.load(Relaxed),
+    }
+}
+
+/// Asks the hooks, from the last one set to the first, not counting that of `by`, which is waiting,
+/// nor those of less than that level.
 /// Returns whether any of them keeps it. Only the input thread calls it.
-fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, wait: bool) -> bool {
+fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, level: u32, wait: bool) -> bool {
     /// Whoever takes longer loses its say: otherwise, nobody could use the keyboard.
     const PATIENCE_MS: u64 = 300;
     static ANSWERED: Mutex<Option<Arc<Signal>>> = Mutex::new(None);
+    // What is answered to the guardian is neither for them to see nor to keep.
+    if is_guarded() {
+        return false;
+    }
     let signal = ANSWERED
         .lock()
         .get_or_insert_with(|| Queue::new().signal)
@@ -1371,7 +1489,7 @@ fn ask(kind: u32, wparam: u64, lparam: u64, by: u64, wait: bool) -> bool {
             };
             at = index;
             let is_late = |id: &u64| desktop.replies.get(id).is_some_and(|r| r.result.is_none());
-            if hook.thread == by || hook.late.as_ref().is_some_and(is_late) {
+            if hook.thread == by || hook.level < level || hook.late.as_ref().is_some_and(is_late) {
                 continue;
             }
             if let Some(answered) = hook.late.take() {
@@ -1444,6 +1562,7 @@ pub fn set_low_hook(thread: &UserThread, kind: u32, on: bool) -> Result {
         desktop.low_hooks.push(LowHook {
             kind,
             thread: thread.id,
+            level: thread.level(),
             late: None,
         });
     }
@@ -1507,6 +1626,7 @@ pub enum Movement {
 /// wheel.
 pub fn mouse(movement: Movement, buttons: u8, wheel: i32) {
     static PRESSED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+    let buttons = pointer::arrange(buttons);
     let changed = PRESSED.swap(buttons, Relaxed) ^ buttons;
     if !IN_USE.load(Relaxed) {
         return;
@@ -1553,11 +1673,16 @@ fn ask_about_mouse(message: u32, wheel: i32, by: u64) -> bool {
     if !HOOKED.load(Relaxed) {
         return false;
     }
+    // Where the pointer is anyone can know.
+    let level = match message {
+        message::MOUSE_MOVE => 0,
+        _ => level_under(under_mouse),
+    };
     let (x, y) = DESKTOP.lock().pointer;
     let wparam = (wheel as u16 as u64) << 48 | message as u64;
     let lparam = (y as u32 as u64) << 32 | x as u32 as u64;
     let wait = message != message::MOUSE_MOVE;
-    ask(LOW_MOUSE, wparam, lparam, by, wait)
+    ask(LOW_MOUSE, wparam, lparam, by, level, wait)
 }
 
 /// What a program asks for with `mouse_event`. The buttons change in the order of its options,
@@ -1586,6 +1711,10 @@ pub fn pretend_mouse(by: u64, flags: u32, (x, y): (i32, i32), wheel: i32) {
         desktop.move_pointer(place.0, place.1);
         drop(desktop);
         ask_about_mouse(message::MOUSE_MOVE, 0, by);
+    }
+    // It can point at anything, but not press it.
+    if is_above(under_mouse, level_of_thread(by)) {
+        return;
     }
     for (index, (key, down, up)) in BUTTONS.into_iter().enumerate() {
         for (bit, message) in [(2, down), (4, up)] {
@@ -1680,6 +1809,10 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         return Err(Status::NOT_SUPPORTED);
     }
     let size = check_size(&new.frame)?;
+    let is_guard = thread.level() >= integrity::SYSTEM;
+    if is_guard {
+        HAS_GUARD.store(true, Relaxed);
+    }
     let mut desktop = DESKTOP.lock();
     let desktop = &mut *desktop;
     if new.parent != 0 {
@@ -1704,8 +1837,10 @@ pub fn create(thread: &UserThread, new: Creation) -> Result<u32> {
         handle,
         thread: thread.id,
         process: thread.process.id,
+        level: thread.process.level(),
         parent: new.parent,
         owner: new.owner,
+        is_guard,
         children: Vec::new(),
         frame: new.frame,
         client: new.client,
@@ -2313,6 +2448,25 @@ pub fn remove_hot_key(thread: &UserThread, window: u32, id: u32) -> Result {
     }
     desktop.remove_hot_keys(is_it);
     Ok(())
+}
+
+/// The guardian has had some window. Until then there is nothing to look at.
+static HAS_GUARD: AtomicBool = AtomicBool::new(false);
+
+pub fn is_of_guard(handle: u32) -> bool {
+    if !HAS_GUARD.load(Relaxed) {
+        return false;
+    }
+    let desktop = DESKTOP.lock();
+    desktop.find(handle).is_some_and(|window| window.is_guard)
+}
+
+/// Whether the guardian is asking something.
+pub fn is_guarded() -> bool {
+    if !HAS_GUARD.load(Relaxed) {
+        return false;
+    }
+    DESKTOP.lock().is_guarded()
 }
 
 pub fn move_cursor(x: i32, y: i32) {

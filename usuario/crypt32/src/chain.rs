@@ -10,6 +10,7 @@ use crate::revoked::{self, Answer, Search};
 use crate::store::{self, Store};
 use crate::{
     Bool, GetSystemTimeAsFileTime, Result, ansi, der, duplicate, error, finish, keys, release,
+    system,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -154,7 +155,7 @@ pub struct Chain {
     revocation_flags: u32,
 }
 
-/// The roots of a custom engine. Without them Mozilla's are used.
+/// The roots of a custom engine. Without them those of the system are used.
 pub struct Engine {
     roots: Option<Arc<Store>>,
     /// Any certificate in `roots` is valid as a root, even if signed by another.
@@ -203,6 +204,24 @@ impl Usages {
     }
 }
 
+impl Usages {
+    /// Whether a certificate says that it is valid for them.
+    fn allowed_by(&self, data: &Data) -> bool {
+        let Some(present) = data.extension("2.5.29.37") else {
+            return true;
+        };
+        let list = der::Reader(present).expect(der::SEQUENCE);
+        let list = list.map_or(&[][..], |list| list.content);
+        let present: Vec<_> = der::elements(list).map(|item| item.content).collect();
+        let has = |usage: &Vec<u8>| present.contains(&&usage[..]);
+        self.wanted.is_empty()
+            || match self.any {
+                true => self.wanted.iter().any(has),
+                false => self.wanted.iter().all(has),
+            }
+    }
+}
+
 impl ExtendedKeyUsageValidator for &Usages {
     fn validate(&self, present: KeyPurposeIdIter<'_, '_>) -> core::result::Result<(), Error> {
         let mut found = Vec::new();
@@ -232,8 +251,12 @@ pub struct Request {
     pub certificate: Arc<Data>,
     /// Those that may be in between, in any order and even if there are extra ones.
     pub others: Vec<Arc<Data>>,
-    /// If they are not Mozilla's.
+    /// If they are not those of the system.
     pub roots: Option<Vec<Arc<Data>>>,
+    /// The ones that someone has added, which are valid for everything.
+    pub added: Vec<Arc<Data>>,
+    /// The ones that someone does not trust, whoever signs them.
+    pub forbidden: Vec<Arc<Data>>,
     pub time: i64,
     pub revocation: Option<Revocation>,
 }
@@ -292,10 +315,17 @@ fn classify(error: &Error) -> u32 {
 }
 
 impl Request {
-    /// Without failures only if the first check, the real one, goes well: repeating it with fewer
-    /// requirements always leaves a record of why.
+    /// Whether it leads to a root that is to be trusted: those of the system, or those given, and
+    /// if not, one of the added ones.
     pub fn check(&self, usages: &Usages) -> Outcome {
-        let mut outcome = self.verify(usages);
+        const UNKNOWN: u32 = trust::UNTRUSTED_ROOT | trust::PARTIAL_CHAIN;
+        let mut outcome = self.verify(usages, self.roots.as_deref());
+        if !self.added.is_empty() && outcome.code() != 0 {
+            let other = self.verify(usages, Some(&self.added));
+            if other.errors & UNKNOWN == 0 {
+                outcome = other;
+            }
+        }
         if outcome.path.is_empty() {
             outcome.path.push(self.certificate.clone());
             // Without a path it is not known who to ask.
@@ -303,11 +333,94 @@ impl Request {
                 outcome.errors |= trust::REVOCATION_UNKNOWN;
             }
         }
+        let is_forbidden =
+            |data: &Arc<Data>| self.forbidden.iter().any(|other| other.der() == data.der());
+        if outcome.path.iter().any(is_forbidden) {
+            outcome.errors |= trust::EXPLICIT_DISTRUST;
+        }
         outcome
     }
 
+    /// The chain of an authority. `webpki` only goes over that of the certificates that sign no
+    /// other, but in Windows it is one like the rest.
+    fn check_authority(&self, usages: &Usages, roots: Option<&[Arc<Data>]>) -> Outcome {
+        /// The extensions that are looked at, or that say nothing about whether it is valid.
+        const KNOWN: [&str; 6] = [
+            "2.5.29.15",
+            "2.5.29.17",
+            "2.5.29.19",
+            "2.5.29.32",
+            "2.5.29.37",
+            "2.5.29.36",
+        ];
+        const NAMES: &str = "2.5.29.30";
+        const LONGEST: usize = 10;
+        let mut errors = 0;
+        let mut path = Vec::from([self.certificate.clone()]);
+        let mut is_servers = false;
+        loop {
+            let (last, below) = (path[path.len() - 1].clone(), path.len() - 1);
+            if last.not_before() > self.time || last.not_after() < self.time {
+                errors |= trust::NOT_TIME_VALID;
+            }
+            if !usages.allowed_by(&last) {
+                errors |= trust::NOT_VALID_FOR_USAGE;
+            }
+            if !last.is_authority(below.saturating_sub(1)) {
+                errors |= trust::INVALID_BASIC_CONSTRAINTS;
+            }
+            for (id, critical) in last.extension_ids() {
+                if id == NAMES && below > 0 {
+                    // They are not looked at here: better to say no.
+                    errors |= trust::INVALID_NAME_CONSTRAINTS;
+                } else if critical && !KNOWN.contains(&id) && id != NAMES {
+                    errors |= trust::INVALID_EXTENSION;
+                }
+            }
+            if last.is_self_issued() {
+                if !keys::is_signed_by(&last, &last) {
+                    errors |= trust::NOT_SIGNATURE_VALID;
+                }
+                let is_known = match roots {
+                    Some(roots) => roots.iter().any(|root| root.der() == last.der()),
+                    None => {
+                        is_servers = true;
+                        !system::builtin(|root| root.der() == last.der()).is_empty()
+                    }
+                };
+                if !is_known {
+                    errors |= trust::UNTRUSTED_ROOT;
+                }
+                break;
+            }
+            let signs = |data: &Arc<Data>| {
+                data.subject() == last.issuer() && keys::is_signed_by(&last, data)
+            };
+            let mut found = roots.unwrap_or_default().iter().chain(&self.others);
+            let mut found = found.find(|data| signs(data)).cloned();
+            if found.is_none() && roots.is_none() {
+                let all = system::builtin(|data| data.subject() == last.issuer());
+                found = all.into_iter().find(signs);
+            }
+            match found.filter(|_| path.len() < LONGEST) {
+                Some(next) => path.push(next),
+                None => {
+                    errors |= trust::PARTIAL_CHAIN;
+                    break;
+                }
+            }
+        }
+        if is_servers && errors & trust::UNTRUSTED_ROOT == 0 && !usages.only_servers() {
+            errors |= trust::NOT_VALID_FOR_USAGE;
+        }
+        errors |= self.revocation(&path, errors);
+        Outcome { errors, path }
+    }
+
+    /// Without failures only if the first check, the real one, goes well: repeating it with fewer
+    /// requirements always leaves a record of why.
     /// Without a path if none has been found.
-    fn verify(&self, usages: &Usages) -> Outcome {
+    fn verify(&self, usages: &Usages, given: Option<&[Arc<Data>]>) -> Outcome {
         let alone = |errors| Outcome {
             errors,
             path: Vec::new(),
@@ -318,10 +431,7 @@ impl Request {
             Err(error) => return alone(classify(&error)),
         };
         let others: Vec<_> = self.others.iter().map(|other| other.der()).collect();
-        let own: Option<Vec<_>> = self
-            .roots
-            .as_ref()
-            .map(|roots| roots.iter().map(|root| root.der()).collect());
+        let own: Option<Vec<_>> = given.map(|roots| roots.iter().map(|root| root.der()).collect());
         let own = own.as_deref().map(anchors);
         let everything = || core::iter::once(&self.certificate).chain(&self.others);
         // Signed by themselves: they would be the root, but nobody vouches for them.
@@ -331,7 +441,7 @@ impl Request {
             .collect();
         let unknown = anchors(&unknown);
 
-        let algorithms = rustls_rustcrypto::provider().signature_verification_algorithms;
+        let algorithms = keys::algorithms();
         let mut errors = 0;
         if own.is_none() && !usages.only_servers() {
             errors |= trust::NOT_VALID_FOR_USAGE;
@@ -346,7 +456,7 @@ impl Request {
         let mut wanted = usages;
         loop {
             let result = certificate.verify_for_usage(
-                algorithms.all,
+                &algorithms,
                 roots,
                 &others,
                 unix_time(time),
@@ -356,16 +466,11 @@ impl Request {
             );
             let error = match result {
                 Ok(path) => {
+                    let path = self.path(&path, given);
                     errors |= self.revocation(&path, errors);
-                    let path = self.path(&path);
                     return Outcome { errors, path };
                 }
-                // `webpki` does not go past here with an authority that is its own root.
-                Err(Error::CaUsedAsEndEntity) if self.certificate.is_self_issued() => {
-                    let root = self.roots.iter().flatten().any(|root| root.der() == der);
-                    let unknown = if root { 0 } else { trust::UNTRUSTED_ROOT };
-                    return alone(errors | trust::INVALID_BASIC_CONSTRAINTS | unknown);
-                }
+                Err(Error::CaUsedAsEndEntity) => return self.check_authority(usages, given),
                 Err(error) => classify(&error),
             };
             match error {
@@ -389,7 +494,7 @@ impl Request {
 
     /// Whether any of those that lead to the root has been revoked. The root is not looked at:
     /// nobody is above it to say so.
-    fn revocation(&self, path: &VerifiedPath, errors: u32) -> u32 {
+    fn revocation(&self, path: &[Arc<Data>], errors: u32) -> u32 {
         let Some(Revocation {
             search,
             whole,
@@ -399,28 +504,18 @@ impl Request {
             return 0;
         };
         // The addresses are not to be trusted if it is not known who has written them.
-        if errors & trust::UNTRUSTED_ROOT != 0 {
+        if errors & (trust::UNTRUSTED_ROOT | trust::PARTIAL_CHAIN) != 0 {
             return trust::REVOCATION_UNKNOWN;
         }
-        let mut path_data = Vec::from([self.certificate.clone()]);
-        for certificate in path.intermediate_certificates() {
-            let der = certificate.der();
-            let Some(data) = self.others.iter().find(|data| data.der() == der) else {
-                return trust::REVOCATION_UNKNOWN;
-            };
-            path_data.push(data.clone());
-        }
-        let count = if whole { path_data.len() } else { 1 };
         let mut found = 0;
-        for (index, data) in path_data.iter().enumerate().take(count) {
-            let key = match path_data.get(index + 1) {
-                Some(issuer) if !revoked::signs_lists(issuer) => Err(0),
-                Some(issuer) => keys::of(issuer),
-                None => keys::of_anchor(&path.anchor().subject_public_key_info),
-            };
-            let answer = match key {
-                Ok(key) => revoked::ask(data, &key, index > 0, &search),
-                Err(_) => Answer::Unknown,
+        let count = if whole { path.len() } else { 1 };
+        for (index, (data, issuer)) in path.iter().zip(&path[1..]).enumerate().take(count) {
+            let is_root = index + 2 == path.len();
+            let answer = match keys::of(issuer) {
+                Ok(key) if is_root || revoked::signs_lists(issuer) => {
+                    revoked::ask(data, &key, index > 0, &search)
+                }
+                _ => Answer::Unknown,
             };
             found |= match answer {
                 Answer::Good => 0,
@@ -433,9 +528,9 @@ impl Request {
         found
     }
 
-    /// The root is only there if someone has it: there is no certificate for Mozilla's.
-    fn path(&self, path: &VerifiedPath) -> Vec<Arc<Data>> {
-        let known = || self.others.iter().chain(self.roots.iter().flatten());
+    /// From the verified one to the root.
+    fn path(&self, path: &VerifiedPath, given: Option<&[Arc<Data>]>) -> Vec<Arc<Data>> {
+        let known = || self.others.iter().chain(given.unwrap_or_default());
         let mut found = Vec::from([self.certificate.clone()]);
         for certificate in path.intermediate_certificates() {
             found.extend(
@@ -445,15 +540,19 @@ impl Request {
             );
         }
         let anchor = path.anchor();
-        let root = known().find(|data| {
+        let is_root = |data: &Data| {
             anchor_from_trusted_cert(&data.der()).is_ok_and(|root| {
                 root.subject == anchor.subject
                     && root.subject_public_key_info == anchor.subject_public_key_info
             })
-        });
+        };
+        let mut root = known().find(|data| is_root(data)).cloned();
+        if root.is_none() && given.is_none() {
+            root = system::builtin(is_root).into_iter().next();
+        }
         // A certificate that signs itself is the whole chain.
         let root = root.filter(|root| root.der() != self.certificate.der());
-        found.extend(root.cloned());
+        found.extend(root);
         found
     }
 }
@@ -806,6 +905,15 @@ pub unsafe extern "system" fn CertGetCertificateChain(
             roots.retain(|root| engine.any_root || root.is_self_issued());
             Some(roots)
         });
+        const OF_MACHINE: usize = 1;
+        let only_machine = engine_handle.addr() == OF_MACHINE;
+        others.extend(system::added("CA", only_machine));
+        let mut added = Vec::new();
+        if roots.is_none() {
+            added = system::added("Root", only_machine);
+            added.retain(|root| root.is_self_issued());
+        }
+        let forbidden = system::added("Disallowed", only_machine);
         let timeout = match parameters.is_null() {
             true => 0,
             false => read_sized(parameters).timeout,
@@ -815,6 +923,8 @@ pub unsafe extern "system" fn CertGetCertificateChain(
                 certificate: certificate.data.clone(),
                 others,
                 roots,
+                added,
+                forbidden,
                 time: now as i64,
                 revocation: revocation(flags, timeout, now as i64),
             };

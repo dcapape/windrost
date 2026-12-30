@@ -171,6 +171,14 @@ pub unsafe fn free(phys: u64) {
     FRAMES.lock().release(phys);
 }
 
+/// Free frames below an address, for the devices that cannot go further.
+pub fn free_below(address: u64) -> usize {
+    let frames = FRAMES.lock();
+    let words = (address / PAGE_SIZE / 64) as usize;
+    let low = frames.bitmap.iter().take(words);
+    low.map(|word| word.count_zeros() as usize).sum()
+}
+
 /// Free and total frames.
 pub fn stats() -> (usize, usize) {
     let frames = FRAMES.lock();

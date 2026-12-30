@@ -21,7 +21,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Status, file, memory};
+use comun::nt::{Status, file, integrity, memory};
 use comun::random;
 use core::arch::asm;
 use core::hint::black_box;
@@ -43,6 +43,9 @@ pub fn run(command: &str) {
             run_all(&DISK);
         }
         crate::usb::tests::COMMAND => run_all(&[("unidad de discos USB", crate::usb::tests::disc)]),
+        crate::touchpad::tests::COMMAND => {
+            run_all(&[("panel táctil", crate::touchpad::tests::pointer)]);
+        }
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),
@@ -65,7 +68,7 @@ pub fn run(command: &str) {
 pub type Test = (&'static str, fn());
 
 // Independent groups: each one is tested in a different machine, at the same time.
-const KERNEL: [Test; 17] = [
+const KERNEL: [Test; 21] = [
     ("excepciones", exceptions),
     ("marcos", physical_frames),
     ("paginación", page_tables),
@@ -81,7 +84,11 @@ const KERNEL: [Test; 17] = [
     ("IPv6", crate::net::tests::long_addresses),
     ("DHCPv6", crate::net::tests::long_dhcp),
     ("red elegida", crate::net::tests::chosen),
+    ("rutas", crate::net::tests::routes),
+    ("páginas de códigos", crate::console::pages::check),
     ("paquetes partidos", crate::net::tests::pieces),
+    ("adaptadores USB", crate::usb::tests::adapters),
+    ("quitar la tarjeta wifi", crate::wifi::tests::unplugging),
     ("firewall", crate::net::tests::firewall),
 ];
 const USER: [Test; 6] = [
@@ -709,13 +716,13 @@ fn run_patched(from: &str, to: &str) -> Status {
     let at = data.windows(from.len()).position(is_it);
     data[at.unwrap()..][..to.len()].copy_from_slice(to.as_bytes());
     create("roto.exe").write(Some(0), &data).unwrap();
-    let status = crate::process::run(r"C:\roto.exe", "", false);
+    let status = crate::process::run(r"C:\roto.exe", "", false, integrity::HIGH);
     delete("roto.exe").unwrap();
     status.unwrap()
 }
 
 fn programs() {
-    let run = |path, arguments| crate::process::run(path, arguments, false);
+    let run = |path, arguments| crate::process::run(path, arguments, false, integrity::HIGH);
     let round = || {
         assert_eq!(run("C:\\Pruebas\\hola-nt.exe", ""), Ok(Status(5)));
         assert_eq!(run("C:\\Pruebas\\minimo.exe", ""), Ok(Status(42)));
@@ -915,6 +922,11 @@ fn system_folders() {
     delete(r"otra\sigue.txt").unwrap();
     join().unwrap();
     assert!(has(r"otra\mia.txt") && has(r"otra\sigue.txt"));
+    // If the new place was a link to the old one, they change places.
+    setup::move_folder(r"C:\nuevo sitio\ahora", r"C:\otra").unwrap();
+    assert!(has(r"otra\mia.txt") && has(r"nuevo sitio\ahora\mia.txt"));
+    setup::move_folder(r"C:\otra", r"C:\nuevo sitio\ahora").unwrap();
+    assert!(has(r"otra\mia.txt") && has(r"nuevo sitio\ahora\mia.txt"));
     // And without the old one there is nothing to do.
     setup::move_folder(r"C:\nada", r"C:\tampoco").unwrap();
     assert!(root().iter().all(|name| name != "nada"));

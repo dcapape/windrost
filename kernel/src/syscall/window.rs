@@ -2,9 +2,10 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{display, input, layouts, power, process, scheduler, security, window};
+use crate::{display, input, layouts, pointer, power, process, scheduler, security, window};
 use alloc::vec::Vec;
 use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
+use comun::mouse::{self, MouseOptions};
 use comun::nt::{Status, integrity, job};
 use comun::window::operation::*;
 use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
@@ -86,14 +87,14 @@ impl Call<'_> {
             }
             POST if window == window::BROADCAST => {
                 for window in window::children(0)? {
-                    if self.check_message(window, a as u32).is_ok() {
+                    if self.check_message(window, a as u32, b).is_ok() {
                         // It may no longer be there.
                         let _ = window::post(window, a as u32, b, c);
                     }
                 }
             }
             POST => {
-                self.check_message(window, a as u32)?;
+                self.check_message(window, a as u32, b)?;
                 window::post(window, a as u32, b, c)?;
             }
             POST_THREAD => {
@@ -104,7 +105,7 @@ impl Call<'_> {
                 window::post_thread(target, b as u32, c, d)?;
             }
             SEND => {
-                self.check_message(window, a as u32)?;
+                self.check_message(window, a as u32, b)?;
                 let id = window::send(thread, window, a as u32, b, c)?;
                 self.write(d, id)?;
             }
@@ -118,6 +119,8 @@ impl Call<'_> {
             KILL_TIMER => window::kill_timer(thread, window, a)?,
             SET_FOCUS => window::set_focus(thread, window)?,
             SET_FOREGROUND => {
+                // Whoever is at the computer would type for someone else without noticing.
+                self.check_guard()?;
                 let old = window::set_foreground(thread, window)?;
                 self.write(a, old as u64)?;
             }
@@ -137,7 +140,10 @@ impl Call<'_> {
                 self.write(a, keys)?;
             }
             SET_CURSOR => window::set_cursor(a as u32),
-            MOVE_CURSOR => window::move_cursor(a as i32, b as i32),
+            MOVE_CURSOR => {
+                self.check_guard()?;
+                window::move_cursor(a as i32, b as i32);
+            }
             CHILDREN => {
                 let children = window::children(window)?;
                 let handles: Vec<u64> = children.iter().map(|&w| w as u64).collect();
@@ -187,14 +193,16 @@ impl Call<'_> {
                 let old = window::clipboard_viewer((b as u32 != 0).then_some(window))?;
                 self.write(a, old as u64)?;
             }
-            // It could reach anyone, because the window in the foreground can change on the way.
+            // Whom it reaches is seen on the way: nobody of a higher level.
             MOUSE => {
-                security::require(integrity::HIGH)?;
+                security::require(integrity::MEDIUM)?;
+                self.check_guard()?;
                 input::pretend_mouse(thread.id, a as u32, (b as i32, c as i32), d as i32);
             }
             IS_HUNG => self.write(a, window::is_hung(window)? as u32)?,
             KEY => {
-                security::require(integrity::HIGH)?;
+                security::require(integrity::MEDIUM)?;
+                self.check_guard()?;
                 input::pretend_key(thread.id, a as u8, b as u16, c as u32);
             }
             WORK_AREA => {
@@ -207,9 +215,9 @@ impl Call<'_> {
                 self.write(a, window::work_area(thread, new))?;
             }
             LOW_HOOK => {
-                // They see what is typed for everyone.
+                // They see what is typed for everyone, except for those of a higher level.
                 if b as u32 != 0 {
-                    security::require(integrity::HIGH)?;
+                    security::require(integrity::MEDIUM)?;
                 }
                 window::set_low_hook(thread, a as u32, b as u32 != 0)?;
             }
@@ -306,6 +314,13 @@ impl Call<'_> {
                 let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
                 layouts::set_options(KeyboardOptions::from_numbers(numbers))?;
             }
+            MOUSE_OPTIONS => self.write_many(a, &pointer::options().numbers())?,
+            SET_MOUSE_OPTIONS => {
+                security::require(integrity::MEDIUM)?;
+                let numbers = self.read_many(a, mouse::OPTIONS)?;
+                let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
+                pointer::set_options(MouseOptions::from_numbers(numbers))?;
+            }
             END => {
                 self.check_job(job::NO_EXIT_WINDOWS)?;
                 security::require(integrity::MEDIUM)?;
@@ -319,8 +334,13 @@ impl Call<'_> {
 
     /// Fails if that window belongs to a process of a higher level.
     fn check_window(&self, window: u32) -> Result {
-        if self.thread.level() >= integrity::HIGH || window == 0 {
-            return Ok(());
+        let level = self.thread.level();
+        if level >= integrity::HIGH || window == 0 {
+            // The only ones above are those of the guardian.
+            return match level < integrity::SYSTEM && window::is_of_guard(window) {
+                true => Err(Status::ACCESS_DENIED),
+                false => Ok(()),
+            };
         }
         let owner = window::info(window)?.process as u64;
         match process::find(owner) {
@@ -329,12 +349,49 @@ impl Call<'_> {
         }
     }
 
+    /// Fails while the guardian of the keys is asking something: only whoever is at the computer can
+    /// answer it.
+    fn check_guard(&self) -> Result {
+        match self.thread.level() < integrity::SYSTEM && window::is_guarded() {
+            true => Err(Status::ACCESS_DENIED),
+            false => Ok(()),
+        }
+    }
+
     /// The same, for giving it a message. The one that does nothing always arrives: it is used to
-    /// find out whether someone answers.
-    fn check_message(&self, window: u32, message: u32) -> Result {
-        match message {
-            0 => Ok(()),
-            _ => self.check_window(window),
+    /// find out whether someone answers. Those of a higher level can also be asked for their icon
+    /// and, by the desktop, which is a program like the others, be shown, hidden or closed as with
+    /// the buttons of their title.
+    fn check_message(&self, window: u32, message: u32, wparam: u64) -> Result {
+        const NULL: u32 = 0;
+        const CLOSE: u32 = 0x10;
+        const GET_ICON: u32 = 0x7F;
+        const SYSTEM_COMMAND: u32 = 0x112;
+        /// Minimize, maximize, close and restore.
+        const COMMANDS: [u64; 4] = [0xF020, 0xF030, 0xF060, 0xF120];
+        /// `notice::SHOW` in `user32`, with the same in the numbers of `ShowWindow`.
+        const SHOW: u32 = 0x0001_0004;
+        const SHOWN: [u64; 5] = [2, 3, 6, 7, 9];
+        if message == NULL {
+            return Ok(());
+        }
+        let checked = self.check_window(window);
+        if checked.is_ok() || self.thread.level() < integrity::MEDIUM || window::is_of_guard(window)
+        {
+            return checked;
+        }
+        let is_harmless = match message {
+            CLOSE | GET_ICON => true,
+            SYSTEM_COMMAND => COMMANDS.contains(&wparam),
+            SHOW => {
+                const VISIBLE: u32 = 0x1000_0000;
+                SHOWN.contains(&wparam) && window::info(window)?.style & VISIBLE != 0
+            }
+            _ => false,
+        };
+        match is_harmless {
+            true => Ok(()),
+            false => checked,
         }
     }
 

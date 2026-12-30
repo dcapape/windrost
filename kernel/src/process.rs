@@ -16,6 +16,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use comun::keeper;
 use comun::nt::{
     IoCounters, NewProcess, Peb, ProcessParameters, ProcessTimes, STILL_ACTIVE, Status, Teb,
     UnicodeString, integrity, memory, priority, thread,
@@ -785,7 +786,8 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// there is no `dcomp.dll`. `PINGET_SOURCE_MODE` prevents Pinget, which here is `winget`, from
 /// asking the system's `winget` for its sources: it would call itself endlessly. Near the end of
 /// the `PATH` are the commands of what it and Rustyard install, and last, the DLLs that draw: those
-/// that `gestor` installs come before them.
+/// that `gestor` installs come before them. With `MI_OS_FIRST` (see `FIRST_PROGRAM`), `kernel32`
+/// adds what the registry has.
 pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=MI-OS\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
@@ -797,6 +799,7 @@ pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     C:\\Windows\\Unix;\
     C:\\Users\\usuario\\AppData\\Local\\Microsoft\\WinGet\\Links;\
     C:\\Users\\usuario\\AppData\\Local\\rustyard\\bin;C:\\Windows\\Graphics\0\
+    MI_OS_FIRST=1\0\
     PATHEXT=.COM;.EXE;.BAT;.CMD\0PINGET_SOURCE_MODE=private\0\
     PROCESSOR_ARCHITECTURE=AMD64\0ProgramData=C:\\ProgramData\0\
     ProgramFiles=C:\\Program Files\0ProgramW6432=C:\\Program Files\0\
@@ -874,7 +877,7 @@ pub struct Creation<'a> {
 }
 
 /// Runs an `.exe` on the console and waits for it to finish.
-pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Status> {
+pub fn run(path: &str, arguments: &str, interactive: bool, level: u32) -> Result<Status, Status> {
     let command_line = if arguments.is_empty() {
         alloc::format!("\"{path}\"")
     } else {
@@ -894,9 +897,39 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
         flags: 0,
         console: None,
         jobs: Vec::new(),
-        level: integrity::HIGH,
+        level,
     })?;
     Ok(wait(&process))
+}
+
+/// Opens one of those in `keeper::SERVICES`, if it is not open. It inherits nothing from whoever
+/// needs it.
+pub fn start_service(which: usize) -> Result<(), Status> {
+    static OPEN: [Mutex<Option<Arc<Process>>>; keeper::SERVICES.len()] =
+        [const { Mutex::new(None) }; keeper::SERVICES.len()];
+    let mut open = OPEN[which].lock();
+    if open.as_ref().is_some_and(|process| !process.has_ended()) {
+        return Ok(());
+    }
+    let path = keeper::SERVICES[which].1;
+    let command_line: Vec<u16> = path.encode_utf16().collect();
+    let environment: Vec<u16> = DEFAULT_ENVIRONMENT.encode_utf16().collect();
+    let (process, _) = create(Creation {
+        path,
+        command_line: &command_line,
+        directory: r"C:\Windows\System32",
+        environment: &environment,
+        handles: HandleTable::with_console(false),
+        standard: crate::object::STANDARD,
+        suspended: false,
+        parent: None,
+        flags: NewProcess::NO_CONSOLE,
+        console: None,
+        jobs: Vec::new(),
+        level: integrity::SYSTEM,
+    })?;
+    *open = Some(process);
+    Ok(())
 }
 
 /// The console of a program of those that use it: that of whoever opens it, if it has one, or a new

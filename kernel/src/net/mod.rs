@@ -6,6 +6,7 @@
 //! some socket changes.
 
 mod afd;
+mod counters;
 mod dhcp;
 mod discovery;
 mod e1000;
@@ -17,6 +18,7 @@ mod options;
 mod packet;
 mod pcnet;
 mod raw;
+mod routes;
 mod tcp;
 pub mod tests;
 mod virtio;
@@ -34,11 +36,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
-    Status, network,
+    StaticRoute, Status, counter, network,
 };
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use core::sync::atomic::{AtomicU64, Ordering};
+pub use counters::read as counters;
 use dhcp::Dhcp;
 use e1000::E1000;
 use firewall::{Asked, Firewall, Traffic};
@@ -46,9 +49,10 @@ use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
 use options::Options;
 use packet::{
-    Config, ETHERTYPE_ARP, ETHERTYPE_IP, ETHERTYPE_LONG, ICMP, ICMP6, IGMP, LONG_HEADER, Link, Mac,
-    Nic, Packet, TCP, UDP, Way,
+    Config, ETHERTYPE_ARP, ETHERTYPE_IP, ETHERTYPE_LONG, ICMP, ICMP6, IGMP, LONG_HEADER, Link,
+    Packet, TCP, UDP, Way,
 };
+pub use packet::{Mac, Nic};
 use pcnet::Pcnet;
 use tcp::{Segment, Tcp};
 use virtio::VirtioNet;
@@ -381,17 +385,27 @@ impl Stack {
             match packet::u16_at(&frame, 12) {
                 ETHERTYPE_ARP => self.link.receive_arp(data),
                 ETHERTYPE_IP | ETHERTYPE_LONG => {
+                    let is_long = packet::u16_at(&frame, 12) == ETHERTYPE_LONG;
+                    counters::add_long(is_long, counter::RECEIVED);
                     let whole;
                     let data = match self.fragments.add(data) {
                         Added::Other => data,
-                        Added::Waiting => continue,
+                        Added::Waiting => {
+                            counters::add_long(is_long, counter::PIECES);
+                            continue;
+                        }
                         Added::Whole(packet) => {
+                            counters::add_long(is_long, counter::PIECES);
+                            counters::add_long(is_long, counter::JOINED);
                             whole = packet;
                             &whole
                         }
                     };
                     // What claims to be from inside here cannot come from outside.
                     let packet = Packet::parse(data);
+                    if packet.is_none() {
+                        counters::add_long(is_long, counter::BAD_HEADER);
+                    }
                     let is_foreign =
                         |packet: &Packet| !packet.from.is_loopback() && !packet.to.is_loopback();
                     if let Some(packet) = packet.filter(is_foreign) {
@@ -402,7 +416,7 @@ impl Stack {
             }
         }
         self.buffer = frame;
-        if self.link.nic.is_some() && !is_closed {
+        if self.link.is_up() && !is_closed {
             self.dhcp.tick(&mut self.link);
             discovery::tick(&mut self.link);
             self.long_dhcp.tick(&mut self.link);
@@ -437,6 +451,7 @@ impl Stack {
             while let Some(data) = self.link.local.pop_front() {
                 fresh = true;
                 if let Some(packet) = Packet::parse(&data) {
+                    counters::add(packet.to, counter::RECEIVED);
                     self.receive(&packet, false);
                 }
             }
@@ -457,6 +472,12 @@ impl Stack {
     /// `is_foreign`: it has come through the card.
     fn receive(&mut self, packet: &Packet, is_foreign: bool) {
         self.deliver_raw(packet);
+        let fate = match packet.protocol {
+            _ if !self.link.accepts(packet.to) => counter::FOREIGN,
+            UDP | ICMP | ICMP6 | IGMP | TCP => counter::DELIVERED,
+            _ => counter::UNKNOWN_PROTOCOL,
+        };
+        counters::add(packet.to, fate);
         match packet.protocol {
             UDP => self.receive_udp(packet, is_foreign),
             ICMP6 if packet.to.is_ipv6() => self.receive_long_icmp(packet, is_foreign),
@@ -476,9 +497,10 @@ impl Stack {
         const TOO_FAR: u8 = 11;
         let data = packet.data;
         if data.len() < 8 || packet::checksum(&[data]) != 0 {
-            return;
+            return counters::add(packet.to, counter::BAD_MESSAGES);
         }
         let kind = data[0];
+        counters::add_message(packet.to, false, kind);
         if kind == ANSWER {
             self.deliver_echo(packet, data);
         }
@@ -519,9 +541,13 @@ impl Stack {
         const TOO_FAR: u8 = 3;
         const ANSWER: u8 = 129;
         let data = packet.data;
-        if data.len() < 8 || !packet.is_intact() || !self.link.accepts(packet.to) {
+        if !self.link.accepts(packet.to) {
             return;
         }
+        if data.len() < 8 || !packet.is_intact() {
+            return counters::add(packet.to, counter::BAD_MESSAGES);
+        }
+        counters::add_message(packet.to, false, data[0]);
         // What was sent and has not arrived, after its header.
         let lost = data.get(8 + LONG_HEADER..).unwrap_or_default();
         let lost_kind = data.get(8 + 6);
@@ -683,7 +709,7 @@ impl Stack {
 
     fn receive_udp(&mut self, packet: &Packet, is_foreign: bool) {
         if packet.data.len() < 8 {
-            return;
+            return counters::add(packet.to, counter::BAD_DATAGRAMS);
         }
         let (from, to) = (
             packet::u16_at(packet.data, 0),
@@ -693,16 +719,18 @@ impl Stack {
         // In IPv6 the checksum is mandatory.
         let summed = packet::u16_at(packet.data, 6) != 0 || packet.to.is_ipv6();
         if !(8..=packet.data.len()).contains(&length) || summed && !packet.is_intact() {
-            return;
+            return counters::add(packet.to, counter::BAD_DATAGRAMS);
         }
         let data = &packet.data[8..length];
         if to == dhcp::CLIENT_PORT && packet.to.is_ipv4() {
+            counters::add(packet.to, counter::DATAGRAMS);
             return self.dhcp.receive(&mut self.link, data);
         }
         if !self.link.accepts(packet.to) {
             return;
         }
         if to == long_dhcp::CLIENT_PORT && packet.to.is_ipv6() {
+            counters::add(packet.to, counter::DATAGRAMS);
             return self.long_dhcp.receive(&mut self.link, data);
         }
         let from = SocketAddr::new(packet.from, from);
@@ -730,12 +758,14 @@ impl Stack {
             }
         }
         if listeners.is_empty() {
+            counters::add(packet.to, counter::NO_PORT);
             let protocol = comun::firewall::UDP;
             if !is_foreign || self.answers_nobody(protocol, local, from) {
                 self.refuse_datagram(packet);
             }
             return;
         }
+        counters::add(packet.to, counter::DATAGRAMS);
         for id in listeners {
             if !is_foreign || self.lets_datagram_in(id, local, from) {
                 self.entry(id).0.push(Message {
@@ -749,8 +779,9 @@ impl Stack {
     }
 
     fn receive_tcp(&mut self, packet: &Packet, is_foreign: bool) {
+        counters::add(packet.to, counter::SEGMENTS);
         let Some(segment) = Segment::parse(packet.data).filter(|_| packet.is_intact()) else {
-            return;
+            return counters::add(packet.to, counter::BAD_SEGMENTS);
         };
         let peer = SocketAddr::new(packet.from, segment.from);
         let local = SocketAddr::new(packet.to, segment.to);
@@ -1079,32 +1110,104 @@ fn wait<T>(
     }
 }
 
-/// Network configuration. If there is none yet, it waits for it until that tick.
-pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInformation> {
-    wait(thread, until, |stack| {
-        let config = stack.link.config;
-        let nic = stack.link.nic.as_ref().ok_or(Status::NETWORK_UNREACHABLE)?;
-        let long = stack.link.discovery.information();
+/// Network configuration. If there is none yet, it waits for it until that tick, and then says what
+/// there is, and that it is not everything.
+pub fn information(
+    thread: &UserThread,
+    until: Option<u64>,
+) -> Result<(NetworkInformation, Status)> {
+    let mut last = None;
+    let found = wait(thread, until, |stack| {
+        let (now, is_ready) = stack.information()?;
+        // Before knowing what has been chosen for it, nothing is said.
+        last = (!stack.is_held).then_some(now);
+        Ok(is_ready.then_some(now))
+    });
+    match (found, last) {
+        (Ok(found), _) => Ok((found, Status::SUCCESS)),
+        (Err(Status::TIMEOUT), Some(last)) => Ok((last, Status::TIMEOUT)),
+        (Err(status), _) => Err(status),
+    }
+}
+
+impl Stack {
+    /// What there is now, and whether it is everything that is expected.
+    fn information(&self) -> Result<(NetworkInformation, bool)> {
+        let config = self.link.config;
+        let nic = self.link.nic.as_ref().ok_or(Status::NETWORK_UNREACHABLE)?;
+        let long = self.link.discovery.information();
         // There are networks on which only IPv6 addresses are handed out.
         let has_address = config.is_ready() || long.addresses[0].length != 0;
-        // While it is off there is nothing to wait for.
-        let is_ready = (has_address || stack.link.is_off()) && !stack.is_held;
+        // While it is off, or out of every network, there is nothing to wait for.
+        let is_idle = self.link.is_off() || !nic.is_up();
+        let is_ready = (has_address || is_idle) && !self.is_held;
+        let states = [
+            (network::IS_WIRELESS, nic.is_wireless()),
+            (network::IS_DOWN, !nic.is_up()),
+        ];
+        let states = states.into_iter().filter(|(_, is_so)| *is_so);
         let [dns, other_dns] = config.dns.map(|one| one.octets());
-        Ok(is_ready.then(|| NetworkInformation {
+        let information = NetworkInformation {
             address: config.address.octets(),
             mask: config.mask.octets(),
             gateway: config.gateway.octets(),
             dns,
             mac: nic.mac(),
-            reserved: 0,
+            flags: states.fold(0, |all, (flag, _)| all | flag),
             traffic: nic.traffic(),
             long,
             other_dns,
-            changes: stack.changes,
-            leases: stack.dhcp.leases,
-            settings: stack.link.settings,
-        }))
-    })
+            changes: self.changes,
+            leases: self.dhcp.leases,
+            settings: self.link.settings,
+            neighbors: self.link.known_neighbors(),
+            routes: self.link.known_routes(),
+        };
+        Ok((information, is_ready))
+    }
+}
+
+/// Another card has been found. False if there was already one, which is the one that is used.
+pub fn attach(nic: Box<dyn Nic>) -> bool {
+    let mut stack = STACK.lock();
+    let link = stack.as_mut().map(|stack| &mut stack.link);
+    let Some(link) = link.filter(|link| link.nic.is_none()) else {
+        return false;
+    };
+    link.nic = Some(nic);
+    true
+}
+
+/// The wireless card has come into a network, or has left it: everything is found out again.
+pub fn link_changed(is_up: bool) {
+    let mut stack = STACK.lock();
+    let is_wireless = |stack: &&mut Stack| {
+        let nic = stack.link.nic.as_ref();
+        nic.is_some_and(|nic| nic.is_wireless())
+    };
+    let Some(stack) = stack.as_mut().filter(is_wireless) else {
+        return;
+    };
+    stack.link.forget_neighbors();
+    stack.link.discovery = discovery::Discovery::new();
+    stack.long_dhcp = LongDhcp::new();
+    stack.dhcp.restart(&mut stack.link);
+    if is_up {
+        discovery::choose(&mut stack.link);
+    }
+    stack.look_at_addresses();
+    stack.settle(true);
+}
+
+/// The wireless card is no longer there.
+pub fn detach() {
+    link_changed(false);
+    let mut stack = STACK.lock();
+    if let Some(stack) = &mut *stack
+        && stack.link.nic.take_if(|nic| nic.is_wireless()).is_some()
+    {
+        stack.settle(true);
+    }
 }
 
 /// Leaves the card still until `choose` or `go_on`.
@@ -1139,6 +1242,24 @@ pub fn choose(settings: NetworkSettings) -> Result {
     let mut stack = STACK.lock();
     let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
     stack.choose(settings);
+    Ok(())
+}
+
+/// Adds, removes or changes a route: the operation is one of `network`.
+pub fn change_routes(operation: u32, route: &StaticRoute) -> Result {
+    let mut stack = STACK.lock();
+    let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
+    let link = &mut stack.link;
+    match operation {
+        network::ADD_ROUTE => link.add_route(route, false),
+        network::KEEP_ROUTE => link.add_route(route, true),
+        network::REMOVE_ROUTE => link.remove_route(route),
+        _ => link.change_route(route),
+    }?;
+    // Whoever is waiting for a change in the network also wants to know this.
+    stack.changes = stack.changes.wrapping_add(1);
+    stack.look_at_addresses();
+    stack.settle(true);
     Ok(())
 }
 

@@ -4,6 +4,8 @@
 
 mod advfirewall;
 
+mod wlan;
+
 use comun::nt::{NetworkInformation, NetworkSettings};
 use ordenes::network::{self, card, long, short};
 use ordenes::{Result, failure, say};
@@ -31,7 +33,8 @@ const USAGE: &str = r#"Cambia la configuración de la red.
   netsh interface ipv6 delete route ::/0 "Ethernet"
   netsh interface ipv6 set|add|delete dnsservers, como en ipv4
 
-  netsh advfirewall, para el firewall"#;
+  netsh advfirewall, para el firewall
+  netsh wlan, para las redes wifi"#;
 
 /// What comes after the words, by its position or as `name=value`.
 struct Values<'a> {
@@ -246,11 +249,12 @@ fn show_cards() -> Result {
     say!("Estado adm.    Estado         Tipo           Nombre interfaz");
     say!("{}", "-".repeat(73));
     if let Some(found) = network::information()? {
-        let (wanted, state) = match found.settings.is_off {
-            0 => ("Habilitado", "Conectado"),
+        let (wanted, state) = match (found.settings.is_off, network::is_down(&found)) {
+            (0, false) => ("Habilitado", "Conectado"),
+            (0, true) => ("Habilitado", "Desconectado"),
             _ => ("Deshabilitado", "Desconectado"),
         };
-        let name = network::name(&found.settings);
+        let name = network::name(&found);
         say!("{wanted:<15}{state:<15}{:<15}{name}", "Dedicado");
     }
     say!("");
@@ -260,7 +264,7 @@ fn show_cards() -> Result {
 fn show(found: &NetworkInformation, is_long: bool) {
     let settings = &found.settings;
     say!("");
-    say!("Configuración de \"{}\"", network::name(settings));
+    say!("Configuración de \"{}\"", network::name(found));
     let line = |name: &str, values: Vec<String>| {
         for (at, value) in values.iter().enumerate() {
             let name = if at == 0 { name } else { "" };
@@ -311,9 +315,9 @@ fn word<'a>(text: Option<&String>, all: &[&'a str]) -> Result<&'a str> {
 }
 
 /// The card has to be the one named, by its name or its number.
-fn check_card(name: &str, settings: &NetworkSettings) -> Result {
+fn check_card(name: &str, found: &NetworkInformation) -> Result {
     let number = comun::nt::network::CARD.to_string();
-    if name == number || name.to_lowercase() == network::name(settings).to_lowercase() {
+    if name == number || name.to_lowercase() == network::name(found).to_lowercase() {
         return Ok(());
     }
     Err(failure(
@@ -334,7 +338,7 @@ fn change(is_long: Option<bool>, order: &str, what: &[String]) -> Result {
         _ => word(what.first(), &whats)?,
     };
     let place = if what == "route" { 1 } else { 0 };
-    check_card(values.need(place, &INTERFACE)?, &settings)?;
+    check_card(values.need(place, &INTERFACE)?, &found)?;
     match (is_long, order, what) {
         (None, "set", "interface") => change_card(&values, &mut settings)?,
         (Some(false), "set", "address") => set_address(&values, &mut settings)?,
@@ -368,8 +372,10 @@ fn run(arguments: &[String]) -> Result {
         }
         _ => {}
     }
-    if word(arguments.first(), &["interface", "advfirewall"])? == "advfirewall" {
-        return advfirewall::run(&arguments[1..]);
+    match word(arguments.first(), &["interface", "advfirewall", "wlan"])? {
+        "advfirewall" => return advfirewall::run(&arguments[1..]),
+        "wlan" => return wlan::run(&arguments[1..]),
+        _ => {}
     }
     let family = arguments.get(1).map(|word| word.to_lowercase());
     let (is_long, rest) = match family.as_deref() {

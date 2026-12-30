@@ -1,51 +1,35 @@
-//! Reader of 7z files, without encryption.
+//! Reader of 7z files.
 //!
 //! The files go one after another in blocks, and to reach one the previous ones in its block have
 //! to be decompressed. Each block goes through one or several stages: the output of one is the
 //! input of another.
 
-use crate::Result;
-use crate::zip::{crc32, safe_path};
+use crate::secret::{self, Keys};
+use crate::*;
 use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::vec::Vec;
 use compcol::bcj2::{Bcj2Decoder, Bcj2Status, Bcj2Stream};
-use compcol::{Decoder, Status, bcj, lzma, lzma2};
+use compcol::{Decoder, Status, bcj, bzip2, deflate, deflate64, delta, lzma, lzma2, ppmd};
 
-const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
-/// The size of the start, which says where the index is.
-const START: usize = 32;
-/// What is decompressed at a time.
-const WINDOW: usize = 1 << 18;
 /// Limits that no reasonable file reaches.
 const MAX_COUNT: usize = 1 << 20;
 const MAX_INDEX: usize = 64 << 20;
 const MAX_STAGES: usize = 32;
 
-// The markers of the index.
-const END: usize = 0;
-const HEADER: usize = 1;
-const STREAMS: usize = 4;
-const FILES: usize = 5;
-const PACKED: usize = 6;
-const BLOCKS: usize = 7;
-const CONTENTS: usize = 8;
-const SIZES: usize = 9;
-const CHECKSUMS: usize = 10;
-const BLOCK: usize = 11;
-const BLOCK_SIZES: usize = 12;
-const COUNTS: usize = 13;
-const EMPTY: usize = 14;
-const EMPTY_FILES: usize = 15;
-const NAMES: usize = 17;
-const COMPRESSED_HEADER: usize = 23;
+/// AES-256 in a chain, with the key taken from a password.
+const ENCRYPTED: [u8; 4] = [6, 0xF1, 7, 1];
 
 pub struct Entry {
-    /// Relative path, already checked, with `\`.
-    pub path: String,
+    /// As it is written, which can be any path: whoever creates it has to check it.
+    pub name: String,
     pub is_folder: bool,
     pub size: usize,
+    /// In tenths of a microsecond since 1601.
+    pub time: Option<u64>,
+    /// Those of Windows and, in the upper half if the bit `0x8000` is set, those of Unix.
+    pub attributes: Option<u32>,
     checksum: Option<u32>,
+    has_content: bool,
 }
 
 struct Stage {
@@ -77,12 +61,11 @@ struct Streams {
 pub struct Archive {
     pub entries: Vec<Entry>,
     streams: Streams,
-    /// The entries that have content, in the order it is in.
-    order: Vec<usize>,
+    keys: Keys,
 }
 
-fn damaged() -> crate::Error {
-    "el 7z está dañado".into()
+fn damaged() -> Error {
+    Error::Damaged
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -149,6 +132,28 @@ impl<'a> Reader<'a> {
         present.into_iter().map(read).collect()
     }
 
+    /// One number for each file that has it, of eight bytes or fewer.
+    fn values<const N: usize>(&mut self, count: usize) -> Result<Vec<Option<u64>>> {
+        let present = match self.byte()? {
+            0 => self.bits(count)?,
+            _ => alloc::vec![true; count],
+        };
+        // They could be in another place, but no program does it.
+        if self.byte()? != 0 {
+            return Err(Error::Unsupported);
+        }
+        let mut read = |present: bool| {
+            present
+                .then(|| {
+                    let mut bytes = [0; 8];
+                    bytes[..N].copy_from_slice(self.take(N)?);
+                    Ok(u64::from_le_bytes(bytes))
+                })
+                .transpose()
+        };
+        present.into_iter().map(&mut read).collect()
+    }
+
     fn block(&mut self) -> Result<Block> {
         let mut stages = Vec::new();
         for _ in 0..self.count()?.min(MAX_STAGES + 1) {
@@ -166,7 +171,7 @@ impl<'a> Reader<'a> {
                 }
             };
             if outputs != 1 || inputs > 4 || flags & 0xC0 != 0 {
-                return Err("compresión no admitida en el 7z".into());
+                return Err(Error::Unsupported);
             }
             stages.push(Stage {
                 method,
@@ -306,6 +311,7 @@ impl<'a> Reader<'a> {
         let count = self.count()?;
         let mut empty = alloc::vec![false; count];
         let (mut empty_files, mut names) = (Vec::new(), Vec::new());
+        let (mut times, mut attributes) = (Vec::new(), Vec::new());
         loop {
             let kind = self.number()?;
             if kind == END {
@@ -327,7 +333,9 @@ impl<'a> Reader<'a> {
                     let texts = units.split(|&unit| unit == 0).take(count);
                     names = texts.map(String::from_utf16_lossy).collect();
                 }
-                // The dates and attributes are not needed.
+                TIMES => times = part.values::<8>(count)?,
+                ATTRIBUTES => attributes = part.values::<4>(count)?,
+                // The other dates are not needed.
                 _ => {}
             }
         }
@@ -336,28 +344,27 @@ impl<'a> Reader<'a> {
         }
         let mut contents = streams.blocks.iter().flat_map(|block| &block.contents);
         let mut empty_files = empty_files.into_iter();
-        let (mut entries, mut order) = (Vec::new(), Vec::new());
+        let mut entries = Vec::new();
         for (index, (name, empty)) in names.into_iter().zip(empty).enumerate() {
-            let path = safe_path(&name)
-                .ok_or_else(|| alloc::format!("el 7z lleva una ruta no válida: {name}"))?;
             let (size, checksum) = match empty {
                 true => (0, None),
-                false => {
-                    order.push(index);
-                    *contents.next().ok_or_else(damaged)?
-                }
+                false => *contents.next().ok_or_else(damaged)?,
             };
+            let attributes = attributes.get(index).copied().flatten();
             entries.push(Entry {
-                path,
+                name,
                 is_folder: empty && !empty_files.next().unwrap_or(false),
                 size,
+                time: times.get(index).copied().flatten(),
+                attributes: attributes.map(|attributes| attributes as u32),
                 checksum,
+                has_content: !empty,
             });
         }
         Ok(Archive {
             entries,
             streams,
-            order,
+            keys: Keys::default(),
         })
     }
 }
@@ -367,16 +374,26 @@ fn part(data: &[u8], at: usize, size: usize) -> Result<&[u8]> {
     let start = START.checked_add(at);
     let end = start.and_then(|start| start.checked_add(size));
     let range = start.zip(end).and_then(|(start, end)| data.get(start..end));
-    range.ok_or_else(|| "el 7z está cortado".into())
+    range.ok_or(Error::Cut)
 }
 
-pub fn open(data: &[u8]) -> Result<Archive> {
+/// The password is only needed here if the names are encrypted too: if not, it can be given later
+/// (`Archive::set_password`).
+pub fn open(data: &[u8], password: Option<&str>) -> Result<Archive> {
+    let keys = Keys::new(password);
+    let archive = open_index(data, &keys)?;
+    Ok(Archive { keys, ..archive })
+}
+
+fn open_index(data: &[u8], keys: &Keys) -> Result<Archive> {
     if !data.starts_with(SIGNATURE) {
-        return Err("no es un 7z".into());
+        return Err(Error::NotSevenZip);
     }
     let start = data.get(..START).ok_or_else(damaged)?;
     let number = |at: usize| u64::from_le_bytes(*start[at..].first_chunk().unwrap()) as usize;
     let index = part(data, number(12), number(20))?;
+    // One with nothing inside does not even have an index.
+    let has_index = !index.is_empty();
     // The checksums of the start and of the index.
     for (at, checked) in [(8, &start[12..]), (28, index)] {
         if !crc32(!0, checked) != u32::from_le_bytes(*start[at..].first_chunk().unwrap()) {
@@ -384,6 +401,13 @@ pub fn open(data: &[u8]) -> Result<Archive> {
         }
     }
     let mut index = index.to_vec();
+    if !has_index {
+        return Ok(Archive {
+            entries: Vec::new(),
+            streams: Streams::default(),
+            keys: Keys::default(),
+        });
+    }
     loop {
         let mut reader = Reader(&index);
         match reader.number()? {
@@ -394,17 +418,36 @@ pub fn open(data: &[u8]) -> Result<Archive> {
                 if size > MAX_INDEX {
                     return Err(damaged());
                 }
-                let mut next = crate::reserve(size)?;
+                let mut next = reserve(size)?;
                 next.resize(size, 0);
-                let mut source = block.open(&streams.packed(data, 0, 0)?)?;
-                source.read_exact(&mut next)?;
+                let packed = streams.packed(data, 0, 0)?;
+                let mut source = block.open(&packed, keys)?;
+                let read = source.read_exact(&mut next);
+                let is_right = |sum: u32| sum == !crc32(!0, &next);
+                let read = read.and_then(|()| match block.checksum.is_none_or(is_right) {
+                    true => Ok(()),
+                    false => Err(damaged()),
+                });
+                read.map_err(|error| block.explain(error))?;
                 index = next;
             }
             HEADER => {
-                reader.expect(STREAMS)?;
-                let streams = reader.streams()?;
-                reader.expect(FILES)?;
-                return reader.files(streams);
+                // If all are empty, there is nothing compressed.
+                let mut mark = reader.number()?;
+                let mut streams = Streams::default();
+                if mark == STREAMS {
+                    streams = reader.streams()?;
+                    mark = reader.number()?;
+                }
+                return match mark {
+                    FILES => reader.files(streams),
+                    END => Ok(Archive {
+                        entries: Vec::new(),
+                        streams,
+                        keys: Keys::default(),
+                    }),
+                    _ => Err(damaged()),
+                };
             }
             _ => return Err(damaged()),
         }
@@ -428,55 +471,103 @@ impl Streams {
 }
 
 impl Archive {
-    /// Decompresses the files marked in `wanted` and hands them over in pieces. The first one of
-    /// each file is empty.
-    pub fn extract(
+    /// Whether what is inside some file needs a password. The names may not need it.
+    pub fn is_encrypted(&self) -> bool {
+        self.streams.blocks.iter().any(Block::is_encrypted)
+    }
+
+    pub fn set_password(&mut self, password: &str) {
+        self.keys = Keys::new(Some(password));
+    }
+
+    /// Goes over all that is inside, in order. What `visit` does not read of a file is only
+    /// decompressed if another one that comes after it in its block is read.
+    pub fn visit<E: From<Error>>(
         &self,
         data: &[u8],
-        wanted: &[bool],
-        mut write: impl FnMut(&Entry, &[u8]) -> Result,
-    ) -> Result {
-        for (index, entry) in self.entries.iter().enumerate() {
-            if !entry.is_folder && !self.order.contains(&index) && wanted[index] {
-                write(entry, &[])?;
+        mut visit: impl FnMut(&Entry, &mut Content) -> core::result::Result<(), E>,
+    ) -> core::result::Result<(), E> {
+        let mut blocks = self.streams.blocks.iter().enumerate();
+        let mut first = 0;
+        // How many files of the current block are left.
+        let mut inside = 0;
+        let mut content = Content::default();
+        for entry in &self.entries {
+            if !entry.has_content {
+                visit(entry, &mut Content::default())?;
+                continue;
             }
-        }
-        let mut window = crate::reserve(WINDOW)?;
-        window.resize(WINDOW, 0);
-        let (mut first, mut order) = (0, &self.order[..]);
-        for (index, block) in self.streams.blocks.iter().enumerate() {
-            let packed = self.streams.packed(data, index, first)?;
-            first += packed.len();
-            let (inside, rest) = order
-                .split_at_checked(block.contents.len())
-                .ok_or_else(damaged)?;
-            order = rest;
-            // After the last one requested there is no need to continue.
-            let last = inside.iter().rposition(|&at| wanted[at]);
-            let Some(last) = last else { continue };
-            let mut source = block.open(&packed)?;
-            for &at in &inside[..=last] {
-                let (entry, keep) = (&self.entries[at], wanted[at]);
-                if keep {
-                    write(entry, &[])?;
-                }
-                let (mut left, mut checksum) = (entry.size, !0);
-                while left > 0 {
-                    let size = left.min(WINDOW);
-                    let content = &mut window[..size];
-                    source.read_exact(content)?;
-                    left -= size;
-                    if keep {
-                        checksum = crc32(checksum, content);
-                        write(entry, content)?;
-                    }
-                }
-                if keep && entry.checksum.is_some_and(|sum| sum != !checksum) {
-                    return Err(alloc::format!("{} está dañado dentro del 7z", entry.path).into());
-                }
+            while inside == 0 {
+                let (index, block) = blocks.next().ok_or(Error::Damaged)?;
+                let packed = self.streams.packed(data, index, first)?;
+                first += packed.len();
+                inside = block.contents.len();
+                content = Content {
+                    block: Some((block, packed, &self.keys)),
+                    ..Content::default()
+                };
             }
+            inside -= 1;
+            content.left = entry.size;
+            content.sum = !0;
+            content.checksum = entry.checksum;
+            visit(entry, &mut content)?;
+            content.skipped += content.left;
         }
         Ok(())
+    }
+}
+
+/// What a file has inside, which is read in pieces.
+#[derive(Default)]
+pub struct Content<'a> {
+    block: Option<(&'a Block, Vec<&'a [u8]>, &'a Keys)>,
+    /// Nothing until something is read.
+    source: Option<Source<'a>>,
+    /// What is of the files before that nobody has read.
+    skipped: usize,
+    left: usize,
+    sum: u32,
+    checksum: Option<u32>,
+}
+
+impl Content<'_> {
+    /// Zero is that there is no more. Then what has been read is known to be right.
+    pub fn read(&mut self, target: &mut [u8]) -> Result<usize> {
+        let result = self.read_part(target);
+        match &self.block {
+            Some((block, ..)) => result.map_err(|error| block.explain(error)),
+            None => result,
+        }
+    }
+
+    fn read_part(&mut self, target: &mut [u8]) -> Result<usize> {
+        let size = target.len().min(self.left);
+        if size == 0 {
+            return Ok(0);
+        }
+        if self.source.is_none() {
+            let (block, packed, keys) = self.block.as_ref().ok_or_else(damaged)?;
+            self.source = Some(block.open(packed, keys)?);
+        }
+        let source = self.source.as_mut().ok_or_else(damaged)?;
+        if self.skipped > 0 {
+            let mut window = reserve(self.skipped.min(1 << 18))?;
+            window.resize(window.capacity().min(self.skipped), 0);
+            while self.skipped > 0 {
+                let size = window.len().min(self.skipped);
+                source.read_exact(&mut window[..size])?;
+                self.skipped -= size;
+            }
+        }
+        let target = &mut target[..size];
+        source.read_exact(target)?;
+        self.sum = crc32(self.sum, target);
+        self.left -= size;
+        if self.left == 0 && self.checksum.is_some_and(|sum| sum != !self.sum) {
+            return Err(Error::Checksum);
+        }
+        Ok(size)
     }
 }
 
@@ -491,12 +582,30 @@ impl Block {
         self.sizes.get(self.last()?).copied().ok_or_else(damaged)
     }
 
-    fn open<'a>(&self, packed: &[&'a [u8]]) -> Result<Source<'a>> {
-        self.output(self.last()?, packed, 0)
+    fn is_encrypted(&self) -> bool {
+        self.stages.iter().any(|stage| stage.method == ENCRYPTED)
+    }
+
+    /// Nothing says that a password is wrong: what comes out makes no sense.
+    fn explain(&self, error: Error) -> Error {
+        match error {
+            Error::Damaged | Error::Checksum if self.is_encrypted() => Error::WrongPassword,
+            _ => error,
+        }
+    }
+
+    fn open<'a>(&self, packed: &[&'a [u8]], keys: &Keys) -> Result<Source<'a>> {
+        self.output(self.last()?, packed, keys, 0)
     }
 
     /// What comes out of a stage. Each one has a single output.
-    fn output<'a>(&self, stage: usize, packed: &[&'a [u8]], depth: usize) -> Result<Source<'a>> {
+    fn output<'a>(
+        &self,
+        stage: usize,
+        packed: &[&'a [u8]],
+        keys: &Keys,
+        depth: usize,
+    ) -> Result<Source<'a>> {
         // Stages that fed themselves would never end.
         if depth >= self.stages.len() {
             return Err(damaged());
@@ -508,7 +617,7 @@ impl Block {
             let index = first + index;
             let source = match self.bonds.iter().find(|bond| bond.0 == index) {
                 Some(&(_, output)) if output < self.stages.len() => {
-                    self.output(output, packed, depth + 1)?
+                    self.output(output, packed, keys, depth + 1)?
                 }
                 Some(_) => return Err(damaged()),
                 None => {
@@ -531,7 +640,7 @@ impl Block {
                 let decoder = lzma::Decoder::with_config(config);
                 coded(Box::new(decoder), input(0, start)?)
             }
-            ([0x21], 1) => {
+            ([LZMA2], 1) => {
                 let &[code] = &stage.properties[..] else {
                     return Err(damaged());
                 };
@@ -541,10 +650,28 @@ impl Block {
                 let decoder = lzma2::Decoder::new(config.with_max_dict_size(lzma::MAX_DICT_SIZE));
                 coded(Box::new(decoder), input(0, Vec::new())?)
             }
+            ([4, 2, 2], 1) => coded(Box::new(bzip2::Decoder::new()), input(0, Vec::new())?),
+            ([4, 1, 8], 1) => coded(Box::new(deflate::Decoder::new()), input(0, Vec::new())?),
+            ([4, 1, 9], 1) => coded(Box::new(deflate64::Decoder::new()), input(0, Vec::new())?),
+            ([3, 4, 1], 1) => {
+                let decoder = ppmd::SevenZDecoder::new(&stage.properties, size as u64)?;
+                coded(Box::new(decoder), input(0, Vec::new())?)
+            }
+            ([3], 1) => {
+                let &[distance] = &stage.properties[..] else {
+                    return Err(damaged());
+                };
+                let decoder = delta::Decoder::new(distance as usize + 1);
+                coded(Box::new(decoder), input(0, Vec::new())?)
+            }
             ([3, 3, 1, 3], 1) => {
                 let decoder = bcj::X86Decoder::new(bcj::Config::default());
                 coded(Box::new(decoder), input(0, Vec::new())?)
             }
+            (method, 1) if *method == ENCRYPTED => Source::Encrypted {
+                decoder: Box::new(keys.decoder(&stage.properties, size)?),
+                input: input(0, Vec::new())?,
+            },
             ([3, 3, 1, 0x1B], 4) => {
                 let [a, b, c, d] = [0, 1, 2, 3].map(|index| input(index, Vec::new()));
                 Source::Branches {
@@ -552,7 +679,7 @@ impl Block {
                     inputs: [a?, b?, c?, d?],
                 }
             }
-            _ => return Err("compresión no admitida en el 7z".into()),
+            _ => return Err(Error::Unsupported),
         })
     }
 }
@@ -560,7 +687,7 @@ impl Block {
 /// What is decompressed is kept so that it can be repeated, up to the size of the dictionary.
 /// Better to know before starting that it will not fit.
 fn check_memory(dictionary: usize, size: usize) -> Result {
-    crate::reserve(dictionary.min(size)).map(drop)
+    reserve(dictionary.min(size)).map(drop)
 }
 
 /// Where the decompressed data comes from.
@@ -568,6 +695,10 @@ enum Source<'a> {
     Stored(&'a [u8]),
     Coded {
         decoder: Box<dyn Decoder>,
+        input: Input<'a>,
+    },
+    Encrypted {
+        decoder: Box<secret::Decoder>,
         input: Input<'a>,
     },
     /// The jumps of a program, which go separately because they compress better that way.
@@ -629,6 +760,16 @@ impl Source<'_> {
                 }
                 if !input.fill()? {
                     return Ok(decoder.finish(target)?.0.written);
+                }
+            },
+            Self::Encrypted { decoder, input } => loop {
+                let written = decoder.take(target);
+                if written > 0 || decoder.left() == 0 {
+                    return Ok(written);
+                }
+                input.at += decoder.put(input.ready());
+                if !decoder.is_ready() && !input.fill()? {
+                    return Err(damaged());
                 }
             },
             Self::Branches { decoder, inputs } => loop {

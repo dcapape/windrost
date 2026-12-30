@@ -1,11 +1,12 @@
 //! A TCP connection (RFC 9293), whoever initiates it. With window scaling (RFC 7323), measured
 //! retransmission timeouts (RFC 6298) and slow start.
 
+use super::counters;
 use super::packet::{Link, TCP, TIME_TO_LIVE, Way, checksum, pseudo_header, u16_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use comun::nt::{Status, afd};
+use comun::nt::{Status, afd, counter};
 use core::net::{IpAddr, SocketAddr};
 
 const FIN: u8 = 1 << 0;
@@ -144,6 +145,10 @@ impl Header {
         let pseudo = pseudo_header(from, to, TCP, length);
         let sum = checksum(&[&pseudo, &header, data]);
         header[16..18].copy_from_slice(&sum.to_be_bytes());
+        counters::add(to, counter::SEGMENTS_SENT);
+        if self.flags & RST != 0 {
+            counters::add(to, counter::REFUSALS);
+        }
         let way = Way {
             whole: true,
             ..Way::with_hops(hops)
@@ -214,6 +219,7 @@ impl Tcp {
         let largest = link.segment(peer.ip());
         let mut tcp = Self::new(State::Connecting, local, peer, sequence, largest);
         tcp.hops = hops;
+        counters::add(peer.ip(), counter::OPENED);
         tcp.send_syn(link);
         tcp
     }
@@ -229,6 +235,7 @@ impl Tcp {
         let largest = link.segment(peer.ip());
         let mut tcp = Self::new(State::Accepting, local, peer, sequence, largest);
         tcp.read_options(request);
+        counters::add(peer.ip(), counter::ACCEPTED);
         tcp.send_syn(link);
         tcp
     }
@@ -437,6 +444,11 @@ impl Tcp {
     }
 
     fn fail(&mut self, error: Status) {
+        if self.is_starting() {
+            counters::add(self.peer.ip(), counter::FAILED);
+        } else if self.state == State::Open {
+            counters::add(self.peer.ip(), counter::CUT);
+        }
         self.state = State::Closed;
         self.error = Some(error);
         self.timer = None;
@@ -516,6 +528,9 @@ impl Tcp {
                 flags |= FIN;
             }
             let sequence = self.next_out;
+            if distance(sequence, self.highest) < 0 {
+                counters::add(self.peer.ip(), counter::REPEATED);
+            }
             self.next_out = sequence.wrapping_add((size + farewell as usize) as u32);
             if distance(self.next_out, self.highest) > 0 {
                 self.highest = self.next_out;
@@ -561,6 +576,7 @@ impl Tcp {
         self.timer = None;
         self.sample = None;
         if self.is_starting() {
+            counters::add(self.peer.ip(), counter::REPEATED);
             return self.send_syn(link);
         }
         self.threshold = (self.congestion / 2).max(2 * self.segment);

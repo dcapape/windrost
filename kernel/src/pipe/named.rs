@@ -13,7 +13,8 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{PipeLocalInformation, Status, file, pipe};
+use comun::keeper;
+use comun::nt::{PipeLocalInformation, Status, file, integrity, pipe};
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Space of those created by `CreatePipe`, in each direction.
@@ -130,6 +131,14 @@ fn check(creation: &Creation) -> Result<(), Status> {
 pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
     check(creation)?;
     let name = name.to_lowercase();
+    // Whoever talks to one of these knows that the system is on the other side: for those that the kernel
+    // opens, nothing less than them.
+    if name.starts_with(keeper::PREFIX) {
+        security::require(match keeper::SERVICES.iter().any(|one| one.0 == name) {
+            true => integrity::SYSTEM,
+            false => integrity::HIGH,
+        })?;
+    }
     let mut names = NAMES.lock();
     if let Some(family) = names.get(&name) {
         if creation.first || creation.configuration != family.configuration {
@@ -178,13 +187,24 @@ pub fn anonymous(process: u64) -> Result<(PipeEnd, PipeEnd), Status> {
 
 /// Opens a named pipe as a client.
 pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Result<PipeEnd, Status> {
-    let family = NAMES.lock().get(&name.to_lowercase()).cloned();
+    let name = name.to_lowercase();
+    let family = NAMES.lock().get(&name).cloned();
+    if family.is_none()
+        && let Some(which) = keeper::SERVICES.iter().position(|one| one.0 == name)
+    {
+        // Whoever asks for it tries again until it listens.
+        crate::process::start_service(which)?;
+    }
     let family = family.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
     if matches!(disposition, file::SUPERSEDE | file::OVERWRITE) {
         return Err(Status::INVALID_PARAMETER);
     }
     if access.writes || access.changes {
-        security::require(family.level)?;
+        // Those are for being asked things, except by someone who has been confined.
+        security::require(match name.starts_with(keeper::PREFIX) {
+            true => integrity::MEDIUM,
+            false => family.level,
+        })?;
     }
     let instances = family.instances.lock().clone();
     for instance in instances {

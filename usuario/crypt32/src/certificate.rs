@@ -3,6 +3,7 @@
 use crate::der::{self, Reader};
 use crate::layout::{Layout, give};
 use crate::property::Properties;
+use crate::signed;
 use crate::store::Store;
 use crate::{Blob, Bool, Result, duplicate, error, finish, hash, release};
 use alloc::boxed::Box;
@@ -190,6 +191,35 @@ impl Data {
         (high as i64) << 32 | low as i64
     }
 
+    /// Whether it can sign others, with that many authorities between it and the last one.
+    pub fn is_authority(&self, between: usize) -> bool {
+        let Some(limits) = self.extension("2.5.29.19") else {
+            // Those of the first version could not say it.
+            return self.info.version == 0;
+        };
+        let Some(limits) = Reader(limits).expect(der::SEQUENCE) else {
+            return false;
+        };
+        let mut limits = Reader(limits.content);
+        let is_authority = limits.optional(der::BOOLEAN);
+        let longest = limits.optional(der::INTEGER).map(|item| {
+            let bytes = item.content.iter();
+            bytes.fold(0_usize, |all, &byte| all << 8 | byte as usize)
+        });
+        is_authority.is_some_and(|flag| flag.content != [0])
+            && longest.is_none_or(|longest| between <= longest)
+    }
+
+    /// The identifier of each extension, and whether it is critical.
+    pub fn extension_ids(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.extensions.iter().map(|extension| {
+            // SAFETY: it is one of the texts of `_texts`, which end in a null.
+            let id = unsafe { crate::ansi(extension.id) };
+            let id = core::str::from_utf8(id).unwrap_or_default();
+            (id, extension.critical != 0)
+        })
+    }
+
     /// The issuer is itself, or so it says: the signature is still to be checked.
     pub fn is_self_issued(&self) -> bool {
         self.field(self.info.issuer) == self.field(self.info.subject)
@@ -241,7 +271,20 @@ impl Data {
     /// Whether it is the one from that issuer with that number, already from the least significant
     /// byte to the most.
     pub fn is_of(&self, issuer: &[u8], serial: &[u8]) -> bool {
-        self.issuer() == issuer && self.field(self.info.serial) == serial
+        match signed::key_of_name(issuer) {
+            Some(key) => self.key_id() == key,
+            None => self.issuer() == issuer && self.field(self.info.serial) == serial,
+        }
+    }
+
+    /// The identifier of its key: the one that it says or, if it does not, its hash.
+    pub fn key_id(&self) -> Vec<u8> {
+        let written = self.extension("2.5.29.14");
+        let written = written.and_then(|id| der::Reader(id).expect(der::OCTET_STRING));
+        match written {
+            Some(id) => id.content.to_vec(),
+            None => hash::of(hash::SHA1, &[self.field(self.info.key.data)]),
+        }
     }
 
     pub fn info(&self) -> &Info {
@@ -372,14 +415,7 @@ pub unsafe extern "system" fn CertGetCertificateContextProperty(
         SHA1 => data.hash(hash::SHA1),
         MD5 => data.hash(hash::MD5),
         SHA256 => data.hash(hash::SHA256),
-        KEY_ID => {
-            let written = data.extension("2.5.29.14");
-            let written = written.and_then(|id| der::Reader(id).expect(der::OCTET_STRING));
-            match written {
-                Some(id) => id.content.to_vec(),
-                None => hash::of(hash::SHA1, &[data.field(data.info.key.data)]),
-            }
-        }
+        KEY_ID => data.key_id(),
         _ => return finish(Err(error::NOT_FOUND)),
     };
     // SAFETY: same as above.

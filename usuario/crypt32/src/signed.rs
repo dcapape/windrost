@@ -1,7 +1,9 @@
 //! Signed messages (PKCS #7): those in a separate file and those that programs carry inside. Here
 //! they are only split up.
 
+use crate::bcrypt::pkcs8::oid;
 use crate::der::{self, Item, Reader};
+use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 const SIGNED_DATA: &str = "1.2.840.113549.1.7.2\0";
@@ -19,11 +21,12 @@ pub struct Signed<'a> {
     pub signers: Vec<Signer<'a>>,
 }
 
-/// The signer: its certificate is recognized by the issuer and the serial number.
+/// The signer: its certificate is recognized by the issuer and the serial number, or by its key. For
+/// the latter Windows has a special issuer, which only holds it, and the number zero.
 pub struct Signer<'a> {
     pub whole: &'a [u8],
     pub version: u8,
-    pub issuer: &'a [u8],
+    pub issuer: Cow<'a, [u8]>,
     pub serial: &'a [u8],
     pub hash: Algorithm<'a>,
     pub encryption: Algorithm<'a>,
@@ -85,18 +88,45 @@ fn attribute(item: Item) -> Option<Attribute> {
     Some(Attribute { id, values })
 }
 
+const KEY_ID: &str = "1.3.6.1.4.1.311.10.7.1";
+
+/// The issuer that says which key it is.
+pub fn name_of_key(key: &[u8]) -> Vec<u8> {
+    let key = der::item(der::OCTET_STRING, &[key]);
+    let one = der::item(der::SEQUENCE, &[&oid(KEY_ID), &key]);
+    der::item(der::SEQUENCE, &[&der::item(der::SET, &[&one])])
+}
+
+/// The key that an issuer like that says.
+pub fn key_of_name(name: &[u8]) -> Option<&[u8]> {
+    let names = Reader(name).expect(der::SEQUENCE)?;
+    let one = Reader(names.content).expect(der::SET)?;
+    let mut one = Reader(Reader(one.content).expect(der::SEQUENCE)?.content);
+    let is_key = one.expect(der::OID)?.whole == oid(KEY_ID);
+    let key = one.expect(der::OCTET_STRING)?.content;
+    is_key.then_some(key)
+}
+
 pub fn signer(item: Item) -> Option<Signer> {
     let mut fields = Reader(item.content);
     let version = *fields.expect(der::INTEGER)?.content.last()?;
-    let mut who = Reader(fields.expect(der::SEQUENCE)?.content);
-    let (issuer, serial) = (who.expect(der::SEQUENCE)?, who.expect(der::INTEGER)?);
+    let who = fields.next()?;
+    let (issuer, serial) = match who.tag {
+        der::SEQUENCE => {
+            let mut who = Reader(who.content);
+            let issuer = who.expect(der::SEQUENCE)?.whole;
+            (Cow::Borrowed(issuer), who.expect(der::INTEGER)?.content)
+        }
+        der::CONTEXT => (Cow::Owned(name_of_key(who.content)), &[0][..]),
+        _ => return None,
+    };
     let hash = Algorithm::parse(fields.expect(der::SEQUENCE)?.content)?;
     let signed = fields.optional(FIRST);
     Some(Signer {
         whole: item.whole,
         version,
-        issuer: issuer.whole,
-        serial: serial.content,
+        issuer,
+        serial,
         hash,
         signed: attributes(signed)?,
         signed_whole: signed.map(|item| item.whole),
