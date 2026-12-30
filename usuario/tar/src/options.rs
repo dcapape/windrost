@@ -1,6 +1,8 @@
 //! The command line: the letters can go together, with `-` or, in the first word, without it.
 
+use crate::passphrase::Passphrase;
 use crate::{Failure, Result, USAGE};
+use zip::AesMode;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -53,6 +55,9 @@ pub struct Options {
     pub absolute: bool,
     pub recurses: bool,
     pub follows: bool,
+    pub passphrase: Passphrase,
+    /// How what goes into a new zip is encrypted.
+    pub encryption: Option<AesMode>,
 }
 
 /// The letters that take a value, and which ones they are among the long names.
@@ -83,6 +88,8 @@ const LONG: &[(&str, char)] = &[
     ("lzma", '3'),
     ("modification-time", 'm'),
     ("no-recursion", 'n'),
+    ("options", '6'),
+    ("passphrase", '7'),
     ("preserve-permissions", 'p'),
     ("strip-components", '4'),
     ("to-stdout", 'O'),
@@ -92,7 +99,7 @@ const LONG: &[(&str, char)] = &[
     ("xz", 'J'),
     ("zstd", '5'),
 ];
-const LONG_WITH_VALUE: &str = "124";
+const LONG_WITH_VALUE: &str = "12467";
 
 /// The ones that make no difference here: owners, permissions and the like are not kept.
 const IGNORED: [&str; 14] = [
@@ -157,6 +164,20 @@ impl Parser {
                     _ => return Err(Failure(format!("Can't use format {value}"))),
                 });
             }
+            '6' => {
+                for option in value.split(',') {
+                    options.encryption = Some(match option {
+                        "zip:encryption" | "zip:encryption=aes256" => AesMode::Aes256,
+                        "zip:encryption=aes128" => AesMode::Aes128,
+                        // The old one is broken in minutes.
+                        _ => return Err(Failure(format!("Unsupported option: {option}"))),
+                    });
+                }
+            }
+            '7' if value.is_empty() => {
+                return Err(Failure("Empty passphrase is not permitted".into()));
+            }
+            '7' => options.passphrase.set(value),
             'z' => options.compression = Compression::Gzip,
             'j' | 'y' => options.compression = Compression::Bzip2,
             'J' => options.compression = Compression::Xz,
@@ -232,6 +253,8 @@ impl Options {
                 absolute: false,
                 recurses: true,
                 follows: false,
+                passphrase: Passphrase::default(),
+                encryption: None,
             },
             mode: None,
             by_name: false,
@@ -315,7 +338,25 @@ impl Options {
             }
         }
         options.format = parser.format.unwrap_or(options.format);
+        if !matches!(options.mode, Mode::List | Mode::Extract) {
+            options.check_encryption()?;
+        }
         Ok(options)
+    }
+
+    /// Better to refuse than to leave without encryption what was asked with it.
+    fn check_encryption(&self) -> Result {
+        if self.encryption.is_some() && self.format != Format::Zip {
+            return Err(Failure("Only a new zip archive can be encrypted".into()));
+        }
+        let is_archive = |step: &Step| matches!(step, Step::Name(name) if name.starts_with('@'));
+        let has_use = self.encryption.is_some() || self.steps.iter().any(is_archive);
+        if self.passphrase.given().is_some() && !has_use {
+            return Err(Failure(
+                "To encrypt a new zip archive, --passphrase needs --options zip:encryption".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn is_excluded(&self, name: &str) -> bool {
@@ -377,5 +418,26 @@ mod tests {
         assert!(Options::parse(&["-f".into(), "a".into()]).is_err());
         assert!(Options::parse(&["-cx".into()]).is_err());
         assert!(Options::parse(&["-xf".into()]).is_err());
+    }
+
+    #[test]
+    fn passwords() {
+        let options = parse("-xf a.7z --passphrase x,y");
+        assert_eq!(options.passphrase.given(), Some("x,y"));
+        let options = parse("-acf a.zip --options zip:encryption --passphrase=x b");
+        assert_eq!(options.encryption, Some(AesMode::Aes256));
+        let is_wrong = |line: &str| {
+            let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            Options::parse(&words).is_err()
+        };
+        assert!(!is_wrong("-acf a.zip --passphrase x @b.7z"));
+        for line in [
+            "-acf a.zip --passphrase x b",
+            "-acf a.7z --options zip:encryption --passphrase x b",
+            "-acf a.zip --options zip:encryption=zipcrypt b",
+            "-xf a.zip --passphrase=",
+        ] {
+            assert!(is_wrong(line), "{line}");
+        }
     }
 }

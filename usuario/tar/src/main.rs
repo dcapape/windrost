@@ -7,6 +7,7 @@
 mod create;
 mod extract;
 mod options;
+mod passphrase;
 mod pattern;
 mod read;
 mod time;
@@ -28,7 +29,10 @@ impl From<io::Error> for Failure {
 
 impl From<zip::result::ZipError> for Failure {
     fn from(error: zip::result::ZipError) -> Self {
-        Self(error.to_string())
+        match error {
+            zip::result::ZipError::InvalidPassword => Self("Incorrect passphrase".into()),
+            _ => Self(error.to_string()),
+        }
     }
 }
 
@@ -44,7 +48,9 @@ pub fn seven_problem(error: sevenzip::Error) -> &'static str {
         NotSevenZip => "Not a 7-Zip archive",
         Damaged => "Damaged 7-Zip archive",
         Cut => "Truncated 7-Zip archive",
-        Unsupported => "7-Zip archive encrypted or with an unsupported compression",
+        Unsupported => "7-Zip archive with an unsupported compression or encryption",
+        NeedsPassword => "Passphrase required for this archive",
+        WrongPassword => "Incorrect passphrase, or damaged data",
         Checksum => "7-Zip bad CRC",
         NoMemory => "Out of memory",
     }
@@ -70,6 +76,7 @@ Common Options:
   -v    Verbose
   -C <dir>  Change to <dir> before processing remaining files
   --exclude <pattern>  Skip files that match pattern
+  --passphrase <text>  Password of the archive. Without it, it is asked for if it is needed
   -X <file>, -T <file>  Read the patterns to skip, or the names, from <file>
 Create: tar -c [options] [<file> | <dir> | @<archive> ]
   <file>, <dir>  add these items to archive
@@ -78,6 +85,7 @@ Create: tar -c [options] [<file> | <dir> | @<archive> ]
   --format {ustar|pax|gnutar|zip|7zip}  Select archive format
   -n    Do not go into the folders
   -L    Follow the links
+  --options zip:encryption[=aes128|=aes256]  Encrypt a new zip, by default with AES-256
 List: tar -t [options] [<patterns>]
   <patterns>  If specified, list only entries that match
 Extract: tar -x [options] [<patterns>]

@@ -83,6 +83,8 @@ fn seven_problem(error: sevenzip::Error) -> &'static str {
         Damaged => "el 7z está dañado",
         Cut => "el 7z está cortado",
         Unsupported => "compresión no admitida en el 7z",
+        NeedsPassword => "el 7z pide una contraseña",
+        WrongPassword => "la contraseña del 7z no es esa",
         Checksum => "un archivo está dañado dentro del 7z",
         NoMemory => "no hay memoria suficiente",
     }
@@ -548,7 +550,7 @@ fn unpack(app: &App, asset: &Asset, data: Vec<u8>, folder: &str) -> Result<Strin
         }
         program
     } else if file_name.ends_with(".7z") {
-        let archive = sevenzip::open(&data).map_err(seven_problem)?;
+        let archive = sevenzip::open(&data, None).map_err(seven_problem)?;
         let path = |entry: &sevenzip::Entry| {
             let name = &entry.name;
             zip::safe_path(name)

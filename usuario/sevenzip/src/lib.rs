@@ -1,11 +1,12 @@
-//! 7z archives, without encryption: the reader of `gestor.exe` and `tar.exe`, and the writer of
-//! `tar.exe`.
+//! 7z archives: the reader of `gestor.exe` and `tar.exe`, also with a password, and the writer of
+//! `tar.exe`, without one.
 
 #![no_std]
 
 extern crate alloc;
 
 mod read;
+mod secret;
 mod write;
 
 pub use read::{Archive, Content, Entry, open};
@@ -49,6 +50,10 @@ pub enum Error {
     Cut,
     /// It uses a compression, or an encryption, that is not here.
     Unsupported,
+    /// It is encrypted, and no password has been given.
+    NeedsPassword,
+    /// Or the encrypted data is damaged: there is no way to tell.
+    WrongPassword,
     /// The contents of a file are not what they should be.
     Checksum,
     NoMemory,
@@ -125,7 +130,7 @@ mod tests {
 
     fn contents(data: &[u8], wanted: &[&str]) -> Vec<(alloc::string::String, Vec<u8>)> {
         let mut found = Vec::new();
-        let archive = open(data).unwrap();
+        let archive = open(data, None).unwrap();
         let visit = |entry: &Entry, content: &mut Content| -> Result {
             if !wanted.contains(&entry.name.as_str()) {
                 return Ok(());
@@ -157,7 +162,7 @@ mod tests {
         ];
         let data = written(&files);
         assert!(data.len() < 1000);
-        let archive = open(&data).unwrap();
+        let archive = open(&data, None).unwrap();
         for (entry, file) in archive.entries.iter().zip(&files) {
             assert_eq!(
                 (&entry.name[..], entry.is_folder, entry.size),
@@ -189,19 +194,50 @@ mod tests {
 
     #[test]
     fn nothing_and_damaged() {
-        assert!(open(&written(&[])).unwrap().entries.is_empty());
+        assert!(open(&written(&[]), None).unwrap().entries.is_empty());
         let only_folder = written(&[("folder", true, b"")]);
-        assert!(open(&only_folder).unwrap().entries[0].is_folder);
+        assert!(open(&only_folder, None).unwrap().entries[0].is_folder);
 
         let mut data = written(&[("a", false, b"hello, hello")]);
-        assert_eq!(open(&data[..40]).err(), Some(Error::Cut));
-        assert_eq!(open(b"PK").err(), Some(Error::NotSevenZip));
+        assert_eq!(open(&data[..40], None).err(), Some(Error::Cut));
+        assert_eq!(open(b"PK", None).err(), Some(Error::NotSevenZip));
         data[START + 4] ^= 1;
-        let archive = open(&data).unwrap();
+        let archive = open(&data, None).unwrap();
         let read = |_: &Entry, content: &mut Content| -> Result {
             while content.read(&mut [0; 64])? > 0 {}
             Ok(())
         };
         assert!(archive.visit(&data, read).is_err());
+    }
+
+    /// Made by 7-Zip: `hidden`, with `hello`, with the names encrypted. The password is `clave`.
+    const SECRET: &str = "\
+        377abcaf271c000464d6568c80000000000000002e00000000000000488eb895313307349313139f2f19cfb6 \
+        db921c56aa6bf7f55b85c7e4ee7a5e6b1f9460b2f7f7ebbf77bd2c21f8b7104e3ba2695f3bcfb1a7fae44d89 \
+        df958c27d5e831e1074d5c89aefc0f00816a39a18d455b7e90511c3cd76811f8ac94bfa070be67e6bc652f49 \
+        c5a59256052f2ffd42dff85be6d68b1f1d27f92a9f2794e8b09388eb17061001097000070b0100012406f107 \
+        0112530f6426d8079d4083c6a85d9d4855ae3f2e0c6a0a01bf91d5730000 \
+        ";
+
+    #[test]
+    fn with_a_password() {
+        let digits: Vec<u8> = SECRET.bytes().filter(|byte| *byte != b' ').collect();
+        let value = |digit: u8| (digit as char).to_digit(16).unwrap() as u8;
+        let pairs = digits.chunks(2);
+        let data: Vec<u8> = pairs
+            .map(|two| value(two[0]) << 4 | value(two[1]))
+            .collect();
+        let archive = open(&data, Some("clave")).unwrap();
+        assert!(archive.is_encrypted());
+        let mut found = [0; 8];
+        let visit = |entry: &Entry, content: &mut Content| -> Result {
+            assert_eq!((&entry.name[..], entry.size), ("hidden", 5));
+            assert_eq!(content.read(&mut found)?, 5);
+            Ok(())
+        };
+        archive.visit(&data, visit).unwrap();
+        assert_eq!(&found[..5], b"hello");
+        assert_eq!(open(&data, None).err(), Some(Error::NeedsPassword));
+        assert_eq!(open(&data, Some("other")).err(), Some(Error::WrongPassword));
     }
 }

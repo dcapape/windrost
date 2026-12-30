@@ -273,50 +273,55 @@ pub fn run(mut options: Options) -> Result<bool> {
     }
     let mut output = Output::new();
     let mut is_right = true;
-    let result = read(&options.archive, &mut |item, data| {
-        if options.is_excluded(&item.name) {
-            return Ok(());
-        }
-        if !wanted.is_empty() {
-            let mut is_wanted = false;
-            for (name, was_found) in &mut wanted {
-                if pattern::includes(name, &item.name) {
-                    is_wanted = true;
-                    *was_found = true;
-                }
-            }
-            if !is_wanted {
+    let result = read(
+        &options.archive,
+        &options.passphrase,
+        extracts,
+        &mut |item, data| {
+            if options.is_excluded(&item.name) {
                 return Ok(());
             }
-        }
-        if !extracts {
-            match options.verbose {
-                true => output.line(&listed(item)),
-                false => output.line(&item.name),
-            }
-            return Ok(());
-        }
-        if options.verbose {
-            eprintln!("x {}", item.name);
-        }
-        let Some(target) = &mut target else {
-            if matches!(item.kind, Kind::File) {
-                let mut part = vec![0; 1 << 16];
-                loop {
-                    match data.read(&mut part)? {
-                        0 => break,
-                        length => output.bytes(&part[..length]),
+            if !wanted.is_empty() {
+                let mut is_wanted = false;
+                for (name, was_found) in &mut wanted {
+                    if pattern::includes(name, &item.name) {
+                        is_wanted = true;
+                        *was_found = true;
                     }
                 }
+                if !is_wanted {
+                    return Ok(());
+                }
             }
-            return Ok(());
-        };
-        if let Err(Failure(problem)) = target.write(item, data, &options) {
-            complain(&item.name, problem);
-            is_right = false;
-        }
-        Ok(())
-    });
+            if !extracts {
+                match options.verbose {
+                    true => output.line(&listed(item)),
+                    false => output.line(&item.name),
+                }
+                return Ok(());
+            }
+            if options.verbose {
+                eprintln!("x {}", item.name);
+            }
+            let Some(target) = &mut target else {
+                if matches!(item.kind, Kind::File) {
+                    let mut part = vec![0; 1 << 16];
+                    loop {
+                        match data.read(&mut part)? {
+                            0 => break,
+                            length => output.bytes(&part[..length]),
+                        }
+                    }
+                }
+                return Ok(());
+            };
+            if let Err(Failure(problem)) = target.write(item, data, &options) {
+                complain(&item.name, problem);
+                is_right = false;
+            }
+            Ok(())
+        },
+    );
     drop(output);
     if let Some(target) = &target
         && options.keeps_time
