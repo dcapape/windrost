@@ -5,6 +5,7 @@ use crate::decode;
 use crate::der::{self, Reader};
 use crate::layout::Layout;
 use crate::property::ENHANCED_USAGE;
+use crate::revoked::{self, Answer, Search};
 use crate::store::{self, Store};
 use crate::{Blob, Bool, GetSystemTimeAsFileTime, SetLastError, ansi, error, finish, keys};
 use alloc::vec::Vec;
@@ -310,28 +311,106 @@ pub unsafe extern "system" fn CertGetIssuerCertificateFromStore(
     }
 }
 
-/// `CERT_REVOCATION_STATUS`: not known.
+/// `CERT_REVOCATION_PARA`, as far as it is looked at.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RevocationParameters {
+    size: u32,
+    issuer: *const Certificate,
+    store_count: u32,
+    stores: u64,
+    list_store: u64,
+    time: *const i64,
+    timeout: u32,
+}
+
+const _: () = assert!(size_of::<RevocationParameters>() == 56);
+
+/// Stops at the first certificate that has been revoked or of which it is not known, and says
+/// which one it is in `CERT_REVOCATION_STATUS`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CertVerifyRevocation(
     _encoding: u32,
-    _kind: u32,
-    _count: u32,
-    _contexts: u64,
-    _flags: u32,
-    _parameters: u64,
+    kind: u32,
+    count: u32,
+    contexts: *const *const Certificate,
+    flags: u32,
+    parameters: *const RevocationParameters,
     status: *mut u32,
 ) -> Bool {
+    const CERTIFICATES: u32 = 1;
+    /// Each one is the issuer of the one before.
+    const ARE_CHAIN: u32 = 1;
+    const ONLY_STORED: u32 = 2;
+    const REVOKED: u32 = 0x8009_2010;
     const NO_CHECK: u32 = 0x8009_2012;
+    const OFFLINE: u32 = 0x8009_2013;
     const INDEX: usize = 1;
     const ERROR: usize = 2;
-    if !status.is_null() {
-        // SAFETY: the caller guarantees it.
-        unsafe {
+    const REASON: usize = 3;
+    if kind != CERTIFICATES || contexts.is_null() && count > 0 {
+        return finish(Err(error::INVALID_ARGUMENT));
+    }
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let parameters = match parameters.is_null() {
+            true => None,
+            false => Some(crate::chain::read_sized(parameters)),
+        };
+        let timeout = parameters.map_or(0, |parameters| parameters.timeout);
+        let search = Search::new(flags & ONLY_STORED != 0, timeout);
+        let given = parameters.and_then(|parameters| parameters.issuer.as_ref());
+        let certificates = core::slice::from_raw_parts(contexts, count as usize);
+        for (index, one) in certificates.iter().enumerate() {
+            let Some(one) = one.as_ref() else {
+                return finish(Err(error::INVALID_ARGUMENT));
+            };
+            let next = certificates
+                .get(index + 1)
+                .filter(|_| flags & ARE_CHAIN != 0);
+            let issuer = match next {
+                Some(next) => next.as_ref(),
+                None if index == 0 || flags & ARE_CHAIN == 0 => given,
+                None => None,
+            };
+            let issuer = match issuer {
+                Some(issuer) => &issuer.data,
+                None => &one.data,
+            };
+            let is_authority = flags & ARE_CHAIN != 0 && index > 0;
+            let answer = match keys::of(issuer) {
+                Ok(key) if is_issued_by(&one.data, issuer) => {
+                    revoked::ask(&one.data, &key, is_authority, &search)
+                }
+                _ => Answer::Unknown,
+            };
+            let (error, reason) = match answer {
+                Answer::Good => continue,
+                Answer::Revoked(_, reason) => (REVOKED, reason),
+                Answer::Unknown => (NO_CHECK, 0),
+                Answer::Offline => (OFFLINE, 0),
+            };
+            if !status.is_null() {
+                status.add(INDEX).write(index as u32);
+                status.add(ERROR).write(error);
+                status.add(REASON).write(reason);
+            }
+            return finish(Err(error));
+        }
+        if !status.is_null() {
             status.add(INDEX).write(0);
-            status.add(ERROR).write(NO_CHECK);
+            status.add(ERROR).write(0);
+            status.add(REASON).write(0);
         }
     }
-    finish(Err(NO_CHECK))
+    1
+}
+
+/// Whether it can also sign the lists.
+fn is_issued_by(certificate: &Data, issuer: &Data) -> bool {
+    certificate.issuer() == issuer.subject()
+        && keys::is_signed_by(certificate, issuer)
+        && revoked::signs_lists(issuer)
 }
 
 /// The policies for distrusting weak hashes are not set.

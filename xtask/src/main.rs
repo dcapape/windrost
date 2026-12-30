@@ -125,7 +125,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 131] = [
+const PROGRAMS: [(&str, &str); 132] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -244,6 +244,7 @@ const PROGRAMS: [(&str, &str); 131] = [
     ("avx.exe", TESTS),
     ("trabajos.exe", TESTS),
     ("confinado.exe", TESTS),
+    ("revocacion.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -355,6 +356,9 @@ const JOBS_OUTPUT: &str = include_str!("trabajos.txt");
 /// What the programs with fewer rights can and cannot do.
 const CONFINED: &str = "confined";
 const CONFINED_OUTPUT: &str = include_str!("confinado.txt");
+/// Certificates that have been withdrawn and signed programs.
+const REVOKED: &str = "revoked";
+const REVOKED_OUTPUT: &str = include_str!("revocacion.txt");
 /// `ITextDocument`, compared with what Windows answered.
 const MODEL: &str = "model";
 const MODEL_OUTPUT: &str = include_str!("modelo.txt");
@@ -1700,7 +1704,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 123] = [
+const SCENARIOS: [Scenario; 124] = [
     foreign_disks(FOREIGN_DISKS[0]),
     foreign_disks(FOREIGN_DISKS[1]),
     foreign_disks(FOREIGN_DISKS[2]),
@@ -1786,6 +1790,16 @@ const SCENARIOS: [Scenario; 123] = [
         keys: &[],
         // The rest is checked by `compare_saved`.
         expected: &["-- fin", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: REVOKED,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\revocacion.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["confianza de lo de Microsoft: 0x0", PROGRAMS_DONE],
     },
     Scenario {
         name: MODEL,
@@ -4746,6 +4760,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if scenario.name == CONFINED {
         compare_saved(folder, CONFINED, "confinado.exe", CONFINED_OUTPUT)?;
+    }
+    if scenario.name == REVOKED {
+        compare_saved(folder, REVOKED, "revocacion.exe", REVOKED_OUTPUT)?;
     }
     if scenario.name == MODEL {
         compare_saved(

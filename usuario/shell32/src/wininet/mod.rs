@@ -39,6 +39,7 @@ pub mod error {
     pub const CERTIFICATE_NAME: u32 = 12038;
     pub const CERTIFICATE_AUTHORITY: u32 = 12045;
     pub const HEADER_NOT_FOUND: u32 = 12150;
+    pub const CERTIFICATE_REVOKED: u32 = 12170;
     pub const INVALID_RESPONSE: u32 = 12152;
     pub const REDIRECT_FAILED: u32 = 12156;
     pub const SECURITY_CHANNEL: u32 = 12157;

@@ -61,6 +61,8 @@ pub struct Thing {
     pub narrow_callback: AtomicBool,
     /// Certificate errors that are forgiven, and how long to wait, in ms.
     pub ignored: AtomicU32,
+    /// Whether it is looked up if the certificate has been revoked.
+    pub checks_revocation: AtomicBool,
     pub timeouts: [AtomicU32; 3],
     proxy: Lock<Choice>,
     closed: AtomicBool,
@@ -93,6 +95,11 @@ impl Thing {
                 of_parent(|parent| parent.narrow_callback.load(Relaxed) as u64) != 0,
             ),
             ignored: AtomicU32::new(of_parent(|p| p.ignored.load(Relaxed) as u64) as u32),
+            checks_revocation: AtomicBool::new(
+                parent
+                    .as_ref()
+                    .is_none_or(|parent| parent.checks_revocation.load(Relaxed)),
+            ),
             context: AtomicU64::new(context),
             timeouts,
             proxy: Lock::new(parent.as_ref().map_or(Choice::User, |p| p.proxy())),

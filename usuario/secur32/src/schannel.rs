@@ -95,6 +95,8 @@ pub unsafe fn acquire(uses: u32, data: *const u8, target: *mut Handle, expires: 
     const MANUAL: u32 = 8;
     const NO_NAME_CHECK: u32 = 4;
     const IGNORE_NAME: u32 = 0x1000;
+    const CHECK_REVOCATION: u32 = 0x700;
+    const ONLY_STORED: u32 = 0x2_0000;
     if target.is_null() {
         return status::INVALID_HANDLE;
     }
@@ -109,6 +111,7 @@ pub unsafe fn acquire(uses: u32, data: *const u8, target: *mut Handle, expires: 
         tls13: true,
         checks_certificate: true,
         ignored: 0,
+        revocation: 0,
     };
     unsafe {
         if !data.is_null() {
@@ -136,6 +139,9 @@ pub unsafe fn acquire(uses: u32, data: *const u8, target: *mut Handle, expires: 
                 _ => return status::UNKNOWN_CREDENTIALS,
             };
             options.checks_certificate = flags & MANUAL == 0;
+            options.revocation = flags & CHECK_REVOCATION;
+            // The same options, with the numbers of `CertGetCertificateChain`.
+            options.revocation = options.revocation << 20 | (flags & ONLY_STORED) << 14;
             if flags & NO_NAME_CHECK != 0 {
                 options.ignored |= IGNORE_NAME;
             }
@@ -221,6 +227,7 @@ fn certificate_error(problem: u32) -> u32 {
         0x800B_0101 => status::CERTIFICATE_EXPIRED,
         0x800B_010F => status::WRONG_PRINCIPAL,
         0x800B_0109 | 0x800B_010A => status::UNTRUSTED_ROOT,
+        0x8009_2010 => status::REVOKED,
         _ => status::CERTIFICATE_UNKNOWN,
     }
 }

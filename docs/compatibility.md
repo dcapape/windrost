@@ -280,14 +280,27 @@ behind them, and say so with the error that Windows gives in that case:
 
 **`crypt32`, `bcrypt` and `wintrust`**
 - Server certificates are validated against Mozilla's root certificates: signature, dates, usage and
-  name. Revocation is not checked, and programs that ask are told so.
+  name.
+- Whether a certificate has been revoked is looked up, if the program asks, in the list that the
+  certificate points to (its CRL). It is downloaded over HTTP, is only believed if whoever issued the
+  certificate has signed it, and is kept until it expires. OCSP is not used, so for the certificates that
+  only offer that, the answer is that it is not known.
+- `wininet` always looks it up, and `winhttp` and Schannel only if the program asks. The three
+  reject a revoked certificate and accept one of which it is not known, as browsers do. Schannel does so
+  even if the program did not ask for that.
 - The `ROOT` store cannot be opened, and there is nowhere to keep private keys, so `.pfx` files cannot
   be imported.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
 - `bcrypt` provides hashes, AES, RSA and elliptic curves.
-- `WinVerifyTrust` distinguishes unsigned, modified and intact programs, but **never reports a
-  signature as trusted**, because mi-os does not have the root certificates used for signing software.
+- `WinVerifyTrust` trusts a program if its signature is intact and leads to one of the authorities that
+  Microsoft accepts for signing software, whose list comes from the .NET SDK. An expired certificate
+  is accepted if a trusted authority vouches that it was signed before. Not trusted: signatures or dates
+  with SHA-1 or MD5, and RSA-PSS. Signatures in a separate catalog, which is how most of the files of
+  Windows are signed, are not looked at. It does not know which authorities Microsoft has stopped
+  accepting only from a certain date.
+- It is the program that asks who decides what to do with the answer: mi-os opens unsigned programs
+  without warning.
 
 **`ncrypt`**
 - RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,

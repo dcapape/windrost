@@ -47,6 +47,7 @@ mod status {
     pub const UNTRUSTED_ROOT: u32 = 0x8009_0325;
     pub const ILLEGAL_MESSAGE: u32 = 0x8009_0326;
     pub const CERTIFICATE_UNKNOWN: u32 = 0x8009_0327;
+    pub const REVOKED: u32 = 0x8009_2010;
     pub const CERTIFICATE_EXPIRED: u32 = 0x8009_0328;
     pub const ENCRYPT_FAILURE: u32 = 0x8009_0329;
     pub const DECRYPT_FAILURE: u32 = 0x8009_0330;

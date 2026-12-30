@@ -195,6 +195,16 @@ impl Data {
         self.field(self.info.issuer) == self.field(self.info.subject)
     }
 
+    pub fn not_after(&self) -> i64 {
+        let [low, high] = self.info.not_after;
+        (high as i64) << 32 | low as i64
+    }
+
+    /// From the most significant byte to the least, as it is written.
+    pub fn serial(&self) -> Vec<u8> {
+        self._serial.iter().rev().copied().collect()
+    }
+
     pub fn issuer(&self) -> &[u8] {
         self.field(self.info.issuer)
     }
