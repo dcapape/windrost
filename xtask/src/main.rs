@@ -1760,7 +1760,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 128] = [
+const SCENARIOS: [Scenario; 129] = [
     Scenario {
         name: MEMORY_UNTOUCHED,
         firmware: Firmware::Bios,
@@ -3849,6 +3849,19 @@ const SCENARIOS: [Scenario; 128] = [
         network: false,
         keys: &[],
         expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "touchpad",
+        firmware: Firmware::Bios,
+        command_line: "prueba=touchpad",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Panel táctil: 0001:0002, avisa",
+            "movido: [1, 1]",
+            "[ok] pruebas completadas",
+        ],
     },
     Scenario {
         name: USB_STICK,

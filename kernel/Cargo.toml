@@ -8,6 +8,7 @@ license.workspace = true
 bluetooth = { path = "../bluetooth" }
 comun = { path = "../comun" }
 firmware = { path = "../firmware" }
+touchpad = { path = "../touchpad" }
 
 # Solo al compilar: el núcleo no lleva bibliotecas ajenas.
 [build-dependencies]

@@ -484,6 +484,8 @@ cargo xtask disk C:\folder\disk.vhd
   not even the one that it starts from.
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
+- The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
+  processor. It works as a plain mouse, without gestures.
 
 > [!WARNING]
 > It has only been tested in VirtualBox. The ISO of `cargo xtask build` is not for a real computer: it does
