@@ -345,8 +345,18 @@ behind them, and say so with the error that Windows gives in that case:
 
 ### Wifi
 
-- **No real card works yet.** What there is has been tested only with a made-up one. The drivers of the
-  real ones come next.
+- **No real card has been tested yet.** What there is has been tested only with made-up ones. There is a
+  driver for the USB adapters with a MediaTek MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast
+  CF-952AX, Netgear A7500 and A8000, and TP-Link TXE50UH. They have to be plugged straight into the
+  computer, not into a hub. No other card works: neither the ones inside computers, PCIe, nor those of
+  Intel, Realtek, Qualcomm and the rest.
+- With an MT7921, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
+  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. It sends
+  with 20 dBm at most, and in the channels where not every country lets one speak first, it only listens
+  until it hears a network. It does not check the signature of the frames that put everyone out (BIP), and
+  ignores them.
+- If the program of the adapter fails, it is loaded again. If it keeps failing, after three times in a row it
+  is left alone until it is unplugged and plugged in again.
 - Networks can be open or have a password, with WPA2 or WPA3. Those of companies, which ask for a user,
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).

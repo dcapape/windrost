@@ -62,6 +62,7 @@ members = [
     "usuario/xaudio2",
     "wifi",
     "wifi/keys",
+    "wifi/mediatek",
     "xtask",
 ]
 default-members = ["xtask"]

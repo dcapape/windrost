@@ -3,6 +3,7 @@
 //! happens and answers what has to be done.
 
 mod port;
+pub mod tests;
 
 use crate::kept;
 use crate::limine;
@@ -36,7 +37,7 @@ const PRIORITY: u8 = 16;
 const NAME: &str = "wifi";
 const SERVICE: &str = r"C:\Windows\System32\wlansvc.exe";
 
-/// What each card has to know how to do. None of it waits.
+/// What each card has to know how to do. The real ones may take a few milliseconds.
 pub trait Card: Send {
     fn name(&self) -> &'static str;
     fn mac(&self) -> Mac;
@@ -44,6 +45,10 @@ pub trait Card: Send {
     fn abilities(&self) -> Vec<(Band, Vec<u8>)>;
     fn receive(&mut self) -> Vec<Report>;
     fn perform(&mut self, action: &Action);
+    /// It has been unplugged, or no longer works.
+    fn is_gone(&self) -> bool {
+        false
+    }
 }
 
 struct State {
@@ -68,7 +73,12 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// wait key.
 static WORK: AtomicU64 = AtomicU64::new(0);
 static NEWS: AtomicU64 = AtomicU64::new(0);
+/// Whether it has to be on, if that has not been written yet.
 static IS_PENDING: AtomicBool = AtomicBool::new(false);
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// How many cards there have been, and whether someone takes care of the service.
+static CARDS: AtomicU64 = AtomicU64::new(0);
+static IS_KEPT: Mutex<bool> = Mutex::new(false);
 
 fn now() -> u64 {
     ticks() * 1000 / TICKS_PER_SECOND
@@ -88,63 +98,104 @@ pub fn init(serial: Option<Second>) -> (Option<(&'static str, Mac)>, Option<Seco
         None => return (None, None),
     };
     let found = (card.name(), card.mac());
-    match start(Box::new(card)) {
+    match plug(Box::new(card)) {
         true => (Some(found), None),
         false => (None, None),
     }
 }
 
-fn start(mut card: Box<dyn Card>) -> bool {
+/// Whether there is a card.
+pub fn is_there() -> bool {
+    STATE.lock().is_some()
+}
+
+/// Starts to use a card. False if there is already one, or no memory for it.
+pub fn plug(mut card: Box<dyn Card>) -> bool {
     let mac = card.mac();
-    *STATE.lock() = Some(State {
+    let new = State {
         station: Station::new(mac, card.abilities()),
         mac,
-        is_on: kept::read(NAME).is_none_or(|numbers| numbers != [0]),
+        is_on: match IS_PENDING.load(Relaxed) {
+            true => IS_ON.load(Relaxed),
+            false => kept::read(NAME).is_none_or(|numbers| numbers != [0]),
+        },
         told: None,
         entries: 0,
         arrived: VecDeque::new(),
         traffic: Traffic::default(),
         events: VecDeque::new(),
-    });
-    let serving = scheduler::spawn("wifi", PRIORITY, move || {
-        loop {
-            serve(&mut *card);
+    };
+    {
+        let mut state = STATE.lock();
+        if state.is_some() {
+            return false;
         }
-    });
-    if serving.is_err() {
-        *STATE.lock() = None;
-        return false;
+        *state = Some(new);
     }
+    CARDS.fetch_add(1, Relaxed);
     // With a cable as well, only the cable is used: there is a single card for the network.
     net::attach(Box::new(Wireless { mac }));
+    let leave = || {
+        // The network goes first: otherwise it would keep this one when there is another.
+        net::detach();
+        *STATE.lock() = None;
+        // Whoever was waiting for something of it, no longer does.
+        notify(&NEWS);
+    };
+    let serving = scheduler::spawn("wifi", PRIORITY, move || {
+        while serve(&mut *card) {}
+        leave();
+    });
+    if serving.is_err() {
+        leave();
+        return false;
+    }
     if !limine::command_line().starts_with("prueba=") {
         // Without it, no network with a password can be used.
-        _ = scheduler::spawn("wlansvc", scheduler::NORMAL, keep_service);
+        let mut is_kept = IS_KEPT.lock();
+        if !*is_kept {
+            *is_kept = scheduler::spawn("wlansvc", scheduler::NORMAL, keep_service).is_ok();
+        }
     }
     true
 }
 
-/// Opens the service again each time it closes. It stops if it closes right after opening: it has
-/// failed, and would do so again.
+/// Opens the service again each time it closes, while there is a card. It stops if it closes right
+/// after opening: it has failed, and would do so again.
 fn keep_service() {
     const TOO_SOON: u64 = 10 * TICKS_PER_SECOND;
     loop {
-        let start = ticks();
+        {
+            let mut is_kept = IS_KEPT.lock();
+            if !is_there() {
+                *is_kept = false;
+                return;
+            }
+        }
+        let (start, card) = (ticks(), CARDS.load(Relaxed));
         let result = process::run(SERVICE, "", false);
         // It is one of the programs that are closed.
         if power::is_ending() {
             return;
         }
-        if ticks() - start < TOO_SOON {
+        // Without a card it also closes, as it should.
+        let is_same = is_there() && CARDS.load(Relaxed) == card;
+        if is_same && ticks() - start < TOO_SOON {
+            // It is tried again with the next card.
+            *IS_KEPT.lock() = false;
             crate::println!("Wifi: el servicio se ha cerrado nada más abrirse: {result:x?}");
             return;
         }
     }
 }
 
-fn serve(card: &mut dyn Card) {
+/// A turn. False if there is no longer a card.
+fn serve(card: &mut dyn Card) -> bool {
     let seen = WORK.load(Relaxed);
     let reports = card.receive();
+    if card.is_gone() {
+        return false;
+    }
     let (mut actions, mut news, mut link) = (Vec::new(), false, None);
     if let Some(state) = STATE.lock().as_mut() {
         let now = now();
@@ -180,6 +231,7 @@ fn serve(card: &mut dyn Card) {
     scheduler::block(key, Some(next), || {
         ticks() < next && WORK.load(Relaxed) == seen
     });
+    true
 }
 
 impl State {
@@ -405,6 +457,7 @@ pub fn control(action: u32, value: u64, data: &[u8]) -> Result {
             state.station.leave();
             state.tell(event(wifi::SWITCHED, is_on.into(), 0, &[]));
             drop(guard);
+            IS_ON.store(is_on, Relaxed);
             IS_PENDING.store(true, Relaxed);
             kept::changed();
             notify(&NEWS);
@@ -490,7 +543,7 @@ pub fn wait(thread: &UserThread, until: Option<u64>) -> Result<WifiEvent> {
 /// Writes whether it has to be on.
 pub fn save() {
     if IS_PENDING.swap(false, Relaxed) {
-        let is_on = STATE.lock().as_ref().is_none_or(|state| state.is_on);
+        let is_on = IS_ON.load(Relaxed);
         // Without a disk, or with a full one, the next time it is on.
         _ = kept::write(NAME, &[is_on.into()]);
     }

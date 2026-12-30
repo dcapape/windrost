@@ -1,7 +1,8 @@
-//! With `prueba=usb`: talks to a USB disc drive, which goes through all kinds of transfers.
+//! With `prueba=usb`: talks to a USB disc drive, which goes through all kinds of transfers. What the
+//! adapters say of themselves is tested without any.
 
 use super::xhci::{CLASS, Controller, Failure, Pipe, Speed};
-use super::{Endpoint, describe, parse};
+use super::{Endpoint, Kind, describe, parse};
 use crate::arch::pci;
 use crate::scheduler;
 use alloc::vec::Vec;
@@ -36,6 +37,55 @@ pub fn disc() {
         }
     }
     assert_eq!(found, 3, "no hay una unidad de discos");
+}
+
+/// An adapter with Bluetooth and wifi: each half with what it uses, and in its order.
+pub fn adapters() {
+    const BULK: u8 = 2;
+    const INTERRUPT: u8 = 3;
+    let interface = |number: u8, other: u8, class: [u8; 3], endpoints: &[(u8, u8)]| {
+        let [a, b, c] = class;
+        let mut all = Vec::from([9, 4, number, other, endpoints.len() as u8, a, b, c, 0]);
+        for &(address, kind) in endpoints {
+            all.extend([7, 5, address, kind, 0, 2, 1]);
+            // What only the fastest ones add.
+            all.extend([6, 0x30, 0, 0, 0, 0]);
+        }
+        all
+    };
+    let bluetooth = [(0x81, INTERRUPT), (0x82, BULK), (0x02, BULK)];
+    let wifi = [
+        (0x84, BULK),
+        (0x85, BULK),
+        (0x08, BULK),
+        (0x86, INTERRUPT),
+        (0x04, BULK),
+        (0x05, BULK),
+        (0x06, BULK),
+        (0x07, BULK),
+        (0x09, BULK),
+    ];
+    let mut all = Vec::from([9, 2, 0, 0, 3, 1, 0, 0xE0, 50]);
+    all.extend(interface(0, 0, [0xE0, 1, 1], &bluetooth));
+    all.extend(interface(1, 0, [0xE0, 1, 1], &[]));
+    all.extend(interface(1, 1, [0xE0, 1, 1], &[(0x83, INTERRUPT)]));
+    all.extend(interface(3, 0, [0xFF; 3], &wifi));
+    let (number, interfaces) = parse(&all).unwrap();
+    assert_eq!(number, 1);
+    let kinds: Vec<_> = interfaces.iter().map(|one| one.kind()).collect();
+    assert_eq!(kinds, [Some(Kind::Radio), None, Some(Kind::Wireless)]);
+    let used = |at: usize| -> Vec<u8> {
+        let address = |one: Endpoint| one.number | u8::from(one.is_in) << 7;
+        interfaces[at].used().into_iter().map(address).collect()
+    };
+    assert_eq!(used(0), [0x81, 0x82, 0x02]);
+    assert_eq!(used(2), [0x84, 0x85, 8, 4, 5, 6, 7, 9]);
+    // Anything else of a manufacturer is not one of them.
+    for wrong in [&wifi[..8], &wifi[1..], &bluetooth] {
+        let mut all = Vec::from([9, 2, 0, 0, 1, 1, 0, 0xE0, 50]);
+        all.extend(interface(0, 0, [0xFF; 3], wrong));
+        assert_eq!(parse(&all).unwrap().1[0].kind(), None);
+    }
 }
 
 fn talk(controller: &mut Controller, slot: u8, speed: Speed, rounds: usize) -> Option<[Pipe; 2]> {

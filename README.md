@@ -241,7 +241,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
 | [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
 | [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
-| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3, with made-up access points to test them |
+| [`wifi/`](wifi) | The wifi protocols and, apart, the keys of WPA2 and WPA3 and the drivers of the real cards, with made-up access points and chips to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
@@ -271,8 +271,8 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   loudspeakers and headphones.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
-- **Wifi:** no real card works yet. Everything else is there, with WPA2 and WPA3, and is tested with a
-  made-up card.
+- **Wifi:** there is a driver only for USB adapters with a MediaTek MT7921, and it has not been tested
+  with a real one yet. Everything else is there, with WPA2 and WPA3, and is tested with a made-up card.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the

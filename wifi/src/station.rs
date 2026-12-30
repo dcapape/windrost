@@ -713,8 +713,8 @@ impl Station {
     }
 }
 
-/// Those of 802.11b, in 2.4 GHz, and those of 802.11a and g.
-fn rates(band: Band) -> &'static [u8] {
+/// The speeds of this computer: those of 802.11b, in 2.4 GHz, and those of 802.11a and g.
+pub fn rates(band: Band) -> &'static [u8] {
     const ALL: [u8; 12] = [2, 4, 11, 22, 12, 18, 24, 36, 48, 72, 96, 108];
     match band {
         Band::Two => &ALL,

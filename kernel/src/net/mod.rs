@@ -1106,6 +1106,17 @@ pub fn link_changed(is_up: bool) {
     stack.settle(true);
 }
 
+/// The wireless card is no longer there.
+pub fn detach() {
+    link_changed(false);
+    let mut stack = STACK.lock();
+    if let Some(stack) = &mut *stack
+        && stack.link.nic.take_if(|nic| nic.is_wireless()).is_some()
+    {
+        stack.settle(true);
+    }
+}
+
 /// Leaves the card still until `choose` or `go_on`.
 pub fn hold() {
     if let Some(stack) = &mut *STACK.lock() {

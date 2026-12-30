@@ -354,7 +354,8 @@ mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are ot
 
 ### Wifi
 
-No real wifi card works yet; see [Compatibility](compatibility.md#wifi). With one:
+No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) says which ones have a
+driver. With one:
 
 1. Open `configuracion wifi`, choose a network and press **Conectar**.
 2. Write its password. mi-os only remembers the network if it is right.
