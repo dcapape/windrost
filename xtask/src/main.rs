@@ -38,7 +38,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 41] = [
+const PACKAGES: [&str; 42] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -71,6 +71,7 @@ const PACKAGES: [&str; 41] = [
     "gdiplus",
     "winmm",
     "dsound",
+    "xaudio2",
     "mmdevapi",
     "d3d12",
     "dxgi",
@@ -92,6 +93,10 @@ const ORDERS: &str = "ordenes";
 const EDITOR: &str = "regedit";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
+/// What `.wav` files are opened with.
+const PLAYER: &str = "player";
+/// One to find out whether the sound is heard.
+const SAMPLE: &str = r"C:\Users\usuario\Music\Prueba de sonido.wav";
 /// And the one that installs the `.msi` packages, which also needs `dlltool`.
 const INSTALLER: &str = "msiexec";
 const WINDOWS_FOLDER: &str = r"C:\Windows";
@@ -100,7 +105,7 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 111] = [
+const PROGRAMS: [(&str, &str); 114] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -134,6 +139,7 @@ const PROGRAMS: [(&str, &str); 111] = [
     ("oleacc.dll", SYSTEM),
     ("usp10.dll", SYSTEM),
     ("dsound.dll", SYSTEM),
+    ("xaudio2_9.dll", SYSTEM),
     ("mmdevapi.dll", SYSTEM),
     ("d3d12.dll", SYSTEM),
     ("minimo.exe", TESTS),
@@ -158,6 +164,7 @@ const PROGRAMS: [(&str, &str); 111] = [
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("explorer.exe", WINDOWS_FOLDER),
+    ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
     ("procesos.exe", TESTS),
     ("esfuerzo.exe", TESTS),
@@ -182,6 +189,7 @@ const PROGRAMS: [(&str, &str); 111] = [
     ("explorador.exe", TESTS),
     ("ajustes.exe", TESTS),
     ("settings_network.exe", TESTS),
+    ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
     ("sound.exe", TESTS),
@@ -248,6 +256,8 @@ const TIME_STARTUP: &str = "time-startup";
 const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
+const SETTINGS_SOUND: &str = "settings-sound";
+const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
 /// Where it finds who says it, which is typed.
@@ -391,22 +401,36 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 const DIRECT3D: &str = "direct3d";
 /// What the machine's sound card plays is saved, and `sound` looks at it.
 const SOUND: &str = "sound";
+/// The same, with what games use.
+const GAME_SOUND: &str = "game-sound";
+/// The one that comes with mi-os, opened with a double click.
+const SOUND_FILE: &str = "sound-file";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
-/// Where `sound` leaves what is heard.
-const SOUND_FOLDER: &str = "sound-heard";
+/// Those tests, and what has to be heard in each one.
+const HEARD: [(&str, &[sound::Tone]); 3] = [
+    (SOUND, sound::TONES),
+    (GAME_SOUND, sound::GAME_TONES),
+    (SOUND_FILE, sound::SAMPLE_TONES),
+];
+
+/// Where the test `name` leaves what is heard.
+fn sound_folder(folder: &Path, name: &str) -> PathBuf {
+    folder.join(format!("{name}-heard"))
+}
 
 /// Many threads and processes at once, with several processors and with one.
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 5] = [
+const SHUTDOWN: [&str; 6] = [
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
     "zone",
     TIME_SYNC,
+    SETTINGS_SOUND,
 ];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
@@ -664,7 +688,8 @@ fn build_programs() -> Result<Vec<Installed>> {
             Err(errors) => return Err(failed(errors).into()),
         }
     }
-    build(&[EXAMPLES, SCP, EXPLORER, INSTALLER], &[dlltool], "unwind")?.map_err(failed)?;
+    let ordinary = [EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER];
+    build(&ordinary, &[dlltool], "unwind")?.map_err(failed)?;
     build(&[ORDERS, EDITOR], &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
@@ -711,6 +736,10 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: comun::language::FILE.into(),
         data: list.into_bytes(),
     });
+    let sample = Installed {
+        destination: SAMPLE.into(),
+        data: sound::sample(),
+    };
     let programs = PROGRAMS.iter().map(install);
     let files = programs
         .chain(power)
@@ -718,7 +747,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages]);
+        .chain([zones, nations, languages, Ok(sample)]);
     files.collect()
 }
 
@@ -1139,7 +1168,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 77] = [
+const SCENARIOS: [Scenario; 81] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2458,6 +2487,41 @@ const SCENARIOS: [Scenario; 77] = [
         ],
     },
     Scenario {
+        name: GAME_SOUND,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\sound.exe dsound;C:\Pruebas\sound.exe xaudio2",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Sonido: Intel HD Audio",
+            "sonido de DirectSound",
+            "partes: 10 empiezan, 10 acaban, fin: true",
+            "vueltas: 9, oídas: 24000",
+            "volumen antes de aplicarlo: 1, y después: 0.5",
+            "medido: 1.0 de pico y 0.7 de media",
+            "a 2.00 m: matriz 0.224 0.447, tono 1.1111, filtro 0.75",
+            "la reverberación sigue: true, y se apaga: true",
+            "fuentes al final: 0",
+            "otros nombres: 4 de 4",
+            "la 2.7: 1 dispositivo, Altavoces (mi-os)",
+            "sonido de XAudio2",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SOUND_FILE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\hola.exe;C:\Windows\explorer.exe C:\Users\usuario\Music",
+        disk: true,
+        network: false,
+        keys: &[(
+            "Sonido: Intel HD Audio",
+            "<esperar 6000><foto sound-file-folder><ir 200,120><doble><esperar 1500><foto sound-file-playing><esperar 5000><foto sound-file-after><alt+f4>",
+        )],
+        expected: &["Sonido: Intel HD Audio", PROGRAMS_DONE],
+    },
+    Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
@@ -2800,6 +2864,20 @@ const SCENARIOS: [Scenario; 77] = [
             PROGRAMS_DONE,
         ],
     },
+    // The knob of the volume in the taskbar stays where it is put.
+    Scenario {
+        name: VOLUME_SLIDER,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[(
+            r"> C:\Windows\RustShell\rust-shell.exe",
+            "<esperar 8000><ir 919,744><clic><esperar 2000><foto volume-panel>",
+        )],
+        // The rest is seen in the pictures: `watch_slider`.
+        expected: &[r"> C:\Windows\RustShell\rust-shell.exe"],
+    },
     // Each row of the tree opens its page, however fast they are pressed.
     Scenario {
         name: SETTINGS_TREE,
@@ -2816,6 +2894,8 @@ const SCENARIOS: [Scenario; 77] = [
             ("pulsa fila 6.", "<ir 110,271><clic>"),
             ("pulsa fila 7.", "<ir 110,303><clic>"),
             ("pulsa fila 8.", "<ir 110,335><clic>"),
+            ("pulsa fila 9.", "<ir 110,367><clic>"),
+            ("pulsa fila 10.", "<ir 110,399><clic>"),
             ("pulsa fila 3 otra vez.", "<ir 110,175><clic>"),
             ("pulsa plegar.", "<foto settings-tree><ir 44,111><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
@@ -2825,11 +2905,55 @@ const SCENARIOS: [Scenario; 77] = [
         ],
         expected: &[
             "empieza bien: true",
-            "árbol: 13 pasos, 0 fallos",
-            "saltos: 72 de 72",
-            "ráfagas: 9 de 9",
+            "árbol: 15 pasos, 0 fallos",
+            "saltos: 110 de 110",
+            "ráfagas: 11 de 11",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
+        ],
+    },
+    // The sound, also from the settings window. It restarts in the middle.
+    Scenario {
+        name: SETTINGS_SOUND,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_sound.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("baja el volumen.", "<tab><inicio>"),
+            ("sube el volumen.", "<derecha><derecha><derecha>"),
+            ("foto del sonido.", "<esperar 1000><foto settings-sound>"),
+            (
+                "foto de los programas.",
+                "<esperar 1000><foto settings-sound-programs>",
+            ),
+            ("cierra la ventana.", "<alt+f4>"),
+        ],
+        expected: &[
+            "al empezar: [100, 100]",
+            "salida: Altavoces (mi-os)",
+            "formato: 2 canales, 16 bits, 48000 Hz",
+            "volumen: 100 %",
+            "balance: Centro",
+            "a cero: true, 0 %",
+            "tres pasos: true, 3 %",
+            "arrastrado: true, y escrito: true",
+            "sigue ahí: true",
+            "a la derecha: true, Derecha 100",
+            "por el silencio: true, 0, true",
+            "silenciado: true",
+            "y otra vez no: true",
+            "cambiado desde fuera: true",
+            "la prueba suena: true",
+            "la segunda acaba: true",
+            "sale en la lista: true",
+            "su volumen: true, silenciado: true",
+            "el de todo no cambia: [30, 30]",
+            "cerrada: Some(0)",
+            "se guarda solo: true",
+            "Reiniciando.",
+            "tras reiniciar: [37, 37], silenciado: true",
+            "Apagando.",
         ],
     },
     // The network, from the settings window and with the keyboard.
@@ -3157,6 +3281,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         NETWORK_STARTUP,
         TASKBAR,
         TRAY,
+        VOLUME_SLIDER,
         DESKTOP_BIN,
     ]
     .contains(&scenario.name)
@@ -3164,7 +3289,16 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.files.extend(desktop()?);
         build.files.extend(separate()?);
     }
-    if [SETTINGS, SETTINGS_NETWORK, SETTINGS_TREE, DESKTOP_SETTINGS].contains(&scenario.name) {
+    if [
+        SETTINGS,
+        SETTINGS_NETWORK,
+        SETTINGS_TREE,
+        SETTINGS_SOUND,
+        DESKTOP_SETTINGS,
+        VOLUME_SLIDER,
+    ]
+    .contains(&scenario.name)
+    {
         build.files.extend(settings()?);
     }
     let draws = [DIRECT3D, VULKAN, OPENGL].contains(&scenario.name);
@@ -3188,6 +3322,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         }
         if SHUTDOWN.contains(&scenario.name) {
             wait_off(vm)?;
+        }
+        if scenario.name == VOLUME_SLIDER {
+            watch_slider(vm)?;
+            // The gear opens the sound page, with the volume of the last press.
+            vm.type_keys("<ir 982,491><clic><esperar 4000><foto volume-settings>")?;
         }
         Ok(())
     })?;
@@ -3257,8 +3396,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             GDIPLUS_EDGES,
         )?;
     }
-    if scenario.name == SOUND {
-        sound::check(&folder.join(SOUND_FOLDER))?;
+    if let Some((name, tones)) = HEARD.iter().find(|(name, _)| *name == scenario.name) {
+        sound::check(&sound_folder(folder, name), tones)?;
     }
     if scenario.name == DIRECT3D {
         compare_saved(folder, DIRECT3D, "direct3d.exe surface", SURFACE_OUTPUT)?;
@@ -3310,6 +3449,53 @@ fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
 /// Starts in a temporary machine, deleted when done. `watch` waits for the
 /// result with it on, and a screenshot is saved afterwards. The disk is also
 /// temporary, unless one to keep is given.
+/// Presses the volume slider, once towards each side, and looks at the screen after each one. If it
+/// is as it was before the last change, the slider has gone back. Nothing else moves there, except
+/// the clock, which never goes back.
+fn watch_slider(vm: &Vm) -> Result {
+    /// More than the taskbar takes between two looks at the volume.
+    const WATCHED: Duration = Duration::from_millis(2500);
+    const PRESSES: usize = 10;
+    const PLACES: [&str; 2] = ["<ir 703,620>", "<ir 894,620>"];
+    let picture = vm.folder.join("volume-now.png");
+    let look = || -> Result<Vec<u8>> {
+        vm.screenshot(&picture)?;
+        read(&picture)
+    };
+    let (mut failures, mut total) = (0, 0);
+    for press in 0..PRESSES {
+        vm.type_keys(PLACES[press % 2])?;
+        std::thread::sleep(Duration::from_millis(400));
+        let mut seen = vec![look()?];
+        // At another moment of the taskbar's each time.
+        std::thread::sleep(Duration::from_millis(70) * press as u32);
+        vm.type_keys("<clic>")?;
+        let start = Instant::now();
+        let mut goes_back = false;
+        while start.elapsed() < WATCHED {
+            let now = look()?;
+            total += 1;
+            if seen.last() == Some(&now) {
+                continue;
+            }
+            goes_back |= seen.contains(&now);
+            seen.push(now);
+        }
+        if goes_back || seen.len() < 2 {
+            failures += 1;
+            println!(
+                "  press {press}: goes back: {goes_back}, {} pictures",
+                seen.len()
+            );
+        }
+    }
+    println!("  volume slider: {PRESSES} presses, {total} looks, {failures} wrong");
+    match failures {
+        0 => Ok(()),
+        _ => Err("the volume slider does not stay where it is put".into()),
+    }
+}
+
 fn run_temporary(
     scenario: &Scenario,
     build: &Build,
@@ -3367,8 +3553,9 @@ fn run_temporary(
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
-        if scenario.name == SOUND {
-            let sounds = folder.join(SOUND_FOLDER);
+        let is_heard = HEARD.iter().any(|(name, _)| *name == scenario.name);
+        if is_heard || [VOLUME_SLIDER, SETTINGS_SOUND].contains(&scenario.name) {
+            let sounds = sound_folder(folder, scenario.name);
             sound::prepare(&sounds)?;
             vm.plug_sound(Some(&sounds))?;
         }

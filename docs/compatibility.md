@@ -22,7 +22,7 @@ that feature would return, so that programs can continue without it.
 | Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
-| Multimedia | `winmm`, `mmdevapi`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
+| Multimedia | `winmm`, `mmdevapi`, `dsound`, `xaudio2_9`, `mf`, `mfplat`, `mfreadwrite`, `dxva2`, `msacm32` |
 
 Some of them are provided by another library. For example, `advapi32` is part of `kernel32`, and
 `ole32` is part of `combase`.
@@ -32,7 +32,7 @@ behind them, and say so with the error that Windows gives in that case:
 
 - Devices: `hid`, `winusb`, `bthprops.cpl` and `bluetoothapis` (Bluetooth), `winscard` (smart
   cards), `winbio` (fingerprints), `tbs` (security chip), `dinput8` and `newdev` (drivers).
-- Sound, video and graphics: `d3d12`, `dcomp`, `dsound`, `mf`, `mfplat`, `mfreadwrite`, `evr`,
+- Sound, video and graphics: `d3d12`, `dcomp`, `mf`, `mfplat`, `mfreadwrite`, `evr`,
   `dxva2`, `msacm32`, `msvfw32` and `avifil32`.
 - Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
 - Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
@@ -191,7 +191,8 @@ behind them, and say so with the error that Windows gives in that case:
   target of a shortcut moves, mi-os does not search for it.
 - `ShellExecute` opens programs, scripts, shortcuts and documents with the program registered in
   `HKEY_CLASSES_ROOT`. For unknown types, it asks which program to use. Folders open in `explorer`, unless
-  another file manager is registered. It does not open Internet addresses.
+  another file manager is registered. `.wav` files open in `player`. It does not open Internet
+  addresses.
 - `IShellFolder` lists, names, opens and renames the contents of folders. Its view (`IShellView`,
   `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
   `ExplorerBrowser`. The columns are name, size, type and date.
@@ -290,8 +291,14 @@ behind them, and say so with the error that Windows gives in that case:
 - `mmdevapi` is WASAPI in shared mode: `IAudioClient` up to version 3, its clock, and the volume of
   each program and of everything. There is no exclusive mode, and recording what is being played
   (loopback) gives an error. A program is not notified of the volume changes that another one makes.
-- The volume goes back to the maximum when mi-os restarts.
-- `dsound` still answers that there is no sound card, and there is no XAudio2.
+- The volume of everything is still there after a restart. That of each program is not.
+- `dsound` is DirectSound 8: buffers of any PCM or floating-point format, notifications, duplicates,
+  and 3D sound with distance, cones and the Doppler effect. It has no effects (`SetFX`), the primary
+  buffer cannot be written to, and it says that there is nothing to record with.
+- `xaudio2_9` is XAudio2, with X3DAudio, the volume meter and the reverb of its effects, and the four
+  of `CreateFX`. `xaudio2_8`, `xaudio2_9redist`, `xaudio2_7`, `x3daudio1_7` and `xapofx1_5` lead to
+  it, and the classes of version 2.7 are registered. It plays PCM, floating point and Microsoft ADPCM,
+  but not xWMA or XMA. The reverb is not the same one as on Windows, and sounds different.
 - Nothing can be recorded, and there is no video.
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.

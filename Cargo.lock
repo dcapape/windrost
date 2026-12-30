@@ -500,6 +500,7 @@ name = "dsound"
 version = "0.1.0"
 dependencies = [
  "comun",
+ "libm",
 ]
 
 [[package]]
@@ -1177,6 +1178,10 @@ dependencies = [
  "der",
  "spki",
 ]
+
+[[package]]
+name = "player"
+version = "0.1.0"
 
 [[package]]
 name = "poly1305"
@@ -2080,6 +2085,14 @@ checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
  "curve25519-dalek",
  "rand_core",
+]
+
+[[package]]
+name = "xaudio2"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "libm",
 ]
 
 [[package]]

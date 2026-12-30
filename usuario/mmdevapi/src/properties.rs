@@ -1,6 +1,5 @@
 //! What is known of a device: `IPropertyStore`. It cannot be changed.
 
-use crate::client::MIX_FORMAT;
 use crate::object::{Object, Table, UNKNOWN, guid, query};
 use crate::{E_INVALIDARG, E_OUTOFMEMORY, E_POINTER, S_OK, device, give_bytes, give_text};
 
@@ -21,6 +20,13 @@ enum Value {
     Bytes(&'static [u8]),
 }
 
+/// `WAVEFORMATEXTENSIBLE` of what the card is given, which is not that of the mix: 48 kHz, two
+/// channels, 16 bits.
+const CARD_FORMAT: [u8; 40] = [
+    0xFE, 0xFF, 2, 0, 0x80, 0xBB, 0, 0, 0, 0xEE, 2, 0, 4, 0, 16, 0, 22, 0, 16, 0, 3, 0, 0, 0, 1, 0,
+    0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+];
+
 /// `Speakers`, and that there are two: on the left and on the right.
 const SPEAKERS: u32 = 1;
 const LEFT_AND_RIGHT: u32 = 3;
@@ -34,7 +40,7 @@ const ALL: [(Key, Value); 8] = [
     ((ENDPOINT, 0), Value::Number(SPEAKERS)),
     ((ENDPOINT, 3), Value::Number(LEFT_AND_RIGHT)),
     ((ENDPOINT, 4), Value::Text(device::IDENTIFIER)),
-    ((ENGINE, 0), Value::Bytes(&MIX_FORMAT)),
+    ((ENGINE, 0), Value::Bytes(&CARD_FORMAT)),
 ];
 
 static TABLE: Table<8> = Table([

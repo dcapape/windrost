@@ -57,7 +57,7 @@ const SHARED: u32 = 0;
 const EXCLUSIVE: u32 = 1;
 
 /// `WAVEFORMATEXTENSIBLE` of what is mixed: 48 kHz, two channels, 32-bit floating point.
-pub const MIX_FORMAT: [u8; 40] = [
+const MIX_FORMAT: [u8; 40] = [
     0xFE, 0xFF, 2, 0, 0x80, 0xBB, 0, 0, 0, 0xDC, 5, 0, 8, 0, 32, 0, 22, 0, 32, 0, 3, 0, 0, 0, 3, 0,
     0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
 ];

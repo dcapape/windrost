@@ -5,6 +5,7 @@
 //! When there is nothing it stops the card and sleeps.
 
 mod hda;
+mod saved;
 
 use crate::process;
 use crate::scheduler::{self, WaitFor, ticks};
@@ -18,6 +19,7 @@ use comun::nt::{SoundInformation, SoundSession, Status, sound};
 use core::sync::atomic::{AtomicU64, Ordering};
 use hda::{Card, FRAMES, Failure};
 pub use hda::{Frame, RATE};
+pub use saved::save;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -26,6 +28,8 @@ const PRIORITY: u8 = 24;
 /// How far ahead of what is being heard it is mixed: 40 ms. A tick lasts ten, and VirtualBox reads
 /// the buffer in bites.
 const AHEAD: u64 = RATE as u64 / 25;
+/// With less than this ahead, 20 ms, a program that has run out is no longer waited for.
+const LEAST: u64 = RATE as u64 / 50;
 /// Rounds with nothing to sound after which the card stops.
 const REST: u32 = 2 * scheduler::TICKS_PER_SECOND as u32;
 /// Largest buffer of a stream: two seconds.
@@ -72,7 +76,7 @@ struct State {
     end: u64,
 }
 
-/// Starts the card, if there is one.
+/// Starts the card, if there is one, with the volume it had. The disk has to be there already.
 pub fn init() -> core::result::Result<bool, &'static str> {
     let card = match Card::find() {
         Ok(Some(card)) => card,
@@ -80,6 +84,7 @@ pub fn init() -> core::result::Result<bool, &'static str> {
         Err(Failure::NoMemory) => return Err("no hay memoria"),
         Err(Failure::Broken(what)) => return Err(what),
     };
+    let (volume, is_muted) = saved::read().unwrap_or(([sound::FULL; 2], false));
     *ENGINE.lock() = Some(Engine {
         card,
         streams: Vec::new(),
@@ -89,10 +94,12 @@ pub fn init() -> core::result::Result<bool, &'static str> {
         base: 0,
         is_playing: false,
         resting: 0,
-        volume: [sound::FULL; 2],
-        is_muted: false,
+        volume,
+        is_muted,
         mix: Vec::new(),
     });
+    // Without memory for this one, it is only saved when powering off.
+    _ = scheduler::spawn("volumen", scheduler::NORMAL, || saved::keep());
     let thread = scheduler::spawn("sonido", PRIORITY, || {
         loop {
             let starts = STARTS.load(Ordering::Relaxed);
@@ -156,8 +163,23 @@ impl Engine {
         self.written = self.written.max(self.played);
     }
 
+    /// How much to mix now. When the card takes a big bite, more is missing than what a program with
+    /// a short buffer can have queued. What it has is mixed, and the rest waits for the next round:
+    /// filling it with silence would cut its sound, and there is still time.
+    fn missing(&self, streams: &[Arc<Stream>]) -> u64 {
+        let all = (self.played + AHEAD).saturating_sub(self.written);
+        let needed = (self.played + LEAST).saturating_sub(self.written);
+        let queued = streams.iter().filter_map(|stream| {
+            let state = stream.state.lock();
+            // One that was already silent has nothing to cut.
+            let sounds = !state.queue.is_empty() || state.taken > 0 && state.end == self.written;
+            (state.is_running && sounds).then_some(state.queue.len() as u64)
+        });
+        all.min(queued.min().unwrap_or(all).max(needed))
+    }
+
     fn fill(&mut self, streams: &[Arc<Stream>]) {
-        let missing = (self.played + AHEAD).saturating_sub(self.written);
+        let missing = self.missing(streams);
         self.mix.clear();
         self.mix.resize(missing as usize, [0; 2]);
         for stream in streams {
@@ -227,8 +249,14 @@ pub fn control(action: u32, value: u64) -> Result {
     let mut engine = ENGINE.lock();
     let engine = engine.as_mut().ok_or(Status::INVALID_DEVICE_REQUEST)?;
     match action {
-        sound::VOLUME => engine.volume = check_volume(value)?,
-        sound::MUTE => engine.is_muted = value != 0,
+        sound::VOLUME => {
+            engine.volume = check_volume(value)?;
+            saved::changed();
+        }
+        sound::MUTE => {
+            engine.is_muted = value != 0;
+            saved::changed();
+        }
         sound::PROCESS_VOLUME | sound::PROCESS_MUTE => {
             let (process, value) = (value & 0xFFFF_FFFF, (value >> 32) as u32);
             // Those of processes that have already ended are of no use.

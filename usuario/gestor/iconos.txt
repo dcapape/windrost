@@ -145,6 +145,7 @@ e995 speaker_2
 e9bd weather_cloudy
 e9ce question_circle
 e9d9 pulse
+e9e9 options
 ea8f alert
 eb05 data_pie
 eb51 heart

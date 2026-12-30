@@ -1008,7 +1008,7 @@ fn open_folder(path: &str, disposition: u32) -> Result<(OpenFile, u64)> {
 }
 
 /// Creates a folder and the ones that contain it, if they do not exist.
-fn create_folders(path: &str) -> Result {
+pub fn create_folders(path: &str) -> Result {
     let parents = path.match_indices('\\').skip(1).map(|(at, _)| &path[..at]);
     for folder in parents.chain([path]) {
         open_folder(folder, file::OPEN_IF)?;
