@@ -21,6 +21,7 @@ mod default;
 mod desktop;
 mod dialog;
 mod directory;
+mod display;
 mod edit;
 mod effects;
 mod extract;

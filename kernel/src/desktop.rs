@@ -4,13 +4,14 @@
 //! is the background.
 
 use crate::console;
+use crate::display::{self, Lines};
 use crate::limine;
 use crate::memory::OutOfMemory;
 use crate::scheduler;
 use crate::sync::SpinLock;
 use crate::window;
 use alloc::vec::Vec;
-use comun::window::{Rect, cursor};
+use comun::window::{DisplayMode, Rect, cursor};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// Below input and above programs.
@@ -37,8 +38,13 @@ pub struct Canvas {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u32>,
-    screen: *mut u8,
-    pitch: usize,
+    /// What each level of red, green and blue becomes on the screen, if it is not the same.
+    pub table: Option<Vec<[u8; 256]>>,
+    /// Where the first pixel goes, and the bytes from each one to the next and to the one below:
+    /// that is how the screen is turned.
+    first: *mut u8,
+    across: isize,
+    down: isize,
     shifts: [u8; 3],
 }
 
@@ -50,10 +56,38 @@ impl Canvas {
         width: 0,
         height: 0,
         pixels: Vec::new(),
-        screen: core::ptr::null_mut(),
-        pitch: 0,
+        table: None,
+        first: core::ptr::null_mut(),
+        across: 0,
+        down: 0,
         shifts: [16, 8, 0],
     };
+
+    /// One for that mode, with the colors of the one there was.
+    pub fn new(mode: &DisplayMode, lines: Lines, old: &mut Self) -> Self {
+        let pitch = lines.pitch as isize;
+        let (right, bottom) = (
+            (lines.width as isize - 1) * 4,
+            (lines.height as isize - 1) * pitch,
+        );
+        // The first quarter turn leaves the top of what is shown at the left of the screen.
+        let (first, across, down) = match mode.turn {
+            1 => (bottom, -pitch, 4),
+            2 => (bottom + right, -4, -pitch),
+            3 => (right, pitch, -4),
+            _ => (0, 4, pitch),
+        };
+        Self {
+            width: mode.width as i32,
+            height: mode.height as i32,
+            pixels: alloc::vec![0; (mode.width * mode.height) as usize],
+            table: old.table.take(),
+            first: lines.address.wrapping_offset(first),
+            across,
+            down,
+            shifts: old.shifts,
+        }
+    }
 
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, self.width, self.height)
@@ -92,25 +126,30 @@ impl Canvas {
 
     /// Passes an area to the screen.
     fn show(&self, area: &Rect) {
-        let native = self.shifts == [16, 8, 0];
+        let native = self.shifts == [16, 8, 0] && self.across == 4 && self.table.is_none();
         for row in area.top..area.bottom {
             let from = (row * self.width + area.left) as usize;
             let line = &self.pixels[from..from + area.width() as usize];
             // SAFETY: the area falls inside the screen, which is the size of the canvas.
             unsafe {
-                let to = self
-                    .screen
-                    .add(row as usize * self.pitch + area.left as usize * 4)
-                    .cast::<u32>();
+                let offset = row as isize * self.down + area.left as isize * self.across;
+                let mut to = self.first.offset(offset);
                 if native {
-                    core::ptr::copy_nonoverlapping(line.as_ptr(), to, line.len());
+                    core::ptr::copy_nonoverlapping(line.as_ptr(), to.cast(), line.len());
                     continue;
                 }
-                for (index, pixel) in line.iter().enumerate() {
-                    let part = |from: u32, to: u8| (pixel >> from & 0xFF) << to;
-                    let [red, green, blue] = self.shifts;
-                    to.add(index)
-                        .write_volatile(part(16, red) | part(8, green) | part(0, blue));
+                let [red, green, blue] = self.shifts;
+                for &pixel in line {
+                    let [_, r, g, b] = pixel.to_be_bytes();
+                    let [r, g, b] = match self.table.as_deref() {
+                        Some([reds, greens, blues]) => {
+                            [reds[r as usize], greens[g as usize], blues[b as usize]]
+                        }
+                        _ => [r, g, b],
+                    };
+                    let color = (r as u32) << red | (g as u32) << green | (b as u32) << blue;
+                    to.cast::<u32>().write_volatile(color);
+                    to = to.wrapping_offset(self.across);
                 }
             }
         }
@@ -132,20 +171,28 @@ pub fn init() -> Result<(), OutOfMemory> {
     let Some(fb) = limine::framebuffer().filter(|_| console::is_ready()) else {
         return Ok(());
     };
-    let size = (fb.width * fb.height) as usize;
-    window::init(Canvas {
-        width: fb.width as i32,
-        height: fb.height as i32,
-        pixels: alloc::vec![0; size],
-        screen: fb.address,
-        pitch: fb.pitch as usize,
-        shifts: [fb.red_mask_shift, fb.green_mask_shift, fb.blue_mask_shift],
-    });
+    let (width, height) = (fb.width as u32, fb.height as u32);
+    display::init(width, height)?;
+    let mode = DisplayMode {
+        width,
+        height,
+        turn: 0,
+    };
+    let mut first = Canvas::EMPTY;
+    first.shifts = shifts();
+    window::init(Canvas::new(&mode, display::lines(), &mut first));
     console::draw_in_memory(fb.width as usize, fb.height as usize);
     READY.store(true, Relaxed);
     damage(Rect::sized(0, 0, fb.width as i32, fb.height as i32));
     scheduler::spawn("escritorio", PRIORITY, serve)?;
     Ok(())
+}
+
+/// Those of red, green and blue in a pixel of the screen. They are the same in all the modes.
+pub fn shifts() -> [u8; 3] {
+    limine::framebuffer().map_or([16, 8, 0], |fb| {
+        [fb.red_mask_shift, fb.green_mask_shift, fb.blue_mask_shift]
+    })
 }
 
 pub fn is_ready() -> bool {

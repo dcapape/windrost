@@ -310,8 +310,11 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
 | `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
 | `configuracion proxy` | Proxy server and its exceptions |
-| `configuracion sonido` | Volume, balance and mute of the sound, and a test sound. The settings button of the sound panel opens this page |
-| `configuracion programas` | The volume of each program that is using the sound |
+| `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
+| `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
+| `configuracion tono` | A tint for the whole screen, for reading with less contrast |
+| `configuracion sonido` | Volume, balance, mute and mono sound, and a test sound. The settings button of the sound panel opens this page |
+| `configuracion programas` | The volume of everything and of each program that is using the sound. **Restablecer** puts all the programs back |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.

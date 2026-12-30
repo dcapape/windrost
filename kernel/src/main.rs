@@ -7,11 +7,13 @@ mod arch;
 mod benchmark;
 mod console;
 mod desktop;
+mod display;
 mod exception;
 mod fs;
 mod information;
 mod input;
 mod job;
+mod kept;
 mod keyboard;
 mod letters;
 mod limine;
@@ -53,6 +55,7 @@ extern "C" fn kmain() -> ! {
         limine::base_revision_supported(),
         "Limine no admite la revisión de protocolo pedida"
     );
+    display::set_first();
     match limine::framebuffer() {
         Some(fb) => {
             console::init(fb);
@@ -112,6 +115,9 @@ extern "C" fn kmain() -> ! {
         Err(Status::NO_SUCH_FILE) => println!("Disco: no hay"),
         Err(error) => println!("Disco: error {:#x}", error.0),
     }
+
+    display::restore();
+    kept::init();
 
     match net::init() {
         Ok(Some([a, b, c, d, e, f])) => {

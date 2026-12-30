@@ -8,7 +8,7 @@ use crate::message::{SendMessageA, SendMessageTimeoutW, SendNotifyMessageW};
 use crate::native::*;
 use crate::text::{give_narrow, wide};
 use crate::window::{self, GetPropW, RemovePropW, SetPropW};
-use crate::{Bool, FALSE, clipboard, icon, message_box, system};
+use crate::{Bool, FALSE, clipboard, icon, message_box};
 use alloc::vec::Vec;
 
 #[unsafe(no_mangle)]
@@ -475,30 +475,4 @@ pub unsafe extern "system" fn MessageBoxIndirectA(parameters: *const BoxParamete
         (given.text, given.title) = (text, title);
         MessageBoxIndirectW(&given)
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ChangeDisplaySettingsA(mode: u64, flags: u32) -> i32 {
-    system::ChangeDisplaySettingsW(mode, flags)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ChangeDisplaySettingsExA(
-    device: u64,
-    mode: u64,
-    window: u64,
-    flags: u32,
-    parameter: u64,
-) -> i32 {
-    system::ChangeDisplaySettingsExW(device, mode, window, flags, parameter)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn EnumDisplaySettingsExA(
-    device: u64,
-    mode: u32,
-    target: *mut u8,
-    _: u32,
-) -> Bool {
-    unsafe { system::EnumDisplaySettingsA(device, mode, target) }
 }

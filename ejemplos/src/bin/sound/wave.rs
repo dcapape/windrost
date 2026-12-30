@@ -1,6 +1,7 @@
 //! `waveOut` and `PlaySound`.
 
 use crate::{Result, tone};
+use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -86,6 +87,7 @@ unsafe extern "system" {
     fn waveOutPause(device: Device) -> u32;
     fn waveOutPrepareHeader(device: Device, header: *mut Header, size: u32) -> u32;
     fn waveOutReset(device: Device) -> u32;
+    fn waveOutSetVolume(device: Device, both: u32) -> u32;
     fn waveOutRestart(device: Device) -> u32;
     fn waveOutUnprepareHeader(device: Device, header: *mut Header, size: u32) -> u32;
     fn waveOutWrite(device: Device, header: *mut Header, size: u32) -> u32;
@@ -93,6 +95,8 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GetProcAddress(module: usize, name: *const c_char) -> *const c_void;
+    fn LoadLibraryA(name: *const c_char) -> usize;
     fn CreateEventW(security: usize, manual: i32, set: i32, name: usize) -> usize;
     fn WaitForSingleObject(handle: usize, milliseconds: u32) -> u32;
 }
@@ -269,6 +273,45 @@ fn file() -> i32 {
     unsafe { PlaySoundA(file.as_ptr(), 0, MEMORY | NO_DEFAULT) }
 }
 
+/// What only goes to the left is heard on both sides, if that is what has been chosen in mi-os.
+fn mono() -> Result {
+    type Set = unsafe extern "system" fn(i32) -> i32;
+    const ONLY_LEFT: u32 = 0xFFFF;
+    let format = Format::new(48_000, 2, 16);
+    let data = format.tone(800, 400);
+    let mut header = block(&data);
+    unsafe {
+        let module = LoadLibraryA(c"mmdevapi.dll".as_ptr());
+        let address = GetProcAddress(module, c"MiosSetMono".as_ptr());
+        if address.is_null() {
+            return Err("falta MiosSetMono".into());
+        }
+        let set = std::mem::transmute::<*const c_void, Set>(address);
+        let event = CreateEventW(0, 0, 0, 0);
+        let mut device = 0;
+        let open = waveOutOpen(&mut device, ANY, &format, event, 0, BY_EVENT);
+        check("waveOutOpen", open)?;
+        check("waveOutSetVolume", waveOutSetVolume(device, ONLY_LEFT))?;
+        set(1);
+        waveOutPrepareHeader(device, &mut header, HEADER_SIZE);
+        check(
+            "waveOutWrite",
+            waveOutWrite(device, &mut header, HEADER_SIZE),
+        )?;
+        while !is_done(&header) {
+            if WaitForSingleObject(event, 5000) != 0 {
+                return Err("el sonido mono no termina".into());
+            }
+        }
+        // What the card still has.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        set(0);
+        waveOutUnprepareHeader(device, &mut header, HEADER_SIZE);
+        check("waveOutClose", waveOutClose(device))?;
+    }
+    Ok(())
+}
+
 pub fn run() -> Result {
     unsafe {
         let count = waveOutGetNumDevs();
@@ -293,6 +336,7 @@ pub fn run() -> Result {
     turns()?;
     reset()?;
     println!("PlaySound: {}", file());
+    mono()?;
     println!("ondas reproducidas");
     Ok(())
 }

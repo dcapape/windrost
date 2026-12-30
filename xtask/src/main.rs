@@ -112,7 +112,7 @@ const D3D12: &str = "d3d12.dll";
 const START_MENU: &str = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 120] = [
+const PROGRAMS: [(&str, &str); 121] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -199,6 +199,7 @@ const PROGRAMS: [(&str, &str); 120] = [
     ("sign_in.exe", TESTS),
     ("explorador.exe", TESTS),
     ("ajustes.exe", TESTS),
+    ("settings_display.exe", TESTS),
     ("settings_network.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
@@ -270,6 +271,7 @@ const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
 const SETTINGS_SOUND: &str = "settings-sound";
+const SETTINGS_DISPLAY: &str = "settings-display";
 const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
@@ -457,13 +459,14 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 6] = [
+const SHUTDOWN: [&str; 7] = [
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
     "zone",
     TIME_SYNC,
     SETTINGS_SOUND,
+    SETTINGS_DISPLAY,
 ];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
@@ -1343,7 +1346,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 87] = [
+const SCENARIOS: [Scenario; 88] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -3141,6 +3144,9 @@ const SCENARIOS: [Scenario; 87] = [
             ("pulsa fila 8.", "<ir 110,335><clic>"),
             ("pulsa fila 9.", "<ir 110,367><clic>"),
             ("pulsa fila 10.", "<ir 110,399><clic>"),
+            ("pulsa fila 11.", "<ir 110,431><clic>"),
+            ("pulsa fila 12.", "<ir 110,463><clic>"),
+            ("pulsa fila 13.", "<ir 110,495><clic>"),
             ("pulsa fila 3 otra vez.", "<ir 110,175><clic>"),
             ("pulsa plegar.", "<foto settings-tree><ir 44,111><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
@@ -3150,9 +3156,9 @@ const SCENARIOS: [Scenario; 87] = [
         ],
         expected: &[
             "empieza bien: true",
-            "árbol: 15 pasos, 0 fallos",
-            "saltos: 110 de 110",
-            "ráfagas: 11 de 11",
+            "árbol: 18 pasos, 0 fallos",
+            "saltos: 182 de 182",
+            "ráfagas: 14 de 14",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -3190,14 +3196,85 @@ const SCENARIOS: [Scenario; 87] = [
             "y otra vez no: true",
             "cambiado desde fuera: true",
             "la prueba suena: true",
+            "mono: [true, true, false]",
             "la segunda acaba: true",
             "sale en la lista: true",
             "su volumen: true, silenciado: true",
             "el de todo no cambia: [30, 30]",
+            "restablecido: Some((100, false, true))",
             "cerrada: Some(0)",
             "se guarda solo: true",
             "Reiniciando.",
-            "tras reiniciar: [37, 37], silenciado: true",
+            "tras reiniciar: [37, 37], silenciado: true, mono: true",
+            "Apagando.",
+        ],
+    },
+    // The screen, also from the settings window and with the desktop open. It restarts at the end.
+    Scenario {
+        name: SETTINGS_DISPLAY,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_display.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto: pequeña.", "<foto display-small>"),
+            ("foto: rampa.", "<foto display-ramp>"),
+            ("foto: pantalla.", "<foto display-page>"),
+            ("foto: elegida.", "<foto display-chosen>"),
+            ("foto: de lado.", "<foto display-turned>"),
+            ("foto: brillo.", "<foto display-dark>"),
+            ("foto: cálida.", "<foto display-warm>"),
+            ("foto: tono.", "<foto display-tint>"),
+            ("cierra la ventana.", "<alt+f4>"),
+            ("foto: reinicio.", "<foto display-kept>"),
+        ],
+        expected: &[
+            "modo: 1024x768, 32 bits, giro 0, (1024, 768)",
+            "modos: true, true, true",
+            "uno que no hay: -2",
+            "solo probar: 0, 1024x768, 32 bits, giro 0, (1024, 768)",
+            "cambiar: 0, 800x600, 32 bits, giro 0, (800, 600)",
+            "volver: 0, 1024x768, 32 bits, giro 0, (1024, 768)",
+            "juego: 0, 640x480, 32 bits, giro 0, (640, 480)",
+            "al acabar el juego: true, 1024x768, 32 bits, giro 0, (1024, 768)",
+            "rampa: [0, 32896, 65535]",
+            "otra: true, true",
+            "la barra: true",
+            "resoluciones: true",
+            "orientaciones: 4",
+            "frecuencia: 60 Hz",
+            "escala: 100 %",
+            "elegida: true",
+            "pregunta: true",
+            "deshecha: true",
+            "sin pregunta: true",
+            "otra: true",
+            "a los 8 s: (800, 600)",
+            "sola: true",
+            "de lado: true",
+            "giro: 768x1024, 32 bits, giro 1, (768, 1024)",
+            "derecha: true",
+            "otra vez: true",
+            "conservada: true",
+            "brillo: true",
+            "escrito: true",
+            "todo el brillo: 100",
+            "horas: 48",
+            "cálida: [1, 100]",
+            "con horario: 1",
+            "a su hora: true, 1",
+            "a mano se queda: true",
+            "se hace de día: true",
+            "se hace de noche: true",
+            "sin horario: [0, 0]",
+            "tonos: 7",
+            "menta: true",
+            "activado: true",
+            "intensidad: 100",
+            "cerrada: Some(0)",
+            "Reiniciando.",
+            "tras reiniciar: 1280x800, 32 bits, giro 0, (1280, 800)",
+            "colores: 100, 100, 1, bde8cf, 100",
             "Apagando.",
         ],
     },
@@ -3522,6 +3599,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if [
         DESKTOP,
         DESKTOP_SETTINGS,
+        SETTINGS_DISPLAY,
         TIME_STARTUP,
         NETWORK_STARTUP,
         TASKBAR,
@@ -3539,6 +3617,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_NETWORK,
         SETTINGS_TREE,
         SETTINGS_SOUND,
+        SETTINGS_DISPLAY,
         DESKTOP_SETTINGS,
         VOLUME_SLIDER,
     ]

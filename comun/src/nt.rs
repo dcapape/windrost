@@ -297,6 +297,8 @@ pub mod sound {
     /// process goes in the lower half and the value in the upper half.
     pub const PROCESS_VOLUME: u32 = 6;
     pub const PROCESS_MUTE: u32 = 7;
+    /// Whether both sides of the card sound the same.
+    pub const MONO: u32 = 8;
 }
 
 /// The sound of a process: how it is and how loud.
@@ -324,6 +326,8 @@ pub struct SoundInformation {
     pub position: u64,
     /// When, in units of the performance counter.
     pub time: i64,
+    /// Only of the card.
+    pub is_mono: u32,
 }
 
 /// Jobs: groups of processes with common limits.

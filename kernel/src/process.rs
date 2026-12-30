@@ -709,6 +709,7 @@ pub fn exit_thread() -> ! {
             process.finish(thread.exit_status());
             process.usage.finish();
             job::process_ended(process);
+            crate::display::process_ended(process.id);
             // Frees its memory now, and with it the files of its program and its DLLs.
             process.space.lock().clear();
             process.ended.store(true, Ordering::Release);

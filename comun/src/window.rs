@@ -329,6 +329,17 @@ pub mod operation {
     pub const ADD_HOT_KEY: u32 = 47;
     /// `(número)`
     pub const REMOVE_HOT_KEY: u32 = 48;
+    /// The current mode and the sizes there are. `(*DisplayMode, *[u32; 2], capacity, *u32 how
+    /// many)`
+    pub const DISPLAY_MODES: u32 = 49;
+    /// `(*DisplayMode or zero for the chosen one, display::*)`
+    pub const SET_DISPLAY_MODE: u32 = 50;
+    /// `(*DisplayColors)`
+    pub const DISPLAY_COLORS: u32 = 51;
+    pub const SET_DISPLAY_COLORS: u32 = 52;
+    /// The one that a program has set. `(*[u16; 768])`
+    pub const DISPLAY_RAMP: u32 = 53;
+    pub const SET_DISPLAY_RAMP: u32 = 54;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
@@ -418,4 +429,151 @@ pub mod cursor {
     pub const SIZE_ALL: u32 = 10;
     pub const NO: u32 = 11;
     pub const LAST: u32 = NO;
+}
+
+/// What to do with a mode of the screen. With nothing, it is only checked.
+pub mod display {
+    pub const SET: u32 = 1;
+    /// It is the one there will be from now on.
+    pub const SAVE: u32 = 2;
+    /// Only until the program ends.
+    pub const BORROW: u32 = 4;
+}
+
+/// A mode of the screen: the size as it is seen, and the quarter turns.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DisplayMode {
+    pub width: u32,
+    pub height: u32,
+    /// `DMDO_*`.
+    pub turn: u32,
+}
+
+impl DisplayMode {
+    pub const NONE: Self = Self {
+        width: 0,
+        height: 0,
+        turn: 0,
+    };
+
+    /// The size it has for the card.
+    pub fn unturned(&self) -> (u32, u32) {
+        match self.turn % 2 {
+            0 => (self.width, self.height),
+            _ => (self.height, self.width),
+        }
+    }
+}
+
+/// The colors the screen is shown with. The strengths and the brightness are percentages.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DisplayColors {
+    pub brightness: u32,
+    /// The night light: whether it is on now, and how warm it is.
+    pub is_warm: u32,
+    pub warmth: u32,
+    /// Whether it turns on and off by itself, and at which minutes of the day.
+    pub is_scheduled: u32,
+    pub start: u32,
+    pub end: u32,
+    pub is_tinted: u32,
+    /// `0xRRGGBB`.
+    pub tint: u32,
+    pub tint_strength: u32,
+}
+
+impl DisplayColors {
+    /// The part of a color that is shown when it is not changed.
+    pub const WHOLE: u32 = 1 << 16;
+    /// With less it would not be possible to see how to raise it.
+    pub const DARKEST: u32 = 10;
+    const DAY: u32 = 24 * 60;
+
+    pub const PLAIN: Self = Self {
+        brightness: 100,
+        is_warm: 0,
+        warmth: 50,
+        is_scheduled: 0,
+        start: 21 * 60,
+        end: 7 * 60,
+        is_tinted: 0,
+        tint: 0xF2_CEA0,
+        tint_strength: 50,
+    };
+
+    pub fn is_valid(&self) -> bool {
+        (Self::DARKEST..=100).contains(&self.brightness)
+            && self.warmth <= 100
+            && self.tint_strength <= 100
+            && self.start < Self::DAY
+            && self.end < Self::DAY
+            && self.tint <= 0xFF_FFFF
+    }
+
+    pub fn numbers(&self) -> [u32; 9] {
+        [
+            self.brightness,
+            self.is_warm,
+            self.warmth,
+            self.is_scheduled,
+            self.start,
+            self.end,
+            self.is_tinted,
+            self.tint,
+            self.tint_strength,
+        ]
+    }
+
+    pub fn from_numbers(numbers: [u32; 9]) -> Self {
+        let [
+            brightness,
+            is_warm,
+            warmth,
+            is_scheduled,
+            start,
+            end,
+            is_tinted,
+            tint,
+            tint_strength,
+        ] = numbers;
+        Self {
+            brightness,
+            is_warm,
+            warmth,
+            is_scheduled,
+            start,
+            end,
+            is_tinted,
+            tint,
+            tint_strength,
+        }
+    }
+
+    /// Whether the night light has to be on at that minute of the day.
+    pub fn is_night(&self, minute: u32) -> bool {
+        match self.start <= self.end {
+            true => (self.start..self.end).contains(&minute),
+            false => minute >= self.start || minute < self.end,
+        }
+    }
+
+    /// How much of the red, the green and the blue is shown, out of `WHOLE`.
+    pub fn parts(&self) -> [u32; 3] {
+        /// What the warmest one takes away from each color, as a percentage: it is the white of a
+        /// candle.
+        const WARMEST: [u32; 3] = [0, 45, 90];
+        core::array::from_fn(|color| {
+            let mut part = Self::WHOLE as u64 * self.brightness as u64 / 100;
+            if self.is_warm != 0 {
+                part = part * (100 * 100 - WARMEST[color] * self.warmth) as u64 / (100 * 100);
+            }
+            if self.is_tinted != 0 {
+                let missing = 255 - (self.tint >> (16 - 8 * color) & 0xFF);
+                part = part * (255 * 100 - missing * self.tint_strength) as u64 / (255 * 100);
+            }
+            part as u32
+        })
+    }
 }

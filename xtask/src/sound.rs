@@ -39,6 +39,8 @@ pub const TONES: &[Tone] = &[
     (440.0, 500.0, HALF),
     (630.0, 400.0, HALF),
     (880.0, 400.0, HALF),
+    // Only on the left, with mono sound.
+    (800.0, 400.0, [0.25; 2]),
     // WASAPI with the format of the mix, with another one and with the volume turned down.
     (1000.0, 500.0, HALF),
     (700.0, 500.0, HALF),

@@ -10,7 +10,7 @@ use crate::limine::Framebuffer;
 use crate::serial;
 use crate::sync::{Mutex, MutexGuard};
 use crate::terminal::Input;
-use crate::{desktop, letters, limine, process, window};
+use crate::{desktop, display, letters, process, window};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -393,6 +393,15 @@ pub fn draw_in_memory(width: usize, height: usize) {
     screen.pitch = width * 4;
     screen.redraw();
     screen.show_cursor();
+}
+
+/// Adapts the main one to another size of the screen.
+pub fn fit(width: usize, height: usize) {
+    let cols = (width / CELL_W).clamp(1, MAX_COLS);
+    let rows = (height / CELL_H).clamp(1, MAX_ROWS);
+    MAIN.set_size(cols, rows);
+    // It has to cover the whole screen, also what is left over.
+    draw_in_memory(width, height);
 }
 
 impl Screen {
@@ -1065,7 +1074,6 @@ impl Console {
 
     /// Changes its size and tells the program, as if it were one more key.
     pub fn resize(&self, cols: usize, rows: usize) -> Result<(), Status> {
-        const SIZE_CHANGED: u16 = 4;
         if self.id == 0 {
             return Err(Status::NOT_SUPPORTED);
         }
@@ -1074,10 +1082,15 @@ impl Console {
         } else {
             (8, 2)
         };
-        let (cols, rows) = (cols.clamp(least.0, MAX_COLS), rows.clamp(least.1, MAX_ROWS));
+        self.set_size(cols.clamp(least.0, MAX_COLS), rows.clamp(least.1, MAX_ROWS));
+        Ok(())
+    }
+
+    fn set_size(&self, cols: usize, rows: usize) {
+        const SIZE_CHANGED: u16 = 4;
         let mut output = self.output.lock();
         if (cols, rows) == (output.screen.cols, output.screen.rows) {
-            return Ok(());
+            return;
         }
         output.screen.resize(cols, rows);
         output.screen.tell_all();
@@ -1088,7 +1101,6 @@ impl Console {
             down: (rows as u32) << 16 | cols as u32,
             ..InputRecord::default()
         }]);
-        Ok(())
     }
 
     /// Views earlier lines, or later ones if negative.
@@ -1382,11 +1394,17 @@ pub unsafe fn enter_panic() {
     // The desktop no longer works: the message goes straight to the screen.
     let mut console = MAIN.output.lock();
     let screen = &mut console.screen;
-    if let Some(fb) = limine::framebuffer().filter(|_| !screen.pixels.is_empty()) {
+    if !screen.pixels.is_empty() {
         core::mem::forget(core::mem::take(&mut screen.pixels));
-        screen.address = fb.address;
-        screen.pitch = fb.pitch as usize;
-        screen.shifts = [fb.red_mask_shift, fb.green_mask_shift, fb.blue_mask_shift];
+        // Turned or not, it is written as it comes.
+        let lines = display::lines();
+        screen.address = lines.address;
+        screen.pitch = lines.pitch;
+        screen.shifts = desktop::shifts();
+        screen.cols = screen.cols.min(lines.width as usize / CELL_W);
+        screen.rows = screen.rows.min(lines.height as usize / CELL_H);
+        screen.row = screen.row.min(screen.rows - 1);
+        screen.col = screen.col.min(screen.cols);
         screen.redraw();
     }
 }

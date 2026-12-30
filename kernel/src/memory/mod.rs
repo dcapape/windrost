@@ -22,6 +22,8 @@ pub const APIC_BASE: u64 = 0xFFFF_E000_0000_0000;
 pub const NETWORK_BASE: u64 = APIC_BASE + (1 << 30);
 /// And those of the sound card.
 pub const SOUND_BASE: u64 = NETWORK_BASE + (1 << 30);
+/// The memory of the graphics card.
+pub const DISPLAY_BASE: u64 = SOUND_BASE + (1 << 30);
 /// For the paging tests.
 pub const SCRATCH_BASE: u64 = 0xFFFF_F000_0000_0000;
 

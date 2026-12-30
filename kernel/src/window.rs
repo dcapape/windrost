@@ -273,6 +273,35 @@ pub fn init(canvas: Canvas) {
     desktop.canvas = canvas;
 }
 
+/// Changes something of how the screen is composed, while nobody is composing it.
+pub fn change_canvas(change: impl FnOnce(&mut Canvas) -> Result) -> Result {
+    let mut desktop = DESKTOP.lock();
+    let before = (desktop.canvas.width, desktop.canvas.height);
+    let result = change(&mut desktop.canvas);
+    let Canvas { width, height, .. } = desktop.canvas;
+    if before != (width, height) {
+        // Whoever reserved a part of it will do so again.
+        desktop.work = None;
+        let (x, y) = desktop.pointer;
+        desktop.pointer = (x.clamp(0, width - 1), y.clamp(0, height - 1));
+    }
+    desktop::damage(desktop.canvas.bounds());
+    result
+}
+
+/// Tells all the main windows the new size of the screen.
+pub fn display_changed(width: u32, height: u32) {
+    const DISPLAY_CHANGE: u32 = 0x7E;
+    const BITS: u64 = 32;
+    let mut desktop = DESKTOP.lock();
+    let size = pack(width as i32, height as i32);
+    for window in desktop.top.clone() {
+        let message = desktop.message(window, DISPLAY_CHANGE, BITS, size);
+        // Whoever has its queue full finds out some other way.
+        _ = desktop.post(window, message);
+    }
+}
+
 fn now() -> u32 {
     (scheduler::ticks() * TICK_MS) as u32
 }

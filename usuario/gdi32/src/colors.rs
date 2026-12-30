@@ -2,8 +2,11 @@
 //! seen: they only store the colors they are given.
 
 use crate::objects::{Object, table};
-use crate::{Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, TRUE, fail, swap};
+use crate::{
+    Bool, FALSE, INVALID_HANDLE, INVALID_PARAMETER, NtUserWindowControl, TRUE, fail, swap,
+};
 use alloc::vec::Vec;
+use comun::window::operation;
 
 const INVALID_COLOR: u32 = u32::MAX;
 
@@ -258,21 +261,43 @@ pub unsafe extern "system" fn GetColorAdjustment(context: u64, target: *mut [u16
     }
 }
 
-/// The intensity of each level of the screen, which cannot be changed: it is the same.
+type Ramp = [u16; 768];
+
+/// What each level of each color of the screen becomes.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetDeviceGammaRamp(context: u64, target: *mut [u16; 768]) -> Bool {
+pub unsafe extern "system" fn GetDeviceGammaRamp(context: u64, target: *mut Ramp) -> Bool {
     if table().context(context).is_none() || target.is_null() {
         return fail(INVALID_HANDLE);
     }
-    let ramp = core::array::from_fn(|at| (at % 256) as u16 * 0x101);
-    // SAFETY: the caller guarantees it.
-    unsafe { target.write_unaligned(ramp) };
+    let mut ramp: Ramp = core::array::from_fn(|at| (at % 256) as u16 * 0x101);
+    // SAFETY: the kernel fills in the variable if some program has set one, and the caller
+    // guarantees the rest.
+    unsafe {
+        let own = &raw mut ramp as u64;
+        _ = NtUserWindowControl(operation::DISPLAY_RAMP, 0, own, 0, 0, 0);
+        target.write_unaligned(ramp);
+    }
     TRUE
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn SetDeviceGammaRamp(_: u64, _: u64) -> Bool {
-    FALSE
+pub unsafe extern "system" fn SetDeviceGammaRamp(context: u64, ramp: *const Ramp) -> Bool {
+    if table().context(context).is_none() || ramp.is_null() {
+        return fail(INVALID_HANDLE);
+    }
+    // SAFETY: the caller guarantees it, and the kernel copies it.
+    let status = unsafe {
+        let own = ramp.read_unaligned();
+        NtUserWindowControl(
+            operation::SET_DISPLAY_RAMP,
+            0,
+            &raw const own as u64,
+            0,
+            0,
+            0,
+        )
+    };
+    status.is_success() as Bool
 }
 
 // Color profiles: the screen has none.

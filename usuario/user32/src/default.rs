@@ -311,6 +311,10 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
         wm::CONTROL_COLOR_FIRST..=wm::CONTROL_COLOR_STATIC => {
             crate::graphics::control_color(message, wparam)
         }
+        wm::DISPLAY_CHANGE => {
+            window::fit(window);
+            0
+        }
         wm::SHOW_WINDOW if lparam != 0 => {
             ShowWindow(window, if wparam != 0 { 8 } else { 0 });
             0

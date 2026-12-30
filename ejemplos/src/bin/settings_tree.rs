@@ -15,7 +15,7 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 11] = [
+const PAGES: [(&str, &str); 14] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
@@ -24,6 +24,9 @@ const PAGES: [(&str, &str); 11] = [
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
     ("Proxy", "Excepciones"),
+    ("Pantalla", "Resolución"),
+    ("Luz nocturna", "Horario"),
+    ("Tono", "Tono de pantalla"),
     // There is no sound card here.
     ("Sonido", "No hay ningún dispositivo"),
     (
@@ -34,7 +37,7 @@ const PAGES: [(&str, &str); 11] = [
 ];
 
 /// What is done in the tree with the mouse and the keyboard, and the page that has to be left.
-const STEPS: [(&str, usize); 15] = [
+const STEPS: [(&str, usize); 18] = [
     ("fila 1", 1),
     ("fila 2", 2),
     ("fila 3", 3),
@@ -45,6 +48,9 @@ const STEPS: [(&str, usize); 15] = [
     ("fila 8", 8),
     ("fila 9", 9),
     ("fila 10", 10),
+    ("fila 11", 11),
+    ("fila 12", 12),
+    ("fila 13", 13),
     ("fila 3 otra vez", 3),
     // The page that was inside is hidden, and the row that hides it is chosen.
     ("plegar", 1),
@@ -234,20 +240,20 @@ fn main() {
         }
     }
     println!(
-        "saltos: {jumps} de 110, el más lento {} ms",
+        "saltos: {jumps} de 182, el más lento {} ms",
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.
     let mut bursts = 0;
     for last in 0..PAGES.len() {
         for step in 1..=PAGES.len() {
-            press(open, (last + 4 * step) % PAGES.len());
+            press(open, (last + 5 * step) % PAGES.len());
         }
         let is_there = wait(SHORT, || is(last));
         sleep(Duration::from_millis(200));
         bursts += usize::from(is_there && is(last));
     }
-    println!("ráfagas: {bursts} de 11");
+    println!("ráfagas: {bursts} de 14");
     println!("cerrar");
     println!("cerrada: {:?}", child.wait().map(|status| status.code()));
 }

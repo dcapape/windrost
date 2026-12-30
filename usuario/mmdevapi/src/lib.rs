@@ -149,6 +149,18 @@ pub unsafe extern "system" fn DllGetClassObject(
     }
 }
 
+/// Whether both sides of the card sound the same. Only in mi-os: it is what the settings window
+/// asks.
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosIsMono() -> i32 {
+    (stream::card().is_mono != 0) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn MiosSetMono(is_mono: i32) -> i32 {
+    stream::set_card(comun::nt::sound::MONO, (is_mono != 0) as u64) as i32
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> i32 {
     S_FALSE

@@ -909,6 +909,41 @@ pub fn limits(window: u64) -> MinMax {
     limits
 }
 
+/// Puts it where it can be seen, now that the screen has another size.
+pub fn fit(window: u64) {
+    let Some(info) = info(window) else {
+        return;
+    };
+    // Those without a title, such as the taskbar, know where they have to be.
+    if info.parent != 0 || info.style & ws::CAPTION != ws::CAPTION {
+        return;
+    }
+    let area = work_area();
+    let inside = |frame: Rect| {
+        let left = frame.left.min(area.right - frame.width()).max(area.left);
+        let top = frame.top.min(area.bottom - frame.height()).max(area.top);
+        Rect::sized(left, top, frame.width(), frame.height())
+    };
+    // The place it goes back to when it is restored.
+    with(window, |window| window.normal = inside(window.normal));
+    if info.style & style::MINIMIZED != 0 {
+        return;
+    }
+    let place = match info.style & ws::MAXIMIZED {
+        0 => inside(info.frame),
+        _ => {
+            let limits = limits(window);
+            let (at, size) = (limits.maximized_position, limits.maximized_size);
+            Rect::sized(at.x, at.y, size.x, size.y)
+        }
+    };
+    if place != info.frame {
+        let (width, height) = (place.width(), place.height());
+        let flags = swp::NO_ORDER | swp::NO_ACTIVATE;
+        SetWindowPos(window, 0, place.left, place.top, width, height, flags);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn ShowWindow(window: u64, command: i32) -> Bool {
     let Some(before) = info(window) else {

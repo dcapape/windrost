@@ -2,11 +2,11 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{input, scheduler, window};
+use crate::{display, input, scheduler, window};
 use alloc::vec::Vec;
 use comun::nt::Status;
 use comun::window::operation::*;
-use comun::window::{NewWindow, Placement, Present, Rect};
+use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
 
 /// No text or list from the program can be larger.
 const MAXIMUM: usize = 1 << 16;
@@ -186,6 +186,26 @@ impl Call<'_> {
             }
             ADD_HOT_KEY => window::add_hot_key(thread, window, a as u32, b as u32, c as u16)?,
             REMOVE_HOT_KEY => window::remove_hot_key(thread, window, a as u32)?,
+            DISPLAY_MODES => {
+                let (mode, sizes) = display::modes();
+                self.write(a, mode)?;
+                self.write_many(b, &sizes[..sizes.len().min(c as u32 as usize)])?;
+                self.write(d, sizes.len() as u32)?;
+            }
+            SET_DISPLAY_MODE => {
+                let mode = match a {
+                    0 => None,
+                    _ => Some(self.read(a)?),
+                };
+                display::set_mode(self.process.id, mode, b as u32)?;
+            }
+            DISPLAY_COLORS => self.write(a, display::colors())?,
+            SET_DISPLAY_COLORS => display::set_colors(self.read::<DisplayColors>(a)?)?,
+            DISPLAY_RAMP => {
+                let ramp = display::ramp().ok_or(Status::NOT_FOUND)?;
+                self.write_many(a, &ramp)?;
+            }
+            SET_DISPLAY_RAMP => display::set_ramp(self.read_many(a, 3 * 256)?),
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

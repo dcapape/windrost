@@ -150,6 +150,19 @@ behind them, and say so with the error that Windows gives in that case:
 - There are no visual styles, and programs draw in the classic way.
 - There is no input method editor for Chinese, Japanese or Korean.
 
+### Screen
+
+- `ChangeDisplaySettings` and its variants change the resolution and the orientation, between 640 × 480
+  and 3840 × 2160 depending on the memory of the card. It works with the cards that share the interface
+  of Bochs: those of VirtualBox (`VBoxVGA`) and QEMU. On any other one, the mode set at boot is the only
+  one. A game that changes it with `CDS_FULLSCREEN` and closes without putting it back leaves no trace.
+- There is only one screen, always at 60 Hz, 32 bits per pixel and a scale of 100 %.
+- `SetDeviceGammaRamp` changes the colors that are seen, together with the brightness, the night light and
+  the tint of the settings window. The brightness darkens the picture, not the lamp of the screen, and
+  screenshots taken outside mi-os show it. There are no color profiles or HDR.
+- The mode, the brightness, the night light and the tint are still there after a restart. The hours of
+  the night light are followed by the taskbar: without the desktop, it does not change by itself.
+
 ### Controls and dialogs
 
 **`comctl32`**
@@ -303,7 +316,7 @@ behind them, and say so with the error that Windows gives in that case:
 - `mmdevapi` is WASAPI in shared mode: `IAudioClient` up to version 3, its clock, and the volume of
   each program and of everything. There is no exclusive mode, and recording what is being played
   (loopback) gives an error. A program is not notified of the volume changes that another one makes.
-- The volume of everything is still there after a restart. That of each program is not.
+- The volume of everything, and whether both sides sound the same, are still there after a restart. That of each program is not.
 - `dsound` is DirectSound 8: buffers of any PCM or floating-point format, notifications, duplicates,
   and 3D sound with distance, cones and the Doppler effect. It has no effects (`SetFX`), the primary
   buffer cannot be written to, and it says that there is nothing to record with.

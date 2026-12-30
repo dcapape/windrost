@@ -7,6 +7,7 @@
 mod hda;
 mod saved;
 
+use crate::kept;
 use crate::process;
 use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
@@ -19,6 +20,7 @@ use comun::nt::{SoundInformation, SoundSession, Status, sound};
 use core::sync::atomic::{AtomicU64, Ordering};
 use hda::{Card, FRAMES, Failure};
 pub use hda::{Frame, RATE};
+use saved::Saved;
 pub use saved::save;
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -51,8 +53,8 @@ struct Engine {
     base: u64,
     is_playing: bool,
     resting: u32,
-    volume: [u32; 2],
-    is_muted: bool,
+    /// What is kept from one time to the next.
+    chosen: Saved,
     /// It is reused in each round.
     mix: Vec<[i32; 2]>,
 }
@@ -84,7 +86,11 @@ pub fn init() -> core::result::Result<bool, &'static str> {
         Err(Failure::NoMemory) => return Err("no hay memoria"),
         Err(Failure::Broken(what)) => return Err(what),
     };
-    let (volume, is_muted) = saved::read().unwrap_or(([sound::FULL; 2], false));
+    let chosen = saved::read().unwrap_or(Saved {
+        volume: [sound::FULL; 2],
+        is_muted: false,
+        is_mono: false,
+    });
     *ENGINE.lock() = Some(Engine {
         card,
         streams: Vec::new(),
@@ -94,12 +100,9 @@ pub fn init() -> core::result::Result<bool, &'static str> {
         base: 0,
         is_playing: false,
         resting: 0,
-        volume,
-        is_muted,
+        chosen,
         mix: Vec::new(),
     });
-    // Without memory for this one, it is only saved when powering off.
-    _ = scheduler::spawn("volumen", scheduler::NORMAL, || saved::keep());
     let thread = scheduler::spawn("sonido", PRIORITY, || {
         loop {
             let starts = STARTS.load(Ordering::Relaxed);
@@ -207,8 +210,17 @@ impl Engine {
                 event.set(true);
             }
         }
-        let volume = if self.is_muted { [0; 2] } else { self.volume };
+        let Saved {
+            volume,
+            is_muted,
+            is_mono,
+        } = self.chosen;
+        let volume = if is_muted { [0; 2] } else { volume };
         for (index, total) in self.mix.iter().enumerate() {
+            let total = match is_mono {
+                true => [(total[0] + total[1]) / 2; 2],
+                false => *total,
+            };
             let sample = |side: usize| {
                 scale(total[side], volume[side]).clamp(i16::MIN as i32, i16::MAX as i32) as i16
             };
@@ -233,11 +245,12 @@ pub fn information() -> SoundInformation {
         Some(engine) => SoundInformation {
             is_present: 1,
             is_running: engine.is_playing as u32,
-            is_muted: engine.is_muted as u32,
+            is_muted: engine.chosen.is_muted as u32,
             capacity: LARGEST as u32,
-            volume: engine.volume,
+            volume: engine.chosen.volume,
             position: engine.played,
             time: time::uptime(),
+            is_mono: engine.chosen.is_mono as u32,
             ..SoundInformation::default()
         },
         None => SoundInformation::default(),
@@ -250,12 +263,16 @@ pub fn control(action: u32, value: u64) -> Result {
     let engine = engine.as_mut().ok_or(Status::INVALID_DEVICE_REQUEST)?;
     match action {
         sound::VOLUME => {
-            engine.volume = check_volume(value)?;
-            saved::changed();
+            engine.chosen.volume = check_volume(value)?;
+            kept::changed();
         }
         sound::MUTE => {
-            engine.is_muted = value != 0;
-            saved::changed();
+            engine.chosen.is_muted = value != 0;
+            kept::changed();
+        }
+        sound::MONO => {
+            engine.chosen.is_mono = value != 0;
+            kept::changed();
         }
         sound::PROCESS_VOLUME | sound::PROCESS_MUTE => {
             let (process, value) = (value & 0xFFFF_FFFF, (value >> 32) as u32);
@@ -391,6 +408,7 @@ impl Stream {
             volume: state.volume,
             position: state.taken - coming,
             time: time::uptime(),
+            is_mono: 0,
         }
     }
 }

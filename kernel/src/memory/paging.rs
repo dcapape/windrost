@@ -13,6 +13,9 @@ pub const WRITE: u64 = 1 << 1;
 pub const USER: u64 = 1 << 2;
 /// Uncached, for device registers.
 pub const NO_CACHE: u64 = 1 << 3 | 1 << 4;
+/// For the memory of the screen: writes are gathered before going out. It is the entry of the table
+/// of memory types that the bootloader leaves with that one.
+pub const WRITE_COMBINING: u64 = 1 << 3 | 1 << 7;
 const HUGE: u64 = 1 << 7;
 // The bits that the CPU leaves free.
 /// The frame does not belong to this process: it belongs to an image used by several.

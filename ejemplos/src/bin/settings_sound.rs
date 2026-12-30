@@ -6,42 +6,21 @@
 
 #[path = "sound/com.rs"]
 mod com;
+#[path = "settings/window.rs"]
+mod window;
 
 use com::{Guid, Object, call, check, guid};
-use std::error::Error;
+use std::ffi::{c_char, c_void};
 use std::path::Path;
-use std::process::{Child, Command};
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use window::{Result, after, drag, is_checked, open, power, press, wait};
 
-type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
-
-const PROGRAM: &str = r"C:\Windows\configuracion.exe";
-const CLASS: &str = "WindrostSettings";
-const CORNER: (i32, i32) = (34, 27);
 /// It is there when this has already restarted the machine.
 const MARK: &str = r"C:\Temp\settings-sound";
 /// Where the kernel keeps the volume.
 const SAVED: &str = r"C:\Windows\System32\config\sonido";
-
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn FindWindowW(class: *const u16, title: *const u16) -> usize;
-    fn FindWindowExW(parent: usize, after: usize, class: *const u16, title: *const u16) -> usize;
-    fn IsWindowVisible(window: usize) -> i32;
-    fn PostMessageW(window: usize, message: u32, w: usize, l: usize) -> i32;
-    fn SendMessageW(window: usize, message: u32, w: usize, l: usize) -> isize;
-    fn SetWindowPos(
-        window: usize,
-        after: usize,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-        flags: u32,
-    ) -> i32;
-}
 
 #[link(name = "ole32")]
 unsafe extern "system" {
@@ -53,6 +32,12 @@ unsafe extern "system" {
         object: *mut Object,
     ) -> i32;
     fn CoInitializeEx(reserved: usize, model: u32) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleA(name: *const c_char) -> usize;
+    fn GetProcAddress(module: usize, name: *const c_char) -> *const c_void;
 }
 
 #[link(name = "winmm")]
@@ -138,96 +123,6 @@ impl Sound {
     }
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
-
-fn window() -> Option<usize> {
-    unsafe {
-        let window = FindWindowW(wide(CLASS).as_ptr(), null());
-        (window != 0 && IsWindowVisible(window) != 0).then_some(window)
-    }
-}
-
-/// The controls of the window, in order, with what they say.
-fn controls() -> Vec<(usize, String)> {
-    const GET_TEXT: u32 = 0xD;
-    let Some(window) = window() else {
-        return Vec::new();
-    };
-    let mut all = Vec::new();
-    let mut control = 0;
-    loop {
-        let mut text = [0; 256];
-        let size = unsafe {
-            control = FindWindowExW(window, control, null(), null());
-            if control == 0 {
-                return all;
-            }
-            SendMessageW(control, GET_TEXT, text.len(), text.as_mut_ptr() as usize)
-        };
-        let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
-        all.push((control, text));
-    }
-}
-
-/// The control that comes that many places after the one that says that.
-fn after(name: &str, places: usize) -> (usize, String) {
-    let all = controls();
-    let at = all.iter().position(|(_, text)| text == name);
-    at.and_then(|at| all.get(at + places).cloned())
-        .unwrap_or_default()
-}
-
-fn is_checked(name: &str, places: usize) -> bool {
-    const GET_CHECK: u32 = 0xF0;
-    unsafe { SendMessageW(after(name, places).0, GET_CHECK, 0, 0) != 0 }
-}
-
-fn press(control: usize) {
-    const CLICK: u32 = 0xF5;
-    unsafe { SendMessageW(control, CLICK, 0, 0) };
-}
-
-/// With the mouse, from one place to another in several steps.
-fn drag(slider: usize, from: i32, to: i32) {
-    const DOWN: u32 = 0x201;
-    const MOVE: u32 = 0x200;
-    const UP: u32 = 0x202;
-    let point = |x: i32| (13 << 16 | x) as usize;
-    unsafe {
-        PostMessageW(slider, DOWN, 1, point(from));
-        for step in 1..=10 {
-            sleep(Duration::from_millis(20));
-            PostMessageW(slider, MOVE, 1, point(from + (to - from) * step / 10));
-        }
-        PostMessageW(slider, UP, 0, point(to));
-    }
-    sleep(Duration::from_millis(100));
-}
-
-fn wait(what: impl Fn() -> bool) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(12) {
-        if what() {
-            return true;
-        }
-        sleep(Duration::from_millis(20));
-    }
-    false
-}
-
-fn open(page: &str, title: &str) -> Result<Child> {
-    const NO_SIZE_OR_ORDER: u32 = 0x1 | 0x4;
-    let child = Command::new(PROGRAM).arg(page).spawn()?;
-    if !wait(|| controls().get(1).is_some_and(|(_, text)| text == title)) {
-        return Err(format!("no se abre {title}").into());
-    }
-    let window = window().unwrap_or_default();
-    unsafe { SetWindowPos(window, 0, CORNER.0, CORNER.1, 0, 0, NO_SIZE_OR_ORDER) };
-    Ok(child)
-}
-
 /// A second of silence.
 fn silence() -> Vec<u8> {
     const SIZE: u32 = 96_000;
@@ -239,12 +134,15 @@ fn silence() -> Vec<u8> {
     file
 }
 
-fn power(how: &str) -> Result {
-    Command::new(r"C:\Windows\System32\shutdown.exe")
-        .args([how, "/t", "0"])
-        .status()?;
-    sleep(Duration::from_secs(60));
-    Err("no se apaga".into())
+/// Whether both sides play the same.
+fn is_mono() -> bool {
+    // SAFETY: it is a function that only the `mmdevapi.dll` of mi-os has, already loaded.
+    unsafe {
+        let module = GetModuleHandleA(c"mmdevapi.dll".as_ptr());
+        let address = GetProcAddress(module, c"MiosIsMono".as_ptr());
+        assert!(!address.is_null());
+        std::mem::transmute::<*const c_void, unsafe extern "system" fn() -> i32>(address)() != 0
+    }
 }
 
 fn main() -> Result {
@@ -252,9 +150,10 @@ fn main() -> Result {
     if Path::new(MARK).exists() {
         std::fs::remove_file(MARK)?;
         println!(
-            "tras reiniciar: {:?}, silenciado: {}",
+            "tras reiniciar: {:?}, silenciado: {}, mono: {}",
             sound.sides(),
-            sound.is_muted()
+            sound.is_muted(),
+            is_mono()
         );
         return power("/s");
     }
@@ -322,6 +221,14 @@ fn main() -> Result {
     let sounds = wait(|| sound.session(process).is_some_and(|(_, _, active)| active));
     println!("la prueba suena: {sounds}");
 
+    let was_double = !is_mono();
+    press(after("Sonido mono", 1).0);
+    let is_set = is_mono();
+    press(after("Sonido mono", 1).0);
+    println!("mono: {:?}", [was_double, is_set, is_mono()]);
+    // It has to stay like this after the restart.
+    press(after("Sonido mono", 1).0);
+
     let file = silence();
     const FROM_MEMORY_ON_AND_ON: u32 = 0x4 | 0x1 | 0x8;
     let own = std::process::id();
@@ -342,6 +249,8 @@ fn main() -> Result {
     println!("el de todo no cambia: {:?}", sound.sides());
     println!("foto de los programas.");
     sleep(Duration::from_millis(2500));
+    press(after("Restablecer", 0).0);
+    println!("restablecido: {:?}", sound.session(own));
     println!("cierra la ventana.");
     println!("cerrada: {:?}", settings.wait()?.code());
 

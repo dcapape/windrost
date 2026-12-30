@@ -37,6 +37,8 @@ your computer, see [Getting started](../README.md#getting-started).
 | `job.rs` | Job objects: groups of processes and their limits |
 | `pipe.rs`, `pipe/` | Anonymous and named pipes |
 | `window.rs`, `desktop.rs`, `input.rs`, `keyboard.rs` | Windows, screen composition, keyboard and mouse |
+| `display.rs` | Modes, orientation and colors of the screen |
+| `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `fs/` | IDE disk, FAT32, journal, open files and change notifications |
 | `net/` | Intel e1000, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
@@ -117,6 +119,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `settings-tree` | Tree of the settings window: each row opens its page, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
 | `settings-sound` | Sound pages of the settings window, and the volume after a restart |
+| `settings-display` | Modes and colors of the screen, from programs and from the settings window, with the desktop open, and after a restart |
 | `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
 | `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes |
 | `sound-file` | The same, with the test sound that comes with mi-os, opened with a double click |
