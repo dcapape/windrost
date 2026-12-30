@@ -4,6 +4,7 @@
 use crate::arch::cpu::FpuState;
 use crate::arch::interrupts::TrapFrame;
 use crate::arch::processor;
+use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
@@ -149,6 +150,9 @@ impl Call<'_> {
             syscall::CONTROL_SOUND => self.control_sound(),
             syscall::QUERY_SOUND => self.query_sound(),
             syscall::LIST_SOUND => self.list_sound(),
+            syscall::CONTROL_BLUETOOTH => self.control_bluetooth(),
+            syscall::QUERY_BLUETOOTH => self.query_bluetooth(),
+            syscall::LIST_BLUETOOTH => self.list_bluetooth(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -2211,6 +2215,40 @@ impl Call<'_> {
             _ => self.sound()?.information(),
         };
         self.write(self.arg(1)?, information)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (action, address, value, *text, size)
+    fn control_bluetooth(&self) -> Result<Status> {
+        /// What a PIN can have.
+        const LONGEST: usize = 16;
+        let size = self.arg(4)? as u32 as usize;
+        if size > LONGEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut text = alloc::vec![0; size];
+        if size > 0 {
+            self.process.space.lock().read(self.arg(3)?, &mut text)?;
+        }
+        bluetooth::control(self.arg(0)? as u32, self.arg(1)?, self.arg(2)?, &text)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*information)
+    fn query_bluetooth(&self) -> Result<Status> {
+        self.write(self.arg(0)?, bluetooth::information())?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*devices, how many fit, *how many there are)
+    fn list_bluetooth(&self) -> Result<Status> {
+        let devices = bluetooth::devices();
+        let most = self.arg(1)? as u32 as usize;
+        for (index, &device) in devices.iter().take(most).enumerate() {
+            let offset = index * size_of::<nt::BluetoothDevice>();
+            self.write(self.arg(0)?.wrapping_add(offset as u64), device)?;
+        }
+        self.write(self.arg(2)?, devices.len() as u32)?;
         Ok(Status::SUCCESS)
     }
 

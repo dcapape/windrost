@@ -274,3 +274,34 @@ pub fn check(folder: &Path, tones: &[Tone], limits: &Limits) -> Result {
     }
     Ok(())
 }
+
+/// Whether what the loudspeaker of the made-up radio received is a tone. It may have holes: the
+/// serial port of the machines does not have room for all of it.
+pub fn check_pitch(sound: &[[i16; 2]], pitch: f64) -> Result {
+    const RATE: f64 = 48_000.0;
+    const WINDOW: usize = 1024;
+    // How much of each piece is that tone.
+    let mut parts: Vec<f64> = sound
+        .chunks_exact(WINDOW)
+        .filter_map(|piece| {
+            let (mut sine, mut cosine, mut total) = (0.0, 0.0, 0.0);
+            for (at, frame) in piece.iter().enumerate() {
+                let (value, turn) = (f64::from(frame[0]), at as f64 * pitch / RATE * TAU);
+                sine += value * turn.sin();
+                cosine += value * turn.cos();
+                total += value * value;
+            }
+            let is_loud = total / WINDOW as f64 > 1000.0 * 1000.0;
+            is_loud.then(|| 2.0 * (sine * sine + cosine * cosine) / WINDOW as f64 / total)
+        })
+        .collect();
+    parts.sort_by(f64::total_cmp);
+    let seconds = (parts.len() * WINDOW) as f64 / RATE;
+    match parts.get(parts.len() / 2) {
+        Some(&part) if part > 0.95 && seconds > 0.3 => Ok(()),
+        part => Err(format!(
+            "the loudspeaker hears {seconds:.1} s, and {part:.2?} of it is {pitch} Hz"
+        )
+        .into()),
+    }
+}

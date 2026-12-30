@@ -74,6 +74,7 @@ fn kept() -> Vec<Option<u32>> {
         (OWN, "ShowNetwork"),
         (OWN, "ShowVolume"),
         (OWN, "ShowHiddenIcons"),
+        (OWN, "ShowBluetooth"),
     ];
     all.into_iter().map(read).collect()
 }
@@ -92,6 +93,7 @@ fn shown() -> String {
     let boxes = ["Cuando no se usa", "Red", "Volumen"];
     let mut boxes = boxes.map(is_on).to_vec();
     boxes.push(is_on("Flecha de los iconos ocultos"));
+    boxes.push(is_on("Bluetooth, si hay"));
     format!("{} | {boxes:?}", lists.join(", "))
 }
 
@@ -162,9 +164,10 @@ fn main() -> Result {
     choose(SEARCH, 0);
     press(after("Red", 0).0);
     press(after("Flecha de los iconos ocultos", 0).0);
+    press(after("Bluetooth, si hay", 0).0);
     println!(
         "sin red: {}",
-        wait(|| kept()[7] == Some(0) && kept()[9] == Some(0))
+        wait(|| [7, 9, 10].iter().all(|&at| kept()[at] == Some(0)))
     );
     say("foto pequeña.");
     press(after("Cuando no se usa", 0).0);

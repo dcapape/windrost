@@ -113,6 +113,11 @@ pub mod syscall {
     pub const QUERY_SOUND: u32 = 97;
     pub const LIST_SOUND: u32 = 98;
 
+    // Bluetooth. On Windows, also requests to its driver.
+    pub const CONTROL_BLUETOOTH: u32 = 99;
+    pub const QUERY_BLUETOOTH: u32 = 100;
+    pub const LIST_BLUETOOTH: u32 = 101;
+
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
 }
@@ -219,6 +224,7 @@ impl Status {
     pub const NOT_A_DIRECTORY: Self = Self(0xC000_0103);
     pub const CANNOT_DELETE: Self = Self(0xC000_0121);
     pub const DLL_NOT_FOUND: Self = Self(0xC000_0135);
+    pub const INVALID_DEVICE_STATE: Self = Self(0xC000_0184);
     pub const ENTRYPOINT_NOT_FOUND: Self = Self(0xC000_0139);
     pub const DLL_INIT_FAILED: Self = Self(0xC000_0142);
     pub const IO_DEVICE_ERROR: Self = Self(0xC000_0185);
@@ -328,6 +334,121 @@ pub struct SoundInformation {
     pub time: i64,
     /// Only of the card.
     pub is_mono: u32,
+}
+
+/// What the Bluetooth radio or one of the devices is told, and how they are.
+pub mod bluetooth {
+    // Of the radio. The value says whether, or for how many milliseconds a search lasts.
+    pub const POWER: u32 = 0;
+    pub const DISCOVERABLE: u32 = 1;
+    pub const CONNECTABLE: u32 = 2;
+    pub const SEARCH: u32 = 3;
+    // Of a device. All of them return right away: how it goes is seen in its state.
+    pub const PAIR: u32 = 4;
+    pub const CONNECT: u32 = 5;
+    pub const DISCONNECT: u32 = 6;
+    pub const REMOVE: u32 = 7;
+    pub const ANSWER_NO: u32 = 8;
+    pub const ANSWER_YES: u32 = 9;
+    pub const ANSWER_NUMBER: u32 = 10;
+    /// The text goes apart.
+    pub const ANSWER_PIN: u32 = 11;
+
+    // How the radio is.
+    pub const OFF: u32 = 0;
+    pub const STARTING: u32 = 1;
+    pub const ON: u32 = 2;
+    /// It does not answer. It is tried again every now and then.
+    pub const BROKEN: u32 = 3;
+
+    // What is asked of the user.
+    /// Whether the number is the same one that the device shows.
+    pub const COMPARE: u32 = 1;
+    /// Whether the device can pair.
+    pub const CONSENT: u32 = 2;
+    pub const TYPE_PIN: u32 = 3;
+    /// The six digits that the device shows.
+    pub const TYPE_NUMBER: u32 = 4;
+    /// Nothing: the number has to be typed in the device.
+    pub const SHOW: u32 = 5;
+
+    // How a device is.
+    /// It is one of low energy.
+    pub const LOW: u32 = 1 << 0;
+    pub const PAIRED: u32 = 1 << 1;
+    pub const CONNECTED: u32 = 1 << 2;
+    /// What it has is being used.
+    pub const WORKING: u32 = 1 << 3;
+    /// It is pairing or connecting.
+    pub const BUSY: u32 = 1 << 4;
+
+    // Why something did not work. The low ones are those of the specification.
+    pub const NOT_THERE: u32 = 0x04;
+    pub const WRONG_KEY: u32 = 0x05;
+    /// The device no longer remembers that it was paired.
+    pub const FORGOTTEN: u32 = 0x06;
+    pub const NO_ANSWER: u32 = 0x08;
+    pub const NOT_ALLOWED: u32 = 0x18;
+    /// Nothing that it has can be used here.
+    pub const NOTHING_TO_USE: u32 = 0xF0;
+    pub const NOT_WORKING: u32 = 0xF1;
+    pub const CANCELLED: u32 = 0xF2;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BluetoothInformation {
+    pub is_present: u32,
+    pub power: u32,
+    pub is_discoverable: u32,
+    pub is_connectable: u32,
+    pub is_searching: u32,
+    pub maker: u16,
+    pub subversion: u16,
+    pub address: u64,
+    /// What is being asked of the user, or zero, with a number of its own.
+    pub question: u32,
+    pub serial: u32,
+    pub asker: u64,
+    pub number: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct BluetoothDevice {
+    pub address: u64,
+    /// The one with which it is seen, if it is one of those that change, or zero.
+    pub air: u64,
+    /// When it was seen and used for the last time, as the time of a file, or zero.
+    pub seen: i64,
+    pub used: i64,
+    pub class: u32,
+    pub flags: u32,
+    pub trouble: u32,
+    pub appearance: u16,
+    pub service_count: u16,
+    pub services: [u16; 32],
+    pub name_size: u32,
+    pub name: [u8; 248],
+}
+
+impl Default for BluetoothDevice {
+    fn default() -> Self {
+        Self {
+            address: 0,
+            air: 0,
+            seen: 0,
+            used: 0,
+            class: 0,
+            flags: 0,
+            trouble: 0,
+            appearance: 0,
+            service_count: 0,
+            services: [0; 32],
+            name_size: 0,
+            name: [0; 248],
+        }
+    }
 }
 
 /// Jobs: groups of processes with common limits.

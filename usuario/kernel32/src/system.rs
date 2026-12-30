@@ -162,7 +162,7 @@ fixed_paths! {
     GetSystemWindowsDirectoryW GetSystemWindowsDirectoryA = "C:\\Windows";
 }
 
-pub const COMPUTER: &str = "MI-OS";
+pub use comun::COMPUTER;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetComputerNameW(buffer: *mut u16, size: *mut u32) -> Bool {

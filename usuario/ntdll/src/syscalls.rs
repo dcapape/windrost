@@ -1,7 +1,8 @@
 use comun::nt::{
-    ClientId, CompletionPacket, Context, Endpoint, ExceptionRecord, IoStatus, NetworkInformation,
-    NetworkSettings, NewProcess, ObjectAttributes, SocketInformation, SocketRequest,
-    SoundInformation, SoundSession, Status, UnicodeString, file, syscall,
+    BluetoothDevice, BluetoothInformation, ClientId, CompletionPacket, Context, Endpoint,
+    ExceptionRecord, IoStatus, NetworkInformation, NetworkSettings, NewProcess, ObjectAttributes,
+    SocketInformation, SocketRequest, SoundInformation, SoundSession, Status, UnicodeString, file,
+    syscall,
 };
 use core::arch::naked_asm;
 
@@ -157,6 +158,10 @@ system_calls! {
     #[unsafe(no_mangle)] NtControlSound(stream: u64, action: u32, value: u64) = CONTROL_SOUND;
     #[unsafe(no_mangle)] NtQuerySound(stream: u64, information: *mut SoundInformation) = QUERY_SOUND;
     #[unsafe(no_mangle)] NtListSound(sessions: *mut SoundSession, most: u32, count: *mut u32) = LIST_SOUND;
+    #[unsafe(no_mangle)] NtControlBluetooth(action: u32, address: u64, value: u64, text: *const u8, length: u32)
+        = CONTROL_BLUETOOTH;
+    #[unsafe(no_mangle)] NtQueryBluetooth(information: *mut BluetoothInformation) = QUERY_BLUETOOTH;
+    #[unsafe(no_mangle)] NtListBluetooth(devices: *mut BluetoothDevice, most: u32, count: *mut u32) = LIST_BLUETOOTH;
     #[unsafe(no_mangle)] NtQuerySocket(socket: u64, information: *mut SocketInformation) = QUERY_SOCKET;
     #[unsafe(no_mangle)] NtCreateJobObject(job: *mut u64, access: u32, attributes: *const ObjectAttributes)
         = CREATE_JOB_OBJECT;

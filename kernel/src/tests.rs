@@ -38,6 +38,7 @@ pub fn run(command: &str) {
             fs::remount_silenced().unwrap();
             run_all(&DISK);
         }
+        crate::usb::tests::COMMAND => run_all(&[("unidad de discos USB", crate::usb::tests::disc)]),
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),

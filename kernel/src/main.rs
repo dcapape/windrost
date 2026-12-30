@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod arch;
 mod benchmark;
+mod bluetooth;
 mod console;
 mod desktop;
 mod display;
@@ -38,6 +39,7 @@ mod syscall;
 mod terminal;
 mod tests;
 mod time;
+mod usb;
 mod wait;
 mod window;
 
@@ -134,6 +136,13 @@ extern "C" fn kmain() -> ! {
         Ok(true) => println!("Sonido: Intel HD Audio"),
         Ok(false) => println!("Sonido: no hay"),
         Err(error) => println!("Sonido: {error}"),
+    }
+
+    bluetooth::init();
+    match usb::init() {
+        0 => println!("USB: no hay"),
+        1 => println!("USB: xHCI"),
+        count => println!("USB: xHCI, {count} controladores"),
     }
 
     let command = limine::command_line();

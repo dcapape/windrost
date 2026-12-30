@@ -71,6 +71,7 @@ mod remote;
 mod resource;
 mod restart;
 mod rights;
+mod sdp;
 mod search;
 mod security;
 mod seldom;

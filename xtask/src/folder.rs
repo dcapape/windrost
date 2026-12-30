@@ -82,7 +82,13 @@ pub fn run(folder: &str, command: &str, steps: &[&str]) -> Result {
     };
     let target = root().join("target/try");
     fs::create_dir_all(&target)?;
-    run_temporary(&scenario, &build, &target, MEMORY_MEGABYTES, None, |vm| {
-        watch(vm, &command, steps)
-    })
+    run_temporary(
+        &scenario,
+        &build,
+        &target,
+        MEMORY_MEGABYTES,
+        None,
+        None,
+        |vm| watch(vm, &command, steps),
+    )
 }

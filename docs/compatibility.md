@@ -30,8 +30,8 @@ Some of them are provided by another library. For example, `advapi32` is part of
 Some are there only so that the programs that ask for them can start. They have no device or service
 behind them, and say so with the error that Windows gives in that case:
 
-- Devices: `hid`, `winusb`, `bthprops.cpl` and `bluetoothapis` (Bluetooth), `winscard` (smart
-  cards), `winbio` (fingerprints), `tbs` (security chip), `dinput8` and `newdev` (drivers).
+- Devices: `hid`, `winusb`, `winscard` (smart cards), `winbio` (fingerprints), `tbs` (security chip),
+  `dinput8` and `newdev` (drivers).
 - Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
   (cameras).
 - Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
@@ -313,6 +313,26 @@ behind them, and say so with the error that Windows gives in that case:
 - HTTP and HTTPS, waiting or with notifications (`WINHTTP_FLAG_ASYNC`). Each session has its own
   cookies.
 - There are no proxies, automatic decompression, WebSocket or HTTP/2, and only Basic authentication.
+
+### USB and Bluetooth
+
+- USB works through xHCI controllers, which is what `cargo xtask run` gives the virtual machine. Only
+  keyboards, mice and Bluetooth adapters are used, and only when they are plugged straight into the
+  computer: those behind a hub are not seen.
+- Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
+- Bluetooth adapters have to be of the standard kind (class E0, 01, 01) and to work without a
+  `firmware` file. Many recent ones, such as those of Intel, MediaTek and Realtek, need one, and do not
+  work yet.
+- Keyboards, mice, loudspeakers and headphones can be used, both those of classic Bluetooth and the
+  keyboards and mice of low energy. Any other device can be paired, but there is nothing to do with it.
+  There are no gamepads, microphones, calls, file transfers or network through a phone.
+- All the sound goes to the loudspeaker while there is one connected, compressed with SBC. It needs a
+  sound card in the machine, which keeps the time.
+- `bluetoothapis` and `bthprops.cpl` find the radio and the devices, pair with them, connect them and
+  read SDP records. They also list the devices of low energy, which Windows leaves out. The dialogs of
+  Windows (`BluetoothSelectDevices`), the `BluetoothGATT*` functions, giving services to other devices
+  and Bluetooth sockets give an error.
+- The keys of the paired devices are in `C:\Windows\System32\config\bluetooth`, without encryption.
 
 ### Multimedia and printing
 
