@@ -2,10 +2,11 @@
 //! its own, along with what comes from those of USB and Bluetooth.
 
 use crate::arch::port::{inb, outb};
+use crate::host;
 use crate::keyboard::{self, Keyboard};
 use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
-use crate::window;
+use crate::window::{self, Movement};
 use ::bluetooth::hid::Input;
 use comun::nt::console::InputRecord;
 use comun::window::pretended;
@@ -80,6 +81,8 @@ static REPETITION: [AtomicU32; 2] = [AtomicU32::new(500), AtomicU32::new(33)];
 struct Mouse {
     bytes: [u8; 4],
     count: usize,
+    /// The last place that the host has given.
+    place: Option<[u32; 2]>,
 }
 
 impl Mouse {
@@ -107,16 +110,25 @@ impl Mouse {
         // On the mouse, up and turning towards oneself are positive.
         let wheel = ((wheel << 4) as i8 >> 4) as i32;
         let buttons = state & 0b111;
-        move_mouse(0, (x, -y), buttons, -wheel)
+        // VirtualBox gives the place apart, and moves the mouse a little so that it is asked for.
+        let place = host::pointer();
+        let movement = match place {
+            // A program may have put the pointer elsewhere, and there it stays until it is moved.
+            Some(_) if place == self.place => Movement::By(0, 0),
+            Some(place) => Movement::To(place),
+            None => Movement::By(x, -y),
+        };
+        self.place = place;
+        move_mouse(0, movement, buttons, -wheel)
     }
 }
 
 /// Moves the pointer, which is the same for all of them. Returns whether a button has just been
 /// released.
-fn move_mouse(which: usize, (x, y): (i32, i32), buttons: u8, wheel: i32) -> bool {
+fn move_mouse(which: usize, movement: Movement, buttons: u8, wheel: i32) -> bool {
     let before = BUTTONS[which].swap(buttons, Ordering::Relaxed);
     let others = BUTTONS[1 - which].load(Ordering::Relaxed);
-    window::mouse(x, y, buttons | others, wheel);
+    window::mouse(movement, buttons | others, wheel);
     before & !buttons != 0
 }
 
@@ -370,7 +382,7 @@ fn serve() {
                 keyboard.handle((scan, extended), down, now_ms());
             }
             Some(Item::Other(Input::Mouse(x, y, buttons, wheel))) => {
-                if move_mouse(1, (x, y), buttons, wheel) {
+                if move_mouse(1, Movement::By(x, y), buttons, wheel) {
                     keyboard.release(false);
                 }
             }

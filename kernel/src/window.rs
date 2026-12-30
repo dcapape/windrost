@@ -12,6 +12,7 @@ use crate::scheduler;
 use crate::sync::Mutex;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::nt::Status;
@@ -609,6 +610,23 @@ impl Desktop {
         queue.posted.push_back(message);
         queue.signal.set();
         Ok(())
+    }
+
+    /// Leaves a message to be answered, and returns the number of its answer. `signal` finds out.
+    fn send(&mut self, signal: Arc<Signal>, message: Message) -> Result<u64> {
+        let target = self.window(message.window as u32)?.thread;
+        let id = self.next_reply;
+        self.next_reply += 1;
+        let reply = Reply {
+            signal,
+            thread: target,
+            result: None,
+        };
+        self.replies.insert(id, reply);
+        let queue = self.queue(target);
+        queue.sent.push_back(Sent { message, reply: id });
+        queue.signal.set();
+        Ok(id)
     }
 
     fn message(&self, window: u32, message: u32, wparam: u64, lparam: u64) -> Message {
@@ -1466,21 +1484,31 @@ const BUTTONS: [(usize, u32, u32); 3] = [
     (key::MIDDLE_BUTTON, message::MIDDLE_DOWN, message::MIDDLE_UP),
 ];
 
+/// What the mouse says about the pointer.
+pub enum Movement {
+    By(i32, i32),
+    /// A place of the screen, as in `Canvas::at`.
+    To([u32; 2]),
+}
+
 /// Movement of the mouse, pressed buttons (1 left, 2 right, 4 middle) and forward notches of the
 /// wheel.
-pub fn mouse(dx: i32, dy: i32, buttons: u8, wheel: i32) {
+pub fn mouse(movement: Movement, buttons: u8, wheel: i32) {
     static PRESSED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
     let changed = PRESSED.swap(buttons, Relaxed) ^ buttons;
     if !IN_USE.load(Relaxed) {
         return;
     }
-    if (dx, dy) != (0, 0) {
+    if !matches!(movement, Movement::By(0, 0)) {
         let mut desktop = DESKTOP.lock();
         if desktop.shape == Pointer::Shape(cursor::NONE) && desktop.hovered == 0 {
             desktop.set_shape(Pointer::Shape(cursor::ARROW));
         }
-        let (x, y) = desktop.pointer;
-        desktop.move_pointer(x + dx, y + dy);
+        let (x, y) = match movement {
+            Movement::By(dx, dy) => (desktop.pointer.0 + dx, desktop.pointer.1 + dy),
+            Movement::To(place) => desktop.canvas.at(place),
+        };
+        desktop.move_pointer(x, y);
         drop(desktop);
         ask_about_mouse(message::MOUSE_MOVE, 0, 0);
     }
@@ -1990,21 +2018,9 @@ pub fn quit(thread: &UserThread, code: u64) {
 /// Sends a message to another thread's window. The answer is collected separately.
 pub fn send(thread: &UserThread, handle: u32, kind: u32, wparam: u64, lparam: u64) -> Result<u64> {
     let mut desktop = DESKTOP.lock();
-    let target = desktop.window(handle)?.thread;
     let message = desktop.message(handle, kind, wparam, lparam);
     let signal = desktop.queue(thread.id).signal.clone();
-    let id = desktop.next_reply;
-    desktop.next_reply += 1;
-    let reply = Reply {
-        signal,
-        thread: target,
-        result: None,
-    };
-    desktop.replies.insert(id, reply);
-    let queue = desktop.queue(target);
-    queue.sent.push_back(Sent { message, reply: id });
-    queue.signal.set();
-    Ok(id)
+    desktop.send(signal, message)
 }
 
 /// Waits for an answer. Meanwhile, it returns what others send to this thread, which must handle it
@@ -2046,6 +2062,76 @@ pub fn await_reply(thread: &UserThread, id: u64, until: Option<u64>) -> Result<R
             !signal.is_ready() && !thread.is_doomed()
         });
     }
+}
+
+/// Asks a window something from the kernel and waits for its answer. There is none if the window
+/// goes away, if its program stops attending to it or if `gives_up` says so, which is asked every
+/// now and then.
+fn ask_window(
+    handle: u32,
+    kind: u32,
+    wparam: u64,
+    lparam: u64,
+    gives_up: &mut dyn FnMut() -> bool,
+) -> Option<u64> {
+    const LOOK_EVERY_MS: u64 = 100;
+    let signal = Arc::new(Signal {
+        ready: AtomicBool::new(false),
+        seen: AtomicU64::new(0),
+    });
+    let id = {
+        let mut desktop = DESKTOP.lock();
+        let message = desktop.message(handle, kind, wparam, lparam);
+        desktop.send(signal.clone(), message).ok()?
+    };
+    loop {
+        let until = scheduler::deadline(LOOK_EVERY_MS);
+        scheduler::block(scheduler::WaitFor::Key(signal.key()), Some(until), || {
+            !signal.is_ready()
+        });
+        let is_lost = !signal.is_ready() && (gives_up() || is_hung(handle).unwrap_or(true));
+        let mut desktop = DESKTOP.lock();
+        let answer = desktop.replies.get(&id)?.result;
+        if answer.is_some() || is_lost {
+            desktop.replies.remove(&id);
+            return answer?.ok();
+        }
+    }
+}
+
+/// Asks the main windows, one by one, whether the machine can be turned off, and tells them what
+/// has been decided. If one refuses, it is brought to the front and nobody else is asked. Those that
+/// do not attend do not count, and nobody is asked anything else once `gives_up` says so.
+pub fn agree_to_end(gives_up: &mut dyn FnMut() -> bool) -> bool {
+    const ASK: u32 = 0x11;
+    const END: u32 = 0x16;
+    /// To save what they have, all together.
+    const PATIENCE_MS: u64 = 10_000;
+    let windows = DESKTOP.lock().top.clone();
+    let mut asked = Vec::new();
+    let mut agree = true;
+    for &window in &windows {
+        if gives_up() {
+            break;
+        }
+        asked.push(window);
+        if ask_window(window, ASK, 0, 0, gives_up) == Some(0) {
+            agree = false;
+            let mut desktop = DESKTOP.lock();
+            if desktop.can_activate(window) {
+                desktop.switch_to(window);
+            }
+            break;
+        }
+    }
+    // Everyone finds out if it ends, also whoever could not be asked.
+    let told = if agree { windows } else { asked };
+    let limit = scheduler::deadline(PATIENCE_MS);
+    let mut is_late = || scheduler::ticks() >= limit;
+    for window in told {
+        ask_window(window, END, agree as u64, 0, &mut is_late);
+    }
+    agree
 }
 
 pub fn reply(thread: &UserThread, id: u64, result: u64) {
@@ -2340,6 +2426,46 @@ pub fn clipboard(format: u32) -> Option<Vec<u8>> {
     let desktop = DESKTOP.lock();
     let found = desktop.clipboard.iter().find(|(other, _)| *other == format);
     found.map(|(_, data)| data.clone())
+}
+
+/// `CF_TEXT`, which here is UTF-8, and `CF_UNICODETEXT`.
+const NARROW_TEXT: u32 = 1;
+const TEXT: u32 = 13;
+
+/// The text there is, with its null.
+pub fn clipboard_text() -> Option<Vec<u16>> {
+    let mut text: Vec<u16> = match clipboard(TEXT) {
+        Some(data) => {
+            let units = data.as_chunks().0.iter();
+            units.map(|&unit| u16::from_le_bytes(unit)).collect()
+        }
+        None => {
+            let data = clipboard(NARROW_TEXT)?;
+            String::from_utf8_lossy(&data).encode_utf16().collect()
+        }
+    };
+    let length = text.iter().position(|&unit| unit == 0);
+    text.truncate(length.unwrap_or(text.len()));
+    text.push(0);
+    Some(text)
+}
+
+/// Replaces everything there was with a text without its null, as a program would. Returns how many
+/// times the clipboard has changed.
+pub fn set_clipboard_text(text: &[u16]) -> u32 {
+    const DRAW_CLIPBOARD: u32 = 0x308;
+    let units = text.iter().copied().chain([0]);
+    let data = units.flat_map(u16::to_le_bytes).collect();
+    let mut desktop = DESKTOP.lock();
+    desktop.clipboard_changes += 1;
+    desktop.clipboard = Vec::from([(TEXT, data)]);
+    let viewer = desktop.clipboard_viewer;
+    if viewer != 0 {
+        let message = desktop.message(viewer, DRAW_CLIPBOARD, 0, 0);
+        // It may be gone.
+        _ = desktop.post(viewer, message);
+    }
+    desktop.clipboard_changes
 }
 
 /// The window that sees the changes, after setting another if one is given. Zero is none.

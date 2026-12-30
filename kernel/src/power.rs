@@ -1,13 +1,18 @@
-//! Powering off and rebooting. How it is done on each machine is told by the ACPI tables of the
-//! firmware (ACPI specification, chapters 4, 5 and 7).
+//! Powering off and rebooting, and the power button. How it is done on each machine is told by the
+//! ACPI tables of the firmware (ACPI specification, chapters 4, 5 and 7).
+//!
+//! Programs are asked first, and told: a thread of its own takes care of it, because whoever asks
+//! for it may be one of those that have to answer.
 
 use crate::arch::cpu;
 use crate::arch::port::{inb, inw, outb, outw};
 use crate::memory::phys_to_virt;
-use crate::{fs, kept, limine, println, scheduler};
+use crate::scheduler::WaitFor;
+use crate::{fs, kept, limine, println, process, scheduler, window};
 use comun::nt::{Status, power};
 use core::arch::asm;
 use core::slice;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
 /// Bits of the power control registers.
 const ACPI_MODE: u16 = 1;
@@ -18,7 +23,156 @@ const SLEEP_TYPE: u16 = 0b111 << SLEEP_TYPE_SHIFT;
 /// How long to wait for the machine to respond.
 const PATIENCE_MS: u64 = 3000;
 
-/// Brings the disk up to date and powers off or reboots. It only returns if it could not save.
+/// What has been asked for and nobody has handled yet.
+static ORDER: AtomicU32 = AtomicU32::new(NOTHING);
+const NOTHING: u32 = u32::MAX;
+/// Next to the action: without asking the programs.
+const FORCED: u32 = 1 << 8;
+/// From when it is asked for until it is done or someone refuses.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+fn order_key() -> usize {
+    ORDER.as_ptr() as usize
+}
+
+fn ending_key() -> usize {
+    ENDING.as_ptr() as usize
+}
+
+/// Asks for the machine to be powered off or rebooted, and returns. With `forced`, the programs are
+/// told but cannot refuse, not even if they were already being asked.
+pub fn order(action: u32, forced: bool) -> Result<(), Status> {
+    if action > power::OFF {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    ENDING.store(true, SeqCst);
+    ORDER.store(action | if forced { FORCED } else { 0 }, SeqCst);
+    scheduler::wake(order_key());
+    Ok(())
+}
+
+/// If the machine is about to be turned off, waits. It only returns if in the end it is not.
+pub fn wait_if_ending() {
+    let is_ending = || ENDING.load(SeqCst);
+    while is_ending() {
+        scheduler::block_while(ending_key(), is_ending);
+    }
+}
+
+/// The power button, when it is one of those of the fixed hardware.
+struct Button {
+    /// The status registers: one or two.
+    ports: [u16; 2],
+    /// The tick at which it was last pressed.
+    pressed: Option<u64>,
+}
+
+impl Button {
+    const PRESSED: u16 = 1 << 8;
+
+    fn find() -> Option<Self> {
+        const IS_NOT_FIXED: u64 = 1 << 4;
+        let hardware = hardware()?;
+        if hardware.number(112, 4) & IS_NOT_FIXED != 0 {
+            return None;
+        }
+        let ports = [56, 60].map(|at| hardware.number(at, 4) as u16);
+        // Without this mode, the firmware keeps the button for itself.
+        if ports[0] == 0 || !enter_acpi(hardware) {
+            return None;
+        }
+        let mut button = Self {
+            ports,
+            pressed: None,
+        };
+        // It may be the press that turned the machine on.
+        button.take();
+        Some(button)
+    }
+
+    /// Whether it has been pressed since the last time.
+    fn take(&mut self) -> bool {
+        let mut pressed = false;
+        for port in self.ports.into_iter().filter(|&port| port != 0) {
+            // SAFETY: they are the ports given by the firmware. Writing the bit clears it.
+            unsafe {
+                if inw(port) & Self::PRESSED != 0 {
+                    outw(port, Self::PRESSED);
+                    pressed = true;
+                }
+            }
+        }
+        pressed
+    }
+
+    /// What pressing it asks for. If the machine is still on a while after pressing it, because a
+    /// program has refused or does not answer, pressing it again no longer asks. Several presses in
+    /// a row count as one.
+    fn order(&mut self) -> Option<u32> {
+        const IN_A_ROW: u64 = 5 * scheduler::TICKS_PER_SECOND;
+        const INSISTING: u64 = 60 * scheduler::TICKS_PER_SECOND;
+        if !self.take() {
+            return None;
+        }
+        let now = scheduler::ticks();
+        let since = self.pressed.replace(now).map(|before| now - before);
+        match since {
+            Some(0..IN_A_ROW) => None,
+            Some(IN_A_ROW..INSISTING) => Some(power::OFF | FORCED),
+            _ => Some(power::OFF),
+        }
+    }
+}
+
+/// Starts the thread that turns the machine off.
+pub fn init() -> Result<(), crate::memory::OutOfMemory> {
+    scheduler::spawn("apagado", scheduler::NORMAL, serve).map(drop)
+}
+
+fn serve() {
+    const LOOK_EVERY_MS: u64 = 100;
+    let mut button = Button::find();
+    let mut next = || {
+        let order = match ORDER.swap(NOTHING, SeqCst) {
+            NOTHING => button.as_mut()?.order()?,
+            order => order,
+        };
+        ENDING.store(true, SeqCst);
+        Some(order)
+    };
+    loop {
+        let Some(mut order) = next() else {
+            let until = scheduler::deadline(LOOK_EVERY_MS);
+            scheduler::block(WaitFor::Key(order_key()), Some(until), || {
+                ORDER.load(SeqCst) == NOTHING
+            });
+            continue;
+        };
+        // Meanwhile someone may insist.
+        let mut gives_up = || {
+            if let Some(new) = next() {
+                order = new | order & FORCED;
+            }
+            order & FORCED != 0
+        };
+        if window::agree_to_end(&mut gives_up) {
+            process::tell_consoles_of_end();
+            if let Err(status) = shut_down(order & !FORCED) {
+                println!(
+                    "No se puede guardar el disco, y no se apaga: error {:#x}",
+                    status.0
+                );
+            }
+        } else {
+            println!("No se apaga: un programa no ha querido.");
+        }
+        ENDING.store(false, SeqCst);
+        scheduler::wake(ending_key());
+    }
+}
+
+/// Brings the disk up to date and powers off or reboots, without telling anyone. It only returns if
+/// it could not save.
 pub fn shut_down(action: u32) -> Result<Status, Status> {
     if action > power::OFF {
         return Err(Status::INVALID_PARAMETER);
@@ -140,6 +294,23 @@ fn off_types(hardware: Table) -> Option<[u16; 2]> {
     })
 }
 
+/// Takes charge of power, if the firmware still was.
+fn enter_acpi(hardware: Table) -> bool {
+    let control = hardware.number(64, 4) as u16;
+    if control == 0 {
+        return false;
+    }
+    let (command, enable) = (hardware.number(48, 4) as u16, hardware.number(52, 1) as u8);
+    // SAFETY: they are the ports given by the firmware, used as the specification requires.
+    unsafe {
+        if command != 0 && enable != 0 && inw(control) & ACPI_MODE == 0 {
+            outb(command, enable);
+            wait_until(|| inw(control) & ACPI_MODE != 0);
+        }
+        inw(control) & ACPI_MODE != 0
+    }
+}
+
 /// Powers off through ACPI. If it returns, it was not possible.
 fn turn_off() {
     let Some(hardware) = hardware() else { return };
@@ -150,14 +321,9 @@ fn turn_off() {
     if ports[0] == 0 {
         return;
     }
+    enter_acpi(hardware);
     // SAFETY: they are the ports given by the firmware, used as the specification requires.
     unsafe {
-        let (command, enable) = (hardware.number(48, 4) as u16, hardware.number(52, 1) as u8);
-        if command != 0 && enable != 0 && inw(ports[0]) & ACPI_MODE == 0 {
-            // Until now the firmware was in charge of power.
-            outb(command, enable);
-            wait_until(|| inw(ports[0]) & ACPI_MODE != 0);
-        }
         for (port, kind) in ports.into_iter().zip(types) {
             if port != 0 {
                 let rest = inw(port) & !(SLEEP_TYPE | SLEEP_ENABLE);

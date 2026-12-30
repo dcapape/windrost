@@ -14,6 +14,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
 - [Shutting down and restarting](#shutting-down-and-restarting)
+- [In VirtualBox](#in-virtualbox)
 
 ## Virtual machine
 
@@ -529,5 +530,26 @@ Use the power button in the Start menu, or a command:
 | `shutdown /r`, `reboot` | Restart |
 | `shutdown /s /t 60` | Shut down in 60 seconds; Ctrl+C cancels it |
 
-mi-os finishes pending writes first. **Open programs are not notified**, so save your work before
-shutting down.
+Open programs are asked first, as in Windows: one with unsaved work can offer to save it, or refuse, and
+then nothing is turned off. Those that do not answer are not waited for. With `/f`, or with `/t` and some
+seconds, they are told but cannot refuse. At the end, mi-os finishes pending writes.
+
+The power button of the computer does the same as `shutdown /s`. If a program does not let mi-os turn
+off, press it again after five seconds: that time nobody can refuse.
+
+## In VirtualBox
+
+There are no guest additions to install: mi-os already includes this.
+
+- **Mouse**: it goes in and out of the window by itself. For a game that needs to capture it, turn off
+  Input > Mouse Integration, and press the right Ctrl key to release it.
+- **Screen**: it takes the size of the window, also in full screen (right Ctrl + F), up to 3840 × 2160.
+  The one chosen in `configuracion pantalla` comes back when mi-os restarts, until the size of the window
+  changes.
+- **Clipboard**: text is copied and pasted in both directions. Anything that you copy in Windows can then
+  be read by the programs of mi-os: to avoid it, choose Devices > Shared Clipboard > Disabled. Images
+  and files are not shared, nor texts of more than about 980,000 characters.
+- **Shutting down**: File > Close > Send the shutdown signal is the power button.
+
+`cargo xtask run` leaves all of it ready. In a machine of your own, use the `VBoxVGA` graphics controller,
+with 128 MB of video memory for large windows, and turn on the shared clipboard.

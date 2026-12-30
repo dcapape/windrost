@@ -124,6 +124,7 @@ extern "C" fn kmain() -> ! {
     layouts::restore();
     kept::init();
     host::init();
+    power::init().expect("sin memoria para el apagado");
 
     match net::init() {
         Ok(Some([a, b, c, d, e, f])) => {
@@ -265,7 +266,10 @@ fn run_program(line: &str) {
         Some((path, arguments)) => (path, arguments.trim_start()),
         None => line.split_once(' ').unwrap_or((line, "")),
     };
+    // Neither this one nor those after it are opened if the machine is about to be turned off.
+    power::wait_if_ending();
     let result = process::run(path, arguments, interactive);
+    power::wait_if_ending();
     console::reset();
     match result {
         Ok(status) => println!("[código de salida: {:#x}]", status.0),

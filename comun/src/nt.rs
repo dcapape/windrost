@@ -1896,6 +1896,7 @@ pub mod console {
     pub const CONTROL_C: u32 = 0;
     pub const CONTROL_BREAK: u32 = 1;
     pub const CONTROL_CLOSE: u32 = 2;
+    pub const CONTROL_SHUTDOWN: u32 = 6;
 
     // State of the modifier keys.
     pub const RIGHT_ALT: u32 = 0x1;

@@ -4,6 +4,7 @@ extern crate alloc;
 
 mod apps;
 mod benchmark;
+mod clipboard;
 mod components;
 mod disk;
 mod folder;
@@ -121,7 +122,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 129] = [
+const PROGRAMS: [(&str, &str); 130] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -215,6 +216,7 @@ const PROGRAMS: [(&str, &str); 129] = [
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
+    ("virtualbox.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -494,7 +496,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 11] = [
+const SHUTDOWN: [&str; 12] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -505,10 +507,16 @@ const SHUTDOWN: [&str; 11] = [
     SETTINGS_DISPLAY,
     SETTINGS_KEYBOARD,
     SETTINGS_LANGUAGE,
+    POWER_BUTTON,
     BLUETOOTH,
 ];
+const POWER_BUTTON: &str = "power-button";
+/// The machine shares a clipboard that is only for the test.
+const SHARED_CLIPBOARD: &str = "shared-clipboard";
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
+    "pedido: true",
+    "aviso: 6",
     "Reiniciando.",
     "sigue entero: true",
     "queda el temporal: false",
@@ -612,6 +620,8 @@ fn main() -> ExitCode {
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
         ["components", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
+        // This is how `clipboard::start` calls it.
+        [clipboard::COMMAND, machine] => clipboard::serve(machine),
         // This is how rustc calls `dlltool` (see `build_programs`).
         ["-d", definition, "-D", dll, "-l", library, ..] => {
             import_library(Path::new(definition), dll, library)
@@ -1476,6 +1486,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     vm.configure(&iso, Some(&disk), firmware, true)?;
     vm.plug_sound(None)?;
     vm.plug_usb()?;
+    vm.offer_clipboard()?;
     vm.start("gui")?;
     println!("Serial port: {}", serial_log.display());
     Ok(())
@@ -1550,7 +1561,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 99] = [
+const SCENARIOS: [Scenario; 102] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -3151,6 +3162,95 @@ const SCENARIOS: [Scenario; 99] = [
         ],
     },
     Scenario {
+        name: "virtualbox-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe window",
+        disk: true,
+        network: false,
+        keys: &[
+            ("poner el puntero", "<poner 300,200>"),
+            ("pulsar un sitio", "<pulsar 500,400>"),
+            ("pulsar otra vez", "<pulsar 500,400>"),
+            ("mover el ratón", "<ir 100,120>"),
+            ("poner en la esquina", "<poner 1023,767>"),
+            ("agrandar la ventana", "<ventana 1200,850>"),
+            ("poner en la grande", "<poner 1100,800><foto window-large>"),
+            ("una medida rara", "<ventana 1003,701>"),
+            ("demasiado grande", "<ventana 8000,8000>"),
+            ("agrandar durante el juego", "<ventana 1104,768>"),
+            ("poner en la girada", "<poner 300,200><foto window-turned>"),
+        ],
+        expected: &[
+            "al empezar: [1024, 768]",
+            "poner el puntero: bien",
+            "pulsar un sitio: bien",
+            "pulsado: true",
+            "sin moverlo: true, [50, 60]",
+            "mover el ratón: bien",
+            "poner en la esquina: bien",
+            "agrandar la ventana: bien",
+            "poner en la grande: bien",
+            "una medida rara: bien",
+            "no cabe: [1000, 701]",
+            "un juego: 0, [800, 600]",
+            "no se nota: [800, 600]",
+            "al acabar: 0, [1104, 768]",
+            "girada: 0, [768, 1024]",
+            "poner en la girada: bien",
+            "derecha: [1104, 768]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SHARED_CLIPBOARD,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe clipboard",
+        disk: true,
+        network: false,
+        keys: &[
+            ("copiar fuera", "<copiar Año 2027: 3 € 😀|segunda línea>"),
+            ("copiar mucho fuera", "<copiar-líneas 40000>"),
+            ("copiado dentro", "<pegado De dentro: ñ, 5 € 😀|otra línea>"),
+            ("copiar otra vez fuera", "<copiar otra vez>"),
+            ("copiado mucho dentro", "<pegado-líneas 30000><copiar fin>"),
+        ],
+        expected: &[
+            "copiar fuera: true",
+            "se avisa: true",
+            "copiar mucho fuera: true",
+            "no vuelve: true",
+            "copiar otra vez fuera: true",
+            "lo último: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: POWER_BUTTON,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe power",
+        disk: true,
+        network: false,
+        keys: &[
+            ("pulsar el botón", "<botón>"),
+            ("pulsar una vez", "<botón>"),
+            ("insistir", "<botón>"),
+        ],
+        expected: &[
+            "pregunta: no",
+            "decidido: false",
+            "No se apaga: un programa no ha querido.",
+            "pedido: 1",
+            "pregunta: sí",
+            "se cuelga",
+            "decidido: true",
+            "aviso a la consola: 6",
+            "Reiniciando.",
+            "tras reiniciar: guardado al apagar",
+            "pedido otra vez: 1",
+            "Apagando.",
+        ],
+    },
+    Scenario {
         name: "clock-after-pause",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\clock_after_pause.exe",
@@ -4515,7 +4615,10 @@ fn run_temporary(
         if asks_here.contains(&scenario.name) {
             vm.reach_localhost()?;
         }
-        let started = vm.start("headless");
+        let started = match scenario.name {
+            SHARED_CLIPBOARD => clipboard::start(vm.name).and_then(|()| vm.turn_clipboard_on()),
+            _ => vm.start("headless"),
+        };
         let output = started.and_then(|()| watch(&vm));
         if output.is_err() {
             // In case it is a VirtualBox thing. They would be deleted with the machine.
@@ -4527,6 +4630,9 @@ fn run_temporary(
         if vm.is_on()? {
             shot = vm.screenshot(&png);
             vm.power_off()?;
+        }
+        if scenario.name == SHARED_CLIPBOARD {
+            clipboard::stop();
         }
         wait_off(&vm)?;
         output.and(shot)

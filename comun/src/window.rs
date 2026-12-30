@@ -353,6 +353,9 @@ pub mod operation {
     /// `(*KeyboardOptions)`
     pub const KEYBOARD_OPTIONS: u32 = 59;
     pub const SET_KEYBOARD_OPTIONS: u32 = 60;
+    /// Powers off or reboots after asking the programs, and does not wait for it. `(what is asked of
+    /// NtShutdownSystem, whether they cannot refuse)`
+    pub const END: u32 = 61;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;

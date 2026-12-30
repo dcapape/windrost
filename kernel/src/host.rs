@@ -1,14 +1,22 @@
-//! The clock of the computer that runs the virtual machine. While it sleeps, or the machine is
-//! paused, ours stops, and nobody else says so. VirtualBox gives the time through the device that its
-//! guest additions use, and here it only serves to know how much has been missed: whoever has chosen
-//! another time keeps it.
+//! The computer that runs the virtual machine, when it is VirtualBox: mi-os talks to the device that
+//! its guest additions use.
+//!
+//! - The pointer goes where that of the computer is, so the mouse does not have to be captured.
+//! - The screen takes the size of the window.
+//! - The clock recovers what it misses while the computer sleeps or the machine is paused: ours
+//!   stops, and nobody else says so. It only serves to know how much has been missed: whoever has
+//!   chosen another time keeps it.
+//! - The clipboard is shared (see `clipboard.rs`).
+
+mod clipboard;
 
 use crate::arch::pci;
 use crate::arch::port::outl;
 use crate::memory::frames;
 use crate::memory::{PAGE_SIZE, phys_to_virt};
-use crate::scheduler;
+use crate::sync::Mutex;
 use crate::time::{self, UNITS_PER_SECOND};
+use crate::{display, scheduler};
 use core::sync::atomic::{Ordering, fence};
 
 const VIRTUALBOX: (u16, u16) = (0x80EE, 0xCAFE);
@@ -20,25 +28,41 @@ const HOST_TIME: u32 = 10;
 const GUEST_INFO: u32 = 50;
 const UNITS_PER_MS: i64 = UNITS_PER_SECOND / 1000;
 
-const EVERY_MS: u64 = 5000;
+const EVERY_MS: u64 = 100;
+const CLOCK_EVERY_MS: u64 = 5000;
 /// Less than this is not worth moving the clock for.
 const TOLERANCE: i64 = UNITS_PER_SECOND;
 /// VirtualBox makes up for the short delays by running faster. In the meantime, the difference
 /// changes more than this between two questions.
 const STILL: i64 = UNITS_PER_SECOND / 10;
 
-/// All those used here have the same size.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Request {
-    size: u32,
-    version: u32,
-    kind: u32,
-    result: i32,
-    reserved: [u32; 2],
-    data: [u32; 2],
+/// Where the pointer is, and who decides it.
+const MOUSE: u32 = 1;
+const SET_MOUSE: u32 = 2;
+/// This is what has happened since the last time it was asked.
+const EVENTS: u32 = 41;
+const WANTED_EVENTS: u32 = 42;
+const SCREEN_SIZE: u32 = 54;
+const ABILITIES: u32 = 56;
+
+/// The guest can be told the place of the pointer, and the host wants to tell it.
+const GUEST_CAN_PLACE: u32 = 1;
+const HOST_PLACES: u32 = 1 << 1;
+const SIZE_CHANGED: u32 = 1 << 2;
+/// Without saying that it can follow the size of the window, it is not told.
+const FOLLOWS_SIZE: u32 = 1 << 2;
+
+/// What every request starts with, in numbers of 32 bits: size, version, kind, result and two that
+/// are reserved.
+const HEADER: usize = 6;
+const RESULT: usize = 3;
+const REFUSED: i32 = -1;
+
+fn header(size: usize, kind: u32) -> [u32; HEADER] {
+    [size as u32, REQUEST_VERSION, kind, REFUSED as u32, 0, 0]
 }
 
+/// A way to ask: each one has its own page, so that several threads can do it at the same time.
 struct Host {
     port: u16,
     /// Physical address of the page with the request.
@@ -46,44 +70,51 @@ struct Host {
 }
 
 impl Host {
+    /// The first one, which also says what the guest is.
     fn find() -> Option<Self> {
         let device = pci::devices().find(|device| device.id() == VIRTUALBOX)?;
         let port = device.ports(0)?;
         device.enable_ports();
-        let page = frames::allocate().ok()?;
-        let host = Self { port, page };
-        // Its address is 32-bit.
-        let is_ready = page + PAGE_SIZE <= 1 << 32
-            // The other number is the kind of system: unknown.
-            && host.ask(GUEST_INFO, [GUEST_VERSION, 0]).is_some();
-        if !is_ready {
-            // SAFETY: the device only uses it during a request.
-            unsafe { frames::free(page) };
-            return None;
-        }
+        let host = Self::on(port)?;
+        // The other number is the kind of system: unknown.
+        host.ask(GUEST_INFO, [GUEST_VERSION, 0])?;
         Some(host)
     }
 
-    fn ask(&self, kind: u32, data: [u32; 2]) -> Option<[u32; 2]> {
-        const REFUSED: i32 = -1;
-        let request = phys_to_virt::<Request>(self.page);
-        let value = Request {
-            size: size_of::<Request>() as u32,
-            version: REQUEST_VERSION,
-            kind,
-            result: REFUSED,
-            reserved: [0; 2],
-            data,
+    fn on(port: u16) -> Option<Self> {
+        let host = Self {
+            port,
+            page: frames::allocate().ok()?,
         };
+        // Its address is 32-bit.
+        (host.page + PAGE_SIZE <= 1 << 32).then_some(host)
+    }
+
+    fn another(&self) -> Option<Self> {
+        Self::on(self.port)
+    }
+
+    /// Hands over the page as it is.
+    fn submit(&self) {
+        fence(Ordering::SeqCst);
+        // SAFETY: the port belongs to the device, and the page has a request.
+        unsafe { outl(self.port, self.page as u32) };
+        fence(Ordering::SeqCst);
+    }
+
+    fn ask<const N: usize>(&self, kind: u32, data: [u32; N]) -> Option<[u32; N]> {
+        let request = phys_to_virt::<u32>(self.page);
+        let size = (HEADER + N) * size_of::<u32>();
         // SAFETY: the page is ours, and the device has finished with it when the port returns.
-        let answer = unsafe {
-            request.write_volatile(value);
-            fence(Ordering::SeqCst);
-            outl(self.port, self.page as u32);
-            fence(Ordering::SeqCst);
-            request.read_volatile()
-        };
-        (answer.result >= 0).then_some(answer.data)
+        unsafe {
+            for (at, word) in header(size, kind).into_iter().chain(data).enumerate() {
+                request.add(at).write_volatile(word);
+            }
+            self.submit();
+            let result = request.add(RESULT).read_volatile() as i32;
+            let answer = |at| request.add(HEADER + at).read_volatile();
+            (result >= 0).then(|| core::array::from_fn(answer))
+        }
     }
 
     /// How far the clock of the computer is ahead of the time since boot. It only changes if one of
@@ -93,6 +124,35 @@ impl Host {
         let ms = (high as i64) << 32 | low as i64;
         Some(ms * UNITS_PER_MS - time::uptime())
     }
+
+    /// The size that the window of the machine has now, if it has changed.
+    fn new_size(&self) -> Option<(u32, u32)> {
+        let [events] = self.ask(EVENTS, [0])?;
+        if events & SIZE_CHANGED == 0 {
+            return None;
+        }
+        let [width, height, _, _, screen] = self.ask(SCREEN_SIZE, [0, 0, 0, SIZE_CHANGED, 0])?;
+        // Zero is that it does not matter.
+        (screen == 0 && width != 0 && height != 0).then_some((width, height))
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        // SAFETY: the device only uses it during a request.
+        unsafe { frames::free(self.page) };
+    }
+}
+
+/// The one that asks for the pointer.
+static POINTER: Mutex<Option<Host>> = Mutex::new(None);
+
+/// Where the host wants the pointer, from 0 to `0xFFFF` in each direction of the screen. Nothing if
+/// what counts is how far the mouse moves: without VirtualBox, or with its integration off.
+pub fn pointer() -> Option<[u32; 2]> {
+    let pointer = POINTER.lock();
+    let [who, x, y] = pointer.as_ref()?.ask(MOUSE, [0; 3])?;
+    (who & HOST_PLACES != 0).then_some([x, y])
 }
 
 /// Decides when the clock has to be moved.
@@ -123,23 +183,47 @@ impl Follower {
     }
 }
 
-/// Starts the thread that follows it, if there is someone to ask. Without memory for it, the clock
-/// stays as it is.
+/// Starts what depends on it, if there is someone to ask. Without memory for something, mi-os goes
+/// on without it.
 pub fn init() {
     let Some(host) = Host::find() else {
         return;
     };
-    _ = scheduler::spawn("reloj", scheduler::NORMAL, move || {
-        let Some(offset) = host.offset() else {
-            return;
-        };
-        let mut follower = Follower::new(offset);
-        loop {
-            scheduler::sleep_ms(EVERY_MS);
-            let missed = host.offset().and_then(|offset| follower.follow(offset));
-            if let Some(missed) = missed {
-                time::shift(missed);
-            }
+    if let Some(other) = host.another()
+        && other.ask(SET_MOUSE, [GUEST_CAN_PLACE, 0, 0]).is_some()
+    {
+        *POINTER.lock() = Some(other);
+    }
+    if let Some(other) = host.another() {
+        _ = scheduler::spawn("portapapeles", scheduler::NORMAL, move || {
+            clipboard::serve(&other)
+        });
+    }
+    // What to turn on, and what to turn off.
+    host.ask(WANTED_EVENTS, [SIZE_CHANGED, 0]);
+    host.ask(ABILITIES, [FOLLOWS_SIZE, 0]);
+    _ = scheduler::spawn("anfitrión", scheduler::NORMAL, move || follow(&host));
+}
+
+/// Follows the size of the window and the clock. Asking costs little, and saves sharing an
+/// interrupt.
+fn follow(host: &Host) {
+    let mut follower = host.offset().map(Follower::new);
+    let mut next = scheduler::deadline(CLOCK_EVERY_MS);
+    loop {
+        scheduler::sleep_ms(EVERY_MS);
+        if let Some((width, height)) = host.new_size() {
+            display::follow(width, height);
         }
-    });
+        if scheduler::ticks() < next {
+            continue;
+        }
+        next = scheduler::deadline(CLOCK_EVERY_MS);
+        if let Some(follower) = &mut follower
+            && let Some(offset) = host.offset()
+            && let Some(missed) = follower.follow(offset)
+        {
+            time::shift(missed);
+        }
+    }
 }

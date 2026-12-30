@@ -1,6 +1,6 @@
 //! Handling of VirtualBox through VBoxManage.
 
-use crate::Result;
+use crate::{Result, clipboard};
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::windows::io::{AsRawHandle, RawHandle};
@@ -33,12 +33,16 @@ pub struct Vm<'a> {
     pub processors: u32,
 }
 
-fn manage(args: &[&str]) -> Result<String> {
+pub fn program(name: &str) -> PathBuf {
     let dir = std::env::var_os("VBOX_MSI_INSTALL_PATH").map_or_else(
         || PathBuf::from(r"C:\Program Files\Oracle\VirtualBox"),
         PathBuf::from,
     );
-    let exe = dir.join("VBoxManage.exe");
+    dir.join(name)
+}
+
+fn manage(args: &[&str]) -> Result<String> {
+    let exe = program("VBoxManage.exe");
     let out = Command::new(&exe)
         .args(args)
         .output()
@@ -322,6 +326,11 @@ fn mouse_events(action: &str) -> Option<Vec<[i32; 4]>> {
     })
 }
 
+/// A long text, which the test program also knows how to make.
+fn lines(count: u32) -> String {
+    (0..count).map(|line| format!("línea {line}\r\n")).collect()
+}
+
 impl Vm<'_> {
     pub fn exists(&self) -> Result<bool> {
         let quoted = format!("\"{}\" ", self.name);
@@ -378,8 +387,6 @@ impl Vm<'_> {
         manage(&[
             "modifyvm",
             self.name,
-            "--vram",
-            "16",
             "--graphicscontroller",
             "vboxvga",
             "--ioapic",
@@ -417,6 +424,9 @@ impl Vm<'_> {
             self.name,
             "--memory",
             &self.megabytes.to_string(),
+            // For a window as large as the screen of the computer.
+            "--vram",
+            "128",
             "--cpus",
             &self.processors.to_string(),
             "--firmware",
@@ -542,8 +552,44 @@ impl Vm<'_> {
         manage(&["controlvm", self.name, "poweroff"]).map(drop)
     }
 
-    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can.
+    /// With the machine on.
+    pub fn turn_clipboard_on(&self) -> Result {
+        let mode = ["clipboard", "mode", "bidirectional"];
+        manage(&[&["controlvm", self.name], &mode[..]].concat()).map(drop)
+    }
+
+    /// Text goes in both directions between the clipboard of the computer and that of the machine,
+    /// which must be switched off. Only the first time: afterwards, what the user chooses in the
+    /// window stays.
+    pub fn offer_clipboard(&self) -> Result {
+        const OFFERED: &str = "mi-os/ClipboardOffered";
+        if manage(&["getextradata", self.name, OFFERED])?.contains("Value: 1") {
+            return Ok(());
+        }
+        manage(&["modifyvm", self.name, "--clipboard-mode", "bidirectional"])?;
+        manage(&["setextradata", self.name, OFFERED, "1"]).map(drop)
+    }
+
+    /// Moves it from where it is: horizontal, vertical, wheel and buttons.
     fn move_mouse(&self, events: &[[i32; 4]]) -> Result {
+        let call = |[x, y, wheel, buttons]: &[i32; 4]| {
+            format!("$mouse.PutMouseEvent({x}, {y}, {wheel}, 0, {buttons})")
+        };
+        self.use_mouse(events.iter().map(call))
+    }
+
+    /// Puts the pointer in a place of the screen, as when it goes over the window of the machine
+    /// without capturing the mouse, and presses each of the buttons.
+    fn place_mouse(&self, place: &str, buttons: &[i32]) -> Result {
+        let (x, y) = place.split_once(',').ok_or("a place is missing")?;
+        // VirtualBox counts from one.
+        let (x, y) = (x.parse::<i32>()? + 1, y.parse::<i32>()? + 1);
+        let call = |buttons| format!("$mouse.PutMouseEventAbsolute({x}, {y}, 0, 0, {buttons})");
+        self.use_mouse(buttons.iter().map(call))
+    }
+
+    /// `VBoxManage` cannot move the mouse, but VirtualBox's COM interface can.
+    fn use_mouse(&self, calls: impl Iterator<Item = String>) -> Result {
         let mut script = format!(
             "$ErrorActionPreference = 'Stop'
             $machine = (New-Object -ComObject VirtualBox.VirtualBox).FindMachine('{}')
@@ -552,11 +598,8 @@ impl Vm<'_> {
             $mouse = $session.Console.Mouse\n",
             self.name
         );
-        for [x, y, wheel, buttons] in events {
-            script += &format!(
-                "$mouse.PutMouseEvent({x}, {y}, {wheel}, 0, {buttons})
-                Start-Sleep -Milliseconds 15\n"
-            );
+        for call in calls {
+            script += &format!("{call}\nStart-Sleep -Milliseconds 15\n");
         }
         script += "$session.UnlockMachine()";
         let out = Command::new("powershell")
@@ -572,6 +615,7 @@ impl Vm<'_> {
     /// Types a text with the Spanish layout. Characterless keys and mouse
     /// actions go between angle brackets, as does `<foto nombre>`, which saves the
     /// screen in the machine's folder, and `<pausa ms>`, which stops the machine for a while.
+    /// Those of `integration` are what is done from the window of VirtualBox.
     pub fn type_keys(&self, text: &str) -> Result {
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
@@ -609,6 +653,9 @@ impl Vm<'_> {
                 self.move_mouse(&[[0, 0, 0, 0]])?;
                 continue;
             }
+            if self.integration(key.trim_matches(['<', '>']))? {
+                continue;
+            }
             if let Some(events) = mouse_events(key.trim_matches(['<', '>'])) {
                 self.move_mouse(&events)?;
                 continue;
@@ -620,6 +667,31 @@ impl Vm<'_> {
             manage(&args)?;
         }
         Ok(())
+    }
+
+    /// Returns whether it is one of these actions.
+    fn integration(&self, action: &str) -> Result<bool> {
+        const LEFT: i32 = 1;
+        let (name, arguments) = action.split_once(' ').unwrap_or((action, ""));
+        match name {
+            "poner" => self.place_mouse(arguments, &[0])?,
+            "pulsar" => self.place_mouse(arguments, &[LEFT, 0])?,
+            "ventana" => {
+                let (width, height) = arguments.split_once(',').ok_or("a size is missing")?;
+                let hint = ["setvideomodehint", width, height, "32"];
+                manage(&[&["controlvm", self.name], &hint[..]].concat())?;
+            }
+            "botón" => {
+                manage(&["controlvm", self.name, "acpipowerbutton"])?;
+            }
+            // In these, a bar is a new line.
+            "copiar" => clipboard::copy(&arguments.replace('|', "\r\n"))?,
+            "copiar-líneas" => clipboard::copy(&lines(arguments.parse()?))?,
+            "pegado" => clipboard::wait_for(&arguments.replace('|', "\r\n"))?,
+            "pegado-líneas" => clipboard::wait_for(&lines(arguments.parse()?))?,
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     pub fn screenshot(&self, png: &Path) -> Result {

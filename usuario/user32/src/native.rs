@@ -15,7 +15,6 @@ pub struct Point {
 unsafe extern "system" {
     fn NtUserWindowControl(operation: u32, window: u64, a: u64, b: u64, c: u64, d: u64) -> Status;
     pub fn RtlNtStatusToDosError(status: Status) -> u32;
-    pub fn NtShutdownSystem(action: u32) -> Status;
     pub fn NtWaitForMultipleObjects(
         count: u32,
         handles: *const u64,
