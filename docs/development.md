@@ -101,6 +101,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `bios-kernel`, `efi-kernel` | Kernel tests |
 | `bios-user`, `efi-user` | User mode and system calls |
 | `bios-disk`, `efi-disk` | File system |
+| `old-disk` | A disk with the folders of earlier versions: they move, what is no longer used goes, and what the user removed does not come back |
 | `bios-stress` | Many threads and programs at the same time |
 | `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry |
 | `desktop`, `taskbar`, `notification-area`, `desktop-bin` | Desktop, taskbar, icons of other programs and the Recycle Bin of the desktop |
