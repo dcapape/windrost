@@ -11,7 +11,8 @@ UEFI and is developed and tested on VirtualBox.
 > [!NOTE]
 > mi-os is an experimental project. It is not a replacement for Windows, its security has
 > not been audited, and it has only been tested in virtual machines. Inside mi-os the interface is
-> still in Spanish, as are most source comments; this documentation and the build tool (`xtask`) are
+> still in Spanish, except for some programs that also have English, such as the firewall, and so are
+> most source comments; this documentation and the build tool (`xtask`) are
 > in English.
 
 ## Contents
@@ -41,7 +42,9 @@ UEFI and is developed and tested on VirtualBox.
 - **3D graphics without a GPU.** Direct3D 8 to 12, Vulkan 1.4 and OpenGL 4.6 run on the CPU, through
   DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
-  manager, text editor and registry editor.
+  manager, settings, text editor and registry editor.
+- **A firewall and programs with fewer rights.** Nothing comes in from the network without a rule, and
+  a program can be opened so that it cannot change the system, the registry or the firewall.
 - **Four ways to install software.** The built-in package manager, `winget`, the Rustyard app store
   and `.msi` packages.
 - **Automated testing.** Scenarios run in temporary virtual machines. Many of them compare the output
@@ -49,16 +52,20 @@ UEFI and is developed and tested on VirtualBox.
 
 ## Screenshots
 
-All of these were taken inside mi-os by its automated tests.
+All of these were taken inside mi-os, running in a virtual machine.
 
 | | |
 |:---:|:---:|
 | ![arke file manager](docs/images/file-manager.png) | ![Task manager](docs/images/task-manager.png) |
 | **File manager.** [arke](docs/user-guide.md#file-manager), rendered with Direct3D on the CPU | **Task manager.** [taskman](https://github.com/aufkrawall/taskman), included with mi-os |
-| ![Rustyard app store](docs/images/rustyard.png) | ![Registry editor](docs/images/registry-editor.png) |
-| **App store.** [Rustyard](https://github.com/rustyardorg/rustyard), for programs written in Rust | **Registry editor.** Shows which program created and last changed each value |
-| ![SumatraPDF](docs/images/sumatrapdf.png) | ![OpenGL test program](docs/images/opengl.png) |
-| **SumatraPDF.** An unmodified Windows program showing a PDF | **OpenGL.** A test program drawn by Mesa's llvmpipe |
+| ![Firewall](docs/images/firewall.png) | ![A confined console](docs/images/fewer-rights.png) |
+| **Firewall.** [Its rules](docs/user-guide.md#firewall), the open connections and what has been blocked, in English or Spanish | **Programs with fewer rights.** A console opened with [`runas`](docs/user-guide.md#programs-with-fewer-rights) can change neither Windows nor the firewall |
+| ![Settings](docs/images/settings.png) | ![Registry editor](docs/images/registry-editor.png) |
+| **Settings.** [Network, screen, sound, Bluetooth, languages](docs/user-guide.md#settings) and more | **Registry editor.** Shows which program created and last changed each value |
+| ![Rustyard app store](docs/images/rustyard.png) | ![SumatraPDF](docs/images/sumatrapdf.png) |
+| **App store.** [Rustyard](https://github.com/rustyardorg/rustyard), for programs written in Rust | **SumatraPDF.** An unmodified Windows program showing a PDF |
+| ![OpenGL test program](docs/images/opengl.png) | |
+| **OpenGL.** A test program drawn by Mesa's llvmpipe | |
 
 ## Getting started
 
