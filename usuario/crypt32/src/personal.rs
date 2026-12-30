@@ -74,9 +74,6 @@ pub fn new_name() -> String {
 fn import(package: &Package, password: &str, flags: u32) -> Result<Arc<Store>> {
     /// `NCRYPT_ALLOW_EXPORT_FLAG`: only with a password.
     const CAN_LEAVE: u32 = 1;
-    if flags & flag::USER_PROTECTED != 0 {
-        return Err(error::NOT_SUPPORTED);
-    }
     let content = package.open(password).ok_or(error::BAD_TAG)?;
     for one in &content.certificates {
         if let Some(name) = &one.friendly_name {
@@ -110,9 +107,14 @@ fn import(package: &Package, password: &str, flags: u32) -> Result<Arc<Store>> {
             } else {
                 0
             };
+            let terms = ncrypt::Terms {
+                exports,
+                asks: flags & flag::USER_PROTECTED != 0,
+                about: crate::names::whole(owners[0].subject()),
+            };
             let name = new_name();
             let kept = keeps.then_some(&name[..]);
-            let key = ncrypt::bring(pair, kept, of_machine, exports);
+            let key = ncrypt::bring(pair, kept, of_machine, &terms);
             let key = property::OwnKey::new(key.map_err(|code| code as u32)?);
             for owner in owners {
                 match keeps {

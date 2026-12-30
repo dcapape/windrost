@@ -9,6 +9,7 @@ pub mod date;
 pub mod firewall;
 pub mod font;
 pub mod holes;
+pub mod keeper;
 pub mod keyboard;
 pub mod language;
 pub mod libraries;

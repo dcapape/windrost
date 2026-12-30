@@ -118,6 +118,8 @@ impl Call<'_> {
             KILL_TIMER => window::kill_timer(thread, window, a)?,
             SET_FOCUS => window::set_focus(thread, window)?,
             SET_FOREGROUND => {
+                // Whoever is at the computer would type for someone else without noticing.
+                self.check_guard()?;
                 let old = window::set_foreground(thread, window)?;
                 self.write(a, old as u64)?;
             }
@@ -137,7 +139,10 @@ impl Call<'_> {
                 self.write(a, keys)?;
             }
             SET_CURSOR => window::set_cursor(a as u32),
-            MOVE_CURSOR => window::move_cursor(a as i32, b as i32),
+            MOVE_CURSOR => {
+                self.check_guard()?;
+                window::move_cursor(a as i32, b as i32);
+            }
             CHILDREN => {
                 let children = window::children(window)?;
                 let handles: Vec<u64> = children.iter().map(|&w| w as u64).collect();
@@ -190,11 +195,13 @@ impl Call<'_> {
             // It could reach anyone, because the window in the foreground can change on the way.
             MOUSE => {
                 security::require(integrity::HIGH)?;
+                self.check_guard()?;
                 input::pretend_mouse(thread.id, a as u32, (b as i32, c as i32), d as i32);
             }
             IS_HUNG => self.write(a, window::is_hung(window)? as u32)?,
             KEY => {
                 security::require(integrity::HIGH)?;
+                self.check_guard()?;
                 input::pretend_key(thread.id, a as u8, b as u16, c as u32);
             }
             WORK_AREA => {
@@ -319,13 +326,27 @@ impl Call<'_> {
 
     /// Fails if that window belongs to a process of a higher level.
     fn check_window(&self, window: u32) -> Result {
-        if self.thread.level() >= integrity::HIGH || window == 0 {
-            return Ok(());
+        let level = self.thread.level();
+        if level >= integrity::HIGH || window == 0 {
+            // The only ones above are those of the guardian.
+            return match level < integrity::SYSTEM && window::is_of_guard(window) {
+                true => Err(Status::ACCESS_DENIED),
+                false => Ok(()),
+            };
         }
         let owner = window::info(window)?.process as u64;
         match process::find(owner) {
             Some(owner) => security::check_process(&owner),
             None => Ok(()),
+        }
+    }
+
+    /// Fails while the guardian of the keys is asking something: only whoever is at the computer can
+    /// answer it.
+    fn check_guard(&self) -> Result {
+        match self.thread.level() < integrity::SYSTEM && window::is_guarded() {
+            true => Err(Status::ACCESS_DENIED),
+            false => Ok(()),
         }
     }
 

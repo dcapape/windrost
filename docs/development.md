@@ -59,7 +59,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
 | `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. The `/?` texts of all of them are in `src/help.txt` |
-| `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe` and `regsvr32.exe` |
+| `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe` and `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys) |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
 | `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
@@ -128,6 +128,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
+| `saved-keys` | The guardian of the private keys: who can use them, its questions, answered with the keyboard, and what the other programs cannot touch |
+| `signed-messages` | Messages that are signed and encrypted, and certificates made by mi-os |
 | `firewall` | Rules of the firewall with `netsh` and with its window, only inside mi-os |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |

@@ -293,6 +293,7 @@ The full list is in [Compatibility](docs/compatibility.md#system-limitations).
 |---|---|
 | [User guide](docs/user-guide.md) | Desktop, command line, installing software, registry, disk and shutdown |
 | [Compatibility](docs/compatibility.md) | What each library supports, graphics and known limitations |
+| [Commands, certificates and keys](docs/commands-and-certificates.md) | What is done and what is missing of the Windows commands, the certificates and the private keys |
 | [Development guide](docs/development.md) | Source code layout, tests and updating components |
 | [Component inventory](COMPONENTS.md) | Version, license and purpose of everything third-party |
 | [Rules for working on mi-os](CLAUDE.md) | Why registry tests run only inside mi-os |

@@ -191,8 +191,8 @@ certutil -user -exportpfx "My name" copy.pfx
 - The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
 - A certificate in `Root` is trusted from then on by the programs that check certificates through
   Windows, also for signed programs, and one in `Disallowed` never is. Only add those of someone you trust.
-  When a program is going to add one to the user's `Root`, or delete it, mi-os asks you first and shows
-  its name and its digest. It does not ask about the computer's, as in Windows.
+  When a program is going to add one to `Root`, or delete it, mi-os asks you first and shows its name and
+  its digest. Only the keyboard and the mouse can answer, not another program.
 - Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
   `Disallowed`.
 - `curl`, the package manager and the browsers bring their own root certificates, and do not look at
@@ -200,10 +200,14 @@ certutil -user -exportpfx "My name" copy.pfx
 - `-verify` also asks whether the certificates have been revoked, and says so if there is no way to know.
 - `-importpfx` adds the certificates of a `.pfx` or `.p12` file and keeps their private keys, and
   `-exportpfx` makes one of those files. They ask for the password, or take it from `-p`. With
-  `NoExport` at the end, an imported key cannot be exported again. RSA and the P-256 and P-384 curves
-  are supported.
+  `NoExport` at the end, an imported key cannot be exported again. RSA and the P-256, P-384 and P-521
+  curves are supported.
 - `-key` lists the private keys, and `-delkey` deletes one. Deleting a certificate leaves its key.
-  They are encrypted on the disk, but **any program of mi-os can use them**.
+- The program that made or imported a key can use it. When another one wants to, mi-os asks you: always,
+  until that program is closed, or no. Exporting a private key is always asked. Say no if you do not know
+  why a program wants it.
+- A program is known by where its file is, so this does not stop one that changes the files of
+  the others. See [what the guardian does not protect from](commands-and-certificates.md#what-it-does-not-protect-from).
 
 ### `cmd.exe`
 
@@ -215,7 +219,7 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
 - `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
   Save them as UTF-8 if they contain accented characters, or put `chcp` with their code page before
-  the lines that have them, such as `chcp 850`. UTF-7 (65000) cannot be used in the console.
+  the lines that have them, such as `chcp 850`.
 
 - `assoc` and `ftype`, to see and change with which program each kind of file is opened.
 - `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.

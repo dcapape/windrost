@@ -2,6 +2,7 @@
 //! has them and in its format. Mozilla's roots, which are the ones of mi-os, are inside this DLL and
 //! nobody can remove them.
 
+use crate::bcrypt::keeper;
 use crate::certificate::Data;
 use crate::store::{Store, deserialize_one, serialize_one};
 use crate::{Result, error, hash};
@@ -211,11 +212,10 @@ impl Place {
         }
     }
 
-    /// What the user trusts, which only changes if they say so. That of the machine is for its
-    /// administrator, who is not asked.
+    /// What the user trusts, which only changes if they say so.
     pub fn needs_consent(&self) -> bool {
-        let roots = Self::new(USER, "Root");
-        self.root == USER && self.path.eq_ignore_ascii_case(&roots.path)
+        let roots = Self::new(self.root, "Root");
+        self.path.eq_ignore_ascii_case(&roots.path)
     }
 
     pub fn load(&self) -> Vec<Arc<Data>> {
@@ -223,12 +223,20 @@ impl Place {
             return Vec::new();
         };
         let names = key.names().into_iter();
-        names
-            .filter_map(|name| {
-                let bytes = key.bytes(&name)?;
-                Some(deserialize_one(&bytes)?.0)
-            })
-            .collect()
+        let all = names.filter_map(|name| {
+            let bytes = key.bytes(&name)?;
+            Some(deserialize_one(&bytes)?.0)
+        });
+        let mut all: Vec<_> = all.collect();
+        // Any program can write in the registry: only those that the user has accepted count.
+        if !all.is_empty() && self.needs_consent() {
+            let trusted = keeper::trusted();
+            all.retain(|data| {
+                let hash = data.hash(hash::SHA256);
+                trusted.iter().any(|one| one[..] == hash[..])
+            });
+        }
+        all
     }
 
     fn of(&self, data: &Data) -> String {

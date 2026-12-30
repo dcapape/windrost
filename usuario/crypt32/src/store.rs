@@ -172,11 +172,11 @@ impl Store {
         self.entries().into_iter().map(|(_, data)| data).collect()
     }
 
-    /// Asks the user if it is their roots that are going to change. With nothing locked: while the
-    /// question is there, the windows of the program go on.
+    /// The guardian asks the user if it is the roots that are going to change. With nothing locked:
+    /// the other threads of the program go on while the question is there.
     fn ask(&self, data: &Data, is_new: bool) -> Result {
         match self.place.as_ref().is_some_and(Place::needs_consent) {
-            true => crate::dialogs::confirm_root(data, is_new),
+            true => crate::bcrypt::keeper::trust(&data.der(), is_new),
             false => Ok(()),
         }
     }

@@ -104,7 +104,8 @@ const SCP: &str = "scp";
 /// Also ordinary: the Windows commands, such as `dir` or `tasklist`, and `cmd.exe`.
 const ORDERS: &str = "ordenes";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
-/// network (`redes.exe`), `rundll32.exe` and `regsvr32.exe`.
+/// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
+/// (`keeper.exe`).
 const TOOLS: &str = "utiles";
 /// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
 const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
@@ -134,7 +135,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 144] = [
+const PROGRAMS: [(&str, &str); 146] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -269,6 +270,7 @@ const PROGRAMS: [(&str, &str); 144] = [
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
     ("signed_messages.exe", TESTS),
+    ("saved_keys.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("settings_bluetooth.exe", TESTS),
@@ -276,6 +278,7 @@ const PROGRAMS: [(&str, &str); 144] = [
     ("redes.exe", SYSTEM),
     ("rundll32.exe", SYSTEM),
     ("regsvr32.exe", SYSTEM),
+    ("keeper.exe", SYSTEM),
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
@@ -1859,7 +1862,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 133] = [
+const SCENARIOS: [Scenario; 134] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2788,7 +2791,21 @@ const SCENARIOS: [Scenario; 133] = [
         command_line: r"run=C:\Pruebas\windows_commands.exe network",
         disk: true,
         network: true,
-        keys: &[],
+        // What the guardian of the keys asks. The one that says no is the last one.
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-raiz><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><intro>"),
+            ("question 4 on", "<esperar 2500><izquierda><intro>"),
+            ("question 5 on", "<esperar 2500><izquierda><intro>"),
+            ("question 6 on", "<esperar 2500><izquierda><intro>"),
+            ("question 7 on", "<esperar 2500><izquierda><intro>"),
+            ("question 8 on", "<esperar 2500><izquierda><intro>"),
+            ("question 9 on", "<esperar 2500><izquierda><intro>"),
+        ],
         expected: &["lines, 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
@@ -4164,6 +4181,37 @@ const SCENARIOS: [Scenario; 133] = [
             "tests.rs",
             "interbloqueo: el cerrojo ya estaba tomado",
         ],
+    },
+    Scenario {
+        name: "saved-keys",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\saved_keys.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-clave><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><intro>"),
+            (
+                "question 4 on",
+                "<esperar 2500><izquierda><izquierda><intro>",
+            ),
+            (
+                "question 5 on",
+                "<esperar 1000><foto pregunta-llevarse><esperar 2500><intro>",
+            ),
+            ("question 6 on", "<esperar 2500><izquierda><intro>"),
+            ("question 7 on", "<esperar 2500><izquierda><intro>"),
+            ("question 8 on", "<esperar 2500><izquierda><intro>"),
+            (
+                "question 9 on",
+                "<esperar 2500><izquierda><izquierda><intro>",
+            ),
+        ],
+        expected: &["saved keys: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "signed-messages",

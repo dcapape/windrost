@@ -2,6 +2,9 @@
 //! called from `cmd`. It writes in the registry, so it is only for mi-os: it must never be among
 //! the ones that are compared with Windows.
 
+#[path = "../question.rs"]
+mod question;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -10,9 +13,6 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Output, Stdio};
-use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::time::Duration;
 
 /// `WINTRUST_FILE_INFO`.
 #[repr(C)]
@@ -75,14 +75,9 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-#[link(name = "user32", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn FindWindowW(class: *const u16, title: *const u16) -> usize;
-    fn PostMessageW(window: usize, message: u32, word: usize, long: isize) -> i32;
-}
-
 /// The line, the code it ends with and what it shows, without spaces at the end of the lines. With
-/// `…`, only that each part is there, in order.
+/// `…`, only that each part is there, in order. Those that make the guardian ask something are
+/// answered from outside with yes, or with no if they end in `rem no`.
 const LINES: &[(&str, i32, &str)] = &[
     // Texts.
     (
@@ -360,6 +355,12 @@ const LINES: &[(&str, i32, &str)] = &[
         "certutil -verify bueno.der",
         1,
         "…CERT_TRUST_IS_PARTIAL_CHAIN…0x800b010a…",
+    ),
+    // Writing in the registry is not enough.
+    (
+        "certutil -user -addstore CA raiz.der >nul & reg copy HKCU\\Software\\Microsoft\\SystemCertificates\\CA HKCU\\Software\\Microsoft\\SystemCertificates\\Root /s /f & certutil -user -delstore CA \"mi-os raiz de prueba\" >nul & certutil -verify raiz.der",
+        1,
+        "La operación se completó correctamente.…CERT_TRUST_IS_UNTRUSTED_ROOT…",
     ),
     (
         "certutil -user -addstore Root raiz.der & rem no",
@@ -643,33 +644,6 @@ fn type_text(text: &str) {
     assert!(done != 0, "no se pudo teclear");
 }
 
-/// At the end of a line, the user says no to what it asks. For `cmd` it is a comment.
-const REFUSED: &str = "rem no";
-static SAYS_YES: AtomicBool = AtomicBool::new(true);
-static ASKED: AtomicU32 = AtomicU32::new(0);
-
-/// Acts as the user when the roots are going to change.
-fn answer() {
-    const COMMAND: u32 = 0x111;
-    const YES: usize = 6;
-    const NO: usize = 7;
-    let title: Vec<u16> = "Advertencia de seguridad\0".encode_utf16().collect();
-    let mut last = 0;
-    loop {
-        // SAFETY: the title ends in a null.
-        unsafe {
-            let window = FindWindowW(ptr::null(), title.as_ptr());
-            if window != 0 && window != last {
-                ASKED.fetch_add(1, Relaxed);
-                let choice = if SAYS_YES.load(Relaxed) { YES } else { NO };
-                PostMessageW(window, COMMAND, choice, 0);
-            }
-            last = window;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-}
-
 /// What Windows says of a signed program.
 fn trust(path: &Path) -> u32 {
     /// `WINTRUST_ACTION_GENERIC_VERIFY_V2`.
@@ -794,14 +768,13 @@ fn main() -> ExitCode {
         fs::write(folder.join(name), bytes).expect("no se pudo escribir");
     }
     serve();
-    std::thread::spawn(answer);
+    question::watch();
     let outside = match std::env::args().nth(1).as_deref() {
         Some("network") => OUTSIDE,
         _ => &[],
     };
     let mut wrong = 0;
     for (line, code, wanted) in LINES.iter().chain(outside) {
-        SAYS_YES.store(!line.ends_with(REFUSED), Relaxed);
         if let Some((_, text)) = line.split_once(TYPES) {
             type_text(text);
         }
@@ -820,13 +793,13 @@ fn main() -> ExitCode {
         println!("WRONG: {line}\n  wanted {code}: {wanted:?}");
         println!("  given {:?}: {text:?}", output.status.code());
     }
-    SAYS_YES.store(true, Relaxed);
-    let asked = ASKED.load(Relaxed);
-    if asked != 4 {
-        wrong += 1;
-        println!("WRONG: it asked {asked} times about the roots");
-    }
     wrong += signed_programs(&folder);
+    let asked = question::asked();
+    // Two about the roots that were refused; the others: three in the lines and four after them.
+    if asked != 9 || question::is_broken() {
+        wrong += 1;
+        println!("WRONG: it asked {asked} times");
+    }
     println!(
         "windows commands: {} lines, {wrong} wrong",
         LINES.len() + outside.len()

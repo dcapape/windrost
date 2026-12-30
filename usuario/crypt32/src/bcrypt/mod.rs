@@ -5,6 +5,8 @@ mod agree;
 mod asymmetric;
 mod derive;
 mod digest;
+mod guard;
+pub mod keeper;
 pub mod ncrypt;
 pub mod pkcs8;
 mod saved;
@@ -193,6 +195,11 @@ unsafe fn hash<'a>(handle: u64) -> Result<&'a mut Hash> {
         Object::Hash(hash) => Ok(hash),
         _ => Err(Status::INVALID_HANDLE),
     }
+}
+
+/// Where the guardian keeps its things.
+pub fn keeper_folder() -> alloc::string::String {
+    saved::folder("")
 }
 
 unsafe fn bytes<'a>(data: *const u8, size: u32) -> &'a [u8] {

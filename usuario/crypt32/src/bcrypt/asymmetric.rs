@@ -368,6 +368,11 @@ impl Pair {
         own
     }
 
+    /// It is of a curve and for agreeing on keys, not for signing.
+    pub fn exchanges(&self) -> bool {
+        self.1
+    }
+
     pub fn has_private(&self) -> bool {
         match &self.0 {
             Keys::Rsa { private, .. } => private.is_some(),
