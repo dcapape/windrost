@@ -4,7 +4,7 @@ use crate::air::{self, Kind, Received};
 use crate::link::Link;
 use crate::message::{News, Order, Told, Waited};
 use crate::records::{self, Body, Faster, Peer};
-use crate::start::channels;
+use crate::start::{Step, channels};
 use crate::{Failure, Result};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -24,6 +24,7 @@ struct Joined {
 
 pub struct Chip<L> {
     pub(crate) link: L,
+    pub(crate) step: Step,
     /// The number of the last order, from 1 to 15.
     pub(crate) turn: u8,
     pub(crate) waited: Option<Waited>,
@@ -48,6 +49,7 @@ impl<L: Link> Chip<L> {
     pub fn new(link: L) -> Self {
         Self {
             link,
+            step: Step::Identify,
             turn: 0,
             waited: None,
             refusals: 0,

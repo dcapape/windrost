@@ -162,6 +162,25 @@ pub fn plug(mut card: Box<dyn Card>) -> bool {
     true
 }
 
+/// Searches once and returns how many access points there are in 2.4 GHz and in 5 GHz. `None` if it is
+/// off or does not finish.
+pub fn look_around() -> Option<[usize; 2]> {
+    /// In milliseconds. A card may take several seconds.
+    const PATIENCE: u64 = 20_000;
+    control(wifi::SCAN, 0, &[]).ok()?;
+    let start = now();
+    while information().is_scanning != 0 {
+        if now() - start >= PATIENCE {
+            return None;
+        }
+        scheduler::sleep_ms(50);
+    }
+    let state = STATE.lock();
+    let all = state.as_ref()?.station.networks();
+    let count = |band| all.iter().filter(|one| one.channel.band == band).count();
+    Some([count(Band::Two), count(Band::Five)])
+}
+
 /// Opens the service again each time it closes, while there is a card. It stops if it closes right
 /// after opening: it has failed, and would do so again.
 fn keep_service() {

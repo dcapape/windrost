@@ -26,6 +26,7 @@ pub mod usb;
 
 pub use chip::Chip;
 pub use link::{Clock, Link};
+pub use start::Step;
 
 /// One of those that are known, with the files that it needs, as they are called in linux-firmware.
 pub struct Model {

@@ -39,9 +39,31 @@ pub fn channels(has_five: bool) -> impl Iterator<Item = Channel> + Clone {
     TWO.map(of(Band::Two)).chain(five.map(of(Band::Five)))
 }
 
+/// What is being done with it, to know where it has failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// By PCI Express, it has to be taken from its firmware before.
+    Identify,
+    /// Leaving it as when it is turned on, and opening the way to it.
+    Open,
+    Patch,
+    Code,
+    /// Its program begins to work.
+    Boot,
+    FindOut,
+    Prepare,
+    Ready,
+}
+
 impl<L: Link> Chip<L> {
+    /// The last thing that was begun with it.
+    pub fn step(&self) -> Step {
+        self.step
+    }
+
     /// Which one it is, and with that the files that it needs.
     pub fn identify(&mut self) -> Result<&'static Model, L::Error> {
+        self.step = Step::Identify;
         let number = self.link.model()?;
         let found = MODELS.iter().find(|one| one.number == number);
         found.ok_or(Failure::Model(number))
@@ -64,14 +86,22 @@ impl<L: Link> Chip<L> {
 
     fn start_once(&mut self, patch: &[u8], code: &[u8], is_again: bool) -> Result<(), L::Error> {
         const IS_READY: u32 = 0b11;
+        self.step = Step::Open;
         self.link.open(is_again)?;
+        self.step = Step::Patch;
         self.load_patch(patch)?;
+        self.step = Step::Code;
         self.load_code(code)?;
+        self.step = Step::Boot;
         self.link.until(PROGRAM, IS_READY, IS_READY, 1500)?;
+        self.step = Step::FindOut;
         self.find_out()?;
+        self.step = Step::Prepare;
         self.tell(Order::LOG, &[1, 0, 0, 0])?;
         self.link.loaded()?;
-        self.prepare()
+        self.prepare()?;
+        self.step = Step::Ready;
+        Ok(())
     }
 
     /// Asks it what it can do, and its address.

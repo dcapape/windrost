@@ -11,7 +11,7 @@ use wifi::station::{Action, Network};
 use wifi::wire::Report;
 use wifi::{Band, Channel, Mac};
 use wifi_mediatek::pci::{Gone, Pci, is_one};
-use wifi_mediatek::{Chip, Failure};
+use wifi_mediatek::{Chip, Failure, Step};
 
 const NETWORK: Mac = [2, 0, 0, 0, 0, 9];
 
@@ -343,6 +343,25 @@ fn it_calls() {
     world.fake.borrow_mut().registers.insert(0x7C02_41F0, 1);
     assert!(world.frames().is_empty());
     assert_eq!(world.fake.borrow().register(0x7C02_41F0), 0);
+}
+
+#[test]
+fn where_it_fails() {
+    let fails = |mute| {
+        let mut world = World::off();
+        world.fake.borrow_mut().mute = Some(mute);
+        assert_eq!(world.start(), Err(Failure::Silent));
+        world.chip.step()
+    };
+    assert_eq!(fails(Asked::Loader(0x10)), Step::Patch);
+    assert_eq!(fails(Asked::Loader(0x02)), Step::Code);
+    assert_eq!(fails(Asked::Common(0x8A, false)), Step::FindOut);
+    assert_eq!(fails(Asked::Extended(0x46)), Step::Prepare);
+    let mut world = World::off();
+    world.extra.borrow_mut().deaf = 1000;
+    assert_eq!(world.start(), Err(Failure::Silent));
+    assert_eq!(world.chip.step(), Step::Identify);
+    assert_eq!(World::on().chip.step(), Step::Ready);
 }
 
 /// With the real files, which are not here: `WIFI_FIRMWARE` says in which folder they are.

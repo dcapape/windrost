@@ -1,8 +1,8 @@
 //! What the cards of MediaTek have in common, whichever way they are reached: they are given their
 //! firmware each time, and again if it fails.
 
-use super::{Card, is_there, now, plug};
-use crate::{firmware, println, scheduler, time};
+use super::{Card, is_there, look_around, now, plug};
+use crate::{firmware, limine, println, scheduler, time};
 use ::wifi::station::Action;
 use ::wifi::wire::Report;
 use ::wifi::{Band, Mac};
@@ -61,7 +61,10 @@ impl<L: Link<Error: Debug + PartialEq>> Known<L> {
             Err(Failure::Model(model)) => {
                 println!("Wifi: el modelo {model:#x} de MediaTek no se admite");
             }
-            Err(error) => println!("Wifi: la tarjeta no arranca: {error:?}"),
+            Err(error) => {
+                let step = self.chip.step();
+                println!("Wifi: la tarjeta no arranca, falla en {step:?}: {error:?}");
+            }
         }
         false
     }
@@ -166,10 +169,20 @@ where
     if !card.start() {
         return;
     }
-    let (name, [a, b, c, d, e, f]) = (card.name, card.chip.mac());
-    if plug(Box::new(card)) {
-        println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
-    } else {
+    let (name, [a, b, c, ..]) = (card.name, card.chip.mac());
+    if !plug(Box::new(card)) {
         println!("{ANOTHER}");
+        return;
+    }
+    // What is said may be shared: only who has made it.
+    println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}…");
+    // On a real computer, this is how it is known that it does hear.
+    if limine::has(limine::IN_MEMORY) {
+        match look_around() {
+            Some([two, five]) => {
+                println!("Wifi: puntos de acceso: {two} en 2,4 GHz y {five} en 5 GHz");
+            }
+            None => println!("Wifi: está apagada, o la búsqueda no termina"),
+        }
     }
 }
