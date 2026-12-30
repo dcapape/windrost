@@ -1364,7 +1364,7 @@ mod counters {
         let at = usize::try_from(id).ok().filter(|&at| at < COUNT)?;
         let mut base = BASE.lock();
         if *base == 0 {
-            let name = terminated(&wide("Local\\SHGlobalCounters"));
+            let name = terminated(&wide(comun::keeper::COUNTERS));
             // SAFETY: the name ends in a null. While the view is open, the object stays alive.
             *base = unsafe {
                 let mapping = CreateFileMappingW(u64::MAX, 0, READ_WRITE, 0, 4096, name.as_ptr());

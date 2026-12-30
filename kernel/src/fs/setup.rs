@@ -12,7 +12,13 @@ use comun::nt::{Status, file};
 type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Folders that programs take for granted: they are in the environment variables.
-const FOLDERS: [&str; 3] = [r"C:\Temp", r"C:\Users\usuario", r"C:\Program Files"];
+const FOLDERS: [&str; 5] = [
+    r"C:\Temp",
+    r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs",
+    r"C:\Program Files",
+    r"C:\Program Files (x86)",
+    r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
+];
 /// What mi-os has put on the disk, one path per line.
 const INSTALLED: &str = r"C:\Windows\System32\config\files.txt";
 /// The same for the versions that did not write it down. It comes in the ISO.
@@ -22,20 +28,19 @@ const RETIRED: &str = r"C:\Windows\System32\config\retired.txt";
 /// what still looks there.
 const MOVED: [(&str, &str); 3] = [
     (r"C:\Apps", r"C:\Program Files\Gestor"),
-    (OWN_RUSTYARD, RUSTYARD),
+    (r"C:\Program Files\Rustyard", RUSTYARD),
     (
-        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps",
         r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Rustyard Apps",
+        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps",
     ),
 ];
-/// Rustyard installs for one user, so its folders lead to others that belong to everyone.
-const OWN_RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
-const RUSTYARD: &str = r"C:\Program Files\Rustyard";
+/// Rustyard installs for one user, who can change what there is in it without being an administrator.
+const RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
 /// Rustyard updates itself, and the other file holds the version that the ISO brings.
 const OLD_RUSTYARD: &str = r"C:\Windows\Rustyard";
 const RUSTYARD_FILES: [&str; 3] = ["rustyard.exe", "LICENSE.txt", "ORIGEN.txt"];
-const UPDATED_PROGRAM: &str = r"C:\Program Files\Rustyard\rustyard.exe";
-const UPDATED_ORIGIN: &str = r"C:\Program Files\Rustyard\ORIGEN.txt";
+const UPDATED_PROGRAM: &str = r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe";
+const UPDATED_ORIGIN: &str = r"C:\Users\usuario\AppData\Local\rustyard\ORIGEN.txt";
 
 /// A program that comes in the ISO as if `gestor` or Rustyard had installed it. From then on it is
 /// updated and removed with them.
@@ -53,12 +58,12 @@ const GIVEN: [Given; 2] = [
     Given {
         mark: r"C:\Windows\System32\config\given-playforge.txt",
         files: &[
-            r"C:\Program Files\Rustyard\apps\playforge\",
-            r"C:\Program Files\Rustyard\bin\PlayForge.cmd",
-            r"C:\Program Files\Rustyard\receipts\playforge.toml",
-            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Rustyard Apps\PlayForge.lnk",
+            r"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\",
+            r"C:\Users\usuario\AppData\Local\rustyard\bin\PlayForge.cmd",
+            r"C:\Users\usuario\AppData\Local\rustyard\receipts\playforge.toml",
+            r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps\PlayForge.lnk",
         ],
-        record: r"C:\Program Files\Rustyard\receipts\playforge.toml",
+        record: r"C:\Users\usuario\AppData\Local\rustyard\receipts\playforge.toml",
         key: "version = ",
     },
     Given {
@@ -88,7 +93,8 @@ impl Given {
 
 /// With this file, which comes in the download of an update, it forgets the settings of the user
 /// and keeps others next to the program.
-const PLAYER_PORTABLE: &str = r"C:\Program Files\Rustyard\apps\playforge\PlayForge.portable";
+const PLAYER_PORTABLE: &str =
+    r"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.portable";
 /// The settings it starts with. From then on they belong to the user.
 const FIRST_SETTINGS: &str = r"C:\Users\usuario\AppData\Roaming\PlayForge\PlayForge.json";
 
@@ -242,10 +248,14 @@ fn rename(from: &str, to: &str) -> Result {
     take(from, 0)?.rename(&format!(r"\??\{to}"), false)
 }
 
-/// Moves a folder and leaves a link where it was. If there is one in each place, what is in the old
+/// Moves a folder and leaves a link where it was. If the new place was a link, which is how some
+/// versions had it, it stops being one. If there is a folder in each place, what is in the old
 /// one goes to the new one: Rustyard deletes the link when nothing is left inside, and later creates a
 /// folder. What is in both stays where it is, and then there is no link.
 pub fn move_folder(from: &str, to: &str) -> Result {
+    if is_link(from) == Some(false) && is_link(to) == Some(true) {
+        drop(take(to, file::DIRECTORY_FILE | file::DELETE_ON_CLOSE)?);
+    }
     match (is_link(from), is_link(to)) {
         (Some(true), _) | (None, None) => return Ok(()),
         (Some(false), None) => rename(from, to)?,
@@ -271,10 +281,12 @@ pub fn move_folder(from: &str, to: &str) -> Result {
 
 fn move_folders() {
     for (from, to) in MOVED {
-        // On a new disk only Rustyard's are needed: nothing knows the other one.
+        // On a new disk nothing knows the old places, except for the desktop, which looks for
+        // Rustyard in its own.
         let result = match is_link(from) {
-            None if to != MOVED[0].1 => create_folders(to).and_then(|()| link(from, to)),
-            _ => move_folder(from, to),
+            None if to == RUSTYARD => create_folders(to).and_then(|()| link(from, to)),
+            None => Ok(()),
+            Some(_) => move_folder(from, to),
         };
         if let Err(error) = result {
             println!("No se puede mover {from}: {:#x}", error.0);
@@ -317,6 +329,15 @@ pub fn sweep(old: &str, new: &[&str]) {
             erase(path);
         }
     }
+}
+
+/// Where something that was in one of the folders that have moved is now.
+fn moved(path: &str) -> String {
+    let new = MOVED.iter().find_map(|(from, to)| {
+        let rest = path.strip_prefix(from)?;
+        rest.starts_with('\\').then(|| format!("{to}{rest}"))
+    });
+    new.unwrap_or_else(|| path.into())
 }
 
 /// Prepares the folders of the disk and copies the files that come in the ISO, if they have
@@ -378,7 +399,10 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
         let list = own.join("\n");
         if old.as_deref() != Some(&list) {
             let retired = brought(RETIRED).and_then(|data| str::from_utf8(data).ok());
-            sweep(old.as_deref().or(retired).unwrap_or_default(), &own);
+            let old = old.as_deref().or(retired).unwrap_or_default();
+            // Their links lead to the new ones: what they had is still there.
+            let old: Vec<String> = old.lines().map(moved).collect();
+            sweep(&old.join("\n"), &own);
             write(INSTALLED, list.as_bytes())?;
         }
     }

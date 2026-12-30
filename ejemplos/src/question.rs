@@ -1,5 +1,5 @@
-//! For the tests in which the guardian of the keys asks the user something: it only accepts what
-//! comes from the keyboard or the mouse, so whoever runs the test types the answer. Here it is only
+//! For the tests in which the guardian of the keys, or `consent.exe`, asks the user something: they
+//! only accept what comes from the keyboard or the mouse, so whoever runs the test types the answer. Here it is only
 //! said on the serial port when a question comes up, after trying to answer it, which must not
 //! work.
 
@@ -121,12 +121,20 @@ const HOT_KEY: i32 = 1;
 
 /// Says when there is a question, and which one it is.
 pub fn watch() {
-    let title: Vec<u16> = "Advertencia de seguridad\0".encode_utf16().collect();
+    let titles = [
+        "Advertencia de seguridad\0",
+        "Control de cuentas de usuario\0",
+        "User Account Control\0",
+    ];
+    let titles = titles.map(|title| title.encode_utf16().collect::<Vec<u16>>());
     std::thread::spawn(move || {
         let (mut last, mut own) = (0, 0);
         loop {
-            // SAFETY: the title ends in a null.
-            let window = unsafe { FindWindowW(ptr::null(), title.as_ptr()) };
+            // SAFETY: the titles end in a null.
+            let windows = titles
+                .iter()
+                .map(|title| unsafe { FindWindowW(ptr::null(), title.as_ptr()) });
+            let window = windows.into_iter().find(|&window| window != 0).unwrap_or(0);
             if window != last && own != 0 {
                 // SAFETY: both are of this thread.
                 unsafe {

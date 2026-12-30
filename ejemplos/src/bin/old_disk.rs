@@ -1,18 +1,19 @@
 //! What mi-os does at startup with a disk from another version: `cargo xtask test old-disk`. It lays
 //! out the folders as they were, restarts, and looks at where everything is. It is only for mi-os.
 
+use std::os::windows::fs::symlink_dir;
 use std::path::Path;
 use std::{fs, io};
 
 const STEP: &str = r"C:\Temp\old-disk.txt";
 const GESTOR: &str = r"C:\Program Files\Gestor";
 const OLD_GESTOR: &str = r"C:\Apps";
-const RUSTYARD: &str = r"C:\Program Files\Rustyard";
-const OWN_RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
-const OLD_RUSTYARD: &str = r"C:\Windows\Rustyard";
-const START: &str = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
-const OWN_START: &str =
+const RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
+/// Some versions had it there, with a link from its place.
+const SHARED_RUSTYARD: &str = r"C:\Program Files\Rustyard";
+const START: &str =
     r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
+const SHARED_START: &str = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const SETTINGS: &str = r"C:\Users\usuario\AppData\Roaming\PlayForge\PlayForge.json";
 const CONFIG: &str = r"C:\Windows\System32\config";
 /// What earlier versions brought and this one does not.
@@ -65,13 +66,13 @@ fn new_disk() {
         ("player", player(RUSTYARD) && exists(&receipt())),
         (
             "through the link",
-            is_link(OWN_RUSTYARD) && player(OWN_RUSTYARD),
+            is_link(SHARED_RUSTYARD) && player(SHARED_RUSTYARD),
         ),
         ("rustyard", exists(&format!(r"{RUSTYARD}\rustyard.exe"))),
         ("command", exists(&format!(r"{RUSTYARD}\bin\PlayForge.cmd"))),
         (
             "shortcuts",
-            is_link(OWN_START) && exists(&format!(r"{START}\Rustyard Apps\PlayForge.lnk")),
+            !exists(SHARED_START) && exists(&format!(r"{START}\PlayForge.lnk")),
         ),
         ("settings", exists(SETTINGS)),
         ("no old folder", !exists(OLD_GESTOR)),
@@ -79,32 +80,23 @@ fn new_disk() {
     check("new disk", &facts);
 }
 
-/// As the versions before this one left it, with some changes made by the user.
+/// As earlier versions left it, with some changes made by the user.
 fn lay_out() -> io::Result<()> {
-    fs::create_dir_all(OLD_RUSTYARD)?;
-    for name in ["rustyard.exe", "ORIGEN.txt", "LICENSE.txt"] {
-        fs::rename(
-            format!(r"{RUSTYARD}\{name}"),
-            format!(r"{OLD_RUSTYARD}\{name}"),
-        )?;
-    }
     // It has updated itself.
-    fs::write(format!(r"{OLD_RUSTYARD}\rustyard.exe"), "newer")?;
-    fs::remove_dir(OWN_RUSTYARD)?;
-    fs::rename(RUSTYARD, OWN_RUSTYARD)?;
-    fs::remove_dir(OWN_START)?;
-    fs::rename(format!(r"{START}\Rustyard Apps"), OWN_START)?;
+    fs::write(format!(r"{RUSTYARD}\rustyard.exe"), "newer")?;
+    fs::remove_dir(SHARED_RUSTYARD)?;
+    fs::rename(RUSTYARD, SHARED_RUSTYARD)?;
+    symlink_dir(SHARED_RUSTYARD, RUSTYARD)?;
+    fs::rename(START, SHARED_START)?;
+    symlink_dir(SHARED_START, START)?;
     // Rustyard had a newer version of the player.
-    let own = format!(r"{OWN_RUSTYARD}\receipts\playforge.toml");
+    let own = format!(r"{RUSTYARD}\receipts\playforge.toml");
     let text = fs::read_to_string(&own)?;
     let line = text.lines().find(|l| l.starts_with("version")).unwrap();
     fs::write(&own, text.replace(line, r#"version = "v99.0.0""#))?;
-    fs::write(
-        format!(r"{OWN_RUSTYARD}\apps\playforge\PlayForge.exe"),
-        "newer",
-    )?;
+    fs::write(format!(r"{RUSTYARD}\apps\playforge\PlayForge.exe"), "newer")?;
     put(
-        &format!(r"{OWN_RUSTYARD}\apps\playforge\PlayForge.portable"),
+        &format!(r"{RUSTYARD}\apps\playforge\PlayForge.portable"),
         "",
     )?;
     fs::write(SETTINGS, "mine")?;
@@ -117,8 +109,16 @@ fn lay_out() -> io::Result<()> {
     // Not from mi-os, although it is in its folder.
     put(r"C:\Windows\Pinget\mine.txt", "mine")?;
     put(r"C:\Windows\Pinget\pinget.exe", "old")?;
-    // Those versions did not write down anything.
-    fs::remove_file(format!(r"{CONFIG}\files.txt"))?;
+    // Those versions did not write down anything, except for the last one.
+    let list = [
+        format!(r"{SHARED_RUSTYARD}\rustyard.exe"),
+        format!(r"{SHARED_RUSTYARD}\LICENSE.txt"),
+        format!(r"{SHARED_RUSTYARD}\retired.txt"),
+        r"C:\Windows\Pinget\pinget.exe".into(),
+    ];
+    let list = [&list[..], &RETIRED.map(String::from)].concat();
+    put(&format!(r"{RUSTYARD}\retired.txt"), "old")?;
+    fs::write(format!(r"{CONFIG}\files.txt"), list.join("\n"))?;
     fs::remove_file(format!(r"{CONFIG}\given-playforge.txt"))
 }
 
@@ -139,18 +139,25 @@ fn moved() {
         ),
         (
             "what rustyard had installed",
-            is_link(OWN_RUSTYARD) && exists(&format!(r"{OWN_RUSTYARD}\bin\PlayForge.cmd")),
+            is_link(SHARED_RUSTYARD)
+                && !is_link(RUSTYARD)
+                && exists(&format!(r"{SHARED_RUSTYARD}\bin\PlayForge.cmd")),
         ),
         (
             "shortcuts",
-            is_link(OWN_START) && exists(&format!(r"{START}\Rustyard Apps\PlayForge.lnk")),
+            is_link(SHARED_START)
+                && !is_link(START)
+                && exists(&format!(r"{SHARED_START}\PlayForge.lnk")),
         ),
     ];
     check("moved", &facts);
     let mut facts = RETIRED.map(|path| (path, !exists(path))).to_vec();
     facts.extend([
         ("empty folder", !exists(r"C:\Windows\PlayForge")),
-        ("old rustyard", !exists(OLD_RUSTYARD)),
+        (
+            "what it no longer has",
+            !exists(&format!(r"{RUSTYARD}\retired.txt")),
+        ),
         ("pinget", !exists(r"C:\Windows\Pinget\pinget.exe")),
     ]);
     check("deleted", &facts);
@@ -169,6 +176,7 @@ fn moved() {
             "someone else's file",
             holds(r"C:\Windows\Pinget\mine.txt", "mine"),
         ),
+        ("license", exists(&format!(r"{RUSTYARD}\LICENSE.txt"))),
         ("this program", exists(r"C:\Pruebas\old_disk.exe")),
     ];
     check("kept", &facts);

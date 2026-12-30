@@ -26,6 +26,11 @@ name = "keeper"
 path = "src/keeper.rs"
 test = false
 
+[[bin]]
+name = "regserver"
+path = "src/regserver.rs"
+test = false
+
 [dependencies]
 ordenes = { path = "../ordenes" }
 comun = { path = "../../comun" }

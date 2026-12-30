@@ -173,7 +173,9 @@ pub fn may_open(drive: char, path: &str, access: u32) -> Result<(), Status> {
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
     };
     let is_kept = is_in(keeper::FOLDER, &path);
-    let holds = is_in(&path, keeper::FOLDER) || is_in(&path, keeper::SYSTEM);
+    let holds = is_in(&path, keeper::FOLDER)
+        || is_in(&path, keeper::SYSTEM)
+        || level() < integrity::HIGH && FIXED_FOLDERS.contains(&path.as_str());
     let moves = access & file::DELETE != 0 && holds;
     match is_kept || moves {
         true => Err(Status::ACCESS_DENIED),
@@ -188,8 +190,23 @@ const LOW_FOLDERS: [&str; 2] = [
 ];
 
 /// What only those of high integrity can change, with everything there is inside. The registry is
-/// in the first one.
-const SYSTEM_FOLDERS: [&str; 3] = [r"\windows\", r"\program files\", r"\program files (x86)\"];
+/// in the first one, and the last one is the Start menu of all the users.
+const SYSTEM_FOLDERS: [&str; 4] = [
+    r"\windows\",
+    r"\program files\",
+    r"\program files (x86)\",
+    r"\programdata\microsoft\windows\start menu\",
+];
+
+/// The folders that the ones above are in, and those of the users, which cannot change their name
+/// either: the rest of the system would not find them.
+const FIXED_FOLDERS: [&str; 5] = [
+    r"\users",
+    r"\users\usuario",
+    r"\programdata",
+    r"\programdata\microsoft",
+    r"\programdata\microsoft\windows",
+];
 
 /// Those that the guardian is made of. They only change when mi-os itself is updated.
 fn is_keeper_file(path: &str) -> bool {
@@ -199,9 +216,16 @@ fn is_keeper_file(path: &str) -> bool {
     name.is_some_and(|name| keeper::FILES.contains(&name))
 }
 
+/// What something that is going to change is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    File,
+    Folder,
+}
+
 /// Whether the current thread can create, write, delete or rename what is at that path, which has
 /// already been walked: it has no links and starts with a backslash.
-pub fn may_change(drive: char, path: &str) -> Result<(), Status> {
+pub fn may_change(drive: char, path: &str, kind: Kind) -> Result<(), Status> {
     let level = level();
     if level >= integrity::HIGH {
         let is_of_keeper = level < integrity::SYSTEM && drive == 'C' && is_keeper_file(path);
@@ -212,11 +236,16 @@ pub fn may_change(drive: char, path: &str) -> Result<(), Status> {
     }
     let mut path: String = path.to_lowercase();
     if level >= integrity::MEDIUM {
-        // The folders themselves count too, and so does everything at the root: that is where what
+        let trimmed = path.trim_end_matches('\\').len();
+        path.truncate(trimmed);
+        // As in Windows, at the root anyone can create folders, but not files: that is where what
         // the machine starts with is.
+        let is_at_root = path.rfind('\\').is_none_or(|at| at == 0);
+        let is_fixed = path.is_empty()
+            || is_at_root && (kind == Kind::File || FIXED_FOLDERS.contains(&path.as_str()));
+        // The folders themselves count too.
         path.push('\\');
-        let is_system = SYSTEM_FOLDERS.iter().any(|folder| path.starts_with(folder))
-            || path.trim_matches('\\').split('\\').count() < 2;
+        let is_system = is_fixed || SYSTEM_FOLDERS.iter().any(|folder| path.starts_with(folder));
         return match drive == 'C' && is_system {
             true => Err(Status::ACCESS_DENIED),
             false => Ok(()),

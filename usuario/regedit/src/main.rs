@@ -18,6 +18,9 @@ use ordenes::registry::Path;
 use std::process::ExitCode;
 use std::{env, fs, io};
 
+// Like the Windows one, it asks for the rights of an administrator.
+ordenes::manifest!("manifest.xml");
+
 const TITLE: &str = "Editor del Registro";
 /// That of the window, which is the Windows one.
 const CLASS: &str = "RegEdit_RegEdit";

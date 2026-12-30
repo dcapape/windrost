@@ -359,7 +359,7 @@ impl Shell {
             "" => format!("\"{}\"", own.display()),
             _ => format!("\"{}\" {options}\"{text}\"", own.display()),
         };
-        launch::spawn(&own, &line, folder).map_err(error)
+        launch::spawn(&own, &line, folder).map_err(|problem| error(launch::explain(&problem)))
     }
 
     /// Prompts and runs commands until there are no more or one is `exit`.
@@ -452,7 +452,7 @@ fn open_with_its_program(
 }
 
 fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Child, CannotOpen> {
-    let error = |text| CannotOpen { text, level: 1 };
+    const ELEVATION_REQUIRED: i32 = 740;
     if has_extension(path, &["lnk"]) {
         return open_with_its_program(path, rest, folder);
     }
@@ -461,7 +461,14 @@ fn spawn(path: &Path, name: &str, rest: &str, folder: Option<&str>) -> Result<Ch
         true => name.to_owned(),
         false => format!("{name} {rest}"),
     };
-    launch::spawn(path, &line, folder).map_err(error)
+    launch::spawn(path, &line, folder).or_else(|error| match error.raw_os_error() {
+        // The user is asked, and it has its own console.
+        Some(ELEVATION_REQUIRED) => open_with_its_program(path, rest, folder),
+        _ => Err(CannotOpen {
+            text: launch::explain(&error),
+            level: 1,
+        }),
+    })
 }
 
 /// A number like those of C, or nothing.

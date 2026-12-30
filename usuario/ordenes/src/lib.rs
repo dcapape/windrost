@@ -5,12 +5,14 @@
 //! They accept the Windows options (`/s`, `/q`) and end with the same codes.
 
 pub mod authors;
+pub mod elevation;
 mod files;
 pub mod firewall;
 pub mod folders;
 pub mod help;
 pub mod language;
 pub mod line;
+pub mod manifest;
 pub mod network;
 pub mod pages;
 mod processes;
@@ -18,6 +20,7 @@ pub mod regfile;
 pub mod registry;
 mod runas;
 pub mod secret;
+mod sudo;
 pub mod winget;
 pub mod wlan;
 pub mod words;
@@ -187,6 +190,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
         "rd" | "rmdir" => folders::remove(arguments)?,
         "ren" | "rename" => files::rename(arguments)?,
         "runas" => runas::run(arguments)?,
+        "sudo" => return sudo::run(arguments),
         "taskkill" => processes::kill(arguments)?,
         "tasklist" => processes::list(arguments)?,
         "taskmgr" => {

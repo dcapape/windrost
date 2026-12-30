@@ -31,14 +31,21 @@ pub fn root() -> String {
     chosen_root().unwrap_or_else(|| r"C:\Program Files\Gestor".into())
 }
 
+/// Whether the apps are where only an administrator can change them, and this program is not one.
+pub fn needs_permission() -> bool {
+    chosen_root().is_none() && system::needs_permission()
+}
+
 /// Where the shortcuts of the Start menu go, if the apps are for this system.
 pub fn start_menu() -> Option<&'static str> {
     chosen_root().is_none().then_some(crate::link::START_MENU)
 }
 
+const RUSTYARD_PLAYER: &str = r"C:\Users\usuario\AppData\Local\rustyard\receipts\playforge.toml";
+
 /// Whether it comes with mi-os in Rustyard's folder: another copy would not be updated with it.
 pub fn is_with_rustyard(app: &App) -> bool {
-    app.id == "playforge" && system::exists(r"C:\Program Files\Rustyard\receipts\playforge.toml")
+    app.id == "playforge" && system::exists(RUSTYARD_PLAYER)
 }
 
 /// Whether a program is inside the folder of an app, also with the path from before.
@@ -148,11 +155,16 @@ pub fn forget(app: &App, version: &str) -> Result {
     let others: String = others.map(|line| alloc::format!("{line}\r\n")).collect();
     match others.len() == text.len() {
         true => Ok(()),
+        false if needs_permission() => Ok(()),
         false => system::write(&alloc::format!("{}\\{VERSIONS}", root()), others.as_bytes()),
     }
 }
 
 pub fn remember(app: &App, release: &Release) -> Result {
+    // It is only for not asking again.
+    if needs_permission() {
+        return Ok(());
+    }
     let Release {
         version,
         date,

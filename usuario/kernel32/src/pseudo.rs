@@ -468,7 +468,7 @@ struct Attribute {
     size: u64,
 }
 
-const PARENT_PROCESS: u64 = 0x2_0000;
+pub const PARENT_PROCESS: u64 = 0x2_0000;
 const HANDLE_LIST: u64 = 0x2_0002;
 const JOB_LIST: u64 = 0x2_000D;
 const PSEUDO_CONSOLE: u64 = 0x2_0016;

@@ -131,9 +131,13 @@ fn check(creation: &Creation) -> Result<(), Status> {
 pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
     check(creation)?;
     let name = name.to_lowercase();
-    // Whoever talks to one of these knows that the system is on the other side.
+    // Whoever talks to one of these knows that the system is on the other side: for those that the kernel
+    // opens, nothing less than them.
     if name.starts_with(keeper::PREFIX) {
-        security::require(integrity::SYSTEM)?;
+        security::require(match keeper::SERVICES.iter().any(|one| one.0 == name) {
+            true => integrity::SYSTEM,
+            false => integrity::HIGH,
+        })?;
     }
     let mut names = NAMES.lock();
     if let Some(family) = names.get(&name) {
@@ -185,9 +189,11 @@ pub fn anonymous(process: u64) -> Result<(PipeEnd, PipeEnd), Status> {
 pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Result<PipeEnd, Status> {
     let name = name.to_lowercase();
     let family = NAMES.lock().get(&name).cloned();
-    if family.is_none() && name == keeper::PIPE {
+    if family.is_none()
+        && let Some(which) = keeper::SERVICES.iter().position(|one| one.0 == name)
+    {
         // Whoever asks for it tries again until it listens.
-        crate::process::start_keeper()?;
+        crate::process::start_service(which)?;
     }
     let family = family.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
     if matches!(disposition, file::SUPERSEDE | file::OVERWRITE) {

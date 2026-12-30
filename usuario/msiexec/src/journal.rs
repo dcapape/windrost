@@ -2,14 +2,16 @@
 //! and reads it again; here a list is enough, which does not take up 170 MB.
 //!
 //! It is one text file per product in `C:\Windows\Installer`, with one item per line and its parts
-//! separated by tabs.
+//! separated by tabs. That of what is installed for the user alone, without the rights of an
+//! administrator, is in a folder of the user: whoever has them does not look at it, because any
+//! program could have written it.
 
 use crate::{FAILED, Result, Stop};
+use ordenes::elevation::is_elevated;
 use ordenes::registry::{self, Path as Key, READ, WRITE};
-use std::fs;
-use std::io;
+use std::{env, fs, io};
 
-pub const FOLDER: &str = r"C:\Windows\Installer";
+const FOLDER: &str = r"C:\Windows\Installer";
 const PRODUCTS: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 #[derive(Clone, PartialEq)]
@@ -39,6 +41,8 @@ pub struct Journal {
     pub language: String,
     /// For all users.
     pub machine: bool,
+    /// Installed without the rights of an administrator, and removed without them.
+    pub own: bool,
     pub items: Vec<Item>,
 }
 
@@ -87,27 +91,43 @@ pub fn product_key(machine: bool, product: &str) -> String {
     format!(r"{root}\{PRODUCTS}\{product}")
 }
 
-/// Where the icons of a product go.
-pub fn icon_folder(product: &str) -> String {
-    format!(r"{FOLDER}\{product}")
+fn folder(own: bool) -> String {
+    match own {
+        true => {
+            let profile = env::var("USERPROFILE").unwrap_or(r"C:\Users\Public".into());
+            format!(r"{profile}\AppData\Local\Installer")
+        }
+        false => FOLDER.into(),
+    }
 }
 
 impl Journal {
-    fn path(product: &str) -> String {
-        format!(r"{FOLDER}\{product}.txt")
+    fn path(&self) -> String {
+        format!(r"{}\{}.txt", folder(self.own), self.product)
+    }
+
+    /// Where the icons go.
+    pub fn icon_folder(&self) -> String {
+        format!(r"{}\{}", folder(self.own), self.product)
     }
 
     pub fn load(product: &str) -> Option<Self> {
+        let find = |own| Self::load_from(product, own);
+        find(false).or_else(|| (!is_elevated()).then(|| find(true))?)
+    }
+
+    fn load_from(product: &str, own: bool) -> Option<Self> {
         // It comes from the command line, and it is the name of a file.
         let plain = |c: char| c.is_ascii_alphanumeric() || "{}-".contains(c);
         if product.is_empty() || !product.chars().all(plain) {
             return None;
         }
-        let text = fs::read_to_string(Self::path(product)).ok()?;
         let mut journal = Self {
             product: product.to_uppercase(),
+            own,
             ..Self::default()
         };
+        let text = fs::read_to_string(journal.path()).ok()?;
         for line in text.lines() {
             let parts: Vec<&str> = line.split('\t').collect();
             let view = |text: &str| text.parse().unwrap_or(0);
@@ -136,11 +156,16 @@ impl Journal {
 
     /// All the installed products.
     pub fn all() -> Vec<Self> {
-        let entries = fs::read_dir(FOLDER).into_iter().flatten().flatten();
-        let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
-        names
-            .filter_map(|name| Self::load(name.strip_suffix(".txt")?))
-            .collect()
+        let places: &[bool] = match is_elevated() {
+            true => &[false],
+            false => &[false, true],
+        };
+        let all = places.iter().flat_map(|&own| {
+            let entries = fs::read_dir(folder(own)).into_iter().flatten().flatten();
+            let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
+            names.filter_map(move |name| Self::load_from(name.strip_suffix(".txt")?, own))
+        });
+        all.collect()
     }
 
     pub fn save(&self) -> Result {
@@ -158,7 +183,7 @@ impl Journal {
             }
         }
         let saved =
-            fs::create_dir_all(FOLDER).and_then(|()| fs::write(Self::path(&self.product), text));
+            fs::create_dir_all(folder(self.own)).and_then(|()| fs::write(self.path(), text));
         saved.map_err(|error| Stop {
             code: FAILED,
             text: format!("No se puede apuntar lo instalado: {error}"),
@@ -205,11 +230,11 @@ impl Journal {
     /// Removes the product and forgets it.
     pub fn remove(&self) -> Vec<String> {
         let left = self.undo();
-        let _ = fs::remove_dir_all(icon_folder(&self.product));
+        let _ = fs::remove_dir_all(self.icon_folder());
         if let Some(key) = Key::parse(&product_key(self.machine, &self.product)) {
             let _ = registry::delete(&key, 0);
         }
-        let _ = fs::remove_file(Self::path(&self.product));
+        let _ = fs::remove_file(self.path());
         left
     }
 }

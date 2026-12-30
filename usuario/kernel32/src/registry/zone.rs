@@ -1,7 +1,7 @@
 //! The time zone as Windows stores it, in `HKEY_LOCAL_MACHINE\SYSTEM\
 //! CurrentControlSet\Control\TimeZoneInformation`.
 
-use super::store::with;
+use super::store::{change, with};
 use super::tree::{Change, TIME_ZONE, Tree, Value};
 use super::{BINARY, DWORD, Result, SZ, to_bytes, units};
 use crate::file::Handle;
@@ -115,7 +115,7 @@ pub fn read_zone() -> Result<(DynamicZone, Handle)> {
 }
 
 pub fn save_zone(zone: &DynamicZone) -> Result {
-    with(|store| {
+    change(|store| {
         let mut changes = changes(zone);
         changes.push(Change::Touch(TIME_ZONE, time::now()));
         store.commit(changes)

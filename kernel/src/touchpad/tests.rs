@@ -7,7 +7,7 @@ use crate::scheduler;
 use ::i2c::Error;
 use ::i2c::acpi::Place;
 use ::i2c::panel::Bus;
-use comun::nt::Status;
+use comun::nt::{Status, integrity};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 pub const COMMAND: &str = "prueba=touchpad";
@@ -111,5 +111,8 @@ pub fn pointer() {
         }
     });
     hand.unwrap();
-    assert_eq!(process::run(PROGRAM, "pointer", false), Ok(Status::SUCCESS));
+    assert_eq!(
+        process::run(PROGRAM, "pointer", false, integrity::HIGH),
+        Ok(Status::SUCCESS)
+    );
 }

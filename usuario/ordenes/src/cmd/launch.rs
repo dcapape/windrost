@@ -182,7 +182,7 @@ pub fn redirect(list: &[Redirection]) -> Result<Redirected, String> {
     Ok(redirected)
 }
 
-fn explain(error: &io::Error) -> String {
+pub fn explain(error: &io::Error) -> String {
     match error.raw_os_error() {
         Some(2) => "El sistema no puede encontrar el archivo especificado.".to_owned(),
         Some(3) => "El sistema no puede encontrar la ruta especificada.".to_owned(),
@@ -231,7 +231,7 @@ impl Child {
 }
 
 /// Opens a program with that command line, as is, and the current input and outputs.
-pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, String> {
+pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> io::Result<Child> {
     const USE_STANDARD: u32 = 0x100;
     let _ = io::stdout().flush();
     let program = wide(&program.display().to_string());
@@ -278,7 +278,7 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
             &mut created,
         );
         if done == 0 {
-            return Err(explain(&io::Error::last_os_error()));
+            return Err(io::Error::last_os_error());
         }
         drop(OwnedHandle::from_raw_handle(created.thread));
         Ok(Child(Some(OwnedHandle::from_raw_handle(created.process))))

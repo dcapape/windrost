@@ -108,8 +108,10 @@ const ORDERS: &str = "ordenes";
 const WIFI_SERVICE: &str = "wlansvc";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
 /// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
-/// (`keeper.exe`).
+/// (`keeper.exe`) and the one that writes in the registry for the programs (`regserver.exe`).
 const TOOLS: &str = "utiles";
+/// The one that asks the user whether a program can have more rights.
+const CONTROL: &str = "uac";
 /// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
 const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
@@ -134,11 +136,14 @@ const SYSTEM: &str = r"C:\Windows\System32";
 const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
 const PROGRAM_FILES: &str = r"C:\Program Files";
-/// The folder of Rustyard, with what it installs.
-const RUSTYARD: &str = r"C:\Program Files\Rustyard";
+/// The folder of Rustyard, with what it installs. It belongs to the user, like the one of its
+/// shortcuts.
+const RUSTYARD: &str = r"C:\Users\usuario\AppData\Local\rustyard";
+const RUSTYARD_MENU: &str =
+    r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Rustyard Apps";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 150] = [
+const PROGRAMS: [(&str, &str); 154] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -276,6 +281,7 @@ const PROGRAMS: [(&str, &str); 150] = [
     ("system_dlls.exe", TESTS),
     ("signed_messages.exe", TESTS),
     ("saved_keys.exe", TESTS),
+    ("account_control.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -286,6 +292,9 @@ const PROGRAMS: [(&str, &str); 150] = [
     ("rundll32.exe", SYSTEM),
     ("regsvr32.exe", SYSTEM),
     ("keeper.exe", SYSTEM),
+    ("regserver.exe", SYSTEM),
+    ("consent.exe", SYSTEM),
+    ("UserAccountControlSettings.exe", SYSTEM),
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
@@ -299,10 +308,10 @@ const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// `limpiar`.
 /// `mkdir` and `rmdir`, which coreutils provides, are missing; inside `cmd` they are the Windows
 /// ones.
-const ORDER_NAMES: [&str; 22] = [
+const ORDER_NAMES: [&str; 23] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
-    "rd", "ren", "rename", "runas", "taskkill", "tasklist", "taskmgr", "type", "ver", "where",
-    "winget",
+    "rd", "ren", "rename", "runas", "sudo", "taskkill", "tasklist", "taskmgr", "type", "ver",
+    "where", "winget",
 ];
 
 /// The commands of `utiles.exe` and those of `redes.exe`.
@@ -1036,7 +1045,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS];
+    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS, CONTROL];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
@@ -1311,8 +1320,8 @@ fn separate() -> Result<Vec<Installed>> {
     let pinget = bundled(PROGRAM_FILES, "Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks);
     let rustyard = bundled(
-        PROGRAM_FILES,
-        "Rustyard",
+        r"C:\Users\usuario\AppData\Local",
+        "rustyard",
         "rustyard",
         components::rustyard()?,
     )?;
@@ -1346,10 +1355,6 @@ const PLAYFORGE_COMMAND_HASH: &str =
 /// Rustyard would leave it, with its receipt: that way there is only one, and Rustyard updates it and
 /// removes it. The kernel only puts it the first time, or if it is newer.
 fn playforge() -> Result<Vec<Installed>> {
-    /// Where Rustyard believes that it is, which leads to `RUSTYARD`.
-    const OWN: &str = r"C:\Users\usuario\AppData\Local\rustyard";
-    const OWN_MENU: &str =
-        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
     let components::Player {
         version,
         files,
@@ -1366,7 +1371,7 @@ fn playforge() -> Result<Vec<Installed>> {
         let destination = format!(r"{RUSTYARD}\apps\playforge\{name}");
         all.push(file(destination, read(path)?));
     }
-    let program = format!(r"{OWN}\apps\playforge\PlayForge.exe");
+    let program = format!(r"{RUSTYARD}\apps\playforge\PlayForge.exe");
     let archive = components::playforge_archive(&version);
     let receipt = format!(
         "id = \"playforge\"\n\
@@ -1375,9 +1380,9 @@ fn playforge() -> Result<Vec<Installed>> {
          source = \"{archive}\"\n\
          verification = \"github-digest\"\n\
          installed_at = 0\n\
-         files = [\n    '{OWN}\\apps\\playforge',\n    \
-         '{OWN_MENU}\\Rustyard Apps\\PlayForge.lnk',\n]\n\
-         executables = ['{OWN}\\bin\\PlayForge.cmd']\n\
+         files = [\n    '{RUSTYARD}\\apps\\playforge',\n    \
+         '{RUSTYARD_MENU}\\PlayForge.lnk',\n]\n\
+         executables = ['{RUSTYARD}\\bin\\PlayForge.cmd']\n\
          launch = '{program}'\n\
          gui = true\n\
          sha256 = \"{digest}\"\n\n\
@@ -1391,7 +1396,7 @@ fn playforge() -> Result<Vec<Installed>> {
         ),
         file(PLAYFORGE_SETTINGS.into(), PLAYFORGE_LIGHT.into()),
         file(
-            format!(r"{START_MENU}\Rustyard Apps\PlayForge.lnk"),
+            format!(r"{RUSTYARD_MENU}\PlayForge.lnk"),
             link::create(&program),
         ),
         file(
@@ -1465,7 +1470,10 @@ const START_PROGRAMS: [(&str, &str); 8] = [
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
     ("Firewall", r"C:\Windows\System32\firewall.exe"),
-    ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
+    (
+        "Rustyard",
+        r"C:\Users\usuario\AppData\Local\rustyard\rustyard.exe",
+    ),
 ];
 
 fn start_menu() -> impl Iterator<Item = Installed> {
@@ -1877,7 +1885,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 138] = [
+const SCENARIOS: [Scenario; 140] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2635,7 +2643,7 @@ const SCENARIOS: [Scenario; 138] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-internet> <alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-permiso><izquierda><intro><esperar 8000><foto reloj-sin-red><intro><esperar 2000><foto reloj-internet> <esperar 4000><izquierda><intro><esperar 4000><alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
             (
                 r"C:\>",
@@ -2657,7 +2665,7 @@ const SCENARIOS: [Scenario; 138] = [
             ),
             (
                 r"C:\>",
-                "w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 2000>reboot<intro>",
+                "sudo w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 5000><izquierda><intro><esperar 4000>reboot<intro>",
             ),
             ("Reiniciando.", "<esperar 100>"),
             (
@@ -3465,7 +3473,7 @@ const SCENARIOS: [Scenario; 138] = [
     Scenario {
         name: PLAYFORGE,
         firmware: Firmware::Bios,
-        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Program Files\Rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
+        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
         disk: true,
         network: false,
         keys: &[(
@@ -4275,6 +4283,59 @@ const SCENARIOS: [Scenario; 138] = [
         expected: &["saved keys: 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
+        name: "account-control",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\account_control.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-administrador><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><izquierda><intro>"),
+            ("question 4 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        // What is tested goes on by itself.
+        expected: &[
+            "credentials of the test: ok",
+            "opening it for the user: ok",
+            PROGRAMS_DONE,
+            "account control: 0 wrong",
+        ],
+    },
+    Scenario {
+        name: "packages-as-user",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\paquetes.exe all",
+        disk: true,
+        network: false,
+        keys: &[
+            ("question 1 on", "<esperar 2500><intro>"),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><izquierda><intro>"),
+        ],
+        expected: &[
+            "sin permiso: 0",
+            r#"apuntado [Some("Prueba"), Some("1.0.0")"#,
+            "quitar sin permiso: 0",
+            "apuntado [None, None, None]",
+            "preguntas: 0",
+            "que no: 1602",
+            "  []",
+            "para todos: 0",
+            r#"["accion.txt", "datos", "grande.txt", "programa de prueba.exe"]"#,
+            r#"apuntado Some("Prueba")"#,
+            "quitar lo de todos: 0",
+            r#"["accion.txt"]"#,
+            "apuntado None",
+            "preguntas: 3",
+            "alguien más ha contestado: false",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
         name: "signed-messages",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\signed_messages.exe",
@@ -4880,7 +4941,7 @@ const SCENARIOS: [Scenario; 138] = [
             ),
             (
                 r"C:\>",
-                r#"netsh interface ipv4 set address "Ethernet" static 10.0.2.88 255.255.255.0 10.0.2.2<intro><esperar 1000>netsh interface set interface "Ethernet" newname=Casa<intro><esperar 2000>reboot<intro>"#,
+                r#"sudo cmd /c "netsh interface ipv4 set address Ethernet static 10.0.2.88 255.255.255.0 10.0.2.2 & netsh interface set interface Ethernet newname=Casa"<intro><esperar 5000><izquierda><intro><esperar 5000>reboot<intro>"#,
             ),
             ("Reiniciando.", "<esperar 100>"),
             (

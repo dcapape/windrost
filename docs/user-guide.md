@@ -10,7 +10,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Registry](#registry)
-- [Programs with fewer rights](#programs-with-fewer-rights)
+- [User Account Control](#user-account-control)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -149,6 +149,7 @@ return the same exit codes.
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
+| `sudo` | Do something with the rights of an administrator; see [User Account Control](#user-account-control) |
 | `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
@@ -258,7 +259,8 @@ Being able to install a program does not guarantee that it works on mi-os.
 ### `gestor`, the package manager
 
 `gestor` downloads apps from their official sources and installs them in
-`C:\Program Files\Gestor`. Its commands are:
+`C:\Program Files\Gestor`, after asking for [the rights of an administrator](#user-account-control). Its
+commands are:
 
 | Command | What it does |
 |---|---|
@@ -322,8 +324,8 @@ published. The changes are:
 - It updates itself from the modified build. The program catalog is still the official one.
 - To remove a program installed from an `.msi`, it opens the `msiexec` list.
 
-Rustyard and what it installs are in `C:\Program Files\Rustyard`. Rustyard itself works with
-`AppData\Local\rustyard`, which is a link to that folder.
+Rustyard and what it installs are in `AppData\Local\rustyard`, in your folder, so it does not need
+[the rights of an administrator](#user-account-control). `C:\Program Files\Rustyard` is a link to it.
 
 Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
 `gestor update rustyard`. The included copy stays updated after a restart, unless you start an
@@ -366,6 +368,9 @@ msiexec                                 list installed products
 
 - It copies files, writes to the registry, creates shortcuts, environment variables and file types,
   replaces earlier versions and checks the package conditions and the free space.
+- If the package is for the whole computer, it asks for
+  [the rights of an administrator](#user-account-control) after you say that you want to install it. If it is
+  only for you, it does not.
 - If something fails or you cancel, it undoes the changes. It returns the Windows exit codes.
 - It never replaces a file that already exists in `C:\Windows`.
 - It does not show the package's own windows. To choose the folder, set its property, usually
@@ -477,7 +482,8 @@ Programs can read and write `HKEY_LOCAL_MACHINE`, `HKEY_CURRENT_USER`, `HKEY_CLA
 Unlike Windows, mi-os records **when each key and value was created and last changed, and by which
 program and user**.
 
-- `regedit` opens the registry editor, which shows that information in columns you can sort by.
+- `regedit` opens the registry editor, after asking for
+  [the rights of an administrator](#user-account-control). It shows that information in columns you can sort by.
   `regedit /s file.reg` imports without asking, and `regedit /e file.reg [key]` exports.
 - `.reg` files are compatible with Windows in both directions. They do not contain authorship:
   imported entries belong to whoever imports them.
@@ -491,25 +497,56 @@ program and user**.
 Each program records its own changes, so this is useful for guidance but is not proof against a
 program that lies. There is no change history, and deleting an entry deletes its information.
 
+Programs without the rights of an administrator can change what belongs to the user
+(`HKEY_CURRENT_USER`) and read the rest.
+
 The registry is stored in `C:\Windows\System32\config`, as a journal: an interrupted write only loses
 that change. A power cut can lose the last second, except for what a program saved with
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
 Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
 
-## Programs with fewer rights
+## User Account Control
 
-Programs can do anything unless you open them with fewer rights:
+The user is an administrator, but, as on Windows, **programs are opened without the rights of one**. They
+can change your files and your settings, and not Windows, the installed programs, the root of `C:`, what
+the registry has for the whole computer, the network, the firewall or the time.
+
+When a program needs those rights, the screen goes dark and mi-os asks. The question says which program it
+is, who signs it and where it is; **Mostrar más detalles** adds its folder and its arguments. While it is on
+the screen, no program can answer it, cover it or see what is typed.
+
+| To open | How |
+|---|---|
+| A program that always needs them | Open it: its manifest asks for them, as in the registry editor |
+| Any other one | Right button, **Ejecutar como administrador** |
+| A command, from a console | `sudo command`. It opens in a window of its own; with `-D`, in this one, but nothing can be typed in it |
+| A whole console | `sudo cmd` |
+
+- `gestor` and `msiexec` ask when they install, update or remove something for the whole computer. What
+  a package installs only for you, and what Rustyard installs, does not need it.
+- Settings asks when saving the addresses of the network or changing the Internet time. The time zone does
+  not need it.
+- `netsh`, `route`, `ipconfig /renew` and `w32tm` say that they need it, and `reg` and `setx /m` that access
+  is denied. Put `sudo` in front.
+- `UserAccountControlSettings` chooses whether to ask with the screen dark, to ask without it, or never to
+  ask. With the last one, **any program can change the computer without you noticing**.
+
+It protects the system and what other programs keep apart, not your files: a program without those rights
+can still read and change them, and also the programs that are in your folder, such as those of Rustyard.
+
+### Programs with fewer rights
+
+A program can be opened with even less, so that it cannot change your files either:
 
 ```
-runas /trustlevel:0x20000 program.exe
 runas /trustlevel:0x10000 "program.exe with arguments"
 ```
 
-- `0x20000`, basic user: it cannot change Windows, the installed programs, the root of `C:` or the
-  registry. It can change your files.
 - `0x10000`, confined: it can only write in `AppData\LocalLow` and in its temporary folder,
   `AppData\Local\Temp\Low`. Many programs do not expect this and fail to save their settings.
+- `0x20000`, basic user: what programs have when nobody asks for anything else. It is useful from a console
+  of an administrator.
 
 Both open in a console of their own if they need one. What they open has the same limits, and they
 cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
@@ -526,7 +563,7 @@ not delete anything else.
 |---|---|
 | `C:\Windows` | The system: libraries in `System32`, those that draw in 3D in `Graphics`, Unix commands in `Unix` and fonts in `Fonts` |
 | `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
-| `C:\Program Files\Rustyard` | Rustyard, and the programs that it installs in `apps` |
+| `AppData\Local\rustyard`, in the folder of the user | Rustyard, and the programs that it installs in `apps` |
 | `C:\Program Files\Pinget` | Pinget, which is `winget` |
 | `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
 | `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
@@ -650,6 +687,9 @@ you have chosen another time. From the command line:
 | `w32tm /config /syncfromflags:manual` | Ask at every startup. With `no`, stop doing it |
 | `w32tm /config /manualpeerlist:server` | Choose the server, which is `time.cloudflare.com` at first |
 
+Except for looking at it, they need [the rights of an administrator](#user-account-control): put `sudo` in
+front.
+
 ## Network
 
 mi-os asks the network for its address and its DNS servers. To choose them, open `configuracion ipv4`
@@ -665,6 +705,7 @@ or `configuracion ipv6`, or use the command line:
 | `netsh interface set interface "Ethernet" disabled` | Turn the card off. With `enabled`, turn it on |
 | `netsh interface set interface "Ethernet" newname=Casa` | Change its name |
 
+Changing it needs [the rights of an administrator](#user-account-control): put `sudo` in front of the command.
 What you choose is kept between restarts. Each card has one chosen address of each version and two DNS
 servers.
 
@@ -692,6 +733,8 @@ The actions are on the right, in the menus and with the right button. `Ctrl+1` t
 shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
 
 Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+They need [the rights of an administrator](#user-account-control): the window offers to open again with them,
+and the commands need `sudo` in front.
 
 | Command | What it does |
 |---|---|

@@ -61,7 +61,7 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 
 | Piece | Where |
 |---|---|
-| Opening it when it is needed, above all the other programs | `kernel/src/process.rs` (`start_keeper`) |
+| Opening it when it is needed, above all the other programs | `kernel/src/process.rs` (`start_service`) |
 | Its pipe, which only the system can create | `kernel/src/pipe/named.rs` |
 | Its folder, `C:\Windows\Keeper`, and its own files, which nobody else can change | `kernel/src/security.rs` |
 | Its windows, above the others and out of reach of the other programs | `kernel/src/window.rs`, `kernel/src/syscall/window.rs` |
@@ -96,7 +96,9 @@ decrypt or agree on a key. It also knows which authorities the user has decided 
 ### What it does not protect from
 
 - A program is known by where its file is. Whoever can replace that file, or change the memory of the
-  program while it is open, can use its keys. Programs without limits can do both.
+  program while it is open, can use its keys. Any program can do the second to those that have the same
+  rights. Replacing those of the system, and touching those of an administrator, takes
+  [the rights of one](user-guide.md#user-account-control).
 - `cmd`, `python` and the like are one program each, whoever tells them what to do. What is allowed to
   one of them is allowed to all that it runs. `certutil` is one of the commands of `utiles.exe`, and that
   is the name in the question.

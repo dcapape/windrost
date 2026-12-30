@@ -580,8 +580,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
     there.
   - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.
   - What arrives at raw sockets, such as the echoes of `ping`, is not filtered. What they send is.
-  - Any program can change the rules, except those opened with
-    [fewer rights](user-guide.md#programs-with-fewer-rights), which can only read them.
+  - Only programs with [the rights of an administrator](user-guide.md#user-account-control) can change the
+    rules. The others can read them.
   - The programming interfaces that installers use, such as `INetFwPolicy2`, are not there.
 - `firewall.exe` also runs on Windows, where it uses `INetFwPolicy2` and the events of the Windows Filtering
   Platform. This has only been tested on Wine, with libraries that imitate them.
@@ -589,21 +589,39 @@ The [README](../README.md#application-compatibility) has the summary of results.
 **Security**
 - There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
   the permissions of a file, so access control lists are not enforced.
-- Programs do have integrity levels, as on Windows, and the kernel enforces them. **All of them run at
-  the high level, without limits, unless they are opened with less**: with
-  [`runas /trustlevel`](user-guide.md#programs-with-fewer-rights) or with a token that has a lower one.
-  What they open inherits the level, which can never go back up.
-  - At the medium level, a program cannot change `C:\Windows`, `C:\Program Files`, the root of `C:` nor
-    the registry. It can still change the files of the user, including programs that the user may
-    open later without limits, so it protects from mistakes rather than from malicious programs.
+- Programs do have integrity levels, as on Windows, and the kernel enforces them. The desktop and what it
+  opens run at the medium level, and the high one, that of an administrator, has to be asked for with
+  [User Account Control](user-guide.md#user-account-control). What a program opens inherits its level.
+  - At the medium level, a program cannot change `C:\Windows`, `C:\Program Files`, the shared Start menu, the
+    root of `C:` nor what the registry has outside `HKEY_CURRENT_USER`, except for the time zone. It can
+    still change the files of the user, including the programs that are among them. As on Windows, that
+    makes User Account Control a help rather than a barrier: whoever controls one of those programs can wait
+    until the user opens it as an administrator.
   - At the low level, it can only write in `AppData\LocalLow` and `AppData\Local\Temp\Low`. It can
     still **read** every file and use the network, as on Windows.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
     level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
     the network, the firewall or the screen. They cannot open raw sockets either.
-- Above all of them there is only `keeper.exe`, which has
-  [the private keys](commands-and-certificates.md#the-guardian-of-the-keys). Nobody else can read its
-  folder, change its files, open its process or answer what it asks.
+- Above all of them there are only three programs of the system, which the kernel opens when they are needed.
+  Nobody else can change their files, open their processes or answer what they ask:
+  - `keeper.exe` has [the private keys](commands-and-certificates.md#the-guardian-of-the-keys).
+  - `consent.exe` asks the user whether a program can have the rights of an administrator.
+  - `regserver.exe` writes in the registry for the programs that are not administrators, only in what belongs
+    to the user.
+- User Account Control:
+  - The manifest (`requireAdministrator`, `highestAvailable`), the `runas` verb of `ShellExecuteEx`,
+    `__COMPAT_LAYER=RunAsInvoker` and the `RUNASADMIN` layer of the registry work. `CreateProcessW` fails with
+    `ERROR_ELEVATION_REQUIRED` (740), and `TokenElevationType`, `TokenElevation` and `TokenLinkedToken` say what
+    they do on Windows.
+  - Of the policies, `PromptOnSecureDesktop` is obeyed, and `ConsentPromptBehaviorAdmin` only for not
+    asking (0): any other value asks. `EnableLUA` can be read, but turning it off does nothing.
+  - An installer without a manifest is not recognized by its name, and the files and registry entries that an
+    old program tries to put in the folders of the system are not sent to `VirtualStore`: it fails.
+  - No program of the system is opened with those rights without asking (`autoElevate`).
+  - A program is opened with a clean environment, and not with that of the one that asks, so that it cannot be
+    deceived with variables.
+  - There are no elevated COM objects (`Elevation:Administrator!new:`), and `sudo --inline` is refused: any
+    program can type in a console that is not of an administrator.
 - Handles keep the access that was requested, and each operation checks it.
 - Programs and libraries that allow it are loaded at a random address, which changes each time. The
   kernel is always at the same one.

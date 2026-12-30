@@ -6,7 +6,7 @@ use crate::profile::Security;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub const PIPE: &str = r"\\.\pipe\wlansvc";
+pub const PIPE: &str = r"\\.\pipe\protectedprefix\mi-os\wlansvc";
 /// The longest message, in either direction.
 pub const LONGEST: usize = 256 * 1024;
 

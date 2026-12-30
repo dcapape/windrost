@@ -2,10 +2,13 @@
 //! `HKEY_CLASSES_ROOT`. The kernel knows nothing about it: it is files that the DLLs of each
 //! process read and write in turns (see `store.rs`).
 //!
-//! Differences from Windows: there are no permissions other than those requested when opening the
-//! key, nor links between keys; the two views, the 32-bit and the 64-bit one, share the classes
+//! As in Windows, programs without the rights of an administrator only change what belongs to the
+//! user (see `broker.rs`).
+//!
+//! Differences from Windows: keys do not have permissions of their own, nor are there links between keys; the two views, the 32-bit and the 64-bit one, share the classes
 //! entirely; and neither `HKEY_CURRENT_CONFIG` nor the performance data exist.
 
+mod broker;
 mod formats;
 mod former;
 pub mod more;
@@ -24,8 +27,10 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::slice;
-pub use formats::{read_environment, read_formats, read_languages, save_formats, save_languages};
-use store::{Store, with};
+pub use formats::{
+    compatibility, read_environment, read_formats, read_languages, save_formats, save_languages,
+};
+use store::{Store, change, with};
 use tree::{Change, Id, Key, Tree, Value};
 pub use zone::{read_zone, save_zone};
 
@@ -179,6 +184,24 @@ fn expand_access(access: u32) -> u32 {
     given.fold(access & !VIEWS, |all, (_, meaning)| all | meaning)
 }
 
+/// The permissions that a key is opened with. If it cannot be changed, it fails unless what is asked
+/// for is whatever there may be.
+fn allowed(store: &Store, places: &[Id], access: u32) -> Result<u32> {
+    /// Setting values, creating keys and links, deleting it and changing its permissions.
+    const CHANGES: u32 = SET_VALUE | 0x4 | 0x20 | DELETE | 0x4_0000 | 0x8_0000;
+    if places.first().is_none_or(|&id| store.may_change(id)) {
+        return Ok(access);
+    }
+    let access = match access & MAXIMUM_ALLOWED {
+        0 => access,
+        _ => access & !MAXIMUM_ALLOWED | READ,
+    };
+    match expand_access(access) & CHANGES {
+        0 => Ok(access),
+        _ => Err(error::ACCESS_DENIED),
+    }
+}
+
 fn new_handle(places: Vec<Id>, access: u32) -> u64 {
     let mut handles = HANDLES.lock();
     let key = handles.next;
@@ -274,6 +297,7 @@ unsafe fn open_key(key: u64, path: Option<Vec<u16>>, access: u32, result: *mut u
         if expand_access(access) == 0 {
             return Err(error::ACCESS_DENIED);
         }
+        let access = allowed(store, &found, access)?;
         Ok(new_handle(found, access))
     });
     unsafe { *result = opened.unwrap_or(0) };
@@ -392,13 +416,14 @@ unsafe fn create_key(key: u64, request: Creation, result: *mut u64, disposition:
     if request.options & OPTION_CREATE_LINK != 0 {
         return error::NOT_SUPPORTED;
     }
-    let created = with(|store| {
+    let class = request.class.unwrap_or_default();
+    let created = change(|store| {
         let places = places(&store.tree, key, 0)?;
-        let (places, path) = in_view(&store.tree, places, path, request.access)?;
-        let class = request.class.unwrap_or_default();
+        let (places, path) = in_view(&store.tree, places, path.clone(), request.access)?;
         let volatile = request.options & OPTION_VOLATILE != 0;
         let (found, is_new) = create(store, places, &path, &class, volatile)?;
-        Ok((new_handle(found, request.access), is_new))
+        let access = allowed(store, &found, request.access)?;
+        Ok((new_handle(found, access), is_new))
     });
     finish(created.map(|(handle, is_new)| unsafe {
         *result = handle;
@@ -1122,10 +1147,10 @@ pub unsafe extern "system" fn RegSetValueExW(
 ) -> u32 {
     let name = unsafe { given(name) }.unwrap_or_default();
     let data = unsafe { received(kind, data, size, 2) };
-    finish(with(|store| {
+    finish(change(|store| {
         let places = places(&store.tree, key, SET_VALUE)?;
-        let data = data?;
-        set_value(store, &places, Value::new(name, kind, data))
+        let data = data.clone()?;
+        set_value(store, &places, Value::new(name.clone(), kind, data))
     }))
 }
 
@@ -1147,10 +1172,10 @@ pub unsafe extern "system" fn RegSetValueExA(
             data
         }
     });
-    finish(with(|store| {
+    finish(change(|store| {
         let places = places(&store.tree, key, SET_VALUE)?;
-        let data = data?;
-        set_value(store, &places, Value::new(name, kind, data))
+        let data = data.clone()?;
+        set_value(store, &places, Value::new(name.clone(), kind, data))
     }))
 }
 
@@ -1167,18 +1192,18 @@ pub unsafe extern "system" fn RegSetKeyValueW(
     let path = unsafe { given(path) }.filter(|path| !path.is_empty());
     let name = unsafe { given(name) }.unwrap_or_default();
     let data = unsafe { received(kind, data, size, 2) };
-    finish(with(|store| {
-        let (access, path) = match path {
-            Some(path) => (0, path),
-            None => (SET_VALUE, Vec::new()),
+    finish(change(|store| {
+        let (access, path) = match &path {
+            Some(path) => (0, &path[..]),
+            None => (SET_VALUE, &[][..]),
         };
         let places = places(&store.tree, key, access)?;
-        let data = data?;
+        let data = data.clone()?;
         let volatile = places
             .iter()
             .any(|&id| store.tree.get(id).is_some_and(|key| key.volatile));
-        let (places, _) = create(store, places, &path, &[], volatile)?;
-        set_value(store, &places, Value::new(name, kind, data))
+        let (places, _) = create(store, places, path, &[], volatile)?;
+        set_value(store, &places, Value::new(name.clone(), kind, data))
     }))
 }
 
@@ -1187,7 +1212,7 @@ pub unsafe extern "system" fn RegSetKeyValueW(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RegDeleteValueW(key: u64, name: *const u16) -> u32 {
     let name = unsafe { given(name) }.unwrap_or_default();
-    finish(with(|store| {
+    finish(change(|store| {
         let places = places(&store.tree, key, SET_VALUE)?;
         let has = |id: &Id| {
             store
@@ -1197,7 +1222,7 @@ pub unsafe extern "system" fn RegDeleteValueW(key: u64, name: *const u16) -> u32
         };
         let id = places.into_iter().find(has).ok_or(error::FILE_NOT_FOUND)?;
         store.commit(alloc::vec![
-            Change::DeleteValue(id, name),
+            Change::DeleteValue(id, name.clone()),
             Change::Touch(id, time::now()),
         ])
     }))
@@ -1214,9 +1239,9 @@ unsafe fn delete_key(key: u64, path: Option<Vec<u16>>, view: u32, with_children:
     let Some(path) = path else {
         return error::INVALID_PARAMETER;
     };
-    finish(with(|store| {
+    finish(change(|store| {
         let places = places(&store.tree, key, 0)?;
-        let (places, path) = in_view(&store.tree, places, path, view)?;
+        let (places, path) = in_view(&store.tree, places, path.clone(), view)?;
         let id = find(&store.tree, &places, &path)?[0];
         let children = store.tree.get(id).map_or(0, |key| key.children.len());
         if !store.tree.can_delete(id) || children > 0 && !with_children {
@@ -1260,7 +1285,7 @@ pub unsafe extern "system" fn RegDeleteTreeW(key: u64, path: *const u16) -> u32 
     if path.is_some() {
         return unsafe { delete_key(key, path, 0, true) };
     }
-    finish(with(|store| {
+    finish(change(|store| {
         let places = places(&store.tree, key, DELETE | ENUMERATE | QUERY_VALUE)?;
         let mut changes = Vec::new();
         for id in places {
@@ -1293,7 +1318,7 @@ pub unsafe extern "system" fn RegRenameKey(key: u64, path: *const u16, name: *co
     let Some(name) = name.filter(is_valid) else {
         return error::INVALID_PARAMETER;
     };
-    finish(with(|store| {
+    finish(change(|store| {
         let places = places(&store.tree, key, 0)?;
         let id = find(&store.tree, &places, &path)?[0];
         let parent = store.tree.parent(id).ok_or(error::ACCESS_DENIED)?;

@@ -55,7 +55,7 @@ mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
-use comun::nt::{Status, file};
+use comun::nt::{Status, file, integrity};
 use core::panic::PanicInfo;
 use memory::{PAGE_SIZE, frames};
 
@@ -190,9 +190,9 @@ extern "C" fn kmain() -> ! {
             // network: here nobody waits for either. Without memory for it, the time stays as it is.
             net::hold();
             let start = scheduler::spawn("hora", scheduler::NORMAL, || {
-                _ = process::run(NETWORK, "arranque", false);
+                _ = process::run(NETWORK, "arranque", false, integrity::HIGH);
                 net::go_on();
-                _ = process::run(CLOCK, "/arranque", false);
+                _ = process::run(CLOCK, "/arranque", false, integrity::HIGH);
             });
             if start.is_err() {
                 net::go_on();
@@ -256,7 +256,9 @@ fn keep_desktop() {
     const TOO_SOON: i64 = 10 * 10_000_000;
     loop {
         let start = time::uptime();
-        run_program(DESKTOP);
+        // As in Windows, neither it nor what is opened from it can change the system: whatever
+        // needs to has to ask for permission (see `usuario/uac`).
+        run_program(DESKTOP, integrity::MEDIUM);
         if time::uptime() - start < TOO_SOON {
             break;
         }
@@ -270,7 +272,8 @@ fn keep_open(program: &str) {
     loop {
         let main = console::Shared::MAIN;
         let before = main.input.keys_read();
-        run_program(&alloc::format!("\"{program}\""));
+        // Without the desktop there is nowhere to ask for permission.
+        run_program(&alloc::format!("\"{program}\""), integrity::HIGH);
         if main.input.keys_read() == before {
             break;
         }
@@ -282,14 +285,16 @@ fn keep_open(program: &str) {
     println!("  cargo xtask run");
 }
 
-/// Several programs are separated with semicolons.
+/// Several programs are separated with semicolons. Whoever chooses them has the machine: they have no
+/// limits.
 fn run_programs(programs: &str) {
-    programs.split(';').for_each(run_program);
+    let programs = programs.split(';');
+    programs.for_each(|program| run_program(program, integrity::HIGH));
 }
 
 /// Runs a command line: the path of a program, in quotes if it has spaces, and its arguments. With
 /// `<nul` at the end, the program cannot read from the keyboard.
-fn run_program(line: &str) {
+fn run_program(line: &str, level: u32) {
     println!("> {line}");
     let (line, interactive) = match line.strip_suffix(" <nul") {
         Some(line) => (line, false),
@@ -302,7 +307,7 @@ fn run_program(line: &str) {
     };
     // Neither this one nor those after it are opened if the machine is about to be turned off.
     power::wait_if_ending();
-    let result = process::run(path, arguments, interactive);
+    let result = process::run(path, arguments, interactive, level);
     power::wait_if_ending();
     console::reset();
     match result {

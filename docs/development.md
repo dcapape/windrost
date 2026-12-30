@@ -60,7 +60,8 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
 | `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. The `/?` texts of all of them are in `src/help.txt` |
-| `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe` and `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys) |
+| `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe`, `regsvr32.exe`, `keeper.exe`, [the guardian of the keys](commands-and-certificates.md#the-guardian-of-the-keys), and `regserver.exe`, which writes in the registry of the user for the programs that are not administrators |
+| `uac/` | `consent.exe`, which asks whether a program can have the rights of an administrator, and `UserAccountControlSettings.exe`. The programs ask it through `usuario/kernel32/src/elevation.rs`, and the kernel says who is asking |
 | `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
 | `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
 | `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |

@@ -9,7 +9,7 @@ use crate::time::{self, UNITS_PER_SECOND};
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use comun::nt::file;
+use comun::nt::{file, integrity};
 use core::hint::black_box;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -223,7 +223,8 @@ fn programs() {
     const TIMES: u64 = 20;
     let elapsed = timed(|| {
         for _ in 0..TIMES {
-            process::run(r"C:\Pruebas\hola.exe", "", false).expect("está instalado");
+            process::run(r"C:\Pruebas\hola.exe", "", false, integrity::HIGH)
+                .expect("está instalado");
         }
     });
     report("abrir hola.exe", elapsed / TIMES / 10, "us");
