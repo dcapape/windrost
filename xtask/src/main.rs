@@ -2373,6 +2373,7 @@ const SCENARIOS: [Scenario; 94] = [
         keys: &[],
         expected: &[
             "abrir acceso: 1 \"uno dos\"",
+            "programas cargados para leerlos: bien",
             "enlaces: bien",
             "cadena del portapapeles: bien",
             "ratón fingido y última ventana activa: bien",

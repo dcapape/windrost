@@ -76,6 +76,9 @@ struct Module {
 /// Bits of `Module::flags`, with the Windows values.
 const NO_THREAD_CALLS: u32 = 0x4_0000;
 const ATTACHED: u32 = 0x8_0000;
+/// Specific to mi-os: it is only there to be read. Neither its imports are filled in nor its code
+/// is run.
+const ONLY_TO_READ: u32 = 0x8000_0000;
 
 const _: () = assert!(offset_of!(Module, base) == 0x30 && offset_of!(Module, base_name) == 0x58);
 
@@ -144,6 +147,14 @@ unsafe fn at<T>(base: u64, offset: u32) -> *const T {
 /// Optional header of a mapped image.
 unsafe fn optional_header(base: u64) -> u64 {
     unsafe { base + *at::<u32>(base, 0x3C) as u64 + 24 }
+}
+
+/// Whether a mapped image is a DLL, and not a program.
+fn is_dll(base: u64) -> bool {
+    const DLL: u16 = 0x2000;
+    // SAFETY: the image is already validated. The characteristics go right before the optional
+    // header.
+    unsafe { *((optional_header(base) - 2) as *const u16) & DLL != 0 }
 }
 
 /// Position and size of one of the image's tables.
@@ -698,6 +709,19 @@ fn map_file(dos_path: &[u16]) -> Result<u64> {
 /// Loads a DLL and all those it needs, if they were not loaded already. The new ones are added to
 /// `pending`, after the ones they depend on.
 fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Module> {
+    let module = find_or_map(name)?;
+    // Programs stay as they are, as on Windows: their entry point is not a `DllMain`, and calling
+    // it would start them inside this process.
+    if module.flags.load(Ordering::Relaxed) & ONLY_TO_READ != 0 && is_dll(module.base) {
+        module.flags.fetch_and(!ONLY_TO_READ, Ordering::Relaxed);
+        link_imports(module, pending)?;
+        pending.push(module);
+    }
+    Ok(module)
+}
+
+/// The module with that name. If it was not there, it is mapped, only to be read.
+fn find_or_map(name: &[u16]) -> Result<&'static Module> {
     let mut name = name.to_vec();
     if !file_name(&name).contains(&(b'.' as u16)) {
         name.extend(".dll".encode_utf16());
@@ -744,8 +768,7 @@ fn load(name: &[u16], pending: &mut Vec<&'static Module>) -> Result<&'static Mod
         match map_file(&candidate) {
             Ok(base) => {
                 let module = register(base, &candidate);
-                link_imports(module, pending)?;
-                pending.push(module);
+                module.flags.fetch_or(ONLY_TO_READ, Ordering::Relaxed);
                 return Ok(module);
             }
             Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) => {}
@@ -1067,10 +1090,13 @@ pub unsafe extern "system" fn LdrInitializeThunk(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LdrLoadDll(
     _search_path: *const u16,
-    _flags: *const u32,
+    flags: *const u32,
     name: *const UnicodeString,
     base: *mut u64,
 ) -> Status {
+    /// `IMAGE_FILE_EXECUTABLE_IMAGE`, which is how `DONT_RESOLVE_DLL_REFERENCES` arrives.
+    const AS_A_PROGRAM: u32 = 2;
+    let only_to_read = !flags.is_null() && unsafe { *flags } & AS_A_PROGRAM != 0;
     let _locked = Locked::new();
     let mut pending = Vec::new();
     let name = path::units(unsafe { &*name });
@@ -1078,9 +1104,13 @@ pub unsafe extern "system" fn LdrLoadDll(
     if !folder.is_empty() {
         FOLDERS.lock().loading.push(folder.to_vec());
     }
-    let loaded = load(name, &mut pending).or_else(|status| match stand_in(name) {
+    let mut get = |name: &[u16]| match only_to_read {
+        true => find_or_map(name),
+        false => load(name, &mut pending),
+    };
+    let loaded = get(name).or_else(|status| match stand_in(name) {
         Some(real) if status == Status::DLL_NOT_FOUND && is_expected_later(name) => {
-            load(&real.encode_utf16().collect::<Vec<_>>(), &mut pending)
+            get(&real.encode_utf16().collect::<Vec<_>>())
         }
         _ => Err(status),
     });
