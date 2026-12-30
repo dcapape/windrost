@@ -7,6 +7,7 @@
 mod hda;
 mod saved;
 
+use crate::bluetooth;
 use crate::kept;
 use crate::process;
 use crate::scheduler::{self, WaitFor, ticks};
@@ -221,6 +222,9 @@ impl Engine {
             is_mono,
         } = self.chosen;
         let volume = if is_muted { [0; 2] } else { volume };
+        // With a Bluetooth loudspeaker, the card only keeps the time.
+        let is_elsewhere = bluetooth::has_speaker();
+        let mut elsewhere = Vec::new();
         for (index, total) in self.mix.iter().enumerate() {
             let total = match is_mono {
                 true => [(total[0] + total[1]) / 2; 2],
@@ -230,7 +234,14 @@ impl Engine {
                 scale(total[side], volume[side]).clamp(i16::MIN as i32, i16::MAX as i32) as i16
             };
             let at = (self.written - self.base) as usize + index;
-            self.card.put(at, [sample(0), sample(1)]);
+            let mut frame = [sample(0), sample(1)];
+            if is_elsewhere {
+                elsewhere.push(core::mem::take(&mut frame));
+            }
+            self.card.put(at, frame);
+        }
+        if is_elsewhere {
+            bluetooth::play(&elsewhere);
         }
         self.written += missing;
     }

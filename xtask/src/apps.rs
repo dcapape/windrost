@@ -271,6 +271,7 @@ fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
         folder,
         APP_MEMORY_MEGABYTES,
         Some(disk),
+        None,
         |vm| watch(vm, app),
     )
 }

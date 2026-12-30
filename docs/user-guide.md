@@ -320,6 +320,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
 | `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
 | `configuracion proxy` | Proxy server and its exceptions |
+| `configuracion bluetooth` | Turning [Bluetooth](#bluetooth) on and off, and the paired devices |
 | `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
 | `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
 | `configuracion tono` | A tint for the whole screen, for reading with less contrast |
@@ -345,6 +346,24 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer mi-os was built on. The ones with letters that the
 mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Bluetooth
+
+mi-os uses the Bluetooth adapter that you give to the virtual machine: with it on, choose the adapter
+in **Devices > USB** of the VirtualBox window. While mi-os has it, Windows does not.
+[Compatibility](compatibility.md#usb-and-bluetooth) says which ones work.
+
+1. Open `configuracion bluetooth` and press **Agregar dispositivo**.
+2. Put the device in pairing mode. When it appears in the list, press **Emparejar**.
+3. If a number is shown, type it on the device, or check that it is the same one there.
+
+From then on, the device connects by itself when it is turned on. **Desconectar** leaves it alone until
+you press **Conectar**, and **Quitar** forgets it. Other devices can find mi-os only while that page is
+open.
+
+With an adapter, the taskbar has an icon for it: blue if something is connected, and gray if Bluetooth is
+off. Pressing it shows a menu to turn Bluetooth on and off, and to connect or disconnect the paired
+devices. `configuracion barra` can hide the icon.
 
 ### Language of the programs
 

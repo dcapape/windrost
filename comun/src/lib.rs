@@ -19,3 +19,6 @@ pub mod sort;
 pub mod user;
 pub mod window;
 pub mod zone;
+
+/// The name of the computer.
+pub const COMPUTER: &str = "MI-OS";

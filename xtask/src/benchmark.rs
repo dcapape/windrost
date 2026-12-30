@@ -52,7 +52,8 @@ pub fn run(arguments: &[&str]) -> Result {
             &folder,
             TEST_MEMORY_MEGABYTES,
             None,
-            |vm| wait_output(vm, &scenario),
+            None,
+            |vm| wait_output(vm, &scenario, None),
         )?;
         let log = read(&folder.join(format!("{NAME}.log")))?;
         add(&String::from_utf8_lossy(&log), &mut measures);

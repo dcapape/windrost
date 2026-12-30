@@ -482,6 +482,34 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// Gives the machine USB ports, where the devices of this computer can be plugged in.
+    pub fn plug_usb(&self) -> Result {
+        manage(&["modifyvm", self.name, "--usb-xhci", "on"]).map(drop)
+    }
+
+    /// The keyboard and the mouse, by USB instead of by their old port.
+    pub fn use_usb_input(&self) -> Result {
+        let devices = ["--keyboard", "usb", "--mouse", "usb"];
+        manage(&[&["modifyvm", self.name][..], &devices].concat()).map(drop)
+    }
+
+    /// A USB disc drive, with a disc in it.
+    pub fn plug_usb_disc(&self, iso: &Path) -> Result {
+        manage(&["storagectl", self.name, "--name", "USB", "--add", "usb"])?;
+        let place = ["--storagectl", "USB", "--port", "0", "--type", "dvddrive"];
+        let disc = ["--medium", text(iso)?];
+        manage(&[&["storageattach", self.name][..], &place, &disc].concat()).map(drop)
+    }
+
+    /// A Bluetooth radio on the second serial port: the one that is listening on that port of this
+    /// Windows.
+    pub fn plug_radio(&self, port: u16) -> Result {
+        let address = format!("127.0.0.1:{port}");
+        let place = ["--uart2", "0x2F8", "3"];
+        let mode = ["--uart-mode2", "tcpclient", &address];
+        manage(&[&["modifyvm", self.name][..], &place, &mode].concat()).map(drop)
+    }
+
     /// Lets the machine reach the servers of this Windows that only accept
     /// local connections, through the gateway address.
     pub fn reach_localhost(&self) -> Result {

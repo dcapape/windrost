@@ -154,7 +154,7 @@ missing.
 |---|---|---|
 | **System** | | |
 | `ntdll` | System calls, DLL loader, heap, thread synchronization, exceptions | |
-| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`¹, `bthprops.cpl`¹, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`¹, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `wevtapi`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
+| `kernel32` | Processes, threads, files, memory, consoles, the registry | `kernelbase`, `advapi32`, `userenv`, `bcryptprimitives`, `psapi`, `pdh`, `powrprof`, `setupapi`, `cfgmgr32`, `netapi32`, `authz`, `avrt`, `cryptsp`, `imagehlp`, `normaliz`, `dbghelp`, `lz32`, `wtsapi32`, `hid`¹, `winusb`¹, `bluetoothapis`, `bthprops.cpl`, `winscard`¹, `winbio`¹, `tbs`¹, `newdev`¹, `credui`¹, `mpr`¹, `httpapi`¹, `fwpuclnt`¹, `ndfapi`¹, `nci`¹, `wevtapi`¹, `tdh`¹, `cldapi`¹, `ktmw32`¹, `rstrtmgr`¹, `dbgeng`¹, `sas`¹ |
 | `rpcrt4` | Unique identifiers (UUID) and the addresses of remote services; calls always fail | |
 | `version` | The version information of programs and DLLs | |
 | **C and C++ runtime** | | |
@@ -238,6 +238,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`kernel/`](kernel) | The kernel |
 | [`usuario/`](usuario) | The system libraries and the programs included with mi-os |
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
+| [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
@@ -264,6 +265,8 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 
 - **Hardware:** tested only on VirtualBox. Sound can be played but not recorded, and
   there is no GPU acceleration.
+- **USB and Bluetooth:** only keyboards, mice and, over Bluetooth, also loudspeakers and headphones.
+  Bluetooth adapters that need a firmware file do not work, and no real one has been tested yet.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the

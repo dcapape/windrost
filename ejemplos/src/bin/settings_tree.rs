@@ -15,7 +15,7 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 19] = [
+const PAGES: [(&str, &str); 21] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
@@ -25,6 +25,12 @@ const PAGES: [(&str, &str); 19] = [
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
     ("Proxy", "Excepciones"),
+    // Neither is there a radio.
+    ("Bluetooth", "No hay ningún adaptador de Bluetooth."),
+    (
+        "Agregar dispositivo",
+        "Para agregar un dispositivo hace falta un adaptador de Bluetooth.",
+    ),
     ("Pantalla", "Resolución"),
     ("Luz nocturna", "Horario"),
     ("Tono", "Tono de pantalla"),
@@ -42,24 +48,25 @@ const PAGES: [(&str, &str); 19] = [
 ];
 
 /// The rows that go inside another one, with the one they are in.
-const INSIDE: [(usize, usize); 10] = [
+const INSIDE: [(usize, usize); 11] = [
     (2, 1),
     (3, 1),
     (6, 5),
     (7, 5),
     (8, 5),
     (10, 9),
-    (11, 9),
-    (14, 13),
+    (12, 11),
+    (13, 11),
     (16, 15),
-    (17, 15),
+    (18, 17),
+    (19, 17),
 ];
 
 /// What is done in the tree with the mouse and the keyboard, the page that has to be left, and
 /// whether its branch is open. The others never are.
 const STEPS: [(&str, usize, bool); 14] = [
-    ("Sonido", 13, true),
-    ("Programas", 14, true),
+    ("Sonido", 15, true),
+    ("Programas", 16, true),
     ("Red", 5, true),
     ("Proxy", 8, true),
     ("Región", 1, true),
@@ -68,11 +75,11 @@ const STEPS: [(&str, usize, bool); 14] = [
     ("plegar", 1, false),
     ("desplegar", 1, true),
     // Opening another one with its mark goes to its page.
-    ("la marca de Teclado", 15, true),
-    ("tres abajo", 18, false),
-    ("dos arriba", 13, true),
+    ("la marca de Teclado", 17, true),
+    ("tres abajo", 20, false),
+    ("dos arriba", 15, true),
     // With the first click the rows move, and the second one lands on another.
-    ("doble en Teclado", 15, true),
+    ("doble en Teclado", 17, true),
     ("Fecha y hora", 0, false),
     ("Idioma", 4, false),
 ];
@@ -299,7 +306,7 @@ fn main() {
         }
     }
     println!(
-        "saltos: {jumps} de 342, el más lento {} ms",
+        "saltos: {jumps} de 420, el más lento {} ms",
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.

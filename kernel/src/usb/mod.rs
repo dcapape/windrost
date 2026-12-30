@@ -1,0 +1,403 @@
+//! What is plugged into the USB ports: keyboards, mice and Bluetooth adapters. Only what is in the
+//! ports of the computer itself: the hubs are not understood.
+
+mod memory;
+mod radio;
+pub mod tests;
+mod xhci;
+
+use crate::arch::pci::{self, Device as Pci};
+use crate::bluetooth;
+use crate::input;
+use crate::limine;
+use crate::scheduler::{self, TICKS_PER_SECOND, WaitFor, ticks};
+use ::bluetooth::hid::{self, Input, Keyboard};
+use alloc::vec::Vec;
+use radio::Radio;
+use xhci::{Controller, Endpoint, Failure, Pipe};
+
+type Result<T = ()> = xhci::Result<T>;
+
+/// Like that of the PS/2 keyboard, and above that of the programs: also the sound of the Bluetooth
+/// ones goes through here.
+const PRIORITY: u8 = 22;
+/// With nothing plugged in, it is enough to look at the ports every now and then.
+const CALM: u64 = TICKS_PER_SECOND / 4;
+
+/// What a device is for.
+enum Use {
+    Keyboard {
+        pipe: Pipe,
+        keyboard: Keyboard,
+        interface: u8,
+        lights: u8,
+    },
+    Mouse(Pipe, u8),
+    Radio(Radio),
+}
+
+struct Plugged {
+    port: u8,
+    slot: Option<u8>,
+    uses: Vec<Use>,
+}
+
+struct Bus {
+    controller: Controller,
+    plugged: Vec<Plugged>,
+}
+
+/// Looks for controllers and starts the thread that takes care of them and of the radio that there
+/// may be on the serial port. Returns how many there are.
+pub fn init() -> usize {
+    let is_one = |device: &Pci| device.class() == xhci::CLASS;
+    let found: Vec<Pci> = pci::devices().filter(is_one).collect();
+    let count = found.len();
+    if limine::command_line() == tests::COMMAND {
+        return count;
+    }
+    let serial = bluetooth::Port::find();
+    if count > 0 || serial.is_some() {
+        // Without memory for it, it is as if there were nothing.
+        _ = scheduler::spawn("usb", PRIORITY, move || serve(found, serial));
+    }
+    count
+}
+
+fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
+    let each = found.into_iter().enumerate();
+    let start = |(number, device)| {
+        let controller = Controller::start(device, number as u64).ok()?;
+        Some(Bus {
+            controller,
+            plugged: Vec::new(),
+        })
+    };
+    let mut all: Vec<Bus> = each.filter_map(start).collect();
+    // It is only a radio if it answers like one.
+    if serial.as_mut().is_some_and(|port| !port.is_radio()) {
+        serial = None;
+    }
+    if serial.is_some() {
+        bluetooth::attach();
+    }
+    loop {
+        let mut is_busy = serial.is_some();
+        if let Some(port) = &mut serial {
+            port.serve();
+        }
+        for bus in &mut all {
+            bus.controller.poll();
+            if core::mem::take(&mut bus.controller.has_changes) {
+                bus.look();
+            }
+            for at in 0..bus.plugged.len() {
+                is_busy |= bus.attend(at);
+            }
+        }
+        all.retain_mut(|bus| {
+            let is_alive = bus.controller.is_alive();
+            if !is_alive {
+                bus.plugged.iter_mut().for_each(|one| one.leave(false));
+            }
+            is_alive
+        });
+        let next = ticks() + if is_busy { 1 } else { CALM };
+        scheduler::block(WaitFor::Key(0), Some(next), || ticks() < next);
+    }
+}
+
+fn now() -> u64 {
+    ticks() * 1000 / TICKS_PER_SECOND
+}
+
+impl Plugged {
+    /// It is no longer used. If the controller has not let go of its memory, it is left as it is.
+    fn leave(&mut self, is_free: bool) {
+        for mut one in self.uses.drain(..) {
+            match &mut one {
+                Use::Keyboard { keyboard, .. } => {
+                    let mut all = Vec::new();
+                    keyboard.release(&mut all);
+                    input::deliver(&all);
+                }
+                Use::Mouse(..) => input::deliver(&[Input::Mouse(0, 0, 0, 0)]),
+                Use::Radio(radio) => radio.stop(),
+            }
+            if !is_free {
+                core::mem::forget(one);
+            }
+        }
+    }
+}
+
+impl Bus {
+    /// Sees what has been plugged in and what is no longer there.
+    fn look(&mut self) {
+        for port in 1..=self.controller.port_count {
+            let (is_there, has_changed) = self.controller.look(port);
+            let known = self.plugged.iter().position(|one| one.port == port);
+            if let Some(at) = known
+                && (!is_there || has_changed)
+            {
+                let mut gone = self.plugged.remove(at);
+                let is_free = gone.slot.is_none_or(|slot| self.controller.close(slot));
+                gone.leave(is_free);
+            }
+            if is_there && (known.is_none() || has_changed) {
+                let mut one = Plugged {
+                    port,
+                    slot: None,
+                    uses: Vec::new(),
+                };
+                if self.meet(&mut one).is_err()
+                    && let Some(slot) = one.slot.take()
+                {
+                    let is_free = self.controller.close(slot);
+                    one.leave(is_free);
+                }
+                self.plugged.push(one);
+                // Those are the ones that starting it has caused.
+                self.controller.look(port);
+            }
+        }
+    }
+
+    fn meet(&mut self, plugged: &mut Plugged) -> Result {
+        const SET_CONFIGURATION: [u8; 2] = [0x00, 9];
+        // What it takes for it to be well plugged in.
+        scheduler::sleep_ms(100);
+        let speed = self.controller.reset(plugged.port)?;
+        let slot = self.controller.open(plugged.port, speed)?;
+        plugged.slot = Some(slot);
+        let configuration = describe(&mut self.controller, slot)?;
+        let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
+        let kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
+        if kinds.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let used = interfaces
+            .iter()
+            .zip(&kinds)
+            .filter(|(_, kind)| kind.is_some());
+        let endpoints: Vec<Endpoint> = used.flat_map(|(one, _)| one.used()).collect();
+        let [a, b] = SET_CONFIGURATION;
+        self.controller
+            .control(slot, [a, b, number, 0, 0, 0, 0, 0], &mut [])?;
+        let mut pipes = self
+            .controller
+            .configure(slot, speed, &endpoints)?
+            .into_iter();
+        // First they all get an owner: the controller already knows where their memory is.
+        let used = interfaces.iter().zip(kinds);
+        for (interface, kind) in used.filter_map(|(one, kind)| Some((one, kind?))) {
+            let mut next = || pipes.next().expect("one for each endpoint");
+            plugged.uses.push(match kind {
+                Kind::Radio => Use::Radio(Radio::new(slot, next(), next(), next())),
+                Kind::Mouse => Use::Mouse(next(), interface.number),
+                Kind::Keyboard => Use::Keyboard {
+                    pipe: next(),
+                    keyboard: Keyboard::default(),
+                    interface: interface.number,
+                    lights: 0,
+                },
+            });
+        }
+        for one in &mut plugged.uses {
+            let (pipe, interface) = match one {
+                Use::Radio(radio) => {
+                    radio.start(&self.controller);
+                    continue;
+                }
+                Use::Keyboard {
+                    pipe, interface, ..
+                } => (pipe, *interface),
+                Use::Mouse(pipe, interface) => (pipe, *interface),
+            };
+            self.simplify(slot, interface)?;
+            pipe.listen(&self.controller);
+        }
+        Ok(())
+    }
+
+    /// The mode in which all of them say the same, and only when something changes.
+    fn simplify(&mut self, slot: u8, interface: u8) -> Result {
+        const SET_MODE: [u8; 4] = [0x21, 0x0B, 0, 0];
+        const SET_IDLE: [u8; 4] = [0x21, 0x0A, 0, 0];
+        let request = |[a, b, c, d]: [u8; 4]| [a, b, c, d, interface, 0, 0, 0];
+        // Some refuse them because they only have that mode, as those of VirtualBox do.
+        for order in [SET_MODE, SET_IDLE] {
+            match self.controller.control(slot, request(order), &mut []) {
+                Err(Failure::Transfer(_)) | Ok(_) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes what a device has sent. Returns whether it has to be looked at often.
+    fn attend(&mut self, at: usize) -> bool {
+        let Self {
+            controller,
+            plugged,
+        } = self;
+        let plugged = &mut plugged[at];
+        let Some(slot) = plugged.slot else {
+            return false;
+        };
+        let (mut is_busy, mut is_broken) = (false, false);
+        let mut all = Vec::new();
+        for one in &mut plugged.uses {
+            let result = match one {
+                Use::Keyboard {
+                    pipe,
+                    keyboard,
+                    interface,
+                    lights,
+                } => read(controller, pipe, |data| {
+                    keyboard.report(data, now(), input::repetition(), &mut all);
+                })
+                .and_then(|()| {
+                    keyboard.tick(now(), input::repetition(), &mut all);
+                    let wanted = input::lights();
+                    if core::mem::replace(lights, wanted) == wanted {
+                        return Ok(());
+                    }
+                    const SET_LIGHTS: [u8; 4] = [0x21, 9, 0, 2];
+                    let [a, b, c, d] = SET_LIGHTS;
+                    let request = [a, b, c, d, *interface, 0, 1, 0];
+                    match controller.control(slot, request, &mut [wanted]) {
+                        Err(Failure::Transfer(_)) | Ok(_) => Ok(()),
+                        Err(error) => Err(error),
+                    }
+                }),
+                Use::Mouse(pipe, _) => read(controller, pipe, |data| all.extend(hid::mouse(data))),
+                Use::Radio(radio) => radio.serve(controller),
+            };
+            is_broken |= result.is_err();
+            is_busy = true;
+        }
+        input::deliver(&all);
+        if is_broken {
+            // It is only used again if it is plugged in again.
+            plugged.slot = None;
+            let is_free = controller.close(slot);
+            plugged.leave(is_free);
+        }
+        is_busy
+    }
+}
+
+fn read(controller: &mut Controller, pipe: &mut Pipe, mut take: impl FnMut(&[u8])) -> Result {
+    while let Some(data) = pipe.receive(controller)? {
+        take(&data);
+    }
+    Ok(())
+}
+
+/// The first configuration, with everything that it has inside.
+fn describe(controller: &mut Controller, slot: u8) -> Result<Vec<u8>> {
+    const GET_CONFIGURATION: [u8; 6] = [0x80, 6, 0, 2, 0, 0];
+    let mut get = |data: &mut [u8]| {
+        let [a, b, c, d, e, f] = GET_CONFIGURATION;
+        let [low, high] = (data.len() as u16).to_le_bytes();
+        controller.control(slot, [a, b, c, d, e, f, low, high], data)
+    };
+    let mut start = [0; 9];
+    if get(&mut start)? < start.len() {
+        return Err(Failure::Nonsense);
+    }
+    let size = usize::from(u16::from_le_bytes([start[2], start[3]]));
+    let mut whole = alloc::vec![0; size.clamp(9, 4096)];
+    let size = get(&mut whole)?;
+    whole.truncate(size);
+    Ok(whole)
+}
+
+#[derive(Debug, PartialEq)]
+struct Interface {
+    number: u8,
+    class: [u8; 3],
+    endpoints: Vec<Endpoint>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Keyboard,
+    Mouse,
+    Radio,
+}
+
+impl Interface {
+    fn kind(&self) -> Option<Kind> {
+        let kind = match self.class {
+            [3, 1, 1] => Kind::Keyboard,
+            [3, 1, 2] => Kind::Mouse,
+            // The first one: the second one is that of the voice, which has no data endpoints.
+            [0xE0, 1, 1] => Kind::Radio,
+            _ => return None,
+        };
+        let count = if kind == Kind::Radio { 3 } else { 1 };
+        (self.used().count() == count).then_some(kind)
+    }
+
+    /// The endpoints that matter, always in the same order: events, input and output.
+    fn used(&self) -> impl Iterator<Item = Endpoint> {
+        let find = |is_bulk: bool, is_in: bool| {
+            let is_it = move |one: &&Endpoint| (one.is_bulk, one.is_in) == (is_bulk, is_in);
+            self.endpoints.iter().find(is_it).copied()
+        };
+        let bulk = [find(true, true), find(true, false)];
+        let bulk = if self.class[0] == 0xE0 {
+            bulk
+        } else {
+            [None; 2]
+        };
+        [find(false, true)].into_iter().chain(bulk).flatten()
+    }
+}
+
+/// The number of a configuration, and its interfaces as they are at first.
+fn parse(mut data: &[u8]) -> Option<(u8, Vec<Interface>)> {
+    const INTERFACE: u8 = 4;
+    const ENDPOINT: u8 = 5;
+    let number = *data.get(5)?;
+    let mut interfaces: Vec<Interface> = Vec::new();
+    let mut is_first = false;
+    while let &[size, kind, ..] = data
+        && size >= 2
+    {
+        let (one, rest) = data.split_at_checked(size.into())?;
+        data = rest;
+        match (kind, one) {
+            (INTERFACE, &[_, _, number, other, _, a, b, c, ..]) => {
+                is_first = other == 0;
+                if is_first {
+                    interfaces.push(Interface {
+                        number,
+                        class: [a, b, c],
+                        endpoints: Vec::new(),
+                    });
+                }
+            }
+            (ENDPOINT, &[_, _, address, kind, low, high, interval, ..]) if is_first => {
+                const BULK: u8 = 2;
+                const INTERRUPT: u8 = 3;
+                let kind = kind & 3;
+                if let Some(last) = interfaces.last_mut()
+                    && [BULK, INTERRUPT].contains(&kind)
+                {
+                    last.endpoints.push(Endpoint {
+                        number: address & 0xF,
+                        is_in: address & 0x80 != 0,
+                        is_bulk: kind == BULK,
+                        packet: u16::from_le_bytes([low, high]),
+                        interval,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((number, interfaces))
+}

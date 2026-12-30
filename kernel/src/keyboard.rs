@@ -138,6 +138,19 @@ impl Keyboard {
         self.filter(place, code & 0x80 == 0, &options, now);
     }
 
+    /// Handles a key of another keyboard, which has already been made out.
+    pub fn handle(&mut self, place: (u8, bool), down: bool, now: u64) {
+        self.filter(place, down, &layouts::options(), now);
+    }
+
+    /// The lights that a keyboard has to have on, as the USB ones are told.
+    pub fn lights(&self) -> u8 {
+        let lights = [NUM_LOCK, CAPS_LOCK, SCROLL_LOCK].into_iter().enumerate();
+        lights
+            .filter(|(_, lock)| self.state & lock != 0)
+            .fold(0, |all, (bit, _)| all | 1 << bit)
+    }
+
     /// Leaves out the short and the repeated presses, if asked to.
     fn filter(&mut self, place: Place, down: bool, options: &KeyboardOptions, now: u64) {
         let is_filtered = options.filter & flag::ON != 0;

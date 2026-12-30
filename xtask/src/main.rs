@@ -17,6 +17,7 @@ mod languages;
 #[path = "../../usuario/gestor/src/link.rs"]
 mod link;
 mod nations;
+mod radio;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
@@ -26,6 +27,7 @@ mod zones;
 
 use components::Graphics;
 use link::START_MENU;
+use radio::Radio;
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
@@ -120,7 +122,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 128] = [
+const PROGRAMS: [(&str, &str); 130] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -249,6 +251,8 @@ const PROGRAMS: [(&str, &str); 128] = [
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
     ("network_settings.exe", TESTS),
+    ("bluetooth.exe", TESTS),
+    ("settings_bluetooth.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -291,11 +295,14 @@ const TIME_STARTUP: &str = "time-startup";
 const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
+const SETTINGS_BLUETOOTH: &str = "settings-bluetooth";
 const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
 const SETTINGS_KEYBOARD: &str = "settings-keyboard";
 const SETTINGS_LANGUAGE: &str = "settings-language";
 const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
+/// The icon of Bluetooth in the taskbar.
+const TASKBAR_BLUETOOTH: &str = "taskbar-bluetooth";
 const SETTINGS_TASKBAR: &str = "settings-taskbar";
 const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
@@ -444,6 +451,11 @@ const DIRECT3D12: &str = "direct3d12";
 /// What it gives in memory, with every kind of shader.
 const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
 /// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
+/// With a made-up radio.
+const BLUETOOTH: &str = "bluetooth";
+/// The devices that are plugged in by USB, and the kinds of transfers.
+const USB_INPUT: &str = "usb-input";
+const USB_KERNEL: &str = "usb-kernel";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
@@ -484,7 +496,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 11] = [
+const SHUTDOWN: [&str; 12] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -496,6 +508,7 @@ const SHUTDOWN: [&str; 11] = [
     SETTINGS_KEYBOARD,
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
+    BLUETOOTH,
 ];
 const POWER_BUTTON: &str = "power-button";
 /// The machine shares a clipboard that is only for the test.
@@ -1472,6 +1485,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
     vm.plug_sound(None)?;
+    vm.plug_usb()?;
     vm.offer_clipboard()?;
     vm.start("gui")?;
     println!("Serial port: {}", serial_log.display());
@@ -1547,7 +1561,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 97] = [
+const SCENARIOS: [Scenario; 102] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -3352,6 +3366,66 @@ const SCENARIOS: [Scenario; 97] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
+        name: USB_KERNEL,
+        firmware: Firmware::Bios,
+        command_line: "prueba=usb",
+        disk: false,
+        network: false,
+        keys: &[],
+        expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: USB_INPUT,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\bluetooth.exe input",
+        disk: true,
+        network: false,
+        keys: &[("escribe:", "hola<intro>"), ("mueve:", "<ir 700,500>")],
+        expected: &[
+            "USB: xHCI",
+            "escrito: «hola»",
+            "movido: [1, 1]",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: BLUETOOTH,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\bluetooth.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "escribe:",
+                "radio: press 0 11;press 0 18;press 0 15;press 0 4;press 0 40",
+            ),
+            ("mueve:", "radio: move 0 20 10 0"),
+            (
+                "conectar el teclado:",
+                "radio: press 2 11;press 0 18;press 0 15;press 0 4;press 0 40",
+            ),
+            ("se va el teclado:", "radio: leave"),
+            ("vuelve el teclado:", "radio: return"),
+        ],
+        expected: &[
+            "registro: 0 6 true",
+            "radio: 0 00025B000001 «MI-OS»",
+            "de otro tamaño: 1306",
+            "sin quien conteste: true",
+            "con su PIN: 0",
+            "escrito: «hola»",
+            "movido: [1, 1]",
+            "apagada: Err(259)",
+            "[ok] bluetooth",
+            "Reiniciando.",
+            "tras reiniciar:",
+            "conectar el teclado: 0",
+            "escrito: «Hola»",
+            "ha vuelto solo",
+            "Apagando.",
+        ],
+    },
+    Scenario {
         name: "no-dma",
         firmware: Firmware::Bios,
         command_line: "prueba=disco-sin-dma",
@@ -3468,18 +3542,18 @@ const SCENARIOS: [Scenario; 97] = [
         network: true,
         keys: &[
             // The rows go every 32 pixels, and the others close when one opens.
-            ("pulsa Sonido.", "<ir 110,271><clic>"),
-            ("pulsa Programas.", "<ir 110,303><clic>"),
+            ("pulsa Sonido.", "<ir 110,303><clic>"),
+            ("pulsa Programas.", "<ir 110,335><clic>"),
             ("pulsa Red.", "<foto settings-tree><ir 110,175><clic>"),
             ("pulsa Proxy.", "<ir 110,271><clic>"),
             ("pulsa Región.", "<ir 110,111><clic>"),
             ("pulsa Moneda.", "<ir 110,175><clic>"),
             ("pulsa plegar.", "<ir 44,111><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
-            ("pulsa la marca de Teclado.", "<ir 44,367><clic>"),
+            ("pulsa la marca de Teclado.", "<ir 44,399><clic>"),
             ("pulsa tres abajo.", "<abajo><abajo><abajo>"),
             ("pulsa dos arriba.", "<arriba><arriba>"),
-            ("pulsa doble en Teclado.", "<ir 110,335><doble>"),
+            ("pulsa doble en Teclado.", "<ir 110,367><doble>"),
             ("pulsa Fecha y hora.", "<ir 110,79><clic>"),
             ("pulsa Idioma.", "<ir 110,143><clic>"),
             ("cerrar", "<alt+f4>"),
@@ -3487,9 +3561,44 @@ const SCENARIOS: [Scenario; 97] = [
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
-            "saltos: 342 de 342",
-            "ráfagas: 19 de 19",
+            "saltos: 420 de 420",
+            "ráfagas: 21 de 21",
             "cerrada: Ok(Some(0))",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SETTINGS_BLUETOOTH,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_bluetooth.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto del número.", "<foto settings-bluetooth-number>"),
+            ("cambia el PIN.", "radio: pin 1234"),
+            ("escribe el PIN.", "1234<foto settings-bluetooth-pin><tab> "),
+            ("foto de agregar.", "<foto settings-bluetooth-add>"),
+            (
+                "foto de los dispositivos.",
+                "<foto settings-bluetooth-devices>",
+            ),
+            ("cierra.", "<alt+f4>"),
+        ],
+        expected: &[
+            "detectable: true",
+            "teclado: true",
+            "móvil: true",
+            "el móvil no se conecta: true",
+            "pide el PIN: true",
+            "ratón: true",
+            "otro ratón: true",
+            "desconectado: true",
+            "conectado: true",
+            "quitado: true",
+            "apagado: true",
+            "encendido: true",
+            "cerrada: Some(0)",
+            "[ok] settings-bluetooth",
             PROGRAMS_DONE,
         ],
     },
@@ -3654,9 +3763,9 @@ const SCENARIOS: [Scenario; 97] = [
             ),
         ],
         expected: &[
-            "antes: - - - - - - - - - -",
-            "de antes: 1 1 0 3 0 1 0 1 0 1 true",
-            "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true]",
+            "antes: - - - - - - - - - - -",
+            "de antes: 1 1 0 3 0 1 0 1 0 1 1 true",
+            "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true, true]",
             "izquierda: true",
             "al principio: true true",
             "derecha: true",
@@ -3666,9 +3775,9 @@ const SCENARIOS: [Scenario; 97] = [
             "pequeña: true",
             "sin red: true",
             "escondida: true",
-            "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false]",
-            "queda: 0 0 1 0 2 0 1 0 1 0",
-            "otra vez: 0 0 1 0 2 0 1 0 1 0 true",
+            "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false, false]",
+            "queda: 0 0 1 0 2 0 1 0 1 0 0",
+            "otra vez: 0 0 1 0 2 0 1 0 1 0 0 true",
             "desde el menú: true",
             PROGRAMS_DONE,
         ],
@@ -3688,6 +3797,39 @@ const SCENARIOS: [Scenario; 97] = [
             ("otra vez.", "<foto taskbar-keyboard-changed><clic>"),
         ],
         expected: &["con un clic: true true", "con otro: true", PROGRAMS_DONE],
+    },
+    // The Bluetooth icon of the taskbar and its menu, with the made-up radio.
+    Scenario {
+        name: TASKBAR_BLUETOOTH,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\bluetooth.exe taskbar",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "pulsa el altavoz.",
+                "<foto taskbar-bluetooth-icon><ir 859,744><clic><esperar 1000><foto taskbar-bluetooth-menu><abajo><abajo><intro>",
+            ),
+            (
+                "otra vez.",
+                "<foto taskbar-bluetooth-apart><clic><esperar 1000><abajo><abajo><intro>",
+            ),
+            ("apágalo.", "<clic><esperar 1000><abajo><intro>"),
+            (
+                "enciéndelo.",
+                "<clic><esperar 1000><foto taskbar-bluetooth-off><abajo><intro>",
+            ),
+            ("abre la página.", "<clic><esperar 1000><arriba><intro>"),
+            ("foto de la página.", "<foto taskbar-bluetooth-page>"),
+        ],
+        expected: &[
+            "desconectado: true",
+            "conectado: true",
+            "apagado: true",
+            "encendido: true",
+            "página: true",
+            PROGRAMS_DONE,
+        ],
     },
     // The language of the programs: the texts of each one and those that are apart, also chosen from
     // the settings window. It restarts at the end.
@@ -4058,7 +4200,7 @@ fn cut_power(vm: &Vm, scenario: &Scenario) -> Result {
         let saved = last("asegurada: ")?;
         fs::remove_file(vm.serial_log)?;
         vm.start("headless")?;
-        wait_output(vm, scenario)?;
+        wait_output(vm, scenario, None)?;
         let found = last("recuperada: ")?;
         if saved.is_none() || found < saved {
             return Err(
@@ -4120,6 +4262,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
         TASKBAR_KEYBOARD,
+        TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
         TIME_STARTUP,
         NETWORK_STARTUP,
@@ -4137,11 +4280,13 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS,
         SETTINGS_NETWORK,
         SETTINGS_TREE,
+        SETTINGS_BLUETOOTH,
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
         SETTINGS_KEYBOARD,
         SETTINGS_LANGUAGE,
         TASKBAR_KEYBOARD,
+        TASKBAR_BLUETOOTH,
         SETTINGS_TASKBAR,
         DESKTOP_SETTINGS,
         VOLUME_SLIDER,
@@ -4181,8 +4326,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
-    run_temporary(scenario, &build, folder, memory, None, |vm| {
-        wait_output(vm, scenario)?;
+    let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);
+    let radio = has_radio.then(Radio::start).transpose()?;
+    let radio = radio.as_ref();
+    let result = run_temporary(scenario, &build, folder, memory, None, radio, |vm| {
+        wait_output(vm, scenario, radio)?;
         if POWER_CUTS.contains(&scenario.name) {
             return cut_power(vm, scenario);
         }
@@ -4195,7 +4343,17 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
             vm.type_keys("<ir 982,491><clic><esperar 4000><foto volume-settings>")?;
         }
         Ok(())
-    })?;
+    });
+    if let Some(radio) = radio {
+        fs::write(
+            folder.join(format!("{}.radio.txt", scenario.name)),
+            radio.log().join("\n"),
+        )?;
+    }
+    result?;
+    if let (Some(radio), BLUETOOTH) = (radio, scenario.name) {
+        sound::check_pitch(&radio.heard(), 1000.0)?;
+    }
     if scenario.name == REGISTRY {
         compare_saved(folder, REGISTRY, "registro.exe", REGISTRY_OUTPUT)?;
     }
@@ -4316,9 +4474,15 @@ fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         command_line: &command_line,
         ..*scenario
     };
-    run_temporary(scenario, build, folder, TEST_MEMORY_MEGABYTES, None, |vm| {
-        wait_output(vm, scenario)
-    })?;
+    run_temporary(
+        scenario,
+        build,
+        folder,
+        TEST_MEMORY_MEGABYTES,
+        None,
+        None,
+        |vm| wait_output(vm, scenario, None),
+    )?;
     let programs = windows_programs(folder)?;
     compare_with_windows(scenario, folder, &programs, &COMPARED, Some(&server))
 }
@@ -4379,6 +4543,7 @@ fn run_temporary(
     folder: &Path,
     megabytes: u32,
     kept_disk: Option<&Path>,
+    radio: Option<&Radio>,
     watch: impl FnOnce(&Vm) -> Result,
 ) -> Result {
     let file = |extension: &str| folder.join(format!("{}.{extension}", scenario.name));
@@ -4431,10 +4596,20 @@ fn run_temporary(
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
         let is_heard = HEARD.iter().any(|heard| heard.0 == scenario.name);
-        if is_heard || [VOLUME_SLIDER, SETTINGS_SOUND].contains(&scenario.name) {
+        if is_heard || [VOLUME_SLIDER, SETTINGS_SOUND, BLUETOOTH].contains(&scenario.name) {
             let sounds = sound_folder(folder, scenario.name);
             sound::prepare(&sounds)?;
             vm.plug_sound(Some(&sounds))?;
+        }
+        if [USB_INPUT, USB_KERNEL].contains(&scenario.name) {
+            vm.plug_usb()?;
+            match scenario.name {
+                USB_INPUT => vm.use_usb_input()?,
+                _ => vm.plug_usb_disc(&iso)?,
+            }
+        }
+        if let Some(radio) = radio {
+            vm.plug_radio(radio.port)?;
         }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
         if asks_here.contains(&scenario.name) {
@@ -4629,7 +4804,7 @@ fn no_differences(differences: &str) -> Result {
     }
 }
 
-fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
+fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
     let expected = scenario.expected;
     let timeout = if scenario.name == COMPARE {
         // Many programs in a row, and at the same time as other machines.
@@ -4675,7 +4850,10 @@ fn wait_output(vm: &Vm, scenario: &Scenario) -> Result {
         let is_late = start.elapsed() > timeout && last_change.elapsed() > BOOT_TIMEOUT / 2;
         let output = String::from_utf8_lossy(&bytes);
         if let Some((_, typed)) = keys.next_if(|(after, _)| output.contains(after)) {
-            vm.type_keys(typed)?;
+            match (radio, typed.strip_prefix("radio: ")) {
+                (Some(radio), Some(actions)) => radio.act(actions)?,
+                _ => vm.type_keys(typed)?,
+            }
             continue;
         }
         let missing = expected.iter().find(|text| !output.contains(**text));

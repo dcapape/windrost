@@ -1,0 +1,15 @@
+[package]
+name = "bluetooth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Una radio de mentira con aparatos alrededor, para las pruebas.
+simulator = []
+
+[dev-dependencies]
+bluetooth = { path = ".", features = ["simulator"] }
+
+[lib]
+doctest = false

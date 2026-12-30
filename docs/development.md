@@ -74,6 +74,7 @@ Other folders:
 | Folder | Contents |
 |---|---|
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
+| `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -124,6 +125,10 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `settings-tree` | Tree of the settings window: each row opens its page, and only its branch, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
 | `settings-sound` | Sound pages of the settings window, and the volume after a restart |
+| `settings-bluetooth` | Bluetooth pages of the settings window, with the made-up radio |
+| `bluetooth` | The functions of Bluetooth, pairing with a keyboard, a loudspeaker, a phone and two mice, and what they do then, also after a restart. The made-up radio is on the second serial port of the machine: the one of your computer is not used |
+| `taskbar-bluetooth` | The Bluetooth icon of the taskbar and its menu, with the made-up radio |
+| `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |

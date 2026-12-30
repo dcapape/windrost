@@ -24,6 +24,8 @@ pub const NETWORK_BASE: u64 = APIC_BASE + (1 << 30);
 pub const SOUND_BASE: u64 = NETWORK_BASE + (1 << 30);
 /// The memory of the graphics card.
 pub const DISPLAY_BASE: u64 = SOUND_BASE + (1 << 30);
+/// The registers of the USB controllers.
+pub const USB_BASE: u64 = DISPLAY_BASE + (1 << 36);
 /// For the paging tests.
 pub const SCRATCH_BASE: u64 = 0xFFFF_F000_0000_0000;
 

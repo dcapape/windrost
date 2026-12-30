@@ -1,5 +1,5 @@
 //! PS/2 driver: collects what the keyboard and the mouse send and dispatches it from a thread of
-//! its own.
+//! its own, along with what comes from those of USB and Bluetooth.
 
 use crate::arch::port::{inb, outb};
 use crate::host;
@@ -7,9 +7,10 @@ use crate::keyboard::{self, Keyboard};
 use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
 use crate::window::{self, Movement};
+use ::bluetooth::hid::Input;
 use comun::nt::console::InputRecord;
 use comun::window::pretended;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 const DATA: u16 = 0x60;
 const CONTROL: u16 = 0x64;
@@ -26,6 +27,8 @@ const QUEUE_SIZE: usize = 512;
 enum Item {
     Mouse(u8),
     Keyboard(u8),
+    /// What comes from a USB or a Bluetooth device.
+    Other(Input),
     /// A key simulated by a thread: code, whether it is an extended one and whether it is pressed.
     Pretended(u64, u8, bool, bool),
     /// A character without a key, and whether it is pressed.
@@ -66,13 +69,18 @@ impl Queue {
 static READY: AtomicBool = AtomicBool::new(false);
 /// The mouse sends a fourth byte with how far the wheel turns.
 static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
+/// The buttons that are pressed in the PS/2 mouse and in the others.
+static BUTTONS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+/// Those of the keyboards.
+static LIGHTS: AtomicU8 = AtomicU8::new(0);
+/// How long it takes a key to repeat and then how often it does, in milliseconds.
+static REPETITION: [AtomicU32; 2] = [AtomicU32::new(500), AtomicU32::new(33)];
 
 /// A partially received mouse movement.
 #[derive(Default)]
 struct Mouse {
     bytes: [u8; 4],
     count: usize,
-    buttons: u8,
     /// The last place that the host has given.
     place: Option<[u32; 2]>,
 }
@@ -111,9 +119,17 @@ impl Mouse {
             None => Movement::By(x, -y),
         };
         self.place = place;
-        window::mouse(movement, buttons, -wheel);
-        core::mem::replace(&mut self.buttons, buttons) & !buttons != 0
+        move_mouse(0, movement, buttons, -wheel)
     }
+}
+
+/// Moves the pointer, which is the same for all of them. Returns whether a button has just been
+/// released.
+fn move_mouse(which: usize, movement: Movement, buttons: u8, wheel: i32) -> bool {
+    let before = BUTTONS[which].swap(buttons, Ordering::Relaxed);
+    let others = BUTTONS[1 - which].load(Ordering::Relaxed);
+    window::mouse(movement, buttons | others, wheel);
+    before & !buttons != 0
 }
 
 fn status() -> u8 {
@@ -216,6 +232,31 @@ pub fn poll() {
     }
 }
 
+/// What has come from the USB or Bluetooth keyboards and mice.
+pub fn deliver(all: &[Input]) {
+    if all.is_empty() || !READY.load(Ordering::Relaxed) {
+        return;
+    }
+    {
+        let mut queue = QUEUE.lock();
+        for &one in all {
+            queue.push(Item::Other(one));
+        }
+    }
+    scheduler::wake(key());
+}
+
+pub fn lights() -> u8 {
+    LIGHTS.load(Ordering::Relaxed)
+}
+
+/// How long it takes a key to repeat and then how often it does, in milliseconds. The PS/2
+/// keyboards do it on their own.
+pub fn repetition() -> (u32, u32) {
+    let [delay, every] = &REPETITION;
+    (delay.load(Ordering::Relaxed), every.load(Ordering::Relaxed))
+}
+
 /// A key requested by a program with `SendInput`. It follows the same path as those of the
 /// keyboard, behind any that were already there.
 pub fn pretend_key(by: u64, scan: u8, character: u16, flags: u32) {
@@ -269,6 +310,10 @@ fn push(record: InputRecord, by: u64) {
 pub fn set_repeat(delay: u32, speed: u32) {
     const SET: u8 = 0xF3;
     const ACCEPTED: u8 = 0xFA;
+    // From 2.5 to 30 times per second.
+    let every = 1_000_000 / (2500 + speed.min(31) * 27_500 / 31);
+    REPETITION[0].store((delay.min(3) + 1) * 250, Ordering::Relaxed);
+    REPETITION[1].store(every, Ordering::Relaxed);
     if !READY.load(Ordering::Relaxed) {
         return;
     }
@@ -333,6 +378,14 @@ fn serve() {
                 }
             }
             Some(Item::Keyboard(byte)) => keyboard.feed(byte, now_ms()),
+            Some(Item::Other(Input::Key(scan, extended, down))) => {
+                keyboard.handle((scan, extended), down, now_ms());
+            }
+            Some(Item::Other(Input::Mouse(x, y, buttons, wheel))) => {
+                if move_mouse(1, Movement::By(x, y), buttons, wheel) {
+                    keyboard.release(false);
+                }
+            }
             Some(Item::Pretended(_, scan, extended, down)) => keyboard.press(scan, extended, down),
             Some(Item::PretendedMouse(by, flags, place, wheel)) => {
                 window::pretend_mouse(by, flags, place, wheel);
@@ -353,5 +406,6 @@ fn serve() {
         while let Some(record) = keyboard.take() {
             push(record, by);
         }
+        LIGHTS.store(keyboard.lights(), Ordering::Relaxed);
     }
 }
