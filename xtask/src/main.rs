@@ -107,7 +107,8 @@ const ORDERS: &str = "ordenes";
 /// The one that knows the passwords of the wifi networks.
 const WIFI_SERVICE: &str = "wlansvc";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
-/// network (`redes.exe`), `rundll32.exe` and `regsvr32.exe`.
+/// network (`redes.exe`), `rundll32.exe`, `regsvr32.exe` and the guardian of the keys
+/// (`keeper.exe`).
 const TOOLS: &str = "utiles";
 /// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
 const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
@@ -137,7 +138,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 146] = [
+const PROGRAMS: [(&str, &str); 150] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -231,6 +232,7 @@ const PROGRAMS: [(&str, &str); 146] = [
     ("settings_display.exe", TESTS),
     ("settings_network.exe", TESTS),
     ("settings_keyboard.exe", TESTS),
+    ("settings_mouse.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
@@ -272,6 +274,8 @@ const PROGRAMS: [(&str, &str); 146] = [
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
+    ("signed_messages.exe", TESTS),
+    ("saved_keys.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("wifi.exe", TESTS),
@@ -281,6 +285,7 @@ const PROGRAMS: [(&str, &str); 146] = [
     ("redes.exe", SYSTEM),
     ("rundll32.exe", SYSTEM),
     ("regsvr32.exe", SYSTEM),
+    ("keeper.exe", SYSTEM),
     ("curl.exe", SYSTEM),
     ("tar.exe", SYSTEM),
     ("windows_commands.exe", TESTS),
@@ -358,6 +363,7 @@ const SETTINGS_WIFI: &str = "settings-wifi";
 const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
 const SETTINGS_KEYBOARD: &str = "settings-keyboard";
+const SETTINGS_MOUSE: &str = "settings-mouse";
 const SETTINGS_LANGUAGE: &str = "settings-language";
 const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
 /// The icon of Bluetooth in the taskbar.
@@ -528,6 +534,7 @@ const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
 const SOUND: &str = "sound";
+const TWO_SOUND_CARDS: &str = "two-sound-cards";
 /// The same with an AC'97 card.
 const OLD_SOUND: &str = "ac97-sound";
 /// And `video`.
@@ -548,8 +555,9 @@ const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
-const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
+const HEARD: [(&str, &[sound::Tone], sound::Limits); 8] = [
     (SOUND, sound::TONES, sound::EXACT),
+    (TWO_SOUND_CARDS, sound::GAME_TONES, sound::EXACT),
     (OLD_SOUND, sound::TONES, sound::EXACT),
     (VIDEO_TEST, sound::VIDEO_TONES, sound::COMPRESSED),
     (GAME_SOUND, sound::GAME_TONES, sound::EXACT),
@@ -651,7 +659,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 12] = [
+const SHUTDOWN: [&str; 13] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -661,6 +669,7 @@ const SHUTDOWN: [&str; 12] = [
     SETTINGS_SOUND,
     SETTINGS_DISPLAY,
     SETTINGS_KEYBOARD,
+    SETTINGS_MOUSE,
     SETTINGS_LANGUAGE,
     POWER_BUTTON,
     BLUETOOTH,
@@ -1868,7 +1877,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 134] = [
+const SCENARIOS: [Scenario; 138] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -2797,7 +2806,21 @@ const SCENARIOS: [Scenario; 134] = [
         command_line: r"run=C:\Pruebas\windows_commands.exe network",
         disk: true,
         network: true,
-        keys: &[],
+        // What the guardian of the keys asks. The one that says no is the last one.
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-raiz><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><intro>"),
+            ("question 4 on", "<esperar 2500><izquierda><intro>"),
+            ("question 5 on", "<esperar 2500><izquierda><intro>"),
+            ("question 6 on", "<esperar 2500><izquierda><intro>"),
+            ("question 7 on", "<esperar 2500><izquierda><intro>"),
+            ("question 8 on", "<esperar 2500><izquierda><intro>"),
+            ("question 9 on", "<esperar 2500><izquierda><intro>"),
+        ],
         expected: &["lines, 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
@@ -3329,6 +3352,33 @@ const SCENARIOS: [Scenario; 134] = [
             "enteros: true, silencio: true, a su ritmo: true, posición: 4408",
             "al parar: true, y al olvidarlo: true",
             "volumen 1, silencio: true, con cortes: false, seguido: true",
+            "sonido grabado",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The first card has nowhere to sound, as when it is that of the screen.
+    Scenario {
+        name: TWO_SOUND_CARDS,
+        firmware: Firmware::Bios,
+        command_line: r"two-cards run=C:\Pruebas\sound.exe dsound;C:\Pruebas\sound.exe xaudio2;C:\Pruebas\sound.exe record",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "no se usa, no tiene salidas",
+            "Sonido: Intel HD Audio",
+            "sonido de DirectSound",
+            "partes: 10 empiezan, 10 acaban, fin: true",
+            "vueltas: 9, oídas: 24000",
+            "volumen antes de aplicarlo: 1, y después: 0.5",
+            "medido: 1.0 de pico y 0.7 de media",
+            "a 2.00 m: matriz 0.224 0.447, tono 1.1111, filtro 0.75",
+            "la reverberación sigue: true, y se apaga: true",
+            "fuentes al final: 0",
+            "otros nombres: 4 de 4",
+            "la 2.7: 1 dispositivo, Altavoces (mi-os)",
+            "sonido de XAudio2",
+            "1 para grabar: Micrófono (mi-os)",
             "sonido grabado",
             PROGRAMS_DONE,
         ],
@@ -4016,6 +4066,7 @@ const SCENARIOS: [Scenario; 134] = [
         keys: &[],
         expected: &[
             "Panel táctil: 0001:0002, avisa",
+            "velocidad del panel: [10, 15, 15, 15]",
             "movido: [1, 1]",
             "[ok] pruebas completadas",
         ],
@@ -4193,6 +4244,46 @@ const SCENARIOS: [Scenario; 134] = [
         ],
     },
     Scenario {
+        name: "saved-keys",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\saved_keys.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "question 1 on",
+                "<esperar 1000><foto pregunta-clave><esperar 2500><intro>",
+            ),
+            ("question 2 on", "<esperar 2500><izquierda><intro>"),
+            ("question 3 on", "<esperar 2500><intro>"),
+            (
+                "question 4 on",
+                "<esperar 2500><izquierda><izquierda><intro>",
+            ),
+            (
+                "question 5 on",
+                "<esperar 1000><foto pregunta-llevarse><esperar 2500><intro>",
+            ),
+            ("question 6 on", "<esperar 2500><izquierda><intro>"),
+            ("question 7 on", "<esperar 2500><izquierda><intro>"),
+            ("question 8 on", "<esperar 2500><izquierda><intro>"),
+            (
+                "question 9 on",
+                "<esperar 2500><izquierda><izquierda><intro>",
+            ),
+        ],
+        expected: &["saved keys: 0 wrong", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "signed-messages",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\signed_messages.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["mensajes firmados: todo bien", PROGRAMS_DONE],
+    },
+    Scenario {
         name: "system-dlls",
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\system_dlls.exe;C:\Pruebas\system_dlls.exe internet",
@@ -4260,8 +4351,8 @@ const SCENARIOS: [Scenario; 134] = [
         expected: &[
             "empieza bien: true",
             "árbol: 14 pasos, 0 fallos",
-            "saltos: 462 de 462",
-            "ráfagas: 22 de 22",
+            "saltos: 506 de 506",
+            "ráfagas: 23 de 23",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -4471,6 +4562,49 @@ const SCENARIOS: [Scenario; 134] = [
             "se repite: 3 0",
             "ayudas: 182 3 2",
             "en la consola: \"zyé\"",
+            "Apagando.",
+        ],
+    },
+    // The mouse, also from the settings window. It restarts in the middle.
+    Scenario {
+        name: SETTINGS_MOUSE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_mouse.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "pulsa la casilla.",
+                "<foto settings-mouse-start><ir 460,166><clic>",
+            ),
+            ("pulsa con el izquierdo.", "<clic>"),
+            ("pulsa con el derecho.", "<derecho>"),
+            ("foto del ratón.", "<foto settings-mouse>"),
+            ("foto de la red.", "<foto settings-mouse-no-network>"),
+        ],
+        expected: &[
+            "al empezar: velocidad 10, aceleración [0, 0, 0], rueda 3 y 3, doble clic 500, cambiados false",
+            "una muesca: 3",
+            "cambiar: [0, 0, 1, 1] [0, 1] [1, 1, 1]",
+            "doble clic: 1 5000",
+            "otro: 1",
+            "cambiado: velocidad 1, aceleración [6, 10, 1], rueda 7 y 5, doble clic 300, cambiados true",
+            "otra muesca: 7",
+            "una página: 1",
+            "y otra: true",
+            "ya estaban: 1",
+            "ya no: 0",
+            "como al principio: velocidad 10, aceleración [0, 0, 0], rueda 3 y 3, doble clic 500, cambiados false",
+            "se ve: [\"10\", \"3 líneas\", \"500 ms\"]",
+            "sin panel: true",
+            "casilla: true",
+            "arrastrado: [\"20\", \"Una página\", \"200 ms\"] velocidad 20, aceleración [6, 10, 1], rueda -1 y 3, doble clic 200, cambiados false",
+            "botón: true",
+            "con el izquierdo: true",
+            "con el derecho: true",
+            "desde fuera: true",
+            "Reiniciando.",
+            "tras reiniciar: velocidad 4, aceleración [6, 10, 1], rueda -1 y 3, doble clic 200, cambiados true",
             "Apagando.",
         ],
     },
@@ -5032,6 +5166,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
         SETTINGS_KEYBOARD,
+        SETTINGS_MOUSE,
         SETTINGS_LANGUAGE,
         TASKBAR_KEYBOARD,
         TASKBAR_BLUETOOTH,

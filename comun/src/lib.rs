@@ -9,15 +9,18 @@ pub mod date;
 pub mod firewall;
 pub mod font;
 pub mod holes;
+pub mod keeper;
 pub mod keyboard;
 pub mod language;
 pub mod libraries;
+pub mod mouse;
 pub mod nation;
 pub mod nt;
 pub mod random;
 pub mod sort;
 #[cfg(windows)]
 pub mod user;
+pub mod utf7;
 pub mod window;
 pub mod zone;
 

@@ -15,20 +15,21 @@ const NOT_SUPPORTED: u32 = 50;
 pub extern "system" fn GetSystemMetrics(index: i32) -> i32 {
     let screen = screen();
     match index {
-        0 | 78 => screen.right,                        // CXSCREEN, CXVIRTUALSCREEN
-        1 | 79 => screen.bottom,                       // CYSCREEN, CYVIRTUALSCREEN
-        16 => work_area().width(),                     // CXFULLSCREEN
-        17 => work_area().height() - frame::CAPTION,   // CYFULLSCREEN
-        2 | 3 | 20 | 21 => 17,                         // scroll bars
-        4 | 51 => frame::CAPTION,                      // CYCAPTION, CYSMCAPTION
-        5 | 6 => 1,                                    // CXBORDER, CYBORDER
-        7 | 8 => 3,                                    // CXFIXEDFRAME, CYFIXEDFRAME
-        9 | 10 => 17,                                  // CYVTHUMB, CXHTHUMB
-        11..=14 => 32,                                 // icons and pointers
-        15 | 55 => frame::MENU - (index == 55) as i32, // CYMENU, CYMENUSIZE
-        19 | 75 => 1,                                  // MOUSEPRESENT, MOUSEWHEELPRESENT
-        28 | 34 => 136,                                // CXMIN, CXMINTRACK
-        29 | 35 => 39,                                 // CYMIN, CYMINTRACK
+        0 | 78 => screen.right,                          // CXSCREEN, CXVIRTUALSCREEN
+        1 | 79 => screen.bottom,                         // CYSCREEN, CYVIRTUALSCREEN
+        16 => work_area().width(),                       // CXFULLSCREEN
+        17 => work_area().height() - frame::CAPTION,     // CYFULLSCREEN
+        2 | 3 | 20 | 21 => 17,                           // scroll bars
+        23 => crate::mouse::options().is_swapped as i32, // SWAPBUTTON
+        4 | 51 => frame::CAPTION,                        // CYCAPTION, CYSMCAPTION
+        5 | 6 => 1,                                      // CXBORDER, CYBORDER
+        7 | 8 => 3,                                      // CXFIXEDFRAME, CYFIXEDFRAME
+        9 | 10 => 17,                                    // CYVTHUMB, CXHTHUMB
+        11..=14 => 32,                                   // icons and pointers
+        15 | 55 => frame::MENU - (index == 55) as i32,   // CYMENU, CYMENUSIZE
+        19 | 75 => 1,                                    // MOUSEPRESENT, MOUSEWHEELPRESENT
+        28 | 34 => 136,                                  // CXMIN, CXMINTRACK
+        29 | 35 => 39,                                   // CYMIN, CYMINTRACK
         30 | 31 | 54 => 36 - (index == 31) as i32 * 14 - (index == 54) as i32 * 17,
         32 | 33 => frame::THICK,                       // CXFRAME, CYFRAME
         36 | 37 => 4,                                  // CXDOUBLECLK, CYDOUBLECLK
@@ -106,6 +107,10 @@ pub unsafe extern "system" fn SystemParametersInfoW(
     if let Some(done) = unsafe { crate::keyboard::parameter(action, parameter, target, flags) } {
         return done;
     }
+    // SAFETY: the same.
+    if let Some(done) = unsafe { crate::mouse::parameter(action, parameter, target, flags) } {
+        return done;
+    }
     match action {
         0x30 => {
             // SPI_GETWORKAREA
@@ -154,8 +159,6 @@ pub unsafe extern "system" fn SystemParametersInfoW(
             }
             TRUE
         }
-        0x68 => write(3), // SPI_GETWHEELSCROLLLINES
-        0x6C => write(3), // SPI_GETWHEELSCROLLCHARS
         0x26 => write(1), // SPI_GETDRAGFULLWINDOWS
         0x4A => write(1), // SPI_GETFONTSMOOTHING
         0x42 => FALSE,    // SPI_GETHIGHCONTRAST

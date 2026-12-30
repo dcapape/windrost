@@ -3,6 +3,7 @@
 use crate::der::{self, Reader};
 use crate::layout::{Layout, give};
 use crate::property::Properties;
+use crate::signed;
 use crate::store::Store;
 use crate::{Blob, Bool, Result, duplicate, error, finish, hash, release};
 use alloc::boxed::Box;
@@ -270,7 +271,20 @@ impl Data {
     /// Whether it is the one from that issuer with that number, already from the least significant
     /// byte to the most.
     pub fn is_of(&self, issuer: &[u8], serial: &[u8]) -> bool {
-        self.issuer() == issuer && self.field(self.info.serial) == serial
+        match signed::key_of_name(issuer) {
+            Some(key) => self.key_id() == key,
+            None => self.issuer() == issuer && self.field(self.info.serial) == serial,
+        }
+    }
+
+    /// The identifier of its key: the one that it says or, if it does not, its hash.
+    pub fn key_id(&self) -> Vec<u8> {
+        let written = self.extension("2.5.29.14");
+        let written = written.and_then(|id| der::Reader(id).expect(der::OCTET_STRING));
+        match written {
+            Some(id) => id.content.to_vec(),
+            None => hash::of(hash::SHA1, &[self.field(self.info.key.data)]),
+        }
     }
 
     pub fn info(&self) -> &Info {
@@ -401,14 +415,7 @@ pub unsafe extern "system" fn CertGetCertificateContextProperty(
         SHA1 => data.hash(hash::SHA1),
         MD5 => data.hash(hash::MD5),
         SHA256 => data.hash(hash::SHA256),
-        KEY_ID => {
-            let written = data.extension("2.5.29.14");
-            let written = written.and_then(|id| der::Reader(id).expect(der::OCTET_STRING));
-            match written {
-                Some(id) => id.content.to_vec(),
-                None => hash::of(hash::SHA1, &[data.field(data.info.key.data)]),
-            }
-        }
+        KEY_ID => data.key_id(),
         _ => return finish(Err(error::NOT_FOUND)),
     };
     // SAFETY: same as above.

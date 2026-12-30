@@ -1,4 +1,4 @@
-//! Where the touchpad is, according to the tables of the firmware. Their code is not run: the devices
+//! Where the touchpad and the amplifiers are, according to the tables of the firmware. Their code is not run: the devices
 //! are looked for in it, and the constants that they have inside.
 
 use crate::pair;
@@ -42,37 +42,55 @@ const METHOD: &[u8] = &[0x14];
 
 /// Looks for it in the tables with code: `DSDT` and `SSDT`.
 pub fn find(tables: &[&[u8]]) -> Result<Place, Missing> {
-    let devices = || tables.iter().flat_map(|code| packages(code, DEVICE));
-    let panel = devices().find(|(name, body)| is_touchpad(name) && contains(body, PROTOCOL));
+    let mut devices = devices(tables);
+    let panel = devices.find(|(name, body)| is_touchpad(name) && contains(body, PROTOCOL));
     let (_, panel) = panel.ok_or(Missing::Touchpad)?;
+    let (controller, addresses) = bus(tables, panel).ok_or(Missing::Controller)?;
+    let signal = pin(panel).and_then(|(number, is_active_low, source)| {
+        Some(Signal {
+            register: memory(tables, PINS, source)? + u64::from(number) * 4,
+            is_active_low,
+        })
+    });
+    Ok(Place {
+        controller,
+        addresses,
+        descriptions: descriptions(panel),
+        signal,
+    })
+}
 
-    // The memory of a device that is known by what it is and by how the others call it.
-    let memory = |kind: &[u8], source: [u8; 4]| {
-        let mut all = devices().filter(|(name, body)| *name == source && contains(body, kind));
-        all.find_map(|(_, body)| fixed_memory(body))
-    };
+/// The controller and the addresses of the amplifiers of the loudspeakers, if there are any of those
+/// that are known: the TAS2563 of Texas Instruments, which the tables call like this.
+pub fn amplifiers(tables: &[&[u8]]) -> Option<(u64, Vec<u8>)> {
+    const KIND: &[u8] = b"INT8866\0";
+    let (_, body) = devices(tables).find(|(_, body)| contains(body, KIND))?;
+    bus(tables, body)
+}
+
+fn devices<'a>(tables: &'a [&'a [u8]]) -> impl Iterator<Item = ([u8; 4], &'a [u8])> {
+    tables.iter().flat_map(|code| packages(code, DEVICE))
+}
+
+/// The memory of a device that is known by what it is and by how the others call it.
+fn memory(tables: &[&[u8]], kind: &[u8], source: [u8; 4]) -> Option<u64> {
+    let mut all = devices(tables).filter(|(name, body)| *name == source && contains(body, kind));
+    all.find_map(|(_, body)| fixed_memory(body))
+}
+
+/// The controller that a device is in, and its addresses there.
+fn bus(tables: &[&[u8]], body: &[u8]) -> Option<(u64, Vec<u8>)> {
     let mut addresses = Vec::new();
     let mut controller = None;
-    for (address, source) in connections(panel) {
-        let Some(place) = memory(CONTROLLER, source) else {
+    for (address, source) in connections(body) {
+        let Some(place) = memory(tables, CONTROLLER, source) else {
             continue;
         };
         if *controller.get_or_insert(place) == place && !addresses.contains(&address) {
             addresses.push(address);
         }
     }
-    let signal = pin(panel).and_then(|(number, is_active_low, source)| {
-        Some(Signal {
-            register: memory(PINS, source)? + u64::from(number) * 4,
-            is_active_low,
-        })
-    });
-    Ok(Place {
-        controller: controller.ok_or(Missing::Controller)?,
-        addresses,
-        descriptions: descriptions(panel),
-        signal,
-    })
+    Some((controller?, addresses))
 }
 
 /// The touch screens and others use the same protocol. These are the names that the makers give to the

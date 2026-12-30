@@ -3,6 +3,7 @@
 
 use crate::certificate::{self, Certificate, Data};
 use crate::der;
+use crate::envelope::straight;
 use crate::layout::give;
 use crate::message::Message;
 use crate::property::Properties;
@@ -171,11 +172,11 @@ impl Store {
         self.entries().into_iter().map(|(_, data)| data).collect()
     }
 
-    /// Asks the user if it is their roots that are going to change. With nothing locked: while the
-    /// question is there, the windows of the program go on.
+    /// The guardian asks the user if it is the roots that are going to change. With nothing locked:
+    /// the other threads of the program go on while the question is there.
     fn ask(&self, data: &Data, is_new: bool) -> Result {
         match self.place.as_ref().is_some_and(Place::needs_consent) {
-            true => crate::dialogs::confirm_root(data, is_new),
+            true => crate::bcrypt::keeper::trust(&data.der(), is_new),
             false => Ok(()),
         }
     }
@@ -408,7 +409,7 @@ fn saved(bytes: &[u8]) -> Result<Vec<Arc<Data>>> {
     }
     let plain = crate::text::decode_any(bytes);
     let bytes = plain.as_deref().unwrap_or(bytes);
-    if let Some(message) = Signed::parse(bytes) {
+    if let Some(message) = Signed::parse(&straight(bytes)) {
         let list = message.certificates.into_iter();
         return Ok(list.filter_map(Data::parse).collect());
     }

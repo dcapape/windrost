@@ -123,7 +123,8 @@ behind them, and say so with the error that Windows gives in that case:
 - Keyboard layouts are those of Windows, with their accents (`ToUnicodeEx`, `LoadKeyboardLayout`). The
   layout in use is the same for all programs, and there are no input methods.
 - `SystemParametersInfo` changes the repetition of the keyboard, the sticky keys, the filter keys and
-  the toggle keys. The other accessibility options are not available.
+  the toggle keys, and the speed, the buttons, the wheel and the double click of the mouse. The other
+  accessibility options are not available.
 - Messages with texts between programs carry only those of `WM_GETTEXT`, `WM_SETTEXT` and
   `WM_COPYDATA`, not those of the lists.
 - If a program stops responding, its window cannot be moved.
@@ -298,12 +299,14 @@ behind them, and say so with the error that Windows gives in that case:
   even if the program did not ask for that.
 - The system stores are kept in the registry, in the format of Windows, for the user and for the
   machine. Those of services, group policy and Active Directory are empty.
-- Before changing the user's `ROOT`, a window asks. Without an answer nothing changes, and the function
-  fails with `ERROR_CANCELLED`. Any program can press its buttons, as in Windows.
+- Before changing `ROOT`, that of the user or that of the machine, a window asks. Without an answer nothing
+  changes, and the function fails with `ERROR_CANCELLED`. Unlike in Windows, no program can press its
+  buttons, and an authority written in the registry without asking is not trusted.
 - `.pfx` files are imported with their keys, which `ncrypt` keeps, and exported with AES-256. Those
-  without a digest of their content, or protected for a group of a domain, are not opened. Certificates
-  and messages are not signed or decrypted with those keys: `CertCreateSelfSignCertificate`,
-  `CryptSignMessage` and the like fail.
+  without a digest of their content, or protected for a group of a domain, are not opened.
+- Messages are signed, checked, encrypted and decrypted, whole or step by step, and certificates, requests
+  and lists of revoked ones are signed. There are no signed dates, countersignatures, RSA-PSS or AES-GCM.
+  [The whole list](commands-and-certificates.md#what-is-missing) of what is missing is apart.
 - An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
@@ -320,10 +323,11 @@ behind them, and say so with the error that Windows gives in that case:
 **`ncrypt`**
 - RSA and elliptic curve keys: creating, importing, exporting, signing, encrypting and agreeing on a
   key.
-- Those created or imported with a name are kept, for the user or for the machine, encrypted as
-  `CryptProtectData` does. That protects them when the disk is copied, but not from other programs on
-  mi-os, which can also ask for those that cannot be exported to sign. There is no TPM and there are
-  no smart cards, and a key never asks for a password (`NCRYPT_UI_POLICY`).
+- Those created or imported with a name are kept, for the user or for the machine, by
+  [a program that guards them](commands-and-certificates.md#the-guardian-of-the-keys). The other programs
+  only have their public part, and the user is asked before one uses the key of another.
+- `NCRYPT_UI_POLICY` can make a key ask every time that it is used, but not for a password. There is no
+  TPM and there are no smart cards.
 
 **`secur32`**
 - TLS through Schannel, only as a client.
@@ -597,6 +601,9 @@ The [README](../README.md#application-compatibility) has the summary of results.
   - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
     level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
     the network, the firewall or the screen. They cannot open raw sockets either.
+- Above all of them there is only `keeper.exe`, which has
+  [the private keys](commands-and-certificates.md#the-guardian-of-the-keys). Nobody else can read its
+  folder, change its files, open its process or answer what it asks.
 - Handles keep the access that was requested, and each operation checks it.
 - Programs and libraries that allow it are loaded at a random address, which changes each time. The
   kernel is always at the same one.

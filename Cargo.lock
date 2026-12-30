@@ -451,6 +451,7 @@ dependencies = [
  "md-5",
  "p256",
  "p384",
+ "p521",
  "rc2",
  "rsa",
  "rustls",
@@ -1163,6 +1164,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "i2c"
+version = "0.1.0"
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1354,7 +1359,7 @@ dependencies = [
  "comun",
  "firmware",
  "fontdue",
- "touchpad",
+ "i2c",
  "wifi",
  "wifi-card",
  "wifi-intel",
@@ -3000,10 +3005,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "touchpad"
-version = "0.1.0"
 
 [[package]]
 name = "tracing"

@@ -28,21 +28,38 @@ pub fn with_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// The user's key or the machine's. The first time, it is made up.
-fn master(of_machine: bool) -> Result<Key> {
-    static KNOWN: Lock<[Option<Key>; 2]> = Lock::new([None; 2]);
+/// The user's key, the machine's or the guardian's, by its flag. The first time, it is made up.
+fn master(whose: u32) -> Result<Key> {
+    static KNOWN: Lock<[Option<Key>; 3]> = Lock::new([None; 3]);
+    let at = match whose {
+        0 => 0,
+        OF_MACHINE => 1,
+        _ => 2,
+    };
     let mut known = KNOWN.lock();
-    if let Some(key) = known[of_machine as usize] {
+    if let Some(key) = known[at] {
         return Ok(key);
     }
-    let key = read_or_make(of_machine)?;
-    known[of_machine as usize] = Some(key);
+    let folder = match whose {
+        OF_KEEPER => bcrypt::keeper_folder(),
+        _ => folder(whose == OF_MACHINE, &["Protect"])?,
+    };
+    let key = read_or_make(&folder)?;
+    known[at] = Some(key);
     Ok(key)
 }
 
 /// A folder of the user or of the machine, inside the one for the data of programs. If it is not
 /// there, it is made.
-pub fn folder(of_machine: bool, parts: &[&str]) -> Result<String> {
+fn folder(of_machine: bool, parts: &[&str]) -> Result<String> {
+    path_of(of_machine, parts, |folder| {
+        // SAFETY: the text ends in a null. If it already exists, so much the better.
+        unsafe { CreateDirectoryW(with_nul(folder).as_ptr(), 0) };
+    })
+}
+
+/// The same, doing something with each of the folders on the way.
+pub fn path_of(of_machine: bool, parts: &[&str], visit: impl Fn(&str)) -> Result<String> {
     let (variable, start): (_, &[&str]) = match of_machine {
         true => ("SystemDrive", &["ProgramData"]),
         false => ("USERPROFILE", &["AppData", "Roaming"]),
@@ -59,8 +76,7 @@ pub fn folder(of_machine: bool, parts: &[&str]) -> Result<String> {
     let mut folder = String::from_utf16_lossy(&folder[..length]);
     for part in start.iter().chain(&["Microsoft"]).chain(parts) {
         folder = alloc::format!("{folder}\\{part}");
-        // SAFETY: the text ends in a null. If it already exists, so much the better.
-        unsafe { CreateDirectoryW(with_nul(&folder).as_ptr(), 0) };
+        visit(&folder);
     }
     Ok(folder)
 }
@@ -83,8 +99,8 @@ pub fn write_whole(path: &str, data: &[u8], replaces: bool) -> Result {
     Ok(())
 }
 
-fn read_or_make(of_machine: bool) -> Result<Key> {
-    let name = alloc::format!("{}\\clave.bin", folder(of_machine, &["Protect"])?);
+fn read_or_make(folder: &str) -> Result<Key> {
+    let name = alloc::format!("{folder}\\clave.bin");
     let path = with_nul(&name);
     let read = || {
         // SAFETY: same as above.
@@ -108,6 +124,8 @@ const START: [u8; 20] = [
     0x97, 0xEB,
 ];
 pub const OF_MACHINE: u32 = 4;
+/// Only the guardian can read its key.
+pub const OF_KEEPER: u32 = 0x8000_0000;
 const SALT: usize = 32;
 const BLOCK: usize = 16;
 /// The keyed hash that goes at the end.
@@ -122,11 +140,18 @@ fn keys(master: &Key, salt: &[u8], entropy: &[u8]) -> (Key, Key) {
     (first, second)
 }
 
+fn whose(flags: u32) -> u32 {
+    match flags & OF_KEEPER {
+        0 => flags & OF_MACHINE,
+        _ => OF_KEEPER,
+    }
+}
+
 pub fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> Result<Vec<u8>> {
     let mut salt = [0; SALT];
     bcrypt::random(&mut salt);
-    let of_machine = flags & OF_MACHINE;
-    let (key, seal) = keys(&master(of_machine != 0)?, &salt, entropy);
+    let whose = whose(flags);
+    let (key, seal) = keys(&master(whose)?, &salt, entropy);
     let mut body = (description.len() as u32).to_le_bytes().to_vec();
     body.extend(description);
     body.extend(data);
@@ -136,7 +161,7 @@ pub fn protect(data: &[u8], description: &[u8], entropy: &[u8], flags: u32) -> R
     let secret = Secret::new(&key).ok_or(error::INVALID_DATA)?;
     // The key is not repeated, so it can always start the same way.
     secret.blocks(Mode::Cbc, &mut [0; BLOCK], &mut body, true);
-    let mut whole = [&START[..], &of_machine.to_le_bytes(), &salt, &body].concat();
+    let mut whole = [&START[..], &whose.to_le_bytes(), &salt, &body].concat();
     let end = keyed(Kind::Sha256, &seal, &[&whole]);
     whole.extend(end);
     Ok(whole)
@@ -148,7 +173,7 @@ pub fn unprotect(whole: &[u8], entropy: &[u8]) -> Option<Result<(Vec<u8>, Vec<u8
     let rest = whole.strip_prefix(&START)?;
     let (flags, rest) = rest.split_first_chunk::<4>()?;
     let (salt, body) = rest.split_at_checked(SALT)?;
-    let master = match master(u32::from_le_bytes(*flags) & OF_MACHINE != 0) {
+    let master = match master(whose(u32::from_le_bytes(*flags))) {
         Ok(master) => master,
         Err(error) => return Some(Err(error)),
     };
@@ -198,7 +223,12 @@ pub unsafe extern "system" fn CryptProtectData(
                     .flat_map(u16::to_le_bytes),
             );
         }
-        let done = protect((*data).bytes(), &text, optional(entropy), flags);
+        let done = protect(
+            (*data).bytes(),
+            &text,
+            optional(entropy),
+            flags & OF_MACHINE,
+        );
         finish(done.map(|whole| {
             *target = Blob {
                 size: whole.len() as u32,
@@ -269,7 +299,7 @@ unsafe fn in_memory(data: *mut u8, size: u32, flags: u32, encrypts: bool) -> Res
     }
     let key = match flags {
         FOR_OTHERS | FOR_USER => {
-            let master = master(flags == FOR_OTHERS)?;
+            let master = master(if flags == FOR_OTHERS { OF_MACHINE } else { 0 })?;
             keys(&master, b"memoria", &[]).0
         }
         _ => *OWN.lock().get_or_insert_with(|| {

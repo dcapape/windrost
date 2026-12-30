@@ -76,7 +76,7 @@ fn of_signer(signer: &Signer, known: &[Arc<Data>]) -> Option<Arc<Data>> {
     let serial = reversed(signer.serial);
     known
         .iter()
-        .find(|one| one.is_of(signer.issuer, &serial))
+        .find(|one| one.is_of(&signer.issuer, &serial))
         .cloned()
 }
 

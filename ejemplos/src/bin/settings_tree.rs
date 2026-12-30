@@ -15,14 +15,14 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 22] = [
+const PAGES: [(&str, &str); 23] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
     ("Moneda", "Cantidades positivas"),
     ("Idioma", "Preferir"),
     ("Red", "Dirección física"),
-    // There is only a cable.
+    // The machine of the test has no wifi card.
     ("Wi-Fi", "No hay ninguna tarjeta wifi."),
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
@@ -46,6 +46,7 @@ const PAGES: [(&str, &str); 22] = [
     ("Teclado", "Repetir tras"),
     ("Distribuciones", "Predeterminada"),
     ("Accesibilidad", "Teclas especiales"),
+    ("Ratón", "Botón principal"),
     ("Acerca de", "Licencia"),
 ];
 
@@ -309,7 +310,7 @@ fn main() {
         }
     }
     println!(
-        "saltos: {jumps} de 462, el más lento {} ms",
+        "saltos: {jumps} de 506, el más lento {} ms",
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.

@@ -470,6 +470,7 @@ impl Files {
             name,
             slash,
         } = self.look_up(path, request.options & file::OPEN_REPARSE_POINT == 0)?;
+        security::may_open(self.letter, &path, access)?;
         let creates = existing.is_none() && request.disposition != file::OPEN;
         if creates || changes(access, request.disposition) {
             security::may_change(self.letter, &path)?;
@@ -653,6 +654,7 @@ impl Files {
             return Err(Status::ACCESS_DENIED);
         }
         let found = self.look_up(target, false)?;
+        security::may_open(self.letter, &found.path, file::DELETE)?;
         security::may_change(self.letter, &found.path)?;
         let name = found.name.as_str();
         if name.is_empty() {

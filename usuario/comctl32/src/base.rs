@@ -262,8 +262,13 @@ pub fn watch_leave(window: u64) {
 /// Lines requested by the wheel, upwards if they are positive.
 pub fn wheel_lines(wparam: u64) -> i32 {
     const NOTCH: i32 = 120;
-    const LINES: i32 = 3;
-    high(wparam) * LINES / NOTCH
+    const GET_LINES: u32 = 0x68;
+    /// A whole page is the highest number there is.
+    const MANY: u32 = 20;
+    let mut lines = 3u32;
+    // SAFETY: there is room for a number.
+    unsafe { SystemParametersInfoW(GET_LINES, 0, (&raw mut lines).cast(), 0) };
+    high(wparam) * lines.min(MANY) as i32 / NOTCH
 }
 
 // Textos.

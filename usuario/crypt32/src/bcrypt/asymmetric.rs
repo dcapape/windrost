@@ -1,4 +1,4 @@
-//! RSA and the P-256 and P-384 curves.
+//! RSA and the P-256, P-384 and P-521 curves.
 
 use super::digest::{Kind, with_hash};
 use super::{
@@ -53,6 +53,10 @@ enum Keys {
     P384 {
         public: p384::ecdsa::VerifyingKey,
         private: Option<p384::ecdsa::SigningKey>,
+    },
+    P521 {
+        public: p521::ecdsa::VerifyingKey,
+        private: Option<p521::ecdsa::SigningKey>,
     },
 }
 
@@ -172,6 +176,7 @@ const RSA_PRIVATE: u32 = u32::from_le_bytes(*b"RSA2");
 const RSA_FULL: u32 = u32::from_le_bytes(*b"RSA3");
 const P256_PUBLIC: u32 = u32::from_le_bytes(*b"ECS1");
 const P384_PUBLIC: u32 = u32::from_le_bytes(*b"ECS3");
+const P521_PUBLIC: u32 = u32::from_le_bytes(*b"ECS5");
 /// Those for agreeing on keys say "ECK" instead of "ECS".
 const EXCHANGE: u32 = P256_PUBLIC - u32::from_le_bytes(*b"ECK1");
 
@@ -260,6 +265,7 @@ impl Pair {
         match (curve, size) {
             (P256_PUBLIC, 32) => read!(p256, P256),
             (P384_PUBLIC, 48) => read!(p384, P384),
+            (P521_PUBLIC, 66) => read!(p521, P521),
             _ => Err(INVALID_PARAMETER),
         }
     }
@@ -280,16 +286,21 @@ impl Pair {
 
     /// `size` is the bytes of each coordinate, or zero if the bits say it.
     pub fn new_curve(size: u32, bits: u32, exchanges: bool) -> Result<Self> {
-        let expected = if size == 0 { bits } else { size * 8 };
+        let expected = if size == 0 {
+            bits
+        } else {
+            super::curve_bits(size)
+        };
         if bits != 0 && bits != expected {
             return Err(INVALID_PARAMETER);
         }
         macro_rules! make {
-            ($curve:ident, $variant:ident, $size:literal) => {{
+            ($curve:ident, $variant:ident, $size:literal, $first:literal) => {{
                 // Almost any number is valid: if not, another is tried.
                 let key = loop {
                     let mut secret = [0; $size];
                     super::random(&mut secret);
+                    secret[0] &= $first;
                     if let Ok(key) = $curve::ecdsa::SigningKey::from_slice(&secret) {
                         break key;
                     }
@@ -301,8 +312,10 @@ impl Pair {
             }};
         }
         let keys = match expected {
-            256 => make!(p256, P256, 32),
-            384 => make!(p384, P384, 48),
+            256 => make!(p256, P256, 32, 0xFF),
+            384 => make!(p384, P384, 48, 0xFF),
+            // Only one bit of the first byte is of the number.
+            521 => make!(p521, P521, 66, 1),
             _ => return Err(NOT_SUPPORTED),
         };
         Ok(Self(keys, exchanges))
@@ -326,6 +339,7 @@ impl Pair {
         let keys = match size {
             32 => read!(p256, P256),
             48 => read!(p384, P384),
+            66 => read!(p521, P521),
             _ => return Err(NOT_SUPPORTED),
         };
         Ok(Self(keys, exchanges))
@@ -337,8 +351,26 @@ impl Pair {
             (Keys::Rsa { public: one, .. }, Keys::Rsa { public: other, .. }) => one == other,
             (Keys::P256 { public: one, .. }, Keys::P256 { public: other, .. }) => one == other,
             (Keys::P384 { public: one, .. }, Keys::P384 { public: other, .. }) => one == other,
+            (Keys::P521 { public: one, .. }, Keys::P521 { public: other, .. }) => one == other,
             _ => false,
         }
+    }
+
+    /// Without its private part.
+    pub fn public(&self) -> Self {
+        let mut own = self.clone();
+        match &mut own.0 {
+            Keys::Rsa { private, .. } => *private = None,
+            Keys::P256 { private, .. } => *private = None,
+            Keys::P384 { private, .. } => *private = None,
+            Keys::P521 { private, .. } => *private = None,
+        }
+        own
+    }
+
+    /// It is of a curve and for agreeing on keys, not for signing.
+    pub fn exchanges(&self) -> bool {
+        self.1
     }
 
     pub fn has_private(&self) -> bool {
@@ -346,14 +378,20 @@ impl Pair {
             Keys::Rsa { private, .. } => private.is_some(),
             Keys::P256 { private, .. } => private.is_some(),
             Keys::P384 { private, .. } => private.is_some(),
+            Keys::P521 { private, .. } => private.is_some(),
         }
     }
 
     /// What a private key and the other party's public one agree on: the coordinate of the point.
     pub fn agree(&self, other: &Self) -> Result<Vec<u8>> {
-        if !self.1 || !other.1 {
-            return Err(NOT_SUPPORTED);
+        match self.1 && other.1 {
+            true => self.shared(other),
+            false => Err(NOT_SUPPORTED),
         }
+    }
+
+    /// The same, also with keys that say they are for signing: a certificate may be for both.
+    pub fn shared(&self, other: &Self) -> Result<Vec<u8>> {
         macro_rules! multiply {
             ($curve:ident, $private:expr, $public:expr) => {{
                 let key = $private.as_ref().ok_or(INVALID_PARAMETER)?;
@@ -368,6 +406,9 @@ impl Pair {
             }
             (Keys::P384 { private, .. }, Keys::P384 { public, .. }) => {
                 Ok(multiply!(p384, private, public))
+            }
+            (Keys::P521 { private, .. }, Keys::P521 { public, .. }) => {
+                Ok(multiply!(p521, private, public))
             }
             _ => Err(INVALID_PARAMETER),
         }
@@ -447,6 +488,11 @@ impl Pair {
                 &public.to_sec1_bytes(),
                 private.as_ref().map(|key| key.to_bytes().to_vec()),
             ),
+            Keys::P521 { public, private } => curve(
+                P521_PUBLIC,
+                &public.to_sec1_bytes(),
+                private.as_ref().map(|key| key.to_bytes().to_vec()),
+            ),
         }
     }
 
@@ -455,8 +501,10 @@ impl Pair {
             Keys::Rsa { public, .. } => ("RSA", public.n().bit_width()),
             Keys::P256 { .. } if self.1 => ("ECDH_P256", 256),
             Keys::P384 { .. } if self.1 => ("ECDH_P384", 384),
+            Keys::P521 { .. } if self.1 => ("ECDH_P521", 521),
             Keys::P256 { .. } => ("ECDSA_P256", 256),
             Keys::P384 { .. } => ("ECDSA_P384", 384),
+            Keys::P521 { .. } => ("ECDSA_P521", 521),
         };
         Some(match () {
             _ if same(name, "AlgorithmName") => super::text(algorithm),
@@ -473,6 +521,7 @@ impl Pair {
             Keys::Rsa { public, .. } => public.size(),
             Keys::P256 { .. } => 64,
             Keys::P384 { .. } => 96,
+            Keys::P521 { .. } => 132,
         };
         alloc::vec![0; size]
     }
@@ -483,6 +532,7 @@ impl Pair {
             Keys::Rsa { .. } => None,
             Keys::P256 { .. } => Some(32),
             Keys::P384 { .. } => Some(48),
+            Keys::P521 { .. } => Some(66),
         }
     }
 
@@ -500,6 +550,8 @@ impl Pair {
             (Keys::P256 { public, .. }, _) => p256::ecdsa::Signature::from_slice(signature)
                 .is_ok_and(|signature| public.verify_prehash(hash, &signature).is_ok()),
             (Keys::P384 { public, .. }, _) => p384::ecdsa::Signature::from_slice(signature)
+                .is_ok_and(|signature| public.verify_prehash(hash, &signature).is_ok()),
+            (Keys::P521 { public, .. }, _) => p521::ecdsa::Signature::from_slice(signature)
                 .is_ok_and(|signature| public.verify_prehash(hash, &signature).is_ok()),
         };
         if is_right {
@@ -534,31 +586,49 @@ impl Pair {
                 let signature: Option<p384::ecdsa::Signature> = key.sign_prehash(hash).ok();
                 signature.map(|signature| signature.to_bytes().to_vec())
             }
+            (Keys::P521 { private, .. }, _) => {
+                let key = private.as_ref().ok_or(NO_KEY)?;
+                let signature: Option<p521::ecdsa::Signature> = key.sign_prehash(hash).ok();
+                signature.map(|signature| signature.to_bytes().to_vec())
+            }
         }
         .ok_or(INVALID_PARAMETER)
     }
 
     /// Encrypts with the public key or decrypts with the private one.
     pub fn crypt(&self, data: &[u8], padding: &Padding, encrypts: bool) -> Result<Vec<u8>> {
-        let Keys::Rsa {
-            public,
-            private,
-            can_encrypt: true,
-        } = &self.0
-        else {
+        match (&self.0, encrypts) {
+            (
+                Keys::Rsa {
+                    can_encrypt: false, ..
+                },
+                _,
+            ) => Err(NOT_SUPPORTED),
+            (_, true) => self.encrypt(data, padding),
+            (_, false) => self.decrypt(data, padding),
+        }
+    }
+
+    /// Whatever the program said that the key was for.
+    pub fn encrypt(&self, data: &[u8], padding: &Padding) -> Result<Vec<u8>> {
+        let Keys::Rsa { public, .. } = &self.0 else {
             return Err(NOT_SUPPORTED);
         };
-        if encrypts {
-            let done = match padding {
-                Padding::Pkcs1(_) => public.encrypt(&mut Random, Pkcs1v15Encrypt, data),
-                Padding::Oaep(kind, label) => with_hash!(*kind, Hash => {
-                    let padding = Oaep::<Hash>::new_with_label(label.as_slice());
-                    public.encrypt(&mut Random, padding, data)
-                }),
-                _ => return Err(NOT_SUPPORTED),
-            };
-            return done.map_err(|_| INVALID_PARAMETER);
-        }
+        let done = match padding {
+            Padding::Pkcs1(_) => public.encrypt(&mut Random, Pkcs1v15Encrypt, data),
+            Padding::Oaep(kind, label) => with_hash!(*kind, Hash => {
+                let padding = Oaep::<Hash>::new_with_label(label.as_slice());
+                public.encrypt(&mut Random, padding, data)
+            }),
+            _ => return Err(NOT_SUPPORTED),
+        };
+        done.map_err(|_| INVALID_PARAMETER)
+    }
+
+    pub fn decrypt(&self, data: &[u8], padding: &Padding) -> Result<Vec<u8>> {
+        let Keys::Rsa { private, .. } = &self.0 else {
+            return Err(NOT_SUPPORTED);
+        };
         let key = private.as_ref().ok_or(INVALID_PARAMETER)?;
         let done = match padding {
             Padding::Pkcs1(_) => key.decrypt_blinded(&mut Random, Pkcs1v15Encrypt, data),

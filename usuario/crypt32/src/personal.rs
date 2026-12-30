@@ -1,7 +1,5 @@
 //! Certificates with their private key: from a `.pfx` file and to it. The keys stay in
 //! `ncrypt.dll`, and the certificate only knows what its own is called.
-//!
-//! Nothing is signed or decrypted here with them: who wants to asks for the key.
 
 use crate::bcrypt::{Pair, ncrypt, random};
 use crate::certificate::{Certificate, Data};
@@ -60,7 +58,7 @@ mod flag {
 }
 
 /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`, which nobody else has.
-fn new_name() -> String {
+pub fn new_name() -> String {
     let mut bytes = [0; 16];
     random(&mut bytes);
     let mut name = String::from("{");
@@ -76,9 +74,6 @@ fn new_name() -> String {
 fn import(package: &Package, password: &str, flags: u32) -> Result<Arc<Store>> {
     /// `NCRYPT_ALLOW_EXPORT_FLAG`: only with a password.
     const CAN_LEAVE: u32 = 1;
-    if flags & flag::USER_PROTECTED != 0 {
-        return Err(error::NOT_SUPPORTED);
-    }
     let content = package.open(password).ok_or(error::BAD_TAG)?;
     for one in &content.certificates {
         if let Some(name) = &one.friendly_name {
@@ -112,9 +107,14 @@ fn import(package: &Package, password: &str, flags: u32) -> Result<Arc<Store>> {
             } else {
                 0
             };
+            let terms = ncrypt::Terms {
+                exports,
+                asks: flags & flag::USER_PROTECTED != 0,
+                about: crate::names::whole(owners[0].subject()),
+            };
             let name = new_name();
             let kept = keeps.then_some(&name[..]);
-            let key = ncrypt::bring(pair, kept, of_machine, exports);
+            let key = ncrypt::bring(pair, kept, of_machine, &terms);
             let key = property::OwnKey::new(key.map_err(|code| code as u32)?);
             for owner in owners {
                 match keeps {
@@ -213,20 +213,6 @@ pub unsafe extern "system" fn PFXExportCertStore(
     // SAFETY: the caller guarantees it.
     unsafe { PFXExportCertStoreEx(store, target, password, 0, flags | flag::EXPORT_KEYS) }
 }
-
-macro_rules! no_private_keys {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u64 {
-            finish(Err(error::KEY_NOT_SUPPORTED));
-            0
-        }
-    )* };
-}
-
-no_private_keys! { CertCreateSelfSignCertificate
-CryptSignAndEncodeCertificate CryptSignCertificate CryptSignMessage CryptMsgOpenToEncode
-CryptEncryptMessage CryptDecryptMessage }
 
 /// Dates signed by others are neither requested nor verified.
 #[unsafe(no_mangle)]

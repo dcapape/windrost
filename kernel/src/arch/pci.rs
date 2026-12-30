@@ -32,7 +32,7 @@ impl Device {
 
     fn write(self, register: u8, value: u32) {
         let _lock = PORTS.lock();
-        // SAFETY: only those that turn on a device use it.
+        // SAFETY: only the functions below use it, for what they say.
         unsafe {
             outl(ADDRESS, self.0 | register as u32);
             outl(DATA, value);
@@ -100,6 +100,19 @@ impl Device {
     /// Like `enable`, for those that respond on ports.
     pub fn enable_ports(self) {
         self.allow(COMMAND_PORTS | COMMAND_BUS_MASTER);
+    }
+
+    /// Makes a sound card of AMD see what the processor has not written to memory yet, and the other way
+    /// round. The others always do.
+    pub fn share_sound_memory(self) {
+        const AMD: [u16; 2] = [0x1002, 0x1022];
+        const REGISTER: u8 = 0x40;
+        /// Within the third byte.
+        const HOW: u32 = 0b111 << 16;
+        const SHARED: u32 = 0b010 << 16;
+        if AMD.contains(&self.id().0) {
+            self.write(REGISTER, self.read(REGISTER) & !HOW | SHARED);
+        }
     }
 
     /// It no longer interrupts, for those that are only looked at.

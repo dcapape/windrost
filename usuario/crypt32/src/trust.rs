@@ -204,7 +204,9 @@ impl State {
             .filter_map(|der| Known::parse(der));
         let known: Vec<Arc<Known>> = known.collect();
         let serial = reversed(signer.serial);
-        let first = known.iter().find(|one| one.is_of(signer.issuer, &serial))?;
+        let first = known
+            .iter()
+            .find(|one| one.is_of(&signer.issuer, &serial))?;
         let mut path = Vec::from([first.clone()]);
         while let Some(last) = path.last().filter(|last| !last.is_self_issued())
             && path.len() < LONGEST

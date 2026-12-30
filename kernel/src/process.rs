@@ -16,6 +16,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use comun::keeper;
 use comun::nt::{
     IoCounters, NewProcess, Peb, ProcessParameters, ProcessTimes, STILL_ACTIVE, Status, Teb,
     UnicodeString, integrity, memory, priority, thread,
@@ -899,6 +900,33 @@ pub fn run(path: &str, arguments: &str, interactive: bool) -> Result<Status, Sta
         level: integrity::HIGH,
     })?;
     Ok(wait(&process))
+}
+
+/// Opens the guardian of the keys, if it is not open. It inherits nothing from whoever needs it.
+pub fn start_keeper() -> Result<(), Status> {
+    static OPEN: Mutex<Option<Arc<Process>>> = Mutex::new(None);
+    let mut open = OPEN.lock();
+    if open.as_ref().is_some_and(|process| !process.has_ended()) {
+        return Ok(());
+    }
+    let command_line: Vec<u16> = keeper::PROGRAM.encode_utf16().collect();
+    let environment: Vec<u16> = DEFAULT_ENVIRONMENT.encode_utf16().collect();
+    let (process, _) = create(Creation {
+        path: keeper::PROGRAM,
+        command_line: &command_line,
+        directory: r"C:\Windows\System32",
+        environment: &environment,
+        handles: HandleTable::with_console(false),
+        standard: crate::object::STANDARD,
+        suspended: false,
+        parent: None,
+        flags: NewProcess::NO_CONSOLE,
+        console: None,
+        jobs: Vec::new(),
+        level: integrity::SYSTEM,
+    })?;
+    *open = Some(process);
+    Ok(())
 }
 
 /// The console of a program of those that use it: that of whoever opens it, if it has one, or a new

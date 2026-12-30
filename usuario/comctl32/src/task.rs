@@ -568,6 +568,7 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
     const DEFAULT: u32 = 1;
     const MULTIPLE_LINES: u32 = 0x2000;
     const SET_DEFAULT: u32 = 0x401;
+    const NEXT_CONTROL: u32 = 0x28;
     const NARROWEST: i32 = 360;
     const WIDEST: i32 = 560;
     let config = dialog.config;
@@ -833,8 +834,9 @@ unsafe fn start(window: u64, dialog: &mut Dialog) {
     };
     send(default.1, SET_STYLE, (DEFAULT | kept) as u64, 1);
     send(window, SET_DEFAULT, default.0 as u64, 0);
-    // SAFETY: it is a control of this dialog.
-    unsafe { SetFocus(default.1) };
+    // Not only the keyboard: if the dialog has given it to the first one when it was activated, that
+    // one also has to stop looking like the one for Enter.
+    send(window, NEXT_CONTROL, default.1, 1);
 }
 
 /// Gives it the inner size and centers it on its owner, or on the screen.

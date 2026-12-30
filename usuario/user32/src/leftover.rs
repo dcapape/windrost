@@ -540,8 +540,7 @@ pub extern "system" fn SetSystemCursor(_cursor: u64, _which: u32) -> Bool {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetDoubleClickTime(time: u32) -> Bool {
-    // It is fixed: only requesting the current one, or the default one, is valid.
-    (time == 0 || time == crate::input::GetDoubleClickTime()) as Bool
+    crate::mouse::set_double_click(time) as Bool
 }
 
 #[unsafe(no_mangle)]
