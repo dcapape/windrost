@@ -569,7 +569,8 @@ The [README](../README.md#application-compatibility) has the summary of results.
 
 **Network**
 - The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
-  emulates. They are checked one hundred times per second, without interrupts.
+  emulates. They interrupt when something arrives; if
+  their interrupts do not get through, they are checked one hundred times per second.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to

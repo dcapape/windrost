@@ -120,6 +120,19 @@ impl Device {
         self.allow(COMMAND_SILENT);
     }
 
+    /// The interrupt line that the firmware has given it, if it has one.
+    pub fn line(self) -> Option<u8> {
+        const INTERRUPT: u8 = 0x3C;
+        let [line, pin, ..] = self.read(INTERRUPT).to_le_bytes();
+        (pin != 0).then_some(line)
+    }
+
+    /// The opposite of `silence`.
+    pub fn speak(self) {
+        let command = self.read(COMMAND) & 0xFFFF;
+        self.write(COMMAND, command & !COMMAND_SILENT);
+    }
+
     /// Turns it on, if whoever used it before left it asleep.
     pub fn wake(self) {
         const POWER: u32 = 1;
