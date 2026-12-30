@@ -1,9 +1,8 @@
-//! NVMe disks (NVM Express Base Specification 1.4). One request at a time, and without interrupts:
-//! the queue of answers is looked at.
+//! NVMe disks (NVM Express Base Specification 1.4). One request at a time.
 
 use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
 use crate::arch::pci;
-use crate::device::{Registers, Shared, wait};
+use crate::device::{Bell, Registers, Shared, wait};
 use crate::memory::{OutOfMemory, PAGE_SIZE};
 use crate::println;
 use comun::nt::Status;
@@ -13,6 +12,9 @@ const CLASS: (u16, u8) = (0x0108, 0x02);
 const PAGE: usize = PAGE_SIZE as usize;
 
 const CAPABILITIES: u64 = 0x00;
+/// They stop the interrupts and let them through again.
+const SILENCE: u64 = 0x0C;
+const SPEAK: u64 = 0x10;
 const CONFIGURATION: u64 = 0x14;
 const STATUS: u64 = 0x1C;
 const ADMIN_SIZES: u64 = 0x24;
@@ -65,6 +67,7 @@ impl Queue {
 }
 
 pub struct Nvme {
+    bell: Option<Bell>,
     registers: Registers,
     /// Bytes from one doorbell to the next one.
     stride: u64,
@@ -101,6 +104,7 @@ impl Nvme {
         };
         let high: u32 = registers.read(CAPABILITIES + 4);
         let mut disk = Self {
+            bell: None,
             registers,
             stride: 4 << (high & 0xF),
             admin: Queue::new(0).map_err(memory)?,
@@ -117,6 +121,15 @@ impl Nvme {
         disk.reset()?;
         disk.create_queue()?;
         disk.identify()?;
+        if disk.sectors != 0 {
+            let attend = move || {
+                // It does not say whether it has called, only whether it could.
+                let is_own = registers.read::<u32>(SILENCE) & 1 == 0;
+                registers.write(SILENCE, 1_u32);
+                is_own
+            };
+            disk.bell = Some(Bell::new(device, attend));
+        }
         Ok((disk.sectors != 0).then_some(disk))
     }
 
@@ -139,7 +152,9 @@ impl Nvme {
         registers.write_long(ADMIN_REQUESTS, self.admin.requests.address);
         registers.write_long(ADMIN_ANSWERS, self.admin.answers.address);
         registers.write(CONFIGURATION, ENTRY_SIZES | ENABLE);
-        self.become_ready(READY)
+        self.become_ready(READY)?;
+        registers.write(SILENCE, 1_u32);
+        Ok(())
     }
 
     /// Hands over a request and waits for its answer.
@@ -157,7 +172,13 @@ impl Nvme {
         let next = (queue.next + 1) % QUEUE;
         self.registers.write(requests_bell, next as u32);
         let status = || queue.answers.read::<u16>(at + 14);
-        if !wait(PATIENCE_MS, || status() & 1 == queue.phase) {
+        let is_done = || status() & 1 == queue.phase;
+        let ask = || self.registers.write(SPEAK, 1_u32);
+        let has_ended = match &self.bell {
+            Some(bell) => bell.wait(PATIENCE_MS, ask, is_done),
+            None => wait(PATIENCE_MS, is_done),
+        };
+        if !has_ended {
             return Err(Status::IO_DEVICE_ERROR);
         }
         fence(Ordering::SeqCst);
@@ -175,9 +196,14 @@ impl Nvme {
 
     fn create_queue(&mut self) -> Result {
         const TOGETHER: u32 = 1;
+        const WITH_INTERRUPTS: u32 = 1 << 1;
         let size = (QUEUE as u32 - 1) << 16 | self.queue.number;
         let kinds = [
-            (CREATE_ANSWERS, self.queue.answers.address, TOGETHER),
+            (
+                CREATE_ANSWERS,
+                self.queue.answers.address,
+                TOGETHER | WITH_INTERRUPTS,
+            ),
             // It says which queue the answers go to.
             (
                 CREATE_REQUESTS,
