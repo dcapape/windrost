@@ -2,10 +2,10 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{display, input, layouts, scheduler, window};
+use crate::{display, input, layouts, power, scheduler, window};
 use alloc::vec::Vec;
 use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
-use comun::nt::Status;
+use comun::nt::{Status, job};
 use comun::window::operation::*;
 use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
 
@@ -229,6 +229,10 @@ impl Call<'_> {
                 let numbers = self.read_many(a, OPTIONS)?;
                 let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
                 layouts::set_options(KeyboardOptions::from_numbers(numbers))?;
+            }
+            END => {
+                self.check_job(job::NO_EXIT_WINDOWS)?;
+                power::order(a as u32, b as u32 != 0)?;
             }
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),

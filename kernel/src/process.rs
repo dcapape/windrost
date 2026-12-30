@@ -7,7 +7,7 @@ use crate::job::{self, Job};
 use crate::memory::user::AddressSpace;
 use crate::object::HandleTable;
 use crate::pe::Image;
-use crate::scheduler::{self, UserEntry};
+use crate::scheduler::{self, UserEntry, WaitFor};
 use crate::sync::{Mutex, SpinLock};
 use crate::time;
 use crate::wait::Mutant;
@@ -685,6 +685,29 @@ pub fn send_control(console: &Shared, event: u32, group: u64) -> bool {
         }
     }
     !processes.is_empty()
+}
+
+/// Notifies all the programs with a console that the machine is turned off, and gives them a while.
+/// Those that do not handle it finish.
+pub fn tell_consoles_of_end() {
+    const STACK: u64 = 64 << 10;
+    const PATIENCE_MS: u64 = 5000;
+    let mut processes = all();
+    processes.retain(|process| process.console().is_some() && !process.is_finished());
+    let start = |process: &Arc<Process>| {
+        let handler = process.control_handler.load(Ordering::Relaxed);
+        let event = comun::nt::console::CONTROL_SHUTDOWN as u64;
+        (handler != 0)
+            .then(|| process.create_thread(handler, event, STACK, false).ok())
+            .flatten()
+    };
+    let threads: Vec<_> = processes.iter().filter_map(start).collect();
+    let limit = scheduler::deadline(PATIENCE_MS);
+    for thread in threads {
+        scheduler::block(WaitFor::Key(thread.exit_key()), Some(limit), || {
+            !thread.has_exited()
+        });
+    }
 }
 
 /// Terminates the current user thread.

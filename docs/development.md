@@ -42,7 +42,8 @@ your computer, see [Getting started](../README.md#getting-started).
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `fs/` | IDE disk, FAT32, journal, open files and change notifications |
 | `net/` | Intel e1000, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
-| `power.rs` | Shutdown and restart, through ACPI |
+| `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
+| `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock and shared clipboard |
 | `tests.rs` | Tests that run inside the kernel |
 
 The kernel stores windows, distributes input and composes the screen. `user32.dll` does the rest inside
@@ -117,6 +118,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `time-sync`, `clock-after-pause` | Setting the time, by hand and over the network, and recovering what the clock missed while the machine was paused |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
 | `settings-tree` | Tree of the settings window: each row opens its page, and only its branch, pressed with the mouse |

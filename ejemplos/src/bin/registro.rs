@@ -1118,9 +1118,13 @@ fn written(data: &[u8]) -> usize {
 }
 
 fn leave(flags: u32) {
-    // SAFETY: it takes no pointers. If it goes well, it does not return.
-    unsafe { ExitWindowsEx(flags, 0) };
-    println!("sigue encendido: {}", io::Error::last_os_error());
+    // SAFETY: it takes no pointers.
+    if unsafe { ExitWindowsEx(flags, 0) } == 0 {
+        println!("no se puede: {}", io::Error::last_os_error());
+    }
+    // The notice that the machine is turned off ends the program.
+    std::thread::sleep(std::time::Duration::from_secs(60));
+    println!("sigue encendido");
 }
 
 const AUTHORS: &str = r"Software\mi-os-autoria";

@@ -121,8 +121,13 @@ struct Display {
     /// The sizes that can be set, without turning. Empty if there is no screen.
     sizes: Vec<(u32, u32)>,
     mode: DisplayMode,
-    /// What is set at power-on, and when a program that had changed it ends.
+    /// What is set at power-on.
     chosen: DisplayMode,
+    /// The one for the window of the virtual machine, which takes the place of the chosen one until
+    /// another is chosen. Its size may be any.
+    followed: Option<DisplayMode>,
+    /// What the card has, or zero if it cannot change its mode.
+    memory: u64,
     colors: DisplayColors,
     /// What programs ask for with `SetDeviceGammaRamp`.
     ramp: Option<Vec<u16>>,
@@ -134,6 +139,8 @@ static DISPLAY: Mutex<Display> = Mutex::new(Display {
     sizes: Vec::new(),
     mode: DisplayMode::NONE,
     chosen: DisplayMode::NONE,
+    followed: None,
+    memory: 0,
     colors: DisplayColors::PLAIN,
     ramp: None,
     borrower: None,
@@ -159,6 +166,7 @@ fn find_card() -> Option<(u64, u64)> {
 /// Records the mode there is and those there could be. The screen is that of the bootloader.
 pub fn init(width: u32, height: u32) -> core::result::Result<(), crate::memory::OutOfMemory> {
     let mut sizes = Vec::from([(width, height)]);
+    let mut memory = 0;
     if let Some((physical, size)) = find_card() {
         for offset in (0..size).step_by(PAGE_SIZE as usize) {
             paging::map(
@@ -172,9 +180,11 @@ pub fn init(width: u32, height: u32) -> core::result::Result<(), crate::memory::
         sizes.extend(SIZES.iter().copied().filter(fits));
         sizes.sort();
         sizes.dedup();
+        memory = size;
     }
     let mut display = DISPLAY.lock();
     display.sizes = sizes;
+    display.memory = memory;
     display.mode = DisplayMode {
         width,
         height,
@@ -230,7 +240,14 @@ pub fn save() {
 
 impl Display {
     fn has(&self, mode: &DisplayMode) -> bool {
-        mode.turn < 4 && self.sizes.contains(&mode.unturned())
+        let size = mode.unturned();
+        let is_followed = |followed: DisplayMode| followed.unturned() == size;
+        mode.turn < 4 && (self.sizes.contains(&size) || self.followed.is_some_and(is_followed))
+    }
+
+    /// What there is when no program has changed it for itself.
+    fn usual(&self) -> DisplayMode {
+        self.followed.unwrap_or(self.chosen)
     }
 
     fn change(&mut self, mode: DisplayMode) -> Result {
@@ -329,17 +346,49 @@ pub fn set_first() {
 pub fn modes() -> (DisplayMode, Vec<[u32; 2]>) {
     let display = DISPLAY.lock();
     let turn = display.mode.turn;
-    let sizes = display.sizes.iter().map(|&(width, height)| match turn % 2 {
+    let mut sizes = display.sizes.clone();
+    if let Some(followed) = display.followed {
+        sizes.push(followed.unturned());
+        sizes.sort();
+        sizes.dedup();
+    }
+    let sizes = sizes.into_iter().map(|(width, height)| match turn % 2 {
         0 => [width, height],
         _ => [height, width],
     });
     (display.mode, sizes.collect())
 }
 
-/// Changes the mode, as `flags` says. Without one, goes back to the chosen one.
+/// Takes the size of the window of the virtual machine, turned as it was. If a program has changed
+/// the mode for itself, when it ends.
+pub fn follow(width: u32, height: u32) {
+    const LEAST: (u32, u32) = SIZES[0];
+    // The card needs widths in steps of eight.
+    let (width, height) = (width.max(LEAST.0) & !7, height.max(LEAST.1));
+    let mut display = DISPLAY.lock();
+    if width as u64 * height as u64 * 4 > display.memory {
+        return;
+    }
+    let turn = display.usual().turn;
+    let (width, height) = match turn % 2 {
+        0 => (width, height),
+        _ => (height, width),
+    };
+    let mode = DisplayMode {
+        width,
+        height,
+        turn,
+    };
+    let old = display.followed.replace(mode);
+    if display.borrower.is_none() && display.change(mode).is_err() {
+        display.followed = old;
+    }
+}
+
+/// Changes the mode, as `flags` says. Without one, goes back to the usual one.
 pub fn set_mode(process: u64, mode: Option<DisplayMode>, flags: u32) -> Result {
     let mut display = DISPLAY.lock();
-    let mode = mode.unwrap_or(display.chosen);
+    let mode = mode.unwrap_or(display.usual());
     if !display.has(&mode) {
         return Err(Status::NOT_SUPPORTED);
     }
@@ -347,9 +396,12 @@ pub fn set_mode(process: u64, mode: Option<DisplayMode>, flags: u32) -> Result {
         display.change(mode)?;
         display.borrower = (flags & display::BORROW != 0).then_some(process);
     }
-    if flags & display::SAVE != 0 && display.chosen != mode {
-        display.chosen = mode;
-        kept::changed();
+    if flags & display::SAVE != 0 {
+        display.followed = None;
+        if display.chosen != mode {
+            display.chosen = mode;
+            kept::changed();
+        }
     }
     Ok(())
 }
@@ -359,8 +411,8 @@ pub fn process_ended(process: u64) {
     let mut display = DISPLAY.lock();
     if display.borrower == Some(process) {
         display.borrower = None;
-        let chosen = display.chosen;
-        _ = display.change(chosen);
+        let usual = display.usual();
+        _ = display.change(usual);
     }
 }
 

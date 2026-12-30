@@ -45,6 +45,7 @@ pub struct Canvas {
     first: *mut u8,
     across: isize,
     down: isize,
+    turn: u32,
     shifts: [u8; 3],
 }
 
@@ -60,6 +61,7 @@ impl Canvas {
         first: core::ptr::null_mut(),
         across: 0,
         down: 0,
+        turn: 0,
         shifts: [16, 8, 0],
     };
 
@@ -85,12 +87,30 @@ impl Canvas {
             first: lines.address.wrapping_offset(first),
             across,
             down,
+            turn: mode.turn,
             shifts: old.shifts,
         }
     }
 
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, self.width, self.height)
+    }
+
+    /// The pixel that is at a place of the screen as it is, without turning: from 0 to `0xFFFF` in
+    /// each direction.
+    pub fn at(&self, [x, y]: [u32; 2]) -> (i32, i32) {
+        const WHOLE: i64 = 0xFFFF;
+        let scaled = |value: u32, size: i32| {
+            let place = value as i64 * size as i64 / WHOLE;
+            place.min(size as i64 - 1) as i32
+        };
+        let (width, height) = (self.width, self.height);
+        match self.turn {
+            1 => (width - 1 - scaled(y, width), scaled(x, height)),
+            2 => (width - 1 - scaled(x, width), height - 1 - scaled(y, height)),
+            3 => (scaled(y, width), height - 1 - scaled(x, height)),
+            _ => (scaled(x, width), scaled(y, height)),
+        }
     }
 
     /// Copies opaque pixels. `area` is on the screen and `(x, y)` is where the corner of the source

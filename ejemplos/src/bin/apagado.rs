@@ -10,6 +10,8 @@ use std::io::{self, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
 
 const OPEN: &str = r"C:\Temp\abierto.bin";
 const TEMPORARY: &str = r"C:\Temp\temporal.txt";
@@ -22,6 +24,17 @@ const SIZE: u32 = 5_000_000;
 #[link(name = "user32")]
 unsafe extern "system" {
     fn ExitWindowsEx(flags: u32, reason: u32) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+}
+
+/// Without this, the notice that the machine is turned off would end the program.
+extern "system" fn stay(event: u32) -> i32 {
+    println!("aviso: {event}");
+    1
 }
 
 fn data() -> Vec<u8> {
@@ -41,9 +54,15 @@ fn main() -> io::Result<()> {
         // one.
         let mut open = File::create(OPEN)?;
         open.write_all(&data())?;
-        // SAFETY: it takes no pointers. If it goes well, it does not return.
-        unsafe { ExitWindowsEx(REBOOT, 0) };
-        println!("no ha reiniciado: {}", io::Error::last_os_error());
+        // SAFETY: the function lasts as long as the program, and the other takes no pointers.
+        let is_asked = unsafe {
+            SetConsoleCtrlHandler(stay, 1);
+            ExitWindowsEx(REBOOT, 0) != 0
+        };
+        println!("pedido: {is_asked}");
+        // With the files still open.
+        sleep(Duration::from_secs(60));
+        println!("no ha reiniciado");
         drop((open, temporary));
     } else if !Path::new(CHECKED).exists() {
         println!("sigue entero: {}", fs::read(OPEN)? == data());

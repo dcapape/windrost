@@ -5,6 +5,7 @@
 #![no_main]
 
 use comun::nt::{Status, power};
+use comun::window::operation;
 use core::fmt::Write;
 use programas::{Text, say};
 
@@ -12,7 +13,7 @@ programas::comun::crt!();
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
-    fn NtShutdownSystem(action: u32) -> Status;
+    fn NtUserWindowControl(operation: u32, window: u64, a: u64, b: u64, c: u64, d: u64) -> Status;
 }
 
 #[link(name = "kernel32")]
@@ -62,10 +63,12 @@ impl Buffer {
     }
 }
 
-/// What to do and in how many seconds. Without an action, only the usage is explained.
+/// What to do, in how many seconds and whether the programs cannot refuse. Without an action, only
+/// the usage is explained.
 struct Order {
     action: Option<u32>,
     seconds: u32,
+    forced: bool,
 }
 
 fn parse(name: &str, arguments: &str) -> Option<Order> {
@@ -76,6 +79,7 @@ fn parse(name: &str, arguments: &str) -> Option<Order> {
             _ => None,
         },
         seconds: 0,
+        forced: false,
     };
     let mut words = arguments.split_ascii_whitespace();
     while let Some(word) = words.next() {
@@ -86,9 +90,11 @@ fn parse(name: &str, arguments: &str) -> Option<Order> {
             "t" => {
                 let seconds = words.next()?.parse().ok();
                 order.seconds = seconds.filter(|&seconds| seconds <= MAX_SECONDS)?;
+                // As in Windows: after waiting, there may be nobody to answer.
+                order.forced |= order.seconds > 0;
             }
-            // Open programs are always closed without asking.
-            "f" | "now" => {}
+            "f" => order.forced = true,
+            "now" => {}
             "?" => order.action = None,
             _ => return None,
         }
@@ -100,11 +106,12 @@ fn parse(name: &str, arguments: &str) -> Option<Order> {
 }
 
 fn explain() {
-    say!("Apaga o reinicia mi-os. Lo que no se haya guardado en los programas se pierde.");
+    say!("Apaga o reinicia mi-os. Los programas abiertos pueden guardar lo suyo o negarse.");
     say!("");
     say!("  shutdown /s        apaga");
     say!("  shutdown /r        reinicia");
     say!("  shutdown /s /t 60  apaga dentro de 60 segundos; Ctrl+C lo cancela");
+    say!("  shutdown /s /f     apaga aunque algún programa se niegue; con /t, siempre es así");
     say!("");
     say!("También: halt y poweroff apagan, y reboot reinicia.");
 }
@@ -153,12 +160,13 @@ fn run() -> u32 {
             unsafe { Sleep(1000) };
         }
     }
-    // SAFETY: if it succeeds, it does not return.
-    let status = unsafe { NtShutdownSystem(action) };
-    say!(
-        "No se puede guardar el disco, y no se apaga: error {:#x}",
-        status.0
-    );
+    let forced = order.forced as u64;
+    // SAFETY: it takes no pointers.
+    let status = unsafe { NtUserWindowControl(operation::END, 0, action as u64, forced, 0, 0) };
+    if status.is_success() {
+        return 0;
+    }
+    say!("No se puede apagar: error {:#x}", status.0);
     1
 }
 
