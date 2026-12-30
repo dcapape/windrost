@@ -158,6 +158,7 @@ impl Font {
         let full = crate::fonts::lower(log.name());
         if let Some((letters, italic)) =
             Sized::added(&full, log.weight >= 600, log.italic != 0, log.height)
+                .or_else(|| Sized::named(&full, log.weight >= 600, log.italic != 0, log.height))
         {
             return Self {
                 log,

@@ -113,6 +113,7 @@ swiftshader | google/swiftshader | - | lacks what Direct3D needs; lavapipe is us
 mesa | mmozeiko/build-mesa | opengl32.dll = opengl32.dll | mesa-llvmpipe-x64 .7z | MIT | CPU-drawn OpenGL, from Mesa
 lavapipe | mmozeiko/build-mesa | vulkan_lvp.dll = vulkan_lvp.dll | mesa-lavapipe-x64 .7z | MIT | CPU-drawn Vulkan, from Mesa
 dxvk | doitsujin/dxvk | x64/d3d11.dll = d3d11.dll d3d8.dll d3d9.dll d3d10core.dll dxgi.dll | dxvk- .tar.gz | Zlib | Direct3D 8, 9, 10 and 11, translated to Vulkan
+sanderling | dcapape/sanderling | sanderling.exe | windows-x64.zip | MIT | web browser; opens addresses and web pages
 servo | servo/servo | servoshell.exe | windows-msvc.zip | MPL-2.0 | web engine
 
 [Fonts]

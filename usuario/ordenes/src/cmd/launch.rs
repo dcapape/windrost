@@ -284,8 +284,8 @@ pub fn spawn(program: &Path, line: &str, folder: Option<&str>) -> Result<Child, 
     }
 }
 
-/// Opens a shortcut, which is not a program: `shell32.dll` knows how to follow it, and is only
-/// loaded if needed.
+/// Opens what is not a program, such as a shortcut or an address: `shell32.dll` knows how, and is
+/// only loaded if needed.
 pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Child, String> {
     type Open = unsafe extern "system" fn(*mut Information) -> i32;
     const KEEP_PROCESS: u32 = 0x40;

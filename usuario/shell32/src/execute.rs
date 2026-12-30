@@ -1,7 +1,8 @@
 //! Opening things like the explorer (`ShellExecute`): programs, command files and documents, with
-//! the program the registry says or, if they are text, with the notepad.
+//! the program the registry says or, if they are text, with the notepad. Internet addresses go to the
+//! browser.
 
-use crate::associations::{is_media, media_player, notepad};
+use crate::associations::{browser, is_media, media_player, notepad};
 use crate::explorer::choose_program;
 use crate::items::{COMPUTER_NAME, Place, resolve};
 use crate::more::open_folder;
@@ -187,16 +188,62 @@ fn locate(name: &[u16], folder: &[u16]) -> Result<Vec<u16>> {
         return Ok(name.to_vec());
     }
     // Addresses, such as `https:`, are not files: they lack the program.
-    let scheme = name.iter().position(|&c| c == COLON).unwrap_or(0);
-    let is_address = scheme > 1
-        && name[..scheme]
-            .iter()
-            .all(|&c| is_letter(c) || c == b'-' as u16);
-    Err(if is_address {
-        NO_ASSOCIATION
-    } else {
-        FILE_NOT_FOUND
+    Err(match scheme(name) {
+        Some(_) => NO_ASSOCIATION,
+        None => FILE_NOT_FOUND,
     })
+}
+
+/// What an address starts with, such as `https`. A single letter is a disk.
+fn scheme(name: &[u16]) -> Option<&[u16]> {
+    let scheme = &name[..name.iter().position(|&c| c == COLON)?];
+    let is_part = |&c: &u16| {
+        let others = [b'-', b'+', b'.'].map(u16::from);
+        is_letter(c) || others.contains(&c) || (b'0' as u16..=b'9' as u16).contains(&c)
+    };
+    (scheme.len() > 1 && is_letter(scheme[0]) && scheme.iter().all(is_part)).then_some(scheme)
+}
+
+/// Whether a class of the registry is for addresses. Those of files do not open them.
+fn is_protocol(class: &[u16]) -> bool {
+    const CLASSES: u64 = 0xFFFF_FFFF_8000_0000;
+    const ANY: u32 = 0xFFFF;
+    let (class, name) = (terminated(class), terminated(&wide("URL Protocol")));
+    // SAFETY: the texts end in a null, and only whether the value is there is asked.
+    unsafe {
+        let (class, name, none) = (class.as_ptr(), name.as_ptr(), null_mut());
+        RegGetValueW(CLASSES, class, name, ANY, null_mut(), null_mut(), none) == 0
+    }
+}
+
+fn is_web(scheme: &[u16]) -> bool {
+    ["http", "https"].iter().any(|web| same(scheme, &wide(web)))
+}
+
+/// The command line that opens an address.
+fn address_command(address: &[u16]) -> Option<Vec<u16>> {
+    let scheme = scheme(address)?;
+    if !is_web(scheme) && !is_protocol(scheme) {
+        return None;
+    }
+    // Whoever wrote the address must not be able to add options for the program: neither with
+    // quotes nor with a bar in front of the one that closes.
+    let bars = address.iter().rev().take_while(|&&c| c == b'\\' as u16);
+    let (start, bars) = address.split_at(address.len() - bars.count());
+    let mut safe = Vec::with_capacity(address.len());
+    for &c in start {
+        match c {
+            QUOTE => safe.extend(wide("%22")),
+            _ => safe.push(c),
+        }
+    }
+    bars.iter().for_each(|_| safe.extend(wide("%5C")));
+    Some(filled(&class_command(scheme)?, &safe, &[]))
+}
+
+/// The command line of the browser, if there is one.
+fn browser_command() -> Option<Vec<u16>> {
+    Some([&[QUOTE], &browser()?[..], &wide("\" \"%1\"")].concat())
 }
 
 /// The main text of a key of `HKEY_CLASSES_ROOT`, if it is not empty.
@@ -225,9 +272,10 @@ fn class_text(key: &[u16]) -> Option<Vec<u16>> {
     (status == 0 && length > 0).then_some(text)
 }
 
-/// The command line of a class of files.
+/// The command line of a class of files or of addresses.
 pub fn class_command(class: &[u16]) -> Option<Vec<u16>> {
-    class_text(&[class, &wide(r"\shell\open\command")].concat())
+    let own = class_text(&[class, &wide(r"\shell\open\command")].concat());
+    own.or_else(|| is_web(class).then(browser_command).flatten())
 }
 
 /// The command line to open files with that extension, with "%1" where the path goes.
@@ -247,6 +295,10 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         }
         if same(extension, &wide(".wav")) {
             return Some(wide(r#""C:\Windows\System32\player.exe" "%1""#));
+        }
+        let pages = [".htm", ".html", ".xht", ".xhtml"];
+        if pages.iter().any(|kind| same(extension, &wide(kind))) {
+            return browser_command();
         }
         let texts = [".txt", ".log", ".ini"];
         let is_text = texts.iter().any(|kind| same(extension, &wide(kind)));
@@ -428,6 +480,12 @@ unsafe fn open(information: &Information) -> Result<u64> {
     };
     if chooses {
         return choose(&name);
+    }
+    if !properties
+        && attributes(&name) == INVALID_ATTRIBUTES
+        && let Some(line) = address_command(&name)
+    {
+        return launch(&[], &line, &folder, information.show, true);
     }
     let mut path = locate(&name, &folder)?;
     if properties {

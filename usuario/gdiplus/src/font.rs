@@ -28,8 +28,7 @@ const BOLD_WEIGHT: u32 = 700;
 
 /// The Windows ones that mi-os does not have, and which one they are drawn with. The rest count as
 /// missing: programs try another.
-const PROPORTIONAL: [&str; 17] = [
-    "Arial",
+const PROPORTIONAL: [&str; 15] = [
     "Calibri",
     "Cambria",
     "Georgia",
@@ -43,7 +42,6 @@ const PROPORTIONAL: [&str; 17] = [
     "Segoe UI Semibold",
     "Segoe UI Symbol",
     "Tahoma",
-    "Times New Roman",
     "Trebuchet MS",
     "Verdana",
 ];

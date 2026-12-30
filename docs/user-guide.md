@@ -45,8 +45,9 @@ English and Turkish.
 | Click the active program on the taskbar | Minimizes it |
 | Click the right edge of the taskbar | Shows the desktop |
 
-- **Pinned programs:** files, terminal, text editor, Rustyard and registry editor. The terminal is
-  `brush` if it is installed, and otherwise `cmd`.
+- **Pinned programs:** files, terminal, text editor, Rustyard, registry editor and
+  [Sanderling](#web-browser), the web browser. The terminal is `brush` if it is installed, and
+  otherwise `cmd`.
 - **Right-click a desktop icon** to open, cut, copy, compress to `.zip`, delete or rename it (F2),
   create a shortcut or see its properties. On a folder, you can also open a terminal or paste into it.
 - **Right-click an empty part of the taskbar** to change the search box, tray icons, position on the
@@ -248,6 +249,29 @@ published. The changes are:
 Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
 `gestor update rustyard`. The included copy stays updated after a restart, unless you start an
 ISO that contains a different version.
+
+### Web browser
+
+The browser of mi-os is [Sanderling](https://github.com/sanderlingbrowser/sanderling), written in Rust
+on top of Servo. It is not included in the ISO. It is pinned to the Start menu and the taskbar, and
+offers to install itself the first time you open it. You can also install it with:
+
+```
+gestor install sanderling
+```
+
+Once installed, it opens Internet addresses and `.html` files, unless another program is registered for
+them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
+
+`gestor` installs [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version
+numbers such as `0.1.0-preview.20-mios.1`. The changes are:
+
+- It remembers the size of the window, and whether it was maximized. The first time, it opens
+  maximized if the screen is small.
+- **Web pages run without the sandbox**, because mi-os does not have the app containers it needs. A
+  malicious page that takes over the engine can reach everything you can. The settings of the browser
+  say so too.
+- It does not count its users and does not update itself. Use `gestor update sanderling`.
 
 ### `.msi` packages
 

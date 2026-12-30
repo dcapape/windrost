@@ -192,7 +192,8 @@ behind them, and say so with the error that Windows gives in that case:
 - `ShellExecute` opens programs, scripts, shortcuts and documents with the program registered in
   `HKEY_CLASSES_ROOT`. For unknown types, it asks which program to use. Folders open in `explorer`, unless
   another file manager is registered. Video and sound files open in PlayForge or, without it, `.wav`
-  ones in `player`. It does not open Internet addresses.
+  ones in `player`. Addresses open in the program registered for their protocol. For `http`, `https`
+  and web pages, if there is none, that is [Sanderling](user-guide.md#web-browser), if it is installed.
 - `IShellFolder` lists, names, opens and renames the contents of folders. Its view (`IShellView`,
   `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
   `ExplorerBrowser`. The columns are name, size, type and date.
@@ -378,7 +379,11 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 - Windows use Selawik, with the metrics of Segoe UI. The console and fixed-width text use Cousine, with
   the metrics of Courier New. Symbols that they lack come from Noto Sans Symbols. There are no color
   emoji.
-- Italics are drawn by slanting the regular font.
+- Programs that ask for Arial or Times New Roman get Arimo and Tinos, which have the same metrics. They
+  are in `C:\Windows\Fonts` with the file names of Windows, such as `arial.ttf`, and so is Selawik, as
+  `segoeui.ttf`.
+- Italics are drawn by slanting the regular font, except in Arial and Times New Roman, which have their
+  own.
 - Programs can add their own fonts (`AddFontResource`), which only they can see.
 - Programs that use "Segoe Fluent Icons" or "Segoe MDL2 Assets" get equivalents from
   [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons). Only the icons listed in

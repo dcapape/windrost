@@ -6,13 +6,17 @@ use alloc::vec::Vec;
 
 /// The two names of each one: the usual one in Windows, which is the one programs ask for, and that
 /// of the file it is drawn with.
-const FAMILIES: [&str; 6] = [
+const FAMILIES: [&str; 10] = [
+    "Arial",
+    "Arimo",
     "Courier New",
     "Cousine",
     "Segoe Fluent Icons",
     "Segoe MDL2 Assets",
     "Segoe UI",
     "Selawik",
+    "Times New Roman",
+    "Tinos",
 ];
 const STYLES: [(&str, i32, bool); 4] = [
     ("Normal", 400, false),

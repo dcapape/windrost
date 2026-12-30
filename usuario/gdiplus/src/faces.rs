@@ -7,7 +7,7 @@ use comun::user::Lock;
 use core::ptr;
 use ttf_parser::{Face, GlyphId, PlatformId, name_id};
 
-/// A font file in memory. They are never released: the system ones are six, and a program adds its
+/// A font file in memory. They are never released: the system ones are few, and a program adds its
 /// own once.
 pub struct File {
     data: &'static [u8],
@@ -165,11 +165,19 @@ pub fn matching(
 pub fn system() -> &'static [&'static Font] {
     /// Each font, except the last one, has two names: the usual one in Windows, which is the one
     /// programs ask for, and that of the file it is drawn with.
-    const FAMILIES: [(&[&str], &[&str]); 4] = [
+    const FAMILIES: [(&[&str], &[&str]); 6] = [
         (&["Segoe UI", "Selawik"], &["selawk.ttf", "selawkb.ttf"]),
         (
             &["Courier New", "Cousine"],
             &["Cousine-Regular.ttf", "Cousine-Bold.ttf"],
+        ),
+        (
+            &["Arial", "Arimo"],
+            &["arial.ttf", "ariali.ttf", "arialbd.ttf", "arialbi.ttf"],
+        ),
+        (
+            &["Times New Roman", "Tinos"],
+            &["times.ttf", "timesi.ttf", "timesbd.ttf", "timesbi.ttf"],
         ),
         (
             &["Segoe UI Symbol", "Noto Sans Symbols 2"],
