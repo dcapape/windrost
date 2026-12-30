@@ -8,6 +8,7 @@ mod clipboard;
 mod components;
 mod disk;
 mod folder;
+mod foreign;
 // The same conversion the manager does.
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
@@ -494,8 +495,14 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
     (PLAYFORGE_FILE, sound::SAMPLE_TONES, sound::EXACT),
 ];
 
+/// Disks that are not of mi-os, in each kind of controller. The name of the first one starts those of
+/// all.
+const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
+
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 14] = [
+const PARTS: [(&str, &[Part]); 16] = [
+    (FOREIGN_DISKS[1], &[Part::Disk(Storage::Sata)]),
+    (FOREIGN_DISKS[2], &[Part::Disk(Storage::Nvme)]),
     ("sata-disk", &[Part::Disk(Storage::Sata)]),
     ("efi-sata-disk", &[Part::Disk(Storage::Sata)]),
     ("nvme-disk", &[Part::Disk(Storage::Nvme)]),
@@ -680,6 +687,8 @@ Usage: cargo xtask <command>
                 runs a program from this Windows in a temporary machine, with
                 a screenshot after each batch of keys
   test [name]   runs the tests in temporary virtual machines
+  disk <file.vhd>
+                makes a disk for a machine made by hand: mi-os does not format any other
   measure [times] measures how fast mi-os runs in a temporary machine
 
 After «run», «apps», «test» or «measure», «--cpu <number>» changes the machine's
@@ -724,6 +733,7 @@ fn main() -> ExitCode {
         ["test", ref names @ ..] => test(names),
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
         ["apps", ref names @ ..] => apps::run(names),
+        ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
         ["components", ref arguments @ ..] => components::run(arguments),
         ["gestor", ref arguments @ ..] => run_installed(MANAGER, arguments),
@@ -1589,6 +1599,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     enlarge_disk(Some(&vm), &disk)?;
     if !disk.exists() {
         vbox::create_disk(&disk, DISK_MEGABYTES)?;
+        disk::allow_format(&disk)?;
     }
     vm.configure(&iso, Some(&disk), firmware, true)?;
     vm.plug_sound(None)?;
@@ -1596,6 +1607,21 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
     vm.offer_clipboard()?;
     vm.start("gui")?;
     println!("Serial port: {}", serial_log.display());
+    Ok(())
+}
+
+/// Makes a disk for a machine made by hand, which mi-os will format the first time.
+fn new_disk(path: &Path) -> Result {
+    if path.exists() {
+        return Err(format!("{} already exists", path.display()).into());
+    }
+    if path.extension().is_none_or(|extension| extension != "vhd") {
+        return Err("the name of the disk has to end in .vhd".into());
+    }
+    let path = std::path::absolute(path)?;
+    vbox::create_disk(&path, DISK_MEGABYTES)?;
+    disk::allow_format(&path)?;
+    println!("{}", path.display());
     Ok(())
 }
 
@@ -1632,6 +1658,7 @@ fn enlarge_disk(vm: Option<&Vm>, disk: &Path) -> Result {
     vbox::create_disk(&new, DISK_MEGABYTES)?;
     if !disk::grow(disk, &new)? {
         println!("Not a mi-os disk: starting with an empty one");
+        disk::allow_format(&new)?;
     }
     vbox::move_disk(disk, &old)?;
     vbox::move_disk(&new, disk)?;
@@ -1668,7 +1695,10 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 119] = [
+const SCENARIOS: [Scenario; 122] = [
+    foreign_disks(FOREIGN_DISKS[0]),
+    foreign_disks(FOREIGN_DISKS[1]),
+    foreign_disks(FOREIGN_DISKS[2]),
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -4556,6 +4586,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.command_line == COMPARE {
         return test_compared(scenario, build, folder);
     }
+    if FOREIGN_DISKS.contains(&scenario.name) {
+        return test_foreign_disks(scenario, build, folder);
+    }
     let server = match scenario.command_line.contains(SERVER) {
         true => Some(LocalServer::start()?),
         false => None,
@@ -4795,6 +4828,73 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     Ok(())
 }
 
+const fn foreign_disks(name: &'static str) -> Scenario<'static> {
+    Scenario {
+        name,
+        firmware: Firmware::Bios,
+        command_line: "",
+        disk: true,
+        network: false,
+        keys: &[],
+        // What comes after starting everything that might touch the disk.
+        expected: &[
+            "Disco: no es de mi-os ni trae permiso para darle formato: no se toca",
+            "Disco: ninguno vale para C:",
+            "USB: ",
+        ],
+    }
+}
+
+/// Starts with each disk of someone else, and looks from here at whether a single sector of it has
+/// changed.
+fn test_foreign_disks(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    /// Several times what it takes to save what is pending.
+    const MARGIN: Duration = Duration::from_secs(4);
+    let controller = match scenario.name.rsplit_once('-') {
+        Some((_, "sata")) => "Disco: SATA",
+        Some((_, "nvme")) => "Disco: NVMe",
+        _ => "Disco: IDE",
+    };
+    for (kind, _) in foreign::KINDS {
+        let name = format!("{}-{kind}", scenario.name);
+        let scenario = &Scenario {
+            name: &name,
+            ..*scenario
+        };
+        let disk = folder.join(format!("{name}.vhd"));
+        let watch = |vm: &Vm| {
+            // Until it is on, nothing touches it.
+            let before = folder.join(format!("{name}.before"));
+            wait_output(vm, scenario, None)?;
+            if !String::from_utf8_lossy(&vm.output()).contains(controller) {
+                return Err(format!("{kind}: the disk has not been seen").into());
+            }
+            std::thread::sleep(MARGIN);
+            vm.power_off()?;
+            wait_off(vm)?;
+            let changed = foreign::changed(&read(&before)?, &foreign::contents(&disk)?);
+            fs::remove_file(&before)?;
+            match changed[..] {
+                [] => Ok(()),
+                [first, ..] => {
+                    let count = changed.len();
+                    Err(format!("{kind}: {count} sectors changed, from {first}").into())
+                }
+            }
+        };
+        run_temporary(
+            scenario,
+            build,
+            folder,
+            TEST_MEMORY_MEGABYTES,
+            None,
+            None,
+            watch,
+        )?;
+    }
+    Ok(())
+}
+
 /// Runs `COMPARED` in mi-os and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
@@ -4912,7 +5012,14 @@ fn run_temporary(
         if kept_disk.is_some() {
             enlarge_disk(None, disk)?;
         }
-        if scenario.disk && !disk.exists() {
+        let foreign = foreign::KINDS.iter().find(|(kind, _)| {
+            let base = scenario.name.strip_suffix(kind);
+            base.is_some_and(|base| base.starts_with(FOREIGN_DISKS[0]))
+        });
+        if let Some((_, kind)) = foreign {
+            foreign::make(disk, *kind)?;
+            fs::write(file("before"), foreign::contents(disk)?)?;
+        } else if scenario.disk && !disk.exists() {
             let megabytes = match scenario.name {
                 "bios-disk" => SMALL_DISK_MEGABYTES,
                 _ if kept_disk.is_some() => DISK_MEGABYTES,
@@ -4922,6 +5029,7 @@ fn run_temporary(
                 Some(_) => vbox::create_disk(disk, megabytes)?,
                 None => vbox::create_test_disk(disk, megabytes)?,
             }
+            disk::allow_format(disk)?;
         }
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
@@ -4963,7 +5071,12 @@ fn run_temporary(
             let only_read = shared::folder(&all, shared::ONLY_READ);
             vm.share(shared::ONLY_READ, &only_read, "", false)?;
         }
-        for (_, parts) in PARTS.iter().filter(|(name, _)| *name == scenario.name) {
+        // Those of the disks of someone else have the kind of disk behind.
+        let is_it = |name: &str| match name.starts_with(FOREIGN_DISKS[0]) {
+            true => scenario.name.starts_with(name),
+            false => scenario.name == name,
+        };
+        for (_, parts) in PARTS.iter().filter(|(name, _)| is_it(name)) {
             parts.iter().try_for_each(|&part| vm.fit(part))?;
         }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];

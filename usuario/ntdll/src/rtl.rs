@@ -84,6 +84,7 @@ pub extern "system" fn RtlNtStatusToDosError(status: Status) -> u32 {
         Status::NOT_SAME_DEVICE => 17,
         Status::MEDIA_WRITE_PROTECTED => 19,
         Status::NO_SUCH_DEVICE => 433,
+        Status::UNRECOGNIZED_VOLUME => 1005,
         Status::FILE_LOCK_CONFLICT => 33,
         Status::NAME_TOO_LONG => 206,
         Status::END_OF_FILE => 38,

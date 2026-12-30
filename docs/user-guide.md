@@ -416,7 +416,7 @@ Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` an
 
 ## Disk
 
-Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it if it is blank and keeps
+Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it the first time and keeps
 its system files up to date. It notes down the files that it puts, in
 `C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
 not delete anything else.
@@ -441,6 +441,19 @@ you have checked that everything is there.
 
 To start from scratch, turn off the machine, remove the disk in VirtualBox (File > Tools > Media) and
 delete the file.
+
+### Other disks
+
+mi-os only uses a disk that it has formatted itself, and only formats those that `cargo xtask` makes, which
+carry the permission inside. It does not write on any other one, even if it is blank, and says at startup
+«Disco: no es de mi-os ni trae permiso para darle formato: no se toca». Without a disk of its own there
+is no `C:`, and the desktop does not open.
+
+For a machine of your own, make its disk with:
+
+```
+cargo xtask disk C:\folder\disk.vhd
+```
 
 ### USB sticks
 
@@ -573,7 +586,8 @@ There are no guest additions to install: mi-os already includes this.
 - **Shutting down**: File > Close > Send the shutdown signal is the power button.
 
 `cargo xtask run` leaves all of it ready, except the folders, which you choose. In a machine of your own,
-turn on the shared clipboard and give it 128 MB of video memory for large windows. These work:
+make the disk with [`cargo xtask disk`](#other-disks), turn on the shared clipboard and give it 128 MB of
+video memory for large windows. These work:
 
 | Part | Which ones |
 |---|---|

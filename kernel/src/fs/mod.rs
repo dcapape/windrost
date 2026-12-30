@@ -2,6 +2,7 @@
 
 mod ahci;
 mod ata;
+mod bounds;
 mod disk;
 mod dma;
 mod fat;
@@ -126,10 +127,23 @@ impl OpenOptions {
     }
 }
 
-/// Mounts the disk. Returns its capacity in bytes.
+/// Mounts the first disk that belongs to mi-os. Returns its capacity in bytes.
 pub fn init() -> Result<u64> {
-    let disk = Disk::detect().ok_or(Status::NO_SUCH_FILE)?;
-    let volume = Volume::mount(disk)?;
+    let mut error = Status::NO_SUCH_FILE;
+    let volume = Disk::detect().find_map(|disk| match Volume::mount(disk) {
+        Ok(volume) => Some(volume),
+        Err(Status::UNRECOGNIZED_VOLUME) => {
+            println!("Disco: no es de mi-os ni trae permiso para darle formato: no se toca");
+            error = Status::UNRECOGNIZED_VOLUME;
+            None
+        }
+        Err(other) => {
+            println!("Disco: error {:#x}", other.0);
+            error = other;
+            None
+        }
+    });
+    let volume = volume.ok_or(error)?;
     let capacity = volume.capacity();
     *FILES.lock() = Some(Files::new('C', volume));
     scheduler::spawn("disco", scheduler::NORMAL, keep_saving).map_err(|_| Status::NO_MEMORY)?;

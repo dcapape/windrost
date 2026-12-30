@@ -1,6 +1,7 @@
 //! FAT32 volume with long names, according to Microsoft's specification ("FAT: General Overview of
 //! On-Disk Format").
 
+use super::bounds::Bounds;
 use super::disk::{Disk, SECTOR};
 use super::journal::{self, Journal, Tables};
 use crate::time::{self, Date};
@@ -310,38 +311,46 @@ fn decode_short_name(raw: &[u8]) -> String {
 }
 
 impl Volume {
-    /// Opens the disk's volume. If the disk is blank, it formats it.
+    /// Opens the volume of `C:`, which has to be one of ours: nothing is written on any other disk.
+    /// It only formats the disk if whoever made it has left the permission written in it.
     pub fn mount(mut disk: Disk) -> Result<Self> {
+        disk.limit(Bounds::default());
         let mut sector = [0; SECTOR];
         disk.read(0, &mut sector)?;
-        if sector.iter().all(|&byte| byte == 0) {
+        if sector == permission(disk.sectors) {
             format(&mut disk)?;
         }
-        Self::open(disk)
+        Self::open_if(disk, true)
     }
 
-    /// The same, but it never formats it.
-    pub fn open(mut disk: Disk) -> Result<Self> {
-        let mut sector = [0; SECTOR];
-        disk.read(0, &mut sector)?;
-        if sector[510..] != [0x55, 0xAA] {
-            return Err(Status::FILE_CORRUPT);
-        }
-        // Some USB sticks have no partition table: the volume starts at the beginning.
-        let is_volume = sector[82..87] == *b"FAT32" && u16_at(&sector, 11) as usize == SECTOR;
-        // First FAT32 partition of the table.
-        let start = (0..4)
-            .map(|i| &sector[446 + 16 * i..][..16])
-            .find(|partition| matches!(partition[4], 0x0B | 0x0C))
-            .map(|partition| u32_at(partition, 8));
-        let start = if is_volume { Some(0) } else { start };
-        let start = start.ok_or(Status::FILE_CORRUPT)?;
+    /// Opens the volume of a disk of anyone's, without ever formatting it.
+    pub fn open(disk: Disk) -> Result<Self> {
+        Self::open_if(disk, false)
+    }
+
+    fn open_if(mut disk: Disk, only_ours: bool) -> Result<Self> {
+        disk.limit(Bounds::default());
+        let place = find_place(&mut disk);
+        let place = if only_ours {
+            // Whatever is wrong with it, it is not known to be ours.
+            place.map_err(|error| match error {
+                Status::FILE_CORRUPT => Status::UNRECOGNIZED_VOLUME,
+                other => other,
+            })?
+        } else {
+            place?
+        };
+        let start = place.start;
 
         let mut boot = [0; SECTOR];
         disk.read(start, &mut boot)?;
         let sectors_per_cluster = boot[13] as u32;
         let reserved = u16_at(&boot, 14) as u32;
         let fat_count = boot[16] as u32;
+        let own = boot[3..11] == *MAKER && place.has_gap;
+        if only_ours && !own {
+            return Err(Status::UNRECOGNIZED_VOLUME);
+        }
         let total = u32_at(&boot, 32);
         let fat_sectors = u32_at(&boot, 36);
         let root = u32_at(&boot, 44);
@@ -354,6 +363,7 @@ impl Volume {
             && sectors_per_cluster.is_power_of_two()
             && fat_count > 0
             && u16_at(&boot, 22) == 0
+            && total <= place.length
             && start
                 .checked_add(total)
                 .is_some_and(|end| end <= disk.sectors);
@@ -370,9 +380,13 @@ impl Volume {
             start: start + reserved,
             sectors: fat_sectors,
             count: fat_count,
+            end: start + total,
         };
-        // On someone else's disk, there may be something of theirs before the partition.
-        let own = boot[3..11] == *MAKER && start >= journal::RESERVED;
+        let journal = match own {
+            true => journal::HEADER..journal::END,
+            false => 0..0,
+        };
+        disk.limit(Bounds::new(start..start + total, journal));
         // Ours always say that they do not know how much is free.
         let info = u16_at(&boot, 48) as u32;
         let has_info = !own && (1..reserved).contains(&info);
@@ -1344,6 +1358,70 @@ fn encode_entry(raw: &mut [u8], entry: &Entry) {
 }
 
 /// Creates a FAT32 partition that takes up the whole disk.
+/// Where the volume is in a disk.
+struct Place {
+    start: u32,
+    length: u32,
+    /// What there is before the partitions is of nobody, or already is our journal.
+    has_gap: bool,
+}
+
+fn find_place(disk: &mut Disk) -> Result<Place> {
+    /// The table is another one, GPT, which starts in the following sector.
+    const PROTECTED: u8 = 0xEE;
+    let mut sector = [0; SECTOR];
+    disk.read(0, &mut sector)?;
+    if sector[510..] != [0x55, 0xAA] {
+        return Err(Status::FILE_CORRUPT);
+    }
+    // Some USB sticks have no partition table: the volume starts at the beginning.
+    if sector[82..87] == *b"FAT32" && u16_at(&sector, 11) as usize == SECTOR {
+        return Ok(Place {
+            start: 0,
+            length: disk.sectors,
+            has_gap: false,
+        });
+    }
+    let partitions: Vec<(u8, u32, u32)> = (0..4)
+        .map(|i| &sector[446 + 16 * i..][..16])
+        .map(|entry| (entry[4], u32_at(entry, 8), u32_at(entry, 12)))
+        .filter(|&(kind, ..)| kind != 0)
+        .collect();
+    // The first FAT32 one.
+    let mut all = partitions.iter();
+    let at = all.position(|(kind, ..)| matches!(kind, 0x0B | 0x0C));
+    let at = at.ok_or(Status::FILE_CORRUPT)?;
+    let (_, start, length) = partitions[at];
+    let end = |start: u32, length: u32| start as u64 + length as u64;
+    let is_apart = |&(other, &(_, first, count)): &(usize, &(u8, u32, u32))| {
+        other == at || end(first, count) <= start as u64 || end(start, length) <= first as u64
+    };
+    if !partitions.iter().enumerate().all(|one| is_apart(&one)) {
+        return Err(Status::FILE_CORRUPT);
+    }
+    let mut next = [0; SECTOR];
+    disk.read(journal::HEADER, &mut next)?;
+    let is_free = next.iter().all(|&byte| byte == 0) || next.starts_with(journal::MAGIC);
+    let mut all = partitions.iter();
+    let has_gap =
+        is_free && all.all(|&(kind, first, _)| kind != PROTECTED && first >= journal::RESERVED);
+    Ok(Place {
+        start,
+        length,
+        has_gap,
+    })
+}
+
+/// What has the first sector of a disk that may be formatted. Only whoever makes the disk writes it,
+/// as `cargo xtask` does: a blank one may be someone's. It says how many sectors there are, so that a
+/// copy in another disk is not worth anything.
+pub fn permission(sectors: u32) -> [u8; SECTOR] {
+    let mut sector = [0; SECTOR];
+    sector[..16].copy_from_slice(b"MI-OS: FORMATEAR");
+    put32(&mut sector, 16, sectors);
+    sector
+}
+
 fn format(disk: &mut Disk) -> Result {
     const START: u32 = journal::RESERVED;
     const RESERVED: u32 = 32;
@@ -1368,8 +1446,9 @@ fn format(disk: &mut Disk) -> Result {
         return Err(Status::DISK_FULL);
     }
 
-    // The partition table goes last: if something fails before, the disk is still blank and it can
-    // be tried again.
+    disk.limit(Bounds::new(0..disk.sectors, 0..0));
+    // The partition table goes last: if something fails before, the permission is still there and it
+    // can be tried again.
     let mut boot = [0; SECTOR];
     boot[..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
     boot[3..11].copy_from_slice(MAKER);

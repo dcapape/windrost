@@ -34,12 +34,12 @@ pub const USUAL: Shape = Shape {
 };
 
 pub struct Shape {
-    name: &'static str,
-    megabytes: u32,
+    pub name: &'static str,
+    pub megabytes: u32,
     /// The first sector of the volume.
-    start: u32,
-    per_cluster: u32,
-    label: &'static str,
+    pub start: u32,
+    pub per_cluster: u32,
+    pub label: &'static str,
 }
 
 impl Shape {
@@ -219,16 +219,19 @@ fn plain_entry(name: &[u8], kind: u8, first: u32, size: usize) -> [u8; ENTRY] {
 
 /// Makes a stick with some files. Those with a folder in the name go in it.
 pub fn make(shape: &Shape, tests: &Path, files: &[(&str, Vec<u8>)]) -> Result {
-    let path = shape.path(tests);
+    make_at(shape, &shape.path(tests), files)
+}
+
+pub fn make_at(shape: &Shape, path: &Path, files: &[(&str, Vec<u8>)]) -> Result {
     // That of a test that did not finish.
-    _ = vbox::forget_disk(&path);
+    _ = vbox::forget_disk(path);
     if path.exists() {
-        fs::remove_file(&path)?;
+        fs::remove_file(path)?;
     }
-    vbox::create_test_disk(&path, shape.megabytes)?;
+    vbox::create_test_disk(path, shape.megabytes)?;
     let mut maker = Maker {
         shape,
-        disk: File::options().write(true).open(&path)?,
+        disk: File::options().write(true).open(path)?,
         table: vec![0x0FFF_FFF8, END, END],
         names: 0,
     };

@@ -2,11 +2,13 @@
 
 use super::ahci::Ahci;
 use super::ata::Ide;
+use super::bounds::Bounds;
 use super::nvme::Nvme;
 use super::virtio_scsi::VirtioScsi;
 use crate::{println, time};
 use alloc::boxed::Box;
 use comun::nt::{DiskInformation, Status};
+use core::mem::ManuallyDrop;
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 
 pub const SECTOR: usize = 512;
@@ -70,9 +72,21 @@ pub trait Drive: Send {
 pub struct Disk {
     /// What is beyond the 2 TB is not used: neither can the partition table count it.
     pub sectors: u32,
-    drive: Box<dyn Drive>,
+    drive: ManuallyDrop<Box<dyn Drive>>,
     /// The one of `C:`, whose work is counted.
     is_main: bool,
+    /// The only place where writes are let through to the controller.
+    bounds: Bounds,
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        // The controllers of the others go on knowing where their memory is.
+        if !self.is_main {
+            // SAFETY: nobody uses it afterwards.
+            unsafe { ManuallyDrop::drop(&mut self.drive) };
+        }
+    }
 }
 
 fn boxed<T: Drive + 'static>(drive: Option<T>, name: &str) -> Option<Box<dyn Drive>> {
@@ -82,27 +96,39 @@ fn boxed<T: Drive + 'static>(drive: Option<T>, name: &str) -> Option<Box<dyn Dri
 }
 
 impl Disk {
-    /// Looks for a hard disk in each kind of controller.
-    pub fn detect() -> Option<Self> {
-        let drive = boxed(Ide::detect(), "IDE")
-            .or_else(|| boxed(Ahci::detect(), "SATA"))
-            .or_else(|| boxed(Nvme::detect(), "NVMe"))
-            .or_else(|| boxed(VirtioScsi::detect(), "VirtIO"))?;
-        let sectors = drive.sectors();
-        USAGE.size.store(sectors * SECTOR as u64, Relaxed);
-        Some(Self {
-            sectors: sectors.try_into().unwrap_or(u32::MAX),
-            drive,
+    /// The first hard disk of each kind of controller. Each one is only looked for when asked for.
+    pub fn detect() -> impl Iterator<Item = Self> {
+        let kinds: [fn() -> Option<Box<dyn Drive>>; 4] = [
+            || boxed(Ide::detect(), "IDE"),
+            || boxed(Ahci::detect(), "SATA"),
+            || boxed(Nvme::detect(), "NVMe"),
+            || boxed(VirtioScsi::detect(), "VirtIO"),
+        ];
+        let drives = kinds.into_iter().filter_map(|detect| detect());
+        drives.map(|drive| Self {
+            sectors: drive.sectors().try_into().unwrap_or(u32::MAX),
+            drive: ManuallyDrop::new(drive),
             is_main: true,
+            bounds: Bounds::default(),
         })
+    }
+
+    /// From now on it can only be written there.
+    pub fn limit(&mut self, bounds: Bounds) {
+        self.bounds = bounds;
+        if self.is_main {
+            let size = self.drive.sectors() * SECTOR as u64;
+            USAGE.size.store(size, Relaxed);
+        }
     }
 
     /// One that has been plugged in with the machine on.
     pub fn plugged(drive: Box<dyn Drive>) -> Self {
         Self {
             sectors: drive.sectors().try_into().unwrap_or(u32::MAX),
-            drive,
+            drive: ManuallyDrop::new(drive),
             is_main: false,
+            bounds: Bounds::default(),
         }
     }
 
@@ -144,6 +170,10 @@ impl Disk {
     /// Writes whole sectors.
     pub fn write(&mut self, mut sector: u32, data: &[u8]) -> Result {
         self.check(sector, data.len())?;
+        if !self.bounds.allow(sector, data.len().div_ceil(SECTOR)) {
+            println!("Disco: no se escribe en el sector {sector}, que no es suyo");
+            return Err(Status::IO_DEVICE_ERROR);
+        }
         for chunk in data.as_chunks().0.chunks(MAX_SECTORS) {
             let start = time::uptime();
             self.drive.write(sector, chunk)?;

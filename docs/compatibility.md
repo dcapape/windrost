@@ -480,8 +480,12 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
-- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk, the first one that is found. It handles one request
-  at a time, with DMA when available.
+- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk. Only the first one of each kind of controller is
+  looked at, and it has to be one that mi-os has formatted, with an MBR partition table. It handles one
+  request at a time, with DMA when available.
+- Writes are only let through to the partition of mi-os and to its journal, in the gap before it. This does
+  not protect the other disks from a fault in the kernel or in a driver. It has only been tested in virtual
+  machines: do not start mi-os on a computer with data that you cannot lose.
 - The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
   (`ReadDirectoryChangesW` gives an error), and there are no links in them.
 - There are symbolic links to files and folders, and junctions, which file listings show as links. There

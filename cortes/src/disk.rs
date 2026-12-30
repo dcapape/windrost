@@ -1,6 +1,7 @@
 //! An in-memory disk that records everything it is asked to do, so that its power can be cut at any
 //! point.
 
+use crate::fs::bounds::Bounds;
 use comun::nt::Status;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ pub struct Disk {
     pub sectors: u32,
     image: Image,
     events: Rc<RefCell<Vec<Event>>>,
+    bounds: Bounds,
 }
 
 pub fn store(image: &mut Image, sector: u32, data: &[u8; SECTOR]) {
@@ -38,8 +40,13 @@ impl Disk {
             sectors,
             image,
             events: Rc::clone(&events),
+            bounds: Bounds::default(),
         };
         (disk, events)
+    }
+
+    pub fn limit(&mut self, bounds: Bounds) {
+        self.bounds = bounds;
     }
 
     fn check(&self, sector: u32, bytes: usize) -> Result<(), Status> {
@@ -60,6 +67,9 @@ impl Disk {
 
     pub fn write(&mut self, sector: u32, data: &[u8]) -> Result<(), Status> {
         self.check(sector, data.len())?;
+        // The kernel would only refuse it, but it should not even try.
+        let is_own = self.bounds.allow(sector, data.len().div_ceil(SECTOR));
+        assert!(is_own, "se escribe en el sector {sector}");
         let mut events = self.events.borrow_mut();
         for (number, data) in (sector..).zip(data.as_chunks().0) {
             store(&mut self.image, number, data);

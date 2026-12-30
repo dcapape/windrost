@@ -107,7 +107,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `bios-disk`, `efi-disk` | File system |
 | `old-disk` | A disk with the folders of earlier versions: they move, what is no longer used goes, and what the user removed does not come back |
 | `bios-stress` | Many threads and programs at the same time |
-| `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry |
+| `power-cuts`, `power-cuts-registry` | Power cuts while writing to the disk and the registry. The first one also simulates them on Windows, with disks of someone else and journals that name sectors outside the partition |
 | `desktop`, `taskbar`, `notification-area`, `desktop-bin` | Desktop, taskbar, icons of other programs and the Recycle Bin of the desktop |
 | `windows`, `controls`, `common` | Windows and controls |
 | `parts` | Controls, dialogs, shaped windows, folder links, change notifications and pseudoconsoles |
@@ -124,6 +124,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
 | `sata-disk`, `efi-sata-disk`, `nvme-disk`, `virtio-disk` | The file system on the other disks |
+| `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of mi-os (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
 | `virtio-network`, `pcnet-network`, `pcnet-old-network` | The other network cards. They need the Internet |
 | `vmsvga-window`, `vboxsvga-window`, `efi-vmsvga-window` | The screen with the other graphics cards |
 | `time-sync`, `clock-after-pause` | Setting the time, by hand and over the network, and recovering what the clock missed while the machine was paused |

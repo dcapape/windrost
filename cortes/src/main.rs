@@ -22,6 +22,8 @@ mod time {
 
 mod fs {
     pub(crate) use crate::disk;
+    #[path = "../../../kernel/src/fs/bounds.rs"]
+    pub mod bounds;
     #[path = "../../../kernel/src/fs/fat.rs"]
     #[allow(dead_code)]
     pub mod fat;
@@ -32,7 +34,7 @@ mod fs {
 
 use comun::nt::Status;
 use disk::{Disk, Event, Image};
-use fs::fat::{ARCHIVE, DIRECTORY, Entry, Volume};
+use fs::fat::{self, ARCHIVE, DIRECTORY, Entry, Volume};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -80,6 +82,11 @@ struct Simulation {
     cuts: usize,
     /// Every how many points a cut is made.
     spacing: usize,
+}
+
+/// A blank disk that may be formatted.
+fn blank(sectors: u32) -> Image {
+    Image::from([(0, fat::permission(sectors))])
 }
 
 fn failed(what: &str) -> impl Fn(Status) -> Failure {
@@ -152,7 +159,7 @@ fn agrees(found: &BTreeMap<String, Option<Vec<u8>>>, at: &Tree, later: &[Tree]) 
 
 impl Simulation {
     fn new(sectors: u32, seed: u64, spacing: usize) -> Result<Self, Failure> {
-        let (disk, events) = Disk::new(sectors, Image::new());
+        let (disk, events) = Disk::new(sectors, blank(sectors));
         let volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
         let mut simulation = Self {
             volume,
@@ -482,7 +489,7 @@ fn random_operations(seed: u64) -> Result<usize, Failure> {
 fn large_file() -> Result<usize, Failure> {
     const SIZE: u64 = 100 << 20;
     let sectors = LARGE_DISK;
-    let (disk, events) = Disk::new(sectors, Image::new());
+    let (disk, events) = Disk::new(sectors, blank(sectors));
     let mut volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
     let mut image = Image::new();
     let mut cuts = 0;
@@ -549,6 +556,147 @@ fn large_file() -> Result<usize, Failure> {
     Ok(cuts)
 }
 
+/// The journal of a disk that names sectors which are not of its volume, with a right checksum.
+fn journal_of(sectors: &[u32]) -> Vec<[u8; disk::SECTOR]> {
+    let mut data = vec![0; (2 + sectors.len()) * disk::SECTOR];
+    data[..8].copy_from_slice(b"MIOSDIAR");
+    data[8] = 1;
+    data[16..20].copy_from_slice(&(sectors.len() as u32).to_le_bytes());
+    for (i, sector) in sectors.iter().enumerate() {
+        data[disk::SECTOR + i * 4..][..4].copy_from_slice(&sector.to_le_bytes());
+        data[(2 + i) * disk::SECTOR..][..disk::SECTOR].fill(0xAB);
+    }
+    let words = data.as_chunks().0.iter();
+    let sum = words.fold(0xCBF2_9CE4_8422_2325, |hash, &word| {
+        let mixed = (hash ^ u64::from_le_bytes(word)).wrapping_mul(0x0000_0100_0000_01B3);
+        mixed ^ mixed >> 32
+    });
+    data[24..32].copy_from_slice(&sum.to_le_bytes());
+    data.as_chunks().0.to_vec()
+}
+
+/// Nothing is written on a disk that is not known to be ours.
+fn other_disks() -> Result<usize, Failure> {
+    /// Where the volume starts, and an entry of the table.
+    const START: u32 = 2048;
+    const TABLE: usize = 446;
+    /// The rest of the disk, that of someone else.
+    const LENGTH: u32 = SMALL_DISK - START;
+    let sectors = SMALL_DISK + 4096;
+    let entry = |image: &mut Image, at: usize, kind: u8, start: u32, length: u32| {
+        let place = &mut image.get_mut(&0).expect("tiene tabla")[TABLE + at * 16..][..16];
+        place[4] = kind;
+        place[8..12].copy_from_slice(&start.to_le_bytes());
+        place[12..].copy_from_slice(&length.to_le_bytes());
+    };
+    // One of ours, with room behind for the partition of someone else.
+    let (disk, events) = Disk::new(SMALL_DISK, blank(SMALL_DISK));
+    let mut volume = Volume::mount(disk).map_err(failed("al dar formato"))?;
+    volume.finish().map_err(failed("al dar formato"))?;
+    let mut ours = Image::new();
+    for event in events.take() {
+        if let Event::Write(sector, data) = event {
+            disk::store(&mut ours, sector, &data);
+        }
+    }
+    let with = |change: &dyn Fn(&mut Image)| {
+        let mut image = ours.clone();
+        change(&mut image);
+        image
+    };
+    let data = [0x5A; disk::SECTOR];
+    let mut large = fat::permission(sectors + 1);
+    let others = [
+        ("vacío", Image::new()),
+        (
+            "con el principio vacío",
+            Image::from([(1, data), (5000, data)]),
+        ),
+        ("con el permiso de otro", Image::from([(0, large)])),
+        ("con algo tras el permiso", {
+            large = fat::permission(sectors);
+            large[511] = 1;
+            Image::from([(0, large)])
+        }),
+        (
+            "FAT32 de otro sistema",
+            with(&|image| {
+                let boot = image.get_mut(&START).expect("tiene volumen");
+                boot[3..11].copy_from_slice(b"MSDOS5.0");
+            }),
+        ),
+        ("sin tabla", {
+            let mut boot = ours[&START];
+            boot[3..11].copy_from_slice(b"MSDOS5.0");
+            Image::from([(0, boot)])
+        }),
+        ("GPT", with(&|image| entry(image, 0, 0xEE, 1, sectors - 1))),
+        (
+            "GPT con otra tabla",
+            with(&|image| entry(image, 1, 0xEE, 1, START - 1)),
+        ),
+        (
+            "con algo en el hueco",
+            with(&|image| {
+                image.insert(1, data);
+            }),
+        ),
+        (
+            "con una partición en el hueco",
+            with(&|image| entry(image, 1, 0x83, 100, 100)),
+        ),
+        (
+            "con una partición encima",
+            with(&|image| entry(image, 1, 0x83, START + LENGTH - 1, 100)),
+        ),
+        (
+            "con un volumen mayor que su partición",
+            with(&|image| entry(image, 0, 0x0C, START, LENGTH - 1)),
+        ),
+    ];
+    let count = others.len();
+    for (name, image) in others {
+        let (disk, events) = Disk::new(sectors, image.clone());
+        let result = Volume::mount(disk);
+        if result.is_ok() || !events.take().is_empty() {
+            return Err(format!("disco {name}: se ha usado"));
+        }
+        // Plugged in, it may be used, but not formatted.
+        let (disk, events) = Disk::new(sectors, image);
+        _ = Volume::open(disk);
+        if !events.take().is_empty() {
+            return Err(format!("disco {name}, enchufado: se ha escrito en él"));
+        }
+    }
+    // What the journal names is only repeated if all of it is in the volume.
+    for outside in [0, 1, START, START + LENGTH, sectors - 1] {
+        let mut image = ours.clone();
+        let journal = journal_of(&[START + 40, outside]);
+        for (sector, data) in (1..).zip(&journal) {
+            disk::store(&mut image, sector, data);
+        }
+        let (disk, events) = Disk::new(sectors, image);
+        Volume::mount(disk).map_err(failed("con un diario ajeno"))?;
+        if !events.take().is_empty() {
+            return Err(format!(
+                "se repite un diario que nombra el sector {outside}"
+            ));
+        }
+    }
+    // And with one that is right, it is: otherwise, the above would prove nothing.
+    let mut image = ours.clone();
+    for (sector, data) in (1..).zip(&journal_of(&[START + LENGTH - 1])) {
+        disk::store(&mut image, sector, data);
+    }
+    let (disk, events) = Disk::new(sectors, image);
+    Volume::mount(disk).map_err(failed("con un diario"))?;
+    if events.take().is_empty() {
+        return Err("no se repite un diario que vale".into());
+    }
+    println!("{count} discos ajenos, sin tocar");
+    Ok(0)
+}
+
 fn main() -> ExitCode {
     let mut workers: Vec<thread::JoinHandle<Result<usize, Failure>>> = (0..WORKERS)
         .map(|worker| {
@@ -560,6 +708,7 @@ fn main() -> ExitCode {
         })
         .collect();
     workers.push(thread::spawn(large_file));
+    workers.push(thread::spawn(other_disks));
     let mut cuts = 0;
     let mut failures = 0;
     for worker in workers {

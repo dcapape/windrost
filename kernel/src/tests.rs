@@ -639,7 +639,9 @@ fn damaged_images() {
 /// Runs `hola.exe` after changing one of the names it contains.
 fn run_patched(from: &str, to: &str) -> Status {
     let mut data = module(r"\hola.exe").to_vec();
-    let at = data.windows(from.len()).position(|w| w == from.as_bytes());
+    // Depending on the build, the names of the DLLs are in capital letters.
+    let is_it = |found: &[u8]| found.eq_ignore_ascii_case(from.as_bytes());
+    let at = data.windows(from.len()).position(is_it);
     data[at.unwrap()..][..to.len()].copy_from_slice(to.as_bytes());
     create("roto.exe").write(Some(0), &data).unwrap();
     let status = crate::process::run(r"C:\roto.exe", "", false);

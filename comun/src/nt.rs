@@ -157,6 +157,7 @@ impl Status {
     pub const INVALID_CID: Self = Self(0xC000_000B);
     pub const INVALID_PARAMETER: Self = Self(0xC000_000D);
     pub const NO_SUCH_FILE: Self = Self(0xC000_000F);
+    pub const UNRECOGNIZED_VOLUME: Self = Self(0xC000_014F);
     pub const END_OF_FILE: Self = Self(0xC000_0011);
     pub const NO_MEMORY: Self = Self(0xC000_0017);
     pub const NOT_MAPPED_VIEW: Self = Self(0xC000_0019);

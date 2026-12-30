@@ -97,6 +97,22 @@ fn write(disk: &mut File, sector: u64, data: &[u8]) -> Result {
     Ok(())
 }
 
+/// Leaves in a blank disk the permission to format it, as `permission` of `kernel/src/fs/fat.rs`
+/// expects it: without it, mi-os does not touch one that is not its own.
+pub fn allow_format(path: &Path) -> Result {
+    let mut disk = File::options().read(true).write(true).open(path)?;
+    let mut sector = [0; SECTOR];
+    disk.read_exact(&mut sector)?;
+    if sector != [0; SECTOR] {
+        return Err(format!("{} is not blank", path.display()).into());
+    }
+    sector[..16].copy_from_slice(b"MI-OS: FORMATEAR");
+    put32(&mut sector, 16, sectors(&disk)?);
+    disk.seek(SeekFrom::Start(0))?;
+    disk.write_all(&sector)?;
+    Ok(disk.sync_all()?)
+}
+
 /// Copies the `from` disk to `to`, which is blank and larger. If `from` is not a mi-os disk,
 /// it does nothing and returns `false`.
 pub fn grow(from: &Path, to: &Path) -> Result<bool> {

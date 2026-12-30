@@ -120,7 +120,8 @@ extern "C" fn kmain() -> ! {
             }
         }
         Err(Status::NO_SUCH_FILE) => println!("Disco: no hay"),
-        Err(error) => println!("Disco: error {:#x}", error.0),
+        // It has already said why.
+        Err(_) => println!("Disco: ninguno vale para C:"),
     }
 
     display::restore();
