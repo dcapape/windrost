@@ -807,7 +807,7 @@ fn create_teb(
     let teb = match at {
         Some(address) => address,
         None => {
-            let (base, _) = space.reserve(None, TEB_SIZE)?;
+            let (base, _) = space.reserve_apart(TEB_SIZE)?;
             space
                 .commit(base, TEB_SIZE, memory::READ_WRITE)
                 .inspect_err(|_| {
@@ -929,7 +929,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
         choose_console(&mut new)
     };
 
-    let mut space = AddressSpace::new()?;
+    let mut space = AddressSpace::new(program.scatter)?;
     let program = program.map(&mut space)?;
     let library = library.map(&mut space)?;
     let (stack, stack_top) = space.reserve_stack(stack_size)?;
@@ -939,7 +939,7 @@ pub fn create(mut new: Creation) -> Result<(Arc<Process>, Arc<UserThread>), Stat
     let dll_path = units(r"C:\Windows\System32");
     let texts = 2 * (path.len() + new.command_line.len() + new.environment.len() + dll_path.len());
     let size = TEXTS_OFFSET + texts as u64 + MAX_PATH_BYTES as u64 + 64;
-    let (peb, size) = space.reserve(None, size)?;
+    let (peb, size) = space.reserve_apart(size)?;
     space.commit(peb, size, memory::READ_WRITE)?;
     let parameters_at = peb + PARAMETERS_OFFSET;
 

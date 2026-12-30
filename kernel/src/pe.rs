@@ -8,20 +8,25 @@
 //! `memory/user.rs`). Meanwhile the file stays open.
 
 use crate::fs::{self, OpenFile, OpenOptions};
-use crate::memory::user::AddressSpace;
+use crate::memory::user::{AddressSpace, GRANULARITY, HIGHEST, Scatter};
 use crate::memory::{PAGE_SIZE, frames, phys_to_virt};
 use crate::sync::Mutex;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::{Status, memory};
+use comun::random;
 use core::ops::Range;
-use core::sync::atomic::{AtomicU64, Ordering};
 
 const MACHINE_AMD64: u16 = 0x8664;
 const OPTIONAL_MAGIC_64: u16 = 0x20B;
 const RELOCATIONS_STRIPPED: u16 = 0x0001;
 const EXECUTABLE_IMAGE: u16 = 0x0002;
+const LARGE_ADDRESS_AWARE: u16 = 0x0020;
+
+const HIGH_ENTROPY: u16 = 0x0020;
+const DYNAMIC_BASE: u16 = 0x0040;
 
 const SECTION_EXECUTE: u32 = 0x2000_0000;
 const SECTION_WRITE: u32 = 0x8000_0000;
@@ -43,9 +48,14 @@ const INVALID: Status = Status::INVALID_IMAGE_FORMAT;
 
 /// Pages that are read at once when one is needed.
 const CLUSTER: usize = 8;
-/// Where the images that cannot be at their preferred address go. Each one has a different place,
-/// so that the same one is valid in all the programs.
-const SHARED_AREA: u64 = 0x7FF8_0000_0000;
+/// Where the images that can move go, and those that cannot be at their preferred address. Each one
+/// has a different place, so that the same one is valid in all the programs.
+const SHARED_AREA: Range<u64> = 0x7FF0_0000_0000..HIGHEST;
+/// The same, for those that ask for a 32-bit address: they may keep it in a number that size.
+const LOW_AREA: Range<u64> = 0x1000_0000..0x7000_0000;
+
+/// Where there is an image, or there is going to be: start and size.
+static PLACES: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
 
 struct Section {
     address: usize,
@@ -82,7 +92,14 @@ pub struct Image {
     /// Bytes it takes up in memory, in whole pages.
     size: usize,
     placements: Mutex<Vec<Weak<Placement>>>,
+    /// The one that its file asks for.
     preferred_base: u64,
+    /// The one it gets: the preferred one or, if it can move, another one by chance.
+    base: u64,
+    /// Its place is one of those in `PLACES`.
+    can_move: bool,
+    /// How the memory of a program made with it is handed out.
+    pub scatter: Scatter,
     /// Position of the `ImageBase` field, which is updated on relocation.
     base_field: usize,
     /// Relative to the start of the image; zero if it has none.
@@ -99,7 +116,7 @@ pub struct Mapped {
     /// Zero if it has no entry point.
     pub entry: u64,
     pub size: u64,
-    /// It could not go to its preferred address.
+    /// It could not go to the address it had been given.
     pub relocated: bool,
 }
 
@@ -240,16 +257,35 @@ impl Image {
             Some((0, 0))
         };
 
+        let size = size.next_multiple_of(PAGE_SIZE as usize);
+        let traits = u16_at(file, optional + 70)?;
+        let subsystem = u16_at(file, optional + 68)?;
+        let stack_size = u64_at(file, optional + 72)?;
+        // Nothing can fail from here on: the place would stay taken. Without a list of what to correct, some linkers say it can move and it is not true.
+        let can_move = traits & DYNAMIC_BASE != 0 && relocations.is_some_and(|(_, l)| l > 0);
+        let place = can_move.then(|| take_place(preferred_base, size as u64));
+        let (base, can_move) = match place.flatten() {
+            Some(base) => (base, true),
+            None => (preferred_base, false),
+        };
+        let is_large = characteristics & LARGE_ADDRESS_AWARE != 0;
         Ok(Self {
             source: Mutex::new(source),
             headers,
-            size: size.next_multiple_of(PAGE_SIZE as usize),
+            size,
+            base,
+            can_move,
+            scatter: match traits & DYNAMIC_BASE != 0 {
+                true if is_large && traits & HIGH_ENTROPY != 0 => Scatter::Wide,
+                true => Scatter::Low,
+                false => Scatter::None,
+            },
             placements: Mutex::new(Vec::new()),
             preferred_base,
             base_field,
             entry,
-            stack_size: u64_at(file, optional + 72)?,
-            subsystem: u16_at(file, optional + 68)?,
+            stack_size,
+            subsystem,
             relocations,
             sections,
         })
@@ -303,8 +339,8 @@ impl Image {
         Err(Status::ENTRYPOINT_NOT_FOUND)
     }
 
-    /// Puts the image where another program already has it, at its preferred address or, if they
-    /// are taken, at another one.
+    /// Puts the image where another program already has it, at the address it has been given or, if
+    /// they are taken, at another one.
     pub fn map(self: &Arc<Self>, space: &mut AddressSpace) -> Result<Mapped> {
         let size = self.size as u64;
         let mut placements = self.placements.lock();
@@ -314,16 +350,24 @@ impl Image {
         let placement = match used {
             Some(placement) => placement,
             None => {
-                let base = match space.reserve(Some(self.preferred_base), size) {
+                let base = match space.reserve(Some(self.base), size) {
                     Ok((base, _)) => base,
-                    Err(_) if self.relocations.is_some() => reserve_shared(space, size)?,
+                    Err(_) if self.relocations.is_some() => self.reserve_other(space, size)?,
                     Err(error) => return Err(error),
                 };
-                let new = Placement::new(self, base).map(Arc::new);
-                let new = new.inspect_err(|_| {
+                let new = Placement::new(self, base).or_else(|error| {
                     // The reservation is from right here: freeing it cannot fail.
                     let _ = space.release(base);
-                })?;
+                    // GNU's linker, up to 2.41, also asked to correct where each variable is within
+                    // those of its thread, and that does not change with the image. Nobody can move
+                    // such a program without breaking it.
+                    if base == self.preferred_base || error != INVALID {
+                        return Err(error);
+                    }
+                    space.reserve(Some(self.preferred_base), size)?;
+                    Placement::new(self, self.preferred_base)
+                });
+                let new = Arc::new(new?);
                 placements.push(Arc::downgrade(&new));
                 new
             }
@@ -342,7 +386,7 @@ impl Image {
                 base + self.entry
             },
             size,
-            relocated: base != self.preferred_base,
+            relocated: base != self.base && base != self.preferred_base,
         })
     }
 }
@@ -385,13 +429,72 @@ pub fn detach(path: &str) {
     });
 }
 
-fn reserve_shared(space: &mut AddressSpace, size: u64) -> Result<u64> {
-    const GAP: u64 = 0x1_0000;
-    static NEXT: AtomicU64 = AtomicU64::new(SHARED_AREA);
-    let base = NEXT.fetch_add(size.next_multiple_of(GAP) + GAP, Ordering::Relaxed);
-    // If they have run out, anywhere else.
-    let place = space.reserve(Some(base), size);
-    Ok(place.or_else(|_| space.reserve(None, size))?.0)
+/// Does it step on any of those places?
+fn is_taken(places: &BTreeMap<u64, u64>, base: u64, size: u64) -> bool {
+    let before = places.range(..base + size).next_back();
+    before.is_some_and(|(&other, &length)| other + length > base)
+}
+
+/// A place by chance for an image, where there is no other one.
+fn choose_place(places: &BTreeMap<u64, u64>, preferred: u64, size: u64) -> Option<u64> {
+    const TRIES: usize = 64;
+    let area = match preferred >> 32 {
+        0 => LOW_AREA,
+        _ => SHARED_AREA,
+    };
+    let slots = (area.end - area.start).checked_sub(size)? / GRANULARITY;
+    let mut any = (0..TRIES).map(|_| area.start + random::below(slots + 1) * GRANULARITY);
+    any.find(|&base| !is_taken(places, base, size))
+}
+
+/// The same, and nobody else will get it until it is dropped.
+fn take_place(preferred: u64, size: u64) -> Option<u64> {
+    let mut places = PLACES.lock();
+    let base = choose_place(&places, preferred, size)?;
+    places.insert(base, size);
+    Some(base)
+}
+
+impl Image {
+    /// Another address, if the one it had been given is taken in that program.
+    fn reserve_other(&self, space: &mut AddressSpace, size: u64) -> Result<u64> {
+        const TRIES: usize = 8;
+        for _ in 0..TRIES {
+            let base = choose_place(&PLACES.lock(), self.preferred_base, size);
+            if let Some(base) = base
+                && space.reserve(Some(base), size).is_ok()
+            {
+                return Ok(base);
+            }
+        }
+        // If they have run out, anywhere else.
+        Ok(space.reserve(None, size)?.0)
+    }
+}
+
+impl Image {
+    /// The address it has been given.
+    pub fn base(&self) -> u64 {
+        self.base
+    }
+
+    /// Gives it another address, before anyone uses it.
+    pub fn move_to(&mut self, base: u64) {
+        self.leave_place();
+        self.base = base;
+    }
+
+    fn leave_place(&mut self) {
+        if core::mem::take(&mut self.can_move) {
+            PLACES.lock().remove(&self.base);
+        }
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        self.leave_place();
+    }
 }
 
 /// An image at an address, with the pages that someone has already used.
