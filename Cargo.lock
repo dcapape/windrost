@@ -1356,6 +1356,8 @@ dependencies = [
  "fontdue",
  "touchpad",
  "wifi",
+ "wifi-card",
+ "wifi-intel",
  "wifi-mediatek",
 ]
 
@@ -3348,6 +3350,22 @@ name = "wifi"
 version = "0.1.0"
 
 [[package]]
+name = "wifi-card"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+]
+
+[[package]]
+name = "wifi-intel"
+version = "0.1.0"
+dependencies = [
+ "wifi",
+ "wifi-card",
+ "wifi-keys",
+]
+
+[[package]]
 name = "wifi-keys"
 version = "0.1.0"
 dependencies = [
@@ -3366,6 +3384,7 @@ name = "wifi-mediatek"
 version = "0.1.0"
 dependencies = [
  "wifi",
+ "wifi-card",
  "wifi-keys",
 ]
 

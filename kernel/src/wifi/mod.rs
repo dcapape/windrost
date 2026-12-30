@@ -2,8 +2,10 @@
 //! any other card. The passwords are not here: a service has them, `wlansvc.exe`, which is told what
 //! happens and answers what has to be done.
 
-pub mod mediatek;
+mod intel;
+mod mediatek;
 mod port;
+pub mod real;
 pub mod slot;
 pub mod tests;
 

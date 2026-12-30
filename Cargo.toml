@@ -69,6 +69,8 @@ members = [
     "usuario/wsock32",
     "usuario/xaudio2",
     "wifi",
+    "wifi/card",
+    "wifi/intel",
     "wifi/keys",
     "wifi/mediatek",
     "xtask",

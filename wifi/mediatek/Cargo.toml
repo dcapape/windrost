@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 wifi = { path = ".." }
+wifi-card = { path = "../card" }
 
 [dev-dependencies]
 wifi-keys = { path = "../keys", features = ["simulator"] }

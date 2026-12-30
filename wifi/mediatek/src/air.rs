@@ -1,14 +1,13 @@
 //! What goes before each frame that the chip sends and receives.
 
 use alloc::vec::Vec;
-use wifi::frame::{flag, kind};
+use wifi::frame::flag;
 use wifi::{Band, Channel};
+use wifi_card::air::{Received, header, is_data, is_of_keys, priority};
 
 /// The numbers with which the chip knows whom it speaks to: the access point, and everyone.
 pub const NETWORK: u8 = 1;
 pub const EVERYONE: u8 = 19;
-
-const HEADER: usize = 24;
 
 /// What is said of a frame that is sent. Each way adds the size of the whole and puts the kind in its
 /// place.
@@ -43,38 +42,6 @@ pub fn kind_of(packet: &[u8]) -> Kind {
 /// Whether it says that some frames have already been sent, which only happens by PCI Express.
 pub fn is_release(packet: &[u8]) -> bool {
     packet.get(3).is_some_and(|kind| kind >> 3 == 6)
-}
-
-/// A frame that has arrived, as it was in the air but without what the encryption added.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Received {
-    pub frame: Vec<u8>,
-    pub channel: Channel,
-    pub signal: i8,
-    /// It came encrypted, and the chip has decrypted it.
-    pub was_protected: bool,
-    /// With which of the keys of the network.
-    pub key: u8,
-    /// The number that the encryption gives to each one, to tell those that are repeated.
-    pub number: Option<u64>,
-    /// It came inside the same one as the previous one, and has its number.
-    pub is_next: bool,
-}
-
-/// How long the header is, with what the priority and the order add.
-pub fn header(frame: &[u8]) -> Option<usize> {
-    const IS_DATA: u8 = 0x08;
-    const HAS_PRIORITY: u8 = 0x80;
-    let &[kind, flags, ..] = frame.first_chunk::<HEADER>()?;
-    let has_priority = kind & 0x0C == IS_DATA && kind & HAS_PRIORITY != 0;
-    let is_ordered = flags & flag::ORDER != 0 && (has_priority || kind & 0x0C == 0);
-    Some(HEADER + 2 * usize::from(has_priority) + 4 * usize::from(is_ordered))
-}
-
-/// The priority of a frame, if it says it.
-pub fn priority(frame: &[u8]) -> Option<u8> {
-    let has_priority = header(frame)? != HEADER && frame[0] & 0x0C == 0x08;
-    has_priority.then(|| frame.get(HEADER).map(|byte| byte & 0xF))?
 }
 
 fn channel(number: u8) -> Channel {
@@ -168,20 +135,6 @@ pub fn read(packet: &[u8], antennas: u8) -> Option<Received> {
         number: number.filter(|_| was_protected),
         is_next: part == 1 || part == 2,
     })
-}
-
-/// Whether it is about keys: those have to arrive even if the rest does not.
-fn is_of_keys(frame: &[u8]) -> bool {
-    const KEYS: [u8; 8] = [0xAA, 0xAA, 3, 0, 0, 0, 0x88, 0x8E];
-    let body = header(frame).and_then(|size| frame.get(size..));
-    body.is_some_and(|body| body.starts_with(&KEYS))
-}
-
-fn is_data(frame: &[u8]) -> bool {
-    matches!(
-        frame.first(),
-        Some(&(kind::DATA | kind::EMPTY | kind::PRIORITY_DATA))
-    )
 }
 
 /// What goes before a frame for the network. `None` if it is not one.

@@ -279,7 +279,8 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
 - **Wifi:** there is a driver only for the MediaTek MT7921, by USB or inside the computer, and MT7922, and
-  it has not been tested with a real one yet. Everything else is there, with WPA2 and WPA3, and is tested with a made-up card.
+  for the Intel AX200 and AX201, and none has been tested with a real one yet. Everything else is there,
+  with WPA2 and WPA3, and is tested with a made-up card.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.

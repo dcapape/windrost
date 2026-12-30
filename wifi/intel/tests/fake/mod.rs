@@ -1,0 +1,970 @@
+//! A made-up card that only does what it is told if it is told as the real one needs it, and that does
+//! not touch the memory that it has not been given. What is known of the real one is what the OpenBSD
+//! driver does with it: this checks that ours does the same.
+
+// Each test uses a part of it.
+#![allow(dead_code)]
+
+use std::cell::{RefCell, RefMut};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use wifi::Mac;
+use wifi_intel::{ALIGNMENT, Chip, Clock, MEMORY, REGISTERS, Slot};
+
+pub const OWN: Mac = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+/// Where the memory is, for the card.
+const START: u32 = 0x1234_5000;
+
+const HOW: u32 = 0x000;
+const HAPPENED: u32 = 0x008;
+const RESET: u32 = 0x020;
+const STATE: u32 = 0x024;
+const REVISION: u32 = 0x028;
+const TABLE: u32 = 0x040;
+const RADIO: u32 = 0x09C;
+const MEMORY_AT: u32 = 0x40C;
+const MEMORY_READ: u32 = 0x41C;
+const WRITE_AT: u32 = 0x444;
+const READ_AT: u32 = 0x448;
+const WRITTEN: u32 = 0x44C;
+const READ: u32 = 0x450;
+const SENT: u32 = 0x460;
+const OFFERED: u32 = 0x1C80;
+
+/// Those from further inside, as they are asked for.
+pub const RUN: u32 = 0x0300_5C44;
+pub const KEEPS: u32 = 0x0300_3440;
+pub const PROTECTION: u32 = 0x0300_4D00;
+const RINGS_STATE: u32 = 0x0300_9808;
+
+const PIECES: u32 = 512;
+const PLACES: u32 = 256;
+const PIECE: usize = 4096;
+const NO_MORE: u32 = 0x5555_0000;
+
+pub fn word(data: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+pub fn half(data: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
+}
+
+/// The versions that the real files have.
+const VERSIONS: [(u8, u8, u8, u8); 32] = [
+    (0x0, 0x01, 99, 6),
+    (0x0, 0xC1, 99, 4),
+    (0x1, 0x08, 4, 0),
+    (0x1, 0x0C, 5, 0),
+    (0x1, 0x0D, 15, 0),
+    (0x1, 0x0E, 1, 0),
+    (0x1, 0x18, 12, 2),
+    (0x1, 0x19, 2, 0),
+    (0x1, 0x1C, 9, 7),
+    (0x1, 0x1E, 2, 1),
+    (0x1, 0x28, 5, 0),
+    (0x1, 0x2B, 2, 1),
+    (0x1, 0x6A, 3, 0),
+    (0x1, 0x77, 6, 0),
+    (0x1, 0x98, 1, 0),
+    (0x1, 0x9B, 6, 0),
+    (0x1, 0xA9, 1, 0),
+    (0x1, 0xC8, 1, 5),
+    (0x1, 0xD0, 1, 0),
+    (0x1, 0xD1, 3, 0),
+    (0x1, 0xD2, 4, 0),
+    (0x1, 0xEE, 3, 0),
+    (0x2, 0x01, 2, 0),
+    (0x3, 0x05, 1, 0),
+    (0x3, 0xFB, 99, 2),
+    (0x4, 0x04, 1, 0),
+    (0x5, 0x08, 2, 0),
+    (0x5, 0x0F, 4, 0),
+    (0x5, 0x17, 3, 2),
+    (0x5, 0x18, 1, 0),
+    (0xC, 0x00, 1, 0),
+    (0xC, 0x02, 1, 4),
+];
+
+/// How long each order is, for those that are used.
+const SIZES: [(u8, u8, usize); 30] = [
+    (0x1, 0x08, 32),
+    (0x1, 0x0C, 12),
+    (0x1, 0x0D, 1940),
+    (0x1, 0x0E, 8),
+    (0x1, 0x18, 48),
+    (0x1, 0x19, 4),
+    (0x1, 0x1E, 8),
+    (0x1, 0x28, 148),
+    (0x1, 0x2B, 28),
+    (0x1, 0x6A, 28),
+    (0x1, 0x77, 4),
+    (0x1, 0x98, 4),
+    (0x1, 0x9B, 8),
+    (0x1, 0xA9, 40),
+    (0x1, 0xC8, 28),
+    (0x1, 0xD0, 12),
+    (0x1, 0xD1, 92),
+    (0x1, 0xD2, 60),
+    (0x1, 0xEE, 32),
+    (0x2, 0x01, 8),
+    (0x2, 0x03, 4),
+    (0x3, 0x05, 24),
+    (0x4, 0x04, 20),
+    (0x5, 0x08, 32),
+    (0x5, 0x0F, 28),
+    (0x5, 0x17, 36),
+    (0x5, 0x18, 80),
+    (0xC, 0x00, 4),
+    (0xC, 0x02, 4),
+    (0x0, 0x00, 0),
+];
+
+/// The sections of each part, which are not alike.
+pub fn program() -> [Vec<Vec<u8>>; 3] {
+    let section = |which: usize, at: usize, size: usize| {
+        let byte = |place: usize| (place * 7 + at * 31 + which * 101) as u8;
+        (0..size).map(byte).collect::<Vec<u8>>()
+    };
+    let sizes: [&[usize]; 3] = [&[32768, 100, 4096], &[5, 32768], &[32768, 32768, 4097, 12]];
+    let mut which = 0;
+    sizes.map(|sizes| {
+        which += 1;
+        let all = sizes.iter().enumerate();
+        all.map(|(at, &size)| section(which, at, size)).collect()
+    })
+}
+
+pub fn part(file: &mut Vec<u8>, kind: u32, body: &[u8]) {
+    file.extend(kind.to_le_bytes());
+    file.extend((body.len() as u32).to_le_bytes());
+    file.extend(body);
+    file.resize(file.len().next_multiple_of(4), 0);
+}
+
+pub fn file_with(change: impl Fn(&mut (u8, u8, u8, u8))) -> Vec<u8> {
+    let mut file = vec![0; 4];
+    file.extend(0x0A4C_5749_u32.to_le_bytes());
+    file.resize(88, 0);
+    part(&mut file, 23, &0x0033_0018_u32.to_le_bytes());
+    part(&mut file, 6, &512_u32.to_le_bytes());
+    part(
+        &mut file,
+        22,
+        &[0, 0x51, 0x52].map(u32::to_le_bytes).concat(),
+    );
+    let mut versions = Vec::new();
+    for mut one in VERSIONS {
+        change(&mut one);
+        versions.extend([one.1, one.0, one.2, one.3]);
+    }
+    part(&mut file, 48, &versions);
+    for (which, sections) in program().iter().enumerate() {
+        if which > 0 {
+            let mark = [0xFFFF_CCCC_u32, 0xAAAA_BBBB][which - 1];
+            part(&mut file, 19, &[mark.to_le_bytes(), [0; 4]].concat());
+        }
+        for section in sections {
+            part(&mut file, 19, &[&[0, 0, 0x40, 0][..], section].concat());
+        }
+    }
+    file
+}
+
+pub fn file() -> Vec<u8> {
+    file_with(|_| {})
+}
+
+/// What it has already been told, in order.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+enum Program {
+    #[default]
+    None,
+    /// It has its program, but it still has nowhere to say it.
+    Loaded,
+    Works,
+    Begun,
+    Ready,
+}
+
+#[derive(Default)]
+struct Rings {
+    offered: u32,
+    arrived: u32,
+    turn: u32,
+    orders: u32,
+}
+
+/// The queue of the frames: where its notes and its sizes are, and up to which one it has read.
+#[derive(Clone, Copy)]
+pub struct Queue {
+    notes: u32,
+    sizes: u32,
+    turn: u32,
+}
+
+#[derive(Default)]
+pub struct Fake {
+    pub registers: HashMap<u32, u32>,
+    pub inside: HashMap<u32, u32>,
+    pub now: u64,
+    happened: u32,
+    pub resets: u32,
+    pub is_gone: bool,
+    pub is_switched_off: bool,
+    /// How many times it does not get ready when it is asked to.
+    pub deaf: u32,
+    /// How many times it is asked before it says that it has its program.
+    pub late: u32,
+    /// The next ones to start do not start.
+    pub fails_to_start: u32,
+    /// Its program is a real one, and it is only counted.
+    pub is_real: bool,
+    pub sections: [usize; 3],
+
+    program: Program,
+    has_said: bool,
+    rings: Rings,
+    /// The pieces that it has and has not used, by their number and where they are.
+    pieces: VecDeque<(u32, u32)>,
+    /// It uses the last one that it has been given, and not the first one.
+    pub is_messy: bool,
+    /// It puts several things in each piece.
+    pub is_together: bool,
+    out: VecDeque<Vec<u8>>,
+
+    pub orders: Vec<((u8, u8), Vec<u8>)>,
+    /// It does not answer to this one, or it does not want it.
+    pub mute: Option<(u8, u8)>,
+    pub refuses: Option<(u8, u8)>,
+    /// It only knows this, and what is allowed where it is.
+    pub about: u32,
+    pub allowed: Vec<u8>,
+    pub place: Option<Vec<u8>>,
+    pub reception: Vec<u8>,
+    pub network: Option<Vec<u8>>,
+    pub is_together_with: bool,
+    /// How it met the access point, and what it has been told of it later.
+    pub peer: Option<(Mac, Vec<u8>)>,
+    pub queue: Option<Queue>,
+    /// Where the next queue starts.
+    pub starts_at: u32,
+    pub is_staying: bool,
+    /// Those of each kind and number: what they protect, and what they are.
+    pub keys: HashMap<(u32, u32), Vec<u8>>,
+    /// The search in progress ends when it is told so.
+    pub search: Option<Vec<u8>>,
+
+    /// The frames that have gone out, with what was said of them.
+    pub sent: Vec<(Vec<u8>, Vec<u8>)>,
+    /// It does not say that it has finished with them.
+    pub holds: bool,
+}
+
+impl Fake {
+    fn new() -> Self {
+        let mut fake = Self {
+            // The two bands, 802.11n, and what it knows of the laws.
+            about: 0b111,
+            allowed: (1..=13)
+                .chain((36..=64).step_by(4))
+                .chain((100..=140).step_by(4))
+                .collect(),
+            ..Self::default()
+        };
+        let registers = [
+            (HOW, 0x0010_0F00),
+            (0x004, 0x1234_5678),
+            (0x03C, 0),
+            (0x088, 0),
+            (0x0A8, 0),
+            (0x100, 0),
+            (0x240, 0),
+            (0x250, 0),
+            (REVISION, 0x341),
+            (RADIO, 0x10A << 12),
+            // It has not been given another address.
+            (0x388, 0),
+            (0x38C, 0),
+            (0x380, 0x0211_2233),
+            (0x384, 0x0000_4455),
+        ];
+        fake.registers.extend(registers);
+        let inside = [(KEEPS, 0), (PROTECTION, 0), (0x0300_3458, 0)];
+        fake.inside.extend(inside);
+        fake
+    }
+
+    /// It says something on its own.
+    pub fn say(&mut self, group: u8, code: u8, data: &[u8]) {
+        self.push([code, group, 0, 0x80], data);
+    }
+
+    fn push(&mut self, what: [u8; 4], data: &[u8]) {
+        // The upper bits are its own.
+        let size = (4 + data.len()) as u32 | 1 << 26;
+        self.out
+            .push_back([&size.to_le_bytes()[..], &what, data].concat());
+    }
+
+    pub fn push_raw(&mut self, packet: Vec<u8>) {
+        self.out.push_back(packet);
+    }
+
+    /// A frame that has arrived, with what is said of it: whether it is filled or comes with others,
+    /// which one of them it is, how it was encrypted, the signal and the channel.
+    pub fn hear(&mut self, heard: &Heard, frame: &[u8]) {
+        let mut about = vec![0xEE; 48];
+        let size = frame.len() as u16;
+        about[..2].copy_from_slice(&size.to_le_bytes());
+        about[2] = heard.checks << 4;
+        about[3] = heard.flags;
+        about[4] = heard.which;
+        about[12..16].copy_from_slice(&heard.state.to_le_bytes());
+        about[32..35].copy_from_slice(&[heard.signal[0], heard.signal[1], heard.channel]);
+        about[36..40].copy_from_slice(&heard.at.to_le_bytes());
+        about.extend(frame);
+        self.say(0, 0xC1, &about);
+    }
+
+    pub fn finish_search(&mut self) {
+        assert!(self.search.take().is_some());
+        self.say(1, 0x0F, &[0; 16]);
+    }
+
+    pub fn stop_staying(&mut self) {
+        assert!(std::mem::take(&mut self.is_staying));
+        self.say(3, 0xFB, &stays(0));
+    }
+
+    /// Its program fails.
+    pub fn fall(&mut self) {
+        self.happened |= 1 << 25;
+        self.program = Program::None;
+    }
+
+    pub fn switch(&mut self, is_on: bool) {
+        self.is_switched_off = !is_on;
+        self.happened |= 1 << 7;
+    }
+
+    pub fn has(&self, group: u8, code: u8) -> Option<&Vec<u8>> {
+        let mut all = self.orders.iter().rev();
+        all.find(|one| one.0 == (group, code)).map(|one| &one.1)
+    }
+
+    fn reset(&mut self) {
+        self.resets += 1;
+        let kept = self.registers.get(&HOW).copied().unwrap();
+        self.registers.insert(HOW, kept & !(1 << 22));
+        self.registers.insert(STATE, 0);
+        self.happened = 0;
+        self.program = Program::None;
+        self.rings = Rings::default();
+        self.pieces.clear();
+        self.out.clear();
+        (self.place, self.network, self.peer) = (None, None, None);
+        (self.queue, self.search) = (None, None);
+        (self.is_together_with, self.is_staying) = (false, false);
+        self.keys.clear();
+    }
+
+    /// What it answers to each order.
+    fn obey(&mut self, group: u8, code: u8, data: &[u8]) -> Vec<u8> {
+        let size = SIZES.iter().find(|one| (one.0, one.1) == (group, code));
+        let size = size.unwrap_or_else(|| panic!("nobody uses {group:x}.{code:x}"));
+        assert_eq!(size.2, data.len(), "{group:x}.{code:x}");
+        self.orders.push(((group, code), data.into()));
+        let needed = match (group, code) {
+            (2, 3) => Program::Works,
+            (0xC, 0) => Program::Begun,
+            _ => Program::Ready,
+        };
+        assert!(
+            self.program >= needed,
+            "it is not ready for {group:x}.{code:x}"
+        );
+        const FINE: u32 = 0;
+        const DONE: u32 = 1;
+        let number = |value: u32| value.to_le_bytes().to_vec();
+        let action = |at: usize| word(data, at);
+        match (group, code) {
+            (2, 3) => {
+                assert_eq!(data, [2, 0, 0, 0]);
+                self.program = Program::Begun;
+            }
+            (0xC, 0) => {
+                self.say(1, 0x04, &[0; 4]);
+                self.program = Program::Ready;
+            }
+            (0xC, 2) => return self.tell_all(),
+            (1, 0xC8) => return self.tell_laws(data),
+            (1, 0x08) => {
+                assert_eq!(word(data, 0), 0);
+                assert_eq!(self.place.is_some(), action(4) != 1);
+                assert!(action(4) != 3 || self.network.is_none());
+                self.place = (action(4) != 3).then(|| data.into());
+            }
+            (5, 0x08) => {
+                assert!(self.place.is_some());
+                self.reception = data.into();
+            }
+            (1, 0x28) => {
+                assert_eq!(self.network.is_some(), action(4) != 1);
+                assert!(action(4) != 3 || !self.is_together_with);
+                self.network = (action(4) != 3).then(|| data.into());
+            }
+            (1, 0x2B) => {
+                assert!(self.place.is_some() && self.network.is_some());
+                assert_eq!(self.is_together_with, action(4) == 3);
+                assert!(action(4) != 3 || self.peer.is_none());
+                assert_eq!([word(data, 8), word(data, 20)], [0; 2]);
+                assert_eq!([word(data, 12), word(data, 16)], [!0; 2]);
+                self.is_together_with = action(4) == 1;
+                return number(FINE);
+            }
+            (1, 0x18) => {
+                assert!(self.is_together_with);
+                let mac = data[8..14].try_into().unwrap();
+                match (&mut self.peer, data[0]) {
+                    (peer @ None, 0) => *peer = Some((mac, data.into())),
+                    (Some(peer), 1) => peer.1 = data.into(),
+                    _ => panic!("there is one already, or none"),
+                }
+                return number(DONE);
+            }
+            (1, 0x19) => {
+                assert!(self.queue.is_none());
+                self.peer.take().unwrap();
+                self.keys.clear();
+                return number(DONE);
+            }
+            (1, 0x1E) => {
+                assert_eq!(data[..6], [0, 0, 0, 0, 0xFF, 0xFF]);
+                // It is only emptied when nothing else can come in.
+                assert_eq!(
+                    self.peer.as_ref().unwrap().1[20..28],
+                    [0, 16, 0, 0, 0, 16, 0, 0]
+                );
+            }
+            (5, 0x17) if word(data, 0) == 0 => {
+                assert!(self.peer.is_some() && self.queue.is_none());
+                assert_eq!([word(data, 4), word(data, 8), word(data, 12)], [1, 15, 0]);
+                assert_eq!([word(data, 16), word(data, 24), word(data, 32)], [5, 0, 0]);
+                let (sizes, notes) = (word(data, 20), word(data, 28));
+                assert_eq!((sizes % 64, notes % 256), (0, 0));
+                let turn = self.starts_at;
+                self.queue = Some(Queue { notes, sizes, turn });
+                let [low, high] = (turn as u16).to_le_bytes();
+                return vec![1, 0, 0, 0, low, high, 0, 0];
+            }
+            (5, 0x17) => {
+                assert_eq!([word(data, 0), word(data, 4), word(data, 8)], [1, 1, 15]);
+                assert!(self.queue.take().is_some());
+            }
+            (3, 0x05) => {
+                assert!(self.is_together_with);
+                assert_eq!(self.is_staying, action(4) == 3);
+                self.is_staying = action(4) == 1;
+                self.say(3, 0xFB, &stays(self.is_staying.into()));
+            }
+            (5, 0x18) => {
+                assert!(self.peer.is_some());
+                assert_eq!([word(data, 0), word(data, 4)], [1, 1]);
+                let which = (word(data, 12), word(data, 8));
+                self.keys.insert(which, data[16..].into());
+            }
+            (1, 0x0D) => {
+                assert!(self.search.is_none());
+                self.search = Some(data.into());
+            }
+            (1, 0x0E) => self.finish_search(),
+            _ => {}
+        }
+        number(FINE)
+    }
+
+    fn tell_all(&mut self) -> Vec<u8> {
+        let mut all = vec![0; 468];
+        let mut write =
+            |at: usize, value: u32| all[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        write(8, self.about);
+        write(12, 0b11);
+        write(16, 0b11);
+        write(20, 1);
+        write(24, 110);
+        for (at, flags) in self.flags().into_iter().enumerate() {
+            write(28 + at * 4, flags);
+        }
+        all
+    }
+
+    /// First, what it has written inside; and then, what is allowed in this country.
+    fn flags(&self) -> Vec<u32> {
+        let order = (1..=14).chain((36..=144).step_by(4));
+        let order = order.chain((149..=181).step_by(4));
+        let flags = |number| u32::from(self.allowed.contains(&number)) * 0b1001;
+        order.map(flags).collect()
+    }
+
+    fn tell_laws(&mut self, data: &[u8]) -> Vec<u8> {
+        assert_eq!(data[..4], [b'Z', b'Z', 0x10, 0]);
+        // Here the one that is in the middle of the first band is not.
+        self.allowed.retain(|&number| number != 7);
+        let flags = self.flags();
+        let mut all = vec![0; 16];
+        all.extend((flags.len() as u32).to_le_bytes());
+        flags.iter().for_each(|one| all.extend(one.to_le_bytes()));
+        all
+    }
+}
+
+fn stays(starts: u32) -> Vec<u8> {
+    [0, 1, starts, 0].map(u32::to_le_bytes).concat()
+}
+
+/// What is said of a frame.
+#[derive(Clone, Copy)]
+pub struct Heard {
+    pub flags: u8,
+    pub which: u8,
+    pub checks: u8,
+    pub state: u32,
+    pub signal: [u8; 2],
+    pub channel: u8,
+    pub at: u32,
+}
+
+pub const WHOLE: u32 = 0b11;
+pub const DECRYPTED: u32 = 2 << 8 | 1 << 5 | 1 << 6 | 1 << 11;
+
+impl Default for Heard {
+    fn default() -> Self {
+        Self {
+            flags: 0,
+            which: 0,
+            checks: 0,
+            state: WHOLE,
+            signal: [50, 0],
+            channel: 36,
+            at: 1000,
+        }
+    }
+}
+
+pub struct Board {
+    pub fake: Rc<RefCell<Fake>>,
+    memory: Vec<u8>,
+}
+
+impl Board {
+    fn at(address: u32) -> usize {
+        let at = address.checked_sub(START).expect("that is not shared");
+        assert!((at as usize) < MEMORY, "that is not shared");
+        at as usize
+    }
+
+    fn fake(&self) -> RefMut<'_, Fake> {
+        self.fake.borrow_mut()
+    }
+
+    /// An address of those that it is given, which are twice as long.
+    fn long(&self, at: usize) -> u32 {
+        assert_eq!(word(&self.memory, at + 4), 0);
+        word(&self.memory, at)
+    }
+
+    fn state(&self) -> u32 {
+        let fake = self.fake.borrow();
+        let state = fake.registers.get(&STATE).copied().unwrap_or(0);
+        let works = state >> 2 & 1;
+        let is_on = u32::from(!fake.is_switched_off) << 27;
+        state | works | is_on
+    }
+
+    fn table(&self) -> usize {
+        let fake = self.fake.borrow();
+        assert_eq!(fake.registers[&(TABLE + 4)], 0);
+        Self::at(fake.registers[&TABLE])
+    }
+
+    /// Reads its program, if everything that it needs is where it says.
+    fn run(&mut self) {
+        let table = self.table();
+        let revision = self.fake().registers[&REVISION];
+        assert_eq!(word(&self.memory, table), revision & 0xFFFF);
+        assert_eq!(word(&self.memory, table + 4), 448);
+        // Long notes, 512 places and pieces of 4 KB.
+        assert_eq!(word(&self.memory, table + 8), 1 << 8 | 9 << 4 | 4 << 9);
+        assert_eq!(self.memory[table + 56], 5);
+        let used = [24, 32, 40, 48].map(|at| self.long(table + at));
+        for (address, by) in used.into_iter().zip([256, 256, 16, 256]) {
+            assert_eq!(address % by, 0);
+        }
+        let turn = Self::at(used[2]);
+        assert_eq!(word(&self.memory, turn), 0);
+        let known: Vec<_> = (0..448)
+            .filter(|&at| word(&self.memory, table + at * 4) != 0)
+            .collect();
+        let is_real = self.fake().is_real;
+        for (which, list) in [704, 192, 1216].into_iter().enumerate() {
+            let all = (0..64).map(|at| self.long(table + list + at * 8));
+            let all: Vec<_> = all.take_while(|&address| address != 0).collect();
+            assert!(all.is_sorted());
+            self.fake().sections[which] = all.len();
+        }
+        let expected = if is_real {
+            Default::default()
+        } else {
+            program()
+        };
+        for (list, sections) in [704, 192, 1216].into_iter().zip(expected) {
+            for (which, section) in sections.iter().enumerate() {
+                let address = self.long(table + list + which * 8);
+                assert_eq!(address as usize % ALIGNMENT, 0);
+                let own = Self::at(address);
+                assert!(self.memory[own..own + section.len()] == section[..]);
+            }
+            let end = (list + sections.len() * 8) / 4;
+            let limit = list / 4 + 128;
+            assert!(is_real || !known.iter().any(|at| (end..limit).contains(at)));
+        }
+        let mut fake = self.fake();
+        if fake.fails_to_start > 0 {
+            fake.fails_to_start -= 1;
+            return;
+        }
+        fake.program = Program::Loaded;
+        fake.has_said = false;
+    }
+
+    /// Takes the pieces that it has been offered.
+    fn take_pieces(&mut self, limit: u32) {
+        assert_eq!(limit % 8, 0);
+        assert!(limit < PIECES);
+        let ring = Self::at(self.long(self.table() + 24));
+        while self.fake().rings.offered != limit {
+            let at = self.fake().rings.offered;
+            let note = self.long(ring + at as usize * 8);
+            let (number, address) = (note & 0xFFF, note & !0xFFF);
+            assert!((1..=PIECES).contains(&number));
+            assert_eq!(word(&self.memory, Self::at(address)), NO_MORE);
+            let mut fake = self.fake();
+            assert!(
+                !fake
+                    .pieces
+                    .iter()
+                    .any(|one| one.0 == number || one.1 == address)
+            );
+            fake.pieces.push_back((number, address));
+            fake.rings.offered = (at + 1) % PIECES;
+        }
+        let mut fake = self.fake();
+        if fake.program == Program::Loaded {
+            fake.program = Program::Works;
+            let mut about = vec![0; 188];
+            about[..2].copy_from_slice(&0xCAFE_u16.to_le_bytes());
+            about[20..24].copy_from_slice(&0x0045_0000_u32.to_le_bytes());
+            about[108..112].copy_from_slice(&0x0080_0000_u32.to_le_bytes());
+            fake.say(0, 0x01, &about);
+        }
+    }
+
+    /// Puts what it has to say where there is room for it.
+    fn give(&mut self) {
+        while !self.fake().out.is_empty() {
+            let mut fake = self.fake();
+            // A full ring would be like an empty one.
+            let next = (fake.rings.arrived + 1) % PIECES;
+            let piece = match fake.is_messy {
+                true => fake.pieces.pop_back(),
+                false => fake.pieces.pop_front(),
+            };
+            let Some((number, address)) = piece else {
+                return;
+            };
+            let mut data = Vec::new();
+            while let Some(packet) = fake.out.front() {
+                let fits = data.len() + packet.len() <= PIECE;
+                if !data.is_empty() && !(fits && fake.is_together) {
+                    break;
+                }
+                assert!(fits, "it is too long");
+                data.extend(fake.out.pop_front().unwrap());
+                data.resize(data.len().next_multiple_of(64), 0xEE);
+            }
+            let at = fake.rings.arrived as usize;
+            fake.rings.arrived = next;
+            drop(fake);
+            data.truncate(PIECE);
+            if data.len() < PIECE {
+                data.extend(NO_MORE.to_le_bytes());
+            }
+            let own = Self::at(address);
+            self.memory[own..own + data.len()].copy_from_slice(&data);
+            let table = self.table();
+            let used = Self::at(self.long(table + 32)) + at * 4;
+            self.memory[used..used + 4].copy_from_slice(&(number | 0xAB_0000).to_le_bytes());
+            let turn = Self::at(self.long(table + 40));
+            // The upper bits are others.
+            let value = next as u16 | 0x4000;
+            self.memory[turn..turn + 2].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    /// The pieces of something that has been given to it.
+    fn read_note(&self, note: usize) -> Vec<Vec<u8>> {
+        let count = usize::from(half(&self.memory, note));
+        let one = |at: usize| {
+            let at = note + 2 + at * 10;
+            let size = usize::from(half(&self.memory, at));
+            assert!(size > 0);
+            let own = Self::at(self.long(at + 2));
+            self.memory[own..own + size].to_vec()
+        };
+        (0..count).map(one).collect()
+    }
+
+    fn take_orders(&mut self, limit: u32) {
+        let ring = Self::at(self.long(self.table() + 48));
+        while self.fake().rings.orders != limit {
+            let at = self.fake().rings.orders;
+            let pieces = self.read_note(ring + at as usize * 256);
+            assert_eq!(pieces[0].len(), pieces.concat().len().min(20));
+            let whole = pieces.concat();
+            let [code, group, number, queue, low, high, _, version] = whole[..8] else {
+                panic!("it is cut");
+            };
+            assert_eq!((u32::from(number), queue, version), (at, 0, 0));
+            let data = &whole[8..];
+            assert_eq!(usize::from(u16::from_le_bytes([low, high])), data.len());
+            let mut fake = self.fake();
+            fake.rings.orders = (at + 1) % PLACES;
+            if fake.mute == Some((group, code)) || fake.program < Program::Works {
+                continue;
+            }
+            if fake.refuses == Some((group, code)) {
+                fake.push([code, group | 0x40, number, 0], &[0; 4]);
+                continue;
+            }
+            let answer = fake.obey(group, code, data);
+            // It has to be before what it says because of it.
+            let last = fake.out.pop_back();
+            let (is_news, last) = match last {
+                Some(last) if last[7] == 0x80 && last[4..6] != [0xC1, 0] => (true, Some(last)),
+                last => (false, last),
+            };
+            if !is_news {
+                fake.out.extend(last.clone());
+            }
+            fake.push([code, group, number, 0], &answer);
+            if is_news {
+                fake.out.extend(last);
+            }
+        }
+    }
+
+    fn take_frames(&mut self, limit: u32) {
+        loop {
+            let queue = self.fake().queue.expect("there is no queue");
+            let at = queue.turn;
+            if at == limit {
+                return;
+            }
+            let pieces = self.read_note(Self::at(queue.notes) + at as usize * 256);
+            let whole = pieces.concat();
+            assert_eq!(whole[..4], [0x1C, 0, at as u8, 1]);
+            let (about, rest) = whole[4..].split_at(20);
+            let help = half(about, 2);
+            let header = usize::from(help >> 8 & 0x1F) * 2;
+            let filled = header.next_multiple_of(4);
+            assert_eq!(help >> 13 & 1 != 0, filled != header);
+            assert_eq!(pieces[0].len(), 20);
+            assert_eq!(pieces[1].len(), 4 + filled);
+            let frame = [&rest[..header], &rest[filled..]].concat();
+            assert_eq!(usize::from(half(about, 0)), frame.len());
+            let size = half(&self.memory, Self::at(queue.sizes) + at as usize * 2);
+            assert_eq!(usize::from(size), frame.len().div_ceil(4));
+            let mut fake = self.fake();
+            fake.sent.push((about.into(), frame));
+            fake.queue.as_mut().unwrap().turn = (at + 1) % PLACES;
+            if !fake.holds {
+                fake.release((at + 1) % PLACES);
+            }
+        }
+    }
+}
+
+impl Fake {
+    /// It has finished with those before that one.
+    pub fn release(&mut self, up_to: u32) {
+        let mut answer = vec![0; 48];
+        (answer[0], answer[40]) = (1, 1);
+        answer[44..48].copy_from_slice(&up_to.to_le_bytes());
+        self.push([0x1C, 0, up_to.wrapping_sub(1) as u8, 1], &answer);
+    }
+}
+
+impl Slot for Board {
+    fn read(&mut self, register: u32) -> u32 {
+        assert!(register.is_multiple_of(4) && u64::from(register) < REGISTERS);
+        if self.fake().is_gone {
+            return !0;
+        }
+        let state = self.state();
+        let mut fake = self.fake();
+        match register {
+            STATE => state,
+            HAPPENED => {
+                if fake.program == Program::Loaded && fake.happened & 1 == 0 && !fake.has_said {
+                    fake.has_said = fake.late == 0;
+                    fake.happened |= u32::from(fake.has_said);
+                    fake.late = fake.late.saturating_sub(1);
+                }
+                fake.happened
+            }
+            READ => {
+                let at = fake.registers[&READ_AT];
+                let is_awake = state & 1 << 3 != 0;
+                assert!(is_awake || [KEEPS, PROTECTION].contains(&at), "it sleeps");
+                match at {
+                    RINGS_STATE => 1 << 31,
+                    _ => *fake.inside.get(&at).unwrap_or_else(|| panic!("{at:#x}")),
+                }
+            }
+            MEMORY_READ => {
+                assert!(state & 1 << 3 != 0);
+                let at = fake.registers[&MEMORY_AT];
+                fake.registers.insert(MEMORY_AT, at + 4);
+                match at {
+                    0x0045_0000 | 0x0080_0000 => 1,
+                    0x0045_0004 => 0x34,
+                    0x0080_0004 => 0x2010_1234,
+                    _ => panic!("{at:#x} is not of the faults"),
+                }
+            }
+            RESET => fake.registers.get(&RESET).copied().unwrap_or(0),
+            _ => *fake
+                .registers
+                .get(&register)
+                .unwrap_or_else(|| panic!("{register:#x}")),
+        }
+    }
+
+    fn write(&mut self, register: u32, value: u32) {
+        assert!(register.is_multiple_of(4) && u64::from(register) < REGISTERS);
+        if self.fake().is_gone {
+            return;
+        }
+        let state = self.state();
+        let mut fake = self.fake();
+        match register {
+            HAPPENED => fake.happened &= !value,
+            HOW if value & 1 << 22 != 0 && fake.deaf > 0 => {
+                fake.deaf -= 1;
+                fake.registers.insert(HOW, value & !(1 << 22));
+            }
+            STATE => {
+                assert_eq!(value & !0x0800_000D, 0);
+                fake.registers.insert(STATE, value & 0b1100);
+            }
+            RESET if value & 1 << 7 != 0 => {
+                fake.reset();
+                fake.registers.insert(RESET, 0);
+            }
+            RESET => {
+                assert_eq!(value, 1 << 9);
+                fake.registers.insert(RESET, 1 << 8 | 1 << 9);
+            }
+            WRITTEN => {
+                let at = fake.registers[&WRITE_AT];
+                assert!(state & 1 << 3 != 0 || at == KEEPS, "it sleeps");
+                fake.inside.insert(at, value);
+                if (at, value) == (RUN, 1) {
+                    drop(fake);
+                    self.run();
+                }
+            }
+            OFFERED => {
+                assert!(fake.program >= Program::Loaded);
+                drop(fake);
+                self.take_pieces(value);
+            }
+            SENT => {
+                assert!(value & 0xFFFF < PLACES);
+                drop(fake);
+                match value >> 16 {
+                    0 => self.take_orders(value & 0xFFFF),
+                    1 => self.take_frames(value & 0xFFFF),
+                    queue => panic!("nobody uses {queue}"),
+                }
+            }
+            _ => {
+                fake.registers.insert(register, value);
+            }
+        }
+    }
+
+    fn address(&self) -> u32 {
+        START
+    }
+
+    fn word(&mut self, at: usize) -> u32 {
+        assert_eq!(at % 4, 0);
+        let has_program = self.fake().program > Program::Loaded;
+        if has_program && !self.fake().is_gone {
+            self.give();
+        }
+        word(&self.memory, at)
+    }
+
+    fn set_word(&mut self, at: usize, value: u32) {
+        assert_eq!(at % 4, 0);
+        self.store(at, &value.to_le_bytes());
+    }
+
+    fn load(&mut self, at: usize, target: &mut [u8]) {
+        target.copy_from_slice(&self.memory[at..at + target.len()]);
+    }
+
+    fn store(&mut self, at: usize, data: &[u8]) {
+        self.memory[at..at + data.len()].copy_from_slice(data);
+    }
+}
+
+impl Clock for Board {
+    fn now(&self) -> u64 {
+        self.fake.borrow().now
+    }
+
+    fn rest(&mut self, _: u64) {
+        self.fake().now += 1;
+    }
+
+    fn sleep(&mut self, milliseconds: u64) {
+        self.fake().now += milliseconds;
+    }
+}
+
+/// A card that has just been turned on.
+pub fn off(product: u16) -> (Chip<Board>, Rc<RefCell<Fake>>) {
+    let fake = Rc::new(RefCell::new(Fake::new()));
+    let board = Board {
+        fake: fake.clone(),
+        memory: vec![0xEE; MEMORY],
+    };
+    (Chip::new(board, product, true), fake)
+}
+
+/// And one that already works.
+pub fn started() -> (Chip<Board>, Rc<RefCell<Fake>>) {
+    let (mut chip, fake) = off(0x2723);
+    chip.start(&file()).unwrap();
+    (chip, fake)
+}
+
+/// The numbers of the channels where it looks for networks.
+pub fn searched(order: &[u8]) -> HashSet<u8> {
+    let count = usize::from(order[45]);
+    (0..count).map(|at| order[48 + at * 8 + 4]).collect()
+}

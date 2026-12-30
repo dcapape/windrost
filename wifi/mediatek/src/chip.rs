@@ -1,26 +1,20 @@
 //! The card, for whoever uses it: it is told what to do and it says what it hears.
 
-use crate::air::{self, Kind, Received};
+use crate::air::{self, Kind};
 use crate::link::Link;
 use crate::message::{News, Order, Told, Waited};
-use crate::records::{self, Body, Faster, Peer};
-use crate::start::{Step, channels};
+use crate::records::{self, Peer};
+use crate::start::Step;
 use crate::{Failure, Result};
-use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use wifi::element::{self, kind as piece};
 use wifi::frame::flag;
-use wifi::station::{Action, Heard, Key, KeyKind, Network, rates};
+use wifi::station::{Action, Key, KeyKind, Network, rates};
 use wifi::wire::Report;
 use wifi::{Band, Mac};
-
-/// The network that it is in, or that it is coming into.
-struct Joined {
-    network: Network,
-    is_in: bool,
-    /// When something of it was last heard.
-    heard: u64,
-}
+use wifi_card::air::channels;
+use wifi_card::network::{Body, Faster};
+use wifi_card::{Due, State};
 
 pub struct Chip<L> {
     pub(crate) link: L,
@@ -34,15 +28,12 @@ pub struct Chip<L> {
     pub(crate) antennas: u8,
     pub(crate) has_correction: bool,
     pub(crate) has_five: bool,
-    reports: VecDeque<Report>,
+    state: State,
     is_fallen: bool,
-    /// Until when its search is waited for, and the number of the last one.
-    search: Option<u64>,
+    /// The number of the last search.
     search_turn: u8,
-    joined: Option<Joined>,
     /// The last key of the data for everyone.
     group: Option<(u8, [u8; 16])>,
-    seen: Seen,
 }
 
 impl<L: Link> Chip<L> {
@@ -57,13 +48,10 @@ impl<L: Link> Chip<L> {
             antennas: 1,
             has_correction: false,
             has_five: false,
-            reports: VecDeque::new(),
+            state: State::default(),
             is_fallen: false,
-            search: None,
             search_turn: 0,
-            joined: None,
             group: None,
-            seen: Seen::default(),
         }
     }
 
@@ -94,15 +82,8 @@ impl<L: Link> Chip<L> {
     pub(crate) fn forget(&mut self) {
         self.waited = None;
         self.is_fallen = false;
-        self.reports.clear();
-        if self.search.take().is_some() {
-            self.reports.push_back(Report::Scanned);
-        }
-        if self.joined.take().is_some() {
-            self.reports.push_back(Report::Lost);
-        }
+        self.state.forget();
         self.group = None;
-        self.seen = Seen::default();
     }
 
     /// Reads the next thing that has arrived. False if there is nothing.
@@ -113,7 +94,8 @@ impl<L: Link> Chip<L> {
         match air::kind_of(&packet) {
             Kind::Frame => {
                 if let Some(received) = air::read(&packet, self.antennas) {
-                    self.hear(received);
+                    let now = self.link.now();
+                    self.state.hear(received, now);
                 }
             }
             Kind::Told => {
@@ -140,41 +122,13 @@ impl<L: Link> Chip<L> {
     }
 
     fn finish_search(&mut self) {
-        if self.search.take().is_some() {
-            self.reports.push_back(Report::Scanned);
-        }
-        // Meanwhile it was in other channels.
         let now = self.link.now();
-        if let Some(joined) = &mut self.joined {
-            joined.heard = now;
-        }
-    }
-
-    fn hear(&mut self, received: Received) {
-        /// Those that nobody takes are lost.
-        const MOST: usize = 2048;
-        let from = &received.frame[10..16];
-        if let Some(joined) = &mut self.joined
-            && joined.network.mac == *from
-        {
-            joined.heard = self.link.now();
-        }
-        if !self.seen.is_new(&received) || self.reports.len() >= MOST {
-            return;
-        }
-        let heard = Heard {
-            channel: received.channel,
-            signal: received.signal,
-            was_protected: received.was_protected,
-        };
-        self.reports.push_back(Report::Frame(received.frame, heard));
+        self.state.finish_search(now);
     }
 
     /// Everything that has happened. If its program has failed, it has to be started again, and then
     /// this says what has been lost.
     pub fn receive(&mut self) -> Result<Vec<Report>, L::Error> {
-        /// Several beacons are lost now and then, but not so many.
-        const LOST: u64 = 7000;
         /// So that the others also have their turn.
         const MOST: usize = 256;
         for _ in 0..MOST {
@@ -185,19 +139,15 @@ impl<L: Link> Chip<L> {
         if self.is_fallen {
             return Err(Failure::Fallen);
         }
-        let now = self.link.now();
-        match self.search {
-            Some(until) if now >= until => self.stop_search()?,
-            Some(_) => {}
-            None => {
-                let is_lost = |one: &&Joined| one.is_in && now.saturating_sub(one.heard) > LOST;
-                if self.joined.as_ref().is_some_and(|one| is_lost(&one)) {
-                    self.leave()?;
-                    self.reports.push_back(Report::Lost);
-                }
+        match self.state.due(self.link.now()) {
+            Some(Due::StopSearch) => self.stop_search()?,
+            Some(Due::Leave) => {
+                self.leave()?;
+                self.state.lost();
             }
+            None => {}
         }
-        Ok(self.reports.drain(..).collect())
+        Ok(self.state.take())
     }
 
     pub fn perform(&mut self, action: &Action) -> Result<(), L::Error> {
@@ -223,15 +173,9 @@ impl<L: Link> Chip<L> {
     }
 
     fn search(&mut self, name: &[u8]) -> Result<(), L::Error> {
-        const PATIENCE: u64 = 15_000;
         const FIRST: usize = 32;
         const PIECES: usize = 600;
-        if self.search.is_some() {
-            return Ok(());
-        }
-        if self.joined.as_ref().is_some_and(|one| !one.is_in) {
-            // It cannot leave the channel in the middle of that.
-            self.reports.push_back(Report::Scanned);
+        if !self.state.can_search() {
             return Ok(());
         }
         self.search_turn = (self.search_turn + 1) & 0x7F;
@@ -271,12 +215,12 @@ impl<L: Link> Chip<L> {
         body = body.zeros(6 * 36).bytes(&wifi::EVERYONE).zeros(6 + 63);
         body = body.bytes(&[has_name.into()]);
         self.tell(Order::SCAN, &body.0)?;
-        self.search = Some(self.link.now() + PATIENCE);
+        self.state.search(self.link.now());
         Ok(())
     }
 
     fn stop_search(&mut self) -> Result<(), L::Error> {
-        if self.search.is_some() {
+        if self.state.is_searching() {
             self.tell(Order::CANCEL_SCAN, &[self.search_turn, 0, 0, 0])?;
             self.finish_search();
         }
@@ -287,11 +231,7 @@ impl<L: Link> Chip<L> {
         self.stop_search()?;
         self.leave()?;
         self.go_to(network)?;
-        self.joined = Some(Joined {
-            network: network.clone(),
-            is_in: false,
-            heard: self.link.now(),
-        });
+        self.state.join(network, self.link.now());
         self.clear_counts(air::NETWORK.into())?;
         let peer = Peer {
             network,
@@ -309,11 +249,9 @@ impl<L: Link> Chip<L> {
         elements: &[u8],
         has_priorities: bool,
     ) -> Result<(), L::Error> {
-        let Some(mut joined) = self.joined.take() else {
+        let Some(network) = &self.state.enter(self.link.now()) else {
             return Ok(());
         };
-        (joined.is_in, joined.heard) = (true, self.link.now());
-        let network = &joined.network;
         let known = [elements, &network.elements];
         // Without priorities there is none of this either.
         let own = self.faster();
@@ -332,7 +270,6 @@ impl<L: Link> Chip<L> {
         ];
         let (peer, everyone) = (peer.record(), records::everyone(network.mac));
         let priorities = records::priorities(said, has_priorities);
-        self.joined = Some(joined);
         for record in records {
             self.ask(Order::NETWORK, &record)?;
         }
@@ -352,12 +289,12 @@ impl<L: Link> Chip<L> {
         if key.kind == KeyKind::Group {
             self.group = Some((key.number, key.key));
         }
-        self.seen.start(key);
+        self.state.install(key);
         Ok(())
     }
 
     fn send(&mut self, frame: &[u8], is_protected: bool) -> Result<(), L::Error> {
-        let Some(joined) = &self.joined else {
+        let Some(joined) = self.state.joined() else {
             return Ok(());
         };
         let mut frame = Vec::from(frame);
@@ -372,11 +309,10 @@ impl<L: Link> Chip<L> {
     }
 
     fn leave(&mut self) -> Result<(), L::Error> {
-        let Some(joined) = self.joined.take() else {
+        let Some(joined) = self.state.leave() else {
             return Ok(());
         };
         self.group = None;
-        self.seen = Seen::default();
         self.ask(Order::STATION, &records::forget(joined.network.mac))?;
         self.clear_counts(air::NETWORK.into())?;
         if joined.is_in {
@@ -384,79 +320,5 @@ impl<L: Link> Chip<L> {
             self.ask(Order::NETWORK, &left)?;
         }
         Ok(())
-    }
-}
-
-/// How many kinds of frames have their own count: one for each priority, and that of the orders.
-const KINDS: usize = 17;
-const ORDERS: usize = KINDS - 1;
-
-/// What has already arrived, so as not to give the same thing twice: because the network has not heard
-/// that it had arrived, or because someone repeats what they have heard.
-#[derive(Default)]
-struct Seen {
-    /// The last number with the key of this computer, and with those of everyone.
-    own: [u64; KINDS],
-    group: [[u64; KINDS]; 4],
-    /// The order number of the last one of each kind that was only for this computer.
-    orders: [Option<u16>; KINDS],
-    /// The first one of those that came together was not new.
-    is_dropping: bool,
-}
-
-impl Seen {
-    fn start(&mut self, key: &Key) {
-        let used = key.sequence.iter().rev();
-        let used = used.fold(0, |all, &byte| all << 8 | u64::from(byte));
-        match key.kind {
-            KeyKind::Pairwise => self.own = [used; KINDS],
-            KeyKind::Group => self.group[usize::from(key.number & 3)] = [used; KINDS],
-            // The chip does not check them, and they are not believed.
-            KeyKind::Management => {}
-        }
-    }
-
-    fn is_new(&mut self, received: &Received) -> bool {
-        if received.is_next && self.is_dropping {
-            return false;
-        }
-        let is_new = self.check(received);
-        if !received.is_next {
-            self.is_dropping = !is_new;
-        }
-        is_new
-    }
-
-    fn check(&mut self, received: &Received) -> bool {
-        let frame = &received.frame;
-        let is_for_all = frame[4] & 1 != 0;
-        let kind = match frame[0] >> 2 & 3 {
-            2 => air::priority(frame).unwrap_or(0).into(),
-            _ => ORDERS,
-        };
-        if !is_for_all && !received.is_next {
-            let order = u16::from_le_bytes([frame[22], frame[23]]);
-            let is_again = frame[1] & flag::AGAIN != 0;
-            if is_again && self.orders[kind] == Some(order) {
-                return false;
-            }
-            self.orders[kind] = Some(order);
-        }
-        if !received.was_protected {
-            return true;
-        }
-        let Some(number) = received.number else {
-            // Without it, there is no way to know.
-            return false;
-        };
-        let last = match is_for_all {
-            true => &mut self.group[usize::from(received.key)][kind],
-            false => &mut self.own[kind],
-        };
-        let is_new = number > *last || received.is_next && number == *last;
-        if is_new {
-            *last = number;
-        }
-        is_new
     }
 }

@@ -25,8 +25,11 @@ mod start;
 pub mod usb;
 
 pub use chip::Chip;
-pub use link::{Clock, Link};
+pub use link::Link;
 pub use start::Step;
+pub use wifi_card::{Clock, Failure};
+
+use wifi_card::Result;
 
 /// One of those that are known, with the files that it needs, as they are called in linux-firmware.
 pub struct Model {
@@ -50,28 +53,3 @@ pub const MODELS: [Model; 2] = [
         code: "WIFI_RAM_CODE_MT7922_1.bin",
     },
 ];
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Failure<E> {
-    Bus(E),
-    /// A model that is not known, or whose firmware is another one.
-    Model(u32),
-    /// The file is not a firmware, or is cut.
-    File,
-    /// It does not do what it is told, or does not say so.
-    Silent,
-    /// It answers something that does not fit.
-    Nonsense,
-    /// It does not want the firmware.
-    Refused,
-    /// Its own program has failed.
-    Fallen,
-}
-
-impl<E> From<E> for Failure<E> {
-    fn from(error: E) -> Self {
-        Self::Bus(error)
-    }
-}
-
-type Result<T, E> = core::result::Result<T, Failure<E>>;
