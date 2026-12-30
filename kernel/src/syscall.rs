@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, AfdPollInfo, Arrival, CURRENT_PROCESS, CURRENT_THREAD, ClientId, CompletionPacket,
     Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
-    FileDirectoryInformation, FileRenameInformation, FileStandardInformation,
+    FileDirectoryInformation, FileRenameInformation, FileStandardInformation, FirewallRule,
     IoStatus, NewProcess, ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status,
     ThreadBasicInformation, UnicodeString, VolumeAttributes, VolumeInformation, file, integrity,
     memory, network, rights, syscall,
@@ -217,6 +217,7 @@ impl Call<'_> {
             syscall::CREATE_TIMER => self.create_timer(),
             syscall::SET_TIMER => self.set_timer(),
             syscall::CANCEL_TIMER => self.cancel_timer(),
+            syscall::CONTROL_FIREWALL => self.control_firewall(),
             syscall::TOKEN_CONTROL => self.token_control(),
             _ => Err(Status::INVALID_SYSTEM_SERVICE),
         }
@@ -2282,6 +2283,34 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    // (operation, and what each one of `comun::nt::firewall` says)
+    fn control_firewall(&self) -> Result<Status> {
+        use net::firewall as wall;
+        let (operation, a) = (self.arg(0)? as u32, self.arg(1)?);
+        if !matches!(operation, nt::firewall::STATE | nt::firewall::LIST) {
+            security::require(integrity::HIGH)?;
+        }
+        match operation {
+            nt::firewall::STATE => self.write(a, wall::state()?)?,
+            nt::firewall::LIST => {
+                let most = self.arg(2)? as u32 as usize;
+                for (at, rule) in wall::rules()?.into_iter().take(most).enumerate() {
+                    let offset = (at * size_of::<FirewallRule>()) as u64;
+                    self.write(a.wrapping_add(offset), rule)?;
+                }
+            }
+            nt::firewall::SWITCH => wall::switch(a as u32 != 0)?,
+            nt::firewall::ADD => wall::add(self.read(a)?)?,
+            nt::firewall::REMOVE => {
+                let name: [u16; 64] = self.read(a)?;
+                self.write(self.arg(2)?, wall::remove(&name)? as u32)?;
+            }
+            nt::firewall::RESET => wall::reset()?,
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(Status::SUCCESS)
+    }
+
     fn sound(&self) -> Result<Arc<Stream>> {
         match self.object(0)? {
             Object::Sound(stream) => Ok(stream),
@@ -2423,7 +2452,12 @@ impl Call<'_> {
 
     // (*socket, tipo, heredable)
     fn create_socket(&self) -> Result<Status> {
-        let socket = Socket::open(self.arg(1)? as u32, self.process.id)?;
+        let kind = self.arg(1)? as u32;
+        if kind & 0xFF == network::RAW {
+            // They see what is for the others, and can write anything.
+            security::require(integrity::HIGH)?;
+        }
+        let socket = Socket::open(kind, self.process)?;
         let attributes = match self.arg(2)? as u32 {
             0 => 0,
             _ => nt::object::INHERIT,

@@ -131,7 +131,9 @@ extern "C" fn kmain() -> ! {
     host::init();
     power::init().expect("sin memoria para el apagado");
 
-    match net::init() {
+    let network = net::init();
+    net::firewall::restore();
+    match network {
         Ok(Some([a, b, c, d, e, f])) => {
             println!("Red: {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
         }

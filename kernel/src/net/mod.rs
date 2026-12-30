@@ -9,6 +9,7 @@ mod afd;
 mod dhcp;
 mod discovery;
 mod e1000;
+pub mod firewall;
 mod fragments;
 mod long_dhcp;
 mod operation;
@@ -22,13 +23,14 @@ mod virtio;
 
 use crate::memory::OutOfMemory;
 use crate::port;
-use crate::process::UserThread;
+use crate::process::{Process, UserThread};
 use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
 use crate::time;
 pub use afd::Afd;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
     ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
@@ -39,6 +41,7 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use core::sync::atomic::{AtomicU64, Ordering};
 use dhcp::Dhcp;
 use e1000::E1000;
+use firewall::{Asked, Firewall};
 use fragments::{Added, Fragments};
 use long_dhcp::LongDhcp;
 use options::Options;
@@ -128,6 +131,10 @@ struct Entry {
     is_accepted: bool,
     /// The process that has opened it.
     owner: u64,
+    /// The path of its program, for the firewall.
+    program: String,
+    /// To whom it has sent datagrams.
+    asked: Asked,
     created: i64,
 }
 
@@ -225,6 +232,9 @@ struct Stack {
     link: Link,
     dhcp: Dhcp,
     long_dhcp: LongDhcp,
+    firewall: Firewall,
+    /// What is being received comes from the card, and not from this very machine.
+    is_from_outside: bool,
     fragments: Fragments,
     sockets: BTreeMap<u64, Entry>,
     incoming: Vec<Incoming>,
@@ -294,6 +304,8 @@ impl Stack {
             link: Link::new(nic),
             dhcp: Dhcp::new(random::next() as u32),
             long_dhcp: LongDhcp::new(),
+            firewall: Firewall::new(),
+            is_from_outside: false,
             fragments: Fragments::new(),
             sockets: BTreeMap::new(),
             incoming: Vec::new(),
@@ -385,7 +397,9 @@ impl Stack {
                     let is_foreign =
                         |packet: &Packet| !packet.from.is_loopback() && !packet.to.is_loopback();
                     if let Some(packet) = packet.filter(is_foreign) {
+                        self.is_from_outside = true;
                         self.receive(&packet);
+                        self.is_from_outside = false;
                     }
                 }
                 _ => {}
@@ -697,6 +711,9 @@ impl Stack {
             if entry.port != to || !reaches {
                 continue;
             }
+            if self.is_from_outside && !self.firewall.lets_datagram(entry, from) {
+                continue;
+            }
             if let Kind::Udp { peer, class, .. } = &entry.kind
                 && *class == Class::Datagrams
                 && peer.is_none_or(|peer| peer == from)
@@ -710,7 +727,8 @@ impl Stack {
                 });
             }
         }
-        if !is_known {
+        // Saying that there is nobody would tell where there is someone.
+        if !is_known && !(self.is_from_outside && self.firewall.is_on) {
             self.refuse_datagram(packet);
         }
     }
@@ -726,7 +744,15 @@ impl Stack {
         if let Some(tcp) = known.chain(incoming).find(|tcp| tcp.is(local, peer)) {
             return tcp.receive(&mut self.link, &segment);
         }
-        match self.listener(local).filter(|_| segment.is_request()) {
+        let listener = self.listener(local);
+        if self.is_from_outside && segment.is_request() {
+            // Whoever is not let in finds out nothing, not even whether there was someone.
+            let lets = |id: &u64| self.firewall.lets_connect(&self.sockets[id]);
+            if self.firewall.is_on && !listener.as_ref().is_some_and(lets) {
+                return;
+            }
+        }
+        match listener.filter(|_| segment.is_request()) {
             Some(listener) => {
                 let sequence = random::next() as u32;
                 let mut tcp = Tcp::accept(&mut self.link, local, peer, &segment, sequence);
@@ -785,6 +811,8 @@ impl Stack {
             options: Options::NORMAL,
             is_accepted: false,
             owner,
+            program: String::new(),
+            asked: Asked::default(),
             created: time::now(),
         };
         self.sockets.insert(id, entry);
@@ -921,7 +949,10 @@ impl Stack {
             let port = self.assign_port(id)?;
             match class {
                 Class::Echoes => self.send_echo(port, to, way, data),
-                Class::Datagrams => self.link.send_udp(port, to, way, data),
+                Class::Datagrams => {
+                    self.entry(id).0.asked.note(to);
+                    self.link.send_udp(port, to, way, data);
+                }
                 Class::Raw(protocol) => self.send_raw(id, protocol, to.ip(), data)?,
             }
             return Ok(Some(data.len()));
@@ -1156,7 +1187,7 @@ pub fn connections() -> Vec<ConnectionInformation> {
 }
 
 impl Socket {
-    pub fn open(kind: u32, owner: u64) -> Result<Self> {
+    pub fn open(kind: u32, owner: &Process) -> Result<Self> {
         let family = match kind & network::LONG {
             0 => Family::Short,
             _ => Family::Long,
@@ -1175,7 +1206,9 @@ impl Socket {
         });
         let mut stack = STACK.lock();
         let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
-        Ok(Self::with(stack.add(kind, family, owner)))
+        let id = stack.add(kind, family, owner.id);
+        stack.entry(id).0.program = owner.path.clone();
+        Ok(Self::with(id))
     }
 
     fn with(id: u64) -> Self {
