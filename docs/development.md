@@ -28,7 +28,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | Path in `kernel/src` | Contents |
 |---|---|
 | `arch/` | x86-64 segments, exceptions, interrupts, processors and PCI |
-| `memory/` | Physical frames, page tables, heap and program memory |
+| `memory/` | Physical frames, page tables, heap, program memory and page file |
 | `scheduler.rs`, `stack.rs`, `sync.rs`, `wait.rs` | Threads, stacks, locks and waiting |
 | `pe.rs`, `process.rs` | Loading executables and creating processes |
 | `syscall.rs`, `syscall/`, `object.rs`, `port.rs` | System calls, objects and completion ports |

@@ -1798,7 +1798,10 @@ impl Call<'_> {
             space.read(address, &mut [0; 8][..size])?;
             u64::from_le_bytes(bytes)
         };
-        user::peek(root, address, size).ok_or(Status::ACCESS_VIOLATION)?;
+        if !address.is_multiple_of(size.max(1) as u64) || !size.is_power_of_two() {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        // The page may go to the page file at any moment: then it returns early.
         let until = self.deadline(self.arg(3)?)?;
         let key = scheduler::WaitFor::Key(self.address_key(address));
         let expired = || until.is_some_and(|until| scheduler::ticks() >= until);

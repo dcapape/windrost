@@ -5,6 +5,7 @@ use crate::arch::processor;
 use crate::memory::PAGE_SIZE;
 use crate::memory::frames;
 use crate::memory::heap;
+use crate::memory::swap;
 use crate::memory::user::{GRANULARITY, HIGHEST, Usage, bytes_of, commitment};
 use crate::process::{self, Process};
 use crate::scheduler::{self, TICKS_PER_SECOND};
@@ -73,6 +74,10 @@ fn performance() -> SystemPerformanceInformation {
     let (committed, limit) = commitment();
     let kernel = (heap::stats().1 as u64 / PAGE_SIZE) as u32;
     let committed = committed as u32 + kernel;
+    // Pages brought from the page file and taken to it.
+    let mut faults = [0; 13];
+    let (away, back) = swap::traffic();
+    (faults[5], faults[9]) = (back as u32, away as u32);
     let mut io = IoCounters::default();
     for process in process::all() {
         let one = process.io.counters();
@@ -96,7 +101,7 @@ fn performance() -> SystemPerformanceInformation {
         committed_pages: committed,
         commit_limit: limit as u32,
         peak_commitment: committed,
-        faults: [0; 13],
+        faults,
         paged_pool: 0,
         non_paged_pool: kernel,
         rest: [0; 48],

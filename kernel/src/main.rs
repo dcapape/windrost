@@ -138,6 +138,10 @@ extern "C" fn kmain() -> ! {
         Err(_) => println!("Disco: ninguno vale para C:"),
     }
 
+    // The kernel tests count the free memory, and mount the disk again.
+    if !limine::command_line().starts_with("prueba=") {
+        memory::swap::init();
+    }
     display::restore();
     layouts::restore();
     pointer::restore();

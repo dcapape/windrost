@@ -550,7 +550,11 @@ The [README](../README.md#application-compatibility) has the summary of results.
 
 **Memory**
 - Memory is only used when it is touched, and programs share the pages they read from executables.
-  There is no page file: when memory runs out, requests fail.
+  When memory runs short, the pages of the programs that have gone longest without being used go to
+  `C:\pagefile.sys`, and come back when they are touched. It grows as needed, up to the size of the
+  memory or a quarter of what is free on the disk. What it holds stays on the disk after powering off,
+  unencrypted, until the next start. Memory shared between programs, that of executables and the kernel's
+  do not go there, and with `C:` in memory there is no page file.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**

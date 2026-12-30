@@ -875,6 +875,30 @@ impl Volume {
         self.update(entry)
     }
 
+    /// Bytes of each cluster.
+    pub fn unit(&self) -> usize {
+        self.cluster_size()
+    }
+
+    /// Changes the size, and what grows keeps whatever the disk had.
+    pub fn reserve(&mut self, entry: &mut Entry, size: u64) -> Result {
+        self.with_room(|volume| volume.resize(entry, size, 0))?;
+        self.flush_if_many()
+    }
+
+    pub fn clusters(&mut self, entry: &Entry) -> Result<Vec<u32>> {
+        Ok(Arc::unwrap_or_clone(self.known_chain(entry.first)?))
+    }
+
+    /// Reads some clusters already known, without going through the entry of the file.
+    pub fn read_at(&mut self, clusters: &[u32], offset: u64, buffer: &mut [u8]) -> Result {
+        self.read_range(clusters, offset as usize, buffer)
+    }
+
+    pub fn write_at(&mut self, clusters: &[u32], offset: u64, data: &[u8]) -> Result {
+        self.write_range(clusters, offset as usize, data)
+    }
+
     /// Changes the size. Whatever grows is set to zero.
     pub fn set_size(&mut self, entry: &mut Entry, size: u64) -> Result {
         self.with_room(|volume| volume.resize(entry, size, size))?;

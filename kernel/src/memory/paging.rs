@@ -1,6 +1,7 @@
 //! Four-level page tables. Each process has its own root table; the upper half of all of them
 //! points to the same kernel tables.
 
+use super::swap;
 use super::{OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
 use crate::arch::{cpu, processor};
 use crate::sync::SpinLock;
@@ -25,6 +26,10 @@ pub(super) const COPY: u64 = 1 << 10;
 /// Requested and still without a frame, which it is given when touched. It already has its
 /// permissions.
 pub(super) const LAZY: u64 = 1 << 11;
+/// Its contents are in the page file. Instead of the address of the frame it has the place there.
+pub(super) const AWAY: u64 = 1 << 52;
+/// The CPU sets it when the page is used.
+const ACCESSED: u64 = 1 << 5;
 pub const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -103,6 +108,8 @@ pub(super) unsafe fn free_root(root: u64) {
                     if level > 0 || entry & SHARED == 0 {
                         frames::free(entry & ADDRESS);
                     }
+                } else if entry & AWAY != 0 {
+                    swap::forget(slot_of(entry));
                 }
             }
         }
@@ -207,6 +214,8 @@ pub struct Released {
     pub shared: u64,
     /// Those that had never got one.
     pub lazy: u64,
+    /// Those that were in the page file.
+    pub away: u64,
 }
 
 /// Removes the pages in a range and frees their memory. It notifies the other processors once every
@@ -222,6 +231,10 @@ pub unsafe fn release(root: u64, range: Range<u64>) -> Released {
     while page < range.end {
         match remove(root, page) {
             None => {}
+            Some(entry) if entry & AWAY != 0 => {
+                swap::forget(slot_of(entry));
+                total.away += 1;
+            }
             Some(entry) if entry & PRESENT == 0 => total.lazy += 1,
             Some(entry) => {
                 removed[waiting] = entry;
@@ -248,6 +261,58 @@ pub unsafe fn release(root: u64, range: Range<u64>) -> Released {
     total
 }
 
+/// Whether the page has a frame of its own that has not been used since the last time this was
+/// asked.
+pub(super) fn is_idle(root: u64, virt: u64) -> bool {
+    let _lock = TABLES.lock();
+    let Some(entry) = last(root, virt) else {
+        return false;
+    };
+    // SAFETY: `last` returns a valid entry, and the CPU only changes it atomically.
+    let entry = unsafe { AtomicU64::from_ptr(entry) };
+    let value = entry.load(Ordering::Relaxed);
+    if value & PRESENT == 0 || value & SHARED != 0 {
+        return false;
+    }
+    // A processor that still remembers the page may not set it again: it only makes the page look
+    // less used than it is.
+    entry.fetch_and(!ACCESSED, Ordering::Relaxed) & ACCESSED == 0
+}
+
+/// Takes the frame away from a page, which keeps its permissions, and returns its entry. Until
+/// `processor::forget` is called, some processor may keep using it.
+pub(super) fn send_away(root: u64, virt: u64) -> u64 {
+    let _lock = TABLES.lock();
+    let entry = last(root, virt).expect("la página existe");
+    // SAFETY: as in `is_idle`.
+    let entry = unsafe { AtomicU64::from_ptr(entry) };
+    // Nobody sees it halfway: whoever touches it waits for the lock of the address space.
+    entry.fetch_and(!PRESENT, Ordering::SeqCst)
+}
+
+/// Records where the contents of a page that `send_away` has taken the frame from are.
+pub(super) fn settle_away(root: u64, virt: u64, entry: u64, slot: u64) {
+    let flags = entry & (USER | WRITE | COPY | NO_EXECUTE);
+    change(root, virt, slot * PAGE_SIZE | flags | AWAY);
+}
+
+/// Gives a page back the entry it had.
+pub(super) fn restore(root: u64, virt: u64, entry: u64) {
+    change(root, virt, entry);
+}
+
+fn change(root: u64, virt: u64, value: u64) {
+    let _lock = TABLES.lock();
+    let entry = last(root, virt).expect("la página existe");
+    // SAFETY: `last` returns a valid entry.
+    unsafe { *entry = value };
+}
+
+/// The place in the page file of an entry with `AWAY`.
+pub(super) fn slot_of(entry: u64) -> u64 {
+    (entry & ADDRESS) / PAGE_SIZE
+}
+
 /// Changes the permissions of a page and returns its previous entry. Until `processor::forget` is
 /// called, some processor may keep using the previous ones.
 pub(super) fn set_flags(root: u64, virt: u64, flags: u64) -> Option<u64> {
@@ -264,7 +329,7 @@ pub(super) fn set_flags(root: u64, virt: u64, flags: u64) -> Option<u64> {
         false => flags,
     };
     // SAFETY: same as above.
-    unsafe { *entry = old & (ADDRESS | PRESENT | SHARED | LAZY) | flags };
+    unsafe { *entry = old & (ADDRESS | PRESENT | SHARED | LAZY | AWAY) | flags };
     Some(old)
 }
 
