@@ -922,6 +922,9 @@ fn compare_previous(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Where GitHub's own machines leave a token.
+const TOKEN: &str = "GITHUB_TOKEN";
+
 /// Per SemVer it should not break anything: same first non-zero number.
 fn is_compatible(from: &str, to: &str) -> bool {
     let key = |version: &str| {
@@ -935,7 +938,18 @@ fn is_compatible(from: &str, to: &str) -> bool {
 }
 
 fn fetch(url: &str) -> Result<String> {
-    output(Command::new("curl").args(["-sSfL", "-m", "30", "-A", "xtask/1.0", url]))
+    let mut command = Command::new("curl");
+    command.args(["-sSfL", "-m", "30", "-A", "xtask/1.0"]);
+    // GitHub answers few requests without a token from the machines that it lends, which share their
+    // address. `curl` reads it by itself, so it is not among its arguments, where others would see it.
+    if url.starts_with("https://api.github.com/") && std::env::var_os(TOKEN).is_some() {
+        command.args(["--variable", &format!("%{TOKEN}")]);
+        command.args([
+            "--expand-header",
+            &format!("Authorization: Bearer {{{{{TOKEN}}}}}"),
+        ]);
+    }
+    output(command.arg(url))
 }
 
 /// Published versions of a library, without the yanked ones.

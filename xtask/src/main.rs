@@ -698,6 +698,8 @@ Usage: cargo xtask <command>
   build --memory
                 generates target/mi-os-memory.iso, which keeps «C:» in memory and
                 does not touch any disk: for a real computer
+  build --tests generates target/mi-os-test-*.iso, which run the tests of the kernel in a
+                machine that is not of VirtualBox, such as those of GitHub
   run [--efi] [program.exe [arguments]]
                 starts the «mi-os» virtual machine, with that program if given.
                 Otherwise it opens brush, as soon as it has been installed with the manager
@@ -755,6 +757,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
         ["build", "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
+        ["build", "--tests"] => build_tests(),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
@@ -1516,6 +1519,18 @@ fn build_in_memory() -> Result<PathBuf> {
     let iso = root().join("target/mi-os-memory.iso");
     write_iso(&iso, &build, IN_MEMORY)?;
     Ok(iso)
+}
+
+/// The tests that the kernel runs by itself, for when there is no VirtualBox. Their machine needs a
+/// disk that mi-os may format.
+fn build_tests() -> Result {
+    let build = build_all()?;
+    for name in ["nucleo", "usuario", "disco"] {
+        let iso = root().join(format!("target/mi-os-test-{name}.iso"));
+        write_iso(&iso, &build, &format!("prueba={name}"))?;
+        println!("{}", iso.display());
+    }
+    Ok(())
 }
 
 /// Generates the ISO. If a program is given, includes it and runs it at startup.
