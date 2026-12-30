@@ -3,6 +3,7 @@
 use super::ahci::Ahci;
 use super::ata::Ide;
 use super::bounds::Bounds;
+use super::memory::Memory;
 use super::nvme::Nvme;
 use super::virtio_scsi::VirtioScsi;
 use crate::{println, time};
@@ -105,12 +106,21 @@ impl Disk {
             || boxed(VirtioScsi::detect(), "VirtIO"),
         ];
         let drives = kinds.into_iter().filter_map(|detect| detect());
-        drives.map(|drive| Self {
+        drives.map(|drive| Self::new(drive, true))
+    }
+
+    /// One in memory, without looking for any of the others.
+    pub fn in_memory(sectors: u32) -> Result<Self> {
+        Ok(Self::new(Box::new(Memory::new(sectors)?), true))
+    }
+
+    fn new(drive: Box<dyn Drive>, is_main: bool) -> Self {
+        Self {
             sectors: drive.sectors().try_into().unwrap_or(u32::MAX),
             drive: ManuallyDrop::new(drive),
-            is_main: true,
+            is_main,
             bounds: Bounds::default(),
-        })
+        }
     }
 
     /// From now on it can only be written there.
@@ -124,12 +134,7 @@ impl Disk {
 
     /// One that has been plugged in with the machine on.
     pub fn plugged(drive: Box<dyn Drive>) -> Self {
-        Self {
-            sectors: drive.sectors().try_into().unwrap_or(u32::MAX),
-            drive: ManuallyDrop::new(drive),
-            is_main: false,
-            bounds: Bounds::default(),
-        }
+        Self::new(drive, false)
     }
 
     /// Counts a request that started then.

@@ -374,7 +374,8 @@ impl Interface {
             [3, 1, 2] => Kind::Mouse,
             // The first one: the second one is that of the voice, which has no data endpoints.
             [0xE0, 1, 1] => Kind::Radio,
-            [STORAGE, 6, 0x50] => Kind::Storage,
+            // The one it has started from is one of them.
+            [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) => Kind::Storage,
             _ => return None,
         };
         let count = match kind {

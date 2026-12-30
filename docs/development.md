@@ -125,6 +125,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
 | `sata-disk`, `efi-sata-disk`, `nvme-disk`, `virtio-disk` | The file system on the other disks |
 | `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of mi-os (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
+| `memory-disk`, `memory-untouched` | `C:` in memory: the file system, and that neither an NVMe disk that mi-os would format nor a USB stick is touched |
+| `acpi-clock` | The kernel tests with the timer measured with the ACPI clock, as in the computers where the PIT is stopped |
 | `virtio-network`, `pcnet-network`, `pcnet-old-network` | The other network cards. They need the Internet |
 | `vmsvga-window`, `vboxsvga-window`, `efi-vmsvga-window` | The screen with the other graphics cards |
 | `time-sync`, `clock-after-pause` | Setting the time, by hand and over the network, and recovering what the clock missed while the machine was paused |
