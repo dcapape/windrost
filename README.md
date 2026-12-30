@@ -289,12 +289,18 @@ mi-os builds on the work of other open-source projects, including
 [DXVK](https://github.com/doitsujin/dxvk),
 [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton),
 [sspi-rs](https://github.com/Devolutions/sspi-rs),
+[rav1d](https://github.com/memorysafety/rav1d),
+[Symphonia](https://github.com/pdeljanov/Symphonia),
 [uutils coreutils](https://github.com/uutils/coreutils),
 [Pinget](https://github.com/Devolutions/pinget),
 [Rustyard](https://github.com/rustyardorg/rustyard),
 [taskman](https://github.com/aufkrawall/taskman) and
 [notepad0](https://github.com/claudehenchoz/notepad0).
 [COMPONENTS.md](COMPONENTS.md) lists all of them with their versions and licenses.
+
+mi-os includes decoders for H.264, H.265 and AAC, among other formats. Their source code is under free
+licenses, but some countries may have patents on these formats, which those licenses do not cover. If
+you distribute mi-os or use it in a product, check what applies where you are.
 
 mi-os is written using public documentation only. It contains no leaked or decompiled Windows code.
 
