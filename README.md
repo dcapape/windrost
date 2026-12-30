@@ -83,7 +83,7 @@ cargo xtask run                    # build the ISO, create the virtual machine a
 If you do not have the Visual Studio C++ tools, use Rust's GNU toolchain:
 `rustup set default-host x86_64-pc-windows-gnu`.
 
-The first `run` creates a virtual machine called `mi-os`, with 1 GB of memory, up to four processors
+The first `run` creates a virtual machine called `mi-os`, with 2 GB of memory, up to four processors
 and a 4 GB disk. The disk is kept between runs, in `vm/disco.vhd`.
 
 > [!IMPORTANT]

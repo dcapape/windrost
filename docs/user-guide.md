@@ -278,6 +278,9 @@ as `0.1.0-preview.22-mios.1`. The changes are:
   say so too.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
 
+Heavy pages need a lot of memory: a YouTube video takes over 1 GB. If the memory runs out, the browser
+closes. `cargo xtask run` gives the virtual machine 2 GB.
+
 ### `.msi` packages
 
 `msiexec` opens automatically with `.msi` files:

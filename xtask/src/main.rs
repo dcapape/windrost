@@ -506,6 +506,8 @@ const DISK_MEGABYTES: u32 = 4096;
 const TEST_DISK_MEGABYTES: u32 = 1024;
 /// One of the tests', with a different cluster size and that can be filled.
 const SMALL_DISK_MEGABYTES: u32 = 160;
+/// The user's machine. A YouTube video takes the browser past 1 GB, and there is no page file.
+const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
@@ -1408,7 +1410,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         name: &name,
         folder: &folder,
         serial_log: &serial_log,
-        megabytes: MEMORY_MEGABYTES,
+        megabytes: RUN_MEMORY_MEGABYTES,
         processors: processors(Firmware::Bios),
     };
 
