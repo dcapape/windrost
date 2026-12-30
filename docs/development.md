@@ -170,9 +170,14 @@ Versions are exact, so nothing changes unless you ask for it. To use a new libra
 `Cargo.toml` and explain its purpose in `components.txt`. Rust itself is updated with
 `rustup update stable`.
 
-The desktop and Rustyard come from forks with changes for mi-os:
-[RustShell](https://github.com/dcapape/RustShell/tree/mi-os) and
-[Rustyard](https://github.com/dcapape/rustyard/tree/mi-os).
+The desktop, Rustyard and the web browser come from forks with changes for mi-os:
+[RustShell](https://github.com/dcapape/RustShell/tree/mi-os),
+[Rustyard](https://github.com/dcapape/rustyard/tree/mi-os) and
+[Sanderling](https://github.com/dcapape/sanderling/tree/mi-os).
+
+GitHub builds Sanderling, because it needs Microsoft's compiler and more than an hour. To publish a
+version, merge the original into the branch `mi-os` and change `VERSION` in
+`.github/workflows/mi-os.yml`. `gestor` offers the latest one that is published.
 
 The settings window is ours, in
 [windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10

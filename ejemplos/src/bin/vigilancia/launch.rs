@@ -100,6 +100,32 @@ fn open(verb: &str, file: &str, arguments: &str, folder: &str) -> Result<u32, u3
     }
 }
 
+/// An address that tries to add an option for the program that opens it.
+const ADDRESS: &str = r#"https://example.com/a b" --option"#;
+const SAFE_ADDRESS: &str = "https://example.com/a b%22 --option";
+
+/// What this program does in the place of the browser: it says whether it got just the address.
+pub fn as_browser() -> Option<i32> {
+    let arguments: Vec<_> = env::args().collect();
+    match &arguments[..] {
+        [_, address] if address == SAFE_ADDRESS => Some(11),
+        [_, page] if page.ends_with(r"\page.html") => Some(12),
+        [_, address, ..] if address.starts_with("https:") => Some(13),
+        _ => None,
+    }
+}
+
+/// Opens an address and a page while this program is in the place of the browser. mi-os only.
+fn browsing(folder: &str) -> [Result<u32, u32>; 2] {
+    let place = r"C:\Apps\bin\sanderling.exe";
+    fs::create_dir_all(r"C:\Apps\bin").unwrap();
+    fs::copy(env::current_exe().unwrap(), place).unwrap();
+    fs::write(format!(r"{folder}\page.html"), "").unwrap();
+    let results = [ADDRESS, "page.html"].map(|name| open("", name, "", folder));
+    fs::remove_file(place).unwrap();
+    results
+}
+
 /// Does something while `.prueba` files are opened with a program.
 fn with_program<T>(action: impl FnOnce() -> T) -> T {
     const CLASSES: Handle = 0xFFFF_FFFF_8000_0000_u64 as Handle;
@@ -155,6 +181,12 @@ pub fn run() {
         let document = with_program(|| open("", "cosa.prueba", "", place));
         println!("documento: {document:?}");
         check("abrir un documento con su programa", document == Ok(6));
+        let browsed = browsing(place);
+        println!("navegador: {browsed:?}");
+        check(
+            "abrir una dirección y una página",
+            browsed == [Ok(11), Ok(12)],
+        );
     }
 
     let strange = ["cosa.prueba", "https://example.com"];

@@ -191,8 +191,9 @@ behind them, and say so with the error that Windows gives in that case:
   target of a shortcut moves, mi-os does not search for it.
 - `ShellExecute` opens programs, scripts, shortcuts and documents with the program registered in
   `HKEY_CLASSES_ROOT`. For unknown types, it asks which program to use. Folders open in `explorer`, unless
-  another file manager is registered. `.wav` files open in `player`. It does not open Internet
-  addresses.
+  another file manager is registered. `.wav` files open in `player`. Addresses open in the program
+  registered for their protocol. For `http`, `https` and web pages, if there is none, that is
+  [Sanderling](user-guide.md#web-browser), if it is installed.
 - `IShellFolder` lists, names, opens and renames the contents of folders. Its view (`IShellView`,
   `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
   `ExplorerBrowser`. The columns are name, size, type and date.

@@ -54,6 +54,9 @@ fn finish(mut child: Child) {
 }
 
 fn main() {
+    if let Some(code) = launch::as_browser() {
+        std::process::exit(code);
+    }
     let arguments: Vec<String> = env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
         Some("work") => loop {

@@ -169,6 +169,14 @@ pub fn notepad() -> Option<Vec<u16>> {
     known.iter().find_map(|name| search(None, name)).map(real)
 }
 
+/// The browser for addresses and web pages, unless the registry names another one: our build of
+/// Sanderling, if the user has installed it.
+pub fn browser() -> Option<Vec<u16>> {
+    // Not in `PATH`: whatever is in the current folder would go first.
+    let path = [wide(COMMANDS), wide("sanderling.exe")].concat();
+    paths::exists(&path).then(|| real(path))
+}
+
 /// Those the user has installed and that have windows.
 fn installed() -> Vec<Vec<u16>> {
     const NOT_FOUND: u64 = u64::MAX;
