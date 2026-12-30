@@ -12,6 +12,8 @@ mod folder;
 mod icons;
 mod iso;
 mod languages;
+#[path = "../../usuario/gestor/src/link.rs"]
+mod link;
 mod nations;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -21,6 +23,7 @@ mod vbox;
 mod zones;
 
 use components::Graphics;
+use link::START_MENU;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -108,11 +111,12 @@ const SYSTEM: &str = r"C:\Windows\System32";
 /// The test programs, and the one given to `run`.
 const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
-/// Where the Start menu looks for shortcuts.
-const START_MENU: &str = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
+const PROGRAM_FILES: &str = r"C:\Program Files";
+/// The folder of Rustyard, with what it installs.
+const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 121] = [
+const PROGRAMS: [(&str, &str); 122] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -226,6 +230,7 @@ const PROGRAMS: [(&str, &str); 121] = [
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
+    ("old_disk.exe", TESTS),
     ("hora.exe", TESTS),
     ("languages.exe", TESTS),
     ("notification-area.exe", TESTS),
@@ -248,16 +253,22 @@ const ORDER_NAMES: [&str; 21] = [
     "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// The coreutils commands, the third-party programs and the DLLs that draw in 3D. It is the last
-/// folder in the `PATH`: if the manager installs another version, its own takes precedence.
+/// The coreutils commands and the third-party programs. It is one of the last folders in the `PATH`:
+/// if the manager installs another version, its own takes precedence.
 const UNIX: &str = r"C:\Windows\Unix";
 /// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
+/// The DLLs that draw in 3D, with a folder for the licence of each one. It is also in the `PATH`.
+const GRAPHICS: &str = r"C:\Windows\Graphics";
 
 /// What the kernel opens at startup if it is installed and nothing else is asked for.
-const SHELL: &str = r"C:\Apps\brush\brush.exe";
+const SHELL: &str = r"C:\Program Files\Gestor\brush\brush.exe";
+/// Where `gestor` installs.
+const GESTOR: &str = r"C:\Program Files\Gestor";
 /// Test in which an own program takes brush's place.
 const STARTUP: &str = "startup";
+/// The folders of a disk from another version are moved, and what is no longer brought is deleted.
+const OLD_DISK: &str = "old-disk";
 /// Test in which it starts with the desktop.
 const DESKTOP: &str = "desktop";
 /// The one with the settings window, which is not in the others either.
@@ -459,7 +470,8 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 7] = [
+const SHUTDOWN: [&str; 8] = [
+    OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
@@ -870,19 +882,29 @@ fn build_complete() -> Result<Build> {
     build.files.extend(coreutils()?);
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
+    build.files.extend(sanderling()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
+    build.files.extend(start_menu());
+    build.files.push(retired());
     build.add_graphics(DIRECT3D)?;
     build.add_graphics(OPENGL)?;
     Ok(build)
 }
 
 impl Build {
+    /// The test programs only go in the machines that are for that.
+    fn remove_tests(&mut self) {
+        let start = format!("{TESTS}\\");
+        self.files
+            .retain(|file| !file.destination.starts_with(&start));
+    }
+
     /// Adds what draws. The one of Direct3D 12 replaces ours, which only says that there is no
     /// card for it, and which programs would find first.
     fn add_graphics(&mut self, name: &str) -> Result {
         let files = graphics(name)?;
-        let real = format!("{UNIX}\\{D3D12}");
+        let real = format!("{GRAPHICS}\\{D3D12}");
         if files.iter().any(|file| file.destination == real) {
             let ours = format!("{SYSTEM}\\{D3D12}");
             self.files.retain(|file| file.destination != ours);
@@ -900,11 +922,11 @@ fn graphics(name: &str) -> Result<Vec<Installed>> {
     for source in graphics_sources(name)? {
         for library in &source.libraries {
             files.push(file(
-                format!("{UNIX}\\{}", file_name(library)),
+                format!("{GRAPHICS}\\{}", file_name(library)),
                 read(library)?,
             ));
         }
-        let folder = format!("C:\\Windows\\{}", source.folder);
+        let folder = format!("{GRAPHICS}\\{}", source.folder);
         let license = read(&source.license)?;
         files.push(file(format!("{folder}\\LICENSE.txt"), license));
         let origin = source.origin.into_bytes();
@@ -960,9 +982,14 @@ type Bundled = ([PathBuf; 2], String);
 /// The third-party programs that come with mi-os in their own folder: the notepad, the
 /// task manager, Pinget, which is the `winget`, and Rustyard.
 fn separate() -> Result<Vec<Installed>> {
-    let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
+    let notepad = bundled(
+        WINDOWS_FOLDER,
+        "Notepad0",
+        "notepad0",
+        components::notepad()?,
+    )?;
     // The desktop and `taskmgr` open it from its folder, without a launcher.
-    let mut tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    let mut tasks = bundled(WINDOWS_FOLDER, "Taskman", "taskman", components::tasks()?)?;
     tasks.retain(|file| !file.destination.starts_with(UNIX));
     // It only asks which cards there are: with DXVK's it would use three times the memory.
     for name in ["dxgi.dll", D3D12] {
@@ -971,9 +998,14 @@ fn separate() -> Result<Vec<Installed>> {
             data: read(&programs_dir().join(name))?,
         });
     }
-    let pinget = bundled("Pinget", "pinget", components::pinget()?)?;
+    let pinget = bundled(PROGRAM_FILES, "Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks);
-    let rustyard = bundled("Rustyard", "rustyard", components::rustyard()?)?;
+    let rustyard = bundled(
+        PROGRAM_FILES,
+        "Rustyard",
+        "rustyard",
+        components::rustyard()?,
+    )?;
     Ok(all.chain(pinget).chain(rustyard).collect())
 }
 
@@ -991,65 +1023,182 @@ const PLAYFORGE_LIGHT: &str = r#"{
 }
 "#;
 
-/// The media player, which is not in the tests that do not use it: it takes up 125 MB.
+/// What Rustyard leaves in the `PATH` for the media player, and its SHA-256.
+const PLAYFORGE_COMMAND: &str = concat!(
+    "@echo off\r\n",
+    r#""C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe" %*"#,
+    "\r\n"
+);
+const PLAYFORGE_COMMAND_HASH: &str =
+    "89623a2a47687f63b3d97685a1ff7c5f0979a6b52b46a1bc413206ac008d1ef2";
+
+/// The media player, which is not in the tests that do not use it: it takes up 125 MB. It is just as
+/// Rustyard would leave it, with its receipt: that way there is only one, and Rustyard updates it and
+/// removes it. The kernel only puts it the first time, or if it is newer.
 fn playforge() -> Result<Vec<Installed>> {
-    const FOLDER: &str = r"C:\Windows\PlayForge";
-    let (files, origin) = components::playforge()?;
-    let [program, _, license, ..] = &files;
-    let bundle = ([program.clone(), license.clone()], origin);
-    let mut all = bundled("PlayForge", "playforge", bundle)?;
+    /// Where Rustyard believes that it is, which leads to `RUSTYARD`.
+    const OWN: &str = r"C:\Users\usuario\AppData\Local\rustyard";
+    const OWN_MENU: &str =
+        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
+    let components::Player {
+        version,
+        files,
+        origin,
+        digest,
+    } = components::playforge()?;
+    let file = |destination: String, data| Installed { destination, data };
+    let mut all = Vec::new();
     for (name, path) in components::PLAYFORGE_FILES.iter().zip(&files) {
-        if ![program, license].contains(&path) {
-            all.push(Installed {
-                destination: format!("{FOLDER}\\{}", name.replace('/', "\\")),
-                data: read(path)?,
-            });
+        if !path.exists() {
+            return Err("missing playforge: run «cargo xtask components prepare»".into());
         }
+        let name = name.replace('/', "\\");
+        let destination = format!(r"{RUSTYARD}\apps\playforge\{name}");
+        all.push(file(destination, read(path)?));
     }
-    all.push(Installed {
-        destination: PLAYFORGE_SETTINGS.into(),
-        data: PLAYFORGE_LIGHT.into(),
-    });
-    all.push(Installed {
-        destination: format!(r"{START_MENU}\PlayForge.lnk"),
-        data: start_link(&format!(r"{FOLDER}\playforge.exe")),
-    });
+    let program = format!(r"{OWN}\apps\playforge\PlayForge.exe");
+    let archive = components::playforge_archive(&version);
+    let receipt = format!(
+        "id = \"playforge\"\n\
+         name = \"PlayForge\"\n\
+         version = \"v{version}\"\n\
+         source = \"{archive}\"\n\
+         verification = \"github-digest\"\n\
+         installed_at = 0\n\
+         files = [\n    '{OWN}\\apps\\playforge',\n    \
+         '{OWN_MENU}\\Rustyard Apps\\PlayForge.lnk',\n]\n\
+         executables = ['{OWN}\\bin\\PlayForge.cmd']\n\
+         launch = '{program}'\n\
+         gui = true\n\
+         sha256 = \"{digest}\"\n\n\
+         [method]\ntype = \"managed\"\nformat = \"zip\"\n\n\
+         [copies]\n\"PlayForge.cmd\" = \"{PLAYFORGE_COMMAND_HASH}\"\n"
+    );
+    all.extend([
+        file(
+            format!(r"{RUSTYARD}\apps\playforge\ORIGEN.txt"),
+            origin.into_bytes(),
+        ),
+        file(PLAYFORGE_SETTINGS.into(), PLAYFORGE_LIGHT.into()),
+        file(
+            format!(r"{START_MENU}\Rustyard Apps\PlayForge.lnk"),
+            link::create(&program),
+        ),
+        file(
+            format!(r"{RUSTYARD}\bin\PlayForge.cmd"),
+            PLAYFORGE_COMMAND.into(),
+        ),
+        // The last one: without it, it has not been put whole.
+        file(
+            format!(r"{RUSTYARD}\receipts\playforge.toml"),
+            receipt.into_bytes(),
+        ),
+    ]);
     Ok(all)
 }
 
-/// A shortcut to a program, as described by Microsoft in [MS-SHLLINK].
-fn start_link(program: &str) -> Vec<u8> {
-    /// The size of the header, and `CLSID_ShellLink`.
-    const START: [u8; 20] = [
-        0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
-    ];
-    const HEADER: usize = 0x4C;
-    /// It has a place on a disk, and its texts are in Unicode.
-    const FLAGS: u32 = 2 | 0x80;
-    const SHOW_NORMAL: u32 = 1;
-    const SHOW_AT: usize = 0x3C;
-    let mut link = Vec::from(START);
-    link.extend(FLAGS.to_le_bytes());
-    link.resize(HEADER, 0);
-    link[SHOW_AT..SHOW_AT + 4].copy_from_slice(&SHOW_NORMAL.to_le_bytes());
-    /// The disk: its size, that it is a fixed one, its number and where its name is, which is empty.
-    const DRIVE: [u32; 4] = [0x11, 3, 0, 0x10];
-    const SIZES: u32 = 0x1C;
-    const LOCAL: u32 = 1;
-    let path = SIZES + DRIVE[0];
-    let suffix = path + program.len() as u32 + 1;
-    let place = [suffix + 1, SIZES, LOCAL, SIZES, path, 0, suffix];
-    link.extend(
-        place
-            .iter()
-            .chain(&DRIVE)
-            .flat_map(|number| number.to_le_bytes()),
+/// The web browser, just as `gestor` would leave it, with its record, its command and its shortcut:
+/// that way there is only one, and `gestor` updates it and removes it. As with the media player, the
+/// kernel only puts it the first time, or if it is newer. It takes up 155 MB.
+fn sanderling() -> Result<Vec<Installed>> {
+    let components::Browser {
+        tag,
+        files,
+        archive,
+        digest,
+    } = components::sanderling()?;
+    let folder = format!(r"{GESTOR}\sanderling");
+    let program = format!(r"{folder}\sanderling.exe");
+    let file = |destination: String, data| Installed { destination, data };
+    let mut all = Vec::new();
+    for (name, path) in components::SANDERLING_FILES.iter().zip(&files) {
+        if !path.exists() {
+            return Err("missing sanderling: run «cargo xtask components prepare»".into());
+        }
+        let name = name.replace('/', "\\");
+        all.push(file(format!(r"{folder}\{name}"), read(path)?));
+    }
+    let target = shortcut::Target {
+        program: program.clone(),
+        argument: None,
+    };
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let record = format!(
+        "version={tag}\r\narchivo={archive}\r\nsha256={digest}\r\nprograma=sanderling.exe\r\n\
+         origen=https://github.com/dcapape/sanderling\r\nlicencia=MIT\r\n"
     );
-    link.push(0);
-    link.extend(program.as_bytes());
-    // The end of the path, the suffix, which is empty, and that nothing else follows.
-    link.extend([0; 2 + 4]);
-    link
+    all.extend([
+        file(
+            format!(r"{GESTOR}\bin\sanderling.exe"),
+            shortcut::create(&launcher, &target),
+        ),
+        file(
+            format!(r"{START_MENU}\Sanderling.lnk"),
+            link::create(&program),
+        ),
+        // The last one: without it, it has not been put whole.
+        file(format!(r"{folder}\gestor.txt"), record.into_bytes()),
+    ]);
+    Ok(all)
+}
+
+/// What the Start menu shows of the programs that come with mi-os, besides the media player and the
+/// web browser. The names are those that the desktop gives them, so that they do not appear twice.
+const START_PROGRAMS: [(&str, &str); 7] = [
+    ("Archivos", r"C:\Windows\explorer.exe"),
+    ("Terminal", r"C:\Windows\System32\consola.exe"),
+    ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
+    ("Configuración", r"C:\Windows\configuracion.exe"),
+    (
+        "Administrador de tareas",
+        r"C:\Windows\System32\taskmgr.exe",
+    ),
+    ("Editor del registro", r"C:\Windows\regedit.exe"),
+    ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
+];
+
+fn start_menu() -> impl Iterator<Item = Installed> {
+    START_PROGRAMS.iter().map(|(name, program)| Installed {
+        destination: format!(r"{START_MENU}\{name}.lnk"),
+        data: link::create(program),
+    })
+}
+
+/// What earlier versions of mi-os put in places where it no longer puts anything, one path per line.
+/// The kernel deletes it from the disks on which nothing says what mi-os has installed.
+fn retired() -> Installed {
+    const GRAPHICS_LIBRARIES: &str = "d3d8 d3d9 d3d10core d3d11 d3d12 d3d12core dxgi opengl32 \
+        vulkan_lvp";
+    const PLAYFORGE: &str = r"PlayForge.exe libmpv-2.dll LICENSE.txt LICENSE.libmpv.txt NOTICE.txt
+        ORIGEN.txt shaders\grayscale.glsl shaders\night-warm.glsl shaders\sharpen.glsl
+        shaders\vibrance.glsl shaders\vignette.glsl";
+    let mut paths: Vec<String> = [
+        r"C:\Windows\Unix\taskman.exe",
+        r"C:\Windows\Unix\playforge.exe",
+        r"C:\Windows\System32\d3d12.dll",
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\PlayForge.lnk",
+    ]
+    .map(String::from)
+    .into();
+    let mut add = |names: &str, start: &str, end: &str| {
+        let names = names.split_whitespace();
+        paths.extend(names.map(|name| format!("{start}{name}{end}")));
+    };
+    add(GRAPHICS_LIBRARIES, r"C:\Windows\Unix\", ".dll");
+    add(PLAYFORGE, r"C:\Windows\PlayForge\", "");
+    for folder in ["DXVK", "Mesa", "Lavapipe", "Vkd3d", "Pinget", "Rustyard"] {
+        let start = format!(r"C:\Windows\{folder}\");
+        add("LICENSE.txt ORIGEN.txt", &start, "");
+    }
+    add("pinget", r"C:\Windows\Pinget\", ".exe");
+    add("rustyard", r"C:\Windows\Rustyard\", ".exe");
+    for (name, _) in PROGRAMS.iter().filter(|(_, place)| *place == TESTS) {
+        add(name, r"C:\Pruebas\", "");
+    }
+    Installed {
+        destination: r"C:\Windows\System32\config\retired.txt".into(),
+        data: paths.join("\n").into_bytes(),
+    }
 }
 
 /// The desktop, which the kernel opens at startup if present.
@@ -1069,11 +1218,12 @@ fn desktop() -> Result<Vec<Installed>> {
 /// A third-party program in its folder, with its licence, and a launcher where
 /// `notepad`, `winget` and the console find it if the manager has not installed another version.
 fn bundled(
+    place: &str,
     folder: &str,
     name: &str,
     ([executable, license], origin): Bundled,
 ) -> Result<Vec<Installed>> {
-    let folder = format!("C:\\Windows\\{folder}");
+    let folder = format!("{place}\\{folder}");
     if !executable.exists() {
         return Err(format!("missing {name}: run «cargo xtask components prepare»").into());
     }
@@ -1133,6 +1283,7 @@ fn build() -> Result<PathBuf> {
 /// Generates the ISO. If a program is given, includes it and runs it at startup.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
     let mut build = build_complete()?;
+    build.remove_tests();
     let mut command_line = String::new();
     if let [path, arguments @ ..] = program {
         let path = Path::new(path);
@@ -1156,9 +1307,13 @@ fn save_iso(build: &Build, command_line: &str) -> Result<PathBuf> {
 
 /// Kernel command line that runs an already installed program.
 fn execute(program: &str, arguments: &[&str]) -> Result<String> {
-    if program.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
-        return Err("spaces in the name and «;» are not supported yet".into());
+    if program.contains([';', '"']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
+        return Err("«;» is not supported yet".into());
     }
+    let program = match program.contains(' ') {
+        true => format!("\"{program}\""),
+        false => program.into(),
+    };
     let line = format!("run={program} {}", arguments.join(" "));
     Ok(line.trim_end().into())
 }
@@ -1167,7 +1322,9 @@ fn execute(program: &str, arguments: &[&str]) -> Result<String> {
 fn run_installed(program: &str, arguments: &[&str]) -> Result {
     let command_line = execute(program, arguments)?;
     start(Firmware::Bios, || {
-        save_iso(&build_complete()?, &command_line)
+        let mut build = build_complete()?;
+        build.remove_tests();
+        save_iso(&build, &command_line)
     })
 }
 
@@ -1346,7 +1503,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 88] = [
+const SCENARIOS: [Scenario; 89] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2733,7 +2890,7 @@ const SCENARIOS: [Scenario; 88] = [
     Scenario {
         name: PLAYFORGE,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\hola.exe;C:\Windows\Unix\playforge.exe C:\Pruebas\h264.mp4",
+        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Program Files\Rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
         disk: true,
         network: false,
         keys: &[(
@@ -2821,7 +2978,25 @@ const SCENARIOS: [Scenario; 88] = [
         expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
-        name: SHUTDOWN[0],
+        name: OLD_DISK,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\old_disk.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "new disk: ok",
+            "Reiniciando.",
+            "moved: ok",
+            "deleted: ok",
+            "kept: ok",
+            "Reiniciando.",
+            "not put back: ok",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: SHUTDOWN[1],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\apagado.exe",
         disk: true,
@@ -2830,7 +3005,7 @@ const SCENARIOS: [Scenario; 88] = [
         expected: SHUTDOWN_EXPECTED,
     },
     Scenario {
-        name: SHUTDOWN[1],
+        name: SHUTDOWN[2],
         firmware: Firmware::Efi,
         command_line: r"run=C:\Pruebas\apagado.exe",
         disk: true,
@@ -2839,7 +3014,7 @@ const SCENARIOS: [Scenario; 88] = [
         expected: SHUTDOWN_EXPECTED,
     },
     Scenario {
-        name: SHUTDOWN[2],
+        name: SHUTDOWN[3],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\registro.exe reboot",
         disk: true,
@@ -2896,7 +3071,7 @@ const SCENARIOS: [Scenario; 88] = [
         ],
     },
     Scenario {
-        name: SHUTDOWN[4],
+        name: SHUTDOWN[5],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\hora.exe <hora>",
         disk: true,
@@ -2920,7 +3095,7 @@ const SCENARIOS: [Scenario; 88] = [
         ],
     },
     Scenario {
-        name: SHUTDOWN[3],
+        name: SHUTDOWN[4],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\zona.exe reboot",
         disk: true,
@@ -3379,7 +3554,7 @@ const SCENARIOS: [Scenario; 88] = [
     Scenario {
         name: "manager",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Windows\System32\gestor.exe run ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\Windows\System32\gestor.exe outdated;C:\Windows\System32\gestor.exe remove ripgrep;C:\Apps\bin\rg.exe",
+        command_line: r#"run=C:\Windows\System32\gestor.exe run ripgrep -n licencia "C:\Program Files\Gestor\ripgrep";"C:\Program Files\Gestor\bin\rg.exe" --color never --files "C:\Program Files\Gestor\bin";C:\Windows\System32\gestor.exe outdated;C:\Windows\System32\gestor.exe remove ripgrep;"C:\Program Files\Gestor\bin\rg.exe""#,
         disk: true,
         network: true,
         keys: &[],
@@ -3388,7 +3563,7 @@ const SCENARIOS: [Scenario; 88] = [
             // ripgrep itself finds it in its folder.
             "=Unlicense OR MIT",
             // The command the manager adds, and removes with the app.
-            "\nC:\\Apps\\bin\\rg.exe\n",
+            "\nC:\\Program Files\\Gestor\\bin\\rg.exe\n",
             "[no se puede ejecutar: error 0xc0000034]",
             "al día",
             "ripgrep: quitada",
@@ -3639,13 +3814,18 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.add_graphics(DIRECT3D)?;
         build.add_graphics(OPENGL)?;
     }
+    if scenario.name == OLD_DISK {
+        build.files.extend(separate()?);
+        build.files.extend(playforge()?);
+        build.files.push(retired());
+    }
     if scenario.name == STARTUP {
         build.files.push(Installed {
             destination: SHELL.into(),
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match (plays, draws) {
+    let memory = match (plays || scenario.name == OLD_DISK, draws) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,

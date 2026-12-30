@@ -3,9 +3,9 @@
 //! again; to start from scratch, just delete that folder.
 
 use crate::{
-    BOOT_TIMEOUT, Build, Installed, MANAGER, MEMORY_MEGABYTES, PROFILE, PROGRAMS_DONE, Result,
-    Scenario, TESTS, build_complete, programs_dir, read, root, run_temporary, vbox::Firmware,
-    vbox::Vm,
+    BOOT_TIMEOUT, Build, GESTOR, Installed, MANAGER, MEMORY_MEGABYTES, PROFILE, PROGRAMS_DONE,
+    Result, Scenario, TESTS, build_complete, programs_dir, read, root, run_temporary,
+    vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
 use std::process::Command;
@@ -112,7 +112,10 @@ impl Order {
     /// What the app writes, without what the manager says when installing it.
     fn output<'a>(&self, log: &'a str) -> Option<&'a str> {
         let output = self.start(log)?;
-        let output = output.split_once("\n> C:\\").map_or(output, |(one, _)| one);
+        // The next one, which carries quotes if its folder has spaces.
+        let next = ["\n> C:\\", "\n> \"C:\\"].map(|start| output.find(start));
+        let next = next.into_iter().flatten().min();
+        let output = &output[..next.unwrap_or(output.len())];
         Some(
             output
                 .rsplit_once("para arrancar\n")
@@ -288,7 +291,7 @@ fn ask_versions(apps: &[App], folder: &Path) -> Result<Installed> {
     }
     Ok(Installed {
         data: fs::read(folder.join("versiones.txt")).unwrap_or_default(),
-        destination: r"C:\Apps\versiones.txt".into(),
+        destination: format!(r"{GESTOR}\versiones.txt"),
     })
 }
 

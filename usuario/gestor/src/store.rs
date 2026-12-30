@@ -18,9 +18,37 @@ pub struct Installed {
     pub program: String,
 }
 
-/// Folder of the apps. It can be changed to test `gestor` outside mi-os.
+/// Where the apps were before. Now it is a link to the new folder.
+const OLD_ROOT: &str = r"C:\Apps";
+
+/// Another folder for the apps, to test `gestor` outside mi-os.
+fn chosen_root() -> Option<String> {
+    system::variable("GESTOR_CARPETA")
+}
+
+/// Folder of the apps. It is not shared with what other installers put in `C:\Program Files`.
 pub fn root() -> String {
-    system::variable("GESTOR_CARPETA").unwrap_or_else(|| "C:\\Apps".into())
+    chosen_root().unwrap_or_else(|| r"C:\Program Files\Gestor".into())
+}
+
+/// Where the shortcuts of the Start menu go, if the apps are for this system.
+pub fn start_menu() -> Option<&'static str> {
+    chosen_root().is_none().then_some(crate::link::START_MENU)
+}
+
+/// Whether it comes with mi-os in Rustyard's folder: another copy would not be updated with it.
+pub fn is_with_rustyard(app: &App) -> bool {
+    app.id == "playforge" && system::exists(r"C:\Program Files\Rustyard\receipts\playforge.toml")
+}
+
+/// Whether a program is inside the folder of an app, also with the path from before.
+pub fn is_inside(app: &App, program: &str) -> bool {
+    let old = alloc::format!("{OLD_ROOT}\\{}", app.id);
+    [folder(app), old].into_iter().any(|folder| {
+        let start = folder + "\\";
+        let program = program.as_bytes().get(..start.len());
+        program.is_some_and(|program| program.eq_ignore_ascii_case(start.as_bytes()))
+    })
 }
 
 pub fn folder(app: &App) -> String {

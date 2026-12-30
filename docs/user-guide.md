@@ -95,6 +95,9 @@ the Start menu and can be opened with `playforge`. To use another program, choos
   processors, a film at 1280 × 720 and 30 images per second only skips some at the start. mi-os
   starts PlayForge with fast drawing settings, which you can change in **View > Options**.
 - Its settings are in `C:\Users\usuario\AppData\Roaming\PlayForge`.
+- mi-os hands it over to Rustyard, which updates it and removes it like any other of its programs. If
+  you remove it, a new ISO does not bring it back. After an update, restart mi-os: until then PlayForge
+  uses its own settings instead of yours.
 
 ### Sound
 
@@ -183,8 +186,8 @@ Being able to install a program does not guarantee that it works on mi-os.
 
 ### `gestor`, the package manager
 
-`gestor` downloads apps from their official sources and installs them in `C:\Apps`. Its
-commands are:
+`gestor` downloads apps from their official sources and installs them in
+`C:\Program Files\Gestor`. Its commands are:
 
 | Command | What it does |
 |---|---|
@@ -199,7 +202,8 @@ commands are:
 
 From Windows, use `cargo xtask gestor <command>`.
 
-- Installed apps are run by the name of their program, such as `rg` or `bat`.
+- Installed apps are run by the name of their program, such as `rg` or `bat`. Those with windows are
+  also in the Start menu.
 - Downloads use HTTPS, with certificate validation. The SHA-256 published by GitHub is checked; if an
   old file does not have one, `gestor` warns you.
 - If the author does not publish on GitHub, the address and SHA-256 come from the winget repository,
@@ -212,7 +216,8 @@ From Windows, use `cargo xtask gestor <command>`.
   continue.
 
 It also installs newer versions of what mi-os already includes, such as `coreutils`, `notepad0`,
-`mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original.
+`mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original. PlayForge is the exception: Rustyard
+updates it.
 
 ### `winget`
 
@@ -246,6 +251,9 @@ published. The changes are:
 - It updates itself from the modified build. The program catalog is still the official one.
 - To remove a program installed from an `.msi`, it opens the `msiexec` list.
 
+Rustyard and what it installs are in `C:\Program Files\Rustyard`. Rustyard itself works with
+`AppData\Local\rustyard`, which is a link to that folder.
+
 Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
 `gestor update rustyard`. The included copy stays updated after a restart, unless you start an
 ISO that contains a different version.
@@ -253,18 +261,15 @@ ISO that contains a different version.
 ### Web browser
 
 The browser of mi-os is [Sanderling](https://github.com/sanderlingbrowser/sanderling), written in Rust
-on top of Servo. It is not included in the ISO. It is pinned to the Start menu and the taskbar, and
-offers to install itself the first time you open it. You can also install it with:
+on top of Servo. It comes with mi-os, as if `gestor` had installed it, and is pinned to the Start menu
+and the taskbar. If you remove it with `gestor remove sanderling`, a new ISO does not bring it back. To
+have it again, open it from the taskbar, which offers to install it, or run `gestor install sanderling`.
 
-```
-gestor install sanderling
-```
-
-Once installed, it opens Internet addresses and `.html` files, unless another program is registered for
+It opens Internet addresses and `.html` files, unless another program is registered for
 them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
 
-`gestor` installs [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version
-numbers such as `0.1.0-preview.20-mios.1`. The changes are:
+It is [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version numbers such
+as `0.1.0-preview.22-mios.1`. The changes are:
 
 - It remembers the size of the window, and whether it was maximized. The first time, it opens
   maximized if the screen is small.
@@ -361,15 +366,23 @@ Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` an
 ## Disk
 
 Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it if it is blank and keeps
-its system files up to date.
+its system files up to date. It notes down the files that it puts, in
+`C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
+not delete anything else.
 
 | Folder | Contents |
 |---|---|
-| `C:\Windows` | The system: libraries in `System32` and fonts in `Fonts` |
-| `C:\Apps` | Apps installed with `gestor`, and their commands in `bin` |
-| `C:\Users\usuario` | User files: `AppData`, `Documents`… |
+| `C:\Windows` | The system: libraries in `System32`, those that draw in 3D in `Graphics`, Unix commands in `Unix` and fonts in `Fonts` |
+| `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
+| `C:\Program Files\Rustyard` | Rustyard, and the programs that it installs in `apps` |
+| `C:\Program Files\Pinget` | Pinget, which is `winget` |
+| `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
+| `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
 | `C:\Temp` | Temporary files. mi-os does not empty it |
-| `C:\Pruebas` | Test programs, and those started with `cargo xtask run` |
+| `C:\Pruebas` | Only in test machines, or for a program started with `cargo xtask run` |
+
+On disks from earlier versions, mi-os moves `C:\Apps` and the folder of Rustyard the first time it
+starts, and leaves links in the old places.
 
 If your disk is smaller, from an earlier version, `cargo xtask run` copies its contents to a 4 GB one
 and keeps the original with its size in the name, such as `vm/disco-1024.vhd`. You can delete it once

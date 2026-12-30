@@ -185,7 +185,8 @@ The desktop, Rustyard and the web browser come from forks with changes for mi-os
 
 GitHub builds Sanderling, because it needs Microsoft's compiler and more than an hour. To publish a
 version, merge the original into the branch `mi-os` and change `VERSION` in
-`.github/workflows/mi-os.yml`. `gestor` offers the latest one that is published.
+`.github/workflows/mi-os.yml`. `gestor` offers the latest one that is published, and the ISO brings the
+one in `components.txt`.
 
 The settings window is ours, in
 [windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10

@@ -23,7 +23,7 @@ const TEXT: u32 = 1;
 const CHOSEN: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\";
 const MOST_CHOSEN: usize = 8;
 /// Where `gestor` leaves the commands of what it installs.
-const COMMANDS: &str = r"C:\Apps\bin\";
+const COMMANDS: &str = r"C:\Program Files\Gestor\bin\";
 
 #[link(name = "kernel32")]
 unsafe extern "system" {

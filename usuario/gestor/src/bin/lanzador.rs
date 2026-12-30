@@ -1,4 +1,4 @@
-//! `lanzador.exe`: `gestor` puts a copy in `C:\Apps\bin` for each command, with the name of the
+//! `lanzador.exe`: `gestor` puts a copy in its `bin` folder for each command, with the name of the
 //! command, so that it can be found from anywhere. The end of the copy holds the program it opens
 //! and, if needed, its first argument (`ls`). There are others in `C:\Windows\System32`, with the
 //! names some commands have in Windows.

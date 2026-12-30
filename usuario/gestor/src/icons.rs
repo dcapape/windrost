@@ -2,7 +2,7 @@
 //! Microsoft publishes the same drawings in another one, with an MIT license, but with different
 //! codes and thousands of icons that are not used. Those in `iconos.txt` are taken from it, with
 //! the Windows codes. This is done by `xtask`, for the one that comes with mi-os, and by `gestor`,
-//! which puts its own in `C:\Apps\bin`: `gdi32.dll` prefers that one.
+//! which puts its own in `C:\Program Files\Gestor\bin`: `gdi32.dll` prefers that one.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
