@@ -298,6 +298,8 @@ mi-os builds on the work of other open-source projects, including
 [rav1d](https://github.com/memorysafety/rav1d),
 [Symphonia](https://github.com/pdeljanov/Symphonia),
 [uutils coreutils](https://github.com/uutils/coreutils),
+[Microsoft's coreutils](https://github.com/microsoft/coreutils),
+[rsurl](https://github.com/KarpelesLab/rsurl),
 [Pinget](https://github.com/Devolutions/pinget),
 [Rustyard](https://github.com/rustyardorg/rustyard),
 [PlayForge](https://github.com/zheerkhalid/playforge),

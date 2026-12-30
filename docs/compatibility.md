@@ -262,6 +262,9 @@ behind them, and say so with the error that Windows gives in that case:
 **`iphlpapi`**
 - Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
   `NotifyIpInterfaceChange` and the others).
+- `GetIpNetTable` and `GetIpNetTable2` give the last 16 computers of the network that have answered.
+  The counters of `GetIpStatistics`, `GetTcpStatistics` and the others are zero, except the open
+  connections.
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses or routes one by one are not supported: that is done with
   `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and

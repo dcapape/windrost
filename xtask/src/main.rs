@@ -101,6 +101,11 @@ const EXAMPLES: &str = "ejemplos";
 const SCP: &str = "scp";
 /// Also ordinary: the Windows commands, such as `dir` or `tasklist`, and `cmd.exe`.
 const ORDERS: &str = "ordenes";
+/// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
+/// network (`redes.exe`), `rundll32.exe` and `regsvr32.exe`.
+const TOOLS: &str = "utiles";
+/// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
+const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
 /// The folders window, which is with it.
@@ -125,7 +130,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 131] = [
+const PROGRAMS: [(&str, &str); 138] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -257,6 +262,13 @@ const PROGRAMS: [(&str, &str); 131] = [
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("settings_bluetooth.exe", TESTS),
+    ("utiles.exe", SYSTEM),
+    ("redes.exe", SYSTEM),
+    ("rundll32.exe", SYSTEM),
+    ("regsvr32.exe", SYSTEM),
+    ("curl.exe", SYSTEM),
+    ("tar.exe", SYSTEM),
+    ("windows_commands.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -265,11 +277,36 @@ const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// The commands of `ordenes.exe`. They are called as on Windows, except `autoria`, `clear` and
 /// `limpiar`.
-/// Missing are those that mean something else on Unix and coreutils already provides, such as `sort` or `mkdir`.
+/// `mkdir` and `rmdir`, which coreutils provides, are missing; inside `cmd` they are the Windows
+/// ones.
 const ORDER_NAMES: [&str; 21] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
     "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
+
+/// The commands of `utiles.exe` and those of `redes.exe`.
+const TOOL_NAMES: [&str; 14] = [
+    "attrib",
+    "certutil",
+    "chcp",
+    "choice",
+    "clip",
+    "fc",
+    "findstr",
+    "forfiles",
+    "help",
+    "robocopy",
+    "setx",
+    "systeminfo",
+    "tree",
+    "xcopy",
+];
+const NETWORK_NAMES: [&str; 6] = ["arp", "netstat", "nslookup", "ping", "route", "tracert"];
+/// Those of `utiles.exe` that mean something else on Unix, which coreutils provides. They are where
+/// only `cmd` looks (see `usuario/ordenes/src/cmd/launch.rs`), and so is `ntfind.exe`, which there
+/// is called `find.exe`.
+const ONLY_CMD: &str = r"C:\Windows\System32\cmd-only";
+const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 
 /// The coreutils commands and the third-party programs. It is one of the last folders in the `PATH`:
 /// if the manager installs another version, its own takes precedence.
@@ -941,7 +978,9 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    build(&[ORDERS, EDITOR], &[], "unwind")?.map_err(failed)?;
+    let mut commands = vec![ORDERS, EDITOR, TOOLS];
+    commands.extend(OTHER_TOOLS);
+    build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -966,14 +1005,27 @@ fn build_programs() -> Result<Vec<Installed>> {
         data: read(&programs_dir().join(VULKAN_LIBRARY.0))?,
     })];
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
-    let orders = ORDER_NAMES.map(|name| {
-        let program = format!("{SYSTEM}\\{ORDERS}.exe");
-        let argument = Some(name.into());
-        Ok(Installed {
-            destination: format!("{SYSTEM}\\{name}.exe"),
-            data: shortcut::create(&launcher, &shortcut::Target { program, argument }),
+    let lists: [(&str, &str, &[&str]); 4] = [
+        (ORDERS, SYSTEM, &ORDER_NAMES),
+        (TOOLS, SYSTEM, &TOOL_NAMES),
+        ("redes", SYSTEM, &NETWORK_NAMES),
+        (TOOLS, ONLY_CMD, &ONLY_CMD_NAMES),
+    ];
+    let orders = lists.into_iter().flat_map(|(program, folder, names)| {
+        let launcher = &launcher;
+        names.iter().map(move |name| {
+            let program = format!("{SYSTEM}\\{program}.exe");
+            let argument = Some((*name).into());
+            Ok(Installed {
+                destination: format!("{folder}\\{name}.exe"),
+                data: shortcut::create(launcher, &shortcut::Target { program, argument }),
+            })
         })
     });
+    let find = Installed {
+        destination: format!("{ONLY_CMD}\\find.exe"),
+        data: read(&programs_dir().join("ntfind.exe"))?,
+    };
     let zones = zones::list().map(|list| Installed {
         destination: comun::zone::FILE.into(),
         data: list.into_bytes(),
@@ -1002,7 +1054,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages, keyboards, Ok(sample)]);
+        .chain([zones, nations, languages, keyboards, Ok(sample), Ok(find)]);
     files.collect()
 }
 
@@ -1695,7 +1747,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 122] = [
+const SCENARIOS: [Scenario; 123] = [
     foreign_disks(FOREIGN_DISKS[0]),
     foreign_disks(FOREIGN_DISKS[1]),
     foreign_disks(FOREIGN_DISKS[2]),
@@ -2491,6 +2543,16 @@ const SCENARIOS: [Scenario; 122] = [
         network: true,
         keys: &[],
         expected: &[PROGRAMS_DONE],
+    },
+    // It writes in the registry: it cannot be compared with Windows.
+    Scenario {
+        name: "windows-commands",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\windows_commands.exe network",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["lines, 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "extras",

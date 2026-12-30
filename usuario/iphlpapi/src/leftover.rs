@@ -3,10 +3,12 @@
 
 use crate::routes::Forward;
 use crate::{
-    AF_INET, AF_INET6, Endpoint, NO_WAIT, cards, connections, error, network, routes, set_error,
+    AF_INET, AF_INET6, Endpoint, NO_WAIT, cards, connections, error, give_table, neighbors,
+    network, routes, set_error,
 };
 use alloc::string::String;
 use alloc::vec::Vec;
+use comun::nt::Neighbor;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::ptr;
 
@@ -86,10 +88,32 @@ pub extern "system" fn GetAdapterOrderMap() -> u64 {
     0
 }
 
-/// `MIB_IPNETTABLE`: the system keeps the neighbors to itself.
+/// `MIB_IPNETTABLE`: the computers of this network whose card is known.
 #[unsafe(no_mangle)]
-pub extern "system" fn GetIpNetTable() -> u32 {
-    error::NO_DATA
+pub unsafe extern "system" fn GetIpNetTable(target: *mut u32, size: *mut u32, _sorted: i32) -> u32 {
+    const DYNAMIC: u32 = 3;
+    if size.is_null() {
+        return error::INVALID_PARAMETER;
+    }
+    let mut neighbors = neighbors();
+    neighbors.retain(|one| one.family == Endpoint::V4);
+    if neighbors.is_empty() {
+        return error::NO_DATA;
+    }
+    // By number, as Windows does if asked to.
+    neighbors.sort_by_key(|one| one.address);
+    let row = |one: &Neighbor| {
+        let mut row = network::CARD.to_le_bytes().to_vec();
+        row.extend((one.mac.len() as u32).to_le_bytes());
+        row.extend(one.mac);
+        row.extend([0; 2]);
+        row.extend(&one.address[..4]);
+        row.extend(DYNAMIC.to_le_bytes());
+        row
+    };
+    let rows: Vec<Vec<u8>> = neighbors.iter().map(row).collect();
+    // SAFETY: the caller guarantees it.
+    unsafe { give_table(&rows, 4, target, size) }
 }
 
 #[unsafe(no_mangle)]

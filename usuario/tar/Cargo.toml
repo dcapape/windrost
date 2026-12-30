@@ -1,0 +1,16 @@
+[package]
+name = "tar-mios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tar"
+path = "src/main.rs"
+
+[dependencies]
+compcol = { workspace = true, features = ["bzip2", "lzma", "std", "xz", "zstd"] }
+flate2.workspace = true
+ordenes = { path = "../ordenes" }
+tar.workspace = true
+zip.workspace = true

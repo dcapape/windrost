@@ -11,8 +11,8 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    ConnectionInformation, Endpoint, LongInformation, NetworkInformation, NetworkSettings, Status,
-    Traffic, network, system,
+    ConnectionInformation, Endpoint, LongInformation, Neighbor, NetworkInformation,
+    NetworkSettings, Status, Traffic, network, system,
 };
 use core::alloc::Layout;
 use core::mem::offset_of;
@@ -363,6 +363,12 @@ fn network_within(limit: i64) -> Option<NetworkInformation> {
 
 fn network_now() -> Option<NetworkInformation> {
     network_within(NO_WAIT)
+}
+
+/// The computers of this network whose card the kernel knows.
+fn neighbors() -> Vec<Neighbor> {
+    let all = network_now().map_or_else(Vec::new, |found| found.neighbors.to_vec());
+    all.into_iter().filter(|one| one.family != 0).collect()
 }
 
 /// How the user calls the card.

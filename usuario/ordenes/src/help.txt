@@ -1,0 +1,458 @@
+= arp: Displays the IP-to-physical address table.
+ARP -a [inet_addr] [-N if_addr]
+
+  -a          Displays the current ARP entries, or only that of inet_addr.
+  -N if_addr  Displays only those of the interface with that address.
+= assoc: Displays or modifies file extension associations.
+ASSOC [.ext[=[fileType]]]
+
+  .ext      The file extension.
+  fileType  The file type to associate with it. With nothing after =, the
+            association is removed.
+= attrib: Displays or changes file attributes.
+ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I]
+       [path][filename] [/S [/D]]
+
+  +   Sets an attribute.
+  -   Clears an attribute.
+  R   Read-only file attribute.
+  A   Archive file attribute.
+  S   System file attribute.
+  H   Hidden file attribute.
+  O   Offline attribute.
+  I   Not content indexed file attribute.
+  /S  Processes matching files in the current folder and all subfolders.
+  /D  Processes folders as well.
+= call: Calls one batch program from another.
+CALL [path]filename [parameters]
+CALL :label [arguments]
+CALL command
+= cd: Displays the name of or changes the current directory.
+CD [/D] [drive:][path]
+CD [..]
+
+  /D  Changes the current drive too.
+= certutil: Computes file hashes and encodes files.
+CERTUTIL [-f] verb [arguments]
+
+  -hashfile file [algorithm]  Hash of a file: MD5, SHA1 (default), SHA256,
+                              SHA384 or SHA512.
+  -encode in out              Encodes a file to Base64.
+  -decode in out              Decodes a Base64 file.
+  -encodehex in out           Encodes a file in hexadecimal.
+  -decodehex in out           Decodes a hexadecimal file.
+  -f                          Overwrites the output file.
+
+The verbs about certificates are not supported.
+= chcp: Displays or sets the active code page number.
+CHCP [nnn]
+
+  nnn  The code page. The console of mi-os only has 65001 (UTF-8).
+= choice: Lets the user choose one item from a list of choices.
+CHOICE [/C choices] [/N] [/CS] [/T timeout /D choice] [/M text]
+
+  /C choices  The list of choices. The default is YN.
+  /N          Hides the list of choices.
+  /CS         The choices are case-sensitive.
+  /T timeout  Seconds to wait before the default choice is made (0 to 9999).
+  /D choice   The default choice.
+  /M text     The message to show before the choices.
+
+ERRORLEVEL is the position of the chosen key, or 255 if there is an error.
+= clip: Redirects output of command line tools to the clipboard.
+command | CLIP
+CLIP < filename
+= cls: Clears the screen.
+CLS
+= cmd: Starts a new instance of the command interpreter.
+CMD [/S] [/Q] [/D] [/V:ON | /V:OFF] [[/C | /K] string]
+
+  /C  Carries out the command and then terminates.
+  /K  Carries out the command but remains.
+  /S  Removes only the first and the last quote of the string.
+  /Q  Turns echo off.
+  /V  Delayed expansion of variables with !.
+= color: Sets the default console colors.
+COLOR [attr]
+
+  attr  Two hexadecimal digits: the background and the foreground.
+
+    0 = Black   4 = Red      8 = Gray         C = Light Red
+    1 = Blue    5 = Purple   9 = Light Blue   D = Light Purple
+    2 = Green   6 = Yellow   A = Light Green  E = Light Yellow
+    3 = Aqua    7 = White    B = Light Aqua   F = Bright White
+= copy: Copies one or more files to another location.
+COPY [/Y | /-Y] [/A | /B] source [+ source [+ ...]] [destination]
+
+  /Y   Does not ask before overwriting a file.
+  /-Y  Asks before overwriting a file.
+
+To append files, specify a single file for the destination and several
+sources, with wildcards or with file1+file2.
+= date: Displays the date.
+DATE [/T]
+= del: Deletes one or more files.
+DEL [/P] [/F] [/S] [/Q] [/A[[:]attributes]] names
+
+  /P  Asks before deleting each file.
+  /F  Forces deleting of read-only files.
+  /S  Deletes the files from all subfolders.
+  /Q  Does not ask with a global wildcard.
+  /A  Selects files by their attributes.
+= dir: Displays a list of files and subdirectories in a directory.
+DIR [path][filename] [/A[[:]attributes]] [/B] [/O[[:]order]] [/S] [/W]
+
+  /A  Displays files with the given attributes: D, R, H, A, S. With -, not.
+  /B  Only the names.
+  /O  Order: N name, S size, E extension, D date, G folders first. With -,
+      the other way round.
+  /S  The subfolders too.
+  /W  Wide list format.
+= echo: Displays messages, or turns command echoing on or off.
+ECHO [ON | OFF]
+ECHO [message]
+= endlocal: Ends localization of environment changes in a batch file.
+ENDLOCAL
+= exit: Quits the command interpreter.
+EXIT [/B] [exitCode]
+
+  /B  Exits the current batch script instead of CMD.EXE.
+= fc: Compares two files and displays the differences.
+FC [/A] [/C] [/L] [/LBn] [/N] [/T] [/W] [/nnnn] file1 file2
+FC /B file1 file2
+
+  /A     Displays only the first and last lines of each set of differences.
+  /B     Performs a binary comparison.
+  /C     Disregards the case of letters.
+  /L     Compares files as text.
+  /LBn   Lines to look ahead for the files to match again.
+  /N     Displays the line numbers.
+  /T     Does not expand tabs to spaces.
+  /W     Compresses white space for the comparison.
+  /nnnn  Consecutive lines that must match after a mismatch.
+= find: Searches for a text string in a file or files.
+FIND [/V] [/C] [/N] [/I] "string" [path][filename]
+
+  /V  Displays all lines NOT containing the string.
+  /C  Displays only the count of lines containing the string.
+  /N  Displays line numbers.
+  /I  Ignores the case of characters.
+
+Outside CMD, find is the Unix one.
+= findstr: Searches for strings in files.
+FINDSTR [/B] [/E] [/L] [/R] [/S] [/I] [/X] [/V] [/N] [/M] [/O] [/P] [/F:file]
+        [/C:string] [/G:file] [/D:dir list] [strings] [filename ...]
+
+  /B         Matches the pattern if at the beginning of a line.
+  /E         Matches the pattern if at the end of a line.
+  /L         Uses the search strings literally.
+  /R         Uses the search strings as regular expressions.
+  /S         Searches in the current folder and all subfolders.
+  /I         The search is not case-sensitive.
+  /X         Prints lines that match exactly.
+  /V         Prints only lines that do not contain a match.
+  /N         Prints the line number before each line.
+  /M         Prints only the names of the files with a match.
+  /O         Prints the character offset before each line.
+  /P         Skips files with non-printable characters.
+  /F:file    Reads the file list from the file (/ is the console).
+  /C:string  Uses the string as a literal search string.
+  /G:file    Gets the search strings from the file (/ is the console).
+  /D:dir     Searches a semicolon-delimited list of folders.
+
+Spaces separate several strings, unless /C is used.
+
+Regular expressions:
+  .        Any character            [class]   Any character in the set
+  *        Zero or more of the last [^class]  Any character not in it
+  ^        Beginning of line        [x-y]     Any character in the range
+  $        End of line              \x        The character x itself
+  \<xyz    Beginning of word        xyz\>     End of word
+= for: Runs a specified command for each file in a set of files.
+FOR %variable IN (set) DO command [parameters]
+FOR /D %variable IN (set) DO command
+FOR /R [path] %variable IN (set) DO command
+FOR /L %variable IN (start,step,end) DO command
+FOR /F ["options"] %variable IN (file-set | "string" | 'command') DO command
+
+  /D  Folders instead of files.
+  /R  The folder and all its subfolders.
+  /L  The numbers from start to end.
+  /F  The words of each line. Options: eol, skip, delims, tokens, usebackq.
+
+In a batch file, write %%variable. %~nI and the like expand its parts:
+f full path, d drive, p path, n name, x extension, s, a, t, z size.
+= forfiles: Runs a command for each of a set of files.
+FORFILES [/P path] [/M mask] [/S] [/C command] [/D [+ | -]{dd/MM/yyyy | days}]
+
+  /P path     The folder to start from. The default is the current one.
+  /M mask     The files to look for. The default is *.
+  /S          The subfolders too.
+  /C command  The command. The default is "cmd /c echo @file".
+  /D date     Files last modified since (+) or until (-) a date or some days
+              ago.
+
+In the command: @file, @fname (without extension), @ext, @path, @relpath,
+@isdir, @fsize, @fdate and @ftime. 0xHH is the character with that code:
+0x22 is a quote.
+= ftype: Displays or modifies file types used in file associations.
+FTYPE [fileType[=[openCommandString]]]
+
+  fileType           The file type.
+  openCommandString  The command that opens files of this type. %1 is the
+                     file and %* all the parameters. With nothing after =,
+                     it is removed.
+= goto: Directs the command interpreter to a labeled line.
+GOTO label
+GOTO :EOF
+
+A label is a line that begins with a colon. :EOF is the end of the file.
+= help: Provides help information for commands.
+HELP [command]
+= if: Performs conditional processing in batch programs.
+IF [NOT] ERRORLEVEL number command
+IF [/I] [NOT] string1==string2 command
+IF [/I] [NOT] string1 compare-op string2 command
+IF [NOT] EXIST filename command
+IF [NOT] DEFINED variable command
+IF ... (command) ELSE (command)
+
+  /I          Ignores the case.
+  compare-op  EQU, NEQ, LSS, LEQ, GTR or GEQ.
+= md: Creates a directory.
+MKDIR [drive:]path
+MD [drive:]path
+= mklink: Creates symbolic links and junctions.
+MKLINK [[/D] | [/H] | [/J]] Link Target
+
+          Creates a file symbolic link by default.
+  /D      Creates a directory symbolic link.
+  /H      Creates a hard link. The disk of mi-os does not support them.
+  /J      Creates a directory junction.
+  Link    The new name.
+  Target  The path that the new link refers to.
+= move: Moves one or more files, or renames directories.
+MOVE [/Y | /-Y] source destination
+
+  /Y   Does not ask before overwriting a file.
+  /-Y  Asks before overwriting a file.
+= netstat: Displays protocol statistics and network connections.
+NETSTAT [-a] [-b] [-e] [-n] [-o] [-p proto] [-q] [-r] [-s] [interval]
+
+  -a        Displays all connections and listening ports.
+  -b        Displays the program of each connection.
+  -e        Displays the statistics of the network card.
+  -n        Displays addresses and port numbers in numerical form.
+  -o        Displays the process ID of each connection.
+  -p proto  Only that protocol: TCP, UDP, TCPv6 or UDPv6. With -s, also IP
+            and IPv6.
+  -r        Displays the routing table.
+  -s        Displays the statistics of each protocol.
+  interval  Displays it again every so many seconds, until CTRL+C.
+= nslookup: Queries Internet name servers.
+NSLOOKUP [-option ...] name [server]
+NSLOOKUP                      Interactive mode with the default server.
+NSLOOKUP - server             Interactive mode with that server.
+
+  -type=X     A, AAAA, CNAME, MX, NS, PTR, SOA, SRV, TXT or ANY.
+  -timeout=X  Seconds to wait for the answer.
+  -retry=X    How many times it asks again.
+  -port=X     The port of the server.
+  -vc         Always over TCP.
+
+In interactive mode: a name, server NAME, set type=X, exit.
+= path: Displays or sets a search path for executable files.
+PATH [[drive:]path[;...]]
+PATH ;
+
+PATH ; clears it. Without parameters, it is displayed.
+= pause: Suspends processing of a batch file until a key is pressed.
+PAUSE
+= ping: Sends echo requests to a host.
+PING [-t] [-a] [-n count] [-l size] [-f] [-i TTL] [-w timeout] [-4] [-6]
+     target_name
+
+  -t          Pings until stopped with CTRL+C.
+  -a          Resolves addresses to hostnames.
+  -n count    Number of echo requests to send.
+  -l size     Send buffer size.
+  -f          Sets the Don't Fragment flag (IPv4 only).
+  -i TTL      Time To Live.
+  -w timeout  Milliseconds to wait for each reply.
+  -4, -6      Forces using IPv4 or IPv6.
+= popd: Restores the previous directory saved by PUSHD.
+POPD
+= prompt: Changes the command prompt.
+PROMPT [text]
+
+  $P path   $G >   $L <   $N drive   $D date   $T time   $V version
+  $Q =      $B |   $A &   $C (       $F )      $S space  $E escape
+  $H backspace     $_ new line       $$ $
+= pushd: Saves the current directory, then changes it.
+PUSHD [path]
+= rd: Removes a directory.
+RMDIR [/S] [/Q] [drive:]path
+RD [/S] [/Q] [drive:]path
+
+  /S  Removes all folders and files in it too.
+  /Q  Does not ask with /S.
+= regsvr32: Registers DLLs.
+REGSVR32 [/U] [/S] [/N] [/I[:cmdline]] dllname
+
+  /U  Unregisters the server.
+  /I  Calls DllInstall, passing it an optional cmdline. With /U, it calls it
+      to uninstall.
+  /N  Does not call DllRegisterServer. It must be used with /I.
+  /S  Silent: displays no messages.
+= rem: Records comments in batch files.
+REM [comment]
+= ren: Renames a file or files.
+RENAME [path]filename1 filename2
+REN [path]filename1 filename2
+= robocopy: Copies files and directory trees.
+ROBOCOPY source destination [file [file]...] [options]
+
+  /S  /E         Copies subfolders, without or with the empty ones.
+  /LEV:n         Only the top n levels.
+  /PURGE         Deletes what no longer exists in the source.
+  /MIR           Mirrors a tree (/E plus /PURGE).
+  /MOV  /MOVE    Moves files, or files and folders.
+  /COPY:flags    What to copy: D data, A attributes, T times.
+  /A+:  /A-:     Attributes to add to or remove from the copied files.
+  /CREATE        Creates the tree and zero-length files only.
+  /A  /M         Only files with the archive attribute; /M resets it.
+  /IA:  /XA:     Only files with, or without, any of these attributes.
+  /XF  /XD       Excludes files, or folders, with these names or paths.
+  /XC /XN /XO    Excludes changed, newer or older files.
+  /XX  /XL       Excludes extra files, or new ones.
+  /IS  /IT       Includes same files, or tweaked ones.
+  /MAX:n /MIN:n  Size limits, in bytes or with k, m or g.
+  /MAXAGE: /MINAGE:  Age limits, in days or as YYYYMMDD.
+  /XJ            Does not follow links to folders.
+  /FFT           Allows for two seconds of difference in the times.
+  /R:n  /W:n     Retries (a million) and seconds between them (30).
+  /L             Only lists what it would do.
+  /V /FP /BYTES /NS /NC /NFL /NDL /NJH /NJS   What is shown.
+  /LOG:file  /LOG+:file  /TEE                 Where it is written.
+
+The other options of Windows are accepted and have no effect.
+
+Exit code: the sum of 1 copied, 2 extra files, 4 mismatches, 8 failures and
+16 serious error. Below 8, nothing failed.
+= route: Displays the network routing table.
+ROUTE PRINT [-4 | -6]
+
+mi-os does not support changing the routes one by one.
+= rundll32: Calls a function of a DLL.
+RUNDLL32 dllname,entrypoint [arguments]
+= set: Displays, sets, or removes environment variables.
+SET [variable=[string]]
+SET /A expression
+SET /P variable=[promptString]
+
+  /A  Evaluates a numerical expression.
+  /P  Sets the variable to a line of input.
+
+For the programs opened later from other places, use SETX.
+= setlocal: Begins localization of environment changes in a batch file.
+SETLOCAL [ENABLEDELAYEDEXPANSION | DISABLEDELAYEDEXPANSION]
+         [ENABLEEXTENSIONS | DISABLEEXTENSIONS]
+= setx: Creates or modifies environment variables permanently.
+SETX var value [/M]
+SETX var /K regpath [/M]
+
+  /M  Sets the variable for the whole machine instead of for the user.
+  /K  Takes the value from the registry: HKCU\Folder\Name.
+
+The variable is available in the programs opened from then on from the
+desktop, not in this window. A saved PATH is added to that of the system.
+= shift: Shifts the position of parameters in batch files.
+SHIFT [/n]
+= sort: Sorts input.
+SORT [/R] [/+n] [/L locale] [/UNIQ] [/C] [[/O] output] [filename]
+
+  /+n  Begins each comparison at character n.
+  /L C  Uses the order of the character codes.
+  /R   Reverses the sort order.
+  /O   The file where the sorted input is to be stored.
+  /UNIQ[UE]  Only one of each group of equal lines.
+  /C[ASE_SENSITIVE]  Tells uppercase from lowercase.
+
+Outside CMD, sort is the Unix one.
+= start: Starts a separate window to run a program or command.
+START ["title"] [/D path] [/WAIT] [command/program] [parameters]
+
+  /D path  The folder to start in.
+  /WAIT    Waits for it to terminate.
+= systeminfo: Displays machine specific properties and configuration.
+SYSTEMINFO [/FO format] [/NH]
+
+  /FO format  LIST, TABLE or CSV.
+  /NH         Without the header, for TABLE and CSV.
+= taskkill: Terminates tasks by process id or image name.
+TASKKILL [/F] [/T] {/PID processid | /IM imagename}
+
+  /PID  The process to be terminated.
+  /IM   The image name of the processes. It can have wildcards.
+  /T    The processes started by it too.
+  /F    Forcefully.
+= tasklist: Displays the processes that are currently running.
+TASKLIST [/M [module]] [/FO format] [/NH] [/FI filter]
+= time: Displays the system time.
+TIME [/T]
+= timeout: Waits for some seconds or until a key is pressed.
+TIMEOUT [/T] timeout [/NOBREAK]
+
+  /T timeout  Seconds to wait (-1 to 99999). With -1, until a key is pressed.
+  /NOBREAK    Ignores key presses.
+
+Outside CMD, timeout is the Unix one.
+= title: Sets the window title.
+TITLE [string]
+= tracert: Traces the route to a host.
+TRACERT [-d] [-h maximum_hops] [-w timeout] [-4] [-6] target_name
+
+  -d               Does not resolve addresses to hostnames.
+  -h maximum_hops  Maximum number of hops to search for the target.
+  -w timeout       Milliseconds to wait for each reply.
+  -4, -6           Forces using IPv4 or IPv6.
+= tree: Graphically displays the directory structure of a path.
+TREE [path] [/F] [/A]
+
+  /F  Displays the names of the files in each folder.
+  /A  Uses ASCII instead of extended characters.
+= type: Displays the contents of a text file or files.
+TYPE [path]filename
+= ver: Displays the version of mi-os.
+VER
+= verify: Accepted for compatibility: it changes nothing.
+VERIFY [ON | OFF]
+= vol: Displays a disk volume label and serial number.
+VOL [drive:]
+= where: Displays the location of files that match a pattern.
+WHERE pattern ...
+= xcopy: Copies files and directory trees.
+XCOPY source [destination] [/A | /M] [/D[:date]] [/P] [/S [/E]] [/C] [/I]
+      [/Q] [/F] [/L] [/H] [/R] [/T] [/U] [/K] [/Y] [/-Y]
+      [/EXCLUDE:file1[+file2]]
+
+  /A /M       Only files with the archive attribute; /M turns it off.
+  /D[:date]   Files changed on or after the date. Without a date, those newer
+              than the destination ones.
+  /P          Asks before creating each destination file.
+  /S /E       Copies subfolders, without or with the empty ones.
+  /C          Continues even if errors occur.
+  /I          If the destination does not exist and there are several files,
+              it is a folder.
+  /Q          Does not display file names.
+  /F          Displays full source and destination file names.
+  /L          Displays files that would be copied.
+  /H          Copies hidden and system files also.
+  /R          Overwrites read-only files.
+  /T          Creates the folder structure, without files.
+  /U          Copies only files that already exist in the destination.
+  /K          Keeps the read-only attribute.
+  /Y /-Y      Does not ask, or asks, before overwriting. COPYCMD can have /Y.
+  /EXCLUDE    Files with strings: a path that contains one is not copied.
+
+The other switches of Windows are accepted and have no effect.

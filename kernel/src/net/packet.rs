@@ -6,7 +6,7 @@ use super::fragments::{seal, split};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use comun::nt::{NetworkSettings, Status, Traffic};
+use comun::nt::{Endpoint, NEIGHBORS, Neighbor, NetworkSettings, Status, Traffic};
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -60,7 +60,6 @@ impl Way {
 }
 
 /// Neighbors whose address is remembered.
-const NEIGHBORS: usize = 16;
 /// Packets waiting for the address of their neighbor to be known.
 const WAITING: usize = 64;
 
@@ -595,6 +594,24 @@ impl Link {
             self.send_arp(2, mac, mac, from);
         }
         self.learn(from.into(), mac);
+    }
+
+    pub fn known_neighbors(&self) -> [Neighbor; NEIGHBORS] {
+        let mut all = [Neighbor::default(); NEIGHBORS];
+        for (place, (address, mac)) in all.iter_mut().zip(&self.neighbors) {
+            place.mac = *mac;
+            match address {
+                IpAddr::V4(address) => {
+                    place.family = Endpoint::V4;
+                    place.address[..4].copy_from_slice(&address.octets());
+                }
+                IpAddr::V6(address) => {
+                    place.family = Endpoint::V6;
+                    place.address = address.octets();
+                }
+            }
+        }
+        all
     }
 
     /// Remembers where a neighbor is and sends it what was waiting to know that.

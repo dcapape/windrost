@@ -138,16 +138,34 @@ return the same exit codes.
 | `md`, `rd` | Create and delete folders; `rd /s /q` deletes their contents too |
 | `type`, `where`, `ver` | Show a file, find a program and show the version |
 | `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t`. `tasklist /m` shows the DLLs each one has loaded, and `tasklist /m d3d11.dll`, which ones use that DLL |
+| `findstr` | Search text in files, also with regular expressions: `/s`, `/i`, `/n`, `/r`, `/c:`… |
+| `fc` | Compare two files, as text or with `/b` |
+| `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
+| `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
+| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma` and `.tar.zst`. Not 7z |
+| `certutil` | Digest of a file (`-hashfile`), and Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`). Nothing with certificates |
+| `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show the code page (always 65001, UTF-8) and list the commands |
+| `systeminfo` | Show the system, the processor, the memory and the network cards |
+| `setx` | Save an environment variable for the programs that are opened later |
+| `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
 | `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
+| `ping`, `tracert` | Find out whether another computer answers, and the way to it |
+| `nslookup` | Ask a DNS server |
+| `netstat`, `arp`, `route` | Show the connections, the computers nearby and the routes. `route` cannot change them |
+| `curl` | Download and send files; it is [rsurl](https://github.com/KarpelesLab/rsurl), with the most common options of curl |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
 | `playforge` | Open the video and music player; see [Video and music](#video-and-music) |
 | `taskmgr` | Open the task manager, [taskman](https://github.com/aufkrawall/taskman) |
 
-`ping`, `findstr` and `xcopy` are not available.
+Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
+and `timeout` are also there, but only inside `cmd`: see below.
+
+PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`, `dism` and
+`bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
@@ -163,7 +181,14 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
 - `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
   Save them as UTF-8 if they contain accented characters.
 
-Not supported: `assoc`, `ftype`, `mklink` and the `/?` help. `date` and `time` show the date and time
+- `assoc` and `ftype`, to see and change with which program each kind of file is opened.
+- `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.
+- `/?`, with the help of each command.
+
+`sort`, `find` and `timeout` are the Windows ones inside `cmd` and in `.bat` files, and the Unix ones
+everywhere else. They are in `C:\Windows\System32\cmd-only`.
+
+`date` and `time` show the date and time
 but cannot change them. `copy one+two three` does not add the final character 26 that Windows adds
 without `/b`.
 
@@ -307,7 +332,8 @@ msiexec                                 list installed products
   `INSTALLFOLDER` or `INSTALLDIR`.
 - It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
   or COM objects. If the package contains any, it tells you which ones at the end.
-- Environment variables are saved in the registry, but new programs do not receive them yet.
+- Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
+  them; the consoles that were already open do not, as on Windows.
 - The package itself is not kept, so you need the `.msi` file to install it again.
 
 ## Settings

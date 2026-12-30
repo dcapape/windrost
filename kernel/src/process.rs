@@ -768,7 +768,8 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// there is no `dcomp.dll`. `PINGET_SOURCE_MODE` prevents Pinget, which here is `winget`, from
 /// asking the system's `winget` for its sources: it would call itself endlessly. Near the end of
 /// the `PATH` are the commands of what it and Rustyard install, and last, the DLLs that draw: those
-/// that `gestor` installs come before them.
+/// that `gestor` installs come before them. With `MI_OS_FIRST` (see `FIRST_PROGRAM`), `kernel32`
+/// adds what the registry has.
 pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=MI-OS\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
@@ -780,6 +781,7 @@ pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     C:\\Windows\\Unix;\
     C:\\Users\\usuario\\AppData\\Local\\Microsoft\\WinGet\\Links;\
     C:\\Users\\usuario\\AppData\\Local\\rustyard\\bin;C:\\Windows\\Graphics\0\
+    MI_OS_FIRST=1\0\
     PATHEXT=.COM;.EXE;.BAT;.CMD\0PINGET_SOURCE_MODE=private\0\
     PROCESSOR_ARCHITECTURE=AMD64\0ProgramData=C:\\ProgramData\0\
     ProgramFiles=C:\\Program Files\0ProgramW6432=C:\\Program Files\0\

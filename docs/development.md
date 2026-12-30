@@ -58,7 +58,10 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | Folder | Program |
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
-| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir` |
+| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. The `/?` texts of all of them are in `src/help.txt` |
+| `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe` and `regsvr32.exe` |
+| `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
+| `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
 | `explorer/` | File window |
@@ -120,6 +123,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |

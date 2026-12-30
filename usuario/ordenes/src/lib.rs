@@ -7,12 +7,16 @@
 pub mod authors;
 mod files;
 pub mod folders;
+pub mod help;
+pub mod line;
 pub mod network;
 mod processes;
 pub mod regfile;
 pub mod registry;
 pub mod winget;
 pub mod words;
+
+pub use processes::version;
 
 use std::fmt;
 use std::fs::File;
@@ -151,6 +155,9 @@ fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
 
 /// Runs a command and returns its code.
 pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
+    if arguments.iter().any(|argument| argument == "/?") && help::show(order) {
+        return Ok(0);
+    }
     match order {
         "autoria" => authors::list(arguments)?,
         // To a file, Windows writes a form feed.

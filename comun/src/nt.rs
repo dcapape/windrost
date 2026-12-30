@@ -687,6 +687,23 @@ impl Default for Arrival {
     }
 }
 
+/// The variable that the programs opened by the kernel have, and that `kernel32` removes. The
+/// kernel knows nothing about the registry, so there they still lack the variables saved in it.
+pub const FIRST_PROGRAM: &str = "MI_OS_FIRST";
+
+/// A computer of this network and its card.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Neighbor {
+    pub address: [u8; 16],
+    /// `Endpoint::V4`, with only the first four bytes, or `Endpoint::V6`. Zero if there is none.
+    pub family: u16,
+    pub mac: [u8; 6],
+}
+
+/// How many the kernel remembers.
+pub const NEIGHBORS: usize = 16;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct NetworkInformation {
@@ -705,6 +722,7 @@ pub struct NetworkInformation {
     /// How many times the DHCP server has given or extended the address.
     pub leases: u32,
     pub settings: NetworkSettings,
+    pub neighbors: [Neighbor; NEIGHBORS],
 }
 
 /// What someone has chosen for the card. What is left at zero is asked of the network.

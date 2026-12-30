@@ -326,6 +326,26 @@ pub fn follow(link: &Path, arguments: &str, folder: Option<&str>) -> Result<Chil
     }
 }
 
+/// The programs that elsewhere have another meaning: outside `cmd`, `find` is the Unix one. Theirs
+/// are in a folder that is not in the `PATH`.
+const ONLY_HERE: [&str; 3] = ["find", "sort", "timeout"];
+const ONLY_HERE_FOLDER: &str = "cmd-only";
+
+/// One of those, also if it is written with its whole path in Windows.
+fn only_here(name: &str) -> Option<PathBuf> {
+    let lower = name.to_lowercase();
+    let (folder, file) = lower.rsplit_once(['\\', '/']).unwrap_or(("", &lower));
+    let file = file.strip_suffix(".exe").unwrap_or(file);
+    let system = Path::new(&variable("SystemRoot")).join("System32");
+    let is_there = folder.is_empty()
+        || Path::new(folder) == Path::new(&system.to_string_lossy().to_lowercase());
+    if !is_there || !ONLY_HERE.contains(&file) {
+        return None;
+    }
+    let path = system.join(ONLY_HERE_FOLDER).join(format!("{file}.exe"));
+    path.is_file().then_some(path)
+}
+
 /// Where a program is, if it is there: in the current folder or in those of `PATH`, with its
 /// extension or without it.
 pub fn find(name: &str) -> Option<PathBuf> {
@@ -351,6 +371,9 @@ pub fn find(name: &str) -> Option<PathBuf> {
     };
     let current = env::current_dir().unwrap_or_default();
     if let Some(found) = look(&current) {
+        return Some(found);
+    }
+    if let Some(found) = only_here(&name) {
         return Some(found);
     }
     if name.contains(['\\', ':']) {

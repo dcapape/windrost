@@ -1042,6 +1042,7 @@ pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInf
             changes: stack.changes,
             leases: stack.dhcp.leases,
             settings: stack.link.settings,
+            neighbors: stack.link.known_neighbors(),
         }))
     })
 }

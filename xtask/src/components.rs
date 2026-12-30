@@ -358,8 +358,9 @@ fn report() -> Result<String> {
          the window ones. `ttf-parser` reads fonts in `dwrite.dll`. \
          `tiny-skia` fills the shapes of `d2d1.dll`. \
          `weezl` and `zune-jpeg` open the GIF and JPEG images of `oleaut32.dll` and `gdiplus.dll`. \
-         `puressh` brings `scp.exe`, `ash` is only used by `vulkan.exe`, and the \
-         rest, `gestor.exe` and, to check certificates, `crypt32.dll`.\n\n\
+         `puressh` brings `scp.exe`, `rsurl`, `curl.exe`, `ash` is only used by `vulkan.exe`, \
+         `tar`, `flate2` and `zip` are of `tar.exe`, and the rest, `gestor.exe` and, to \
+         check certificates, `crypt32.dll`.\n\n\
          | Name | Version | License | Purpose |\n|---|---|---|---|\n"
     )?;
     let find = |library: &Library| {

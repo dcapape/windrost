@@ -382,7 +382,7 @@ pub unsafe extern "system" fn CreateProcessW(
         return fail(error::INVALID_PARAMETER);
     }
     let environment = if variables.is_null() {
-        environment::block()
+        environment::inherited()
     } else if flags & UNICODE_ENVIRONMENT != 0 {
         unsafe { environment::copy(variables) }
     } else {

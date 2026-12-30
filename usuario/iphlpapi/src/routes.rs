@@ -2,10 +2,10 @@
 
 use crate::{
     AF_INET, AF_INET6, AF_UNSPEC, Address, Card, NO_WAIT, Own, PATIENT, TYPE_LOOPBACK, cards,
-    endpoint, error, find, give_table, new_table,
+    endpoint, error, find, give_table, neighbors, network, new_table,
 };
 use alloc::vec::Vec;
-use comun::nt::Endpoint;
+use comun::nt::{Endpoint, Neighbor};
 use core::mem::offset_of;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -431,11 +431,56 @@ pub unsafe extern "system" fn GetIpInterfaceTable(family: u16, target: *mut *mut
     unsafe { table(family, target, rows, |row: &Interface| row.family) }
 }
 
-/// The system keeps the neighbors to itself.
+/// `MIB_IPNET_ROW2`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Near {
+    address: Address,
+    index: u32,
+    id: u64,
+    mac: [u8; 32],
+    mac_length: u32,
+    state: u32,
+    flags: u32,
+    reached: u32,
+}
+
+/// The computers of this network whose card is known.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetIpNetTable2(family: u16, target: *mut *mut u8) -> u32 {
-    _ = (family, target);
-    error::NOT_FOUND
+    const REACHABLE: u32 = 5;
+    const IS_ROUTER: u32 = 1;
+    let cards = cards(NO_WAIT);
+    let Some(card) = cards.iter().find(|card| card.index == network::CARD) else {
+        return error::NOT_FOUND;
+    };
+    let row = |one: Neighbor| {
+        let mut mac = [0; 32];
+        mac[..one.mac.len()].copy_from_slice(&one.mac);
+        let known = Endpoint {
+            address: one.address,
+            family: one.family,
+            ..Endpoint::default()
+        };
+        let address = known.ip();
+        let is_router = match address {
+            IpAddr::V4(address) => card.gateway == Some(address.octets()),
+            IpAddr::V6(address) => card.long_gateway == Some(address),
+        };
+        Near {
+            address: endpoint(address, card.index).into(),
+            index: card.index,
+            id: card.luid(),
+            mac,
+            mac_length: one.mac.len() as u32,
+            state: REACHABLE,
+            flags: if is_router { IS_ROUTER } else { 0 },
+            reached: 0,
+        }
+    };
+    let rows = neighbors().into_iter().map(row).collect();
+    // SAFETY: the caller guarantees it.
+    unsafe { table(family, target, rows, |row: &Near| row.address.family) }
 }
 
 #[unsafe(no_mangle)]

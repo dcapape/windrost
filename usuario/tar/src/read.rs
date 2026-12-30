@@ -1,0 +1,170 @@
+//! Reading an archive, whatever it is: what it has inside goes one by one to whoever asks.
+
+use crate::{Failure, Result, time};
+use compcol::Algorithm;
+use compcol::io::DecoderReader;
+use flate2::read::MultiGzDecoder;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Cursor, Read, Seek};
+use tar::EntryType;
+use zip::ZipArchive;
+use zip::extra_fields::ExtraField;
+
+pub enum Kind {
+    File,
+    Folder,
+    /// Where it leads.
+    Symlink(String),
+    /// Another name of this file of the archive.
+    Hard(String),
+    /// Devices and the like.
+    Other,
+}
+
+pub struct Item {
+    pub name: String,
+    pub kind: Kind,
+    pub size: u64,
+    pub mode: u32,
+    /// In seconds since 1970.
+    pub time: i64,
+    pub owner: String,
+    pub group: String,
+}
+
+type Visit<'a> = &'a mut dyn FnMut(&Item, &mut dyn Read) -> Result;
+
+const BUFFER: usize = 1 << 18;
+
+/// Goes over what is in an archive. `-` is the input.
+pub fn read(archive: &str, visit: Visit) -> Result {
+    if archive == "-" {
+        let mut input = BufReader::with_capacity(BUFFER, io::stdin());
+        if !input.fill_buf()?.starts_with(b"PK") {
+            return read_tar(input, visit);
+        }
+        // What there is in a zip is at its end.
+        let mut data = Vec::new();
+        input.read_to_end(&mut data)?;
+        return read_zip(Cursor::new(data), visit);
+    }
+    let cannot = |error: io::Error| {
+        let error = ordenes::line::explain(&error);
+        Failure(format!(
+            "Error opening archive: Failed to open '{archive}': {error}"
+        ))
+    };
+    let mut input = BufReader::with_capacity(BUFFER, File::open(archive).map_err(cannot)?);
+    match input.fill_buf().map_err(cannot)?.starts_with(b"PK") {
+        true => read_zip(input, visit),
+        false => read_tar(input, visit),
+    }
+}
+
+/// Removes the compression, which is known by how it starts.
+fn unpacked(mut input: impl BufRead + 'static) -> Result<Box<dyn Read>> {
+    use compcol::{bzip2::Bzip2, lzma::Lzma, xz::Xz, zstd::Zstd};
+    let start = input.fill_buf()?;
+    let start = &start[..start.len().min(6)];
+    Ok(match start {
+        [0x1f, 0x8b, ..] => Box::new(MultiGzDecoder::new(input)),
+        [b'B', b'Z', b'h', ..] => Box::new(DecoderReader::new(input, Bzip2::decoder())),
+        [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(DecoderReader::new(input, Xz::decoder())),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Box::new(DecoderReader::new(input, Zstd::decoder())),
+        [0x5d, 0, 0, ..] => Box::new(DecoderReader::new(input, Lzma::decoder())),
+        [b'7', b'z', 0xbc, 0xaf, ..] => {
+            return Err(Failure(
+                "7z archives are not supported: open them with gestor".into(),
+            ));
+        }
+        _ => Box::new(input),
+    })
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn read_tar(input: impl BufRead + 'static, visit: Visit) -> Result {
+    let bad = |error: io::Error| match error.kind() {
+        io::ErrorKind::UnexpectedEof => Failure("Truncated tar archive".into()),
+        _ => Failure(format!(
+            "Error opening archive: Unrecognized archive format ({error})"
+        )),
+    };
+    let input = BufReader::with_capacity(BUFFER, unpacked(input)?);
+    let mut archive = tar::Archive::new(input);
+    for entry in archive.entries().map_err(bad)? {
+        let mut entry = entry.map_err(bad)?;
+        let header = entry.header();
+        let link = || text(&entry.link_name_bytes().unwrap_or_default());
+        let kind = match header.entry_type() {
+            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => Kind::File,
+            EntryType::Directory => Kind::Folder,
+            EntryType::Symlink => Kind::Symlink(link()),
+            EntryType::Link => Kind::Hard(link()),
+            // What it says is of the whole archive.
+            EntryType::XGlobalHeader => continue,
+            _ => Kind::Other,
+        };
+        let name = |name: Option<&[u8]>, number: io::Result<u64>| match name {
+            Some(name) if !name.is_empty() => text(name),
+            _ => number.unwrap_or_default().to_string(),
+        };
+        let item = Item {
+            name: text(&entry.path_bytes()),
+            kind,
+            size: entry.size(),
+            mode: header.mode().unwrap_or(0o644),
+            time: header.mtime().unwrap_or_default() as i64,
+            owner: name(header.username_bytes(), header.uid()),
+            group: name(header.groupname_bytes(), header.gid()),
+        };
+        visit(&item, &mut entry)?;
+    }
+    Ok(())
+}
+
+fn read_zip(input: impl Read + Seek, visit: Visit) -> Result {
+    const KIND: u32 = 0o170000;
+    let mut archive = ZipArchive::new(input)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        // The one with the zone is better than the other, which is local and has two-second steps.
+        let exact = entry.extra_data_fields().find_map(|field| match field {
+            ExtraField::ExtendedTimestamp(times) => times.mod_time(),
+            _ => None,
+        });
+        let local = entry.last_modified().and_then(|time| {
+            time::from_local([
+                time.year(),
+                time.month().into(),
+                time.day().into(),
+                time.hour().into(),
+                time.minute().into(),
+                time.second().into(),
+            ])
+        });
+        let is_folder = entry.is_dir();
+        let default = if is_folder { 0o755 } else { 0o644 };
+        let mut item = Item {
+            // Some programs of Windows write them with theirs.
+            name: entry
+                .name()
+                .map_or_else(|_| text(entry.name_raw()), |name| name.replace('\\', "/")),
+            kind: if is_folder { Kind::Folder } else { Kind::File },
+            size: entry.size(),
+            mode: entry.unix_mode().map_or(default, |mode| mode & !KIND),
+            time: exact.map(|time| time as i64).or(local).unwrap_or_default(),
+            owner: "0".into(),
+            group: "0".into(),
+        };
+        if entry.is_symlink() {
+            let mut target = Vec::new();
+            (&mut entry).take(1 << 16).read_to_end(&mut target)?;
+            item.kind = Kind::Symlink(text(&target));
+        }
+        visit(&item, &mut entry)?;
+    }
+    Ok(())
+}

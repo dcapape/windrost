@@ -24,7 +24,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
 use core::slice;
-pub use formats::{read_formats, read_languages, save_formats, save_languages};
+pub use formats::{read_environment, read_formats, read_languages, save_formats, save_languages};
 use store::{Store, with};
 use tree::{Change, Id, Key, Tree, Value};
 pub use zone::{read_zone, save_zone};

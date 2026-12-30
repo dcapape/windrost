@@ -190,6 +190,23 @@ impl Parser {
         is_there
     }
 
+    /// `if /?` and `for /?`, which would not be understood.
+    fn asks_help(&mut self) -> Option<&'static str> {
+        let start = self.at;
+        for name in ["if", "for"] {
+            if self.keyword(name) {
+                self.skip();
+                let is_help = self.text[self.at..].starts_with(&['/', '?']);
+                if is_help {
+                    self.at += 2;
+                    return Some(name);
+                }
+                self.at = start;
+            }
+        }
+        None
+    }
+
     /// The lines of a parenthesis or, outside it, a single one.
     fn sequence(&mut self) -> Result<Node> {
         let left = self.line()?;
@@ -281,6 +298,9 @@ impl Parser {
             }
             None | Some('&' | '|' | ')' | '\n') => return Err(self.unexpected()),
             _ => {}
+        }
+        if let Some(name) = self.asks_help() {
+            return Ok(Node::Simple(format!("{name} /?"), Vec::new()));
         }
         if self.keyword("if") {
             return self.condition();
