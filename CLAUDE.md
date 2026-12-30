@@ -16,6 +16,41 @@ screen: `CmpKeySecurityIncrementReferenceCount`, from the Windows registry code,
   none there that uses the registry. On branches where `registro.exe` is still present, run neither
   of the two.
 
+## After merging a branch: leave nothing behind
+
+A merge into `main` is finished once its branch, here and on GitHub, and its worktree are gone.
+Whoever merges cleans up, right after pushing `main`. Leave the branch and its worktree alone if
+someone is still working there, even if everything in it is merged: another session, or changes
+that are not committed.
+
+1. Check that nothing is lost:
+   - `git fetch --prune`, and then `git merge-base --is-ancestor <branch> origin/main` must succeed. Do
+     the same with `origin/<branch>` if it exists.
+   - `git -C <worktree> status --porcelain` must print nothing.
+   - git ignores `target/`, `third_party/` and `vm/`: it says nothing about them, and deletes them too.
+     Look for clones with commits or changes that are nowhere else, links to other folders, and ISOs
+     that the user still needs. If something cannot be generated again, ask the user.
+2. Remove what the worktree has in VirtualBox: its machine, `mi-os-<folder>`, if it exists, and the disks
+   and ISOs registered from its folder. If a machine is on, someone is using it: stop here. Never
+   touch the machine `mi-os`, which is the user's. If the disk of `mi-os-<folder>` has files of the user,
+   ask first.
+3. From the main folder, in this order, because git does not delete a branch that a worktree has open:
+
+   ```
+   git worktree remove <worktree>
+   git branch -d <branch>
+   git push origin --delete <branch>
+   git fetch --prune
+   git worktree prune
+   ```
+
+   The third one only if the branch is on GitHub. Do not use `--force` or `-D`: if git refuses, find out
+   why. If a program has files open and part of the folder stays, say so instead of closing it.
+4. Check with `git worktree list`, `git branch -a` and the folder `.claude/worktrees` that only `main`
+   and the branches in progress are left. Tell the user what was deleted.
+
+The branches of our forks that have an open pull request stay until it is closed.
+
 ## RustShell: the fork and the pull requests
 
 The desktop is [RustShell](https://github.com/Alttrest/RustShell), from our fork
