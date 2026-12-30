@@ -1,6 +1,7 @@
-//! `certutil`: only what is used without certificates, which is computing hashes and converting to
-//! and from Base64 or hexadecimal.
+//! `certutil`: computing hashes, converting to and from Base64 or hexadecimal and, in
+//! `certificates`, showing, checking and keeping certificates.
 
+use crate::certificates::{self, Options};
 use ordenes::line::{explain, function, wide};
 use ordenes::{Failure, Result, failure, say};
 use std::ffi::{CStr, c_void};
@@ -21,7 +22,14 @@ const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy
 type Handle = *mut c_void;
 
 /// What fails, as `certutil` says it.
-fn wrong(order: &str, code: u32, text: &str) -> Failure {
+pub fn wrong(order: &str, code: u32, text: &str) -> Failure {
+    if let Some((name, usual)) = certificates::explained(code) {
+        let text = if text.is_empty() { usual } else { text };
+        return failure(
+            1,
+            format!("CertUtil: -{order} command FAILED: {code:#x} ({name})\r\nCertUtil: {text}"),
+        );
+    }
     let name = match code {
         0x8007_0002 => " (WIN32: 2 ERROR_FILE_NOT_FOUND)",
         0x8007_0050 => " (WIN32: 80 ERROR_FILE_EXISTS)",
@@ -34,7 +42,7 @@ fn wrong(order: &str, code: u32, text: &str) -> Failure {
     )
 }
 
-fn not_read(order: &str, error: std::io::Error) -> Failure {
+pub fn not_read(order: &str, error: std::io::Error) -> Failure {
     let code = 0x8007_0000 | error.raw_os_error().unwrap_or(1) as u32 & 0xFFFF;
     wrong(order, code, &explain(&error))
 }
@@ -84,7 +92,7 @@ fn hash(file: &mut File, algorithm: &str, size: usize) -> std::io::Result<Option
     }
 }
 
-fn to_hex(data: &[u8]) -> String {
+pub fn to_hex(data: &[u8]) -> String {
     data.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text
@@ -92,7 +100,7 @@ fn to_hex(data: &[u8]) -> String {
 }
 
 /// With the position before and the letters after.
-fn hex_line(position: usize, data: &[u8]) -> String {
+pub fn hex_line(position: usize, data: &[u8]) -> String {
     let mut text = String::new();
     for (index, byte) in data.iter().enumerate() {
         let space = ["", " ", "  "][(index > 0) as usize + (index == 8) as usize];
@@ -124,7 +132,7 @@ fn to_base64(data: &[u8]) -> String {
 }
 
 /// With or without the lines of a certificate at the start and at the end.
-fn from_base64(text: &str) -> Option<Vec<u8>> {
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     let (mut bits, mut count) = (0_u32, 0);
     let lines = text.lines().filter(|line| !line.starts_with("-----"));
@@ -178,11 +186,24 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         .map(|one| one[1..].to_lowercase())
         .collect();
     let paths = &arguments[options.len()..];
-    let force = options.iter().any(|one| one == "f");
+    let has = |name: &str| options.iter().any(|one| one == name);
+    let force = has("f");
     let order = options
         .iter()
-        .find(|one| *one != "f")
-        .map_or("", String::as_str);
+        .find(|one| !["f", "user", "v"].contains(&one.as_str()));
+    // Alone, a file is shown.
+    let default = if paths.is_empty() { "" } else { "dump" };
+    let order = order.map_or(default, String::as_str);
+    let choices = Options {
+        force,
+        user: has("user"),
+        verbose: has("v"),
+    };
+    if let Some(result) = certificates::run(order, paths, &choices) {
+        result?;
+        say!("CertUtil: -{order} command completed successfully.");
+        return Ok(0);
+    }
     let expected = |least: usize, most: usize| {
         let fine = (least..=most).contains(&paths.len());
         let text = format!("Expected {least} args, received {}", paths.len());

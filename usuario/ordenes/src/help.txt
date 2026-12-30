@@ -32,8 +32,8 @@ CD [/D] [drive:][path]
 CD [..]
 
   /D  Changes the current drive too.
-= certutil: Computes file hashes and encodes files.
-CERTUTIL [-f] verb [arguments]
+= certutil: Computes file hashes, encodes files and manages certificates.
+CERTUTIL [-f] [-user] [-v] verb [arguments]
 
   -hashfile file [algorithm]  Hash of a file: MD5, SHA1 (default), SHA256,
                               SHA384 or SHA512.
@@ -41,13 +41,24 @@ CERTUTIL [-f] verb [arguments]
   -decode in out              Decodes a Base64 file.
   -encodehex in out           Encodes a file in hexadecimal.
   -decodehex in out           Decodes a hexadecimal file.
-  -f                          Overwrites the output file.
+  [-dump] file                Shows the certificates of a file.
+  -verify file [others]       Checks a certificate. The others help to do it.
+  -store [name [id [out]]]    Shows a store, or one certificate of it, which can
+                              be saved. The default is CA.
+  -verifystore name [id]      The same, checking each certificate.
+  -addstore name file         Adds the certificates of a file to a store.
+  -delstore name id           Deletes certificates from a store.
+  -enumstore                  Lists the stores.
+  -f                          Overwrites the output file, or the certificate.
+  -user                       The stores of the user, not those of the machine.
+  -v                          Shows the certificates of a store in full.
 
-The verbs about certificates are not supported.
+The id is the position, the hash, the serial number or the name. Stores include
+My, Root, CA, TrustedPeople and Disallowed. There are no private keys.
 = chcp: Displays or sets the active code page number.
 CHCP [nnn]
 
-  nnn  The code page. The console of mi-os only has 65001 (UTF-8).
+  nnn  The code page, such as 437, 850, 1252, 932 or 65001 (UTF-8).
 = choice: Lets the user choose one item from a list of choices.
 CHOICE [/C choices] [/N] [/CS] [/T timeout /D choice] [/M text]
 
@@ -244,8 +255,8 @@ NETSTAT [-a] [-b] [-e] [-n] [-o] [-p proto] [-q] [-r] [-s] [interval]
   -e        Displays the statistics of the network card.
   -n        Displays addresses and port numbers in numerical form.
   -o        Displays the process ID of each connection.
-  -p proto  Only that protocol: TCP, UDP, TCPv6 or UDPv6. With -s, also IP
-            and IPv6.
+  -p proto  Only that protocol: TCP, UDP, TCPv6 or UDPv6. With -s, also IP,
+            IPv6, ICMP and ICMPv6.
   -r        Displays the routing table.
   -s        Displays the statistics of each protocol.
   interval  Displays it again every so many seconds, until CTRL+C.
@@ -340,9 +351,23 @@ The other options of Windows are accepted and have no effect.
 Exit code: the sum of 1 copied, 2 extra files, 4 mismatches, 8 failures and
 16 serious error. Below 8, nothing failed.
 = route: Displays the network routing table.
-ROUTE PRINT [-4 | -6]
+ROUTE [-4 | -6] PRINT [destination]
+ROUTE [-p] ADD destination [MASK netmask] gateway [METRIC metric] [IF index]
+ROUTE CHANGE destination [MASK netmask] gateway [METRIC metric] [IF index]
+ROUTE [-4 | -6] DELETE destination [MASK netmask] [gateway]
+ROUTE -f [command]
 
-mi-os does not support changing the routes one by one.
+  -f           Removes all the routes that go through a gateway. With a
+               command, before running it.
+  -p           Also after restarting. DELETE always forgets those too.
+  -4, -6       Only IPv4 or only IPv6.
+  destination  The host or the network, also as 10.0.0.0/8 or 2001:db8::/32.
+               PRINT and DELETE accept the wildcards * and ?.
+  MASK         The netmask. Without it, 255.255.255.255.
+  METRIC       The cost, from 1 to 9999. The lowest one is preferred.
+
+The addresses are written with numbers. To have a different gateway always,
+use NETSH INTERFACE IP SET ADDRESS.
 = rundll32: Calls a function of a DLL.
 RUNDLL32 dllname,entrypoint [arguments]
 = set: Displays, sets, or removes environment variables.

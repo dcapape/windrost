@@ -6,6 +6,7 @@
 //! some socket changes.
 
 mod afd;
+mod counters;
 mod dhcp;
 mod discovery;
 mod e1000;
@@ -16,6 +17,7 @@ mod options;
 mod packet;
 mod pcnet;
 mod raw;
+mod routes;
 mod tcp;
 pub mod tests;
 mod virtio;
@@ -32,11 +34,12 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use comun::nt::{
     ConnectionInformation, Endpoint, NetworkInformation, NetworkSettings, SocketInformation,
-    Status, network,
+    StaticRoute, Status, counter, network,
 };
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use core::sync::atomic::{AtomicU64, Ordering};
+pub use counters::read as counters;
 use dhcp::Dhcp;
 use e1000::E1000;
 use fragments::{Added, Fragments};
@@ -371,17 +374,27 @@ impl Stack {
             match packet::u16_at(&frame, 12) {
                 ETHERTYPE_ARP => self.link.receive_arp(data),
                 ETHERTYPE_IP | ETHERTYPE_LONG => {
+                    let is_long = packet::u16_at(&frame, 12) == ETHERTYPE_LONG;
+                    counters::add_long(is_long, counter::RECEIVED);
                     let whole;
                     let data = match self.fragments.add(data) {
                         Added::Other => data,
-                        Added::Waiting => continue,
+                        Added::Waiting => {
+                            counters::add_long(is_long, counter::PIECES);
+                            continue;
+                        }
                         Added::Whole(packet) => {
+                            counters::add_long(is_long, counter::PIECES);
+                            counters::add_long(is_long, counter::JOINED);
                             whole = packet;
                             &whole
                         }
                     };
                     // What claims to be from inside here cannot come from outside.
                     let packet = Packet::parse(data);
+                    if packet.is_none() {
+                        counters::add_long(is_long, counter::BAD_HEADER);
+                    }
                     let is_foreign =
                         |packet: &Packet| !packet.from.is_loopback() && !packet.to.is_loopback();
                     if let Some(packet) = packet.filter(is_foreign) {
@@ -427,6 +440,7 @@ impl Stack {
             while let Some(data) = self.link.local.pop_front() {
                 fresh = true;
                 if let Some(packet) = Packet::parse(&data) {
+                    counters::add(packet.to, counter::RECEIVED);
                     self.receive(&packet);
                 }
             }
@@ -446,6 +460,12 @@ impl Stack {
 
     fn receive(&mut self, packet: &Packet) {
         self.deliver_raw(packet);
+        let fate = match packet.protocol {
+            _ if !self.link.accepts(packet.to) => counter::FOREIGN,
+            UDP | ICMP | ICMP6 | IGMP | TCP => counter::DELIVERED,
+            _ => counter::UNKNOWN_PROTOCOL,
+        };
+        counters::add(packet.to, fate);
         match packet.protocol {
             UDP => self.receive_udp(packet),
             ICMP6 if packet.to.is_ipv6() => self.receive_long_icmp(packet),
@@ -465,9 +485,10 @@ impl Stack {
         const TOO_FAR: u8 = 11;
         let data = packet.data;
         if data.len() < 8 || packet::checksum(&[data]) != 0 {
-            return;
+            return counters::add(packet.to, counter::BAD_MESSAGES);
         }
         let kind = data[0];
+        counters::add_message(packet.to, false, kind);
         if kind == ANSWER {
             self.deliver_echo(packet, data);
         }
@@ -508,9 +529,13 @@ impl Stack {
         const TOO_FAR: u8 = 3;
         const ANSWER: u8 = 129;
         let data = packet.data;
-        if data.len() < 8 || !packet.is_intact() || !self.link.accepts(packet.to) {
+        if !self.link.accepts(packet.to) {
             return;
         }
+        if data.len() < 8 || !packet.is_intact() {
+            return counters::add(packet.to, counter::BAD_MESSAGES);
+        }
+        counters::add_message(packet.to, false, data[0]);
         // What was sent and has not arrived, after its header.
         let lost = data.get(8 + LONG_HEADER..).unwrap_or_default();
         let lost_kind = data.get(8 + 6);
@@ -659,7 +684,7 @@ impl Stack {
 
     fn receive_udp(&mut self, packet: &Packet) {
         if packet.data.len() < 8 {
-            return;
+            return counters::add(packet.to, counter::BAD_DATAGRAMS);
         }
         let (from, to) = (
             packet::u16_at(packet.data, 0),
@@ -669,16 +694,18 @@ impl Stack {
         // In IPv6 the checksum is mandatory.
         let summed = packet::u16_at(packet.data, 6) != 0 || packet.to.is_ipv6();
         if !(8..=packet.data.len()).contains(&length) || summed && !packet.is_intact() {
-            return;
+            return counters::add(packet.to, counter::BAD_DATAGRAMS);
         }
         let data = &packet.data[8..length];
         if to == dhcp::CLIENT_PORT && packet.to.is_ipv4() {
+            counters::add(packet.to, counter::DATAGRAMS);
             return self.dhcp.receive(&mut self.link, data);
         }
         if !self.link.accepts(packet.to) {
             return;
         }
         if to == long_dhcp::CLIENT_PORT && packet.to.is_ipv6() {
+            counters::add(packet.to, counter::DATAGRAMS);
             return self.long_dhcp.receive(&mut self.link, data);
         }
         let from = SocketAddr::new(packet.from, from);
@@ -710,14 +737,18 @@ impl Stack {
                 });
             }
         }
-        if !is_known {
+        if is_known {
+            counters::add(packet.to, counter::DATAGRAMS);
+        } else {
+            counters::add(packet.to, counter::NO_PORT);
             self.refuse_datagram(packet);
         }
     }
 
     fn receive_tcp(&mut self, packet: &Packet) {
+        counters::add(packet.to, counter::SEGMENTS);
         let Some(segment) = Segment::parse(packet.data).filter(|_| packet.is_intact()) else {
-            return;
+            return counters::add(packet.to, counter::BAD_SEGMENTS);
         };
         let peer = SocketAddr::new(packet.from, segment.from);
         let local = SocketAddr::new(packet.to, segment.to);
@@ -1043,6 +1074,7 @@ pub fn information(thread: &UserThread, until: Option<u64>) -> Result<NetworkInf
             leases: stack.dhcp.leases,
             settings: stack.link.settings,
             neighbors: stack.link.known_neighbors(),
+            routes: stack.link.known_routes(),
         }))
     })
 }
@@ -1079,6 +1111,24 @@ pub fn choose(settings: NetworkSettings) -> Result {
     let mut stack = STACK.lock();
     let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
     stack.choose(settings);
+    Ok(())
+}
+
+/// Adds, removes or changes a route: the operation is one of `network`.
+pub fn change_routes(operation: u32, route: &StaticRoute) -> Result {
+    let mut stack = STACK.lock();
+    let stack = stack.as_mut().ok_or(Status::NETWORK_UNREACHABLE)?;
+    let link = &mut stack.link;
+    match operation {
+        network::ADD_ROUTE => link.add_route(route, false),
+        network::KEEP_ROUTE => link.add_route(route, true),
+        network::REMOVE_ROUTE => link.remove_route(route),
+        _ => link.change_route(route),
+    }?;
+    // Whoever is waiting for a change in the network also wants to know this.
+    stack.changes = stack.changes.wrapping_add(1);
+    stack.look_at_addresses();
+    stack.settle(true);
     Ok(())
 }
 

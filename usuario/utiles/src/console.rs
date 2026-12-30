@@ -1,7 +1,7 @@
 //! `chcp`, `timeout`, `choice` and `clip`: the ones that deal with the console and the clipboard.
 
 use ordenes::line::{Line, invalid_switch, last_error, wide};
-use ordenes::{Result, failure, print, say};
+use ordenes::{Result, failure, pages, print, say};
 use std::ffi::c_void;
 use std::io::{self, IsTerminal, Read};
 use std::ptr;
@@ -250,7 +250,7 @@ fn decode(data: &[u8]) -> String {
     match data {
         [0xFF, 0xFE, rest @ ..] => units(rest),
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => String::from_utf8_lossy(data).into_owned(),
+        _ => pages::decode(data).into_owned(),
     }
 }
 

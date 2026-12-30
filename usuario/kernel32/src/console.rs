@@ -48,32 +48,42 @@ pub extern "system" fn SetStdHandle(which: u32, new: u64) -> Bool {
     }
 }
 
+/// The code pages of what is read and what is written.
+fn code_pages() -> [u32; 2] {
+    let mut pages = [CP_UTF8; 2];
+    let _ = control(GET_PAGES, 0, [address(&mut pages), 0, 0, 0]);
+    pages
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetConsoleCP() -> u32 {
-    CP_UTF8
+    code_pages()[0]
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetConsoleOutputCP() -> u32 {
-    CP_UTF8
+    code_pages()[1]
 }
 
-fn set_code_page(code_page: u32) -> Bool {
-    if code_page == CP_UTF8 {
-        TRUE
-    } else {
-        fail(error::INVALID_PARAMETER)
-    }
+/// All those that share the console use it from then on. The ones where a letter can take more than
+/// two bytes are only for converting text, except UTF-8.
+fn set_code_page(which: u32, code_page: u32) -> Bool {
+    let Some(table) = crate::pages::table(code_page) else {
+        return fail(error::INVALID_PARAMETER);
+    };
+    let place = table.as_ptr() as u64;
+    let arguments = [which as u64, code_page as u64, place, table.len() as u64];
+    finish(control(SET_PAGE, 0, arguments))
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetConsoleCP(code_page: u32) -> Bool {
-    set_code_page(code_page)
+    set_code_page(FOR_INPUT, code_page)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn SetConsoleOutputCP(code_page: u32) -> Bool {
-    set_code_page(code_page)
+    set_code_page(FOR_OUTPUT, code_page)
 }
 
 /// Requests an operation from the kernel.
@@ -108,23 +118,27 @@ pub extern "system" fn SetConsoleMode(console: u64, mode: u32) -> Bool {
 
 // --- Escribir ---
 
+/// Whatever the code page is.
 unsafe fn write(console: u64, text: &str, count: u32, written: *mut u32) -> Bool {
-    let mut mode = 0_u32;
-    if let Err(status) = control(GET_MODE, console, [address(&mut mode), 0, 0, 0]) {
-        return finish(Err(status));
-    }
-    let mut io = IoStatus::default();
-    let (data, length) = (text.as_ptr(), text.len() as u32);
-    // SAFETY: the pointers are valid during the call.
-    let status = unsafe {
-        let none = ptr::null();
-        NtWriteFile(console, 0, 0, 0, &mut io, data, length, none, ptr::null())
-    };
-    finish(status.ok().map(|_| {
-        if !written.is_null() {
-            unsafe { *written = count };
+    /// What the kernel accepts at once, with room to spare.
+    const MOST: usize = 1 << 16;
+    let mut rest = text;
+    loop {
+        let (start, end) = rest.split_at(rest.floor_char_boundary(MOST));
+        let arguments = [start.as_ptr() as u64, start.len() as u64, 0, 0];
+        // With nothing to write, whether it is a console is also checked.
+        if let Err(status) = control(WRITE, console, arguments) {
+            return finish(Err(status));
         }
-    }))
+        rest = end;
+        if rest.is_empty() {
+            break;
+        }
+    }
+    if !written.is_null() {
+        unsafe { *written = count };
+    }
+    TRUE
 }
 
 /// The elements of a table that may be missing if it is empty.
@@ -145,8 +159,19 @@ pub unsafe extern "system" fn WriteConsoleA(
     _reserved: u64,
 ) -> Bool {
     unsafe {
-        let text = String::from_utf8_lossy(slice(text, count));
-        write(console, &text, count, written)
+        let mut mode = 0_u32;
+        if let Err(status) = control(GET_MODE, console, [address(&mut mode), 0, 0, 0]) {
+            return finish(Err(status));
+        }
+        let mut io = IoStatus::default();
+        let none = ptr::null();
+        // The kernel knows the page of the console.
+        let status = NtWriteFile(console, 0, 0, 0, &mut io, text, count, none, ptr::null());
+        finish(status.ok().map(|_| {
+            if !written.is_null() {
+                *written = count;
+            }
+        }))
     }
 }
 
@@ -216,12 +241,21 @@ pub unsafe extern "system" fn ReadConsoleA(
     count: *mut u32,
     _options: *const ReadOptions,
 ) -> Bool {
-    // A character takes up to three bytes per unit: this way it always fits.
-    let mut units = alloc::vec![0_u16; (size as usize / 3).max(1)];
+    let page = GetConsoleCP();
+    // What a unit can take, at most: this way it always fits.
+    let most = match crate::pages::size(page) {
+        Some(size @ 1..=2) => size as usize,
+        _ => 3,
+    };
+    let mut units = alloc::vec![0_u16; (size as usize / most).max(1)];
     let control = ReadControl::default();
     let read = read_text(console, units.as_mut_ptr(), units.len() as u32, control);
     finish(read.map(|read| {
-        let text = String::from_utf16_lossy(&units[..read as usize]);
+        let units = &units[..read as usize];
+        let text = match page {
+            CP_UTF8 => String::from_utf16_lossy(units).into_bytes(),
+            _ => crate::pages::encode(page, units, b"?", true).map_or(Vec::new(), |found| found.0),
+        };
         let length = text.len().min(size as usize);
         unsafe {
             target.copy_from_nonoverlapping(text.as_ptr(), length);
@@ -246,7 +280,14 @@ unsafe fn narrow(records: *mut InputRecord, count: *const u32) {
     unsafe {
         for record in core::slice::from_raw_parts_mut(records, *count as usize) {
             if record.kind == InputRecord::KEY && record.character > 0x7F {
-                record.character = b'?' as u16;
+                let page = GetConsoleCP();
+                let unit = [record.character];
+                let known =
+                    (page != CP_UTF8).then(|| crate::pages::encode(page, &unit, b"?", true));
+                record.character = match known.flatten().as_ref().map(|found| &found.0[..]) {
+                    Some(&[byte]) => byte as u16,
+                    _ => b'?' as u16,
+                };
             }
         }
     }

@@ -8,7 +8,7 @@ use crate::message::{Message, check};
 use crate::property::ENHANCED_USAGE;
 use crate::signed::Signed;
 use crate::store::Store;
-use crate::{Blob, Bool, Result, ansi, decode, der, error, finish, hash};
+use crate::{Blob, Bool, Result, ansi, decode, der, error, finish, hash, system};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -53,8 +53,8 @@ refusals! {
     // What would be stored for all programs, which is up to the system.
     error::ACCESS_DENIED => {
         CertAddEncodedCertificateToSystemStoreA CertAddEncodedCertificateToSystemStoreW
-        CertRegisterPhysicalStore CertRegisterSystemStore CertUnregisterPhysicalStore
-        CertUnregisterSystemStore CryptSetKeyIdentifierProperty CryptCATAdminAddCatalog
+        CertRegisterPhysicalStore CertUnregisterPhysicalStore
+        CryptSetKeyIdentifierProperty CryptCATAdminAddCatalog
         CryptCATAdminRemoveCatalog WintrustAddDefaultForUsage OpenPersonalTrustDBDialog
         OpenPersonalTrustDBDialogEx
     }
@@ -312,17 +312,6 @@ pub unsafe extern "system" fn CertVerifyCRLTimeValidity(
 
 // --- Almacenes ---
 
-const STORES: [(&str, &str); 8] = [
-    ("MY", "Personal"),
-    ("Root", "Entidades de certificación raíz de confianza"),
-    ("Trust", "Confianza empresarial"),
-    ("CA", "Entidades de certificación intermedias"),
-    ("TrustedPublisher", "Editores de confianza"),
-    ("Disallowed", "Certificados en los que no se confía"),
-    ("AuthRoot", "Entidades de certificación raíz de terceros"),
-    ("TrustedPeople", "Personas de confianza"),
-];
-
 /// `CERT_SYSTEM_STORE_INFO`: only its size.
 type Info = u32;
 const INFO: Info = 4;
@@ -336,7 +325,10 @@ pub unsafe extern "system" fn CertEnumSystemStore(
     argument: u64,
     each: OnStore,
 ) -> Bool {
-    for (name, _) in STORES {
+    let Some(root) = system::root_of(flags) else {
+        return finish(Err(error::FILE_NOT_FOUND));
+    };
+    for name in system::names(root) {
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // SAFETY: likewise. The name is valid during the call.
         if unsafe { each(name.as_ptr(), flags, &INFO, 0, argument) } == 0 {
@@ -344,6 +336,27 @@ pub unsafe extern "system" fn CertEnumSystemStore(
         }
     }
     finish(Ok(()))
+}
+
+/// Creates it, if it is not there.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertRegisterSystemStore(
+    name: *const u16,
+    flags: u32,
+    _information: *const Info,
+    _reserved: u64,
+) -> Bool {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { crate::store::system_name(name.cast(), true) };
+    let deletes = flags & system::flag::DELETE;
+    finish(system::open(&name, flags & !deletes, true).map(drop))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CertUnregisterSystemStore(name: *const u16, flags: u32) -> Bool {
+    // SAFETY: the caller guarantees it.
+    let name = unsafe { crate::store::system_name(name.cast(), true) };
+    finish(system::open(&name, flags | system::flag::DELETE, true).map(drop))
 }
 
 type OnPlace = unsafe extern "system" fn(*const u16, u32, u64, u64) -> Bool;
@@ -374,7 +387,7 @@ pub unsafe extern "system" fn CryptFindLocalizedName(name: *const u16) -> *const
         let length = (0..64).take_while(|&at| *name.add(at) != 0).count();
         String::from_utf16_lossy(slice::from_raw_parts(name, length))
     };
-    let Some(at) = STORES
+    let Some(at) = system::STORES
         .iter()
         .position(|own| own.0.eq_ignore_ascii_case(&name))
     else {
@@ -382,7 +395,7 @@ pub unsafe extern "system" fn CryptFindLocalizedName(name: *const u16) -> *const
     };
     let mut names = NAMES.lock();
     if names.is_empty() {
-        let all = STORES
+        let all = system::STORES
             .iter()
             .map(|own| own.1.encode_utf16().chain([0]).collect());
         names.extend(all);

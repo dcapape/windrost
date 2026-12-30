@@ -2,7 +2,7 @@
 
 use ordenes::line::{Line, Output, explain, invalid_switch};
 use ordenes::words::{expand, has_wildcards, name, split};
-use ordenes::{Failure, Result, failure};
+use ordenes::{Failure, Result, failure, pages};
 use std::fs;
 use std::path::Path;
 
@@ -123,7 +123,7 @@ fn text(
     options: &Options,
     output: &mut Output,
 ) -> bool {
-    let texts = data.map(String::from_utf8_lossy);
+    let texts = data.map(pages::decode);
     let lines = [0, 1].map(|index: usize| texts[index].lines().collect::<Vec<_>>());
     let keys = [0, 1].map(|index: usize| {
         let lines = lines[index].iter();

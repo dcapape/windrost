@@ -12,5 +12,6 @@ path = "src/main.rs"
 compcol = { workspace = true, features = ["bzip2", "lzma", "std", "xz", "zstd"] }
 flate2.workspace = true
 ordenes = { path = "../ordenes" }
+sevenzip = { path = "../sevenzip" }
 tar.workspace = true
 zip.workspace = true

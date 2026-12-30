@@ -39,6 +39,16 @@ pub fn from_local([year, month, day, hour, minute, second]: [u16; 6]) -> Option<
     is_done.then_some((time - TO_1970).div_euclid(SECOND))
 }
 
+/// In tenths of a microsecond since 1601, as in the 7z archives. Nothing if it was before.
+pub fn to_file_time(seconds: i64) -> Option<u64> {
+    let time = seconds.checked_mul(SECOND)?.checked_add(TO_1970)?;
+    u64::try_from(time).ok()
+}
+
+pub fn from_file_time(time: u64) -> i64 {
+    (time as i64 - TO_1970).div_euclid(SECOND)
+}
+
 pub fn seconds(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(since) => since.as_secs() as i64,

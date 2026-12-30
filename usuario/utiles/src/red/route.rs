@@ -1,10 +1,11 @@
 //! `route` and `arp`: where packets go, and who is around.
 
-use ordenes::line::{Line, invalid_switch};
-use ordenes::network;
-use ordenes::{Result, failure, say};
+use crate::names::{V4, V6, socket_address};
+use ordenes::line::{Line, explain, invalid_switch};
+use ordenes::{Result, failure, network, registry, say};
 use std::ffi::c_void;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
 
 #[link(name = "iphlpapi")]
@@ -13,6 +14,10 @@ unsafe extern "system" {
     fn GetIpAddrTable(table: *mut u32, size: *mut u32, order: i32) -> u32;
     fn GetIpNetTable(table: *mut u32, size: *mut u32, order: i32) -> u32;
     fn GetIpForwardTable2(family: u16, table: *mut *mut u32) -> u32;
+    fn InitializeIpForwardEntry(row: *mut u8);
+    fn CreateIpForwardEntry2(row: *const u8) -> u32;
+    fn SetIpForwardEntry2(row: *const u8) -> u32;
+    fn DeleteIpForwardEntry2(row: *const u8) -> u32;
     fn FreeMibTable(table: *const c_void);
 }
 
@@ -50,49 +55,169 @@ fn own_address(index: u32) -> Option<Ipv4Addr> {
         .next()
 }
 
-struct Long {
-    index: u32,
-    metric: u32,
-    to: Ipv6Addr,
-    length: u8,
-    through: Ipv6Addr,
+/// `MIB_IPFORWARD_ROW2`, with what is not looked at as it came.
+#[derive(Clone, Copy)]
+struct Row([u8; Row::SIZE]);
+
+impl Row {
+    const SIZE: usize = 104;
+    const INDEX: usize = 8;
+    /// Two addresses, each with its version, and between them how many bits have to be equal.
+    const TO: usize = 12;
+    const LENGTH: usize = 40;
+    const THROUGH: usize = 44;
+    const METRIC: usize = 84;
+    /// Who has said it.
+    const PROTOCOL: usize = 88;
+    /// `MIB_IPPROTO_NETMGMT`: it was not worked out by the system.
+    const BY_USER: u32 = 3;
+
+    fn number(&self, at: usize) -> u32 {
+        let bytes = [self.0[at], self.0[at + 1], self.0[at + 2], self.0[at + 3]];
+        u32::from_le_bytes(bytes)
+    }
+
+    fn set_number(&mut self, at: usize, number: u32) {
+        self.0[at..at + 4].copy_from_slice(&number.to_le_bytes());
+    }
+
+    fn address(&self, at: usize) -> IpAddr {
+        let bytes = &self.0[at..at + 28];
+        if bytes[..2] == V4.to_le_bytes() {
+            return Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]).into();
+        }
+        Ipv6Addr::from(<[u8; 16]>::try_from(&bytes[8..24]).unwrap_or_default()).into()
+    }
+
+    fn set_address(&mut self, at: usize, address: IpAddr) {
+        let (data, _) = socket_address(address, 0);
+        self.0[at..at + data.len()].copy_from_slice(&data);
+    }
+
+    fn net(&self) -> Net {
+        Net {
+            to: self.address(Self::TO),
+            length: self.0[Self::LENGTH],
+        }
+    }
+
+    fn through(&self) -> IpAddr {
+        self.address(Self::THROUGH)
+    }
 }
 
-/// The IPv6 routes.
-fn long_routes() -> Vec<Long> {
-    /// `MIB_IPFORWARD_ROW2`.
-    const ROW: usize = 104;
+/// Where a route goes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Net {
+    to: IpAddr,
+    length: u8,
+}
+
+/// All the routes, those of one version.
+fn all_routes(version: u16) -> Vec<Row> {
     let mut table = ptr::null_mut();
     // SAFETY: the table has as many rows as it says, after eight bytes, and is freed after copying it.
-    let data = unsafe {
-        if GetIpForwardTable2(crate::names::V6, &mut table) != 0 || table.is_null() {
+    unsafe {
+        if GetIpForwardTable2(version, &mut table) != 0 || table.is_null() {
             return Vec::new();
         }
         let count = *table as usize;
-        let data = std::slice::from_raw_parts(table.cast::<u8>().add(8), count * ROW).to_vec();
+        let data = table.cast::<u8>().add(8);
+        let all = std::slice::from_raw_parts(data.cast::<[u8; Row::SIZE]>(), count);
+        let all = all.iter().map(|row| Row(*row)).collect();
         FreeMibTable(table.cast());
-        data
-    };
-    let read = |row: &[u8; ROW]| {
-        let number =
-            |at: usize| u32::from_le_bytes([row[at], row[at + 1], row[at + 2], row[at + 3]]);
-        let long =
-            |at: usize| Ipv6Addr::from(<[u8; 16]>::try_from(&row[at..at + 16]).unwrap_or_default());
-        Long {
-            index: number(8),
-            metric: number(84),
-            to: long(20),
-            length: row[40],
-            through: long(52),
-        }
-    };
-    data.as_chunks::<ROW>().0.iter().map(read).collect()
+        all
+    }
+}
+
+// --- The saved ones ---
+
+const SHORT: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\PersistentRoutes";
+const LONG: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\PersistentRoutes";
+
+/// A saved route, which is all in the name of its value: the network, its mask or how many bits it
+/// has, the router and the metric. `iphlpapi.dll` uses them when starting.
+#[derive(Clone, PartialEq, Debug)]
+struct Saved {
+    net: Net,
+    through: IpAddr,
+    metric: u32,
+}
+
+fn mask(length: u8) -> Ipv4Addr {
+    Ipv4Addr::from_bits(u32::MAX.checked_shl(32 - length as u32).unwrap_or(0))
+}
+
+impl Saved {
+    fn read(text: &str) -> Option<Self> {
+        let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+        let [to, length, through, metric] = parts[..] else {
+            return None;
+        };
+        let to = to.parse().ok()?;
+        let length = match to {
+            IpAddr::V4(_) => mask_length(length.parse().ok()?)?,
+            IpAddr::V6(_) => length.parse().ok()?,
+        };
+        Some(Self {
+            net: Net { to, length },
+            through: through.parse().ok()?,
+            metric: metric.parse().ok()?,
+        })
+    }
+
+    fn name(&self) -> String {
+        let Net { to, length } = self.net;
+        let length = match to {
+            IpAddr::V4(_) => mask(length).to_string(),
+            IpAddr::V6(_) => length.to_string(),
+        };
+        format!("{to},{length},{},{}", self.through, self.metric)
+    }
+}
+
+fn key(is_short: bool) -> registry::Path {
+    let path = if is_short { SHORT } else { LONG };
+    registry::Path::parse(&format!(r"HKLM\{path}")).expect("starts with a root")
+}
+
+fn saved(is_short: bool) -> Vec<(String, Saved)> {
+    let values = key(is_short)
+        .open(registry::READ)
+        .and_then(|key| key.values());
+    let values = values.unwrap_or_default().into_iter();
+    values
+        .filter_map(|value| Saved::read(&value.name).map(|route| (value.name, route)))
+        .collect()
+}
+
+fn save(route: &Saved) -> Result {
+    let failed = |error| failure(1, describe("addition", error));
+    let (key, _) = key(route.net.to.is_ipv4())
+        .create(registry::WRITE)
+        .map_err(failed)?;
+    let data = registry::text_data("");
+    key.set(&route.name(), registry::SZ, &data).map_err(failed)
+}
+
+/// Forgets those that are wanted. Returns how many.
+fn forget(is_short: bool, is_wanted: impl Fn(&Saved) -> bool) -> usize {
+    let wanted = saved(is_short).into_iter().filter(|one| is_wanted(&one.1));
+    let names: Vec<String> = wanted.map(|(name, _)| name).collect();
+    match key(is_short).open(registry::READ | registry::WRITE) {
+        Ok(key) => names
+            .iter()
+            .filter(|name| key.delete_value(name).is_ok())
+            .count(),
+        Err(_) => 0,
+    }
 }
 
 const LINE: &str = "===========================================================================";
 
-/// `route print`, which is also `netstat -r`.
-pub fn show(short: bool, long: bool) {
+/// `route print`, which is also `netstat -r`. The pattern is that of the networks to show.
+pub fn show(short: bool, long: bool, pattern: Option<&str>) {
+    let fits = |to: IpAddr| pattern.is_none_or(|pattern| matches(pattern, &to.to_string()));
     say!("{LINE}");
     say!("Interface List");
     if let Ok(Some(card)) = network::information() {
@@ -111,9 +236,16 @@ pub fn show(short: bool, long: bool) {
         say!("IPv4 Route Table");
         say!("{LINE}");
         say!("Active Routes:");
-        say!("Network Destination        Netmask          Gateway       Interface  Metric");
         // `MIB_IPFORWARDROW`.
-        for row in rows::<14>(GetIpForwardTable) {
+        let mut rows = rows::<14>(GetIpForwardTable);
+        rows.retain(|row| fits(address(row[0]).into()));
+        match rows.is_empty() {
+            true => say!("  None"),
+            false => {
+                say!("Network Destination        Netmask          Gateway       Interface  Metric")
+            }
+        }
+        for row in rows {
             let (to, mask, through) = (address(row[0]), address(row[1]), address(row[3]));
             let own = own_address(row[4]).unwrap_or(Ipv4Addr::UNSPECIFIED);
             let through = match through.is_unspecified() || through == own {
@@ -125,49 +257,374 @@ pub fn show(short: bool, long: bool) {
         }
         say!("{LINE}");
         say!("Persistent Routes:");
-        say!("  None");
+        let mut saved = saved(true);
+        saved.retain(|(_, route)| fits(route.net.to));
+        match saved.is_empty() {
+            true => say!("  None"),
+            false => say!("  Network Address          Netmask  Gateway Address  Metric"),
+        }
+        for (_, route) in saved {
+            let Net { to, length } = route.net;
+            let [to, mask, through] =
+                [to, mask(length).into(), route.through].map(|one: IpAddr| one.to_string());
+            say!("{to:>17} {mask:>16} {through:>16} {:>7}", route.metric);
+        }
     }
     if long {
         say!("");
         say!("IPv6 Route Table");
         say!("{LINE}");
         say!("Active Routes:");
-        say!(" If Metric Network Destination      Gateway");
-        for route in long_routes() {
-            let to = format!("{}/{}", route.to, route.length);
-            let through = match route.through.is_unspecified() {
+        let title = " If Metric Network Destination      Gateway";
+        let show = |index: u32, metric: u32, net: Net, through: IpAddr| {
+            let to = format!("{}/{}", net.to, net.length);
+            let through = match through.is_unspecified() {
                 true => "On-link".to_owned(),
-                false => route.through.to_string(),
+                false => through.to_string(),
             };
-            say!("{:>3} {:>6} {to:<24} {through}", route.index, route.metric);
+            say!("{index:>3} {metric:>6} {to:<24} {through}");
+        };
+        let mut rows = all_routes(V6);
+        rows.retain(|row| fits(row.net().to));
+        say!("{}", if rows.is_empty() { "  None" } else { title });
+        for row in rows {
+            // That of the interface goes apart.
+            let index = row.number(Row::INDEX);
+            let own = if index == 1 { 75 } else { 25 };
+            let metric = row.number(Row::METRIC).saturating_add(own);
+            show(index, metric, row.net(), row.through());
         }
         say!("{LINE}");
         say!("Persistent Routes:");
-        say!("  None");
+        let mut saved = saved(false);
+        saved.retain(|(_, route)| fits(route.net.to));
+        say!("{}", if saved.is_empty() { "  None" } else { title });
+        for (_, route) in saved {
+            show(0, route.metric, route.net, route.through);
+        }
     }
+}
+
+/// With `*` and `?`.
+fn matches(pattern: &str, text: &str) -> bool {
+    let Some(first) = pattern.chars().next() else {
+        return text.is_empty();
+    };
+    let rest = &pattern[first.len_utf8()..];
+    let mut letters = text.chars();
+    match first {
+        '*' => {
+            let ends = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+            ends.into_iter().any(|at| matches(rest, &text[at..]))
+        }
+        '?' => letters.next().is_some() && matches(rest, letters.as_str()),
+        _ => letters.next() == Some(first) && matches(rest, letters.as_str()),
+    }
+}
+
+/// How many bits a mask has, if the ones go together.
+fn mask_length(mask: Ipv4Addr) -> Option<u8> {
+    let bits = mask.to_bits();
+    (bits.leading_ones() == bits.count_ones()).then(|| bits.count_ones() as u8)
+}
+
+/// What is written after `add`, `change` and `delete`.
+#[derive(Debug, PartialEq)]
+struct Wanted {
+    net: Net,
+    has_mask: bool,
+    through: Option<IpAddr>,
+    metric: Option<u32>,
+    interface: Option<u32>,
+}
+
+fn is_word(text: &str, word: &str) -> bool {
+    text.eq_ignore_ascii_case(word)
+}
+
+fn parse_route(words: &[String]) -> Result<Wanted> {
+    let bad = |text: &str| failure(1, format!("ROUTE: bad argument {text}"));
+    let (to, rest) = words
+        .split_first()
+        .ok_or_else(|| failure(1, "ROUTE: a destination is needed."))?;
+    let bad_to = || failure(1, format!("ROUTE: bad destination address {to}"));
+    let (address, length) = match to.split_once('/') {
+        Some((address, length)) => (address, Some(length)),
+        None => (&to[..], None),
+    };
+    let address: IpAddr = address.parse().map_err(|_| bad_to())?;
+    let longest = if address.is_ipv4() { 32 } else { 128 };
+    let mut length = match length {
+        Some(length) => {
+            let length = length.parse().ok().filter(|length| *length <= longest);
+            Some(length.ok_or_else(bad_to)?)
+        }
+        None => None,
+    };
+    let (mut through, mut metric, mut interface) = (None, None, None);
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        let mut value = || rest.next().ok_or_else(|| bad(word));
+        if is_word(word, "mask") {
+            let value = value()?;
+            let bits = value.parse().ok().and_then(mask_length);
+            let bits = bits.filter(|_| address.is_ipv4());
+            let text = format!("ROUTE: bad subnet mask {value}");
+            length = Some(bits.ok_or_else(|| failure(1, text))?);
+        } else if is_word(word, "metric") {
+            let value = value()?;
+            let number = value
+                .parse()
+                .ok()
+                .filter(|number| (1..=9999).contains(number));
+            let text = format!("ROUTE: bad metric {value}");
+            metric = Some(number.ok_or_else(|| failure(1, text))?);
+        } else if is_word(word, "if") {
+            let value = value()?;
+            let number = match value.strip_prefix("0x") {
+                Some(digits) => u32::from_str_radix(digits, 16),
+                None => value.parse(),
+            };
+            interface = Some(number.map_err(|_| bad(value))?);
+        } else if through.is_none() {
+            let found = word.parse::<IpAddr>().ok();
+            let found = found.filter(|found| found.is_ipv4() == address.is_ipv4());
+            let text = format!("ROUTE: bad gateway address {word}");
+            through = Some(found.ok_or_else(|| failure(1, text))?);
+        } else {
+            return Err(bad(word));
+        }
+    }
+    let net = Net {
+        to: address,
+        length: length.unwrap_or(longest),
+    };
+    let is_whole = match address {
+        IpAddr::V4(address) => address.to_bits() & !mask(net.length).to_bits() == 0,
+        IpAddr::V6(address) => address.to_bits().trailing_zeros() >= 128 - net.length as u32,
+    };
+    if !is_whole {
+        let text = "The route specified is invalid: the destination has bits outside its mask.\n\
+                    (Destination & Mask) != Destination.";
+        return Err(failure(1, text));
+    }
+    Ok(Wanted {
+        net,
+        has_mask: length.is_some(),
+        through,
+        metric,
+        interface,
+    })
+}
+
+/// Why a route could not be changed: what was being done and the error.
+fn describe(action: &str, error: u32) -> String {
+    let why = match error {
+        2 | 1231 => {
+            "Either the interface index is wrong or the gateway does not lie on the same network \
+             as the interface. Check the IP Address Table for the machine."
+                .to_owned()
+        }
+        87 => "The parameter is incorrect.".to_owned(),
+        183 | 5010 => "The object already exists.".to_owned(),
+        1168 => "Element not found.".to_owned(),
+        1450 => "There is no room for more routes.".to_owned(),
+        other => explain(&io::Error::from_raw_os_error(other as i32)),
+    };
+    format!("The route {action} failed: {why}")
+}
+
+fn finish(action: &str, status: u32) -> Result {
+    match status {
+        0 => Ok(()),
+        error => Err(failure(1, describe(action, error))),
+    }
+}
+
+/// A new row.
+fn row(net: Net, through: IpAddr, metric: u32, interface: Option<u32>) -> Row {
+    let mut row = Row([0; Row::SIZE]);
+    // SAFETY: there is room for the structure.
+    unsafe { InitializeIpForwardEntry(row.0.as_mut_ptr()) };
+    row.set_number(Row::INDEX, interface.unwrap_or(comun::nt::network::CARD));
+    row.set_address(Row::TO, net.to);
+    row.0[Row::LENGTH] = net.length;
+    row.set_address(Row::THROUGH, through);
+    row.set_number(Row::METRIC, metric);
+    row
+}
+
+fn create(row: &Row) -> Result {
+    // SAFETY: the row is whole.
+    finish("addition", unsafe { CreateIpForwardEntry2(row.0.as_ptr()) })
+}
+
+fn delete(row: &Row) -> Result {
+    // SAFETY: the row is whole.
+    finish("deletion", unsafe { DeleteIpForwardEntry2(row.0.as_ptr()) })
+}
+
+/// Those that someone has added or the network has given, which can be removed.
+fn removable(version: u16) -> Vec<Row> {
+    let mut rows = all_routes(version);
+    rows.retain(|row| {
+        row.number(Row::PROTOCOL) == Row::BY_USER
+            && row.number(Row::INDEX) == comun::nt::network::CARD
+    });
+    rows
+}
+
+fn add(wanted: &Wanted, is_saved: bool) -> Result {
+    let Some(through) = wanted.through else {
+        return Err(failure(1, "ROUTE: a gateway is needed."));
+    };
+    let metric = wanted.metric.unwrap_or(1);
+    create(&row(wanted.net, through, metric, wanted.interface))?;
+    if is_saved {
+        forget(wanted.net.to.is_ipv4(), |one| {
+            (one.net, one.through) == (wanted.net, through)
+        });
+        save(&Saved {
+            net: wanted.net,
+            through,
+            metric,
+        })?;
+    }
+    Ok(())
+}
+
+/// Only the gateway and the metric can be changed.
+fn change(wanted: &Wanted) -> Result {
+    let version = if wanted.net.to.is_ipv4() { V4 } else { V6 };
+    let mut found = removable(version);
+    found.retain(|row| row.net() == wanted.net);
+    // With several, the one with that gateway, if there is one.
+    let same = |row: &&Row| {
+        wanted
+            .through
+            .is_none_or(|through| row.through() == through)
+    };
+    let Some(before) = found.iter().find(same).or(found.first()) else {
+        return finish("change", 1168);
+    };
+    let through = wanted.through.unwrap_or(before.through());
+    let metric = wanted.metric.unwrap_or(before.number(Row::METRIC).max(1));
+    let new = row(wanted.net, through, metric, wanted.interface);
+    let is_set = before.through() == through && {
+        // SAFETY: the row is whole. The one of the card is not among those that were added, and has
+        // to be made anew.
+        unsafe { SetIpForwardEntry2(new.0.as_ptr()) == 0 }
+    };
+    if !is_set {
+        delete(before)?;
+        if let Err(error) = create(&new) {
+            // Better the one there was than none.
+            let _ = create(before);
+            return Err(error);
+        }
+    }
+    let is_short = wanted.net.to.is_ipv4();
+    let was = |one: &Saved| (one.net, one.through) == (wanted.net, before.through());
+    if forget(is_short, was) > 0 {
+        save(&Saved {
+            net: wanted.net,
+            through,
+            metric,
+        })?;
+    }
+    Ok(())
+}
+
+/// The destination can be a pattern.
+fn remove(words: &[String], versions: [bool; 2]) -> Result {
+    let to = words
+        .first()
+        .ok_or_else(|| failure(1, "ROUTE: a destination is needed."))?;
+    let is_pattern = to.contains(['*', '?']);
+    let wanted = match is_pattern {
+        true => None,
+        false => Some(parse_route(words)?),
+    };
+    let fits = |net: Net, through: IpAddr| match &wanted {
+        None => matches(to, &net.to.to_string()),
+        Some(wanted) => {
+            let is_net = match wanted.has_mask {
+                true => net == wanted.net,
+                false => net.to == wanted.net.to,
+            };
+            is_net && wanted.through.is_none_or(|one| one == through)
+        }
+    };
+    let mut count = 0;
+    for (version, is_wanted) in [V4, V6].into_iter().zip(versions) {
+        if !is_wanted {
+            continue;
+        }
+        for row in removable(version) {
+            if fits(row.net(), row.through()) {
+                delete(&row)?;
+                count += 1;
+            }
+        }
+        count += forget(version == V4, |one| fits(one.net, one.through));
+    }
+    match count {
+        0 => finish("deletion", 1168),
+        _ => Ok(()),
+    }
+}
+
+/// Removes those that go through some router.
+fn clear(versions: [bool; 2]) -> Result {
+    for (version, is_wanted) in [V4, V6].into_iter().zip(versions) {
+        let all = removable(version).into_iter();
+        for row in all.filter(|row| is_wanted && !row.through().is_unspecified()) {
+            delete(&row)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn route(arguments: &[String]) -> Result<u8> {
     let line = Line::parse(arguments, &["f", "p", "4", "6"], true, invalid_switch)?;
-    let order = line.rest.first().map(|order| order.to_lowercase());
-    match order.as_deref() {
-        Some("print") if !line.has("f") => {
-            let any = !line.has("4") && !line.has("6");
-            show(any || line.has("4"), any || line.has("6"));
-            Ok(0)
-        }
-        None if !line.has("f") => {
+    let any = !line.has("4") && !line.has("6");
+    let versions = [any || line.has("4"), any || line.has("6")];
+    let Some((order, rest)) = line.rest.split_first() else {
+        if !line.has("f") {
             ordenes::help::show("route");
-            Ok(1)
+            return Ok(1);
         }
-        Some("add" | "change" | "delete" | "print") | None => {
-            let text = "mi-os takes its routes from the settings of the card and does not support \
-                        changing them one by one. Use NETSH INTERFACE IP SET ADDRESS to change the \
-                        address, the mask and the gateway.";
-            Err(failure(1, text))
-        }
-        Some(other) => Err(failure(1, format!("ROUTE: bad argument {other}"))),
+        clear(versions)?;
+        say!(" OK!");
+        return Ok(0);
+    };
+    let order = order.to_lowercase();
+    if !["print", "add", "change", "delete"].contains(&&order[..]) {
+        return Err(failure(1, format!("ROUTE: bad argument {order}")));
     }
+    if line.has("f") {
+        clear(versions)?;
+    }
+    if order == "print" {
+        let pattern = rest.first().map(String::as_str);
+        show(versions[0], versions[1], pattern);
+        return Ok(0);
+    }
+    if order == "delete" {
+        remove(rest, versions)?;
+    } else {
+        let wanted = parse_route(rest)?;
+        if !versions[wanted.net.to.is_ipv6() as usize] {
+            let text = format!("ROUTE: bad destination address {}", rest[0]);
+            return Err(failure(1, text));
+        }
+        match &order[..] {
+            "add" => add(&wanted, line.has("p"))?,
+            _ => change(&wanted)?,
+        }
+    }
+    say!(" OK!");
+    Ok(0)
 }
 
 pub fn arp(arguments: &[String]) -> Result<u8> {
@@ -220,4 +677,67 @@ pub fn arp(arguments: &[String]) -> Result<u8> {
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> std::result::Result<Wanted, String> {
+        let words: Vec<String> = text.split(' ').map(str::to_owned).collect();
+        parse_route(&words).map_err(|error| error.text)
+    }
+
+    #[test]
+    fn routes_are_understood() {
+        let found = parse("10.0.0.0 MASK 255.0.0.0 192.168.1.1 METRIC 3 IF 0x2").unwrap();
+        let net = Net {
+            to: [10, 0, 0, 0].into(),
+            length: 8,
+        };
+        let through = Some([192, 168, 1, 1].into());
+        assert_eq!((found.net, found.through), (net, through));
+        assert_eq!((found.metric, found.interface), (Some(3), Some(2)));
+        assert_eq!(parse("10.0.0.0/8 192.168.1.1").unwrap().net, net);
+        assert_eq!(parse("10.0.0.1 192.168.1.1").unwrap().net.length, 32);
+        assert_eq!(parse("0.0.0.0 mask 0.0.0.0").unwrap().net.length, 0);
+        assert_eq!(parse("2001:db8::/32 fe80::1").unwrap().net.length, 32);
+        for bad in [
+            "10.0.0.1 mask 255.0.0.0 192.168.1.1",
+            "10.0.0.0 mask 255.0.255.0 192.168.1.1",
+            "10.0.0.0/33 192.168.1.1",
+            "10.0.0.0/8 fe80::1",
+            "10.0.0.0/8 192.168.1.1 192.168.1.2",
+            "10.0.0.0/8 192.168.1.1 metric 0",
+            "2001:db8::1/32 fe80::1",
+            "::1 mask 255.0.0.0 fe80::1",
+            "pepe",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn saved_routes_come_back() {
+        for name in [
+            "10.0.0.0,255.0.0.0,192.168.1.1,1",
+            "0.0.0.0,0.0.0.0,192.168.1.1,20",
+            "2001:db8::,32,fe80::1,1",
+        ] {
+            assert_eq!(Saved::read(name).unwrap().name(), name);
+        }
+        for bad in [
+            "",
+            "10.0.0.0,255.0.0.0,192.168.1.1",
+            "10.0.0.0,1.0.255.0,192.168.1.1,1",
+        ] {
+            assert_eq!(Saved::read(bad), None);
+        }
+    }
+
+    #[test]
+    fn patterns() {
+        assert!(matches("157*", "157.0.0.0") && matches("*.0.0.?", "157.0.0.0"));
+        assert!(!matches("157*", "15.7.0.0") && !matches("157.?", "157."));
+    }
 }

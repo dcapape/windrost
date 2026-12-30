@@ -7,6 +7,7 @@
 //! write in English and with the words of Windows: there are scripts that look for them.
 
 mod attributes;
+mod certificates;
 mod certutil;
 mod compare;
 mod console;

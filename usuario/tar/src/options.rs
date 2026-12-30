@@ -26,6 +26,7 @@ pub enum Compression {
 pub enum Format {
     Tar,
     Zip,
+    SevenZip,
 }
 
 /// What comes after the options, in order: `-C` changes the folder of the names that follow.
@@ -151,6 +152,7 @@ impl Parser {
             '2' => {
                 self.format = Some(match value.to_lowercase().as_str() {
                     "zip" => Format::Zip,
+                    "7zip" => Format::SevenZip,
                     "ustar" | "pax" | "paxr" | "posix" | "gnutar" | "gnu" => Format::Tar,
                     _ => return Err(Failure(format!("Can't use format {value}"))),
                 });
@@ -201,6 +203,7 @@ fn by_name(archive: &str) -> (Format, Compression) {
     let ends = |all: &[&str]| all.iter().any(|end| name.ends_with(end));
     let compression = match () {
         _ if ends(&[".zip", ".jar", ".cbz"]) => return (Format::Zip, Compression::None),
+        _ if ends(&[".7z"]) => return (Format::SevenZip, Compression::None),
         _ if ends(&[".gz", ".tgz", ".taz"]) => Compression::Gzip,
         _ if ends(&[".bz2", ".tbz", ".tbz2", ".tb2"]) => Compression::Bzip2,
         _ if ends(&[".xz", ".txz"]) => Compression::Xz,
@@ -360,6 +363,8 @@ mod tests {
             (options.format, options.compression),
             (Format::Tar, Compression::Zstd)
         );
+        assert_eq!(parse("-acf b.7z x").format, Format::SevenZip);
+        assert_eq!(parse("-c --format 7zip x").format, Format::SevenZip);
         assert_eq!(parse("-cf b.zip x").format, Format::Tar);
         assert_eq!(parse("-c --format=zip -f - x").format, Format::Zip);
     }

@@ -2,9 +2,9 @@
 
 use ordenes::line::{Line, Output, explain};
 use ordenes::words::{expand, has_wildcards, matches, name, split};
-use ordenes::{Failure, Result, failure};
+use ordenes::{Failure, Result, failure, pages};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 const SWITCHES: [&str; 18] = [
@@ -231,7 +231,7 @@ fn is_expression(text: &str) -> bool {
 }
 
 fn complain(text: &str) {
-    let _ = write!(io::stderr(), "FINDSTR: {text}\r\n");
+    let _ = pages::write(&mut io::stderr(), &format!("FINDSTR: {text}\r\n"));
 }
 
 /// The lines of a list, from a file or, with `/`, from the input.
@@ -242,7 +242,7 @@ fn list(path: &str) -> Result<Vec<String>> {
         _ => File::open(path).and_then(|mut file| file.read_to_end(&mut data)),
     };
     read.map_err(|_| failure(2, format!("FINDSTR: Cannot open {path}")))?;
-    let text = String::from_utf8_lossy(&data);
+    let text = pages::decode(&data);
     Ok(text.lines().map(str::to_owned).collect())
 }
 
@@ -300,14 +300,14 @@ fn search(
                 line.pop();
             }
         }
-        if search.finds(&String::from_utf8_lossy(&line)) != show.opposite {
+        if search.finds(&pages::decode(&line)) != show.opposite {
             found = true;
             if show.only_names {
                 output.line(title);
                 return Ok(true);
             }
             if show.names {
-                output.bytes(format!("{title}:").as_bytes());
+                output.text(&format!("{title}:"));
             }
             if show.numbers {
                 output.bytes(format!("{number}:").as_bytes());

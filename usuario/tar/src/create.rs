@@ -131,6 +131,62 @@ impl<W: Write + Seek> Archive for Zip<W> {
     }
 }
 
+struct SevenZip<W: Write + Seek> {
+    writer: sevenzip::Writer,
+    target: W,
+}
+
+impl<W: Write + Seek> SevenZip<W> {
+    fn new(mut target: W) -> Result<Self> {
+        // What goes at the start is only known at the end.
+        target.write_all(&[0; sevenzip::START])?;
+        let writer = sevenzip::Writer::new();
+        Ok(Self { writer, target })
+    }
+
+    fn finish(mut self) -> Result<W> {
+        let target = &mut self.target;
+        let mut put = |data: &[u8]| Ok::<_, Failure>(target.write_all(data)?);
+        let start = self.writer.finish(&mut put)?;
+        self.target.seek(SeekFrom::Start(0))?;
+        self.target.write_all(&start)?;
+        self.target.flush()?;
+        Ok(self.target)
+    }
+}
+
+impl<W: Write + Seek> Archive for SevenZip<W> {
+    fn add(&mut self, name: &str, about: &About, content: Content) -> Result {
+        // Those of Unix go in the upper half, as 7-Zip and the `tar` of Windows do.
+        let (kind, attributes, is_folder) = match content {
+            Content::File(..) => (0o100_000, 0x20, false),
+            Content::Folder => (0o040_000, 0x10, true),
+            Content::Symlink(_) => (0o120_000, 0x20, false),
+        };
+        let about = sevenzip::About {
+            time: time::to_file_time(about.time),
+            attributes: (kind | about.mode & 0o7777) << 16 | 0x8000 | attributes,
+        };
+        self.writer
+            .start(name.trim_end_matches('/'), is_folder, about);
+        let target = &mut self.target;
+        let mut put = |data: &[u8]| Ok::<_, Failure>(target.write_all(data)?);
+        match content {
+            Content::File(data, _) => {
+                let mut window = vec![0; 1 << 18];
+                loop {
+                    match data.read(&mut window)? {
+                        0 => return Ok(()),
+                        size => self.writer.write(&window[..size], &mut put)?,
+                    }
+                }
+            }
+            Content::Folder => Ok(()),
+            Content::Symlink(to) => self.writer.write(to.as_bytes(), &mut put),
+        }
+    }
+}
+
 /// How a path is called inside: with `/` and, without `-P`, without the disk nor the first `/`.
 fn inside(path: &str, absolute: bool) -> String {
     let path = path.replace('\\', "/");
@@ -384,6 +440,21 @@ pub fn create(options: &Options) -> Result<bool> {
         let mut zip = Zip(ZipWriter::new(Cursor::new(Vec::new())));
         let is_right = fill(options, &mut zip, Vec::new())?;
         io::stdout().write_all(&zip.0.finish()?.into_inner())?;
+        return Ok(is_right);
+    }
+    if options.format == Format::SevenZip {
+        if options.compression != Compression::None {
+            return Err(Failure("A 7z archive cannot be compressed again".into()));
+        }
+        if !is_output {
+            let mut seven = SevenZip::new(BufWriter::with_capacity(1 << 18, open()?))?;
+            let is_right = fill(options, &mut seven, Vec::new())?;
+            seven.finish()?;
+            return Ok(is_right);
+        }
+        let mut seven = SevenZip::new(Cursor::new(Vec::new()))?;
+        let is_right = fill(options, &mut seven, Vec::new())?;
+        io::stdout().write_all(&seven.finish()?.into_inner())?;
         return Ok(is_right);
     }
     let file: Inner = match is_output {

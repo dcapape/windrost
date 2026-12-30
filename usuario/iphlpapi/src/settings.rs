@@ -7,7 +7,7 @@ use crate::{Card, NO_WAIT, NtSetNetwork, TYPE_ETHERNET, all_cards, error, networ
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use comun::nt::{NetworkSettings, Status, network};
+use comun::nt::{Endpoint, NetworkSettings, StaticRoute, Status, network};
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::ptr;
 
@@ -19,6 +19,13 @@ const NAMES: &str =
     r"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}";
 /// The one of the only card, in `Card::id`.
 const CARD: &str = "{00000000-0000-0000-0000-000000000002}";
+
+/// Those that `route -p add` saves: in the name of each value, the network, its mask or how many
+/// bits it has, the router and the metric.
+const ROUTES: [&str; 2] = [
+    r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\PersistentRoutes",
+    r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\PersistentRoutes",
+];
 
 const TEXT: u32 = 1;
 const NUMBER: u32 = 4;
@@ -43,6 +50,18 @@ unsafe extern "system" {
         data: *const u8,
         size: u32,
     ) -> u32;
+    fn RegOpenKeyExW(key: u64, path: *const u16, options: u32, access: u32, new: *mut u64) -> u32;
+    fn RegEnumValueW(
+        key: u64,
+        index: u32,
+        name: *mut u16,
+        length: *mut u32,
+        reserved: *mut u32,
+        kind: *mut u32,
+        data: *mut u8,
+        size: *mut u32,
+    ) -> u32;
+    fn RegCloseKey(key: u64) -> u32;
     fn RegDeleteKeyValueW(key: u64, path: *const u16, name: *const u16) -> u32;
     fn Sleep(ms: u32);
 }
@@ -238,7 +257,88 @@ fn ask(operation: u32, settings: *const NetworkSettings) -> u32 {
     match unsafe { NtSetNetwork(operation, settings) } {
         Status::SUCCESS => 0,
         Status::INVALID_PARAMETER => error::INVALID_PARAMETER,
+        Status::ADDRESS_ALREADY_EXISTS => error::OBJECT_ALREADY_EXISTS,
+        Status::NETWORK_UNREACHABLE => error::NETWORK_UNREACHABLE,
+        Status::QUOTA_EXCEEDED => error::NO_SYSTEM_RESOURCES,
         _ => error::NOT_FOUND,
+    }
+}
+
+/// `operation` is one of those of `network` about routes.
+pub fn change_route(operation: u32, route: &StaticRoute) -> u32 {
+    ask(operation, ptr::from_ref(route).cast())
+}
+
+/// A saved route, from the name of its value.
+fn read_route(text: &str) -> Option<StaticRoute> {
+    let mut parts = text.split(',').map(str::trim);
+    let mut next = || parts.next();
+    let (to, length, through, metric) = (next()?, next()?, next()?, next()?);
+    let (to, through): (IpAddr, IpAddr) = (to.parse().ok()?, through.parse().ok()?);
+    let octets = |address: IpAddr| {
+        let mut whole = [0; 16];
+        match address {
+            IpAddr::V4(address) => whole[..4].copy_from_slice(&address.octets()),
+            IpAddr::V6(address) => whole = address.octets(),
+        }
+        whole
+    };
+    let length = match to {
+        IpAddr::V4(_) => length.parse::<Ipv4Addr>().ok()?.to_bits().leading_ones(),
+        IpAddr::V6(_) => length.parse().ok()?,
+    };
+    (to.is_ipv4() == through.is_ipv4()).then(|| StaticRoute {
+        to: octets(to),
+        through: octets(through),
+        family: if to.is_ipv4() {
+            Endpoint::V4
+        } else {
+            Endpoint::V6
+        },
+        length: length as u16,
+        metric: metric.parse().unwrap_or(1),
+    })
+}
+
+/// Uses the saved routes. One that makes no sense does not spoil the others.
+fn load_routes() {
+    const READ: u32 = 0x2_0019;
+    for path in ROUTES {
+        let path = wide(path);
+        let mut key = 0;
+        // SAFETY: the text ends in a null, and the key is closed at the end.
+        unsafe {
+            if RegOpenKeyExW(MACHINE, path.as_ptr(), 0, READ, &mut key) != 0 {
+                continue;
+            }
+            for index in 0.. {
+                let mut name = [0u16; 256];
+                let mut length = name.len() as u32;
+                let none = ptr::null_mut;
+                let place = name.as_mut_ptr();
+                match RegEnumValueW(
+                    key,
+                    index,
+                    place,
+                    &mut length,
+                    none(),
+                    none(),
+                    ptr::null_mut(),
+                    none(),
+                ) {
+                    0 => {}
+                    error::NO_MORE_ITEMS => break,
+                    // Too long to be a route.
+                    _ if index < 1000 => continue,
+                    _ => break,
+                }
+                let text = String::from_utf16_lossy(&name[..length as usize]);
+                if let Some(route) = read_route(&text) {
+                    change_route(network::KEEP_ROUTE, &route);
+                }
+            }
+            RegCloseKey(key);
+        }
     }
 }
 
@@ -264,6 +364,7 @@ pub unsafe extern "system" fn MiosSetNetwork(settings: *const NetworkSettings) -
 #[unsafe(no_mangle)]
 pub extern "system" fn MiosLoadNetwork() -> u32 {
     let settings = load();
+    load_routes();
     match ask(network::SET, &settings) {
         // They have been changed by hand, and make no sense: the rest may.
         error::INVALID_PARAMETER => {

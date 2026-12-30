@@ -30,6 +30,7 @@ unsafe extern "system" {
     fn GetIpStatisticsEx(numbers: *mut u32, family: u32) -> u32;
     fn GetTcpStatisticsEx(numbers: *mut u32, family: u32) -> u32;
     fn GetUdpStatisticsEx(numbers: *mut u32, family: u32) -> u32;
+    fn GetIcmpStatisticsEx(numbers: *mut [[u32; 258]; 2], family: u32) -> u32;
 }
 
 #[link(name = "kernel32")]
@@ -312,6 +313,9 @@ fn show_numbers(protocol: Option<&str>) {
         ("UDPv6", V6, GetUdpStatisticsEx, UDP),
     ];
     for (name, family, get, titles) in ALL {
+        if name == "TCP" {
+            show_messages(protocol);
+        }
         let key = name.replace("IPv4", "IP").to_lowercase();
         if protocol.is_some_and(|protocol| protocol != key) {
             continue;
@@ -334,6 +338,66 @@ fn show_numbers(protocol: Option<&str>) {
             if !title.is_empty() {
                 say!("  {title:<35} = {number}");
             }
+        }
+    }
+}
+
+/// The ICMP ones: how many of each type have been received and sent.
+fn show_messages(protocol: Option<&str>) {
+    /// A type and its name.
+    type Kinds = &'static [(usize, &'static str)];
+    const SHORT: Kinds = &[
+        (3, "Destination Unreachable"),
+        (11, "Time Exceeded"),
+        (12, "Parameter Problems"),
+        (4, "Source Quenches"),
+        (5, "Redirects"),
+        (0, "Echo Replies"),
+        (8, "Echos"),
+        (13, "Timestamps"),
+        (14, "Timestamp Replies"),
+        (17, "Address Masks"),
+        (18, "Address Mask Replies"),
+        (10, "Router Solicitations"),
+        (9, "Router Advertisements"),
+    ];
+    const LONG: Kinds = &[
+        (1, "Destination Unreachable"),
+        (2, "Packet Too Big"),
+        (3, "Time Exceeded"),
+        (4, "Parameter Problems"),
+        (128, "Echos"),
+        (129, "Echo Replies"),
+        (130, "MLD Queries"),
+        (131, "MLD Reports"),
+        (132, "MLD Dones"),
+        (143, "MLDv2 Reports"),
+        (133, "Router Solicitations"),
+        (134, "Router Advertisements"),
+        (135, "Neighbor Solicitations"),
+        (136, "Neighbor Advertisements"),
+        (137, "Redirects"),
+        (138, "Router Renumberings"),
+    ];
+    let all: [(&str, u16, Kinds); 2] = [("ICMP", V4, SHORT), ("ICMPv6", V6, LONG)];
+    for (name, family, kinds) in all {
+        if protocol.is_some_and(|protocol| protocol != name.to_lowercase()) {
+            continue;
+        }
+        let mut numbers = [[0; 258]; 2];
+        // SAFETY: it is `MIB_ICMP_EX`.
+        if unsafe { GetIcmpStatisticsEx(&mut numbers, family.into()) } != 0 {
+            continue;
+        }
+        let [received, sent] = numbers;
+        say!("");
+        say!("{} Statistics", if family == V4 { "ICMPv4" } else { name });
+        say!("");
+        say!("                            Received    Sent");
+        // First, how many there are and how many were wrong.
+        let kinds = kinds.iter().map(|(kind, title)| (kind + 2, *title));
+        for (at, title) in [(0, "Messages"), (1, "Errors")].into_iter().chain(kinds) {
+            say!("  {title:<25} {:<11} {}", received[at], sent[at]);
         }
     }
 }
@@ -390,7 +454,9 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         None => None,
     };
     let protocol = line.value("p").map(str::to_lowercase);
-    let names = ["ip", "ipv6", "tcp", "tcpv6", "udp", "udpv6"];
+    let names = [
+        "ip", "ipv6", "icmp", "icmpv6", "tcp", "tcpv6", "udp", "udpv6",
+    ];
     if protocol
         .as_deref()
         .is_some_and(|protocol| !names.contains(&protocol))
@@ -408,7 +474,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     };
     loop {
         if line.has("r") {
-            super::route::show(true, true);
+            super::route::show(true, true, None);
         }
         if line.has("e") {
             show_card()?;

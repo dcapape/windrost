@@ -3,7 +3,7 @@
 use crate::{attributes, forfiles};
 use ordenes::line::{Line, Output, explain};
 use ordenes::words::{self, children, full, has_wildcards, matches, name, split};
-use ordenes::{Failure, Result, ask_letter, failure};
+use ordenes::{Failure, Result, ask_letter, failure, pages};
 use std::fs::{self, Metadata};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -240,7 +240,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     for list in line.values("exclude").flat_map(|list| list.split('+')) {
         let text = fs::read(list)
             .map_err(|_| fatal(format!("Can't read file: {list}\r\n\r\n0 File(s) copied")))?;
-        let text = String::from_utf8_lossy(&text).to_lowercase();
+        let text = pages::decode(&text).to_lowercase();
         exclude.extend(
             text.lines()
                 .map(str::trim)

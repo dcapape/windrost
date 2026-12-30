@@ -1,0 +1,11 @@
+[package]
+name = "sevenzip"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+compcol = { workspace = true, features = ["bzip2", "deflate", "deflate64", "delta", "ppmd"] }
+
+[lib]
+doctest = false

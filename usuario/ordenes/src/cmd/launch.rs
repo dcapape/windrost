@@ -2,6 +2,7 @@
 
 use crate::expand::unquoted;
 use crate::parse::{Kind, Redirection};
+use ordenes::pages;
 use ordenes::words::variable;
 use std::ffi::c_char;
 use std::fs::File;
@@ -208,7 +209,7 @@ pub fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
 pub fn read_all(reader: OwnedHandle) -> String {
     let mut data = Vec::new();
     let _ = File::from(reader).read_to_end(&mut data);
-    String::from_utf8_lossy(&data).into_owned()
+    pages::decode(&data).into_owned()
 }
 
 /// A running program. When opening a shortcut to a document there may be no new one.

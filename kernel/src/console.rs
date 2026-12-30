@@ -3,6 +3,7 @@
 //! The main one takes up the whole screen, below the windows. The others are each seen in their
 //! own, which belongs to `consola.exe`; the letters are still drawn by the kernel.
 
+pub mod pages;
 mod pseudo;
 
 use crate::arch::{cpu, processor};
@@ -26,6 +27,7 @@ use core::fmt::{self, Write};
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU32, Ordering};
 
+pub use pages::Page;
 pub use pseudo::Pseudo;
 use pseudo::{Outbox, Teller};
 
@@ -253,6 +255,7 @@ impl Screen {
 struct Output {
     ready: bool,
     mode: u32,
+    page: Page,
     screen: Screen,
 }
 
@@ -260,6 +263,8 @@ struct Output {
 pub struct Console {
     /// Zero is the main one.
     id: u32,
+    /// The one of what is read. That of what is written goes with the output.
+    input_page: Mutex<Page>,
     output: Mutex<Output>,
     title: Mutex<Vec<u16>>,
     /// The window it is seen in, or zero.
@@ -271,9 +276,11 @@ pub struct Console {
 
 static MAIN: Console = Console {
     id: 0,
+    input_page: Mutex::new(Page::UTF8),
     output: Mutex::new(Output {
         ready: false,
         mode: DEFAULT_OUTPUT,
+        page: Page::UTF8,
         screen: Screen::new(Cells::First(&raw mut FIRST_CELLS)),
     }),
     title: Mutex::new(Vec::new()),
@@ -322,9 +329,11 @@ fn create_with((cols, rows): (usize, usize), outbox: Option<Outbox>) -> Shared {
     screen.teller = outbox.is_some().then(Teller::new);
     let console = Arc::new(Console {
         id: NEXT.fetch_add(1, Ordering::Relaxed),
+        input_page: Mutex::new(Page::UTF8),
         output: Mutex::new(Output {
             ready: true,
             mode: DEFAULT_OUTPUT,
+            page: Page::UTF8,
             screen,
         }),
         title: Mutex::new(Vec::new()),
@@ -1140,6 +1149,30 @@ impl Console {
         self.show(output);
     }
 
+    /// Writes what a program sends as bytes, which are in the page of the console.
+    pub fn write_bytes(&self, bytes: &[u8]) {
+        let text = self.output.lock().page.decode(bytes);
+        self.write(&text);
+    }
+
+    /// The code pages of what is read and what is written.
+    pub fn pages(&self) -> [u32; 2] {
+        let input = self.input_page.lock().number;
+        [input, self.output.lock().page.number]
+    }
+
+    pub fn set_page(&self, is_output: bool, page: Page) {
+        match is_output {
+            true => self.output.lock().page = page,
+            false => *self.input_page.lock() = page,
+        }
+    }
+
+    /// What is typed, as the programs that read bytes get it.
+    pub fn typed_bytes(&self, text: &str) -> Vec<u8> {
+        self.input_page.lock().encode(text)
+    }
+
     /// Writes what is typed.
     pub fn echo(&self, units: &[u16]) {
         self.write(&String::from_utf16_lossy(units));
@@ -1155,8 +1188,10 @@ impl Console {
 
     /// Leaves the mode and the colors as at boot.
     fn reset(&self) {
+        *self.input_page.lock() = Page::UTF8;
         let mut output = self.output.lock();
         output.mode = DEFAULT_OUTPUT;
+        output.page = Page::UTF8;
         let ready = output.ready;
         let screen = &mut output.screen;
         screen.set_attribute(DEFAULT_ATTRIBUTE);

@@ -1,7 +1,7 @@
 //! `sort`, the Windows one. It only exists for `cmd`: elsewhere, `sort` is the Unix one.
 
 use ordenes::line::{Line, Output, explain, wide};
-use ordenes::{Result, failure};
+use ordenes::{Result, failure, pages};
 use std::cmp::Ordering;
 use std::ffi::c_void;
 use std::fs::{self, File};
@@ -111,7 +111,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     let plain = line
         .value("locale")
         .is_some_and(|name| name.eq_ignore_ascii_case("c"));
-    let text = String::from_utf8_lossy(&data);
+    let text = pages::decode(&data);
     let mut lines: Vec<(Vec<u16>, &str)> = text
         .lines()
         .map(|line| {

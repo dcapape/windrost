@@ -10,6 +10,8 @@ const CP_THREAD_ACP: u32 = 3;
 pub const CP_UTF8: u32 = 65001;
 const ERROR_ON_INVALID_BYTES: u32 = 0x08;
 const ERROR_ON_INVALID_UNITS: u32 = 0x80;
+/// Do not use another letter that looks like it.
+const NO_BEST_FIT: u32 = 0x400;
 
 /// Null-terminated UTF-16 text, not including the null.
 pub unsafe fn wide<'a>(text: *const u16) -> &'a [u16] {
@@ -121,8 +123,24 @@ fn decode_utf8(mut bytes: &[u8]) -> String {
     }
 }
 
+/// The number of a page: those of the system are UTF-8.
+pub fn real_page(code_page: u32) -> u32 {
+    match code_page {
+        CP_ACP | CP_OEM | CP_THREAD_ACP => CP_UTF8,
+        other => other,
+    }
+}
+
 fn is_supported(code_page: u32) -> bool {
-    matches!(code_page, CP_ACP | CP_OEM | CP_THREAD_ACP | CP_UTF8)
+    let page = real_page(code_page);
+    page == CP_UTF8 || crate::pages::size(page).is_some()
+}
+
+/// Whether a byte is the first of two, in the pairs that `pages::lead` gives.
+pub fn is_lead(lead: &[u8; 12], byte: u8) -> bool {
+    let (pairs, _) = lead.as_chunks::<2>();
+    let mut pairs = pairs.iter().filter(|pair| pair[0] != 0);
+    pairs.any(|&[start, end]| (start..=end).contains(&byte))
 }
 
 /// Actual length of an argument: -1 means up to the null, included.
@@ -164,6 +182,15 @@ pub unsafe extern "system" fn MultiByteToWideChar(
         return fail(error::INVALID_PARAMETER);
     };
     let bytes = unsafe { slice::from_raw_parts(source, length) };
+    if real_page(code_page) != CP_UTF8 {
+        let Some((converted, is_wrong)) = crate::pages::decode(code_page, bytes) else {
+            return fail(error::INVALID_PARAMETER);
+        };
+        if is_wrong && flags & ERROR_ON_INVALID_BYTES != 0 {
+            return fail(error::NO_UNICODE_TRANSLATION);
+        }
+        return unsafe { deliver(&converted, target, size) };
+    }
     if flags & ERROR_ON_INVALID_BYTES != 0 && core::str::from_utf8(bytes).is_err() {
         return fail(error::NO_UNICODE_TRANSLATION);
     }
@@ -194,6 +221,25 @@ pub unsafe extern "system" fn WideCharToMultiByte(
         unsafe { *used_default = 0 };
     }
     let units = unsafe { slice::from_raw_parts(source, length) };
+    if real_page(code_page) != CP_UTF8 {
+        // One or two bytes, according to the first one.
+        let default = match unsafe { default.as_ref() } {
+            None => &b"?"[..],
+            Some(&first) => {
+                let is_double = is_lead(&crate::pages::lead(code_page), first);
+                unsafe { slice::from_raw_parts(default, 1 + is_double as usize) }
+            }
+        };
+        let looks_alike = flags & NO_BEST_FIT == 0;
+        let converted = crate::pages::encode(code_page, units, default, looks_alike);
+        let Some((converted, is_lost)) = converted else {
+            return fail(error::INVALID_PARAMETER);
+        };
+        if !used_default.is_null() {
+            unsafe { *used_default = is_lost as i32 };
+        }
+        return unsafe { deliver(&converted, target, size) };
+    }
     if flags & ERROR_ON_INVALID_UNITS != 0 && String::from_utf16(units).is_err() {
         return fail(error::NO_UNICODE_TRANSLATION);
     }

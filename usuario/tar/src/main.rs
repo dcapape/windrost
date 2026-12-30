@@ -1,8 +1,8 @@
 //! `tar.exe`: makes, lists and extracts archives, with the options of the one of Windows, which is
-//! that of BSD. Like it, it also understands `.zip`.
+//! that of BSD. Like it, it also understands `.zip` and `.7z`.
 //!
 //! The formats are of the `tar` and `zip` libraries, and the compressions, of `flate2` and
-//! `compcol`. This is what is around them.
+//! `compcol`. Those of 7z are in `sevenzip`. This is what is around them.
 
 mod create;
 mod extract;
@@ -32,6 +32,24 @@ impl From<zip::result::ZipError> for Failure {
     }
 }
 
+impl From<sevenzip::Error> for Failure {
+    fn from(error: sevenzip::Error) -> Self {
+        Self(seven_problem(error).into())
+    }
+}
+
+pub fn seven_problem(error: sevenzip::Error) -> &'static str {
+    use sevenzip::Error::*;
+    match error {
+        NotSevenZip => "Not a 7-Zip archive",
+        Damaged => "Damaged 7-Zip archive",
+        Cut => "Truncated 7-Zip archive",
+        Unsupported => "7-Zip archive encrypted or with an unsupported compression",
+        Checksum => "7-Zip bad CRC",
+        NoMemory => "Out of memory",
+    }
+}
+
 /// Says that something of one file went wrong, and goes on.
 pub fn complain(name: &str, problem: impl std::fmt::Display) {
     eprintln!("tar: {name}: {problem}");
@@ -57,7 +75,7 @@ Create: tar -c [options] [<file> | <dir> | @<archive> ]
   <file>, <dir>  add these items to archive
   -z, -j, -J, --zstd, --lzma  Compress archive with gzip/bzip2/xz/zstd/lzma
   -a    Choose the format and the compression from the name of the archive
-  --format {ustar|pax|gnutar|zip}  Select archive format
+  --format {ustar|pax|gnutar|zip|7zip}  Select archive format
   -n    Do not go into the folders
   -L    Follow the links
 List: tar -t [options] [<patterns>]

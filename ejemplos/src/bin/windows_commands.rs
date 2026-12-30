@@ -117,6 +117,34 @@ const LINES: &[(&str, i32, &str)] = &[
     ),
     // The system.
     ("chcp", 0, "Active code page: 65001"),
+    // Code pages. Each line leaves UTF-8 again: the console is the one of the test.
+    ("chcp 99999", 1, "Invalid code page"),
+    (
+        "chcp 850 & chcp & chcp 932 & chcp 65001",
+        0,
+        "Active code page: 850\nActive code page: 850\nActive code page: 932\nActive code page: 65001",
+    ),
+    (
+        "chcp 850 >nul & (echo año)>new.txt & chcp 65001 >nul & fc /b new.txt oem.txt",
+        0,
+        "Comparing files new.txt and oem.txt\nFC: no differences encountered",
+    ),
+    ("oem.bat", 0, "año"),
+    (
+        "chcp 850 >nul & (for /f %i in (oem.txt) do @set y=%i) & chcp 65001 >nul & call echo %y%",
+        0,
+        "año",
+    ),
+    (
+        "chcp 850 >nul & findstr /n ñ oem.txt >new.txt & chcp 65001 >nul & certutil -f -encodehex new.txt new.hex >nul & type new.hex",
+        0,
+        "0000\t31 3a 61 a4 6f 0d 0a…",
+    ),
+    (
+        "chcp 932 >nul & (echo あ)>new.txt & chcp 65001 >nul & certutil -f -encodehex new.txt new.hex >nul & type new.hex",
+        0,
+        "0000\t82 a0 0d 0a…",
+    ),
     ("choice /c abc /m Which < key.txt", 2, "Which [A,B,C]?B"),
     ("choice /t 1 /d n < nul", 2, "[Y,N]?N"),
     (
@@ -212,6 +240,94 @@ const LINES: &[(&str, i32, &str)] = &[
         0,
         "200GET /x",
     ),
+    // Certificates and their stores.
+    (
+        "certutil raiz.der",
+        0,
+        "X509 Certificate:\nVersion: 3\n…Subject:\n    CN=mi-os raiz de prueba\n…Subject Type=CA…Root Certificate: Subject matches Issuer…Cert Hash(sha256): …completed successfully.",
+    ),
+    (
+        "certutil -dump a.txt",
+        1,
+        "CertUtil: -dump command FAILED: 0x80092009…",
+    ),
+    (
+        "certutil -verify bueno.der intermedio.der raiz.der",
+        1,
+        "…CERT_TRUST_IS_UNTRUSTED_ROOT…0x800b0109…",
+    ),
+    (
+        "certutil -verify raiz.der",
+        1,
+        "…CERT_TRUST_IS_UNTRUSTED_ROOT…",
+    ),
+    (
+        "certutil -verify bueno.der",
+        1,
+        "…CERT_TRUST_IS_PARTIAL_CHAIN…0x800b010a…",
+    ),
+    (
+        "certutil -user -addstore Root raiz.der",
+        0,
+        "Root \"Trusted Root Certification Authorities\"\n…\"mi-os raiz de prueba\" added to store.…",
+    ),
+    (
+        "certutil -user -addstore Root raiz.der",
+        0,
+        "…\"mi-os raiz de prueba\" already in store.…",
+    ),
+    (
+        "certutil -verify bueno.der intermedio.der",
+        0,
+        "…dwErrorStatus = 0x0\n…CertContext[0][2]:…End Entity certificate…",
+    ),
+    ("certutil -verify raiz.der", 0, "…Cert is a CA certificate…"),
+    (
+        "certutil -addstore CA intermedio.der & certutil -verify bueno.der",
+        0,
+        "CA \"Intermediate…added to store.…dwErrorStatus = 0x0\n…",
+    ),
+    (
+        "certutil -addstore Disallowed bueno.der >nul & certutil -verify bueno.der & certutil -delstore Disallowed bueno.example",
+        0,
+        "…CERT_TRUST_IS_EXPLICIT_DISTRUST…Deleting Certificate 0\n…0x800b0111…",
+    ),
+    (
+        "certutil -store CA \"mi-os intermedio de prueba\" got.der & fc /b got.der intermedio.der",
+        0,
+        "CA…Issuer: CN=mi-os raiz de prueba…no differences…",
+    ),
+    (
+        "certutil -delstore CA \"mi-os intermedio de prueba\" & certutil -store CA",
+        0,
+        "…Deleting Certificate 0\n…CA \"Intermediate Certification Authorities\"\nCertUtil: -store command completed successfully.",
+    ),
+    (
+        "certutil -store Root \"ISRG Root X1\"",
+        0,
+        "…CN=ISRG Root X1, O=Internet Security Research Group, C=US…",
+    ),
+    (
+        "certutil -verifystore Root \"ISRG Root X1\"",
+        0,
+        "…Certificate is valid…",
+    ),
+    (
+        "certutil -delstore Root \"ISRG Root X1\"",
+        1,
+        "…Access is denied.",
+    ),
+    (
+        "certutil -user -delstore Root \"mi-os raiz de prueba\" & certutil -user -store Root \"mi-os raiz de prueba\"",
+        1,
+        "…Deleting Certificate 0\n…0x80090011 (-2146893807 NTE_NOT_FOUND)…",
+    ),
+    ("certutil -store NoSuchStore", 1, "…0x80070002…"),
+    (
+        "certutil -enumstore",
+        0,
+        "LocalMachine\n  My \"Personal\"\n…",
+    ),
 ];
 
 /// Only if there is a network.
@@ -222,6 +338,57 @@ const OUTSIDE: &[(&str, i32, &str)] = &[
         "tracert -d -h 2 10.0.2.2",
         0,
         "\nTracing route to 10.0.2.2…\n\nTrace complete.",
+    ),
+    // Routes.
+    (
+        "route add 10.9.0.0 mask 255.255.0.0 10.0.2.2 metric 5",
+        0,
+        " OK!",
+    ),
+    (
+        "route print 10.9.*",
+        0,
+        "…10.9.0.0      255.255.0.0         10.0.2.2       10.0.2.15     30…None…",
+    ),
+    (
+        "route add 10.9.0.0/16 10.0.2.2",
+        1,
+        "The route addition failed: The object already exists.",
+    ),
+    (
+        "route add 10.8.0.0/16 10.9.0.1",
+        1,
+        "The route addition failed: Either the interface index is wrong…",
+    ),
+    ("route -p add 10.8.0.0/16 10.0.2.3", 0, " OK!"),
+    ("route change 10.8.0.0/16 10.0.2.2 metric 7", 0, " OK!"),
+    (
+        "route -4 print 10.8.0.0",
+        0,
+        "…10.0.2.2       10.0.2.15     32…Persistent Routes:…10.8.0.0      255.255.0.0         10.0.2.2       7",
+    ),
+    ("route -6 add 2001:db8::/32 fe80::2", 0, " OK!"),
+    (
+        "route -6 print 2001:*",
+        0,
+        "…2001:db8::/32            fe80::2…",
+    ),
+    ("route delete 2001:*", 0, " OK!"),
+    (
+        "route delete 10.9.0.0 & route delete 10.8.0.0 & route delete 10.8.0.0",
+        1,
+        " OK!\n OK!\nThe route deletion failed: Element not found.",
+    ),
+    // Without any way out, and with it again.
+    (
+        "route delete 0.0.0.0 & ping -n 1 -w 500 10.200.0.1 & route add 0.0.0.0 mask 0.0.0.0 10.0.2.2",
+        0,
+        " OK!…\n OK!",
+    ),
+    (
+        "netstat -s -p icmp",
+        0,
+        "…Echo Replies              5           0\n  Echos                     0           5…",
     ),
 ];
 
@@ -278,6 +445,28 @@ fn main() -> ExitCode {
         (r"d\sub\in.txt", "inside"),
     ] {
         fs::write(folder.join(name), text).expect("no se pudo escribir");
+    }
+    for (name, bytes) in [
+        ("oem.txt", &b"a\xA4o\r\n"[..]),
+        (
+            "oem.bat",
+            b"@chcp 850 >nul\r\n@set word=a\xA4o\r\n@chcp 65001 >nul\r\n@echo %word%\r\n",
+        ),
+    ] {
+        fs::write(folder.join(name), bytes).expect("no se pudo escribir");
+    }
+    for (name, bytes) in [
+        (
+            "raiz.der",
+            &include_bytes!("../../certificados/raiz.der")[..],
+        ),
+        (
+            "intermedio.der",
+            include_bytes!("../../certificados/intermedio.der"),
+        ),
+        ("bueno.der", include_bytes!("../../certificados/bueno.der")),
+    ] {
+        fs::write(folder.join(name), bytes).expect("no se pudo escribir");
     }
     serve();
     let outside = match std::env::args().nth(1).as_deref() {

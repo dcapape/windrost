@@ -11,8 +11,8 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    ConnectionInformation, Endpoint, LongInformation, Neighbor, NetworkInformation,
-    NetworkSettings, Status, Traffic, network, system,
+    ConnectionInformation, Endpoint, LongInformation, Neighbor, NetworkCounters,
+    NetworkInformation, NetworkSettings, Status, Traffic, network, system,
 };
 use core::alloc::Layout;
 use core::mem::offset_of;
@@ -35,6 +35,7 @@ mod error {
     pub const NOT_SUPPORTED: u32 = 50;
     pub const INVALID_PARAMETER: u32 = 87;
     pub const IO_PENDING: u32 = 997;
+    pub const BAD_ARGUMENTS: u32 = 160;
     pub const NOT_FOUND: u32 = 1168;
     pub const NETWORK_UNREACHABLE: u32 = 1231;
     pub const BUFFER_OVERFLOW: u32 = 111;
@@ -43,6 +44,9 @@ mod error {
     pub const CALL_NOT_IMPLEMENTED: u32 = 120;
     pub const NO_DATA: u32 = 232;
     pub const SERVICE_NOT_ACTIVE: u32 = 1062;
+    pub const NO_SYSTEM_RESOURCES: u32 = 1450;
+    pub const NO_MORE_ITEMS: u32 = 259;
+    pub const OBJECT_ALREADY_EXISTS: u32 = 5010;
 }
 
 const AF_UNSPEC: u32 = 0;
@@ -55,6 +59,7 @@ const TYPE_LOOPBACK: u32 = 24;
 unsafe extern "system" {
     fn NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64) -> Status;
     fn NtSetNetwork(operation: u32, settings: *const NetworkSettings) -> Status;
+    fn NtQueryNetworkCounters(counters: *mut NetworkCounters) -> Status;
     fn NtQuerySystemInformation(class: u32, buffer: *mut u8, size: u32, needed: *mut u32)
     -> Status;
 }

@@ -152,11 +152,16 @@ pub unsafe extern "system" fn CertSetCertificateContextProperty(
     // SAFETY: the caller guarantees it.
     unsafe {
         match certificate.as_ref() {
-            Some(certificate) => certificate.data.properties.set(property, value),
-            None => return finish(Err(error::INVALID_ARGUMENT)),
+            Some(certificate) => {
+                certificate.data.properties.set(property, value);
+                finish(match &certificate.store {
+                    Some(store) => store.save(certificate.index),
+                    None => Ok(()),
+                })
+            }
+            None => finish(Err(error::INVALID_ARGUMENT)),
         }
     }
-    finish(Ok(()))
 }
 
 /// The added ones, in order. Zero when finished.

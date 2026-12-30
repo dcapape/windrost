@@ -21,6 +21,7 @@ mod parse;
 use batch::{Batch, INTERRUPTED};
 use expand::{Values, letters};
 use launch::{Child, Redirected};
+use ordenes::pages;
 use parse::{Error, Node, Redirection, Test, is_separator};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ unsafe extern "system" {
 
 /// Writes a message where the errors go.
 fn complain(text: &str) {
-    let _ = write!(io::stderr(), "{text}\r\n");
+    let _ = pages::write(&mut io::stderr(), &format!("{text}\r\n"));
 }
 
 /// Writes without a line break.

@@ -4,9 +4,9 @@
 use crate::dates::{GetDateFormatW, GetTimeFormatW};
 use crate::locale::{self, Language, Locale};
 use crate::national::{CompareStringW, GetStringTypeW, IGNORE_CASE, compare, deliver, narrow};
-use crate::text::{copy_text, pointer, to_wide, wide};
+use crate::text::{copy_text, pointer, real_page, to_wide, wide};
 use crate::time::SystemTime;
-use crate::{Bool, TRUE, error, fail};
+use crate::{Bool, FALSE, TRUE, error, fail, pages};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -87,14 +87,19 @@ pub extern "system" fn EnumSystemLocalesA(
     TRUE
 }
 
-/// For the ones that can be installed or for the existing ones, always the same one.
+/// For the ones that can be installed or for the existing ones, which are the same.
 #[unsafe(no_mangle)]
 pub extern "system" fn EnumSystemCodePagesW(
     callback: extern "system" fn(*mut u16) -> Bool,
     _kinds: u32,
 ) -> Bool {
-    let mut page: Vec<u16> = "65001\0".encode_utf16().collect();
-    callback(page.as_mut_ptr());
+    for (number, _) in pages::all() {
+        let page = alloc::format!("{number}\0");
+        let mut page: Vec<u16> = page.encode_utf16().collect();
+        if callback(page.as_mut_ptr()) == FALSE {
+            break;
+        }
+    }
     TRUE
 }
 
@@ -103,8 +108,12 @@ pub extern "system" fn EnumSystemCodePagesA(
     callback: extern "system" fn(*mut u8) -> Bool,
     _kinds: u32,
 ) -> Bool {
-    let mut page = *b"65001\0";
-    callback(page.as_mut_ptr());
+    for (number, _) in pages::all() {
+        let mut page = alloc::format!("{number}\0").into_bytes();
+        if callback(page.as_mut_ptr()) == FALSE {
+            break;
+        }
+    }
     TRUE
 }
 
@@ -143,21 +152,26 @@ pub unsafe extern "system" fn GetCPInfoExW(
     _flags: u32,
     target: *mut NamedCodePage,
 ) -> Bool {
-    const UTF8: u32 = 65001;
-    if !matches!(page, 0..=3 | UTF8) || target.is_null() {
+    let page = real_page(page);
+    let Some(maximum_size) = pages::size(page).filter(|_| !target.is_null()) else {
         return fail(error::INVALID_PARAMETER);
-    }
+    };
+    let all = pages::all();
+    let known = all.iter().find(|one| one.0 == page);
+    let known = known.map_or(&[][..], |one| &one.1);
+    let start = alloc::format!("{page} (");
+    let text = start.encode_utf16().chain(known.iter().copied());
     let mut name = [0; 260];
-    for (target, unit) in name.iter_mut().zip("65001 (UTF-8)".encode_utf16()) {
+    for (target, unit) in name.iter_mut().zip(text.chain([b')' as u16])) {
         *target = unit;
     }
     unsafe {
         *target = NamedCodePage {
-            maximum_size: 4,
+            maximum_size,
             default: [b'?', 0],
-            lead: [0; 12],
+            lead: pages::lead(page),
             wide_default: 0xFFFD,
-            page: UTF8,
+            page,
             name,
         };
     }

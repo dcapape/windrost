@@ -1,9 +1,10 @@
 //! What the commands with Windows' own words share: `utiles.exe`, `redes.exe` and those of `cmd.exe`
 //! that write in English.
 
-use crate::{Failure, Result, failure};
+use crate::{Failure, Result, failure, pages, raw_output};
 use std::ffi::{CStr, c_char, c_void};
-use std::io::{self, BufWriter, Stdout, Write};
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -44,7 +45,7 @@ pub fn explain(error: &io::Error) -> String {
 }
 
 /// The output, for the commands that write a lot. If nobody is reading any more, it ends.
-pub struct Output(BufWriter<Stdout>);
+pub struct Output(BufWriter<File>);
 
 impl Default for Output {
     fn default() -> Self {
@@ -54,7 +55,7 @@ impl Default for Output {
 
 impl Output {
     pub fn new() -> Self {
-        Self(BufWriter::with_capacity(1 << 16, io::stdout()))
+        Self(BufWriter::with_capacity(1 << 16, raw_output()))
     }
 
     pub fn bytes(&mut self, bytes: &[u8]) {
@@ -63,8 +64,12 @@ impl Output {
         }
     }
 
+    pub fn text(&mut self, text: &str) {
+        self.bytes(&pages::encode(text));
+    }
+
     pub fn line(&mut self, text: &str) {
-        self.bytes(text.as_bytes());
+        self.text(text);
         self.bytes(b"\r\n");
     }
 }

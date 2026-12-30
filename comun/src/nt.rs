@@ -115,6 +115,8 @@ pub mod syscall {
     pub const CREATE_RECORDING: u32 = 102;
     pub const READ_SOUND: u32 = 103;
 
+    pub const NETWORK_COUNTERS: u32 = 104;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
@@ -572,6 +574,14 @@ pub mod network {
     pub const RENEW: u32 = 1;
     /// Gives back the address it had given, and does not ask for another one until told to.
     pub const RELEASE: u32 = 2;
+    // Of these, a `StaticRoute` goes with them.
+    pub const ADD_ROUTE: u32 = 3;
+    /// The same, with one that was saved: its router may not be within reach yet.
+    pub const KEEP_ROUTE: u32 = 4;
+    /// Those to that network. Without a router, whichever it is.
+    pub const REMOVE_ROUTE: u32 = 5;
+    /// Changes the metric.
+    pub const CHANGE_ROUTE: u32 = 6;
 
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
@@ -704,6 +714,77 @@ pub struct Neighbor {
 /// How many the kernel remembers.
 pub const NEIGHBORS: usize = 16;
 
+/// A route that someone has added.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct StaticRoute {
+    pub to: [u8; 16],
+    /// The router, or zeros if those machines are on this network.
+    pub through: [u8; 16],
+    /// `Endpoint::V4`, with only the first four bytes, or `Endpoint::V6`. Zero if there is none.
+    pub family: u16,
+    /// How many bits have to be equal.
+    pub length: u16,
+    /// The lowest one is preferred.
+    pub metric: u32,
+}
+
+/// How many can be added.
+pub const ROUTES: usize = 32;
+
+/// What is counted for each version of the protocol.
+pub mod counter {
+    // IP packets.
+    pub const RECEIVED: usize = 0;
+    pub const BAD_HEADER: usize = 1;
+    /// They were not for this machine.
+    pub const FOREIGN: usize = 2;
+    pub const UNKNOWN_PROTOCOL: usize = 3;
+    pub const DELIVERED: usize = 4;
+    pub const SENT: usize = 5;
+    /// There was no room to keep them until knowing where the neighbor is.
+    pub const DROPPED: usize = 6;
+    pub const NO_ROUTE: usize = 7;
+    /// Pieces that have arrived, packets that have been joined and those that could not be.
+    pub const PIECES: usize = 8;
+    pub const JOINED: usize = 9;
+    pub const NOT_JOINED: usize = 10;
+    /// Packets that have been split, those that could not be, and into how many pieces.
+    pub const SPLIT: usize = 11;
+    pub const NOT_SPLIT: usize = 12;
+    pub const PIECES_MADE: usize = 13;
+    // TCP.
+    pub const OPENED: usize = 14;
+    pub const ACCEPTED: usize = 15;
+    pub const FAILED: usize = 16;
+    pub const CUT: usize = 17;
+    pub const SEGMENTS: usize = 18;
+    /// With the repeated ones.
+    pub const SEGMENTS_SENT: usize = 19;
+    pub const REPEATED: usize = 20;
+    pub const BAD_SEGMENTS: usize = 21;
+    pub const REFUSALS: usize = 22;
+    // UDP.
+    pub const DATAGRAMS: usize = 23;
+    pub const NO_PORT: usize = 24;
+    pub const BAD_DATAGRAMS: usize = 25;
+    pub const DATAGRAMS_SENT: usize = 26;
+    /// ICMP messages with a bad checksum.
+    pub const BAD_MESSAGES: usize = 27;
+
+    pub const COUNT: usize = 28;
+}
+
+/// What each protocol has handled since boot.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NetworkCounters {
+    /// IPv4 and IPv6.
+    pub all: [[u64; counter::COUNT]; 2],
+    /// The ICMP messages received and sent, by type.
+    pub messages: [[[u32; 256]; 2]; 2],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct NetworkInformation {
@@ -723,6 +804,7 @@ pub struct NetworkInformation {
     pub leases: u32,
     pub settings: NetworkSettings,
     pub neighbors: [Neighbor; NEIGHBORS],
+    pub routes: [StaticRoute; ROUTES],
 }
 
 /// What someone has chosen for the card. What is left at zero is asked of the network.
@@ -1934,6 +2016,22 @@ pub mod console {
     pub const READ_PSEUDO: u32 = 28;
     /// Ends it. With a one, not until all its programs exit: (wait)
     pub const CLOSE_PSEUDO: u32 = 29;
+    /// The code pages of what is read and what is written: (*two numbers)
+    pub const GET_PAGES: u32 = 30;
+    /// Changes one of them: (`FOR_INPUT` or `FOR_OUTPUT`, page, table, how many units it has). The
+    /// table gives the letter of each byte and, after them, that of each pair whose first one is
+    /// `LEAD`. UTF-8 has none.
+    pub const SET_PAGE: u32 = 31;
+    /// Writes text in UTF-8, whatever the page: (source, how many bytes)
+    pub const WRITE: u32 = 32;
+
+    // For `SET_PAGE`.
+    pub const FOR_INPUT: u32 = 0;
+    pub const FOR_OUTPUT: u32 = 1;
+
+    /// In the table of a page, the first byte of a pair.
+    pub const LEAD: u16 = 0xFFFF;
+    pub const UTF8: u32 = 65001;
 
     // For `ATTACH`. To that of another process, which with `PARENT` is the one that created this
     // one.

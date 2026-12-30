@@ -1,8 +1,8 @@
 use comun::nt::{
     BluetoothDevice, BluetoothInformation, ClientId, CompletionPacket, Context, Endpoint,
-    ExceptionRecord, IoStatus, NetworkInformation, NetworkSettings, NewProcess, ObjectAttributes,
-    SocketInformation, SocketRequest, SoundInformation, SoundSession, Status, UnicodeString, file,
-    syscall,
+    ExceptionRecord, IoStatus, NetworkCounters, NetworkInformation, NetworkSettings, NewProcess,
+    ObjectAttributes, SocketInformation, SocketRequest, SoundInformation, SoundSession, Status,
+    UnicodeString, file, syscall,
 };
 use core::arch::naked_asm;
 
@@ -145,6 +145,7 @@ system_calls! {
     #[unsafe(no_mangle)] NtQueryNetwork(information: *mut NetworkInformation, timeout: *const i64)
         = NETWORK_INFORMATION;
     #[unsafe(no_mangle)] NtSetNetwork(operation: u32, settings: *const NetworkSettings) = SET_NETWORK;
+    #[unsafe(no_mangle)] NtQueryNetworkCounters(counters: *mut NetworkCounters) = NETWORK_COUNTERS;
     #[unsafe(no_mangle)] NtCreateSocket(socket: *mut u64, kind: u32, inherit: u32) = CREATE_SOCKET;
     #[unsafe(no_mangle)] NtBindSocket(socket: u64, local: *const Endpoint) = BIND_SOCKET;
     #[unsafe(no_mangle)] NtConnectSocket(socket: u64, to: *const Endpoint, timeout: *const i64) = CONNECT_SOCKET;

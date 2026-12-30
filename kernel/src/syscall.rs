@@ -5,7 +5,7 @@ use crate::arch::cpu::FpuState;
 use crate::arch::interrupts::TrapFrame;
 use crate::arch::processor;
 use crate::bluetooth;
-use crate::console::{self, Pseudo, Shared};
+use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
 use crate::memory::user;
@@ -145,6 +145,7 @@ impl Call<'_> {
             syscall::CREATE_USER_PROCESS => self.create_process(),
             syscall::NETWORK_INFORMATION => self.network_information(),
             syscall::SET_NETWORK => self.set_network(),
+            syscall::NETWORK_COUNTERS => self.network_counters(),
             syscall::CREATE_SOUND => self.create_sound(),
             syscall::WRITE_SOUND => self.write_sound(),
             syscall::CONTROL_SOUND => self.control_sound(),
@@ -419,7 +420,7 @@ impl Call<'_> {
             let mut chunk: Vec<u8> = alloc::vec![0; CHUNK.min((length as u64 - done) as usize)];
             self.process.space.lock().read(buffer + done, &mut chunk)?;
             match &object {
-                Object::ConsoleOutput(console) => console.write(&String::from_utf8_lossy(&chunk)),
+                Object::ConsoleOutput(console) => console.write_bytes(&chunk),
                 Object::Null => {}
                 Object::File(opened) => {
                     let mut position = opened.position.lock();
@@ -1834,6 +1835,8 @@ impl Call<'_> {
                 | HOST
                 | WINDOW
                 | NEW_PSEUDO
+                | GET_PAGES
+                | SET_PAGE
         );
         if let Ok(Object::PseudoConsole(pseudo)) = self.object(1) {
             return self.pseudo_control(operation, &pseudo);
@@ -1851,12 +1854,13 @@ impl Call<'_> {
                 return Err(Status::INVALID_HANDLE);
             }
             GET_SCREEN | SET_POSITION | SET_ATTRIBUTE | SET_CURSOR | READ_CELLS | WRITE_CELLS
+            | WRITE
                 if input =>
             {
                 return Err(Status::INVALID_HANDLE);
             }
             READ | READ_RECORDS | WRITE_RECORDS | READ_CELLS | WRITE_CELLS | GET_TITLE
-            | SET_TITLE | PROCESSES | SELECTED
+            | SET_TITLE | PROCESSES | SELECTED | WRITE
                 if b as u32 as u64 > MAXIMUM =>
             {
                 return Err(Status::INVALID_PARAMETER);
@@ -1990,6 +1994,17 @@ impl Call<'_> {
                     .for_each(|process| process.finish(Status::CONTROL_C_EXIT));
             }
             WINDOW => self.write(a, console.window() as u64)?,
+            GET_PAGES => self.write(a, console.pages())?,
+            SET_PAGE => {
+                let table = self.read_many::<u16>(c, (d as usize).min(1 << 16))?;
+                let page = Page::new(b as u32, table)?;
+                console.set_page(a as u32 == FOR_OUTPUT, page);
+            }
+            WRITE => {
+                let mut text = alloc::vec![0; count];
+                self.process.space.lock().read(a, &mut text)?;
+                console.write(&String::from_utf8_lossy(&text));
+            }
             NEW_PSEUDO => {
                 let size = (a as u32 as usize, b as u32 as usize);
                 let pseudo = Arc::new(Pseudo::new(self.process.id, size));
@@ -2165,11 +2180,24 @@ impl Call<'_> {
     }
 
     // (operation, *settings)
+    // (*counters)
+    fn network_counters(&self) -> Result<Status> {
+        let target = self.arg(0)?;
+        self.process
+            .space
+            .lock()
+            .write_value(target, &*net::counters())?;
+        Ok(Status::SUCCESS)
+    }
+
     fn set_network(&self) -> Result<Status> {
         match self.arg(0)? as u32 {
             network::SET => net::choose(self.read(self.arg(1)?)?)?,
             network::RENEW => net::renew(false)?,
             network::RELEASE => net::renew(true)?,
+            operation @ network::ADD_ROUTE..=network::CHANGE_ROUTE => {
+                net::change_routes(operation, &self.read(self.arg(1)?)?)?;
+            }
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)

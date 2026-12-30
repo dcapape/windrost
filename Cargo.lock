@@ -325,6 +325,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "codepages"
+version = "0.1.0"
+dependencies = [
+ "comun",
+ "encoding_rs",
+]
+
+[[package]]
 name = "combase"
 version = "0.1.0"
 dependencies = [
@@ -447,6 +455,7 @@ dependencies = [
  "rustls-webpki",
  "sha1",
  "sha2",
+ "webpki-root-certs",
  "webpki-roots",
 ]
 
@@ -990,12 +999,12 @@ dependencies = [
 name = "gestor"
 version = "0.1.0"
 dependencies = [
- "compcol 0.8.3",
  "comun",
  "getrandom 0.4.4",
  "miniz_oxide",
  "rustls",
  "rustls-rustcrypto",
+ "sevenzip",
  "sha1",
  "sha2",
  "tar-no-std",
@@ -2392,6 +2401,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sevenzip"
+version = "0.1.0"
+dependencies = [
+ "compcol 0.8.3",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2815,6 +2831,7 @@ dependencies = [
  "compcol 0.8.3",
  "flate2",
  "ordenes",
+ "sevenzip",
  "tar",
  "zip",
 ]
@@ -3253,6 +3270,15 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webpki-root-certs"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

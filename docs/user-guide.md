@@ -142,9 +142,9 @@ return the same exit codes.
 | `fc` | Compare two files, as text or with `/b` |
 | `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
 | `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
-| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma` and `.tar.zst`. Not 7z |
-| `certutil` | Digest of a file (`-hashfile`), and Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`). Nothing with certificates |
-| `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show the code page (always 65001, UTF-8) and list the commands |
+| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. A `.7z` with a password cannot be opened, nor changed with `-r` or `-u` |
+| `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), and certificates; see [Certificates](#certificates) |
+| `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
 | `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
@@ -154,7 +154,8 @@ return the same exit codes.
 | `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
 | `ping`, `tracert` | Find out whether another computer answers, and the way to it |
 | `nslookup` | Ask a DNS server |
-| `netstat`, `arp`, `route` | Show the connections, the computers nearby and the routes. `route` cannot change them |
+| `netstat`, `arp` | Show the connections and the computers nearby. `netstat -s` counts what has been sent and received |
+| `route` | Show and change the routes: `print`, `add`, `delete`, `change`. With `-p`, they are kept after restarting |
 | `curl` | Download and send files; it is [rsurl](https://github.com/KarpelesLab/rsurl), with the most common options of curl |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
@@ -170,6 +171,29 @@ PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`,
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
 
+### Certificates
+
+`certutil` shows certificates (`.cer`, `.der`, `.pem` and `.p7b`), checks them, and changes the stores
+that programs use:
+
+```
+certutil server.cer
+certutil -verify server.cer intermediate.cer
+certutil -addstore Root company.cer
+certutil -store Root "My company"
+certutil -delstore Root "My company"
+```
+
+- The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
+- A certificate in `Root` is trusted from then on by the programs that check certificates through
+  Windows, and one in `Disallowed` never is. **mi-os does not ask before adding one**: only add those of
+  someone you trust.
+- Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
+  `Disallowed`.
+- `curl`, the package manager and the browsers bring their own root certificates, and do not look at
+  these.
+- Private keys and `.pfx` files are not supported, and revocation is not checked.
+
 ### `cmd.exe`
 
 mi-os has its own `cmd.exe`, written from scratch, because many Windows programs run commands with
@@ -179,7 +203,9 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
 - `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
 - `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
-  Save them as UTF-8 if they contain accented characters.
+  Save them as UTF-8 if they contain accented characters, or put `chcp` with their code page before
+  the lines that have them, such as `chcp 850`. Code pages of three or more bytes, such as 54936,
+  cannot be used in the console.
 
 - `assoc` and `ftype`, to see and change with which program each kind of file is opened.
 - `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.

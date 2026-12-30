@@ -5,6 +5,7 @@
 //! by the router, if there is one, when it advertises its network, or are given by a server
 //! (`long_dhcp`).
 
+use super::counters;
 use super::packet::{
     HOP_BY_HOP, ICMP6, LARGEST, Link, Mac, Packet, Way, checksum, long_address_at, pseudo_header,
     u16_at, u32_at,
@@ -195,18 +196,23 @@ impl Discovery {
         best.map(|own| own.address)
     }
 
-    /// Who is given what goes to that machine.
-    pub fn hop(&self, to: Ipv6Addr) -> Option<Ipv6Addr> {
-        let is_here = |network: &Network| same_network(network.address, to, network.length);
-        let is_beside = |own: &Own| own.is_manual && same_network(own.address, to, own.length);
-        let is_in = self.networks.iter().any(is_here) || self.own.iter().any(is_beside);
-        match is_near(to) || is_in {
-            true => Some(to),
-            false => self.gateway(),
+    /// How many bits of its address are equal, if that machine is on some network of this one.
+    pub fn beside(&self, to: Ipv6Addr) -> Option<u8> {
+        let networks = self.networks.iter().map(|one| (one.address, one.length));
+        let manual = self.own.iter().filter(|own| own.is_manual);
+        let all = networks.chain(manual.map(|own| (own.address, own.length)));
+        let near = all.filter(|&(address, length)| same_network(address, to, length));
+        match is_near(to) {
+            true => Some(128),
+            false => near.map(|(_, length)| length).max(),
         }
     }
 
-    fn gateway(&self) -> Option<Ipv6Addr> {
+    pub fn forget_gateway(&mut self) {
+        (self.gateway, self.manual_gateway) = (None, Ipv6Addr::UNSPECIFIED);
+    }
+
+    pub fn gateway(&self) -> Option<Ipv6Addr> {
         match self.manual_gateway.is_unspecified() {
             true => self.gateway.map(|gateway| gateway.0),
             false => Some(self.manual_gateway),
@@ -221,11 +227,12 @@ impl Discovery {
         }
     }
 
-    pub fn reaches(&self, to: Ipv6Addr) -> Result<bool, Status> {
+    /// `has_route`: it is known who to give it to.
+    pub fn reaches(&self, to: Ipv6Addr, has_route: bool) -> Result<bool, Status> {
         if to.is_unspecified() || self.has(to) {
             return Ok(true);
         }
-        let is_known = to.is_multicast() || self.hop(to).is_some();
+        let is_known = to.is_multicast() || has_route;
         match self.source(to) {
             Some(_) if is_known => Ok(true),
             _ if ticks() < self.patience || !self.has_started => Ok(false),
@@ -409,6 +416,8 @@ pub fn report(link: &mut Link, group: Ipv6Addr) {
     let body: [&[u8]; 2] = [&[0, 0, 0, 1, FROM_ANYONE, 0, 0, 0], &group.octets()];
     let message = message(from, to, GROUP_REPORT, 0, &body);
     link.send(from, to, HOP_BY_HOP, Way::with_hops(1), &[&ALERT, &message]);
+    // `send` does not see what message goes after the alert.
+    counters::add_message(to, true, GROUP_REPORT);
 }
 
 /// Each option of a message: its type and what it carries, counting the first two bytes.

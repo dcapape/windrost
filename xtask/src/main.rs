@@ -50,7 +50,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 43] = [
+const PACKAGES: [&str; 44] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -58,6 +58,7 @@ const PACKAGES: [&str; 43] = [
     "gdi32",
     "msimg32",
     "user32",
+    "codepages",
     "comctl32",
     "msftedit",
     "ws2_32",
@@ -131,7 +132,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 138] = [
+const PROGRAMS: [(&str, &str); 139] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -141,6 +142,7 @@ const PROGRAMS: [(&str, &str); 138] = [
     ("gdi32.dll", SYSTEM),
     ("msimg32.dll", SYSTEM),
     ("user32.dll", SYSTEM),
+    ("codepages.dll", SYSTEM),
     ("comctl32.dll", SYSTEM),
     ("comdlg32.dll", SYSTEM),
     ("msftedit.dll", SYSTEM),

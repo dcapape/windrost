@@ -40,13 +40,18 @@ const BUFFER: usize = 1 << 18;
 pub fn read(archive: &str, visit: Visit) -> Result {
     if archive == "-" {
         let mut input = BufReader::with_capacity(BUFFER, io::stdin());
-        if !input.fill_buf()?.starts_with(b"PK") {
+        let start = input.fill_buf()?;
+        let is_seven = start.starts_with(sevenzip::SIGNATURE);
+        if !is_seven && !start.starts_with(b"PK") {
             return read_tar(input, visit);
         }
-        // What there is in a zip is at its end.
+        // What there is in a zip or in a 7z is at its end.
         let mut data = Vec::new();
         input.read_to_end(&mut data)?;
-        return read_zip(Cursor::new(data), visit);
+        return match is_seven {
+            true => read_seven(&data, visit),
+            false => read_zip(Cursor::new(data), visit),
+        };
     }
     let cannot = |error: io::Error| {
         let error = ordenes::line::explain(&error);
@@ -55,10 +60,63 @@ pub fn read(archive: &str, visit: Visit) -> Result {
         ))
     };
     let mut input = BufReader::with_capacity(BUFFER, File::open(archive).map_err(cannot)?);
-    match input.fill_buf().map_err(cannot)?.starts_with(b"PK") {
+    let start = input.fill_buf().map_err(cannot)?;
+    if start.starts_with(sevenzip::SIGNATURE) {
+        let size = input.get_ref().metadata()?.len();
+        let mut data = Vec::new();
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
+        data.try_reserve_exact(size)
+            .map_err(|_| Failure("Out of memory".into()))?;
+        input.read_to_end(&mut data)?;
+        return read_seven(&data, visit);
+    }
+    match start.starts_with(b"PK") {
         true => read_zip(input, visit),
         false => read_tar(input, visit),
     }
+}
+
+/// What a file of a 7z has inside.
+struct Content<'a, 'b>(&'a mut sevenzip::Content<'b>);
+
+impl Read for Content<'_, '_> {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        let problem = |error| io::Error::other(crate::seven_problem(error));
+        self.0.read(target).map_err(problem)
+    }
+}
+
+fn read_seven(data: &[u8], visit: Visit) -> Result {
+    const FOLDER: u32 = 0x10;
+    /// The upper half has the permissions of Unix, and what it is.
+    const UNIX: u32 = 0x8000;
+    const SYMLINK: u32 = 0o120_000;
+    sevenzip::open(data)?.visit(data, |entry, content| {
+        let attributes = entry.attributes.unwrap_or_default();
+        let is_folder = entry.is_folder || attributes & FOLDER != 0;
+        let unix = (attributes & UNIX != 0).then_some(attributes >> 16);
+        let default = if is_folder { 0o755 } else { 0o644 };
+        let mut content = Content(content);
+        let mut item = Item {
+            // 7-Zip writes them with `/`, but others do it with that of Windows.
+            name: entry.name.replace('\\', "/"),
+            kind: if is_folder { Kind::Folder } else { Kind::File },
+            size: entry.size as u64,
+            mode: unix.map_or(default, |mode| mode & 0o7777),
+            time: entry.time.map_or(0, time::from_file_time),
+            owner: "0".into(),
+            group: "0".into(),
+        };
+        if is_folder && !item.name.ends_with('/') {
+            item.name.push('/');
+        }
+        if unix.is_some_and(|mode| mode & 0o170_000 == SYMLINK) {
+            let mut target = Vec::new();
+            (&mut content).take(1 << 16).read_to_end(&mut target)?;
+            item.kind = Kind::Symlink(text(&target));
+        }
+        visit(&item, &mut content)
+    })
 }
 
 /// Removes the compression, which is known by how it starts.
@@ -72,11 +130,6 @@ fn unpacked(mut input: impl BufRead + 'static) -> Result<Box<dyn Read>> {
         [0xfd, b'7', b'z', b'X', b'Z', 0] => Box::new(DecoderReader::new(input, Xz::decoder())),
         [0x28, 0xb5, 0x2f, 0xfd, ..] => Box::new(DecoderReader::new(input, Zstd::decoder())),
         [0x5d, 0, 0, ..] => Box::new(DecoderReader::new(input, Lzma::decoder())),
-        [b'7', b'z', 0xbc, 0xaf, ..] => {
-            return Err(Failure(
-                "7z archives are not supported: open them with gestor".into(),
-            ));
-        }
         _ => Box::new(input),
     })
 }

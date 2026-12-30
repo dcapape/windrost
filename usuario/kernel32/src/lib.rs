@@ -56,6 +56,7 @@ mod nations;
 mod native;
 mod other;
 mod overlapped;
+mod pages;
 mod paths;
 mod pipe;
 mod pool;

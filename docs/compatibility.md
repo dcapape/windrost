@@ -263,10 +263,12 @@ behind them, and say so with the error that Windows gives in that case:
 - Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
   `NotifyIpInterfaceChange` and the others).
 - `GetIpNetTable` and `GetIpNetTable2` give the last 16 computers of the network that have answered.
-  The counters of `GetIpStatistics`, `GetTcpStatistics` and the others are zero, except the open
-  connections.
+  `GetIpStatistics`, `GetTcpStatistics` and the others count since mi-os started. What mi-os does not
+  measure is zero.
+- `CreateIpForwardEntry`, `DeleteIpForwardEntry`, `SetIpForwardEntry` and their modern versions change
+  the routes. Those of `route -p` are in the registry, where Windows has them.
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
-  back. Functions that create addresses or routes one by one are not supported: that is done with
+  back. Functions that create addresses one by one are not supported: that is done with
   `netsh`, which only has `interface` with addresses, DNS servers, routes to everywhere, name and
   state.
 
@@ -280,15 +282,18 @@ behind them, and say so with the error that Windows gives in that case:
   drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
 
 **`crypt32`, `bcrypt` and `wintrust`**
-- Server certificates are validated against Mozilla's root certificates: signature, dates, usage and
-  name. Revocation is not checked, and programs that ask are told so.
-- The `ROOT` store cannot be opened, and there is nowhere to keep private keys, so `.pfx` files cannot
-  be imported.
+- Server certificates are validated against Mozilla's root certificates and those added to the `ROOT`
+  store: signature, dates, usage and name. Revocation is not checked, and programs that ask are told so.
+- The system stores are kept in the registry, in the format of Windows, for the user and for the
+  machine. Those of services, group policy and Active Directory are empty. There is nowhere to keep
+  private keys, so `.pfx` files cannot be imported.
+- An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
 - `bcrypt` provides hashes, AES, RSA and elliptic curves.
 - `WinVerifyTrust` distinguishes unsigned, modified and intact programs, but **never reports a
-  signature as trusted**, because mi-os does not have the root certificates used for signing software.
+  signature as trusted**, because mi-os does not have the root certificates used for signing software. Those
+  added to `ROOT` do not count for this.
 
 **`ncrypt`**
 - RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,

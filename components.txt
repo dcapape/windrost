@@ -44,7 +44,8 @@ iconos | b9d852d0c2b4 | https://github.com/microsoft/fluentui-system-icons | MIT
 aes | AES encryption of `BCryptEncrypt` and `BCryptDecrypt`, in `crypt32.dll`
 ash | talk to Vulkan from `vulkan.exe`, the test program
 cab | create the compressed files of the test `.msi` packages, in `paquetes.exe`
-compcol | decompress 7z files in the manager, and compress and decompress bzip2, xz, lzma and zstd in `tar.exe`
+compcol | decompress 7z files in the manager, and compress and decompress 7z, bzip2, xz, lzma and zstd in `tar.exe`
+encoding_rs | convert the text of other code pages, in `codepages.dll`
 flate2 | compress and decompress gzip in `tar.exe`
 fontdue | draw font glyphs
 getrandom | entry point for random numbers, provided by the CPU
@@ -86,6 +87,7 @@ unicode-linebreak | where a line can be broken, in `dwrite.dll`
 unicode-normalization | join and separate letters and accents in `NormalizeString` and `FoldStringW`, of `kernel32.dll`
 unicode-script | which script each character is in, in `dwrite.dll`
 vp8-decoder | decode VP8 video, in `mfcodecs.dll`
+webpki-root-certs | the whole certificates of those authorities, in `crypt32.dll`
 webpki-roots | trusted certificate authorities
 weezl | decompress GIFs in `oleaut32.dll`, and TIFFs too in `gdiplus.dll`
 windows | the interfaces of Media Foundation in `mfplat.dll`, and testing them and Direct3D 12 from `video.exe` and `direct3d12.exe`
