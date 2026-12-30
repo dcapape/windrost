@@ -2,7 +2,7 @@
 
 **An NT-style operating system written from scratch in Rust that runs unmodified 64-bit Windows programs.**
 
-mi-os has its own kernel, [35 system libraries of its own](#libraries), such as `ntdll.dll`,
+mi-os has its own kernel, [36 system libraries of its own](#libraries), such as `ntdll.dll`,
 `kernel32.dll` and `user32.dll`, and a desktop with a taskbar and a Start menu. It boots on BIOS and
 UEFI and is developed and tested on VirtualBox.
 
@@ -140,7 +140,7 @@ See [Compatibility](docs/compatibility.md) for what each library supports and wh
 
 ## Libraries
 
-mi-os has 35 system libraries of its own, written in Rust. Windows splits the same functions among
+mi-os has 36 system libraries of its own, written in Rust. Windows splits the same functions among
 more files, so some of them also answer to other names: a program that asks for `advapi32.dll` gets
 `kernel32.dll`. The `api-ms-win-*` and `ext-ms-win-*` names are resolved in the same way.
 
@@ -190,7 +190,8 @@ missing.
 | `winmm` | Timers, and playing sound with `waveOut` and `PlaySound` | `dinput8`¹, `dxva2`¹, `msacm32`¹, `msvfw32`¹, `avifil32`¹ |
 | `mmdevapi` | Sound devices and WASAPI | |
 | `mfplat` | Media Foundation: playing video and sound files | `mf`, `mfplay`, `mfreadwrite`, `evr` |
-| `dsound`¹ | DirectSound | |
+| `dsound` | DirectSound | |
+| `xaudio2_9` | XAudio2 and X3DAudio | `xaudio2_9redist`, `xaudio2_8`, `xaudio2_7`, `x3daudio1_7`, `xapofx1_5` |
 | `vulkan-1` | The Vulkan loader, in front of lavapipe | |
 | `d3d12`¹ | Direct3D 12 | |
 

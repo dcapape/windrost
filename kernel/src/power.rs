@@ -4,7 +4,7 @@
 use crate::arch::cpu;
 use crate::arch::port::{inb, inw, outb, outw};
 use crate::memory::phys_to_virt;
-use crate::{fs, limine, println, scheduler};
+use crate::{fs, limine, println, scheduler, sound};
 use comun::nt::{Status, power};
 use core::arch::asm;
 use core::slice;
@@ -23,6 +23,7 @@ pub fn shut_down(action: u32) -> Result<Status, Status> {
     if action > power::OFF {
         return Err(Status::INVALID_PARAMETER);
     }
+    sound::save();
     fs::shut_down()?;
     if action == power::REBOOT {
         println!("Reiniciando.");

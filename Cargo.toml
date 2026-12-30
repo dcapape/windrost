@@ -34,6 +34,7 @@ members = [
     "usuario/oleaut32",
     "usuario/ordenes",
     "usuario/explorer",
+    "usuario/player",
     "usuario/regedit",
     "usuario/rpcrt4",
     "usuario/scp",
@@ -54,6 +55,7 @@ members = [
     "usuario/wldap32",
     "usuario/ws2_32",
     "usuario/wsock32",
+    "usuario/xaudio2",
     "xtask",
 ]
 default-members = ["xtask"]

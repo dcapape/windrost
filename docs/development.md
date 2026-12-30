@@ -58,6 +58,7 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
 | `explorer/` | File window |
+| `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
 | `shutdown/`, `tzutil/`, `scp/` | Shutdown, time zone and file copying over SSH |
 
@@ -115,6 +116,10 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `settings` | Settings window: time zone, country, and date, number and money formats |
 | `settings-tree` | Tree of the settings window: each row opens its page, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
+| `settings-sound` | Sound pages of the settings window, and the volume after a restart |
+| `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
+| `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes |
+| `sound-file` | The same, with the test sound that comes with mi-os, opened with a double click |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |

@@ -340,6 +340,18 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("version.dll")
     } else if starts("api-ms-win-mm-") {
         Some("winmm.dll")
+    } else if [
+        "xaudio2_7.dll",
+        "xaudio2_8.dll",
+        "xaudio2_9redist.dll",
+        "x3daudio1_7.dll",
+        "xapofx1_5.dll",
+    ]
+    .into_iter()
+    .any(is)
+    {
+        // The same functions, with the same arguments.
+        Some("xaudio2_9.dll")
     } else if is("propsys.dll") {
         Some("oleaut32.dll")
     } else if is("shlwapi.dll") || is("winhttp.dll") {

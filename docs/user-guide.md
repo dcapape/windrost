@@ -85,6 +85,12 @@ explorer C:\folder                 open a folder
 explorer /select,C:\folder\file    open its folder with the file selected
 ```
 
+### Sound
+
+To find out whether the sound is heard, open `Prueba de sonido.wav`, in the Music folder of the user:
+a note on the left, another one on the right, and four on both sides. `.wav` files open with
+`player`, which shows a box to stop them.
+
 ## Console windows
 
 Each console program started from a window gets its own console window. The full-screen console stays
@@ -269,6 +275,8 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
 | `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
 | `configuracion proxy` | Proxy server and its exceptions |
+| `configuracion sonido` | Volume, balance and mute of the sound, and a test sound. The settings button of the sound panel opens this page |
+| `configuracion programas` | The volume of each program that is using the sound |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.

@@ -5,44 +5,115 @@ use std::f64::consts::TAU;
 use std::fs;
 use std::path::Path;
 
-/// What has to be heard: the tones in order, with their hertz, their milliseconds and how loud they
-/// are, and how much each thing can be off.
-pub struct Wanted {
-    tones: &'static [(f64, f64, f64)],
+/// Hertz, milliseconds and how loud it is on each side.
+pub type Tone = (f64, f64, [f64; 2]);
+
+const HALF: [f64; 2] = [0.5; 2];
+
+/// How much a tone can be off: milliseconds, part of its loudness, and decibels of noise.
+pub struct Limits {
     milliseconds: f64,
     loudness: f64,
-    /// Decibels.
     noise: f64,
 }
 
-/// What `video.exe` plays. AAC itself leaves this noise in its clip: with FFmpeg, it is -25 dB.
-pub const VIDEO: Wanted = Wanted {
-    tones: &[(440.0, 3000.0, 0.5)],
-    milliseconds: 60.0,
-    loudness: 0.05,
-    noise: -23.0,
-};
-
-/// And `sound.exe`.
-pub const TONES: Wanted = Wanted {
-    tones: &OWN,
+pub const EXACT: Limits = Limits {
     milliseconds: 3.0,
     loudness: 0.02,
     noise: -40.0,
 };
 
-const OWN: [(f64, f64, f64); 7] = [
+/// AAC itself leaves this noise in the clip of `video.exe`: with FFmpeg, it is -25 dB.
+pub const COMPRESSED: Limits = Limits {
+    milliseconds: 60.0,
+    loudness: 0.05,
+    noise: -23.0,
+};
+
+/// What `video.exe` plays.
+pub const VIDEO_TONES: &[Tone] = &[(440.0, 3000.0, HALF)];
+
+/// The tones of `sound.exe wave` and `sound.exe wasapi`, in order.
+pub const TONES: &[Tone] = &[
     // `waveOut` in blocks, in a loop and `PlaySound`.
-    (440.0, 500.0, 0.5),
-    (630.0, 400.0, 0.5),
-    (880.0, 400.0, 0.5),
+    (440.0, 500.0, HALF),
+    (630.0, 400.0, HALF),
+    (880.0, 400.0, HALF),
     // WASAPI with the format of the mix, with another one and with the volume turned down.
-    (1000.0, 500.0, 0.5),
-    (700.0, 500.0, 0.5),
-    (1200.0, 400.0, 0.125),
+    (1000.0, 500.0, HALF),
+    (700.0, 500.0, HALF),
+    (1200.0, 400.0, [0.125; 2]),
     // WASAPI with all the processors busy.
-    (500.0, 1000.0, 0.5),
+    (500.0, 1000.0, HALF),
 ];
+
+/// Those of `sound.exe dsound` and `sound.exe xaudio2`.
+pub const GAME_TONES: &[Tone] = &[
+    // Once, filled while it plays and at double its rate.
+    (440.0, 500.0, HALF),
+    (620.0, 700.0, HALF),
+    (1600.0, 300.0, HALF),
+    // Six decibels down, and another six on the left.
+    (1000.0, 400.0, [0.1256, 0.2506]),
+    // At five metres, to the right and in front.
+    (1200.0, 400.0, [0.0447, 0.0894]),
+    // A duplicate.
+    (900.0, 300.0, HALF),
+    // XAudio2: in parts that are queued one after the other, and in a loop.
+    (440.0, 500.0, HALF),
+    (600.0, 500.0, HALF),
+    // Half the volume, each side with its own, and at double the pitch.
+    (1600.0, 300.0, [0.1, 0.2]),
+    // Through a filter, with its effects, and compressed.
+    (1000.0, 400.0, [0.3536; 2]),
+    (700.0, 405.0, HALF),
+    (750.0, 406.0, HALF),
+    // Two metres away, to the right and in front, coming closer.
+    (1000.0, 360.0, [0.1118, 0.2236]),
+    // Version 2.7.
+    (500.0, 300.0, HALF),
+];
+
+/// One side, the other one, and a chord going up on both. It is the sound that comes with mi-os.
+pub const SAMPLE_TONES: &[Tone] = &[
+    (523.25, 700.0, [0.3, 0.0]),
+    (783.99, 700.0, [0.0, 0.3]),
+    (523.25, 300.0, [0.3; 2]),
+    (659.26, 300.0, [0.3; 2]),
+    (783.99, 300.0, [0.3; 2]),
+    (1046.5, 900.0, [0.3; 2]),
+];
+
+/// A WAV file with `SAMPLE_TONES`.
+pub fn sample() -> Vec<u8> {
+    const RATE: f64 = 48_000.0;
+    /// Between one tone and the next, in seconds.
+    const GAP: f64 = 0.08;
+    /// So that they do not click.
+    const FADE: f64 = 0.008;
+    let mut data = Vec::new();
+    for &(pitch, milliseconds, loud) in SAMPLE_TONES {
+        let length = milliseconds / 1000.0;
+        for at in 0..((length + GAP) * RATE) as usize {
+            let time = at as f64 / RATE;
+            let fade = (time.min(length - time) / FADE).clamp(0.0, 1.0);
+            let wave = (TAU * pitch * time).sin() * fade * 32767.0;
+            for loud in loud {
+                data.extend(((wave * loud).round() as i16).to_le_bytes());
+            }
+        }
+    }
+    let (rate, size) = (RATE as u32, data.len() as u32);
+    let mut file = Vec::from(*b"RIFF");
+    file.extend((36 + size).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    file.extend(rate.to_le_bytes());
+    file.extend((rate * 4).to_le_bytes());
+    file.extend(b"\x04\0\x10\0data");
+    file.extend(size.to_le_bytes());
+    file.extend(data);
+    file
+}
 
 /// Empties the folder of the sounds.
 pub fn prepare(folder: &Path) -> Result {
@@ -106,8 +177,8 @@ fn parse(file: &[u8]) -> Option<Sound> {
 fn pieces(sound: &Sound) -> Vec<(usize, usize)> {
     let silence = (sound.rate * 0.02) as usize;
     let mut pieces: Vec<(usize, usize)> = Vec::new();
-    for (at, sample) in sound.sides[0].iter().enumerate() {
-        if sample.abs() < 0.001 {
+    for (at, (left, right)) in sound.sides[0].iter().zip(&sound.sides[1]).enumerate() {
+        if left.abs().max(right.abs()) < 0.001 {
             continue;
         }
         match pieces.last_mut() {
@@ -144,8 +215,12 @@ fn fit(samples: &[f64], pitch: f64, rate: f64) -> (f64, f64) {
     )
 }
 
+/// Filters and echoes take a while to settle and to fade away: the start and the end only count for
+/// the length.
+const EDGE: f64 = 0.015;
+
 /// Checks that the tones are there, whole and clean.
-pub fn check(folder: &Path, expected: &Wanted) -> Result {
+pub fn check(folder: &Path, tones: &[Tone], limits: &Limits) -> Result {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
@@ -165,16 +240,26 @@ pub fn check(folder: &Path, expected: &Wanted) -> Result {
     let mut failures = 0;
     for (index, &(start, end)) in pieces.iter().enumerate() {
         let length = (end - start) as f64 * 1000.0 / sound.rate;
-        let Some(&(pitch, wanted, loud)) = expected.tones.get(index) else {
+        let Some(&(pitch, wanted, loud)) = tones.get(index) else {
             println!("  one tone too many, of {length:.0} ms");
             failures += 1;
             continue;
         };
-        for side in &sound.sides {
-            let (loudness, noise) = fit(&side[start..end], pitch, sound.rate);
-            let is_good = (length - wanted).abs() < expected.milliseconds
-                && (loudness / loud - 1.0).abs() < expected.loudness
-                && noise < expected.noise;
+        let edge = ((sound.rate * EDGE) as usize).min((end - start) / 4);
+        for (side, loud) in sound.sides.iter().zip(loud) {
+            let side = &side[start + edge..end - edge];
+            if loud == 0.0 {
+                let loudest = side
+                    .iter()
+                    .fold(0.0, |most: f64, sample| most.max(sample.abs()));
+                failures += (loudest >= 0.001) as u32;
+                println!("  {pitch} Hz: only on the other side, and here {loudest:.3}");
+                continue;
+            }
+            let (loudness, noise) = fit(side, pitch, sound.rate);
+            let is_good = (length - wanted).abs() < limits.milliseconds
+                && (loudness / loud - 1.0).abs() < limits.loudness
+                && noise < limits.noise;
             failures += !is_good as u32;
             println!(
                 "  {pitch} Hz: {length:.1} ms, loudness {loudness:.3}, noise {noise:.0} dB{}",
@@ -182,7 +267,7 @@ pub fn check(folder: &Path, expected: &Wanted) -> Result {
             );
         }
     }
-    if failures > 0 || pieces.len() < expected.tones.len() {
+    if failures > 0 || pieces.len() < tones.len() {
         return Err(format!("the sound is not right: {failures} failures").into());
     }
     Ok(())
