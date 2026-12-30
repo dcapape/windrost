@@ -43,8 +43,8 @@ UEFI and is developed and tested on VirtualBox.
   DXVK, vkd3d-proton and Mesa.
 - **A complete desktop.** Taskbar, Start menu with search, desktop icons, console windows, task
   manager, settings, text editor and registry editor.
-- **A firewall and programs with fewer rights.** Nothing comes in from the network without a rule, and
-  a program can be opened so that it cannot change the system, the registry or the firewall.
+- **User Account Control and a firewall.** Programs cannot change the system without asking you first, in a
+  window that no program can answer, and nothing comes in from the network without a rule.
 - **Four ways to install software.** The built-in package manager, `winget`, the Rustyard app store
   and `.msi` packages.
 - **Automated testing.** Scenarios run in temporary virtual machines. Many of them compare the output
@@ -283,9 +283,9 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** the firewall has no profiles for each kind of network, and IPv6 has not been tested on a
   real network.
-- **Security:** there is a single user and files have no permissions. Every program has full access to
-  the system unless you open it with fewer rights, and nobody has audited the parts that confine it,
-  so do not use mi-os with sensitive data.
+- **Security:** there is a single user and files have no permissions of their own. Programs ask
+  before changing the system, but they can read and change all your files, and nobody has audited the parts
+  that confine them, so do not use mi-os with sensitive data.
 - **Printing:** only to a PDF file.
 
 The full list is in [Compatibility](docs/compatibility.md#system-limitations).

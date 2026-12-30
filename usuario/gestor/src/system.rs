@@ -438,23 +438,27 @@ pub fn needs_permission() -> bool {
 }
 
 /// Does an order of this program with the rights of an administrator, if the user agrees, and
-/// returns its exit code. It writes in this same console.
+/// returns its exit code.
 pub fn run_as_administrator(order: &str) -> Result<u32> {
+    elevate(&own_path(), order)
+}
+
+/// Opens a program with them, if the user agrees. It writes in this same console.
+fn elevate(program: &str, arguments: &str) -> Result<u32> {
     type Elevate = unsafe extern "system" fn(*const u16, *const u16, *const u16, i32, i32) -> u64;
     const NORMAL: i32 = 1;
     const CANCELLED: u32 = 1223;
-    let own = own_path();
-    let line = wide(&alloc::format!("\"{own}\" {order}"));
-    let (program, none) = (wide(&own), [0]);
-    let elevate = own_function("MiosElevate").ok_or("no se puede pedir permiso")?;
+    let line = wide(alloc::format!("\"{program}\" {arguments}").trim_end());
+    let (name, none) = (wide(program), [0]);
+    let elevate = own_function("MiosElevate").ok_or("hacen falta permisos de administrador")?;
     // SAFETY: it is the signature of that function, and the texts end in a null.
     unsafe {
         let elevate = core::mem::transmute::<u64, Elevate>(elevate);
-        let process = elevate(program.as_ptr(), line.as_ptr(), none.as_ptr(), NORMAL, 1);
+        let process = elevate(name.as_ptr(), line.as_ptr(), none.as_ptr(), NORMAL, 1);
         if process == 0 {
             return Err(match GetLastError() {
-                CANCELLED => "hace falta tu permiso para cambiar los programas".into(),
-                _ => error("pedir permiso para", order),
+                CANCELLED => "hacía falta tu permiso, y no se ha dado".into(),
+                _ => error("pedir permiso para", program),
             });
         }
         let process = Handle(process);
@@ -469,6 +473,7 @@ pub fn run_as_administrator(order: &str) -> Result<u32> {
 pub fn run(program: &str, arguments: &str) -> Result<u32> {
     const USE_HANDLES: u32 = 0x100;
     const SUSPENDED: u32 = 4;
+    const NEEDS_ELEVATION: u32 = 740;
     const VIRTUAL_TERMINAL: u32 = 4;
     // SAFETY: it has no requirements.
     let handles = [-10_i32, -11, -12].map(|which| unsafe { GetStdHandle(which as u32) });
@@ -506,7 +511,10 @@ pub fn run(program: &str, arguments: &str) -> Result<u32> {
             &mut started,
         );
         if done == 0 {
-            return Err(error("ejecutar", program));
+            return match GetLastError() {
+                NEEDS_ELEVATION => elevate(program, arguments),
+                _ => Err(error("ejecutar", program)),
+            };
         }
         let (process, thread) = (Handle(started.process), Handle(started.thread));
         // When opened from the desktop, only this program and the new one are in the console. It is

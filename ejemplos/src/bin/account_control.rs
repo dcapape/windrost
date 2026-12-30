@@ -525,7 +525,8 @@ fn user() -> ExitCode {
     asking();
     check("nobody else has answered", question::is_broken(), false);
     check("questions", question::asked(), 4);
-    ExitCode::from(WRONG.load(Relaxed).min(98) as u8)
+    println!("account control: {} wrong", WRONG.load(Relaxed));
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
@@ -553,8 +554,9 @@ fn main() -> ExitCode {
                 elevation(own_token()),
                 (Some(2), Some(1)),
             );
-            let wrong = limited::run_as_user() + WRONG.load(Relaxed);
-            println!("account control: {wrong} wrong");
+            // It does not wait: there must be no other administrator while the rest is done, as
+            // when the desktop is in use.
+            check("opening it for the user", code(limited::open_as_user()), 0);
             ExitCode::SUCCESS
         }
         _ => ExitCode::FAILURE,

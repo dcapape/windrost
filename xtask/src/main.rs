@@ -2643,7 +2643,7 @@ const SCENARIOS: [Scenario; 140] = [
         keys: &[
             (
                 r"> C:\Windows\RustShell\rust-shell.exe",
-                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-internet> <alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
+                "<esperar 8000><ir 889,744><clic><esperar 1500><foto network-off><esc><esperar 500><win><esperar 1500>configuraci<esperar 1500><foto reloj-buscar><intro><esperar 2500><foto reloj-ajustes><tab><tab><tab><tab> <esperar 1500><foto reloj-segundos><tab> <esperar 4000><foto reloj-permiso><izquierda><intro><esperar 8000><foto reloj-sin-red><intro><esperar 2000><foto reloj-internet> <esperar 4000><izquierda><intro><esperar 4000><alt+f4><esperar 1000><ir 400,744><derecho><esperar 1000><foto reloj-menu><esc><esperar 500><win><esperar 1500>terminal<esperar 1000><intro>",
             ),
             (
                 r"C:\>",
@@ -2665,7 +2665,7 @@ const SCENARIOS: [Scenario; 140] = [
             ),
             (
                 r"C:\>",
-                "w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 2000>reboot<intro>",
+                "sudo w32tm /config /syncfromflags:manual /manualpeerlist:10.0.2.2:41231<intro><esperar 5000><izquierda><intro><esperar 4000>reboot<intro>",
             ),
             ("Reiniciando.", "<esperar 100>"),
             (
@@ -4297,7 +4297,13 @@ const SCENARIOS: [Scenario; 140] = [
             ("question 3 on", "<esperar 2500><izquierda><intro>"),
             ("question 4 on", "<esperar 2500><izquierda><intro>"),
         ],
-        expected: &["account control: 0 wrong", PROGRAMS_DONE],
+        // What is tested goes on by itself.
+        expected: &[
+            "credentials of the test: ok",
+            "opening it for the user: ok",
+            PROGRAMS_DONE,
+            "account control: 0 wrong",
+        ],
     },
     Scenario {
         name: "packages-as-user",
@@ -4935,7 +4941,7 @@ const SCENARIOS: [Scenario; 140] = [
             ),
             (
                 r"C:\>",
-                r#"netsh interface ipv4 set address "Ethernet" static 10.0.2.88 255.255.255.0 10.0.2.2<intro><esperar 1000>netsh interface set interface "Ethernet" newname=Casa<intro><esperar 2000>reboot<intro>"#,
+                r#"sudo cmd /c "netsh interface ipv4 set address Ethernet static 10.0.2.88 255.255.255.0 10.0.2.2 & netsh interface set interface Ethernet newname=Casa"<intro><esperar 5000><izquierda><intro><esperar 5000>reboot<intro>"#,
             ),
             ("Reiniciando.", "<esperar 100>"),
             (

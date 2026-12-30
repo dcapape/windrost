@@ -18,6 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use comun::keeper;
 use comun::nt::{Status, integrity, rights};
 
 /// Handles for input, output and errors in a new console.
@@ -149,10 +150,15 @@ impl Live {
 /// Names an object or returns the one that already had the name, and whether it existed. Whoever
 /// finds it already made gets all the rights over it, or none.
 pub fn name(name: String, object: Object) -> Result<(Object, bool), Status> {
-    let own = security::level();
-    if name == comun::keeper::REGISTRY_MUTEX {
-        security::require(integrity::HIGH)?;
-    }
+    let own = match &name[..] {
+        // The programs above the others use the registry too, and may be the first ones.
+        keeper::REGISTRY_MUTEX => {
+            security::require(integrity::HIGH)?;
+            integrity::HIGH
+        }
+        name if keeper::SHARED.contains(&name) => security::level().min(integrity::MEDIUM),
+        _ => security::level(),
+    };
     let existing = |object: Object, owner| {
         security::grant(&object, rights::GENERIC_ALL, owner)?;
         Ok((object, true))

@@ -25,6 +25,15 @@ pub const SERVICES: [(&str, &str); 3] = [
 /// would wait for a program that never lets go of it.
 pub const REGISTRY_MUTEX: &str = "mi-os.registro";
 
+/// What the libraries of the system share among all the programs: the global atoms, with their turn,
+/// the turn of the cookies and the counters of the shell. The first one that needs them creates
+/// them, and it may be one of a higher level than the next.
+pub const ATOMS: &str = "MiosGlobalAtoms";
+pub const ATOMS_MUTEX: &str = "MiosGlobalAtomsTurn";
+pub const COOKIES_MUTEX: &str = "MiosSavedCookies";
+pub const COUNTERS: &str = "SHGlobalCounters";
+pub const SHARED: [&str; 4] = [ATOMS, ATOMS_MUTEX, COOKIES_MUTEX, COUNTERS];
+
 /// Where the guardian keeps everything, in the system disk and in lowercase. Nobody else can even
 /// read it.
 pub const FOLDER: &str = r"\windows\keeper";
