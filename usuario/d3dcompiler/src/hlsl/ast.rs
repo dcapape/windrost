@@ -230,6 +230,8 @@ pub enum Kind {
     Stream(Topology),
     /// `texture`: a name that only the effects use.
     Texture,
+    /// `ConstantBuffer<T>`. It is only seen when declaring it: then it is a block.
+    Constants,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -284,11 +286,12 @@ pub enum Interpolation {
     LinearNoPerspectiveSample = 7,
 }
 
-/// `register(b0)`.
+/// `register(b0, space1)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Register {
     pub class: char,
     pub index: u32,
+    pub space: u32,
 }
 
 /// The primitives a geometry shader receives.

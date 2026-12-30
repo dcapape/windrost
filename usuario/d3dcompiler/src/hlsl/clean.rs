@@ -81,8 +81,9 @@ fn forget(copies: &mut Copies, register: u32, mask: u8) {
     copies.retain(|(owner, lane), from| {
         let is_owner = *owner == register && mask & 1 << lane != 0;
         let is_source = from.file == File::Temp(register) && mask & 1 << from.lanes[0] != 0;
-        let is_index = matches!(from.dynamic, Some((index, lane))
-            if index == register && mask & 1 << lane != 0);
+        let is_index = from
+            .indices()
+            .any(|(index, lane)| index == register && mask & 1 << lane != 0);
         !is_owner && !is_source && !is_index
     });
 }
@@ -106,9 +107,9 @@ fn forget_written(copies: &mut Copies, code: &[Instruction]) {
         !touches(*owner, *lane)
             && !matches!(from.file, File::Temp(register) if touches(register, from.lanes[0]))
             && !matches!(from.file, File::Array(number) if arrays.contains(&number))
-            && from
-                .dynamic
-                .is_none_or(|(register, lane)| !touches(register, lane))
+            && !from
+                .indices()
+                .any(|(register, lane)| touches(register, lane))
     });
 }
 
@@ -193,8 +194,8 @@ fn learn(one: &Instruction, copies: &mut Copies) {
         };
         let is_lost = matches!(source.file, File::Temp(register) if changes_itself(register, source.lanes[0]))
             || source
-                .dynamic
-                .is_some_and(|(register, lane)| changes_itself(register, lane));
+                .indices()
+                .any(|(register, lane)| changes_itself(register, lane));
         if !is_lost {
             copies.insert((register, lane), source);
         }
@@ -208,7 +209,8 @@ fn rewrite(one: &mut Instruction, copies: &Copies) {
         slot.dynamic = slot.dynamic.map(|index| follow(index, copies));
     }
     for (number, from) in one.from.iter_mut().enumerate() {
-        from.dynamic = from.dynamic.map(|index| follow(index, copies));
+        from.indices_mut()
+            .for_each(|index| *index = follow(*index, copies));
         let File::Temp(register) = from.file else {
             continue;
         };
@@ -286,7 +288,7 @@ fn is_allowed(op: Op, number: usize, _count: usize, from: &Operand) -> bool {
 
 fn follow(index: (u32, u8), copies: &Copies) -> (u32, u8) {
     match copies.get(&index) {
-        Some(from) if from.dynamic.is_none() && !from.has_modifier() => match from.file {
+        Some(from) if from.indices().next().is_none() && !from.has_modifier() => match from.file {
             File::Temp(register) => (register, from.lanes[0]),
             _ => index,
         },
@@ -431,7 +433,7 @@ impl Backwards<'_> {
             needs[register as usize] |= 1 << lane;
         }
         for from in &one.from {
-            if let Some((register, lane)) = from.dynamic {
+            for (register, lane) in from.indices() {
                 needs[register as usize] |= 1 << lane;
             }
             if let File::Temp(register) = from.file {
@@ -634,7 +636,7 @@ fn settle(program: &mut Program) {
             if let File::Temp(register) = from.file {
                 reads[register as usize] += 1;
             }
-            if let Some((register, _)) = from.dynamic {
+            for (register, _) in from.indices() {
                 reads[register as usize] += 2;
             }
         }
@@ -685,7 +687,7 @@ fn settled(
         let touches = one.to.iter().any(|slot| slot.file == to.file)
             || one.from.iter().any(|other| other.file == to.file)
             || matches!(to.file, File::Temp(register)
-                if one.from.iter().any(|other| other.dynamic.is_some_and(|of| of.0 == register))
+                if one.from.iter().any(|other| other.indices().any(|of| of.0 == register))
                     || one.to.iter().any(|slot| slot.dynamic.is_some_and(|of| of.0 == register)));
         if one.op.is_jump() || one.op == Op::Emit || one.op == Op::EmitStream || touches {
             return None;
@@ -753,7 +755,7 @@ fn share(program: &mut Program) {
             if let File::Temp(register) = from.file {
                 touch(register, true);
             }
-            if let Some((register, _)) = from.dynamic {
+            for (register, _) in from.indices() {
                 touch(register, true);
             }
         }
@@ -828,7 +830,7 @@ fn share(program: &mut Program) {
             if let File::Temp(register) = &mut from.file {
                 *register = real[*register as usize];
             }
-            if let Some((register, _)) = &mut from.dynamic {
+            for (register, _) in from.indices_mut() {
                 *register = real[*register as usize];
             }
         }

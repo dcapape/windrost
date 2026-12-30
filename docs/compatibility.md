@@ -369,15 +369,17 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\vulkan.exe
 cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 ```
 
-- `d3dcompiler_47.dll` compiles vertex, pixel, geometry and compute shaders, from model 2.0 to 5.0, and
+- `d3dcompiler_47.dll` compiles vertex, pixel, geometry and compute shaders, from model 2.0 to 5.1, and
   answers `D3DReflect` and `D3DDisassemble`. Programs that import `d3dcompiler_43.dll` or
   `d3dcompiler_46.dll` get the same one. It cannot do hull and domain shaders, `double`, effects
   (`fx_*`), shader libraries (`lib_*`), or loops of unknown length in `vs_2_0`. The `*_level_9_*`
-  targets only include the Direct3D 10 version of the shader.
+  targets only include the Direct3D 10 version of the shader. In model 5.1, which Direct3D 12 programs
+  use, `tbuffer`, `[RootSignature]`, `SV_StencilRef` and rasterizer ordered views give an error.
 - `d3d10.dll` is missing. Direct3D 8 and 10 have not been tested.
 - Direct3D 12 has feature level 11_1 and shader model 6.0, without ray tracing or mesh shaders. Programs
   that ask for level 12_0 will say that the card does not support it. Creating the device takes from 2
-  to 7 seconds. Only our test program has been tried.
+  to 7 seconds. Our test program has been tried, and miro and Rustyard, which use
+  `wgpu`.
 - Libraries placed next to a program, or installed with `gestor`, take priority over the included ones.
 - mi-os sets `GALLIVM_PERF=nopt`, which halves shader compilation time so that programs open sooner.
   In exchange, drawing was 6 to 10% slower in the triangle tests. To favor drawing speed, run
@@ -406,8 +408,8 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
 
 The [README](../README.md#application-compatibility) has the summary of results.
 
-- **miro:** opens PDF files and shows its menus. It draws with `wgpu` on lavapipe, which needs a processor
-  with F16C, and takes a few seconds to show the first page.
+- **miro:** opens PDF files and shows its menus. It draws with `wgpu`, which picks Direct3D 12, on lavapipe,
+  which needs a processor with F16C, and takes a few seconds to show the first page.
 - **arke:** creates, copies, renames, deletes and opens files, and lets you choose the program to open
   them with. It uses about 110 MB of memory.
 - **SumatraPDF:** opens PDF files, changes pages, searches and shows its menus. Printing from it is untested. Other

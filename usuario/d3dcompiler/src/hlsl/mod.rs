@@ -1,7 +1,7 @@
 //! The compiler: from HLSL text to the bytecode of Direct3D.
 //!
 //! ```text
-//! text -> preprocess -> lex -> parse -> lower -> clean -> dxbc (4.0 to 5.0) or legacy (2.0 and 3.0)
+//! text -> preprocess -> lex -> parse -> lower -> clean -> dxbc (4.0 to 5.1) or legacy (2.0 and 3.0)
 //! ```
 
 pub mod ast;
@@ -107,7 +107,7 @@ impl Target {
             (Stage::Vertex | Stage::Pixel, 2 | 3, 0) => true,
             (Stage::Vertex | Stage::Pixel | Stage::Geometry, 4, 0 | 1) => true,
             (Stage::Compute, 4, 0 | 1) => true,
-            (_, 5, 0) => true,
+            (_, 5, 0 | 1) => true,
             _ => false,
         };
         match exists {
@@ -124,12 +124,20 @@ impl Target {
     pub fn is_legacy(&self) -> bool {
         self.major < 4
     }
+
+    /// From 5.1 on, what the program binds goes in ranges with a register space, and the one that
+    /// is used can be chosen while running.
+    pub fn has_ranges(&self) -> bool {
+        (self.major, self.minor) >= (5, 1)
+    }
 }
 
 /// `D3DCOMPILE_*`.
 pub mod flag {
     pub const ROW_MAJOR: u32 = 0x8;
     pub const COMPATIBLE: u32 = 0x1000;
+    /// `D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES`.
+    pub const UNBOUNDED: u32 = 0x10_0000;
 }
 
 /// Compiles the already preprocessed text.
@@ -142,10 +150,10 @@ pub fn compile(
     let mut files = Vec::new();
     let result = (|| {
         let tokens = lex::lex(text, &mut files)?;
-        let unit = parse::parse(tokens, flags & flag::ROW_MAJOR != 0)?;
+        let unit = parse::parse(tokens, flags & flag::ROW_MAJOR != 0, target.has_ranges())?;
         let mut program = lower::lower(&unit, entry, target, flags)?;
         clean::clean(&mut program);
-        lower::finish(&mut program);
+        lower::finish(&mut program)?;
         match target.is_legacy() {
             true => legacy::emit(&program, flags),
             false => dxbc::emit(&program, flags),

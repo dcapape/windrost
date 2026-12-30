@@ -416,7 +416,7 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 const DIRECT3D: &str = "direct3d";
 /// Direct3D 12 has its own, translated to Vulkan by others.
 const DIRECT3D12: &str = "direct3d12";
-/// What it gives in memory, with both kinds of shaders.
+/// What it gives in memory, with every kind of shader.
 const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
 /// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
 const SIGN_IN_TEST: &str = "sign-in";
@@ -2769,6 +2769,13 @@ const SCENARIOS: [Scenario; 88] = [
         ],
         expected: &[
             "triángulos dibujados",
+            // The ranges of the model 5.1, one of each kind.
+            "dcl_constantbuffer CB1[2:4][4], dynamicIndexed, space=1",
+            "dcl_sampler S1[0:2047], mode_comparison, space=1",
+            "dcl_resource_texture2d (float,float,float,float) T1[5:8], space=3",
+            "dcl_uav_structured U1[1:4], 4, space=7",
+            "con espacios:  X3721",
+            "sin final:  X3596",
             "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",
@@ -2778,7 +2785,7 @@ const SCENARIOS: [Scenario; 88] = [
     Scenario {
         name: DIRECT3D12,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
+        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model51;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
         disk: true,
         network: false,
         keys: &[
@@ -3751,7 +3758,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         )?;
     }
     if scenario.name == DIRECT3D12 {
-        for line in ["direct3d12.exe", "direct3d12.exe model6"] {
+        for line in [
+            "direct3d12.exe",
+            "direct3d12.exe model51",
+            "direct3d12.exe model6",
+        ] {
             compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
         }
     } else if draws && scenario.name != VIDEO_TEXTURES {

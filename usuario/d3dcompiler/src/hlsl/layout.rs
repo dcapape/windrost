@@ -2,6 +2,8 @@
 //! samplers and buffers.
 
 use super::ast::*;
+use super::{Problem, Result, Target};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -121,6 +123,13 @@ pub struct Block {
     pub members: Vec<Member>,
     pub asked: Option<u32>,
     pub register: u32,
+    pub space: u32,
+    /// How many: the `ConstantBuffer` can be arrays. Zero if it has no end.
+    pub count: u32,
+    /// `ConstantBuffer<T>`.
+    pub is_template: bool,
+    /// Its number among those of its class, in the models with ranges.
+    pub id: u32,
     pub is_used: bool,
     /// Read with a row that is not known until it runs.
     pub is_dynamic: bool,
@@ -139,12 +148,15 @@ impl Block {
 pub struct Resource {
     pub name: String,
     pub object: Object,
-    /// How many, for arrays, and whether it is one.
+    /// How many, for arrays. Zero if it has no end.
     pub count: u32,
     /// For arrays, how many in each dimension.
     pub sizes: Vec<u32>,
     pub asked: Option<Register>,
     pub register: u32,
+    pub space: u32,
+    /// Its number among those of its class, in the models with ranges.
+    pub id: u32,
     /// Which ones are used, a bit for each one.
     pub used: u128,
     pub is_coherent: bool,
@@ -183,8 +195,11 @@ pub fn assign(
     blocks: &mut [Block],
     resources: &mut [Resource],
     first_writable: u32,
-    is_legacy: bool,
-) {
+    target: Target,
+) -> Result {
+    if target.has_ranges() {
+        return assign_ranges(blocks, resources);
+    }
     let asked = blocks
         .iter()
         .filter(|one| one.is_used)
@@ -197,7 +212,8 @@ pub fn assign(
         let mut taken = Vec::new();
         // Of an array of samplers, the ones at the end that nobody uses are free.
         let count = |one: &Resource| if class == 's' { one.reach() } else { one.count };
-        let is_there = |one: &&Resource| one.class() == class && (one.is_used() || is_legacy);
+        let is_there =
+            |one: &&Resource| one.class() == class && (one.is_used() || target.is_legacy());
         for one in resources.iter().filter(is_there) {
             if let Some(asked) = one.asked {
                 taken.extend(asked.index..asked.index + count(one).max(1));
@@ -217,6 +233,7 @@ pub fn assign(
             };
         }
     }
+    Ok(())
 }
 
 fn free(taken: &mut Vec<u32>, count: u32) -> u32 {
@@ -224,4 +241,93 @@ fn free(taken: &mut Vec<u32>, count: u32) -> u32 {
     let first = (0..).find(fits).unwrap_or(0);
     taken.extend(first..first + count);
     first
+}
+
+/// Something to be placed, in the models with ranges.
+struct Range<'a> {
+    asked: Option<u32>,
+    count: u32,
+    register: &'a mut u32,
+    space: u32,
+    id: &'a mut u32,
+}
+
+/// The same for whole ranges, each one in its space, which cannot share anything. It also gives
+/// them their numbers.
+fn assign_ranges(blocks: &mut [Block], resources: &mut [Resource]) -> Result {
+    let blocks = blocks.iter_mut().filter(|one| one.is_used);
+    let blocks = blocks.map(|one| Range {
+        asked: one.asked,
+        count: one.count,
+        register: &mut one.register,
+        space: one.space,
+        id: &mut one.id,
+    });
+    place_ranges(blocks.collect(), "cbuffer", "CB")?;
+    for (class, name, letter) in [('t', "SRV", "T"), ('s', "sampler", "S"), ('u', "UAV", "U")] {
+        let list = resources.iter_mut();
+        let list = list.filter(|one| one.is_used() && one.class() == class);
+        let list = list.map(|one| Range {
+            asked: one.asked.map(|asked| asked.index),
+            count: one.count,
+            register: &mut one.register,
+            space: one.space,
+            id: &mut one.id,
+        });
+        place_ranges(list.collect(), name, letter)?;
+    }
+    Ok(())
+}
+
+fn place_ranges(mut list: Vec<Range>, name: &str, letter: &str) -> Result {
+    /// One more than the last register.
+    const END: u64 = 1 << 32;
+    let fail = |code, message| Err(Problem::new(Default::default(), code, message));
+    let end = |first: u64, count: u32| match count {
+        0 => END.max(first + 1),
+        count => first + count as u64,
+    };
+    // The space, the first one and the one after the last.
+    let mut taken: Vec<(u32, u64, u64)> = Vec::new();
+    // First those that asked for a place.
+    for is_asked in [true, false] {
+        for one in list
+            .iter_mut()
+            .filter(|one| one.asked.is_some() == is_asked)
+        {
+            let meets = |first: u64| {
+                let last = end(first, one.count);
+                let mut taken = taken.iter().filter(|(space, ..)| *space == one.space);
+                taken.find(move |(_, from, to)| first < *to && *from < last)
+            };
+            let first = match one.asked {
+                Some(asked) => asked as u64,
+                None => {
+                    // The first hole is at the start or after another one.
+                    let mut first = 0;
+                    while let Some((_, _, to)) = meets(first) {
+                        first = *to;
+                    }
+                    first
+                }
+            };
+            let last = end(first, one.count);
+            if last > END {
+                return fail("X4609", "Overflow of resource binding range".into());
+            }
+            if let Some((_, from, to)) = meets(first) {
+                let (from, to) = (first.max(*from), last.min(*to) - 1);
+                let message =
+                    format!("{name} binding ranges overlap for range {letter}[{from}:{to}]");
+                return fail("X4610", message);
+            }
+            taken.push((one.space, first, last));
+            *one.register = first as u32;
+        }
+    }
+    list.sort_by_key(|one| (one.space, *one.register));
+    for (id, one) in list.iter_mut().enumerate() {
+        *one.id = id as u32;
+    }
+    Ok(())
 }

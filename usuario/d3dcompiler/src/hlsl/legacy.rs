@@ -259,7 +259,10 @@ impl Writer<'_> {
         let rows = |one: &Member| layout::size(&one.ty, Packing::Rows) / 16;
         let mut taken: Vec<u32> = Vec::new();
         for (_, one) in &members {
-            if let Some(super::ast::Register { class: 'c', index }) = one.register {
+            if let Some(super::ast::Register {
+                class: 'c', index, ..
+            }) = one.register
+            {
                 taken.extend(index..index + rows(one));
             }
         }
@@ -267,7 +270,9 @@ impl Writer<'_> {
         for (block, one) in members {
             let count = rows(&one);
             let first = match one.register {
-                Some(super::ast::Register { class: 'c', index }) => index,
+                Some(super::ast::Register {
+                    class: 'c', index, ..
+                }) => index,
                 _ => {
                     let fits =
                         |first: &u32| (*first..first + count).all(|one| !taken.contains(&one));

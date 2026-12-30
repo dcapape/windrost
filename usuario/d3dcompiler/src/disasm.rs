@@ -144,11 +144,14 @@ fn definitions(out: &mut String, all: &Definitions) {
         return;
     }
     out.push_str("//\n// Resource Bindings:\n//\n");
-    out.push_str(
-        "// Name                                 Type  Format         Dim      HLSL Bind  Count\n",
-    );
-    out.push_str(
-        "// ------------------------------ ---------- ------- ----------- -------------- ------\n",
+    let (id, line) = match all.has_ranges() {
+        true => ("     ID ", "------- "),
+        false => ("", ""),
+    };
+    let _ = write!(
+        out,
+        "// Name                                 Type  Format         Dim {id}     HLSL Bind  Count\n\
+         // ------------------------------ ---------- ------- ----------- {line}-------------- ------\n",
     );
     for one in &all.bindings {
         let kind = match one.kind {
@@ -214,12 +217,22 @@ fn definitions(out: &mut String, all: &Definitions) {
             3 => "s",
             _ => "u",
         };
-        let place = format!("{class}{}", one.register);
+        let mut place = format!("{class}{}", one.register);
+        if one.space != 0 {
+            let _ = write!(place, ",space{}", one.space);
+        }
+        let id = match all.has_ranges() {
+            true => format!("{:>7} ", format!("{}{}", class.to_uppercase(), one.id)),
+            false => String::new(),
+        };
+        let count = match one.count {
+            0 => "unbounded".to_string(),
+            count => count.to_string(),
+        };
         let name = name(one.name);
         let _ = writeln!(
             out,
-            "// {name:<30} {kind:>10} {format:>7} {shape:>11} {place:>14} {:>6} ",
-            one.count
+            "// {name:<30} {kind:>10} {format:>7} {shape:>11} {id}{place:>14} {count:>6} ",
         );
     }
     out.push_str("//\n//\n");
@@ -709,6 +722,11 @@ impl Listing {
         Self { words, depth: 0 }
     }
 
+    /// From 5.1 on, resources are said by their number and their place in it.
+    fn has_ranges(&self) -> bool {
+        self.word(0) & 0xFF >= 0x51
+    }
+
     fn word(&self, at: usize) -> u32 {
         self.words.get(at).copied().unwrap_or(0)
     }
@@ -892,7 +910,15 @@ impl Listing {
     fn declaration(&self, start: usize, end: usize, token: u32, op: u32) -> String {
         let name = of(&NAMES, op);
         let first = start + 1;
-        let operand = || self.operand(first, Numbers::Integers);
+        let operand = || match self.has_ranges() && matches!(op, 88..=90 | 156..=158 | 161 | 162) {
+            true => self.range(first),
+            false => self.operand(first, Numbers::Integers),
+        };
+        // The register space goes at the end.
+        let space = |at: usize| match self.has_ranges() {
+            true => format!(", space={}", self.word(at)),
+            false => String::new(),
+        };
         let returned = |at: usize| {
             let part = |lane: u32| of(&RETURNS, self.word(at) >> (lane * 4) & 15);
             format!("({},{},{},{})", part(0), part(1), part(2), part(3))
@@ -908,23 +934,30 @@ impl Listing {
                     _ => String::new(),
                 };
                 format!(
-                    "{name}_{shape}{samples}{coherent} {} {text}",
-                    returned(next)
+                    "{name}_{shape}{samples}{coherent} {} {text}{}",
+                    returned(next),
+                    space(next + 1)
                 )
             }
             89 => {
-                let slot = self.word(first + 1);
-                let size = self.word(first + 2);
                 let how = if token & 1 << 11 != 0 {
                     "dynamicIndexed"
                 } else {
                     "immediateIndexed"
                 };
+                if self.has_ranges() {
+                    let (text, next) = operand();
+                    let size = self.word(next);
+                    return format!("{name} {text}[{size}], {how}{}", space(next + 1));
+                }
+                let slot = self.word(first + 1);
+                let size = self.word(first + 2);
                 format!("{name} CB{slot}[{size}], {how}")
             }
             90 => {
                 let mode = of(&["default", "comparison", "mono"], token >> 11 & 15);
-                format!("{name} {}, mode_{mode}", operand().0)
+                let (text, next) = operand();
+                format!("{name} {text}, mode_{mode}{}", space(next))
             }
             91 => {
                 let (text, next) = operand();
@@ -1044,11 +1077,20 @@ impl Listing {
                 self.word(first + 1),
                 self.word(first + 2)
             ),
-            157 | 161 => format!("{name}{coherent} {}", operand().0),
+            157 | 161 => {
+                let (text, next) = operand();
+                format!("{name}{coherent} {text}{}", space(next))
+            }
             158 | 159 | 162 => {
                 let (text, next) = operand();
                 let counter = if token & 1 << 23 != 0 { "_opc" } else { "" };
-                format!("{name}{coherent}{counter} {text}, {}", self.word(next))
+                let stride = self.word(next);
+                // Shared memory has no register.
+                let space = match op {
+                    159 => String::new(),
+                    _ => space(next + 1),
+                };
+                format!("{name}{coherent}{counter} {text}, {stride}{space}")
             }
             160 => {
                 let (text, next) = operand();
@@ -1067,11 +1109,27 @@ impl Listing {
         }
     }
 
+    /// The operand of the declaration of a range: `T0[5:12]`.
+    fn range(&self, start: usize) -> (String, usize) {
+        let letter = match self.word(start) >> 12 & 0xFF {
+            6 => "S",
+            7 => "T",
+            8 => "CB",
+            _ => "U",
+        };
+        let [id, from, to] = [1, 2, 3].map(|place| self.word(start + place));
+        let to = match to {
+            u32::MAX => "*".to_string(),
+            to => to.to_string(),
+        };
+        (format!("{letter}{id}[{from}:{to}]"), start + 4)
+    }
+
     /// The text of an operand and where the next one is.
     fn operand(&self, start: usize, kind: Numbers) -> (String, usize) {
         let token = self.word(start);
         let mut at = start + 1;
-        let (mut is_negative, mut is_absolute) = (false, false);
+        let (mut is_negative, mut is_absolute, mut is_uneven) = (false, false, false);
         let mut more = token;
         while more >> 31 != 0 && at < self.words.len() {
             more = self.word(at);
@@ -1079,6 +1137,7 @@ impl Listing {
             if more & 63 == 1 {
                 is_negative = more & 1 << 6 != 0;
                 is_absolute = more & 1 << 7 != 0;
+                is_uneven = more & 1 << 17 != 0;
             }
         }
         let file = token >> 12 & 0xFF;
@@ -1156,7 +1215,10 @@ impl Listing {
             40 => "vCycleCounter",
             _ => "unknown",
         };
-        let mut text = name.to_string();
+        let mut text = match self.has_ranges() && matches!(file, 6..=8 | 30) {
+            true => name.to_uppercase(),
+            false => name.to_string(),
+        };
         // Vertices and tables have the first index between brackets.
         let is_list = matches!(file, 1 | 25 | 26) && indices.len() > 1 || file == 9;
         for (order, (index, is_dynamic)) in indices.iter().enumerate() {
@@ -1186,6 +1248,9 @@ impl Listing {
                     text.push(b"xyzw"[(token >> 4 & 3) as usize] as char);
                 }
             }
+        }
+        if is_uneven {
+            text.push_str(" { nonuniform }");
         }
         if is_absolute {
             text = format!("|{text}|");

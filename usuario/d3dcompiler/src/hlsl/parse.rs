@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 /// How deep blocks and parentheses can go: the stack has an end.
 const MAX_DEPTH: usize = 200;
 
-pub fn parse(tokens: Vec<Placed>, is_row_major: bool) -> Result<Unit> {
+pub fn parse(tokens: Vec<Placed>, is_row_major: bool, has_ranges: bool) -> Result<Unit> {
     let mut parser = Parser {
         tokens,
         at: 0,
@@ -25,6 +25,7 @@ pub fn parse(tokens: Vec<Placed>, is_row_major: bool) -> Result<Unit> {
         constants: BTreeMap::new(),
         names: BTreeSet::new(),
         is_row_major,
+        has_ranges,
         depth: 0,
     };
     let mut unit = Unit::default();
@@ -42,6 +43,8 @@ struct Parser {
     /// Those of the variables: one may be called `Texture`.
     names: BTreeSet<String>,
     is_row_major: bool,
+    /// Register spaces and `ConstantBuffer<T>`: see `Target::has_ranges`.
+    has_ranges: bool,
     depth: usize,
 }
 
@@ -459,6 +462,10 @@ impl Parser {
     }
 
     fn template(&mut self, word: &str) -> Result<Type> {
+        let is_constants = word == CONSTANTS;
+        if is_constants && !self.has_ranges {
+            return Err(self.error("X3000", format!("unrecognized identifier '{word}'")));
+        }
         let mut inner = Type::vector(Scalar::Float, 4);
         let mut sizes = Vec::new();
         if self.eat("<") {
@@ -476,6 +483,10 @@ impl Parser {
             } else {
                 self.expect(">")?;
             }
+        }
+        if is_constants && !matches!(inner, Type::Struct(_)) {
+            let message = "the element of a ConstantBuffer can only be a struct";
+            return Err(self.error("X3594", message));
         }
         let scalar = inner
             .numeric()
@@ -731,7 +742,21 @@ impl Parser {
                     self.expect("]")?;
                 }
                 let class = letters.to_ascii_lowercase().chars().next().unwrap_or(' ');
-                found = Some(Register { class, index });
+                let space = 0;
+                found = Some(Register {
+                    class,
+                    index,
+                    space,
+                });
+            } else if let ("space", Ok(space)) = (letters, digits.parse()) {
+                if !self.has_ranges {
+                    let message = "space is only supported for shader targets 5.1 and higher";
+                    return Err(self.error("X3721", message));
+                }
+                match &mut found {
+                    Some(found) => found.space = space,
+                    None => return Err(self.error("X3591", "incorrect bind semantic")),
+                }
             }
             if !self.eat(",") {
                 break;
@@ -776,7 +801,11 @@ impl Parser {
             let mut qualifiers = self.qualifiers()?;
             // Without saying anything, they come in.
             qualifiers.is_in |= !qualifiers.is_out;
-            let ty = self.ty()?;
+            // The constants that are passed do not change: they are as good as a structure.
+            let ty = match self.ty()? {
+                Type::Object(one) if one.kind == Kind::Constants => one.element.as_ref().clone(),
+                ty => ty,
+            };
             parameters.push(self.declarator(ty, qualifiers)?);
             if !self.eat(",") {
                 break;
@@ -1346,6 +1375,8 @@ fn is_template(word: &str) -> bool {
     matches!(word, "vector" | "matrix" | "InputPatch" | "OutputPatch") || object(word).is_some()
 }
 
+const CONSTANTS: &str = "ConstantBuffer";
+
 /// The objects, and whether they can be written to.
 fn object(word: &str) -> Option<(Kind, bool)> {
     let kind = match word.strip_prefix("RW").unwrap_or(word) {
@@ -1366,6 +1397,7 @@ fn object(word: &str) -> Option<(Kind, bool)> {
         "ConsumeStructuredBuffer" => return Some((Kind::Structured(Counter::Consume), true)),
         "SamplerState" | "sampler" => Kind::Sampler(None),
         "SamplerComparisonState" => Kind::Comparison,
+        CONSTANTS => Kind::Constants,
         "sampler1D" => Kind::Sampler(Some(Dimension::One)),
         "sampler2D" => Kind::Sampler(Some(Dimension::Two)),
         "sampler3D" => Kind::Sampler(Some(Dimension::Three)),

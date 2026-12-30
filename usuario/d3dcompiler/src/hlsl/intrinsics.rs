@@ -339,6 +339,8 @@ impl Lowerer<'_> {
                 });
                 retyped(value, Scalar::Int)
             }
+            // It is said of the place where it is used: see `is_uneven`.
+            "NonUniformResourceIndex" if self.program.target.has_ranges() => value,
             "saturate" => {
                 let value = self.floats(value)?;
                 self.each(value, Self::saturate)
@@ -1064,10 +1066,7 @@ impl Lowerer<'_> {
             let row = self.plain(row, 1);
             from.push(row);
         }
-        let shared = Slot {
-            row: object.row,
-            ..Slot::new(object.file, 0)
-        };
+        let shared = Slot::of(&object, 0);
         match (rest.get(count), ops) {
             (None, (Some(op), _)) => {
                 self.push(Instruction::new(op, Vec::from([shared]), from));

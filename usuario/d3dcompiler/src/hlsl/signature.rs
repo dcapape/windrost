@@ -353,6 +353,11 @@ impl Lowerer<'_> {
                 for number in 0..count as usize {
                     let index = semantic.index + number as u32;
                     let shape = Numeric::vector(numeric.scalar, width);
+                    // It would come out as one more color.
+                    if semantic.name.eq_ignore_ascii_case("SV_StencilRef") {
+                        return self
+                            .error("X4502", "'SV_StencilRef' is not supported by this compiler");
+                    }
                     let element = self.one_element(shape, &semantic.name, index, mode, is_output);
                     let part = Part {
                         row: if is_turned { first } else { first + number },

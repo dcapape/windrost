@@ -1,10 +1,13 @@
 //! Direct3D 12: draws a triangle and calculates in memory, and with `window` it turns it in a
-//! window. In mi-os it goes through vkd3d-proton, with the shaders of our `d3dcompiler_47.dll`, and
-//! with `model6` with others already compiled for model 6.0.
+//! window. In mi-os it goes through vkd3d-proton, with the shaders of our `d3dcompiler_47.dll`: for
+//! the model 5.0 or, with `model51`, for 5.1, in ranges of registers. With `model6`, with others
+//! already compiled for model 6.0.
 
 mod gpu;
+mod ranges;
 
 use gpu::{Gpu, buffer, code, create, transition};
+use ranges::Ranges;
 use std::error::Error;
 use std::mem::ManuallyDrop;
 use std::time::Instant;
@@ -20,12 +23,13 @@ use windows::core::{Interface, PCSTR, s, w};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
-const SOURCE: &str = include_str!("shaders.hlsl");
 const SIDE: u32 = 64;
 /// What each row of an image occupies when copied to a buffer, at least.
 const ROW: u32 = 256;
 const COLORS: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 const WINDOW: [u32; 2] = [400, 300];
+/// How many numbers the card calculates.
+const COUNT: usize = 256;
 
 struct Shaders {
     vertices: Vec<u8>,
@@ -35,10 +39,20 @@ struct Shaders {
 
 impl Shaders {
     fn model5() -> Result<Self> {
+        const SOURCE: &str = include_str!("shaders.hlsl");
         Ok(Self {
-            vertices: compile(s!("vertices"), s!("vs_5_0"))?,
-            pixels: compile(s!("pixels"), s!("ps_5_0"))?,
-            compute: compile(s!("compute"), s!("cs_5_0"))?,
+            vertices: compile(SOURCE, s!("vertices"), s!("vs_5_0"))?,
+            pixels: compile(SOURCE, s!("pixels"), s!("ps_5_0"))?,
+            compute: compile(SOURCE, s!("compute"), s!("cs_5_0"))?,
+        })
+    }
+
+    fn model51() -> Result<Self> {
+        const SOURCE: &str = include_str!("ranges.hlsl");
+        Ok(Self {
+            vertices: compile(SOURCE, s!("vertices"), s!("vs_5_1"))?,
+            pixels: compile(SOURCE, s!("pixels"), s!("ps_5_1"))?,
+            compute: compile(SOURCE, s!("compute"), s!("cs_5_1"))?,
         })
     }
 
@@ -51,13 +65,13 @@ impl Shaders {
     }
 }
 
-fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
+fn compile(source: &str, entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
     let (mut code, mut errors) = (None, None);
     // SAFETY: the text and what is received outlive the call.
     unsafe {
         let status = D3DCompile(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
+            source.as_ptr().cast(),
+            source.len(),
             None,
             None,
             None,
@@ -112,13 +126,13 @@ unsafe fn pipeline(
 }
 
 /// What the triangle receives: how much it is turned.
-fn turn_parameter() -> D3D12_ROOT_PARAMETER {
+fn turn_parameter(register: u32, space: u32) -> D3D12_ROOT_PARAMETER {
     D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
         Anonymous: D3D12_ROOT_PARAMETER_0 {
             Constants: D3D12_ROOT_CONSTANTS {
-                ShaderRegister: 0,
-                RegisterSpace: 0,
+                ShaderRegister: register,
+                RegisterSpace: space,
                 Num32BitValues: 4,
             },
         },
@@ -126,18 +140,26 @@ fn turn_parameter() -> D3D12_ROOT_PARAMETER {
     }
 }
 
-struct Triangle {
+struct Triangle<'a> {
     root: ID3D12RootSignature,
     pipeline: ID3D12PipelineState,
+    ranges: Option<&'a Ranges>,
 }
 
-impl Triangle {
-    unsafe fn new(gpu: &Gpu, shaders: &Shaders) -> Result<Self> {
+impl<'a> Triangle<'a> {
+    unsafe fn new(gpu: &Gpu, shaders: &Shaders, ranges: Option<&'a Ranges>) -> Result<Self> {
         // SAFETY: the caller guarantees it.
         unsafe {
-            let root = gpu.signature(&[turn_parameter()])?;
+            let root = match ranges {
+                Some(ranges) => ranges.root.clone(),
+                None => gpu.signature(&[turn_parameter(0, 0)])?,
+            };
             let pipeline = pipeline(gpu, &root, shaders)?;
-            Ok(Self { root, pipeline })
+            Ok(Self {
+                root,
+                pipeline,
+                ranges,
+            })
         }
     }
 
@@ -155,6 +177,9 @@ impl Triangle {
             list.OMSetRenderTargets(1, Some(&view), false, None);
             list.ClearRenderTargetView(view, &[0.0, 0.0, 0.2, 1.0], None);
             list.SetGraphicsRootSignature(&self.root);
+            if let Some(ranges) = self.ranges {
+                ranges.give_to_draw(list);
+            }
             list.SetPipelineState(&self.pipeline);
             list.RSSetViewports(&[D3D12_VIEWPORT {
                 Width: width as f32,
@@ -273,8 +298,7 @@ fn describe(pixel: impl Fn(usize, usize) -> [u8; 3]) {
 }
 
 /// 256 squares, calculated by the card.
-unsafe fn calculate(gpu: &mut Gpu, shader: &[u8]) -> Result {
-    const COUNT: usize = 256;
+unsafe fn calculate(gpu: &mut Gpu, shader: &[u8], ranges: Option<&Ranges>) -> Result {
     let size = COUNT * size_of::<u32>();
     let parameter = D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
@@ -288,7 +312,10 @@ unsafe fn calculate(gpu: &mut Gpu, shader: &[u8]) -> Result {
     };
     // SAFETY: everything outlives what the card does, which is waited for.
     unsafe {
-        let root = gpu.signature(&[parameter])?;
+        let root = match ranges {
+            Some(ranges) => ranges.root.clone(),
+            None => gpu.signature(&[parameter])?,
+        };
         let description = D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: ManuallyDrop::new(Some(root.clone())),
             CS: code(shader),
@@ -297,12 +324,15 @@ unsafe fn calculate(gpu: &mut Gpu, shader: &[u8]) -> Result {
         let made = gpu.device.CreateComputePipelineState(&description);
         drop(ManuallyDrop::into_inner(description.pRootSignature));
         let pipeline: ID3D12PipelineState = made?;
-        let values = create(
-            &gpu.device,
-            D3D12_HEAP_TYPE_DEFAULT,
-            &buffer(size as u64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
-            D3D12_RESOURCE_STATE_COMMON,
-        )?;
+        let values = match ranges {
+            Some(ranges) => ranges.values.clone(),
+            None => create(
+                &gpu.device,
+                D3D12_HEAP_TYPE_DEFAULT,
+                &buffer(size as u64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                D3D12_RESOURCE_STATE_COMMON,
+            )?,
+        };
         let copy = create(
             &gpu.device,
             D3D12_HEAP_TYPE_READBACK,
@@ -314,7 +344,10 @@ unsafe fn calculate(gpu: &mut Gpu, shader: &[u8]) -> Result {
         transition(list, &values, D3D12_RESOURCE_STATE_COMMON, writing);
         list.SetComputeRootSignature(&root);
         list.SetPipelineState(&pipeline);
-        list.SetComputeRootUnorderedAccessView(0, values.GetGPUVirtualAddress());
+        match ranges {
+            Some(ranges) => ranges.give_to_calculate(list),
+            None => list.SetComputeRootUnorderedAccessView(0, values.GetGPUVirtualAddress()),
+        }
         list.Dispatch(COUNT as u32 / 64, 1, 1);
         transition(list, &values, writing, D3D12_RESOURCE_STATE_COPY_SOURCE);
         list.CopyBufferRegion(&copy, 0, &values, 0, size as u64);
@@ -478,6 +511,7 @@ unsafe fn show(gpu: &mut Gpu, triangle: &Triangle) -> Result {
 fn main() -> Result {
     let what = std::env::args().nth(1).unwrap_or_default();
     let shaders = match what.as_str() {
+        "model51" => Shaders::model51()?,
         "model6" => Shaders::model6(),
         _ => Shaders::model5()?,
     };
@@ -490,13 +524,18 @@ fn main() -> Result {
             println!("nivel 12.0: {}", if more { "sí" } else { "no" });
         }
         let mut gpu = Gpu::new(D3D_FEATURE_LEVEL_11_0)?;
-        let triangle = Triangle::new(&gpu, &shaders)?;
+        let ranges = match what.as_str() {
+            "model51" => Some(Ranges::new(&mut gpu)?),
+            _ => None,
+        };
+        let ranges = ranges.as_ref();
+        let triangle = Triangle::new(&gpu, &shaders, ranges)?;
         if what == "window" {
             return show(&mut gpu, &triangle);
         }
         println!("nivel más alto: {:#x}", gpu.highest_level()?.0);
         draw_in_memory(&mut gpu, &triangle)?;
-        calculate(&mut gpu, &shaders.compute)?;
+        calculate(&mut gpu, &shaders.compute, ranges)?;
     }
     println!("Direct3D 12 terminado");
     Ok(())

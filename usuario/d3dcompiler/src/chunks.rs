@@ -290,6 +290,13 @@ impl Definitions<'_> {
             .is_some_and(|version| version >> 8 & 0xFF >= 5)
     }
 
+    /// Of the model 5.1, with register spaces.
+    pub fn has_ranges(&self) -> bool {
+        self.data
+            .word(16)
+            .is_some_and(|version| version & 0xFFFF >= 0x501)
+    }
+
     pub fn ty(&self, at: usize) -> Option<Type> {
         let half = |place: usize| self.data.half(at + place * 2).map(u32::from);
         Some(Type {

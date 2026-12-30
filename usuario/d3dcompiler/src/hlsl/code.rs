@@ -385,9 +385,15 @@ pub enum File {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Operand {
     pub file: File,
+    /// Of a resource, which one of its range.
     pub row: u32,
     /// A register and its lane, whose integer is added to the row.
     pub dynamic: Option<(u32, u8)>,
+    /// In an array of blocks, which one, said in the same way.
+    pub instance: u32,
+    pub chooser: Option<(u32, u8)>,
+    /// `NonUniformResourceIndex`: each thread may choose another one.
+    pub is_uneven: bool,
     pub lanes: [u8; 4],
     pub is_negative: bool,
     pub is_absolute: bool,
@@ -399,6 +405,9 @@ impl Operand {
             file,
             row: 0,
             dynamic: None,
+            instance: 0,
+            chooser: None,
+            is_uneven: false,
             lanes: [0, 1, 2, 3],
             is_negative: false,
             is_absolute: false,
@@ -489,7 +498,18 @@ impl Operand {
 
     /// Is it the same register, whatever the lanes?
     pub fn is_same_place(&self, other: &Self) -> bool {
-        self.file == other.file && self.row == other.row && self.dynamic == other.dynamic
+        self.file == other.file
+            && (self.row, self.dynamic) == (other.row, other.dynamic)
+            && (self.instance, self.chooser) == (other.instance, other.chooser)
+    }
+
+    /// The registers, with their lane, that say which place it is.
+    pub fn indices(&self) -> impl Iterator<Item = (u32, u8)> {
+        self.dynamic.into_iter().chain(self.chooser)
+    }
+
+    pub fn indices_mut(&mut self) -> impl Iterator<Item = &mut (u32, u8)> {
+        self.dynamic.iter_mut().chain(&mut self.chooser)
     }
 }
 
@@ -499,6 +519,8 @@ pub struct Slot {
     pub file: File,
     pub row: u32,
     pub dynamic: Option<(u32, u8)>,
+    /// As in [`Operand`].
+    pub is_uneven: bool,
     pub mask: u8,
 }
 
@@ -508,6 +530,18 @@ impl Slot {
             file,
             row: 0,
             dynamic: None,
+            is_uneven: false,
+            mask,
+        }
+    }
+
+    /// The place an operand reads from, to write to it.
+    pub const fn of(one: &Operand, mask: u8) -> Self {
+        Self {
+            file: one.file,
+            row: one.row,
+            dynamic: one.dynamic,
+            is_uneven: one.is_uneven,
             mask,
         }
     }

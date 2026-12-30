@@ -4,8 +4,9 @@
 //! The compiler starts from that of WIE (Copyright (C) 2026 Vladislav Kalinkin), under the LGPL 3.0
 //! or later, and so this DLL has that licence: see `NOTICE` and `LICENSE`, next to `Cargo.toml`.
 //!
-//! Still missing are the hull and domain shaders, `double`, the effects (`fx_*`), the libraries of
-//! functions (`lib_*`), the assembler and the version for old cards of `*_level_9_*`.
+//! Still missing are the hull and domain shaders, `double`, `tbuffer` and `[RootSignature]` in the
+//! model 5.1, the effects (`fx_*`), the libraries of functions (`lib_*`), the assembler and the
+//! version for old cards of `*_level_9_*`.
 
 #![no_std]
 #![allow(non_snake_case)]

@@ -354,6 +354,7 @@ impl Lowerer<'_> {
             lane: None,
             guard: None,
             is_const: !object.is_writable,
+            is_uneven: false,
             root: Root::Structured {
                 object: operand,
                 index: Operand::bits(0),
@@ -464,10 +465,7 @@ impl Lowerer<'_> {
             self.program.resources[number as usize].has_counter = true;
         }
         let register = self.fresh();
-        let shared = Slot {
-            row: operand.row,
-            ..Slot::new(operand.file, 0)
-        };
+        let shared = Slot::of(&operand, 0);
         let op = if is_up { Op::ImmAlloc } else { Op::ImmConsume };
         let to = Vec::from([Slot::temp(register, 1), shared]);
         self.push(Instruction::new(op, to, Vec::new()));
@@ -542,10 +540,7 @@ impl Lowerer<'_> {
                 _ => self.point(&value, Scalar::Uint, count)?,
             };
             let row = self.plain(row, count);
-            let slot = Slot {
-                row: operand.row,
-                ..Slot::new(operand.file, (1 << count) - 1)
-            };
+            let slot = Slot::of(&operand, (1 << count) - 1);
             let from = Vec::from([address, row]);
             self.push(Instruction::new(Op::StoreRaw, Vec::from([slot]), from));
             return Ok(Some(Value::void()));

@@ -71,6 +71,47 @@ float4 pixels(Point one) : COLOR
 }
 "#;
 
+/// What the model 5.1 adds: ranges of registers with their space, and which one is used can be known
+/// when running.
+const RANGES: &str = r#"
+struct Look { float4 color; float4 steps[3]; };
+ConstantBuffer<Look> looks[3] : register(b2, space1);
+cbuffer Plain : register(b0) { float4 plain; };
+Texture2D<float4> pictures[4] : register(t5, space3);
+Texture2D<float4> alone;
+StructuredBuffer<uint> chosen : register(t0, space255);
+SamplerState samplers[2048] : register(s0, space0);
+SamplerComparisonState comparing[2048] : register(s0, space1);
+RWStructuredBuffer<uint> results[4] : register(u1, space7);
+RWByteAddressBuffer raw : register(u0, space7);
+
+float4 vertices(uint number : SV_VertexID) : SV_Position
+{
+    return looks[number].color + looks[1].steps[number] + looks[0].steps[2] + plain;
+}
+
+float4 pixels(float4 place : SV_Position, nointerpolation uint which : WHICH) : SV_Target
+{
+    SamplerState smooth = samplers[chosen[which]];
+    float4 color = pictures[NonUniformResourceIndex(which + 1)].Sample(smooth, place.xy);
+    return color + pictures[2].Load(0) * alone.SampleCmp(comparing[chosen[3]], place.xy, place.z);
+}
+
+[numthreads(8, 2, 1)]
+void compute(uint3 id : SV_DispatchThreadID)
+{
+    uint old;
+    raw.InterlockedAdd(4, id.y, old);
+    results[NonUniformResourceIndex(id.x & 3)][id.y] = old + looks[id.x % 3].steps[2].x;
+}
+"#;
+
+const WRONG: &str = "float4 main() : SV_Target\n{\n    return nothing;\n}\n";
+const SPACED: &str = "Texture2D<float4> one : register(t0, space1);
+float4 main() : SV_Target { return one.Load(0); }";
+const ENDLESS: &str = "Texture2D<float4> all[] : register(t0);
+float4 main(nointerpolation uint which : WHICH) : SV_Target { return all[which].Load(0); }";
+
 type Compile = unsafe extern "system" fn(
     source: *const u8,
     size: usize,
@@ -163,17 +204,46 @@ pub unsafe fn run() -> Result {
         let code = compile(COMPUTE, c"main", c"cs_5_0")?;
         compute(&code)?;
         describe(&code)?;
-        let wrong = "float4 main() : SV_Target\n{\n    return nothing;\n}\n";
-        let error = compile(wrong, c"main", c"ps_5_0").err().unwrap_or_default();
-        // Only the first one: how many more there are depends on the compiler.
-        let error = error.lines().next().unwrap_or_default();
-        println!(
-            "con un fallo: {}",
-            error.split_once("error").map_or(error, |(_, rest)| rest)
-        );
+        for (entry, target) in [
+            (c"vertices", c"vs_5_1"),
+            (c"pixels", c"ps_5_1"),
+            (c"compute", c"cs_5_1"),
+        ] {
+            let code = compile(RANGES, entry, target)?;
+            let text = disassemble(&code)?;
+            let is_range = |line: &&str| line.contains(", space=") || line.contains("_5_1");
+            text.lines()
+                .filter(is_range)
+                .for_each(|line| println!("{line}"));
+        }
+        // Before 5.1 there are no spaces, and a range without end has to be asked for.
+        for (what, target, source) in [
+            ("con un fallo", c"ps_5_0", WRONG),
+            ("con espacios", c"ps_5_0", SPACED),
+            ("sin final", c"ps_5_1", ENDLESS),
+        ] {
+            let error = compile(source, c"main", target).err().unwrap_or_default();
+            // Only the first one: how many more there are depends on the compiler.
+            let error = error.lines().next().unwrap_or_default();
+            println!(
+                "{what}: {}",
+                error.split_once("error").map_or(error, |(_, rest)| rest)
+            );
+        }
     }
     println!("sombreadores compilados");
     Ok(())
+}
+
+unsafe fn disassemble(code: &[u8]) -> Result<String> {
+    unsafe {
+        let disassemble = library(COMPILER, c"D3DDisassemble")?;
+        let disassemble = transmute::<*const c_void, Disassemble>(disassemble);
+        let text = Object::create("D3DDisassemble", |target| {
+            disassemble(code.as_ptr(), code.len(), 0, ptr::null(), target)
+        })?;
+        Ok(String::from_utf8_lossy(&contents(&text)).into_owned())
+    }
 }
 
 /// What the program asks about the shader: its blocks of constants and its resources.
@@ -227,12 +297,7 @@ unsafe fn describe(code: &[u8]) -> Result {
         call!(shader, 20, (x => *mut u32, y => *mut u32, z => *mut u32) -> u32);
         println!("hilos: {threads:?}");
 
-        let disassemble = library(COMPILER, c"D3DDisassemble")?;
-        let disassemble = transmute::<*const c_void, Disassemble>(disassemble);
-        let text = Object::create("D3DDisassemble", |target| {
-            disassemble(code.as_ptr(), code.len(), 0, ptr::null(), target)
-        })?;
-        let text = String::from_utf8_lossy(&contents(&text)).into_owned();
+        let text = disassemble(code)?;
         let declarations = text.lines().filter(|line| {
             let known = [
                 "cs_5_0",
