@@ -107,8 +107,14 @@ impl Format {
         }
     }
 
+    /// The sample of one channel of a frame, between -1 and 1.
+    #[allow(dead_code)]
+    pub fn channel(self, frame: &[u8], index: usize) -> f32 {
+        self.sample(&frame[index * (self.frame / self.channels as usize)..])
+    }
+
     /// A frame, with its channels brought down to two.
-    fn stereo(self, bytes: &[u8]) -> [f32; 2] {
+    pub fn stereo(self, bytes: &[u8]) -> [f32; 2] {
         /// Of those heard on both sides, or from behind.
         const HALF: f32 = core::f32::consts::FRAC_1_SQRT_2;
         let channels = self.channels as usize;
@@ -142,7 +148,18 @@ fn mix(front: [f32; 2], centre: f32, back: [f32; 2], most: f32) -> [f32; 2] {
     [0, 1].map(|side| (front[side] + centre + back[side]) / most)
 }
 
-fn round(sample: f32) -> i16 {
+/// What there is `part` of the way from the second of these samples to the third: a curve that goes
+/// through both.
+#[allow(dead_code)]
+pub fn between([a, b, c, d]: [f32; 4], part: f32) -> f32 {
+    let slope = 0.5 * (c - a);
+    let bend = a - 2.5 * b + 2.0 * c - 0.5 * d;
+    let twist = 0.5 * (d - a) + 1.5 * (b - c);
+    ((twist * part + bend) * part + slope) * part + b
+}
+
+/// From between -1 and 1 to the 16 bits of the kernel.
+pub fn round(sample: f32) -> i16 {
     let sample = sample * 32_768.0;
     let half = if sample < 0.0 { -0.5 } else { 0.5 };
     // The conversion clamps what does not fit, and turns what is not a number into zero.
