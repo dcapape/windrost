@@ -8,18 +8,18 @@ use std::time::Instant;
 /// `WAVEFORMATEX`.
 #[repr(C, packed(2))]
 #[derive(Clone, Copy)]
-struct Format {
+pub struct Format {
     kind: u16,
     channels: u16,
-    rate: u32,
+    pub rate: u32,
     bytes_per_second: u32,
-    frame: u16,
+    pub frame: u16,
     bits: u16,
     extra: u16,
 }
 
 impl Format {
-    fn new(rate: u32, channels: u16, bits: u16) -> Self {
+    pub fn new(rate: u32, channels: u16, bits: u16) -> Self {
         let frame = channels * bits / 8;
         Self {
             kind: 1,
@@ -51,10 +51,10 @@ impl Format {
 
 /// `WAVEHDR`.
 #[repr(C)]
-struct Header {
+pub struct Header {
     data: *const u8,
     length: u32,
-    recorded: u32,
+    pub recorded: u32,
     user: usize,
     flags: u32,
     loops: u32,
@@ -62,8 +62,29 @@ struct Header {
     reserved: usize,
 }
 
-const HEADER_SIZE: u32 = size_of::<Header>() as u32;
-const DONE: u32 = 1;
+impl Header {
+    /// A block that is filled when recording.
+    pub fn new(data: &mut [u8]) -> Self {
+        Self {
+            data: data.as_mut_ptr(),
+            length: data.len() as u32,
+            recorded: 0,
+            user: 0,
+            flags: 0,
+            loops: 0,
+            next: 0,
+            reserved: 0,
+        }
+    }
+
+    pub fn has(&self, flag: u32) -> bool {
+        // SAFETY: it is ours; it is another thread that changes it.
+        unsafe { (&raw const self.flags).read_volatile() & flag != 0 }
+    }
+}
+
+pub const HEADER_SIZE: u32 = size_of::<Header>() as u32;
+pub const DONE: u32 = 1;
 const LOOP_STARTS: u32 = 4;
 const LOOP_ENDS: u32 = 8;
 

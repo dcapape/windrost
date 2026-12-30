@@ -13,7 +13,7 @@
 //! | following | where each one goes, with four bytes per number |
 //! | following | their contents |
 
-use super::ata::{Disk, SECTOR};
+use super::disk::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -24,10 +24,12 @@ type Result<T = ()> = core::result::Result<T, Status>;
 type Sector = [u8; SECTOR];
 
 pub const HEADER: u32 = 1;
-const MAGIC: &[u8; 8] = b"MIOSDIAR";
+pub const MAGIC: &[u8; 8] = b"MIOSDIAR";
 const PER_TABLE_SECTOR: usize = SECTOR / 4;
 /// Those that fit in the gap, of 2047 sectors.
 const MAX_SECTORS: usize = 2000;
+/// What follows the largest journal.
+pub const END: u32 = HEADER + (1 + MAX_SECTORS.div_ceil(PER_TABLE_SECTOR) + MAX_SECTORS) as u32;
 /// From here on it is worth saving. It leaves plenty of room to finish an operation.
 const MANY_SECTORS: usize = 512;
 /// First sector of the partitions mi-os creates.
@@ -39,6 +41,8 @@ pub struct Tables {
     pub start: u32,
     pub sectors: u32,
     pub count: u32,
+    /// Where the volume ends.
+    pub end: u32,
 }
 
 pub struct Journal {
@@ -124,7 +128,7 @@ impl Journal {
         // Nothing may fall outside the volume.
         let valid = sectors
             .keys()
-            .all(|n| (self.tables.start..self.disk.sectors).contains(n));
+            .all(|n| (self.tables.start..self.tables.end).contains(n));
         Ok(valid.then_some(sectors))
     }
 
@@ -209,6 +213,7 @@ impl Journal {
             start,
             sectors,
             count,
+            ..
         } = self.tables;
         let mut run: (u32, Vec<u8>) = (0, Vec::new());
         let mut runs = Vec::new();

@@ -57,18 +57,31 @@ impl Device {
         (value & 1 != 0 && port != 0).then_some(port)
     }
 
-    /// Physical address of the registers, if the first region is a memory one.
-    pub fn memory(self) -> Option<u64> {
-        let low = self.read(FIRST_BAR);
+    /// Physical address of one of its regions, if it is a memory one.
+    pub fn memory(self, bar: u8) -> Option<u64> {
+        let register = FIRST_BAR + bar * 4;
+        let low = self.read(register);
         if low & 1 != 0 {
             return None;
         }
         let high = match low >> 1 & 3 {
-            2 => self.read(FIRST_BAR + 4),
+            2 => self.read(register + 4),
             _ => 0,
         };
         let address = (high as u64) << 32 | (low & !0xF) as u64;
         (address != 0).then_some(address)
+    }
+
+    /// Where each of its capabilities is in its configuration.
+    pub fn capabilities(self) -> impl Iterator<Item = u8> {
+        const HAS_THEM: u32 = 1 << 20;
+        const FIRST: u8 = 0x34;
+        /// They fit in what is left of the configuration, and so a circle ends.
+        const MOST: usize = 48;
+        let follow = |at: u32| Some((at & 0xFC) as u8).filter(|&at| at != 0);
+        let has_them = self.read(COMMAND) & HAS_THEM != 0;
+        let first = has_them.then(|| follow(self.read(FIRST))).flatten();
+        core::iter::successors(first, move |&at| follow(self.read(at) >> 8)).take(MOST)
     }
 
     /// Lets it respond in memory and read and write RAM on its own.

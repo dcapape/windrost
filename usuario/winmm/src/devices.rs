@@ -1,4 +1,4 @@
-//! Recording, instruments, mixers and joysticks. There are none: nothing is opened, and whatever
+//! Instruments, mixers and joysticks. There are none: nothing is opened, and whatever
 //! is requested on an open one is not valid.
 
 use crate::text::{give, give_narrow};
@@ -8,7 +8,6 @@ const BAD_DEVICE: u32 = 2;
 const INVALID_HANDLE: u32 = 5;
 const NO_DRIVER: u32 = 6;
 const BAD_ERROR: u32 = 9;
-const INVALID_PARAMETER: u32 = 11;
 
 macro_rules! answer {
     ($answer:ident: $($name:ident($($kind:ty),*);)*) => { $(
@@ -24,15 +23,6 @@ answer! { NONE: midiInGetNumDevs(); midiOutGetNumDevs(); mixerGetNumDevs(); auxG
 
 answer! {
     INVALID_HANDLE:
-    waveInClose(u64);
-    waveInPrepareHeader(u64, u64, u32);
-    waveInUnprepareHeader(u64, u64, u32);
-    waveInAddBuffer(u64, u64, u32);
-    waveInStart(u64);
-    waveInStop(u64);
-    waveInReset(u64);
-    waveInGetPosition(u64, u64, u32);
-    waveInGetID(u64, u64);
     midiInClose(u64);
     midiInPrepareHeader(u64, u64, u32);
     midiInUnprepareHeader(u64, u64, u32);
@@ -64,8 +54,6 @@ answer! {
 
 answer! {
     BAD_DEVICE:
-    waveInGetDevCapsW(u64, u64, u32);
-    waveInGetDevCapsA(u64, u64, u32);
     midiInGetDevCapsW(u64, u64, u32);
     midiInGetDevCapsA(u64, u64, u32);
     midiOutGetDevCapsW(u64, u64, u32);
@@ -89,7 +77,6 @@ answer! {
 // The messages for the driver, which is not there.
 answer! {
     NO_DRIVER:
-    waveInMessage(u64, u32, u64, u64);
     midiOutMessage(u64, u32, u64, u64);
     midiInMessage(u64, u32, u64, u64);
     mixerMessage(u64, u32, u64, u64);
@@ -103,22 +90,6 @@ unsafe fn open(target: *mut u64) -> u32 {
         *target = 0;
     }
     BAD_DEVICE
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn waveInOpen(
-    _target: u64,
-    _number: u32,
-    format: u64,
-    _callback: u64,
-    _instance: u64,
-    _flags: u32,
-) -> u32 {
-    if format == 0 {
-        INVALID_PARAMETER
-    } else {
-        BAD_DEVICE
-    }
 }
 
 #[unsafe(no_mangle)]

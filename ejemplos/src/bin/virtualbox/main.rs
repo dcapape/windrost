@@ -1,8 +1,10 @@
-//! What is done from the window of VirtualBox: the pointer that goes over it, its size, the clipboard
-//! and the power button. Whoever runs the test does it when this says so: only for mi-os, in a
+//! What is done from the window of VirtualBox: the pointer that goes over it, its size, the clipboard,
+//! the power button and saving the state. Whoever runs the test does it when this says so: only for mi-os, in a
 //! virtual machine.
 
 #![allow(non_snake_case)]
+
+mod saved;
 
 use std::fs;
 use std::path::Path;
@@ -21,6 +23,8 @@ const LEFT_DOWN: u32 = 0x201;
 const REBOOT: u32 = 2;
 const POWER_OFF: u32 = 8;
 const TEXT: u32 = 13;
+const BITMAP: u32 = 2;
+const IMAGE: u32 = 8;
 
 #[repr(C)]
 struct Class {
@@ -82,6 +86,31 @@ unsafe extern "system" {
     fn GetClipboardData(format: u32) -> *mut u8;
     fn SetClipboardData(format: u32, data: *mut u8) -> *mut u8;
     fn GetClipboardSequenceNumber() -> u32;
+    fn IsClipboardFormatAvailable(format: u32) -> i32;
+    fn GetDC(window: usize) -> usize;
+    fn ReleaseDC(window: usize, context: usize) -> i32;
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateDIBitmap(
+        context: usize,
+        header: *const u32,
+        flags: u32,
+        bits: *const u8,
+        info: *const u32,
+        usage: u32,
+    ) -> *mut u8;
+    fn GetDIBits(
+        context: usize,
+        bitmap: *mut u8,
+        start: u32,
+        count: u32,
+        bits: *mut u8,
+        info: *mut u32,
+        usage: u32,
+    ) -> i32;
+    fn GetObjectW(object: *mut u8, size: i32, target: *mut u8) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -340,7 +369,92 @@ fn clipboard() {
     wait_text("copiar otra vez fuera", "otra vez");
     copy(window, &lines(30_000));
     println!("copiado mucho dentro");
+    wait_image("copiar una imagen", 61, 40);
+    wait_image("copiar una imagen grande", 1601, 1000);
+    // As the programs that only know the pixels do, and as those that only know bitmaps do.
+    copy_image(window, 75, 30, false);
+    println!("imagen copiada dentro");
+    sleep(Duration::from_secs(2));
+    copy_image(window, 90, 21, true);
+    println!("mapa de bits copiado dentro");
     wait_text("lo último", "fin");
+}
+
+/// Blue, green and red of a pixel of the test images. Whoever runs the test has the same ones.
+fn pixel(x: usize, y: usize) -> [u8; 3] {
+    [(x * 7 + y) as u8, (y * 5) as u8, (x ^ y) as u8]
+}
+
+fn header(width: usize, height: usize) -> [u32; 10] {
+    let size = width * height * 4;
+    let numbers = [40, width, height, 1 | 32 << 16, 0, size, 0, 0, 0, 0];
+    numbers.map(|number| number as u32)
+}
+
+/// The pixels of the image there is, from bottom to top and with 32 bits, if it is of that size.
+fn pasted_image(width: usize, height: usize) -> Option<Vec<[u8; 4]>> {
+    let mut pixels = vec![[0; 4]; width * height];
+    // SAFETY: the pixels have the size that the header says, with the clipboard open.
+    unsafe {
+        if IsClipboardFormatAvailable(BITMAP) == 0 || OpenClipboard(0) == 0 {
+            return None;
+        }
+        let bitmap = GetClipboardData(BITMAP);
+        let mut size = [0_i32; 8];
+        GetObjectW(bitmap, 32, size.as_mut_ptr().cast());
+        let is_right = size[1..3] == [width as i32, height as i32];
+        if is_right {
+            let mut header = header(width, height);
+            let (rows, target) = (height as u32, pixels.as_mut_ptr().cast());
+            GetDIBits(0, bitmap, 0, rows, target, header.as_mut_ptr(), 0);
+        }
+        CloseClipboard();
+        is_right.then_some(pixels)
+    }
+}
+
+fn wait_image(what: &str, width: usize, height: usize) {
+    println!("{what}");
+    let is_right = |pixels: Vec<[u8; 4]>| {
+        let place = |at: usize| (at % width, height - 1 - at / width);
+        let mut all = pixels.iter().enumerate();
+        all.all(|(at, found)| found[..3] == pixel(place(at).0, place(at).1))
+    };
+    let arrived = wait(|| pasted_image(width, height).is_some_and(is_right));
+    println!("{what}: {arrived}");
+}
+
+fn copy_image(window: usize, width: usize, height: usize, as_bitmap: bool) {
+    const MOVABLE: u32 = 2;
+    const INITIALIZE: u32 = 4;
+    let header = header(width, height);
+    let mut data: Vec<u8> = header.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    for y in (0..height).rev() {
+        for x in 0..width {
+            data.extend(pixel(x, y));
+            data.push(0);
+        }
+    }
+    // SAFETY: the memory has room for the data, with the clipboard open, and the bitmap is given up.
+    let is_set = unsafe {
+        OpenClipboard(window);
+        EmptyClipboard();
+        let is_set = if as_bitmap {
+            let (screen, info) = (GetDC(0), header.as_ptr());
+            let bits = data[40..].as_ptr();
+            let bitmap = CreateDIBitmap(screen, info, INITIALIZE, bits, info, 0);
+            ReleaseDC(0, screen);
+            !SetClipboardData(BITMAP, bitmap).is_null()
+        } else {
+            let memory = GlobalAlloc(MOVABLE, data.len());
+            std::ptr::copy_nonoverlapping(data.as_ptr(), GlobalLock(memory), data.len());
+            GlobalUnlock(memory);
+            !SetClipboardData(IMAGE, memory).is_null()
+        };
+        CloseClipboard();
+        is_set
+    };
+    assert!(is_set, "no se puede copiar la imagen");
 }
 
 // --- Turning off ---
@@ -430,6 +544,10 @@ fn main() {
         Some("window") => window(),
         Some("clipboard") => clipboard(),
         Some("power") => power(),
+        Some(mode @ ("saved" | "saved-all")) => {
+            let server = std::env::args().nth(2).expect("falta el servidor");
+            saved::saved(&server, mode == "saved-all");
+        }
         Some("console") => {
             // SAFETY: the function lasts as long as the program.
             unsafe { SetConsoleCtrlHandler(told, 1) };

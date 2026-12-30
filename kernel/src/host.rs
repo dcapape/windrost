@@ -6,9 +6,12 @@
 //! - The clock recovers what it misses while the computer sleeps or the machine is paused: ours
 //!   stops, and nobody else says so. It only serves to know how much has been missed: whoever has
 //!   chosen another time keeps it.
-//! - The clipboard is shared (see `clipboard.rs`).
+//! - The clipboard is shared (see `clipboard.rs`), and so are the folders that the user chooses
+//!   (see `folders.rs`).
 
 mod clipboard;
+pub mod folders;
+mod service;
 
 use crate::arch::pci;
 use crate::arch::port::outl;
@@ -16,7 +19,7 @@ use crate::memory::frames;
 use crate::memory::{PAGE_SIZE, phys_to_virt};
 use crate::sync::Mutex;
 use crate::time::{self, UNITS_PER_SECOND};
-use crate::{display, scheduler};
+use crate::{display, fs, scheduler};
 use core::sync::atomic::{Ordering, fence};
 
 const VIRTUALBOX: (u16, u16) = (0x80EE, 0xCAFE);
@@ -63,10 +66,11 @@ fn header(size: usize, kind: u32) -> [u32; HEADER] {
 }
 
 /// A way to ask: each one has its own page, so that several threads can do it at the same time.
-struct Host {
+pub struct Host {
     port: u16,
-    /// Physical address of the page with the request.
+    /// Physical address of the page with the request, or of the first one if it takes several.
     page: u64,
+    pages: usize,
 }
 
 impl Host {
@@ -75,23 +79,24 @@ impl Host {
         let device = pci::devices().find(|device| device.id() == VIRTUALBOX)?;
         let port = device.ports(0)?;
         device.enable_ports();
-        let host = Self::on(port)?;
+        let host = Self::on(port, 1)?;
         // The other number is the kind of system: unknown.
         host.ask(GUEST_INFO, [GUEST_VERSION, 0])?;
         Some(host)
     }
 
-    fn on(port: u16) -> Option<Self> {
+    fn on(port: u16, pages: usize) -> Option<Self> {
         let host = Self {
             port,
-            page: frames::allocate().ok()?,
+            page: frames::allocate_together(pages).ok()?,
+            pages,
         };
         // Its address is 32-bit.
-        (host.page + PAGE_SIZE <= 1 << 32).then_some(host)
+        (host.page + pages as u64 * PAGE_SIZE <= 1 << 32).then_some(host)
     }
 
     fn another(&self) -> Option<Self> {
-        Self::on(self.port)
+        Self::on(self.port, 1)
     }
 
     /// Hands over the page as it is.
@@ -140,7 +145,7 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         // SAFETY: the device only uses it during a request.
-        unsafe { frames::free(self.page) };
+        unsafe { frames::free_together(self.page, self.pages) };
     }
 }
 
@@ -198,6 +203,10 @@ pub fn init() {
         _ = scheduler::spawn("portapapeles", scheduler::NORMAL, move || {
             clipboard::serve(&other)
         });
+    }
+    if let Some(other) = host.another() {
+        folders::init(other);
+        fs::share();
     }
     // What to turn on, and what to turn off.
     host.ask(WANTED_EVENTS, [SIZE_CHANGED, 0]);

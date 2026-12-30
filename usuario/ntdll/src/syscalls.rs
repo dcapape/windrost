@@ -155,6 +155,8 @@ system_calls! {
     #[unsafe(no_mangle)] NtFinishSocket(socket: u64) = FINISH_SOCKET;
     #[unsafe(no_mangle)] NtCreateSound(stream: *mut u64, frames: u32) = CREATE_SOUND;
     #[unsafe(no_mangle)] NtWriteSound(stream: u64, frames: *const [i16; 2], count: u32, written: *mut u32) = WRITE_SOUND;
+    #[unsafe(no_mangle)] NtCreateRecording(recording: *mut u64, frames: u32) = CREATE_RECORDING;
+    #[unsafe(no_mangle)] NtReadSound(recording: u64, frames: *mut [i16; 2], most: u32, read: *mut u32) = READ_SOUND;
     #[unsafe(no_mangle)] NtControlSound(stream: u64, action: u32, value: u64) = CONTROL_SOUND;
     #[unsafe(no_mangle)] NtQuerySound(stream: u64, information: *mut SoundInformation) = QUERY_SOUND;
     #[unsafe(no_mangle)] NtListSound(sessions: *mut SoundSession, most: u32, count: *mut u32) = LIST_SOUND;

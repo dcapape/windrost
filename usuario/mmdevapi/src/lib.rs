@@ -1,7 +1,7 @@
 //! `mmdevapi.dll` of mi-os: the list of sound devices and WASAPI, which is how current programs
 //! sound. On Windows the second one is in `audioses.dll`, which programs do not see.
 //!
-//! There is one output, the kernel's mixer, and nothing to record with. The mode in which a program
+//! There is one output, the kernel's mixer, and one input if the card has it. The mode in which a program
 //! keeps the card to itself (`AUDCLNT_SHAREMODE_EXCLUSIVE`) is not allowed.
 
 #![no_std]
@@ -12,6 +12,7 @@
 extern crate alloc;
 
 mod activate;
+mod capture;
 mod client;
 mod convert;
 mod device;

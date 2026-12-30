@@ -865,9 +865,10 @@ extern "system" fn RealDriveType(drive: i32, _may_ask_the_net: i32) -> i32 {
     unsafe { DriveType(drive) }
 }
 
-/// There are no network drives.
-extern "system" fn IsNetDrive(_drive: i32) -> i32 {
-    0
+extern "system" fn IsNetDrive(drive: i32) -> i32 {
+    const REMOTE: i32 = 4;
+    // SAFETY: it has no requirements.
+    (unsafe { DriveType(drive) } == REMOTE) as i32
 }
 
 /// Expands the variables of a text in place. If it does not fit, the text is left as it was.

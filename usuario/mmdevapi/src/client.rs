@@ -1,7 +1,9 @@
 //! `IAudioClient` and what is obtained from it: with what it is written, how far it has got and the
-//! volume of each side.
+//! volume of each side. How it is recorded is in `capture`.
 
+use crate::capture::{self, Input};
 use crate::convert::{Converter, Format, Frame};
+use crate::device::{Flow, INPUT};
 use crate::object::{Object, Table, UNKNOWN, add_reference, guid, query};
 use crate::stream::{self, Stream};
 use crate::{
@@ -19,12 +21,11 @@ const CLIENT_3: u128 = 0x7ED4EE07_8E67_4CD4_8C1A_2B7A5987AD42;
 pub const INTERFACES: [u128; 3] = [CLIENT, CLIENT_2, CLIENT_3];
 
 const RENDER: u128 = 0xF294ACFC_3146_4483_A7BF_ADDCA7C260E2;
-const CAPTURE: u128 = 0xC8ADBD64_E71E_48A0_A4DE_185C395CD317;
 const CLOCK: u128 = 0xCD63314F_3FBA_4A1B_812C_EF96358728E7;
 const CLOCK_2: u128 = 0x6F49FF73_6727_49AC_A008_D98CF5E70048;
 const STREAM_VOLUME: u128 = 0x93014887_242D_4068_8A15_CF5E93B90FE3;
 
-const fn failure(number: u32) -> i32 {
+pub const fn failure(number: u32) -> i32 {
     (0x8889_0000 | number) as i32
 }
 
@@ -34,9 +35,9 @@ const WRONG_ENDPOINT: i32 = failure(0x03);
 const INVALIDATED: i32 = failure(0x04);
 const NOT_STOPPED: i32 = failure(0x05);
 const TOO_LARGE: i32 = failure(0x06);
-const OUT_OF_ORDER: i32 = failure(0x07);
+pub const OUT_OF_ORDER: i32 = failure(0x07);
 const UNSUPPORTED_FORMAT: i32 = failure(0x08);
-const INVALID_SIZE: i32 = failure(0x09);
+pub const INVALID_SIZE: i32 = failure(0x09);
 const OPERATION_PENDING: i32 = failure(0x0B);
 const EXCLUSIVE_NOT_ALLOWED: i32 = failure(0x0E);
 const EVENT_NOT_EXPECTED: i32 = failure(0x11);
@@ -66,23 +67,28 @@ const MIX_FORMAT: [u8; 40] = [
 const MIX_CHANNELS: u16 = 2;
 
 pub struct Client {
+    flow: Flow,
     /// The volume of each side, from zero to one.
     sides: Lock<[f32; 2]>,
+    /// That of all that is recorded, and whether it is muted.
+    pub level: Lock<(f32, bool)>,
     state: Lock<Option<State>>,
 }
 
-struct State {
-    stream: Stream,
+pub struct State {
+    pub stream: Stream,
     converter: Converter,
+    /// If it records, how it is going.
+    pub input: Option<Input>,
     /// Frames of the program's that fit.
-    capacity: u32,
+    pub capacity: u32,
     by_event: bool,
     has_event: bool,
     is_running: bool,
     /// What the program writes in, and how much it has asked for. It is of eight-byte numbers so
     /// that it is aligned for any sample.
-    buffer: Vec<u64>,
-    asked: Option<u32>,
+    pub buffer: Vec<u64>,
+    pub asked: Option<u32>,
     /// Converted and still not queued.
     ready: Vec<Frame>,
 }
@@ -94,33 +100,47 @@ impl State {
 
     /// Frames of the program's that have not been taken yet.
     fn waiting(&self) -> u32 {
+        if let Some(input) = &self.input {
+            return input.waiting();
+        }
         let queued = self.stream.information().queued as u64 + self.ready.len() as u64;
         let frames = (queued * self.rate()).div_ceil(sound::RATE as u64);
         (frames as u32).min(self.capacity)
     }
 
+    /// Takes to the kernel what fits, or brings from it what there is.
     fn send(&mut self) {
+        if let Some(input) = &mut self.input {
+            return input.collect(&self.stream, self.capacity, self.asked.is_some());
+        }
         let written = self.stream.write(&self.ready);
         self.ready.drain(..written);
     }
 }
 
-type Shared = Arc<Client>;
+pub type Shared = Arc<Client>;
 
 impl Client {
     /// Applies the volume of its sides. That of the program is applied by the kernel.
-    fn apply(&self) {
-        let volume = self
-            .sides
-            .lock()
-            .map(|side| (side * sound::FULL as f32) as u32);
-        if let Some(state) = &*self.state.lock() {
-            state.stream.set_volume(volume);
+    pub fn apply(&self) {
+        let sides = *self.sides.lock();
+        let (level, is_muted) = *self.level.lock();
+        let Some(state) = &mut *self.state.lock() else {
+            return;
+        };
+        match &mut state.input {
+            Some(input) => {
+                input.gain = sides.map(|side| if is_muted { 0.0 } else { side * level });
+            }
+            None => {
+                let volume = sides.map(|side| (side * sound::FULL as f32) as u32);
+                state.stream.set_volume(volume);
+            }
         }
     }
 
     /// Does something with a client that already has a format.
-    fn with(&self, action: impl FnOnce(&mut State) -> Result<(), i32>) -> i32 {
+    pub fn with(&self, action: impl FnOnce(&mut State) -> Result<(), i32>) -> i32 {
         match &mut *self.state.lock() {
             Some(state) => action(state).err().unwrap_or(S_OK),
             None => NOT_INITIALIZED,
@@ -128,7 +148,7 @@ impl Client {
     }
 }
 
-unsafe fn client<'a>(this: u64) -> &'a Shared {
+pub unsafe fn client<'a>(this: u64) -> &'a Shared {
     unsafe { &Object::<Shared>::at(this).data }
 }
 
@@ -158,8 +178,10 @@ static TABLE: Table<21> = Table([
     initialize_shared as *const (),
 ]);
 
-pub fn create() -> u64 {
+pub fn create(flow: Flow) -> u64 {
     let client = Client {
+        flow,
+        level: Lock::new((1.0, false)),
         sides: Lock::new([1.0; 2]),
         state: Lock::new(None),
     };
@@ -195,7 +217,11 @@ unsafe extern "system" fn initialize(
         _ => return E_INVALIDARG,
     }
     if flags & LOOPBACK != 0 {
-        return E_NOTIMPL;
+        return if client.flow == INPUT {
+            WRONG_ENDPOINT
+        } else {
+            E_NOTIMPL
+        };
     }
     let Some(format) = (unsafe { Format::read(format) }) else {
         return UNSUPPORTED_FORMAT;
@@ -207,7 +233,12 @@ unsafe extern "system" fn initialize(
     let capacity = (duration as u64 * format.rate as u64).div_ceil(SECOND as u64) as u32;
     let converter = Converter::new(format);
     let room = converter.most(capacity as u64).min(2 * sound::RATE as u64);
-    let Some(stream) = Stream::open(room as u32) else {
+    let input = (client.flow == INPUT).then(|| Input::new(format));
+    let stream = match input {
+        Some(_) => Stream::record(room as u32),
+        None => Stream::open(room as u32),
+    };
+    let Some(stream) = stream else {
         return match stream::card().is_present {
             0 => INVALIDATED,
             _ => E_OUTOFMEMORY,
@@ -217,6 +248,7 @@ unsafe extern "system" fn initialize(
     *client.state.lock() = Some(State {
         stream,
         converter,
+        input,
         capacity,
         by_event: flags & BY_EVENT != 0,
         has_event: false,
@@ -234,7 +266,7 @@ fn is_like_mix(format: Format) -> bool {
     format.rate == sound::RATE && format.channels == MIX_CHANNELS
 }
 
-unsafe fn give<T>(target: *mut T, value: T) -> Result<(), i32> {
+pub unsafe fn give<T>(target: *mut T, value: T) -> Result<(), i32> {
     if target.is_null() {
         return Err(E_POINTER);
     }
@@ -242,7 +274,7 @@ unsafe fn give<T>(target: *mut T, value: T) -> Result<(), i32> {
     Ok(())
 }
 
-unsafe fn put<T>(target: *mut T, value: T) -> i32 {
+pub unsafe fn put<T>(target: *mut T, value: T) -> i32 {
     unsafe { give(target, value) }.err().unwrap_or(S_OK)
 }
 
@@ -364,6 +396,9 @@ unsafe extern "system" fn reset(this: u64) -> i32 {
             state.stream.reset();
             state.converter.reset();
             state.ready.clear();
+            if let Some(input) = &mut state.input {
+                input.reset();
+            }
             Ok(())
         })
     }
@@ -396,11 +431,16 @@ unsafe extern "system" fn service(this: u64, id: *const u8, target: *mut u64) ->
             return NOT_INITIALIZED;
         }
         let wanted = guid(id);
+        let is_input = client.flow == INPUT;
         let object = match wanted {
+            RENDER if is_input => return WRONG_ENDPOINT,
+            capture::CAPTURE if is_input => capture::create(client),
+            session::VOLUME if is_input => capture::volume(client),
+            _ if is_input && session::SERVICES.contains(&wanted) => return E_NOINTERFACE,
             RENDER => Object::create(&RENDER_TABLE, client),
             CLOCK | CLOCK_2 => clock(client, wanted),
             STREAM_VOLUME => Object::create(&VOLUME_TABLE, client),
-            CAPTURE => return WRONG_ENDPOINT,
+            capture::CAPTURE => return WRONG_ENDPOINT,
             _ if session::SERVICES.contains(&wanted) => session::own(),
             _ => return E_NOINTERFACE,
         };
@@ -606,7 +646,11 @@ unsafe extern "system" fn clock_position(this: u64, target: *mut u64, time: *mut
     unsafe {
         client(this).with(|state| {
             let information = state.stream.information();
-            give(target, state.converter.heard(information.position))?;
+            let position = match state.input {
+                Some(_) => information.position * state.rate() / sound::RATE as u64,
+                None => state.converter.heard(information.position),
+            };
+            give(target, position)?;
             if !time.is_null() {
                 *time = information.time as u64;
             }
@@ -651,7 +695,7 @@ unsafe extern "system" fn volume_channels(this: u64, target: *mut u32) -> i32 {
     unsafe { put(target, channels(client(this))) }
 }
 
-fn is_level(level: f32) -> bool {
+pub fn is_level(level: f32) -> bool {
     (0.0..=1.0).contains(&level)
 }
 

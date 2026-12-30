@@ -7,7 +7,7 @@ use crate::processes::{VirtualQueryEx, image_path, modules};
 use crate::text::copy_text;
 use crate::{Bool, FALSE, TRUE, check, error, fail, finish};
 use alloc::vec::Vec;
-use comun::nt::{MemoryBasicInformation, Status, memory};
+use comun::nt::{MemoryBasicInformation, Status, VOLUME_DEVICE, memory};
 use core::mem::MaybeUninit;
 use core::ptr;
 
@@ -217,9 +217,12 @@ pub unsafe extern "system" fn DiscardVirtualMemory(address: u64, size: usize) ->
 
 /// Paths as the kernel sees them.
 fn device_path(path: &[u16]) -> Vec<u16> {
-    const DEVICE: &str = r"\Device\HarddiskVolume1";
-    let rest = path.get(2..).unwrap_or_default();
-    DEVICE.encode_utf16().chain(rest.iter().copied()).collect()
+    let (drive, rest) = path.split_at_checked(2).unwrap_or_default();
+    let device = drive
+        .first()
+        .and_then(|&letter| crate::volume::drive_device(letter).ok());
+    let device = device.unwrap_or_else(|| VOLUME_DEVICE.encode_utf16().collect());
+    [&device, rest].concat()
 }
 
 unsafe fn give(path: Result<Vec<u16>, Status>, target: *mut u16, size: u32) -> u32 {

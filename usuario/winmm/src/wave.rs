@@ -15,19 +15,19 @@ use comun::nt::sound;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-const NO_ERROR: u32 = 0;
-const BAD_DEVICE: u32 = 2;
-const INVALID_HANDLE: u32 = 5;
-const NO_MEMORY: u32 = 7;
-const NOT_SUPPORTED: u32 = 8;
-const INVALID_FLAG: u32 = 10;
-const INVALID_PARAMETER: u32 = 11;
-const BAD_FORMAT: u32 = 32;
-const STILL_PLAYING: u32 = 33;
-const UNPREPARED: u32 = 34;
+pub const NO_ERROR: u32 = 0;
+pub const BAD_DEVICE: u32 = 2;
+pub const INVALID_HANDLE: u32 = 5;
+pub const NO_MEMORY: u32 = 7;
+pub const NOT_SUPPORTED: u32 = 8;
+pub const INVALID_FLAG: u32 = 10;
+pub const INVALID_PARAMETER: u32 = 11;
+pub const BAD_FORMAT: u32 = 32;
+pub const STILL_PLAYING: u32 = 33;
+pub const UNPREPARED: u32 = 34;
 
 /// `WAVE_MAPPER`: whichever there is.
-const ANY: u32 = u32::MAX;
+pub const ANY: u32 = u32::MAX;
 
 const OPENED: u32 = 0x3BB;
 const CLOSED: u32 = 0x3BC;
@@ -38,9 +38,9 @@ const QUEUED: u32 = sound::RATE / 5;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn CloseHandle(handle: u64) -> i32;
-    fn CreateEventW(security: u64, manual: i32, set: i32, name: u64) -> u64;
-    fn CreateThread(
+    pub fn CloseHandle(handle: u64) -> i32;
+    pub fn CreateEventW(security: u64, manual: i32, set: i32, name: u64) -> u64;
+    pub fn CreateThread(
         security: u64,
         stack: usize,
         start: unsafe extern "system" fn(u64) -> u32,
@@ -50,39 +50,74 @@ unsafe extern "system" {
     ) -> u64;
     fn GetProcAddress(library: u64, name: *const u8) -> u64;
     fn LoadLibraryA(name: *const u8) -> u64;
-    fn SetEvent(event: u64) -> i32;
-    fn SetThreadPriority(thread: u64, priority: i32) -> i32;
+    pub fn SetEvent(event: u64) -> i32;
+    pub fn SetThreadPriority(thread: u64, priority: i32) -> i32;
     fn WaitForMultipleObjects(count: u32, handles: *const u64, all: i32, ms: u32) -> u32;
-    fn WaitForSingleObject(handle: u64, milliseconds: u32) -> u32;
+    pub fn WaitForSingleObject(handle: u64, milliseconds: u32) -> u32;
 }
 
 /// `WAVEHDR`.
 #[repr(C)]
 pub struct Header {
-    data: *const u8,
-    length: u32,
-    recorded: u32,
+    pub data: *mut u8,
+    pub length: u32,
+    pub recorded: AtomicU32,
     user: u64,
-    flags: AtomicU32,
+    pub flags: AtomicU32,
     loops: u32,
     next: u64,
     reserved: u64,
 }
 
-const DONE: u32 = 1;
-const PREPARED: u32 = 2;
+pub const DONE: u32 = 1;
+pub const PREPARED: u32 = 2;
 const LOOP_STARTS: u32 = 4;
 const LOOP_ENDS: u32 = 8;
-const IN_QUEUE: u32 = 16;
+pub const IN_QUEUE: u32 = 16;
 
 /// How the program wants to find out.
 #[derive(Clone, Copy)]
-enum Notice {
+pub enum Notice {
     Nothing,
     Window(u64),
     Thread(u32),
     Call(unsafe extern "system" fn(u64, u32, u64, u64, u64)),
     Event(u64),
+}
+
+impl Notice {
+    /// What the flags of opening a device say, or nothing if they make no sense.
+    ///
+    /// # Safety
+    ///
+    /// If it is a function, it has to be one for as long as the device is open.
+    pub unsafe fn read(flags: u32, callback: u64) -> Option<Self> {
+        type Call = unsafe extern "system" fn(u64, u32, u64, u64, u64);
+        Some(match flags >> 16 & 7 {
+            _ if callback == 0 => Self::Nothing,
+            0 => Self::Nothing,
+            1 => Self::Window(callback),
+            2 => Self::Thread(callback as u32),
+            // SAFETY: the caller guarantees it.
+            3 => Self::Call(unsafe { core::mem::transmute::<u64, Call>(callback) }),
+            5 => Self::Event(callback),
+            _ => return None,
+        })
+    }
+
+    /// Without any lock: the program may call back.
+    pub fn tell(self, handle: u64, message: u32, instance: u64, block: u64) {
+        match self {
+            Self::Nothing => {}
+            Self::Window(window) => post(c"PostMessageW", window, message, handle, block),
+            Self::Thread(id) => post(c"PostThreadMessageW", id as u64, message, handle, block),
+            // SAFETY: the program guarantees both for as long as the device is open.
+            Self::Call(function) => unsafe { function(handle, message, instance, block, 0) },
+            Self::Event(event) => unsafe {
+                SetEvent(event);
+            },
+        }
+    }
 }
 
 struct Block {
@@ -165,17 +200,8 @@ impl Device {
 
     /// Without the lock: the program may call back.
     fn notify(&self, message: u32, block: u64) {
-        let handle = self.handle();
-        match self.notice {
-            Notice::Nothing => {}
-            Notice::Window(window) => post(c"PostMessageW", window, message, handle, block),
-            Notice::Thread(id) => post(c"PostThreadMessageW", id as u64, message, handle, block),
-            // SAFETY: the program guarantees both for as long as the device is open.
-            Notice::Call(function) => unsafe { function(handle, message, self.instance, block, 0) },
-            Notice::Event(event) => unsafe {
-                SetEvent(event);
-            },
-        }
+        self.notice
+            .tell(self.handle(), message, self.instance, block);
     }
 
     fn finish(&self, header: u64) {
@@ -365,17 +391,8 @@ pub unsafe extern "system" fn waveOutOpen(
         if target.is_null() {
             return INVALID_PARAMETER;
         }
-        let notice = match flags >> 16 & 7 {
-            _ if callback == 0 => Notice::Nothing,
-            0 => Notice::Nothing,
-            1 => Notice::Window(callback),
-            2 => Notice::Thread(callback as u32),
-            3 => Notice::Call(core::mem::transmute::<
-                u64,
-                unsafe extern "system" fn(u64, u32, u64, u64, u64),
-            >(callback)),
-            5 => Notice::Event(callback),
-            _ => return INVALID_FLAG,
+        let Some(notice) = Notice::read(flags, callback) else {
+            return INVALID_FLAG;
         };
         match open(format, notice, instance) {
             Ok(device) => {
@@ -408,11 +425,27 @@ pub extern "system" fn waveOutClose(handle: u64) -> u32 {
 }
 
 /// Checks a block and its size.
-unsafe fn header<'a>(header: *const Header, size: u32) -> Option<&'a Header> {
+pub unsafe fn header<'a>(header: *const Header, size: u32) -> Option<&'a Header> {
     // SAFETY: the caller guarantees it.
     (size as usize >= size_of::<Header>())
         .then(|| unsafe { header.as_ref() })
         .flatten()
+}
+
+/// Marks a block as prepared, or unmarks it.
+pub unsafe fn prepare(block: *const Header, size: u32, is_prepared: bool) -> u32 {
+    // SAFETY: the caller guarantees it.
+    let Some(header) = (unsafe { header(block, size) }) else {
+        return INVALID_PARAMETER;
+    };
+    if header.flags.load(Relaxed) & IN_QUEUE != 0 {
+        return STILL_PLAYING;
+    }
+    match is_prepared {
+        true => header.flags.fetch_or(PREPARED, Relaxed),
+        false => header.flags.fetch_and(!PREPARED, Relaxed),
+    };
+    NO_ERROR
 }
 
 #[unsafe(no_mangle)]
@@ -425,14 +458,7 @@ pub unsafe extern "system" fn waveOutPrepareHeader(
         return INVALID_HANDLE;
     }
     // SAFETY: the caller guarantees it.
-    let Some(header) = (unsafe { header(block, size) }) else {
-        return INVALID_PARAMETER;
-    };
-    if header.flags.load(Relaxed) & IN_QUEUE != 0 {
-        return STILL_PLAYING;
-    }
-    header.flags.fetch_or(PREPARED, Relaxed);
-    NO_ERROR
+    unsafe { prepare(block, size, true) }
 }
 
 #[unsafe(no_mangle)]
@@ -445,14 +471,7 @@ pub unsafe extern "system" fn waveOutUnprepareHeader(
         return INVALID_HANDLE;
     }
     // SAFETY: the caller guarantees it.
-    let Some(header) = (unsafe { header(block, size) }) else {
-        return INVALID_PARAMETER;
-    };
-    if header.flags.load(Relaxed) & IN_QUEUE != 0 {
-        return STILL_PLAYING;
-    }
-    header.flags.fetch_and(!PREPARED, Relaxed);
-    NO_ERROR
+    unsafe { prepare(block, size, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -540,26 +559,14 @@ pub extern "system" fn waveOutBreakLoop(handle: u64) -> u32 {
     NO_ERROR
 }
 
-/// `MMTIME`: which unit and its value.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn waveOutGetPosition(
-    handle: u64,
-    target: *mut [u32; 3],
-    size: u32,
-) -> u32 {
+/// `MMTIME`: which unit and its value, from those frames of the program's.
+pub unsafe fn give_time(target: *mut [u32; 3], size: u32, format: Format, frames: u64) -> u32 {
     const MILLISECONDS: u32 = 1;
     const SAMPLES: u32 = 2;
     const BYTES: u32 = 4;
-    let Some(device) = find(handle) else {
-        return INVALID_HANDLE;
-    };
     if target.is_null() || (size as usize) < size_of::<[u32; 3]>() {
         return INVALID_PARAMETER;
     }
-    let state = device.state.lock();
-    let format = device.format;
-    let position = device.stream.information().position;
-    let frames = state.converter.heard(position);
     // SAFETY: the caller guarantees it.
     unsafe {
         let (unit, value) = match (*target)[0] {
@@ -571,6 +578,21 @@ pub unsafe extern "system" fn waveOutGetPosition(
         (*target)[1] = value as u32;
     }
     NO_ERROR
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn waveOutGetPosition(
+    handle: u64,
+    target: *mut [u32; 3],
+    size: u32,
+) -> u32 {
+    let Some(device) = find(handle) else {
+        return INVALID_HANDLE;
+    };
+    let position = device.stream.information().position;
+    let frames = device.state.lock().converter.heard(position);
+    // SAFETY: the caller guarantees it.
+    unsafe { give_time(target, size, device.format, frames) }
 }
 
 /// Of an open device, or of the next ones if it is given a number.
@@ -662,9 +684,10 @@ struct Capabilities<Name> {
 
 const NAME: &str = "Altavoces (mi-os)";
 
+/// From 11 to 96 kHz, with one or two channels and with 8 or 16 bits.
+pub const ALL_FORMATS: u32 = 0xF_FFFF;
+
 fn capabilities<Name>(name: Name) -> Capabilities<Name> {
-    /// From 11 to 96 kHz, with one or two channels and with 8 or 16 bits.
-    const ALL_FORMATS: u32 = 0xF_FFFF;
     /// Volume, on each side, and an exact position.
     const SUPPORT: u32 = 4 | 8 | 0x20;
     Capabilities {
@@ -754,9 +777,9 @@ pub unsafe fn play(format: *const u8, data: &[u8], turns: u32, stop: u64) -> boo
             return false;
         };
         let block = Box::new(Header {
-            data: data.as_ptr(),
+            data: data.as_ptr().cast_mut(),
             length: data.len() as u32,
-            recorded: 0,
+            recorded: AtomicU32::new(0),
             user: 0,
             flags: AtomicU32::new(PREPARED | LOOP_STARTS | LOOP_ENDS),
             loops: turns,

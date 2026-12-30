@@ -17,7 +17,7 @@ use crate::pipe::{self, Access, Completion, Operation, PipeEnd};
 use crate::port::{Link, Port};
 use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
-use crate::sound::{self, Stream};
+use crate::sound::{self, Recording, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
 use crate::{desktop, exception, information, power, scheduler, time, wifi};
 use alloc::string::String;
@@ -28,7 +28,7 @@ use comun::nt::{
     Context, DeviceInformation, Endpoint, ExceptionRecord, FileBasicInformation,
     FileDirectoryInformation, FileRenameInformation, FileStandardInformation, IoStatus, NewProcess,
     ObjectAttributes, PipePeek, PipeWait, SocketRequest, Status, ThreadBasicInformation,
-    UnicodeString, VolumeSizeInformation, file, memory, network, syscall,
+    UnicodeString, VolumeAttributes, VolumeInformation, file, memory, network, syscall,
 };
 use core::net::SocketAddr;
 
@@ -150,6 +150,8 @@ impl Call<'_> {
             syscall::CONTROL_SOUND => self.control_sound(),
             syscall::QUERY_SOUND => self.query_sound(),
             syscall::LIST_SOUND => self.list_sound(),
+            syscall::CREATE_RECORDING => self.create_recording(),
+            syscall::READ_SOUND => self.read_sound(),
             syscall::CONTROL_BLUETOOTH => self.control_bluetooth(),
             syscall::QUERY_BLUETOOTH => self.query_bluetooth(),
             syscall::LIST_BLUETOOTH => self.list_bluetooth(),
@@ -346,13 +348,13 @@ impl Call<'_> {
                 }
                 _ => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
-            let folder = folder.path()?;
+            let folder = folder.full_path()?;
             // The root already ends in a slash.
             let separator = match path.is_empty() || folder.ends_with('\\') {
                 true => "",
                 false => "\\",
             };
-            path = alloc::format!(r"\??\C:{folder}{separator}{path}");
+            path = alloc::format!(r"\??\{folder}{separator}{path}");
         }
         let device = path.strip_prefix(r"\??\").unwrap_or("");
         let is = |name: &str| name.eq_ignore_ascii_case(device);
@@ -557,14 +559,12 @@ impl Call<'_> {
             }
             file::IDENTITY_INFORMATION => self.answer(entry.location.number()),
             file::NAME_INFORMATION => {
-                let path = opened.path()?;
-                let path: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
-                let data = [&(path.len() as u32).to_le_bytes(), &path[..]].concat();
-                if (self.arg(3)? as u32 as usize) < data.len() {
-                    return Err(Status::INFO_LENGTH_MISMATCH);
-                }
-                self.process.space.lock().write(self.arg(2)?, &data)?;
-                self.finish_io(self.arg(1)?, data.len() as u64)
+                let path = utf16(&opened.path()?);
+                self.answer_bytes(&[&(path.len() as u32).to_le_bytes(), &path[..]].concat())
+            }
+            file::VOLUME_NAME_INFORMATION => {
+                let device = utf16(&opened.volume()?.device);
+                self.answer_bytes(&[&(device.len() as u32).to_le_bytes(), &device[..]].concat())
             }
             _ => Err(Status::INVALID_INFO_CLASS),
         }
@@ -577,6 +577,14 @@ impl Call<'_> {
         }
         self.write(self.arg(2)?, value)?;
         self.finish_io(self.arg(1)?, size_of::<T>() as u64)
+    }
+
+    fn answer_bytes(&self, data: &[u8]) -> Result<Status> {
+        if (self.arg(3)? as u32 as usize) < data.len() {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        self.process.space.lock().write(self.arg(2)?, data)?;
+        self.finish_io(self.arg(1)?, data.len() as u64)
     }
 
     /// Reads the data of `NtSetInformationFile`.
@@ -638,7 +646,7 @@ impl Call<'_> {
             }
             file::END_OF_FILE_INFORMATION => {
                 let size = not_negative(self.question()?)?;
-                if section::is_mapped(&opened) && size < opened.entry()?.size as u64 {
+                if section::is_mapped(&opened) && size < opened.entry()?.size {
                     return Err(Status::USER_MAPPED_FILE);
                 }
                 opened.set_size(size)?;
@@ -730,16 +738,36 @@ impl Call<'_> {
         match self.arg(4)? as u32 {
             file::DEVICE_INFORMATION => self.answer(DeviceInformation {
                 device_type,
-                characteristics: 0,
+                characteristics: match self.object(0)? {
+                    Object::File(opened) if opened.is_outside() => file::REMOTE_DEVICE,
+                    _ => 0,
+                },
             }),
             file::SIZE_INFORMATION if device_type == file::DEVICE_DISK => {
-                let (total, sectors_per_unit) = crate::fs::geometry()?;
-                self.answer(VolumeSizeInformation {
-                    total: total as i64,
-                    free: crate::fs::free_clusters()? as i64,
-                    sectors_per_unit,
-                    sector_size: 512,
-                })
+                self.answer(self.file(0)?.space()?)
+            }
+            file::VOLUME_INFORMATION if device_type == file::DEVICE_DISK => {
+                let volume = self.file(0)?.volume()?;
+                let label = utf16(&volume.label);
+                let header = VolumeInformation {
+                    created: [0; 2],
+                    serial: volume.serial,
+                    label_length: label.len() as u32,
+                    supports_objects: 0,
+                };
+                let header = &bytes_of(&header)[..VolumeInformation::LABEL];
+                self.answer_bytes(&[header, &label].concat())
+            }
+            file::ATTRIBUTE_INFORMATION if device_type == file::DEVICE_DISK => {
+                /// The names keep their case and are in Unicode.
+                const ATTRIBUTES: u32 = 6;
+                let name = utf16(self.file(0)?.volume()?.system);
+                let header = VolumeAttributes {
+                    attributes: ATTRIBUTES,
+                    maximum_name: 255,
+                    name_length: name.len() as u32,
+                };
+                self.answer_bytes(&[bytes_of(&header), &name].concat())
             }
             _ => Err(Status::INVALID_INFO_CLASS),
         }
@@ -1070,8 +1098,8 @@ impl Call<'_> {
         }
         let mut answer: nt::ProcessImageName = self.read(self.arg(1)?)?;
         let process = process::find(answer.process).ok_or(Status::INVALID_CID)?;
-        let path = process.path.strip_prefix("C:").unwrap_or(&process.path);
-        let units = nt::VOLUME_DEVICE.encode_utf16().chain(path.encode_utf16());
+        let (device, path) = fs::device(&process.path);
+        let units = device.encode_utf16().chain(path.encode_utf16());
         let text: Vec<u8> = units.chain([0]).flat_map(u16::to_le_bytes).collect();
         let fits = answer.name.maximum_length as usize >= text.len();
         if fits {
@@ -2181,6 +2209,29 @@ impl Call<'_> {
         Ok(Status::SUCCESS)
     }
 
+    // (*recording, frames that fit)
+    fn create_recording(&self) -> Result<Status> {
+        let recording = Recording::open(self.arg(1)? as u32 as usize)?;
+        self.insert(self.arg(0)?, Object::Recording(recording), 0)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (recording, frames, how many fit, *how many have been read)
+    fn read_sound(&self) -> Result<Status> {
+        let Object::Recording(recording) = self.object(0)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        let frames = recording.read(self.arg(2)? as u32 as usize);
+        let bytes = |&[left, right]: &sound::Frame| {
+            let ([a, b], [c, d]) = (left.to_le_bytes(), right.to_le_bytes());
+            [a, b, c, d]
+        };
+        let data: Vec<u8> = frames.iter().flat_map(bytes).collect();
+        self.process.space.lock().write(self.arg(1)?, &data)?;
+        self.write(self.arg(3)?, frames.len() as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
     // (stream or zero, action, value)
     fn control_sound(&self) -> Result<Status> {
         let (action, value) = (self.arg(1)? as u32, self.arg(2)?);
@@ -2194,7 +2245,12 @@ impl Call<'_> {
                     _ => return Err(Status::OBJECT_TYPE_MISMATCH),
                 },
             };
-            self.sound()?.set_event(event);
+            match self.object(0)? {
+                Object::Recording(recording) => recording.set_event(event),
+                _ => self.sound()?.set_event(event),
+            }
+        } else if let Object::Recording(recording) = self.object(0)? {
+            recording.control(action)?;
         } else {
             self.sound()?.control(action, value)?;
         }
@@ -2217,7 +2273,10 @@ impl Call<'_> {
     fn query_sound(&self) -> Result<Status> {
         let information = match self.arg(0)? {
             0 => sound::information(),
-            _ => self.sound()?.information(),
+            _ => match self.object(0)? {
+                Object::Recording(recording) => recording.information(),
+                _ => self.sound()?.information(),
+            },
         };
         self.write(self.arg(1)?, information)?;
         Ok(Status::SUCCESS)
@@ -2447,6 +2506,10 @@ impl Call<'_> {
         self.write(self.arg(1)?, self.socket()?.query()?)?;
         Ok(Status::SUCCESS)
     }
+}
+
+fn utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
 /// Win32 attributes of a file.

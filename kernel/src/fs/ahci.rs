@@ -1,0 +1,222 @@
+//! SATA disks, through a controller with the AHCI interface (Serial ATA AHCI 1.3.1 specification).
+//! One request at a time, and without interrupts: the disk is asked.
+
+use super::disk::{Drive, MAX_SECTORS, Result, SECTOR};
+use crate::arch::pci;
+use crate::device::{Registers, Shared, wait};
+use crate::memory::OutOfMemory;
+use comun::nt::Status;
+use core::sync::atomic::{Ordering, fence};
+
+/// Mass storage, SATA, and with this interface.
+const CLASS: (u16, u8) = (0x0106, 0x01);
+const REGIONS: u8 = 5;
+
+const CAPABILITIES: u64 = 0x00;
+const CONTROL: u64 = 0x04;
+const PORTS_PRESENT: u64 = 0x0C;
+const LONG_ADDRESSES: u32 = 1 << 31;
+const CONTROL_ON: u32 = 1 << 31;
+const CONTROL_INTERRUPTS: u32 = 1 << 1;
+
+const FIRST_PORT: u64 = 0x100;
+const PORT_SIZE: u64 = 0x80;
+const PORTS: u64 = 32;
+
+// Within a port.
+const LIST: u64 = 0x00;
+const RECEIVED: u64 = 0x08;
+const INTERRUPTS: u64 = 0x10;
+const COMMAND: u64 = 0x18;
+const TASK: u64 = 0x20;
+const SIGNATURE: u64 = 0x24;
+const LINK: u64 = 0x28;
+const ERRORS: u64 = 0x30;
+const ISSUED: u64 = 0x38;
+
+const START: u32 = 1 << 0;
+const SPIN_UP: u32 = 1 << 1;
+const POWER_UP: u32 = 1 << 2;
+const RECEIVE: u32 = 1 << 4;
+const RECEIVING: u32 = 1 << 14;
+const RUNNING: u32 = 1 << 15;
+
+const LINK_READY: u32 = 3;
+const HARD_DISK: u32 = 0x0000_0101;
+const TASK_BUSY: u32 = 0x88;
+const TASK_ERROR: u32 = 0x01;
+/// The disk has refused the command, or the controller has had a problem of its own.
+const FAILED: u32 = 0x7800_0000;
+
+const IDENTIFY: u8 = 0xEC;
+const READ: u8 = 0x25;
+const WRITE: u8 = 0x35;
+const FLUSH: u8 = 0xEA;
+
+// Where each thing is in the memory for the controller.
+const LIST_AT: usize = 0;
+const RECEIVED_AT: usize = 0x400;
+const TABLE_AT: usize = 0x800;
+const PIECES_AT: usize = TABLE_AT + 0x80;
+
+const PATIENCE_MS: u64 = 5000;
+/// The disk may have to save all it had.
+const FLUSH_PATIENCE_MS: u64 = 30_000;
+
+pub struct Ahci {
+    port: Registers,
+    work: Shared,
+    data: Shared,
+    sectors: u64,
+}
+
+impl Ahci {
+    pub fn detect() -> Option<Self> {
+        Self::find().ok().flatten()
+    }
+
+    fn find() -> core::result::Result<Option<Self>, OutOfMemory> {
+        for device in pci::devices().filter(|device| device.class() == CLASS) {
+            device.enable();
+            let size = FIRST_PORT + PORTS * PORT_SIZE;
+            let Some(registers) = Registers::map(device, REGIONS, 0, size)? else {
+                continue;
+            };
+            let control: u32 = registers.read(CONTROL);
+            registers.write(CONTROL, (control | CONTROL_ON) & !CONTROL_INTERRUPTS);
+            let present: u32 = registers.read(PORTS_PRESENT);
+            let reaches_all = registers.read::<u32>(CAPABILITIES) & LONG_ADDRESSES != 0;
+            for index in (0..PORTS).filter(|index| present >> index & 1 != 0) {
+                let port = registers.from(FIRST_PORT + index * PORT_SIZE);
+                let is_ready = port.read::<u32>(LINK) & 0xF == LINK_READY;
+                if !is_ready || port.read::<u32>(SIGNATURE) != HARD_DISK {
+                    continue;
+                }
+                let work = Shared::new(TABLE_AT + 0x100)?;
+                let data = Shared::new(MAX_SECTORS * SECTOR)?;
+                if !reaches_all && !(work.is_low() && data.is_low()) {
+                    continue;
+                }
+                let mut disk = Self {
+                    port,
+                    work,
+                    data,
+                    sectors: 0,
+                };
+                if disk.start().is_ok() && disk.identify().is_ok() && disk.sectors != 0 {
+                    return Ok(Some(disk));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn command(&self) -> u32 {
+        self.port.read(COMMAND)
+    }
+
+    /// Stops the port, which the firmware may have been using, and starts it with our memory.
+    fn start(&self) -> Result {
+        let port = self.port;
+        port.write(COMMAND, self.command() & !START);
+        let is_stopped = wait(PATIENCE_MS, || self.command() & RUNNING == 0);
+        port.write(COMMAND, self.command() & !RECEIVE);
+        if !is_stopped || !wait(PATIENCE_MS, || self.command() & RECEIVING == 0) {
+            return Err(Status::IO_DEVICE_ERROR);
+        }
+        port.write_long(LIST, self.work.address + LIST_AT as u64);
+        port.write_long(RECEIVED, self.work.address + RECEIVED_AT as u64);
+        // These are cleared by writing ones.
+        port.write(ERRORS, u32::MAX);
+        port.write(INTERRUPTS, u32::MAX);
+        port.write(COMMAND, self.command() | RECEIVE | SPIN_UP | POWER_UP);
+        if !wait(PATIENCE_MS, || port.read::<u32>(TASK) & TASK_BUSY == 0) {
+            return Err(Status::IO_DEVICE_ERROR);
+        }
+        port.write(COMMAND, self.command() | START);
+        Ok(())
+    }
+
+    /// Gives a command to the disk and waits for it. The data is in our memory.
+    fn run(&mut self, command: u8, sector: u32, count: usize, to_disk: bool) -> Result {
+        const FROM_HOST: u8 = 0x27;
+        const IS_COMMAND: u8 = 0x80;
+        const BY_SECTOR: u8 = 0x40;
+        const WORDS: u32 = 5;
+        const TO_DISK: u32 = 1 << 6;
+        let [a, b, c, d] = sector.to_le_bytes();
+        let [low, high] = (count as u16).to_le_bytes();
+        let has_sectors = matches!(command, READ | WRITE);
+        let [low, high] = if has_sectors { [low, high] } else { [0; 2] };
+        let request = [
+            FROM_HOST, IS_COMMAND, command, 0, a, b, c, BY_SECTOR, d, 0, 0, 0, low, high, 0, 0, 0,
+            0, 0, 0,
+        ];
+        self.work.fill(TABLE_AT, &request);
+        let bytes = count * SECTOR;
+        let pieces = (bytes != 0) as u32;
+        if bytes != 0 {
+            let address = self.data.address;
+            let piece = [address as u32, (address >> 32) as u32, 0, bytes as u32 - 1];
+            self.work.write(PIECES_AT, piece);
+        }
+        let direction = if to_disk { TO_DISK } else { 0 };
+        let table = self.work.address + TABLE_AT as u64;
+        let header = [
+            WORDS | direction | pieces << 16,
+            0,
+            table as u32,
+            (table >> 32) as u32,
+        ];
+        self.work.write(LIST_AT, header);
+        fence(Ordering::SeqCst);
+
+        let port = self.port;
+        port.write(INTERRUPTS, u32::MAX);
+        port.write(ISSUED, 1_u32);
+        let has_failed = || port.read::<u32>(INTERRUPTS) & FAILED != 0;
+        let patience = match command {
+            FLUSH => FLUSH_PATIENCE_MS,
+            _ => PATIENCE_MS,
+        };
+        let has_ended = wait(patience, || {
+            port.read::<u32>(ISSUED) & 1 == 0 || has_failed()
+        });
+        fence(Ordering::SeqCst);
+        if !has_ended || has_failed() || port.read::<u32>(TASK) & TASK_ERROR != 0 {
+            // After a failure, the port does nothing more until it is started again.
+            _ = self.start();
+            return Err(Status::IO_DEVICE_ERROR);
+        }
+        Ok(())
+    }
+
+    fn identify(&mut self) -> Result {
+        /// The words where it says how many sectors it has.
+        const LONG_COUNT: usize = 100 * 2;
+        self.run(IDENTIFY, 0, 1, false)?;
+        self.sectors = self.data.read(LONG_COUNT);
+        Ok(())
+    }
+}
+
+impl Drive for Ahci {
+    fn sectors(&self) -> u64 {
+        self.sectors
+    }
+
+    fn read(&mut self, sector: u32, buffer: &mut [[u8; SECTOR]]) -> Result {
+        self.run(READ, sector, buffer.len(), false)?;
+        self.data.copy_to(0, buffer.as_flattened_mut());
+        Ok(())
+    }
+
+    fn write(&mut self, sector: u32, data: &[[u8; SECTOR]]) -> Result {
+        self.data.fill(0, data.as_flattened());
+        self.run(WRITE, sector, data.len(), true)
+    }
+
+    fn flush(&mut self) -> Result {
+        self.run(FLUSH, 0, 0, false)
+    }
+}

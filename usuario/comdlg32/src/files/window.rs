@@ -745,7 +745,17 @@ fn add_places(tree: u64, state: &mut State) {
     let mut places: Vec<_> = own(first).into_iter().chain(user).collect();
     places.push((units("Este equipo"), Vec::new()));
     places.extend(folder::drives().into_iter().map(|path| {
-        let name = units(&alloc::format!("Disco local ({}:)", shown(&path[..1])));
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetDriveTypeW(root: *const u16) -> u32;
+        }
+        // SAFETY: the text ends in a null.
+        let kind = match unsafe { GetDriveTypeW(ended(&path).as_ptr()) } {
+            2 => "Unidad USB",
+            4 => "Unidad de red",
+            _ => "Disco local",
+        };
+        let name = units(&alloc::format!("{kind} ({}:)", shown(&path[..1])));
         (name, path)
     }));
     places.extend(last);

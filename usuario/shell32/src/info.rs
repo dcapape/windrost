@@ -28,6 +28,7 @@ unsafe extern "system" {
         template: u64,
     ) -> u64;
     fn GetFileAttributesW(path: *const u16) -> u32;
+    fn GetDriveTypeW(root: *const u16) -> u32;
     fn GetVolumeInformationW(
         root: *const u16,
         name: *mut u16,
@@ -72,6 +73,27 @@ fn copy_into(target: &mut [u16], text: &[u16]) {
 
 fn is_drive(path: &[u16]) -> bool {
     matches!(path, [_, COLON] | [_, COLON, BACKSLASH])
+}
+
+/// What `GetDriveType` says of the drive of a path.
+fn drive_type(path: &[u16]) -> u32 {
+    let &[drive, COLON, ..] = path else {
+        return 0;
+    };
+    // SAFETY: the text ends in a null.
+    unsafe { GetDriveTypeW([drive, COLON, BACKSLASH, 0].as_ptr()) }
+}
+
+/// Whether it is in another computer, such as the folders that VirtualBox shares.
+pub fn is_remote(path: &[u16]) -> bool {
+    const REMOTE: u32 = 4;
+    drive_type(path) == REMOTE
+}
+
+/// Whether it is in something that is plugged in and out, such as a USB stick.
+pub fn is_removable(path: &[u16]) -> bool {
+    const REMOVABLE: u32 = 2;
+    drive_type(path) == REMOVABLE
 }
 
 fn extension(path: &[u16]) -> &[u16] {
@@ -149,7 +171,14 @@ pub fn shown_name(path: &[u16]) -> Vec<u16> {
         GetVolumeInformationW(root.as_ptr(), target, 64, none, none, none, 0, 0);
     }
     let end = label.iter().position(|&c| c == 0).unwrap_or(0);
+    let shared = wide("VBOX_");
     let label = match end {
+        // As Windows: the folder, and the computer that has it.
+        _ if is_remote(path) => {
+            let name = label[..end].strip_prefix(&shared[..]);
+            [name.unwrap_or(&label[..end]), &wide(r" (\\VBoxSvr)")].concat()
+        }
+        0 if is_removable(path) => wide("Unidad USB"),
         0 => wide("Disco local"),
         _ => label[..end].to_vec(),
     };
@@ -160,7 +189,11 @@ pub fn shown_name(path: &[u16]) -> Vec<u16> {
 /// know.
 pub fn kind_name(path: &[u16], attributes: u32) -> Vec<u16> {
     if is_drive(path) {
-        return wide("Disco local");
+        return wide(match (is_remote(path), is_removable(path)) {
+            (true, _) => "Unidad de red",
+            (_, true) => "Unidad USB",
+            _ => "Disco local",
+        });
     }
     if attributes & DIRECTORY != 0 {
         return wide("Carpeta de archivos");

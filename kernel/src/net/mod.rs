@@ -14,9 +14,11 @@ mod long_dhcp;
 mod operation;
 mod options;
 mod packet;
+mod pcnet;
 mod raw;
 mod tcp;
 pub mod tests;
+mod virtio;
 
 use crate::memory::OutOfMemory;
 use crate::port;
@@ -45,7 +47,9 @@ use packet::{
     Packet, TCP, UDP, Way,
 };
 pub use packet::{Mac, Nic};
+use pcnet::Pcnet;
 use tcp::{Segment, Tcp};
+use virtio::VirtioNet;
 
 type Result<T = ()> = core::result::Result<T, Status>;
 
@@ -245,10 +249,23 @@ pub struct Socket {
     pub link: port::Link,
 }
 
+fn boxed<T: Nic + 'static>(nic: Option<T>) -> Option<Box<dyn Nic>> {
+    nic.map(|nic| Box::new(nic) as Box<dyn Nic>)
+}
+
+fn find_card() -> core::result::Result<Option<Box<dyn Nic>>, OutOfMemory> {
+    if let Some(nic) = boxed(E1000::find()?) {
+        return Ok(Some(nic));
+    }
+    if let Some(nic) = boxed(VirtioNet::find()?) {
+        return Ok(Some(nic));
+    }
+    Ok(boxed(Pcnet::find()?))
+}
+
 /// Finds the card and starts the network. Returns its physical address, if any.
 pub fn init() -> core::result::Result<Option<Mac>, OutOfMemory> {
-    let nic = E1000::find()?;
-    let nic = nic.map(|nic| Box::new(nic) as Box<dyn Nic>);
+    let nic = find_card()?;
     let mac = nic.as_ref().map(|nic| nic.mac());
     *STACK.lock() = Some(Stack::new(nic));
     scheduler::spawn("red", PRIORITY, || {

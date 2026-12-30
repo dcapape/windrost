@@ -70,6 +70,30 @@ impl Frames {
         Some((word * 64 + bit) as u64 * PAGE_SIZE)
     }
 
+    /// Several in a row.
+    fn take_together(&mut self, count: usize) -> Option<u64> {
+        let is_free = |frame: usize| self.bitmap[frame / 64] >> (frame % 64) & 1 == 0;
+        let (mut first, mut length) = (0, 0);
+        for frame in 0..self.bitmap.len() * 64 {
+            if !is_free(frame) {
+                length = 0;
+                continue;
+            }
+            if length == 0 {
+                first = frame;
+            }
+            length += 1;
+            if length == count {
+                for frame in first..first + count {
+                    self.bitmap[frame / 64] |= 1 << (frame % 64);
+                }
+                self.free -= count;
+                return Some(first as u64 * PAGE_SIZE);
+            }
+        }
+        None
+    }
+
     fn release(&mut self, phys: u64) {
         assert!(
             phys.is_multiple_of(PAGE_SIZE),
@@ -93,6 +117,26 @@ pub fn allocate() -> Result<u64, OutOfMemory> {
     // SAFETY: the frame has just been allocated and is in the direct map.
     unsafe { phys_to_virt::<u8>(phys).write_bytes(0, PAGE_SIZE as usize) };
     Ok(phys)
+}
+
+/// Like `allocate`, with several frames in a row, for the devices that only take one address.
+pub fn allocate_together(count: usize) -> Result<u64, OutOfMemory> {
+    if count == 1 {
+        return allocate();
+    }
+    let phys = FRAMES.lock().take_together(count).ok_or(OutOfMemory)?;
+    // SAFETY: the frames have just been allocated and are in the direct map.
+    unsafe { phys_to_virt::<u8>(phys).write_bytes(0, count * PAGE_SIZE as usize) };
+    Ok(phys)
+}
+
+/// # Safety
+/// The same as in `free`, with those of `allocate_together`.
+pub unsafe fn free_together(phys: u64, count: usize) {
+    for at in 0..count as u64 {
+        // SAFETY: the caller guarantees it.
+        unsafe { free(phys + at * PAGE_SIZE) };
+    }
 }
 
 /// Frames that are not given to programs, so that the kernel does not run out.

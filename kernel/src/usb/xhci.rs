@@ -94,6 +94,8 @@ pub enum Failure {
     Nonsense,
     /// It has been reset: it has to be met again.
     Restarted,
+    /// It is no longer plugged in.
+    Gone,
 }
 
 impl From<OutOfMemory> for Failure {
@@ -217,7 +219,7 @@ const EVENT_COUNT: usize = PAGE_SIZE as usize / 16;
 impl Controller {
     /// The `number` is only so that each one has its place.
     pub fn start(device: Device, number: u64) -> Result<Self> {
-        let phys = device.memory().ok_or(Failure::Nonsense)?;
+        let phys = device.memory(0).ok_or(Failure::Nonsense)?;
         let base = USB_BASE + number * REGISTERS_SIZE;
         device.enable();
         for offset in (0..REGISTERS_SIZE).step_by(PAGE_SIZE as usize) {
@@ -669,6 +671,8 @@ pub struct Pipe {
     queued: usize,
     /// All its buffers are always waiting for data.
     is_listening: bool,
+    /// The device has refused what was last asked of it.
+    has_refused: bool,
 }
 
 impl Pipe {
@@ -690,6 +694,7 @@ impl Pipe {
             first: 0,
             queued: 0,
             is_listening: false,
+            has_refused: false,
         })
     }
 
@@ -772,6 +777,25 @@ impl Pipe {
         Ok(self.queued == 0)
     }
 
+    /// Moves memory of whoever calls, up to 64 KB and without crossing a multiple of that.
+    pub fn transfer(&mut self, controller: &Controller, phys: u64, size: usize) {
+        self.has_refused = false;
+        self.queued += 1;
+        let kind = NORMAL << 10 | NOTIFY | NOTIFY_IF_SHORT;
+        self.ring.push(phys, size as u32, kind);
+        controller.ring(self.slot, self.endpoint.index());
+    }
+
+    /// If that has ended, how much has not been moved.
+    pub fn transferred(&mut self, controller: &mut Controller) -> Result<Option<usize>> {
+        Ok(self.next_ended(controller)?.map(|ended| ended.rest))
+    }
+
+    /// Whether the device has refused it, and that is why it does not end.
+    pub fn take_refusal(&mut self) -> bool {
+        core::mem::take(&mut self.has_refused)
+    }
+
     fn next_ended(&mut self, controller: &mut Controller) -> Result<Option<Ended>> {
         let index = self.endpoint.index();
         let Some(ended) = controller.take(self.slot, index) else {
@@ -792,6 +816,7 @@ impl Pipe {
                 controller.restart(self.slot, index, self.ring.next())?;
                 controller.control(self.slot, request, &mut [])?;
                 self.queued = 0;
+                self.has_refused = true;
                 self.fill(controller);
                 Ok(None)
             }

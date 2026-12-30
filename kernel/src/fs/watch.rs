@@ -1,7 +1,7 @@
 //! Notifications of what changes in a folder. From the first time someone asks with a handle, what
 //! happens is kept for it until it asks again.
 
-use super::{Files, OpenFile, READ_ACCESS, Result, with_files};
+use super::{Files, OpenFile, READ_ACCESS, Result};
 use crate::pipe::Completion;
 use crate::process::Process;
 use crate::wait::Event;
@@ -185,6 +185,15 @@ impl Files {
     }
 }
 
+impl Files {
+    /// The drive is no longer there.
+    pub fn stop_all_watching(&mut self) {
+        for watch in core::mem::take(&mut self.watches) {
+            self.ended.extend(watch.end(Status::NOTIFY_CLEANUP));
+        }
+    }
+}
+
 impl OpenFile {
     /// Asks for the next change in the folder. What to look for and where is set by the first call,
     /// as in Windows.
@@ -196,10 +205,14 @@ impl OpenFile {
         with_folders: bool,
     ) -> Result {
         self.require(READ_ACCESS)?;
+        // The computer does not say what changes.
+        if self.is_outside() {
+            return Err(Status::INVALID_DEVICE_REQUEST);
+        }
         if filter == 0 || filter & !notify::ALL != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
-        let done = with_files(|files| {
+        let done = self.files(|files| {
             if !files.shared(self.id)?.entry.is_directory() {
                 return Err(Status::INVALID_PARAMETER);
             }
@@ -222,7 +235,7 @@ impl OpenFile {
         })?;
         completion.event.get_or_insert(done);
         completion.start()?;
-        with_files(|files| {
+        self.files(|files| {
             let mut watches = files.watches.iter_mut();
             let watch = watches.find(|watch| watch.id == self.id);
             let watch = watch.ok_or(Status::INVALID_HANDLE)?;
@@ -242,13 +255,13 @@ impl OpenFile {
             let watch = files.watches.iter().find(|watch| watch.id == self.id);
             Ok(watch.map(|watch| watch.done.clone()))
         };
-        with_files(find).ok().flatten()
+        self.files(find).ok().flatten()
     }
 
     /// Cancels the waits of a process, or the one with that `IO_STATUS_BLOCK`. Returns whether
     /// there was any.
     pub fn cancel(&self, process: &Process, io_status: u64) -> bool {
-        let cancelled = with_files(|files| {
+        let cancelled = self.files(|files| {
             let mut watches = files.watches.iter_mut();
             let Some(watch) = watches.find(|watch| watch.id == self.id) else {
                 return Ok(false);

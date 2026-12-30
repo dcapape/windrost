@@ -1,11 +1,12 @@
 //! Sound, which `cargo xtask test sound` listens to: with `wave`, tones through `waveOut` and
 //! `PlaySound`; with `wasapi`, through WASAPI, with `dsound`, through DirectSound, and with
-//! `xaudio2`, through XAudio2. What it writes does not depend on how long each
+//! `xaudio2`, through XAudio2. With `record`, it records. What it writes does not depend on how long each
 //! thing takes. The tones go with silences in between, and `xtask` checks their pitch, their
 //! length and that they have no cuts.
 
 mod com;
 mod dsound;
+mod record;
 mod wasapi;
 mod wave;
 mod xaudio2;
@@ -26,6 +27,7 @@ fn main() -> Result {
         Some("wasapi") => wasapi::run(),
         Some("dsound") => dsound::run(),
         Some("xaudio2") => xaudio2::run(),
-        _ => Err("sound wave | wasapi | dsound | xaudio2".into()),
+        Some("record") => record::run(),
+        _ => Err("sound wave | wasapi | dsound | xaudio2 | record".into()),
     }
 }

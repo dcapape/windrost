@@ -72,7 +72,8 @@ shows whether it is empty. You can also drop icons on it.
 - **Right-click it** to empty it.
 
 > [!WARNING]
-> Commands such as `del`, `rd` and `rm` delete permanently.
+> Commands such as `del`, `rd` and `rm` delete permanently. So does deleting anything from a USB stick or
+> from a shared folder, which have no Recycle Bin.
 
 There are no window previews on the taskbar.
 
@@ -106,6 +107,9 @@ the Start menu and can be opened with `playforge`. To use another program, choos
 To find out whether the sound is heard, open `Prueba de sonido.wav`, in the Music folder of the user:
 a note on the left, another one on the right, and four on both sides. Without
 PlayForge, `.wav` files open with `player`, which shows a box to stop them.
+
+Programs can also record. Until you let them, the microphone of the virtual machine is silent: turn on
+**Devices > Audio > Audio Input** in the window of VirtualBox. Any program of mi-os can then listen.
 
 ## Console windows
 
@@ -427,7 +431,7 @@ Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` an
 
 ## Disk
 
-Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it if it is blank and keeps
+Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it the first time and keeps
 its system files up to date. It notes down the files that it puts, in
 `C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
 not delete anything else.
@@ -452,6 +456,30 @@ you have checked that everything is there.
 
 To start from scratch, turn off the machine, remove the disk in VirtualBox (File > Tools > Media) and
 delete the file.
+
+### Other disks
+
+mi-os only uses a disk that it has formatted itself, and only formats those that `cargo xtask` makes, which
+carry the permission inside. It does not write on any other one, even if it is blank, and says at startup
+«Disco: no es de mi-os ni trae permiso para darle formato: no se toca». Without a disk of its own there
+is no `C:`, and the desktop does not open.
+
+For a machine of your own, make its disk with:
+
+```
+cargo xtask disk C:\folder\disk.vhd
+```
+
+### USB sticks
+
+A USB stick with FAT32 is one more drive, from `D:` onwards. In VirtualBox, give it to the machine in
+**Devices > USB**: while mi-os has it, Windows does not.
+
+> [!IMPORTANT]
+> Wait a couple of seconds after copying before you unplug it. There is no option to eject it, and what
+> has not been saved by then is lost.
+
+mi-os never formats a stick. One with exFAT or NTFS, as many large ones come, does not appear.
 
 ### Power cuts
 
@@ -561,10 +589,25 @@ There are no guest additions to install: mi-os already includes this.
 - **Screen**: it takes the size of the window, also in full screen (right Ctrl + F), up to 3840 × 2160.
   The one chosen in `configuracion pantalla` comes back when mi-os restarts, until the size of the window
   changes.
-- **Clipboard**: text is copied and pasted in both directions. Anything that you copy in Windows can then
-  be read by the programs of mi-os: to avoid it, choose Devices > Shared Clipboard > Disabled. Images
-  and files are not shared, nor texts of more than about 980,000 characters.
+- **Clipboard**: text and images are copied and pasted in both directions, up to 40 MB. Anything that you
+  copy in Windows can then be read by the programs of mi-os: to avoid it, choose Devices > Shared
+  Clipboard > Disabled. Files are not shared.
+- **Shared folders**: each folder that you add in Devices > Shared Folders is a drive, with the letter
+  that you write in **Mount point**, such as `E:`, or from `Z:` backwards. You can add and remove them
+  with the machine on. The programs of mi-os can change and delete what is there, unless you mark it as
+  read-only.
+- **Saving the state**: File > Close > Save the machine state keeps everything as it is, and the clock is
+  set when it comes back. Connections with other computers may have been closed meanwhile.
 - **Shutting down**: File > Close > Send the shutdown signal is the power button.
 
-`cargo xtask run` leaves all of it ready. In a machine of your own, use the `VBoxVGA` graphics controller,
-with 128 MB of video memory for large windows, and turn on the shared clipboard.
+`cargo xtask run` leaves all of it ready, except the folders, which you choose. In a machine of your own,
+make the disk with [`cargo xtask disk`](#other-disks), turn on the shared clipboard and give it 128 MB of
+video memory for large windows. These work:
+
+| Part | Which ones |
+|---|---|
+| Disk | IDE, SATA (AHCI), NVMe and VirtIO (`virtio-scsi`) |
+| Graphics | `VBoxVGA`, `VBoxSVGA` and `VMSVGA`, without 3D acceleration |
+| Network | Intel PRO/1000, PCnet and VirtIO (`virtio-net`) |
+| Sound | Intel HD Audio and ICH AC97 |
+| USB | The 3.0 controller (xHCI) |

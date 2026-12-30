@@ -93,7 +93,7 @@ and a 4 GB disk. The disk is kept between runs, in `vm/disco.vhd`.
 ### First steps inside mi-os
 
 The mouse goes in and out of the window of the virtual machine by itself, the screen takes the size of
-that window, and text is copied and pasted between Windows and mi-os
+that window, and text and images are copied and pasted between Windows and mi-os
 ([more](docs/user-guide.md#in-virtualbox)).
 Press the Windows key to open the Start menu. A simple file window (`explorer`) is included. You can
 install a complete file manager and shell from the terminal:
@@ -265,9 +265,9 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 
 ## Current limitations
 
-- **Hardware:** tested only on VirtualBox. Sound can be played but not recorded, and
-  there is no GPU acceleration.
-- **USB and Bluetooth:** only keyboards, mice and, over Bluetooth, also loudspeakers and headphones.
+- **Hardware:** tested only on VirtualBox, and there is no GPU acceleration.
+- **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32 and, over Bluetooth, also
+  loudspeakers and headphones.
   Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
   adapter has been tested yet.
 - **Wifi:** no real card works yet. Everything else is there, with WPA2 and WPA3, and is tested with a

@@ -1,10 +1,13 @@
-//! Sound: one card and a mixer. Each program that sounds opens a stream, always with the same
+//! Sound: one card, a mixer and what is recorded. Each program that sounds opens a stream, always with the same
 //! format: whatever comes in another one is converted by the DLLs (`winmm` and `mmdevapi`).
 //!
 //! While something sounds, a thread keeps the card's buffer a little ahead of what is being heard.
 //! When there is nothing it stops the card and sleeps.
 
+mod ac97;
+mod card;
 mod hda;
+mod recording;
 mod saved;
 
 use crate::bluetooth;
@@ -14,13 +17,17 @@ use crate::scheduler::{self, WaitFor, ticks};
 use crate::sync::Mutex;
 use crate::time;
 use crate::wait::Event;
+use ac97::Ac97;
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use card::{Card, FRAMES, Failure};
+pub use card::{Frame, RATE};
 use comun::nt::{SoundInformation, SoundSession, Status, sound};
 use core::sync::atomic::{AtomicU64, Ordering};
-use hda::{Card, FRAMES, Failure};
-pub use hda::{Frame, RATE};
+use hda::Hda;
+pub use recording::Recording;
 use saved::Saved;
 pub use saved::save;
 
@@ -44,8 +51,9 @@ static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 static STARTS: AtomicU64 = AtomicU64::new(0);
 
 struct Engine {
-    card: Card,
+    card: Box<dyn Card>,
     streams: Vec<Weak<Stream>>,
+    recordings: Vec<Weak<Recording>>,
     /// The volume of each process that has touched it, and whether it is muted.
     sessions: BTreeMap<u64, (u32, bool)>,
     /// Frames heard since power-on, and those already mixed. The second is always ahead.
@@ -55,6 +63,8 @@ struct Engine {
     base: u64,
     is_playing: bool,
     resting: u32,
+    /// The frame of the buffer up to which what is recorded has been given, while it records.
+    recorded: Option<usize>,
     /// What is kept from one time to the next.
     chosen: Saved,
     /// It is reused in each round.
@@ -80,11 +90,19 @@ struct State {
     end: u64,
 }
 
-/// Starts the card, if there is one, with the volume it had. The disk has to be there already.
-pub fn init() -> core::result::Result<bool, &'static str> {
-    let card = match Card::find() {
+fn find_card() -> core::result::Result<Option<Box<dyn Card>>, Failure> {
+    if let Some(card) = Hda::find()? {
+        return Ok(Some(Box::new(card)));
+    }
+    Ok(Ac97::find()?.map(|card| Box::new(card) as Box<dyn Card>))
+}
+
+/// Starts the card, if there is one, with the volume it had, and returns its name. The disk has to
+/// be there already.
+pub fn init() -> core::result::Result<Option<&'static str>, &'static str> {
+    let card = match find_card() {
         Ok(Some(card)) => card,
-        Ok(None) => return Ok(false),
+        Ok(None) => return Ok(None),
         Err(Failure::NoMemory) => return Err("no hay memoria"),
         Err(Failure::Broken(what)) => return Err(what),
     };
@@ -93,15 +111,18 @@ pub fn init() -> core::result::Result<bool, &'static str> {
         is_muted: false,
         is_mono: false,
     });
+    let name = card.name();
     *ENGINE.lock() = Some(Engine {
         card,
         streams: Vec::new(),
+        recordings: Vec::new(),
         sessions: BTreeMap::new(),
         played: 0,
         written: 0,
         base: 0,
         is_playing: false,
         resting: 0,
+        recorded: None,
         chosen,
         mix: Vec::new(),
     });
@@ -118,23 +139,69 @@ pub fn init() -> core::result::Result<bool, &'static str> {
             }
         }
     });
-    thread.map(|_| true).map_err(|_| "no hay memoria")
+    thread.map(|_| Some(name)).map_err(|_| "no hay memoria")
 }
 
 fn scale(sample: i32, volume: u32) -> i32 {
     (sample as i64 * volume as i64 / sound::FULL as i64) as i32
 }
 
+/// There is something to sound or to record.
+fn wake_engine() {
+    STARTS.fetch_add(1, Ordering::Relaxed);
+    scheduler::wake(STARTS.as_ptr() as usize);
+}
+
 impl Engine {
-    /// Mixes what is missing. Returns whether there has to be another round.
+    /// Does what there is to do. Returns whether there has to be another round.
     fn round(&mut self) -> bool {
+        let records = self.listen();
+        self.sound() || records
+    }
+
+    /// Gives what has been recorded since the last time to whoever wants it.
+    fn listen(&mut self) -> bool {
+        self.recordings
+            .retain(|recording| recording.strong_count() > 0);
+        let all = self.recordings.iter().filter_map(Weak::upgrade);
+        let wanted: Vec<_> = all.filter(|recording| recording.is_running()).collect();
+        if wanted.is_empty() {
+            if self.recorded.take().is_some() {
+                self.card.stop_recording();
+            }
+            return false;
+        }
+        let Some(before) = self.recorded else {
+            let has_started = self.card.record().is_ok();
+            self.recorded = has_started.then_some(0);
+            return has_started;
+        };
+        let now = self.card.recorded();
+        let count = (now + FRAMES - before) % FRAMES;
+        let frames: Vec<Frame> = (before..before + count)
+            .map(|index| self.card.take(index))
+            .collect();
+        self.recorded = Some(now);
+        if count > 0 {
+            wanted
+                .iter()
+                .for_each(|recording| recording.arrive(&frames));
+        }
+        true
+    }
+
+    /// Mixes what is missing. Returns whether there has to be another round.
+    fn sound(&mut self) -> bool {
         self.streams.retain(|stream| stream.strong_count() > 0);
         let streams: Vec<_> = self.streams.iter().filter_map(Weak::upgrade).collect();
         if streams.iter().any(|stream| stream.state.lock().is_running) {
             self.resting = 0;
         } else {
             self.resting += 1;
-            if !self.is_playing || self.resting > REST {
+            if !self.is_playing {
+                return false;
+            }
+            if self.resting > REST {
                 self.card.stop();
                 self.is_playing = false;
                 return false;
@@ -267,6 +334,7 @@ pub fn information() -> SoundInformation {
             position: engine.played,
             time: time::uptime(),
             is_mono: engine.chosen.is_mono as u32,
+            can_record: engine.card.can_record() as u32,
             ..SoundInformation::default()
         },
         None => SoundInformation::default(),
@@ -412,8 +480,7 @@ impl Stream {
             sound::START => {
                 state.is_running = true;
                 drop(state);
-                STARTS.fetch_add(1, Ordering::Relaxed);
-                scheduler::wake(STARTS.as_ptr() as usize);
+                wake_engine();
             }
             sound::STOP => state.is_running = false,
             sound::RESET => {
@@ -448,6 +515,7 @@ impl Stream {
             position: state.taken - coming,
             time: time::uptime(),
             is_mono: 0,
+            can_record: 0,
         }
     }
 }

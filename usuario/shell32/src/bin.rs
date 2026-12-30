@@ -207,7 +207,8 @@ pub fn list(drive: Option<u16>) -> Vec<Deleted> {
             // SAFETY: it only returns a number.
             let present = unsafe { GetLogicalDrives() };
             let letters = (0..26u16).filter(|at| present >> at & 1 != 0);
-            letters.map(|at| b'A' as u16 + at).collect()
+            let letters = letters.map(|at| b'A' as u16 + at);
+            letters.filter(|&drive| has_bin(drive)).collect()
         }
     };
     let mut all = Vec::new();
@@ -240,6 +241,13 @@ fn size_of_all(path: &[u16]) -> u64 {
     }
 }
 
+/// Neither the folders of another computer nor the USB sticks have one: what is deleted there is not
+/// kept.
+fn has_bin(drive: u16) -> bool {
+    let drive = [drive, COLON];
+    !crate::info::is_remote(&drive) && !crate::info::is_removable(&drive)
+}
+
 /// How much fits in the Recycle Bin of a disk: a tenth of it.
 fn capacity(drive: u16) -> u64 {
     let root = [drive, COLON, BACKSLASH, 0];
@@ -252,7 +260,9 @@ fn capacity(drive: u16) -> u64 {
 /// Whether something can go to the Recycle Bin instead of being deleted completely.
 pub fn accepts(path: &[u16]) -> bool {
     match path {
-        [drive, COLON, BACKSLASH, _, ..] => !holds(path) && size_of_all(path) <= capacity(*drive),
+        [drive, COLON, BACKSLASH, _, ..] => {
+            has_bin(*drive) && !holds(path) && size_of_all(path) <= capacity(*drive)
+        }
         _ => false,
     }
 }
@@ -325,8 +335,11 @@ pub fn put(path: &[u16]) -> Done<Vec<u16>> {
     let &[drive, COLON, BACKSLASH, _, ..] = path else {
         return Err(TOO_BIG);
     };
+    if !has_bin(drive) || holds(path) {
+        return Err(TOO_BIG);
+    }
     let (size, most) = (size_of_all(path), capacity(drive));
-    if holds(path) || size > most {
+    if size > most {
         return Err(TOO_BIG);
     }
     let own = create(drive)?;

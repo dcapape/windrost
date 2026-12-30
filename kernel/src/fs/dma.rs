@@ -6,7 +6,8 @@
 //! exchange buffers from anywhere will do, the controller only sees addresses it understands and,
 //! if it gets stuck, it cannot write to memory that already belongs to someone else.
 
-use super::ata::{MAX_SECTORS, SECTOR, TIMEOUT_TICKS, acknowledge, failed};
+use super::ata::{TIMEOUT_TICKS, acknowledge, failed};
+use super::disk::{MAX_SECTORS, SECTOR};
 use crate::arch::pci::{self, Device};
 use crate::arch::port::{inb, outb, outl};
 use crate::arch::{cpu, processor};

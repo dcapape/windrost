@@ -1,7 +1,7 @@
 //! Small functions of other Windows DLLs that mi-os gathers in this one: `advapi32`, `userenv` and
 //! `bcryptprimitives`. Also what cannot be done yet and programs know may fail.
 
-use crate::text::{collect, copy_text, to_wide, wide};
+use crate::text::{collect, copy_text, pointer, to_wide, wide};
 use crate::{Bool, FALSE, TRUE, error, fail};
 use alloc::vec::Vec;
 use core::ptr;
@@ -264,23 +264,31 @@ pub unsafe extern "system" fn GetShortPathNameW(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDiskFreeSpaceExA(
-    _folder: *const u8,
+    path: *const u8,
     available: *mut u64,
     total: *mut u64,
     free: *mut u64,
 ) -> Bool {
-    unsafe { crate::volume::GetDiskFreeSpaceExW(ptr::null(), available, total, free) }
+    unsafe { crate::volume::GetDiskFreeSpaceExW(pointer(&to_wide(path)), available, total, free) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDiskFreeSpaceA(
-    _root: *const u8,
+    path: *const u8,
     sectors_per_unit: *mut u32,
     sector: *mut u32,
     free: *mut u32,
     total: *mut u32,
 ) -> Bool {
-    unsafe { crate::volume::GetDiskFreeSpaceW(ptr::null(), sectors_per_unit, sector, free, total) }
+    unsafe {
+        crate::volume::GetDiskFreeSpaceW(
+            pointer(&to_wide(path)),
+            sectors_per_unit,
+            sector,
+            free,
+            total,
+        )
+    }
 }
 
 /// `number * numerator / denominator` without overflowing along the way, rounded.

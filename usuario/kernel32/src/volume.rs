@@ -1,6 +1,9 @@
 //! Copying, moving and describing files, and disk data.
 
-use crate::file::{CloseHandle, CreateFileW, Request, open, open_existing, query, set};
+use crate::file::{
+    CloseHandle, CreateFileW, DeleteFileW, GetCurrentDirectoryW, GetFileAttributesW, Request, open,
+    open_existing, query, set,
+};
 use crate::native::*;
 use crate::overlapped::{Overlapped, ReadFile};
 use crate::text::{copy_text, pointer, to_wide, wide};
@@ -8,17 +11,26 @@ use crate::{Bool, FALSE, INVALID_HANDLE, TRUE, error, fail, finish};
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{
-    FileBasicInformation, FileRenameInformation, FileStandardInformation, IoStatus, Status,
-    UnicodeString, VOLUME_DEVICE, VolumeSizeInformation, file,
+    CURRENT_PROCESS, DriveMap, FileBasicInformation, FileRenameInformation,
+    FileStandardInformation, IoStatus, Status, UnicodeString, VOLUME_DEVICE, VolumeAttributes,
+    VolumeInformation, VolumeSizeInformation, file, process,
 };
+use core::mem::offset_of;
 use core::ptr;
 
-/// Serial numbers given to the only volume.
-const SERIAL: u32 = 0x4D49_4F53;
 const MAX_NAME: usize = 1024;
 
 /// Path of an open file, without the drive.
 fn name(handle: u64) -> Result<Vec<u16>, Status> {
+    text_of(handle, file::NAME_INFORMATION)
+}
+
+/// The device of the drive of an open file.
+fn device_of(handle: u64) -> Result<Vec<u16>, Status> {
+    text_of(handle, file::VOLUME_NAME_INFORMATION)
+}
+
+fn text_of(handle: u64, class: u32) -> Result<Vec<u16>, Status> {
     #[repr(C)]
     struct Name {
         length: u32,
@@ -31,9 +43,121 @@ fn name(handle: u64) -> Result<Vec<u16>, Status> {
     let mut io = IoStatus::default();
     let (buffer, size) = ((&raw mut answer).cast(), size_of::<Name>() as u32);
     // SAFETY: the pointers are valid during the call.
-    unsafe { NtQueryInformationFile(handle, &mut io, buffer, size, file::NAME_INFORMATION) }
-        .ok()?;
+    unsafe { NtQueryInformationFile(handle, &mut io, buffer, size, class) }.ok()?;
     Ok(answer.text[..answer.length as usize / 2].to_vec())
+}
+
+/// The letter of a drive, from its device. That of a shared folder has it inside.
+fn letter_of(device: &[u16]) -> u16 {
+    let mut pairs = device.windows(3);
+    match pairs.find(|part| part[0] == b';' as u16 && part[2] == COLON) {
+        Some(part) => part[1],
+        None if VOLUME_DEVICE.encode_utf16().eq(device.iter().copied()) => b'C' as u16,
+        // One that has been plugged in.
+        None => {
+            let is_it = |&letter: &u16| drive_device(letter).is_ok_and(|other| other == device);
+            letters().find(is_it).unwrap_or(b'C' as u16)
+        }
+    }
+}
+
+const COLON: u16 = b':' as u16;
+
+/// The root of the drive of a path (that of the current folder if there is none), with its null.
+fn root_of(path: *const u16) -> [u16; 4] {
+    const BACKSLASH: u16 = b'\\' as u16;
+    let path = match path.is_null() {
+        true => &[][..],
+        // SAFETY: whoever calls has been given a text by the program.
+        false => unsafe { wide(path) },
+    };
+    let path = match path {
+        [BACKSLASH, BACKSLASH, 0x3F | 0x2E, BACKSLASH, rest @ ..] => rest,
+        path => path,
+    };
+    let letter = match path {
+        &[letter, COLON, ..] => letter,
+        _ => {
+            let mut current = alloc::vec![0; MAX_NAME];
+            // SAFETY: it says how much fits.
+            unsafe { GetCurrentDirectoryW(MAX_NAME as u32, current.as_mut_ptr()) };
+            match current[1] {
+                COLON => current[0],
+                _ => b'C' as u16,
+            }
+        }
+    };
+    [letter, COLON, BACKSLASH, 0]
+}
+
+/// The drives there are.
+pub fn drives() -> DriveMap {
+    let mut map = DriveMap::default();
+    // SAFETY: it says how much fits.
+    unsafe {
+        let size = size_of::<DriveMap>() as u32;
+        let target = (&raw mut map).cast();
+        NtQueryInformationProcess(
+            CURRENT_PROCESS,
+            process::DRIVES,
+            target,
+            size,
+            ptr::null_mut(),
+        );
+    }
+    map
+}
+
+/// The kind of the drive with that letter, if there is one.
+fn kind_of(letter: u16) -> Option<u32> {
+    let letter = u8::try_from(letter).ok()?.to_ascii_uppercase();
+    let at = letter.checked_sub(b'A').filter(|&at| at < 26)?;
+    let map = drives();
+    (map.present >> at & 1 != 0).then(|| map.kinds[at as usize] as u32)
+}
+
+/// Something about the volume of an open file.
+fn query_volume<T: Default + Copy>(handle: u64, class: u32) -> Result<T, Status> {
+    let mut io = IoStatus::default();
+    let mut value = T::default();
+    let (buffer, size) = ((&raw mut value).cast(), size_of::<T>() as u32);
+    // SAFETY: it says how much fits. It is only used with structures of integers.
+    unsafe { NtQueryVolumeInformationFile(handle, &mut io, buffer, size, class) }.ok()?;
+    Ok(value)
+}
+
+/// What there is before a text, and the text.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Labelled([u16; 300]);
+
+impl Default for Labelled {
+    fn default() -> Self {
+        Self([0; 300])
+    }
+}
+
+impl Labelled {
+    fn number(&self, at: usize) -> u32 {
+        self.0[at / 2] as u32 | (self.0[at / 2 + 1] as u32) << 16
+    }
+
+    /// The text at some byte, whose length in bytes is at another.
+    fn text(&self, at: usize, length_at: usize) -> &[u16] {
+        let text = &self.0[at / 2..];
+        &text[..(self.number(length_at) as usize / 2).min(text.len())]
+    }
+}
+
+/// The serial number and the label of the volume of an open file.
+fn label_of(handle: u64) -> Result<(u32, Vec<u16>), Status> {
+    let found: Labelled = query_volume(handle, file::VOLUME_INFORMATION)?;
+    let label = found.text(
+        VolumeInformation::LABEL,
+        offset_of!(VolumeInformation, label_length),
+    );
+    let serial = found.number(offset_of!(VolumeInformation, serial));
+    Ok((serial, label.to_vec()))
 }
 
 fn halves(value: i64) -> [u32; 2] {
@@ -64,7 +188,7 @@ fn describe(handle: u64) -> Result<HandleInformation, Status> {
         created: halves(basic.creation_time),
         accessed: halves(basic.last_access_time),
         written: halves(basic.last_write_time),
-        volume: SERIAL,
+        volume: 0,
         size_high: (standard.end_of_file >> 32) as u32,
         size_low: standard.end_of_file as u32,
         links: 1,
@@ -78,7 +202,12 @@ pub unsafe extern "system" fn GetFileInformationByHandle(
     handle: u64,
     target: *mut HandleInformation,
 ) -> Bool {
-    finish(describe(handle).map(|information| unsafe { *target = information }))
+    finish(describe(handle).and_then(|mut information| {
+        information.volume = label_of(handle)?.0;
+        // SAFETY: the caller guarantees it.
+        unsafe { *target = information };
+        Ok(())
+    }))
 }
 
 /// Space is handed out in chunks of this size.
@@ -136,7 +265,8 @@ pub unsafe extern "system" fn GetFileInformationByHandleEx(
                 size,
             ),
             IDENTITY => put(
-                describe(handle).map(|i| [SERIAL, 0, i.index_low, i.index_high, 0, 0]),
+                describe(handle)
+                    .and_then(|i| Ok([label_of(handle)?.0, 0, i.index_low, i.index_high, 0, 0])),
                 buffer,
                 size,
             ),
@@ -328,14 +458,16 @@ pub unsafe extern "system" fn GetFinalPathNameByHandleW(
     flags: u32,
 ) -> u32 {
     const NO_VOLUME: u32 = 4;
-    match name(handle) {
-        Ok(path) => {
+    let both = name(handle).and_then(|name| Ok((name, device_of(handle)?)));
+    match both {
+        Ok((path, device)) => {
             let prefix = if flags & NO_VOLUME != 0 {
-                ""
+                Vec::new()
             } else {
-                r"\\?\C:"
+                let prefix = r"\\?\".encode_utf16();
+                prefix.chain([letter_of(&device), COLON]).collect()
             };
-            let text: Vec<u16> = prefix.encode_utf16().chain(path).collect();
+            let text = [prefix, path].concat();
             unsafe { copy_text(&text, buffer, size) }
         }
         Err(status) => finish(Err(status)) as u32,
@@ -345,17 +477,31 @@ pub unsafe extern "system" fn GetFinalPathNameByHandleW(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> Bool {
     const REPLACE: u32 = 1;
+    const COPY_ALLOWED: u32 = 2;
     if to.is_null() {
         return fail(error::NOT_SUPPORTED); // delete it on restart
     }
     let handle = unsafe { open_existing(from, file::DELETE, file::OPEN_REPARSE_POINT) };
-    let to = unsafe { wide(to) };
-    finish(handle.and_then(|handle| rename(handle.0, to, flags & REPLACE != 0)))
+    let replaces = flags & REPLACE != 0;
+    let done = handle.and_then(|handle| rename(handle.0, unsafe { wide(to) }, replaces));
+    if done == Err(Status::NOT_SAME_DEVICE) && flags & COPY_ALLOWED != 0 {
+        let is_folder = unsafe { GetFileAttributesW(from) };
+        let is_folder = is_folder & file::ATTRIBUTE_DIRECTORY != 0;
+        // Not even Windows takes folders to another drive.
+        if !is_folder {
+            return unsafe {
+                (CopyFileW(from, to, !replaces as Bool) != FALSE && DeleteFileW(from) != FALSE)
+                    as Bool
+            };
+        }
+    }
+    finish(done)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MoveFileW(from: *const u16, to: *const u16) -> Bool {
-    unsafe { MoveFileExW(from, to, 0) }
+    const COPY_ALLOWED: u32 = 2;
+    unsafe { MoveFileExW(from, to, COPY_ALLOWED) }
 }
 
 #[unsafe(no_mangle)]
@@ -365,7 +511,7 @@ pub unsafe extern "system" fn MoveFileExA(from: *const u8, to: *const u8, flags:
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn MoveFileA(from: *const u8, to: *const u8) -> Bool {
-    unsafe { MoveFileExA(from, to, 0) }
+    unsafe { MoveFileW(pointer(&to_wide(from)), pointer(&to_wide(to))) }
 }
 
 /// Puts a file in the place of another, which becomes the backup if requested. The new one keeps
@@ -634,6 +780,22 @@ pub unsafe extern "system" fn GetTempFileNameW(
     fail(error::FILE_EXISTS) as u32
 }
 
+/// The device of the drive with that letter.
+pub fn drive_device(letter: u16) -> Result<Vec<u16>, Status> {
+    let root = [letter, COLON, b'\\' as u16, 0];
+    // SAFETY: the text ends in a null.
+    let handle = unsafe { open_existing(root.as_ptr(), file::READ_ATTRIBUTES, 0) }?;
+    device_of(handle.0)
+}
+
+/// The letters of the drives there are.
+fn letters() -> impl Iterator<Item = u16> {
+    let present = drives().present;
+    (0..26u16)
+        .filter(move |at| present >> at & 1 != 0)
+        .map(|at| b'A' as u16 + at)
+}
+
 /// What the device of a drive is called or, without a name, which drives there are. They are lists
 /// of texts.
 #[unsafe(no_mangle)]
@@ -642,12 +804,23 @@ pub unsafe extern "system" fn QueryDosDeviceW(
     target: *mut u16,
     size: u32,
 ) -> u32 {
-    let text = match unsafe { wide(name) } {
-        [] => "C:",
-        [0x43 | 0x63, 0x3A] => VOLUME_DEVICE,
+    let mut list = Vec::new();
+    match unsafe { wide(name) } {
+        [] => {
+            for letter in letters() {
+                list.extend([letter, COLON, 0]);
+            }
+        }
+        &[letter, COLON] => match drive_device(letter) {
+            Ok(device) => {
+                list = device;
+                list.push(0);
+            }
+            Err(_) => return fail(error::FILE_NOT_FOUND) as u32,
+        },
         _ => return fail(error::FILE_NOT_FOUND) as u32,
-    };
-    let list: Vec<u16> = text.encode_utf16().chain([0, 0]).collect();
+    }
+    list.push(0);
     if target.is_null() || (size as usize) < list.len() {
         return fail(error::INSUFFICIENT_BUFFER) as u32;
     }
@@ -677,16 +850,19 @@ pub unsafe extern "system" fn GetTempFileNameA(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn GetLogicalDrives() -> u32 {
-    1 << 2 // only C:
+    drives().present
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDriveTypeW(root: *const u16) -> u32 {
     const NO_ROOT: u32 = 1;
-    const FIXED: u32 = 3;
-    match unsafe { wide(root) } {
-        [] | [0x43 | 0x63, 0x3A, ..] => FIXED,
-        volume if VOLUME.encode_utf16().eq(volume.iter().copied()) => FIXED,
+    let text = match root.is_null() {
+        true => &[][..],
+        false => unsafe { wide(root) },
+    };
+    match text {
+        [] | [_, COLON, ..] => kind_of(root_of(root)[0]).unwrap_or(NO_ROOT),
+        volume if VOLUME.encode_utf16().eq(volume.iter().copied()) => DriveMap::FIXED as u32,
         _ => NO_ROOT,
     }
 }
@@ -698,20 +874,15 @@ pub unsafe extern "system" fn GetDriveTypeA(root: *const u8) -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetDiskFreeSpaceExW(
-    _folder: *const u16,
+    folder: *const u16,
     available: *mut u64,
     total: *mut u64,
     free: *mut u64,
 ) -> Bool {
-    let root = [0x43, 0x3A, 0x5C, 0];
+    let root = root_of(folder);
     let handle = unsafe { open_existing(root.as_ptr(), file::READ_ATTRIBUTES, 0) };
     finish(handle.and_then(|handle| {
-        let mut io = IoStatus::default();
-        let mut size = VolumeSizeInformation::default();
-        let buffer = (&raw mut size).cast();
-        let length = size_of::<VolumeSizeInformation>() as u32;
-        let class = file::SIZE_INFORMATION;
-        unsafe { NtQueryVolumeInformationFile(handle.0, &mut io, buffer, length, class) }.ok()?;
+        let size: VolumeSizeInformation = query_volume(handle.0, file::SIZE_INFORMATION)?;
         let unit = size.sectors_per_unit as u64 * size.sector_size as u64;
         for (target, units) in [
             (available, size.free),
@@ -728,7 +899,7 @@ pub unsafe extern "system" fn GetDiskFreeSpaceExW(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetVolumeInformationW(
-    _root: *const u16,
+    root: *const u16,
     label: *mut u16,
     label_size: u32,
     serial: *mut u32,
@@ -737,28 +908,22 @@ pub unsafe extern "system" fn GetVolumeInformationW(
     system: *mut u16,
     system_size: u32,
 ) -> Bool {
+    let root = root_of(root);
     unsafe {
-        if !label.is_null() {
-            copy_text(
-                &"MI-OS".encode_utf16().collect::<Vec<_>>(),
+        match open_existing(root.as_ptr(), file::READ_ATTRIBUTES, 0) {
+            Ok(handle) => GetVolumeInformationByHandleW(
+                handle.0,
                 label,
                 label_size,
-            );
-        }
-        if !system.is_null() {
-            copy_text(
-                &"FAT32".encode_utf16().collect::<Vec<_>>(),
+                serial,
+                maximum_name,
+                flags,
                 system,
                 system_size,
-            );
-        }
-        for (target, value) in [(serial, SERIAL), (maximum_name, 255), (flags, 6)] {
-            if !target.is_null() {
-                *target = value;
-            }
+            ),
+            Err(status) => finish(Err(status)),
         }
     }
-    TRUE
 }
 
 /// Partial locks would only matter to other processes: they are simply accepted.
@@ -864,7 +1029,7 @@ pub unsafe extern "system" fn GetBinaryTypeW(path: *const u16, kind: *mut u32) -
     TRUE
 }
 
-// --- The only volume ---
+// --- Volumes: only `C:` has a name of its own ---
 
 const ROOT: &str = "C:\\";
 const VOLUME: &str = r"\\?\Volume{4d494f53-0000-0000-0000-000000000000}\";
@@ -880,19 +1045,24 @@ unsafe fn give(text: &str, target: *mut u16, size: u32) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetVolumePathNameW(
-    _path: *const u16,
+    path: *const u16,
     target: *mut u16,
     size: u32,
 ) -> Bool {
-    unsafe { give(ROOT, target, size) }
+    let root = root_of(path);
+    unsafe { give(&String::from_utf16_lossy(&root[..3]), target, size) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetVolumeNameForVolumeMountPointW(
-    _path: *const u16,
+    path: *const u16,
     target: *mut u16,
     size: u32,
 ) -> Bool {
+    // Only that one has a name of its own.
+    if !matches!(u8::try_from(root_of(path)[0]), Ok(b'C' | b'c')) {
+        return fail(error::INVALID_PARAMETER);
+    }
     unsafe { give(VOLUME, target, size) }
 }
 
@@ -934,7 +1104,7 @@ pub extern "system" fn FindVolumeClose(_search: u64) -> Bool {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetVolumeInformationByHandleW(
-    _file: u64,
+    file: u64,
     label: *mut u16,
     label_size: u32,
     serial: *mut u32,
@@ -943,23 +1113,49 @@ pub unsafe extern "system" fn GetVolumeInformationByHandleW(
     system: *mut u16,
     system_size: u32,
 ) -> Bool {
-    unsafe {
-        GetVolumeInformationW(
-            ptr::null(),
-            label,
-            label_size,
-            serial,
+    let both = label_of(file).and_then(|label| {
+        let attributes: Labelled = query_volume(file, file::ATTRIBUTE_INFORMATION)?;
+        Ok((label, attributes))
+    });
+    let ((number, own), attributes) = match both {
+        Ok(both) => both,
+        Err(status) => return finish(Err(status)),
+    };
+    let name = attributes.text(
+        size_of::<VolumeAttributes>(),
+        offset_of!(VolumeAttributes, name_length),
+    );
+    let numbers = [
+        (serial, number),
+        (
             maximum_name,
+            attributes.number(offset_of!(VolumeAttributes, maximum_name)),
+        ),
+        (
             flags,
-            system,
-            system_size,
-        )
+            attributes.number(offset_of!(VolumeAttributes, attributes)),
+        ),
+    ];
+    // SAFETY: the caller guarantees that each pointer is null or valid.
+    unsafe {
+        if !label.is_null() {
+            copy_text(&own, label, label_size);
+        }
+        if !system.is_null() {
+            copy_text(name, system, system_size);
+        }
+        for (target, value) in numbers {
+            if !target.is_null() {
+                *target = value;
+            }
+        }
     }
+    TRUE
 }
 
 /// List of the drives, ending in an empty text.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetLogicalDriveStringsW(size: u32, target: *mut u16) -> u32 {
-    let list: Vec<u16> = ROOT.encode_utf16().chain([0]).collect();
-    unsafe { copy_text(&list, target, size) }
+    let list = letters().flat_map(|letter| [letter, COLON, b'\\' as u16, 0]);
+    unsafe { copy_text(&list.collect::<Vec<u16>>(), target, size) }
 }
