@@ -114,9 +114,10 @@ const MOUSE: Curve = Curve {
     distances: [4, 20],
     gains: [ONE, 2 * ONE],
 };
+/// Those that whoever tried it on a real laptop, with a touchpad `06cb:ce44`, chose.
 const TOUCHPAD: Curve = Curve {
     distances: [2, 20],
-    gains: [ONE * 3 / 2, 4 * ONE],
+    gains: [ONE * 15 / 16, ONE * 5 / 2],
 };
 
 impl Curve {
@@ -218,11 +219,11 @@ mod tests {
             speed: 1,
             ..MouseOptions::USUAL
         };
-        assert_eq!(total(&[(1, 0); 40], true, &options), (60, 0));
-        assert_eq!(total(&[(40, 0)], true, &options), (160, 0));
+        assert_eq!(total(&[(1, 0); 40], true, &options), (37, 0));
+        assert_eq!(total(&[(40, 0)], true, &options), (100, 0));
         assert_eq!(
             total(&[(i32::MIN, i32::MAX)], true, &options),
-            (-16384, 16384)
+            (-10240, 10240)
         );
     }
 }
