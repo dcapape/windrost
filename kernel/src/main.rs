@@ -10,11 +10,13 @@ mod desktop;
 mod display;
 mod exception;
 mod fs;
+mod host;
 mod information;
 mod input;
 mod job;
 mod kept;
 mod keyboard;
+mod layouts;
 mod letters;
 mod limine;
 mod memory;
@@ -117,7 +119,9 @@ extern "C" fn kmain() -> ! {
     }
 
     display::restore();
+    layouts::restore();
     kept::init();
+    host::init();
 
     match net::init() {
         Ok(Some([a, b, c, d, e, f])) => {
@@ -180,7 +184,7 @@ extern "C" fn kmain() -> ! {
 
 const DEFAULT_PROGRAMS: &str = r"C:\Pruebas\hola-nt.exe;C:\Pruebas\hola.exe";
 /// What is opened at power-on if nothing else is requested. `gestor.exe` installs it.
-const SHELL: &str = r"C:\Apps\brush\brush.exe";
+const SHELL: &str = r"C:\Program Files\Gestor\brush\brush.exe";
 /// And before it, the desktop, which comes with mi-os.
 const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 
@@ -222,7 +226,7 @@ fn keep_open(program: &str) {
     loop {
         let main = console::Shared::MAIN;
         let before = main.input.keys_read();
-        run_program(program);
+        run_program(&alloc::format!("\"{program}\""));
         if main.input.keys_read() == before {
             break;
         }
@@ -239,15 +243,19 @@ fn run_programs(programs: &str) {
     programs.split(';').for_each(run_program);
 }
 
-/// Runs a command line: the path of a program and its arguments. With `<nul` at the end, the
-/// program cannot read from the keyboard.
+/// Runs a command line: the path of a program, in quotes if it has spaces, and its arguments. With
+/// `<nul` at the end, the program cannot read from the keyboard.
 fn run_program(line: &str) {
     println!("> {line}");
     let (line, interactive) = match line.strip_suffix(" <nul") {
         Some(line) => (line, false),
         None => (line, true),
     };
-    let (path, arguments) = line.split_once(' ').unwrap_or((line, ""));
+    let quoted = line.strip_prefix('"').and_then(|rest| rest.split_once('"'));
+    let (path, arguments) = match quoted {
+        Some((path, arguments)) => (path, arguments.trim_start()),
+        None => line.split_once(' ').unwrap_or((line, "")),
+    };
     let result = process::run(path, arguments, interactive);
     console::reset();
     match result {

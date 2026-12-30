@@ -611,7 +611,7 @@ unsafe fn bitmap_from(data: &[u8], bits: Option<usize>, section: bool) -> u64 {
     }
 }
 
-unsafe fn read_file(name: &[u16]) -> Option<Vec<u8>> {
+pub unsafe fn read_file(name: &[u16]) -> Option<Vec<u8>> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CreateFileW(

@@ -63,23 +63,22 @@ it, update the pin and run `cargo xtask components prepare`.
   texts there are in Turkish, with their English.
 - Say in each pull request what has not been tested on a real Windows.
 
-Pull requests opened on 28-12-2026, and #12 on 29-12-2026, in `Alttrest/RustShell`:
+Pull requests in `Alttrest/RustShell`. #1, #3, #5, #9 and #10 were merged on 29-12-2026. These are
+open, rebased on 30-12-2026 except #6, which waits for the author's decision:
 
 | PR | Branch of the fork | What |
 | --- | --- | --- |
-| [#1](https://github.com/Alttrest/RustShell/pull/1) | `pr/gnu-build` | Build without `rc.exe` |
 | [#2](https://github.com/Alttrest/RustShell/pull/2) | `pr/languages` | A file for each language, and Spanish |
-| [#3](https://github.com/Alttrest/RustShell/pull/3) | `pr/active-window` | The active window in the taskbar |
 | [#4](https://github.com/Alttrest/RustShell/pull/4) | `pr/highlight-pointer` | Highlight what is under the pointer |
-| [#5](https://github.com/Alttrest/RustShell/pull/5) | `pr/start-menu` | Empty search and current apps in Start |
 | [#6](https://github.com/Alttrest/RustShell/pull/6) | `pr/weather-city` | Weather only for a chosen city |
 | [#7](https://github.com/Alttrest/RustShell/pull/7) | `pr/desktop-file-actions` | File actions for the desktop icons |
 | [#8](https://github.com/Alttrest/RustShell/pull/8) | `pr/taskbar-options` | Taskbar options |
-| [#9](https://github.com/Alttrest/RustShell/pull/9) | `pr/desktop-refresh` | Follow the changes other programs make to the desktop |
-| [#10](https://github.com/Alttrest/RustShell/pull/10) | `pr/recycle-bin` | The Recycle Bin on the desktop, on top of #9 |
 | [#11](https://github.com/Alttrest/RustShell/pull/11) | `pr/notification-area` | Notification area without Explorer, on top of #8 |
 | [#12](https://github.com/Alttrest/RustShell/pull/12) | `pr/clock-settings` | Regional formats, seconds and hiding the clock |
+| [#13](https://github.com/Alttrest/RustShell/pull/13) | `pr/start-menu-icons` | Repaint Start when an icon arrives |
 
-#3 and #4 conflict a little: whichever is merged second needs a rebase. So does #12 with #3, #6, #8 and
-#11. If both #7 and #10 are merged, the file actions of #7 have to leave the Recycle Bin
-out, as in our branch.
+The author wants #8 first and then #11. After merging one, these need a rebase: #2 with #6, #7, #8
+and #11; #4 with #8 and #11; #12 with #6, #8 and #11; #7 with #11. #13 conflicts with none.
+
+Their screenshots are in the branch `pr-images` of the fork, and the descriptions link to its commits:
+do not delete it.

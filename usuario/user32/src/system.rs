@@ -102,6 +102,10 @@ pub unsafe extern "system" fn SystemParametersInfoW(
         }
         TRUE
     };
+    // SAFETY: the caller guarantees what each action asks for.
+    if let Some(done) = unsafe { crate::keyboard::parameter(action, parameter, target, flags) } {
+        return done;
+    }
     match action {
         0x30 => {
             // SPI_GETWORKAREA
@@ -150,13 +154,11 @@ pub unsafe extern "system" fn SystemParametersInfoW(
             }
             TRUE
         }
-        0x68 => write(3),  // SPI_GETWHEELSCROLLLINES
-        0x6C => write(3),  // SPI_GETWHEELSCROLLCHARS
-        0x16 => write(1),  // SPI_GETKEYBOARDDELAY
-        0x0A => write(31), // SPI_GETKEYBOARDSPEED
-        0x26 => write(1),  // SPI_GETDRAGFULLWINDOWS
-        0x4A => write(1),  // SPI_GETFONTSMOOTHING
-        0x42 => FALSE,     // SPI_GETHIGHCONTRAST
+        0x68 => write(3), // SPI_GETWHEELSCROLLLINES
+        0x6C => write(3), // SPI_GETWHEELSCROLLCHARS
+        0x26 => write(1), // SPI_GETDRAGFULLWINDOWS
+        0x4A => write(1), // SPI_GETFONTSMOOTHING
+        0x42 => FALSE,    // SPI_GETHIGHCONTRAST
         // With grays: mi-os fonts do not use the three colors of each pixel.
         0x200A => write(1),          // SPI_GETFONTSMOOTHINGTYPE
         0x200C => write(1400),       // SPI_GETFONTSMOOTHINGCONTRAST

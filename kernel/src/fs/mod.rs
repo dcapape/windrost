@@ -4,6 +4,7 @@ mod ata;
 mod dma;
 mod fat;
 mod journal;
+pub mod setup;
 mod watch;
 
 use crate::port::Link;
@@ -19,6 +20,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 pub use dma::{interrupt, is_busy};
 use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
+pub use setup::{create_folders, install};
 use watch::{Ended, Watch};
 
 type Result<T = ()> = core::result::Result<T, Status>;
@@ -961,154 +963,6 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     data.resize(size as usize, 0);
     opened.read(0, &mut data)?;
     Ok(data)
-}
-
-/// The launcher of the task manager, which is now opened directly.
-const OLD_TASKS_LAUNCHER: &str = r"C:\Windows\Unix\taskman.exe";
-
-/// Folders that programs take for granted: they are in the environment variables.
-const FOLDERS: [&str; 2] = [r"C:\Temp", r"C:\Users\usuario"];
-const TESTS_FOLDER: &str = r"C:\Pruebas";
-/// What the first versions of mi-os put in the root of the disk.
-const ONCE_IN_ROOT: [&str; 20] = [
-    "minimo.exe",
-    "hola-nt.exe",
-    "hola.exe",
-    "pruebas.exe",
-    "excepciones.exe",
-    "com.exe",
-    "hilos.exe",
-    "biblioteca.exe",
-    "rust.exe",
-    "red.exe",
-    "gestor.exe",
-    "procesos.exe",
-    "teclado.exe",
-    "dibujo.exe",
-    "ventanas.exe",
-    "letras.exe",
-    "puertos.exe",
-    "vulkan.exe",
-    "sockets.exe",
-    "certificados.exe",
-];
-
-/// Opens a folder, and creates it if it does not exist and `disposition` asks for it.
-fn open_folder(path: &str, disposition: u32) -> Result<(OpenFile, u64)> {
-    open(
-        &alloc::format!(r"\??\{path}"),
-        &OpenOptions {
-            access: file::READ_ATTRIBUTES,
-            share: file::SHARE_READ | file::SHARE_WRITE,
-            disposition,
-            options: file::DIRECTORY_FILE,
-            attributes: 0,
-        },
-    )
-}
-
-/// Creates a folder and the ones that contain it, if they do not exist.
-pub fn create_folders(path: &str) -> Result {
-    let parents = path.match_indices('\\').skip(1).map(|(at, _)| &path[..at]);
-    for folder in parents.chain([path]) {
-        open_folder(folder, file::OPEN_IF)?;
-    }
-    Ok(())
-}
-
-/// Rustyard updates itself, and the other file holds the version that the ISO brings.
-const UPDATED_PROGRAM: &str = r"C:\Windows\Rustyard\rustyard.exe";
-const UPDATED_ORIGIN: &str = r"C:\Windows\Rustyard\ORIGEN.txt";
-
-/// The settings the media player starts with. From then on they belong to the user.
-const FIRST_SETTINGS: &str = r"C:\Users\usuario\AppData\Roaming\PlayForge\PlayForge.json";
-
-/// Deletes from the root the programs of previous versions, which now go in another folder. Only
-/// the first time: whatever is put there later does not belong to mi-os.
-fn clean_root() {
-    if open_folder(TESTS_FOLDER, file::OPEN).is_ok() {
-        return;
-    }
-    for name in ONCE_IN_ROOT {
-        erase(&alloc::format!(r"C:\{name}"));
-    }
-}
-
-/// Deletes a file of a previous version, if it is there.
-fn erase(path: &str) {
-    let options = OpenOptions {
-        access: file::DELETE,
-        share: 0,
-        disposition: file::OPEN,
-        options: file::NON_DIRECTORY_FILE | file::DELETE_ON_CLOSE,
-        attributes: 0,
-    };
-    match open(&alloc::format!(r"\??\{path}"), &options) {
-        Ok(_) | Err(Status::OBJECT_NAME_NOT_FOUND | Status::OBJECT_PATH_NOT_FOUND) => {}
-        Err(error) => println!("No se puede borrar {path}: {:#x}", error.0),
-    }
-}
-
-/// Whether a file contains exactly that. It reads it in chunks: the kernel heap does not shrink,
-/// and a 60 MB file would leave it that large.
-fn holds(path: &str, data: &[u8]) -> Result<bool> {
-    const CHUNK: usize = 1 << 20;
-    let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
-    if opened.entry()?.size as usize != data.len() {
-        return Ok(false);
-    }
-    let mut buffer = alloc::vec![0; CHUNK.min(data.len())];
-    for (index, expected) in data.chunks(CHUNK).enumerate() {
-        let current = &mut buffer[..expected.len()];
-        opened.read((index * CHUNK) as u64, current)?;
-        if current != expected {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Whether it is on disk, even if it is not like the one in the ISO.
-fn exists(path: &str) -> bool {
-    open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only()).is_ok()
-}
-
-/// Prepares the folders of the disk and copies the files that come in the ISO, if they have
-/// changed. Returns how many it has written.
-pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Result<usize> {
-    clean_root();
-    for folder in FOLDERS {
-        create_folders(folder)?;
-    }
-    erase(OLD_TASKS_LAUNCHER);
-    // The one that updates itself is left as it is while the ISO brings the same version. That file
-    // is written after the program, so if it is the same, the program is already in place.
-    let files: Vec<_> = files.collect();
-    let mut origin = files.iter().filter(|file| file.0 == UPDATED_ORIGIN);
-    let same_version = origin.any(|&(path, data)| holds(path, data).unwrap_or(false));
-    let mut written = 0;
-    for (path, data) in files {
-        let updated = same_version && path == UPDATED_PROGRAM && exists(path);
-        let chosen = path == FIRST_SETTINGS && exists(path);
-        if updated || chosen || holds(path, data).unwrap_or(false) {
-            continue;
-        }
-        let nt_path = alloc::format!(r"\??\{path}");
-        if let Some((folder, _)) = path.rsplit_once('\\') {
-            create_folders(folder)?;
-        }
-        let options = OpenOptions {
-            access: file::GENERIC_WRITE,
-            share: 0,
-            disposition: file::OVERWRITE_IF,
-            options: file::NON_DIRECTORY_FILE,
-            attributes: 0,
-        };
-        open(&nt_path, &options)?.0.write(Some(0), data)?;
-        written += 1;
-    }
-    flush()?;
-    Ok(written)
 }
 
 /// Free clusters of the volume.

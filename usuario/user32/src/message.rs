@@ -3,7 +3,8 @@
 use crate::native::*;
 use crate::window::with;
 use crate::{
-    Bool, FALSE, Procedure, TRUE, copy_data, frame, hooks, input, narrow, notice, raw, window,
+    Bool, FALSE, Procedure, TRUE, copy_data, frame, hooks, input, narrow, notice, raw, shared,
+    window,
 };
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -59,6 +60,8 @@ fn answer(retrieved: &Retrieved) {
     let result = match message {
         LOW_KEY | LOW_MOUSE => hooks::low(&retrieved.message),
         notice::COPY_DATA => copy_data::receive(window, wparam, lparam),
+        notice::GET_TEXT => shared::receive_text(window, wm::GET_TEXT, wparam, lparam),
+        notice::SET_TEXT => shared::receive_text(window, wm::SET_TEXT, wparam, lparam),
         _ => deliver_sent(window, message, wparam, lparam, true),
     };
     let _ = request(operation::REPLY, 0, [retrieved.reply, result, 0, 0]);
@@ -83,16 +86,13 @@ fn send_within(
     if info.process != unsafe { GetCurrentProcessId() } {
         // Pointers are not valid in another process.
         match message {
-            wm::GET_TEXT_LENGTH => {
-                return Ok(window::kernel_text(window, false).map_or(0, |t| t.len() as u64));
-            }
             wm::GET_TEXT => {
-                let (target, size) = (lparam as *mut u16, wparam as i32);
-                return Ok(unsafe { window::GetWindowTextW(window, target, size) } as u64);
+                let target = lparam as *mut u16;
+                return unsafe { shared::get_text(window, info.process, target, wparam, ms) };
             }
             wm::SET_TEXT => {
-                let title = unsafe { crate::text::units(lparam as *const u16) };
-                return Ok(window::set_title(window, title) as u64);
+                let text = lparam as *const u16;
+                return unsafe { shared::set_text(window, info.process, text, ms) };
             }
             copy_data::COPY_DATA => {
                 return unsafe { copy_data::send(window, info.process, wparam, lparam, ms) };
@@ -256,6 +256,21 @@ pub extern "system" fn PostQuitMessage(code: i32) {
 /// Last message retrieved by each thread: `(time, position, pending answer)`.
 static LAST: Lock<BTreeMap<u32, (u32, u64, u64)>> = Lock::new(BTreeMap::new());
 
+/// Takes out of the queue one that was only looked at. What another thread sends goes first, and it
+/// is waiting for its answer: if that comes instead, the other one is looked at again later.
+fn remove(message: &Message) -> Result<(), Status> {
+    let mut retrieved = Retrieved::default();
+    let kind = message.message as u64;
+    let asked = [address(&mut retrieved), kind, kind, 0];
+    request(operation::GET_MESSAGE, message.window, asked)?;
+    match retrieved.kind {
+        Retrieved::SENT => answer(&retrieved),
+        Retrieved::SYSTEM => notice::handle(&retrieved.message),
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Retrieves the next message for the program. What is not for it is handled here.
 fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Message>, Status> {
     loop {
@@ -285,15 +300,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                 }
                 _ if keep => {
                     // It is not for the program: it is removed and the next one is looked at.
-                    let kind = retrieved.message.message as u64;
-                    let asked = [target, kind, kind, 0];
-                    let window = retrieved.message.window;
-                    request(operation::GET_MESSAGE, window, asked)?;
-                    match retrieved.kind {
-                        Retrieved::SENT => answer(&retrieved),
-                        Retrieved::SYSTEM => notice::handle(&retrieved.message),
-                        _ => {}
-                    }
+                    remove(&retrieved.message)?;
                     continue;
                 }
                 _ => continue,
@@ -302,9 +309,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
                 && !frame::leave(retrieved.message.window, keep) =>
             {
                 if keep {
-                    let kind = message::MOUSE_LEAVE as u64;
-                    let window = retrieved.message.window;
-                    request(operation::GET_MESSAGE, window, [target, kind, kind, 0])?;
+                    remove(&retrieved.message)?;
                 }
                 continue;
             }
@@ -313,9 +318,7 @@ fn next(window: u64, (first, last): (u32, u32), flags: u32) -> Result<Option<Mes
         };
         if hooks::discards(&message, retrieved.kind == Retrieved::MOUSE, keep) {
             if keep {
-                let kind = retrieved.message.message as u64;
-                let window = retrieved.message.window;
-                request(operation::GET_MESSAGE, window, [target, kind, kind, 0])?;
+                remove(&retrieved.message)?;
             }
             continue;
         }

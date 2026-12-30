@@ -207,6 +207,13 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
             |(row, first): (&str, u8)| Some(first + row.chars().position(|k| k == c)? as u8);
         ROWS.into_iter().find_map(place)
     };
+    // By their codes: `<códigos 38 2a aa b8>`.
+    if let Some(codes) = key.strip_prefix("<códigos ") {
+        let codes = codes.trim_end_matches('>').split(' ');
+        return codes
+            .map(|code| u8::from_str_radix(code, 16).ok())
+            .collect();
+    }
     // With another key held down: `<mayús+fin>`, `<ctrl+v>`.
     let combined = key.strip_prefix('<').and_then(|key| key.strip_suffix('>'));
     if let Some((modifier, key)) = combined.and_then(|key| key.split_once('+')) {
@@ -536,7 +543,7 @@ impl Vm<'_> {
 
     /// Types a text with the Spanish layout. Characterless keys and mouse
     /// actions go between angle brackets, as does `<foto nombre>`, which saves the
-    /// screen in the machine's folder.
+    /// screen in the machine's folder, and `<pausa ms>`, which stops the machine for a while.
     pub fn type_keys(&self, text: &str) -> Result {
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
@@ -555,6 +562,14 @@ impl Vm<'_> {
             if let Some(ms) = key.strip_prefix("<esperar ") {
                 let ms = ms.trim_end_matches('>').parse()?;
                 std::thread::sleep(std::time::Duration::from_millis(ms));
+                continue;
+            }
+            if let Some(ms) = key.strip_prefix("<pausa ") {
+                // The whole machine, as when the computer sleeps.
+                let ms = ms.trim_end_matches('>').parse()?;
+                manage(&["controlvm", self.name, "pause"])?;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                manage(&["controlvm", self.name, "resume"])?;
                 continue;
             }
             if let Some(ms) = key.strip_prefix("<mantener ") {

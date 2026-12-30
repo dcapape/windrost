@@ -137,6 +137,7 @@ unsafe extern "system" {
     fn SetWindowPos(w: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, f: u32) -> i32;
     fn MoveWindow(window: Handle, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
     fn SetLayeredWindowAttributes(window: Handle, key: u32, alpha: u8, flags: u32) -> i32;
+    fn GetLayeredWindowAttributes(w: Handle, key: *mut u32, alpha: *mut u8, f: *mut u32) -> i32;
     fn GetWindowRect(window: Handle, area: *mut Rect) -> i32;
     fn GetClientRect(window: Handle, area: *mut Rect) -> i32;
     fn ClientToScreen(window: Handle, point: *mut Point) -> i32;
@@ -1314,8 +1315,29 @@ fn behind() {
     }
 }
 
+/// A window that is no longer layered forgets how translucent it was.
+unsafe fn no_longer_layered() {
+    const LAYERED: i64 = 0x8_0000;
+    unsafe {
+        register("translúcida", DefWindowProcW, 17);
+        let window = create("translúcida", "", POPUP, [600, 500, 60, 40], 0, 0);
+        SetWindowLongPtrW(window, -20, LAYERED);
+        SetLayeredWindowAttributes(window, 0, 128, 2);
+        let (mut key, mut alpha, mut flags) = (0, 0, 0);
+        let mut attributes = || {
+            let known = GetLayeredWindowAttributes(window, &mut key, &mut alpha, &mut flags);
+            (known, alpha)
+        };
+        print!("translúcida: {:?}, ", attributes());
+        SetWindowLongPtrW(window, -20, 0);
+        println!("{}", attributes().0);
+        DestroyWindow(window);
+    }
+}
+
 unsafe fn interactive() {
     unsafe {
+        no_longer_layered();
         register("visible", visible, 6);
         register("detrás", logger, 17);
         let (menu, popup) = (CreateMenu(), CreatePopupMenu());

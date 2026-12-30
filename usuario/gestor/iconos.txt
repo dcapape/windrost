@@ -52,6 +52,7 @@ e74e save
 e74f speaker_mute
 e753 cloud
 e756 window_console
+e765 keyboard
 e767 speaker_2
 e768 play
 e769 pause
@@ -60,6 +61,7 @@ e76c chevron_right
 e76e emoji
 e771 paint_brush
 e774 globe
+e776 accessibility
 e777 arrow_sync
 e77a pin_off
 e77b person
@@ -127,12 +129,14 @@ e8f1 library
 e8f4 folder_add
 e8fd text_bullet_list_ltr
 e909 globe
+e90e panel_bottom
 e90f wrench
 e916 timer
 e91b image
 e921 subtract
 e922 maximize
 e923 square_multiple
+e92e keyboard_layout_split
 e930 checkmark_circle
 e945 flash
 e946 info
@@ -152,3 +156,4 @@ eb51 heart
 ec50 folder
 eda2 hard_drive
 ede1 arrow_export_ltr
+f2b7 translate

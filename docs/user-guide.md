@@ -50,15 +50,16 @@ English and Turkish.
   otherwise `cmd`.
 - **Right-click a desktop icon** to open, cut, copy, compress to `.zip`, delete or rename it (F2),
   create a shortcut or see its properties. On a folder, you can also open a terminal or paste into it.
-- **Right-click an empty part of the taskbar** to change the search box, tray icons, position on the
-  screen, alignment, size, auto-hide and grouping of windows, or to open the settings of the clock.
+- **Right-click an empty part of the taskbar** to open the task manager or [its settings](#settings):
+  position on the screen, alignment, size, search box, grouping of windows, auto-hide and tray icons.
 - **The clock** follows the formats of [the settings window](#settings), where you can also hide it or
   show the seconds. The settings button of the Start menu opens that window.
 - **Notification area:** programs that put an icon next to the clock show it there, with its menu and
   its notices. From the fifth one on, they are behind the arrow.
 - **The desktop keeps up to date** when another program creates, renames or deletes something in it.
 - **Weather** is only requested, from `wttr.in`, if you choose a city.
-- Settings are stored in `C:\Users\usuario\AppData\Local\RustShell`.
+- Settings are stored in `C:\Users\usuario\AppData\Local\RustShell`, and those of the taskbar in the
+  registry.
 
 ### Recycle Bin
 
@@ -95,6 +96,9 @@ the Start menu and can be opened with `playforge`. To use another program, choos
   processors, a film at 1280 × 720 and 30 images per second only skips some at the start. mi-os
   starts PlayForge with fast drawing settings, which you can change in **View > Options**.
 - Its settings are in `C:\Users\usuario\AppData\Roaming\PlayForge`.
+- mi-os hands it over to Rustyard, which updates it and removes it like any other of its programs. If
+  you remove it, a new ISO does not bring it back. After an update, restart mi-os: until then PlayForge
+  uses its own settings instead of yours.
 
 ### Sound
 
@@ -183,8 +187,8 @@ Being able to install a program does not guarantee that it works on mi-os.
 
 ### `gestor`, the package manager
 
-`gestor` downloads apps from their official sources and installs them in `C:\Apps`. Its
-commands are:
+`gestor` downloads apps from their official sources and installs them in
+`C:\Program Files\Gestor`. Its commands are:
 
 | Command | What it does |
 |---|---|
@@ -199,7 +203,8 @@ commands are:
 
 From Windows, use `cargo xtask gestor <command>`.
 
-- Installed apps are run by the name of their program, such as `rg` or `bat`.
+- Installed apps are run by the name of their program, such as `rg` or `bat`. Those with windows are
+  also in the Start menu.
 - Downloads use HTTPS, with certificate validation. The SHA-256 published by GitHub is checked; if an
   old file does not have one, `gestor` warns you.
 - If the author does not publish on GitHub, the address and SHA-256 come from the winget repository,
@@ -212,7 +217,8 @@ From Windows, use `cargo xtask gestor <command>`.
   continue.
 
 It also installs newer versions of what mi-os already includes, such as `coreutils`, `notepad0`,
-`mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original.
+`mesa`, `lavapipe` or `dxvk`, but not vkd3d-proton. Your version takes priority, and removing it restores the original. PlayForge is the exception: Rustyard
+updates it.
 
 ### `winget`
 
@@ -246,6 +252,9 @@ published. The changes are:
 - It updates itself from the modified build. The program catalog is still the official one.
 - To remove a program installed from an `.msi`, it opens the `msiexec` list.
 
+Rustyard and what it installs are in `C:\Program Files\Rustyard`. Rustyard itself works with
+`AppData\Local\rustyard`, which is a link to that folder.
+
 Update it with `rustyard update rustyard` or, if you installed it with the package manager, with
 `gestor update rustyard`. The included copy stays updated after a restart, unless you start an
 ISO that contains a different version.
@@ -253,18 +262,15 @@ ISO that contains a different version.
 ### Web browser
 
 The browser of mi-os is [Sanderling](https://github.com/sanderlingbrowser/sanderling), written in Rust
-on top of Servo. It is not included in the ISO. It is pinned to the Start menu and the taskbar, and
-offers to install itself the first time you open it. You can also install it with:
+on top of Servo. It comes with mi-os, as if `gestor` had installed it, and is pinned to the Start menu
+and the taskbar. If you remove it with `gestor remove sanderling`, a new ISO does not bring it back. To
+have it again, open it from the taskbar, which offers to install it, or run `gestor install sanderling`.
 
-```
-gestor install sanderling
-```
-
-Once installed, it opens Internet addresses and `.html` files, unless another program is registered for
+It opens Internet addresses and `.html` files, unless another program is registered for
 them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
 
-`gestor` installs [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version
-numbers such as `0.1.0-preview.22-mios.1`. The changes are:
+It is [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version numbers such
+as `0.1.0-preview.22-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
@@ -272,6 +278,9 @@ numbers such as `0.1.0-preview.22-mios.1`. The changes are:
   malicious page that takes over the engine can reach everything you can. The settings of the browser
   say so too.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
+
+Heavy pages need a lot of memory: a YouTube video takes over 1 GB. If the memory runs out, the browser
+closes. `cargo xtask run` gives the virtual machine 2 GB.
 
 ### `.msi` packages
 
@@ -313,22 +322,45 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion pantalla` | Brightness, resolution and orientation of the screen. A new resolution goes back by itself after 15 seconds unless you press **Conservar** |
 | `configuracion luz` | Night light: how warm it is, and the hours it turns on and off |
 | `configuracion tono` | A tint for the whole screen, for reading with less contrast |
+| `configuracion barra` | The taskbar: position, alignment, size, search, grouping of windows, small icons, auto-hide and which icons it shows |
 | `configuracion sonido` | Volume, balance, mute and mono sound, and a test sound. The settings button of the sound panel opens this page |
 | `configuracion programas` | The volume of everything and of each program that is using the sound. **Restablecer** puts all the programs back |
+| `configuracion idioma` | The languages programs show their texts in, in order |
+| `configuracion teclado` | How long a key takes to repeat and how fast it does, with a field to try it |
+| `configuracion distribuciones` | The keyboard layouts you type with, and which one goes first |
+| `configuracion accesibilidad` | Sticky keys, filter keys and a sound for the lock keys |
 | `configuracion acerca` | Version, processor, memory and disk. **Copiar** copies them as text |
 
 The Windows names, such as `configuracion ms-settings:about`, are also valid.
 
-Formats start as they are written in Spain, and can be changed to those of another 150 languages and
-countries. Programs notice the change without being reopened. The texts of mi-os are still in Spanish.
-
-The languages come from the Windows computer mi-os was built on. The ones that need letters that the
-mi-os font does not have, such as Greek, Russian, Arabic or Chinese, are not included, nor are other
-calendars.
+In the window, the pages are in a tree. Pressing one shows those inside it, and closes the others.
 
 The program is [Windrost Settings](https://github.com/dcapape/windrost-settings), which has its own
 repository because it is also for Windows 10 and 11. On Windows it changes the settings of that
 computer.
+
+Formats start as they are written in Spain, and can be changed to those of more than 180 other
+languages and countries. Programs notice the change without being reopened.
+
+The languages come from the Windows computer mi-os was built on. The ones with letters that the
+mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Language of the programs
+
+Each program uses the first of your languages that it has, when it is opened again. The desktop has
+Spanish, English and Turkish. The texts of mi-os itself, such as those of the commands and the messages, are
+only in Spanish.
+
+### Keyboard
+
+There are 129 layouts, which also come from the Windows computer mi-os was built on. The ones with
+letters that the mi-os fonts do not have, such as Arabic, are not included.
+
+With more than one, `Alt+Shift` and `Windows+Space` go to the next one, for all the programs at once. The
+taskbar shows the one in use, such as `ESP`, and a click changes it. The order, the repetition and
+the sticky and filter keys are kept between restarts.
+
+Input methods for Chinese, Japanese and Korean are not available.
 
 ## Registry
 
@@ -361,15 +393,23 @@ Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` an
 ## Disk
 
 Drive `C:` is the file `vm/disco.vhd`, a 4 GB FAT32 disk. mi-os formats it if it is blank and keeps
-its system files up to date.
+its system files up to date. It notes down the files that it puts, in
+`C:\Windows\System32\config\files.txt`, and deletes those that a newer ISO no longer brings. It does
+not delete anything else.
 
 | Folder | Contents |
 |---|---|
-| `C:\Windows` | The system: libraries in `System32` and fonts in `Fonts` |
-| `C:\Apps` | Apps installed with `gestor`, and their commands in `bin` |
-| `C:\Users\usuario` | User files: `AppData`, `Documents`… |
+| `C:\Windows` | The system: libraries in `System32`, those that draw in 3D in `Graphics`, Unix commands in `Unix` and fonts in `Fonts` |
+| `C:\Program Files\Gestor` | Apps installed with `gestor`, and their commands in `bin` |
+| `C:\Program Files\Rustyard` | Rustyard, and the programs that it installs in `apps` |
+| `C:\Program Files\Pinget` | Pinget, which is `winget` |
+| `C:\ProgramData` | What is shared by all users, such as the shortcuts of the Start menu |
+| `C:\Users\usuario` | User files: `AppData`, `Documents`… Some programs install themselves in `AppData` |
 | `C:\Temp` | Temporary files. mi-os does not empty it |
-| `C:\Pruebas` | Test programs, and those started with `cargo xtask run` |
+| `C:\Pruebas` | Only in test machines, or for a program started with `cargo xtask run` |
+
+On disks from earlier versions, mi-os moves `C:\Apps` and the folder of Rustyard the first time it
+starts, and leaves links in the old places.
 
 If your disk is smaller, from an earlier version, `cargo xtask run` copies its contents to a 4 GB one
 and keeps the original with its size in the name, such as `vm/disco-1024.vhd`. You can delete it once
@@ -414,7 +454,9 @@ they appear shifted by that difference.
 ### Internet time
 
 mi-os keeps the time of the computer's clock, and does not ask the Internet for it unless you choose
-it in `configuracion hora`, when it starts or at that moment. From the command line:
+it in `configuracion hora`, when it starts or at that moment. In VirtualBox, if the computer sleeps or
+the machine is paused, the clock recovers the time it missed a few seconds after coming back, also if
+you have chosen another time. From the command line:
 
 | Command | What it does |
 |---|---|

@@ -2,8 +2,9 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{display, input, scheduler, window};
+use crate::{display, input, layouts, scheduler, window};
 use alloc::vec::Vec;
+use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
 use comun::nt::Status;
 use comun::window::operation::*;
 use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
@@ -206,6 +207,29 @@ impl Call<'_> {
                 self.write_many(a, &ramp)?;
             }
             SET_DISPLAY_RAMP => display::set_ramp(self.read_many(a, 3 * 256)?),
+            KEYBOARDS => {
+                let (all, used) = layouts::list();
+                self.write_many(a, &all[..all.len().min(b as u32 as usize)])?;
+                self.write(c, all.len() as u32)?;
+                self.write(d, used as u32)?;
+            }
+            SET_KEYBOARDS => {
+                const MOST: usize = 256;
+                let count = (b as u32 as usize).min(MOST);
+                layouts::set(&self.read_many::<Chosen>(a, count)?, c as u32 as usize)?;
+            }
+            KEYBOARD_LAYOUT => {
+                let words = layouts::layout(a as u32)?;
+                self.write_many(b, &words[..words.len().min(c as u32 as usize)])?;
+                self.write(d, words.len() as u32)?;
+            }
+            USE_KEYBOARD => layouts::switch(a as u32)?,
+            KEYBOARD_OPTIONS => self.write_many(a, &layouts::options().numbers())?,
+            SET_KEYBOARD_OPTIONS => {
+                let numbers = self.read_many(a, OPTIONS)?;
+                let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
+                layouts::set_options(KeyboardOptions::from_numbers(numbers))?;
+            }
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }

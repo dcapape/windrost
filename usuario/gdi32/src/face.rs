@@ -706,7 +706,7 @@ unsafe extern "system" {
 
 fn read(name: &str) -> Option<Vec<u8>> {
     // `gestor` may have put a newer version of the icon one.
-    let newer = (name == ICONS_FILE).then(|| read_from("C:\\Apps\\bin\\", name));
+    let newer = (name == ICONS_FILE).then(|| read_from("C:\\Program Files\\Gestor\\bin\\", name));
     newer
         .flatten()
         .or_else(|| read_from("C:\\Windows\\Fonts\\", name))

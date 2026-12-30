@@ -2,7 +2,7 @@
 
 use crate::class::{ClassEx, GetClassInfoExW, GetClassInfoW, ShortClass, long_as};
 use crate::desktop::wide_name;
-use crate::input;
+use crate::keyboard;
 use crate::menu::{self, ItemInfo};
 use crate::message::{SendMessageA, SendMessageTimeoutW, SendNotifyMessageW};
 use crate::native::*;
@@ -349,55 +349,9 @@ pub unsafe extern "system" fn GetMenuItemInfoA(
 pub unsafe extern "system" fn GetKeyNameTextA(lparam: i32, target: *mut u8, size: i32) -> i32 {
     let mut name = [0u16; 64];
     unsafe {
-        let count = input::GetKeyNameTextW(lparam, name.as_mut_ptr(), 64);
+        let count = keyboard::GetKeyNameTextW(lparam, name.as_mut_ptr(), 64);
         give_narrow(&name[..count as usize], target, size)
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn MapVirtualKeyExA(code: u32, kind: u32, _: u64) -> u32 {
-    input::MapVirtualKeyW(code, kind)
-}
-
-/// A byte is only a letter if it is ASCII: the system code page is UTF-8.
-#[unsafe(no_mangle)]
-pub extern "system" fn VkKeyScanA(letter: u8) -> i16 {
-    match letter.is_ascii() {
-        true => input::VkKeyScanW(letter as u16),
-        false => -1,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn VkKeyScanExA(letter: u8, _: u64) -> i16 {
-    VkKeyScanA(letter)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ToAsciiEx(
-    key: u32,
-    scan: u32,
-    state: *const [u8; 256],
-    target: *mut u16,
-    flags: u32,
-    _: u64,
-) -> i32 {
-    unsafe { input::ToAscii(key, scan, state, target, flags) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetKeyboardLayoutNameA(target: *mut [u8; 9]) -> Bool {
-    let mut name = [0u16; 9];
-    unsafe {
-        let done = input::GetKeyboardLayoutNameW(name.as_mut_ptr());
-        *target = name.map(|unit| unit as u8);
-        done
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn LoadKeyboardLayoutA(name: *const u8, flags: u32) -> u64 {
-    unsafe { crate::other::LoadKeyboardLayoutW(wide(name).as_ptr(), flags) }
 }
 
 // The rest.

@@ -17,7 +17,12 @@ pub enum Root {
     /// The first of its registers.
     Registers(u32),
     Array(u32),
-    Block(u32),
+    /// A block and, if it is an array of them, which one.
+    Block(u32, Instance),
+    /// An array of blocks. The offset counts blocks.
+    Blocks(u32),
+    /// Textures, samplers or buffers, by their number. The offset counts them.
+    Resource(u32),
     /// An element of a structured buffer or of `groupshared` memory.
     Structured {
         object: Operand,
@@ -28,6 +33,13 @@ pub enum Root {
         object: Operand,
         at: Operand,
     },
+}
+
+/// Which block of an array: a known number plus one that is known when running.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Instance {
+    number: u32,
+    dynamic: Option<Operand>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +59,8 @@ pub struct Place {
     pub lane: Option<Operand>,
     pub guard: Option<Operand>,
     pub is_const: bool,
+    /// Which resource or block it is may change from one thread to another.
+    pub is_uneven: bool,
 }
 
 impl Lowerer<'_> {
@@ -58,8 +72,10 @@ impl Lowerer<'_> {
             Storage::Array(number) => Root::Array(*number),
             Storage::Block(number, at) => {
                 offset = *at;
-                Root::Block(*number)
+                Root::Block(*number, Instance::default())
             }
+            Storage::Blocks(number) => Root::Blocks(*number),
+            Storage::Resource(number) => Root::Resource(*number),
             Storage::Shared(number) => Root::Structured {
                 object: Operand::new(File::Shared(*number)),
                 index: Operand::bits(0),
@@ -75,6 +91,7 @@ impl Lowerer<'_> {
             lane: None,
             guard: local.guard,
             is_const: local.is_const,
+            is_uneven: false,
         }
     }
 
@@ -105,7 +122,10 @@ impl Lowerer<'_> {
                 self.field(place, name)
             }
             Node::Index(inner, index) => {
-                let place = self.place(inner)?;
+                let mut place = self.place(inner)?;
+                let is_choice = matches!(place.ty, Type::Array(..))
+                    && (place.ty.has_object() || matches!(place.root, Root::Blocks(_)));
+                place.is_uneven |= is_choice && self.is_uneven(index);
                 let index = self.value(index)?;
                 self.at = one.at;
                 self.element(place, index)
@@ -140,7 +160,7 @@ impl Lowerer<'_> {
     /// In what the places of this root are measured.
     fn packing(&self, root: &Root) -> Option<Packing> {
         match root {
-            Root::Block(_) => Some(self.block_packing()),
+            Root::Block(..) => Some(self.block_packing()),
             Root::Structured { .. } => Some(Packing::Tight),
             _ => None,
         }
@@ -211,8 +231,12 @@ impl Lowerer<'_> {
         let index = index.row().lane(0);
         match place.ty.clone() {
             Type::Array(inner, count) => {
+                // Without a size, only the program knows how many there are.
+                let is_endless =
+                    count == 0 && matches!(place.root, Root::Blocks(_) | Root::Resource(_));
                 if let Some(known) = known
                     && known >= count
+                    && !is_endless
                 {
                     return self.error("X3504", "array index out of bounds");
                 }
@@ -233,14 +257,18 @@ impl Lowerer<'_> {
                     place.ty = inner.as_ref().clone();
                     return Ok(place);
                 }
-                let stride = match self.packing(&place.root) {
-                    Some(packing) => layout::stride(&inner, packing),
-                    None => inner.rows(),
+                let stride = match (self.packing(&place.root), &place.root) {
+                    (Some(packing), _) => layout::stride(&inner, packing),
+                    (_, Root::Blocks(_)) => blocks(&inner),
+                    _ => inner.rows(),
                 };
                 place.ty = inner.as_ref().clone();
+                let can_choose = self.program.target.has_ranges();
                 match known {
-                    Some(known) => place.offset += known * stride,
-                    None if place.ty.has_object() => {
+                    Some(known) => {
+                        place.offset = place.offset.wrapping_add(known.wrapping_mul(stride));
+                    }
+                    None if place.ty.has_object() && !can_choose => {
                         let message =
                             "texture and sampler array indices must be literal expressions";
                         return self.error("X3512", message);
@@ -250,12 +278,20 @@ impl Lowerer<'_> {
                         let is_vertex = matches!(&place.root, Root::Value(value)
                             if matches!(value.row().file, File::Vertex(_)));
                         let scale = match place.root {
-                            Root::Block(_) => stride / 16,
+                            Root::Block(..) => stride / 16,
                             _ if is_vertex => 1,
                             _ => stride,
                         };
                         self.advance(&mut place, index, scale);
                     }
+                }
+                if let (Root::Blocks(number), Type::Struct(_)) = (&place.root, &place.ty) {
+                    // From here on it is measured inside the block.
+                    let instance = Instance {
+                        number: place.offset,
+                        dynamic: place.dynamic.take(),
+                    };
+                    (place.root, place.offset) = (Root::Block(*number, instance), 0);
                 }
                 Ok(place)
             }
@@ -379,6 +415,12 @@ impl Lowerer<'_> {
                 }
                 Ok(Value::new(place.ty.clone(), rows))
             }
+            Type::Array(..) if matches!(place.root, Root::Blocks(_)) => {
+                self.error("X3000", "arrays of constant buffers can only be indexed")
+            }
+            Type::Array(_, 0) if matches!(place.root, Root::Resource(_)) => {
+                self.error("X3000", "unbounded resource arrays can only be indexed")
+            }
             Type::Array(inner, count) => {
                 let mut rows = Vec::new();
                 for index in 0..count {
@@ -406,9 +448,36 @@ impl Lowerer<'_> {
                 Ok(Value::new(place.ty.clone(), rows))
             }
             Type::Object(_) => match &place.root {
+                Root::Resource(number) => {
+                    let dynamic = place.dynamic.and_then(|dynamic| self.relative(dynamic));
+                    let row = Operand {
+                        row: place.offset,
+                        dynamic,
+                        is_uneven: place.is_uneven,
+                        ..Operand::new(File::Resource(*number))
+                    };
+                    Ok(Value::single(place.ty.clone(), row))
+                }
                 Root::Value(value) => {
                     let row = value.rows.get(place.offset as usize).copied();
-                    let row = row.unwrap_or(Operand::bits(0));
+                    let mut row = row.unwrap_or(Operand::bits(0));
+                    if let Some(dynamic) = place.dynamic {
+                        // An array that was passed to a function: it has to be whole.
+                        let rows = value.rows.iter().enumerate();
+                        let is_whole = value.rows[0].dynamic.is_none()
+                            && rows.into_iter().all(|(index, one)| {
+                                Operand {
+                                    row: value.rows[0].row + index as u32,
+                                    ..value.rows[0]
+                                } == *one
+                            });
+                        if !is_whole {
+                            let message = "the resources to choose from must be a single array";
+                            return self.error("X3512", message);
+                        }
+                        row.dynamic = self.relative(dynamic);
+                        row.is_uneven |= place.is_uneven;
+                    }
                     Ok(Value::single(place.ty.clone(), row))
                 }
                 _ => self.error("X3000", "objects cannot be stored"),
@@ -502,8 +571,12 @@ impl Lowerer<'_> {
                 });
                 Ok(Value::new(ty, rows.collect()))
             }
-            Root::Block(number) => {
-                let number = *number;
+            Root::Blocks(_) | Root::Resource(_) => self.error("X3000", "objects are not numbers"),
+            Root::Block(number, instance) => {
+                let (number, instance) = (*number, *instance);
+                if self.program.blocks[number as usize].is_texture {
+                    return self.fetch(place, numeric, number, instance);
+                }
                 let (registers, _) = layout::shape(numeric);
                 if let Some(dynamic) = place.dynamic
                     && self.is_legacy()
@@ -512,11 +585,15 @@ impl Lowerer<'_> {
                     return self.load_constants(place, numeric, number, dynamic);
                 }
                 let dynamic = place.dynamic.and_then(|dynamic| self.relative(dynamic));
+                let chooser = instance.dynamic.and_then(|one| self.relative(one));
                 let shift = (place.offset % 16 / 4) as u8;
                 let rows = (0..registers).map(|register| {
                     let operand = Operand {
                         row: place.offset / 16 + register,
                         dynamic,
+                        instance: instance.number,
+                        chooser,
+                        is_uneven: place.is_uneven,
                         ..Operand::new(File::Block(number))
                     };
                     operand.choose(&core::array::from_fn::<u8, 4, _>(|lane| {
@@ -549,6 +626,55 @@ impl Lowerer<'_> {
             }
             Root::Typed { object, at } => self.load_point(*object, *at, numeric),
         }
+    }
+
+    /// The constants of a `tbuffer`, which are read like a texture.
+    fn fetch(
+        &mut self,
+        place: &Place,
+        numeric: Numeric,
+        number: u32,
+        instance: Instance,
+    ) -> Result<Value> {
+        if self.is_legacy() {
+            let target = self.program.target.name();
+            let message = format!("Reading from texture buffers is unsupported on {target}");
+            return self.error("X3546", message);
+        }
+        let (registers, lanes) = layout::shape(numeric);
+        let chooser = instance.dynamic.and_then(|one| self.relative(one));
+        let shift = (place.offset % 16 / 4) as u8;
+        let mut rows = Vec::new();
+        for register in 0..registers {
+            let row = place.offset / 16 + register;
+            let at = match place.dynamic {
+                None => Operand::bits(row),
+                Some(dynamic) => {
+                    let row = Operand::bits(row);
+                    let at = self.binary_row(Binary::Add, Scalar::Int, dynamic, row, 1);
+                    at.lane(0)
+                }
+            };
+            let object = Operand {
+                row,
+                instance: instance.number,
+                chooser,
+                is_uneven: place.is_uneven,
+                ..Operand::new(File::Block(number))
+            };
+            let from: Vec<u8> = (shift..shift + lanes as u8).collect();
+            let to = self.fresh();
+            let slots = Vec::from([Slot::temp(to, (1 << lanes) - 1)]);
+            let from = Vec::from([at, object.choose(&from)]);
+            self.push(Instruction::new(Op::Ld, slots, from));
+            rows.push(Operand::temp(to).choose(&[0, 1, 2, 3][..lanes as usize]));
+        }
+        let value = Value {
+            ty: Type::Numeric(numeric),
+            rows,
+            is_transposed: numeric.shape == Shape::Matrix && !numeric.is_row_major,
+        };
+        Ok(self.uniform_bools(value, numeric))
     }
 
     /// Those that come from the program can be true with any number.
@@ -871,7 +997,7 @@ impl Lowerer<'_> {
             return self.store_lane(place, whole, &changes, lane);
         }
         match &place.root {
-            Root::Value(_) | Root::Block(_) => {
+            Root::Value(_) | Root::Block(..) | Root::Blocks(_) | Root::Resource(_) => {
                 self.error("X3025", "l-value specifies const object")
             }
             Root::Registers(first) => {
@@ -917,10 +1043,7 @@ impl Lowerer<'_> {
                     let width = from.len() as u8;
                     let from = self.gather(&from);
                     let from = self.plain(from, width);
-                    let slot = Slot {
-                        row: object.row,
-                        ..Slot::new(object.file, (1 << width) - 1)
-                    };
+                    let slot = Slot::of(&object, (1 << width) - 1);
                     let from = Vec::from([index.lane(0), offset, from]);
                     self.push(Instruction::new(
                         Op::StoreStructured,
@@ -944,10 +1067,7 @@ impl Lowerer<'_> {
                 }
                 let from = self.gather(&lanes);
                 let from = self.plain(from, whole.columns);
-                let slot = Slot {
-                    row: object.row,
-                    ..Slot::new(object.file, 0b1111)
-                };
+                let slot = Slot::of(&object, 0b1111);
                 let from = Vec::from([at, from]);
                 self.push(Instruction::new(Op::StoreUavTyped, Vec::from([slot]), from));
                 Ok(())
@@ -1050,6 +1170,14 @@ impl Lowerer<'_> {
             found.push((row, lane, Vec::from([from])));
         }
         found
+    }
+}
+
+/// How many blocks an array of them has.
+pub fn blocks(ty: &Type) -> u32 {
+    match ty {
+        Type::Array(inner, count) => blocks(inner) * count,
+        _ => 1,
     }
 }
 

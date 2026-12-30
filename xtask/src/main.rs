@@ -11,7 +11,10 @@ mod folder;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
 mod iso;
+mod keyboards;
 mod languages;
+#[path = "../../usuario/gestor/src/link.rs"]
+mod link;
 mod nations;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
@@ -21,6 +24,8 @@ mod vbox;
 mod zones;
 
 use components::Graphics;
+use link::START_MENU;
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -38,7 +43,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 42] = [
+const PACKAGES: [&str; 43] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -63,6 +68,7 @@ const PACKAGES: [&str; 42] = [
     "comdlg32",
     "version",
     "imm32",
+    "input",
     "dwmapi",
     "uxtheme",
     "dwrite",
@@ -108,11 +114,12 @@ const SYSTEM: &str = r"C:\Windows\System32";
 /// The test programs, and the one given to `run`.
 const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
-/// Where the Start menu looks for shortcuts.
-const START_MENU: &str = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
+const PROGRAM_FILES: &str = r"C:\Program Files";
+/// The folder of Rustyard, with what it installs.
+const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 121] = [
+const PROGRAMS: [(&str, &str); 127] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -136,6 +143,7 @@ const PROGRAMS: [(&str, &str); 121] = [
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
     ("imm32.dll", SYSTEM),
+    ("input.dll", SYSTEM),
     ("dwmapi.dll", SYSTEM),
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
@@ -201,6 +209,10 @@ const PROGRAMS: [(&str, &str); 121] = [
     ("ajustes.exe", TESTS),
     ("settings_display.exe", TESTS),
     ("settings_network.exe", TESTS),
+    ("settings_keyboard.exe", TESTS),
+    ("settings_language.exe", TESTS),
+    ("settings_taskbar.exe", TESTS),
+    ("clock_after_pause.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -226,6 +238,7 @@ const PROGRAMS: [(&str, &str); 121] = [
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
+    ("old_disk.exe", TESTS),
     ("hora.exe", TESTS),
     ("languages.exe", TESTS),
     ("notification-area.exe", TESTS),
@@ -248,16 +261,22 @@ const ORDER_NAMES: [&str; 21] = [
     "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
 ];
 
-/// The coreutils commands, the third-party programs and the DLLs that draw in 3D. It is the last
-/// folder in the `PATH`: if the manager installs another version, its own takes precedence.
+/// The coreutils commands and the third-party programs. It is one of the last folders in the `PATH`:
+/// if the manager installs another version, its own takes precedence.
 const UNIX: &str = r"C:\Windows\Unix";
 /// The test that carries them: the others do not need them, and they are 17 MB for each disk.
 const WITH_COREUTILS: &str = "coreutils";
+/// The DLLs that draw in 3D, with a folder for the licence of each one. It is also in the `PATH`.
+const GRAPHICS: &str = r"C:\Windows\Graphics";
 
 /// What the kernel opens at startup if it is installed and nothing else is asked for.
-const SHELL: &str = r"C:\Apps\brush\brush.exe";
+const SHELL: &str = r"C:\Program Files\Gestor\brush\brush.exe";
+/// Where `gestor` installs.
+const GESTOR: &str = r"C:\Program Files\Gestor";
 /// Test in which an own program takes brush's place.
 const STARTUP: &str = "startup";
+/// The folders of a disk from another version are moved, and what is no longer brought is deleted.
+const OLD_DISK: &str = "old-disk";
 /// Test in which it starts with the desktop.
 const DESKTOP: &str = "desktop";
 /// The one with the settings window, which is not in the others either.
@@ -272,6 +291,10 @@ const SETTINGS_NETWORK: &str = "settings-network";
 const SETTINGS_TREE: &str = "settings-tree";
 const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
+const SETTINGS_KEYBOARD: &str = "settings-keyboard";
+const SETTINGS_LANGUAGE: &str = "settings-language";
+const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
+const SETTINGS_TASKBAR: &str = "settings-taskbar";
 const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
@@ -416,7 +439,7 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 const DIRECT3D: &str = "direct3d";
 /// Direct3D 12 has its own, translated to Vulkan by others.
 const DIRECT3D12: &str = "direct3d12";
-/// What it gives in memory, with both kinds of shaders.
+/// What it gives in memory, with every kind of shader.
 const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
 /// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
 const SIGN_IN_TEST: &str = "sign-in";
@@ -459,7 +482,8 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 7] = [
+const SHUTDOWN: [&str; 10] = [
+    OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
     "bios-registry",
@@ -467,6 +491,8 @@ const SHUTDOWN: [&str; 7] = [
     TIME_SYNC,
     SETTINGS_SOUND,
     SETTINGS_DISPLAY,
+    SETTINGS_KEYBOARD,
+    SETTINGS_LANGUAGE,
 ];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
@@ -494,6 +520,8 @@ const DISK_MEGABYTES: u32 = 4096;
 const TEST_DISK_MEGABYTES: u32 = 1024;
 /// One of the tests', with a different cluster size and that can be filled.
 const SMALL_DISK_MEGABYTES: u32 = 160;
+/// The user's machine. A YouTube video takes the browser past 1 GB, and there is no page file.
+const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// With 512 even arke works, a file explorer that draws with Direct3D, but at
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
@@ -501,6 +529,8 @@ const MEMORY_MEGABYTES: u32 = 1024;
 const TEST_MEMORY_MEGABYTES: u32 = 256;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
+/// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
+const EFI_MEMORY_MEGABYTES: u32 = 512;
 /// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -812,8 +842,12 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: comun::nation::FILE.into(),
         data: list.into_bytes(),
     });
-    let font = read(&components::interface_font())?;
-    let languages = languages::list(&font).map(|list| Installed {
+    let letters = drawn_letters()?;
+    let keyboards = keyboards::list(&letters).map(|data| Installed {
+        destination: comun::keyboard::FILE.into(),
+        data,
+    });
+    let languages = languages::list(&letters).map(|list| Installed {
         destination: comun::language::FILE.into(),
         data: list.into_bytes(),
     });
@@ -828,8 +862,19 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages, Ok(sample)]);
+        .chain([zones, nations, languages, keyboards, Ok(sample)]);
     files.collect()
+}
+
+/// Those of the font of the windows and those of the fixed-width one, which `gdi32` uses for what the
+/// first one does not have.
+fn drawn_letters() -> Result<HashSet<char>> {
+    let fonts = [components::interface_font(), components::fixed_font()];
+    let mut all = HashSet::new();
+    for font in fonts {
+        all.extend(languages::letters(&read(&font)?).ok_or("a font cannot be read")?);
+    }
+    Ok(all)
 }
 
 /// The icon font, with the codes they have on Windows, and its licence.
@@ -870,19 +915,29 @@ fn build_complete() -> Result<Build> {
     build.files.extend(coreutils()?);
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
+    build.files.extend(sanderling()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
+    build.files.extend(start_menu());
+    build.files.push(retired());
     build.add_graphics(DIRECT3D)?;
     build.add_graphics(OPENGL)?;
     Ok(build)
 }
 
 impl Build {
+    /// The test programs only go in the machines that are for that.
+    fn remove_tests(&mut self) {
+        let start = format!("{TESTS}\\");
+        self.files
+            .retain(|file| !file.destination.starts_with(&start));
+    }
+
     /// Adds what draws. The one of Direct3D 12 replaces ours, which only says that there is no
     /// card for it, and which programs would find first.
     fn add_graphics(&mut self, name: &str) -> Result {
         let files = graphics(name)?;
-        let real = format!("{UNIX}\\{D3D12}");
+        let real = format!("{GRAPHICS}\\{D3D12}");
         if files.iter().any(|file| file.destination == real) {
             let ours = format!("{SYSTEM}\\{D3D12}");
             self.files.retain(|file| file.destination != ours);
@@ -900,11 +955,11 @@ fn graphics(name: &str) -> Result<Vec<Installed>> {
     for source in graphics_sources(name)? {
         for library in &source.libraries {
             files.push(file(
-                format!("{UNIX}\\{}", file_name(library)),
+                format!("{GRAPHICS}\\{}", file_name(library)),
                 read(library)?,
             ));
         }
-        let folder = format!("C:\\Windows\\{}", source.folder);
+        let folder = format!("{GRAPHICS}\\{}", source.folder);
         let license = read(&source.license)?;
         files.push(file(format!("{folder}\\LICENSE.txt"), license));
         let origin = source.origin.into_bytes();
@@ -960,9 +1015,14 @@ type Bundled = ([PathBuf; 2], String);
 /// The third-party programs that come with mi-os in their own folder: the notepad, the
 /// task manager, Pinget, which is the `winget`, and Rustyard.
 fn separate() -> Result<Vec<Installed>> {
-    let notepad = bundled("Notepad0", "notepad0", components::notepad()?)?;
+    let notepad = bundled(
+        WINDOWS_FOLDER,
+        "Notepad0",
+        "notepad0",
+        components::notepad()?,
+    )?;
     // The desktop and `taskmgr` open it from its folder, without a launcher.
-    let mut tasks = bundled("Taskman", "taskman", components::tasks()?)?;
+    let mut tasks = bundled(WINDOWS_FOLDER, "Taskman", "taskman", components::tasks()?)?;
     tasks.retain(|file| !file.destination.starts_with(UNIX));
     // It only asks which cards there are: with DXVK's it would use three times the memory.
     for name in ["dxgi.dll", D3D12] {
@@ -971,9 +1031,14 @@ fn separate() -> Result<Vec<Installed>> {
             data: read(&programs_dir().join(name))?,
         });
     }
-    let pinget = bundled("Pinget", "pinget", components::pinget()?)?;
+    let pinget = bundled(PROGRAM_FILES, "Pinget", "pinget", components::pinget()?)?;
     let all = notepad.into_iter().chain(tasks);
-    let rustyard = bundled("Rustyard", "rustyard", components::rustyard()?)?;
+    let rustyard = bundled(
+        PROGRAM_FILES,
+        "Rustyard",
+        "rustyard",
+        components::rustyard()?,
+    )?;
     Ok(all.chain(pinget).chain(rustyard).collect())
 }
 
@@ -991,65 +1056,182 @@ const PLAYFORGE_LIGHT: &str = r#"{
 }
 "#;
 
-/// The media player, which is not in the tests that do not use it: it takes up 125 MB.
+/// What Rustyard leaves in the `PATH` for the media player, and its SHA-256.
+const PLAYFORGE_COMMAND: &str = concat!(
+    "@echo off\r\n",
+    r#""C:\Users\usuario\AppData\Local\rustyard\apps\playforge\PlayForge.exe" %*"#,
+    "\r\n"
+);
+const PLAYFORGE_COMMAND_HASH: &str =
+    "89623a2a47687f63b3d97685a1ff7c5f0979a6b52b46a1bc413206ac008d1ef2";
+
+/// The media player, which is not in the tests that do not use it: it takes up 125 MB. It is just as
+/// Rustyard would leave it, with its receipt: that way there is only one, and Rustyard updates it and
+/// removes it. The kernel only puts it the first time, or if it is newer.
 fn playforge() -> Result<Vec<Installed>> {
-    const FOLDER: &str = r"C:\Windows\PlayForge";
-    let (files, origin) = components::playforge()?;
-    let [program, _, license, ..] = &files;
-    let bundle = ([program.clone(), license.clone()], origin);
-    let mut all = bundled("PlayForge", "playforge", bundle)?;
+    /// Where Rustyard believes that it is, which leads to `RUSTYARD`.
+    const OWN: &str = r"C:\Users\usuario\AppData\Local\rustyard";
+    const OWN_MENU: &str =
+        r"C:\Users\usuario\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
+    let components::Player {
+        version,
+        files,
+        origin,
+        digest,
+    } = components::playforge()?;
+    let file = |destination: String, data| Installed { destination, data };
+    let mut all = Vec::new();
     for (name, path) in components::PLAYFORGE_FILES.iter().zip(&files) {
-        if ![program, license].contains(&path) {
-            all.push(Installed {
-                destination: format!("{FOLDER}\\{}", name.replace('/', "\\")),
-                data: read(path)?,
-            });
+        if !path.exists() {
+            return Err("missing playforge: run «cargo xtask components prepare»".into());
         }
+        let name = name.replace('/', "\\");
+        let destination = format!(r"{RUSTYARD}\apps\playforge\{name}");
+        all.push(file(destination, read(path)?));
     }
-    all.push(Installed {
-        destination: PLAYFORGE_SETTINGS.into(),
-        data: PLAYFORGE_LIGHT.into(),
-    });
-    all.push(Installed {
-        destination: format!(r"{START_MENU}\PlayForge.lnk"),
-        data: start_link(&format!(r"{FOLDER}\playforge.exe")),
-    });
+    let program = format!(r"{OWN}\apps\playforge\PlayForge.exe");
+    let archive = components::playforge_archive(&version);
+    let receipt = format!(
+        "id = \"playforge\"\n\
+         name = \"PlayForge\"\n\
+         version = \"v{version}\"\n\
+         source = \"{archive}\"\n\
+         verification = \"github-digest\"\n\
+         installed_at = 0\n\
+         files = [\n    '{OWN}\\apps\\playforge',\n    \
+         '{OWN_MENU}\\Rustyard Apps\\PlayForge.lnk',\n]\n\
+         executables = ['{OWN}\\bin\\PlayForge.cmd']\n\
+         launch = '{program}'\n\
+         gui = true\n\
+         sha256 = \"{digest}\"\n\n\
+         [method]\ntype = \"managed\"\nformat = \"zip\"\n\n\
+         [copies]\n\"PlayForge.cmd\" = \"{PLAYFORGE_COMMAND_HASH}\"\n"
+    );
+    all.extend([
+        file(
+            format!(r"{RUSTYARD}\apps\playforge\ORIGEN.txt"),
+            origin.into_bytes(),
+        ),
+        file(PLAYFORGE_SETTINGS.into(), PLAYFORGE_LIGHT.into()),
+        file(
+            format!(r"{START_MENU}\Rustyard Apps\PlayForge.lnk"),
+            link::create(&program),
+        ),
+        file(
+            format!(r"{RUSTYARD}\bin\PlayForge.cmd"),
+            PLAYFORGE_COMMAND.into(),
+        ),
+        // The last one: without it, it has not been put whole.
+        file(
+            format!(r"{RUSTYARD}\receipts\playforge.toml"),
+            receipt.into_bytes(),
+        ),
+    ]);
     Ok(all)
 }
 
-/// A shortcut to a program, as described by Microsoft in [MS-SHLLINK].
-fn start_link(program: &str) -> Vec<u8> {
-    /// The size of the header, and `CLSID_ShellLink`.
-    const START: [u8; 20] = [
-        0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
-    ];
-    const HEADER: usize = 0x4C;
-    /// It has a place on a disk, and its texts are in Unicode.
-    const FLAGS: u32 = 2 | 0x80;
-    const SHOW_NORMAL: u32 = 1;
-    const SHOW_AT: usize = 0x3C;
-    let mut link = Vec::from(START);
-    link.extend(FLAGS.to_le_bytes());
-    link.resize(HEADER, 0);
-    link[SHOW_AT..SHOW_AT + 4].copy_from_slice(&SHOW_NORMAL.to_le_bytes());
-    /// The disk: its size, that it is a fixed one, its number and where its name is, which is empty.
-    const DRIVE: [u32; 4] = [0x11, 3, 0, 0x10];
-    const SIZES: u32 = 0x1C;
-    const LOCAL: u32 = 1;
-    let path = SIZES + DRIVE[0];
-    let suffix = path + program.len() as u32 + 1;
-    let place = [suffix + 1, SIZES, LOCAL, SIZES, path, 0, suffix];
-    link.extend(
-        place
-            .iter()
-            .chain(&DRIVE)
-            .flat_map(|number| number.to_le_bytes()),
+/// The web browser, just as `gestor` would leave it, with its record, its command and its shortcut:
+/// that way there is only one, and `gestor` updates it and removes it. As with the media player, the
+/// kernel only puts it the first time, or if it is newer. It takes up 155 MB.
+fn sanderling() -> Result<Vec<Installed>> {
+    let components::Browser {
+        tag,
+        files,
+        archive,
+        digest,
+    } = components::sanderling()?;
+    let folder = format!(r"{GESTOR}\sanderling");
+    let program = format!(r"{folder}\sanderling.exe");
+    let file = |destination: String, data| Installed { destination, data };
+    let mut all = Vec::new();
+    for (name, path) in components::SANDERLING_FILES.iter().zip(&files) {
+        if !path.exists() {
+            return Err("missing sanderling: run «cargo xtask components prepare»".into());
+        }
+        let name = name.replace('/', "\\");
+        all.push(file(format!(r"{folder}\{name}"), read(path)?));
+    }
+    let target = shortcut::Target {
+        program: program.clone(),
+        argument: None,
+    };
+    let launcher = read(&programs_dir().join("lanzador.exe"))?;
+    let record = format!(
+        "version={tag}\r\narchivo={archive}\r\nsha256={digest}\r\nprograma=sanderling.exe\r\n\
+         origen=https://github.com/dcapape/sanderling\r\nlicencia=MIT\r\n"
     );
-    link.push(0);
-    link.extend(program.as_bytes());
-    // The end of the path, the suffix, which is empty, and that nothing else follows.
-    link.extend([0; 2 + 4]);
-    link
+    all.extend([
+        file(
+            format!(r"{GESTOR}\bin\sanderling.exe"),
+            shortcut::create(&launcher, &target),
+        ),
+        file(
+            format!(r"{START_MENU}\Sanderling.lnk"),
+            link::create(&program),
+        ),
+        // The last one: without it, it has not been put whole.
+        file(format!(r"{folder}\gestor.txt"), record.into_bytes()),
+    ]);
+    Ok(all)
+}
+
+/// What the Start menu shows of the programs that come with mi-os, besides the media player and the
+/// web browser. The names are those that the desktop gives them, so that they do not appear twice.
+const START_PROGRAMS: [(&str, &str); 7] = [
+    ("Archivos", r"C:\Windows\explorer.exe"),
+    ("Terminal", r"C:\Windows\System32\consola.exe"),
+    ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
+    ("Configuración", r"C:\Windows\configuracion.exe"),
+    (
+        "Administrador de tareas",
+        r"C:\Windows\System32\taskmgr.exe",
+    ),
+    ("Editor del registro", r"C:\Windows\regedit.exe"),
+    ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
+];
+
+fn start_menu() -> impl Iterator<Item = Installed> {
+    START_PROGRAMS.iter().map(|(name, program)| Installed {
+        destination: format!(r"{START_MENU}\{name}.lnk"),
+        data: link::create(program),
+    })
+}
+
+/// What earlier versions of mi-os put in places where it no longer puts anything, one path per line.
+/// The kernel deletes it from the disks on which nothing says what mi-os has installed.
+fn retired() -> Installed {
+    const GRAPHICS_LIBRARIES: &str = "d3d8 d3d9 d3d10core d3d11 d3d12 d3d12core dxgi opengl32 \
+        vulkan_lvp";
+    const PLAYFORGE: &str = r"PlayForge.exe libmpv-2.dll LICENSE.txt LICENSE.libmpv.txt NOTICE.txt
+        ORIGEN.txt shaders\grayscale.glsl shaders\night-warm.glsl shaders\sharpen.glsl
+        shaders\vibrance.glsl shaders\vignette.glsl";
+    let mut paths: Vec<String> = [
+        r"C:\Windows\Unix\taskman.exe",
+        r"C:\Windows\Unix\playforge.exe",
+        r"C:\Windows\System32\d3d12.dll",
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\PlayForge.lnk",
+    ]
+    .map(String::from)
+    .into();
+    let mut add = |names: &str, start: &str, end: &str| {
+        let names = names.split_whitespace();
+        paths.extend(names.map(|name| format!("{start}{name}{end}")));
+    };
+    add(GRAPHICS_LIBRARIES, r"C:\Windows\Unix\", ".dll");
+    add(PLAYFORGE, r"C:\Windows\PlayForge\", "");
+    for folder in ["DXVK", "Mesa", "Lavapipe", "Vkd3d", "Pinget", "Rustyard"] {
+        let start = format!(r"C:\Windows\{folder}\");
+        add("LICENSE.txt ORIGEN.txt", &start, "");
+    }
+    add("pinget", r"C:\Windows\Pinget\", ".exe");
+    add("rustyard", r"C:\Windows\Rustyard\", ".exe");
+    for (name, _) in PROGRAMS.iter().filter(|(_, place)| *place == TESTS) {
+        add(name, r"C:\Pruebas\", "");
+    }
+    Installed {
+        destination: r"C:\Windows\System32\config\retired.txt".into(),
+        data: paths.join("\n").into_bytes(),
+    }
 }
 
 /// The desktop, which the kernel opens at startup if present.
@@ -1069,11 +1251,12 @@ fn desktop() -> Result<Vec<Installed>> {
 /// A third-party program in its folder, with its licence, and a launcher where
 /// `notepad`, `winget` and the console find it if the manager has not installed another version.
 fn bundled(
+    place: &str,
     folder: &str,
     name: &str,
     ([executable, license], origin): Bundled,
 ) -> Result<Vec<Installed>> {
-    let folder = format!("C:\\Windows\\{folder}");
+    let folder = format!("{place}\\{folder}");
     if !executable.exists() {
         return Err(format!("missing {name}: run «cargo xtask components prepare»").into());
     }
@@ -1133,6 +1316,7 @@ fn build() -> Result<PathBuf> {
 /// Generates the ISO. If a program is given, includes it and runs it at startup.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
     let mut build = build_complete()?;
+    build.remove_tests();
     let mut command_line = String::new();
     if let [path, arguments @ ..] = program {
         let path = Path::new(path);
@@ -1156,9 +1340,13 @@ fn save_iso(build: &Build, command_line: &str) -> Result<PathBuf> {
 
 /// Kernel command line that runs an already installed program.
 fn execute(program: &str, arguments: &[&str]) -> Result<String> {
-    if program.contains([' ', ';']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
-        return Err("spaces in the name and «;» are not supported yet".into());
+    if program.contains([';', '"']) || arguments.iter().any(|a| a.contains([';', '\n'])) {
+        return Err("«;» is not supported yet".into());
     }
+    let program = match program.contains(' ') {
+        true => format!("\"{program}\""),
+        false => program.into(),
+    };
     let line = format!("run={program} {}", arguments.join(" "));
     Ok(line.trim_end().into())
 }
@@ -1167,7 +1355,9 @@ fn execute(program: &str, arguments: &[&str]) -> Result<String> {
 fn run_installed(program: &str, arguments: &[&str]) -> Result {
     let command_line = execute(program, arguments)?;
     start(Firmware::Bios, || {
-        save_iso(&build_complete()?, &command_line)
+        let mut build = build_complete()?;
+        build.remove_tests();
+        save_iso(&build, &command_line)
     })
 }
 
@@ -1251,7 +1441,7 @@ fn start(firmware: Firmware, build: impl FnOnce() -> Result<PathBuf>) -> Result 
         name: &name,
         folder: &folder,
         serial_log: &serial_log,
-        megabytes: MEMORY_MEGABYTES,
+        megabytes: RUN_MEMORY_MEGABYTES,
         processors: processors(Firmware::Bios),
     };
 
@@ -1346,7 +1536,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 88] = [
+const SCENARIOS: [Scenario; 94] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2028,23 +2218,13 @@ const SCENARIOS: [Scenario; 88] = [
                 r"C:\>",
                 "echo la primera<intro><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro><esperar 3000>echo la segunda<intro>",
             ),
-            // The task manager, each option of its menu and the four sides of the
-            // screen.
+            // The task manager, from the menu of the taskbar and with the keys, and the settings.
             (
                 "\nla segunda",
-                r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 705,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 705,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 705,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
+                r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><arriba><intro><esperar 2500><foto barra-ajustes><alt+f4><esperar 1500><ir 400,300><clic><esperar 500>reg query HKCU\Software\RustShell\Taskbar<intro>",
             ),
         ],
-        expected: &[
-            "\nla segunda",
-            "\"side\": \"Bottom\"",
-            "\"search\": \"Label\"",
-            "\"left\": true",
-            "\"small\": true",
-            "\"hide\": true",
-            "\"combine\": \"Never\"",
-            "\"hidden_icons\": false",
-        ],
+        expected: &["\nla segunda", "Side", "ShowHiddenIcons"],
     },
     Scenario {
         name: TRAY,
@@ -2444,6 +2624,7 @@ const SCENARIOS: [Scenario; 88] = [
             ("tamaño: 2", "<foto maximizada><alt+f4>"),
         ],
         expected: &[
+            "translúcida: (1, 128), 0",
             "naranja: 80ff Rect { left: 0, top: 0, right: 384, bottom: 241 }",
             "con el foco: true",
             "carácter: Some('ñ')",
@@ -2733,7 +2914,7 @@ const SCENARIOS: [Scenario; 88] = [
     Scenario {
         name: PLAYFORGE,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\hola.exe;C:\Windows\Unix\playforge.exe C:\Pruebas\h264.mp4",
+        command_line: r#"run=C:\Pruebas\hola.exe;"C:\Program Files\Rustyard\apps\playforge\PlayForge.exe" C:\Pruebas\h264.mp4"#,
         disk: true,
         network: false,
         keys: &[(
@@ -2769,6 +2950,23 @@ const SCENARIOS: [Scenario; 88] = [
         ],
         expected: &[
             "triángulos dibujados",
+            // Calculated by the card, with constants from a `tbuffer`.
+            "17.13 50.10 4294967000 -3",
+            // The ranges of the model 5.1, one of each kind.
+            "dcl_constantbuffer CB1[2:4][4], dynamicIndexed, space=1",
+            "dcl_sampler S1[0:2047], mode_comparison, space=1",
+            "dcl_resource_texture2d (float,float,float,float) T1[5:8], space=3",
+            "dcl_uav_structured U1[1:4], 4, space=7",
+            // What few use.
+            "ps_5_0, firma: true",
+            "dcl_resource_buffer (mixed,mixed,mixed,mixed) t2",
+            "dcl_uav_typed_texture2d_rov (float,float,float,float) u1",
+            "dcl_output oStencilRef",
+            "dcl_resource_buffer (mixed,mixed,mixed,mixed) T0[2:2], space=0",
+            "con espacios:  X3721",
+            "sin final:  X3596",
+            "fuera de la firma:  X4614",
+            "firma a medias:  X4612",
             "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",
@@ -2778,7 +2976,7 @@ const SCENARIOS: [Scenario; 88] = [
     Scenario {
         name: DIRECT3D12,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
+        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model51;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
         disk: true,
         network: false,
         keys: &[
@@ -2821,7 +3019,25 @@ const SCENARIOS: [Scenario; 88] = [
         expected: &["triángulo dibujado", "ventana cerrada", PROGRAMS_DONE],
     },
     Scenario {
-        name: SHUTDOWN[0],
+        name: OLD_DISK,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\old_disk.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "new disk: ok",
+            "Reiniciando.",
+            "moved: ok",
+            "deleted: ok",
+            "kept: ok",
+            "Reiniciando.",
+            "not put back: ok",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: SHUTDOWN[1],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\apagado.exe",
         disk: true,
@@ -2830,7 +3046,7 @@ const SCENARIOS: [Scenario; 88] = [
         expected: SHUTDOWN_EXPECTED,
     },
     Scenario {
-        name: SHUTDOWN[1],
+        name: SHUTDOWN[2],
         firmware: Firmware::Efi,
         command_line: r"run=C:\Pruebas\apagado.exe",
         disk: true,
@@ -2839,7 +3055,7 @@ const SCENARIOS: [Scenario; 88] = [
         expected: SHUTDOWN_EXPECTED,
     },
     Scenario {
-        name: SHUTDOWN[2],
+        name: SHUTDOWN[3],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\registro.exe reboot",
         disk: true,
@@ -2896,7 +3112,7 @@ const SCENARIOS: [Scenario; 88] = [
         ],
     },
     Scenario {
-        name: SHUTDOWN[4],
+        name: SHUTDOWN[5],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\hora.exe <hora>",
         disk: true,
@@ -2920,7 +3136,23 @@ const SCENARIOS: [Scenario; 88] = [
         ],
     },
     Scenario {
-        name: SHUTDOWN[3],
+        name: "clock-after-pause",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\clock_after_pause.exe",
+        disk: true,
+        network: false,
+        keys: &[("para la máquina", "<pausa 20000>")],
+        expected: &[
+            "sin parar: true",
+            "a mano: 1",
+            "lo que ha estado parada: true",
+            "otra vez: false",
+            "sigue la elegida: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SHUTDOWN[4],
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\zona.exe reboot",
         disk: true,
@@ -3134,31 +3366,28 @@ const SCENARIOS: [Scenario; 88] = [
         disk: true,
         network: true,
         keys: &[
-            ("pulsa fila 1.", "<ir 110,111><clic>"),
-            ("pulsa fila 2.", "<ir 110,143><clic>"),
-            ("pulsa fila 3.", "<ir 110,175><clic>"),
-            ("pulsa fila 4.", "<ir 110,207><clic>"),
-            ("pulsa fila 5.", "<ir 110,239><clic>"),
-            ("pulsa fila 6.", "<ir 110,271><clic>"),
-            ("pulsa fila 7.", "<ir 110,303><clic>"),
-            ("pulsa fila 8.", "<ir 110,335><clic>"),
-            ("pulsa fila 9.", "<ir 110,367><clic>"),
-            ("pulsa fila 10.", "<ir 110,399><clic>"),
-            ("pulsa fila 11.", "<ir 110,431><clic>"),
-            ("pulsa fila 12.", "<ir 110,463><clic>"),
-            ("pulsa fila 13.", "<ir 110,495><clic>"),
-            ("pulsa fila 3 otra vez.", "<ir 110,175><clic>"),
-            ("pulsa plegar.", "<foto settings-tree><ir 44,111><clic>"),
+            // The rows go every 32 pixels, and the others close when one opens.
+            ("pulsa Sonido.", "<ir 110,271><clic>"),
+            ("pulsa Programas.", "<ir 110,303><clic>"),
+            ("pulsa Red.", "<foto settings-tree><ir 110,175><clic>"),
+            ("pulsa Proxy.", "<ir 110,271><clic>"),
+            ("pulsa Región.", "<ir 110,111><clic>"),
+            ("pulsa Moneda.", "<ir 110,175><clic>"),
+            ("pulsa plegar.", "<ir 44,111><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
+            ("pulsa la marca de Teclado.", "<ir 44,367><clic>"),
             ("pulsa tres abajo.", "<abajo><abajo><abajo>"),
             ("pulsa dos arriba.", "<arriba><arriba>"),
+            ("pulsa doble en Teclado.", "<ir 110,335><doble>"),
+            ("pulsa Fecha y hora.", "<ir 110,79><clic>"),
+            ("pulsa Idioma.", "<ir 110,143><clic>"),
             ("cerrar", "<alt+f4>"),
         ],
         expected: &[
             "empieza bien: true",
-            "árbol: 18 pasos, 0 fallos",
-            "saltos: 182 de 182",
-            "ráfagas: 14 de 14",
+            "árbol: 14 pasos, 0 fallos",
+            "saltos: 342 de 342",
+            "ráfagas: 19 de 19",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -3206,6 +3435,195 @@ const SCENARIOS: [Scenario; 88] = [
             "se guarda solo: true",
             "Reiniciando.",
             "tras reiniciar: [37, 37], silenciado: true, mono: true",
+            "Apagando.",
+        ],
+    },
+    // The keyboards, also from the settings window. The keys go by their codes: what each one types
+    // is what is being tested.
+    Scenario {
+        name: SETTINGS_KEYBOARD,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_keyboard.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("escribe en español.", "<tab><tab><tab>ñ´a@´´Y"),
+            ("mantén pulsada.", "<códigos 2d><esperar 1500><códigos ad>"),
+            (
+                "mantén otra vez.",
+                "<tab><códigos 11><esperar 2200><códigos 91>",
+            ),
+            ("foto del teclado.", "<foto settings-keyboard>"),
+            (
+                "foto de las distribuciones.",
+                "<foto settings-keyboard-layouts>",
+            ),
+            (
+                "cambia con Windows.",
+                "<tab><tab><tab><win+ ><códigos 15 95 2c ac><win+ ><códigos 1e 9e 2c ac>",
+            ),
+            (
+                "cambia con Alt.",
+                "<códigos 38 2a aa b8 15 95><códigos 2a 38 b8 aa 15 95><códigos 38 2a b8 aa 1e 9e>",
+            ),
+            ("vuelve.", "<códigos 38 2a aa b8 15 95>"),
+            (
+                "de una en una.",
+                "<tab><tab><tab><códigos 2a aa 1e 9e 1e 9e><códigos 2a aa 2a aa 1e 9e 1e 9e><códigos 2a aa 1e 9e><códigos e0 38 e0 b8 10 90>",
+            ),
+            ("dos a la vez.", "<códigos 2a 1e 9e aa 1e 9e>"),
+            ("foto de la accesibilidad.", "<foto settings-keyboard-aids>"),
+            (
+                "dos veces seguidas.",
+                "<tab><esperar 1300><tab><esperar 1300><tab><códigos 1e 9e 1e 9e 30 b0>",
+            ),
+            (
+                "corta y larga.",
+                "<códigos 0f><esperar 900><códigos 8f><códigos 0f><esperar 900><códigos 8f><códigos 0f><esperar 900><códigos 8f><códigos 1e 9e><códigos 30><esperar 900><códigos b0>",
+            ),
+            ("cierra la ventana.", "<alt+f4>"),
+            (
+                "escribe en la consola: ",
+                "<códigos 15 95 2c ac 0d 8d 12 92><intro>",
+            ),
+        ],
+        expected: &[
+            "al empezar: 0000040A [\"040A0C0A\"]",
+            "siguen: 0000040A 8",
+            "no hay: 0",
+            "quedan: 0000040A [\"040A0C0A\"]",
+            "se repite: 1 31",
+            "distribución: Español",
+            "retraso: 500 ms",
+            "velocidad: 30 por segundo",
+            "escrito: \"ñá@´´Y\"",
+            "más despacio: 3 0, 1000 ms, 2 por segundo",
+            "repetidas: true",
+            "la segunda acaba: true",
+            "hay para añadir: true",
+            "al principio: [\"Español\"]",
+            "añadidas: [\"Español\", \"Alemán\", \"Griego\"] [\"040A0C0A\", \"04070407\", \"04080408\"]",
+            "en uso: 0000040A",
+            "con Windows y espacio: \"zyαζ\"",
+            "se ve: true",
+            "con Alt y Mayús: \"zyαζyzα\"",
+            "la primera otra vez: \"zyαζyzαy\" 0000040A",
+            "predeterminada: true 00000407",
+            "quitada: true [\"04070407\", \"040A0C0A\"]",
+            "teclas especiales: 183",
+            "de una en una: \"AaAAa@\"",
+            "dos a la vez: \"AaAAa@Aa\" 182",
+            "filtro: 3 0 true, bloqueo: 3",
+            "dos veces seguidas: \"ab\"",
+            "solo uno: true 0",
+            "corta y larga: \"b\"",
+            "cerrada: Some(0)",
+            "Reiniciando.",
+            "tras reiniciar: 00000407 [\"04070407\", \"040A0C0A\"]",
+            "se repite: 3 0",
+            "ayudas: 182 3 2",
+            "en la consola: \"zyé\"",
+            "Apagando.",
+        ],
+    },
+    // The options of the taskbar, that it follows at once.
+    Scenario {
+        name: SETTINGS_TASKBAR,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_taskbar.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto arriba.", "<foto settings-taskbar-top>"),
+            ("foto izquierda.", "<foto settings-taskbar-left>"),
+            ("foto derecha.", "<foto settings-taskbar-right>"),
+            ("foto etiquetas.", "<foto settings-taskbar-labels>"),
+            ("foto pequeña.", "<foto settings-taskbar-small>"),
+            (
+                "foto escondida.",
+                "<esperar 1500><foto settings-taskbar-hidden>",
+            ),
+            (
+                "foto asomada.",
+                "<ir 500,767><esperar 1500><foto settings-taskbar-shown>",
+            ),
+            (
+                "pulsa el menú.",
+                "<ir 500,767><esperar 1500><derecho><esperar 1000><foto settings-taskbar-menu><arriba><intro>",
+            ),
+        ],
+        expected: &[
+            "antes: - - - - - - - - - -",
+            "de antes: 1 1 0 3 0 1 0 1 0 1 true",
+            "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true]",
+            "izquierda: true",
+            "al principio: true true",
+            "derecha: true",
+            "abajo: true",
+            "a la izquierda: true",
+            "cambiado: true",
+            "pequeña: true",
+            "sin red: true",
+            "escondida: true",
+            "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false]",
+            "queda: 0 0 1 0 2 0 1 0 1 0",
+            "otra vez: 0 0 1 0 2 0 1 0 1 0 true",
+            "desde el menú: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The layout in use, in the taskbar.
+    Scenario {
+        name: TASKBAR_KEYBOARD,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_keyboard.exe taskbar",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "pulsa la barra.",
+                "<foto taskbar-keyboard><ir 856,744><clic>",
+            ),
+            ("otra vez.", "<foto taskbar-keyboard-changed><clic>"),
+        ],
+        expected: &["con un clic: true true", "con otro: true", PROGRAMS_DONE],
+    },
+    // The language of the programs: the texts of each one and those that are apart, also chosen from
+    // the settings window. It restarts at the end.
+    Scenario {
+        name: SETTINGS_LANGUAGE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_language.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto del idioma.", "<foto settings-language>"),
+            ("cierra la ventana.", "<alt+f4>"),
+        ],
+        expected: &[
+            "del usuario: 11 2 es-ES.en-US..",
+            "con números: 11 2 0C0A.0409..",
+            "del hilo: 11 4 es-ES.es.en-US.en..",
+            "del programa: 11 0 ..",
+            "números: c0a c0a c0a",
+            "textos: árbol, house, Wort, aparte, alone",
+            "el programa, en francés: 2 arbre",
+            "el hilo, en alemán: 1 Baum",
+            "todos: 11 8 de.fr-CA.fr.de-DE.es-ES.es.en-US.en..",
+            "otro hilo: arbre",
+            "de otra manera: 40c arbre",
+            "como antes: árbol",
+            "los que hay: [0, 0, 0, 1815, 1815, 0]",
+            "al principio: [\"Español (España)\", \"Inglés (Estados Unidos)\"]",
+            "    11 2 es-ES.en-US.. | árbol, house, Wort, aparte, alone",
+            "preferido: true [\"Francés (Francia)\", \"Español (España)\", \"Inglés (Estados Unidos)\"]",
+            "    11 3 fr-FR.es-ES.en-US.. | arbre, house, Wort, à part, alone",
+            "quitado: true [\"Francés (Francia)\", \"Inglés (Estados Unidos)\"]",
+            "alemán: true",
+            "    11 3 de-DE.fr-FR.en-US.. | Baum, Haus, Wort, à part, alone",
+            "cerrada: Some(0)",
+            "Reiniciando.",
+            "tras reiniciar:",
             "Apagando.",
         ],
     },
@@ -3379,7 +3797,7 @@ const SCENARIOS: [Scenario; 88] = [
     Scenario {
         name: "manager",
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Windows\System32\gestor.exe run ripgrep -n licencia C:\Apps\ripgrep;C:\Apps\bin\rg.exe --color never --files C:\Apps\bin;C:\Windows\System32\gestor.exe outdated;C:\Windows\System32\gestor.exe remove ripgrep;C:\Apps\bin\rg.exe",
+        command_line: r#"run=C:\Windows\System32\gestor.exe run ripgrep -n licencia "C:\Program Files\Gestor\ripgrep";"C:\Program Files\Gestor\bin\rg.exe" --color never --files "C:\Program Files\Gestor\bin";C:\Windows\System32\gestor.exe outdated;C:\Windows\System32\gestor.exe remove ripgrep;"C:\Program Files\Gestor\bin\rg.exe""#,
         disk: true,
         network: true,
         keys: &[],
@@ -3388,7 +3806,7 @@ const SCENARIOS: [Scenario; 88] = [
             // ripgrep itself finds it in its folder.
             "=Unlicense OR MIT",
             // The command the manager adds, and removes with the app.
-            "\nC:\\Apps\\bin\\rg.exe\n",
+            "\nC:\\Program Files\\Gestor\\bin\\rg.exe\n",
             "[no se puede ejecutar: error 0xc0000034]",
             "al día",
             "ripgrep: quitada",
@@ -3600,6 +4018,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP,
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
+        TASKBAR_KEYBOARD,
+        SETTINGS_TASKBAR,
         TIME_STARTUP,
         NETWORK_STARTUP,
         TASKBAR,
@@ -3618,6 +4038,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_TREE,
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
+        SETTINGS_KEYBOARD,
+        SETTINGS_LANGUAGE,
+        TASKBAR_KEYBOARD,
+        SETTINGS_TASKBAR,
         DESKTOP_SETTINGS,
         VOLUME_SLIDER,
     ]
@@ -3639,15 +4063,21 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         build.add_graphics(DIRECT3D)?;
         build.add_graphics(OPENGL)?;
     }
+    if scenario.name == OLD_DISK {
+        build.files.extend(separate()?);
+        build.files.extend(playforge()?);
+        build.files.push(retired());
+    }
     if scenario.name == STARTUP {
         build.files.push(Installed {
             destination: SHELL.into(),
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match (plays, draws) {
+    let memory = match (plays || scenario.name == OLD_DISK, draws) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
+        (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     run_temporary(scenario, &build, folder, memory, None, |vm| {
@@ -3751,7 +4181,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         )?;
     }
     if scenario.name == DIRECT3D12 {
-        for line in ["direct3d12.exe", "direct3d12.exe model6"] {
+        for line in [
+            "direct3d12.exe",
+            "direct3d12.exe model51",
+            "direct3d12.exe model6",
+        ] {
             compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
         }
     } else if draws && scenario.name != VIDEO_TEXTURES {

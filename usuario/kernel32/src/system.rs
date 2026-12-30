@@ -242,11 +242,6 @@ pub extern "system" fn GetSystemDefaultLangID() -> u16 {
     0x0C0A
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn GetUserDefaultUILanguage() -> u16 {
-    0x0C0A
-}
-
 /// `MEMORYSTATUSEX`. There is no page file: where Windows counts it goes what can be requested,
 /// which is more than the memory.
 #[unsafe(no_mangle)]

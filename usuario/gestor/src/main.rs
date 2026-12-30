@@ -1,5 +1,5 @@
 //! `gestor.exe`: downloads apps from their official repositories on GitHub, installs them in
-//! `C:\Apps` and keeps them up to date.
+//! `C:\Program Files\Gestor` and keeps them up to date.
 //!
 //! It only uses `kernel32.dll` and `ws2_32.dll`, so it also works on Windows.
 
@@ -13,6 +13,7 @@ mod commands;
 mod http;
 mod icons;
 mod json;
+mod link;
 mod net;
 mod pe;
 mod seven;
@@ -422,6 +423,10 @@ fn information(name: &str) -> Result {
 }
 
 fn install(client: &Client, app: &App, version: Option<&str>) -> Result<Installed> {
+    if store::is_with_rustyard(app) {
+        let text = "ya está, y la pone al día Rustyard: ábrela desde Inicio";
+        return Err(alloc::format!("{} {text}", app.id).into());
+    }
     if let Some(installed) = store::installed(app) {
         let wanted = match version {
             Some(version) => version.to_string(),

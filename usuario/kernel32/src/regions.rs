@@ -10,8 +10,6 @@ use crate::{Bool, TRUE, error, fail};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-const SPANISH: u16 = 0x0C0A;
-
 // --- Idiomas ---
 
 /// The existing language that most resembles the requested one. If there is none, the neutral one.
@@ -122,53 +120,11 @@ pub extern "system" fn ConvertDefaultLocale(locale: u32) -> u32 {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn GetSystemDefaultUILanguage() -> u16 {
-    SPANISH
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn GetThreadUILanguage() -> u16 {
-    SPANISH
-}
-
-/// The texts of the system are only in one language: it is still that one, and it says so.
-#[unsafe(no_mangle)]
-pub extern "system" fn SetThreadUILanguage(_language: u16) -> u16 {
-    SPANISH
-}
-
 /// It accepts it, like Windows with a language that is not there: the formats stay the same.
 #[unsafe(no_mangle)]
 pub extern "system" fn SetThreadLocale(_locale: u32) -> Bool {
     TRUE
 }
-
-macro_rules! choose_languages {
-    ($($name:ident)*) => { $(
-        /// Counts those in the list, which is what Windows answers.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $name(
-            _flags: u32,
-            languages: *const u16,
-            count: *mut u32,
-        ) -> Bool {
-            let (mut at, mut found) = (languages, 0);
-            unsafe {
-                while !at.is_null() && *at != 0 {
-                    found += 1;
-                    at = at.add(wide(at).len() + 1);
-                }
-                if !count.is_null() {
-                    *count = found;
-                }
-            }
-            TRUE
-        }
-    )* };
-}
-
-choose_languages! { SetThreadPreferredUILanguages SetProcessPreferredUILanguages }
 
 /// `CPINFOEXW`.
 #[repr(C)]

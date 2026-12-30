@@ -1629,7 +1629,13 @@ fn set_long(window: u64, index: i32, new: u64, size: usize, narrow: bool) -> u64
             send(window, wm::STYLE_CHANGING, kind, address(&mut change));
             match index {
                 STYLE => set_styles(window, change.new, before.ex_style),
-                _ => set_styles(window, before.style, change.new),
+                _ => {
+                    set_styles(window, before.style, change.new);
+                    if old & !change.new & style::EX_LAYERED != 0 {
+                        // The kernel forgets it too.
+                        with(window, |window| window.layer = None);
+                    }
+                }
             }
             send(window, wm::STYLE_CHANGED, kind, address(&mut change));
             old as u64
