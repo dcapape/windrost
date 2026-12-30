@@ -62,6 +62,7 @@ miniz_oxide | decompress ZIPs, the PNG icons of `user32.dll`, the WOFF fonts of 
 msi | read `.msi` packages in `msiexec.exe`, and create the test ones
 p256 | P-256 curve signatures and keys, in `crypt32.dll`
 p384 | P-384 curve signatures and keys, in `crypt32.dll`
+p521 | P-521 curve signatures and keys, in `crypt32.dll`
 puressh | the `scp.exe` program, to copy files over SSH
 rav1d | decode AV1 video, in `mfcodecs.dll`, which `mfplat.dll` loads when needed
 rc2 | open old `.pfx` files, encrypted with RC2, in `crypt32.dll`

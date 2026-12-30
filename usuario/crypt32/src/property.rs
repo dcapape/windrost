@@ -71,7 +71,7 @@ pub struct Properties(Lock<BTreeMap<u32, Property>>);
 
 /// `CRYPT_KEY_PROV_INFO`.
 #[repr(C)]
-struct Provider {
+pub struct Provider {
     container: *const u16,
     provider: *const u16,
     kind: u32,
@@ -79,6 +79,15 @@ struct Provider {
     parameter_count: u32,
     parameters: u64,
     which: u32,
+}
+
+impl Provider {
+    /// Its name, the kind of provider and whether it is of the machine.
+    pub unsafe fn read(&self) -> (String, u32, bool) {
+        // SAFETY: the caller guarantees it.
+        let name = unsafe { wide(self.container) };
+        (name, self.kind, self.flags & OF_MACHINE != 0)
+    }
 }
 
 pub unsafe fn wide(text: *const u16) -> String {

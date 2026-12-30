@@ -18,6 +18,7 @@ pub mod random;
 pub mod sort;
 #[cfg(windows)]
 pub mod user;
+pub mod utf7;
 pub mod window;
 pub mod zone;
 

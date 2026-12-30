@@ -451,6 +451,7 @@ dependencies = [
  "md-5",
  "p256",
  "p384",
+ "p521",
  "rc2",
  "rsa",
  "rustls",

@@ -1,7 +1,5 @@
 //! Certificates with their private key: from a `.pfx` file and to it. The keys stay in
 //! `ncrypt.dll`, and the certificate only knows what its own is called.
-//!
-//! Nothing is signed or decrypted here with them: who wants to asks for the key.
 
 use crate::bcrypt::{Pair, ncrypt, random};
 use crate::certificate::{Certificate, Data};
@@ -60,7 +58,7 @@ mod flag {
 }
 
 /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`, which nobody else has.
-fn new_name() -> String {
+pub fn new_name() -> String {
     let mut bytes = [0; 16];
     random(&mut bytes);
     let mut name = String::from("{");
@@ -213,20 +211,6 @@ pub unsafe extern "system" fn PFXExportCertStore(
     // SAFETY: the caller guarantees it.
     unsafe { PFXExportCertStoreEx(store, target, password, 0, flags | flag::EXPORT_KEYS) }
 }
-
-macro_rules! no_private_keys {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub extern "system" fn $name() -> u64 {
-            finish(Err(error::KEY_NOT_SUPPORTED));
-            0
-        }
-    )* };
-}
-
-no_private_keys! { CertCreateSelfSignCertificate
-CryptSignAndEncodeCertificate CryptSignCertificate CryptSignMessage CryptMsgOpenToEncode
-CryptEncryptMessage CryptDecryptMessage }
 
 /// Dates signed by others are neither requested nor verified.
 #[unsafe(no_mangle)]

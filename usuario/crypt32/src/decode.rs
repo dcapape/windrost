@@ -12,6 +12,10 @@ use alloc::vec::Vec;
 
 /// The structures, by their number (`X509_*` and `PKCS_*`).
 pub mod kind {
+    pub const SIGNED: u32 = 1;
+    pub const CERTIFICATE: u32 = 2;
+    pub const REVOKED: u32 = 3;
+    pub const REQUEST: u32 = 4;
     pub const EXTENSIONS: u32 = 5;
     pub const NAME_VALUE: u32 = 6;
     pub const NAME: u32 = 7;

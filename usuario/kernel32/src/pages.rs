@@ -4,6 +4,7 @@
 use crate::module::{GetProcAddress, LoadLibraryW};
 use alloc::vec::Vec;
 use comun::nt::console::{LONG_TABLE, UTF8};
+use comun::utf7;
 use core::mem::transmute;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -123,9 +124,10 @@ pub fn encode(
     Some((bytes, is_lost != 0))
 }
 
-/// The one that a console uses. UTF-8 needs none; the pages that a console cannot have, `None`.
+/// The one that a console uses. UTF-8 and UTF-7 need none; the pages that a console cannot have,
+/// `None`.
 pub fn table(page: u32) -> Option<Vec<u16>> {
-    if page == UTF8 {
+    if matches!(page, UTF8 | utf7::PAGE) {
         return Some(Vec::new());
     }
     let found = function("CodePageTable\0")?;

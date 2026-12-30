@@ -14,6 +14,7 @@ hmac.workspace = true
 md-5.workspace = true
 p256.workspace = true
 p384.workspace = true
+p521.workspace = true
 rc2.workspace = true
 rsa.workspace = true
 rustls.workspace = true

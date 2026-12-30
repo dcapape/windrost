@@ -10,7 +10,7 @@ use crate::der::{self, Item, Reader};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use des::cipher::{Block, BlockCipherDecrypt, KeyInit};
+use des::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 
 const DATA: &str = "1.2.840.113549.1.7.1";
 const ENCRYPTED_DATA: &str = "1.2.840.113549.1.7.6";
@@ -130,7 +130,7 @@ fn derive(
     }
 }
 
-enum Cipher {
+pub enum Cipher {
     Aes,
     TripleDes,
     /// With as many bits as its key has.
@@ -167,8 +167,41 @@ fn chained<C: BlockCipherDecrypt>(cipher: &C, start: &[u8], data: &[u8]) -> Opti
 }
 
 impl Cipher {
-    fn decrypt(&self, key: &[u8], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
-        let block = if matches!(self, Self::Aes) { 16 } else { 8 };
+    pub fn block(&self) -> usize {
+        if matches!(self, Self::Aes) { 16 } else { 8 }
+    }
+
+    /// RC2 is only for reading what others left.
+    pub fn encrypt(&self, key: &[u8], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+        let block = self.block();
+        let extra = block - data.len() % block;
+        let mut closed = data.to_vec();
+        closed.resize(data.len() + extra, extra as u8);
+        match self {
+            Self::Aes => {
+                let mut start = start.try_into().ok()?;
+                Secret::new(key)?.blocks(Mode::Cbc, &mut start, &mut closed, true);
+            }
+            Self::TripleDes => {
+                let cipher = des::TdesEde3::new_from_slice(key).ok()?;
+                let mut previous: [u8; 8] = start.try_into().ok()?;
+                for block in closed.as_chunks_mut::<8>().0 {
+                    block
+                        .iter_mut()
+                        .zip(previous)
+                        .for_each(|(b, mask)| *b ^= mask);
+                    let whole: &mut Block<des::TdesEde3> = (&mut block[..]).try_into().ok()?;
+                    cipher.encrypt_block(whole);
+                    previous = *block;
+                }
+            }
+            Self::Rc2 => return None,
+        }
+        Some(closed)
+    }
+
+    pub fn decrypt(&self, key: &[u8], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+        let block = self.block();
         if data.is_empty() || !data.len().is_multiple_of(block) {
             return None;
         }

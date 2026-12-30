@@ -3,6 +3,7 @@
 
 use crate::certificate::{self, Certificate, Data};
 use crate::der;
+use crate::envelope::straight;
 use crate::layout::give;
 use crate::message::Message;
 use crate::property::Properties;
@@ -408,7 +409,7 @@ fn saved(bytes: &[u8]) -> Result<Vec<Arc<Data>>> {
     }
     let plain = crate::text::decode_any(bytes);
     let bytes = plain.as_deref().unwrap_or(bytes);
-    if let Some(message) = Signed::parse(bytes) {
+    if let Some(message) = Signed::parse(&straight(bytes)) {
         let list = message.certificates.into_iter();
         return Ok(list.filter_map(Data::parse).collect());
     }

@@ -2,11 +2,14 @@
 
 use crate::bcrypt::Pair;
 use crate::certificate::{self, Certificate, Data, X509};
+use crate::compose::Writing;
 use crate::der::Reader;
+use crate::envelope::{Enveloped, straight};
 use crate::layout::Layout;
-use crate::signed::{Algorithm, Attribute, Signed, Signer, embedded};
+use crate::signed::{Algorithm, Attribute, Signed, Signer, embedded, key_of_name};
 use crate::store::Store;
 use crate::{Blob, Bool, Result, der, duplicate, error, file, finish, keys, release, text};
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use comun::user::Lock;
@@ -23,21 +26,45 @@ pub struct Message {
     is_detached: bool,
     detached: Lock<Option<Vec<u8>>>,
     complete: AtomicBool,
+    /// What an encrypted one said, once it has been opened.
+    opened: Lock<Option<Vec<u8>>>,
+    /// If it is being written and not read.
+    written: Option<Box<Writing>>,
 }
 
 impl Message {
+    pub fn written(writing: Box<Writing>) -> Self {
+        Self {
+            written: Some(writing),
+            ..Self::default()
+        }
+    }
+
+    /// Opens an encrypted one, with the key of the one with that number.
+    unsafe fn open(&self, index: usize, key: u64) -> Result {
+        let data = self.data.lock().clone();
+        let message = Enveloped::parse(&data).ok_or(error::INVALID_MESSAGE_TYPE)?;
+        if self.opened.lock().is_some() {
+            return Err(error::ALREADY_DECRYPTED);
+        }
+        // SAFETY: the caller guarantees that it is open.
+        let content = unsafe { message.open(index, |_| true, key, 0) }?;
+        *self.opened.lock() = Some(content);
+        Ok(())
+    }
+
     /// A detached signature, with what was signed.
     pub fn apart(signature: Vec<u8>, content: Vec<u8>) -> Self {
         Self {
             is_detached: true,
             detached: Lock::new(Some(content)),
-            ..Self::whole(signature)
+            ..Self::whole(&signature)
         }
     }
 
-    pub fn whole(data: Vec<u8>) -> Self {
+    pub fn whole(data: &[u8]) -> Self {
         Self {
-            data: Lock::new(data),
+            data: Lock::new(straight(data)),
             complete: AtomicBool::new(true),
             ..Self::default()
         }
@@ -86,9 +113,17 @@ mod parameter {
     pub const UNSIGNED_ATTRIBUTES: u32 = 10;
     pub const CERTIFICATE_COUNT: u32 = 11;
     pub const CERTIFICATE: u32 = 12;
+    pub const CONTENT_ALGORITHM: u32 = 15;
+    pub const RECIPIENT_COUNT: u32 = 17;
+    pub const RECIPIENT_INDEX: u32 = 18;
+    pub const RECIPIENT: u32 = 19;
     pub const SIGNATURE: u32 = 27;
     pub const ENCODED_SIGNER: u32 = 28;
     pub const ENCODED: u32 = 29;
+    pub const VERSION: u32 = 30;
+    pub const NEW_RECIPIENT_COUNT: u32 = 33;
+    pub const NEW_RECIPIENT_INDEX: u32 = 34;
+    pub const NEW_RECIPIENT: u32 = 36;
 }
 
 pub fn oid(id: &[u8]) -> alloc::string::String {
@@ -132,7 +167,7 @@ pub fn put_attributes(layout: &mut Layout, at: usize, attributes: &[Attribute]) 
 pub fn put_signer(layout: &mut Layout, signer: &Signer) {
     let at = layout.reserve(136);
     layout.number(at, signer.version as u32);
-    layout.blob(at + 8, signer.issuer);
+    layout.blob(at + 8, &signer.issuer);
     layout.blob(at + 24, &reversed(signer.serial));
     put_algorithm(layout, at + 40, &signer.hash);
     put_algorithm(layout, at + 64, &signer.encryption);
@@ -141,10 +176,28 @@ pub fn put_signer(layout: &mut Layout, signer: &Signer) {
     put_attributes(layout, at + 120, &signer.unsigned);
 }
 
+/// The one that goes first in all of them.
+fn version(data: &[u8]) -> Option<u8> {
+    let mut outer = Reader(Reader(data).expect(der::SEQUENCE)?.content);
+    outer.expect(der::OID)?;
+    let body = Reader(outer.next()?.content).expect(der::SEQUENCE)?;
+    let version = Reader(body.content).expect(der::INTEGER)?;
+    version.content.last().copied()
+}
+
 impl Message {
     fn answer(&self, kind: u32, index: usize) -> Result<Layout> {
         const SIGNED: u32 = 2;
         let data = self.data.lock().clone();
+        if kind == parameter::VERSION {
+            let mut layout = Layout::default();
+            let version = version(&data).ok_or(error::UNEXPECTED_ENCODING)?;
+            layout.bytes(&(version as u32).to_le_bytes());
+            return Ok(layout);
+        }
+        if let Some(message) = Enveloped::parse(&data) {
+            return self.answer_encrypted(&message, kind, index);
+        }
         let message = Signed::parse(&data).ok_or(error::UNEXPECTED_ENCODING)?;
         let mut layout = Layout::default();
         let signer = || message.signers.get(index).ok_or(error::INVALID_INDEX);
@@ -162,7 +215,7 @@ impl Message {
             parameter::SIGNER_CERTIFICATE => {
                 let signer = signer()?;
                 let serial = reversed(signer.serial);
-                certificate::put_identity(&mut layout, signer.issuer, &serial);
+                certificate::put_identity(&mut layout, &signer.issuer, &serial);
             }
             parameter::SIGNER_HASH => {
                 let at = layout.reserve(24);
@@ -192,6 +245,37 @@ impl Message {
         }
         Ok(layout)
     }
+
+    fn answer_encrypted(&self, message: &Enveloped, kind: u32, index: usize) -> Result<Layout> {
+        const ENVELOPED: u32 = 3;
+        let mut layout = Layout::default();
+        let count = message.recipients.len() as u32;
+        let number = |layout: &mut Layout, value: u32| layout.bytes(&value.to_le_bytes());
+        match kind {
+            parameter::KIND => number(&mut layout, ENVELOPED),
+            // Until it is opened, it is what there is.
+            parameter::CONTENT => match &*self.opened.lock() {
+                Some(content) => layout.bytes(content),
+                None => layout.bytes(&message.content),
+            },
+            parameter::INNER_KIND => layout.bytes(message.inner().as_bytes()),
+            parameter::CONTENT_ALGORITHM => {
+                let at = layout.reserve(24);
+                put_algorithm(&mut layout, at, &message.algorithm);
+            }
+            parameter::RECIPIENT_COUNT | parameter::NEW_RECIPIENT_COUNT => {
+                number(&mut layout, count);
+            }
+            parameter::RECIPIENT_INDEX | parameter::NEW_RECIPIENT_INDEX => {
+                return Err(error::NOT_DECRYPTED);
+            }
+            parameter::RECIPIENT => message.put_identity(&mut layout, index)?,
+            parameter::NEW_RECIPIENT => message.put_recipient(&mut layout, index)?,
+            parameter::ENCODED => layout.bytes(&self.data.lock()),
+            _ => return Err(error::INVALID_MESSAGE_TYPE),
+        }
+        Ok(layout)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -204,6 +288,14 @@ pub unsafe extern "system" fn CryptMsgGetParam(
 ) -> Bool {
     // SAFETY: the caller guarantees it.
     let message = unsafe { message.as_ref() }.ok_or(error::INVALID_ARGUMENT);
+    if let Ok(Message {
+        written: Some(writing),
+        ..
+    }) = message
+    {
+        // SAFETY: igual.
+        return finish(unsafe { writing.answer(kind, target, size) });
+    }
     match message.and_then(|message| message.answer(kind, index as usize)) {
         // SAFETY: same as above.
         Ok(layout) => unsafe { layout.give(target, size) },
@@ -237,6 +329,7 @@ const BASE64: u32 = 2;
 fn look(data: &[u8], kinds: u32, formats: u32) -> Option<Found> {
     let wanted = |kind: u32| kinds & 1 << kind != 0;
     let signed = |message: &[u8], kind| {
+        let message = &straight(message);
         let certificates = Signed::parse(message)?.certificates;
         Some(Found {
             kind,
@@ -339,7 +432,7 @@ pub unsafe extern "system" fn CryptQueryObject(
             store.write(opened.unwrap_or(ptr::null()));
         }
         if !message.is_null() {
-            let opened = content.map(|content| Arc::into_raw(Arc::new(Message::whole(content))));
+            let opened = content.map(|content| Arc::into_raw(Arc::new(Message::whole(&content))));
             message.write(opened.unwrap_or(ptr::null()));
         }
         if !context.is_null() {
@@ -354,7 +447,7 @@ pub unsafe extern "system" fn CryptQueryObject(
 
 const DETACHED: u32 = 4;
 
-/// Only signed ones are understood. The kind is known when reading it.
+/// Only signed ones and encrypted ones are understood. The kind is known when reading it.
 #[unsafe(no_mangle)]
 pub extern "system" fn CryptMsgOpenToDecode(
     _encoding: u32,
@@ -366,8 +459,9 @@ pub extern "system" fn CryptMsgOpenToDecode(
 ) -> *const Message {
     const ANY: u32 = 0;
     const SIGNED: u32 = 2;
+    const ENVELOPED: u32 = 3;
     // Reporting as it arrives is not supported: the whole thing is needed.
-    if !matches!(kind, ANY | SIGNED) || stream != 0 {
+    if !matches!(kind, ANY | SIGNED | ENVELOPED) || stream != 0 {
         finish(Err(error::NOT_SUPPORTED));
         return ptr::null();
     }
@@ -391,6 +485,9 @@ pub unsafe extern "system" fn CryptMsgUpdate(
     let Some(message) = message else {
         return finish(Err(error::INVALID_ARGUMENT));
     };
+    if let Some(writing) = &message.written {
+        return finish(writing.update(data, is_last != 0));
+    }
     if message.complete.load(Relaxed) {
         if !message.is_detached {
             return finish(Err(error::INVALID_MESSAGE_TYPE));
@@ -402,7 +499,8 @@ pub unsafe extern "system" fn CryptMsgUpdate(
     let mut whole = message.data.lock();
     whole.extend_from_slice(data);
     if is_last != 0 {
-        if Signed::parse(&whole).is_none() {
+        *whole = straight(&whole);
+        if Signed::parse(&whole).is_none() && Enveloped::parse(&whole).is_none() {
             return finish(Err(error::BAD_TAG));
         }
         message.complete.store(true, Relaxed);
@@ -426,6 +524,25 @@ struct VerifyWith {
     signer: *const u8,
 }
 
+/// `CMSG_CTRL_DECRYPT_PARA`.
+#[repr(C)]
+struct DecryptWithOld {
+    size: u32,
+    key: u64,
+    which: u32,
+    index: u32,
+}
+
+/// `CMSG_CTRL_KEY_TRANS_DECRYPT_PARA` and, as far as it is needed, `CMSG_CTRL_KEY_AGREE_DECRYPT_PARA`.
+#[repr(C)]
+struct DecryptWithNew {
+    size: u32,
+    key: u64,
+    which: u32,
+    recipient: u64,
+    index: u32,
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CryptMsgControl(
     message: *const Message,
@@ -436,6 +553,8 @@ pub unsafe extern "system" fn CryptMsgControl(
     const VERIFY_SIGNATURE: u32 = 1;
     const DECRYPT: u32 = 2;
     const VERIFY_HASH: u32 = 5;
+    const DECRYPT_NEW: u32 = 16;
+    const DECRYPT_AGREED: u32 = 17;
     const VERIFY_SIGNATURE_EX: u32 = 19;
     // SAFETY: the caller guarantees it.
     unsafe {
@@ -455,8 +574,16 @@ pub unsafe extern "system" fn CryptMsgControl(
                         signer.issuer == info.issuer.bytes()
                             && reversed(signer.serial) == info.serial.bytes()
                     };
-                    let at = signed.signers.iter().position(is_it);
-                    message.verify(at.ok_or(error::SIGNER_NOT_FOUND)?, &key)
+                    let signers = signed.signers.iter();
+                    if let Some(at) = signers.clone().position(is_it) {
+                        return message.verify(at, &key);
+                    }
+                    // Those that say which key it is are the one whose signature is right.
+                    let is_key = |signer: &Signer| key_of_name(&signer.issuer).is_some();
+                    let mut signers = signers.enumerate();
+                    let found = signers
+                        .any(|(at, signer)| is_key(signer) && message.verify(at, &key).is_ok());
+                    found.then_some(()).ok_or(error::SIGNER_NOT_FOUND)
                 })
             }
             VERIFY_SIGNATURE_EX => {
@@ -464,7 +591,14 @@ pub unsafe extern "system" fn CryptMsgControl(
                 keys::signer(with.kind, with.signer)
                     .and_then(|key| message.verify(with.index as usize, &key))
             }
-            DECRYPT => Err(error::KEY_NOT_SUPPORTED),
+            DECRYPT => {
+                let with = &*parameter.cast::<DecryptWithOld>();
+                message.open(with.index as usize, with.key)
+            }
+            DECRYPT_NEW | DECRYPT_AGREED => {
+                let with = &*parameter.cast::<DecryptWithNew>();
+                message.open(with.index as usize, with.key)
+            }
             _ => Err(error::NOT_SUPPORTED),
         })
     }
@@ -486,7 +620,7 @@ pub fn check(
     let own = message.certificates().unwrap_or_default();
     let mut known = others.iter().chain(&own);
     let serial = reversed(signer.serial);
-    let found = known.find(|one| one.is_of(signer.issuer, &serial));
+    let found = known.find(|one| one.is_of(&signer.issuer, &serial));
     let found = found.ok_or(error::NOT_FOUND)?.clone();
     if !only_find {
         message.verify(index, &keys::of(&found)?)?;
@@ -551,8 +685,8 @@ pub unsafe extern "system" fn CryptVerifyMessageSignature(
 ) -> Bool {
     // SAFETY: the caller guarantees it.
     unsafe {
-        let data = Blob { size, data }.bytes().to_vec();
-        let message = Message::whole(data.clone());
+        let data = straight(Blob { size, data }.bytes());
+        let message = Message::whole(&data);
         let found = check(&message, index as usize, &[], false);
         if !signer.is_null() {
             let context = found

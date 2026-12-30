@@ -9,11 +9,11 @@
 extern crate alloc;
 
 mod dos;
-mod utf7;
 mod windows;
 
 use alloc::vec::Vec;
 use comun::nt::console::{self, FIRST_OF_THREE, FOUR_LETTERS, LEAD, LONG_TABLE};
+use comun::utf7;
 use core::slice;
 use encoding_rs::*;
 
@@ -122,7 +122,7 @@ const KNOWN: [(u32, &str, Kind); 38] = {
             "GB18030 Simplified Chinese",
             Known(GB18030, 4, NO_LEAD),
         ),
-        (65000, "UTF-7", Utf7),
+        (utf7::PAGE, "UTF-7", Utf7),
         (65001, "UTF-8", Known(UTF_8, 4, NO_LEAD)),
     ]
 };
@@ -217,7 +217,13 @@ impl Page {
     /// The text, and whether there was something wrong in it.
     fn decode(&self, bytes: &[u8]) -> (Vec<u16>, bool) {
         if matches!(self.kind, Kind::Utf7) {
-            return utf7::decode(bytes);
+            let mut units = Vec::with_capacity(bytes.len());
+            let mut decoder = utf7::Decoder::NEW;
+            let mut is_wrong = false;
+            for &byte in bytes {
+                is_wrong |= !decoder.push(byte, |unit| units.push(unit));
+            }
+            return (units, is_wrong);
         }
         let Some(high) = self.high() else {
             return self.decode_pairs(bytes);
@@ -337,7 +343,9 @@ impl Page {
     /// The bytes, and whether something was not in the page. `default` replaces it.
     fn encode(&self, units: &[u16], default: &[u8], looks_alike: bool) -> (Vec<u8>, bool) {
         if matches!(self.kind, Kind::Utf7) {
-            return (utf7::encode(units), false);
+            let mut bytes = Vec::with_capacity(units.len());
+            utf7::encode(units.iter().copied(), |byte| bytes.push(byte));
+            return (bytes, false);
         }
         let mut bytes = Vec::with_capacity(units.len());
         let mut is_lost = false;

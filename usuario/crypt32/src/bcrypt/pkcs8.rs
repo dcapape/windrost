@@ -7,7 +7,13 @@ use alloc::vec::Vec;
 const RSA: &str = "1.2.840.113549.1.1.1";
 const CURVE: &str = "1.2.840.10045.2.1";
 /// Each curve, with the bytes of its numbers.
-const CURVES: [(&str, usize); 2] = [("1.2.840.10045.3.1.7", 32), ("1.3.132.0.34", 48)];
+const CURVES: [(&str, usize); 3] = [
+    ("1.2.840.10045.3.1.7", 32),
+    ("1.3.132.0.34", 48),
+    ("1.3.132.0.35", 66),
+];
+
+const NULL: &[u8] = &[5, 0];
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
@@ -23,6 +29,23 @@ fn is(id: der::Item, text: &str) -> bool {
 }
 
 impl Pair {
+    /// `SubjectPublicKeyInfo`: the algorithm, with its parameters, and the key, as the contents of
+    /// a `BIT STRING`.
+    pub fn public_info(&self) -> Result<(&'static str, Vec<u8>, Vec<u8>)> {
+        if let Some(size) = self.curve_size() {
+            let blob = self.export(&wide("ECCPUBLICBLOB"))?;
+            let curve = CURVES.iter().find(|one| one.1 == size);
+            let curve = curve.ok_or(NOT_SUPPORTED)?;
+            return Ok((CURVE, oid(curve.0), [&[0, 4], &blob[8..]].concat()));
+        }
+        let blob = self.export(&wide("RSAPUBLICBLOB"))?;
+        let size = u32::from_le_bytes(*blob[8..].first_chunk().unwrap()) as usize;
+        let (exponent, modulus) = blob[24..].split_at(size);
+        let parts = [der::unsigned(modulus), der::unsigned(exponent)];
+        let key = der::item(der::SEQUENCE, &[&parts[0], &parts[1]]);
+        Ok((RSA, NULL.to_vec(), [&[0], &key[..]].concat()))
+    }
+
     /// `PrivateKeyInfo`.
     pub fn to_pkcs8(&self) -> Result<Vec<u8>> {
         let version = |number: u8| der::unsigned(&[number]);
@@ -64,7 +87,6 @@ impl Pair {
             der::SEQUENCE,
             &[&version(0), &n, &e, &d, &p, &q, &dp, &dq, &inverse],
         );
-        const NULL: &[u8] = &[5, 0];
         Ok(whole(&[&oid(RSA), NULL], &key))
     }
 

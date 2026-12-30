@@ -12,6 +12,7 @@ use alloc::string::String;
 
 /// `SECURITY_STATUS`.
 type Code = i32;
+type Done<T = ()> = core::result::Result<T, Code>;
 
 const OK: Code = 0;
 /// The errors of `winerror.h` (`NTE_*`).
@@ -61,7 +62,7 @@ fn code_of_file(error: u32) -> Code {
     }
 }
 
-fn answer(result: core::result::Result<(), Code>) -> Code {
+fn answer(result: Done) -> Code {
     result.err().unwrap_or(OK)
 }
 
@@ -106,7 +107,7 @@ fn hand_over(thing: Thing) -> u64 {
     Box::into_raw(Box::new(Handle { mark: MARK, thing })) as u64
 }
 
-unsafe fn find<'a>(handle: u64) -> core::result::Result<&'a mut Thing, Code> {
+unsafe fn find<'a>(handle: u64) -> Done<&'a mut Thing> {
     if handle == 0 || !handle.is_multiple_of(8) {
         return Err(error::INVALID_HANDLE);
     }
@@ -118,7 +119,7 @@ unsafe fn find<'a>(handle: u64) -> core::result::Result<&'a mut Thing, Code> {
     }
 }
 
-unsafe fn provider(handle: u64) -> core::result::Result<(), Code> {
+unsafe fn provider(handle: u64) -> Done {
     // SAFETY: the caller guarantees it.
     match unsafe { find(handle)? } {
         Thing::Provider => Ok(()),
@@ -126,7 +127,7 @@ unsafe fn provider(handle: u64) -> core::result::Result<(), Code> {
     }
 }
 
-unsafe fn key<'a>(handle: u64) -> core::result::Result<&'a mut Stored, Code> {
+unsafe fn key<'a>(handle: u64) -> Done<&'a mut Stored> {
     // SAFETY: the caller guarantees it.
     match unsafe { find(handle)? } {
         Thing::Key(key) => Ok(key),
@@ -135,24 +136,19 @@ unsafe fn key<'a>(handle: u64) -> core::result::Result<&'a mut Stored, Code> {
 }
 
 /// One that is already finished, and what is known of it.
-unsafe fn finished<'a>(handle: u64) -> core::result::Result<(&'a Stored, &'a Pair), Code> {
+unsafe fn finished<'a>(handle: u64) -> Done<(&'a Stored, &'a Pair)> {
     // SAFETY: the caller guarantees it.
     let key: &Stored = unsafe { key(handle)? };
     let pair = key.pair.as_ref().filter(|_| key.is_finished);
     Ok((key, pair.ok_or(error::BAD_KEY_STATE)?))
 }
 
-unsafe fn pair<'a>(handle: u64) -> core::result::Result<&'a Pair, Code> {
+unsafe fn pair<'a>(handle: u64) -> Done<&'a Pair> {
     // SAFETY: the caller guarantees it.
     unsafe { finished(handle) }.map(|(_, pair)| pair)
 }
 
-unsafe fn give_bytes(
-    data: &[u8],
-    target: *mut u8,
-    room: u32,
-    size: *mut u32,
-) -> core::result::Result<(), Code> {
+unsafe fn give_bytes(data: &[u8], target: *mut u8, room: u32, size: *mut u32) -> Done {
     if size.is_null() {
         return Err(error::INVALID_PARAMETER);
     }
@@ -422,7 +418,7 @@ fn place_of(name: &[u16], flags: u32) -> Option<Place> {
 }
 
 /// Opens one that is kept. The program releases it with `NCryptFreeObject`.
-pub fn open_saved(name: &str, of_machine: bool) -> core::result::Result<u64, Code> {
+pub fn open_saved(name: &str, of_machine: bool) -> Done<u64> {
     let place = Place {
         name: name.into(),
         of_machine,
@@ -443,6 +439,49 @@ pub fn open_saved(name: &str, of_machine: bool) -> core::result::Result<u64, Cod
     })))
 }
 
+/// A new RSA key, which is kept with that name.
+pub fn make_rsa(name: &str, of_machine: bool) -> Done<u64> {
+    const BITS: u32 = 2048;
+    let pair = Pair::new_rsa(BITS, true).map_err(code)?;
+    bring(pair, Some(name), of_machine, 0)
+}
+
+/// What it is called and whether it is of the machine, if it is kept.
+pub unsafe fn place(handle: u64) -> Option<(String, bool)> {
+    // SAFETY: the caller guarantees it.
+    let key = unsafe { key(handle) }.ok()?;
+    let (place, _) = key.place.as_ref()?;
+    Some((place.name.clone(), place.of_machine))
+}
+
+/// The public part of a key.
+pub unsafe fn public_of(handle: u64) -> Done<Pair> {
+    // SAFETY: the caller guarantees it.
+    Ok(unsafe { pair(handle)? }.public())
+}
+
+/// What the functions that sign and decrypt messages use.
+pub unsafe fn sign_with(handle: u64, hash: &[u8], padding: &Padding, flags: u32) -> Done<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe { finished(handle)? }.0.sign(hash, padding, flags)
+}
+
+pub unsafe fn decrypt_with(
+    handle: u64,
+    data: &[u8],
+    padding: &Padding,
+    flags: u32,
+) -> Done<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe { finished(handle)? }.0.decrypt(data, padding, flags)
+}
+
+/// Whatever the key says that it is for.
+pub unsafe fn agree_with(handle: u64, other: &Pair, flags: u32) -> Done<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe { finished(handle)? }.0.agree(other, flags)
+}
+
 fn bits(pair: &Pair) -> u32 {
     let name: Vec<u16> = "KeyLength".encode_utf16().collect();
     let bits = pair.property(&name).and_then(|bits| bits.try_into().ok());
@@ -456,12 +495,7 @@ fn algorithm_of(pair: &Pair) -> Option<(&'static str, Algorithm)> {
 }
 
 /// A key that comes from somewhere else. With `name`, it is kept.
-pub fn bring(
-    pair: Pair,
-    name: Option<&str>,
-    of_machine: bool,
-    exports: u32,
-) -> core::result::Result<u64, Code> {
+pub fn bring(pair: Pair, name: Option<&str>, of_machine: bool, exports: u32) -> Done<u64> {
     let (known, algorithm) = algorithm_of(&pair).ok_or(error::NOT_SUPPORTED)?;
     let mut key = Stored {
         is_finished: false,
@@ -481,7 +515,7 @@ pub fn bring(
 }
 
 /// Its private part, for a file with a password. Only if it can leave.
-pub unsafe fn take_out(handle: u64) -> core::result::Result<Vec<u8>, Code> {
+pub unsafe fn take_out(handle: u64) -> Done<Vec<u8>> {
     // SAFETY: the caller guarantees it.
     let (key, pair) = unsafe { finished(handle)? };
     if key.exports & (ALLOW_EXPORT | ALLOW_PLAIN_EXPORT) == 0 {
@@ -502,8 +536,24 @@ pub fn find_saved(public: &Pair) -> Option<(String, bool)> {
 }
 
 impl Stored {
+    fn pair(&self) -> Done<&Pair> {
+        self.pair.as_ref().ok_or(error::BAD_KEY_STATE)
+    }
+
+    fn sign(&self, hash: &[u8], padding: &Padding, _flags: u32) -> Done<Vec<u8>> {
+        self.pair()?.sign(hash, padding).map_err(code)
+    }
+
+    fn decrypt(&self, data: &[u8], padding: &Padding, _flags: u32) -> Done<Vec<u8>> {
+        self.pair()?.decrypt(data, padding).map_err(code)
+    }
+
+    fn agree(&self, other: &Pair, _flags: u32) -> Done<Vec<u8>> {
+        self.pair()?.shared(other).map_err(code)
+    }
+
     /// From now on it can be used, and it is kept if it has a name.
-    fn finish(&mut self) -> core::result::Result<(), Code> {
+    fn finish(&mut self) -> Done {
         if let (Some((place, replaces)), Some(pair)) = (&self.place, &self.pair) {
             let saved = Saved {
                 name: place.name.clone(),
@@ -570,7 +620,7 @@ pub unsafe extern "system" fn NCryptCreatePersistedKey(
             return error::EXISTS;
         }
         let bits = match algorithm {
-            Algorithm::Curve(size) | Algorithm::Exchange(size) => size * 8,
+            Algorithm::Curve(size) | Algorithm::Exchange(size) => curve_bits(size),
             _ => 2048,
         };
         *target = hand_over(Thing::Key(Stored {

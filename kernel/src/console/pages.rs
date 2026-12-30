@@ -7,6 +7,7 @@ use comun::nt::Status;
 use comun::nt::console::{
     FIRST_OF_THREE, FOUR_FAR, FOUR_LETTERS, LEAD, UTF8, four_bytes, four_place,
 };
+use comun::utf7::{self, Decoder};
 
 /// The letter of each byte, and the same with that of each pair.
 const SHORT: usize = 0x100;
@@ -20,10 +21,13 @@ const LOST: char = char::REPLACEMENT_CHARACTER;
 
 pub struct Page {
     pub number: u32,
-    /// Nothing in UTF-8.
+    /// Nothing in UTF-8 and in UTF-7.
     table: Vec<u16>,
     /// The start of a letter whose other bytes have not arrived yet.
     pending: Vec<u8>,
+    /// For UTF-7: where it was, and the first half of a letter that takes two units.
+    decoder: Decoder,
+    half: Option<u16>,
 }
 
 impl Page {
@@ -31,11 +35,13 @@ impl Page {
         number: UTF8,
         table: Vec::new(),
         pending: Vec::new(),
+        decoder: Decoder::NEW,
+        half: None,
     };
 
     pub fn new(number: u32, table: Vec<u16>) -> Result<Self, Status> {
         let is_known = match number {
-            UTF8 => table.is_empty(),
+            UTF8 | utf7::PAGE => table.is_empty(),
             _ => matches!(table.len(), SHORT | LONG | WITH_THREE | WITH_FOUR),
         };
         if !is_known {
@@ -44,12 +50,15 @@ impl Page {
         Ok(Self {
             number,
             table,
-            pending: Vec::new(),
+            ..Self::UTF8
         })
     }
 
     /// The text of some bytes that follow the previous ones.
     pub fn decode(&mut self, new: &[u8]) -> String {
+        if self.number == utf7::PAGE {
+            return self.decode_utf7(new);
+        }
         let mut bytes = core::mem::take(&mut self.pending);
         bytes.extend_from_slice(new);
         if self.table.is_empty() {
@@ -68,6 +77,16 @@ impl Page {
             rest = &rest[size..];
         }
         text
+    }
+
+    fn decode_utf7(&mut self, new: &[u8]) -> String {
+        let mut units: Vec<u16> = self.half.take().into_iter().collect();
+        for &byte in new {
+            self.decoder.push(byte, |unit| units.push(unit));
+        }
+        let is_half = |unit: &mut u16| (0xD800..0xDC00).contains(unit);
+        self.half = units.pop_if(is_half);
+        String::from_utf16_lossy(&units)
     }
 
     /// The first letter and how many bytes it takes, or `None` if some are missing.
@@ -104,6 +123,11 @@ impl Page {
 
     /// The bytes of a text. What is not in the page is left as `?`.
     pub fn encode(&self, text: &str) -> Vec<u8> {
+        if self.number == utf7::PAGE {
+            let mut bytes = Vec::with_capacity(text.len());
+            utf7::encode(text.encode_utf16(), |byte| bytes.push(byte));
+            return bytes;
+        }
         if self.table.is_empty() {
             return text.as_bytes().to_vec();
         }
@@ -164,6 +188,16 @@ pub fn check() {
     assert_eq!(page.decode(b"\xAC\xFFb"), "\u{20AC}\u{FFFD}b");
     assert_eq!(page.decode(b"\xFF\xC3"), "\u{FFFD}");
     assert_eq!(page.decode(b"\xB1"), "\u{F1}");
+
+    let mut page = Page::new(utf7::PAGE, Vec::new()).ok().unwrap();
+    assert_eq!(page.decode(b"a+"), "a");
+    assert_eq!(page.decode(b"APE-o 1+-1+2D"), "\u{F1}o 1+1");
+    assert_eq!(page.decode(b"3cqQ-"), "\u{1F4A9}");
+    assert_eq!(page.decode(b"+APE.\xF1"), "\u{F1}.\u{FFFD}");
+    assert_eq!(
+        page.encode("a\u{F1}o 1+1\u{1F4A9}"),
+        b"a+APE-o 1+-1+2D3cqQ-"
+    );
 
     let mut table: Vec<u16> = (0..SHORT as u16).collect();
     table[0xA4] = 0xF1;

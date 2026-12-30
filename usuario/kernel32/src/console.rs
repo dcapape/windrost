@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use comun::nt::console::*;
 use comun::nt::{IoStatus, Status};
 use comun::user::Lock;
+use comun::utf7;
 use core::ptr;
 
 const STD_INPUT: u32 = -10_i32 as u32;
@@ -65,8 +66,7 @@ pub extern "system" fn GetConsoleOutputCP() -> u32 {
     code_pages()[1]
 }
 
-/// All those that share the console use it from then on. UTF-7, which has to know what came before,
-/// is only for converting text.
+/// All those that share the console use it from then on.
 fn set_code_page(which: u32, code_page: u32) -> Bool {
     let Some(table) = crate::pages::table(code_page) else {
         return fail(error::INVALID_PARAMETER);
@@ -244,7 +244,7 @@ pub unsafe extern "system" fn ReadConsoleA(
     let page = GetConsoleCP();
     // What a unit can take, at most: this way it always fits.
     let most = match crate::pages::size(page) {
-        Some(size @ 1..=2) => size as usize,
+        Some(size @ (1..=2 | utf7::MOST)) => size as usize,
         _ => 3,
     };
     let mut units = alloc::vec![0_u16; (size as usize / most).max(1)];

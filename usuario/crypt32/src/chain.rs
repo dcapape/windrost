@@ -441,7 +441,7 @@ impl Request {
             .collect();
         let unknown = anchors(&unknown);
 
-        let algorithms = rustls_rustcrypto::provider().signature_verification_algorithms;
+        let algorithms = keys::algorithms();
         let mut errors = 0;
         if own.is_none() && !usages.only_servers() {
             errors |= trust::NOT_VALID_FOR_USAGE;
@@ -456,7 +456,7 @@ impl Request {
         let mut wanted = usages;
         loop {
             let result = certificate.verify_for_usage(
-                algorithms.all,
+                &algorithms,
                 roots,
                 &others,
                 unix_time(time),

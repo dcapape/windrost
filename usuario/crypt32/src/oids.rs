@@ -49,7 +49,7 @@ type Row = (
     &'static str,
 );
 
-const ROWS: [Row; 50] = [
+const ROWS: [Row; 51] = [
     ("1.3.14.3.2.26", "sha1", HASH, 0x8004, 0, "SHA1", ""),
     ("1.2.840.113549.2.5", "md5", HASH, 0x8003, 0, "MD5", ""),
     (
@@ -114,6 +114,15 @@ const ROWS: [Row; 50] = [
         0,
         "ECDSA_P384",
         "ECDH_P384",
+    ),
+    (
+        "1.3.132.0.35",
+        "ECDSA_P521",
+        PUBLIC_KEY,
+        0xFFFF_FFFF,
+        0,
+        "ECDSA_P521",
+        "ECDH_P521",
     ),
     (
         "1.2.840.113549.1.1.4",

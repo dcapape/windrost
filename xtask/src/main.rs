@@ -134,7 +134,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 143] = [
+const PROGRAMS: [(&str, &str); 144] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -268,6 +268,7 @@ const PROGRAMS: [(&str, &str); 143] = [
     ("tuberias_asincronas.exe", TESTS),
     ("tuberias_tokio.exe", TESTS),
     ("system_dlls.exe", TESTS),
+    ("signed_messages.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
     ("settings_bluetooth.exe", TESTS),
@@ -1858,7 +1859,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 132] = [
+const SCENARIOS: [Scenario; 133] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4163,6 +4164,15 @@ const SCENARIOS: [Scenario; 132] = [
             "tests.rs",
             "interbloqueo: el cerrojo ya estaba tomado",
         ],
+    },
+    Scenario {
+        name: "signed-messages",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\signed_messages.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["mensajes firmados: todo bien", PROGRAMS_DONE],
     },
     Scenario {
         name: "system-dlls",

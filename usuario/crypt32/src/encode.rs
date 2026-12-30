@@ -1,7 +1,7 @@
 //! `CryptEncodeObject`: the other way round, from the Windows structures to the way they are
 //! written in a certificate.
 
-use crate::certificate::{Algorithm, Bits, Extension};
+use crate::certificate::{Algorithm, Bits, Extension, Info};
 use crate::decode::{kind, kind_of};
 use crate::der::{self, item};
 use crate::fields::NameInfo;
@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::slice;
 
-unsafe fn id(text: *const u8) -> Option<Vec<u8>> {
+pub unsafe fn id(text: *const u8) -> Option<Vec<u8>> {
     if text.is_null() {
         return None;
     }
@@ -26,11 +26,14 @@ pub unsafe fn algorithm(algorithm: &Algorithm) -> Option<Vec<u8>> {
     const NULL: &[u8] = &[5, 0];
     // SAFETY: the caller guarantees it.
     unsafe {
+        let id = id(algorithm.id)?;
         let parameters = match algorithm.parameters.bytes() {
+            // Those of the signatures with curves are the only ones that do not even say so.
+            [] if ansi(algorithm.id).starts_with(b"1.2.840.10045.4.") => &[],
             [] => NULL,
             parameters => parameters,
         };
-        Some(item(der::SEQUENCE, &[&id(algorithm.id)?, parameters]))
+        Some(item(der::SEQUENCE, &[&id, parameters]))
     }
 }
 
@@ -40,7 +43,7 @@ pub unsafe fn bits(bits: &Bits) -> Vec<u8> {
     item(der::BIT_STRING, &[&[bits.unused as u8], data])
 }
 
-unsafe fn list<'a, T>(count: u32, list: *const T) -> &'a [T] {
+pub unsafe fn list<'a, T>(count: u32, list: *const T) -> &'a [T] {
     match list.is_null() {
         true => &[],
         // SAFETY: the caller guarantees it.
@@ -50,19 +53,19 @@ unsafe fn list<'a, T>(count: u32, list: *const T) -> &'a [T] {
 
 /// How many and where: almost all lists start like this.
 #[repr(C)]
-struct List<T> {
-    count: u32,
-    items: *const T,
+pub struct List<T> {
+    pub count: u32,
+    pub items: *const T,
 }
 
 impl<T> List<T> {
-    unsafe fn items(&self) -> &[T] {
+    pub unsafe fn items(&self) -> &[T] {
         // SAFETY: the caller guarantees it.
         unsafe { list(self.count, self.items) }
     }
 }
 
-fn joined(tag: u8, parts: &[Vec<u8>]) -> Vec<u8> {
+pub fn joined(tag: u8, parts: &[Vec<u8>]) -> Vec<u8> {
     item(tag, &[&parts.concat()])
 }
 
@@ -206,24 +209,190 @@ unsafe fn rsa_key(blob: *const u8, is_private: bool) -> Option<Vec<u8>> {
     }
 }
 
+unsafe fn extensions(list: &[Extension]) -> Option<Vec<u8>> {
+    let parts = list.iter().map(|one| {
+        let critical = match one.critical {
+            0 => Vec::new(),
+            _ => item(der::BOOLEAN, &[&[0xFF]]),
+        };
+        // SAFETY: the caller guarantees it.
+        unsafe {
+            let value = item(der::OCTET_STRING, &[one.value.bytes()]);
+            Some(item(der::SEQUENCE, &[&id(one.id)?, &critical, &value]))
+        }
+    });
+    let parts: Option<Vec<_>> = parts.collect();
+    parts.map(|parts| joined(der::SEQUENCE, &parts))
+}
+
+/// `CRYPT_ATTRIBUTE`.
+#[repr(C)]
+pub struct Attribute {
+    id: *const u8,
+    values: List<Blob>,
+}
+
+pub unsafe fn attribute(one: &Attribute) -> Option<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let values = one.values.items().iter();
+        let values = values.map(|value| value.bytes().to_vec()).collect();
+        let values = der::set(der::SET, values);
+        Some(item(der::SEQUENCE, &[&id(one.id)?, &values]))
+    }
+}
+
+/// `CERT_SIGNED_CONTENT_INFO`. The signature goes from its last byte to its first, whatever its
+/// algorithm.
+#[repr(C)]
+struct SignedContent {
+    content: Blob,
+    algorithm: Algorithm,
+    signature: Bits,
+}
+
+/// What is signed, with what, and the signature.
+pub fn signed(content: &[u8], algorithm: &[u8], signature: &[u8]) -> Vec<u8> {
+    let signature = item(der::BIT_STRING, &[&[0], signature]);
+    item(der::SEQUENCE, &[content, algorithm, &signature])
+}
+
+fn time([low, high]: [u32; 2]) -> Vec<u8> {
+    der::write_time((high as i64) << 32 | low as i64)
+}
+
+unsafe fn certificate(info: &Info) -> Option<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let mut parts = Vec::new();
+        if info.version != 0 {
+            let version = small(info.version as i32);
+            parts.push(item(der::VERSION, &[&version]));
+        }
+        parts.push(number(info.serial.bytes()));
+        parts.push(algorithm(&info.signature)?);
+        parts.push(info.issuer.bytes().to_vec());
+        let validity = [time(info.not_before), time(info.not_after)];
+        parts.push(joined(der::SEQUENCE, &validity));
+        parts.push(info.subject.bytes().to_vec());
+        let key = item(
+            der::SEQUENCE,
+            &[&algorithm(&info.key_algorithm)?, &bits(&info.key)],
+        );
+        parts.push(key);
+        for (tag, id) in [
+            (der::ISSUER_ID, &info.issuer_id),
+            (der::SUBJECT_ID, &info.subject_id),
+        ] {
+            if id.data.size != 0 {
+                parts.push(item(tag, &[&[id.unused as u8], id.data.bytes()]));
+            }
+        }
+        let own = list(info.extension_count, info.extensions);
+        if !own.is_empty() {
+            parts.push(item(der::EXTENSIONS, &[&extensions(own)?]));
+        }
+        Some(joined(der::SEQUENCE, &parts))
+    }
+}
+
+/// `CRL_INFO`.
+#[repr(C)]
+pub struct Revoked {
+    version: u32,
+    pub signature: Algorithm,
+    issuer: Blob,
+    this_update: [u32; 2],
+    next_update: [u32; 2],
+    entries: List<RevokedOne>,
+    extensions: List<Extension>,
+}
+
+/// `CRL_ENTRY`.
+#[repr(C)]
+struct RevokedOne {
+    serial: Blob,
+    date: [u32; 2],
+    extensions: List<Extension>,
+}
+
+const _: () = assert!(size_of::<Revoked>() == 96 && size_of::<RevokedOne>() == 40);
+
+unsafe fn revoked(info: &Revoked) -> Option<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let mut parts = Vec::new();
+        if info.version != 0 {
+            parts.push(small(info.version as i32));
+        }
+        parts.push(algorithm(&info.signature)?);
+        parts.push(info.issuer.bytes().to_vec());
+        parts.push(time(info.this_update));
+        if info.next_update != [0; 2] {
+            parts.push(time(info.next_update));
+        }
+        let entries = info.entries.items().iter().map(|one| {
+            let mut parts = alloc::vec![number(one.serial.bytes()), time(one.date)];
+            if one.extensions.count != 0 {
+                parts.push(extensions(one.extensions.items())?);
+            }
+            Some(joined(der::SEQUENCE, &parts))
+        });
+        let entries: Vec<_> = entries.collect::<Option<_>>()?;
+        if !entries.is_empty() {
+            parts.push(joined(der::SEQUENCE, &entries));
+        }
+        if info.extensions.count != 0 {
+            let own = extensions(info.extensions.items())?;
+            parts.push(item(der::CONTEXT_WRAPPER, &[&own]));
+        }
+        Some(joined(der::SEQUENCE, &parts))
+    }
+}
+
+/// `CERT_REQUEST_INFO`.
+#[repr(C)]
+struct Request {
+    version: u32,
+    subject: Blob,
+    key: keys::PublicKey,
+    attributes: List<Attribute>,
+}
+
+const _: () = assert!(size_of::<Request>() == 88);
+
+unsafe fn request(info: &Request) -> Option<Vec<u8>> {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let attributes = info.attributes.items().iter().map(|one| attribute(one));
+        let attributes = attributes.collect::<Option<_>>()?;
+        let parts = [
+            small(info.version as i32),
+            info.subject.bytes().to_vec(),
+            keys::encode(&info.key)?,
+            der::set(der::CONTEXT_WRAPPER, attributes),
+        ];
+        Some(joined(der::SEQUENCE, &parts))
+    }
+}
+
 /// `Err` if it is of an unknown kind.
-unsafe fn encode(wanted: u32, source: *const u8) -> Result<Option<Vec<u8>>> {
+pub unsafe fn encode(wanted: u32, source: *const u8) -> Result<Option<Vec<u8>>> {
     // SAFETY: the caller gives the structure of that kind.
     let encoded = unsafe {
         match wanted {
-            kind::EXTENSIONS => {
-                let parts = (*source.cast::<List<Extension>>()).items().iter();
-                let parts = parts.map(|one| {
-                    let critical = match one.critical {
-                        0 => Vec::new(),
-                        _ => item(der::BOOLEAN, &[&[0xFF]]),
-                    };
-                    let value = item(der::OCTET_STRING, &[one.value.bytes()]);
-                    Some(item(der::SEQUENCE, &[&id(one.id)?, &critical, &value]))
-                });
-                let parts: Option<Vec<_>> = parts.collect();
-                parts.map(|parts| joined(der::SEQUENCE, &parts))
+            kind::EXTENSIONS => extensions((*source.cast::<List<Extension>>()).items()),
+            kind::SIGNED => {
+                let one = &*source.cast::<SignedContent>();
+                algorithm(&one.algorithm).map(|algorithm| {
+                    let signature = reversed(one.signature.data.bytes());
+                    signed(one.content.bytes(), &algorithm, &signature)
+                })
             }
+            kind::CERTIFICATE => certificate(&*source.cast()),
+            kind::REVOKED => revoked(&*source.cast()),
+            kind::REQUEST => request(&*source.cast()),
+            kind::ATTRIBUTE => attribute(&*source.cast()),
             kind::NAME => name(&*source.cast(), false),
             kind::WIDE_NAME => name(&*source.cast(), true),
             kind::PUBLIC_KEY => keys::encode(&*source.cast()),

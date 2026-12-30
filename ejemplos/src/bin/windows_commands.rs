@@ -214,7 +214,16 @@ const LINES: &[(&str, i32, &str)] = &[
         0,
         "Active code page: 51932\nActive code page: 65001",
     ),
-    ("chcp 65000", 1, "Invalid code page"),
+    (
+        "chcp 65000 & echo año, 1+1 & chcp 65001",
+        0,
+        "Active code page: 65000\na+APE-o, 1+-1\nActive code page: 65001",
+    ),
+    (
+        "chcp 65000 >nul & (echo año💩+1)>new.txt & type new.txt & chcp 65001 >nul & certutil -f -encodehex new.txt new.hex >nul & type new.hex",
+        0,
+        "a+APE-o+2D3cqQAr-1\n0000\t61 2b 41 50 45 2d 6f 2b  32 44 33 63 71 51 41 72…",
+    ),
     ("big5.bat", 0, "中\u{E000}"),
     (
         "chcp 850 >nul & (for /f %i in (oem.txt) do @set y=%i) & chcp 65001 >nul & call echo %y%",
