@@ -264,10 +264,10 @@ Once installed, it opens Internet addresses and `.html` files, unless another pr
 them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
 
 `gestor` installs [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version
-numbers such as `0.1.0-preview.20-mios.1`. The changes are:
+numbers such as `0.1.0-preview.22-mios.1`. The changes are:
 
-- It remembers the size of the window, and whether it was maximized. The first time, it opens
-  maximized if the screen is small.
+- The first time, it opens maximized if the screen is small. Later it opens as you left it, like
+  the original.
 - **Web pages run without the sandbox**, because mi-os does not have the app containers it needs. A
   malicious page that takes over the engine can reach everything you can. The settings of the browser
   say so too.
