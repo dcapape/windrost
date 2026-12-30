@@ -2123,7 +2123,8 @@ pub mod console {
     pub const GET_PAGES: u32 = 30;
     /// Changes one of them: (`FOR_INPUT` or `FOR_OUTPUT`, page, table, how many units it has). The
     /// table gives the letter of each byte and, after them, that of each pair whose first one is
-    /// `LEAD`. UTF-8 has none.
+    /// `LEAD`. Then can come those of three bytes, by the two that follow `FIRST_OF_THREE`, or the
+    /// first `FOUR_LETTERS` of four, which are those of `four_bytes`. UTF-8 has none.
     pub const SET_PAGE: u32 = 31;
     /// Writes text in UTF-8, whatever the page: (source, how many bytes)
     pub const WRITE: u32 = 32;
@@ -2134,6 +2135,34 @@ pub mod console {
 
     /// In the table of a page, the first byte of a pair.
     pub const LEAD: u16 = 0xFFFF;
+    pub const FIRST_OF_THREE: u8 = 0x8F;
+    /// The letters of GB18030 that take four bytes and one unit. Those of two units are in order
+    /// from `FOUR_FAR`.
+    pub const FOUR_LETTERS: usize = 39_420;
+    pub const FOUR_FAR: u32 = 189_000;
+    /// The most that a table has.
+    pub const LONG_TABLE: usize = 2 << 16;
+
+    /// The place of four bytes. The second one says that there are four: in the pairs it is higher.
+    pub fn four_place(bytes: [u8; 4]) -> Option<u32> {
+        const STARTS: [u8; 4] = [0x81, 0x30, 0x81, 0x30];
+        const COUNTS: [u32; 4] = [126, 10, 126, 10];
+        let mut place = 0;
+        for at in 0..4 {
+            let digit = bytes[at].checked_sub(STARTS[at])? as u32;
+            if digit >= COUNTS[at] {
+                return None;
+            }
+            place = place * COUNTS[at] + digit;
+        }
+        Some(place)
+    }
+
+    pub fn four_bytes(place: u32) -> [u8; 4] {
+        let [first, second] = [place / 12_600, place / 1260 % 10].map(|digit| digit as u8);
+        let [third, fourth] = [place / 10 % 126, place % 10].map(|digit| digit as u8);
+        [0x81 + first, 0x30 + second, 0x81 + third, 0x30 + fourth]
+    }
     pub const UTF8: u32 = 65001;
 
     // For `ATTACH`. To that of another process, which with `PARENT` is the one that created this

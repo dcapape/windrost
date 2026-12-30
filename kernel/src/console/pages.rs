@@ -4,11 +4,19 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::Status;
-use comun::nt::console::{LEAD, UTF8};
+use comun::nt::console::{
+    FIRST_OF_THREE, FOUR_FAR, FOUR_LETTERS, LEAD, UTF8, four_bytes, four_place,
+};
 
 /// The letter of each byte, and the same with that of each pair.
 const SHORT: usize = 0x100;
 const LONG: usize = 0x1_0000;
+/// And with those of three bytes, or those of four.
+const WITH_THREE: usize = 2 * LONG;
+const WITH_FOUR: usize = LONG + FOUR_LETTERS;
+const FAR: u32 = 0x1_0000;
+
+const LOST: char = char::REPLACEMENT_CHARACTER;
 
 pub struct Page {
     pub number: u32,
@@ -28,7 +36,7 @@ impl Page {
     pub fn new(number: u32, table: Vec<u16>) -> Result<Self, Status> {
         let is_known = match number {
             UTF8 => table.is_empty(),
-            _ => matches!(table.len(), SHORT | LONG),
+            _ => matches!(table.len(), SHORT | LONG | WITH_THREE | WITH_FOUR),
         };
         if !is_known {
             return Err(Status::INVALID_PARAMETER);
@@ -49,22 +57,49 @@ impl Page {
             self.pending = bytes.split_off(end);
             return String::from_utf8_lossy(&bytes).into_owned();
         }
-        let mut units = Vec::with_capacity(bytes.len());
-        let mut rest = bytes.iter().copied();
-        while let Some(byte) = rest.next() {
-            let unit = self.table[byte as usize];
-            if unit != LEAD {
-                units.push(unit);
-                continue;
-            }
-            let Some(second) = rest.next() else {
-                self.pending.push(byte);
+        let mut text = String::with_capacity(bytes.len());
+        let mut rest = &bytes[..];
+        while !rest.is_empty() {
+            let Some((letter, size)) = self.letter(rest) else {
+                self.pending = rest.to_vec();
                 break;
             };
-            let pair = u16::from_be_bytes([byte, second]) as usize;
-            units.push(self.table.get(pair).copied().unwrap_or(LEAD));
+            text.push(letter);
+            rest = &rest[size..];
         }
-        String::from_utf16_lossy(&units)
+        text
+    }
+
+    /// The first letter and how many bytes it takes, or `None` if some are missing.
+    fn letter(&self, bytes: &[u8]) -> Option<(char, usize)> {
+        let at = |place: usize| {
+            let unit = self.table.get(place).copied().filter(|&unit| unit != LEAD);
+            unit.and_then(|unit| char::from_u32(unit as u32))
+                .unwrap_or(LOST)
+        };
+        let first = bytes[0];
+        if self.table[first as usize] != LEAD {
+            return Some((at(first as usize), 1));
+        }
+        let second = *bytes.get(1)?;
+        match self.table.len() {
+            WITH_THREE if first == FIRST_OF_THREE => {
+                let pair = u16::from_be_bytes([second, *bytes.get(2)?]);
+                Some((at(LONG + pair as usize), 3))
+            }
+            WITH_FOUR if second.is_ascii_digit() => {
+                let all = [first, second, *bytes.get(2)?, *bytes.get(3)?];
+                let letter = four_place(all).and_then(|place| match place {
+                    FOUR_FAR.. => char::from_u32(place - FOUR_FAR + FAR),
+                    _ => (place < FOUR_LETTERS as u32).then(|| at(LONG + place as usize)),
+                });
+                Some((letter.unwrap_or(LOST), 4))
+            }
+            _ => {
+                let pair = u16::from_be_bytes([first, second]);
+                Some((at(pair as usize), 2))
+            }
+        }
     }
 
     /// The bytes of a text. What is not in the page is left as `?`.
@@ -72,19 +107,30 @@ impl Page {
         if self.table.is_empty() {
             return text.as_bytes().to_vec();
         }
+        let has_four = self.table.len() == WITH_FOUR;
         let mut bytes = Vec::with_capacity(text.len());
         for letter in text.chars() {
             if letter.is_ascii() {
                 bytes.push(letter as u8);
                 continue;
             }
+            let far = (letter as u32).checked_sub(FAR);
+            if let Some(far) = far.filter(|_| has_four) {
+                bytes.extend(four_bytes(FOUR_FAR + far));
+                continue;
+            }
             let known = u16::try_from(letter as u32).ok();
-            let known = known.filter(|&unit| unit != LEAD && letter != char::REPLACEMENT_CHARACTER);
+            let known = known.filter(|&unit| unit != LEAD && letter != LOST);
             let at = known.and_then(|unit| self.table.iter().position(|&other| other == unit));
             match at {
                 None => bytes.push(b'?'),
                 Some(at) if at < SHORT => bytes.push(at as u8),
-                Some(at) => bytes.extend((at as u16).to_be_bytes()),
+                Some(at) if at < LONG => bytes.extend((at as u16).to_be_bytes()),
+                Some(at) if has_four => bytes.extend(four_bytes((at - LONG) as u32)),
+                Some(at) => {
+                    bytes.push(FIRST_OF_THREE);
+                    bytes.extend(((at - LONG) as u16).to_be_bytes());
+                }
             }
         }
         bytes
@@ -131,5 +177,25 @@ pub fn check() {
     assert_eq!(page.decode(b"\x82"), "");
     assert_eq!(page.decode(b"\xA0b"), "\u{3042}b");
     assert_eq!(page.encode("\u{3042}"), b"\x82\xA0");
+
+    let mut table = page.table;
+    table.resize(WITH_THREE, 0xFFFD);
+    (table[0x8F], table[LONG + 0xB0A1]) = (LEAD, 0x4E02);
+    let mut page = Page::new(51932, table).ok().unwrap();
+    assert_eq!(page.decode(b"\x82\xA0\x8F\xB0"), "\u{3042}");
+    assert_eq!(page.decode(b"\xA1"), "\u{4E02}");
+    assert_eq!(page.encode("\u{4E02}"), b"\x8F\xB0\xA1");
+
+    let mut table = page.table;
+    table.truncate(WITH_FOUR);
+    (table[0x81], table[0x94]) = (LEAD, LEAD);
+    (table[0x80], table[LONG]) = (0xFFFD, 0x80);
+    let mut page = Page::new(54936, table).ok().unwrap();
+    assert_eq!(page.decode(b"\x81\x30\x81"), "");
+    assert_eq!(page.decode(b"\x30\x94\x39\xDA\x33"), "\u{80}\u{1F4A9}");
+    assert_eq!(
+        page.encode("\u{80}\u{1F4A9}"),
+        b"\x81\x30\x81\x30\x94\x39\xDA\x33"
+    );
     assert!(Page::new(437, Vec::new()).is_err());
 }

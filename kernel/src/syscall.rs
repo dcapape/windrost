@@ -2083,7 +2083,7 @@ impl Call<'_> {
             WINDOW => self.write(a, console.window() as u64)?,
             GET_PAGES => self.write(a, console.pages())?,
             SET_PAGE => {
-                let table = self.read_many::<u16>(c, (d as usize).min(1 << 16))?;
+                let table = self.read_many::<u16>(c, (d as usize).min(LONG_TABLE))?;
                 let page = Page::new(b as u32, table)?;
                 console.set_page(a as u32 == FOR_OUTPUT, page);
             }
