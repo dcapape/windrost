@@ -4,6 +4,7 @@
 use super::Target;
 use super::ast::{Interpolation, Primitive, Topology, Type};
 use super::layout::{Block, Resource};
+use super::rootsig::RootSignature;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -344,6 +345,8 @@ pub enum Special {
     Depth,
     DepthGreater,
     DepthLess,
+    /// `oStencilRef`.
+    Stencil,
     /// `oMask`.
     Mask,
     /// `vCoverage`.
@@ -367,7 +370,8 @@ pub enum File {
     /// What a geometry shader receives: the row says from which vertex.
     Vertex(u32),
     Output(u32),
-    /// A `cbuffer`, by its number in [`Program::blocks`].
+    /// A `cbuffer`, by its number in [`Program::blocks`]. If it is a `tbuffer`, only `Ld` reads it,
+    /// and the row does not say where, but from which one, to know which members are used.
     Block(u32),
     /// The known numbers of [`Program::table`].
     Table,
@@ -639,6 +643,7 @@ pub struct Program {
     pub threads: [u32; 3],
     pub geometry: Option<Geometry>,
     pub is_early: bool,
+    pub root: Option<RootSignature>,
 }
 
 /// What an expression gives: a register, or part of one, for each row of its type.

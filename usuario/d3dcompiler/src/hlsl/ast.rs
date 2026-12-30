@@ -230,14 +230,19 @@ pub enum Kind {
     Stream(Topology),
     /// `texture`: a name that only the effects use.
     Texture,
-    /// `ConstantBuffer<T>`. It is only seen when declaring it: then it is a block.
-    Constants,
+    /// `ConstantBuffer<T>` and `TextureBuffer<T>`. They are only seen when declaring them: then
+    /// they are blocks.
+    Constants {
+        is_texture: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Object {
     pub kind: Kind,
     pub is_writable: bool,
+    /// `RasterizerOrdered…`: whoever is painted first writes first.
+    pub is_ordered: bool,
     pub element: Rc<Type>,
 }
 
@@ -346,6 +351,8 @@ pub struct Buffer {
 pub struct Attribute {
     pub name: String,
     pub values: Vec<Expr>,
+    /// `[RootSignature("…")]`, and where it is.
+    pub text: Option<(At, String)>,
 }
 
 #[derive(Debug)]

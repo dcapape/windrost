@@ -16,8 +16,8 @@ const TINTS: [[f32; 4]; 3] = [
 const PICTURES: usize = 4;
 /// The picture and the sampler that are used.
 const CHOSEN: [u32; 2] = [2, 1];
-/// What is added to each square is the second one.
-const ADDED: [u32; 2] = [1000, 7];
+/// What is added to each square is the last one, of two rows of four.
+const ADDED: [u32; 8] = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 7];
 /// In how many pieces the results are given.
 const PARTS: usize = 4;
 
@@ -25,13 +25,16 @@ const PARTS: usize = 4;
 /// constants every 256.
 const PICTURE_STEP: usize = 512;
 const TINT_STEP: usize = 256;
+/// What a row of constants takes.
+const ROW: usize = size_of::<[u32; 4]>();
 const TINTS_AT: usize = PICTURES * PICTURE_STEP;
 const CHOSEN_AT: usize = TINTS_AT + TINTS.len() * TINT_STEP;
-const ADDED_AT: usize = CHOSEN_AT + size_of::<[u32; 2]>();
-const SIZE: usize = ADDED_AT + size_of::<[u32; 2]>();
+const ADDED_AT: usize = CHOSEN_AT + ROW;
+const SIZE: usize = ADDED_AT + size_of::<[u32; 8]>();
 
 pub struct Ranges {
-    pub root: ID3D12RootSignature,
+    /// What the shaders receive, to draw and to calculate.
+    pub roots: [ID3D12RootSignature; 2],
     /// Where the results are left.
     pub values: ID3D12Resource,
     table: ID3D12DescriptorHeap,
@@ -41,7 +44,8 @@ pub struct Ranges {
 }
 
 impl Ranges {
-    pub unsafe fn new(gpu: &mut Gpu) -> Result<Self> {
+    /// The signatures come in `signed`: a shader that says its own, and one compiled alone.
+    pub unsafe fn new(gpu: &mut Gpu, signed: [&[u8]; 2]) -> Result<Self> {
         // SAFETY: everything outlives what the card does, which is waited for.
         unsafe {
             let given = create(
@@ -66,7 +70,10 @@ impl Ranges {
             let table = table(gpu, &given, &read, &values)?;
             read.push(given);
             Ok(Self {
-                root: signature(gpu)?,
+                roots: [
+                    gpu.device.CreateRootSignature(0, signed[0])?,
+                    gpu.device.CreateRootSignature(0, signed[1])?,
+                ],
                 values,
                 table,
                 samplers: samplers(gpu)?,
@@ -86,7 +93,7 @@ impl Ranges {
 
     /// After choosing the signature.
     pub unsafe fn give_to_draw(&self, list: &ID3D12GraphicsCommandList) {
-        // SAFETY: the parameters are those of `signature`.
+        // SAFETY: the parameters are those of `ROOT`, in `ranges.hlsl`.
         unsafe {
             let [table, samplers] = self.heaps(list);
             list.SetGraphicsRootDescriptorTable(1, table);
@@ -96,7 +103,7 @@ impl Ranges {
 
     /// After choosing the signature.
     pub unsafe fn give_to_calculate(&self, list: &ID3D12GraphicsCommandList) {
-        // SAFETY: the parameters are those of `signature`.
+        // SAFETY: the parameters are those of `ROOT`, in `ranges.hlsl`.
         unsafe {
             let [table, samplers] = self.heaps(list);
             list.SetComputeRootDescriptorTable(1, table);
@@ -185,43 +192,6 @@ unsafe fn picture(gpu: &Gpu, given: &ID3D12Resource, number: usize) -> Result<ID
     }
 }
 
-/// The turn, as with the other models, and two tables.
-unsafe fn signature(gpu: &Gpu) -> Result<ID3D12RootSignature> {
-    let range = |kind, count: usize, register, space| D3D12_DESCRIPTOR_RANGE {
-        RangeType: kind,
-        NumDescriptors: count as u32,
-        BaseShaderRegister: register,
-        RegisterSpace: space,
-        OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
-    };
-    let things = [
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_CBV, TINTS.len(), 2, 1),
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PICTURES, 5, 3),
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 255),
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 6),
-        range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, PARTS, 1, 7),
-    ];
-    let samplers = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 2, 1, 4)];
-    let table = |ranges: &[D3D12_DESCRIPTOR_RANGE]| D3D12_ROOT_PARAMETER {
-        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-        Anonymous: D3D12_ROOT_PARAMETER_0 {
-            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
-                NumDescriptorRanges: ranges.len() as u32,
-                pDescriptorRanges: ranges.as_ptr(),
-            },
-        },
-        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-    };
-    // SAFETY: the ranges outlive the call.
-    unsafe {
-        gpu.signature(&[
-            super::turn_parameter(3, 2),
-            table(&things),
-            table(&samplers),
-        ])
-    }
-}
-
 /// A heap that the shaders see, and where each of its places is.
 unsafe fn heap(
     gpu: &Gpu,
@@ -274,15 +244,20 @@ unsafe fn table(
         for picture in pictures {
             device.CreateShaderResourceView(picture, None, place()?);
         }
-        for at in [CHOSEN_AT, ADDED_AT] {
+        // One has a number in each place, and the other, which is read as constants, a row.
+        for (at, size, format, stride) in [
+            (CHOSEN_AT, WORD, DXGI_FORMAT_UNKNOWN, WORD as u32),
+            (ADDED_AT, ROW, DXGI_FORMAT_R32G32B32A32_UINT, 0),
+        ] {
             let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: format,
                 ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
                     Buffer: D3D12_BUFFER_SRV {
-                        FirstElement: (at / WORD) as u64,
+                        FirstElement: (at / size) as u64,
                         NumElements: 2,
-                        StructureByteStride: WORD as u32,
+                        StructureByteStride: stride,
                         ..Default::default()
                     },
                 },

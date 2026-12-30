@@ -7,6 +7,7 @@
 use super::ast::*;
 use super::code::*;
 use super::layout::{self, Block, Member, Packing, Resource};
+use super::rootsig::RootSignature;
 use super::{At, Problem, Result, Stage, Target, flag};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -135,6 +136,7 @@ pub fn lower(unit: &Unit, entry: &str, target: Target, flags: u32) -> Result<Pro
             threads: [1; 3],
             geometry: None,
             is_early: false,
+            root: None,
         },
         flags,
         is_mutable: Vec::new(),
@@ -562,10 +564,6 @@ impl Lowerer<'_> {
     fn declare_block(&mut self, buffer: &Buffer, written: &BTreeSet<String>) -> Result {
         let number = self.program.blocks.len() as u32;
         self.at = buffer.at;
-        if buffer.is_texture && self.program.target.has_ranges() {
-            let message = "'tbuffer' is not supported by this compiler in shader model 5.1";
-            return self.error("X3000", message);
-        }
         let mut block = new_block(&buffer.name, buffer.is_texture);
         ask(&mut block, buffer.register);
         self.program.blocks.push(block);
@@ -712,8 +710,10 @@ impl Lowerer<'_> {
             return self.error("X3000", "only the first dimension can be unbounded");
         }
         let count = sizes.iter().product();
-        if object.kind == Kind::Constants {
-            return self.declare_constants(one, &object, count, !sizes.is_empty());
+        if let Kind::Constants { is_texture } = object.kind {
+            let mut block = new_block(&one.name, is_texture);
+            (block.count, block.is_template) = (count, true);
+            return self.declare_constants(one, block, &object.element, !sizes.is_empty());
         }
         let resource = Resource {
             name: one.name.clone(),
@@ -741,19 +741,17 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// `ConstantBuffer<T>`: a block with a single member, which has its name.
+    /// `ConstantBuffer<T>` and `TextureBuffer<T>`: a block with a single member, which has its name.
     fn declare_constants(
         &mut self,
         one: &Variable,
-        object: &Object,
-        count: u32,
+        mut block: Block,
+        element: &Type,
         is_array: bool,
     ) -> Result {
         let number = self.program.blocks.len() as u32;
-        let element = object.element.as_ref().clone();
-        let mut block = new_block(&one.name, false);
+        let element = element.clone();
         ask(&mut block, one.register);
-        (block.count, block.is_template) = (count, true);
         self.program.blocks.push(block);
         let member = Variable {
             ty: element.clone(),
@@ -838,11 +836,17 @@ impl Lowerer<'_> {
                 "maxvertexcount" => self.geometry().most = known(0).unwrap_or(1),
                 "instance" => self.geometry().instances = known(0).unwrap_or(1),
                 "earlydepthstencil" => self.program.is_early = true,
-                "rootsignature" if self.program.target.has_ranges() => {
-                    self.at = function.at;
-                    let message = "root signatures inside the shader are not supported by this \
-                        compiler";
-                    return self.error("X3000", message);
+                "rootsignature" => {
+                    // What is not a text is only a warning for Microsoft's.
+                    let Some((at, text)) = &attribute.text else {
+                        continue;
+                    };
+                    self.at = *at;
+                    if self.program.target.major < 5 {
+                        let message = "RootSignature is allowed only for 5.0+ targets";
+                        return self.error("X4615", message);
+                    }
+                    self.program.root = Some(RootSignature::parse(text, *at, false)?);
                 }
                 _ => {}
             }
@@ -2082,7 +2086,18 @@ pub fn finish(program: &mut Program) -> Result {
         &mut program.resources,
         first,
         program.target,
-    )
+    )?;
+    let ordered = program.resources.iter();
+    let mut ordered = ordered.filter(|one| one.is_used() && one.object.is_ordered);
+    if (program.target.stage, program.target.major) != (Stage::Pixel, 5) && ordered.next().is_some()
+    {
+        let message = "RasterizerOrdered objects are only allowed in 5.0+ pixel shaders";
+        return Err(Problem::new(Default::default(), "X4611", message));
+    }
+    match &program.root {
+        Some(root) => root.verify(program),
+        None => Ok(()),
+    }
 }
 
 /// The place a block asks for.

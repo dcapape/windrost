@@ -14,7 +14,8 @@ const COMPUTE: &str = r#"
 struct Item { float3 place; uint kind; int2 step; float weight; };
 StructuredBuffer<Item> items : register(t0);
 RWStructuredBuffer<float4> results : register(u0);
-cbuffer Settings : register(b0) { row_major float3x3 turn; float scale; uint rounds; };
+cbuffer Settings : register(b0) { row_major float3x3 turn; uint rounds; };
+tbuffer Scales : register(t1) { float3 unused; float scales[2]; };
 static const float table[4] = { 0.5, -1.25, 3, 8 };
 groupshared uint total[4];
 
@@ -33,7 +34,7 @@ float wave(float x, uint kind)
 void main(uint3 id : SV_DispatchThreadID, uint inside : SV_GroupIndex)
 {
     Item item = items[id.x];
-    float3 place = mul(turn, item.place) * scale;
+    float3 place = mul(turn, item.place) * scales[rounds & 1];
     float sum = 0;
     [loop] for (uint i = 0; i < rounds; i++)
     {
@@ -105,6 +106,27 @@ void compute(uint3 id : SV_DispatchThreadID)
     results[NonUniformResourceIndex(id.x & 3)][id.y] = old + looks[id.x % 3].steps[2].x;
 }
 "#;
+
+/// What few use: constants in a texture, what the shader receives said by itself, writing in order
+/// and choosing the stencil value.
+const RARE: &str = r#"
+tbuffer Steps : register(t2) { float4 steps[4]; };
+RasterizerOrderedTexture2D<float4> drawn : register(u1);
+
+[RootSignature("CBV(b0), DescriptorTable(SRV(t0, numDescriptors = 4), UAV(u1))")]
+float4 main(float4 place : SV_Position, nointerpolation uint which : WHICH,
+    out uint stencil : SV_StencilRef) : SV_Target
+{
+    drawn[place.xy] += steps[which];
+    stencil = which;
+    return steps[1];
+}
+"#;
+const UNBOUND: &str = "Texture2D<float4> one : register(t4);
+[RootSignature(\"DescriptorTable(SRV(t0, numDescriptors = 4))\")]
+float4 main() : SV_Target { return one.Load(0); }";
+const UNFINISHED: &str = "[RootSignature(\"DescriptorTable(SRV(t0)\")]
+float4 main() : SV_Target { return 1; }";
 
 const WRONG: &str = "float4 main() : SV_Target\n{\n    return nothing;\n}\n";
 const SPACED: &str = "Texture2D<float4> one : register(t0, space1);
@@ -216,11 +238,29 @@ pub unsafe fn run() -> Result {
                 .filter(is_range)
                 .for_each(|line| println!("{line}"));
         }
+        for target in [c"ps_5_0", c"ps_5_1"] {
+            let code = compile(RARE, c"main", target)?;
+            println!(
+                "{}, firma: {}",
+                target.to_string_lossy(),
+                code.windows(4).any(|tag| tag == b"RTS0")
+            );
+            let text = disassemble(&code)?;
+            let is_rare = |line: &&str| {
+                let known = ["dcl_resource_buffer", "_rov", "dcl_output oStencilRef"];
+                known.iter().any(|part| line.contains(part))
+            };
+            text.lines()
+                .filter(is_rare)
+                .for_each(|line| println!("{line}"));
+        }
         // Before 5.1 there are no spaces, and a range without end has to be asked for.
         for (what, target, source) in [
             ("con un fallo", c"ps_5_0", WRONG),
             ("con espacios", c"ps_5_0", SPACED),
             ("sin final", c"ps_5_1", ENDLESS),
+            ("fuera de la firma", c"ps_5_1", UNBOUND),
+            ("firma a medias", c"ps_5_0", UNFINISHED),
         ] {
             let error = compile(source, c"main", target).err().unwrap_or_default();
             // Only the first one: how many more there are depends on the compiler.
@@ -324,6 +364,16 @@ struct Buffer {
     stride: u32,
 }
 
+/// `D3D11_SHADER_RESOURCE_VIEW_DESC`, of a buffer.
+#[repr(C)]
+struct View {
+    format: u32,
+    kind: u32,
+    first: u32,
+    count: u32,
+    others: [u32; 2],
+}
+
 /// `D3D11_SUBRESOURCE_DATA`.
 #[repr(C)]
 struct Initial {
@@ -357,11 +407,17 @@ unsafe fn compute(code: &[u8]) -> Result {
         .collect();
     // Each row of the matrix takes four numbers; what is last fits in the third one.
     #[rustfmt::skip]
-    let settings: [f32; 16] = [
+    let settings: [f32; 12] = [
         0.8, -0.6, 0.0, 0.0,
         0.6, 0.8, 0.0, 0.0,
-        0.0, 0.0, 1.0, 1.5,
-        f32::from_bits(9), 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, f32::from_bits(9),
+    ];
+    // Each one of a list takes a row.
+    #[rustfmt::skip]
+    let scales: [f32; 12] = [
+        100.0, 100.0, 100.0, 100.0,
+        8.0, 100.0, 100.0, 100.0,
+        1.5, 100.0, 100.0, 100.0,
     ];
     unsafe {
         let (renderer, _) = Renderer::new(None)?;
@@ -404,6 +460,10 @@ unsafe fn compute(code: &[u8]) -> Result {
             plain(size_of_val(&settings), CONSTANTS),
             settings.as_ptr().cast(),
         )?;
+        let scales = buffer(
+            plain(size_of_val(&scales), SHADER_RESOURCE),
+            scales.as_ptr().cast(),
+        )?;
         let copy = Buffer {
             usage: STAGING,
             access: CPU_READ,
@@ -411,16 +471,30 @@ unsafe fn compute(code: &[u8]) -> Result {
         };
         let copy = buffer(copy, ptr::null())?;
         // CreateShaderResourceView and CreateUnorderedAccessView
-        let view = |what, index, of: &Object| {
+        let view = |what, index, of: &Object, description: *const c_void| {
             Object::create(what, |target| {
                 call!(device, index, (
-                    of.raw() => *mut c_void, ptr::null() => *const c_void,
+                    of.raw() => *mut c_void, description => *const c_void,
                     target => *mut *mut c_void,
                 ) -> i32)
             })
         };
-        let input = view("CreateShaderResourceView", 7, &input)?;
-        let target = view("CreateUnorderedAccessView", 8, &output)?;
+        let input = view("CreateShaderResourceView", 7, &input, ptr::null())?;
+        // In rows of four `float`, as the shader reads them.
+        let rows = View {
+            format: 2,
+            kind: 1,
+            first: 0,
+            count: 3,
+            others: [0; 2],
+        };
+        let scales = view(
+            "CreateShaderResourceView",
+            7,
+            &scales,
+            (&raw const rows).cast(),
+        )?;
+        let target = view("CreateUnorderedAccessView", 8, &output, ptr::null())?;
         let shader = Object::create("CreateComputeShader", |target| {
             call!(device, 18, (
                 code.as_ptr() => *const u8, code.len() => usize,
@@ -428,7 +502,8 @@ unsafe fn compute(code: &[u8]) -> Result {
             ) -> i32)
         })?;
         // CSSetShaderResources, CSSetUnorderedAccessViews, CSSetShader and CSSetConstantBuffers
-        call!(context, 67, (0 => u32, 1 => u32, &input.raw() => *const *mut c_void));
+        let read = [input.raw(), scales.raw()];
+        call!(context, 67, (0 => u32, 2 => u32, read.as_ptr() => *const *mut c_void));
         call!(context, 68, (
             0 => u32, 1 => u32, &target.raw() => *const *mut c_void, ptr::null() => *const u32,
         ));

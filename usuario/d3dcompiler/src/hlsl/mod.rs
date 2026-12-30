@@ -18,6 +18,7 @@ pub mod objects;
 pub mod parse;
 pub mod places;
 pub mod preprocess;
+pub mod rootsig;
 pub mod signature;
 
 use alloc::string::String;
@@ -120,6 +121,21 @@ impl Target {
         }
     }
 
+    /// The stage of a profile: `ps`.
+    pub fn letters(&self) -> &'static str {
+        match self.stage {
+            Stage::Vertex => "vs",
+            Stage::Pixel => "ps",
+            Stage::Geometry => "gs",
+            Stage::Compute => "cs",
+        }
+    }
+
+    /// `ps_5_0`.
+    pub fn name(&self) -> String {
+        alloc::format!("{}_{}_{}", self.letters(), self.major, self.minor)
+    }
+
     /// The Direct3D 9 ones: only floating-point numbers and no real jumps.
     pub fn is_legacy(&self) -> bool {
         self.major < 4
@@ -140,6 +156,19 @@ pub mod flag {
     pub const UNBOUNDED: u32 = 0x10_0000;
 }
 
+/// The root signature alone, for the targets `rootsig_1_0` and `rootsig_1_1`. The text ends with
+/// an attribute that names it.
+pub fn root_signature(text: &str, is_first: bool) -> core::result::Result<Vec<u8>, String> {
+    let mut files = Vec::new();
+    let result = (|| {
+        let tokens = lex::lex(text, &mut files)?;
+        let (at, text) = parse::last_text(tokens)?;
+        let root = rootsig::RootSignature::parse(&text, at, is_first)?;
+        Ok(dxbc::container(&[(*b"RTS0", &root.bytes())]))
+    })();
+    result.map_err(|problem: Problem| problem.text(&files))
+}
+
 /// Compiles the already preprocessed text.
 pub fn compile(
     text: &str,
@@ -150,7 +179,7 @@ pub fn compile(
     let mut files = Vec::new();
     let result = (|| {
         let tokens = lex::lex(text, &mut files)?;
-        let unit = parse::parse(tokens, flags & flag::ROW_MAJOR != 0, target.has_ranges())?;
+        let unit = parse::parse(tokens, flags & flag::ROW_MAJOR != 0, target)?;
         let mut program = lower::lower(&unit, entry, target, flags)?;
         clean::clean(&mut program);
         lower::finish(&mut program)?;

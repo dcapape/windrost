@@ -115,7 +115,7 @@ pub struct Member {
     pub register: Option<Register>,
 }
 
-/// A `cbuffer`.
+/// A `cbuffer` or a `tbuffer`, which goes among the textures.
 #[derive(Clone, Debug)]
 pub struct Block {
     pub name: String,
@@ -126,7 +126,7 @@ pub struct Block {
     pub space: u32,
     /// How many: the `ConstantBuffer` can be arrays. Zero if it has no end.
     pub count: u32,
-    /// `ConstantBuffer<T>`.
+    /// `ConstantBuffer<T>` or `TextureBuffer<T>`.
     pub is_template: bool,
     /// Its number among those of its class, in the models with ranges.
     pub id: u32,
@@ -200,14 +200,15 @@ pub fn assign(
     if target.has_ranges() {
         return assign_ranges(blocks, resources);
     }
-    let asked = blocks
-        .iter()
-        .filter(|one| one.is_used)
-        .filter_map(|one| one.asked);
-    let mut taken: Vec<u32> = asked.collect();
-    for block in blocks.iter_mut().filter(|one| one.is_used) {
-        block.register = block.asked.unwrap_or_else(|| free(&mut taken, 1));
-    }
+    let mut place_blocks = |is_texture: bool, taken: &mut Vec<u32>| {
+        let is_there = |one: &&Block| one.is_used && one.is_texture == is_texture;
+        let asked = blocks.iter().filter(is_there).filter_map(|one| one.asked);
+        taken.extend(asked);
+        for block in blocks.iter_mut().filter(|one| is_there(&&**one)) {
+            block.register = block.asked.unwrap_or_else(|| free(taken, 1));
+        }
+    };
+    place_blocks(false, &mut Vec::new());
     for class in ['t', 's', 'u'] {
         let mut taken = Vec::new();
         // Of an array of samplers, the ones at the end that nobody uses are free.
@@ -222,6 +223,9 @@ pub fn assign(
         if class == 'u' {
             // Pixel shaders share them with what they paint.
             taken.extend(0..first_writable);
+        }
+        if class == 't' {
+            place_blocks(true, &mut taken);
         }
         for one in resources
             .iter_mut()
@@ -256,14 +260,20 @@ struct Range<'a> {
 /// them their numbers.
 fn assign_ranges(blocks: &mut [Block], resources: &mut [Resource]) -> Result {
     let blocks = blocks.iter_mut().filter(|one| one.is_used);
-    let blocks = blocks.map(|one| Range {
-        asked: one.asked,
-        count: one.count,
-        register: &mut one.register,
-        space: one.space,
-        id: &mut one.id,
-    });
-    place_ranges(blocks.collect(), "cbuffer", "CB")?;
+    let (textures, blocks): (Vec<_>, Vec<_>) = blocks.partition(|one| one.is_texture);
+    let range = |one| {
+        let one: &mut Block = one;
+        Range {
+            asked: one.asked,
+            count: one.count,
+            register: &mut one.register,
+            space: one.space,
+            id: &mut one.id,
+        }
+    };
+    place_ranges(blocks.into_iter().map(range).collect(), "cbuffer", "CB")?;
+    // After the textures, and the last one first.
+    let mut textures: Vec<Range> = textures.into_iter().rev().map(range).collect();
     for (class, name, letter) in [('t', "SRV", "T"), ('s', "sampler", "S"), ('u', "UAV", "U")] {
         let list = resources.iter_mut();
         let list = list.filter(|one| one.is_used() && one.class() == class);
@@ -274,7 +284,11 @@ fn assign_ranges(blocks: &mut [Block], resources: &mut [Resource]) -> Result {
             space: one.space,
             id: &mut one.id,
         });
-        place_ranges(list.collect(), name, letter)?;
+        let mut list: Vec<Range> = list.collect();
+        if class == 't' {
+            list.extend(core::mem::take(&mut textures));
+        }
+        place_ranges(list, name, letter)?;
     }
     Ok(())
 }

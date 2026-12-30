@@ -5,6 +5,7 @@ use super::code::*;
 use super::lower::{Local, Lowerer, Storage, new_block};
 use super::{Result, Stage, Target, flag};
 use alloc::collections::BTreeSet;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -80,6 +81,7 @@ fn meaning(target: Target, is_output: bool, name: &str) -> Option<(u32, Option<S
         "SV_DEPTH" if pixel && is_output => own(Special::Depth),
         "SV_DEPTHGREATEREQUAL" if pixel && is_output => own(Special::DepthGreater),
         "SV_DEPTHLESSEQUAL" if pixel && is_output => own(Special::DepthLess),
+        "SV_STENCILREF" if pixel && is_output && target.major >= 5 => own(Special::Stencil),
         "SV_DISPATCHTHREADID" if compute => own(Special::Thread),
         "SV_GROUPID" if compute => own(Special::Group),
         "SV_GROUPTHREADID" if compute => own(Special::ThreadInGroup),
@@ -353,12 +355,18 @@ impl Lowerer<'_> {
                 for number in 0..count as usize {
                     let index = semantic.index + number as u32;
                     let shape = Numeric::vector(numeric.scalar, width);
-                    // It would come out as one more color.
-                    if semantic.name.eq_ignore_ascii_case("SV_StencilRef") {
-                        return self
-                            .error("X4502", "'SV_StencilRef' is not supported by this compiler");
-                    }
                     let element = self.one_element(shape, &semantic.name, index, mode, is_output);
+                    // It would come out as one more color.
+                    if semantic.name.eq_ignore_ascii_case("SV_StencilRef")
+                        && (element.special.is_none() || shape != Numeric::vector(Scalar::Uint, 1))
+                    {
+                        let target = self.program.target.name();
+                        let side = if is_output { "output" } else { "input" };
+                        let message = format!(
+                            "invalid {target} {side} semantic 'SV_StencilRef', or its type is not uint"
+                        );
+                        return self.error("X4502", message);
+                    }
                     let part = Part {
                         row: if is_turned { first } else { first + number },
                         column: is_turned.then_some((number, width as usize)),

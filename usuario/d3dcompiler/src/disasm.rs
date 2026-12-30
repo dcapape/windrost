@@ -384,6 +384,7 @@ fn signature(out: &mut String, title: &str, chunk: &Chunk, stage: u32) {
             66 => "COVERAGE",
             67 => "DEPTHGE",
             68 => "DEPTHLE",
+            69 => "STENCILREF",
             _ => "NONE",
         };
         let format = of(&["unknown", "uint", "int", "float"], one.component);
@@ -403,6 +404,7 @@ fn signature(out: &mut String, title: &str, chunk: &Chunk, stage: u32) {
                     66 => "oMask",
                     67 => "oDepthGE",
                     68 => "oDepthLE",
+                    69 => "oStencilRef",
                     _ => "special",
                 };
                 let used = if used != 0 { "YES" } else { "NO" };
@@ -923,7 +925,13 @@ impl Listing {
             let part = |lane: u32| of(&RETURNS, self.word(at) >> (lane * 4) & 15);
             format!("({},{},{},{})", part(0), part(1), part(2), part(3))
         };
-        let coherent = if token & 1 << 16 != 0 { "_glc" } else { "" };
+        // For those that can be written to, whether they are coherent and whether they are ordered.
+        let coherent = match (token >> 16 & 3, op) {
+            (1, _) => "_glc",
+            (2, 156..=158) => "_rov",
+            (3, 156..=158) => "_glc_rov",
+            _ => "",
+        };
         match op {
             88 | 156 => {
                 let (text, next) = operand();
@@ -1213,6 +1221,7 @@ impl Listing {
             38 => "oDepthGE",
             39 => "oDepthLE",
             40 => "vCycleCounter",
+            41 => "oStencilRef",
             _ => "unknown",
         };
         let mut text = match self.has_ranges() && matches!(file, 6..=8 | 30) {

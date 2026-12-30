@@ -24,7 +24,7 @@ pub fn emit(program: &Program, flags: u32) -> Result<Vec<u8>> {
         .iter()
         .for_each(|word| bytes.extend(word.to_le_bytes()));
     let has_streams = is_new && program.target.stage == Stage::Geometry;
-    let chunks = [
+    let mut chunks = Vec::from([
         (*b"RDEF", resources(program, flags)),
         (*b"ISGN", signature(&program.inputs, false, false)),
         (
@@ -32,10 +32,33 @@ pub fn emit(program: &Program, flags: u32) -> Result<Vec<u8>> {
             signature(&program.outputs, true, has_streams),
         ),
         (if is_new { *b"SHEX" } else { *b"SHDR" }, bytes),
-        (*b"STAT", statistics(program)),
-    ];
+    ]);
+    let needs = needs(program);
+    if needs != 0 {
+        chunks.push((*b"SFI0", needs.to_le_bytes().to_vec()));
+    }
+    chunks.push((*b"STAT", statistics(program)));
+    if let Some(root) = &program.root {
+        chunks.push((*b"RTS0", root.bytes()));
+    }
     let list: Vec<([u8; 4], &[u8])> = chunks.iter().map(|(tag, data)| (*tag, &data[..])).collect();
     Ok(container(&list))
+}
+
+/// `SFI0`: what not all cards can do.
+fn needs(program: &Program) -> u64 {
+    const STENCIL: u64 = 0x200;
+    const ORDERED: u64 = 0x1000;
+    let is_stencil = |one: &Element| one.special == Some(Special::Stencil);
+    let is_ordered = |one: &Resource| one.is_used() && one.object.is_ordered;
+    let mut needs = 0;
+    if program.outputs.iter().any(is_stencil) {
+        needs |= STENCIL;
+    }
+    if program.resources.iter().any(is_ordered) {
+        needs |= ORDERED;
+    }
+    needs
 }
 
 /// Puts the chunks in a container and signs it.
@@ -252,26 +275,57 @@ fn dimension(one: Dimension) -> (u32, u32) {
     }
 }
 
+/// What the program binds in the registers of textures, samplers and what can be written.
+enum Bound<'a> {
+    Resource(&'a Resource),
+    /// A `tbuffer`.
+    Block(&'a Block),
+}
+
+impl Bound<'_> {
+    /// Samplers, textures and what can be written, in this order.
+    fn order(&self) -> (bool, bool, u32, u32) {
+        match self {
+            Self::Resource(one) => {
+                let class = one.class();
+                (class != 's', class != 't', one.space, one.register)
+            }
+            Self::Block(one) => (true, false, one.space, one.register),
+        }
+    }
+}
+
+/// Those that are used, sorted.
+fn bound(program: &Program) -> Vec<Bound<'_>> {
+    let resources = program.resources.iter().filter(|one| one.is_used());
+    let blocks = program.blocks.iter();
+    let blocks = blocks.filter(|one| one.is_used && one.is_texture);
+    let all = resources
+        .map(Bound::Resource)
+        .chain(blocks.map(Bound::Block));
+    let mut all: Vec<Bound> = all.collect();
+    all.sort_by_key(Bound::order);
+    all
+}
+
 /// `RDEF`: what the program has to bind, with its names, for whoever asks for them.
 fn resources(program: &Program, flags: u32) -> Vec<u8> {
     let is_new = program.target.major >= 5;
     let has_ranges = program.target.has_ranges();
     let blocks: Vec<&Block> = program.blocks.iter().filter(|one| one.is_used).collect();
-    let used: Vec<&Resource> = program
-        .resources
-        .iter()
-        .filter(|one| one.is_used())
-        .collect();
     let mut chunk = Chunk::default();
-    let mut list = used.clone();
-    // Samplers, textures and what can be written, in this order.
-    list.sort_by_key(|one| order(one));
+    let all = bound(program);
+    let list = all.iter().filter_map(|one| match one {
+        Bound::Resource(one) => Some(*one),
+        Bound::Block(_) => None,
+    });
+    let list: Vec<&Resource> = list.collect();
     let structured = list
         .iter()
         .filter(|one| matches!(one.object.kind, Kind::Structured(_)));
     let structured: Vec<&&Resource> = structured.collect();
     // Each one goes with its name, its first register and how many it takes.
-    let bound = |one: &Resource| -> Vec<(String, u32, u32)> {
+    let places = |one: &Resource| -> Vec<(String, u32, u32)> {
         if has_ranges {
             return Vec::from([(one.name.clone(), one.register, one.count)]);
         }
@@ -295,7 +349,7 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
         })
         .collect()
     };
-    let bindings: u32 = list.iter().map(|one| bound(one).len() as u32).sum();
+    let bindings: u32 = list.iter().map(|one| places(one).len() as u32).sum();
     chunk.word((blocks.len() + structured.len()) as u32);
     chunk.word(0);
     chunk.word(bindings + blocks.len() as u32);
@@ -313,14 +367,33 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
     }
     let at = chunk.bytes.len() as u32;
     chunk.patch(12, at);
-    for one in &list {
+    let block = |chunk: &mut Chunk, one: &Block| {
+        chunk.text(&one.name);
+        let kind = one.is_texture as u32;
+        let is_asked = one.asked.is_some() && !one.is_template;
+        for word in [kind, 0, 0, 0, one.register, one.count, is_asked as u32] {
+            chunk.word(word);
+        }
+        if has_ranges {
+            chunk.word(one.space);
+            chunk.word(one.id);
+        }
+    };
+    for one in &all {
+        let one = match one {
+            Bound::Resource(one) => one,
+            Bound::Block(one) => {
+                block(&mut chunk, one);
+                continue;
+            }
+        };
         let object = &one.object;
         let (kind, mut returned, mut shape, mut samples) = match object.kind {
             Kind::Sampler(_)
             | Kind::Comparison
             | Kind::Texture
             | Kind::Stream(_)
-            | Kind::Constants => (3, 0, 0, 0),
+            | Kind::Constants { .. } => (3, 0, 0, 0),
             Kind::Typed(shape) => {
                 let kind = if object.is_writable { 4 } else { 2 };
                 (kind, return_type(&object.element), dimension(shape).0, !0)
@@ -360,7 +433,7 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
         if kind == 3 {
             (returned, shape) = (0, 0);
         }
-        for (name, register, count) in bound(one) {
+        for (name, register, count) in places(one) {
             chunk.text(&name);
             for word in [kind, returned, shape, samples, register, count, flags] {
                 chunk.word(word);
@@ -371,27 +444,23 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
             }
         }
     }
-    let mut sorted = blocks.clone();
+    let mut sorted: Vec<&Block> = blocks.clone();
+    sorted.retain(|one| !one.is_texture);
     if has_ranges {
         sorted.sort_by_key(|one| one.id);
     }
     for one in &sorted {
-        chunk.text(&one.name);
-        let kind = one.is_texture as u32;
-        let is_asked = one.asked.is_some() && !one.is_template;
-        for word in [kind, 0, 0, 0, one.register, one.count, is_asked as u32] {
-            chunk.word(word);
-        }
-        if has_ranges {
-            chunk.word(one.space);
-            chunk.word(one.id);
-        }
+        block(&mut chunk, one);
     }
     let at = chunk.bytes.len() as u32;
     chunk.patch(4, at);
     let mut firsts = Vec::new();
     for one in &blocks {
-        chunk.text(&one.name);
+        match one.is_texture && one.is_template {
+            // The one with the name is its variable.
+            true => chunk.text(&alloc::format!("$${}", one.name)),
+            false => chunk.text(&one.name),
+        }
         chunk.word(one.members.len() as u32);
         firsts.push(chunk.bytes.len());
         for word in [0, one.size(), 0, one.is_texture as u32] {
@@ -603,13 +672,6 @@ fn topology(one: Topology) -> u32 {
     }
 }
 
-/// The order in which resources are described and declared: samplers, textures and what can be
-/// written to.
-fn order(one: &Resource) -> (bool, bool, u32, u32) {
-    let class = one.class();
-    (class != 's', class != 't', one.space, one.register)
-}
-
 /// An index of an operand: a known number and, to add to it, the lane of a register.
 type Index = (u32, Option<(u32, u8)>);
 
@@ -694,7 +756,8 @@ impl<'a> Writer<'a> {
             self.words.extend(program.table.iter().flatten());
         }
         let blocks = program.blocks.iter().enumerate();
-        let mut blocks: Vec<_> = blocks.filter(|(_, one)| one.is_used).collect();
+        let blocks = blocks.filter(|(_, one)| one.is_used && !one.is_texture);
+        let mut blocks: Vec<_> = blocks.collect();
         blocks.sort_by_key(|(_, one)| one.id);
         for (number, block) in blocks {
             let from = program.code.iter().flat_map(|one| &one.from);
@@ -716,13 +779,14 @@ impl<'a> Writer<'a> {
                 false => this.words.extend([0x0020_8E46, block.register, size]),
             });
         }
-        let mut sorted: Vec<&Resource> = program
-            .resources
-            .iter()
-            .filter(|one| one.is_used())
-            .collect();
-        sorted.sort_by_key(|one| order(one));
-        for one in sorted {
+        for one in bound(program) {
+            let one = match one {
+                Bound::Resource(one) => one,
+                Bound::Block(one) => {
+                    self.declare_texture(one);
+                    continue;
+                }
+            };
             if target.has_ranges() {
                 self.declare_resource(one, one.register);
                 continue;
@@ -792,6 +856,22 @@ impl<'a> Writer<'a> {
         self.words.extend([operand, id, first, last]);
     }
 
+    /// A `tbuffer`: a buffer where each row is of any type.
+    fn declare_texture(&mut self, one: &Block) {
+        const READABLE: u32 = 0x0010_7000;
+        const MIXED: u32 = 0x6666;
+        let has_ranges = self.program.target.has_ranges();
+        let shape = dimension(Dimension::Buffer).1 << 11;
+        self.instruction(88 | shape, |this| {
+            match has_ranges {
+                true => this.range(READABLE | 0xE46, one.id, one.register, one.count),
+                false => this.words.extend([READABLE, one.register]),
+            }
+            this.words.push(MIXED);
+            this.words.extend(has_ranges.then_some(one.space));
+        });
+    }
+
     fn declare_resource(&mut self, one: &Resource, register: u32) {
         let object = &one.object;
         // What goes after the operand, and the register space at the end.
@@ -805,7 +885,7 @@ impl<'a> Writer<'a> {
             this.words.extend(more);
             this.words.extend(has_ranges.then_some(one.space));
         };
-        let coherent = (one.is_coherent as u32) << 16;
+        let coherent = (one.is_coherent as u32) << 16 | (object.is_ordered as u32) << 17;
         let (writable, readable) = (0x0011_E000, 0x0010_7000);
         match object.kind {
             Kind::Sampler(_) | Kind::Comparison => {
@@ -834,7 +914,7 @@ impl<'a> Writer<'a> {
                 };
                 self.instruction(token, |this| write(this, operand, Some(stride)));
             }
-            Kind::Stream(_) | Kind::Texture | Kind::Constants => {}
+            Kind::Stream(_) | Kind::Texture | Kind::Constants { .. } => {}
         }
     }
 
@@ -1055,11 +1135,13 @@ impl<'a> Writer<'a> {
             File::Block(number) => {
                 let block = &program.blocks[number as usize];
                 let register = (block.register.wrapping_add(one.instance), one.chooser);
-                let indices = match has_ranges {
-                    true => [Some((block.id, None)), Some(register), Some(row)],
-                    false => [Some(register), Some(row), None],
-                };
-                (8, indices)
+                let id = (block.id, None);
+                match (block.is_texture, has_ranges) {
+                    (true, true) => (7, [Some(id), Some(register), None]),
+                    (true, false) => (7, [Some(register), None, None]),
+                    (false, true) => (8, [Some(id), Some(register), Some(row)]),
+                    (false, false) => (8, [Some(register), Some(row), None]),
+                }
             }
             File::Table => (9, [Some(row), None, None]),
             File::Resource(number) => {
@@ -1116,6 +1198,7 @@ fn special_token(special: Special) -> u32 {
         Special::Depth => 12 << 12 | 1,
         Special::DepthGreater => 38 << 12 | 1,
         Special::DepthLess => 39 << 12 | 1,
+        Special::Stencil => 41 << 12 | 1,
         Special::Mask => 15 << 12 | 1,
         Special::Coverage => 35 << 12 | 1,
         Special::Primitive => 11 << 12 | 1,

@@ -88,12 +88,13 @@ pub struct Element {
 
 /// The number of each output of a pixel shader, which its chunk does not say.
 fn output_kind(name: &str) -> u32 {
-    const KINDS: [(&str, u32); 5] = [
+    const KINDS: [(&str, u32); 6] = [
         ("SV_Target", 64),
         ("SV_Depth", 65),
         ("SV_Coverage", 66),
         ("SV_DepthGreaterEqual", 67),
         ("SV_DepthLessEqual", 68),
+        ("SV_StencilRef", 69),
     ];
     let found = KINDS
         .iter()

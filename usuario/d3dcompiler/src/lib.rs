@@ -4,9 +4,8 @@
 //! The compiler starts from that of WIE (Copyright (C) 2026 Vladislav Kalinkin), under the LGPL 3.0
 //! or later, and so this DLL has that licence: see `NOTICE` and `LICENSE`, next to `Cargo.toml`.
 //!
-//! Still missing are the hull and domain shaders, `double`, `tbuffer` and `[RootSignature]` in the
-//! model 5.1, the effects (`fx_*`), the libraries of functions (`lib_*`), the assembler and the
-//! version for old cards of `*_level_9_*`.
+//! Still missing are the hull and domain shaders, `double`, the effects (`fx_*`), the libraries of
+//! functions (`lib_*`), the assembler and the version for old cards of `*_level_9_*`.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -166,6 +165,16 @@ unsafe fn compile(
             let invalid = |message| (INVALID_CALL, message);
             let entry = text(entry)
                 .ok_or_else(|| invalid("D3DCompile: pEntrypoint pointer is invalid\n".into()))?;
+            if let "rootsig_1_0" | "rootsig_1_1" = &target[..] {
+                // The entry point is a macro, which has to be solved with the rest.
+                let mut source = files::text(source);
+                source.push_str(&alloc::format!("\n[RootSignature({entry})]"));
+                let text = prepare(source.as_bytes(), name, defines, include);
+                let is_first = target.ends_with('0');
+                return text
+                    .and_then(|text| hlsl::root_signature(&text, is_first))
+                    .map_err(|message| (E_FAIL, message));
+            }
             let target = Target::parse(&target).map_err(invalid)?;
             let text = prepare(source, name, defines, include);
             text.and_then(|text| hlsl::compile(&text, &entry, target, flags))

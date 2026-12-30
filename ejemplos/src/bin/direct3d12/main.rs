@@ -35,6 +35,8 @@ struct Shaders {
     vertices: Vec<u8>,
     pixels: Vec<u8>,
     compute: Vec<u8>,
+    /// What they receive, when it comes on its own.
+    root: Vec<u8>,
 }
 
 impl Shaders {
@@ -44,6 +46,7 @@ impl Shaders {
             vertices: compile(SOURCE, s!("vertices"), s!("vs_5_0"))?,
             pixels: compile(SOURCE, s!("pixels"), s!("ps_5_0"))?,
             compute: compile(SOURCE, s!("compute"), s!("cs_5_0"))?,
+            root: Vec::new(),
         })
     }
 
@@ -53,6 +56,7 @@ impl Shaders {
             vertices: compile(SOURCE, s!("vertices"), s!("vs_5_1"))?,
             pixels: compile(SOURCE, s!("pixels"), s!("ps_5_1"))?,
             compute: compile(SOURCE, s!("compute"), s!("cs_5_1"))?,
+            root: compile(SOURCE, s!("ROOT"), s!("rootsig_1_1"))?,
         })
     }
 
@@ -61,6 +65,7 @@ impl Shaders {
             vertices: include_bytes!("vertices.dxil").to_vec(),
             pixels: include_bytes!("pixels.dxil").to_vec(),
             compute: include_bytes!("compute.dxil").to_vec(),
+            root: Vec::new(),
         }
     }
 }
@@ -126,13 +131,13 @@ unsafe fn pipeline(
 }
 
 /// What the triangle receives: how much it is turned.
-fn turn_parameter(register: u32, space: u32) -> D3D12_ROOT_PARAMETER {
+fn turn_parameter() -> D3D12_ROOT_PARAMETER {
     D3D12_ROOT_PARAMETER {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
         Anonymous: D3D12_ROOT_PARAMETER_0 {
             Constants: D3D12_ROOT_CONSTANTS {
-                ShaderRegister: register,
-                RegisterSpace: space,
+                ShaderRegister: 0,
+                RegisterSpace: 0,
                 Num32BitValues: 4,
             },
         },
@@ -151,8 +156,8 @@ impl<'a> Triangle<'a> {
         // SAFETY: the caller guarantees it.
         unsafe {
             let root = match ranges {
-                Some(ranges) => ranges.root.clone(),
-                None => gpu.signature(&[turn_parameter(0, 0)])?,
+                Some(ranges) => ranges.roots[0].clone(),
+                None => gpu.signature(&[turn_parameter()])?,
             };
             let pipeline = pipeline(gpu, &root, shaders)?;
             Ok(Self {
@@ -313,7 +318,7 @@ unsafe fn calculate(gpu: &mut Gpu, shader: &[u8], ranges: Option<&Ranges>) -> Re
     // SAFETY: everything outlives what the card does, which is waited for.
     unsafe {
         let root = match ranges {
-            Some(ranges) => ranges.root.clone(),
+            Some(ranges) => ranges.roots[1].clone(),
             None => gpu.signature(&[parameter])?,
         };
         let description = D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -525,7 +530,7 @@ fn main() -> Result {
         }
         let mut gpu = Gpu::new(D3D_FEATURE_LEVEL_11_0)?;
         let ranges = match what.as_str() {
-            "model51" => Some(Ranges::new(&mut gpu)?),
+            "model51" => Some(Ranges::new(&mut gpu, [&shaders.vertices, &shaders.root])?),
             _ => None,
         };
         let ranges = ranges.as_ref();

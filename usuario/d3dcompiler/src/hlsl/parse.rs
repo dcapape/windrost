@@ -6,7 +6,7 @@
 
 use super::ast::*;
 use super::lex::{Placed, Token};
-use super::{At, Problem, Result};
+use super::{At, Problem, Result, Stage, Target};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -17,20 +17,30 @@ use alloc::vec::Vec;
 /// How deep blocks and parentheses can go: the stack has an end.
 const MAX_DEPTH: usize = 200;
 
-pub fn parse(tokens: Vec<Placed>, is_row_major: bool, has_ranges: bool) -> Result<Unit> {
-    let mut parser = Parser {
-        tokens,
-        at: 0,
-        types: BTreeMap::new(),
-        constants: BTreeMap::new(),
-        names: BTreeSet::new(),
-        is_row_major,
-        has_ranges,
-        depth: 0,
-    };
+pub fn parse(tokens: Vec<Placed>, is_row_major: bool, target: Target) -> Result<Unit> {
+    let mut parser = Parser::new(tokens, is_row_major, target);
     let mut unit = Unit::default();
     parser.globals(&mut unit)?;
     Ok(unit)
+}
+
+/// That of the attribute the program ends with, whatever there is before it.
+pub fn last_text(tokens: Vec<Placed>) -> Result<(At, String)> {
+    let is_open = |one: &Placed| one.token == Token::Sign("[");
+    let start = tokens.iter().rposition(is_open).unwrap_or(0);
+    let target = Target {
+        stage: Stage::Compute,
+        major: 5,
+        minor: 1,
+    };
+    let mut parser = Parser::new(tokens, false, target);
+    // The bracket, the name of the attribute and the parenthesis.
+    parser.at = start + 3;
+    if let Some(found) = parser.text()? {
+        return Ok(found);
+    }
+    let name = parser.word()?;
+    Err(parser.error("X3004", format!("undeclared identifier '{name}'")))
 }
 
 struct Parser {
@@ -43,12 +53,24 @@ struct Parser {
     /// Those of the variables: one may be called `Texture`.
     names: BTreeSet<String>,
     is_row_major: bool,
-    /// Register spaces and `ConstantBuffer<T>`: see `Target::has_ranges`.
-    has_ranges: bool,
+    target: Target,
     depth: usize,
 }
 
 impl Parser {
+    fn new(tokens: Vec<Placed>, is_row_major: bool, target: Target) -> Self {
+        Self {
+            tokens,
+            at: 0,
+            types: BTreeMap::new(),
+            constants: BTreeMap::new(),
+            names: BTreeSet::new(),
+            is_row_major,
+            target,
+            depth: 0,
+        }
+    }
+
     fn peek(&mut self) -> &Token {
         // The matrix order changes from here on.
         while let Some(Token::PackRows(is_rows)) = self.tokens.get(self.at).map(|one| &one.token) {
@@ -462,8 +484,8 @@ impl Parser {
     }
 
     fn template(&mut self, word: &str) -> Result<Type> {
-        let is_constants = word == CONSTANTS;
-        if is_constants && !self.has_ranges {
+        let is_constants = matches!(word, CONSTANTS | TEXTURE_CONSTANTS);
+        if is_constants && !self.target.has_ranges() {
             return Err(self.error("X3000", format!("unrecognized identifier '{word}'")));
         }
         let mut inner = Type::vector(Scalar::Float, 4);
@@ -485,7 +507,7 @@ impl Parser {
             }
         }
         if is_constants && !matches!(inner, Type::Struct(_)) {
-            let message = "the element of a ConstantBuffer can only be a struct";
+            let message = format!("the element of a {word} can only be a struct");
             return Err(self.error("X3594", message));
         }
         let scalar = inner
@@ -515,6 +537,7 @@ impl Parser {
         Ok(Type::Object(Object {
             kind,
             is_writable,
+            is_ordered: word.starts_with(ORDERED),
             element: Rc::new(inner),
         }))
     }
@@ -727,8 +750,18 @@ impl Parser {
     fn register(&mut self) -> Result<Option<Register>> {
         self.expect("(")?;
         let mut found = None;
+        let mut is_ours = true;
         loop {
             let word = self.word()?;
+            // Only for that target: `ps` or `ps_5_0`.
+            if let Some("vs" | "ps" | "gs" | "hs" | "ds" | "cs") = word.split('_').next() {
+                let is_all = word == self.target.letters();
+                is_ours = is_all || Target::parse(&word) == Ok(self.target);
+                if !self.eat(",") {
+                    break;
+                }
+                continue;
+            }
             let digits = word.trim_start_matches(|letter: char| !letter.is_ascii_digit());
             let letters = &word[..word.len() - digits.len()];
             if letters.len() == 1 {
@@ -749,7 +782,7 @@ impl Parser {
                     space,
                 });
             } else if let ("space", Ok(space)) = (letters, digits.parse()) {
-                if !self.has_ranges {
+                if !self.target.has_ranges() {
                     let message = "space is only supported for shader targets 5.1 and higher";
                     return Err(self.error("X3721", message));
                 }
@@ -763,7 +796,7 @@ impl Parser {
             }
         }
         self.expect(")")?;
-        Ok(found)
+        Ok(found.filter(|_| is_ours))
     }
 
     /// `(c1.y)`.
@@ -803,7 +836,9 @@ impl Parser {
             qualifiers.is_in |= !qualifiers.is_out;
             // The constants that are passed do not change: they are as good as a structure.
             let ty = match self.ty()? {
-                Type::Object(one) if one.kind == Kind::Constants => one.element.as_ref().clone(),
+                Type::Object(one) if matches!(one.kind, Kind::Constants { .. }) => {
+                    one.element.as_ref().clone()
+                }
                 ty => ty,
             };
             parameters.push(self.declarator(ty, qualifiers)?);
@@ -852,23 +887,42 @@ impl Parser {
             while self.eat("::") {
                 name = self.word()?;
             }
-            let mut values = Vec::new();
+            let (mut values, mut text) = (Vec::new(), None);
             if self.eat("(") {
-                // `[domain("quad")]`, of the stages that are not compiled.
-                if matches!(self.peek(), Token::Text(_)) {
-                    self.at += 1;
-                    self.expect(")")?;
-                } else {
-                    values = self.arguments()?;
+                // `[RootSignature("…")]`, or `[domain("quad")]`, of the stages that are not compiled.
+                text = self.text()?;
+                match text {
+                    Some(_) => self.expect(")")?,
+                    None => values = self.arguments()?,
                 }
             }
             self.expect("]")?;
             if is_double {
                 self.expect("]")?;
             }
-            found.push(Attribute { name, values });
+            found.push(Attribute { name, values, text });
         }
         Ok(found)
+    }
+
+    /// A text, if there is one here, with or without parentheses. Several in a row are one.
+    fn text(&mut self) -> Result<Option<(At, String)>> {
+        let at = self.place();
+        let depth = (0..).take_while(|count| *self.ahead(*count) == Token::Sign("("));
+        let depth = depth.count();
+        if !matches!(self.ahead(depth), Token::Text(_)) {
+            return Ok(None);
+        }
+        self.at += depth;
+        let mut whole = String::new();
+        while let Token::Text(text) = self.peek() {
+            whole.push_str(text);
+            self.at += 1;
+        }
+        for _ in 0..depth {
+            self.expect(")")?;
+        }
+        Ok(Some((at, whole)))
     }
 
     // Statements.
@@ -1376,10 +1430,16 @@ fn is_template(word: &str) -> bool {
 }
 
 const CONSTANTS: &str = "ConstantBuffer";
+const TEXTURE_CONSTANTS: &str = "TextureBuffer";
+/// It goes where the others that can be written to have `RW`.
+const ORDERED: &str = "RasterizerOrdered";
 
 /// The objects, and whether they can be written to.
 fn object(word: &str) -> Option<(Kind, bool)> {
-    let kind = match word.strip_prefix("RW").unwrap_or(word) {
+    let writable = word
+        .strip_prefix("RW")
+        .or_else(|| word.strip_prefix(ORDERED));
+    let kind = match writable.unwrap_or(word) {
         "Buffer" => Kind::Typed(Dimension::Buffer),
         "Texture1D" => Kind::Typed(Dimension::One),
         "Texture1DArray" => Kind::Typed(Dimension::OneArray),
@@ -1388,7 +1448,7 @@ fn object(word: &str) -> Option<(Kind, bool)> {
         "Texture3D" => Kind::Typed(Dimension::Three),
         "StructuredBuffer" => Kind::Structured(Counter::None),
         "ByteAddressBuffer" => Kind::Raw,
-        _ if word.starts_with("RW") => return None,
+        _ if writable.is_some() => return None,
         "Texture2DMS" => Kind::Typed(Dimension::TwoMany),
         "Texture2DMSArray" => Kind::Typed(Dimension::TwoManyArray),
         "TextureCube" => Kind::Typed(Dimension::Cube),
@@ -1397,7 +1457,8 @@ fn object(word: &str) -> Option<(Kind, bool)> {
         "ConsumeStructuredBuffer" => return Some((Kind::Structured(Counter::Consume), true)),
         "SamplerState" | "sampler" => Kind::Sampler(None),
         "SamplerComparisonState" => Kind::Comparison,
-        CONSTANTS => Kind::Constants,
+        CONSTANTS => Kind::Constants { is_texture: false },
+        TEXTURE_CONSTANTS => Kind::Constants { is_texture: true },
         "sampler1D" => Kind::Sampler(Some(Dimension::One)),
         "sampler2D" => Kind::Sampler(Some(Dimension::Two)),
         "sampler3D" => Kind::Sampler(Some(Dimension::Three)),
@@ -1410,5 +1471,5 @@ fn object(word: &str) -> Option<(Kind, bool)> {
         }
         _ => return None,
     };
-    Some((kind, word.starts_with("RW")))
+    Some((kind, writable.is_some()))
 }

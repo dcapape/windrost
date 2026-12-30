@@ -574,6 +574,9 @@ impl Lowerer<'_> {
             Root::Blocks(_) | Root::Resource(_) => self.error("X3000", "objects are not numbers"),
             Root::Block(number, instance) => {
                 let (number, instance) = (*number, *instance);
+                if self.program.blocks[number as usize].is_texture {
+                    return self.fetch(place, numeric, number, instance);
+                }
                 let (registers, _) = layout::shape(numeric);
                 if let Some(dynamic) = place.dynamic
                     && self.is_legacy()
@@ -623,6 +626,55 @@ impl Lowerer<'_> {
             }
             Root::Typed { object, at } => self.load_point(*object, *at, numeric),
         }
+    }
+
+    /// The constants of a `tbuffer`, which are read like a texture.
+    fn fetch(
+        &mut self,
+        place: &Place,
+        numeric: Numeric,
+        number: u32,
+        instance: Instance,
+    ) -> Result<Value> {
+        if self.is_legacy() {
+            let target = self.program.target.name();
+            let message = format!("Reading from texture buffers is unsupported on {target}");
+            return self.error("X3546", message);
+        }
+        let (registers, lanes) = layout::shape(numeric);
+        let chooser = instance.dynamic.and_then(|one| self.relative(one));
+        let shift = (place.offset % 16 / 4) as u8;
+        let mut rows = Vec::new();
+        for register in 0..registers {
+            let row = place.offset / 16 + register;
+            let at = match place.dynamic {
+                None => Operand::bits(row),
+                Some(dynamic) => {
+                    let row = Operand::bits(row);
+                    let at = self.binary_row(Binary::Add, Scalar::Int, dynamic, row, 1);
+                    at.lane(0)
+                }
+            };
+            let object = Operand {
+                row,
+                instance: instance.number,
+                chooser,
+                is_uneven: place.is_uneven,
+                ..Operand::new(File::Block(number))
+            };
+            let from: Vec<u8> = (shift..shift + lanes as u8).collect();
+            let to = self.fresh();
+            let slots = Vec::from([Slot::temp(to, (1 << lanes) - 1)]);
+            let from = Vec::from([at, object.choose(&from)]);
+            self.push(Instruction::new(Op::Ld, slots, from));
+            rows.push(Operand::temp(to).choose(&[0, 1, 2, 3][..lanes as usize]));
+        }
+        let value = Value {
+            ty: Type::Numeric(numeric),
+            rows,
+            is_transposed: numeric.shape == Shape::Matrix && !numeric.is_row_major,
+        };
+        Ok(self.uniform_bools(value, numeric))
     }
 
     /// Those that come from the program can be true with any number.

@@ -373,8 +373,9 @@ cargo xtask run target\x86_64-pc-windows-gnu\usuario\opengl.exe
   answers `D3DReflect` and `D3DDisassemble`. Programs that import `d3dcompiler_43.dll` or
   `d3dcompiler_46.dll` get the same one. It cannot do hull and domain shaders, `double`, effects
   (`fx_*`), shader libraries (`lib_*`), or loops of unknown length in `vs_2_0`. The `*_level_9_*`
-  targets only include the Direct3D 10 version of the shader. In model 5.1, which Direct3D 12 programs
-  use, `tbuffer`, `[RootSignature]`, `SV_StencilRef` and rasterizer ordered views give an error.
+  targets only include the Direct3D 10 version of the shader. It also writes root signatures, from
+  `[RootSignature]` or with `rootsig_1_0` and `rootsig_1_1`. Shaders with `SV_StencilRef` or rasterizer
+  ordered views compile, but none has been drawn yet.
 - `d3d10.dll` is missing. Direct3D 8 and 10 have not been tested.
 - Direct3D 12 has feature level 11_1 and shader model 6.0, without ray tracing or mesh shaders. Programs
   that ask for level 12_0 will say that the card does not support it. Creating the device takes from 2

@@ -2769,13 +2769,23 @@ const SCENARIOS: [Scenario; 88] = [
         ],
         expected: &[
             "triángulos dibujados",
+            // Calculated by the card, with constants from a `tbuffer`.
+            "17.13 50.10 4294967000 -3",
             // The ranges of the model 5.1, one of each kind.
             "dcl_constantbuffer CB1[2:4][4], dynamicIndexed, space=1",
             "dcl_sampler S1[0:2047], mode_comparison, space=1",
             "dcl_resource_texture2d (float,float,float,float) T1[5:8], space=3",
             "dcl_uav_structured U1[1:4], 4, space=7",
+            // What few use.
+            "ps_5_0, firma: true",
+            "dcl_resource_buffer (mixed,mixed,mixed,mixed) t2",
+            "dcl_uav_typed_texture2d_rov (float,float,float,float) u1",
+            "dcl_output oStencilRef",
+            "dcl_resource_buffer (mixed,mixed,mixed,mixed) T0[2:2], space=0",
             "con espacios:  X3721",
             "sin final:  X3596",
+            "fuera de la firma:  X4614",
+            "firma a medias:  X4612",
             "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",

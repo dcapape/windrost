@@ -700,6 +700,7 @@ impl Lowerer<'_> {
                 object: Object {
                     kind: Kind::Typed(dimension),
                     is_writable: false,
+                    is_ordered: false,
                     element: Rc::new(float(4)),
                 },
                 sampler: Some(number),
