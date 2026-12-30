@@ -66,10 +66,10 @@ fn watch(vm: &Vm, command: &str, steps: &[&str]) -> Result {
 pub fn run(folder: &str, command: &str, steps: &[&str]) -> Result {
     let folder = Path::new(folder);
     let mut build = build_all()?;
-    add(&mut build.files, folder, r"C:\Apps\try")?;
+    add(&mut build.files, folder, r"C:\Pruebas\try")?;
     build.add_graphics(DIRECT3D)?;
     build.add_graphics(OPENGL)?;
-    let command = format!(r"C:\Apps\try\{command}");
+    let command = format!(r"C:\Pruebas\try\{command}");
     let line = format!("run={command}");
     let scenario = Scenario {
         name: "try",

@@ -743,8 +743,9 @@ const SYSTEM_DLL: &str = r"C:\Windows\System32\ntdll.dll";
 /// takes longest when opening a program with a window, and in exchange they draw somewhat more
 /// slowly. Programs made with GPUI have to be told to put the image in the window directly, because
 /// there is no `dcomp.dll`. `PINGET_SOURCE_MODE` prevents Pinget, which here is `winget`, from
-/// asking the system's `winget` for its sources: it would call itself endlessly. The last two
-/// folders of the `PATH` hold the commands of what it and Rustyard install.
+/// asking the system's `winget` for its sources: it would call itself endlessly. Near the end of
+/// the `PATH` are the commands of what it and Rustyard install, and last, the DLLs that draw: those
+/// that `gestor` installs come before them.
 pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     APPDATA=C:\\Users\\usuario\\AppData\\Roaming\0COMPUTERNAME=MI-OS\0\
     ComSpec=C:\\Windows\\System32\\cmd.exe\0\
@@ -752,9 +753,10 @@ pub const DEFAULT_ENVIRONMENT: &str = "ALLUSERSPROFILE=C:\\ProgramData\0\
     GALLIVM_PERF=nopt\0GPUI_DISABLE_DIRECT_COMPOSITION=1\0\
     HOME=C:\\Users\\usuario\0HOMEDRIVE=C:\0HOMEPATH=\\Users\\usuario\0\
     LOCALAPPDATA=C:\\Users\\usuario\\AppData\\Local\0OS=Windows_NT\0\
-    PATH=C:\\Windows\\System32;C:\\Windows;C:\\Apps\\bin;C:\\Pruebas;C:\\Windows\\Unix;\
+    PATH=C:\\Windows\\System32;C:\\Windows;C:\\Program Files\\Gestor\\bin;C:\\Pruebas;\
+    C:\\Windows\\Unix;\
     C:\\Users\\usuario\\AppData\\Local\\Microsoft\\WinGet\\Links;\
-    C:\\Users\\usuario\\AppData\\Local\\rustyard\\bin\0\
+    C:\\Users\\usuario\\AppData\\Local\\rustyard\\bin;C:\\Windows\\Graphics\0\
     PATHEXT=.COM;.EXE;.BAT;.CMD\0PINGET_SOURCE_MODE=private\0\
     PROCESSOR_ARCHITECTURE=AMD64\0ProgramData=C:\\ProgramData\0\
     ProgramFiles=C:\\Program Files\0ProgramW6432=C:\\Program Files\0\

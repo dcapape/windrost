@@ -4,46 +4,14 @@
 //! notification area, whose messages carry the handle of one: its picture goes along, and the
 //! taskbar gets a handle of its own.
 
-use crate::message::{deliver_sent, exchange};
-use crate::{Bool, icon, notice};
+use crate::message::deliver_sent;
+use crate::shared::{Received, Shared};
+use crate::{icon, notice};
 use alloc::vec::Vec;
 use comun::nt::Status;
 use core::{ptr, slice};
 
 pub const COPY_DATA: u32 = 0x004A;
-
-const NO_FILE: u64 = u64::MAX;
-const THIS_PROCESS: u64 = u64::MAX;
-const READ_WRITE: u32 = 4;
-const MAP_WRITE: u32 = 2;
-const DUPLICATE_ACCESS: u32 = 0x40;
-const CLOSE_SOURCE: u32 = 1;
-const SAME_ACCESS: u32 = 2;
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn CloseHandle(handle: u64) -> Bool;
-    fn CreateFileMappingW(
-        file: u64,
-        security: u64,
-        protection: u32,
-        size_high: u32,
-        size_low: u32,
-        name: *const u16,
-    ) -> u64;
-    fn DuplicateHandle(
-        from: u64,
-        handle: u64,
-        to: u64,
-        target: *mut u64,
-        access: u32,
-        inherit: Bool,
-        options: u32,
-    ) -> Bool;
-    fn MapViewOfFile(mapping: u64, access: u32, high: u32, low: u32, size: usize) -> u64;
-    fn OpenProcess(access: u32, inherit: Bool, id: u32) -> u64;
-    fn UnmapViewOfFile(address: u64) -> Bool;
-}
 
 /// `COPYDATASTRUCT`.
 #[repr(C)]
@@ -112,62 +80,35 @@ pub unsafe fn send(
     let header = size_of::<Header>();
     let first_picture = (header + data.len()).next_multiple_of(4);
     let whole = first_picture + pictures.len() * 4;
-    // SAFETY: the section has room for everything that is written, and each handle is closed once.
+    let shared = Shared::new(process, whole)?;
+    let target = shared.view;
+    // SAFETY: the section has room for everything that is written.
     unsafe {
-        let section = CreateFileMappingW(NO_FILE, 0, READ_WRITE, 0, whole as u32, ptr::null());
-        if section == 0 {
-            return Err(Status::NO_MEMORY);
-        }
-        let view = MapViewOfFile(section, MAP_WRITE, 0, 0, 0);
-        if view == 0 {
-            CloseHandle(section);
-            return Err(Status::NO_MEMORY);
-        }
-        (view as *mut Header).write(Header {
+        target.cast::<Header>().write(Header {
             kind,
             size: data.len() as u32,
             pictures: pictures.len() as u32,
         });
-        let target = view as *mut u8;
         ptr::copy_nonoverlapping(data.as_ptr(), target.add(header), data.len());
         let place = target.add(first_picture).cast();
         ptr::copy_nonoverlapping(pictures.as_ptr(), place, pictures.len());
-        UnmapViewOfFile(view);
-        let other = OpenProcess(DUPLICATE_ACCESS, 0, process);
-        let mut given = 0;
-        let passed = other != 0
-            && DuplicateHandle(THIS_PROCESS, section, other, &mut given, 0, 0, SAME_ACCESS) != 0;
-        CloseHandle(section);
-        let result = match passed {
-            true => exchange(window, notice::COPY_DATA, sender, given, ms),
-            false => Err(Status::ACCESS_DENIED),
-        };
-        // If it is only late, it will still open the section.
-        if passed && matches!(result, Err(error) if error != Status::TIMEOUT) {
-            let nowhere = ptr::null_mut();
-            DuplicateHandle(other, given, 0, nowhere, 0, 0, CLOSE_SOURCE);
-        }
-        if other != 0 {
-            CloseHandle(other);
-        }
-        result
     }
+    shared.send(window, notice::COPY_DATA, sender, ms)
 }
 
 /// Gives the window what another process has sent it.
 pub fn receive(window: u64, sender: u64, section: u64) -> u64 {
-    // SAFETY: `send` made the section, in the process of another program with this same library.
+    let Some(received) = Received::open(section) else {
+        return 0;
+    };
+    let view = received.view;
+    // SAFETY: `send` filled the section, in the process of another program with this same library.
     unsafe {
-        let view = MapViewOfFile(section, MAP_WRITE, 0, 0, 0);
-        CloseHandle(section);
-        if view == 0 {
-            return 0;
-        }
-        let header = (view as *const Header).read();
+        let header = view.cast::<Header>().read();
         let start = size_of::<Header>();
-        let data = (view as *mut u8).add(start);
+        let data = view.add(start);
         let first_picture = (start + header.size as usize).next_multiple_of(4);
-        let place = (view as *const u8).add(first_picture).cast();
+        let place = view.add(first_picture).cast();
         let mut pictures: &[u32] = slice::from_raw_parts(place, header.pictures as usize);
         let mut made = Vec::new();
         while let Some((&[at, width, height], rest)) =
@@ -192,7 +133,6 @@ pub fn receive(window: u64, sender: u64, section: u64) -> u64 {
         for icon in made {
             icon::DestroyIcon(icon);
         }
-        UnmapViewOfFile(view);
         result
     }
 }

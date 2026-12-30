@@ -311,6 +311,10 @@ fn default(window: u64, message: u32, wparam: u64, lparam: u64, narrow: bool) ->
         wm::CONTROL_COLOR_FIRST..=wm::CONTROL_COLOR_STATIC => {
             crate::graphics::control_color(message, wparam)
         }
+        wm::INPUT_LANGUAGE_REQUEST | wm::INPUT_LANGUAGE_CHANGE => {
+            crate::keyboard::asked(window, message, wparam, lparam);
+            0
+        }
         wm::DISPLAY_CHANGE => {
             window::fit(window);
             0

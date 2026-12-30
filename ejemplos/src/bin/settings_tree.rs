@@ -15,11 +15,12 @@ const CLASS: &str = "WindrostSettings";
 const CORNER: (i32, i32) = (34, 27);
 
 /// The title of each page and a name that only that one has.
-const PAGES: [(&str, &str); 14] = [
+const PAGES: [(&str, &str); 19] = [
     ("Fecha y hora", "Zona horaria"),
     ("Región", "País o región"),
     ("Números", "Separador de listas"),
     ("Moneda", "Cantidades positivas"),
+    ("Idioma", "Preferir"),
     ("Red", "Dirección física"),
     ("IPv4", "Máscara de subred"),
     ("IPv6", "Longitud del prefijo"),
@@ -27,37 +28,66 @@ const PAGES: [(&str, &str); 14] = [
     ("Pantalla", "Resolución"),
     ("Luz nocturna", "Horario"),
     ("Tono", "Tono de pantalla"),
+    ("Barra de tareas", "Agrupar ventanas"),
     // There is no sound card here.
     ("Sonido", "No hay ningún dispositivo"),
     (
         "Programas",
         "Aquí aparecen los programas que usan el sonido. Ahora no hay ninguno.",
     ),
+    ("Teclado", "Repetir tras"),
+    ("Distribuciones", "Predeterminada"),
+    ("Accesibilidad", "Teclas especiales"),
     ("Acerca de", "Licencia"),
 ];
 
-/// What is done in the tree with the mouse and the keyboard, and the page that has to be left.
-const STEPS: [(&str, usize); 18] = [
-    ("fila 1", 1),
-    ("fila 2", 2),
-    ("fila 3", 3),
-    ("fila 4", 4),
-    ("fila 5", 5),
-    ("fila 6", 6),
-    ("fila 7", 7),
-    ("fila 8", 8),
-    ("fila 9", 9),
-    ("fila 10", 10),
-    ("fila 11", 11),
-    ("fila 12", 12),
-    ("fila 13", 13),
-    ("fila 3 otra vez", 3),
-    // The page that was inside is hidden, and the row that hides it is chosen.
-    ("plegar", 1),
-    ("desplegar", 1),
-    ("tres abajo", 4),
-    ("dos arriba", 2),
+/// The rows that go inside another one, with the one they are in.
+const INSIDE: [(usize, usize); 10] = [
+    (2, 1),
+    (3, 1),
+    (6, 5),
+    (7, 5),
+    (8, 5),
+    (10, 9),
+    (11, 9),
+    (14, 13),
+    (16, 15),
+    (17, 15),
 ];
+
+/// What is done in the tree with the mouse and the keyboard, the page that has to be left, and
+/// whether its branch is open. The others never are.
+const STEPS: [(&str, usize, bool); 14] = [
+    ("Sonido", 13, true),
+    ("Programas", 14, true),
+    ("Red", 5, true),
+    ("Proxy", 8, true),
+    ("Región", 1, true),
+    ("Moneda", 3, true),
+    // The page that was inside is hidden, and the row that hides it is chosen.
+    ("plegar", 1, false),
+    ("desplegar", 1, true),
+    // Opening another one with its mark goes to its page.
+    ("la marca de Teclado", 15, true),
+    ("tres abajo", 18, false),
+    ("dos arriba", 13, true),
+    // With the first click the rows move, and the second one lands on another.
+    ("doble en Teclado", 15, true),
+    ("Fecha y hora", 0, false),
+    ("Idioma", 4, false),
+];
+
+/// The row that is open to see that one.
+fn branch(page: usize) -> usize {
+    let own = INSIDE.iter().find(|(inside, _)| *inside == page);
+    own.map_or(page, |(_, parent)| *parent)
+}
+
+/// In which place it is seen, with that branch open.
+fn place(page: usize, open: usize) -> usize {
+    let is_seen = |page: &usize| branch(*page) == *page || branch(*page) == open;
+    (0..page).filter(is_seen).count()
+}
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -108,28 +138,24 @@ fn texts(window: usize) -> Vec<String> {
     }
 }
 
-/// The number of the chosen row, counting also those that are hidden.
-fn chosen(window: usize) -> Option<usize> {
+/// The number of the chosen row, counting also those that are hidden, and those that are open.
+fn rows(window: usize) -> (Option<usize>, Vec<usize>) {
+    const GET_STATE: u32 = 0x1127;
+    const IS_OPEN: usize = 0x20;
     const GET_NEXT: u32 = 0x110A;
     const ROOT: usize = 0;
     const NEXT: usize = 1;
     const CHILD: usize = 4;
     const CARET: usize = 9;
-    fn count(tree: usize, first: usize, wanted: usize, at: &mut usize) -> bool {
+    fn list(tree: usize, first: usize, all: &mut Vec<usize>) {
         // SAFETY: only numbers are sent.
         let ask = |what, row| unsafe { SendMessageW(tree, GET_NEXT, what, row) as usize };
         let mut row = first;
         while row != 0 {
-            if row == wanted {
-                return true;
-            }
-            *at += 1;
-            if count(tree, ask(CHILD, row), wanted, at) {
-                return true;
-            }
+            all.push(row);
+            list(tree, ask(CHILD, row), all);
             row = ask(NEXT, row);
         }
-        false
     }
     // SAFETY: the name ends in a null, and only numbers are sent.
     let (tree, first, wanted) = unsafe {
@@ -140,26 +166,31 @@ fn chosen(window: usize) -> Option<usize> {
             SendMessageW(tree, GET_NEXT, CARET, 0) as usize,
         )
     };
-    let mut at = 0;
-    (wanted != 0 && count(tree, first, wanted, &mut at)).then_some(at)
+    let mut all = Vec::new();
+    list(tree, first, &mut all);
+    // SAFETY: only numbers are sent.
+    let is_open =
+        |row: usize| unsafe { SendMessageW(tree, GET_STATE, row, IS_OPEN) as usize & IS_OPEN != 0 };
+    let open = (0..all.len()).filter(|&at| is_open(all[at])).collect();
+    (all.iter().position(|&row| row == wanted), open)
 }
 
-/// The row, the title and the pages whose controls are there.
-fn state(window: usize) -> (Option<usize>, String, Vec<usize>) {
+/// The row, the title, the pages whose controls are there and the rows that are open.
+type State = (Option<usize>, String, Vec<usize>, Vec<usize>);
+
+fn state(window: usize) -> State {
     let all = texts(window);
     let mut pages = Vec::new();
     for text in all.iter().skip(2) {
         pages.extend(PAGES.iter().position(|(_, name)| name == text));
     }
-    (
-        chosen(window),
-        all.get(1).cloned().unwrap_or_default(),
-        pages,
-    )
+    let (chosen, open) = rows(window);
+    let title = all.get(1).cloned().unwrap_or_default();
+    (chosen, title, pages, open)
 }
 
-/// Presses a row from here, which is faster than any hand.
-fn press(window: usize, row: usize) {
+/// Presses what is seen in a place from here, which is faster than any hand.
+fn press_place(window: usize, row: usize) {
     const DOWN: u32 = 0x201;
     const UP: u32 = 0x202;
     const HEIGHT: usize = 32;
@@ -169,6 +200,17 @@ fn press(window: usize, row: usize) {
         let tree = FindWindowExW(window, 0, wide("SysTreeView32").as_ptr(), null());
         PostMessageW(tree, DOWN, 1, at);
         PostMessageW(tree, UP, 0, at);
+    }
+}
+
+/// Goes from one page to another as a person would: if it is not seen, through the one it is in.
+fn press(window: usize, from: usize, to: usize) {
+    let own = branch(to);
+    if own != to && own != branch(from) {
+        press_place(window, place(own, branch(from)));
+        press_place(window, place(to, own));
+    } else {
+        press_place(window, place(to, branch(from)));
     }
 }
 
@@ -195,65 +237,84 @@ fn main() {
     const NO_SIZE_OR_ORDER: u32 = 0x1 | 0x4;
     // SAFETY: only numbers are given.
     unsafe { SetWindowPos(open, 0, CORNER.0, CORNER.1, 0, 0, NO_SIZE_OR_ORDER) };
-    let is = |page: usize| state(open) == (Some(page), PAGES[page].0.to_owned(), vec![page]);
+    let is_with = |page: usize, is_open: bool| {
+        let own = branch(page);
+        let has_rows = INSIDE.iter().any(|(_, parent)| *parent == own);
+        let opened = if is_open && has_rows {
+            vec![own]
+        } else {
+            Vec::new()
+        };
+        state(open) == (Some(page), PAGES[page].0.to_owned(), vec![page], opened)
+    };
+    let is = |page: usize| is_with(page, true);
     println!("empieza bien: {}", wait(SHORT, || is(0)));
 
     let mut failures = 0;
-    for (step, page) in STEPS {
+    for (step, page, is_open) in STEPS {
         println!("pulsa {step}.");
         // The pointer takes its time to arrive. What counts is how long the window goes without
         // answering, which is what it takes to change the page.
         let longest = Cell::new(Duration::ZERO);
         let mut is_right = wait(SHORT, || {
             let start = Instant::now();
-            let is_right = is(page);
+            let is_right = is_with(page, is_open);
             longest.set(longest.get().max(start.elapsed()));
             is_right
         });
         // And it stays that way, with another second of the clock.
         sleep(Duration::from_millis(1200));
-        is_right &= is(page);
+        is_right &= is_with(page, is_open);
         if is_right {
             println!("  {step}: bien, {} ms", longest.get().as_millis());
         } else {
             failures += 1;
-            let (row, title, pages) = state(open);
-            println!("  {step}: MAL, fila {row:?}, título {title}, páginas {pages:?}");
+            let (row, title, pages, open) = state(open);
+            println!(
+                "  {step}: MAL, fila {row:?}, título {title}, páginas {pages:?}, abiertas {open:?}"
+            );
         }
     }
     println!("árbol: {} pasos, {failures} fallos", STEPS.len());
 
-    // From each row to each of the others.
+    // From each row to each of the others, going there and back.
     let (mut jumps, mut slowest) = (0, Duration::ZERO);
-    for from in 0..PAGES.len() {
-        for to in (0..PAGES.len()).filter(|&to| to != from) {
-            press(open, from);
-            let is_there = wait(SHORT, || is(from));
+    let mut at = STEPS[STEPS.len() - 1].1;
+    for first in 0..PAGES.len() {
+        // On a busy computer they take long: what is written says that it has not hung.
+        println!("desde {}", PAGES[first].0);
+        press(open, at, first);
+        at = first;
+        wait(SHORT, || is(first));
+        for to in (first + 1..PAGES.len()).flat_map(|second| [second, first]) {
             let start = Instant::now();
-            press(open, to);
-            if is_there && wait(SHORT, || is(to)) {
+            press(open, at, to);
+            if wait(SHORT, || is(to)) {
                 jumps += 1;
                 slowest = slowest.max(start.elapsed());
             } else {
-                println!("  de {from} a {to}: MAL, {:?}", state(open));
+                println!("  de {at} a {to}: MAL, {:?}", state(open));
             }
+            at = to;
         }
     }
     println!(
-        "saltos: {jumps} de 182, el más lento {} ms",
+        "saltos: {jumps} de 342, el más lento {} ms",
         slowest.as_millis()
     );
     // Without waiting for any: the last one is the one that stays.
     let mut bursts = 0;
     for last in 0..PAGES.len() {
         for step in 1..=PAGES.len() {
-            press(open, (last + 5 * step) % PAGES.len());
+            let to = (last + 5 * step) % PAGES.len();
+            press(open, at, to);
+            at = to;
         }
         let is_there = wait(SHORT, || is(last));
         sleep(Duration::from_millis(200));
         bursts += usize::from(is_there && is(last));
     }
-    println!("ráfagas: {bursts} de 14");
+    println!("ráfagas: {bursts} de {}", PAGES.len());
     println!("cerrar");
     println!("cerrada: {:?}", child.wait().map(|status| status.code()));
 }

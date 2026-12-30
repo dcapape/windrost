@@ -215,11 +215,11 @@ pub unsafe extern "system" fn OemToCharBuffW(
 /// The key and those that must be pressed with it to type a character of a console.
 #[unsafe(no_mangle)]
 pub extern "system" fn OemKeyScan(unit: u16) -> u32 {
-    let key = crate::input::VkKeyScanW(unit);
+    let key = crate::keyboard::VkKeyScanW(unit);
     if key == -1 {
         return u32::MAX;
     }
-    let scan = crate::input::MapVirtualKeyW(key as u32 & 0xFF, 0);
+    let scan = crate::keyboard::MapVirtualKeyW(key as u32 & 0xFF, 0);
     scan & 0xFF | (key as u32 >> 8 & 0xFF) << 16
 }
 

@@ -1,11 +1,11 @@
-//! The commands of the installed apps: `C:\Apps\bin` has a small program for each one, and that
+//! The commands of the installed apps: `C:\Program Files\Gestor\bin` has a small program for each one, and that
 //! folder is in the `PATH`. Libraries are put there too, because that is where programs look for
 //! them last.
 
 use crate::catalog::App;
 use crate::shortcut::{self, Target};
 use crate::store::{self, Installed};
-use crate::{Result, say, system};
+use crate::{Result, link, pe, say, system};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -27,9 +27,48 @@ fn current(command: &str) -> Option<Target> {
 }
 
 fn belongs(target: &Target, app: &App) -> bool {
-    let start = store::folder(app) + "\\";
-    let program = target.program.as_bytes().get(..start.len());
-    program.is_some_and(|program| program.eq_ignore_ascii_case(start.as_bytes()))
+    store::is_inside(app, &target.program)
+}
+
+/// The shortcut of an app in the Start menu, which everyone sees: `sumatrapdf` is `SumatraPDF`, as
+/// its program.
+fn start_link(app: &App) -> Option<String> {
+    let program = app.program.ok()?;
+    let name = program.rsplit(['/', '\\']).next()?;
+    let name = name.strip_suffix(".exe")?;
+    let (first, rest) = name.split_at_checked(1)?;
+    let first = first.to_ascii_uppercase();
+    Some(alloc::format!(
+        "{}\\{first}{rest}.lnk",
+        store::start_menu()?
+    ))
+}
+
+/// Puts an app with windows in the Start menu.
+fn add_to_start(app: &App, installed: &Installed) -> Result {
+    let Some(path) = start_link(app) else {
+        return Ok(());
+    };
+    if !installed.program.is_ascii() || !pe::has_windows(&system::read(&installed.program)?) {
+        return Ok(());
+    }
+    let data = link::create(&installed.program);
+    if system::exists(&path) && system::read(&path)? == data {
+        return Ok(());
+    }
+    system::create_folder(link::START_MENU)?;
+    system::write(&path, &data)
+}
+
+/// Removes it, if it is the one that `gestor` put.
+fn remove_from_start(app: &App) -> Result {
+    let Some(path) = start_link(app).filter(|path| system::exists(path)) else {
+        return Ok(());
+    };
+    match link::program(&system::read(&path)?) {
+        Some(program) if store::is_inside(app, program) => system::delete_file(&path),
+        _ => Ok(()),
+    }
 }
 
 /// Whether a file of the app only repeats one of the commands the main program already contains.
@@ -141,10 +180,10 @@ pub fn publish(app: &App, installed: &Installed) -> Result {
     if !others.is_empty() {
         say!("  Ya eran de otra app: {}", others.join(", "));
     }
-    Ok(())
+    add_to_start(app, installed)
 }
 
-/// Removes the commands of an app.
+/// Removes the commands of an app and its shortcut.
 pub fn withdraw(app: &App) -> Result {
     let folder = folder();
     if app.library.is_some() {
@@ -162,5 +201,5 @@ pub fn withdraw(app: &App) -> Result {
             system::delete_file(&path)?;
         }
     }
-    Ok(())
+    remove_from_start(app)
 }

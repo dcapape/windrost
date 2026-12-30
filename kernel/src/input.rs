@@ -3,7 +3,7 @@
 
 use crate::arch::port::{inb, outb};
 use crate::keyboard::{self, Keyboard};
-use crate::scheduler;
+use crate::scheduler::{self, WaitFor};
 use crate::sync::SpinLock;
 use crate::window;
 use comun::nt::console::InputRecord;
@@ -71,20 +71,22 @@ static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
 struct Mouse {
     bytes: [u8; 4],
     count: usize,
+    buttons: u8,
 }
 
 impl Mouse {
-    fn feed(&mut self, byte: u8) {
+    /// Returns whether a button has just been released.
+    fn feed(&mut self, byte: u8) -> bool {
         const ALWAYS_SET: u8 = 1 << 3;
         const OVERFLOW: u8 = 0b11 << 6;
         if self.count == 0 && byte & ALWAYS_SET == 0 {
-            return; // something has been lost: look for the next start
+            return false; // something has been lost: look for the next start
         }
         self.bytes[self.count] = byte;
         self.count += 1;
         let size = 3 + HAS_WHEEL.load(Ordering::Relaxed) as usize;
         if self.count < size {
-            return;
+            return false;
         }
         self.count = 0;
         let [state, x, y, wheel] = core::mem::take(&mut self.bytes);
@@ -96,7 +98,9 @@ impl Mouse {
         };
         // On the mouse, up and turning towards oneself are positive.
         let wheel = ((wheel << 4) as i8 >> 4) as i32;
-        window::mouse(x, -y, state & 0b111, -wheel);
+        let buttons = state & 0b111;
+        window::mouse(x, -y, buttons, -wheel);
+        core::mem::replace(&mut self.buttons, buttons) & !buttons != 0
     }
 }
 
@@ -249,6 +253,44 @@ fn push(record: InputRecord, by: u64) {
     }
 }
 
+/// How a held key repeats. The keyboard takes it upside down: zero is the fastest.
+pub fn set_repeat(delay: u32, speed: u32) {
+    const SET: u8 = 0xF3;
+    const ACCEPTED: u8 = 0xFA;
+    if !READY.load(Ordering::Relaxed) {
+        return;
+    }
+    let value = (delay.min(3) << 5 | (31 - speed.min(31))) as u8;
+    let mut received = false;
+    {
+        // With this held nobody else reads what arrives, and what is not the answer is kept.
+        let mut queue = QUEUE.lock();
+        for byte in [SET, value] {
+            send(DATA, byte);
+            for _ in 0..16 {
+                if !wait(|status| status & OUTPUT_FULL != 0) {
+                    break;
+                }
+                let is_mouse = status() & FROM_MOUSE != 0;
+                // SAFETY: there is a byte waiting.
+                match unsafe { inb(DATA) } {
+                    byte if is_mouse => queue.push(Item::Mouse(byte)),
+                    ACCEPTED => break,
+                    byte => queue.push(Item::Keyboard(byte)),
+                }
+                received = true;
+            }
+        }
+    }
+    if received {
+        scheduler::wake(key());
+    }
+}
+
+fn now_ms() -> u64 {
+    scheduler::ticks() * 1000 / scheduler::TICKS_PER_SECOND
+}
+
 fn serve() {
     let mut keyboard = Keyboard::new();
     let mut mouse = Mouse::default();
@@ -272,32 +314,31 @@ fn serve() {
             Some(Item::Pretended(by, ..) | Item::Character(by, ..)) => by,
             _ => 0,
         };
-        let record = match next {
+        match next {
             Some(Item::Mouse(byte)) => {
-                mouse.feed(byte);
-                None
+                if mouse.feed(byte) {
+                    keyboard.release(false);
+                }
             }
-            Some(Item::Keyboard(byte)) => keyboard.feed(byte),
+            Some(Item::Keyboard(byte)) => keyboard.feed(byte, now_ms()),
             Some(Item::Pretended(_, scan, extended, down)) => keyboard.press(scan, extended, down),
             Some(Item::PretendedMouse(by, flags, place, wheel)) => {
                 window::pretend_mouse(by, flags, place, wheel);
-                None
             }
-            Some(Item::Character(_, character, down)) => Some(keyboard::packet(character, down)),
+            Some(Item::Character(_, character, down)) => {
+                push(keyboard::packet(character, down), by);
+            }
             None => {
-                scheduler::block_while(key(), || QUEUE.lock().length == 0);
-                None
+                let due = keyboard.due();
+                let until = due.map(|due| due * scheduler::TICKS_PER_SECOND / 1000 + 1);
+                let is_early = || due.is_none_or(|due| now_ms() < due);
+                scheduler::block(WaitFor::Key(key()), until, || {
+                    QUEUE.lock().length == 0 && is_early()
+                });
+                keyboard.check(now_ms());
             }
-        };
-        let Some(record) = record else {
-            continue;
-        };
-        push(record, by);
-        if let Some(c) = keyboard.take_left_over() {
-            let record = InputRecord {
-                character: c as u32 as u16,
-                ..record
-            };
+        }
+        while let Some(record) = keyboard.take() {
             push(record, by);
         }
     }

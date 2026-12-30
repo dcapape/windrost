@@ -116,6 +116,19 @@ pub const PLAYFORGE_FILES: [&str; 10] = [
     "shaders/vibrance.glsl",
     "shaders/vignette.glsl",
 ];
+/// And the web browser, from the copy with the changes for mi-os, which builds it.
+const SANDERLING: &str = "https://github.com/dcapape/sanderling";
+pub const SANDERLING_FILES: [&str; 9] = [
+    "sanderling.exe",
+    "LICENSE.txt",
+    "README.txt",
+    "SOURCE.txt",
+    "THIRD-PARTY-LICENSES.txt",
+    "extensions/README.txt",
+    "lists/README.txt",
+    "lists/easylist.txt",
+    "lists/easyprivacy.txt",
+];
 /// Next to each font and third-party program, the version that was downloaded.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -458,11 +471,12 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
     let rustyard: (_, &'static [_]) = ("rustyard", &RUSTYARD_FILES);
     let playforge: (_, &'static [_]) = ("playforge", &PLAYFORGE_FILES);
+    let sanderling: (_, &'static [_]) = ("sanderling", &SANDERLING_FILES);
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
     let settings: (_, &'static [_]) = (SETTINGS_NAME, &SETTINGS_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
     let programs = [
-        coreutils, notepad, tasks, pinget, rustyard, playforge, desktop, settings,
+        coreutils, notepad, tasks, pinget, rustyard, playforge, sanderling, desktop, settings,
     ];
     FONTS
         .into_iter()
@@ -516,6 +530,11 @@ pub fn icons() -> [PathBuf; 2] {
 /// The one of the texts of windows.
 pub fn interface_font() -> PathBuf {
     font_folder("selawik").join("selawk.ttf")
+}
+
+/// The one of the console, and the one with the letters that the first one does not have.
+pub fn fixed_font() -> PathBuf {
+    font_folder("cousine").join("Cousine-Regular.ttf")
 }
 
 /// `rust-shell.exe`, its license and where it comes from.
@@ -600,8 +619,17 @@ pub fn rustyard() -> Result<([PathBuf; 2], String)> {
     Ok((files, origin))
 }
 
-/// The media player: where its files are, in the order of `PLAYFORGE_FILES`, and where they come from.
-pub fn playforge() -> Result<([PathBuf; 10], String)> {
+/// The media player.
+pub struct Player {
+    pub version: String,
+    /// In the order of `PLAYFORGE_FILES`.
+    pub files: [PathBuf; 10],
+    pub origin: String,
+    /// The SHA-256 of what was downloaded.
+    pub digest: String,
+}
+
+pub fn playforge() -> Result<Player> {
     let version = tool("playforge")?.version;
     let files = PLAYFORGE_FILES.map(|file| font_folder("playforge").join(file));
     let origin = format!(
@@ -612,7 +640,47 @@ pub fn playforge() -> Result<([PathBuf; 10], String)> {
          and what it contains.\r\n\
          Its source code: {LIBMPV}\r\n"
     );
-    Ok((files, origin))
+    Ok(Player {
+        files,
+        origin,
+        digest: digest("playforge")?,
+        version,
+    })
+}
+
+/// Where a version of the media player is downloaded from.
+pub fn playforge_archive(version: &str) -> String {
+    format!("{PLAYFORGE}/releases/download/v{version}/PlayForge-{version}-portable-x64.zip")
+}
+
+/// The web browser.
+pub struct Browser {
+    /// As its author publishes it, which is how the manager writes it down.
+    pub tag: String,
+    /// In the order of `SANDERLING_FILES`.
+    pub files: [PathBuf; 9],
+    pub archive: String,
+    pub digest: String,
+}
+
+pub fn sanderling() -> Result<Browser> {
+    let version = tool("sanderling")?.version;
+    Ok(Browser {
+        tag: format!("v{version}"),
+        files: SANDERLING_FILES.map(|file| font_folder("sanderling").join(file)),
+        archive: sanderling_archive(&version),
+        digest: digest("sanderling")?,
+    })
+}
+
+fn sanderling_archive(version: &str) -> String {
+    format!("sanderling-{version}-windows-x64.zip")
+}
+
+/// The SHA-256 of what a program was downloaded in, for whoever will update it inside mi-os.
+fn digest(name: &str) -> Result<String> {
+    fs::read_to_string(font_folder(name).join(DIGEST))
+        .map_err(|_| format!("missing {name}: run «cargo xtask components prepare»").into())
 }
 
 /// Some third-party DLLs for drawing in 3D.
@@ -685,11 +753,16 @@ fn font_folder(name: &str) -> PathBuf {
     root().join("third_party").join(name)
 }
 
+/// Those that carry the SHA-256 of their download, and the file it is in.
+const WITH_DIGEST: [&str; 2] = ["playforge", "sanderling"];
+const DIGEST: &str = "digest.txt";
+
 /// A font is there if it has all its files and they are of that version.
 fn font_is(folder: &Path, name: &str, version: &str) -> bool {
     let files = pinned_files().find(|font| font.0 == name);
     let installed = fs::read_to_string(folder.join(FONT_VERSION)).unwrap_or_default();
     installed.trim() == version
+        && (!WITH_DIGEST.contains(&name) || folder.join(DIGEST).exists())
         && files.is_some_and(|font| font.1.iter().all(|file| folder.join(file).exists()))
 }
 
@@ -841,6 +914,7 @@ fn latest(name: &str) -> Result<String> {
         "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
         "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
         "playforge" => Ok(latest_release(PLAYFORGE)?.trim_start_matches('v').into()),
+        "sanderling" => Ok(latest_release(SANDERLING)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         VKD3D_NAME => Ok(latest_release(VKD3D)?.trim_start_matches('v').into()),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
@@ -1093,6 +1167,9 @@ fn install(name: &str, from: &Path) -> Result {
     fs::create_dir_all(&folder)?;
     let font = pinned_files().find(|font| font.0 == name);
     let files = font.map_or(&LIMINE_FILES[..], |font| font.1);
+    if WITH_DIGEST.contains(&name) {
+        fs::write(folder.join(DIGEST), read(&from.join(DIGEST))?)?;
+    }
     // The version, last: if anything fails before, it is downloaded again.
     for file in files.iter().chain(font.map(|_| &FONT_VERSION)) {
         let target = folder.join(file);
@@ -1314,13 +1391,23 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let tag = format!("v{version}");
             let file = format!("PlayForge-{version}-portable-x64.zip");
             let archive = folder.join(&file);
-            save(
-                &format!("{PLAYFORGE}/releases/download/{tag}/{file}"),
-                &archive,
-            )?;
+            save(&playforge_archive(version), &archive)?;
             check_published(&archive, PLAYFORGE, &tag, &file)?;
+            fs::write(folder.join(DIGEST), hash(&archive)?)?;
             // Without `PlayForge.portable`, each user has their own settings.
             extract_only(&archive, &folder, &PLAYFORGE_FILES)?;
+        }
+        "sanderling" => {
+            let tag = format!("v{version}");
+            let file = sanderling_archive(version);
+            let archive = folder.join(&file);
+            save(
+                &format!("{SANDERLING}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, SANDERLING, &tag, &file)?;
+            fs::write(folder.join(DIGEST), hash(&archive)?)?;
+            extract_only(&archive, &folder, &SANDERLING_FILES)?;
         }
         "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {
@@ -1376,15 +1463,18 @@ fn check_hash(path: &Path, list: &str, name: &str) -> Result {
         .find(|(_, file)| file.trim_start_matches([' ', '*']) == name)
         .map(|(hash, _)| hash)
         .ok_or_else(|| format!("the SHA-256 of {name} is not published"))?;
-    let mut command = Command::new("certutil");
-    let text = output(command.arg("-hashfile").arg(path).arg("SHA256"))?;
-    if !text
-        .lines()
-        .any(|line| line.trim().eq_ignore_ascii_case(expected))
-    {
+    if !hash(path)?.eq_ignore_ascii_case(expected) {
         return Err(format!("{name} does not match its SHA-256").into());
     }
     Ok(())
+}
+
+fn hash(path: &Path) -> Result<String> {
+    let mut command = Command::new("certutil");
+    let text = output(command.arg("-hashfile").arg(path).arg("SHA256"))?;
+    let is_hash = |line: &&str| line.len() == 64 && line.bytes().all(|b| b.is_ascii_hexdigit());
+    let found = text.lines().map(str::trim).find(is_hash);
+    Ok(found.ok_or("certutil gives no SHA-256")?.to_lowercase())
 }
 
 fn extract(archive: &Path, folder: &Path) -> Result {

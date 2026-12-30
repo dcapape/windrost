@@ -1,11 +1,11 @@
 //! Mouse and keyboard.
 
+use crate::keyboard::{MapVirtualKeyW, numpad_code};
 use crate::message::send;
 use crate::native::*;
 use crate::window::{root, with};
-use crate::{Bool, FALSE, TRUE, class, frame, notice, text};
+use crate::{Bool, FALSE, TRUE, class, frame, notice};
 use alloc::vec::Vec;
-use comun::keyboard::{LAYOUT, NONE, dead};
 use comun::nt::Status;
 use comun::user::Lock;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -213,244 +213,6 @@ pub unsafe extern "system" fn SetKeyboardState(keys: *const [u8; 256]) -> Bool {
     TRUE
 }
 
-/// Keys by their position on a PC keyboard, from code 1 onwards.
-const KEYS: [u8; 0x58] = [
-    0x1B, b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0', 0xDB, 0xDD, 0x08, 0x09, b'Q',
-    b'W', b'E', b'R', b'T', b'Y', b'U', b'I', b'O', b'P', 0xBA, 0xBB, 0x0D, 0x11, b'A', b'S', b'D',
-    b'F', b'G', b'H', b'J', b'K', b'L', 0xC0, 0xDE, 0xDC, 0x10, 0xBF, b'Z', b'X', b'C', b'V', b'B',
-    b'N', b'M', 0xBC, 0xBE, 0xBD, 0x10, 0x6A, 0x12, 0x20, 0x14, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75,
-    0x76, 0x77, 0x78, 0x79, 0x90, 0x91, 0x24, 0x26, 0x21, 0x6D, 0x25, 0x0C, 0x27, 0x6B, 0x23, 0x28,
-    0x22, 0x2D, 0x2E, 0, 0, 0xE2, 0x7A, 0x7B,
-];
-
-#[unsafe(no_mangle)]
-pub extern "system" fn MapVirtualKeyW(code: u32, kind: u32) -> u32 {
-    const KEY_TO_SCAN: u32 = 0;
-    const SCAN_TO_KEY: u32 = 1;
-    const KEY_TO_CHARACTER: u32 = 2;
-    const SCAN_TO_SIDE: u32 = 3;
-    const KEY_TO_SCAN_EXTENDED: u32 = 4;
-    match kind {
-        KEY_TO_SCAN | KEY_TO_SCAN_EXTENDED => {
-            let key = match code {
-                0xA0 => 0x10,
-                0xA1 => return 0x36,
-                0xA2 | 0xA3 => 0x11,
-                0xA4 | 0xA5 => 0x12,
-                code => code,
-            };
-            let at = KEYS
-                .iter()
-                .position(|&other| key != 0 && other as u32 == key);
-            at.map_or(0, |at| at as u32 + 1)
-        }
-        SCAN_TO_KEY | SCAN_TO_SIDE => {
-            let key = (code & 0xFF).checked_sub(1);
-            let key = key
-                .and_then(|at| KEYS.get(at as usize))
-                .map_or(0, |&k| k as u32);
-            match (kind, key) {
-                (SCAN_TO_SIDE, 0x10) => 0xA0 + (code == 0x36) as u32,
-                (SCAN_TO_SIDE, 0x11) => 0xA2 + (code >> 8 != 0) as u32,
-                (SCAN_TO_SIDE, 0x12) => 0xA4 + (code >> 8 != 0) as u32,
-                _ => key,
-            }
-        }
-        KEY_TO_CHARACTER => match (code, layout(code)) {
-            (0x08 | 0x09 | 0x0D | 0x1B, _) => code,
-            (0x60..=0x69, _) => code - 0x60 + b'0' as u32,
-            (0x6A, _) => b'*' as u32,
-            (0x6B, _) => b'+' as u32,
-            (0x6D, _) => b'-' as u32,
-            (0x6E, _) => b'.' as u32,
-            (0x6F, _) => b'/' as u32,
-            // The accents that wait for the letter carry a mark.
-            (_, Some([plain, ..])) => match waiting(plain) {
-                Some(accent) => 1 << 31 | accent as u32,
-                None => plain.to_ascii_uppercase() as u32,
-            },
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn MapVirtualKeyA(code: u32, kind: u32) -> u32 {
-    MapVirtualKeyW(code, kind)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn MapVirtualKeyExW(code: u32, kind: u32, _: u64) -> u32 {
-    MapVirtualKeyW(code, kind)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetKeyNameTextW(lparam: i32, target: *mut u16, size: i32) -> i32 {
-    let scan = lparam as u32 >> 16 & 0xFF;
-    let extended = lparam as u32 >> 24 & 1 != 0;
-    let name = match (scan, extended) {
-        (0x01, _) => "ESC",
-        (0x0E, _) => "RETROCESO",
-        (0x0F, _) => "TABULACION",
-        (0x1C, _) => "ENTRAR",
-        (0x1D, false) => "CTRL",
-        (0x1D, true) => "CTRL DERECHA",
-        (0x2A, _) => "MAYÚSCULAS",
-        (0x36, _) => "MAYÚSCULAS DERECHA",
-        (0x38, false) => "ALT",
-        (0x38, true) => "ALT GR",
-        (0x39, _) => "BARRA ESPACIADORA",
-        (0x3A, _) => "BLOQ MAYÚS",
-        (0x47, true) => "INICIO",
-        (0x48, true) => "FLECHA ARRIBA",
-        (0x49, true) => "RE PÁG",
-        (0x4B, true) => "FLECHA IZQUIERDA",
-        (0x4D, true) => "FLECHA DERECHA",
-        (0x4F, true) => "FIN",
-        (0x50, true) => "FLECHA ABAJO",
-        (0x51, true) => "AV PÁG",
-        (0x52, true) => "INSERTAR",
-        (0x53, true) => "SUPR",
-        _ => "",
-    };
-    let mut units: alloc::vec::Vec<u16> = name.encode_utf16().collect();
-    if units.is_empty() {
-        let key = MapVirtualKeyW(scan, 1);
-        match key {
-            0x70..=0x7B => units.extend(alloc::format!("F{}", key - 0x6F).encode_utf16()),
-            _ => units.extend(Some(MapVirtualKeyW(key, 2) as u16).filter(|&unit| unit != 0)),
-        }
-    }
-    unsafe { text::give(&units, target, size) }
-}
-
-/// What a key gives on its own, with Shift and with AltGr.
-fn layout(key: u32) -> Option<[char; 3]> {
-    let found = LAYOUT.iter().find(|(_, other, _)| *other as u32 == key);
-    found.map(|&(_, _, characters)| characters)
-}
-
-/// The accent, if it is one of those that wait for the next letter.
-fn waiting(character: char) -> Option<char> {
-    const ACCENTS: [char; 5] = ['`', '^', '´', '¨', '~'];
-    ACCENTS.into_iter().find(|&c| dead(c) == character)
-}
-
-/// The key of a character, and in the high byte what must be pressed with it.
-#[unsafe(no_mangle)]
-pub extern "system" fn VkKeyScanW(unit: u16) -> i16 {
-    const SHIFT: i16 = 0x100;
-    const CONTROL_AND_ALT: i16 = 0x600;
-    if let 0x08 | 0x09 | 0x0D | 0x1B = unit {
-        return unit as i16;
-    }
-    let Some(wanted) = char::from_u32(unit as u32).filter(|&c| c != NONE) else {
-        return -1;
-    };
-    let found = [0, SHIFT, CONTROL_AND_ALT]
-        .into_iter()
-        .enumerate()
-        .find_map(|(column, held)| {
-            let mut keys = LAYOUT.iter();
-            let (_, key, _) = keys.find(|(_, _, characters)| {
-                let character = characters[column];
-                waiting(character).unwrap_or(character) == wanted
-            })?;
-            Some(*key as i16 | held)
-        });
-    found.unwrap_or(-1)
-}
-
-/// What a key would give with the ones `state` says, or -1 and the accent if it stays waiting for
-/// the letter. It does not remember accents from one call to another: what is typed arrives already
-/// translated with `TranslateMessage`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ToUnicode(
-    key: u32,
-    _: u32,
-    state: *const [u8; 256],
-    target: *mut u16,
-    size: i32,
-    _: u32,
-) -> i32 {
-    const SPACE: u32 = 0x20;
-    const NUMBERS: core::ops::RangeInclusive<u32> = 0x60..=0x69;
-    if target.is_null() || size < 1 {
-        return 0;
-    }
-    // SAFETY: the caller guarantees it.
-    let state = unsafe { state.as_ref() };
-    let held = |key: usize| state.is_some_and(|state| state[key] & 0x80 != 0);
-    let (shift, control, alt) = (held(0x10), held(0x11), held(0x12));
-    let caps = state.is_some_and(|state| state[0x14] & 1 != 0);
-    let answer = match (control && !alt, layout(key)) {
-        (true, _) => match key {
-            0x41..=0x5A => char::from_u32(key & 0x1F),
-            0x08 => Some('\x7F'),
-            0x0D => Some('\n'),
-            0x1B | 0x20 => char::from_u32(key),
-            // Those of the ASCII code that come after the letters, spread among the symbols.
-            0xBA => Some('\x1B'),
-            0xBB => Some('\x1D'),
-            0xBF | 0xE2 => Some('\x1C'),
-            _ => None,
-        },
-        (false, Some(characters)) => {
-            let [plain, shifted, _] = characters;
-            let is_letter = plain != shifted && plain.to_uppercase().eq([shifted]);
-            let column = match control {
-                true if key == SPACE => return 0,
-                true => 2,
-                false => (shift != (caps && is_letter)) as usize,
-            };
-            Some(characters[column]).filter(|&c| c != NONE)
-        }
-        // The numeric keypad with Shift moves the cursor.
-        (false, None) if control || shift && NUMBERS.contains(&key) => None,
-        (false, None) => char::from_u32(MapVirtualKeyW(key, 2)).filter(|&c| c != NONE),
-    };
-    let Some(character) = answer else {
-        return 0;
-    };
-    let accent = waiting(character);
-    // SAFETY: at least one fits.
-    unsafe { *target = accent.unwrap_or(character) as u16 };
-    if accent.is_some() { -1 } else { 1 }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ToUnicodeEx(
-    key: u32,
-    scan: u32,
-    state: *const [u8; 256],
-    target: *mut u16,
-    size: i32,
-    flags: u32,
-    _: u64,
-) -> i32 {
-    unsafe { ToUnicode(key, scan, state, target, size, flags) }
-}
-
-/// Spanish from Spain, with the Spanish keyboard.
-#[unsafe(no_mangle)]
-pub extern "system" fn GetKeyboardLayout(_: u32) -> u64 {
-    0x0C0A_0C0A
-}
-
-/// The Spanish keyboard, with the name it has in Windows.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetKeyboardLayoutNameW(target: *mut u16) -> Bool {
-    let name: [u16; 9] = *b"0000040A\0"
-        .each_ref()
-        .map(|&c| c as u16)
-        .first_chunk()
-        .unwrap();
-    // SAFETY: the nine that Windows states fit.
-    unsafe { target.cast::<[u16; 9]>().write_unaligned(name) };
-    TRUE
-}
-
 #[unsafe(no_mangle)]
 pub extern "system" fn GetKeyboardType(kind: i32) -> i32 {
     match kind {
@@ -653,36 +415,6 @@ pub extern "system" fn ShowCursor(show: Bool) -> i32 {
     count as i32
 }
 
-/// Like `ToUnicode`, in the system code page, which is UTF-8: an accented letter is two characters,
-/// and more do not fit.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn ToAscii(
-    key: u32,
-    scan: u32,
-    state: *const [u8; 256],
-    target: *mut u16,
-    flags: u32,
-) -> i32 {
-    const RELEASED: u32 = 0x8000;
-    let mut unit = 0;
-    if scan & RELEASED != 0 || unsafe { ToUnicode(key, scan, state, &mut unit, 1, flags) } != 1 {
-        return 0;
-    }
-    let mut bytes = [0; 4];
-    let c = char::from_u32(unit as u32).unwrap_or_default();
-    match *c.encode_utf8(&mut bytes).as_bytes() {
-        [byte] => {
-            unsafe { *target = byte as u16 };
-            1
-        }
-        [first, second] => {
-            unsafe { *target = u16::from_le_bytes([first, second]) };
-            2
-        }
-        _ => 0,
-    }
-}
-
 /// `INPUT`: a mouse movement or a key that is simulated.
 #[repr(C)]
 pub struct Input {
@@ -707,11 +439,7 @@ fn scan_of(key: u16) -> Option<(u32, bool)> {
         0x2C => (0x37, true),
         0xA3 => (0x1D, true),
         0xA5 => (0x38, true),
-        0x60..=0x69 => {
-            const DIGITS: [u8; 10] = [0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
-            (DIGITS[key as usize - 0x60] as u32, false)
-        }
-        0x6E => (0x53, false),
+        0x60..=0x69 | 0x6E => (numpad_code(key as u8)? as u32, false),
         _ => match MapVirtualKeyW(key as u32, 0) {
             0 => return None,
             scan => (scan, false),

@@ -65,6 +65,15 @@ pub fn is_program(data: &[u8]) -> bool {
     machine == Some(AMD64)
 }
 
+/// It opens windows, instead of using a console.
+pub fn has_windows(data: &[u8]) -> bool {
+    const SUBSYSTEM: usize = 24 + 68;
+    const WINDOWS: u16 = 2;
+    let image = Image(data);
+    let header = image.header();
+    header.and_then(|header| image.u16(header + SUBSYSTEM)) == Some(WINDOWS)
+}
+
 /// A DLL the program asks for, and what this system lacks of it.
 pub struct Missing {
     pub library: String,

@@ -117,8 +117,8 @@ pub fn as_browser() -> Option<i32> {
 
 /// Opens an address and a page while this program is in the place of the browser. mi-os only.
 fn browsing(folder: &str) -> [Result<u32, u32>; 2] {
-    let place = r"C:\Apps\bin\sanderling.exe";
-    fs::create_dir_all(r"C:\Apps\bin").unwrap();
+    let place = r"C:\Program Files\Gestor\bin\sanderling.exe";
+    fs::create_dir_all(r"C:\Program Files\Gestor\bin").unwrap();
     fs::copy(env::current_exe().unwrap(), place).unwrap();
     fs::write(format!(r"{folder}\page.html"), "").unwrap();
     let results = [ADDRESS, "page.html"].map(|name| open("", name, "", folder));

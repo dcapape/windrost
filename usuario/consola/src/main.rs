@@ -518,7 +518,10 @@ fn show(id: u32) {
 /// Opens the command interpreter in a new console: brush, or `cmd` if it is not there.
 fn open_shell() -> bool {
     const NEW_CONSOLE: u32 = 0x10;
-    let programs = [r"C:\Apps\brush\brush.exe", r"C:\Windows\System32\cmd.exe"];
+    let programs = [
+        r"C:\Program Files\Gestor\brush\brush.exe",
+        r"C:\Windows\System32\cmd.exe",
+    ];
     programs.iter().any(|program| {
         let startup = Startup {
             size: size_of::<Startup>() as u32,

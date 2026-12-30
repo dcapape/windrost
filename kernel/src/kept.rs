@@ -1,9 +1,9 @@
-//! What is chosen for the volume and the screen, which is kept on disk so that the next time the
+//! What is chosen for the volume, the screen and the keyboard, which is kept on disk so that the next time the
 //! machine starts it is the same.
 
 use crate::fs::{self, OpenOptions};
 use crate::scheduler::{self, WaitFor, ticks};
-use crate::{display, sound};
+use crate::{display, layouts, sound};
 use alloc::vec::Vec;
 use comun::nt::{Status, file};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -54,6 +54,7 @@ pub fn changed() {
 pub fn save() {
     sound::save();
     display::save();
+    layouts::save();
 }
 
 /// Writes it once a second has gone by without anything changing again.

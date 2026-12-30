@@ -173,7 +173,7 @@ impl Language {
 }
 
 /// The letters a font has, from its `cmap` table.
-fn letters(font: &[u8]) -> Option<HashSet<char>> {
+pub fn letters(font: &[u8]) -> Option<HashSet<char>> {
     let short =
         |at: usize| Some(u16::from_be_bytes(font.get(at..at + 2)?.try_into().ok()?) as usize);
     let long = |at: usize| Some(short(at)? << 16 | short(at + 2)?);
@@ -210,14 +210,13 @@ fn letters(font: &[u8]) -> Option<HashSet<char>> {
 
 /// The languages that are written with the letters of the font, and with the Gregorian calendar,
 /// which is the only one of mi-os.
-pub fn list(font: &[u8]) -> Result<String> {
+pub fn list(letters: &HashSet<char>) -> Result<String> {
     const FROM_WINDOWS: u32 = 1;
     const WITHOUT_NUMBER: u32 = 0x1000;
     const CALENDAR_KIND: u32 = 0x1009;
     const GREGORIAN: &str = "1";
     /// Of a language, without a country.
     const IS_NEUTRAL: u32 = 0x71;
-    let letters = letters(font).ok_or("the font of the interface cannot be read")?;
     // Thin spaces, and marks of direction, are not drawn.
     let is_known = |c: char| letters.contains(&c) || c.is_whitespace() || !c.is_alphanumeric();
     let mut names: Vec<String> = Vec::new();

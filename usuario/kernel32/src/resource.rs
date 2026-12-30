@@ -1,9 +1,11 @@
 //! Resources: data that programs carry inside (icons, menus, texts...).
 
-use crate::module::GetModuleHandleW;
+use crate::file::GetFileAttributesW;
+use crate::module::{GetModuleFileNameW, GetModuleHandleW, LoadLibraryW};
 use crate::text::wide;
 use crate::{Bool, FALSE, error, fail};
 use alloc::vec::Vec;
+use comun::user::Lock;
 
 /// Reads from the module, which is entirely in memory.
 unsafe fn read<T: Copy>(at: u64) -> T {
@@ -134,6 +136,7 @@ fn narrowed(label: &Label) -> (Vec<u8>, u64) {
 const RESOURCE_DATA_NOT_FOUND: u32 = 1812;
 const RESOURCE_TYPE_NOT_FOUND: u32 = 1813;
 const RESOURCE_NAME_NOT_FOUND: u32 = 1814;
+const RESOURCE_LANG_NOT_FOUND: u32 = 1815;
 const IS_DIRECTORY: u32 = 0x8000_0000;
 
 /// Goes down the tree: the type and, if given, the name. Returns what hangs from there.
@@ -346,28 +349,163 @@ pub unsafe extern "system" fn FindResourceExW(
     module: u64,
     kind: u64,
     name: u64,
-    _language: u16,
+    language: u16,
 ) -> u64 {
     let module = match module & !3 {
         0 => unsafe { GetModuleHandleW(core::ptr::null()) },
         module => module,
     };
-    let Some(root) = (unsafe { directory(module) }) else {
-        fail(RESOURCE_DATA_NOT_FOUND);
-        return 0;
-    };
-    let mut level = root;
-    // Type, name and language. Any language will do.
-    for wanted in [kind.max(1), name.max(1), 0] {
-        match unsafe { entry(root, level, wanted) } {
-            Some(target) => level = root + (target & !IS_DIRECTORY) as u64,
-            None => {
-                fail(RESOURCE_NAME_NOT_FOUND);
-                return 0;
-            }
+    // The texts that are apart go before those inside.
+    let apart = unsafe { satellites(module) };
+    let mut failure = RESOURCE_DATA_NOT_FOUND;
+    for module in apart.iter().map(|one| one.base).chain([module]) {
+        match unsafe { look_up(module, kind.max(1), name.max(1), language) } {
+            Ok(found) => return found,
+            Err(code) => failure = code,
         }
     }
-    level
+    fail(failure) as u64
+}
+
+/// In a single file.
+unsafe fn look_up(module: u64, kind: u64, name: u64, language: u16) -> Result<u64, u32> {
+    unsafe {
+        let root = directory(module).ok_or(RESOURCE_DATA_NOT_FOUND)?;
+        let mut level = root;
+        for wanted in [kind, name] {
+            let target = entry(root, level, wanted).ok_or(RESOURCE_NAME_NOT_FOUND)?;
+            level = root + (target & !IS_DIRECTORY) as u64;
+        }
+        let target = in_language(level, language).ok_or(RESOURCE_LANG_NOT_FOUND)?;
+        Ok(root + (target & !IS_DIRECTORY) as u64)
+    }
+}
+
+/// Of the languages something is in, the requested one. If any will do, that of the user.
+unsafe fn in_language(level: u64, wanted: u16) -> Option<u32> {
+    const HEADER: u64 = 16;
+    /// Neither the language nor the country, that of the user and that of the system.
+    const ANY: [u16; 3] = [0, 0x400, 0x800];
+    const ENGLISH: u16 = 0x409;
+    let primary = |language: u16| language & 0x3FF;
+    let count = unsafe { read::<u16>(level + 12) as u64 + read::<u16>(level + 14) as u64 };
+    let entry = |index: u64| unsafe {
+        let at = level + HEADER + index * 8;
+        (read::<u32>(at) as u16, read::<u32>(at + 4))
+    };
+    let all = || (0..count).map(entry);
+    let exact = |wanted: u16| all().find(|(language, _)| *language == wanted);
+    // Without the country, or, if that one has no country either, that of any.
+    let similar = |wanted: u16| {
+        let same = move |(language, _): &(u16, u32)| primary(*language) == primary(wanted);
+        exact(primary(wanted)).or_else(|| all().find(same))
+    };
+    let found = if !ANY.contains(&wanted) {
+        let has_no_country = wanted == primary(wanted);
+        exact(wanted)
+            .or_else(|| exact(primary(wanted)))
+            .or_else(|| has_no_country.then(|| similar(wanted)).flatten())
+            .or_else(|| exact(0))
+    } else if count == 1 {
+        all().next()
+    } else {
+        exact(0)
+            .or_else(|| {
+                let mut wanted = crate::ui_languages::numbers().into_iter();
+                wanted.find_map(|wanted| exact(wanted).or_else(|| similar(wanted)))
+            })
+            .or_else(|| exact(ENGLISH))
+            .or_else(|| similar(ENGLISH))
+            .or_else(|| all().next())
+    };
+    found.map(|(_, target)| target)
+}
+
+/// A file with the texts of another one in a language: `es-ES\\program.exe.mui`.
+#[derive(Clone, Copy)]
+struct Satellite {
+    base: u64,
+    size: u64,
+}
+
+/// The files that have their texts apart, with those that have been found of each one. The date goes
+/// too, in case another one takes its place in memory.
+static APART: Lock<Vec<(u64, u32, Vec<Satellite>)>> = Lock::new(Vec::new());
+
+/// The date and the size of a loaded file.
+unsafe fn date_and_size(module: u64) -> (u32, u64) {
+    unsafe {
+        let header = module + read::<u32>(module + 0x3C) as u64;
+        (read(header + 8), read::<u32>(header + 24 + 56) as u64)
+    }
+}
+
+/// Those of a file, in the order of the languages of the user. Only a file that says so has them.
+unsafe fn satellites(module: u64) -> Vec<Satellite> {
+    const MARK: [u16; 4] = [b'M' as u16, b'U' as u16, b'I' as u16, 0];
+    unsafe {
+        let mark = MARK.as_ptr() as u64;
+        let is_apart = directory(module).is_some_and(|root| entry(root, root, mark).is_some());
+        if !is_apart {
+            return Vec::new();
+        }
+        let (date, _) = date_and_size(module);
+        let known = |all: &Vec<(u64, u32, Vec<Satellite>)>| {
+            let found = all.iter().find(|one| (one.0, one.1) == (module, date));
+            found.map(|(.., satellites)| satellites.clone())
+        };
+        if let Some(known) = known(&APART.lock()) {
+            return known;
+        }
+        // Loading looks up things of its own: without the lock.
+        let found = load_satellites(module);
+        let mut all = APART.lock();
+        if known(&all).is_none() {
+            all.push((module, date, found.clone()));
+        }
+        found
+    }
+}
+
+unsafe fn load_satellites(module: u64) -> Vec<Satellite> {
+    const LONGEST: usize = 1024;
+    const NOT_FOUND: u32 = u32::MAX;
+    let mut path = alloc::vec![0; LONGEST];
+    unsafe {
+        let size = GetModuleFileNameW(module, path.as_mut_ptr(), LONGEST as u32) as usize;
+        path.truncate(size);
+        let Some(end) = path.iter().rposition(|&unit| unit == b'\\' as u16) else {
+            return Vec::new();
+        };
+        let (folder, file) = path.split_at(end + 1);
+        let mut found = Vec::new();
+        for language in crate::ui_languages::folders() {
+            let mut path = folder.to_vec();
+            path.extend(language.encode_utf16().chain([b'\\' as u16]));
+            path.extend(file.iter().copied().chain(".mui\0".encode_utf16()));
+            if GetFileAttributesW(path.as_ptr()) == NOT_FOUND {
+                continue;
+            }
+            let base = LoadLibraryW(path.as_ptr());
+            if base != 0 {
+                let (_, size) = date_and_size(base);
+                found.push(Satellite { base, size });
+            }
+        }
+        found
+    }
+}
+
+/// What the address of a resource is counted from: its file, or that of its texts.
+unsafe fn base_of(module: u64, resource: u64) -> u64 {
+    let (_, size) = unsafe { date_and_size(module) };
+    if (module..module + size).contains(&resource) {
+        return module;
+    }
+    let all = APART.lock();
+    let mut satellites = all.iter().flat_map(|(.., satellites)| satellites);
+    let found = satellites.find(|one| (one.base..one.base + one.size).contains(&resource));
+    found.map_or(module, |one| one.base)
 }
 
 #[unsafe(no_mangle)]
@@ -402,7 +540,7 @@ pub unsafe extern "system" fn LoadResource(module: u64, resource: u64) -> u64 {
         0 => unsafe { GetModuleHandleW(core::ptr::null()) },
         module => module,
     };
-    module + unsafe { read::<u32>(resource) } as u64
+    unsafe { base_of(module, resource) + read::<u32>(resource) as u64 }
 }
 
 #[unsafe(no_mangle)]

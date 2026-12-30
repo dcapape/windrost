@@ -1,7 +1,7 @@
 //! Comparison and classification of texts, without differences between languages.
 
 use crate::locale::{Language, Locale, user_language};
-use crate::text::{CP_UTF8, copy_text, pointer, to_wide};
+use crate::text::{CP_UTF8, pointer, to_wide};
 use crate::{Bool, FALSE, SetLastError, TRUE, error, fail};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -648,53 +648,4 @@ pub unsafe extern "system" fn GetLocaleInfoEx(
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetUserDefaultLocaleName(target: *mut u16, size: i32) -> i32 {
     unsafe { wide_data(Locale::user(), NAME, target, size) }
-}
-
-/// The language programs should show their texts in: English, which is the one they all have.
-/// List of a single language, ending in an empty text. The size comes in and goes out through
-/// `size`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetUserPreferredUILanguages(
-    flags: u32,
-    count: *mut u32,
-    target: *mut u16,
-    size: *mut u32,
-) -> Bool {
-    const BY_NUMBER: u32 = 4;
-    let text = match flags & BY_NUMBER {
-        0 => Language::English.name(),
-        _ => "0409",
-    };
-    let list: alloc::vec::Vec<u16> = text.encode_utf16().chain([0]).collect();
-    let needed = list.len() as u32 + 1;
-    unsafe {
-        *count = 1;
-        let room = size.replace(needed);
-        if target.is_null() && room == 0 {
-            return TRUE;
-        }
-        if target.is_null() || room < needed {
-            return fail(error::INSUFFICIENT_BUFFER);
-        }
-        copy_text(&list, target, room);
-    }
-    TRUE
-}
-
-macro_rules! same_languages {
-    ($($name:ident)*) => { $(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "system" fn $name(
-            flags: u32,
-            count: *mut u32,
-            target: *mut u16,
-            size: *mut u32,
-        ) -> Bool {
-            unsafe { GetUserPreferredUILanguages(flags, count, target, size) }
-        }
-    )* };
-}
-
-same_languages! {
-    GetThreadPreferredUILanguages GetSystemPreferredUILanguages GetProcessPreferredUILanguages
 }

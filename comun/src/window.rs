@@ -340,6 +340,19 @@ pub mod operation {
     /// The one that a program has set. `(*[u16; 768])`
     pub const DISPLAY_RAMP: u32 = 53;
     pub const SET_DISPLAY_RAMP: u32 = 54;
+    /// The keyboards that can be typed with. `(*Chosen, capacity, *u32 how many, *u32 the one in
+    /// use)`
+    pub const KEYBOARDS: u32 = 55;
+    /// `(*Chosen, how many, the one in use)`
+    pub const SET_KEYBOARDS: u32 = 56;
+    /// The layout of an `HKL`, or of the one in use with zero. `(HKL, *u16, capacity, *u32 how
+    /// many)`
+    pub const KEYBOARD_LAYOUT: u32 = 57;
+    /// `(HKL, or keyboard::NEXT or keyboard::PREVIOUS)`
+    pub const USE_KEYBOARD: u32 = 58;
+    /// `(*KeyboardOptions)`
+    pub const KEYBOARD_OPTIONS: u32 = 59;
+    pub const SET_KEYBOARD_OPTIONS: u32 = 60;
 
     /// For `GET_MESSAGE`.
     pub const WAIT: u32 = 1;
@@ -365,6 +378,7 @@ pub mod style {
     pub const EX_TOPMOST: u32 = 0x8;
     pub const EX_TRANSPARENT: u32 = 0x20;
     pub const EX_TOOL: u32 = 0x80;
+    pub const EX_LAYERED: u32 = 0x8_0000;
     pub const EX_NO_ACTIVATE: u32 = 0x0800_0000;
 }
 

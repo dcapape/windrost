@@ -31,6 +31,7 @@ mod graphics;
 mod hooks;
 mod icon;
 mod input;
+mod keyboard;
 mod leftover;
 mod listbox;
 mod mdi;
@@ -51,6 +52,7 @@ mod print;
 mod raw;
 mod rect;
 mod scroll;
+mod shared;
 #[allow(dead_code)] // it also has what only `comctl32` uses
 mod symbol;
 mod system;

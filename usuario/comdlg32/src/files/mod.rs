@@ -247,7 +247,7 @@ pub fn choose_program(owner: u64) -> Option<Vec<u16>> {
     let mut path = [0u16; 1024];
     let filter = units("Programas\0*.exe\0");
     let filter = ended(&filter);
-    let folder = ended(&units("C:\\Apps"));
+    let folder = ended(&units("C:\\Program Files"));
     let mut asked = Asked {
         size: size_of::<Asked>() as u32,
         owner,

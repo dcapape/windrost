@@ -4,7 +4,7 @@
 use crate::arch::interrupts::BREAKPOINTS;
 use crate::arch::port::{inb, outb};
 use crate::arch::processor;
-use crate::fs::{self, OpenFile, OpenOptions};
+use crate::fs::{self, OpenFile, OpenOptions, setup};
 use crate::limine;
 use crate::memory::user::AddressSpace;
 use crate::memory::{PAGE_SIZE, SCRATCH_BASE, frames, heap, paging, phys_to_virt};
@@ -768,57 +768,95 @@ fn grow_root() {
     names.for_each(|name| delete(&name).unwrap());
 }
 
-/// The ones that are always there, and the cleanup of the disks of the first versions.
+/// The ones that are always there, and what is done with the disks of other versions.
 fn system_folders() {
     let root = || fs::names(r"C:\").unwrap();
-    let expected = ["Pruebas", "Temp", "Users", "Windows"];
-    let has = |name: &str| root().iter().any(|n| n == name);
-    for name in expected {
-        assert!(has(name), "falta C:\\{name}");
+    for name in ["Program Files", "Temp", "Users", "Windows"] {
+        assert!(root().iter().any(|n| n == name), "falta C:\\{name}");
     }
     assert!(root().iter().all(|name| !name.ends_with(".exe")));
     assert!(fs::names(r"C:\Users\usuario").is_ok());
 
-    let install = || fs::install(core::iter::empty()).unwrap();
-    let names = ["hola.exe", "gestor.exe", "ajeno.exe"];
-    for name in names {
-        create(name).write(Some(0), b"viejo").unwrap();
-    }
-    // With the disk already tidy, nothing is touched.
-    install();
-    assert!(names.iter().all(|name| has(name)));
-
-    let rename = |from: &str, to: &str| {
+    let folder = |name: &str| {
         let options = file::DIRECTORY_FILE;
-        let folder = open(from, file::DELETE, SHARE_ALL, file::OPEN, options).unwrap();
-        let target = alloc::format!(r"\??\C:\{to}");
-        folder.rename(&target, false).unwrap();
+        drop(open(name, READ_WRITE, SHARE_ALL, file::OPEN_IF, options).unwrap());
     };
-    rename("Pruebas", "Guardada");
-    install();
-    rename("Guardada", "Pruebas");
-    // What was not mi-os's stays.
-    assert_eq!(names.map(has), [false, false, true]);
-    delete("ajeno.exe").unwrap();
+    let put = |name: &str| {
+        create(name).write(Some(0), b"viejo").unwrap();
+    };
+    let has = |name: &str| fs::read_file(&alloc::format!(r"C:\{name}")).is_ok();
 
-    // A launcher that is no longer needed.
-    let folder = r"Windows\Unix";
-    open(
-        folder,
-        READ_WRITE,
-        SHARE_ALL,
-        file::OPEN_IF,
-        file::DIRECTORY_FILE,
-    )
-    .unwrap();
-    let launchers = || fs::names(r"C:\Windows\Unix").unwrap();
-    let is_there = || launchers().iter().any(|name| name == "taskman.exe");
-    create(r"Windows\Unix\taskman.exe")
-        .write(Some(0), b"viejo")
-        .unwrap();
-    assert!(is_there());
-    install();
-    assert!(!is_there());
+    // What an ISO no longer brings goes away, with the folders that are left empty.
+    folder("antes");
+    folder(r"antes\solo");
+    for name in ["suyo.txt", r"antes\sigue.txt", r"antes\solo\sobra.txt"] {
+        put(name);
+    }
+    let old = "C:\\Antes\\SIGUE.txt\r\nC:\\antes\\solo\\sobra.txt\nC:\\no\\existe.txt\n";
+    setup::sweep(old, &[r"C:\antes\sigue.txt"]);
+    assert!(has("suyo.txt") && has(r"antes\sigue.txt"));
+    assert_eq!(fs::names(r"C:\antes").unwrap(), [".", "..", "sigue.txt"]);
+
+    // A folder that moves leaves a link, and it can be done again.
+    for _ in 0..2 {
+        setup::move_folder(r"C:\antes", r"C:\nuevo sitio\ahora").unwrap();
+        assert!(has(r"antes\sigue.txt") && has(r"nuevo sitio\ahora\sigue.txt"));
+    }
+    let itself = file::DIRECTORY_FILE | file::OPEN_REPARSE_POINT;
+    let access = READ_WRITE | file::DELETE;
+    let link = open("antes", access, SHARE_ALL, file::OPEN, itself).unwrap();
+    assert!(link.link_data().is_ok());
+    drop(link);
+    // If it was cut off before the link.
+    drop(
+        open(
+            "antes",
+            access,
+            SHARE_ALL,
+            file::OPEN,
+            itself | file::DELETE_ON_CLOSE,
+        )
+        .unwrap(),
+    );
+    assert!(!has(r"antes\sigue.txt") && has(r"nuevo sitio\ahora\sigue.txt"));
+    setup::move_folder(r"C:\antes", r"C:\nuevo sitio\ahora").unwrap();
+    assert!(has(r"antes\sigue.txt"));
+    // With one in each place they are joined, except for what is in both.
+    folder("otra");
+    put(r"otra\mia.txt");
+    put(r"otra\sigue.txt");
+    let join = || setup::move_folder(r"C:\otra", r"C:\nuevo sitio\ahora");
+    assert_eq!(join(), Err(Status::DIRECTORY_NOT_EMPTY));
+    assert!(has(r"otra\sigue.txt") && !has(r"otra\mia.txt"));
+    assert!(has(r"nuevo sitio\ahora\mia.txt") && has(r"nuevo sitio\ahora\sigue.txt"));
+    delete(r"otra\sigue.txt").unwrap();
+    join().unwrap();
+    assert!(has(r"otra\mia.txt") && has(r"otra\sigue.txt"));
+    // And without the old one there is nothing to do.
+    setup::move_folder(r"C:\nada", r"C:\tampoco").unwrap();
+    assert!(root().iter().all(|name| name != "nada"));
+
+    for name in ["antes", "otra"] {
+        let options = itself | file::DELETE_ON_CLOSE;
+        drop(open(name, access, SHARE_ALL, file::OPEN, options).unwrap());
+    }
+    setup::sweep(
+        "C:\\suyo.txt\nC:\\nuevo sitio\\ahora\\mia.txt\nC:\\nuevo sitio\\ahora\\sigue.txt",
+        &[],
+    );
+    assert!(root().iter().all(|name| name != "nuevo sitio"));
+
+    // The first time it is put; afterwards, only if it is newer and has not been removed.
+    let wanted = setup::is_wanted;
+    assert!(wanted("v1.2.0", None, None));
+    assert!(!wanted("v1.2.0", Some("v1.2.0"), None));
+    assert!(!wanted("v1.3.0", Some("v1.2.0"), None));
+    assert!(wanted("v1.10.0", Some("v1.2.0"), Some("v1.9.5")));
+    assert!(!wanted("v1.3.0", Some("v1.2.0"), Some("v1.3")));
+    assert!(!wanted("v1.2.0", None, Some("v1.4.0")));
+    let present = Some("0.1.0-preview.22-mios.1");
+    assert!(wanted("0.1.0-preview.22-mios.2", None, present));
+    assert!(!wanted("0.1.0-preview.9-mios.4", None, present));
 }
 
 fn files() {
