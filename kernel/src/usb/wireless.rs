@@ -7,12 +7,12 @@ use super::{Bus, Use, now};
 use crate::memory::OutOfMemory;
 use crate::scheduler;
 use crate::sync::Mutex;
-use crate::wifi::mediatek;
+use crate::wifi::real;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
-use wifi_mediatek::Clock;
 use wifi_mediatek::usb::Usb;
+use wifi_mediatek::{Chip, Clock};
 
 pub use wifi_mediatek::usb::{INPUTS, OUTPUTS, is_one};
 
@@ -142,7 +142,7 @@ impl Clock for Wire {
     }
 
     fn rest(&mut self, waited: u64) {
-        mediatek::rest(waited);
+        real::rest(waited);
     }
 
     fn sleep(&mut self, milliseconds: u64) {
@@ -158,6 +158,6 @@ pub(super) fn start(bus: &Arc<Mutex<Bus>>, id: u64) {
     };
     // Without memory for it, it is as if it were not there.
     _ = scheduler::spawn("wifi USB", scheduler::NORMAL, move || {
-        mediatek::attend(Usb::new(wire), Some(Failure::Gone));
+        real::attend(Chip::new(Usb::new(wire)), Some(Failure::Gone), None);
     });
 }

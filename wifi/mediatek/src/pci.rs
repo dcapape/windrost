@@ -5,10 +5,12 @@
 //! It never interrupts: whoever uses it looks now and then.
 
 use crate::air::{self, Before};
-use crate::link::{Clock, Link, SOON, register as common};
+use crate::link::{Link, SOON, register as common};
 use crate::{Failure, Result};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use wifi_card::Clock;
+pub use wifi_card::{Gone, Slot};
 
 mod register {
     pub use super::common::*;
@@ -39,26 +41,6 @@ pub const REGISTERS: u64 = 0x10_0000;
 /// How much memory is shared, in a row, and what its address has to be a multiple of.
 pub const MEMORY: usize = 0x1D_C000;
 pub const ALIGNMENT: usize = 4096;
-
-/// What a card needs of the computer where it is.
-pub trait Slot: Clock {
-    /// One of its registers, counted from where they start.
-    fn read(&mut self, register: u32) -> u32;
-    /// Everything that has been stored has to be seen by the card before this.
-    fn write(&mut self, register: u32, value: u32);
-    /// Where the card sees the memory that they share, [`MEMORY`] bytes. It only reaches the first four
-    /// gigabytes.
-    fn address(&self) -> u32;
-    /// A number of that memory, read at once and before anything that is read later.
-    fn word(&mut self, at: usize) -> u32;
-    fn set_word(&mut self, at: usize, value: u32);
-    fn load(&mut self, at: usize, target: &mut [u8]);
-    fn store(&mut self, at: usize, data: &[u8]);
-}
-
-/// The card does not answer: it has been taken out, or its bus has failed.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Gone;
 
 /// Whether a card with that maker and product is one of these. Some have a model that is not known:
 /// they can be asked, and then it is said which one it is.

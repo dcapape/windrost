@@ -1,0 +1,11 @@
+[package]
+name = "wifi-card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wifi = { path = ".." }
+
+[lib]
+doctest = false

@@ -4,10 +4,12 @@ use crate::air::EVERYONE;
 use crate::chip::Chip;
 use crate::link::{Link, register::PROGRAM};
 use crate::message::Order;
-use crate::records::{self, Body};
+use crate::records;
 use crate::{Failure, MODELS, Model, Result};
 use wifi::station::Network;
 use wifi::{Band, Channel};
+use wifi_card::air::channels;
+use wifi_card::network::Body;
 
 mod register {
     pub const HEADERS: u32 = 0x820C_D000;
@@ -22,22 +24,8 @@ mod register {
 
 /// How many entries the table of those that it speaks to has.
 const TABLE: u32 = 20;
-/// The channels where it can be, except the last one of 2.4 GHz, which is only used in Japan.
-const TWO: core::ops::RangeInclusive<u8> = 1..=13;
-const FIVE: [u8; 25] = [
-    36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
-    149, 153, 157, 161, 165,
-];
-
 /// What goes where the letters of the country would.
 const ANYWHERE: &[u8; 4] = b"00\0\0";
-
-/// Those that it has.
-pub fn channels(has_five: bool) -> impl Iterator<Item = Channel> + Clone {
-    let of = |band| move |number| Channel { band, number };
-    let five = FIVE.into_iter().filter(move |_| has_five);
-    TWO.map(of(Band::Two)).chain(five.map(of(Band::Five)))
-}
 
 /// What is being done with it, to know where it has failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

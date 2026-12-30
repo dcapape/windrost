@@ -146,7 +146,7 @@ pub fn show() {
     }
     show_bluetooth();
     // It has been starting since before, and then it searches.
-    if !wait(60, wifi::slot::has_looked) {
+    if !wait(60, wifi::real::has_looked) {
         println!("Wifi: sigue sin terminar después de un minuto");
     }
     println!("--- Resultados ---");

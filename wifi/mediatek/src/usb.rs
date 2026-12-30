@@ -2,9 +2,10 @@
 //! the rest goes through several endpoints of its own.
 
 use crate::air::Before;
-use crate::link::{Clock, Link, SOON, register as common};
+use crate::link::{Link, SOON, register as common};
 use crate::{Failure, Result};
 use alloc::vec::Vec;
+use wifi_card::Clock;
 
 mod register {
     pub use super::common::*;

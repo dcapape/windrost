@@ -4,6 +4,7 @@
 use crate::air::Before;
 use crate::{Failure, Result};
 use alloc::vec::Vec;
+use wifi_card::Clock;
 
 /// How long it can take to change a register, in general.
 pub(crate) const SOON: u64 = 1000;
@@ -18,15 +19,6 @@ pub(crate) mod register {
     pub const QUEUES: u32 = 0x7C02_4208;
     pub const QUEUE: u32 = 0x7C02_4600;
     pub const IS_NEW: u32 = 0x5400_0120;
-}
-
-/// The time, for whoever has to wait for the chip.
-pub trait Clock {
-    /// In milliseconds, from any moment.
-    fn now(&self) -> u64;
-    /// The time between two questions, when so many milliseconds have already been waited.
-    fn rest(&mut self, waited: u64);
-    fn sleep(&mut self, milliseconds: u64);
 }
 
 pub trait Link: Clock {

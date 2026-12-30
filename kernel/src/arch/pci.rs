@@ -139,6 +139,17 @@ impl Device {
         }
     }
 
+    /// The firmware of the computer wants it to say how long it can wait each time (LTR).
+    pub fn tells_latency(self) -> bool {
+        const EXPRESS: u32 = 0x10;
+        const CONTROL: u8 = 0x28;
+        const TELLS: u32 = 1 << 10;
+        let mut all = self.capabilities();
+        let at = all.find(|&at| self.read(at) & 0xFF == EXPRESS);
+        let control = at.and_then(|at| at.checked_add(CONTROL));
+        control.is_some_and(|control| self.read(control) & TELLS != 0)
+    }
+
     fn allow(self, what: u32) {
         // The upper half is the status: writing ones clears notifications.
         let command = self.read(COMMAND) & 0xFFFF;

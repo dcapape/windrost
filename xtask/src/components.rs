@@ -133,8 +133,16 @@ pub const SANDERLING_FILES: [&str; 9] = [
 /// lets it be distributed as it is.
 const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
 const FIRMWARE_NAME: &str = "linux-firmware";
-const FIRMWARE_FILES: [&str; 10] = [
+const FIRMWARE_FILES: [&str; 18] = [
+    "LICENSES/LICENCE.iwlwifi-firmware",
     "LICENSES/LICENCE.mediatek",
+    "intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-Qu-b0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-Qu-c0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-QuZ-a0-jf-b0-77.ucode",
+    "intel/iwlwifi/iwlwifi-cc-a0-77.ucode",
     "mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin",
     "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin",
@@ -559,7 +567,11 @@ pub fn firmware() -> Result<(Vec<Firmware>, String)> {
     }
     let files = FIRMWARE_FILES.map(|file| {
         let name = file.rsplit('/').next().unwrap_or(file);
-        let license = file.strip_prefix("LICENSES/LICENCE.");
+        // They are called as each manufacturer has wanted.
+        let license = file.strip_prefix("LICENSES/LICENCE.").map(|of| match of {
+            "iwlwifi-firmware" => "intel",
+            maker => maker,
+        });
         let maker = license.or_else(|| file.split('/').next());
         Firmware {
             maker: maker.unwrap_or_default(),

@@ -1,0 +1,570 @@
+//! The card in its slot. Its registers are in the memory of the computer, and what goes and comes is
+//! in memory that both share: it goes around in rings, and each place of them says where something is.
+//!
+//! It never interrupts: whoever uses it looks now and then.
+
+use crate::{Failure, Gone, Inside, Result, Slot, find};
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+use wifi_card::air::header;
+
+pub mod register {
+    pub const HOW: u32 = 0x000;
+    pub const INTERRUPTS_TOGETHER: u32 = 0x004;
+    pub const HAPPENED: u32 = 0x008;
+    pub const INTERRUPTS: u32 = 0x00C;
+    pub const HAPPENED_IN_RINGS: u32 = 0x010;
+    pub const RESET: u32 = 0x020;
+    pub const STATE: u32 = 0x024;
+    pub const REVISION: u32 = 0x028;
+    pub const LINK: u32 = 0x03C;
+    pub const TABLE: u32 = 0x040;
+    pub const NOT_BLOCKED: u32 = 0x05C;
+    pub const COMPUTER: u32 = 0x088;
+    pub const RADIO: u32 = 0x09C;
+    pub const SHADOWS: u32 = 0x0A8;
+    pub const LATENCY: u32 = 0x0D4;
+    pub const LINK_MORE: u32 = 0x100;
+    pub const THRESHOLD: u32 = 0x240;
+    pub const LINK_POWER: u32 = 0x250;
+    /// Its address, which is in two places: the first one is what is used if the other says nothing.
+    pub const OWN_ADDRESS: u32 = 0x380;
+    pub const GIVEN_ADDRESS: u32 = 0x388;
+
+    /// Its memory: where to read, and what is read, which goes on to the next one.
+    pub const MEMORY_AT: u32 = 0x40C;
+    pub const MEMORY: u32 = 0x41C;
+    /// The registers that are further inside.
+    pub const WRITE_AT: u32 = 0x444;
+    pub const READ_AT: u32 = 0x448;
+    pub const WRITTEN: u32 = 0x44C;
+    pub const READ: u32 = 0x450;
+    pub const SENT: u32 = 0x460;
+    pub const OFFERED: u32 = 0x1C80;
+}
+
+/// The bits of [`register::STATE`].
+pub mod state {
+    pub const CLOCK_WORKS: u32 = 1 << 0;
+    pub const IS_STARTED: u32 = 1 << 2;
+    pub const STAYS_AWAKE: u32 = 1 << 3;
+    pub const FALLS_ASLEEP: u32 = 1 << 4;
+    pub const IS_SWITCHED_ON: u32 = 1 << 27;
+}
+
+/// Those of [`register::HAPPENED`].
+pub mod happened {
+    pub const LOADED: u32 = 1 << 0;
+    pub const SWITCH: u32 = 1 << 7;
+    pub const PROGRAM_FAILED: u32 = 1 << 25;
+    pub const FAILED: u32 = 1 << 29;
+}
+
+/// How much there is of registers.
+pub const REGISTERS: u64 = 0x2000;
+/// How much memory is shared, in a row, and what its address has to be a multiple of.
+pub const MEMORY: usize = 0x47_0000;
+pub const ALIGNMENT: usize = 4096;
+
+/// Where each thing is in the shared memory.
+pub mod place {
+    /// What the card reads first, which says where the rest is.
+    pub const TABLE: usize = 0;
+    pub const OFFERED: usize = 0x1000;
+    pub const ARRIVED: usize = 0x2000;
+    pub const TURN: usize = 0x2800;
+    pub const SIZES: usize = 0x2A00;
+    /// There is only one order at a time.
+    pub const ORDER: usize = 0x3000;
+    pub const ORDERS: usize = 0x1_0000;
+    pub const FRAMES: usize = 0x2_0000;
+    pub const FRAME: usize = 0x3_0000;
+    pub const PIECE: usize = 0xB_0000;
+    pub const PROGRAM: usize = 0x2B_0000;
+}
+
+/// How many places the rings have: that of the orders and that of the frames, and that of what
+/// arrives.
+pub const SENDS: u32 = 256;
+pub const ARRIVES: u32 = 512;
+const NOTE: usize = 256;
+const LONGEST_ORDER: usize = 4096;
+const LONGEST_FRAME: usize = 2048;
+const PIECE: usize = 4096;
+/// The first part of what is sent always goes apart, and is as long as this.
+const FIRST: usize = 20;
+/// What says what an order is.
+const ORDER_HEADER: usize = 8;
+
+/// A register that does not exist reads like this, and so does any of them if there is nobody there.
+const NOTHING: u32 = !0;
+/// What the card leaves after the last thing of each piece.
+const NO_MORE: u32 = 0x5555_0000;
+
+/// Something that the program of the card says.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Packet {
+    pub group: u8,
+    pub code: u8,
+    /// Which of the orders it answers.
+    answers: Option<u8>,
+    has_failed: bool,
+    pub data: Vec<u8>,
+}
+
+impl Packet {
+    /// The first group has two numbers.
+    pub fn is(&self, group: u8, code: u8) -> bool {
+        self.group.max(1) == group.max(1) && self.code == code
+    }
+}
+
+pub struct Card<S> {
+    pub slot: S,
+    pub inside: Option<Inside>,
+    /// The bus wants to know how long each thing may wait.
+    pub has_latency: bool,
+    pub heard: VecDeque<Packet>,
+    ordered: u32,
+    arrived: u32,
+    /// The queue of the frames, while there is one, up to which one they have been handed over and up
+    /// to which one it has finished with them.
+    queue: Option<u16>,
+    sent: u32,
+    done: u32,
+    /// When there was last room for one.
+    had_room: u64,
+    /// Where its two processors write why they have failed, and what they have written.
+    pub faults_at: [u32; 2],
+    pub faults: Option<[u32; 2]>,
+}
+
+impl<S: Slot> Card<S> {
+    pub fn new(slot: S, product: u16, has_latency: bool) -> Self {
+        const INTEL: u16 = 0x8086;
+        Self {
+            slot,
+            inside: find(INTEL, product).flatten(),
+            has_latency,
+            heard: VecDeque::new(),
+            ordered: 0,
+            arrived: 0,
+            queue: None,
+            sent: 0,
+            done: 0,
+            had_room: 0,
+            faults_at: [0; 2],
+            faults: None,
+        }
+    }
+
+    pub fn change(&mut self, register: u32, cleared: u32, set: u32) {
+        let value = self.slot.read(register);
+        self.slot.write(register, value & !cleared | set);
+    }
+
+    /// Waits until some bits of a register are as they should be.
+    pub fn until(&mut self, register: u32, mask: u32, expected: u32, patience: u64) -> Result<()> {
+        self.wait(patience, |card| {
+            let value = card.slot.read(register);
+            // Those that are waited for never have all of them at once.
+            match value {
+                NOTHING => Err(Gone.into()),
+                _ => Ok((value & mask == expected).then_some(())),
+            }
+        })
+    }
+
+    /// Asks until there is something.
+    pub fn wait<T>(
+        &mut self,
+        patience: u64,
+        mut ask: impl FnMut(&mut Self) -> Result<Option<T>>,
+    ) -> Result<T> {
+        let start = self.slot.now();
+        loop {
+            // It is asked once more after the time is over: this may have been left aside.
+            let waited = self.slot.now().saturating_sub(start);
+            if let Some(found) = ask(self)? {
+                return Ok(found);
+            }
+            if waited >= patience {
+                return Err(Failure::Silent);
+            }
+            self.slot.rest(waited);
+        }
+    }
+
+    /// Does something with the inside of the card, which meanwhile does not sleep.
+    pub fn awake<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.change(register::STATE, 0, state::STAYS_AWAKE);
+        let mask = state::CLOCK_WORKS | state::FALLS_ASLEEP;
+        let result = match self.until(register::STATE, mask, state::CLOCK_WORKS, 150) {
+            Ok(()) => work(self),
+            Err(failure) => Err(failure),
+        };
+        self.change(register::STATE, state::STAYS_AWAKE, 0);
+        result
+    }
+
+    /// A register from further inside.
+    pub fn read_inside(&mut self, register: u32) -> u32 {
+        self.slot.write(register::READ_AT, Self::inside(register));
+        self.slot.read(register::READ)
+    }
+
+    pub fn write_inside(&mut self, register: u32, value: u32) {
+        self.slot.write(register::WRITE_AT, Self::inside(register));
+        self.slot.write(register::WRITTEN, value);
+    }
+
+    fn inside(register: u32) -> u32 {
+        const WHOLE: u32 = 0b11 << 24;
+        register & 0xF_FFFF | WHOLE
+    }
+
+    pub fn address(&self, place: usize) -> u32 {
+        self.slot.address() + place as u32
+    }
+
+    /// Leaves the rings as new. The card has to be still.
+    pub fn clear_rings(&mut self) {
+        for at in 0..ARRIVES {
+            self.offer(at, at);
+        }
+        let ring = [0; ARRIVES as usize * 4];
+        self.slot.store(place::ARRIVED, &ring);
+        self.slot.store(place::TURN, &[0; 16]);
+        for ring in [place::ORDERS, place::FRAMES] {
+            for at in 0..SENDS as usize {
+                self.slot.store(ring + at * NOTE, &[0; NOTE]);
+            }
+        }
+        (self.ordered, self.arrived) = (0, 0);
+        self.heard.clear();
+        self.close_queue();
+    }
+
+    /// Leaves one of the pieces for something to arrive.
+    fn offer(&mut self, at: u32, piece: u32) {
+        let own = place::PIECE + piece as usize * PIECE;
+        self.slot.set_word(own, NO_MORE);
+        let note = place::OFFERED + at as usize * 8;
+        // It says by its number which one it has used.
+        let address = self.address(own) | (piece + 1);
+        self.slot.set_word(note, address);
+        self.slot.set_word(note + 4, 0);
+    }
+
+    /// Its program has just begun: it can already use the pieces.
+    pub fn open_rings(&mut self) {
+        /// It takes them eight at a time.
+        const FIRST_ONES: u32 = 8;
+        self.slot.write(register::OFFERED, FIRST_ONES);
+    }
+
+    /// Takes apart the next piece that has arrived. False if there is none.
+    fn collect(&mut self) -> Result<bool> {
+        const COUNT: u32 = 0xFFF;
+        let turn = (self.slot.word(place::TURN) & COUNT) % ARRIVES;
+        let at = self.arrived;
+        if turn == at {
+            return Ok(false);
+        }
+        let number = self.slot.word(place::ARRIVED + at as usize * 4) & COUNT;
+        let piece = number.wrapping_sub(1);
+        if piece >= ARRIVES {
+            return Err(Failure::Nonsense);
+        }
+        self.take_apart(place::PIECE + piece as usize * PIECE);
+        self.offer(at, piece);
+        self.arrived = (at + 1) % ARRIVES;
+        self.slot.write(register::OFFERED, at & !7);
+        Ok(true)
+    }
+
+    fn take_apart(&mut self, piece: usize) {
+        const SIZE: u32 = 0x3FFF;
+        const HEADER: usize = 4;
+        const EACH: usize = 64;
+        const HAS_FAILED: u8 = 0x40;
+        const IS_NEWS: u8 = 0x80;
+        const ORDERS: u8 = 0;
+        let mut at = 0;
+        while at + 4 + HEADER <= PIECE {
+            let about = self.slot.word(piece + at);
+            let size = (about & SIZE) as usize;
+            if about == NO_MORE || size < HEADER || at + 4 + size > PIECE {
+                break;
+            }
+            let what = self.slot.word(piece + at + 4);
+            let [code, group, number, queue] = what.to_le_bytes();
+            if code == 0 && number == 0 && queue & !IS_NEWS == 0 {
+                break;
+            }
+            let mut data = alloc::vec![0; size - HEADER];
+            self.slot.load(piece + at + 4 + HEADER, &mut data);
+            // What was here is not to be read again if the next time less arrives.
+            self.slot.set_word(piece + at, NO_MORE);
+            at += (4 + size).next_multiple_of(EACH);
+            let packet = Packet {
+                group: group & !(HAS_FAILED | IS_NEWS),
+                code,
+                answers: (queue == ORDERS).then_some(number),
+                has_failed: group & HAS_FAILED != 0,
+                data,
+            };
+            match self.queue {
+                Some(own) if packet.is(1, code::SEND) => {
+                    if queue == own as u8 {
+                        self.release(&packet.data);
+                    }
+                }
+                _ => self.heard.push_back(packet),
+            }
+        }
+    }
+
+    /// What has happened, besides what arrives. It is only said once.
+    pub fn check(&mut self) -> Result<u32> {
+        use happened::{FAILED, PROGRAM_FAILED, SWITCH};
+        let happened = self.slot.read(register::HAPPENED);
+        if happened == NOTHING {
+            return Err(Gone.into());
+        }
+        if happened & (PROGRAM_FAILED | FAILED) != 0 {
+            self.faults = self.read_faults();
+            return Err(Failure::Fallen);
+        }
+        if happened != 0 {
+            self.slot.write(register::HAPPENED, happened);
+        }
+        if happened & SWITCH != 0 {
+            self.check_switch()?;
+        }
+        Ok(happened)
+    }
+
+    pub fn check_switch(&mut self) -> Result<()> {
+        match self.slot.read(register::STATE) & state::IS_SWITCHED_ON {
+            0 => Err(Failure::SwitchedOff),
+            _ => Ok(()),
+        }
+    }
+
+    /// Why each processor says that it has failed.
+    fn read_faults(&mut self) -> Option<[u32; 2]> {
+        /// Before this there is nothing of its memory.
+        const START: u32 = 0x40_0000;
+        let places = self.faults_at;
+        let read = self.awake(|card| {
+            Ok(places.map(|at| {
+                if at < START {
+                    return 0;
+                }
+                // The first number says whether there is anything.
+                card.slot.write(register::MEMORY_AT, at);
+                let has_any = card.slot.read(register::MEMORY) != 0;
+                let fault = card.slot.read(register::MEMORY);
+                if has_any { fault } else { 0 }
+            }))
+        });
+        read.ok()
+    }
+
+    /// The next thing that has arrived.
+    pub fn next(&mut self) -> Result<Option<Packet>> {
+        loop {
+            if let Some(packet) = self.heard.pop_front() {
+                return Ok(Some(packet));
+            }
+            if !self.collect()? {
+                self.check()?;
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Waits for something that it says on its own.
+    pub fn listen(&mut self, group: u8, code: u8, patience: u64) -> Result<Vec<u8>> {
+        self.wait_for(patience, |packet| packet.is(group, code))
+            .map(|packet| packet.data)
+    }
+
+    fn wait_for(&mut self, patience: u64, is_it: impl Fn(&Packet) -> bool) -> Result<Packet> {
+        self.wait(patience, |card| {
+            loop {
+                if let Some(at) = card.heard.iter().position(&is_it) {
+                    return Ok(card.heard.remove(at));
+                }
+                if !card.collect()? {
+                    card.check()?;
+                    return Ok(None);
+                }
+            }
+        })
+    }
+
+    /// Tells it to do something, and returns what it answers.
+    pub fn order(&mut self, group: u8, code: u8, data: &[u8]) -> Result<Vec<u8>> {
+        const PATIENCE: u64 = 2000;
+        const QUEUE: u32 = 0;
+        // Its program no longer wants the number that the first group had.
+        let group = group.max(1);
+        let size = ORDER_HEADER + data.len();
+        if size > LONGEST_ORDER {
+            return Err(Failure::Nonsense);
+        }
+        let at = self.ordered;
+        let [low, high] = (data.len() as u16).to_le_bytes();
+        let header = [code, group, at as u8, QUEUE as u8, low, high, 0, 0];
+        self.slot.store(place::ORDER, &header);
+        self.slot.store(place::ORDER + ORDER_HEADER, data);
+        self.write_note(place::ORDERS, at, place::ORDER, &[size]);
+        self.ordered = (at + 1) % SENDS;
+        self.slot.write(register::SENT, QUEUE << 16 | self.ordered);
+        let answer = self.wait_for(PATIENCE, |packet| {
+            packet.answers == Some(at as u8)
+                && (packet.is(group, code) || packet.is(1, code::ERROR))
+        })?;
+        // It does not want it, or does not know what it is.
+        if answer.has_failed || !answer.is(group, code) {
+            return Err(Failure::Nonsense);
+        }
+        Ok(answer.data)
+    }
+
+    /// Writes where something that is sent is: its first bytes, which go apart, and the rest, in pieces
+    /// of those sizes one after another.
+    fn write_note(&mut self, ring: usize, at: u32, own: usize, sizes: &[usize]) {
+        let mut note = Vec::with_capacity(NOTE);
+        note.extend([0, 0]);
+        let (mut from, mut count) = (own, 0_u16);
+        let mut add = |size: usize| {
+            if size > 0 {
+                note.extend((size as u16).to_le_bytes());
+                note.extend(u64::from(self.slot.address() + from as u32).to_le_bytes());
+                from += size;
+                count += 1;
+            }
+        };
+        let (first, rest) = sizes.split_first().expect("there is always one");
+        add((*first).min(FIRST));
+        add(first.saturating_sub(FIRST));
+        for &size in rest {
+            add(size);
+        }
+        note[..2].copy_from_slice(&count.to_le_bytes());
+        self.slot.store(ring + at as usize * NOTE, &note);
+    }
+
+    /// From now on the frames go through this queue, which starts there.
+    pub fn open_queue(&mut self, queue: u16, start: u16) {
+        let start = u32::from(start) % SENDS;
+        self.queue = Some(queue);
+        (self.sent, self.done) = (start, start);
+        self.had_room = self.slot.now();
+    }
+
+    pub fn close_queue(&mut self) {
+        self.queue = None;
+        self.slot
+            .store(place::SIZES, &[0; (SENDS as usize + 64) * 2]);
+    }
+
+    /// It says up to where it has finished, whether they have arrived or not.
+    fn release(&mut self, answer: &[u8]) {
+        const UP_TO: usize = 44;
+        let Some(up_to) = answer.get(UP_TO..UP_TO + 4) else {
+            return;
+        };
+        let up_to = u32::from_le_bytes([up_to[0], up_to[1], up_to[2], up_to[3]]) % SENDS;
+        let from = |at: u32| (at + SENDS - self.done) % SENDS;
+        if from(up_to) > from(self.sent) {
+            return;
+        }
+        while self.done != up_to {
+            self.set_size(self.done, 0);
+            self.done = (self.done + 1) % SENDS;
+        }
+    }
+
+    fn set_size(&mut self, at: u32, size: u16) {
+        let place = place::SIZES + at as usize * 2;
+        self.slot.store(place, &size.to_le_bytes());
+    }
+
+    /// Waits until there is room for a frame. If there is none for a while, that frame is lost, as so
+    /// many are in the air; but if it is always so, the card has stopped sending.
+    fn make_room(&mut self) -> Result<bool> {
+        const PATIENCE: u64 = 100;
+        const TOO_LONG: u64 = 10_000;
+        /// A full ring would be like an empty one.
+        const MOST: u32 = SENDS - 32;
+        let result = self.wait(PATIENCE, |card| {
+            loop {
+                if (card.sent + SENDS - card.done) % SENDS < MOST {
+                    return Ok(Some(()));
+                }
+                if !card.collect()? {
+                    card.check()?;
+                    return Ok(None);
+                }
+            }
+        });
+        let now = self.slot.now();
+        match result {
+            Ok(()) => {
+                self.had_room = now;
+                Ok(true)
+            }
+            Err(Failure::Silent) if now.saturating_sub(self.had_room) < TOO_LONG => Ok(false),
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// Sends a frame, with what is said of it.
+    pub fn send(&mut self, about: &[u8; 20], frame: &[u8]) -> Result<()> {
+        const HEADER: usize = 4;
+        let before = HEADER + about.len();
+        let (Some(queue), Some(header)) = (self.queue, header(frame)) else {
+            return Ok(());
+        };
+        let Some((header, body)) = frame.split_at_checked(header) else {
+            return Ok(());
+        };
+        // What follows starts at a multiple of four.
+        let filled = header.len().next_multiple_of(4);
+        // No frame is so long: it would be a mistake of whoever writes it.
+        if before + filled + body.len() > LONGEST_FRAME || !self.make_room()? {
+            return Ok(());
+        }
+        let at = self.sent;
+        let own = place::FRAME + at as usize * LONGEST_FRAME;
+        self.slot
+            .store(own, &[code::SEND, 0, at as u8, queue as u8]);
+        self.slot.store(own + HEADER, about);
+        self.slot.store(own + before, header);
+        let filling = &[0; 4][..filled - header.len()];
+        self.slot.store(own + before + header.len(), filling);
+        self.slot.store(own + before + filled, body);
+        let sizes = [before + filled, body.len()];
+        self.write_note(place::FRAMES, at, own, &sizes);
+
+        // It reads the note in blocks, and wants to know how many there are besides the first one.
+        const BLOCK: usize = 64;
+        let parts = 2 + usize::from(!body.is_empty());
+        let blocks = (2 + 10 * parts).div_ceil(BLOCK) - 1;
+        self.set_size(at, (frame.len().div_ceil(4) | blocks << 12) as u16);
+        self.sent = (at + 1) % SENDS;
+        let which = u32::from(queue) << 16 | self.sent;
+        self.slot.write(register::SENT, which);
+        Ok(())
+    }
+}
+
+mod code {
+    /// It does not know what the order is.
+    pub const ERROR: u8 = 0x02;
+    pub const SEND: u8 = 0x1C;
+}

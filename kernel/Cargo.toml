@@ -10,6 +10,8 @@ comun = { path = "../comun" }
 firmware = { path = "../firmware" }
 i2c = { path = "../i2c" }
 wifi = { path = "../wifi" }
+wifi-card = { path = "../wifi/card" }
+wifi-intel = { path = "../wifi/intel" }
 wifi-mediatek = { path = "../wifi/mediatek" }
 
 # Solo al compilar: el núcleo no lleva bibliotecas ajenas.

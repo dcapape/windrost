@@ -382,21 +382,27 @@ behind them, and say so with the error that Windows gives in that case:
 ### Wifi
 
 - **No real card has been tested yet.** What there is has been tested only with made-up ones. There is a
-  driver for two chips of MediaTek:
+  driver for two chips of MediaTek and for some cards of Intel:
   - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
     the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
   - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
     A8000, and TP-Link TXE50UH. They have to be plugged straight into the computer, not into a hub.
-- No other card works: neither the other ones of MediaTek nor those of Intel, Realtek, Qualcomm and the
-  rest. When it starts, mi-os writes which one there is, if it is inside the computer.
+  - The Intel AX200 (`8086:2723`), and the AX201, the AX101, the 9560 and the 9461 of the
+    processors of the tenth and eleventh generations (`8086:02F0`, `06F0`, `34F0`, `3DF0`, `4DF0`, `43F0`
+    and `A0F0`).
+- No other card works: neither the other ones of MediaTek and Intel, such as the AX210, the AX211 and
+  those before the AX200, nor those of Realtek, Qualcomm and the rest. When it starts, mi-os writes which
+  one there is, if it is inside the computer.
 - With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
-  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. It sends
-  with 20 dBm at most, and in the channels where not every country lets one speak first, it only listens
-  until it hears a network. It does not check the signature of the frames that put everyone out (BIP), and
-  ignores them.
+  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. Those of
+  MediaTek send with 20 dBm at most, and those of Intel choose it on their own. In the channels where not
+  every country lets one speak first, they only listen until they hear a network. mi-os does not check the
+  signature of the frames that put everyone out (BIP), and ignores them.
 - If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
   is left alone until it is unplugged and plugged in again or, inside the computer, until mi-os starts
   again.
+- If a card of Intel is switched off with a switch or a key of the computer, mi-os says so when it starts
+  and uses it as soon as it is switched on.
 - Networks can be open or have a password, with WPA2 or WPA3. Those of companies, which ask for a user,
   and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
   encrypt (OWE).
