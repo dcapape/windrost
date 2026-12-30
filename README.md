@@ -296,6 +296,7 @@ mi-os builds on the work of other open-source projects, including
 [Pinget](https://github.com/Devolutions/pinget),
 [Rustyard](https://github.com/rustyardorg/rustyard),
 [PlayForge](https://github.com/zheerkhalid/playforge),
+[Sanderling](https://github.com/sanderlingbrowser/sanderling),
 [mpv](https://github.com/mpv-player/mpv),
 [taskman](https://github.com/aufkrawall/taskman) and
 [notepad0](https://github.com/claudehenchoz/notepad0).

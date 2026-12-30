@@ -821,35 +821,30 @@ fn system_folders() {
     assert!(!has(r"antes\sigue.txt") && has(r"nuevo sitio\ahora\sigue.txt"));
     setup::move_folder(r"C:\antes", r"C:\nuevo sitio\ahora").unwrap();
     assert!(has(r"antes\sigue.txt"));
-    // With one in each place, neither is touched.
+    // With one in each place they are joined, except for what is in both.
     folder("otra");
     put(r"otra\mia.txt");
-    let result = setup::move_folder(r"C:\otra", r"C:\nuevo sitio\ahora");
-    assert_eq!(result, Err(Status::OBJECT_NAME_COLLISION));
-    assert!(has(r"otra\mia.txt") && has(r"nuevo sitio\ahora\sigue.txt"));
+    put(r"otra\sigue.txt");
+    let join = || setup::move_folder(r"C:\otra", r"C:\nuevo sitio\ahora");
+    assert_eq!(join(), Err(Status::DIRECTORY_NOT_EMPTY));
+    assert!(has(r"otra\sigue.txt") && !has(r"otra\mia.txt"));
+    assert!(has(r"nuevo sitio\ahora\mia.txt") && has(r"nuevo sitio\ahora\sigue.txt"));
+    delete(r"otra\sigue.txt").unwrap();
+    join().unwrap();
+    assert!(has(r"otra\mia.txt") && has(r"otra\sigue.txt"));
     // And without the old one there is nothing to do.
     setup::move_folder(r"C:\nada", r"C:\tampoco").unwrap();
     assert!(root().iter().all(|name| name != "nada"));
 
-    drop(
-        open(
-            "antes",
-            access,
-            SHARE_ALL,
-            file::OPEN,
-            itself | file::DELETE_ON_CLOSE,
-        )
-        .unwrap(),
-    );
+    for name in ["antes", "otra"] {
+        let options = itself | file::DELETE_ON_CLOSE;
+        drop(open(name, access, SHARE_ALL, file::OPEN, options).unwrap());
+    }
     setup::sweep(
-        "C:\\suyo.txt\nC:\\otra\\mia.txt\nC:\\nuevo sitio\\ahora\\sigue.txt",
+        "C:\\suyo.txt\nC:\\nuevo sitio\\ahora\\mia.txt\nC:\\nuevo sitio\\ahora\\sigue.txt",
         &[],
     );
-    assert!(
-        root()
-            .iter()
-            .all(|name| name != "otra" && name != "nuevo sitio")
-    );
+    assert!(root().iter().all(|name| name != "nuevo sitio"));
 
     // The first time it is put; afterwards, only if it is newer and has not been removed.
     let wanted = setup::is_wanted;

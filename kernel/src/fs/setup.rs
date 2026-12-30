@@ -242,14 +242,29 @@ fn rename(from: &str, to: &str) -> Result {
     take(from, 0)?.rename(&format!(r"\??\{to}"), false)
 }
 
-/// Moves a folder and leaves a link where it was. If it was cut off in the middle, or there is one
-/// in each place, nothing is lost: what is not moved stays where it is.
+/// Moves a folder and leaves a link where it was. If there is one in each place, what is in the old
+/// one goes to the new one: Rustyard deletes the link when nothing is left inside, and later creates a
+/// folder. What is in both stays where it is, and then there is no link.
 pub fn move_folder(from: &str, to: &str) -> Result {
-    match is_link(from) {
-        Some(true) => return Ok(()),
-        Some(false) => rename(from, to)?,
-        None if is_link(to).is_none() => return Ok(()),
-        None => {}
+    match (is_link(from), is_link(to)) {
+        (Some(true), _) | (None, None) => return Ok(()),
+        (Some(false), None) => rename(from, to)?,
+        (Some(false), Some(_)) => {
+            let mut is_left = false;
+            for name in super::names(from)? {
+                let (old, new) = (format!(r"{from}\{name}"), format!(r"{to}\{name}"));
+                match name.as_str() {
+                    "." | ".." => {}
+                    _ if is_link(&new).is_some() => is_left = true,
+                    _ => rename(&old, &new)?,
+                }
+            }
+            if is_left {
+                return Err(Status::DIRECTORY_NOT_EMPTY);
+            }
+            drop(take(from, file::DIRECTORY_FILE | file::DELETE_ON_CLOSE)?);
+        }
+        (None, Some(_)) => {}
     }
     link(from, to)
 }
