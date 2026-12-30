@@ -12,10 +12,10 @@ use crate::time::{self, UNITS_PER_SECOND};
 use crate::{fs, net};
 use alloc::vec::Vec;
 use comun::nt::{
-    self, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters, SESSION,
-    STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation, SystemPerformanceInformation,
-    SystemProcessInformation, SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString,
-    VmCounters, system,
+    self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
+    SESSION, STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation,
+    SystemPerformanceInformation, SystemProcessInformation, SystemThreadInformation,
+    SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
 };
 use core::mem::{offset_of, size_of};
 
@@ -257,6 +257,15 @@ pub fn process(process: &Process, class: u32, at: u64) -> Result<Vec<u8>, Status
         class_of::HANDLE_COUNT => (process.handles.lock().count() as u32)
             .to_le_bytes()
             .to_vec(),
+        class_of::DRIVES => {
+            let mut map = DriveMap::default();
+            for (letter, kind) in fs::drives() {
+                let at = letter as usize - 'A' as usize;
+                map.present |= 1 << at;
+                map.kinds[at] = kind;
+            }
+            bytes_of(&map).to_vec()
+        }
         class_of::SESSION => SESSION.to_le_bytes().to_vec(),
         // There are no 32-bit programs.
         class_of::WOW64 => 0u64.to_le_bytes().to_vec(),

@@ -1,5 +1,5 @@
-//! `winmm.dll` of mi-os: the time in milliseconds, the periodic notifications (`timer`) and playing
-//! sound (`wave`). There is nothing to record with.
+//! `winmm.dll` of mi-os: the time in milliseconds, the periodic notifications (`timer`), playing
+//! sound (`wave`) and recording it (`record`).
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -19,6 +19,7 @@ mod leftover;
 mod media;
 mod pieces;
 mod play;
+mod record;
 mod text;
 mod timer;
 mod wave;
@@ -33,11 +34,6 @@ const INVALID_HANDLE: u32 = 5;
 #[unsafe(no_mangle)]
 pub extern "system" fn inicio_winmm(_module: u64, _reason: u32, _reserved: u64) -> i32 {
     1
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn waveInGetNumDevs() -> u32 {
-    0
 }
 
 /// Text commands like `open musica.mp3 alias m`. There are no drivers, so nothing is opened, and

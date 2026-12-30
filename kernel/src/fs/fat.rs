@@ -1,7 +1,7 @@
 //! FAT32 volume with long names, according to Microsoft's specification ("FAT: General Overview of
 //! On-Disk Format").
 
-use super::ata::{Disk, SECTOR};
+use super::disk::{Disk, SECTOR};
 use super::journal::{self, Journal, Tables};
 use crate::time::{self, Date};
 use alloc::collections::BTreeMap;
@@ -61,7 +61,7 @@ impl Location {
 pub struct Entry {
     pub name: String,
     pub attributes: u8,
-    pub size: u32,
+    pub size: u64,
     pub created: i64,
     pub modified: i64,
     pub location: Location,
@@ -96,8 +96,26 @@ impl Entry {
     }
 
     /// The size it is said to have: for a link, nothing.
-    pub fn length(&self) -> u32 {
+    pub fn length(&self) -> u64 {
         if self.is_link() { 0 } else { self.size }
+    }
+
+    /// Something that is not in this volume, but in the computer.
+    pub fn outside(name: String, number: u64, attributes: u8, size: u64, times: [i64; 2]) -> Self {
+        let [created, modified] = times;
+        Self {
+            name,
+            attributes,
+            size,
+            created,
+            modified,
+            location: Location {
+                directory: (number >> 32) as u32,
+                index: number as u32,
+            },
+            first: 0,
+            long_entries: 0,
+        }
     }
 }
 
@@ -136,6 +154,9 @@ impl Chain {
 
 pub struct Volume {
     journal: Journal,
+    /// The sector that says how much is free, on someone else's disk where nothing has changed yet.
+    info: Option<u32>,
+    serial: u32,
     sectors_per_cluster: u32,
     fat_start: u32,
     data_start: u32,
@@ -295,17 +316,26 @@ impl Volume {
         disk.read(0, &mut sector)?;
         if sector.iter().all(|&byte| byte == 0) {
             format(&mut disk)?;
-            disk.read(0, &mut sector)?;
         }
+        Self::open(disk)
+    }
+
+    /// The same, but it never formats it.
+    pub fn open(mut disk: Disk) -> Result<Self> {
+        let mut sector = [0; SECTOR];
+        disk.read(0, &mut sector)?;
         if sector[510..] != [0x55, 0xAA] {
             return Err(Status::FILE_CORRUPT);
         }
+        // Some USB sticks have no partition table: the volume starts at the beginning.
+        let is_volume = sector[82..87] == *b"FAT32" && u16_at(&sector, 11) as usize == SECTOR;
         // First FAT32 partition of the table.
         let start = (0..4)
             .map(|i| &sector[446 + 16 * i..][..16])
             .find(|partition| matches!(partition[4], 0x0B | 0x0C))
-            .map(|partition| u32_at(partition, 8))
-            .ok_or(Status::FILE_CORRUPT)?;
+            .map(|partition| u32_at(partition, 8));
+        let start = if is_volume { Some(0) } else { start };
+        let start = start.ok_or(Status::FILE_CORRUPT)?;
 
         let mut boot = [0; SECTOR];
         disk.read(start, &mut boot)?;
@@ -343,8 +373,13 @@ impl Volume {
         };
         // On someone else's disk, there may be something of theirs before the partition.
         let own = boot[3..11] == *MAKER && start >= journal::RESERVED;
+        // Ours always say that they do not know how much is free.
+        let info = u16_at(&boot, 48) as u32;
+        let has_info = !own && (1..reserved).contains(&info);
         let mut volume = Self {
             journal: Journal::open(disk, tables, own)?,
+            info: has_info.then_some(start + info),
+            serial: u32_at(&boot, 67),
             sectors_per_cluster,
             fat_start: tables.start,
             data_start: start + overhead,
@@ -411,6 +446,22 @@ impl Volume {
     /// Clusters it has and sectors in each.
     pub fn geometry(&self) -> (u32, u32) {
         (self.cluster_count, self.sectors_per_cluster)
+    }
+
+    /// Its serial number and its name.
+    pub fn identity(&mut self) -> Result<(u32, String)> {
+        let (_, data) = self.read_directory(self.root)?;
+        let entries = data.as_chunks::<ENTRY>().0.iter();
+        let mut entries = entries.take_while(|raw| raw[0] != 0);
+        let is_label = |raw: &&[u8; ENTRY]| {
+            raw[0] != DELETED && raw[11] != LONG_NAME && raw[11] & VOLUME_LABEL != 0
+        };
+        let label = entries.find(is_label).map(|raw| {
+            let text = raw[..11].trim_ascii_end().iter();
+            text.map(|&c| if c.is_ascii() { c as char } else { '_' })
+                .collect()
+        });
+        Ok((self.serial, label.unwrap_or_default()))
     }
 
     pub fn capacity(&self) -> u64 {
@@ -492,8 +543,23 @@ impl Volume {
     /// Passes the changes in the cache to those that have to be saved.
     fn sync_fat(&mut self) {
         if self.fat_dirty {
+            self.forget_free_space();
             self.journal.change(self.fat_cache.0, &self.fat_cache.1);
             self.fat_dirty = false;
+        }
+    }
+
+    /// What someone else's disk says that is free is no longer so: whoever wants to know will have
+    /// to count it.
+    fn forget_free_space(&mut self) {
+        const MARK: u32 = 0x4161_5252;
+        let mut data = [0; SECTOR];
+        if let Some(sector) = self.info.take()
+            && self.journal.read(sector, &mut data).is_ok()
+            && u32_at(&data, 0) == MARK
+        {
+            data[488..496].fill(0xFF);
+            self.journal.change(sector, &data);
         }
     }
 
@@ -750,7 +816,7 @@ impl Volume {
 
     /// Reads from `offset` and returns how many bytes there were.
     pub fn read(&mut self, entry: &Entry, offset: u64, buffer: &mut [u8]) -> Result<usize> {
-        let available = (entry.size as u64).saturating_sub(offset);
+        let available = entry.size.saturating_sub(offset);
         let count = available.min(buffer.len() as u64) as usize;
         if count > 0 {
             let chain = self.known_chain(entry.first)?;
@@ -767,7 +833,7 @@ impl Volume {
         if data.is_empty() {
             return Ok(());
         }
-        if end > entry.size as u64 {
+        if end > entry.size {
             self.with_room(|volume| volume.resize(entry, end, offset))?;
         }
         let chain = self.known_chain(entry.first)?;
@@ -816,7 +882,7 @@ impl Volume {
         let chain = Arc::new(chain);
         self.remember(&chain);
 
-        let mut at = entry.size as u64;
+        let mut at = entry.size;
         let zero_end = zero_until.min(size);
         let zeros = [0; 4096];
         while at < zero_end {
@@ -824,7 +890,7 @@ impl Volume {
             self.write_range(&chain, at as usize, &zeros[..count])?;
             at += count as u64;
         }
-        entry.size = new_size;
+        entry.size = size;
         entry.modified = time::now();
         self.store(entry)
     }
@@ -836,7 +902,7 @@ impl Volume {
             self.free_last(chain, keep)?;
             entry.first = chain.first().copied().unwrap_or(0);
             let room = chain.len() * self.cluster_size();
-            entry.size = entry.size.min(room.try_into().unwrap_or(u32::MAX));
+            entry.size = entry.size.min(room as u64);
             self.store(entry)?;
             self.flush_if_many()?;
         }
@@ -904,7 +970,7 @@ impl Volume {
             entries.push(Entry {
                 name,
                 attributes: raw[11],
-                size: u32_at(raw, 28),
+                size: u32_at(raw, 28) as u64,
                 created: decode_time(u16_at(raw, 16), u16_at(raw, 14)),
                 modified: decode_time(u16_at(raw, 24), u16_at(raw, 22)),
                 location: Location {
@@ -1274,7 +1340,7 @@ fn encode_entry(raw: &mut [u8], entry: &Entry) {
     put16(raw, 22, modified.1);
     put16(raw, 24, modified.0);
     put16(raw, 26, entry.first as u16);
-    put32(raw, 28, entry.size);
+    put32(raw, 28, entry.size as u32);
 }
 
 /// Creates a FAT32 partition that takes up the whole disk.

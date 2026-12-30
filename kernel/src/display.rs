@@ -1,7 +1,8 @@
 //! The screen: which size it has, which way it is turned, and the colors it is shown with.
 //!
 //! The bootloader leaves one mode set. Only the cards of VirtualBox, QEMU and Bochs can change it
-//! afterwards, through two ports they share; with any other one, that mode is the only one.
+//! afterwards, through two ports they share; with any other one, that mode is the only one. One of
+//! those of VirtualBox says it is from VMware, but it also has those ports.
 
 use crate::arch::pci::{self, Device};
 use crate::arch::port::{inl, inw, outw};
@@ -70,6 +71,7 @@ mod card {
 
 const VIRTUALBOX: (u16, u16) = (0x80EE, 0xBEEF);
 const BOCHS: (u16, u16) = (0x1234, 0x1111);
+const VMWARE: (u16, u16) = (0x15AD, 0x0405);
 
 fn read(register: u16) -> u16 {
     // SAFETY: only what belongs to a card that has been found is read, with the lock held.
@@ -150,17 +152,22 @@ static ON_DISK: Mutex<Option<(DisplayMode, DisplayColors)>> = Mutex::new(None);
 
 /// The memory of a card that can change its mode, and where it is.
 fn find_card() -> Option<(u64, u64)> {
-    let is_known = |device: &Device| [VIRTUALBOX, BOCHS].contains(&device.id());
+    let is_known = |device: &Device| [VIRTUALBOX, BOCHS, VMWARE].contains(&device.id());
     let device = pci::devices().find(is_known)?;
     if !(0xB0C0..=0xB0C5).contains(&read(card::ID)) {
         return None;
     }
     let size = match device.id() {
         // SAFETY: reading the four bytes together only says how much memory it has.
-        VIRTUALBOX => (unsafe { inl(card::DATA) }) as u64,
+        VIRTUALBOX | VMWARE => (unsafe { inl(card::DATA) }) as u64,
         _ => (read(card::MEMORY) as u64) << 16,
     };
-    Some((device.memory()?, size.min(MOST_MEMORY) & !(PAGE_SIZE - 1)))
+    // The first region of the VMware one is that of its own ports.
+    let region = (device.id() == VMWARE) as u8;
+    Some((
+        device.memory(region)?,
+        size.min(MOST_MEMORY) & !(PAGE_SIZE - 1),
+    ))
 }
 
 /// Records the mode there is and those there could be. The screen is that of the bootloader.

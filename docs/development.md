@@ -40,10 +40,11 @@ your computer, see [Getting started](../README.md#getting-started).
 | `display.rs` | Modes, orientation and colors of the screen |
 | `kept.rs` | The volume and the screen settings that are kept on disk |
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
-| `fs/` | IDE disk, FAT32, journal, open files and change notifications |
-| `net/` | Intel e1000, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
+| `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
+| `fs/` | IDE, SATA, NVMe and VirtIO disks, FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
+| `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
-| `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock and shared clipboard |
+| `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock, shared clipboard and shared folders |
 | `tests.rs` | Tests that run inside the kernel |
 
 The kernel stores windows, distributes input and composes the screen. `user32.dll` does the rest inside
@@ -120,6 +121,11 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
+| `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
+| `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
+| `sata-disk`, `efi-sata-disk`, `nvme-disk`, `virtio-disk` | The file system on the other disks |
+| `virtio-network`, `pcnet-network`, `pcnet-old-network` | The other network cards. They need the Internet |
+| `vmsvga-window`, `vboxsvga-window`, `efi-vmsvga-window` | The screen with the other graphics cards |
 | `time-sync`, `clock-after-pause` | Setting the time, by hand and over the network, and recovering what the clock missed while the machine was paused |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
 | `settings-tree` | Tree of the settings window: each row opens its page, and only its branch, pressed with the mouse |
@@ -129,13 +135,15 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `bluetooth` | The functions of Bluetooth, pairing with a keyboard, a loudspeaker, a phone and two mice, and what they do then, also after a restart. The made-up radio is on the second serial port of the machine: the one of your computer is not used |
 | `taskbar-bluetooth` | The Bluetooth icon of the taskbar and its menu, with the made-up radio |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
+| `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
 | `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
 | `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
 | `settings-language` | Which of the texts of a program is given, those that are apart in `.mui` files, and changing the language from the settings window |
 | `settings-display` | Modes and colors of the screen, from programs and from the settings window, with the desktop open, and after a restart |
 | `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
-| `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes |
+| `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes. `sound` also records, from a microphone that is silent |
+| `ac97-sound` | The same as `sound`, with the other sound card |
 | `sound-file` | The same, with the test sound that comes with mi-os, opened with a double click |
 | `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with mi-os |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |

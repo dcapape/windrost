@@ -162,7 +162,7 @@ behind them, and say so with the error that Windows gives in that case:
 
 - `ChangeDisplaySettings` and its variants change the resolution and the orientation, between 640 × 480
   and 3840 × 2160 depending on the memory of the card. It works with the cards that share the interface
-  of Bochs: those of VirtualBox (`VBoxVGA`) and QEMU. On any other one, the mode set at boot is the only
+  of Bochs: those of VirtualBox (`VBoxVGA`, `VBoxSVGA` and `VMSVGA`, without 3D) and QEMU. On any other one, the mode set at boot is the only
   one. A game that changes it with `CDS_FULLSCREEN` and closes without putting it back leaves no trace.
 - In VirtualBox, the screen takes the size of the window, with the width in steps of eight pixels. It is
   not saved, and choosing a mode in the settings window takes its place.
@@ -230,7 +230,7 @@ behind them, and say so with the error that Windows gives in that case:
 **`combase` and `ole32`**
 - COM objects can be created from mi-os libraries and from classes that the program registers itself.
   They can be used from other threads of the same program, but not from other programs.
-- The clipboard works, and in VirtualBox its text is shared with the computer. Drag and drop only works between windows of the same thread.
+- The clipboard works, and in VirtualBox its text and images are shared with the computer. Drag and drop only works between windows of the same thread.
 - Memory streams, monikers and `HSTRING` are supported. WinRT classes and embedding objects from other
   programs are not. The running object table is separate for each program.
 - Compound documents (`StgOpenStorage`), such as old `.doc` files, can be opened and created. They are
@@ -319,8 +319,14 @@ behind them, and say so with the error that Windows gives in that case:
 ### USB and Bluetooth
 
 - USB works through xHCI controllers, which is what `cargo xtask run` gives the virtual machine. Only
-  keyboards, mice and Bluetooth adapters are used, and only when they are plugged straight into the
-  computer: those behind a hub are not seen.
+  keyboards, mice, sticks and Bluetooth adapters are used, and only when they are plugged straight into
+  the computer: those behind a hub are not seen.
+- USB sticks, and the disks and card readers that work like them (bulk-only SCSI), are drives if they have
+  FAT32, with an MBR partition table or none, and sectors of 512 bytes. Only the first FAT32 partition is
+  seen. exFAT, NTFS, FAT16, GPT tables and disc drives are not supported. They have been tested with those
+  that VirtualBox emulates, not with a real one yet.
+- What is written to a stick is saved within a second or so. They have no journal, no links and no Recycle
+  Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
 - Bluetooth adapters have to be of the standard kind (class E0, 01, 01) and to work without a
   `firmware` file. Many recent ones, such as those of Intel, MediaTek and Realtek, need one, and do not
@@ -338,18 +344,20 @@ behind them, and say so with the error that Windows gives in that case:
 
 ### Multimedia and printing
 
-- Sound comes out through Intel HD Audio cards, tested only with the one VirtualBox emulates. All
+- Sound comes out, and is recorded, through Intel HD Audio and AC'97 cards, tested only with those that
+  VirtualBox emulates, and recording only with a microphone that is silent. All
   the programs are mixed at 48 kHz, with 16 bits and two channels, and are heard about 50 ms later.
-- `winmm` plays sound with `waveOut` and `PlaySound`, in any PCM or floating-point format of up to
+- `winmm` plays sound with `waveOut` and `PlaySound`, and records with `waveIn`, in any PCM or floating-point format of up to
   eight channels. There are no system sounds, `mciSendString` or MIDI. Its timers have a resolution of
   10 milliseconds.
 - `mmdevapi` is WASAPI in shared mode: `IAudioClient` up to version 3, its clock, and the volume of
   each program and of everything. There is no exclusive mode, and recording what is being played
-  (loopback) gives an error. A program is not notified of the volume changes that another one makes.
+  (loopback) gives an error, as does asking for the volume of the microphone
+  (`IAudioEndpointVolume`). A program is not notified of the volume changes that another one makes.
 - The volume of everything, and whether both sides sound the same, are still there after a restart. That of each program is not.
 - `dsound` is DirectSound 8: buffers of any PCM or floating-point format, notifications, duplicates,
   and 3D sound with distance, cones and the Doppler effect. It has no effects (`SetFX`), the primary
-  buffer cannot be written to, and it says that there is nothing to record with.
+  buffer cannot be written to, and it says that there is nothing to record with, even if there is.
 - `xaudio2_9` is XAudio2, with X3DAudio, the volume meter and the reverb of its effects, and the four
   of `CreateFX`. `xaudio2_8`, `xaudio2_9redist`, `xaudio2_7`, `x3daudio1_7` and `xapofx1_5` lead to
   it, and the classes of version 2.7 are registered. It plays PCM, floating point and Microsoft ADPCM,
@@ -373,7 +381,8 @@ behind them, and say so with the error that Windows gives in that case:
   - Changing the speed also changes the pitch of the sound. It cannot go backwards.
   - Several files at once in a session, one stream to several outputs, effects, and the pieces that a
     web page gives (`IMFMediaSourceExtension`) are not supported.
-- Nothing can be recorded or encoded, there are no cameras, and there is no DirectShow (`quartz`).
+- Media Foundation neither records nor encodes, there are no cameras, and there is no DirectShow
+  (`quartz`).
 - There is one printer, **Guardar como PDF**, which asks where to save the file. Each page is stored as
   an image at 300 dots per inch, so its text cannot be searched or copied.
 - Real printers are not supported, and programs cannot send data straight to the printer.
@@ -471,15 +480,18 @@ The [README](../README.md#application-compatibility) has the summary of results.
 - mi-os keeps using Limine's page tables and does not reclaim their memory.
 
 **Disk and files**
-- The disk handles one request at a time, with DMA when available.
+- `C:` is on an IDE, SATA (AHCI), NVMe or VirtIO disk, the first one that is found. It handles one request
+  at a time, with DMA when available.
+- The folders that VirtualBox shares are network drives. Programs cannot be told what changes in them
+  (`ReadDirectoryChangesW` gives an error), and there are no links in them.
 - There are symbolic links to files and folders, and junctions, which file listings show as links. There
   are no hard links. Other systems see the links as ordinary files, because FAT does not support them.
 - Named pipes only connect programs on the same computer, cannot be listed, and do not support
   impersonation.
 
 **Network**
-- Only the Intel e1000 network card is supported. It is checked one hundred times per second, without
-  interrupts.
+- The Intel e1000, AMD PCnet and VirtIO network cards are supported, tested only with those that VirtualBox
+  emulates. They are checked one hundred times per second, without interrupts.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
 - There is no firewall: anyone on the network can reach a program that listens outside `127.0.0.1` and

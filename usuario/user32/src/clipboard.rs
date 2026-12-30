@@ -18,9 +18,19 @@ unsafe extern "system" {
     fn GlobalUnlock(block: u64) -> Bool;
 }
 
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn DeleteObject(object: u64) -> Bool;
+}
+
 const TEXT: u32 = 1;
 const OEM_TEXT: u32 = 7;
 const UNICODE_TEXT: u32 = 13;
+/// A bitmap handle, and the two ways of keeping one in memory. The kernel makes each of these two
+/// from the other one; the handle, which only works in one program, is made here.
+const BITMAP: u32 = 2;
+const IMAGE: u32 = 8;
+const LONG_IMAGE: u32 = 17;
 
 struct Clipboard {
     open: bool,
@@ -29,6 +39,8 @@ struct Clipboard {
     changed: bool,
     /// Blocks handed to the program, which belong to the clipboard.
     lent: Vec<u64>,
+    /// The same with the bitmaps.
+    bitmaps: Vec<u64>,
 }
 
 static CLIPBOARD: Lock<Clipboard> = Lock::new(Clipboard {
@@ -36,6 +48,7 @@ static CLIPBOARD: Lock<Clipboard> = Lock::new(Clipboard {
     owner: 0,
     changed: false,
     lent: Vec::new(),
+    bitmaps: Vec::new(),
 });
 
 #[unsafe(no_mangle)]
@@ -48,6 +61,10 @@ pub extern "system" fn OpenClipboard(window: u64) -> Bool {
     clipboard.owner = window;
     for block in core::mem::take(&mut clipboard.lent) {
         unsafe { GlobalFree(block) };
+    }
+    for bitmap in core::mem::take(&mut clipboard.bitmaps) {
+        // SAFETY: it belongs to the clipboard.
+        unsafe { DeleteObject(bitmap) };
     }
     TRUE
 }
@@ -87,6 +104,9 @@ pub unsafe extern "system" fn SetClipboardData(format: u32, block: u64) -> u64 {
     if !is_open() || block == 0 {
         return 0;
     }
+    if format == BITMAP {
+        return set_bitmap(block);
+    }
     unsafe {
         let data = GlobalLock(block);
         let size = GlobalSize(block);
@@ -102,6 +122,31 @@ pub unsafe extern "system" fn SetClipboardData(format: u32, block: u64) -> u64 {
     clipboard.changed = true;
     clipboard.lent.push(block);
     block
+}
+
+fn set_bitmap(bitmap: u64) -> u64 {
+    let Some(data) = crate::icon::packed(bitmap) else {
+        set_error(error::INVALID_HANDLE);
+        return 0;
+    };
+    // If the program has already given the pixels, those are worth more.
+    let is_given = formats().0.iter().copied().any(is_image);
+    let asked = [IMAGE as u64, data.as_ptr() as u64, data.len() as u64, 0];
+    if !is_given && request(operation::SET_CLIPBOARD, 0, asked).is_err() {
+        return 0;
+    }
+    let mut clipboard = CLIPBOARD.lock();
+    clipboard.changed = true;
+    clipboard.bitmaps.push(bitmap);
+    bitmap
+}
+
+fn get_bitmap() -> u64 {
+    let bitmap = read(IMAGE).map_or(0, |data| crate::icon::unpacked(&data));
+    if bitmap != 0 {
+        CLIPBOARD.lock().bitmaps.push(bitmap);
+    }
+    bitmap
 }
 
 fn read(format: u32) -> Option<Vec<u8>> {
@@ -123,11 +168,18 @@ fn is_narrow(format: u32) -> bool {
     matches!(format, TEXT | OEM_TEXT)
 }
 
+fn is_image(format: u32) -> bool {
+    matches!(format, BITMAP | IMAGE | LONG_IMAGE)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetClipboardData(format: u32) -> u64 {
     const MOVABLE: u32 = 2;
     if !is_open() {
         return 0;
+    }
+    if format == BITMAP {
+        return get_bitmap();
     }
     // The two text types are converted into each other on the fly.
     let data = read(format).or_else(|| match format {
@@ -181,6 +233,14 @@ pub fn formats() -> (Vec<u32>, u32) {
     let asked = [target, 64, address(&mut count), address(&mut changes)];
     let _ = request(operation::CLIPBOARD_FORMATS, 0, asked);
     formats.truncate(count as usize);
+    // Whoever looks for an image by going through them has to find the one it wants.
+    if formats.iter().copied().any(is_image) {
+        for format in [BITMAP, IMAGE, LONG_IMAGE] {
+            if !formats.contains(&format) {
+                formats.push(format);
+            }
+        }
+    }
     (formats, changes)
 }
 

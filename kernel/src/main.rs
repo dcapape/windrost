@@ -8,6 +8,7 @@ mod benchmark;
 mod bluetooth;
 mod console;
 mod desktop;
+mod device;
 mod display;
 mod exception;
 mod fs;
@@ -24,6 +25,7 @@ mod memory;
 mod net;
 mod object;
 mod pe;
+mod picture;
 mod pipe;
 mod port;
 mod power;
@@ -40,6 +42,7 @@ mod terminal;
 mod tests;
 mod time;
 mod usb;
+mod virtio;
 mod wait;
 mod window;
 
@@ -134,8 +137,8 @@ extern "C" fn kmain() -> ! {
         Err(_) => println!("Red: no hay memoria"),
     }
     match sound::init() {
-        Ok(true) => println!("Sonido: Intel HD Audio"),
-        Ok(false) => println!("Sonido: no hay"),
+        Ok(Some(name)) => println!("Sonido: {name}"),
+        Ok(None) => println!("Sonido: no hay"),
         Err(error) => println!("Sonido: {error}"),
     }
 

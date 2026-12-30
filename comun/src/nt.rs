@@ -112,6 +112,8 @@ pub mod syscall {
     pub const CONTROL_SOUND: u32 = 96;
     pub const QUERY_SOUND: u32 = 97;
     pub const LIST_SOUND: u32 = 98;
+    pub const CREATE_RECORDING: u32 = 102;
+    pub const READ_SOUND: u32 = 103;
 
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
@@ -221,6 +223,11 @@ impl Status {
     pub const REPARSE_DATA_INVALID: Self = Self(0xC000_0278);
     pub const REPARSE_POINT_NOT_RESOLVED: Self = Self(0xC000_0280);
     pub const FILE_CORRUPT: Self = Self(0xC000_0102);
+    pub const NO_SUCH_DEVICE: Self = Self(0xC000_000E);
+    pub const MEDIA_WRITE_PROTECTED: Self = Self(0xC000_00A2);
+    pub const NOT_SAME_DEVICE: Self = Self(0xC000_00D4);
+    pub const FILE_LOCK_CONFLICT: Self = Self(0xC000_0054);
+    pub const NAME_TOO_LONG: Self = Self(0xC000_0106);
     pub const NOT_A_DIRECTORY: Self = Self(0xC000_0103);
     pub const CANNOT_DELETE: Self = Self(0xC000_0121);
     pub const DLL_NOT_FOUND: Self = Self(0xC000_0135);
@@ -334,6 +341,7 @@ pub struct SoundInformation {
     pub time: i64,
     /// Only of the card.
     pub is_mono: u32,
+    pub can_record: u32,
 }
 
 /// What the Bluetooth radio or one of the devices is told, and how they are.
@@ -983,6 +991,8 @@ pub mod file {
     /// Path without the drive: its length in bytes and the text.
     pub const NAME_INFORMATION: u32 = 9;
     pub const RENAME_INFORMATION: u32 = 10;
+    /// The device of its drive: its length in bytes and the text.
+    pub const VOLUME_NAME_INFORMATION: u32 = 58;
     /// Specific to mi-os: the number that identifies the file in its volume.
     pub const IDENTITY_INFORMATION: u32 = 1000;
     pub const END_OF_FILE_INFORMATION: u32 = 20;
@@ -998,8 +1008,10 @@ pub mod file {
     /// Do not notify the port of what completes before the call returns.
     pub const SKIP_PORT_ON_SUCCESS: u32 = 1;
     /// Volume classes.
+    pub const VOLUME_INFORMATION: u32 = 1;
     pub const SIZE_INFORMATION: u32 = 3;
     pub const DEVICE_INFORMATION: u32 = 4;
+    pub const ATTRIBUTE_INFORMATION: u32 = 5;
 
     /// Special positions of `NtReadFile` and `NtWriteFile`.
     pub const AT_END: i64 = -1;
@@ -1009,6 +1021,8 @@ pub mod file {
     pub const DEVICE_PIPE: u32 = 0x11;
     pub const DEVICE_NULL: u32 = 0x15;
     pub const DEVICE_CONSOLE: u32 = 0x50;
+    /// One of the characteristics: it is in another computer.
+    pub const REMOTE_DEVICE: u32 = 0x10;
 }
 
 /// Links to files: what on Windows is a reparse point of the symbolic kind.
@@ -1196,6 +1210,47 @@ pub struct VolumeSizeInformation {
     pub sector_size: u32,
 }
 
+/// `FILE_FS_VOLUME_INFORMATION`; the label goes after it, in UTF-16.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VolumeInformation {
+    pub created: [u32; 2],
+    pub serial: u32,
+    /// In bytes.
+    pub label_length: u32,
+    /// It is a single byte, and the label goes two after it.
+    pub supports_objects: u32,
+}
+
+impl VolumeInformation {
+    pub const LABEL: usize = 18;
+}
+
+/// `FILE_FS_ATTRIBUTE_INFORMATION`; the name of the file system goes after it, in UTF-16.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VolumeAttributes {
+    pub attributes: u32,
+    pub maximum_name: u32,
+    /// In bytes.
+    pub name_length: u32,
+}
+
+/// `PROCESS_DEVICEMAP_INFORMATION`: the drives there are, one per bit, and the kind of each one,
+/// with the values of `GetDriveType`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DriveMap {
+    pub present: u32,
+    pub kinds: [u8; 32],
+}
+
+impl DriveMap {
+    pub const REMOVABLE: u8 = 2;
+    pub const FIXED: u8 = 3;
+    pub const REMOTE: u8 = 4;
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DeviceInformation {
@@ -1321,6 +1376,7 @@ pub mod process {
     pub const HANDLE_COUNT: u32 = 20;
     /// Only for `NtSetInformationProcess`.
     pub const AFFINITY: u32 = 21;
+    pub const DRIVES: u32 = 23;
     pub const SESSION: u32 = 24;
     pub const WOW64: u32 = 26;
     /// The path it was opened with, like `C:\\...`.

@@ -21,7 +21,7 @@ mod time {
 }
 
 mod fs {
-    pub(crate) use crate::disk as ata;
+    pub(crate) use crate::disk;
     #[path = "../../../kernel/src/fs/fat.rs"]
     #[allow(dead_code)]
     pub mod fat;

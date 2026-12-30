@@ -3,10 +3,10 @@
 //! shares that one, and copies and pastes when it is told to.
 
 use crate::{Result, vbox};
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::ptr;
-use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 pub const COMMAND: &str = "clipboard-station";
 
 const TEXT: u32 = 13;
+/// `CF_DIB`.
+const IMAGE: u32 = 8;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -217,53 +219,127 @@ fn attend_window() {
     }
 }
 
-/// Another program may have it open for a moment.
+/// Another program may have it open for a moment. If it is emptying it, it waits for the window that
+/// copied last, which is ours.
 fn open(owner: isize) -> Result {
     for _ in 0..50 {
         // SAFETY: it has no requirements.
         if unsafe { OpenClipboard(owner) } != 0 {
             return Ok(());
         }
+        attend_window();
         sleep(Duration::from_millis(20));
     }
     Err("the clipboard is busy".into())
 }
 
-fn set(owner: isize, text: &str) -> Result {
+fn set(owner: isize, format: u32, data: &[u8]) -> Result {
     const MOVABLE: u32 = 2;
-    let units = wide(text);
     open(owner)?;
-    // SAFETY: the clipboard is open, and the memory has room for the units.
+    // SAFETY: the clipboard is open, and the memory has room for the data.
     unsafe {
         EmptyClipboard();
-        let memory = GlobalAlloc(MOVABLE, units.len() * 2);
+        let memory = GlobalAlloc(MOVABLE, data.len());
         let place = GlobalLock(memory);
-        ptr::copy_nonoverlapping(units.as_ptr().cast(), place, units.len() * 2);
+        ptr::copy_nonoverlapping(data.as_ptr(), place, data.len());
         GlobalUnlock(memory);
-        let is_set = check(!SetClipboardData(TEXT, memory).is_null(), "copy");
+        let is_set = check(!SetClipboardData(format, memory).is_null(), "copy");
         CloseClipboard();
         is_set
     }
 }
 
-fn get(owner: isize) -> Result<String> {
+fn get(owner: isize, format: u32) -> Result<Vec<u8>> {
     open(owner)?;
+    let mut data = Vec::new();
     // SAFETY: the clipboard is open, and the memory is only read up to its size.
     unsafe {
-        let memory = GetClipboardData(TEXT);
-        let mut units = Vec::new();
+        let memory = GetClipboardData(format);
         if !memory.is_null() {
             let place = GlobalLock(memory);
-            units.resize(GlobalSize(memory) / 2, 0_u16);
-            ptr::copy_nonoverlapping(place, units.as_mut_ptr().cast(), units.len() * 2);
+            data = std::slice::from_raw_parts(place, GlobalSize(memory)).to_vec();
             GlobalUnlock(memory);
         }
         CloseClipboard();
-        let length = units.iter().position(|&unit| unit == 0);
-        Ok(String::from_utf16_lossy(
-            &units[..length.unwrap_or(units.len())],
-        ))
     }
+    Ok(data)
+}
+
+fn bytes(text: &str) -> Vec<u8> {
+    wide(text)
+        .iter()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect()
+}
+
+fn text(data: &[u8]) -> String {
+    let units = data.as_chunks().0.iter();
+    let units = units.map(|&unit| u16::from_le_bytes(unit));
+    let units = units.take_while(|&unit| unit != 0);
+    let units: Vec<u16> = units.collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Blue, green and red of a pixel of the test images. The program inside has the same ones.
+fn pixel(x: usize, y: usize) -> [u8; 3] {
+    [(x * 7 + y) as u8, (y * 5) as u8, (x ^ y) as u8]
+}
+
+/// A test image, with 24 bits per pixel: its rows end in padding.
+fn image(width: usize, height: usize) -> Vec<u8> {
+    let stride = (width * 3).next_multiple_of(4);
+    let sizes = [
+        40,
+        width,
+        height,
+        1 | 24 << 16,
+        0,
+        stride * height,
+        0,
+        0,
+        0,
+        0,
+    ];
+    let header = sizes.map(|number| (number as u32).to_le_bytes());
+    let mut data = header.concat();
+    for y in (0..height).rev() {
+        let start = data.len();
+        data.extend((0..width).flat_map(|x| pixel(x, y)));
+        data.resize(start + stride, 0);
+    }
+    data
+}
+
+/// Whether it is the test image of that size, no matter with how many bits.
+fn is_image(data: &[u8], width: usize, height: usize) -> bool {
+    let number = |at: usize| {
+        let bytes = data.get(at..at + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+    };
+    let (Some(header), Some(planes)) = (number(0), number(12)) else {
+        return false;
+    };
+    let masks = if number(16) == Some(3) && header == 40 {
+        12
+    } else {
+        0
+    };
+    let bytes = (planes >> 16) / 8;
+    let stride = (width * bytes).next_multiple_of(4);
+    let is_right = |x: usize, y: usize| {
+        let at = header + masks + (height - 1 - y) * stride + x * bytes;
+        data.get(at..at + 3) == Some(&pixel(x, y)[..])
+    };
+    number(4) == Some(width)
+        && number(8) == Some(height)
+        && bytes >= 3
+        && (0..height).all(|y| (0..width).all(|x| is_right(x, y)))
+}
+
+/// Width and height, separated by a comma.
+fn size(text: &str) -> Result<(usize, usize)> {
+    let (width, height) = text.split_once(',').ok_or("a size is missing")?;
+    Ok((width.parse()?, height.parse()?))
 }
 
 /// Notes whether it is the window with which VirtualBox follows the clipboard.
@@ -298,7 +374,8 @@ fn wait_for_machine() -> Result {
 /// What the copy of this program does. The machine must have its clipboard turned off, and
 /// `vbox::Vm::turn_clipboard_on` comes after this is ready: until then it is not known whether it is
 /// that of the user. It reads what it has to do, a line for each thing: `=` and a
-/// text to copy it, or nothing to say what there is.
+/// text to copy it, or nothing to say what there is; `+` and a size to copy an image, and `?` and a
+/// size to say if that is the one there is.
 pub fn serve(machine: &str) -> Result {
     let station = move_away()?;
     let machine = start_machine(machine, &station)?;
@@ -319,12 +396,22 @@ pub fn serve(machine: &str) -> Result {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        match line.strip_prefix('=') {
-            Some(text) => {
-                set(owner, &unescape(text))?;
+        let mut order = line.chars();
+        match (order.next(), order.as_str()) {
+            (Some('='), text) => {
+                set(owner, TEXT, &bytes(&unescape(text)))?;
                 println!("copied");
             }
-            None => println!("{}", escape(&get(owner)?)),
+            (Some('+'), wanted) => {
+                let (width, height) = size(wanted)?;
+                set(owner, IMAGE, &image(width, height))?;
+                println!("copied");
+            }
+            (Some('?'), wanted) => {
+                let (width, height) = size(wanted)?;
+                println!("{}", is_image(&get(owner, IMAGE)?, width, height));
+            }
+            _ => println!("{}", escape(&text(&get(owner, TEXT)?))),
         }
     }
     // SAFETY: the handle is that of the machine.
@@ -361,8 +448,10 @@ struct Station {
     answers: BufReader<ChildStdout>,
 }
 
-/// The one of the test in progress: only one uses it.
-static STATION: Mutex<Option<Station>> = Mutex::new(None);
+thread_local! {
+    /// The one of the test in progress: each one has its own thread.
+    static STATION: RefCell<Option<Station>> = const { RefCell::new(None) };
+}
 
 impl Station {
     fn answer(&mut self) -> Result<String> {
@@ -392,21 +481,24 @@ pub fn start(machine: &str) -> Result {
         process,
     };
     station.answer()?;
-    *STATION.lock().unwrap() = Some(station);
+    STATION.set(Some(station));
     Ok(())
+}
+
+pub fn is_started() -> bool {
+    STATION.with_borrow(Option::is_some)
 }
 
 /// After switching off the machine.
 pub fn stop() {
-    if let Some(mut station) = STATION.lock().unwrap().take() {
+    if let Some(mut station) = STATION.take() {
         drop(station.orders);
         let _ = station.process.wait();
     }
 }
 
 fn with<T>(work: impl FnOnce(&mut Station) -> Result<T>) -> Result<T> {
-    let mut station = STATION.lock().unwrap();
-    work(station.as_mut().ok_or("this test has no clipboard")?)
+    STATION.with_borrow_mut(|station| work(station.as_mut().ok_or("this test has no clipboard")?))
 }
 
 pub fn copy(text: &str) -> Result {
@@ -426,4 +518,20 @@ pub fn wait_for(text: &str) -> Result {
         }
         sleep(Duration::from_millis(200));
     }
+}
+
+pub fn copy_image(size: &str) -> Result {
+    with(|station| station.ask(&format!("+{size}"))).map(drop)
+}
+
+/// Waits for a test image to arrive from the machine.
+pub fn wait_for_image(size: &str) -> Result {
+    let start = Instant::now();
+    while with(|station| station.ask(&format!("?{size}")))? != "true" {
+        if start.elapsed() > Duration::from_secs(15) {
+            return Err("the image has not arrived in the clipboard".into());
+        }
+        sleep(Duration::from_millis(200));
+    }
+    Ok(())
 }

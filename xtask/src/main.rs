@@ -18,10 +18,12 @@ mod languages;
 mod link;
 mod nations;
 mod radio;
+mod shared;
 #[path = "../../usuario/gestor/src/shortcut.rs"]
 #[allow(dead_code)]
 mod shortcut;
 mod sound;
+mod stick;
 mod vbox;
 mod zones;
 
@@ -40,7 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use vbox::{Firmware, Vm};
+use vbox::{Firmware, Part, Storage, Vm};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -122,7 +124,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 130] = [
+const PROGRAMS: [(&str, &str); 131] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -217,6 +219,7 @@ const PROGRAMS: [(&str, &str); 130] = [
     ("settings_taskbar.exe", TESTS),
     ("clock_after_pause.exe", TESTS),
     ("virtualbox.exe", TESTS),
+    ("shared_folders.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -456,10 +459,13 @@ const BLUETOOTH: &str = "bluetooth";
 /// The devices that are plugged in by USB, and the kinds of transfers.
 const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
+const USB_STICK: &str = "usb-stick";
 const SIGN_IN_TEST: &str = "sign-in";
 const SIGN_IN_OUTPUT: &str = include_str!("sign-in.txt");
 /// What the machine's sound card plays is saved, and `sound` looks at it.
 const SOUND: &str = "sound";
+/// The same with an AC'97 card.
+const OLD_SOUND: &str = "ac97-sound";
 /// And `video`.
 const VIDEO_TEST: &str = "video";
 /// The video in textures of Direct3D 11.
@@ -478,13 +484,78 @@ const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
-const HEARD: [(&str, &[sound::Tone], sound::Limits); 6] = [
+const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
     (SOUND, sound::TONES, sound::EXACT),
+    (OLD_SOUND, sound::TONES, sound::EXACT),
     (VIDEO_TEST, sound::VIDEO_TONES, sound::COMPRESSED),
     (GAME_SOUND, sound::GAME_TONES, sound::EXACT),
     (SOUND_FILE, sound::SAMPLE_TONES, sound::EXACT),
     (PLAYFORGE, sound::VIDEO_TONES, sound::COMPRESSED),
     (PLAYFORGE_FILE, sound::SAMPLE_TONES, sound::EXACT),
+];
+
+/// The tests in machines like those made by hand, with other devices.
+const PARTS: [(&str, &[Part]); 14] = [
+    ("sata-disk", &[Part::Disk(Storage::Sata)]),
+    ("efi-sata-disk", &[Part::Disk(Storage::Sata)]),
+    ("nvme-disk", &[Part::Disk(Storage::Nvme)]),
+    ("virtio-disk", &[Part::Disk(Storage::Virtio)]),
+    ("virtio-network", &[Part::Network("virtio")]),
+    ("pcnet-network", &[Part::Network("Am79C973")]),
+    ("pcnet-old-network", &[Part::Network("Am79C970A")]),
+    ("vmsvga-window", &[Part::Graphics("vmsvga")]),
+    ("vboxsvga-window", &[Part::Graphics("vboxsvga")]),
+    ("efi-vmsvga-window", &[Part::Graphics("vmsvga")]),
+    (OLD_SOUND, &[Part::Sound("ac97")]),
+    (
+        SAVED_STATE[1],
+        &[
+            Part::Disk(Storage::Sata),
+            Part::Network("virtio"),
+            Part::Graphics("vmsvga"),
+            Part::Sound("ac97"),
+        ],
+    ),
+    (
+        SAVED_STATE[2],
+        &[
+            Part::Disk(Storage::Nvme),
+            Part::Network("Am79C973"),
+            Part::Graphics("vboxsvga"),
+        ],
+    ),
+    (SAVED_STATE[3], &[Part::Disk(Storage::Virtio)]),
+];
+
+/// The state of the machine is saved and it comes back later: as `xtask` makes it, and with other
+/// devices.
+const SAVED_STATE: [&str; 4] = [
+    "saved-state",
+    "saved-state-sata",
+    "saved-state-nvme",
+    "saved-state-virtio",
+];
+const SAVED_KEYS: &[(&str, &str)] = &[
+    ("poner el puntero", "<poner 300,200>"),
+    ("guardar el estado", "<guardar 10000>"),
+    ("poner el puntero al volver", "<poner 500,300>"),
+    ("pulsar al volver", "<pulsar 500,300>"),
+    ("agrandar al volver", "<ventana 1200,850>"),
+    ("poner en la grande", "<poner 1100,800>"),
+];
+const SAVED_EXPECTED: &[&str] = &[
+    "suena: bien",
+    "red: bien",
+    "poner el puntero: bien",
+    "reloj: bien",
+    "sigue sonando: bien",
+    "red al volver: bien",
+    "poner el puntero al volver: bien",
+    "pulsado al volver: bien",
+    "agrandar al volver: bien",
+    "poner en la grande: bien",
+    "disco: bien",
+    PROGRAMS_DONE,
 ];
 
 /// Where the test `name` leaves what is heard.
@@ -513,6 +584,42 @@ const SHUTDOWN: [&str; 12] = [
 const POWER_BUTTON: &str = "power-button";
 /// The machine shares a clipboard that is only for the test.
 const SHARED_CLIPBOARD: &str = "shared-clipboard";
+/// The machine has folders of this Windows, made for the test.
+const SHARED_FOLDERS: &str = "shared-folders";
+/// What is done from the window of VirtualBox, with each of its graphics cards.
+const WINDOW_KEYS: &[(&str, &str)] = &[
+    ("poner el puntero", "<poner 300,200>"),
+    ("pulsar un sitio", "<pulsar 500,400>"),
+    ("pulsar otra vez", "<pulsar 500,400>"),
+    ("mover el ratón", "<ir 100,120>"),
+    ("poner en la esquina", "<poner 1023,767>"),
+    ("agrandar la ventana", "<ventana 1200,850>"),
+    ("poner en la grande", "<poner 1100,800><foto window-large>"),
+    ("una medida rara", "<ventana 1003,701>"),
+    ("demasiado grande", "<ventana 8000,8000>"),
+    ("agrandar durante el juego", "<ventana 1104,768>"),
+    ("poner en la girada", "<poner 300,200><foto window-turned>"),
+];
+const WINDOW_EXPECTED: &[&str] = &[
+    "al empezar: [1024, 768]",
+    "poner el puntero: bien",
+    "pulsar un sitio: bien",
+    "pulsado: true",
+    "sin moverlo: true, [50, 60]",
+    "mover el ratón: bien",
+    "poner en la esquina: bien",
+    "agrandar la ventana: bien",
+    "poner en la grande: bien",
+    "una medida rara: bien",
+    "no cabe: [1000, 701]",
+    "un juego: 0, [800, 600]",
+    "no se nota: [800, 600]",
+    "al acabar: 0, [1104, 768]",
+    "girada: 0, [768, 1024]",
+    "poner en la girada: bien",
+    "derecha: [1104, 768]",
+    PROGRAMS_DONE,
+];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
     "pedido: true",
@@ -1561,7 +1668,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 102] = [
+const SCENARIOS: [Scenario; 119] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2869,7 +2976,7 @@ const SCENARIOS: [Scenario; 102] = [
     Scenario {
         name: SOUND,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi",
+        command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi;C:\Pruebas\sound.exe record",
         disk: true,
         network: false,
         keys: &[],
@@ -2877,6 +2984,36 @@ const SCENARIOS: [Scenario; 102] = [
             "Sonido: Intel HD Audio",
             "ondas reproducidas",
             "sonido compartido",
+            "1 para grabar: Micrófono (mi-os)",
+            "48000 Hz, 2 canales, 16 bits: cerrar mientras: 33",
+            "enteros: true, silencio: true, a su ritmo: true, posición: 19200",
+            "enteros: true, silencio: true, a su ritmo: true, posición: 6400",
+            "enteros: true, silencio: true, a su ritmo: true, posición: 4408",
+            "al parar: true, y al olvidarlo: true",
+            "volumen 1, silencio: true, con cortes: false, seguido: true",
+            "sonido grabado",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: OLD_SOUND,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\sound.exe wave;C:\Pruebas\sound.exe wasapi;C:\Pruebas\sound.exe record",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Sonido: AC'97",
+            "ondas reproducidas",
+            "sonido compartido",
+            "1 para grabar: Micrófono (mi-os)",
+            "48000 Hz, 2 canales, 16 bits: cerrar mientras: 33",
+            "enteros: true, silencio: true, a su ritmo: true, posición: 19200",
+            "enteros: true, silencio: true, a su ritmo: true, posición: 6400",
+            "enteros: true, silencio: true, a su ritmo: true, posición: 4408",
+            "al parar: true, y al olvidarlo: true",
+            "volumen 1, silencio: true, con cortes: false, seguido: true",
+            "sonido grabado",
             PROGRAMS_DONE,
         ],
     },
@@ -3167,39 +3304,98 @@ const SCENARIOS: [Scenario; 102] = [
         command_line: r"run=C:\Pruebas\virtualbox.exe window",
         disk: true,
         network: false,
-        keys: &[
-            ("poner el puntero", "<poner 300,200>"),
-            ("pulsar un sitio", "<pulsar 500,400>"),
-            ("pulsar otra vez", "<pulsar 500,400>"),
-            ("mover el ratón", "<ir 100,120>"),
-            ("poner en la esquina", "<poner 1023,767>"),
-            ("agrandar la ventana", "<ventana 1200,850>"),
-            ("poner en la grande", "<poner 1100,800><foto window-large>"),
-            ("una medida rara", "<ventana 1003,701>"),
-            ("demasiado grande", "<ventana 8000,8000>"),
-            ("agrandar durante el juego", "<ventana 1104,768>"),
-            ("poner en la girada", "<poner 300,200><foto window-turned>"),
-        ],
-        expected: &[
-            "al empezar: [1024, 768]",
-            "poner el puntero: bien",
-            "pulsar un sitio: bien",
-            "pulsado: true",
-            "sin moverlo: true, [50, 60]",
-            "mover el ratón: bien",
-            "poner en la esquina: bien",
-            "agrandar la ventana: bien",
-            "poner en la grande: bien",
-            "una medida rara: bien",
-            "no cabe: [1000, 701]",
-            "un juego: 0, [800, 600]",
-            "no se nota: [800, 600]",
-            "al acabar: 0, [1104, 768]",
-            "girada: 0, [768, 1024]",
-            "poner en la girada: bien",
-            "derecha: [1104, 768]",
-            PROGRAMS_DONE,
-        ],
+        keys: WINDOW_KEYS,
+        expected: WINDOW_EXPECTED,
+    },
+    Scenario {
+        name: "sata-disk",
+        firmware: Firmware::Bios,
+        command_line: "prueba=disco",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Disco: SATA", "[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "efi-sata-disk",
+        firmware: Firmware::Efi,
+        command_line: "prueba=disco",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Disco: SATA", "[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "nvme-disk",
+        firmware: Firmware::Bios,
+        command_line: "prueba=disco",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Disco: NVMe", "[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "virtio-disk",
+        firmware: Firmware::Bios,
+        command_line: "prueba=disco",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &["Disco: VirtIO", "[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: "virtio-network",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\red.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["[ok] red", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "pcnet-network",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\red.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["[ok] red", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "pcnet-old-network",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\red.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["[ok] red", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: "vmsvga-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe window",
+        disk: true,
+        network: false,
+        keys: WINDOW_KEYS,
+        expected: WINDOW_EXPECTED,
+    },
+    Scenario {
+        name: "vboxsvga-window",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe window",
+        disk: true,
+        network: false,
+        keys: WINDOW_KEYS,
+        expected: WINDOW_EXPECTED,
+    },
+    Scenario {
+        name: "efi-vmsvga-window",
+        firmware: Firmware::Efi,
+        command_line: r"run=C:\Pruebas\virtualbox.exe window",
+        disk: true,
+        network: false,
+        keys: WINDOW_KEYS,
+        expected: WINDOW_EXPECTED,
     },
     Scenario {
         name: SHARED_CLIPBOARD,
@@ -3212,7 +3408,16 @@ const SCENARIOS: [Scenario; 102] = [
             ("copiar mucho fuera", "<copiar-líneas 40000>"),
             ("copiado dentro", "<pegado De dentro: ñ, 5 € 😀|otra línea>"),
             ("copiar otra vez fuera", "<copiar otra vez>"),
-            ("copiado mucho dentro", "<pegado-líneas 30000><copiar fin>"),
+            (
+                "copiado mucho dentro",
+                "<pegado-líneas 30000><copiar-imagen 61,40>",
+            ),
+            ("copiar una imagen grande", "<copiar-imagen 1601,1000>"),
+            ("imagen copiada dentro", "<pegada-imagen 75,30>"),
+            (
+                "mapa de bits copiado dentro",
+                "<pegada-imagen 90,21><copiar fin>",
+            ),
         ],
         expected: &[
             "copiar fuera: true",
@@ -3220,7 +3425,42 @@ const SCENARIOS: [Scenario; 102] = [
             "copiar mucho fuera: true",
             "no vuelve: true",
             "copiar otra vez fuera: true",
+            "copiar una imagen: true",
+            "copiar una imagen grande: true",
             "lo último: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SHARED_FOLDERS,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\shared_folders.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("cambiar desde fuera", "<crear-fuera nuevo.txt=desde fuera>"),
+            ("mirar desde fuera", "<fuera dentro.txt=desde dentro: ñ €>"),
+            ("compartir otra", "<compartir>"),
+            ("dejar de compartirla", "<no-compartir>"),
+        ],
+        expected: &[
+            "unidades: C E Z",
+            "clases: 3 4 4",
+            r"E: es VBOX_trabajo, VBoxSharedFolderFS, \Device\VBoxMiniRdr\;E:\VBoxSvr\trabajo",
+            "tamaño: bien",
+            "leer: bien",
+            "escribir: bien",
+            "carpetas: bien",
+            "errores: bien",
+            "atributos: bien",
+            "entre unidades: bien",
+            "carpeta actual: bien",
+            "en memoria: bien",
+            "un programa: bien",
+            "solo para leer: bien",
+            "cambiar desde fuera: bien",
+            "llega otra: bien",
+            "se va: bien",
             PROGRAMS_DONE,
         ],
     },
@@ -3249,6 +3489,61 @@ const SCENARIOS: [Scenario; 102] = [
             "pedido otra vez: 1",
             "Apagando.",
         ],
+    },
+    Scenario {
+        name: SAVED_STATE[0],
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe saved-all <server>",
+        disk: true,
+        network: true,
+        keys: &[
+            SAVED_KEYS[0],
+            SAVED_KEYS[1],
+            SAVED_KEYS[2],
+            SAVED_KEYS[3],
+            SAVED_KEYS[4],
+            SAVED_KEYS[5],
+            ("mirar desde fuera", "<fuera abierto.txt=antes y después>"),
+            ("copiar fuera", "<copiar copiado fuera>"),
+            ("copiado dentro", "<pegado copiado dentro>"),
+        ],
+        expected: &[
+            "sigue sonando: bien",
+            "red al volver: bien",
+            "poner en la grande: bien",
+            "archivo de fuera: bien",
+            "carpeta de fuera: bien",
+            "copiar fuera: true",
+            "disco: bien",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SAVED_STATE[1],
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe saved <server>",
+        disk: true,
+        network: true,
+        keys: SAVED_KEYS,
+        expected: SAVED_EXPECTED,
+    },
+    Scenario {
+        name: SAVED_STATE[2],
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe saved <server>",
+        disk: true,
+        network: true,
+        keys: SAVED_KEYS,
+        expected: SAVED_EXPECTED,
+    },
+    Scenario {
+        name: SAVED_STATE[3],
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\virtualbox.exe saved <server>",
+        disk: true,
+        network: true,
+        keys: SAVED_KEYS,
+        expected: SAVED_EXPECTED,
     },
     Scenario {
         name: "clock-after-pause",
@@ -3373,6 +3668,41 @@ const SCENARIOS: [Scenario; 102] = [
         network: false,
         keys: &[],
         expected: &["[ok] pruebas completadas"],
+    },
+    Scenario {
+        name: USB_STICK,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\shared_folders.exe usb",
+        disk: true,
+        network: false,
+        keys: &[
+            ("enchufar otra", "<enchufar>"),
+            ("desenchufar", "<desenchufar fuera.txt=desde dentro: ñ €>"),
+            ("enchufar otra vez", "<enchufar>"),
+        ],
+        expected: &[
+            "hay una: true",
+            r"D: es SIN TABLA, FAT32, \Device\HarddiskVolume2",
+            "sin tabla: Ok(\"hola desde la primera\")",
+            "llega otra: true",
+            r"E: es LAPIZ USB, FAT32, \Device\HarddiskVolume3",
+            "tamaño: bien",
+            "leer: bien",
+            "escribir: bien",
+            "carpetas: bien",
+            "errores: bien",
+            "atributos: bien",
+            "entre unidades: bien",
+            "carpeta actual: bien",
+            "en memoria: bien",
+            "un programa: bien",
+            "se va: true",
+            "lo que estaba abierto: 433",
+            "lo demás: 3",
+            "vuelve: true",
+            "la otra sigue: true",
+            PROGRAMS_DONE,
+        ],
     },
     Scenario {
         name: USB_INPUT,
@@ -4570,7 +4900,7 @@ fn run_temporary(
         }
         vm.delete()?;
     }
-    for old in [&serial_log, &png, &temporary] {
+    for old in [&serial_log, &vm.earlier_log(), &png, &temporary] {
         if old.exists() {
             fs::remove_file(old)?;
         }
@@ -4596,27 +4926,53 @@ fn run_temporary(
         let disk = scenario.disk.then_some(disk);
         vm.configure(&iso, disk, scenario.firmware, scenario.network)?;
         let is_heard = HEARD.iter().any(|heard| heard.0 == scenario.name);
-        if is_heard || [VOLUME_SLIDER, SETTINGS_SOUND, BLUETOOTH].contains(&scenario.name) {
+        let plays = [VOLUME_SLIDER, SETTINGS_SOUND, BLUETOOTH].contains(&scenario.name);
+        if is_heard || plays || SAVED_STATE.contains(&scenario.name) {
             let sounds = sound_folder(folder, scenario.name);
             sound::prepare(&sounds)?;
             vm.plug_sound(Some(&sounds))?;
         }
-        if [USB_INPUT, USB_KERNEL].contains(&scenario.name) {
+        if [USB_INPUT, USB_KERNEL, USB_STICK, SAVED_STATE[1]].contains(&scenario.name) {
             vm.plug_usb()?;
             match scenario.name {
-                USB_INPUT => vm.use_usb_input()?,
-                _ => vm.plug_usb_disc(&iso)?,
+                USB_KERNEL => vm.plug_usb_disc(&iso)?,
+                USB_STICK => {
+                    let program = read(&programs_dir().join("shared_folders.exe"))?;
+                    let files = [
+                        (r"Una carpeta\año 😀 €.txt", b"con nombre raro".to_vec()),
+                        ("grande.bin", shared::large()),
+                        ("hola.txt", b"hola desde work".to_vec()),
+                        ("programa.exe", program),
+                    ];
+                    stick::make(&stick::USUAL, folder, &files)?;
+                    let files = [("hola.txt", b"hola desde la primera".to_vec())];
+                    stick::make(&stick::PLAIN, folder, &files)?;
+                    vm.add_sticks()?;
+                    vm.plug_stick("0", Some(&stick::PLAIN.path(folder)))?;
+                }
+                _ => vm.use_usb_input()?,
             }
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;
         }
+        if [SHARED_FOLDERS, SAVED_STATE[0]].contains(&scenario.name) {
+            let all = vm.shared();
+            shared::prepare(&all, &programs_dir().join("shared_folders.exe"))?;
+            vm.share("trabajo", &shared::folder(&all, shared::WORK), "E:", false)?;
+            let only_read = shared::folder(&all, shared::ONLY_READ);
+            vm.share(shared::ONLY_READ, &only_read, "", false)?;
+        }
+        for (_, parts) in PARTS.iter().filter(|(name, _)| *name == scenario.name) {
+            parts.iter().try_for_each(|&part| vm.fit(part))?;
+        }
         let asks_here = [COMPARE, WATCHING, COMPLETED, TIME_SYNC, TIME_STARTUP];
-        if asks_here.contains(&scenario.name) {
+        if asks_here.contains(&scenario.name) || SAVED_STATE.contains(&scenario.name) {
             vm.reach_localhost()?;
         }
+        let has_clipboard = [SHARED_CLIPBOARD, SAVED_STATE[0]].contains(&scenario.name);
         let started = match scenario.name {
-            SHARED_CLIPBOARD => clipboard::start(vm.name).and_then(|()| vm.turn_clipboard_on()),
+            _ if has_clipboard => clipboard::start(vm.name).and_then(|()| vm.turn_clipboard_on()),
             _ => vm.start("headless"),
         };
         let output = started.and_then(|()| watch(&vm));
@@ -4631,9 +4987,7 @@ fn run_temporary(
             shot = vm.screenshot(&png);
             vm.power_off()?;
         }
-        if scenario.name == SHARED_CLIPBOARD {
-            clipboard::stop();
-        }
+        clipboard::stop();
         wait_off(&vm)?;
         output.and(shot)
     })();
@@ -4843,7 +5197,7 @@ fn wait_output(vm: &Vm, scenario: &Scenario, radio: Option<&Radio>) -> Result {
         // Before reading: if it just shut down, everything is already written. While it closes,
         // VirtualBox may reject the query.
         let crashed = vm.crash().unwrap_or(None);
-        let bytes = fs::read(vm.serial_log).unwrap_or_default();
+        let bytes = vm.output();
         if bytes.len() != written {
             (written, last_change) = (bytes.len(), Instant::now());
         }

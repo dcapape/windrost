@@ -105,7 +105,17 @@ fn full_path(path: &[u16]) -> Vec<u16> {
         (&current[..2], path)
     };
     let absolute = rest.first().is_some_and(|&c| is_separator(c));
-    let start: &[u16] = if absolute { &[] } else { &current[2..] };
+    // The current folder only counts in its own drive.
+    let is_own = |drive: &[u16]| {
+        let upper = |unit: u16| (unit as u8).to_ascii_uppercase();
+        upper(drive[0]) == upper(current[0])
+    };
+    let elsewhere = has_drive && !has_prefix && !is_own(drive);
+    let start: &[u16] = if absolute || elsewhere {
+        &[]
+    } else {
+        &current[2..]
+    };
 
     let mut parts: Vec<&[u16]> = Vec::new();
     for part in start

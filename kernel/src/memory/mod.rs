@@ -26,6 +26,8 @@ pub const SOUND_BASE: u64 = NETWORK_BASE + (1 << 30);
 pub const DISPLAY_BASE: u64 = SOUND_BASE + (1 << 30);
 /// The registers of the USB controllers.
 pub const USB_BASE: u64 = DISPLAY_BASE + (1 << 36);
+/// The registers of the rest of the devices.
+pub const DEVICES_BASE: u64 = USB_BASE + (1 << 30);
 /// For the paging tests.
 pub const SCRATCH_BASE: u64 = 0xFFFF_F000_0000_0000;
 

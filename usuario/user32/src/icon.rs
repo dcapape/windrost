@@ -569,6 +569,37 @@ pub unsafe extern "system" fn LoadIconA(module: u64, name: u64) -> u64 {
     unsafe { LoadIconW(module, name.as_ptr() as u64) }
 }
 
+/// The BMP without a file header (`CF_DIB`) of a bitmap, with 32 bits per pixel.
+pub fn packed(bitmap: u64) -> Option<Vec<u8>> {
+    // SAFETY: the function checks that it is a bitmap.
+    let (width, height, pixels) = unsafe { read_bitmap(bitmap) }?;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let header: [u32; 10] = [
+        size_of::<Header>() as u32,
+        width as u32,
+        height as u32,
+        1 | 32 << 16,
+        0,
+        pixels.len() as u32 * 4,
+        0,
+        0,
+        0,
+        0,
+    ];
+    // The usual order is from bottom to top.
+    let rows = pixels.chunks_exact(width as usize).rev().flatten();
+    let all = header.iter().chain(rows);
+    Some(all.flat_map(|unit| unit.to_le_bytes()).collect())
+}
+
+/// The other way around.
+pub fn unpacked(data: &[u8]) -> u64 {
+    // SAFETY: the function checks that everything that the header says is there.
+    unsafe { bitmap_from(data, None, false) }
+}
+
 /// Creates the bitmap described by a BMP without a file header.
 unsafe fn bitmap_from(data: &[u8], bits: Option<usize>, section: bool) -> u64 {
     if data.len() < size_of::<Header>() {

@@ -1,7 +1,8 @@
 //! What is known of a device: `IPropertyStore`. It cannot be changed.
 
+use crate::device::{Flow, INPUT, OUTPUT, identifier};
 use crate::object::{Object, Table, UNKNOWN, guid, query};
-use crate::{E_INVALIDARG, E_OUTOFMEMORY, E_POINTER, S_OK, device, give_bytes, give_text};
+use crate::{E_INVALIDARG, E_OUTOFMEMORY, E_POINTER, S_OK, give_bytes, give_text};
 
 const STORE: u128 = 0x886D8EEB_8CF2_4446_8D02_CDBA1DBDCF99;
 
@@ -27,26 +28,41 @@ const CARD_FORMAT: [u8; 40] = [
     0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
 ];
 
-/// `Speakers`, and that there are two: on the left and on the right.
+/// `Speakers` and `Microphone`, and that there are two: on the left and on the right.
 const SPEAKERS: u32 = 1;
+const MICROPHONE: u32 = 4;
 const LEFT_AND_RIGHT: u32 = 3;
 
-const ALL: [(Key, Value); 8] = [
-    // The kind of device, its card and both names together, which is what is shown.
-    ((DEVICE, 2), Value::Text("Altavoces")),
-    ((INTERFACE, 2), Value::Text("mi-os")),
-    ((DEVICE, 14), Value::Text("Altavoces (mi-os)")),
-    ((DEVICE, 24), Value::Text("HDAUDIO")),
-    ((ENDPOINT, 0), Value::Number(SPEAKERS)),
-    ((ENDPOINT, 3), Value::Number(LEFT_AND_RIGHT)),
-    ((ENDPOINT, 4), Value::Text(device::IDENTIFIER)),
-    ((ENGINE, 0), Value::Bytes(&CARD_FORMAT)),
-];
+type Properties = [(Key, Value); 8];
+
+const fn all(flow: Flow, name: &'static str, whole: &'static str, kind: u32) -> Properties {
+    [
+        // The kind of device, its card and both names together, which is what is shown.
+        ((DEVICE, 2), Value::Text(name)),
+        ((INTERFACE, 2), Value::Text("mi-os")),
+        ((DEVICE, 14), Value::Text(whole)),
+        ((DEVICE, 24), Value::Text("HDAUDIO")),
+        ((ENDPOINT, 0), Value::Number(kind)),
+        ((ENDPOINT, 3), Value::Number(LEFT_AND_RIGHT)),
+        ((ENDPOINT, 4), Value::Text(identifier(flow))),
+        ((ENGINE, 0), Value::Bytes(&CARD_FORMAT)),
+    ]
+}
+
+static OF_OUTPUT: Properties = all(OUTPUT, "Altavoces", "Altavoces (mi-os)", SPEAKERS);
+static OF_INPUT: Properties = all(INPUT, "Micrófono", "Micrófono (mi-os)", MICROPHONE);
+
+unsafe fn properties(this: u64) -> &'static Properties {
+    match unsafe { Object::<Flow>::at(this).data } {
+        INPUT => &OF_INPUT,
+        _ => &OF_OUTPUT,
+    }
+}
 
 static TABLE: Table<8> = Table([
     store_query as *const (),
-    Object::<()>::add_reference as *const (),
-    Object::<()>::release as *const (),
+    Object::<Flow>::add_reference as *const (),
+    Object::<Flow>::release as *const (),
     count as *const (),
     key_at as *const (),
     value_of as *const (),
@@ -54,27 +70,27 @@ static TABLE: Table<8> = Table([
     commit as *const (),
 ]);
 
-pub fn create() -> u64 {
-    Object::create(&TABLE, ())
+pub fn create(flow: Flow) -> u64 {
+    Object::create(&TABLE, flow)
 }
 
 unsafe extern "system" fn store_query(this: u64, id: *const u8, target: *mut u64) -> i32 {
     unsafe { query(this, id, target, &[UNKNOWN, STORE]) }
 }
 
-unsafe extern "system" fn count(_this: u64, target: *mut u32) -> i32 {
+unsafe extern "system" fn count(this: u64, target: *mut u32) -> i32 {
     if target.is_null() {
         return E_POINTER;
     }
-    unsafe { *target = ALL.len() as u32 };
+    unsafe { *target = properties(this).len() as u32 };
     S_OK
 }
 
-unsafe extern "system" fn key_at(_this: u64, index: u32, target: *mut u8) -> i32 {
+unsafe extern "system" fn key_at(this: u64, index: u32, target: *mut u8) -> i32 {
     if target.is_null() {
         return E_POINTER;
     }
-    let Some(&((set, number), _)) = ALL.get(index as usize) else {
+    let Some(&((set, number), _)) = (unsafe { properties(this) }).get(index as usize) else {
         return E_INVALIDARG;
     };
     unsafe {
@@ -97,7 +113,7 @@ unsafe extern "system" fn key_at(_this: u64, index: u32, target: *mut u8) -> i32
 }
 
 /// `PROPVARIANT`: the type, and a number or a size and an address.
-unsafe extern "system" fn value_of(_this: u64, key: *const u8, target: *mut [u64; 3]) -> i32 {
+unsafe extern "system" fn value_of(this: u64, key: *const u8, target: *mut [u64; 3]) -> i32 {
     const EMPTY: u64 = 0;
     const NUMBER: u64 = 19;
     const TEXT: u64 = 31;
@@ -107,7 +123,7 @@ unsafe extern "system" fn value_of(_this: u64, key: *const u8, target: *mut [u64
     }
     unsafe {
         let key = (guid(key), key.add(16).cast::<u32>().read_unaligned());
-        let found = ALL.iter().find(|(known, _)| *known == key);
+        let found = properties(this).iter().find(|(known, _)| *known == key);
         *target = match found.map(|(_, value)| *value) {
             None => [EMPTY; 3],
             Some(Value::Number(number)) => [NUMBER, number as u64, 0],

@@ -1,5 +1,5 @@
-//! From the format of each program to the only one of the kernel: 48 000 frames per second, with two
-//! 16-bit samples. `winmm` also uses it.
+//! From the format of each program to the only one of the kernel, 48 000 frames per second with two
+//! 16-bit samples, and the other way round for what is recorded. `winmm` also uses it.
 
 use alloc::vec::Vec;
 use comun::nt::sound;
@@ -107,6 +107,29 @@ impl Format {
         }
     }
 
+    /// A frame of the kernel's, in this format. Whoever wants more than two channels has silence in
+    /// the rest.
+    #[allow(dead_code)]
+    fn put(self, [left, right]: Frame, target: &mut Vec<u8>) {
+        for channel in 0..self.channels {
+            let sample = match (self.channels, channel) {
+                (1, _) => ((left as i32 + right as i32) / 2) as i16,
+                (_, 0) => left,
+                (_, 1) => right,
+                _ => 0,
+            };
+            let part = sample as f32 / 32_768.0;
+            match self.samples {
+                Samples::Byte => target.push(((sample >> 8) + 128) as u8),
+                Samples::Short => target.extend(sample.to_le_bytes()),
+                Samples::Three => target.extend(&((sample as i32) << 8).to_le_bytes()[..3]),
+                Samples::Long => target.extend(((sample as i32) << 16).to_le_bytes()),
+                Samples::Float => target.extend(part.to_le_bytes()),
+                Samples::Double => target.extend((part as f64).to_le_bytes()),
+            }
+        }
+    }
+
     /// The sample of one channel of a frame, between -1 and 1.
     #[allow(dead_code)]
     pub fn channel(self, frame: &[u8], index: usize) -> f32 {
@@ -196,9 +219,8 @@ fn common(mut a: usize, mut b: usize) -> usize {
 }
 
 impl Resampler {
-    fn new(from: u32) -> Self {
-        let to = sound::RATE as usize;
-        let from = from as usize;
+    fn new(from: u32, to: u32) -> Self {
+        let (from, to) = (from as usize, to as usize);
         let divisor = common(from, to);
         let (from, to) = (from / divisor, to / divisor);
         let phases = to.min(MOST_PHASES);
@@ -250,6 +272,57 @@ impl Resampler {
     }
 }
 
+impl Resampler {
+    fn reset(&mut self) {
+        self.history.clear();
+        self.history.resize(self.reach - 1, [0.0; 2]);
+        (self.at, self.part) = (0, 0);
+    }
+}
+
+/// From what is recorded to the format of a program.
+#[allow(dead_code)]
+pub struct Recorder {
+    pub format: Format,
+    resampler: Option<Resampler>,
+    /// It is reused each time.
+    frames: Vec<Frame>,
+}
+
+#[allow(dead_code)]
+impl Recorder {
+    pub fn new(format: Format) -> Self {
+        Self {
+            format,
+            resampler: (format.rate != sound::RATE)
+                .then(|| Resampler::new(sound::RATE, format.rate)),
+            frames: Vec::new(),
+        }
+    }
+
+    /// Adds to `target` what comes out of those frames.
+    pub fn push(&mut self, frames: &[Frame], target: &mut Vec<u8>) {
+        let Some(resampler) = &mut self.resampler else {
+            frames
+                .iter()
+                .for_each(|&frame| self.format.put(frame, target));
+            return;
+        };
+        let parts = |frame: &Frame| frame.map(|sample| sample as f32 / 32_768.0);
+        self.frames.clear();
+        resampler.push(frames.iter().map(parts), &mut self.frames);
+        for &frame in &self.frames {
+            self.format.put(frame, target);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        if let Some(resampler) = &mut self.resampler {
+            resampler.reset();
+        }
+    }
+}
+
 /// The ideal filter, softened towards the edges with a Blackman window.
 fn weight(distance: f64, reach: f64, cut: f64) -> f64 {
     use core::f64::consts::PI;
@@ -281,7 +354,8 @@ impl Converter {
             format,
             given: 0,
             made: 0,
-            resampler: (format.rate != sound::RATE).then(|| Resampler::new(format.rate)),
+            resampler: (format.rate != sound::RATE)
+                .then(|| Resampler::new(format.rate, sound::RATE)),
         }
     }
 
@@ -313,9 +387,7 @@ impl Converter {
     pub fn reset(&mut self) {
         (self.given, self.made) = (0, 0);
         if let Some(resampler) = &mut self.resampler {
-            resampler.history.clear();
-            resampler.history.resize(resampler.reach - 1, [0.0; 2]);
-            (resampler.at, resampler.part) = (0, 0);
+            resampler.reset();
         }
     }
 

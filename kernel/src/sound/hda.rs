@@ -3,23 +3,18 @@
 //! Adapted from the `ihdad` driver of Redox OS, copyright (c) 2017 Redox OS, under the MIT license
 //! that is in `LICENSE-redox`, with Intel's public specification (High Definition Audio, revision
 //! 1.0a). What changes: it always talks to the codecs through the command rings, looks at all of
-//! them, follows any connection and not only the usual one, sounds through every output and does
-//! not use interrupts: whoever fills the buffer looks at how far the card has got.
+//! them, follows any connection and not only the usual one, sounds through every output, records and
+//! does not use interrupts: whoever fills the buffer looks at how far the card has got.
 
-use crate::arch::pci::{self, Device};
+use super::card::{Card, FRAMES, Failure, Frame, PAGES, Result, wait};
+use crate::arch::pci;
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{OutOfMemory, PAGE_SIZE, SOUND_BASE, frames, phys_to_virt};
 use crate::scheduler;
-use crate::time;
 use alloc::vec::Vec;
-use core::hint::spin_loop;
 use core::ptr;
 use core::sync::atomic::{Ordering, fence};
 
-/// Left and right.
-pub type Frame = [i16; 2];
-
-pub const RATE: u32 = 48_000;
 /// The same thing in the card's own terms: 48 kHz, 16 bits, two channels.
 const FORMAT: u16 = 0x0011;
 
@@ -64,13 +59,10 @@ const STREAM_RUN: u16 = 1 << 1;
 const NOTICES: u8 = 0b111 << 2;
 /// A stream that can be of either direction goes outwards.
 const OUTWARDS: u8 = 1 << 2;
-/// The number the codec knows the stream by. Zero is for none.
+/// The numbers the codec knows the streams by. Zero is for none.
 const NUMBER: u8 = 1;
+const INPUT_NUMBER: u8 = 2;
 
-/// Pages of the buffer, and pieces it is given to the card in.
-const PAGES: usize = 16;
-/// Frames in the buffer: about a third of a second.
-pub const FRAMES: usize = PAGES * PAGE_SIZE as usize / size_of::<Frame>();
 const FRAMES_PER_PAGE: usize = FRAMES / PAGES;
 
 // What a codec is told: twelve bits, or four if the data takes up sixteen.
@@ -102,28 +94,20 @@ const IS_DIGITAL: u32 = 1 << 9;
 
 const PIN_IS_OUTPUT: u32 = 1 << 4;
 const PIN_HAS_AMPLIFIER_POWER: u32 = 1 << 16;
+const PIN_IS_INPUT: u32 = 1 << 5;
+/// It can power a microphone, at 80% of its own voltage.
+const PIN_HAS_POWER: u32 = 1 << 12;
 const PIN_OUTPUT: u8 = 1 << 6;
+const PIN_INPUT: u8 = 1 << 5;
+const PIN_POWER: u8 = 4;
 const PIN_HEADPHONES: u8 = 1 << 7;
 
 // Kinds of widget.
 const CONVERTER: u32 = 0;
+const INPUT_CONVERTER: u32 = 1;
 const MIXER: u32 = 2;
 const SELECTOR: u32 = 3;
 const CONNECTOR: u32 = 4;
-
-pub enum Failure {
-    NoMemory,
-    /// It does not answer as it should, or has no output.
-    Broken(&'static str),
-}
-
-impl From<OutOfMemory> for Failure {
-    fn from(_: OutOfMemory) -> Self {
-        Self::NoMemory
-    }
-}
-
-type Result<T = ()> = core::result::Result<T, Failure>;
 
 /// Size of the registers: 8, 16 and 32 bits.
 trait Register: Copy {}
@@ -144,19 +128,6 @@ fn write<T: Register>(register: u64, value: T) {
 fn write_address(register: u64, phys: u64) {
     write(register, phys as u32);
     write(register + 4, (phys >> 32) as u32);
-}
-
-/// Waits for the card to do something, which usually takes it microseconds.
-fn wait(what: &'static str, done: impl Fn() -> bool) -> Result {
-    const PATIENCE: i64 = 1_000_000; // 100 ms
-    let start = time::uptime();
-    while !done() {
-        if time::uptime() - start > PATIENCE {
-            return Err(Failure::Broken(what));
-        }
-        spin_loop();
-    }
-    Ok(())
 }
 
 /// The rings through which the codecs are talked to.
@@ -378,21 +349,198 @@ fn open_outputs(codecs: &mut Codecs, codec: u16) -> Result<usize> {
     Ok(opened)
 }
 
-pub struct Card {
-    /// Where the registers of the output stream are.
+/// The ways from a converter of sound into numbers to where something can be plugged in, and how good
+/// each one is.
+fn inputs(
+    codecs: &mut Codecs,
+    node: u16,
+    steps: &mut Vec<Step>,
+    found: &mut Vec<(u32, Vec<Step>)>,
+) -> Result {
+    const DEEPEST: usize = 6;
+    const NOTHING_CONNECTED: u32 = 1;
+    const LINE: u32 = 0x8;
+    const MICROPHONE: u32 = 0xA;
+    const BUILT_IN: u32 = 2;
+    let widget = kind(codecs.parameter(node, WIDGET)?);
+    if widget == CONNECTOR {
+        let configuration = codecs.ask(node, GET_PIN_CONFIGURATION, 0)?;
+        let is_input = codecs.parameter(node, PIN)? & PIN_IS_INPUT != 0;
+        let connection = configuration >> 30;
+        let quality = match configuration >> 20 & 0xF {
+            MICROPHONE if connection == BUILT_IN => 3,
+            MICROPHONE => 2,
+            LINE => 1,
+            _ => return Ok(()),
+        };
+        if is_input && connection != NOTHING_CONNECTED {
+            steps.push((node, 0));
+            found.push((quality, steps.clone()));
+            steps.pop();
+        }
+        return Ok(());
+    }
+    let passes = matches!(widget, MIXER | SELECTOR) || steps.is_empty();
+    if !passes || steps.len() == DEEPEST {
+        return Ok(());
+    }
+    for (index, from) in codecs.connections(node)?.into_iter().enumerate() {
+        steps.push((node, index as u8));
+        inputs(codecs, from, steps, found)?;
+        steps.pop();
+    }
+    Ok(())
+}
+
+/// Opens the way of the sound from an input.
+fn open_input(codecs: &mut Codecs, group: u16, steps: &[Step]) -> Result {
+    for &(node, connection) in steps {
+        codecs.ask(node, SET_POWER, 0)?;
+        let widget = codecs.parameter(node, WIDGET)?;
+        let kind = kind(widget);
+        if kind == SELECTOR || kind == INPUT_CONVERTER && codecs.connections(node)?.len() > 1 {
+            codecs.ask(node, SET_CONNECTION, connection)?;
+        }
+        let gains = if widget & OWN_GAIN != 0 { node } else { group };
+        if widget & HAS_INPUT_GAIN != 0 {
+            let gain = codecs.parameter(gains, INPUT_GAIN)? as u16 & 0x7F;
+            codecs.set(node, SET_GAIN, 0x7000 | (connection as u16) << 8 | gain)?;
+        }
+        if widget & HAS_OUTPUT_GAIN != 0 && kind != CONNECTOR {
+            let gain = codecs.parameter(gains, OUTPUT_GAIN)? as u16 & 0x7F;
+            codecs.set(node, SET_GAIN, 0xB000 | gain)?;
+        }
+        if kind == INPUT_CONVERTER {
+            codecs.ask(node, SET_STREAM, INPUT_NUMBER << 4)?;
+            codecs.set(node, SET_FORMAT, FORMAT)?;
+        }
+        if kind == CONNECTOR {
+            let has_power = codecs.parameter(node, PIN)? & PIN_HAS_POWER != 0;
+            let power = if has_power { PIN_POWER } else { 0 };
+            codecs.ask(node, SET_PIN, PIN_INPUT | power)?;
+        }
+    }
+    Ok(())
+}
+
+/// Opens the best input of a codec. Returns whether it has any.
+fn open_best_input(codecs: &mut Codecs, codec: u16) -> Result<bool> {
+    let mut found = Vec::new();
+    let mut groups = Vec::new();
+    for group in codecs.nodes(codec << 8)? {
+        if codecs.parameter(group, GROUP_KIND)? & 0xFF != AUDIO_GROUP {
+            continue;
+        }
+        for node in codecs.nodes(group)? {
+            let widget = codecs.parameter(node, WIDGET)?;
+            if kind(widget) == INPUT_CONVERTER && widget & IS_DIGITAL == 0 {
+                inputs(codecs, node, &mut Vec::new(), &mut found)?;
+                groups.resize(found.len(), group);
+            }
+        }
+    }
+    let best = found
+        .iter()
+        .zip(&groups)
+        .max_by_key(|((quality, _), _)| *quality);
+    let Some(((_, steps), &group)) = best else {
+        return Ok(false);
+    };
+    codecs.ask(group, SET_POWER, 0)?;
+    open_input(codecs, group, steps)?;
+    Ok(true)
+}
+
+/// One of the ways of the sound, with its buffer.
+struct Line {
+    /// Where its registers are.
     stream: u64,
+    /// The number of the codec and the direction.
+    number: u8,
     pages: Vec<u64>,
     /// The list of pieces of the buffer.
     list: u64,
 }
 
-impl Card {
+impl Line {
+    fn new(stream: u16, number: u8, reaches_all: bool) -> Result<Self> {
+        let mut pages = Vec::new();
+        for _ in 0..=PAGES {
+            pages.push(frames::allocate()?);
+        }
+        if !reaches_all && pages.iter().any(|page| page >> 32 != 0) {
+            return Err(Failure::NoMemory);
+        }
+        let list = pages.pop().ok_or(OutOfMemory)?;
+        for (index, &page) in pages.iter().enumerate() {
+            // Address, size and whether it notifies on finishing: VirtualBox moves the sound from
+            // one notification to the next, although nobody listens to them.
+            let piece = [page as u32, (page >> 32) as u32, PAGE_SIZE as u32, 1];
+            // SAFETY: the page is ours and they fit with room to spare.
+            unsafe { phys_to_virt::<[u32; 4]>(list).add(index).write(piece) };
+        }
+        Ok(Self {
+            stream: STREAMS + stream as u64 * STREAM_SIZE,
+            number,
+            pages,
+            list,
+        })
+    }
+
+    fn start(&self) -> Result {
+        let at = self.stream;
+        self.stop();
+        write(at + CONTROL, STREAM_RESET);
+        wait("el sonido no se reinicia", || {
+            read::<u16>(at + CONTROL) & STREAM_RESET != 0
+        })?;
+        write(at + CONTROL, 0u16);
+        wait("el sonido no vuelve", || {
+            read::<u16>(at + CONTROL) & STREAM_RESET == 0
+        })?;
+        write(at + STATUS, NOTICES);
+        write(at + STREAM_NUMBER, self.number);
+        write(at + LENGTH, PAGES as u32 * PAGE_SIZE as u32);
+        write(at + LAST_PIECE, PAGES as u16 - 1);
+        write(at + STREAM_FORMAT, FORMAT);
+        write_address(at + PIECES, self.list);
+        fence(Ordering::SeqCst);
+        write(at + CONTROL, STREAM_RUN);
+        Ok(())
+    }
+
+    fn stop(&self) {
+        write(self.stream + CONTROL, 0u16);
+        let _ = wait("", || read::<u16>(self.stream + CONTROL) & STREAM_RUN == 0);
+    }
+
+    fn position(&self) -> usize {
+        let position = read::<u32>(self.stream + POSITION) as usize / size_of::<Frame>() % FRAMES;
+        // What there is up to there is read afterwards.
+        fence(Ordering::SeqCst);
+        position
+    }
+
+    fn place(&self, index: usize) -> *mut Frame {
+        let index = index % FRAMES;
+        let page = phys_to_virt::<Frame>(self.pages[index / FRAMES_PER_PAGE]);
+        // SAFETY: the index does not go past the page.
+        unsafe { page.add(index % FRAMES_PER_PAGE) }
+    }
+}
+
+pub struct Hda {
+    output: Line,
+    input: Option<Line>,
+}
+
+impl Hda {
     /// Finds a card and starts it. It is only called once: its memory is never freed.
     pub fn find() -> Result<Option<Self>> {
         let Some(device) = pci::devices().find(|device| device.class().0 == CLASS) else {
             return Ok(None);
         };
-        let Some(phys) = Device::memory(device) else {
+        let Some(phys) = device.memory(0) else {
             return Ok(None);
         };
         device.enable();
@@ -423,9 +571,11 @@ impl Card {
 
         let present: u16 = read(CODECS_PRESENT);
         let mut codecs = Codecs::start()?;
-        let mut outputs = 0;
+        let (mut outputs, mut has_input) = (0, false);
         for codec in (0..15).filter(|codec| present >> codec & 1 != 0) {
             outputs += open_outputs(&mut codecs, codec)?;
+            // Without being able to record, it can still sound.
+            has_input = has_input || open_best_input(&mut codecs, codec).unwrap_or(false);
         }
         if outputs == 0 {
             return Err(Failure::Broken("no tiene salidas"));
@@ -437,67 +587,65 @@ impl Card {
         if outputs == 0 && both == 0 {
             return Err(Failure::Broken("no tiene por dónde enviar el sonido"));
         }
-        let mut pages = Vec::new();
-        for _ in 0..=PAGES {
-            pages.push(frames::allocate()?);
-        }
         const WIDE_ADDRESSES: u16 = 1;
-        if capabilities & WIDE_ADDRESSES == 0 && pages.iter().any(|page| page >> 32 != 0) {
-            return Err(Failure::NoMemory);
-        }
-        let list = pages.pop().ok_or(OutOfMemory)?;
-        for (index, &page) in pages.iter().enumerate() {
-            // Address, size and whether it notifies on finishing: VirtualBox moves the sound from
-            // one notification to the next, although nobody listens to them.
-            let piece = [page as u32, (page >> 32) as u32, PAGE_SIZE as u32, 1];
-            // SAFETY: the page is ours and they fit with room to spare.
-            unsafe { phys_to_virt::<[u32; 4]>(list).add(index).write(piece) };
-        }
+        let reaches_all = capabilities & WIDE_ADDRESSES != 0;
+        let input = match has_input && inputs > 0 {
+            true => Some(Line::new(0, INPUT_NUMBER << 4, reaches_all)?),
+            false => None,
+        };
         Ok(Self {
-            stream: STREAMS + inputs as u64 * STREAM_SIZE,
-            pages,
-            list,
+            output: Line::new(inputs, NUMBER << 4 | OUTWARDS, reaches_all)?,
+            input,
         })
     }
+}
 
-    /// Starts to sound from the beginning of the buffer.
-    pub fn play(&self) -> Result {
-        let at = self.stream;
-        self.stop();
-        write(at + CONTROL, STREAM_RESET);
-        wait("la salida no se reinicia", || {
-            read::<u16>(at + CONTROL) & STREAM_RESET != 0
-        })?;
-        write(at + CONTROL, 0u16);
-        wait("la salida no vuelve", || {
-            read::<u16>(at + CONTROL) & STREAM_RESET == 0
-        })?;
-        write(at + STATUS, NOTICES);
-        write(at + STREAM_NUMBER, NUMBER << 4 | OUTWARDS);
-        write(at + LENGTH, PAGES as u32 * PAGE_SIZE as u32);
-        write(at + LAST_PIECE, PAGES as u16 - 1);
-        write(at + STREAM_FORMAT, FORMAT);
-        write_address(at + PIECES, self.list);
-        fence(Ordering::SeqCst);
-        write(at + CONTROL, STREAM_RUN);
-        Ok(())
+impl Card for Hda {
+    fn name(&self) -> &'static str {
+        "Intel HD Audio"
     }
 
-    pub fn stop(&self) {
-        write(self.stream + CONTROL, 0u16);
-        let _ = wait("", || read::<u16>(self.stream + CONTROL) & STREAM_RUN == 0);
+    fn play(&self) -> Result {
+        self.output.start()
     }
 
-    /// The frame of the buffer that is sounding.
-    pub fn position(&self) -> usize {
-        read::<u32>(self.stream + POSITION) as usize / size_of::<Frame>() % FRAMES
+    fn stop(&self) {
+        self.output.stop();
     }
 
-    /// Leaves a frame in its place in the buffer.
-    pub fn put(&self, index: usize, frame: Frame) {
-        let index = index % FRAMES;
-        let page = phys_to_virt::<Frame>(self.pages[index / FRAMES_PER_PAGE]);
-        // SAFETY: the page is ours and the index does not go past it.
-        unsafe { page.add(index % FRAMES_PER_PAGE).write_volatile(frame) };
+    fn position(&self) -> usize {
+        self.output.position()
+    }
+
+    fn put(&self, index: usize, frame: Frame) {
+        // SAFETY: the page is ours.
+        unsafe { self.output.place(index).write_volatile(frame) };
+    }
+
+    fn can_record(&self) -> bool {
+        self.input.is_some()
+    }
+
+    fn record(&self) -> Result {
+        match &self.input {
+            Some(input) => input.start(),
+            None => Err(Failure::Broken("no tiene entradas")),
+        }
+    }
+
+    fn stop_recording(&self) {
+        if let Some(input) = &self.input {
+            input.stop();
+        }
+    }
+
+    fn recorded(&self) -> usize {
+        self.input.as_ref().map_or(0, Line::position)
+    }
+
+    fn take(&self, index: usize) -> Frame {
+        // SAFETY: the page is ours.
+        let read = |input: &Line| unsafe { input.place(index).read_volatile() };
+        self.input.as_ref().map_or([0; 2], read)
     }
 }

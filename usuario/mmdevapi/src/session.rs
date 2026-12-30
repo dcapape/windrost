@@ -19,7 +19,7 @@ pub const MANAGERS: [u128; 2] = [MANAGER, MANAGER_2];
 const LIST: u128 = 0xE2F5BB11_0570_40CA_ACDD_3AA01277DEE8;
 const CONTROL: u128 = 0xF4B1A599_7266_4319_A8CA_E70ACB11E8CD;
 const CONTROL_2: u128 = 0xBFB7FF88_7239_4FC9_8FA2_07C950BE9C6D;
-const VOLUME: u128 = 0x87CE5498_68D6_44E5_9215_6DA47EF883D8;
+pub const VOLUME: u128 = 0x87CE5498_68D6_44E5_9215_6DA47EF883D8;
 /// What a client gives of its program.
 pub const SERVICES: [u128; 3] = [CONTROL, CONTROL_2, VOLUME];
 
@@ -317,7 +317,7 @@ unsafe extern "system" fn forget(_this: u64, listener: u64) -> i32 {
 
 unsafe extern "system" fn identifier(this: u64, target: *mut u64) -> i32 {
     let process = unsafe { owner(this) };
-    let text = alloc::format!("{}|{process}", device::IDENTIFIER);
+    let text = alloc::format!("{}|{process}", device::identifier(device::OUTPUT));
     unsafe { put_text(target, &text) }
 }
 

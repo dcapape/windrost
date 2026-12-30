@@ -1,10 +1,16 @@
-//! File system: the `C:` drive and the open files.
+//! File system: the `C:` drive, the folders shared by the computer and the open files.
 
+mod ahci;
 mod ata;
+mod disk;
 mod dma;
 mod fat;
 mod journal;
+mod nvme;
+mod plugged;
 pub mod setup;
+mod shared;
+mod virtio_scsi;
 mod watch;
 
 use crate::port::Link;
@@ -15,15 +21,22 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use comun::nt::{DiskInformation, Status, file, link, notify};
+use comun::nt::{
+    DiskInformation, DriveMap, Status, VOLUME_DEVICE, VolumeSizeInformation, file, link, notify,
+};
 use core::sync::atomic::{AtomicU64, Ordering};
+use disk::Disk;
+pub use disk::{Drive, MAX_SECTORS, SECTOR};
 pub use dma::{interrupt, is_busy};
 use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
+use plugged::Local;
+pub use plugged::{plug, save, unplug};
 pub use setup::{create_folders, install};
+pub use shared::share;
 use watch::{Ended, Watch};
 
-type Result<T = ()> = core::result::Result<T, Status>;
+pub type Result<T = ()> = core::result::Result<T, Status>;
 
 const READ_ACCESS: u32 = file::READ_DATA;
 const WRITE_ACCESS: u32 = file::WRITE_DATA | file::APPEND_DATA;
@@ -32,7 +45,7 @@ const SHARED_ACCESS: u32 = READ_ACCESS | WRITE_ACCESS | file::DELETE;
 
 /// How much the disk has worked since boot.
 pub fn disk_usage() -> DiskInformation {
-    ata::USAGE.information()
+    disk::usage()
 }
 
 /// How often whatever has changed is saved to disk.
@@ -44,6 +57,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static FILES: Mutex<Option<Files>> = Mutex::new(None);
 
 struct Files {
+    letter: char,
     volume: Volume,
     /// Open files; all the handles of one share this data.
     open: Vec<Shared>,
@@ -79,6 +93,10 @@ pub struct OpenFile {
     pub position: Mutex<u64>,
     pub scan: Mutex<Option<Scan>>,
     pub link: Link,
+    /// It is in the computer, and not in a disk of the machine.
+    outside: Option<Arc<shared::File>>,
+    /// It is in something that has been plugged in, and not in `C:`.
+    local: Option<Arc<Local>>,
 }
 
 /// A folder enumeration in progress.
@@ -110,10 +128,10 @@ impl OpenOptions {
 
 /// Mounts the disk. Returns its capacity in bytes.
 pub fn init() -> Result<u64> {
-    let disk = ata::Disk::detect().ok_or(Status::NO_SUCH_FILE)?;
+    let disk = Disk::detect().ok_or(Status::NO_SUCH_FILE)?;
     let volume = Volume::mount(disk)?;
     let capacity = volume.capacity();
-    *FILES.lock() = Some(Files::new(volume));
+    *FILES.lock() = Some(Files::new('C', volume));
     scheduler::spawn("disco", scheduler::NORMAL, keep_saving).map_err(|_| Status::NO_MEMORY)?;
     Ok(capacity)
 }
@@ -151,22 +169,22 @@ pub fn remount() -> Result {
 
 /// Like `remount`, and from then on the CPU moves the data. For the benchmarks.
 pub fn remount_without_dma() -> Result {
-    remount_with(ata::Disk::stop_dma)
+    remount_with(Disk::stop_dma)
 }
 
 /// Like `remount`, with a disk that stops answering over DMA. For the tests.
 pub fn remount_silenced() -> Result {
-    remount_with(ata::Disk::silence)
+    remount_with(Disk::silence)
 }
 
-fn remount_with(change: impl FnOnce(&mut ata::Disk)) -> Result {
+fn remount_with(change: impl FnOnce(&mut Disk)) -> Result {
     let mut files = FILES.lock();
     let old = files.take().ok_or(Status::NO_SUCH_FILE)?;
     assert!(old.open.is_empty(), "quedan archivos abiertos");
     let mut disk = old.volume.unmount()?;
     change(&mut disk);
     let volume = Volume::mount(disk)?;
-    *files = Some(Files::new(volume));
+    *files = Some(Files::new('C', volume));
     Ok(())
 }
 
@@ -174,6 +192,7 @@ fn remount_with(change: impl FnOnce(&mut ata::Disk)) -> Result {
 /// who tries to use it afterwards is left waiting. If it cannot be saved, everything stays as it
 /// was.
 pub fn shut_down() -> Result {
+    plugged::finish();
     let mut guard = FILES.lock();
     if let Some(files) = guard.as_mut() {
         files.volume.flush()?;
@@ -184,16 +203,36 @@ pub fn shut_down() -> Result {
     Ok(())
 }
 
+/// What has been done with the files of a drive, and whom to tell once nobody holds them.
+struct Finished<T> {
+    result: Result<T>,
+    ended: Vec<Ended>,
+}
+
+impl<T> Finished<T> {
+    fn finish(self) -> Result<T> {
+        for ended in self.ended {
+            ended.announce();
+        }
+        self.result
+    }
+}
+
+fn with<T>(files: &mut Files, action: impl FnOnce(&mut Files) -> Result<T>) -> Finished<T> {
+    Finished {
+        result: action(files),
+        ended: core::mem::take(&mut files.ended),
+    }
+}
+
+/// Does something with the files of `C:`.
 fn with_files<T>(action: impl FnOnce(&mut Files) -> Result<T>) -> Result<T> {
-    let (result, ended) = {
+    let finished = {
         let mut files = FILES.lock();
         let files = files.as_mut().ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
-        (action(files), core::mem::take(&mut files.ended))
+        with(files, action)
     };
-    for ended in ended {
-        ended.announce();
-    }
-    result
+    finished.finish()
 }
 
 /// Specific permissions the generic ones are equivalent to.
@@ -218,17 +257,24 @@ fn allows(share: u32, access: u32) -> bool {
         && (access & file::DELETE == 0 || share & file::SHARE_DELETE != 0)
 }
 
-/// Splits an NT path (`\??\C:\a\b`) into its parts.
-fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
+/// The drive of an NT path (`\??\C:\a\b`), in uppercase, and the rest.
+fn split_drive(path: &str) -> Result<(char, &str)> {
     let path = path
         .strip_prefix(r"\??\")
         .ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
     let (drive, rest) = path
         .split_at_checked(2)
         .ok_or(Status::OBJECT_NAME_INVALID)?;
-    if !drive.eq_ignore_ascii_case("C:") {
-        return Err(Status::OBJECT_PATH_NOT_FOUND);
+    match drive.as_bytes() {
+        &[letter, b':'] if letter.is_ascii_alphabetic() => {
+            Ok((letter.to_ascii_uppercase() as char, rest))
+        }
+        _ => Err(Status::OBJECT_PATH_NOT_FOUND),
     }
+}
+
+/// Splits what goes after the drive into its parts, and tells whether it has to be a folder.
+fn split_rest(rest: &str) -> Result<(Vec<&str>, bool)> {
     let rest = rest.strip_prefix('\\').ok_or(Status::OBJECT_NAME_INVALID)?;
     let (rest, needs_directory) = match rest.strip_suffix('\\') {
         Some(rest) => (rest, true),
@@ -243,6 +289,32 @@ fn split_path(path: &str) -> Result<(Vec<&str>, bool)> {
         return Err(Status::OBJECT_NAME_INVALID);
     }
     Ok((parts, needs_directory))
+}
+
+/// The letters of the drives there are, and the kind of each one, with the values of `GetDriveType`.
+pub fn drives() -> Vec<(char, u8)> {
+    let own = FILES.lock().is_some().then_some(('C', DriveMap::FIXED));
+    let locals = plugged::all();
+    let locals = locals.iter().map(|local| (local.letter, local.kind()));
+    let shared = shared::drives();
+    let shared = shared.iter().map(|drive| (drive.letter, DriveMap::REMOTE));
+    own.into_iter().chain(locals).chain(shared).collect()
+}
+
+/// The device of a path like `C:\a`, and what goes after the drive.
+pub fn device(path: &str) -> (String, &str) {
+    let mut start = path.chars();
+    let drive = start.next().filter(|&letter| letter != 'C');
+    if let Some(local) = drive.and_then(plugged::find) {
+        return (local.device(), &path[2..]);
+    }
+    match drive.and_then(shared::drive) {
+        Some(drive) => (drive.device(), &path[2..]),
+        None => (
+            VOLUME_DEVICE.into(),
+            path.strip_prefix("C:").unwrap_or(path),
+        ),
+    }
 }
 
 /// Where a link leads, if what it holds is correct.
@@ -271,7 +343,7 @@ fn link_target(data: &[u8]) -> Result<String> {
 }
 
 /// The path that results from following a link that is in `folder`, with whatever came after it.
-fn redirect(folder: &str, target: &str, rest: &[&str], slash: bool) -> String {
+fn redirect(letter: char, folder: &str, target: &str, rest: &[&str], slash: bool) -> String {
     let mut path = String::from(target);
     if !target.starts_with(r"\??\") {
         // From the root, or from the folder of the link.
@@ -284,7 +356,7 @@ fn redirect(folder: &str, target: &str, rest: &[&str], slash: bool) -> String {
                 part => parts.push(part),
             }
         }
-        path = alloc::format!(r"\??\C:\{}", parts.join("\\"));
+        path = alloc::format!(r"\??\{letter}:\{}", parts.join("\\"));
     }
     for part in rest {
         if !path.ends_with('\\') {
@@ -316,8 +388,9 @@ enum Step {
 }
 
 impl Files {
-    fn new(volume: Volume) -> Self {
+    fn new(letter: char, volume: Volume) -> Self {
         Self {
+            letter,
             volume,
             open: Vec::new(),
             watches: Vec::new(),
@@ -455,7 +528,10 @@ impl Files {
 
     /// Walks a path up to the first link that has to be followed.
     fn walk(&mut self, path: &str, follow: bool) -> Result<Step> {
-        let (parts, slash) = split_path(path)?;
+        let (parts, slash) = match split_drive(path)? {
+            (letter, rest) if letter == self.letter => split_rest(rest)?,
+            _ => return Err(Status::OBJECT_PATH_NOT_FOUND),
+        };
         let mut parent = self.volume.root();
         let mut existing = Some(parent.clone());
         let mut path = String::new();
@@ -480,7 +556,13 @@ impl Files {
             {
                 let target = link_target(&self.link_data(&entry.clone())?)?;
                 let rest = &parts[index + 1..];
-                return Ok(Step::Elsewhere(redirect(&path, &target, rest, slash)));
+                return Ok(Step::Elsewhere(redirect(
+                    self.letter,
+                    &path,
+                    &target,
+                    rest,
+                    slash,
+                )));
             }
             path.push('\\');
             path += existing.as_ref().map_or(name, |entry| entry.name.as_str());
@@ -601,7 +683,10 @@ impl Files {
         for shared in open {
             let marked = shared.delete_pending || shared.handles.iter().any(|h| h.delete_on_close);
             if marked && let Err(error) = self.remove(&shared.entry) {
-                println!("C: error {:#x} al borrar {}", error.0, shared.path);
+                println!(
+                    "{}: error {:#x} al borrar {}",
+                    self.letter, error.0, shared.path
+                );
             }
         }
     }
@@ -626,7 +711,8 @@ impl Files {
                 Ok(())
             };
             if let Err(error) = result {
-                println!("C: error {:#x} al cerrar {}", error.0, shared.entry.name);
+                let name = &shared.entry.name;
+                println!("{}: error {:#x} al cerrar {name}", self.letter, error.0);
             }
         }
     }
@@ -643,13 +729,34 @@ fn detach_images(path: &str, follow: bool, with_folders: bool) {
         && !Volume::is_root(&entry)
         && (with_folders || !entry.is_directory())
     {
-        crate::pe::detach(&found.path);
+        crate::pe::detach(&alloc::format!("C:{}", found.path));
     }
 }
 
 /// Opens a file. The number tells what has happened: opened, created…
 pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
     let access = expand_access(options.access);
+    let new = |id, access, outside, local| OpenFile {
+        id,
+        access,
+        position: Mutex::new(0),
+        scan: Mutex::new(None),
+        link: Link::new(),
+        outside,
+        local,
+    };
+    let (letter, rest) = split_drive(path)?;
+    if let Some(local) = plugged::find(letter) {
+        let (id, information) = local.open(path, access, options)?;
+        return Ok((new(id, access, None, Some(local)), information));
+    }
+    if letter != 'C' {
+        let drive = shared::drive(letter).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+        let (parts, slash) = split_rest(rest)?;
+        let (file, information) = shared::open(drive, &parts, slash, access, options)?;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        return Ok((new(id, access, Some(Arc::new(file)), None), information));
+    }
     let changes = access & (WRITE_ACCESS | file::DELETE) != 0
         || !matches!(
             options.disposition,
@@ -660,55 +767,96 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         detach_images(path, follow, access & file::DELETE != 0);
     }
     let (id, information) = with_files(|files| files.open(path, access, options))?;
-    let opened = OpenFile {
-        id,
-        access,
-        position: Mutex::new(0),
-        scan: Mutex::new(None),
-        link: Link::new(),
-    };
-    Ok((opened, information))
+    Ok((new(id, access, None, None), information))
 }
 
 impl OpenFile {
+    /// Does something with the files of the disk where it is.
+    fn files<T>(&self, action: impl FnOnce(&mut Files) -> Result<T>) -> Result<T> {
+        match &self.local {
+            Some(local) => local.with(action),
+            None => with_files(action),
+        }
+    }
+
     /// Up-to-date data of the file.
     pub fn entry(&self) -> Result<Entry> {
-        with_files(|files| Ok(files.shared(self.id)?.entry.clone()))
+        if let Some(outside) = &self.outside {
+            return outside.entry();
+        }
+        self.files(|files| Ok(files.shared(self.id)?.entry.clone()))
     }
 
     /// Path without the drive.
     pub fn path(&self) -> Result<String> {
-        with_files(|files| Ok(files.shared(self.id)?.path.clone()))
+        if let Some(outside) = &self.outside {
+            return Ok(outside.path());
+        }
+        self.files(|files| Ok(files.shared(self.id)?.path.clone()))
+    }
+
+    /// Path with the drive.
+    pub fn full_path(&self) -> Result<String> {
+        Ok(alloc::format!("{}:{}", self.drive(), self.path()?))
+    }
+
+    pub fn drive(&self) -> char {
+        match (&self.outside, &self.local) {
+            (Some(file), _) => file.drive.letter,
+            (None, Some(local)) => local.letter,
+            (None, None) => 'C',
+        }
+    }
+
+    /// It is in the computer, which can change it or take it away at any time.
+    pub fn is_outside(&self) -> bool {
+        self.outside.is_some()
+    }
+
+    /// It may stop being there at any time.
+    pub fn can_leave(&self) -> bool {
+        self.outside.is_some() || self.local.is_some()
     }
 
     /// Changes the name or the folder. `target` is an NT path.
     pub fn rename(&self, target: &str, replace: bool) -> Result {
         self.require(file::DELETE)?;
-        if replace {
+        let (letter, rest) = split_drive(target)?;
+        if letter != self.drive() {
+            return Err(Status::NOT_SAME_DEVICE);
+        }
+        if let Some(outside) = &self.outside {
+            return outside.rename(&split_rest(rest)?.0, replace);
+        }
+        if replace && self.local.is_none() {
             detach_images(target, false, false);
         }
-        with_files(|files| files.rename(self.id, target, replace))
+        self.files(|files| files.rename(self.id, target, replace))
     }
 
     /// The same file for a section, which gets in nobody's way when opening it even if it is still
     /// there when this one is closed.
     pub fn for_section(&self) -> Result<Self> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        with_files(|files| {
-            files.shared(self.id)?.handles.push(Handle {
-                id,
-                access: 0,
-                share: SHARED_ACCESS,
-                delete_on_close: false,
-            });
-            Ok(())
-        })?;
+        if self.outside.is_none() {
+            self.files(|files| {
+                files.shared(self.id)?.handles.push(Handle {
+                    id,
+                    access: 0,
+                    share: SHARED_ACCESS,
+                    delete_on_close: false,
+                });
+                Ok(())
+            })?;
+        }
         Ok(Self {
             id,
             access: self.access & (READ_ACCESS | WRITE_ACCESS),
             position: Mutex::new(0),
             scan: Mutex::new(None),
             link: Link::new(),
+            outside: self.outside.clone(),
+            local: self.local.clone(),
         })
     }
 
@@ -716,7 +864,10 @@ impl OpenFile {
     pub fn body(&self, new: impl FnOnce() -> Arc<Body>) -> Result<Arc<Body>> {
         // Outside the lock: dropping it closes a file.
         let new = new();
-        with_files(|files| {
+        if let Some(outside) = &self.outside {
+            return Ok(outside.body(new));
+        }
+        self.files(|files| {
             let shared = files.shared(self.id)?;
             if let Some(body) = shared.mapped.upgrade() {
                 return Ok(body);
@@ -727,7 +878,10 @@ impl OpenFile {
     }
 
     pub fn mapped(&self) -> Option<Arc<Body>> {
-        with_files(|files| Ok(files.shared(self.id)?.mapped.upgrade()))
+        if let Some(outside) = &self.outside {
+            return outside.mapped();
+        }
+        self.files(|files| Ok(files.shared(self.id)?.mapped.upgrade()))
             .ok()
             .flatten()
     }
@@ -741,7 +895,10 @@ impl OpenFile {
     }
 
     pub fn is_delete_pending(&self) -> Result<bool> {
-        with_files(|files| Ok(files.shared(self.id)?.delete_pending))
+        if let Some(outside) = &self.outside {
+            return Ok(outside.is_delete_pending());
+        }
+        self.files(|files| Ok(files.shared(self.id)?.delete_pending))
     }
 
     fn require(&self, access: u32) -> Result {
@@ -754,7 +911,10 @@ impl OpenFile {
 
     pub fn read(&self, offset: u64, buffer: &mut [u8]) -> Result<usize> {
         self.require(READ_ACCESS)?;
-        with_files(|files| {
+        if let Some(outside) = &self.outside {
+            return outside.read(offset, buffer);
+        }
+        self.files(|files| {
             let entry = files.shared(self.id)?.entry.clone();
             if entry.is_directory() {
                 return Err(Status::INVALID_PARAMETER);
@@ -771,10 +931,13 @@ impl OpenFile {
         self.require(WRITE_ACCESS)?;
         // With only append permission, the requested position does not count.
         let append = self.access & file::WRITE_DATA == 0;
+        if let Some(outside) = &self.outside {
+            return outside.write(offset.filter(|_| !append), data);
+        }
         self.modify(|volume, entry| {
             let offset = match offset {
                 Some(offset) if !append => offset,
-                _ => entry.size as u64,
+                _ => entry.size,
             };
             volume.write(entry, offset, data)?;
             Ok(offset)
@@ -784,16 +947,22 @@ impl OpenFile {
     /// Waits until what has been written is on disk.
     pub fn flush(&self) -> Result {
         self.require(WRITE_ACCESS)?;
-        flush()
+        match &self.outside {
+            Some(outside) => outside.flush(),
+            None => self.files(|files| files.volume.flush()),
+        }
     }
 
     pub fn set_size(&self, size: u64) -> Result {
         self.require(file::WRITE_DATA)?;
+        if let Some(outside) = &self.outside {
+            return outside.set_size(size);
+        }
         self.modify(|volume, entry| volume.set_size(entry, size))
     }
 
     fn modify<T>(&self, action: impl FnOnce(&mut Volume, &mut Entry) -> Result<T>) -> Result<T> {
-        with_files(|files| {
+        self.files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
             if entry.is_directory() || entry.is_link() {
                 return Err(Status::INVALID_PARAMETER);
@@ -807,7 +976,10 @@ impl OpenFile {
 
     /// What the link stores, exactly as it was given.
     pub fn link_data(&self) -> Result<Vec<u8>> {
-        with_files(|files| {
+        if self.outside.is_some() {
+            return Err(Status::NOT_A_REPARSE_POINT);
+        }
+        self.files(|files| {
             let entry = files.shared(self.id)?.entry.clone();
             files.link_data(&entry)
         })
@@ -817,7 +989,11 @@ impl OpenFile {
     pub fn set_link(&self, data: &[u8]) -> Result {
         self.require(file::WRITE_DATA | file::WRITE_ATTRIBUTES)?;
         link_target(data)?;
-        with_files(|files| {
+        // Other systems would not understand it.
+        if self.can_leave() {
+            return Err(Status::NOT_SUPPORTED);
+        }
+        self.files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
             if entry.is_link() {
                 return Err(Status::NOT_SUPPORTED);
@@ -839,7 +1015,10 @@ impl OpenFile {
     pub fn set_basic(&self, attributes: u32, created: i64, modified: i64) -> Result {
         const SETTABLE: u32 = 0x27; // read-only, hidden, system and archive
         self.require(file::WRITE_ATTRIBUTES)?;
-        with_files(|files| {
+        if let Some(outside) = &self.outside {
+            return outside.set_basic(attributes, created, modified);
+        }
+        self.files(|files| {
             let mut entry = files.shared(self.id)?.entry.clone();
             if attributes != 0 {
                 entry.attributes = (attributes & SETTABLE) as u8
@@ -864,7 +1043,10 @@ impl OpenFile {
     /// Marks the file to be deleted on closing, or unmarks it.
     pub fn set_delete(&self, delete: bool) -> Result {
         self.require(file::DELETE)?;
-        with_files(|files| {
+        if let Some(outside) = &self.outside {
+            return outside.set_delete(delete);
+        }
+        self.files(|files| {
             let entry = files.shared(self.id)?.entry.clone();
             if delete {
                 if Volume::is_root(&entry) || entry.attributes & fat::READ_ONLY != 0 {
@@ -884,17 +1066,21 @@ impl OpenFile {
         let mut scan = self.scan.lock();
         let first = restart || scan.is_none();
         if first {
-            let mut entries = with_files(|files| {
-                let directory = files.shared(self.id)?.entry.clone();
-                if !directory.is_folder() {
-                    return Err(Status::INVALID_PARAMETER);
-                }
-                if directory.is_link() {
-                    // Opened itself, a link is an empty folder.
-                    return Ok(directory.dots());
-                }
-                files.volume.list(&directory)
-            })?;
+            let mut entries = match &self.outside {
+                Some(outside) if outside.is_directory() => outside.list()?,
+                Some(_) => return Err(Status::INVALID_PARAMETER),
+                None => self.files(|files| {
+                    let directory = files.shared(self.id)?.entry.clone();
+                    if !directory.is_folder() {
+                        return Err(Status::INVALID_PARAMETER);
+                    }
+                    if directory.is_link() {
+                        // Opened itself, a link is an empty folder.
+                        return Ok(directory.dots());
+                    }
+                    files.volume.list(&directory)
+                })?,
+            };
             if let Some(pattern) = pattern {
                 let pattern: Vec<char> = pattern.chars().collect();
                 entries.retain(|entry| {
@@ -915,9 +1101,74 @@ impl OpenFile {
     }
 }
 
+impl OpenFile {
+    /// How much fits in its drive, and how much is left.
+    pub fn space(&self) -> Result<VolumeSizeInformation> {
+        if let Some(outside) = &self.outside {
+            let space = outside.space()?;
+            let sector = space.sector.max(1);
+            let unit = space.unit.max(sector);
+            return Ok(VolumeSizeInformation {
+                total: (space.total / unit as u64) as i64,
+                free: (space.free / unit as u64) as i64,
+                sectors_per_unit: unit / sector,
+                sector_size: sector,
+            });
+        }
+        self.files(|files| {
+            let (total, sectors_per_unit) = files.volume.geometry();
+            Ok(VolumeSizeInformation {
+                total: total as i64,
+                free: files.volume.free_clusters()? as i64,
+                sectors_per_unit,
+                sector_size: 512,
+            })
+        })
+    }
+
+    pub fn volume(&self) -> Result<VolumeName> {
+        if let Some(local) = &self.local {
+            return Ok(VolumeName {
+                serial: local.serial,
+                label: local.label.clone(),
+                system: "FAT32",
+                device: local.device(),
+            });
+        }
+        Ok(match &self.outside {
+            Some(outside) => VolumeName {
+                serial: outside.space()?.serial,
+                label: alloc::format!("VBOX_{}", outside.drive.name),
+                system: "VBoxSharedFolderFS",
+                device: outside.drive.device(),
+            },
+            None => VolumeName {
+                serial: SERIAL,
+                label: "MI-OS".into(),
+                system: "FAT32",
+                device: VOLUME_DEVICE.into(),
+            },
+        })
+    }
+}
+
+/// The serial number given to `C:`.
+const SERIAL: u32 = 0x4D49_4F53;
+
+/// What is known of a drive, besides its size.
+pub struct VolumeName {
+    pub serial: u32,
+    pub label: String,
+    pub system: &'static str,
+    pub device: String,
+}
+
 impl Drop for OpenFile {
     fn drop(&mut self) {
-        let _ = with_files(|files| {
+        if self.outside.is_some() {
+            return;
+        }
+        let _ = self.files(|files| {
             files.close(self.id);
             Ok(())
         });
@@ -951,7 +1202,7 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
 
 /// Reads a whole file.
 pub fn read_file(path: &str) -> Result<Vec<u8>> {
-    const MAX_SIZE: u32 = 256 << 20;
+    const MAX_SIZE: u64 = 256 << 20;
     let (opened, _) = open(&alloc::format!(r"\??\{path}"), &OpenOptions::read_only())?;
     let size = opened.entry()?.size;
     if size > MAX_SIZE {

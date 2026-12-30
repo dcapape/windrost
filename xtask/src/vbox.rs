@@ -1,6 +1,6 @@
 //! Handling of VirtualBox through VBoxManage.
 
-use crate::{Result, clipboard};
+use crate::{Result, clipboard, shared, stick};
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::windows::io::{AsRawHandle, RawHandle};
@@ -21,6 +21,35 @@ impl Firmware {
             Self::Efi => "efi",
         }
     }
+}
+
+/// Where VirtualBox is told whether to heed the first disk of a controller when it asks for what was
+/// written to really reach it.
+fn ignore_flush(device: &str) -> String {
+    // This one has another layer in between.
+    let layer = if device == "virtio-scsi" {
+        "AttachedDriver/"
+    } else {
+        ""
+    };
+    format!("VBoxInternal/Devices/{device}/0/LUN#0/{layer}Config/IgnoreFlush")
+}
+
+/// The other controllers for the disk.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Storage {
+    Sata,
+    Nvme,
+    Virtio,
+}
+
+/// What a machine made by hand may have in another way, with the name that VirtualBox gives it.
+#[derive(Clone, Copy)]
+pub enum Part {
+    Disk(Storage),
+    Network(&'static str),
+    Graphics(&'static str),
+    Sound(&'static str),
 }
 
 pub struct Vm<'a> {
@@ -448,10 +477,60 @@ impl Vm<'_> {
             self.attach("0", "hdd", text(disk)?)?;
             // By default it ignores it when the kernel asks for what was written to really
             // reach the disk, and a power cut on this machine could scramble it.
-            const HEED_FLUSH: &str = "VBoxInternal/Devices/piix3ide/0/LUN#0/Config/IgnoreFlush";
-            manage(&["setextradata", self.name, HEED_FLUSH, "0"])?;
+            manage(&["setextradata", self.name, &ignore_flush("piix3ide"), "0"])?;
         }
         Ok(())
+    }
+
+    /// Changes a part of the machine, which must be switched off and already have everything else.
+    pub fn fit(&self, part: Part) -> Result {
+        match part {
+            Part::Disk(kind) => self.move_storage(kind),
+            Part::Network(model) => {
+                manage(&["modifyvm", self.name, "--nic-type1", model]).map(drop)
+            }
+            Part::Graphics(model) => {
+                manage(&["modifyvm", self.name, "--graphicscontroller", model]).map(drop)
+            }
+            Part::Sound(model) => {
+                manage(&["modifyvm", self.name, "--audio-controller", model]).map(drop)
+            }
+        }
+    }
+
+    /// Takes the disk to another controller, and the ISO too if it can be there.
+    fn move_storage(&self, kind: Storage) -> Result {
+        const NEW: &str = "Disk";
+        let place = |port: &str| self.info(&format!("\"IDE-{port}-0\""));
+        let (disk, iso) = (place("0")?, place("1")?);
+        let disk = disk.ok_or("the machine has no disk")?;
+        let (bus, controller, device) = match kind {
+            Storage::Sata => ("sata", "IntelAhci", "ahci"),
+            Storage::Nvme => ("pcie", "NVMe", "nvme"),
+            Storage::Virtio => ("virtio", "VirtIO", "virtio-scsi"),
+        };
+        self.attach("0", "hdd", "none")?;
+        // What is said of a disk that is not there keeps the machine from starting.
+        manage(&["setextradata", self.name, &ignore_flush("piix3ide")])?;
+        let add = ["--name", NEW, "--add", bus, "--controller", controller];
+        manage(&[&["storagectl", self.name], &add[..]].concat())?;
+        let mut media = vec![("0", "hdd", disk.as_str())];
+        if kind == Storage::Sata {
+            // As a machine made by hand, which has no other one.
+            manage(&["storagectl", self.name, "--name", "IDE", "--remove"])?;
+            media.push((
+                "1",
+                "dvddrive",
+                iso.as_deref().ok_or("the machine has no ISO")?,
+            ));
+        }
+        for (port, what, medium) in media {
+            let to = ["--storagectl", NEW, "--port", port, "--device", "0"];
+            let medium = ["--type", what, "--medium", medium];
+            manage(&[&["storageattach", self.name], &to[..], &medium].concat())?;
+        }
+        // As in `configure`.
+        manage(&["setextradata", self.name, &ignore_flush(device), "0"]).map(drop)
     }
 
     /// Plugs an Intel HD Audio card into the machine, which must be switched off. It is heard on
@@ -470,7 +549,9 @@ impl Vm<'_> {
             "--audio-out",
             "on",
             "--audio-in",
-            "off",
+            // That of the tests is always silent. That of this Windows is only for whoever asks for
+            // it in the settings of the machine.
+            if folder.is_some() { "on" } else { "off" },
         ])?;
         if let Some(folder) = folder {
             const DEBUG: &str = "VBoxInternal2/Audio/Debug";
@@ -501,6 +582,18 @@ impl Vm<'_> {
         manage(&[&["storageattach", self.name][..], &place, &disc].concat()).map(drop)
     }
 
+    /// Gives it a place for USB sticks.
+    pub fn add_sticks(&self) -> Result {
+        manage(&["storagectl", self.name, "--name", "USB", "--add", "usb"]).map(drop)
+    }
+
+    /// Plugs a stick into one of the ports, also with the machine on, or unplugs it.
+    pub fn plug_stick(&self, port: &str, stick: Option<&Path>) -> Result {
+        let place = ["--storagectl", "USB", "--port", port, "--type", "hdd"];
+        let medium = ["--medium", stick.map_or(Ok("none"), text)?];
+        manage(&[&["storageattach", self.name][..], &place, &medium].concat()).map(drop)
+    }
+
     /// A Bluetooth radio on the second serial port: the one that is listening on that port of this
     /// Windows.
     pub fn plug_radio(&self, port: u16) -> Result {
@@ -508,6 +601,35 @@ impl Vm<'_> {
         let place = ["--uart2", "0x2F8", "3"];
         let mode = ["--uart-mode2", "tcpclient", &address];
         manage(&[&["modifyvm", self.name][..], &place, &mode].concat()).map(drop)
+    }
+
+    /// Shares a folder of this Windows, with the drive it is given or none. With the machine on, it
+    /// is only until it is switched off.
+    pub fn share(&self, name: &str, folder: &Path, drive: &str, is_on: bool) -> Result {
+        let mut args = vec!["sharedfolder", "add", self.name, "--name", name];
+        args.extend(["--hostpath", text(folder)?, "--automount"]);
+        if !drive.is_empty() {
+            args.extend(["--auto-mount-point", drive]);
+        }
+        if name == shared::ONLY_READ {
+            args.push("--readonly");
+        }
+        if is_on {
+            args.push("--transient");
+        }
+        manage(&args).map(drop)
+    }
+
+    fn stop_sharing(&self, name: &str) -> Result {
+        let args = [
+            "sharedfolder",
+            "remove",
+            self.name,
+            "--name",
+            name,
+            "--transient",
+        ];
+        manage(&args).map(drop)
     }
 
     /// Lets the machine reach the servers of this Windows that only accept
@@ -550,6 +672,48 @@ impl Vm<'_> {
 
     pub fn power_off(&self) -> Result {
         manage(&["controlvm", self.name, "poweroff"]).map(drop)
+    }
+
+    /// Saves the state of the machine, which stops, and brings it back after a while. What it has
+    /// written by the serial port, which VirtualBox starts again, is kept.
+    fn save_and_return(&self, ms: u64) -> Result {
+        let has_clipboard = clipboard::is_started();
+        manage(&["controlvm", self.name, "savestate"])?;
+        clipboard::stop();
+        while self.is_locked()? {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let written = [
+            std::fs::read(self.earlier_log()).unwrap_or_default(),
+            std::fs::read(self.serial_log)?,
+        ];
+        std::fs::write(self.earlier_log(), written.concat())?;
+        std::fs::remove_file(self.serial_log)?;
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        match has_clipboard {
+            true => {
+                clipboard::start(self.name)?;
+                self.turn_clipboard_on()
+            }
+            false => self.start("headless"),
+        }
+    }
+
+    /// What it wrote by the serial port before its state was saved.
+    pub fn earlier_log(&self) -> PathBuf {
+        self.serial_log.with_extension("before.log")
+    }
+
+    /// Everything that it has written by the serial port.
+    pub fn output(&self) -> Vec<u8> {
+        let logs = [&self.earlier_log(), self.serial_log];
+        logs.map(|log| std::fs::read(log).unwrap_or_default())
+            .concat()
+    }
+
+    /// Where the folders that it shares are.
+    pub fn shared(&self) -> PathBuf {
+        shared::place(self.folder, self.name)
     }
 
     /// With the machine on.
@@ -684,11 +848,29 @@ impl Vm<'_> {
             "botón" => {
                 manage(&["controlvm", self.name, "acpipowerbutton"])?;
             }
+            "guardar" => self.save_and_return(arguments.parse()?)?,
             // In these, a bar is a new line.
             "copiar" => clipboard::copy(&arguments.replace('|', "\r\n"))?,
             "copiar-líneas" => clipboard::copy(&lines(arguments.parse()?))?,
             "pegado" => clipboard::wait_for(&arguments.replace('|', "\r\n"))?,
             "pegado-líneas" => clipboard::wait_for(&lines(arguments.parse()?))?,
+            "copiar-imagen" => clipboard::copy_image(arguments)?,
+            "pegada-imagen" => clipboard::wait_for_image(arguments)?,
+            "compartir" => {
+                let folder = shared::folder(&self.shared(), shared::LATER);
+                self.share(shared::LATER, &folder, "", true)?;
+            }
+            "enchufar" => self.plug_stick("1", Some(&stick::USUAL.path(self.folder)))?,
+            "desenchufar" => {
+                self.plug_stick("1", None)?;
+                let (name, text) = arguments.split_once('=').ok_or("the text is missing")?;
+                if stick::look(&stick::USUAL, self.folder, name)? != text.as_bytes() {
+                    return Err(format!("{name} is not in the stick as it was written").into());
+                }
+            }
+            "no-compartir" => self.stop_sharing(shared::LATER)?,
+            "crear-fuera" => shared::write(&self.shared(), arguments)?,
+            "fuera" => shared::wait_for(&self.shared(), arguments)?,
             _ => return Ok(false),
         }
         Ok(true)

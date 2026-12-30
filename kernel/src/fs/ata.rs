@@ -5,14 +5,12 @@
 //! the disk. It is simple and needs no interrupts. Each wait costs much more than moving a sector,
 //! especially in a virtual machine, so many are moved per wait.
 
+use super::disk::{Drive, Result, SECTOR};
 use super::dma::{Dma, Outcome};
 use crate::arch::port::{inb, outb};
-use crate::{println, scheduler, time};
-use comun::nt::{DiskInformation, Status};
+use crate::{println, scheduler};
+use comun::nt::Status;
 use core::arch::asm;
-use core::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
-
-pub const SECTOR: usize = 512;
 
 const DATA: u16 = 0x1F0;
 const SECTOR_COUNT: u16 = 0x1F2;
@@ -40,66 +38,10 @@ const ERROR: u8 = 0x01;
 const NO_INTERRUPTS: u8 = 1 << 1;
 const RESET: u8 = 1 << 2;
 
-pub const MAX_SECTORS: usize = 256;
 pub const TIMEOUT_TICKS: u64 = 5 * scheduler::TICKS_PER_SECOND;
 
-type Result<T = ()> = core::result::Result<T, Status>;
-
-/// How much the disk has worked since boot.
-#[derive(Default)]
-pub struct Usage {
-    size: AtomicU64,
-    reads: AtomicU64,
-    writes: AtomicU64,
-    read_bytes: AtomicU64,
-    write_bytes: AtomicU64,
-    read_time: AtomicI64,
-    write_time: AtomicI64,
-}
-
-pub static USAGE: Usage = Usage {
-    size: AtomicU64::new(0),
-    reads: AtomicU64::new(0),
-    writes: AtomicU64::new(0),
-    read_bytes: AtomicU64::new(0),
-    write_bytes: AtomicU64::new(0),
-    read_time: AtomicI64::new(0),
-    write_time: AtomicI64::new(0),
-};
-
-impl Usage {
-    pub fn information(&self) -> DiskInformation {
-        let elapsed = time::uptime();
-        let (read_time, write_time) = (self.read_time.load(Relaxed), self.write_time.load(Relaxed));
-        DiskInformation {
-            size: self.size.load(Relaxed),
-            reads: self.reads.load(Relaxed),
-            writes: self.writes.load(Relaxed),
-            read_bytes: self.read_bytes.load(Relaxed),
-            write_bytes: self.write_bytes.load(Relaxed),
-            read_time,
-            write_time,
-            // It only serves one request at a time.
-            idle_time: (elapsed - read_time - write_time).max(0),
-            elapsed,
-        }
-    }
-
-    fn add_read(&self, bytes: usize, start: i64) {
-        self.reads.fetch_add(1, Relaxed);
-        self.read_bytes.fetch_add(bytes as u64, Relaxed);
-        self.read_time.fetch_add(time::uptime() - start, Relaxed);
-    }
-
-    fn add_write(&self, bytes: usize, start: i64) {
-        self.writes.fetch_add(1, Relaxed);
-        self.write_bytes.fetch_add(bytes as u64, Relaxed);
-        self.write_time.fetch_add(time::uptime() - start, Relaxed);
-    }
-}
-
-pub struct Disk {
-    pub sectors: u32,
+pub struct Ide {
+    sectors: u32,
     /// Sectors it moves at once, without having to wait for it in between.
     block: usize,
     /// `None` if the CPU moves the data.
@@ -167,7 +109,7 @@ fn write_block(buffer: &[[u8; SECTOR]]) {
     };
 }
 
-impl Disk {
+impl Ide {
     /// Looks for a hard disk on the primary channel.
     pub fn detect() -> Option<Self> {
         // SAFETY: they are the fixed ports of the primary channel.
@@ -195,7 +137,6 @@ impl Disk {
         if sectors == 0 {
             return None;
         }
-        USAGE.size.store(sectors as u64 * SECTOR as u64, Relaxed);
         let mut disk = Self {
             sectors,
             block: 1,
@@ -212,7 +153,7 @@ impl Disk {
 
     /// Switches to DMA, if a trial reads the same as with the CPU.
     fn start_dma(&mut self) {
-        let (mut expected, mut found) = ([0; SECTOR], [0; SECTOR]);
+        let (mut expected, mut found) = ([[0; SECTOR]], [[0; SECTOR]]);
         if self.read(0, &mut expected).is_err() {
             return;
         }
@@ -228,29 +169,6 @@ impl Disk {
         if self.dma.is_some() {
             println!("Disco: con DMA");
         }
-    }
-
-    /// Returns to PIO mode for good, and leaves the disk as if just powered on.
-    pub fn stop_dma(&mut self) {
-        let Some(dma) = self.dma.take() else { return };
-        dma.abandon();
-        println!("Disco: sin DMA");
-        // SAFETY: it is the reset sequence, and nobody expects anything from the disk.
-        unsafe {
-            outb(CONTROL, NO_INTERRUPTS | RESET);
-            scheduler::sleep_ms(1);
-            outb(CONTROL, NO_INTERRUPTS);
-        }
-        scheduler::sleep_ms(2);
-        let block = core::mem::replace(&mut self.block, 1);
-        self.enlarge_block(block as u8);
-    }
-
-    /// Makes the disk stop notifying, as if it broke: the next request must notice and go on
-    /// without DMA. For the tests.
-    pub fn silence(&mut self) {
-        // SAFETY: the disk is idle.
-        unsafe { outb(CONTROL, NO_INTERRUPTS) };
     }
 
     /// Moves sectors between the disk and the controller's buffer. Returns whether it has done so:
@@ -306,21 +224,6 @@ impl Disk {
         Ok(())
     }
 
-    /// Lee sectores enteros.
-    pub fn read(&mut self, mut sector: u32, buffer: &mut [u8]) -> Result {
-        for chunk in buffer.as_chunks_mut().0.chunks_mut(MAX_SECTORS) {
-            let start = time::uptime();
-            let moved = self.transfer(READ_DMA, sector, chunk.len())?;
-            match &self.dma {
-                Some(dma) if moved => dma.copy_to(chunk.as_flattened_mut()),
-                _ => self.receive(sector, chunk)?,
-            }
-            USAGE.add_read(chunk.len() * SECTOR, start);
-            sector += chunk.len() as u32;
-        }
-        Ok(())
-    }
-
     /// Reads sectors with the CPU.
     fn receive(&self, sector: u32, chunk: &mut [[u8; SECTOR]]) -> Result {
         let command = if self.block > 1 { READ_MULTIPLE } else { READ };
@@ -328,22 +231,6 @@ impl Disk {
         for block in chunk.chunks_mut(self.block) {
             wait(DATA_READY)?;
             read_block(block);
-        }
-        Ok(())
-    }
-
-    /// Escribe sectores enteros.
-    pub fn write(&mut self, mut sector: u32, data: &[u8]) -> Result {
-        for chunk in data.as_chunks().0.chunks(MAX_SECTORS) {
-            let start = time::uptime();
-            if let Some(dma) = &self.dma {
-                dma.fill(chunk.as_flattened());
-            }
-            if !self.transfer(WRITE_DMA, sector, chunk.len())? {
-                self.send(sector, chunk)?;
-            }
-            USAGE.add_write(chunk.len() * SECTOR, start);
-            sector += chunk.len() as u32;
         }
         Ok(())
     }
@@ -362,10 +249,56 @@ impl Disk {
         }
         wait(0)
     }
+}
 
-    /// Waits until what was written is on the disk and not just in its cache.
-    pub fn flush(&mut self) -> Result {
-        let start = time::uptime();
+impl Drive for Ide {
+    fn sectors(&self) -> u64 {
+        self.sectors as u64
+    }
+
+    fn read(&mut self, sector: u32, buffer: &mut [[u8; SECTOR]]) -> Result {
+        let moved = self.transfer(READ_DMA, sector, buffer.len())?;
+        match &self.dma {
+            Some(dma) if moved => dma.copy_to(buffer.as_flattened_mut()),
+            _ => self.receive(sector, buffer)?,
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, sector: u32, data: &[[u8; SECTOR]]) -> Result {
+        if let Some(dma) = &self.dma {
+            dma.fill(data.as_flattened());
+        }
+        if !self.transfer(WRITE_DMA, sector, data.len())? {
+            self.send(sector, data)?;
+        }
+        Ok(())
+    }
+
+    /// Returns to PIO mode for good, and leaves the disk as if just powered on.
+    fn stop_dma(&mut self) {
+        let Some(dma) = self.dma.take() else { return };
+        dma.abandon();
+        println!("Disco: sin DMA");
+        // SAFETY: it is the reset sequence, and nobody expects anything from the disk.
+        unsafe {
+            outb(CONTROL, NO_INTERRUPTS | RESET);
+            scheduler::sleep_ms(1);
+            outb(CONTROL, NO_INTERRUPTS);
+        }
+        scheduler::sleep_ms(2);
+        let block = core::mem::replace(&mut self.block, 1);
+        self.enlarge_block(block as u8);
+    }
+
+    /// Makes the disk stop notifying, as if it broke: the next request must notice and go on
+    /// without DMA. For the tests.
+    fn silence(&mut self) {
+        // SAFETY: the disk is idle.
+        unsafe { outb(CONTROL, NO_INTERRUPTS) };
+    }
+
+    fn flush(&mut self) -> Result {
         wait(0)?;
         if let Some(dma) = &self.dma {
             dma.expect();
@@ -376,9 +309,6 @@ impl Disk {
             // It is what takes longest. If it does not notify, it is asked below.
             dma.wait();
         }
-        wait(0)?;
-        // It writes nothing more, but keeps it busy.
-        USAGE.write_time.fetch_add(time::uptime() - start, Relaxed);
-        Ok(())
+        wait(0)
     }
 }

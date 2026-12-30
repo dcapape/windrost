@@ -82,7 +82,7 @@ impl Section {
         if changes && !file.can_write() || !file.can_read() {
             return Err(Status::ACCESS_DENIED);
         }
-        let current = file.entry()?.size as u64;
+        let current = file.entry()?.size;
         let size = if wanted == 0 { current } else { wanted };
         if size == 0 {
             return Err(Status::MAPPED_FILE_SIZE_ZERO);
@@ -166,7 +166,7 @@ impl Body {
         let mut pages = self.pages.lock();
         // Whoever wants to change a page goes through that lock first.
         let is_last = self.writers.load(Ordering::Relaxed) == 0;
-        let size = writer.entry()?.size as u64;
+        let size = writer.entry()?.size;
         let mut waiting: Vec<u8> = Vec::new();
         let mut start = 0;
         let mut result = Ok(());

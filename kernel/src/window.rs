@@ -7,6 +7,7 @@ use crate::console::Shared;
 use crate::desktop::{self, Canvas, Pointer};
 use crate::keyboard::Switch;
 use crate::layouts;
+use crate::picture;
 use crate::process::UserThread;
 use crate::scheduler;
 use crate::sync::Mutex;
@@ -314,6 +315,17 @@ pub fn display_changed(width: u32, height: u32) {
     for window in desktop.top.clone() {
         let message = desktop.message(window, DISPLAY_CHANGE, BITS, size);
         // Whoever has its queue full finds out some other way.
+        _ = desktop.post(window, message);
+    }
+}
+
+/// Tells all the main windows that the drives are no longer the same.
+pub fn drives_changed() {
+    const DEVICE_CHANGE: u32 = 0x219;
+    const NODES_CHANGED: u64 = 7;
+    let mut desktop = DESKTOP.lock();
+    for window in desktop.top.clone() {
+        let message = desktop.message(window, DEVICE_CHANGE, NODES_CHANGED, 0);
         _ = desktop.post(window, message);
     }
 }
@@ -2422,10 +2434,25 @@ pub fn set_clipboard(format: u32, data: Vec<u8>) {
     desktop.clipboard.push((format, data));
 }
 
+/// `CF_DIB` and `CF_DIBV5`.
+pub const IMAGE: u32 = 8;
+const LONG_IMAGE: u32 = 17;
+
+/// What there is in that format. From one of the two kinds of images the other one is made.
 pub fn clipboard(format: u32) -> Option<Vec<u8>> {
     let desktop = DESKTOP.lock();
-    let found = desktop.clipboard.iter().find(|(other, _)| *other == format);
-    found.map(|(_, data)| data.clone())
+    let find = |format: u32| {
+        let found = desktop.clipboard.iter().find(|(other, _)| *other == format);
+        found.map(|(_, data)| data)
+    };
+    if let Some(data) = find(format) {
+        return Some(data.clone());
+    }
+    match format {
+        IMAGE => picture::shortened(find(LONG_IMAGE)?),
+        LONG_IMAGE => picture::lengthened(find(IMAGE)?),
+        _ => None,
+    }
 }
 
 /// `CF_TEXT`, which here is UTF-8, and `CF_UNICODETEXT`.
@@ -2450,15 +2477,29 @@ pub fn clipboard_text() -> Option<Vec<u16>> {
     Some(text)
 }
 
-/// Replaces everything there was with a text without its null, as a program would. Returns how many
-/// times the clipboard has changed.
-pub fn set_clipboard_text(text: &[u16]) -> u32 {
+/// Whether there is something in one of those formats, or that can become one.
+pub fn clipboard_has(formats: &[u32]) -> bool {
+    let desktop = DESKTOP.lock();
+    let mut present = desktop.clipboard.iter();
+    present.any(|(format, _)| formats.contains(format))
+}
+
+/// The formats that are text, and those that are images.
+pub const TEXTS: &[u32] = &[TEXT, NARROW_TEXT];
+pub const IMAGES: &[u32] = &[IMAGE, LONG_IMAGE];
+
+/// Replaces everything there was, as a program would, with a text without its null, an image or
+/// both. Returns how many times the clipboard has changed.
+pub fn replace_clipboard(text: Option<&[u16]>, image: Option<Vec<u8>>) -> u32 {
     const DRAW_CLIPBOARD: u32 = 0x308;
-    let units = text.iter().copied().chain([0]);
-    let data = units.flat_map(u16::to_le_bytes).collect();
+    let text = text.map(|text| {
+        let units = text.iter().copied().chain([0]);
+        (TEXT, units.flat_map(u16::to_le_bytes).collect())
+    });
+    let image = image.map(|image| (IMAGE, image));
     let mut desktop = DESKTOP.lock();
     desktop.clipboard_changes += 1;
-    desktop.clipboard = Vec::from([(TEXT, data)]);
+    desktop.clipboard = text.into_iter().chain(image).collect();
     let viewer = desktop.clipboard_viewer;
     if viewer != 0 {
         let message = desktop.message(viewer, DRAW_CLIPBOARD, 0, 0);

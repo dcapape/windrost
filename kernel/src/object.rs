@@ -9,7 +9,7 @@ use crate::pipe::PipeEnd;
 use crate::port::Port;
 use crate::process::{Process, UserThread};
 use crate::section::Section;
-use crate::sound::Stream;
+use crate::sound::{Recording, Stream};
 use crate::sync::Mutex;
 use crate::wait::{Event, Mutant, Semaphore, Timer, Waitable};
 use crate::window::Signal;
@@ -53,6 +53,7 @@ pub enum Object {
     Job(Arc<job::Handle>),
     /// Something that sounds.
     Sound(Arc<Stream>),
+    Recording(Arc<Recording>),
 }
 
 impl Object {
@@ -69,6 +70,7 @@ impl Object {
             | Self::PipeFolder
             | Self::Socket(_)
             | Self::Sound(_)
+            | Self::Recording(_)
             | Self::PseudoConsole(_) => {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }

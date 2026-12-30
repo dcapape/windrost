@@ -14,8 +14,9 @@ use core::ptr;
 use core::sync::atomic::{Ordering, fence};
 
 const INTEL: u16 = 0x8086;
-/// 82540EM, 82545EM and 82543GC: the three VirtualBox models.
-const MODELS: [u16; 3] = [0x100E, 0x100F, 0x1004];
+/// 82540EM, 82545EM and 82543GC, the three that VirtualBox has always had, and 82574L and 82583V,
+/// which it has added later.
+const MODELS: [u16; 5] = [0x100E, 0x100F, 0x1004, 0x10D3, 0x150C];
 const REGISTERS_SIZE: u64 = 128 * 1024;
 
 const CONTROL: u64 = 0x0000;
@@ -133,7 +134,7 @@ impl E1000 {
         let Some(device) = pci::devices().find(known) else {
             return Ok(None);
         };
-        let Some(phys) = device.memory() else {
+        let Some(phys) = device.memory(0) else {
             return Ok(None);
         };
         device.enable();

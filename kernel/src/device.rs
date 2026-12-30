@@ -1,0 +1,161 @@
+//! What the drivers of the devices that work with memory have in common: their registers, the memory
+//! they read and write on their own, and waiting for them.
+
+use crate::arch::cpu;
+use crate::arch::pci::Device;
+use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
+use crate::memory::{DEVICES_BASE, OutOfMemory, PAGE_SIZE, frames, phys_to_virt};
+use crate::{scheduler, time};
+use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Where the registers of the next device go.
+static NEXT: AtomicU64 = AtomicU64::new(DEVICES_BASE);
+
+/// A region of registers in memory.
+#[derive(Clone, Copy)]
+pub struct Registers(u64);
+
+impl Registers {
+    /// Maps part of one of the regions of a device. It is for good.
+    pub fn map(
+        device: Device,
+        bar: u8,
+        offset: u64,
+        size: u64,
+    ) -> Result<Option<Self>, OutOfMemory> {
+        let Some(region) = device.memory(bar) else {
+            return Ok(None);
+        };
+        let start = region + offset;
+        let within = start % PAGE_SIZE;
+        let length = (within + size).next_multiple_of(PAGE_SIZE);
+        let place = NEXT.fetch_add(length, Ordering::Relaxed);
+        for at in (0..length).step_by(PAGE_SIZE as usize) {
+            paging::map(
+                paging::current_root(),
+                place + at,
+                start - within + at,
+                WRITE | NO_EXECUTE | NO_CACHE,
+            )?;
+        }
+        Ok(Some(Self(place + within)))
+    }
+
+    /// Those that start further on.
+    pub fn from(self, offset: u64) -> Self {
+        Self(self.0 + offset)
+    }
+
+    pub fn read<T: Copy>(self, register: u64) -> T {
+        // SAFETY: `map` has mapped them, and each driver only asks for those of its device.
+        unsafe { ptr::read_volatile((self.0 + register) as *const T) }
+    }
+
+    pub fn write<T: Copy>(self, register: u64, value: T) {
+        // SAFETY: as in `read`.
+        unsafe { ptr::write_volatile((self.0 + register) as *mut T, value) };
+    }
+
+    /// In two halves: not all the devices take the eight bytes at once.
+    pub fn write_long(self, register: u64, value: u64) {
+        self.write(register, value as u32);
+        self.write(register + 4, (value >> 32) as u32);
+    }
+}
+
+/// Memory in a row that a device reads and writes. It is never given back: the device may still be
+/// touching it.
+#[derive(Clone, Copy)]
+pub struct Shared {
+    pub address: u64,
+    size: usize,
+}
+
+impl Shared {
+    pub fn new(size: usize) -> Result<Self, OutOfMemory> {
+        let pages = size.div_ceil(PAGE_SIZE as usize);
+        Ok(Self {
+            address: frames::allocate_together(pages)?,
+            size: pages * PAGE_SIZE as usize,
+        })
+    }
+
+    /// Whether the devices with 32-bit addresses can reach it.
+    pub fn is_low(&self) -> bool {
+        self.address + self.size as u64 <= 1 << 32
+    }
+
+    fn place<T>(&self, offset: usize) -> *mut T {
+        assert!(offset + size_of::<T>() <= self.size, "fuera de la memoria");
+        phys_to_virt::<u8>(self.address + offset as u64).cast()
+    }
+
+    pub fn read<T: Copy>(&self, offset: usize) -> T {
+        // SAFETY: it is within the memory, and what is there is made of integers.
+        unsafe { self.place::<T>(offset).read_volatile() }
+    }
+
+    pub fn write<T: Copy>(&self, offset: usize, value: T) {
+        // SAFETY: as in `read`.
+        unsafe { self.place::<T>(offset).write_volatile(value) };
+    }
+
+    pub fn fill(&self, offset: usize, data: &[u8]) {
+        assert!(offset + data.len() <= self.size, "fuera de la memoria");
+        // SAFETY: it fits, and the device has finished with it.
+        unsafe {
+            self.place::<u8>(offset)
+                .copy_from_nonoverlapping(data.as_ptr(), data.len())
+        };
+    }
+
+    pub fn copy_to(&self, offset: usize, target: &mut [u8]) {
+        assert!(offset + target.len() <= self.size, "fuera de la memoria");
+        // SAFETY: as in `fill`.
+        unsafe {
+            self.place::<u8>(offset)
+                .copy_to_nonoverlapping(target.as_mut_ptr(), target.len())
+        };
+    }
+}
+
+/// Waits for a device to do something, up to a time. Returns whether it has done it.
+///
+/// They usually take less than giving up the CPU, and it is given up if they do not.
+pub fn wait(ms: u64, mut is_done: impl FnMut() -> bool) -> bool {
+    const HURRY: i64 = 1000; // 100 µs
+    const TURNS: usize = 200;
+    let start = time::uptime();
+    while time::uptime() - start < HURRY {
+        if is_done() {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    if !cpu::interrupts_enabled() {
+        // Nobody else can work meanwhile.
+        const UNITS_PER_MS: i64 = 10_000;
+        while time::uptime() - start < ms as i64 * UNITS_PER_MS {
+            if is_done() {
+                return true;
+            }
+            core::hint::spin_loop();
+        }
+        return is_done();
+    }
+    for _ in 0..TURNS {
+        if is_done() {
+            return true;
+        }
+        scheduler::yield_now();
+    }
+    let limit = scheduler::deadline(ms);
+    while scheduler::ticks() < limit {
+        if is_done() {
+            return true;
+        }
+        scheduler::sleep_ms(1);
+    }
+    is_done()
+}

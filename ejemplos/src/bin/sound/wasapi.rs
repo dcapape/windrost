@@ -16,18 +16,18 @@ unsafe extern "system" {
         object: *mut Object,
     ) -> i32;
     fn CoInitializeEx(reserved: usize, model: u32) -> i32;
-    fn CoTaskMemFree(block: *mut c_void);
+    pub fn CoTaskMemFree(block: *mut c_void);
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn CreateEventW(security: usize, manual: i32, set: i32, name: usize) -> usize;
-    fn WaitForSingleObject(handle: usize, milliseconds: u32) -> u32;
+    pub fn CreateEventW(security: usize, manual: i32, set: i32, name: usize) -> usize;
+    pub fn WaitForSingleObject(handle: usize, milliseconds: u32) -> u32;
 }
 
 const ENUMERATOR_CLASS: Guid = guid(0xBCDE0395_E52F_467C_8E3D_C4579291692E);
 const ENUMERATOR: Guid = guid(0xA95664D2_9614_4F35_A746_DE8DB63617E6);
-const CLIENT: Guid = guid(0x1CB9AD4C_DBFA_4C32_B178_C2F568A703B2);
+pub const CLIENT: Guid = guid(0x1CB9AD4C_DBFA_4C32_B178_C2F568A703B2);
 const RENDER: Guid = guid(0xF294ACFC_3146_4483_A7BF_ADDCA7C260E2);
 const CLOCK: Guid = guid(0xCD63314F_3FBA_4A1B_812C_EF96358728E7);
 const PROGRAM_VOLUME: Guid = guid(0x87CE5498_68D6_44E5_9215_6DA47EF883D8);
@@ -45,8 +45,9 @@ macro_rules! obtain {
         target
     }};
 }
+pub(crate) use obtain;
 
-unsafe fn text(units: *mut u16) -> String {
+pub unsafe fn text(units: *mut u16) -> String {
     unsafe {
         let length = (0..).take_while(|&at| *units.add(at) != 0).count();
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(units, length));
@@ -55,16 +56,24 @@ unsafe fn text(units: *mut u16) -> String {
     }
 }
 
-unsafe fn device() -> Result<Object> {
+/// The usual device: zero to sound and one to record.
+pub unsafe fn endpoint(flow: u32) -> Result<Object> {
     unsafe {
+        check("CoInitializeEx", CoInitializeEx(0, 0))?;
         let mut enumerator = ptr::null_mut();
         let status = CoCreateInstance(&ENUMERATOR_CLASS, 0, 23, &ENUMERATOR, &mut enumerator);
         check("CoCreateInstance", status)?;
         let mut device: Object = ptr::null_mut();
-        let recording = call!(enumerator, 4, 1 => u32, 0 => u32, &mut device => *mut Object);
-        println!("para grabar: {recording:#x}");
-        let status = call!(enumerator, 4, 0 => u32, 0 => u32, &mut device => *mut Object);
+        let status = call!(enumerator, 4, flow => u32, 0 => u32, &mut device => *mut Object);
         check("GetDefaultAudioEndpoint", status)?;
+        call!(enumerator, 2);
+        Ok(device)
+    }
+}
+
+unsafe fn device() -> Result<Object> {
+    unsafe {
+        let device = endpoint(0)?;
         let mut name = ptr::null_mut();
         check("GetId", call!(device, 5, &mut name => *mut *mut u16))?;
         println!("salida: {}", text(name));
@@ -79,7 +88,6 @@ unsafe fn device() -> Result<Object> {
         check("GetValue", status)?;
         println!("  tipo {}: {}", value[0], text(value[1] as *mut u16));
         call!(store, 2);
-        call!(enumerator, 2);
         Ok(device)
     }
 }
@@ -266,7 +274,6 @@ unsafe fn volumes(device: Object) -> Result {
 
 pub fn run() -> Result {
     unsafe {
-        check("CoInitializeEx", CoInitializeEx(0, 0))?;
         let device = device()?;
         play(device, None, 1000, 500)?;
         // 96 kHz, two channels and 24 bits.

@@ -1,8 +1,9 @@
-//! What is plugged into the USB ports: keyboards, mice and Bluetooth adapters. Only what is in the
+//! What is plugged into the USB ports: keyboards, mice, sticks and Bluetooth adapters. Only what is in the
 //! ports of the computer itself: the hubs are not understood.
 
 mod memory;
 mod radio;
+mod storage;
 pub mod tests;
 mod xhci;
 
@@ -11,9 +12,12 @@ use crate::bluetooth;
 use crate::input;
 use crate::limine;
 use crate::scheduler::{self, TICKS_PER_SECOND, WaitFor, ticks};
+use crate::sync::Mutex;
 use ::bluetooth::hid::{self, Input, Keyboard};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use radio::Radio;
+use storage::Storage;
 use xhci::{Controller, Endpoint, Failure, Pipe};
 
 type Result<T = ()> = xhci::Result<T>;
@@ -34,6 +38,7 @@ enum Use {
     },
     Mouse(Pipe, u8),
     Radio(Radio),
+    Storage(Storage),
 }
 
 struct Plugged {
@@ -45,6 +50,8 @@ struct Plugged {
 struct Bus {
     controller: Controller,
     plugged: Vec<Plugged>,
+    /// The sticks that nobody takes care of yet, and how many units each one has.
+    new: Vec<(u64, u8)>,
 }
 
 /// Looks for controllers and starts the thread that takes care of them and of the radio that there
@@ -68,12 +75,13 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
     let each = found.into_iter().enumerate();
     let start = |(number, device)| {
         let controller = Controller::start(device, number as u64).ok()?;
-        Some(Bus {
+        Some(Arc::new(Mutex::new(Bus {
             controller,
             plugged: Vec::new(),
-        })
+            new: Vec::new(),
+        })))
     };
-    let mut all: Vec<Bus> = each.filter_map(start).collect();
+    let mut all: Vec<Arc<Mutex<Bus>>> = each.filter_map(start).collect();
     // It is only a radio if it answers like one.
     if serial.as_mut().is_some_and(|port| !port.is_radio()) {
         serial = None;
@@ -86,7 +94,8 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
         if let Some(port) = &mut serial {
             port.serve();
         }
-        for bus in &mut all {
+        for shared in &all {
+            let mut bus = shared.lock();
             bus.controller.poll();
             if core::mem::take(&mut bus.controller.has_changes) {
                 bus.look();
@@ -94,8 +103,14 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
             for at in 0..bus.plugged.len() {
                 is_busy |= bus.attend(at);
             }
+            let new = core::mem::take(&mut bus.new);
+            drop(bus);
+            for (id, units) in new {
+                storage::start(shared, id, units);
+            }
         }
-        all.retain_mut(|bus| {
+        all.retain(|bus| {
+            let mut bus = bus.lock();
             let is_alive = bus.controller.is_alive();
             if !is_alive {
                 bus.plugged.iter_mut().for_each(|one| one.leave(false));
@@ -123,6 +138,8 @@ impl Plugged {
                 }
                 Use::Mouse(..) => input::deliver(&[Input::Mouse(0, 0, 0, 0)]),
                 Use::Radio(radio) => radio.stop(),
+                // Whoever uses it will see that it is no longer there.
+                Use::Storage(_) => {}
             }
             if !is_free {
                 core::mem::forget(one);
@@ -195,6 +212,7 @@ impl Bus {
             plugged.uses.push(match kind {
                 Kind::Radio => Use::Radio(Radio::new(slot, next(), next(), next())),
                 Kind::Mouse => Use::Mouse(next(), interface.number),
+                Kind::Storage => Use::Storage(Storage::new(next(), next(), interface.number)?),
                 Kind::Keyboard => Use::Keyboard {
                     pipe: next(),
                     keyboard: Keyboard::default(),
@@ -213,6 +231,18 @@ impl Bus {
                     pipe, interface, ..
                 } => (pipe, *interface),
                 Use::Mouse(pipe, interface) => (pipe, *interface),
+                Use::Storage(storage) => {
+                    // Those that only have one may refuse to say it.
+                    let ask = [0xA1, 0xFE, 0, 0, storage.interface, 0, 1, 0];
+                    let mut last = [0];
+                    match self.controller.control(slot, ask, &mut last) {
+                        Ok(_) => storage.units = last[0].saturating_add(1),
+                        Err(Failure::Transfer(_)) => {}
+                        Err(error) => return Err(error),
+                    }
+                    self.new.push((storage.id, storage.units));
+                    continue;
+                }
             };
             self.simplify(slot, interface)?;
             pipe.listen(&self.controller);
@@ -240,6 +270,7 @@ impl Bus {
         let Self {
             controller,
             plugged,
+            ..
         } = self;
         let plugged = &mut plugged[at];
         let Some(slot) = plugged.slot else {
@@ -273,6 +304,10 @@ impl Bus {
                 }),
                 Use::Mouse(pipe, _) => read(controller, pipe, |data| all.extend(hid::mouse(data))),
                 Use::Radio(radio) => radio.serve(controller),
+                Use::Storage(storage) => {
+                    is_broken |= storage.is_broken;
+                    continue;
+                }
             };
             is_broken |= result.is_err();
             is_busy = true;
@@ -314,6 +349,9 @@ fn describe(controller: &mut Controller, slot: u8) -> Result<Vec<u8>> {
     Ok(whole)
 }
 
+/// The class of the USB sticks.
+const STORAGE: u8 = 8;
+
 #[derive(Debug, PartialEq)]
 struct Interface {
     number: u8,
@@ -326,6 +364,7 @@ enum Kind {
     Keyboard,
     Mouse,
     Radio,
+    Storage,
 }
 
 impl Interface {
@@ -335,9 +374,14 @@ impl Interface {
             [3, 1, 2] => Kind::Mouse,
             // The first one: the second one is that of the voice, which has no data endpoints.
             [0xE0, 1, 1] => Kind::Radio,
+            [STORAGE, 6, 0x50] => Kind::Storage,
             _ => return None,
         };
-        let count = if kind == Kind::Radio { 3 } else { 1 };
+        let count = match kind {
+            Kind::Radio => 3,
+            Kind::Storage => 2,
+            Kind::Keyboard | Kind::Mouse => 1,
+        };
         (self.used().count() == count).then_some(kind)
     }
 
@@ -348,12 +392,12 @@ impl Interface {
             self.endpoints.iter().find(is_it).copied()
         };
         let bulk = [find(true, true), find(true, false)];
-        let bulk = if self.class[0] == 0xE0 {
-            bulk
-        } else {
-            [None; 2]
+        let (events, bulk) = match self.class[0] {
+            0xE0 => (find(false, true), bulk),
+            STORAGE => (None, bulk),
+            _ => (find(false, true), [None; 2]),
         };
-        [find(false, true)].into_iter().chain(bulk).flatten()
+        [events].into_iter().chain(bulk).flatten()
     }
 }
 

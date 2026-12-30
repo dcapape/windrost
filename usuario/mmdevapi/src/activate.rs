@@ -1,14 +1,15 @@
 //! `ActivateAudioInterfaceAsync`: opening a device without waiting for it, which notifies when it
 //! is done.
 
+use crate::device::{self, Flow, INPUT, OUTPUT};
 use crate::object::{Object, Table, add_reference, method, query, release};
-use crate::{
-    CloseHandle, CreateThread, E_FAIL, E_NOTFOUND, E_OUTOFMEMORY, E_POINTER, S_OK, device, stream,
-};
+use crate::{CloseHandle, CreateThread, E_FAIL, E_NOTFOUND, E_OUTOFMEMORY, E_POINTER, S_OK};
 
 const OPERATION: u128 = 0x72A22D78_CDE4_431D_B8CC_843A71199B6D;
 /// `DEVINTERFACE_AUDIO_RENDER`: the usual output, whichever it is.
 const USUAL_OUTPUT: &str = "{E6327CAD-DCEC-4949-AE8A-991E976A79D2}";
+/// `DEVINTERFACE_AUDIO_CAPTURE`: the same, for the inputs.
+const USUAL_INPUT: &str = "{2EEF81BE-33FA-4800-9670-1CD474972C3F}";
 
 /// What came out, and who has to be told.
 struct Operation {
@@ -53,14 +54,19 @@ unsafe extern "system" fn result(this: u64, status: *mut i32, target: *mut u64) 
     S_OK
 }
 
-/// Is that text the class of the outputs? The case does not matter.
-unsafe fn is_usual(name: *const u16) -> bool {
-    let mut letters = USUAL_OUTPUT.bytes().chain([0]).enumerate();
-    letters.all(|(at, byte)| {
-        // SAFETY: on the first difference it stops, so it does not go past the null.
-        let other = unsafe { *name.add(at) };
-        u8::try_from(other).is_ok_and(|other| other.eq_ignore_ascii_case(&byte))
-    })
+/// The device with that name, or the usual one of that class.
+unsafe fn find(name: *const u16) -> Option<Flow> {
+    // SAFETY: the caller guarantees it.
+    let flow = unsafe {
+        if device::is_same(name, USUAL_OUTPUT) {
+            Some(OUTPUT)
+        } else if device::is_same(name, USUAL_INPUT) {
+            Some(INPUT)
+        } else {
+            device::named(name)
+        }
+    };
+    flow.filter(|&flow| device::is_there(flow))
 }
 
 unsafe extern "system" fn tell(operation: u64) -> u32 {
@@ -89,11 +95,10 @@ pub unsafe extern "system" fn ActivateAudioInterfaceAsync(
     // SAFETY: the caller guarantees the pointers and the object.
     unsafe {
         *target = 0;
-        let is_there = stream::card().is_present != 0;
         let mut object = 0;
-        let status = match is_there && (device::is_ours(name) || is_usual(name)) {
-            true => device::activate(id, &mut object),
-            false => E_NOTFOUND,
+        let status = match find(name) {
+            Some(flow) => device::activate(flow, id, &mut object),
+            None => E_NOTFOUND,
         };
         add_reference(listener);
         let operation = Object::create(

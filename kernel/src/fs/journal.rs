@@ -13,7 +13,7 @@
 //! | following | where each one goes, with four bytes per number |
 //! | following | their contents |
 
-use super::ata::{Disk, SECTOR};
+use super::disk::{Disk, SECTOR};
 use super::fat::{put32, u32_at};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
