@@ -7,3 +7,5 @@ license.workspace = true
 [dependencies]
 bluetooth = { path = "../bluetooth", features = ["simulator"] }
 comun = { path = "../comun" }
+firmware = { path = "../firmware" }
+miniz_oxide.workspace = true

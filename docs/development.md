@@ -77,6 +77,7 @@ Other folders:
 |---|---|
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
+| `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -127,6 +128,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
 | `sata-disk`, `efi-sata-disk`, `nvme-disk`, `virtio-disk` | The file system on the other disks |
 | `foreign-disks`, `foreign-disks-sata`, `foreign-disks-nvme` | Disks that are not of mi-os (blank, with something behind a blank start, MBR, GPT and both): not a single sector changes |
+| `memory-disk`, `memory-untouched` | `C:` in memory: the file system, and that neither an NVMe disk that mi-os would format nor a USB stick is touched |
+| `acpi-clock` | The kernel tests with the timer measured with the ACPI clock, as in the computers where the PIT is stopped |
 | `virtio-network`, `pcnet-network`, `pcnet-old-network` | The other network cards. They need the Internet |
 | `vmsvga-window`, `vboxsvga-window`, `efi-vmsvga-window` | The screen with the other graphics cards |
 | `time-sync`, `clock-after-pause` | Setting the time, by hand and over the network, and recovering what the clock missed while the machine was paused |
@@ -172,6 +175,18 @@ on Windows.
 
 To test one with its whole folder in a temporary machine, use `cargo xtask try`, with the folder, the
 command to run and the keys to press. It saves a screenshot after each step in `target/try`.
+
+### Trying a real USB adapter
+
+`cargo xtask adapter 0489:e0d8` takes the Bluetooth adapter with those numbers from your Windows, plugs
+it into a temporary machine, shows what mi-os does with it and gives it back. Meanwhile, Windows does
+not have it. `VBoxManage list usbhost` says the numbers.
+
+VirtualBox can only take an adapter when Windows meets it again. For one that is inside the computer,
+the command says which USB hub has to be restarted, as administrator, and waits for it.
+
+It has not worked yet: on Windows 11 build 26300, with VirtualBox 7.2.24, Windows kept the MT7922 that is
+inside a laptop, also after restarting its hub. No other adapter has been tried.
 
 ## Testing applications
 

@@ -27,6 +27,8 @@ wie | c5c95fde9d35 | https://github.com/dcapape/wie | LGPL-3.0-or-later | the sh
 redox-base | 9397a4ee3621 | https://github.com/dcapape/redox-base | MIT | the Intel HD Audio driver of Redox OS (`drivers/audio/ihdad`), from which the kernel's sound driver starts (`kernel/src/sound/hda.rs`), changed; it is a copy of https://gitlab.redox-os.org/redox-os/base
 dotnet-sdk | 233f82041312 | https://github.com/dotnet/sdk | MIT | only its lists of the authorities that Microsoft accepts for signing programs and dates (`usuario/crypt32/raices`), with which `WinVerifyTrust` decides whom to trust
 dotnet-runtime | 6.1.2 | https://github.com/dotnet/runtime | MIT | `System.Runtime.CompilerServices.Unsafe.dll` 6.1.2, only for testing: it is the program signed by Microsoft that `revocacion.exe` carries inside (`ejemplos/certificados/microsoft.bin`)
+linux-firmware | 20261224 | https://gitlab.com/kernel-firmware/linux-firmware | LicenseRef-LICENCE.mediatek | the firmware that MediaTek Bluetooth adapters need each time they are turned on, shipped with mi-os as MediaTek publishes it, in files of its own (`C:\Windows\System32\drivers\firmware`) and with its license, which does not allow it to be inside something under the GPL
+linux-btmtk | f69035c81d74 | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | ISC | how that firmware is loaded: `bluetooth/src/mediatek.rs` is adapted from `drivers/bluetooth/btmtk.c`, which has that license and not that of the rest of Linux
 
 [Fonts]
 # name | version | origin | license | purpose
@@ -52,7 +54,7 @@ hmac | sign digests with a key and derive keys from other keys, in `crypt32.dll`
 libm | sines, roots, powers and roundings in `gdi32.dll`, `d2d1.dll`, `dwrite.dll` and `gdiplus.dll`, and mathematics of `msvcrt.dll` and `msvcp140.dll`
 lzxd | decompress the files of `.msi` packages in `msiexec.exe`
 md-5 | MD5 digests of `CryptCreateHash`, in `kernel32.dll`
-miniz_oxide | decompress ZIPs, the PNG icons of `user32.dll`, the WOFF fonts of `dwrite.dll` and the images of `gdiplus.dll`
+miniz_oxide | decompress ZIPs, the PNG icons of `user32.dll`, the WOFF fonts of `dwrite.dll` and the images of `gdiplus.dll`, and compress the firmware in `xtask`
 msi | read `.msi` packages in `msiexec.exe`, and create the test ones
 p256 | P-256 curve signatures and keys, in `crypt32.dll`
 p384 | P-384 curve signatures and keys, in `crypt32.dll`

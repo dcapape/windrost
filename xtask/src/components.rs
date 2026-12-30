@@ -129,6 +129,18 @@ pub const SANDERLING_FILES: [&str; 9] = [
     "lists/easylist.txt",
     "lists/easyprivacy.txt",
 ];
+/// The firmware of the adapters, as Linux distributes it: each file is from its manufacturer, which
+/// lets it be distributed as it is.
+const FIRMWARE: &str = "https://gitlab.com/kernel-firmware/linux-firmware";
+const FIRMWARE_NAME: &str = "linux-firmware";
+const FIRMWARE_FILES: [&str; 6] = [
+    "LICENSES/LICENCE.mediatek",
+    "mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin",
+    "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin",
+    "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin",
+    "mediatek/BT_RAM_CODE_MT7961_1a_2_hdr.bin",
+    "mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin",
+];
 /// Next to each font and third-party program, the version that was downloaded.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -475,12 +487,13 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
     let settings: (_, &'static [_]) = (SETTINGS_NAME, &SETTINGS_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
+    let firmware: (_, &'static [_]) = (FIRMWARE_NAME, &FIRMWARE_FILES);
     let programs = [
         coreutils, notepad, tasks, pinget, rustyard, playforge, sanderling, desktop, settings,
     ];
     FONTS
         .into_iter()
-        .chain([icons, mesa, lavapipe, dxvk, vkd3d])
+        .chain([icons, mesa, lavapipe, dxvk, vkd3d, firmware])
         .chain(programs)
 }
 
@@ -520,6 +533,92 @@ pub fn pinget() -> Result<([PathBuf; 2], String)> {
          Its source code: {PINGET}/tree/v{version}\r\n"
     );
     Ok((files, origin))
+}
+
+/// A file of the firmware of a manufacturer, or its license.
+pub struct Firmware {
+    pub maker: &'static str,
+    /// Without the folders it is in there.
+    pub name: &'static str,
+    pub path: PathBuf,
+    pub is_license: bool,
+}
+
+/// All of it, and where it comes from.
+pub fn firmware() -> Result<(Vec<Firmware>, String)> {
+    let version = tool(FIRMWARE_NAME)?.version;
+    let folder = font_folder(FIRMWARE_NAME);
+    if !font_is(&folder, FIRMWARE_NAME, &version) {
+        let order = "cargo xtask components prepare";
+        return Err(format!("{FIRMWARE_NAME} is not up to date: run «{order}»").into());
+    }
+    let files = FIRMWARE_FILES.map(|file| {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let license = file.strip_prefix("LICENSES/LICENCE.");
+        let maker = license.or_else(|| file.split('/').next());
+        Firmware {
+            maker: maker.unwrap_or_default(),
+            name,
+            path: folder.join(file),
+            is_license: license.is_some(),
+        }
+    });
+    let origin = format!(
+        "Firmware of the adapters, from each manufacturer, unchanged and only compressed. It is not \
+         part of mi-os nor under its license: that of each one is in its folder (LICENSE.txt).\r\n\
+         Where it comes from: {FIRMWARE}/-/tree/{version}\r\n"
+    );
+    Ok((files.into(), origin))
+}
+
+/// Of a repository that does not serve individual files, brings only the ones asked for.
+fn save_from_git(folder: &Path, repository: &str, tag: &str, files: &[&str]) -> Result {
+    let inner = folder.join("git");
+    if !inner.exists() {
+        fs::create_dir(&inner)?;
+        output(Command::new("git").arg("init").arg("-q").arg(&inner))?;
+    }
+    let git = |arguments: &[&str]| -> Result<Vec<u8>> {
+        let mut command = Command::new("git");
+        let result = command.arg("-C").arg(&inner).args(arguments).output()?;
+        if !result.status.success() {
+            let error = String::from_utf8_lossy(&result.stderr);
+            return Err(format!("git has failed:\n{error}").into());
+        }
+        // Exactly as it is: this is not text.
+        Ok(result.stdout)
+    };
+    for (name, value) in [
+        ("url", repository),
+        ("promisor", "true"),
+        ("partialclonefilter", "blob:none"),
+    ] {
+        git(&["config", &format!("remote.origin.{name}"), value])?;
+    }
+    let tag = format!("refs/tags/{tag}");
+    git(&["fetch", "-q", "--depth", "1", "origin", &tag])?;
+    for file in files {
+        let target = folder.join(file);
+        if let Some(inside) = target.parent() {
+            fs::create_dir_all(inside)?;
+        }
+        fs::write(
+            target,
+            git(&["cat-file", "blob", &format!("FETCH_HEAD:{file}")])?,
+        )?;
+    }
+    Ok(())
+}
+
+/// The latest of the versions that are named by their date.
+fn latest_date(repository: &str) -> Result<String> {
+    let tags = output(Command::new("git").args(["ls-remote", "--tags", "--refs", repository]))?;
+    let names = tags.lines().filter_map(|line| line.rsplit('/').next());
+    let is_date = |name: &&str| name.len() == 8 && name.bytes().all(|byte| byte.is_ascii_digit());
+    let last = names.filter(is_date).max();
+    Ok(last
+        .ok_or_else(|| format!("{repository} has no versions"))?
+        .into())
 }
 
 /// The icon font as published, and its license.
@@ -926,6 +1025,7 @@ fn latest(name: &str) -> Result<String> {
         }
         DESKTOP_NAME => latest_change(DESKTOP, DESKTOP_BRANCH),
         SETTINGS_NAME => latest_change(SETTINGS, SETTINGS_BRANCH),
+        FIRMWARE_NAME => latest_date(FIRMWARE),
         ICONS_NAME => latest_change(ICONS, &format!("main/fonts/{}", ICONS_FILES[0])),
         _ => Err(format!("do not know how to look up versions of {name}").into()),
     }
@@ -1363,6 +1463,7 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             let url = format!("{RAW}/Devolutions/pinget/{tag}/LICENSE");
             save(&url, &folder.join(PINGET_FILES[1]))?;
         }
+        FIRMWARE_NAME => save_from_git(&folder, FIRMWARE, version, &FIRMWARE_FILES)?,
         DESKTOP_NAME => build_source(&folder, DESKTOP, version, DESKTOP_FILES)?,
         SETTINGS_NAME => build_source(&folder, SETTINGS, version, SETTINGS_FILES)?,
         ICONS_NAME => {

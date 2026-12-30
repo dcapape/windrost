@@ -1,10 +1,11 @@
 //! Local APIC: the timer that drives the scheduler.
 
-use super::port::{inb, outb};
+use super::port::{inb, inl, outb};
 use super::{cpu, interrupts};
 use crate::memory::paging::{self, NO_CACHE, NO_EXECUTE, WRITE};
 use crate::memory::{APIC_BASE, OutOfMemory};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
+use crate::{limine, power, println};
 use alloc::vec::Vec;
 use core::hint::spin_loop;
 use core::ptr;
@@ -133,7 +134,7 @@ pub fn init() -> Result<u64, OutOfMemory> {
 
     write(LVT_TIMER, LVT_MASKED);
     write(DIVIDE, DIVIDE_BY_16);
-    let Sample { count, cycles, .. } = Sample::best();
+    let Sample { count, cycles, .. } = measure();
     let hz = count as u64 * 1000 / CALIBRATION_MS;
     TICK_COUNT.store((hz / TICKS_PER_SECOND) as u32, Ordering::Relaxed);
     let cycles = cycles * 1000 / CALIBRATION_MS / TICKS_PER_SECOND;
@@ -175,7 +176,26 @@ pub fn elapsed_units(units_per_second: u64) -> u64 {
     tick * units_per_tick + inside * units_per_tick / cycles
 }
 
-/// What has elapsed while the PIT, of known frequency, measures an interval.
+/// What tells how long an interval lasts.
+#[derive(Clone, Copy)]
+enum Reference {
+    /// The one that all computers have had. In some of today's it is stopped.
+    Pit,
+    /// The one of ACPI, in that port.
+    Acpi(u16),
+}
+
+fn measure() -> Sample {
+    let pit = (!limine::has(limine::WITHOUT_PIT)).then_some(Reference::Pit);
+    if let Some(sample) = pit.and_then(Sample::best) {
+        return sample;
+    }
+    let sample = power::clock_port().and_then(|port| Sample::best(Reference::Acpi(port)));
+    println!("Temporizador: sin el PIT, medido con el reloj de ACPI");
+    sample.expect("ningún reloj con el que medir el temporizador")
+}
+
+/// What has elapsed while a clock of known frequency measures an interval.
 struct Sample {
     /// How far the counter has gone down.
     count: u32,
@@ -187,7 +207,20 @@ struct Sample {
 }
 
 impl Sample {
-    fn take() -> Self {
+    /// `None` if the clock does not count, or if this machine has been stopped meanwhile.
+    fn take(reference: Reference) -> Option<Self> {
+        /// The interval, at more than 100 GHz and at less than 100 MHz: neither can be.
+        const TOO_LONG: u64 = 1 << 30;
+        const TOO_SHORT: u64 = 1_000_000;
+        let sample = match reference {
+            Reference::Pit => Self::take_pit(TOO_LONG),
+            Reference::Acpi(port) => Self::take_acpi(port, TOO_LONG),
+        };
+        write(INITIAL_COUNT, 0);
+        sample.filter(|sample| sample.cycles >= TOO_SHORT)
+    }
+
+    fn take_pit(too_long: u64) -> Option<Self> {
         let pit_count = PIT_HZ * CALIBRATION_MS / 1000;
         // SAFETY: it uses channel 2 of the PIT (the speaker's, which stays silent).
         unsafe {
@@ -201,32 +234,66 @@ impl Sample {
             let mut unfinished = start;
             while inb(0x61) & 1 << 5 == 0 {
                 unfinished = cpu::timestamp();
+                if unfinished - start > too_long {
+                    return None;
+                }
                 spin_loop();
             }
             let count = u32::MAX - read(CURRENT_COUNT);
             let end = cpu::timestamp();
-            write(INITIAL_COUNT, 0);
-            Self {
+            Some(Self {
                 count,
                 cycles: end - start,
                 doubt: (start - before) + (end - unfinished),
-            }
+            })
         }
     }
 
+    fn take_acpi(port: u16, too_long: u64) -> Option<Self> {
+        const MASK: u32 = (1 << 24) - 1;
+        let wanted = (power::CLOCK_HZ * CALIBRATION_MS / 1000) as u32;
+        // SAFETY: reading that clock has no effects.
+        let now = || unsafe { inl(port) };
+        let before = cpu::timestamp();
+        let first = now();
+        write(INITIAL_COUNT, u32::MAX);
+        let start = cpu::timestamp();
+        let mut unfinished = start;
+        while now().wrapping_sub(first) & MASK < wanted {
+            unfinished = cpu::timestamp();
+            if unfinished - start > too_long {
+                return None;
+            }
+            spin_loop();
+        }
+        let count = u32::MAX - read(CURRENT_COUNT);
+        let end = cpu::timestamp();
+        Some(Self {
+            count,
+            cycles: end - start,
+            doubt: (start - before) + (end - unfinished),
+        })
+    }
+
     /// Measures until it has several good ones, provided the host does not stop the virtual machine
-    /// at every moment, and keeps the median of the best.
-    fn best() -> Self {
+    /// at every moment, and keeps the median of the best. `None` if that clock does not work.
+    fn best(reference: Reference) -> Option<Self> {
         const WANTED: usize = 5;
         const TRIES: usize = 25;
+        const FAILURES: usize = 3;
         let is_good = |sample: &Self| sample.doubt * 100 < sample.cycles;
         let mut samples = Vec::with_capacity(TRIES);
+        let mut failures = 0;
         while samples.len() < TRIES && samples.iter().filter(|s| is_good(s)).count() < WANTED {
-            samples.push(Self::take());
+            match Self::take(reference) {
+                Some(sample) => samples.push(sample),
+                None if failures == FAILURES => return None,
+                None => failures += 1,
+            }
         }
         samples.sort_unstable_by_key(|sample| sample.doubt);
         samples.truncate(WANTED);
         samples.sort_unstable_by_key(|sample| sample.count);
-        samples.swap_remove(WANTED / 2)
+        Some(samples.swap_remove(WANTED / 2))
     }
 }

@@ -7,6 +7,7 @@ mod disk;
 mod dma;
 mod fat;
 mod journal;
+mod memory;
 mod nvme;
 mod plugged;
 pub mod setup;
@@ -14,6 +15,8 @@ mod shared;
 mod virtio_scsi;
 mod watch;
 
+use crate::limine;
+use crate::memory::{PAGE_SIZE, frames};
 use crate::port::Link;
 use crate::println;
 use crate::scheduler;
@@ -33,6 +36,7 @@ pub use disk::{Drive, MAX_SECTORS, SECTOR};
 pub use dma::{interrupt, is_busy};
 use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
+pub use memory::taken as frames_of_disk;
 use plugged::Local;
 pub use plugged::{plug, save, unplug};
 pub use setup::{create_folders, install};
@@ -129,8 +133,33 @@ impl OpenOptions {
     }
 }
 
-/// Mounts the first disk that belongs to mi-os. Returns its capacity in bytes.
+/// Mounts `C:`. Returns its capacity in bytes.
 pub fn init() -> Result<u64> {
+    let volume = match limine::has(limine::IN_MEMORY) {
+        true => in_memory()?,
+        false => find_volume()?,
+    };
+    let capacity = volume.capacity();
+    *FILES.lock() = Some(Files::new('C', volume));
+    scheduler::spawn("disco", scheduler::NORMAL, keep_saving).map_err(|_| Status::NO_MEMORY)?;
+    Ok(capacity)
+}
+
+/// A new volume in memory. The disks of the computer are not even looked for.
+fn in_memory() -> Result<Volume> {
+    /// Four gigabytes, like the disk that `cargo xtask` makes.
+    const MOST: u64 = 4 << 30;
+    println!("Disco: en memoria, y los del ordenador no se tocan");
+    // The files of the image go there and then leave their memory free. Of the rest, at least half is
+    // for the programs.
+    let files: usize = limine::modules().map(|(_, data)| data.len()).sum();
+    let size = files as u64 + frames::stats().0 as u64 * PAGE_SIZE / 2;
+    let sectors = size.min(MOST) / disk::SECTOR as u64;
+    Volume::mount(Disk::in_memory(sectors as u32)?)
+}
+
+/// The volume of the first disk that belongs to mi-os.
+fn find_volume() -> Result<Volume> {
     let mut error = Status::NO_SUCH_FILE;
     let volume = Disk::detect().find_map(|disk| match Volume::mount(disk) {
         Ok(volume) => Some(volume),
@@ -145,11 +174,7 @@ pub fn init() -> Result<u64> {
             None
         }
     });
-    let volume = volume.ok_or(error)?;
-    let capacity = volume.capacity();
-    *FILES.lock() = Some(Files::new('C', volume));
-    scheduler::spawn("disco", scheduler::NORMAL, keep_saving).map_err(|_| Status::NO_MEMORY)?;
-    Ok(capacity)
+    volume.ok_or(error)
 }
 
 /// Changes are saved all at once every so often, not on each operation.
@@ -1224,6 +1249,11 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
         }
     }
     pattern[p..].iter().all(|&c| c == '*')
+}
+
+/// There is a disk.
+pub fn is_ready() -> bool {
+    FILES.lock().is_some()
 }
 
 /// Reads a whole file.

@@ -3,6 +3,7 @@
 
 use crate::arch::apic;
 use crate::arch::port::{inb, outb};
+use crate::limine;
 use crate::sync::SpinLock;
 pub use comun::date::{Date, UNITS_PER_SECOND};
 use core::sync::atomic::{AtomicI64, Ordering};
@@ -122,7 +123,10 @@ fn change(choose: impl FnOnce(i64) -> i64) -> Option<i64> {
         return None;
     }
     BOOT_TIME.fetch_add(new - before, Ordering::Relaxed);
-    write_clock(date);
+    // The computer's own system may keep it in another way, as Windows does.
+    if !limine::has(limine::IN_MEMORY) {
+        write_clock(date);
+    }
     Some(before)
 }
 

@@ -106,11 +106,38 @@ pub fn allow_format(path: &Path) -> Result {
     if sector != [0; SECTOR] {
         return Err(format!("{} is not blank", path.display()).into());
     }
-    sector[..16].copy_from_slice(b"MI-OS: FORMATEAR");
-    put32(&mut sector, 16, sectors(&disk)?);
+    let permission = permission(&disk)?;
     disk.seek(SeekFrom::Start(0))?;
-    disk.write_all(&sector)?;
+    disk.write_all(&permission)?;
     Ok(disk.sync_all()?)
+}
+
+fn permission(disk: &File) -> Result<[u8; SECTOR]> {
+    let mut sector = [0; SECTOR];
+    sector[..16].copy_from_slice(b"MI-OS: FORMATEAR");
+    put32(&mut sector, 16, sectors(disk)?);
+    Ok(sector)
+}
+
+/// Whether a disk is as `allow_format` left it.
+pub fn is_unused(path: &Path) -> Result<bool> {
+    let disk = File::open(path)?;
+    let mut expected = permission(&disk)?.to_vec();
+    let mut left = u64::from(sectors(&disk)?) * SECTOR as u64;
+    let mut disk = disk;
+    disk.seek(SeekFrom::Start(0))?;
+    expected.resize(1 << 20, 0);
+    let mut data = vec![0; expected.len()];
+    while left > 0 {
+        let size = left.min(data.len() as u64) as usize;
+        disk.read_exact(&mut data[..size])?;
+        if data[..size] != expected[..size] {
+            return Ok(false);
+        }
+        expected[..SECTOR].fill(0);
+        left -= size as u64;
+    }
+    Ok(true)
 }
 
 /// Copies the `from` disk to `to`, which is blank and larger. If `from` is not a mi-os disk,

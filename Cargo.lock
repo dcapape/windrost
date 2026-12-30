@@ -772,6 +772,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "firmware"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+]
+
+[[package]]
 name = "flate2"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1256,6 +1263,7 @@ version = "0.1.0"
 dependencies = [
  "bluetooth",
  "comun",
+ "firmware",
  "fontdue",
 ]
 
@@ -3418,6 +3426,8 @@ version = "0.1.0"
 dependencies = [
  "bluetooth",
  "comun",
+ "firmware",
+ "miniz_oxide",
 ]
 
 [[package]]

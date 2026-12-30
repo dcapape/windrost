@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+mod adapter;
 mod apps;
 mod benchmark;
 mod clipboard;
@@ -508,12 +509,18 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
     (PLAYFORGE_FILE, sound::SAMPLE_TONES, sound::EXACT),
 ];
 
+/// The option of the kernel that keeps `C:` in memory. It goes before what to run.
+const IN_MEMORY: &str = "memory";
+/// With a disk that mi-os would format and a stick, neither of which it may touch then.
+const MEMORY_UNTOUCHED: &str = "memory-untouched";
+
 /// Disks that are not of mi-os, in each kind of controller. The name of the first one starts those of
 /// all.
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 16] = [
+const PARTS: [(&str, &[Part]); 17] = [
+    (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
     (FOREIGN_DISKS[1], &[Part::Disk(Storage::Sata)]),
     (FOREIGN_DISKS[2], &[Part::Disk(Storage::Nvme)]),
     ("sata-disk", &[Part::Disk(Storage::Sata)]),
@@ -688,6 +695,9 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
   build         builds the kernel and generates target/mi-os.iso
+  build --memory
+                generates target/mi-os-memory.iso, which keeps «C:» in memory and
+                does not touch any disk: for a real computer
   run [--efi] [program.exe [arguments]]
                 starts the «mi-os» virtual machine, with that program if given.
                 Otherwise it opens brush, as soon as it has been installed with the manager
@@ -699,6 +709,9 @@ Usage: cargo xtask <command>
   try <folder> <command> [keys]…
                 runs a program from this Windows in a temporary machine, with
                 a screenshot after each batch of keys
+  adapter <vendor:product>
+                tries a real USB adapter of this computer, such as 0489:e0d8, in a
+                temporary machine. Meanwhile, Windows does not have it
   test [name]   runs the tests in temporary virtual machines
   disk <file.vhd>
                 makes a disk for a machine made by hand: mi-os does not format any other
@@ -741,10 +754,12 @@ fn main() -> ExitCode {
     }
     let result = match args[..] {
         ["build"] => build().map(|iso| println!("{}", iso.display())),
+        ["build", "--memory"] => build_in_memory().map(|iso| println!("{}", iso.display())),
         ["run", "--efi", ref program @ ..] => run(Firmware::Efi, program),
         ["run", ref program @ ..] => run(Firmware::Bios, program),
         ["test", ref names @ ..] => test(names),
         ["try", folder, command, ref steps @ ..] => folder::run(folder, command, steps),
+        ["adapter", device] => adapter::run(device),
         ["apps", ref names @ ..] => apps::run(names),
         ["disk", path] => new_disk(Path::new(path)),
         ["measure", ref arguments @ ..] => benchmark::run(arguments),
@@ -1019,6 +1034,32 @@ fn build_programs() -> Result<Vec<Installed>> {
     files.collect()
 }
 
+/// The firmware of the adapters, compressed, with the licenses and where it comes from.
+fn firmware() -> Result<Vec<Installed>> {
+    let (files, origin) = components::firmware()?;
+    let folder = ::firmware::FOLDER;
+    let file = |file: components::Firmware| {
+        let data = read(&file.path)?;
+        Ok(if file.is_license {
+            Installed {
+                destination: format!(r"{folder}\{}\LICENSE.txt", file.maker),
+                data,
+            }
+        } else {
+            let compressed = miniz_oxide::deflate::compress_to_vec(&data, 9);
+            Installed {
+                destination: ::firmware::path(file.maker, file.name),
+                data: ::firmware::wrap(&data, &compressed),
+            }
+        })
+    };
+    let origin = Installed {
+        destination: format!(r"{folder}\ORIGIN.txt"),
+        data: origin.into_bytes(),
+    };
+    files.into_iter().map(file).chain([Ok(origin)]).collect()
+}
+
 /// Those of the font of the windows and those of the fixed-width one, which `gdi32` uses for what the
 /// first one does not have.
 fn drawn_letters() -> Result<HashSet<char>> {
@@ -1066,6 +1107,7 @@ fn build_all() -> Result<Build> {
 fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
+    build.files.extend(firmware()?);
     build.files.extend(separate()?);
     build.files.extend(playforge()?);
     build.files.extend(sanderling()?);
@@ -1467,6 +1509,15 @@ fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
 
+/// Generates the ISO that does not touch any disk.
+fn build_in_memory() -> Result<PathBuf> {
+    let mut build = build_complete()?;
+    build.remove_tests();
+    let iso = root().join("target/mi-os-memory.iso");
+    write_iso(&iso, &build, IN_MEMORY)?;
+    Ok(iso)
+}
+
 /// Generates the ISO. If a program is given, includes it and runs it at startup.
 fn build_iso(program: &[&str]) -> Result<PathBuf> {
     let mut build = build_complete()?;
@@ -1709,7 +1760,48 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 125] = [
+const SCENARIOS: [Scenario; 128] = [
+    Scenario {
+        name: MEMORY_UNTOUCHED,
+        firmware: Firmware::Bios,
+        command_line: r"memory run=C:\Pruebas\hola.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Disco: en memoria, y los del ordenador no se tocan",
+            "Disco: C:",
+            "Archivos del sistema actualizados",
+            "USB: xHCI",
+            "[código de salida: 0x0]",
+            "[ok] programas completados",
+        ],
+    },
+    Scenario {
+        name: "memory-disk",
+        firmware: Firmware::Efi,
+        command_line: "memory prueba=disco",
+        disk: false,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Disco: en memoria, y los del ordenador no se tocan",
+            "[ok] pruebas completadas",
+        ],
+    },
+    // As in the computers that no longer have the PIT running.
+    Scenario {
+        name: "acpi-clock",
+        firmware: Firmware::Bios,
+        command_line: "no-pit prueba=nucleo",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Temporizador: sin el PIT, medido con el reloj de ACPI",
+            "[ok] pruebas completadas",
+        ],
+    },
     foreign_disks(FOREIGN_DISKS[0]),
     foreign_disks(FOREIGN_DISKS[1]),
     foreign_disks(FOREIGN_DISKS[2]),
@@ -4646,6 +4738,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if FOREIGN_DISKS.contains(&scenario.name) {
         return test_foreign_disks(scenario, build, folder);
     }
+    if scenario.name == MEMORY_UNTOUCHED {
+        return test_untouched(scenario, build, folder);
+    }
     let server = match scenario.command_line.contains(SERVER) {
         true => Some(LocalServer::start()?),
         false => None,
@@ -4958,6 +5053,42 @@ fn test_foreign_disks(scenario: &Scenario, build: &Build, folder: &Path) -> Resu
     Ok(())
 }
 
+/// With `C:` in memory, neither the disk nor the stick that there are is used, not even to read them.
+fn test_untouched(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    /// What it takes to notice a stick, and several times what it takes to save what is pending.
+    const MARGIN: Duration = Duration::from_secs(6);
+    let stick = stick::ALONE.path(folder);
+    stick::make(
+        &stick::ALONE,
+        folder,
+        &[("suyo.txt", b"no se toca".to_vec())],
+    )?;
+    let before = read(&stick)?;
+    // The files are also in it.
+    let memory = 2 * TEST_MEMORY_MEGABYTES;
+    let disk = folder.join(format!("{}.vhd", scenario.name));
+    run_temporary(scenario, build, folder, memory, None, None, |vm| {
+        wait_output(vm, scenario, None)?;
+        std::thread::sleep(MARGIN);
+        let output = vm.output();
+        let output = String::from_utf8_lossy(&output);
+        for used in ["Disco: NVMe", "USB: D:"] {
+            if output.contains(used) {
+                return Err(format!("it has used what it must not: «{used}»").into());
+            }
+        }
+        vm.power_off()?;
+        wait_off(vm)?;
+        if !disk::is_unused(&disk)? {
+            return Err("the disk has changed".into());
+        }
+        match read(&stick)? == before {
+            true => Ok(()),
+            false => Err("the stick has changed".into()),
+        }
+    })
+}
+
 /// Runs `COMPARED` in mi-os and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
@@ -5103,9 +5234,18 @@ fn run_temporary(
             sound::prepare(&sounds)?;
             vm.plug_sound(Some(&sounds))?;
         }
-        if [USB_INPUT, USB_KERNEL, USB_STICK, SAVED_STATE[1]].contains(&scenario.name) {
+        if [
+            USB_INPUT,
+            USB_KERNEL,
+            USB_STICK,
+            SAVED_STATE[1],
+            adapter::NAME,
+        ]
+        .contains(&scenario.name)
+        {
             vm.plug_usb()?;
             match scenario.name {
+                adapter::NAME => {}
                 USB_KERNEL => vm.plug_usb_disc(&iso)?,
                 USB_STICK => {
                     let program = read(&programs_dir().join("shared_folders.exe"))?;
@@ -5123,6 +5263,11 @@ fn run_temporary(
                 }
                 _ => vm.use_usb_input()?,
             }
+        }
+        if scenario.name == MEMORY_UNTOUCHED {
+            vm.plug_usb()?;
+            vm.add_sticks()?;
+            vm.plug_stick("0", Some(&stick::ALONE.path(folder)))?;
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;

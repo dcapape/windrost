@@ -1,6 +1,9 @@
 credenciales propias: sí
 nivel: 0x3000
 administrador: 1
+leer el cortafuegos: 0x0
+cambiarlo: 0x0
+ver toda la red: sí
 -- con nivel 0x2000
 copiar las credenciales: sí
 bajarlas: sí
@@ -49,6 +52,9 @@ poner la hora: no (5)
 pulsar teclas: no (5)
 leer el registro: 0
 cambiarlo: 5
+leer el cortafuegos: 0x0
+cambiarlo: 0xc0000022
+ver toda la red: no (true)
 credenciales propias: sí
 nivel de lo que abre: 0x2000
 ha terminado con 0
@@ -101,6 +107,9 @@ poner la hora: no (5)
 pulsar teclas: no (5)
 leer el registro: 0
 cambiarlo: 5
+leer el cortafuegos: 0x0
+cambiarlo: 0xc0000022
+ver toda la red: no (true)
 credenciales propias: sí
 nivel de lo que abre: 0x1000
 ha terminado con 0

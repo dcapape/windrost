@@ -32,7 +32,10 @@ pub fn run(command: &str) {
         "prueba=nucleo" => run_all(&KERNEL),
         "prueba=usuario" => run_all(&USER),
         "prueba=disco" => {
-            on_first_processor(others_run);
+            // In memory there is nothing to wait for.
+            if !limine::has(limine::IN_MEMORY) {
+                on_first_processor(others_run);
+            }
             run_all(&DISK);
         }
         "prueba=disco-sin-dma" => {
@@ -112,9 +115,9 @@ fn run_all(tests: &[Test]) {
     println!("[ok] pruebas completadas");
 }
 
-/// Free frames, counting as free those the heap has kept.
+/// Free frames, counting as free those the heap has kept, and those of `C:` if it is in memory.
 pub fn available_frames() -> usize {
-    frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize
+    frames::stats().0 + heap::stats().1 / PAGE_SIZE as usize + fs::frames_of_disk()
 }
 
 /// Xorshift generator: it always gives the same sequence.
