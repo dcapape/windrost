@@ -1,6 +1,7 @@
 //! What is plugged into the USB ports: keyboards, mice, sticks and Bluetooth adapters. Only what is in the
 //! ports of the computer itself: the hubs are not understood.
 
+mod mediatek;
 mod memory;
 mod radio;
 mod storage;
@@ -167,11 +168,17 @@ impl Bus {
                     slot: None,
                     uses: Vec::new(),
                 };
-                if self.meet(&mut one).is_err()
-                    && let Some(slot) = one.slot.take()
-                {
-                    let is_free = self.controller.close(slot);
-                    one.leave(is_free);
+                for can_retry in [true, false] {
+                    let result = self.meet(&mut one, can_retry);
+                    if result.is_err()
+                        && let Some(slot) = one.slot.take()
+                    {
+                        let is_free = self.controller.close(slot);
+                        one.leave(is_free);
+                    }
+                    if !matches!(result, Err(Failure::Restarted)) {
+                        break;
+                    }
                 }
                 self.plugged.push(one);
                 // Those are the ones that starting it has caused.
@@ -180,7 +187,8 @@ impl Bus {
         }
     }
 
-    fn meet(&mut self, plugged: &mut Plugged) -> Result {
+    /// With `can_retry`, a device may ask to be met again.
+    fn meet(&mut self, plugged: &mut Plugged, can_retry: bool) -> Result {
         const SET_CONFIGURATION: [u8; 2] = [0x00, 9];
         // What it takes for it to be well plugged in.
         scheduler::sleep_ms(100);
@@ -224,7 +232,7 @@ impl Bus {
         for one in &mut plugged.uses {
             let (pipe, interface) = match one {
                 Use::Radio(radio) => {
-                    radio.start(&self.controller);
+                    radio.start(&mut self.controller, can_retry)?;
                     continue;
                 }
                 Use::Keyboard {
@@ -330,6 +338,17 @@ fn read(controller: &mut Controller, pipe: &mut Pipe, mut take: impl FnMut(&[u8]
     Ok(())
 }
 
+/// Who makes a device, and which one of its products it is.
+fn identify(controller: &mut Controller, slot: u8) -> Result<(u16, u16)> {
+    const GET_DEVICE: [u8; 8] = [0x80, 6, 0, 1, 0, 0, 18, 0];
+    let mut device = [0; 18];
+    if controller.control(slot, GET_DEVICE, &mut device)? < device.len() {
+        return Err(Failure::Nonsense);
+    }
+    let number = |at: usize| u16::from_le_bytes([device[at], device[at + 1]]);
+    Ok((number(8), number(10)))
+}
+
 /// The first configuration, with everything that it has inside.
 fn describe(controller: &mut Controller, slot: u8) -> Result<Vec<u8>> {
     const GET_CONFIGURATION: [u8; 6] = [0x80, 6, 0, 2, 0, 0];
@@ -374,7 +393,8 @@ impl Interface {
             [3, 1, 2] => Kind::Mouse,
             // The first one: the second one is that of the voice, which has no data endpoints.
             [0xE0, 1, 1] => Kind::Radio,
-            [STORAGE, 6, 0x50] => Kind::Storage,
+            // The one it has started from is one of them.
+            [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) => Kind::Storage,
             _ => return None,
         };
         let count = match kind {

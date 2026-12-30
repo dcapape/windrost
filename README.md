@@ -113,6 +113,7 @@ Run these on Windows, from the root of the repository:
 | `cargo xtask run --efi` | The same, with UEFI firmware |
 | `cargo xtask run C:\path\program.exe a b` | Copies a program into mi-os and runs it at startup |
 | `cargo xtask build` | Only generates `target/mi-os.iso` |
+| `cargo xtask build --memory` | Generates `target/mi-os-memory.iso`, which keeps `C:` in memory and [does not touch any disk](docs/user-guide.md#without-any-disk) |
 | `cargo xtask components prepare` | Downloads the third-party components and builds the desktop |
 | `cargo xtask components update <library>` | Updates one, runs all the tests, and undoes the change if any fails |
 | `cargo xtask gestor install ripgrep` | Starts mi-os and runs its package manager |
@@ -239,6 +240,7 @@ These seven are not ours. They are included as their projects publish them:
 | [`usuario/`](usuario) | The system libraries and the programs included with mi-os |
 | [`comun/`](comun) | NT constants and structures shared by the kernel and the libraries |
 | [`bluetooth/`](bluetooth) | The Bluetooth protocols, and a made-up radio to test them |
+| [`firmware/`](firmware) | Where the files that adapters need are kept, and how they are read |
 | [`programas/`](programas), [`ejemplos/`](ejemplos) | Test programs |
 | [`cortes/`](cortes) | Power-loss simulator for the file system |
 | [`xtask/`](xtask) | Build tool: generates the ISO, controls VirtualBox and runs the tests |
@@ -266,7 +268,8 @@ Registry tests run only inside mi-os, never on the host. [CLAUDE.md](CLAUDE.md) 
 - **Hardware:** tested only on VirtualBox, and there is no GPU acceleration.
 - **USB and Bluetooth:** only keyboards, mice, USB sticks with FAT32 and, over Bluetooth, also
   loudspeakers and headphones.
-  Bluetooth adapters that need a firmware file do not work, and no real one has been tested yet.
+  Of the Bluetooth adapters that need a firmware file, only those of MediaTek have it, and no real
+  adapter has been tested yet.
 - **Programs:** only 64-bit ones. Direct3D 12 stops at feature level 11_1.
 - **Network:** there is no firewall, and IPv6 has not been tested on a real network.
 - **Security:** there are no user permissions or sandboxing. Every program has full access to the

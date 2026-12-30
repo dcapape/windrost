@@ -331,9 +331,10 @@ behind them, and say so with the error that Windows gives in that case:
 - What is written to a stick is saved within a second or so. They have no journal, no links and no Recycle
   Bin, and they cannot be ejected or formatted. If one is unplugged, what was open in it gives an error.
 - Bluetooth has been tested only with a made-up radio, not with a real adapter yet.
-- Bluetooth adapters have to be of the standard kind (class E0, 01, 01) and to work without a
-  `firmware` file. Many recent ones, such as those of Intel, MediaTek and Realtek, need one, and do not
-  work yet.
+- Bluetooth adapters have to be of the standard kind (class E0, 01, 01). Many recent ones also need a
+  file, their firmware, each time they are turned on. mi-os brings those of MediaTek for MT7902, MT7921,
+  MT7922 and MT7925, and loads them, but this has been tested only with a made-up chip. Those of Intel,
+  Realtek and others that need one do not work yet.
 - Keyboards, mice, loudspeakers and headphones can be used, both those of classic Bluetooth and the
   keyboards and mice of low energy. Any other device can be paired, but there is nothing to do with it.
   There are no gamepads, microphones, calls, file transfers or network through a phone.

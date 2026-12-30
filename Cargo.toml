@@ -5,6 +5,7 @@ members = [
     "comun",
     "cortes",
     "ejemplos",
+    "firmware",
     "kernel",
     "programas",
     "usuario/combase",
@@ -162,6 +163,9 @@ opt-level = 1
 
 # The keys and the sound are a lot of arithmetic, and the kernel does it while others wait.
 [profile.dev.package.bluetooth]
+opt-level = 3
+
+[profile.dev.package.firmware]
 opt-level = 3
 
 # Para los programas y las DLL de Windows.

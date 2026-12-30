@@ -186,7 +186,11 @@ pub fn shut_down(action: u32) -> Result<Status, Status> {
         println!("Apagando.");
         turn_off();
     }
-    println!("La máquina no hace caso. Ya puedes apagarla: el disco está guardado.");
+    let disk = match limine::has(limine::IN_MEMORY) {
+        true => "no se ha tocado ninguno de sus discos",
+        false => "el disco está guardado",
+    };
+    println!("La máquina no hace caso. Ya puedes apagarla: {disk}.");
     cpu::halt()
 }
 
@@ -229,6 +233,14 @@ impl Table {
             .map(|address| unsafe { Table::at(address) })
     }
 }
+
+/// The port of a clock that counts `CLOCK_HZ` times per second, in 24 bits, if there is one.
+pub fn clock_port() -> Option<u16> {
+    let port = hardware()?.number(76, 4);
+    u16::try_from(port).ok().filter(|&port| port != 0)
+}
+
+pub const CLOCK_HZ: u64 = 3_579_545;
 
 /// The table that describes the fixed hardware: `FADT`.
 fn hardware() -> Option<Table> {

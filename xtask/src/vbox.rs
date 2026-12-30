@@ -7,6 +7,8 @@ use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
+use std::thread;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub enum Firmware {
@@ -81,6 +83,54 @@ fn manage(args: &[&str]) -> Result<String> {
         return Err(format!("VBoxManage {}:\n{stderr}", args.join(" ")).into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The two numbers of a USB device, written such as `0489:e0d8`.
+fn numbers(device: &str) -> Result<(u16, u16)> {
+    let wrong = || format!("«{device}» is not a pair of numbers such as 0489:e0d8");
+    let (vendor, product) = device.split_once(':').ok_or_else(wrong)?;
+    let number = |text: &str| u16::from_str_radix(text, 16).map_err(|_| wrong());
+    Ok((number(vendor)?, number(product)?))
+}
+
+/// The USB hub of this Windows that a device is plugged into. `None` if Windows does not have it,
+/// also because VirtualBox does.
+pub fn hub_of(device: &str) -> Result<Option<String>> {
+    let (vendor, product) = numbers(device)?;
+    let script = format!(
+        "$device = Get-PnpDevice -PresentOnly | \
+         Where-Object InstanceId -like 'USB\\VID_{vendor:04X}&PID_{product:04X}\\*' | \
+         Select-Object -First 1; \
+         (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_Parent).Data"
+    );
+    let arguments = ["-NoProfile", "-NonInteractive", "-Command", &script];
+    let out = Command::new("powershell").args(arguments).output()?;
+    let hub = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    Ok(hub.starts_with("USB\\").then_some(hub))
+}
+
+/// What VirtualBox knows a USB device by, in one of its lists. `names` are those of its lines: that one
+/// and the two numbers.
+fn usb_id<'a>(list: &'a str, names: [&str; 3], wanted: (u16, u16)) -> Option<&'a str> {
+    let (mut id, mut vendor) = ("", 0);
+    for line in list.lines() {
+        let Some((name, value)) = line.split_once([':', '=']) else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        let number = || {
+            let digits = value.split(' ').next().unwrap_or_default();
+            u16::from_str_radix(digits.trim_start_matches("0x"), 16).unwrap_or(0)
+        };
+        // Some lists add which device it is.
+        match name.trim_end_matches(|one: char| one.is_ascii_digit()) {
+            name if name == names[0] => id = value,
+            name if name == names[1] => vendor = number(),
+            name if name == names[2] && (vendor, number()) == wanted => return Some(id),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn text(path: &Path) -> Result<&str> {
@@ -568,6 +618,61 @@ impl Vm<'_> {
         manage(&["modifyvm", self.name, "--usb-xhci", "on"]).map(drop)
     }
 
+    /// Takes a device from this Windows, known by its two numbers (`0489:e0d8`), and plugs it into the
+    /// machine, which must be on. Returns what it is known by to give it back.
+    pub fn take_usb(&self, device: &str) -> Result<String> {
+        const USUAL: Duration = Duration::from_secs(8);
+        /// Someone has to do it by hand.
+        const LONGEST: Duration = Duration::from_secs(600);
+        let wanted = numbers(device)?;
+        let hub = hub_of(device)?.ok_or_else(|| format!("Windows does not have {device}"))?;
+        // `usbattach` alone also compares what the device says of itself, which may not be read when it
+        // comes back. This only looks at the numbers.
+        let (vendor, product) = (format!("{:04X}", wanted.0), format!("{:04X}", wanted.1));
+        let place = ["usbfilter", "add", "0", "--target", self.name];
+        let filter = ["--name", "adapter", "--action", "hold"];
+        let numbers = ["--vendorid", &vendor, "--productid", &product];
+        manage(&[&place[..], &filter, &numbers].concat())?;
+        let list = manage(&["list", "usbhost"])?;
+        let id = usb_id(&list, ["UUID", "VendorId", "ProductId"], wanted)
+            .ok_or_else(|| format!("VirtualBox does not see {device}"))?;
+        // If it is refused, the filter is enough once the device is plugged in again.
+        if let Err(error) = manage(&["controlvm", self.name, "usbattach", id]) {
+            println!("{error}");
+        }
+
+        // VirtualBox says yes right away, but the device only arrives once Windows has let go of it, and
+        // it may be known by something else then.
+        let start = Instant::now();
+        let mut has_warned = false;
+        while start.elapsed() < LONGEST {
+            let machine = manage(&["showvminfo", self.name, "--machinereadable"])?;
+            let names = ["USBAttachActive", "USBAttachVendorId", "USBAttachProductId"];
+            if let Some(id) = usb_id(&machine, names, wanted) {
+                return Ok(id.into());
+            }
+            if start.elapsed() > USUAL && !std::mem::replace(&mut has_warned, true) {
+                println!(
+                    "Windows does not let go of the device. Unplug it and plug it in again now or, \
+                     if it is inside the computer, restart its hub as administrator, with \
+                     everything that is on it:\n\
+                     pnputil /restart-device \"{hub}\""
+                );
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        Err(
+            "Windows has not let go of the device: VirtualBox may take it when it is plugged in \
+             again, until all of VirtualBox is closed"
+                .into(),
+        )
+    }
+
+    /// Gives back what `take_usb` has taken.
+    pub fn return_usb(&self, id: &str) -> Result {
+        manage(&["controlvm", self.name, "usbdetach", id]).map(drop)
+    }
+
     /// The keyboard and the mouse, by USB instead of by their old port.
     pub fn use_usb_input(&self) -> Result {
         let devices = ["--keyboard", "usb", "--mouse", "usb"];
@@ -884,5 +989,29 @@ impl Vm<'_> {
     /// kept.
     pub fn delete(&self) -> Result {
         manage(&["unregistervm", self.name, "--delete"]).map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_usb_devices() {
+        const HOST: [&str; 3] = ["UUID", "VendorId", "ProductId"];
+        const MACHINE: [&str; 3] = ["USBAttachActive", "USBAttachVendorId", "USBAttachProductId"];
+        let host = "Host USB Devices:\n\n\
+                    UUID:               one\nVendorId:           0x30c9 (30C9)\n\
+                    ProductId:          0x0057 (0057)\nPort:               1\n\n\
+                    UUID:               two\nVendorId:           0x0489 (0489)\n\
+                    ProductId:          0xe0d8 (E0D8)\n";
+        let filter = "USBFilterVendorId1=\"0489\"\nUSBFilterProductId1=\"e0d8\"\n";
+        let machine = "USBAttachActive1=\"three\"\nUSBAttachVendorId1=\"0x0489\"\n\
+                       USBAttachProductId1=\"0xe0d8\"\n";
+        let wanted = numbers("0489:e0d8").unwrap();
+        assert_eq!(usb_id(host, HOST, wanted), Some("two"));
+        assert_eq!(usb_id(host, HOST, (0x30c9, 0xe0d8)), None);
+        assert_eq!(usb_id(filter, MACHINE, wanted), None);
+        assert_eq!(usb_id(machine, MACHINE, wanted), Some("three"));
     }
 }
