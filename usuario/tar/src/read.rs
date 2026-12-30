@@ -1,5 +1,6 @@
 //! Reading an archive, whatever it is: what it has inside goes one by one to whoever asks.
 
+use crate::passphrase::Passphrase;
 use crate::{Failure, Result, time};
 use compcol::Algorithm;
 use compcol::io::DecoderReader;
@@ -36,8 +37,9 @@ type Visit<'a> = &'a mut dyn FnMut(&Item, &mut dyn Read) -> Result;
 
 const BUFFER: usize = 1 << 18;
 
-/// Goes over what is in an archive. `-` is the input.
-pub fn read(archive: &str, visit: Visit) -> Result {
+/// Goes over what is in an archive. `-` is the input. If only the names matter, `opens` is `false`:
+/// that way, the password is not asked for if they can be known without it.
+pub fn read(archive: &str, passphrase: &Passphrase, opens: bool, visit: Visit) -> Result {
     if archive == "-" {
         let mut input = BufReader::with_capacity(BUFFER, io::stdin());
         let start = input.fill_buf()?;
@@ -49,8 +51,8 @@ pub fn read(archive: &str, visit: Visit) -> Result {
         let mut data = Vec::new();
         input.read_to_end(&mut data)?;
         return match is_seven {
-            true => read_seven(&data, visit),
-            false => read_zip(Cursor::new(data), visit),
+            true => read_seven(&data, passphrase, opens, visit),
+            false => read_zip(Cursor::new(data), passphrase, opens, visit),
         };
     }
     let cannot = |error: io::Error| {
@@ -68,10 +70,10 @@ pub fn read(archive: &str, visit: Visit) -> Result {
         data.try_reserve_exact(size)
             .map_err(|_| Failure("Out of memory".into()))?;
         input.read_to_end(&mut data)?;
-        return read_seven(&data, visit);
+        return read_seven(&data, passphrase, opens, visit);
     }
     match start.starts_with(b"PK") {
-        true => read_zip(input, visit),
+        true => read_zip(input, passphrase, opens, visit),
         false => read_tar(input, visit),
     }
 }
@@ -86,12 +88,24 @@ impl Read for Content<'_, '_> {
     }
 }
 
-fn read_seven(data: &[u8], visit: Visit) -> Result {
+fn read_seven(data: &[u8], passphrase: &Passphrase, opens: bool, visit: Visit) -> Result {
     const FOLDER: u32 = 0x10;
     /// The upper half has the permissions of Unix, and what it is.
     const UNIX: u32 = 0x8000;
     const SYMLINK: u32 = 0o120_000;
-    sevenzip::open(data)?.visit(data, |entry, content| {
+    let is_symlink = |entry: &sevenzip::Entry| {
+        let attributes = entry.attributes.unwrap_or_default();
+        attributes & UNIX != 0 && attributes >> 16 & 0o170_000 == SYMLINK
+    };
+    let mut archive = match sevenzip::open(data, passphrase.given()) {
+        // The names are encrypted too.
+        Err(sevenzip::Error::NeedsPassword) => sevenzip::open(data, Some(passphrase.get()?))?,
+        archive => archive?,
+    };
+    if archive.is_encrypted() && (opens || archive.entries.iter().any(is_symlink)) {
+        archive.set_password(passphrase.get()?);
+    }
+    archive.visit(data, |entry, content| {
         let attributes = entry.attributes.unwrap_or_default();
         let is_folder = entry.is_folder || attributes & FOLDER != 0;
         let unix = (attributes & UNIX != 0).then_some(attributes >> 16);
@@ -110,7 +124,7 @@ fn read_seven(data: &[u8], visit: Visit) -> Result {
         if is_folder && !item.name.ends_with('/') {
             item.name.push('/');
         }
-        if unix.is_some_and(|mode| mode & 0o170_000 == SYMLINK) {
+        if is_symlink(entry) {
             let mut target = Vec::new();
             (&mut content).take(1 << 16).read_to_end(&mut target)?;
             item.kind = Kind::Symlink(text(&target));
@@ -178,11 +192,20 @@ fn read_tar(input: impl BufRead + 'static, visit: Visit) -> Result {
     Ok(())
 }
 
-fn read_zip(input: impl Read + Seek, visit: Visit) -> Result {
+fn read_zip(input: impl Read + Seek, passphrase: &Passphrase, opens: bool, visit: Visit) -> Result {
     const KIND: u32 = 0o170000;
     let mut archive = ZipArchive::new(input)?;
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
+        let entry = archive.by_index_raw(index)?;
+        let (is_encrypted, is_symlink) = (entry.encrypted(), entry.is_symlink());
+        drop(entry);
+        let mut entry = match is_encrypted {
+            false => archive.by_index(index)?,
+            true if opens || is_symlink => {
+                archive.by_index_decrypt(index, passphrase.get()?.as_bytes())?
+            }
+            true => archive.by_index_raw(index)?,
+        };
         // The one with the zone is better than the other, which is local and has two-second steps.
         let exact = entry.extra_data_fields().find_map(|field| match field {
             ExtraField::ExtendedTimestamp(times) => times.mod_time(),
@@ -212,7 +235,7 @@ fn read_zip(input: impl Read + Seek, visit: Visit) -> Result {
             owner: "0".into(),
             group: "0".into(),
         };
-        if entry.is_symlink() {
+        if is_symlink {
             let mut target = Vec::new();
             (&mut entry).take(1 << 16).read_to_end(&mut target)?;
             item.kind = Kind::Symlink(text(&target));

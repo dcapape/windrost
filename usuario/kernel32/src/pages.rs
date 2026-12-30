@@ -3,7 +3,7 @@
 
 use crate::module::{GetProcAddress, LoadLibraryW};
 use alloc::vec::Vec;
-use comun::nt::console::UTF8;
+use comun::nt::console::{LONG_TABLE, UTF8};
 use core::mem::transmute;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -23,7 +23,7 @@ type Encode = unsafe extern "system" fn(
     u32,
     *mut u32,
 ) -> usize;
-type Table = unsafe extern "system" fn(u32, *mut [u16; 1 << 16]) -> usize;
+type Table = unsafe extern "system" fn(u32, *mut [u16; LONG_TABLE]) -> usize;
 type Name = unsafe extern "system" fn(u32, *mut [u16; 64]) -> u32;
 
 /// One of its functions. `name` ends in a null.
@@ -102,7 +102,7 @@ pub fn encode(
     looks_alike: bool,
 ) -> Option<(Vec<u8>, bool)> {
     let found = function("CodePageEncode\0")?;
-    let mut bytes = alloc::vec![0; units.len() * default.len().max(4)];
+    let mut bytes = alloc::vec![0; units.len() * default.len().max(8)];
     let mut is_lost = 0;
     // SAFETY: likewise, and the room is that of the vector.
     unsafe {
@@ -129,7 +129,7 @@ pub fn table(page: u32) -> Option<Vec<u16>> {
         return Some(Vec::new());
     }
     let found = function("CodePageTable\0")?;
-    let mut table = alloc::vec![0; 1 << 16];
+    let mut table = alloc::vec![0; LONG_TABLE];
     // SAFETY: likewise, and it has that size.
     let count = unsafe { transmute::<u64, Table>(found)(page, table.as_mut_ptr().cast()) };
     table.truncate(count);

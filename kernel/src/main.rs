@@ -35,6 +35,7 @@ mod power;
 mod process;
 mod report;
 mod scheduler;
+mod second;
 mod section;
 mod security;
 mod serial;
@@ -50,6 +51,7 @@ mod touchpad;
 mod usb;
 mod virtio;
 mod wait;
+mod wifi;
 mod window;
 
 use arch::{apic, cpu, interrupts, pic, processor};
@@ -160,9 +162,16 @@ extern "C" fn kmain() -> ! {
         Err(error) => println!("Sonido: {error}"),
     }
 
+    report::step("wifi");
+    let (wireless, serial) = wifi::init(second::Second::find());
+    if let Some((name, [a, b, c, d, e, f])) = wireless {
+        println!("Wifi: tarjeta {name}, {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    }
+    wifi::slot::init();
+
     report::step("USB y Bluetooth");
     bluetooth::init();
-    match usb::init() {
+    match usb::init(serial) {
         0 => println!("USB: no hay"),
         1 => println!("USB: xHCI"),
         count => println!("USB: xHCI, {count} controladores"),

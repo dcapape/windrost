@@ -371,7 +371,7 @@ fn real_name(name: &[u16]) -> Option<&'static str> {
         Some("crypt32.dll")
     } else if is("sspicli.dll") || is("security.dll") {
         Some("secur32.dll")
-    } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") {
+    } else if is("dhcpcsvc.dll") || is("dhcpcsvc6.dll") || is("wlanapi.dll") {
         Some("iphlpapi.dll")
     } else if is("dnsapi.dll") {
         Some("ws2_32.dll")
@@ -500,7 +500,7 @@ fn is_expected_later(name: &[u16]) -> bool {
 
 /// Windows DLLs that mi-os may not have. A program that asks for them starts anyway, and only ends
 /// if it gets to use one of their functions.
-const OPTIONAL: [&str; 25] = [
+const OPTIONAL: [&str; 24] = [
     "cabinet",
     "cfgmgr32",
     "comctl32",
@@ -523,7 +523,6 @@ const OPTIONAL: [&str; 25] = [
     "user32",
     "wininet",
     "wintrust",
-    "wlanapi",
     "ws2_32",
     "wtsapi32",
 ];

@@ -11,6 +11,7 @@ mod disk;
 mod folder;
 mod foreign;
 // The same conversion the manager does.
+mod air;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
 mod iso;
@@ -103,6 +104,8 @@ const EXAMPLES: &str = "ejemplos";
 const SCP: &str = "scp";
 /// Also ordinary: the Windows commands, such as `dir` or `tasklist`, and `cmd.exe`.
 const ORDERS: &str = "ordenes";
+/// The one that knows the passwords of the wifi networks.
+const WIFI_SERVICE: &str = "wlansvc";
 /// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
 /// network (`redes.exe`), `rundll32.exe` and `regsvr32.exe`.
 const TOOLS: &str = "utiles";
@@ -134,7 +137,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 144] = [
+const PROGRAMS: [(&str, &str); 147] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -195,6 +198,7 @@ const PROGRAMS: [(&str, &str); 144] = [
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
+    ("wlansvc.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
     ("firewall.exe", SYSTEM),
@@ -271,7 +275,9 @@ const PROGRAMS: [(&str, &str); 144] = [
     ("system_dlls.exe", TESTS),
     ("network_settings.exe", TESTS),
     ("bluetooth.exe", TESTS),
+    ("wifi.exe", TESTS),
     ("settings_bluetooth.exe", TESTS),
+    ("settings_wifi.exe", TESTS),
     ("utiles.exe", SYSTEM),
     ("redes.exe", SYSTEM),
     ("rundll32.exe", SYSTEM),
@@ -348,6 +354,8 @@ const SETTINGS_NETWORK: &str = "settings-network";
 /// The tree of the settings, with the mouse.
 const SETTINGS_TREE: &str = "settings-tree";
 const SETTINGS_BLUETOOTH: &str = "settings-bluetooth";
+/// And that of wifi, with the made-up card.
+const SETTINGS_WIFI: &str = "settings-wifi";
 const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
 const SETTINGS_KEYBOARD: &str = "settings-keyboard";
@@ -512,6 +520,8 @@ const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
 /// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
 /// With a made-up radio.
 const BLUETOOTH: &str = "bluetooth";
+/// With a made-up wifi card, and access points around it.
+const WIFI: &str = "wifi";
 /// The devices that are plugged in by USB, and the kinds of transfers.
 const USB_INPUT: &str = "usb-input";
 const USB_KERNEL: &str = "usb-kernel";
@@ -733,7 +743,7 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// In the tests, so several machines fit at once.
-const TEST_MEMORY_MEGABYTES: u32 = 256;
+const TEST_MEMORY_MEGABYTES: u32 = 320;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
@@ -1022,7 +1032,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    let mut commands = vec![ORDERS, EDITOR, FIREWALL, TOOLS];
+    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS];
     commands.extend(OTHER_TOOLS);
     build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
@@ -1863,7 +1873,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 134] = [
+const SCENARIOS: [Scenario; 136] = [
     Scenario {
         name: REPORT_UNPLUGGED,
         firmware: Firmware::Efi,
@@ -4130,6 +4140,24 @@ const SCENARIOS: [Scenario; 134] = [
         ],
     },
     Scenario {
+        name: WIFI,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\wifi.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("cambia la clave de todos.", "radio: rekey Casa"),
+            ("se va Estudio.", "radio: off Estudio ñ"),
+            ("la red echa a todos.", "radio: put-out Casa"),
+        ],
+        expected: &[
+            "[ok] wifi",
+            "Reiniciando.",
+            "[ok] wifi, otra vez",
+            "Apagando.",
+        ],
+    },
+    Scenario {
         name: "no-dma",
         firmware: Firmware::Bios,
         command_line: "prueba=disco-sin-dma",
@@ -4303,6 +4331,45 @@ const SCENARIOS: [Scenario; 134] = [
             "encendido: true",
             "cerrada: Some(0)",
             "[ok] settings-bluetooth",
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: SETTINGS_WIFI,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_wifi.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto de las redes.", "<foto settings-wifi>"),
+            (
+                "escríbela mal.",
+                "equivocada<foto settings-wifi-password><tab> <esperar 500><foto settings-wifi-visible>",
+            ),
+            ("cierra el aviso.", "<foto settings-wifi-wrong><intro>"),
+            ("escríbela bien.", "contrasena"),
+            ("foto de la conexión.", "<foto settings-wifi-connected>"),
+            ("escribe la oculta.", "Secreta<tab><tab>contrasena"),
+            ("foto de la oculta.", "<foto settings-wifi-hidden>"),
+            ("cierra.", "<alt+f4>"),
+        ],
+        expected: &[
+            "redes: true",
+            "la oculta no sale: true",
+            "avisa del fallo: true",
+            "no la recuerda: true",
+            "dentro: true",
+            "la recuerda: true",
+            "fuera: true",
+            "dentro sin preguntar: true",
+            "en la oculta: true",
+            "avisa de que es abierta: true",
+            "en la abierta: true",
+            "olvidada: true",
+            "apagado: true",
+            "encendido, y vuelve a una conocida: true",
+            "cerrada: Some(0)",
+            "[ok] settings-wifi",
             PROGRAMS_DONE,
         ],
     },
@@ -5037,6 +5104,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_NETWORK,
         SETTINGS_TREE,
         SETTINGS_BLUETOOTH,
+        SETTINGS_WIFI,
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
         SETTINGS_KEYBOARD,
@@ -5084,7 +5152,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     let has_radio = [BLUETOOTH, SETTINGS_BLUETOOTH, TASKBAR_BLUETOOTH].contains(&scenario.name);
-    let radio = has_radio.then(Radio::start).transpose()?;
+    let radio = match scenario.name {
+        _ if has_radio => Some(Radio::bluetooth()?),
+        WIFI | SETTINGS_WIFI => Some(Radio::start(air::Air::new())?),
+        _ => None,
+    };
     let radio = radio.as_ref();
     let result = run_temporary(scenario, &build, folder, memory, None, radio, |vm| {
         wait_output(vm, scenario, radio)?;

@@ -74,7 +74,7 @@ pub fn hash_named(value: &[u8]) -> Result<HashKind> {
     HashKind::named(name).ok_or(INVALID_PARAMETER)
 }
 
-fn pbkdf2(kind: HashKind, password: &[u8], salt: &[u8], count: u64, target: &mut [u8]) {
+pub fn pbkdf2(kind: HashKind, password: &[u8], salt: &[u8], count: u64, target: &mut [u8]) {
     with_hash!(kind, Hash => {
         // A key of any size is valid.
         let Ok(start) = Hmac::<Hash>::new_from_slice(password) else {

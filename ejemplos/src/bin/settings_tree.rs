@@ -316,12 +316,12 @@ fn main() {
     // Without waiting for any: the last one is the one that stays.
     let mut bursts = 0;
     for last in 0..PAGES.len() {
+        println!("ráfaga hasta {}", PAGES[last].0);
         for step in 1..=PAGES.len() {
             let to = (last + 5 * step) % PAGES.len();
             press(open, at, to);
             at = to;
         }
-        println!("ráfaga hasta {}", PAGES[last].0);
         let is_there = wait(SHORT, || is(last));
         sleep(Duration::from_millis(200));
         bursts += usize::from(is_there && is(last));

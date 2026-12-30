@@ -10,13 +10,13 @@ use crate::arch::pci::{self, Device};
 use crate::memory::{PAGE_SIZE, frames};
 use crate::scheduler::{self, TICKS_PER_SECOND, ticks};
 use crate::sync::Mutex;
-use crate::{bluetooth, console, fs, input, limine, power, println, usb};
+use crate::{bluetooth, console, fs, input, limine, power, println, usb, wifi};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::{Status, bluetooth as radio, file};
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 pub fn is_on() -> bool {
     limine::has(limine::REPORT)
@@ -58,8 +58,8 @@ pub fn keep(args: fmt::Arguments) {
     }
 }
 
-/// Everything there was has reached the drive at least once.
-static IS_SAVED: AtomicBool = AtomicBool::new(false);
+/// How much of what has been said has reached the drive.
+static SAVED: AtomicUsize = AtomicUsize::new(0);
 
 /// Writes what is said as it is said, from the moment there is where.
 fn keep_saving() {
@@ -70,7 +70,9 @@ fn keep_saving() {
         if let Some(letter) = fs::records()
             && let Err(error) = save_in(letter)
         {
-            if error == Status::NO_SUCH_DEVICE {
+            // Taken out while it was being written, first the writing fails.
+            let is_gone = || fs::records().is_none();
+            if error == Status::NO_SUCH_DEVICE || wait(2, is_gone) {
                 println!("Registros: ya no está la memoria USB, y mi-os sigue sin ella");
             } else {
                 failures += 1;
@@ -113,7 +115,7 @@ fn save_in(letter: char) -> fs::Result {
             opened.write(Some(done as u64), &new)?;
             opened.flush()?;
             done += new.len();
-            IS_SAVED.store(true, Ordering::Relaxed);
+            SAVED.store(done, Ordering::Relaxed);
         }
         scheduler::sleep_ms(500);
     }
@@ -143,6 +145,10 @@ pub fn show() {
         println!("USB: sigue sin terminar después de un minuto");
     }
     show_bluetooth();
+    // It has been starting since before, and then it searches.
+    if !wait(60, wifi::slot::has_looked) {
+        println!("Wifi: sigue sin terminar después de un minuto");
+    }
     println!("--- Resultados ---");
     match limine::option(limine::COMMIT) {
         Some(commit) => println!("mi-os {commit}"),
@@ -156,7 +162,8 @@ pub fn show() {
     println!("Memoria libre por debajo de 4 GiB: {low} MiB");
     println!("Apagado: {}", power::describe());
     show_pci();
-    match wait(8, || IS_SAVED.load(Ordering::Relaxed)) {
+    let size = SAID.lock().size;
+    match wait(8, || SAVED.load(Ordering::Relaxed) >= size) {
         true => println!("Registros: guardados. Quita la memoria USB con el ordenador ya apagado"),
         false => println!("Registros: no se han podido guardar, solo queda la foto"),
     }

@@ -10,7 +10,7 @@ use std::io::{self, BufWriter, Cursor, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use tar::{Builder, EntryType, Header};
 use zip::write::{FileOptions, SimpleFileOptions};
-use zip::{CompressionMethod, ZipWriter};
+use zip::{AesMode, CompressionMethod, ZipWriter};
 
 /// Where it is written, which has to be closed at the end for the last part to go out.
 trait Sink: Write {
@@ -99,9 +99,22 @@ impl<W: Write> Archive for Tar<W> {
     }
 }
 
-struct Zip<W: Write + Seek>(ZipWriter<W>);
+struct Zip<'a, W: Write + Seek> {
+    writer: ZipWriter<W>,
+    /// The mode and the password.
+    encryption: Option<(AesMode, &'a str)>,
+}
 
-impl<W: Write + Seek> Archive for Zip<W> {
+impl<'a, W: Write + Seek> Zip<'a, W> {
+    fn new(target: W, encryption: Option<(AesMode, &'a str)>) -> Self {
+        Self {
+            writer: ZipWriter::new(target),
+            encryption,
+        }
+    }
+}
+
+impl<W: Write + Seek> Archive for Zip<'_, W> {
     fn add(&mut self, name: &str, about: &About, content: Content) -> Result {
         let [year, month, day, hour, minute, second] = time::local(about.time);
         let part = |number: u16| number as u8;
@@ -117,15 +130,23 @@ impl<W: Write + Seek> Archive for Zip<W> {
             .compression_method(CompressionMethod::Deflated)
             .last_modified_time(time.unwrap_or_default())
             .unix_permissions(about.mode);
+        // A folder has nothing to hide, and its name is seen anyway.
+        let secret = match self.encryption {
+            Some((mode, password)) => options.with_aes_encryption(mode, password),
+            None => options,
+        };
         match content {
             Content::File(data, size) => {
                 // With the numbers that fit in 32 bits, any program opens it.
-                let options = options.large_file(size > u32::MAX as u64 / 2);
-                self.0.start_file(name, options)?;
-                io::copy(data, &mut self.0)?;
+                let options = secret.large_file(size > u32::MAX as u64 / 2);
+                self.writer.start_file(name, options)?;
+                io::copy(data, &mut self.writer)?;
             }
-            Content::Folder => self.0.add_directory(name.trim_end_matches('/'), options)?,
-            Content::Symlink(target) => self.0.add_symlink(name, target, options)?,
+            Content::Folder => {
+                let name = name.trim_end_matches('/');
+                self.writer.add_directory(name, options)?;
+            }
+            Content::Symlink(target) => self.writer.add_symlink(name, target, secret)?,
         }
         Ok(())
     }
@@ -329,7 +350,7 @@ impl Walk<'_> {
             is_right,
             ..
         } = self;
-        read::read(path, &mut |item, data| {
+        read::read(path, &options.passphrase, true, &mut |item, data| {
             if options.is_excluded(&item.name) {
                 return Ok(());
             }
@@ -430,16 +451,20 @@ pub fn create(options: &Options) -> Result<bool> {
         if options.compression != Compression::None {
             return Err(Failure("A zip archive cannot be compressed again".into()));
         }
+        let encryption = match options.encryption {
+            Some(mode) => Some((mode, options.passphrase.get_new()?)),
+            None => None,
+        };
         if !is_output {
-            let mut zip = Zip(ZipWriter::new(BufWriter::new(open()?)));
+            let mut zip = Zip::new(BufWriter::new(open()?), encryption);
             let is_right = fill(options, &mut zip, Vec::new())?;
-            zip.0.finish()?.flush()?;
+            zip.writer.finish()?.flush()?;
             return Ok(is_right);
         }
         // It has to go back to write the sizes.
-        let mut zip = Zip(ZipWriter::new(Cursor::new(Vec::new())));
+        let mut zip = Zip::new(Cursor::new(Vec::new()), encryption);
         let is_right = fill(options, &mut zip, Vec::new())?;
-        io::stdout().write_all(&zip.0.finish()?.into_inner())?;
+        io::stdout().write_all(&zip.writer.finish()?.into_inner())?;
         return Ok(is_right);
     }
     if options.format == Format::SevenZip {

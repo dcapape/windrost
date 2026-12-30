@@ -171,7 +171,25 @@ impl Store {
         self.entries().into_iter().map(|(_, data)| data).collect()
     }
 
+    /// Asks the user if it is their roots that are going to change. With nothing locked: while the
+    /// question is there, the windows of the program go on.
+    fn ask(&self, data: &Data, is_new: bool) -> Result {
+        match self.place.as_ref().is_some_and(Place::needs_consent) {
+            true => crate::dialogs::confirm_root(data, is_new),
+            false => Ok(()),
+        }
+    }
+
     fn remove(&self, id: usize) -> Result {
+        let own = self
+            .certificates
+            .lock()
+            .iter()
+            .find(|one| one.0 == id)
+            .cloned();
+        if let Some((_, data)) = own {
+            self.ask(&data, false)?;
+        }
         let mut list = self.certificates.lock();
         if let Some(at) = list.iter().position(|(other, _)| *other == id) {
             if self.read_only {
@@ -210,6 +228,17 @@ impl Store {
             return first.ok_or(error::ACCESS_DENIED)?.add(data, disposition);
         }
         drop(children);
+        let old = self.certificates();
+        let old = old.iter().find(|old| old.is_same(&data));
+        let changes = match old {
+            // The same one, with other properties.
+            Some(old) if old.der() == data.der() => false,
+            Some(_) => !matches!(disposition, add::NEW | add::USE_EXISTING),
+            None => true,
+        };
+        if changes {
+            self.ask(&data, true)?;
+        }
         let mut list = self.certificates.lock();
         // It is only added if it can be saved.
         let save = |old: Option<&Data>| match &self.place {

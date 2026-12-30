@@ -65,8 +65,8 @@ pub extern "system" fn GetConsoleOutputCP() -> u32 {
     code_pages()[1]
 }
 
-/// All those that share the console use it from then on. The ones where a letter can take more than
-/// two bytes are only for converting text, except UTF-8.
+/// All those that share the console use it from then on. UTF-7, which has to know what came before,
+/// is only for converting text.
 fn set_code_page(which: u32, code_page: u32) -> Bool {
     let Some(table) = crate::pages::table(code_page) else {
         return fail(error::INVALID_PARAMETER);

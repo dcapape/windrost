@@ -1,9 +1,10 @@
-//! Reader of 7z files, without encryption.
+//! Reader of 7z files.
 //!
 //! The files go one after another in blocks, and to reach one the previous ones in its block have
 //! to be decompressed. Each block goes through one or several stages: the output of one is the
 //! input of another.
 
+use crate::secret::{self, Keys};
 use crate::*;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -14,6 +15,9 @@ use compcol::{Decoder, Status, bcj, bzip2, deflate, deflate64, delta, lzma, lzma
 const MAX_COUNT: usize = 1 << 20;
 const MAX_INDEX: usize = 64 << 20;
 const MAX_STAGES: usize = 32;
+
+/// AES-256 in a chain, with the key taken from a password.
+const ENCRYPTED: [u8; 4] = [6, 0xF1, 7, 1];
 
 pub struct Entry {
     /// As it is written, which can be any path: whoever creates it has to check it.
@@ -57,6 +61,7 @@ struct Streams {
 pub struct Archive {
     pub entries: Vec<Entry>,
     streams: Streams,
+    keys: Keys,
 }
 
 fn damaged() -> Error {
@@ -356,7 +361,11 @@ impl<'a> Reader<'a> {
                 has_content: !empty,
             });
         }
-        Ok(Archive { entries, streams })
+        Ok(Archive {
+            entries,
+            streams,
+            keys: Keys::default(),
+        })
     }
 }
 
@@ -368,7 +377,15 @@ fn part(data: &[u8], at: usize, size: usize) -> Result<&[u8]> {
     range.ok_or(Error::Cut)
 }
 
-pub fn open(data: &[u8]) -> Result<Archive> {
+/// The password is only needed here if the names are encrypted too: if not, it can be given later
+/// (`Archive::set_password`).
+pub fn open(data: &[u8], password: Option<&str>) -> Result<Archive> {
+    let keys = Keys::new(password);
+    let archive = open_index(data, &keys)?;
+    Ok(Archive { keys, ..archive })
+}
+
+fn open_index(data: &[u8], keys: &Keys) -> Result<Archive> {
     if !data.starts_with(SIGNATURE) {
         return Err(Error::NotSevenZip);
     }
@@ -388,6 +405,7 @@ pub fn open(data: &[u8]) -> Result<Archive> {
         return Ok(Archive {
             entries: Vec::new(),
             streams: Streams::default(),
+            keys: Keys::default(),
         });
     }
     loop {
@@ -402,8 +420,15 @@ pub fn open(data: &[u8]) -> Result<Archive> {
                 }
                 let mut next = reserve(size)?;
                 next.resize(size, 0);
-                let mut source = block.open(&streams.packed(data, 0, 0)?)?;
-                source.read_exact(&mut next)?;
+                let packed = streams.packed(data, 0, 0)?;
+                let mut source = block.open(&packed, keys)?;
+                let read = source.read_exact(&mut next);
+                let is_right = |sum: u32| sum == !crc32(!0, &next);
+                let read = read.and_then(|()| match block.checksum.is_none_or(is_right) {
+                    true => Ok(()),
+                    false => Err(damaged()),
+                });
+                read.map_err(|error| block.explain(error))?;
                 index = next;
             }
             HEADER => {
@@ -419,6 +444,7 @@ pub fn open(data: &[u8]) -> Result<Archive> {
                     END => Ok(Archive {
                         entries: Vec::new(),
                         streams,
+                        keys: Keys::default(),
                     }),
                     _ => Err(damaged()),
                 };
@@ -445,6 +471,15 @@ impl Streams {
 }
 
 impl Archive {
+    /// Whether what is inside some file needs a password. The names may not need it.
+    pub fn is_encrypted(&self) -> bool {
+        self.streams.blocks.iter().any(Block::is_encrypted)
+    }
+
+    pub fn set_password(&mut self, password: &str) {
+        self.keys = Keys::new(Some(password));
+    }
+
     /// Goes over all that is inside, in order. What `visit` does not read of a file is only
     /// decompressed if another one that comes after it in its block is read.
     pub fn visit<E: From<Error>>(
@@ -468,7 +503,7 @@ impl Archive {
                 first += packed.len();
                 inside = block.contents.len();
                 content = Content {
-                    block: Some((block, packed)),
+                    block: Some((block, packed, &self.keys)),
                     ..Content::default()
                 };
             }
@@ -486,7 +521,7 @@ impl Archive {
 /// What a file has inside, which is read in pieces.
 #[derive(Default)]
 pub struct Content<'a> {
-    block: Option<(&'a Block, Vec<&'a [u8]>)>,
+    block: Option<(&'a Block, Vec<&'a [u8]>, &'a Keys)>,
     /// Nothing until something is read.
     source: Option<Source<'a>>,
     /// What is of the files before that nobody has read.
@@ -499,13 +534,21 @@ pub struct Content<'a> {
 impl Content<'_> {
     /// Zero is that there is no more. Then what has been read is known to be right.
     pub fn read(&mut self, target: &mut [u8]) -> Result<usize> {
+        let result = self.read_part(target);
+        match &self.block {
+            Some((block, ..)) => result.map_err(|error| block.explain(error)),
+            None => result,
+        }
+    }
+
+    fn read_part(&mut self, target: &mut [u8]) -> Result<usize> {
         let size = target.len().min(self.left);
         if size == 0 {
             return Ok(0);
         }
         if self.source.is_none() {
-            let (block, packed) = self.block.as_ref().ok_or_else(damaged)?;
-            self.source = Some(block.open(packed)?);
+            let (block, packed, keys) = self.block.as_ref().ok_or_else(damaged)?;
+            self.source = Some(block.open(packed, keys)?);
         }
         let source = self.source.as_mut().ok_or_else(damaged)?;
         if self.skipped > 0 {
@@ -539,12 +582,30 @@ impl Block {
         self.sizes.get(self.last()?).copied().ok_or_else(damaged)
     }
 
-    fn open<'a>(&self, packed: &[&'a [u8]]) -> Result<Source<'a>> {
-        self.output(self.last()?, packed, 0)
+    fn is_encrypted(&self) -> bool {
+        self.stages.iter().any(|stage| stage.method == ENCRYPTED)
+    }
+
+    /// Nothing says that a password is wrong: what comes out makes no sense.
+    fn explain(&self, error: Error) -> Error {
+        match error {
+            Error::Damaged | Error::Checksum if self.is_encrypted() => Error::WrongPassword,
+            _ => error,
+        }
+    }
+
+    fn open<'a>(&self, packed: &[&'a [u8]], keys: &Keys) -> Result<Source<'a>> {
+        self.output(self.last()?, packed, keys, 0)
     }
 
     /// What comes out of a stage. Each one has a single output.
-    fn output<'a>(&self, stage: usize, packed: &[&'a [u8]], depth: usize) -> Result<Source<'a>> {
+    fn output<'a>(
+        &self,
+        stage: usize,
+        packed: &[&'a [u8]],
+        keys: &Keys,
+        depth: usize,
+    ) -> Result<Source<'a>> {
         // Stages that fed themselves would never end.
         if depth >= self.stages.len() {
             return Err(damaged());
@@ -556,7 +617,7 @@ impl Block {
             let index = first + index;
             let source = match self.bonds.iter().find(|bond| bond.0 == index) {
                 Some(&(_, output)) if output < self.stages.len() => {
-                    self.output(output, packed, depth + 1)?
+                    self.output(output, packed, keys, depth + 1)?
                 }
                 Some(_) => return Err(damaged()),
                 None => {
@@ -607,6 +668,10 @@ impl Block {
                 let decoder = bcj::X86Decoder::new(bcj::Config::default());
                 coded(Box::new(decoder), input(0, Vec::new())?)
             }
+            (method, 1) if *method == ENCRYPTED => Source::Encrypted {
+                decoder: Box::new(keys.decoder(&stage.properties, size)?),
+                input: input(0, Vec::new())?,
+            },
             ([3, 3, 1, 0x1B], 4) => {
                 let [a, b, c, d] = [0, 1, 2, 3].map(|index| input(index, Vec::new()));
                 Source::Branches {
@@ -630,6 +695,10 @@ enum Source<'a> {
     Stored(&'a [u8]),
     Coded {
         decoder: Box<dyn Decoder>,
+        input: Input<'a>,
+    },
+    Encrypted {
+        decoder: Box<secret::Decoder>,
         input: Input<'a>,
     },
     /// The jumps of a program, which go separately because they compress better that way.
@@ -691,6 +760,16 @@ impl Source<'_> {
                 }
                 if !input.fill()? {
                     return Ok(decoder.finish(target)?.0.written);
+                }
+            },
+            Self::Encrypted { decoder, input } => loop {
+                let written = decoder.take(target);
+                if written > 0 || decoder.left() == 0 {
+                    return Ok(written);
+                }
+                input.at += decoder.put(input.ready());
+                if !decoder.is_ready() && !input.fill()? {
+                    return Err(damaged());
                 }
             },
             Self::Branches { decoder, inputs } => loop {

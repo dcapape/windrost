@@ -143,8 +143,8 @@ return the same exit codes.
 | `fc` | Compare two files, as text or with `/b` |
 | `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
 | `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
-| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. A `.7z` with a password cannot be opened, nor changed with `-r` or `-u` |
-| `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), and certificates; see [Certificates](#certificates) |
+| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. It asks for the password of a `.zip` or a `.7z` that has one, or takes it from `--passphrase`; `--options zip:encryption=aes256` makes a `.zip` with it. A `.7z` cannot be changed with `-r` or `-u` |
+| `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), certificates and private keys; see [Certificates](#certificates) |
 | `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
 | `systeminfo` | Show the system, the processor, the memory and the network cards |
 | `setx` | Save an environment variable for the programs that are opened later |
@@ -184,18 +184,26 @@ certutil -verify server.cer intermediate.cer
 certutil -addstore Root company.cer
 certutil -store Root "My company"
 certutil -delstore Root "My company"
+certutil -user -importpfx mine.pfx
+certutil -user -exportpfx "My name" copy.pfx
 ```
 
 - The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
 - A certificate in `Root` is trusted from then on by the programs that check certificates through
-  Windows, also for signed programs, and one in `Disallowed` never is. **mi-os does not ask before adding one**: only add those of
-  someone you trust.
+  Windows, also for signed programs, and one in `Disallowed` never is. Only add those of someone you trust.
+  When a program is going to add one to the user's `Root`, or delete it, mi-os asks you first and shows
+  its name and its digest. It does not ask about the computer's, as in Windows.
 - Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
   `Disallowed`.
 - `curl`, the package manager and the browsers bring their own root certificates, and do not look at
   these.
 - `-verify` also asks whether the certificates have been revoked, and says so if there is no way to know.
-- Private keys and `.pfx` files are not supported.
+- `-importpfx` adds the certificates of a `.pfx` or `.p12` file and keeps their private keys, and
+  `-exportpfx` makes one of those files. They ask for the password, or take it from `-p`. With
+  `NoExport` at the end, an imported key cannot be exported again. RSA and the P-256 and P-384 curves
+  are supported.
+- `-key` lists the private keys, and `-delkey` deletes one. Deleting a certificate leaves its key.
+  They are encrypted on the disk, but **any program of mi-os can use them**.
 
 ### `cmd.exe`
 
@@ -207,8 +215,7 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
 - `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
   Save them as UTF-8 if they contain accented characters, or put `chcp` with their code page before
-  the lines that have them, such as `chcp 850`. Code pages of three or more bytes, such as 54936,
-  cannot be used in the console.
+  the lines that have them, such as `chcp 850`. UTF-7 (65000) cannot be used in the console.
 
 - `assoc` and `ftype`, to see and change with which program each kind of file is opened.
 - `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.
@@ -377,6 +384,7 @@ something, except the addresses and the proxy, which have a **Guardar** button:
 | `configuracion números` | Decimal and thousands separators, digits, groups, negative numbers, lists and measures |
 | `configuracion moneda` | Symbol, position, separators and digits of the amounts of money |
 | `configuracion red` | State of each [network](#network) card, its name, and turning it off and on. **Copiar** copies it as text |
+| `configuracion wifi` | Turning [wifi](#wifi) on and off, and the networks around and those that are known |
 | `configuracion ipv4`, `configuracion ipv6` | Address, gateway and DNS servers, automatic or chosen by you |
 | `configuracion proxy` | Proxy server and its exceptions |
 | `configuracion bluetooth` | Turning [Bluetooth](#bluetooth) on and off, and the paired devices |
@@ -406,6 +414,21 @@ languages and countries. Programs notice the change without being reopened.
 
 The languages come from the Windows computer mi-os was built on. The ones with letters that the
 mi-os fonts do not have, such as Arabic or Chinese, are not included, nor are other calendars.
+
+### Wifi
+
+No real wifi card has been tested yet; [Compatibility](compatibility.md#wifi) says which ones have a
+driver. With one:
+
+1. Open `configuracion wifi`, choose a network and press **Conectar**.
+2. Write its password. mi-os only remembers the network if it is right.
+
+From then on it connects by itself. **Desconectar** leaves it until you press **Conectar**, and
+**Olvidar** also forgets the password. **Red oculta** is for the networks that do not say their name.
+
+The same can be done with `netsh wlan`: `show networks` lists the networks, `connect name=Casa` goes into
+one that is known and `show profiles name=Casa key=clear` shows its password. `netsh wlan` alone lists
+all that it can do.
 
 ### Bluetooth
 
@@ -545,9 +568,9 @@ cargo xtask disk C:\folder\disk.vhd
   amplifiers that some laptops have are turned on only while something sounds, and at nearly their lowest
   level: the program with which their maker protects the loudspeakers is not free.
 
-Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices, and
-Bluetooth. It stays there so that you can take a photo, until you press Enter or three minutes go by.
-With Esc the computer turns off instead. No mouse is needed: from the desktop, the Windows key opens the
+Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices,
+Bluetooth, and the wifi card with how many access points it hears. It stays there so that you can take a
+photo, until you press Enter or three minutes go by. With Esc the computer turns off instead. No mouse is needed: from the desktop, the Windows key opens the
 Start menu, and `poweroff` in the command line turns it off.
 If it hangs before that, the last line that starts with `Ahora:` says what it was doing.
 

@@ -33,7 +33,7 @@ CD [..]
 
   /D  Changes the current drive too.
 = certutil: Computes file hashes, encodes files and manages certificates.
-CERTUTIL [-f] [-user] [-v] verb [arguments]
+CERTUTIL [-f] [-user] [-v] [-p password] verb [arguments]
 
   -hashfile file [algorithm]  Hash of a file: MD5, SHA1 (default), SHA256,
                               SHA384 or SHA512.
@@ -49,12 +49,23 @@ CERTUTIL [-f] [-user] [-v] verb [arguments]
   -addstore name file         Adds the certificates of a file to a store.
   -delstore name id           Deletes certificates from a store.
   -enumstore                  Lists the stores.
+  -importpfx [name] file [modifiers]
+                              Adds the certificates of a PFX file and its keys.
+                              The default is My. The modifiers go together, with
+                              commas: NoExport, NoCert, NoChain, NoRoot.
+  -exportpfx [name] id file [modifiers]
+                              Saves a certificate and its key to a PFX file. The
+                              modifiers: NoChain, NoRoot.
+  -repairstore name id        Finds the key of a certificate again.
+  -key [name]                 Lists the private keys.
+  -delkey name                Deletes a private key.
   -f                          Overwrites the output file, or the certificate.
   -user                       The stores of the user, not those of the machine.
+  -p password                 That of the PFX file. Without it, it is asked for.
   -v                          Shows the certificates of a store in full.
 
 The id is the position, the hash, the serial number or the name. Stores include
-My, Root, CA, TrustedPeople and Disallowed. There are no private keys.
+My, Root, CA, TrustedPeople and Disallowed.
 = chcp: Displays or sets the active code page number.
 CHCP [nnn]
 

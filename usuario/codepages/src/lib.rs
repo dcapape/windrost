@@ -9,9 +9,11 @@
 extern crate alloc;
 
 mod dos;
+mod utf7;
+mod windows;
 
 use alloc::vec::Vec;
-use comun::nt::console::LEAD;
+use comun::nt::console::{self, FIRST_OF_THREE, FOUR_LETTERS, LEAD, LONG_TABLE};
 use core::slice;
 use encoding_rs::*;
 
@@ -34,6 +36,8 @@ enum Kind {
     Latin,
     /// Turkish, without the letters that Windows added.
     Turkish,
+    /// The letters of ASCII, with others inside in base 64.
+    Utf7,
     /// How many bytes a letter can take, and between which ones the first of several is.
     Known(&'static Encoding, u32, &'static [u8]),
 }
@@ -47,7 +51,7 @@ struct Page {
 const NO_LEAD: &[u8] = &[];
 const ANY_LEAD: &[u8] = &[0x81, 0xFE];
 
-const KNOWN: [(u32, &str, Kind); 37] = {
+const KNOWN: [(u32, &str, Kind); 38] = {
     use Kind::*;
     [
         (874, "ANSI/OEM - Thai", Known(WINDOWS_874, 1, NO_LEAD)),
@@ -118,6 +122,7 @@ const KNOWN: [(u32, &str, Kind); 37] = {
             "GB18030 Simplified Chinese",
             Known(GB18030, 4, NO_LEAD),
         ),
+        (65000, "UTF-7", Utf7),
         (65001, "UTF-8", Known(UTF_8, 4, NO_LEAD)),
     ]
 };
@@ -142,6 +147,7 @@ impl Page {
     fn size(&self) -> u32 {
         match self.kind {
             Kind::Known(_, size, _) => size,
+            Kind::Utf7 => utf7::MOST,
             _ => 1,
         }
     }
@@ -167,7 +173,8 @@ impl Page {
                     };
                 }
             }
-            Kind::Ascii => {}
+            Kind::Ascii => high = core::array::from_fn(|at| at as u16),
+            Kind::Utf7 => {}
             Kind::Latin => high = core::array::from_fn(|at| at as u16 + 0x80),
             Kind::Turkish | Kind::Known(..) => {
                 let encoding = match self.kind {
@@ -184,6 +191,13 @@ impl Page {
                 }
             }
         }
+        for (byte, place) in (0x80..).zip(&mut high) {
+            if windows::has_no_letter(self.number, byte as u16) {
+                *place = LOST;
+            } else if let Some(letter) = windows::letter(self.number, byte as u16) {
+                *place = letter;
+            }
+        }
         Some(high)
     }
 
@@ -194,49 +208,150 @@ impl Page {
         }
     }
 
+    /// Whether it is the first byte of two.
+    fn is_lead(&self, byte: u8) -> bool {
+        let mut lead = self.lead().as_chunks::<2>().0.iter();
+        lead.any(|&[start, end]| (start..=end).contains(&byte))
+    }
+
     /// The text, and whether there was something wrong in it.
     fn decode(&self, bytes: &[u8]) -> (Vec<u16>, bool) {
+        if matches!(self.kind, Kind::Utf7) {
+            return utf7::decode(bytes);
+        }
         let Some(high) = self.high() else {
-            return decode_with(self.encoding(), bytes);
+            return self.decode_pairs(bytes);
         };
-        let unit = |&byte: &u8| match byte {
-            0x80.. => high[byte as usize - 0x80],
+        let mut is_wrong = false;
+        let units = bytes.iter().map(|&byte| match byte {
+            0x80.. => match high[byte as usize - 0x80] {
+                LOST => {
+                    is_wrong = true;
+                    self.without_letter(&high, byte).unwrap_or(LOST)
+                }
+                unit => unit,
+            },
             _ => byte as u16,
+        });
+        (units.collect(), is_wrong)
+    }
+
+    /// What a byte that is not a letter becomes, so that it can come back.
+    fn without_letter(&self, high: &[u16; 128], byte: u8) -> Option<u16> {
+        let first = windows::first_without_letter(self.number)?;
+        let before = high[..byte as usize - 0x80].iter();
+        Some(first + before.filter(|&&unit| unit == LOST).count() as u16)
+    }
+
+    /// Those of Windows go on their own, and the rest, together.
+    fn decode_pairs(&self, bytes: &[u8]) -> (Vec<u16>, bool) {
+        let (mut units, mut is_wrong) = (Vec::new(), false);
+        let mut flush = |units: &mut Vec<u16>, part: &[u8]| {
+            if !part.is_empty() {
+                let (found, wrong) = decode_with(self.encoding(), part);
+                units.extend(found);
+                is_wrong |= wrong;
+            }
         };
-        let units: Vec<u16> = bytes.iter().map(unit).collect();
-        let is_wrong = units.contains(&LOST);
-        (units, is_wrong)
+        // Those before `start` are already done.
+        let (mut start, mut at) = (0, 0);
+        let mut is_wrong_here = false;
+        while let Some(&byte) = bytes.get(at) {
+            let (code, size) = match bytes.get(at + 1) {
+                Some(&second) if self.is_lead(byte) => (u16::from_be_bytes([byte, second]), 2),
+                _ => (byte as u16, 1),
+            };
+            let is_lost = windows::has_no_letter(self.number, code);
+            if byte >= 0x80
+                && let Some(unit) = windows::letter(self.number, code).or(is_lost.then_some(LOST))
+            {
+                flush(&mut units, &bytes[start..at]);
+                is_wrong_here |= is_lost;
+                units.push(unit);
+                start = at + size;
+            }
+            at += size;
+        }
+        flush(&mut units, &bytes[start..]);
+        (units, is_wrong || is_wrong_here)
+    }
+
+    /// Writes a letter, if it is in the page.
+    fn encode_one(&self, high: Option<&[u16; 128]>, letter: char, bytes: &mut Vec<u8>) -> bool {
+        if letter.is_ascii() {
+            bytes.push(letter as u8);
+            return true;
+        }
+        let unit = u16::try_from(letter as u32).unwrap_or(LOST);
+        if unit != LOST
+            && let Some(code) = windows::bytes(self.number, unit)
+        {
+            let [first, second] = code.to_be_bytes();
+            bytes.extend([first, second].iter().filter(|_| code > 0xFF));
+            if code <= 0xFF {
+                bytes.push(second);
+            }
+            return true;
+        }
+        let without_letter = || {
+            let at = unit.checked_sub(windows::first_without_letter(self.number)?)? as usize;
+            match high {
+                Some(high) => {
+                    let mut lost = (0x80..).zip(high).filter(|&(_, &unit)| unit == LOST);
+                    lost.nth(at).map(|(byte, _)| byte)
+                }
+                // Those that are neither a letter nor the first byte of one.
+                None => match self.number {
+                    932 => [0xA0, 0xFD, 0xFE, 0xFF].get(at).copied(),
+                    _ => [0xFF].get(at).copied(),
+                },
+            }
+        };
+        if let Some(byte) = without_letter() {
+            bytes.push(byte);
+            return true;
+        }
+        if let Some(high) = high {
+            // In ASCII they are the same ones again, and they are already written.
+            let mut all = high.iter().filter(|_| !matches!(self.kind, Kind::Ascii));
+            let at = all.position(|&other| other == unit && unit != LOST);
+            bytes.extend(at.map(|at| at as u8 + 0x80));
+            return at.is_some();
+        }
+        let before = bytes.len();
+        if !encode_with(self.encoding(), letter, bytes) {
+            return false;
+        }
+        // It is where Windows has another one.
+        if let [first, second] = bytes[before..] {
+            let code = u16::from_be_bytes([first, second]);
+            let has_other = windows::letter(self.number, code).is_some();
+            if has_other || windows::has_no_letter(self.number, code) {
+                bytes.truncate(before);
+                return false;
+            }
+        }
+        true
     }
 
     /// The bytes, and whether something was not in the page. `default` replaces it.
     fn encode(&self, units: &[u16], default: &[u8], looks_alike: bool) -> (Vec<u8>, bool) {
+        if matches!(self.kind, Kind::Utf7) {
+            return (utf7::encode(units), false);
+        }
         let mut bytes = Vec::with_capacity(units.len());
         let mut is_lost = false;
         let high = self.high();
-        let one = |letter: char, bytes: &mut Vec<u8>| -> bool {
-            if letter.is_ascii() {
-                bytes.push(letter as u8);
-                return true;
-            }
-            match &high {
-                Some(high) => {
-                    let wanted = u16::try_from(letter as u32).unwrap_or(LOST);
-                    let at = high.iter().position(|&unit| unit == wanted && unit != LOST);
-                    if let Some(at) = at {
-                        bytes.push(at as u8 + 0x80);
-                    }
-                    at.is_some()
-                }
-                None => encode_with(self.encoding(), letter, bytes),
-            }
-        };
         for letter in char::decode_utf16(units.iter().copied()) {
             let letter = letter.unwrap_or(char::REPLACEMENT_CHARACTER);
-            if one(letter, &mut bytes) {
+            let is_other = !looks_alike && windows::is_only_alike(self.number, letter);
+            if !is_other && self.encode_one(high.as_ref(), letter, &mut bytes) {
                 continue;
             }
             let other = alike(letter).filter(|_| looks_alike);
-            if !other.is_some_and(|other| one(other, &mut bytes)) {
+            let is_known =
+                other.is_some_and(|other| self.encode_one(high.as_ref(), other, &mut bytes));
+            if !is_known {
                 is_lost = true;
                 bytes.extend_from_slice(default);
             }
@@ -372,7 +487,7 @@ pub unsafe extern "system" fn CodePageDecode(
     }
 }
 
-/// Returns how many bytes it is, even if they do not fit. There are at most four for each unit, or
+/// Returns how many bytes it is, even if they do not fit. There are at most eight for each unit, or
 /// what `default` measures.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CodePageEncode(
@@ -399,13 +514,19 @@ pub unsafe extern "system" fn CodePageEncode(
     }
 }
 
-/// The table that a console uses: the letter of each byte and, if some take two, `LEAD` for the first
-/// of them and the letter of each pair. Returns how many units it has, or zero if it cannot be used.
+/// The table that a console uses: the letter of each byte and, if some take several, `LEAD` for the
+/// first of them and the letter of each pair. Then come those of three bytes, or those of four.
+/// Returns how many units it has, or zero if it cannot be used.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn CodePageTable(page: u32, target: *mut [u16; 1 << 16]) -> usize {
-    let Some(page) = find(page).filter(|page| page.size() <= 2) else {
+pub unsafe extern "system" fn CodePageTable(page: u32, target: *mut [u16; LONG_TABLE]) -> usize {
+    const PAIRS: usize = 1 << 16;
+    // UTF-7 needs to know what came before, and UTF-8 has no table.
+    let Some(page) = find(page).filter(|page| !matches!(page.kind, Kind::Utf7)) else {
         return 0;
     };
+    if page.number == console::UTF8 {
+        return 0;
+    }
     // SAFETY: the caller guarantees it.
     let table = unsafe { &mut *target };
     let one = |bytes: &[u8]| match page.decode(bytes) {
@@ -420,12 +541,12 @@ pub unsafe extern "system" fn CodePageTable(page: u32, target: *mut [u16; 1 << 1
         return 0x100;
     }
     table.fill(LOST);
-    let lead = page.lead().as_chunks::<2>().0;
     for byte in 0..=0xFF {
-        if !lead
-            .iter()
-            .any(|&[start, end]| (start..=end).contains(&byte))
-        {
+        let is_lead = match page.size() {
+            2 => page.is_lead(byte),
+            _ => byte >= 0x80 && one(&[byte]) == LOST && byte != 0xFF,
+        };
+        if !is_lead {
             table[byte as usize] = one(&[byte]);
             continue;
         }
@@ -434,7 +555,24 @@ pub unsafe extern "system" fn CodePageTable(page: u32, target: *mut [u16; 1 << 1
             table[u16::from_be_bytes([byte, second]) as usize] = one(&[byte, second]);
         }
     }
-    1 << 16
+    match page.size() {
+        2 => PAIRS,
+        3 => {
+            for second in 0xA1..=0xFE {
+                for third in 0xA1..=0xFE {
+                    let at = PAIRS + u16::from_be_bytes([second, third]) as usize;
+                    table[at] = one(&[FIRST_OF_THREE, second, third]);
+                }
+            }
+            2 * PAIRS
+        }
+        _ => {
+            for at in 0..FOUR_LETTERS {
+                table[PAIRS + at] = one(&console::four_bytes(at as u32));
+            }
+            PAIRS + FOUR_LETTERS
+        }
+    }
 }
 
 /// The page with that place in the list, and its name with a null. Zero if there are no more.

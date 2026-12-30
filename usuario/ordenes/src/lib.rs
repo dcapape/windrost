@@ -17,7 +17,9 @@ mod processes;
 pub mod regfile;
 pub mod registry;
 mod runas;
+pub mod secret;
 pub mod winget;
+pub mod wlan;
 pub mod words;
 
 pub use processes::version;

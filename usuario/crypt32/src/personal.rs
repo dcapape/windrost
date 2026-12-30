@@ -1,109 +1,35 @@
-//! Certificates with their private key. There is nowhere here to store private keys (`ncrypt.dll`),
-//! so they are neither imported nor signed with: it says so.
+//! Certificates with their private key: from a `.pfx` file and to it. The keys stay in
+//! `ncrypt.dll`, and the certificate only knows what its own is called.
+//!
+//! Nothing is signed or decrypted here with them: who wants to asks for the key.
 
-use crate::bcrypt::{Kind, keyed};
-use crate::certificate::Certificate;
-use crate::der::{self, Reader};
-use crate::store::Store;
-use crate::{Blob, Bool, error, finish, hash};
+use crate::bcrypt::{Pair, ncrypt, random};
+use crate::certificate::{Certificate, Data};
+use crate::pfx::{self, Package, Written};
+use crate::property::{self, FRIENDLY_NAME, wide};
+use crate::store::{Store, borrow};
+use crate::{Blob, Bool, Result, error, finish, keys};
+use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
-
-const DATA: &str = "1.2.840.113549.1.7.1\0";
-
-/// A `.pfx` file (PKCS #12): what it carries, and what the password is checked with.
-struct Package<'a> {
-    content: &'a [u8],
-    algorithm: u32,
-    kind: Kind,
-    digest: &'a [u8],
-    salt: &'a [u8],
-    rounds: u32,
-}
-
-fn parse(data: &[u8]) -> Option<Package<'_>> {
-    const VERSION: &[u8] = &[3];
-    let mut outer = Reader(Reader(data).expect(der::SEQUENCE)?.content);
-    if outer.expect(der::INTEGER)?.content != VERSION {
-        return None;
-    }
-    let mut content = Reader(outer.expect(der::SEQUENCE)?.content);
-    if der::oid_to_text(content.expect(der::OID)?.content)? != DATA {
-        return None;
-    }
-    let content = Reader(content.next()?.content).expect(der::OCTET_STRING)?;
-    let mut check = Reader(outer.expect(der::SEQUENCE)?.content);
-    let mut digest = Reader(check.expect(der::SEQUENCE)?.content);
-    let algorithm = Reader(digest.expect(der::SEQUENCE)?.content).expect(der::OID)?;
-    let algorithm = hash::from_oid(&der::oid_to_text(algorithm.content)?)?;
-    let kind = match algorithm {
-        hash::SHA1 => Kind::Sha1,
-        hash::SHA256 => Kind::Sha256,
-        _ => return None,
-    };
-    let salt = check.expect(der::OCTET_STRING)?.content;
-    let rounds = check
-        .optional(der::INTEGER)
-        .map_or(&[1][..], |item| item.content);
-    Some(Package {
-        content: content.content,
-        algorithm,
-        kind,
-        digest: digest.expect(der::OCTET_STRING)?.content,
-        salt,
-        rounds: rounds.iter().fold(0, |all, &byte| all << 8 | byte as u32),
-    })
-}
-
-impl Package<'_> {
-    /// With the key derived from the password (RFC 7292, appendix B). With these hashes it comes
-    /// out in one go.
-    fn accepts(&self, password: &[u8]) -> bool {
-        const FOR_CHECKING: u8 = 3;
-        const BLOCK: usize = 64;
-        let fill = |data: &[u8]| -> Vec<u8> {
-            let size = data.len().next_multiple_of(BLOCK);
-            data.iter().cycle().take(size).copied().collect()
-        };
-        let blocks = [fill(self.salt), fill(password)].concat();
-        let mut key = hash::of(self.algorithm, &[&[FOR_CHECKING; BLOCK], &blocks]);
-        for _ in 1..self.rounds {
-            key = hash::of(self.algorithm, &[&key]);
-        }
-        keyed(self.kind, &key, &[self.content]) == self.digest
-    }
-}
-
-/// The password goes in two-byte letters, the most significant first, and with its null.
-unsafe fn password(text: *const u16) -> Vec<u8> {
-    if text.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: it ends in a null.
-    let units = (0..).map(|at| unsafe { text.add(at).read_unaligned() });
-    let units = units.take_while(|&unit| unit != 0).chain([0]);
-    units.flat_map(u16::to_be_bytes).collect()
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PFXIsPFXBlob(package: *const Blob) -> Bool {
     // SAFETY: the caller guarantees it.
-    unsafe { package.as_ref() }.is_some_and(|blob| parse(unsafe { blob.bytes() }).is_some()) as Bool
+    let blob = unsafe { package.as_ref().map(|blob| blob.bytes()) };
+    blob.is_some_and(|blob| Package::parse(blob).is_some()) as Bool
 }
 
-unsafe fn is_right(package: *const Blob, text: *const u16) -> crate::Result {
+/// The file, if the password is the right one.
+unsafe fn unlock<'a>(package: *const Blob, password: &str) -> Result<Package<'a>> {
     const WRONG_PASSWORD: u32 = 86;
     // SAFETY: the caller guarantees it.
-    unsafe {
-        let blob = package.as_ref().ok_or(error::INVALID_PARAMETER)?;
-        let package = parse(blob.bytes()).ok_or(error::BAD_TAG)?;
-        // Without a password, the empty one is also valid.
-        let empty = [0, 0];
-        let given = password(text);
-        let accepted = package.accepts(&given)
-            || matches!(given[..], [] | [0, 0])
-                && [&[][..], &empty].iter().any(|p| package.accepts(p));
-        accepted.then_some(()).ok_or(WRONG_PASSWORD)
+    let blob = unsafe { package.as_ref().ok_or(error::INVALID_PARAMETER)?.bytes() };
+    let package = Package::parse(blob).ok_or(error::BAD_TAG)?;
+    match package.accepts(password) {
+        true => Ok(package),
+        false => Err(WRONG_PASSWORD),
     }
 }
 
@@ -114,20 +40,178 @@ pub unsafe extern "system" fn PFXVerifyPassword(
     _flags: u32,
 ) -> Bool {
     // SAFETY: the caller guarantees it.
-    finish(unsafe { is_right(package, password) })
+    finish(unsafe { unlock(package, &wide(password)) }.map(drop))
 }
 
-/// Checks that it is right and that the password is that one, and says that it cannot be done.
+/// `PFXImportCertStore` and `PFXExportCertStoreEx`.
+mod flag {
+    pub const EXPORTABLE: u32 = 1;
+    /// Asking the user each time that the key is used.
+    pub const USER_PROTECTED: u32 = 2;
+    pub const OF_MACHINE: u32 = 0x20;
+    pub const ONLY_CERTIFICATES: u32 = 0x400;
+    pub const DO_NOT_KEEP: u32 = 0x8000;
+
+    pub const REPORT_NO_KEY: u32 = 1;
+    pub const REPORT_NOT_EXPORTABLE: u32 = 2;
+    pub const EXPORT_KEYS: u32 = 4;
+    /// Protected for some users of a domain and not with a password.
+    pub const FOR_DOMAIN: u32 = 0x20;
+}
+
+/// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`, which nobody else has.
+fn new_name() -> String {
+    let mut bytes = [0; 16];
+    random(&mut bytes);
+    let mut name = String::from("{");
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(at, 4 | 6 | 8 | 10) {
+            name.push('-');
+        }
+        name += &alloc::format!("{byte:02X}");
+    }
+    name + "}"
+}
+
+fn import(package: &Package, password: &str, flags: u32) -> Result<Arc<Store>> {
+    /// `NCRYPT_ALLOW_EXPORT_FLAG`: only with a password.
+    const CAN_LEAVE: u32 = 1;
+    if flags & flag::USER_PROTECTED != 0 {
+        return Err(error::NOT_SUPPORTED);
+    }
+    let content = package.open(password).ok_or(error::BAD_TAG)?;
+    for one in &content.certificates {
+        if let Some(name) = &one.friendly_name {
+            let units = name.encode_utf16().chain([0]);
+            let bytes = units.flat_map(u16::to_le_bytes).collect();
+            one.data.properties.put(FRIENDLY_NAME, bytes);
+        }
+    }
+    let list: Vec<Arc<Data>> = content
+        .certificates
+        .iter()
+        .map(|one| one.data.clone())
+        .collect();
+    if flags & flag::ONLY_CERTIFICATES == 0 {
+        if content.is_partial {
+            return Err(error::KEY_NOT_SUPPORTED);
+        }
+        // All of them have to be understood before keeping any.
+        let pairs = content.keys.iter().map(|key| Pair::from_pkcs8(key, false));
+        let pairs = pairs.collect::<core::result::Result<Vec<_>, _>>();
+        for pair in pairs.map_err(|_| error::KEY_NOT_SUPPORTED)? {
+            let is_own = |data: &&Arc<Data>| keys::of(data).is_ok_and(|key| key.is_of(&pair));
+            let owners: Vec<_> = list.iter().filter(is_own).collect();
+            if owners.is_empty() {
+                continue;
+            }
+            let keeps = flags & flag::DO_NOT_KEEP == 0;
+            let of_machine = flags & flag::OF_MACHINE != 0;
+            let exports = if flags & flag::EXPORTABLE != 0 {
+                CAN_LEAVE
+            } else {
+                0
+            };
+            let name = new_name();
+            let kept = keeps.then_some(&name[..]);
+            let key = ncrypt::bring(pair, kept, of_machine, exports);
+            let key = property::OwnKey::new(key.map_err(|code| code as u32)?);
+            for owner in owners {
+                match keeps {
+                    true => owner.properties.put_place(&name, of_machine),
+                    false => owner.properties.put_key(key.clone()),
+                }
+            }
+        }
+    }
+    Ok(Store::with(list))
+}
+
+/// The keys are kept, except if it is asked not to: then they last as long as the certificates.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn PFXImportCertStore(
     package: *const Blob,
     password: *const u16,
-    _flags: u32,
+    flags: u32,
 ) -> *const Store {
     // SAFETY: the caller guarantees it.
-    let checked = unsafe { is_right(package, password) };
-    finish(checked.and(Err(error::KEY_NOT_SUPPORTED)));
-    ptr::null()
+    let store = unsafe {
+        let password = wide(password);
+        unlock(package, &password).and_then(|package| import(&package, &password, flags))
+    };
+    match store {
+        Ok(store) => Arc::into_raw(store),
+        Err(error) => {
+            finish(Err(error));
+            ptr::null()
+        }
+    }
+}
+
+fn export(store: &Store, flags: u32) -> Result<Vec<Written>> {
+    if flags & flag::FOR_DOMAIN != 0 {
+        return Err(error::NOT_SUPPORTED);
+    }
+    let mut list = Vec::new();
+    for data in store.certificates() {
+        let mut key = None;
+        if flags & flag::EXPORT_KEYS != 0 {
+            match property::key_of(&data) {
+                Ok(own) => {
+                    // SAFETY: `own` keeps it open.
+                    let out = unsafe { ncrypt::take_out(own.handle()) };
+                    match out {
+                        Ok(out) => key = Some(out),
+                        Err(code) if flags & flag::REPORT_NOT_EXPORTABLE != 0 => {
+                            return Err(code as u32);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                Err(error) if flags & flag::REPORT_NO_KEY != 0 => return Err(error),
+                Err(_) => {}
+            }
+        }
+        list.push(Written {
+            friendly_name: data.properties.friendly_name(),
+            data,
+            key,
+        });
+    }
+    Ok(list)
+}
+
+/// `target` says how much fits. Without a block, only how much it takes up is said.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PFXExportCertStoreEx(
+    store: *const Store,
+    target: *mut Blob,
+    password: *const u16,
+    _reserved: u64,
+    flags: u32,
+) -> Bool {
+    // SAFETY: the caller guarantees it.
+    unsafe {
+        let (Some(store), Some(target)) = (borrow(store), target.as_mut()) else {
+            return finish(Err(error::INVALID_PARAMETER));
+        };
+        finish(export(&store, flags).and_then(|list| {
+            let whole = pfx::write(&list, &wide(password));
+            crate::layout::give(&whole, target.data.cast_mut(), &mut target.size)
+        }))
+    }
+}
+
+/// The first one there was: only with the keys that can leave.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn PFXExportCertStore(
+    store: *const Store,
+    target: *mut Blob,
+    password: *const u16,
+    flags: u32,
+) -> Bool {
+    // SAFETY: the caller guarantees it.
+    unsafe { PFXExportCertStoreEx(store, target, password, 0, flags | flag::EXPORT_KEYS) }
 }
 
 macro_rules! no_private_keys {
@@ -140,7 +224,7 @@ macro_rules! no_private_keys {
     )* };
 }
 
-no_private_keys! { PFXExportCertStore PFXExportCertStoreEx CertCreateSelfSignCertificate
+no_private_keys! { CertCreateSelfSignCertificate
 CryptSignAndEncodeCertificate CryptSignCertificate CryptSignMessage CryptMsgOpenToEncode
 CryptEncryptMessage CryptDecryptMessage }
 

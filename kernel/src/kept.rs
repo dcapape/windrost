@@ -1,9 +1,9 @@
-//! What is chosen for the volume, the screen, the keyboard, the mouse, Bluetooth and the firewall, which
-//! is kept on disk so that the next time the machine starts it is the same.
+//! What is chosen for the volume, the screen, the keyboard, the mouse, Bluetooth, wifi and the firewall,
+//! which is kept on disk so that the next time the machine starts it is the same.
 
 use crate::fs::{self, OpenOptions};
 use crate::scheduler::{self, WaitFor, ticks};
-use crate::{bluetooth, display, layouts, net, pointer, sound};
+use crate::{bluetooth, display, layouts, net, pointer, sound, wifi};
 use alloc::vec::Vec;
 use comun::nt::{Status, file};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -57,6 +57,7 @@ pub fn save() {
     display::save();
     layouts::save();
     pointer::save();
+    wifi::save();
     net::firewall::save();
 }
 

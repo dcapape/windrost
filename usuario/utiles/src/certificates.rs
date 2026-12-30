@@ -7,6 +7,8 @@ use ordenes::{Result, say};
 use std::ffi::{CStr, c_void};
 use std::{fs, ptr, slice};
 
+mod keys;
+
 /// `CRYPT_DATA_BLOB`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -133,26 +135,29 @@ const _: () = {
 };
 
 macro_rules! library {
-    ($($field:ident: $name:literal = fn($($argument:ty),*) -> $result:ty;)*) => {
-        /// The functions of `crypt32.dll`, which is only loaded for this.
-        struct Library { $($field: unsafe extern "system" fn($($argument),*) -> $result,)* }
+    ($($library:literal { $(
+        $field:ident: $name:literal = fn($($argument:ty),*) -> $result:ty;
+    )* })*) => {
+        /// The functions of these libraries, which are only loaded for this.
+        struct Library { $($($field: unsafe extern "system" fn($($argument),*) -> $result,)*)* }
 
         impl Library {
             fn load() -> Option<Self> {
                 // SAFETY: they are the signatures of those functions.
-                Some(Self { $($field: unsafe {
-                    let found = function(c"crypt32.dll", $name)?;
+                Some(Self { $($($field: unsafe {
+                    let found = function($library, $name)?;
                     std::mem::transmute::<
                         *const c_void,
                         unsafe extern "system" fn($($argument),*) -> $result,
                     >(found)
-                },)* })
+                },)*)* })
             }
         }
     };
 }
 
 library! {
+c"crypt32.dll" {
     open: c"CertOpenStore" = fn(usize, u32, usize, u32, *const c_void) -> usize;
     each: c"CertEnumCertificatesInStore" = fn(usize, *const Context) -> *const Context;
     create: c"CertCreateCertificateContext" = fn(u32, *const u8, u32) -> *const Context;
@@ -175,6 +180,37 @@ library! {
         fn(usize, *const Chain, *const PolicyParameters, *mut PolicyStatus) -> i32;
     find_id: c"CryptFindOIDInfo" = fn(u32, *const u8, u32) -> *const KnownId;
     stores: c"CertEnumSystemStore" = fn(u32, usize, *mut Vec<String>, OnStore) -> i32;
+    key_of: c"CryptAcquireCertificatePrivateKey" =
+        fn(*const Context, u32, usize, *mut usize, *mut u32, *mut i32) -> i32;
+    find_key: c"CryptFindCertificateKeyProvInfo" = fn(*const Context, u32, usize) -> i32;
+    public: c"CryptImportPublicKeyInfoEx2" =
+        fn(u32, *const KeyInfo, u32, usize, *mut usize) -> i32;
+    is_pfx: c"PFXIsPFXBlob" = fn(*const Blob) -> i32;
+    unlocks: c"PFXVerifyPassword" = fn(*const Blob, *const u16, u32) -> i32;
+    import: c"PFXImportCertStore" = fn(*const Blob, *const u16, u32) -> usize;
+    export: c"PFXExportCertStoreEx" = fn(usize, *mut Blob, *const u16, usize, u32) -> i32;
+}
+c"ncrypt.dll" {
+    open_provider: c"NCryptOpenStorageProvider" = fn(*mut usize, *const u16, u32) -> i32;
+    open_key: c"NCryptOpenKey" = fn(usize, *mut usize, *const u16, u32, u32) -> i32;
+    each_key: c"NCryptEnumKeys" = fn(
+        usize, *const u16, *mut *const keys::KeyName, *mut *mut c_void, u32
+    ) -> i32;
+    delete_key: c"NCryptDeleteKey" = fn(usize, u32) -> i32;
+    key_property: c"NCryptGetProperty" =
+        fn(usize, *const u16, *mut u8, u32, *mut u32, u32) -> i32;
+    sign: c"NCryptSignHash" = fn(
+        usize, *const *const u16, *const u8, u32, *mut u8, u32, *mut u32, u32
+    ) -> i32;
+    free: c"NCryptFreeObject" = fn(usize) -> i32;
+    free_buffer: c"NCryptFreeBuffer" = fn(*mut c_void) -> i32;
+}
+c"bcrypt.dll" {
+    check: c"BCryptVerifySignature" = fn(
+        usize, *const *const u16, *const u8, u32, *const u8, u32, u32
+    ) -> i32;
+    free_public: c"BCryptDestroyKey" = fn(usize) -> i32;
+}
 }
 
 /// `CERT_PUBLIC_KEY_INFO`, which starts with it and is inside `Info`.
@@ -204,6 +240,8 @@ pub struct Options {
     pub force: bool,
     pub user: bool,
     pub verbose: bool,
+    /// That of a `.pfx`. If it is needed and it is not here, it is asked for.
+    pub password: Option<String>,
 }
 
 const STORES: [(&str, &str); 8] = [
@@ -850,6 +888,26 @@ impl Library {
         }
     }
 
+    /// Those above one, without what is kept with them, such as their own keys.
+    fn issuers(&self, one: &Certificate, without_root: bool) -> Vec<Certificate<'_>> {
+        let parameters = [size_of::<[usize; 4]>(), 0, 0, 0];
+        let mut chain = ptr::null();
+        // SAFETY: the certificate is valid, and a chain always has the first one.
+        unsafe {
+            if (self.chain)(0, one.1, ptr::null(), 0, &parameters, 0, 0, &mut chain) == 0 {
+                return Vec::new();
+            }
+            let simple = &**(*chain).chains;
+            let elements = slice::from_raw_parts(simple.elements, simple.count as usize);
+            let copies = elements.iter().skip(1).map(|&element| {
+                let der = (*(*element).certificate).der;
+                Certificate(self, (self.create)(X509, der.data, der.size))
+            });
+            let copies = copies.filter(|one| !(without_root && one.is_root()));
+            copies.collect()
+        }
+    }
+
     unsafe fn show_chain(&self, chain: &Chain) {
         const REVOKED: u32 = 0x4;
         const UNKNOWN: u32 = 0x40;
@@ -915,6 +973,28 @@ pub fn explained(code: u32) -> Option<(&'static str, &'static str)> {
             "-2146885623 CRYPT_E_NO_MATCH",
             "Cannot find the requested object.",
         ),
+        0x8007_0056 => (
+            "WIN32: 86 ERROR_INVALID_PASSWORD",
+            "The specified network password is not correct.",
+        ),
+        0x8007_04c7 => (
+            "WIN32: 1223 ERROR_CANCELLED",
+            "The operation was canceled by the user.",
+        ),
+        0x8009_000b => (
+            "-2146893813 NTE_BAD_KEY_STATE",
+            "Key not valid for use in specified state.",
+        ),
+        0x8009_0016 => ("-2146893802 NTE_BAD_KEYSET", "Keyset does not exist"),
+        0x8009_0029 => (
+            "-2146893783 NTE_NOT_SUPPORTED",
+            "The requested operation is not supported.",
+        ),
+        0x8009_200b => (
+            "-2146885621 CRYPT_E_NO_KEY_PROPERTY",
+            "Cannot find the certificate and private key for decryption.",
+        ),
+        0x8009_310b => ("-2146881269 CRYPT_E_ASN1_BADTAG", "ASN1 bad tag value met."),
         0x8009_2010 => ("-2146885616 CRYPT_E_REVOKED", "The certificate is revoked."),
         0x8009_6004 => (
             "-2146869244 TRUST_E_CERT_SIGNATURE",
@@ -967,6 +1047,11 @@ pub fn run(order: &str, arguments: &[String], options: &Options) -> Option<Resul
         "verifystore" => (1, 2),
         "addstore" | "delstore" => (2, 2),
         "enumstore" => (0, 0),
+        "importpfx" => (1, 3),
+        "exportpfx" => (2, 4),
+        "key" => (0, 1),
+        "delkey" => (1, 1),
+        "repairstore" => (2, 2),
         _ => return None,
     };
     let count = arguments.len();
@@ -990,6 +1075,11 @@ impl Library {
         match order {
             "dump" => {
                 for path in arguments {
+                    let data = fs::read(path).map_err(|error| not_read(order, error))?;
+                    if let Some(result) = self.dump_pfx(order, &data, options) {
+                        result?;
+                        continue;
+                    }
                     let all = self.read(order, path)?;
                     for (index, one) in all.iter().enumerate() {
                         if all.len() > 1 {
@@ -1016,6 +1106,9 @@ impl Library {
                     return failed(code);
                 }
             }
+            "importpfx" => self.import_pfx(arguments, options)?,
+            "exportpfx" => self.export_pfx(arguments, options)?,
+            "key" | "delkey" => self.list_keys(order, argument(0))?,
             "enumstore" => {
                 let place = if options.user { 0x1_0000 } else { 0x2_0000 };
                 let mut names = Vec::new();
@@ -1041,7 +1134,7 @@ impl Library {
                 }
             }
             _ => {
-                let changes = order == "delstore";
+                let changes = matches!(order, "delstore" | "repairstore");
                 let read_only = if changes { 0 } else { READ_ONLY };
                 let store = self.open_store(name, options, OPEN_EXISTING | read_only);
                 if store == 0 {
@@ -1058,6 +1151,12 @@ impl Library {
                 }
                 let mut code = 0;
                 for (at, one) in &found {
+                    if order == "repairstore" {
+                        say!("================ Certificate {at} ================");
+                        one.show_short();
+                        self.repair(order, one)?;
+                        continue;
+                    }
                     if changes {
                         say!("Deleting Certificate {at}");
                         // SAFETY: it releases what it is given, which is a copy.
@@ -1068,6 +1167,7 @@ impl Library {
                     }
                     say!("================ Certificate {at} ================");
                     one.show(options);
+                    one.show_key();
                     if order == "verifystore" {
                         match self.check(one, &[], false) {
                             0 => say!("Certificate is valid"),

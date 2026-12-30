@@ -19,7 +19,7 @@ use crate::process::{self, Apc, Creation, Process, UserThread};
 use crate::section::{self, Section};
 use crate::sound::{self, Recording, Stream};
 use crate::wait::{self, Event, Mutant, Semaphore, Timer};
-use crate::{desktop, exception, information, power, scheduler, security, time};
+use crate::{desktop, exception, information, power, scheduler, security, time, wifi};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -160,6 +160,10 @@ impl Call<'_> {
             syscall::CONTROL_BLUETOOTH => self.control_bluetooth(),
             syscall::QUERY_BLUETOOTH => self.query_bluetooth(),
             syscall::LIST_BLUETOOTH => self.list_bluetooth(),
+            syscall::CONTROL_WIFI => self.control_wifi(),
+            syscall::QUERY_WIFI => self.query_wifi(),
+            syscall::LIST_WIFI => self.list_wifi(),
+            syscall::WAIT_WIFI => self.wait_wifi(),
             syscall::CREATE_SOCKET => self.create_socket(),
             syscall::BIND_SOCKET => self.bind_socket(),
             syscall::CONNECT_SOCKET => self.connect_socket(),
@@ -2083,7 +2087,7 @@ impl Call<'_> {
             WINDOW => self.write(a, console.window() as u64)?,
             GET_PAGES => self.write(a, console.pages())?,
             SET_PAGE => {
-                let table = self.read_many::<u16>(c, (d as usize).min(1 << 16))?;
+                let table = self.read_many::<u16>(c, (d as usize).min(LONG_TABLE))?;
                 let page = Page::new(b as u32, table)?;
                 console.set_page(a as u32 == FOR_OUTPUT, page);
             }
@@ -2283,8 +2287,9 @@ impl Call<'_> {
     // (*information, *timeout)
     fn network_information(&self) -> Result<Status> {
         let until = self.deadline(self.arg(1)?)?;
-        self.write(self.arg(0)?, net::information(self.thread, until)?)?;
-        Ok(Status::SUCCESS)
+        let (information, status) = net::information(self.thread, until)?;
+        self.write(self.arg(0)?, information)?;
+        Ok(status)
     }
 
     // (*counters)
@@ -2473,6 +2478,48 @@ impl Call<'_> {
             self.write(self.arg(0)?.wrapping_add(offset as u64), device)?;
         }
         self.write(self.arg(2)?, devices.len() as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (action, value, *data, size)
+    fn control_wifi(&self) -> Result<Status> {
+        security::require(integrity::MEDIUM)?;
+        let size = self.arg(3)? as u32 as usize;
+        if size > nt::wifi::LONGEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut data = alloc::vec![0; size];
+        if size > 0 {
+            self.process.space.lock().read(self.arg(2)?, &mut data)?;
+        }
+        wifi::control(self.arg(0)? as u32, self.arg(1)?, &data)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*information)
+    fn query_wifi(&self) -> Result<Status> {
+        self.write(self.arg(0)?, wifi::information())?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*networks, how many fit, *how many there are)
+    fn list_wifi(&self) -> Result<Status> {
+        let most = self.arg(1)? as u32 as usize;
+        let (networks, count) = wifi::networks(most);
+        for (index, network) in networks.into_iter().enumerate() {
+            let offset = index * size_of::<nt::WifiNetwork>();
+            self.write(self.arg(0)?.wrapping_add(offset as u64), network)?;
+        }
+        self.write(self.arg(2)?, count as u32)?;
+        Ok(Status::SUCCESS)
+    }
+
+    // (*event, *timeout)
+    fn wait_wifi(&self) -> Result<Status> {
+        // Whoever reads what happens takes it away from the service.
+        security::require(integrity::MEDIUM)?;
+        let until = self.deadline(self.arg(1)?)?;
+        self.write(self.arg(0)?, wifi::wait(self.thread, until)?)?;
         Ok(Status::SUCCESS)
     }
 

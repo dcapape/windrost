@@ -60,8 +60,9 @@ behind them, and say so with the error that Windows gives in that case:
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
-- Text is converted from and to 37 code pages. The tables of all but the usual ones are in
-  `codepages.dll`, which is specific to mi-os. Those of East Asia differ from Windows in a few characters.
+- Text is converted from and to 38 code pages. The tables of all but the usual ones are in
+  `codepages.dll`, which is specific to mi-os.
+  54936 and 51932 follow the current standards, which differ from Windows in a few characters.
 - Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
   no DDE.
 - Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
@@ -274,8 +275,8 @@ behind them, and say so with the error that Windows gives in that case:
   the routes. Those of `route -p` are in the registry, where Windows has them.
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
   back. Functions that create addresses one by one are not supported: that is done with
-  `netsh`, which only has `advfirewall` and `interface`, the latter with addresses, DNS servers, routes to
-  everywhere, name and state.
+  `netsh`, which only has `advfirewall`, `wlan` and `interface`, the latter with addresses, DNS servers,
+  routes to everywhere, name and state.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -297,8 +298,13 @@ behind them, and say so with the error that Windows gives in that case:
   reject a revoked certificate and accept one of which it is not known, as browsers do. Schannel does so
   even if the program did not ask for that.
 - The system stores are kept in the registry, in the format of Windows, for the user and for the
-  machine. Those of services, group policy and Active Directory are empty. There is nowhere to keep
-  private keys, so `.pfx` files cannot be imported.
+  machine. Those of services, group policy and Active Directory are empty.
+- Before changing the user's `ROOT`, a window asks. Without an answer nothing changes, and the function
+  fails with `ERROR_CANCELLED`. Any program can press its buttons, as in Windows.
+- `.pfx` files are imported with their keys, which `ncrypt` keeps, and exported with AES-256. Those
+  without a digest of their content, or protected for a group of a domain, are not opened. Certificates
+  and messages are not signed or decrypted with those keys: `CertCreateSelfSignCertificate`,
+  `CryptSignMessage` and the like fail.
 - An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
@@ -313,10 +319,12 @@ behind them, and say so with the error that Windows gives in that case:
   without warning.
 
 **`ncrypt`**
-- RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,
-  signing, encrypting and agreeing on a key.
-- Keys cannot be saved with a name, because there is nowhere safe to keep them. There is no TPM and
-  there are no smart cards.
+- RSA and elliptic curve keys: creating, importing, exporting, signing, encrypting and agreeing on a
+  key.
+- Those created or imported with a name are kept, for the user or for the machine, encrypted as
+  `CryptProtectData` does. That protects them when the disk is copied, but not from other programs on
+  mi-os, which can also ask for those that cannot be exported to sign. There is no TPM and there are
+  no smart cards, and a key never asks for a password (`NCRYPT_UI_POLICY`).
 
 **`secur32`**
 - TLS through Schannel, only as a client.
@@ -367,6 +375,37 @@ behind them, and say so with the error that Windows gives in that case:
   Windows (`BluetoothSelectDevices`), the `BluetoothGATT*` functions, giving services to other devices
   and Bluetooth sockets give an error.
 - The keys of the paired devices are in `C:\Windows\System32\config\bluetooth`, without encryption.
+
+### Wifi
+
+- **No real card has been tested yet.** What there is has been tested only with made-up ones. There is a
+  driver for two chips of MediaTek:
+  - Inside the computer, by PCI Express, the MT7921 (`14C3:7961`, and `14C3:0608`, the AMD RZ608) and
+    the MT7922 (`14C3:7922`, `0B48:7922`, and `14C3:0616`, the AMD RZ616).
+  - By USB, the MT7921 (MT7921AU): those that say `0E8D:7961`, Comfast CF-952AX, Netgear A7500 and
+    A8000, and TP-Link TXE50UH. They have to be plugged straight into the computer, not into a hub.
+- No other card works: neither the other ones of MediaTek nor those of Intel, Realtek, Qualcomm and the
+  rest. When it starts, mi-os writes which one there is, if it is inside the computer.
+- With these cards, the 2.4 and 5 GHz bands are used, with channels of 20 MHz and 802.11n, so it goes much
+  slower than the card can. The 6 GHz band is not used, and neither are 802.11ac and 802.11ax. It sends
+  with 20 dBm at most, and in the channels where not every country lets one speak first, it only listens
+  until it hears a network. It does not check the signature of the frames that put everyone out (BIP), and
+  ignores them.
+- If the program of the card fails, it is loaded again. If it keeps failing, after three times in a row it
+  is left alone until it is unplugged and plugged in again or, inside the computer, until mi-os starts
+  again.
+- Networks can be open or have a password, with WPA2 or WPA3. Those of companies, which ask for a user,
+  and the old ones, with WEP or WPA, are listed but cannot be used. Neither can the open ones that
+  encrypt (OWE).
+- Only one card is used for the network at a time, and the cable goes first: with both, wifi can be
+  turned on and into a network, but nothing goes through it.
+- mi-os stays with the access point that it chose until it loses it. It does not change to a better one
+  of the same network while it is connected.
+- `wlanapi` lists the networks, goes in and out of them, keeps their profiles and tells what happens.
+  It does not know the speed of the connection. Sharing the connection, Wi-Fi Direct and the profiles
+  for all the users or only for one, which are the same here, are not supported.
+- The profiles are in `C:\ProgramData\Microsoft\Wlansvc\Profiles`, with their passwords encrypted for that
+  computer. Any program can ask for them, as an administrator can in Windows.
 
 ### Multimedia and printing
 

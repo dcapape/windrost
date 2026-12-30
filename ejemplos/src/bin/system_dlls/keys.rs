@@ -1,4 +1,4 @@
-//! `ncrypt`: the keys that only last as long as the program.
+//! `ncrypt`: the keys that only last as long as the program, and the ones that are kept.
 
 use crate::{Hex, check, hex, wide};
 use std::ptr::{null, null_mut};
@@ -38,6 +38,7 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
     fn NCryptFinalizeKey(key: u64, flags: u32) -> i32;
+    fn NCryptDeleteKey(key: u64, flags: u32) -> i32;
     fn NCryptSignHash(
         key: u64,
         padding: *const Padding,
@@ -118,6 +119,7 @@ struct Padding {
 
 const BAD_SIGNATURE: Hex = hex(0x8009_0006);
 const PERMISSION: Hex = hex(0x8009_0010);
+const EXISTS: Hex = hex(0x8009_000F);
 const NO_KEY_SET: Hex = hex(0x8009_0016);
 const NOT_SUPPORTED: Hex = hex(0x8009_0029);
 const DEVICE_NOT_READY: Hex = hex(0x8009_0030);
@@ -136,13 +138,49 @@ pub unsafe fn run() {
         let name = wide("mi clave");
         let status = NCryptOpenKey(provider, &mut 0, name.as_ptr(), 0, 0);
         check("ninguna guardada", Hex(status), NO_KEY_SET);
-        let kind = wide("RSA");
-        let status = NCryptCreatePersistedKey(provider, &mut 0, kind.as_ptr(), name.as_ptr(), 0, 0);
-        check("no se guardan", Hex(status), NOT_SUPPORTED);
+        kept(provider, &name);
         curve(provider);
         rsa(provider);
         agreement(provider);
         check("soltado", NCryptFreeObject(provider), 0);
+    }
+}
+
+/// One with a name is found again by it, until it is deleted. It does not leave: nobody has said
+/// that it can.
+unsafe fn kept(provider: u64, name: &[u16]) {
+    unsafe {
+        let kind = wide("ECDSA_P256");
+        let create = |key: &mut u64, flags| {
+            let status =
+                NCryptCreatePersistedKey(provider, key, kind.as_ptr(), name.as_ptr(), 0, flags);
+            Hex(status)
+        };
+        let mut key = 0;
+        check("con nombre", create(&mut key, 0), Hex(0));
+        let status = NCryptOpenKey(provider, &mut 0, name.as_ptr(), 0, 0);
+        check("sin acabar no está", Hex(status), NO_KEY_SET);
+        check("acabada", Hex(NCryptFinalizeKey(key, 0)), Hex(0));
+        let hash = [7; 32];
+        let (mut signature, mut size) = ([0; 64], 0);
+        let target = signature.as_mut_ptr();
+        let status = NCryptSignHash(key, null(), hash.as_ptr(), 32, target, 64, &mut size, 0);
+        check("firma con ella", (Hex(status), size), (Hex(0), 64));
+        NCryptFreeObject(key);
+
+        check("ya hay una", create(&mut 0, 0), EXISTS);
+        let mut key = 0;
+        let status = NCryptOpenKey(provider, &mut key, name.as_ptr(), 0, 0);
+        check("guardada", Hex(status), Hex(0));
+        let status =
+            NCryptVerifySignature(key, null(), hash.as_ptr(), 32, signature.as_ptr(), 64, 0);
+        check("es la misma", Hex(status), Hex(0));
+        let private = wide("ECCPRIVATEBLOB");
+        let status = NCryptExportKey(key, 0, private.as_ptr(), 0, null_mut(), 0, &mut size, 0);
+        check("no sale", Hex(status), PERMISSION);
+        check("borrada", Hex(NCryptDeleteKey(key, 0)), Hex(0));
+        let status = NCryptOpenKey(provider, &mut 0, name.as_ptr(), 0, 0);
+        check("ya no está", Hex(status), NO_KEY_SET);
     }
 }
 

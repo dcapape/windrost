@@ -125,6 +125,12 @@ pub mod syscall {
     pub const QUERY_BLUETOOTH: u32 = 100;
     pub const LIST_BLUETOOTH: u32 = 101;
 
+    // Wifi. On Windows, also requests to its driver.
+    pub const CONTROL_WIFI: u32 = 105;
+    pub const QUERY_WIFI: u32 = 106;
+    pub const LIST_WIFI: u32 = 107;
+    pub const WAIT_WIFI: u32 = 108;
+
     pub const TOKEN_CONTROL: u32 = 104;
 
     // Ventanas.
@@ -563,6 +569,153 @@ impl Default for BluetoothDevice {
     }
 }
 
+/// What the wifi card is told, how it is and what happens in it. Only the service (`wlansvc.exe`) uses
+/// all of this: it has the passwords. The programs talk to it.
+pub mod wifi {
+    // The value says whether.
+    pub const POWER: u32 = 0;
+    /// The data are the name of a hidden network, or nothing.
+    pub const SCAN: u32 = 1;
+    /// The data are a `WifiJoin`.
+    pub const JOIN: u32 = 2;
+    /// The value has the step and, in the high half, the status.
+    pub const PROVE: u32 = 3;
+    pub const PROVED: u32 = 4;
+    pub const SEND_KEY_MESSAGE: u32 = 5;
+    /// The data are a `WifiKey`.
+    pub const INSTALL: u32 = 6;
+    pub const OPEN: u32 = 7;
+    /// The value is the reason, one of the low ones.
+    pub const LEAVE: u32 = 8;
+    /// The most that the data can take up.
+    pub const LONGEST: usize = 2048;
+
+    // How the card is.
+    pub const OUT: u32 = 0;
+    /// Showing that the password is known.
+    pub const PROVING: u32 = 1;
+    /// Asking to come in.
+    pub const ASKING: u32 = 2;
+    /// In, but without keys.
+    pub const WAITING: u32 = 3;
+    pub const CONNECTED: u32 = 4;
+
+    // What happens.
+    pub const SCANNED: u32 = 1;
+    /// `a` is the step and `b` the status.
+    pub const PROOF: u32 = 2;
+    pub const ENTERED: u32 = 3;
+    pub const KEY_MESSAGE: u32 = 4;
+    pub const JOINED: u32 = 5;
+    /// `a` is the reason and `b` the number that the network has given, if it has given one.
+    pub const LEFT: u32 = 6;
+    /// It has been turned on or off.
+    pub const SWITCHED: u32 = 7;
+
+    // Why it has left.
+    pub const ASKED: u32 = 0;
+    pub const SILENT: u32 = 1;
+    pub const REFUSED: u32 = 2;
+    pub const PUT_OUT: u32 = 3;
+    pub const WRONG_PASSWORD: u32 = 4;
+    pub const WITHOUT_KEYS: u32 = 5;
+    pub const CHANGED: u32 = 6;
+    pub const LOST: u32 = 7;
+
+    // How a network is protected.
+    pub const IS_OPEN: u32 = 0;
+    pub const IS_PASSWORD: u32 = 1;
+    pub const IS_PASSWORD_SHA256: u32 = 2;
+    pub const IS_SAE: u32 = 3;
+    pub const IS_ENHANCED: u32 = 4;
+    pub const IS_COMPANY: u32 = 5;
+    pub const IS_OLD: u32 = 6;
+    pub const IS_UNKNOWN: u32 = 7;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WifiInformation {
+    pub is_present: u32,
+    pub is_on: u32,
+    pub state: u32,
+    pub is_scanning: u32,
+    pub mac: [u8; 6],
+    /// The one that it is in, or that it is coming into.
+    pub network: [u8; 6],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct WifiNetwork {
+    pub mac: [u8; 6],
+    /// 0, 1 and 2 are those of 2.4, 5 and 6 GHz.
+    pub band: u8,
+    pub channel: u8,
+    pub kind: u32,
+    /// In dBm.
+    pub signal: i32,
+    pub abilities: u16,
+    pub interval: u16,
+    /// How long ago it was heard, in milliseconds.
+    pub age: u32,
+    pub name_size: u32,
+    pub name: [u8; 32],
+    pub elements_size: u32,
+    /// Whole. If they do not fit, those of the security are there anyway.
+    pub elements: [u8; 1024],
+}
+
+impl Default for WifiNetwork {
+    fn default() -> Self {
+        Self {
+            mac: [0; 6],
+            band: 0,
+            channel: 0,
+            kind: 0,
+            signal: 0,
+            abilities: 0,
+            interval: 0,
+            age: 0,
+            name_size: 0,
+            name: [0; 32],
+            elements_size: 0,
+            elements: [0; 1024],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct WifiJoin {
+    pub mac: [u8; 6],
+    /// It has WPA3, whose messages go first.
+    pub has_proof: u8,
+    /// Zero in an open one.
+    pub asked_size: u8,
+    pub asked: [u8; 64],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct WifiKey {
+    /// Between both, of everyone, and of the orders for everyone.
+    pub kind: u8,
+    pub number: u8,
+    pub key: [u8; 16],
+    pub sequence: [u8; 6],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct WifiEvent {
+    pub kind: u32,
+    pub a: u32,
+    pub b: u32,
+    pub size: u32,
+    pub data: [u8; wifi::LONGEST],
+}
+
 /// Jobs: groups of processes with common limits.
 pub mod job {
     use super::IoCounters;
@@ -733,6 +886,10 @@ pub mod network {
     /// The number of the network card, which goes with the addresses that are only valid on its
     /// network.
     pub const CARD: u32 = 2;
+    // How the card is.
+    pub const IS_WIRELESS: u16 = 1;
+    /// It is in no network.
+    pub const IS_DOWN: u16 = 2;
 
     /// Read option: leaves the data where it is.
     pub const PEEK: u32 = 1;
@@ -894,7 +1051,8 @@ pub struct NetworkInformation {
     pub gateway: [u8; 4],
     pub dns: [u8; 4],
     pub mac: [u8; 6],
-    pub reserved: u16,
+    /// `network::IS_WIRELESS` and `network::IS_DOWN`.
+    pub flags: u16,
     pub traffic: Traffic,
     pub long: LongInformation,
     /// The second one, if there is one.
@@ -2123,7 +2281,8 @@ pub mod console {
     pub const GET_PAGES: u32 = 30;
     /// Changes one of them: (`FOR_INPUT` or `FOR_OUTPUT`, page, table, how many units it has). The
     /// table gives the letter of each byte and, after them, that of each pair whose first one is
-    /// `LEAD`. UTF-8 has none.
+    /// `LEAD`. Then can come those of three bytes, by the two that follow `FIRST_OF_THREE`, or the
+    /// first `FOUR_LETTERS` of four, which are those of `four_bytes`. UTF-8 has none.
     pub const SET_PAGE: u32 = 31;
     /// Writes text in UTF-8, whatever the page: (source, how many bytes)
     pub const WRITE: u32 = 32;
@@ -2134,6 +2293,34 @@ pub mod console {
 
     /// In the table of a page, the first byte of a pair.
     pub const LEAD: u16 = 0xFFFF;
+    pub const FIRST_OF_THREE: u8 = 0x8F;
+    /// The letters of GB18030 that take four bytes and one unit. Those of two units are in order
+    /// from `FOUR_FAR`.
+    pub const FOUR_LETTERS: usize = 39_420;
+    pub const FOUR_FAR: u32 = 189_000;
+    /// The most that a table has.
+    pub const LONG_TABLE: usize = 2 << 16;
+
+    /// The place of four bytes. The second one says that there are four: in the pairs it is higher.
+    pub fn four_place(bytes: [u8; 4]) -> Option<u32> {
+        const STARTS: [u8; 4] = [0x81, 0x30, 0x81, 0x30];
+        const COUNTS: [u32; 4] = [126, 10, 126, 10];
+        let mut place = 0;
+        for at in 0..4 {
+            let digit = bytes[at].checked_sub(STARTS[at])? as u32;
+            if digit >= COUNTS[at] {
+                return None;
+            }
+            place = place * COUNTS[at] + digit;
+        }
+        Some(place)
+    }
+
+    pub fn four_bytes(place: u32) -> [u8; 4] {
+        let [first, second] = [place / 12_600, place / 1260 % 10].map(|digit| digit as u8);
+        let [third, fourth] = [place / 10 % 126, place % 10].map(|digit| digit as u8);
+        [0x81 + first, 0x30 + second, 0x81 + third, 0x30 + fourth]
+    }
     pub const UTF8: u32 = 65001;
 
     // For `ATTACH`. To that of another process, which with `PARENT` is the one that created this
