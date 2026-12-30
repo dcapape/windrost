@@ -1,18 +1,27 @@
 //! The rules of the firewall in writing: ports, addresses and protocols, as `netsh.exe` and
 //! `firewall.exe` show them and as they are typed.
 
+use crate::either;
 use comun::firewall::{self, NEAR, Network, Ports, UNUSED};
 use std::net::IpAddr;
 
 type Result<T> = std::result::Result<T, String>;
 
-const PROTOCOLS: [(&str, u32); 5] = [
-    ("Cualquiera", firewall::ANY),
+const PROTOCOLS: [(&str, u32); 4] = [
     ("TCP", firewall::TCP),
     ("UDP", firewall::UDP),
     ("ICMPv4", firewall::ICMP),
     ("ICMPv6", firewall::LONG_ICMP),
 ];
+
+pub fn any() -> &'static str {
+    either!("Cualquiera", "Any")
+}
+
+/// The addresses of the same network.
+pub fn near() -> &'static str {
+    either!("Subred local", "Local subnet")
+}
 
 /// Without anything to choose, it can be any.
 fn is_any(text: &str) -> bool {
@@ -20,6 +29,9 @@ fn is_any(text: &str) -> bool {
 }
 
 pub fn protocol(number: u32) -> String {
+    if number == firewall::ANY {
+        return any().into();
+    }
     let known = PROTOCOLS.iter().find(|one| one.1 == number);
     known.map_or_else(|| number.to_string(), |one| one.0.into())
 }
@@ -37,7 +49,12 @@ pub fn read_protocol(text: &str) -> Result<u32> {
     known
         .map(|one| one.1)
         .or_else(|| text.parse().ok().filter(|number| *number < firewall::ANY))
-        .ok_or_else(|| format!("«{text}» no es un protocolo que se pueda elegir."))
+        .ok_or_else(|| {
+            either!(
+                format!("«{text}» no es un protocolo que se pueda elegir."),
+                format!("“{text}” is not a protocol that can be chosen.")
+            )
+        })
 }
 
 pub fn ports(all: &[Ports]) -> String {
@@ -49,7 +66,7 @@ pub fn ports(all: &[Ports]) -> String {
         })
         .collect();
     match used.is_empty() {
-        true => "Cualquiera".into(),
+        true => any().into(),
         false => used.join(", "),
     }
 }
@@ -66,7 +83,10 @@ fn collect<T: Copy, const N: usize>(
     }
     let parts: Vec<&str> = text.split(',').map(str::trim).collect();
     if parts.len() > N {
-        return Err(format!("Caben {N} como mucho en cada regla: «{text}»."));
+        return Err(either!(
+            format!("Caben {N} como mucho en cada regla: «{text}»."),
+            format!("There can be {N} at most in each rule: “{text}”.")
+        ));
     }
     for (place, part) in all.iter_mut().zip(parts) {
         *place = read(part)?;
@@ -80,8 +100,15 @@ pub fn read_ports(text: &str) -> Result<[Ports; firewall::PORTS]> {
         let number = |text: &str| text.trim().parse::<u16>().ok().filter(|port| *port != 0);
         match (number(first), number(last)) {
             (Some(first), Some(last)) if first <= last => Ok(Ports { first, last }),
-            _ => Err(format!(
-                "«{part}» no es un puerto. Valen números del 1 al 65535 e intervalos: 80, 5000-5010."
+            _ => Err(either!(
+                format!(
+                    "«{part}» no es un puerto. Valen números del 1 al 65535 e intervalos: 80, \
+                     5000-5010."
+                ),
+                format!(
+                    "“{part}” is not a port. Numbers from 1 to 65535 and ranges are valid: 80, \
+                     5000-5010."
+                )
             )),
         }
     })
@@ -91,21 +118,21 @@ pub fn networks(all: &[Network]) -> String {
     let used = all.iter().filter(|one| one.kind != UNUSED);
     let used: Vec<String> = used
         .map(|one| match (one.kind, one.parts()) {
-            (NEAR, _) => "Subred local".into(),
+            (NEAR, _) => near().into(),
             (_, (IpAddr::V4(address), 32)) => address.to_string(),
             (_, (IpAddr::V6(address), 128)) => address.to_string(),
             (_, (address, length)) => format!("{address}/{length}"),
         })
         .collect();
     match used.is_empty() {
-        true => "Cualquiera".into(),
+        true => any().into(),
         false => used.join(", "),
     }
 }
 
 pub fn read_networks(text: &str) -> Result<[Network; firewall::NETWORKS]> {
     collect(text, Network::default(), |part| {
-        if ["localsubnet", "subred local"].contains(&part.to_lowercase().as_str()) {
+        if ["localsubnet", "subred local", "local subnet"].contains(&part.to_lowercase().as_str()) {
             return Ok(Network::NEAR);
         }
         let (address, length) = match part.split_once('/') {
@@ -113,7 +140,15 @@ pub fn read_networks(text: &str) -> Result<[Network; firewall::NETWORKS]> {
             None => (part, None),
         };
         let wrong = || {
-            format!("«{part}» no es una dirección. Valen 10.0.0.5, 10.0.0.0/24 y «Subred local».")
+            either!(
+                format!(
+                    "«{part}» no es una dirección. Valen 10.0.0.5, 10.0.0.0/24 y «Subred local»."
+                ),
+                format!(
+                    "“{part}” is not an address. 10.0.0.5, 10.0.0.0/24 and “Local subnet” are \
+                     valid."
+                )
+            )
         };
         let address: IpAddr = address.parse().map_err(|_| wrong())?;
         let address = address.to_canonical();
@@ -136,7 +171,7 @@ fn read_length(text: &str, address: IpAddr) -> Option<u32> {
 }
 
 pub fn yes_or_no(value: bool) -> &'static str {
-    if value { "Sí" } else { "No" }
+    if value { either!("Sí", "Yes") } else { "No" }
 }
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ pub struct Table {
     pub window: Window,
     /// The control notifies in the middle of the changes, so nobody keeps them borrowed.
     rows: RefCell<Rc<Vec<Row>>>,
-    columns: Cell<&'static [(&'static str, i32)]>,
+    columns: RefCell<Vec<(&'static str, i32)>>,
     /// The column it is sorted by and whether it is reversed. None, as they come.
     order: Cell<Option<(usize, bool)>>,
 }
@@ -111,7 +111,7 @@ impl Table {
         Self {
             window,
             rows: RefCell::default(),
-            columns: Cell::new(&[]),
+            columns: RefCell::default(),
             order: Cell::new(None),
         }
     }
@@ -126,17 +126,17 @@ impl Table {
         self.window.send(DELETE_ALL, 0, 0);
         self.order.set(view.has_rules().then_some((0, false)));
         let columns = view.columns(has_profiles);
-        if columns != self.columns.get() {
+        if columns != *self.columns.borrow() {
             self.window.quietly(|| self.put_columns(columns));
         }
         self.show_order();
     }
 
-    fn put_columns(&self, columns: &'static [(&'static str, i32)]) {
+    fn put_columns(&self, columns: Vec<(&'static str, i32)>) {
         for _ in self.columns.replace(columns) {
             self.window.send(DELETE_COLUMN, 0, 0);
         }
-        for (at, (name, width)) in self.columns.get().iter().enumerate() {
+        for (at, (name, width)) in self.columns.borrow().iter().enumerate() {
             const FORMAT_WIDTH_AND_TEXT: u32 = 7;
             let text = wide(name);
             let mut column = Column {
@@ -155,7 +155,7 @@ impl Table {
         const UP: i32 = 0x400;
         const DOWN: i32 = 0x200;
         let header = Window(self.window.send(HEADER, 0, 0) as usize);
-        for column in 0..self.columns.get().len() {
+        for column in 0..self.columns.borrow().len() {
             let mut item = HeaderItem {
                 mask: FORMAT,
                 ..HeaderItem::default()
@@ -297,7 +297,8 @@ impl Table {
 
     /// The list as text, with tabs between the columns, as Windows exports it.
     pub fn export(&self) -> String {
-        let names = self.columns.get().iter().map(|one| one.0);
+        let columns = self.columns.borrow();
+        let names = columns.iter().map(|one| one.0);
         let mut text = names.collect::<Vec<_>>().join("\t") + "\r\n";
         for row in self.rows().iter() {
             let cells: Vec<&str> = row.cells.iter().map(|cell| cell.0.as_str()).collect();

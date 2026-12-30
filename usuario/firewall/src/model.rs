@@ -3,6 +3,7 @@
 
 use crate::windows::Native;
 use comun::firewall::Rule as KernelRule;
+use ordenes::firewall::text::any;
 use std::net::IpAddr;
 
 /// The error is for showing it.
@@ -11,9 +12,6 @@ pub type Result<T = ()> = std::result::Result<T, String>;
 /// The protocols that have ports.
 pub const TCP: u32 = 6;
 pub const UDP: u32 = 17;
-
-pub const ANY: &str = "Cualquiera";
-pub const NEAR: &str = "Subred local";
 
 /// Where a rule comes from, to find it again when changing it.
 #[derive(Clone)]
@@ -60,9 +58,9 @@ impl Rule {
             blocks: false,
             program: String::new(),
             protocol: TCP,
-            local_ports: ANY.into(),
-            remote_ports: ANY.into(),
-            remotes: ANY.into(),
+            local_ports: any().into(),
+            remote_ports: any().into(),
+            remotes: any().into(),
             profiles: 0,
             extra: String::new(),
             group: String::new(),

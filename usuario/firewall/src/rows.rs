@@ -2,7 +2,8 @@
 
 use crate::connections::{self, Connection};
 use crate::icons;
-use crate::model::{ANY, Blocked, Policy, Rule, System};
+use crate::model::{Blocked, Policy, Rule, System};
+use ordenes::either;
 use ordenes::firewall::{self, text};
 use ordenes::folders::date;
 use std::cmp::Ordering;
@@ -21,11 +22,11 @@ pub enum View {
 impl View {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Overview => "Firewall de este equipo",
-            Self::Inbound => "Reglas de entrada",
-            Self::Outbound => "Reglas de salida",
-            Self::Connections => "Conexiones",
-            Self::Blocked => "Bloqueos",
+            Self::Overview => either!("Firewall de este equipo", "Firewall on this computer"),
+            Self::Inbound => either!("Reglas de entrada", "Inbound rules"),
+            Self::Outbound => either!("Reglas de salida", "Outbound rules"),
+            Self::Connections => either!("Conexiones", "Connections"),
+            Self::Blocked => either!("Bloqueos", "Blocked"),
         }
     }
 
@@ -35,51 +36,51 @@ impl View {
 
     /// The name of each column and how wide it is. `has_profiles`: whether there are several kinds of
     /// network, as in Windows, where the rules have more things.
-    pub fn columns(self, has_profiles: bool) -> &'static [(&'static str, i32)] {
+    pub fn columns(self, has_profiles: bool) -> Vec<(&'static str, i32)> {
         match self {
-            Self::Inbound | Self::Outbound if has_profiles => &[
-                ("Nombre", 230),
-                ("Grupo", 130),
-                ("Redes", 110),
-                ("Habilitada", 70),
-                ("Acción", 62),
-                ("Programa", 150),
-                ("Protocolo", 66),
-                ("Puerto local", 90),
-                ("Puerto remoto", 90),
-                ("Dirección remota", 110),
-                ("Además", 200),
+            Self::Inbound | Self::Outbound if has_profiles => vec![
+                (either!("Nombre", "Name"), 230),
+                (either!("Grupo", "Group"), 130),
+                (either!("Redes", "Networks"), 110),
+                (either!("Habilitada", "Enabled"), 70),
+                (either!("Acción", "Action"), 62),
+                (either!("Programa", "Program"), 150),
+                (either!("Protocolo", "Protocol"), 66),
+                (either!("Puerto local", "Local port"), 90),
+                (either!("Puerto remoto", "Remote port"), 90),
+                (either!("Dirección remota", "Remote address"), 110),
+                (either!("Además", "Also"), 200),
             ],
-            Self::Overview => &[],
-            Self::Inbound | Self::Outbound => &[
-                ("Nombre", 180),
-                ("Habilitada", 70),
-                ("Acción", 62),
-                ("Programa", 126),
-                ("Protocolo", 66),
-                ("Puerto local", 80),
-                ("Puerto remoto", 88),
-                ("Dirección remota", 106),
+            Self::Overview => Vec::new(),
+            Self::Inbound | Self::Outbound => vec![
+                (either!("Nombre", "Name"), 180),
+                (either!("Habilitada", "Enabled"), 70),
+                (either!("Acción", "Action"), 62),
+                (either!("Programa", "Program"), 126),
+                (either!("Protocolo", "Protocol"), 66),
+                (either!("Puerto local", "Local port"), 80),
+                (either!("Puerto remoto", "Remote port"), 88),
+                (either!("Dirección remota", "Remote address"), 106),
             ],
-            Self::Connections => &[
-                ("Programa", 178),
-                ("Proceso", 58),
-                ("Protocolo", 66),
-                ("Dirección local", 100),
-                ("Puerto local", 78),
-                ("Dirección remota", 106),
-                ("Puerto remoto", 88),
-                ("Estado", 100),
+            Self::Connections => vec![
+                (either!("Programa", "Program"), 178),
+                (either!("Proceso", "Process"), 58),
+                (either!("Protocolo", "Protocol"), 66),
+                (either!("Dirección local", "Local address"), 100),
+                (either!("Puerto local", "Local port"), 78),
+                (either!("Dirección remota", "Remote address"), 106),
+                (either!("Puerto remoto", "Remote port"), 88),
+                (either!("Estado", "State"), 100),
             ],
-            Self::Blocked => &[
-                ("Última vez", 120),
-                ("Veces", 50),
-                ("Sentido", 60),
-                ("Programa", 190),
-                ("Protocolo", 68),
-                ("Puerto local", 80),
-                ("Dirección remota", 120),
-                ("Puerto remoto", 90),
+            Self::Blocked => vec![
+                (either!("Última vez", "Last time"), 120),
+                (either!("Veces", "Times"), 50),
+                (either!("Sentido", "Direction"), 60),
+                (either!("Programa", "Program"), 190),
+                (either!("Protocolo", "Protocol"), 68),
+                (either!("Puerto local", "Local port"), 80),
+                (either!("Dirección remota", "Remote address"), 120),
+                (either!("Puerto remoto", "Remote port"), 90),
             ],
         }
     }
@@ -139,14 +140,14 @@ fn port(number: u16) -> Cell {
 
 fn address(ip: IpAddr) -> Cell {
     match ip {
-        ip if ip.is_unspecified() => plain(ANY),
+        ip if ip.is_unspecified() => plain(text::any()),
         ip => plain(ip.to_string()),
     }
 }
 
 fn program(path: String) -> Cell {
     plain(if path.is_empty() {
-        "Sistema".into()
+        either!("Sistema", "System").into()
     } else {
         path
     })
@@ -177,7 +178,7 @@ fn networks(rule: &Rule, policy: &Policy) -> String {
         .map(|one| one.name)
         .collect();
     match all.len() == policy.profiles.len() {
-        true => "Todas".into(),
+        true => either!("Todas", "All").into(),
         false => all.join(", "),
     }
 }
@@ -185,12 +186,16 @@ fn networks(rule: &Rule, policy: &Policy) -> String {
 fn of_rule(rule: &Rule, policy: &Policy) -> Row {
     let name = plain(&rule.name);
     let program = plain(match rule.program.as_str() {
-        "" => ANY,
+        "" => text::any(),
         path => path,
     });
     let mut cells = vec![
         plain(text::yes_or_no(rule.is_enabled)),
-        plain(if rule.blocks { "Bloquear" } else { "Permitir" }),
+        plain(if rule.blocks {
+            either!("Bloquear", "Block")
+        } else {
+            either!("Permitir", "Allow")
+        }),
         program,
         plain(text::protocol(rule.protocol)),
         ports(&rule.local_ports),
@@ -218,22 +223,22 @@ fn of_rule(rule: &Rule, policy: &Policy) -> Row {
 
 /// Those of `MIB_TCP_STATE`.
 fn state(number: u32) -> &'static str {
-    const NAMES: [&str; 13] = [
+    let names = [
         "",
-        "Cerrada",
-        "Escuchando",
-        "Llamando",
-        "Contestando",
-        "Establecida",
-        "Cerrándose",
-        "Cerrándose",
-        "Cerrada por el otro",
-        "Cerrándose",
-        "Cerrándose",
-        "En espera",
-        "Cerrada",
+        either!("Cerrada", "Closed"),
+        either!("Escuchando", "Listening"),
+        either!("Llamando", "Calling"),
+        either!("Contestando", "Answering"),
+        either!("Establecida", "Established"),
+        either!("Cerrándose", "Closing"),
+        either!("Cerrándose", "Closing"),
+        either!("Cerrada por el otro", "Closed by the other end"),
+        either!("Cerrándose", "Closing"),
+        either!("Cerrándose", "Closing"),
+        either!("En espera", "Waiting"),
+        either!("Cerrada", "Closed"),
     ];
-    NAMES.get(number as usize).copied().unwrap_or_default()
+    names.get(number as usize).copied().unwrap_or_default()
 }
 
 fn of_connection(connection: &Connection, path: &str) -> Row {
@@ -259,7 +264,11 @@ fn of_blocked(one: &Blocked) -> Row {
         cells: vec![
             Cell(date(one.when), one.when),
             number(one.count.into()),
-            plain(if one.is_outbound { "Salida" } else { "Entrada" }),
+            plain(if one.is_outbound {
+                either!("Salida", "Outbound")
+            } else {
+                either!("Entrada", "Inbound")
+            }),
             program(one.program.clone()),
             plain(text::protocol(one.protocol)),
             port(one.local_port),

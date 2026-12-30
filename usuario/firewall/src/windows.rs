@@ -3,9 +3,9 @@
 //! rules is allowed to anyone; for the rest it has to be opened as an administrator.
 
 use crate::com::{Code, Flag, Guid, Object, Text, Variant, check};
-use crate::model::{
-    ANY, Blocked, Field, NEAR, Origin, Policy, Profile, Result, Rule, Setting, System,
-};
+use crate::model::{Blocked, Field, Origin, Policy, Profile, Result, Rule, Setting, System};
+use ordenes::either;
+use ordenes::firewall::text::{any, near};
 use ordenes::registry::{until_null, wide};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_void};
@@ -180,7 +180,14 @@ const YES: Flag = -1;
 const ICMP: [u32; 2] = [1, 58];
 const EVERY_PROFILE: u32 = 0x7FFF_FFFF;
 /// The three that there are.
-const PROFILES: [(&str, u32); 3] = [("Dominio", 1), ("Privada", 2), ("Pública", 4)];
+fn all_profiles() -> [(&'static str, u32); 3] {
+    [
+        (either!("Dominio", "Domain"), 1),
+        (either!("Privada", "Private"), 2),
+        (either!("Pública", "Public"), 4),
+    ]
+}
+
 const ALL_THREE: u32 = 7;
 
 // SAFETY of these four: the place is that of a property of that type, according to `netfw.h`.
@@ -223,7 +230,7 @@ pub struct Native(Object);
 /// As Windows writes them, to how they are shown.
 fn show_ports(text: &str) -> String {
     match text.trim() {
-        "" | "*" => ANY.into(),
+        "" | "*" => any().into(),
         text => split(text).join(", "),
     }
 }
@@ -239,7 +246,7 @@ fn is_any(text: &str) -> bool {
 /// One address, without the mask if it says nothing and with a length if it can be.
 fn show_address(text: &str) -> String {
     if text.eq_ignore_ascii_case("LocalSubnet") {
-        return NEAR.into();
+        return near().into();
     }
     if let Some((first, last)) = text.split_once('-')
         && first == last
@@ -267,7 +274,7 @@ fn show_address(text: &str) -> String {
 
 fn show_addresses(text: &str) -> String {
     match text.trim() {
-        "" | "*" => ANY.into(),
+        "" | "*" => any().into(),
         text => {
             let all: Vec<String> = split(text).into_iter().map(show_address).collect();
             all.join(", ")
@@ -284,8 +291,11 @@ fn to_windows(text: &str, is_ports: bool) -> std::result::Result<String, String>
         let lower = part.to_lowercase();
         if !is_ports {
             return match lower.as_str() {
-                "subred local" | "localsubnet" => Ok("LocalSubnet".into()),
-                "" => Err(format!("Sobra una coma: «{text}».")),
+                "subred local" | "local subnet" | "localsubnet" => Ok("LocalSubnet".into()),
+                "" => Err(either!(
+                    format!("Sobra una coma: «{text}»."),
+                    format!("There is a comma too many: “{text}”.")
+                )),
                 _ => Ok(part.to_owned()),
             };
         }
@@ -297,8 +307,15 @@ fn to_windows(text: &str, is_ports: bool) -> std::result::Result<String, String>
             _ if is_word => Ok(part.to_owned()),
             (Some(first), Some(last)) if first == last => Ok(first.to_string()),
             (Some(first), Some(last)) if first < last => Ok(format!("{first}-{last}")),
-            _ => Err(format!(
-                "«{part}» no es un puerto. Valen números del 0 al 65535 e intervalos: 80, 5000-5010."
+            _ => Err(either!(
+                format!(
+                    "«{part}» no es un puerto. Valen números del 0 al 65535 e intervalos: 80, \
+                     5000-5010."
+                ),
+                format!(
+                    "“{part}” is not a port. Numbers from 0 to 65535 and ranges are valid: 80, \
+                     5000-5010."
+                )
             )),
         }
     };
@@ -334,35 +351,53 @@ fn extra(object: &Object, protocol: u32) -> String {
     let mut all = Vec::new();
     match text(rule::SERVICE).as_str() {
         "" => {}
-        "*" => all.push("solo servicios".into()),
-        name => all.push(format!("servicio {name}")),
+        "*" => all.push(either!("solo servicios", "services only").into()),
+        name => all.push(either!(
+            format!("servicio {name}"),
+            format!("service {name}")
+        )),
     }
     let addresses = text(rule::LOCAL_ADDRESSES);
     if !is_any(&addresses) {
-        all.push(format!("dirección local {}", show_addresses(&addresses)));
+        all.push(either!(
+            format!("dirección local {}", show_addresses(&addresses)),
+            format!("local address {}", show_addresses(&addresses))
+        ));
     }
     let types = text(rule::ICMP_TYPES);
     if ICMP.contains(&protocol) && !is_any(&types) {
-        all.push(format!("tipos de ICMP {types}"));
+        all.push(either!(
+            format!("tipos de ICMP {types}"),
+            format!("ICMP types {types}")
+        ));
     }
     let interfaces = text(rule::INTERFACE_TYPES);
     if !interfaces.is_empty() && !interfaces.eq_ignore_ascii_case("All") {
-        all.push(format!("conexiones {interfaces}"));
+        all.push(either!(
+            format!("conexiones {interfaces}"),
+            format!("connections {interfaces}")
+        ));
     }
     if get::<Variant>(object, rule::INTERFACES).is_ok_and(|one| !one.is_empty()) {
-        all.push("algunas tarjetas de red".into());
+        all.push(either!("algunas tarjetas de red", "some network cards").into());
     }
     if let Ok(third) = object.query(&RULE_3) {
         let text = |place| get_text(&third, place).unwrap_or_default();
         if !text(rule::PACKAGE).is_empty() {
-            all.push("una aplicación de la Tienda".into());
+            all.push(
+                either!(
+                    "una aplicación de la Tienda",
+                    "an application from the Store"
+                )
+                .into(),
+            );
         }
         let users = [rule::LOCAL_USERS, rule::REMOTE_USERS, rule::REMOTE_MACHINES];
         if users.iter().any(|place| !text(*place).is_empty()) {
-            all.push("algunos usuarios o equipos".into());
+            all.push(either!("algunos usuarios o equipos", "some users or computers").into());
         }
         if get::<i32>(&third, rule::SECURITY).is_ok_and(|flags| flags != 0) {
-            all.push("conexión segura (IPsec)".into());
+            all.push(either!("conexión segura (IPsec)", "secure connection (IPsec)").into());
         }
     }
     all.join("; ")
@@ -415,14 +450,27 @@ fn blank(new: &Rule) -> Rule {
 /// matters: it only admits the ports that go with the protocol that there is at that moment.
 fn write(object: &Object, old: &Rule, new: &Rule) -> std::result::Result<(), (Field, String)> {
     let failed = |field, what: &'static str| {
-        move |error| (field, explain(&format!("Windows no admite {what}"), &error))
+        move |error| {
+            (
+                field,
+                explain(
+                    &either!(
+                        format!("Windows no admite {what}"),
+                        format!("Windows does not accept {what}")
+                    ),
+                    &error,
+                ),
+            )
+        }
     };
     let words =
         |field, text: &str, is_ports| to_windows(text, is_ports).map_err(|why| (field, why));
     let enable = |value: bool| {
         let flag = if value { YES } else { 0 };
-        put(object, rule::ENABLED, flag)
-            .map_err(failed(Field::Name, "habilitarla o deshabilitarla"))
+        put(object, rule::ENABLED, flag).map_err(failed(
+            Field::Name,
+            either!("habilitarla o deshabilitarla", "enabling or disabling it"),
+        ))
     };
     let is_other = old.protocol != new.protocol;
     let mut is_enabled = old.is_enabled;
@@ -433,11 +481,14 @@ fn write(object: &Object, old: &Rule, new: &Rule) -> std::result::Result<(), (Fi
     }
     if old.name != new.name {
         let result = put_text(object, rule::NAME, &new.name);
-        result.map_err(failed(Field::Name, "ese nombre"))?;
+        result.map_err(failed(Field::Name, either!("ese nombre", "that name")))?;
     }
     if old.program != new.program {
         let result = put_text(object, rule::PROGRAM, &new.program);
-        result.map_err(failed(Field::Program, "ese programa"))?;
+        result.map_err(failed(
+            Field::Program,
+            either!("ese programa", "that program"),
+        ))?;
     }
     if is_other {
         let mut unused = Vec::new();
@@ -451,26 +502,38 @@ fn write(object: &Object, old: &Rule, new: &Rule) -> std::result::Result<(), (Fi
             .into_iter()
             .try_for_each(|place| put_text(object, place, "*"));
         result = result.and_then(|()| put(object, rule::PROTOCOL, new.protocol as i32));
-        result.map_err(failed(Field::LocalPorts, "ese protocolo"))?;
+        result.map_err(failed(
+            Field::LocalPorts,
+            either!("ese protocolo", "that protocol"),
+        ))?;
     }
     if Rule::has_ports(new.protocol) {
         // Those of the other protocol have just been removed.
-        let is_same = |old: &str, new: &str| new == if is_other { ANY } else { old };
+        let is_same = |old: &str, new: &str| new == if is_other { any() } else { old };
         if !is_same(&old.local_ports, &new.local_ports) {
             let ports = words(Field::LocalPorts, &new.local_ports, true)?;
             let result = put_text(object, rule::LOCAL_PORTS, &ports);
-            result.map_err(failed(Field::LocalPorts, "esos puertos locales"))?;
+            result.map_err(failed(
+                Field::LocalPorts,
+                either!("esos puertos locales", "those local ports"),
+            ))?;
         }
         if !is_same(&old.remote_ports, &new.remote_ports) {
             let ports = words(Field::RemotePorts, &new.remote_ports, true)?;
             let result = put_text(object, rule::REMOTE_PORTS, &ports);
-            result.map_err(failed(Field::RemotePorts, "esos puertos remotos"))?;
+            result.map_err(failed(
+                Field::RemotePorts,
+                either!("esos puertos remotos", "those remote ports"),
+            ))?;
         }
     }
     if old.remotes != new.remotes {
         let remotes = words(Field::Remotes, &new.remotes, false)?;
         let result = put_text(object, rule::REMOTE_ADDRESSES, &remotes);
-        result.map_err(failed(Field::Remotes, "esas direcciones"))?;
+        result.map_err(failed(
+            Field::Remotes,
+            either!("esas direcciones", "those addresses"),
+        ))?;
     }
     if old.profiles != new.profiles {
         // With the three it is also for whatever others there may be.
@@ -479,11 +542,15 @@ fn write(object: &Object, old: &Rule, new: &Rule) -> std::result::Result<(), (Fi
             some => some,
         };
         let result = put(object, rule::PROFILES, profiles as i32);
-        result.map_err(failed(Field::Profiles, "esas redes"))?;
+        result.map_err(failed(
+            Field::Profiles,
+            either!("esas redes", "those networks"),
+        ))?;
     }
     if old.blocks != new.blocks {
         let action = if new.blocks { BLOCK } else { ALLOW };
-        put(object, rule::ACTION, action).map_err(failed(Field::Name, "esa acción"))?;
+        put(object, rule::ACTION, action)
+            .map_err(failed(Field::Name, either!("esa acción", "that action")))?;
     }
     // The last one, when everything else is already in place.
     if is_enabled != new.is_enabled {
@@ -538,10 +605,11 @@ fn copy_extra(from: &Object, to: &Object, same_protocol: bool) -> io::Result<()>
 fn explain(what: &str, error: &io::Error) -> String {
     const ACCESS_DENIED: i32 = 0x8007_0005_u32 as i32;
     match error.raw_os_error() {
-        Some(ACCESS_DENIED) => {
-            "Para cambiar el firewall de Windows hay que abrir esta ventana como administrador."
-                .into()
-        }
+        Some(ACCESS_DENIED) => either!(
+            "Para cambiar el firewall de Windows hay que abrir esta ventana como administrador.",
+            "To change the Windows firewall, open this window as an administrator."
+        )
+        .into(),
         _ => {
             // Its number says nothing to whoever reads it.
             let why = error.to_string();
@@ -554,7 +622,7 @@ fn explain(what: &str, error: &io::Error) -> String {
 fn native(rule: &Rule) -> Result<&Object> {
     match &rule.origin {
         Origin::Windows(Native(object)) => Ok(object),
-        _ => Err("Esa regla ya no existe.".into()),
+        _ => Err(either!("Esa regla ya no existe.", "That rule no longer exists.").into()),
     }
 }
 
@@ -704,7 +772,8 @@ fn events() -> std::result::Result<Vec<Blocked>, (u32, &'static str)> {
     const DEFAULT_AUTHENTICATION: u32 = 10;
     const EACH_TIME: u32 = 512;
     const MISSING: u32 = 127;
-    let find = |name| function("fwpuclnt.dll", name).map_err(|_| (MISSING, "buscar"));
+    let find =
+        |name| function("fwpuclnt.dll", name).map_err(|_| (MISSING, either!("buscar", "find")));
     let mut all = Vec::new();
     let drives = drives();
     // SAFETY: they are their signatures, and each block that Windows gives is freed once.
@@ -719,19 +788,19 @@ fn events() -> std::result::Result<Vec<Blocked>, (u32, &'static str)> {
         let (mut engine, mut list) = (0, 0);
         match open(null(), DEFAULT_AUTHENTICATION, null(), null(), &mut engine) {
             0 => {}
-            code => return Err((code, "abrir")),
+            code => return Err((code, either!("abrir", "open"))),
         }
         let code = start(engine, null(), &mut list);
         if code != 0 {
             close(engine);
-            return Err((code, "empezar"));
+            return Err((code, either!("empezar", "start reading")));
         }
         let mut result = Ok(());
         loop {
             let (mut entries, mut count) = (null_mut(), 0);
             let code = next(engine, list, EACH_TIME, &mut entries, &mut count);
             if code != 0 {
-                result = Err((code, "leer"));
+                result = Err((code, either!("leer", "read")));
                 break;
             }
             for at in 0..count as usize {
@@ -763,7 +832,15 @@ impl Windows {
         crate::com::start();
         let policy = Object::create(&POLICY_CLASS, &POLICY);
         Ok(Self {
-            policy: policy.map_err(|error| explain("No se puede usar el firewall", &error))?,
+            policy: policy.map_err(|error| {
+                explain(
+                    either!(
+                        "No se puede usar el firewall",
+                        "The firewall cannot be used"
+                    ),
+                    &error,
+                )
+            })?,
             // SAFETY: it carries no pointers.
             is_administrator: is_administrator(),
         })
@@ -797,7 +874,7 @@ impl Windows {
     fn read_policy(&self) -> io::Result<Policy> {
         let used: i32 = get(&self.policy, policy::PROFILES_IN_USE)?;
         let mut profiles = Vec::new();
-        for (name, bit) in PROFILES {
+        for (name, bit) in all_profiles() {
             profiles.push(Profile {
                 name,
                 bit,
@@ -815,12 +892,20 @@ impl Windows {
             warning: match state {
                 0 => "",
                 1 => {
-                    "La directiva de grupo de tu organización manda sobre lo que se cambie aquí, y \
-                     sus reglas no salen en las listas."
+                    either!(
+                        "La directiva de grupo de tu organización manda sobre lo que se cambie \
+                         aquí, y sus reglas no salen en las listas.",
+                        "Your organization's group policy overrides what is changed here, and its \
+                         rules are not in the lists."
+                    )
                 }
                 _ => {
-                    "Ahora se bloquea toda la entrada: las reglas de entrada que se cambien no se \
-                     aplicarán hasta que deje de bloquearse."
+                    either!(
+                        "Ahora se bloquea toda la entrada: las reglas de entrada que se cambien \
+                         no se aplicarán hasta que deje de bloquearse.",
+                        "Everything inbound is blocked now: changes to the inbound rules will not \
+                         apply until it stops being blocked."
+                    )
                 }
             },
         })
@@ -852,7 +937,15 @@ impl Windows {
     /// another one before.
     fn remove_one(&self, gone: &Rule, all: &[Rule]) -> Result {
         let object = native(gone)?;
-        let failed = |error: io::Error| explain("No se puede eliminar la regla", &error);
+        let failed = |error: io::Error| {
+            explain(
+                either!(
+                    "No se puede eliminar la regla",
+                    "The rule cannot be deleted"
+                ),
+                &error,
+            )
+        };
         // The one it has inside, which may not be the one that is shown.
         let name_of = |object| get_text(object, rule::NAME).map_err(failed);
         let own = name_of(object)?;
@@ -894,23 +987,41 @@ impl Default for Pointer {
 
 impl System for Windows {
     fn policy(&self) -> Result<Policy> {
-        self.read_policy()
-            .map_err(|error| explain("No se puede leer el firewall", &error))
+        self.read_policy().map_err(|error| {
+            explain(
+                either!(
+                    "No se puede leer el firewall",
+                    "The firewall cannot be read"
+                ),
+                &error,
+            )
+        })
     }
 
     fn rules(&self) -> Result<Vec<Rule>> {
-        self.read_rules()
-            .map_err(|error| explain("No se pueden leer las reglas", &error))
+        self.read_rules().map_err(|error| {
+            explain(
+                either!("No se pueden leer las reglas", "The rules cannot be read"),
+                &error,
+            )
+        })
     }
 
     fn blocked(&self) -> Result<Vec<Blocked>> {
         const MOST: usize = 512;
         const ACCESS_DENIED: u32 = 5;
         let events = events().map_err(|(code, step)| match code & 0xFFFF {
-            ACCESS_DENIED => "para verlos hay que abrir esta ventana como administrador".into(),
+            ACCESS_DENIED => either!(
+                "para verlos hay que abrir esta ventana como administrador",
+                "to see them, open this window as an administrator"
+            )
+            .into(),
             _ => {
                 let why = io::Error::from_raw_os_error(code as i32);
-                format!("no se pueden {step} los de Windows: {why}")
+                either!(
+                    format!("no se pueden {step} los de Windows: {why}"),
+                    format!("those of Windows cannot be read (failed to {step}): {why}")
+                )
             }
         })?;
         let mut all: Vec<Blocked> = Vec::new();
@@ -944,15 +1055,23 @@ impl System for Windows {
             || new.name.eq_ignore_ascii_case("all")
             || new.name.contains(char::is_control)
         {
-            let why = "La regla necesita un nombre, que no puede ser «all» ni tener «|».";
+            let why = either!(
+                "La regla necesita un nombre, que no puede ser «all» ni tener «|».",
+                "The rule needs a name, which cannot be “all” or have “|”."
+            );
             return Err((Field::Name, why.into()));
         }
         let program = rule.program.trim().trim_matches('"').replace('/', "\\");
         let is_whole = program.get(1..3) == Some(r":\") || program.starts_with(['\\', '%']);
         // `System` is the kernel.
         if !program.is_empty() && !is_whole && !program.eq_ignore_ascii_case("System") {
-            let why = format!(
-                r"«{program}» no es la ruta entera de un programa, como C:\carpeta\programa.exe."
+            let why = either!(
+                format!(
+                    r"«{program}» no es la ruta entera de un programa, como C:\carpeta\programa.exe."
+                ),
+                format!(
+                    r"“{program}” is not the whole path of a program, such as C:\folder\program.exe."
+                )
             );
             return Err((Field::Program, why));
         }
@@ -968,7 +1087,10 @@ impl System for Windows {
         let remotes = to_windows(&rule.remotes, false).map_err(|why| (Field::Remotes, why))?;
         new.remotes = show_addresses(&remotes);
         if new.profiles == 0 {
-            let why = "Elige al menos una clase de red.";
+            let why = either!(
+                "Elige al menos una clase de red.",
+                "Choose at least one kind of network."
+            );
             return Err((Field::Profiles, why.into()));
         }
         // Whether Windows admits it is tried in one that is not in the list, and so what has been
@@ -987,11 +1109,24 @@ impl System for Windows {
             Setting::BlocksInbound => self.put_setting(policy::INBOUND, profile, action),
             Setting::BlocksOutbound => self.put_setting(policy::OUTBOUND, profile, action),
         };
-        result.map_err(|error| explain("No se puede cambiar el firewall", &error))
+        result.map_err(|error| {
+            explain(
+                either!(
+                    "No se puede cambiar el firewall",
+                    "The firewall cannot be changed"
+                ),
+                &error,
+            )
+        })
     }
 
     fn add(&self, new: &Rule) -> Result {
-        let failed = |error: io::Error| explain("No se puede crear la regla", &error);
+        let failed = |error: io::Error| {
+            explain(
+                either!("No se puede crear la regla", "The rule cannot be created"),
+                &error,
+            )
+        };
         let object = Object::create(&RULE_CLASS, &RULE).map_err(failed)?;
         let direction = if new.is_outbound { OUTBOUND } else { INBOUND };
         put(&object, rule::DIRECTION, direction).map_err(failed)?;
@@ -1030,7 +1165,15 @@ impl System for Windows {
         type Reset = unsafe extern "system" fn(*mut c_void) -> Code;
         // SAFETY: it is that method.
         let code = unsafe { self.policy.method::<Reset>(policy::RESET)(self.policy.pointer()) };
-        check(code).map_err(|error| explain("No se pueden restaurar las reglas", &error))
+        check(code).map_err(|error| {
+            explain(
+                either!(
+                    "No se pueden restaurar las reglas",
+                    "The rules cannot be restored"
+                ),
+                &error,
+            )
+        })
     }
 }
 

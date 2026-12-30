@@ -4,7 +4,7 @@
 pub mod text;
 
 use crate::network::function;
-use crate::{Result, failure};
+use crate::{Result, either, failure};
 use comun::firewall::{self, Blocked, HAS_CHANGED, MOST_RULES, Policy, Rule};
 use comun::nt::Status;
 use std::ffi::c_void;
@@ -31,11 +31,28 @@ pub struct Rules {
 
 fn explain(status: Status) -> crate::Failure {
     let why = match status {
-        HAS_CHANGED => "Otro programa acaba de cambiar las reglas. Vuelve a intentarlo.".into(),
-        Status::NETWORK_UNREACHABLE => "La red no está en marcha.".into(),
-        Status::INVALID_PARAMETER => "El firewall no admite esa regla.".into(),
-        Status::ACCESS_DENIED => "Este programa no puede cambiar el firewall.".into(),
-        Status(code) => format!("El firewall ha fallado: {code:#x}."),
+        HAS_CHANGED => either!(
+            "Otro programa acaba de cambiar las reglas. Vuelve a intentarlo.",
+            "Another program has just changed the rules. Try again."
+        )
+        .into(),
+        Status::NETWORK_UNREACHABLE => {
+            either!("La red no está en marcha.", "The network is not running.").into()
+        }
+        Status::INVALID_PARAMETER => either!(
+            "El firewall no admite esa regla.",
+            "The firewall does not accept that rule."
+        )
+        .into(),
+        Status::ACCESS_DENIED => either!(
+            "Este programa no puede cambiar el firewall.",
+            "This program cannot change the firewall."
+        )
+        .into(),
+        Status(code) => either!(
+            format!("El firewall ha fallado: {code:#x}."),
+            format!("The firewall has failed: {code:#x}.")
+        ),
     };
     failure(1, why)
 }
@@ -72,7 +89,13 @@ const RULE: usize = size_of::<Rule>() / 4;
 pub fn load() -> Result<Rules> {
     let numbers: Vec<u32> = query(firewall::POLICY)?;
     let Some((policy, rules)) = numbers.split_first_chunk::<POLICY>() else {
-        return Err(failure(1, "El firewall no ha contestado bien."));
+        return Err(failure(
+            1,
+            either!(
+                "El firewall no ha contestado bien.",
+                "The firewall has not answered properly."
+            ),
+        ));
     };
     // SAFETY: both are made of numbers, without gaps, and any number is valid.
     unsafe {
@@ -148,7 +171,10 @@ pub fn change<T>(mut edit: impl FnMut(&mut Rules) -> Result<T>) -> Result<T> {
         let mut rules = load()?;
         let result = edit(&mut rules)?;
         if rules.all.len() > MOST_RULES {
-            let why = format!("No caben más de {MOST_RULES} reglas.");
+            let why = either!(
+                format!("No caben más de {MOST_RULES} reglas."),
+                format!("There is no room for more than {MOST_RULES} rules.")
+            );
             return Err(failure(1, why));
         }
         last = rules.send()?;
@@ -171,7 +197,10 @@ pub fn set_name(rule: &mut Rule, name: &str) -> Result {
     if name.is_empty() || name.contains(char::is_control) || !firewall::put(&mut rule.name, name) {
         return Err(failure(
             1,
-            "La regla necesita un nombre de 127 letras como mucho.",
+            either!(
+                "La regla necesita un nombre de 127 letras como mucho.",
+                "The rule needs a name of 127 letters at most."
+            ),
         ));
     }
     Ok(())
@@ -186,12 +215,20 @@ pub fn set_program(rule: &mut Rule, path: &str) -> Result {
     };
     let is_whole = path.get(1..3) == Some(r":\") || path.starts_with(r"\\");
     if !path.is_empty() && !is_whole {
-        let why =
-            format!(r"«{path}» no es la ruta entera de un programa, como C:\carpeta\programa.exe.");
+        let why = either!(
+            format!(r"«{path}» no es la ruta entera de un programa, como C:\carpeta\programa.exe."),
+            format!(r"“{path}” is not the whole path of a program, such as C:\folder\program.exe.")
+        );
         return Err(failure(1, why));
     }
     if !firewall::put(&mut rule.program, &path) {
-        return Err(failure(1, "La ruta del programa es demasiado larga."));
+        return Err(failure(
+            1,
+            either!(
+                "La ruta del programa es demasiado larga.",
+                "The path of the program is too long."
+            ),
+        ));
     }
     Ok(())
 }

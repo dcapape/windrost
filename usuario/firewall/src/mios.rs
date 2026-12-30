@@ -2,10 +2,29 @@
 
 use crate::model::{Blocked, Field, Origin, Policy, Profile, Result, Rule, Setting, System};
 use comun::firewall::{BLOCKS, ENABLED, OUTBOUND, Rule as KernelRule};
-use ordenes::failure;
 use ordenes::firewall::{self, Rules, text, written};
+use ordenes::{either, failure};
 
 pub struct MiOs;
+
+/// The names of the rules at the start, which are kept in Spanish, and how they are shown.
+const NAMES: [(&str, &str); 2] = [
+    ("Responder a ping (ICMPv4)", "Answer ping (ICMPv4)"),
+    ("Responder a ping (ICMPv6)", "Answer ping (ICMPv6)"),
+];
+
+fn shown_name(name: String) -> String {
+    let known = NAMES.iter().find(|one| one.0 == name);
+    known.map_or(name, |one| either!(one.0, one.1).into())
+}
+
+/// The opposite, so that changing something else in the rule does not change its name.
+fn kept_name(name: &str) -> &str {
+    let known = NAMES
+        .iter()
+        .find(|one| either!(one.0, one.1) == name.trim());
+    known.map_or(name, |one| one.0)
+}
 
 fn from_kernel(rule: &KernelRule) -> Rule {
     let has_ports = KernelRule::has_ports(rule.protocol);
@@ -17,7 +36,7 @@ fn from_kernel(rule: &KernelRule) -> Rule {
         }
     };
     Rule {
-        name: written(&rule.name),
+        name: shown_name(written(&rule.name)),
         is_enabled: rule.is(ENABLED),
         is_outbound: rule.is(OUTBOUND),
         blocks: rule.is(BLOCKS),
@@ -43,7 +62,8 @@ fn to_kernel(rule: &Rule) -> std::result::Result<KernelRule, (Field, String)> {
     ] {
         new.flags |= if value { flag } else { 0 };
     }
-    firewall::set_name(&mut new, &rule.name).map_err(|error| (Field::Name, error.text))?;
+    firewall::set_name(&mut new, kept_name(&rule.name))
+        .map_err(|error| (Field::Name, error.text))?;
     firewall::set_program(&mut new, &rule.program).map_err(|error| (Field::Program, error.text))?;
     new.protocol = rule.protocol;
     if KernelRule::has_ports(rule.protocol) {
@@ -67,7 +87,15 @@ fn find(rules: &Rules, rule: &Rule) -> ordenes::Result<usize> {
         Origin::MiOs(old) => rules.all.iter().position(|one| *one == **old),
         _ => None,
     };
-    at.ok_or_else(|| failure(1, "Otro programa acaba de cambiar o eliminar esa regla."))
+    at.ok_or_else(|| {
+        failure(
+            1,
+            either!(
+                "Otro programa acaba de cambiar o eliminar esa regla.",
+                "Another program has just changed or deleted that rule."
+            ),
+        )
+    })
 }
 
 fn change(edit: impl FnMut(&mut Rules) -> ordenes::Result) -> Result {

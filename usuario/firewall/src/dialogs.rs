@@ -5,6 +5,7 @@ use crate::model::{Field, Policy, Rule, System};
 use crate::native::*;
 use crate::paint::set_enabled;
 use comun::firewall;
+use ordenes::either;
 use ordenes::firewall::text;
 
 const COMBO: u16 = 0x85;
@@ -26,7 +27,15 @@ const REMOTES: u16 = 109;
 const PROFILE: u16 = 110;
 
 /// Those that it asks for.
-const PROGRAMS: (&str, &str) = ("Programas (*.exe)\0*.exe\0Todos los archivos\0*.*\0", "exe");
+fn programs() -> (&'static str, &'static str) {
+    (
+        either!(
+            "Programas (*.exe)\0*.exe\0Todos los archivos\0*.*\0",
+            "Programs (*.exe)\0*.exe\0All files\0*.*\0"
+        ),
+        "exe",
+    )
+}
 
 const fn radio(text: &'static str, id: u16, style: u32, area: [i16; 4]) -> Item<'static> {
     item(BUTTON, AUTO_RADIO | style, id, text, area)
@@ -36,60 +45,77 @@ const WIDTH: i16 = 290;
 /// Where what is only in Windows starts, or the buttons.
 const END: i16 = 178;
 
-const ITEMS: [Item<'static>; 20] = [
-    label("&Nombre:", [8, 10, 62, 10]),
-    field(ws::TAB_STOP, NAME, [72, 8, 210, 13]),
-    label("Acción:", [8, 28, 62, 10]),
-    radio(
-        "&Permitir",
-        ALLOW,
-        ws::TAB_STOP | ws::GROUP,
-        [72, 27, 56, 11],
-    ),
-    radio("&Bloquear", BLOCK, 0, [132, 27, 56, 11]),
-    item(
-        BUTTON,
-        ws::TAB_STOP | ws::GROUP | AUTO_CHECK,
-        IS_ENABLED,
-        "&Habilitada",
-        [214, 27, 68, 11],
-    ),
-    label("P&rograma:", [8, 48, 62, 10]),
-    field(ws::TAB_STOP, PROGRAM, [72, 46, 150, 13]),
-    item(
-        BUTTON,
-        ws::TAB_STOP,
-        BROWSE,
-        "&Examinar…",
-        [226, 45, 56, 15],
-    ),
-    label(
-        "Vacío, la regla vale para todos los programas.",
-        [72, 61, 210, 10],
-    ),
-    label("Pro&tocolo:", [8, 80, 62, 10]),
-    item(
-        COMBO,
-        ws::TAB_STOP | ws::VSCROLL | 3,
-        PROTOCOL,
-        "",
-        [72, 78, 90, 90],
-    ),
-    label("Puerto &local:", [8, 100, 62, 10]),
-    field(ws::TAB_STOP, LOCAL_PORTS, [72, 98, 210, 13]),
-    label("Puerto re&moto:", [8, 118, 62, 10]),
-    field(ws::TAB_STOP, REMOTE_PORTS, [72, 116, 210, 13]),
-    label(
-        "Con comas y guiones: 80, 443, 5000-5010. Solo con TCP y UDP.",
-        [72, 131, 214, 10],
-    ),
-    label("&Dirección remota:", [8, 150, 62, 10]),
-    field(ws::TAB_STOP, REMOTES, [72, 148, 210, 13]),
-    label(
-        "Cualquiera, Subred local, 10.0.0.5 o 10.0.0.0/24, con comas.",
-        [72, 163, 214, 10],
-    ),
-];
+fn first_items() -> [Item<'static>; 20] {
+    [
+        label(either!("&Nombre:", "&Name:"), [8, 10, 62, 10]),
+        field(ws::TAB_STOP, NAME, [72, 8, 210, 13]),
+        label(either!("Acción:", "Action:"), [8, 28, 62, 10]),
+        radio(
+            either!("&Permitir", "&Allow"),
+            ALLOW,
+            ws::TAB_STOP | ws::GROUP,
+            [72, 27, 56, 11],
+        ),
+        radio(either!("&Bloquear", "&Block"), BLOCK, 0, [132, 27, 56, 11]),
+        item(
+            BUTTON,
+            ws::TAB_STOP | ws::GROUP | AUTO_CHECK,
+            IS_ENABLED,
+            either!("&Habilitada", "&Enabled"),
+            [214, 27, 68, 11],
+        ),
+        label(either!("P&rograma:", "P&rogram:"), [8, 48, 62, 10]),
+        field(ws::TAB_STOP, PROGRAM, [72, 46, 150, 13]),
+        item(
+            BUTTON,
+            ws::TAB_STOP,
+            BROWSE,
+            either!("&Examinar…", "Bro&wse…"),
+            [226, 45, 56, 15],
+        ),
+        label(
+            either!(
+                "Vacío, la regla vale para todos los programas.",
+                "If empty, the rule is for every program."
+            ),
+            [72, 61, 210, 10],
+        ),
+        label(either!("Pro&tocolo:", "Pro&tocol:"), [8, 80, 62, 10]),
+        item(
+            COMBO,
+            ws::TAB_STOP | ws::VSCROLL | 3,
+            PROTOCOL,
+            "",
+            [72, 78, 90, 90],
+        ),
+        label(either!("Puerto &local:", "&Local port:"), [8, 100, 62, 10]),
+        field(ws::TAB_STOP, LOCAL_PORTS, [72, 98, 210, 13]),
+        label(
+            either!("Puerto re&moto:", "Re&mote port:"),
+            [8, 118, 62, 10],
+        ),
+        field(ws::TAB_STOP, REMOTE_PORTS, [72, 116, 210, 13]),
+        label(
+            either!(
+                "Con comas y guiones: 80, 443, 5000-5010. Solo con TCP y UDP.",
+                "With commas and hyphens: 80, 443, 5000-5010. Only for TCP and UDP."
+            ),
+            [72, 131, 214, 10],
+        ),
+        label(
+            either!("&Dirección remota:", "Remote a&ddress:"),
+            [8, 150, 62, 10],
+        ),
+        field(ws::TAB_STOP, REMOTES, [72, 148, 210, 13]),
+        label(
+            either!(
+                "Cualquiera, Subred local, 10.0.0.5 o 10.0.0.0/24, con comas.",
+                "Any, Local subnet, 10.0.0.5 or 10.0.0.0/24, with commas."
+            ),
+            [72, 163, 214, 10],
+        ),
+    ]
+}
 
 /// The ones that can be chosen. The one of the rule, if it is another, goes at the end.
 fn protocols(rule: &Rule) -> Vec<u32> {
@@ -112,7 +138,7 @@ fn last_items<'a>(policy: &Policy, extra: &'a str) -> (Vec<Item<'a>>, i16) {
     let mut items = Vec::new();
     let mut top = END;
     if policy.profiles.len() > 1 {
-        items.push(label("Redes:", [8, top + 1, 62, 10]));
+        items.push(label(either!("Redes:", "Networks:"), [8, top + 1, 62, 10]));
         for (at, profile) in (0..).zip(&policy.profiles) {
             let left = 72 + 70 * at;
             items.push(check(
@@ -124,12 +150,18 @@ fn last_items<'a>(policy: &Policy, extra: &'a str) -> (Vec<Item<'a>>, i16) {
         top += 17;
     }
     if !extra.is_empty() {
-        items.push(label("Además:", [8, top, 62, 10]));
+        items.push(label(either!("Además:", "Also:"), [8, top, 62, 10]));
         items.push(label(extra, [72, top, 210, 28]));
         top += 32;
     }
-    items.push(accept("Aceptar", [176, top + 5, 50, 14]));
-    items.push(cancel([232, top + 5, 50, 14]));
+    items.push(accept(either!("Aceptar", "OK"), [176, top + 5, 50, 14]));
+    items.push(item(
+        BUTTON,
+        ws::TAB_STOP,
+        CANCEL,
+        either!("Cancelar", "Cancel"),
+        [232, top + 5, 50, 14],
+    ));
     (items, top + 26)
 }
 
@@ -187,10 +219,16 @@ pub fn edit(
     is_new: bool,
 ) -> Option<Rule> {
     let title = match (is_new, rule.is_outbound) {
-        (true, false) => "Nueva regla de entrada",
-        (true, true) => "Nueva regla de salida",
-        (false, false) => "Propiedades de la regla de entrada",
-        (false, true) => "Propiedades de la regla de salida",
+        (true, false) => either!("Nueva regla de entrada", "New inbound rule"),
+        (true, true) => either!("Nueva regla de salida", "New outbound rule"),
+        (false, false) => either!(
+            "Propiedades de la regla de entrada",
+            "Properties of the inbound rule"
+        ),
+        (false, true) => either!(
+            "Propiedades de la regla de salida",
+            "Properties of the outbound rule"
+        ),
     };
     let start = |dialog: Window| {
         let put = |id: u16, text: &str| dialog.item(id).set_text(text);
@@ -221,7 +259,11 @@ pub fn edit(
         match id {
             PROTOCOL => follow_protocol(dialog, rule),
             BROWSE => {
-                if let Some(file) = dialog.ask_file("Elegir un programa", PROGRAMS, false) {
+                if let Some(file) = dialog.ask_file(
+                    either!("Elegir un programa", "Choose a program"),
+                    programs(),
+                    false,
+                ) {
                     dialog.item(PROGRAM).set_text(&file);
                 }
             }
@@ -242,7 +284,7 @@ pub fn edit(
         None
     };
     let (last, height) = last_items(policy, &rule.extra);
-    let items: Vec<Item> = ITEMS.into_iter().chain(last).collect();
+    let items: Vec<Item> = first_items().into_iter().chain(last).collect();
     open(owner, title, [WIDTH, height], &items, &start, &mut act);
     result
 }

@@ -3,6 +3,7 @@
 
 use crate::native::*;
 use crate::paint::{self, Canvas};
+use ordenes::either;
 use ordenes::registry::wide;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -56,7 +57,14 @@ impl Pane {
         // SAFETY: the class and its name are valid during the call.
         unsafe { RegisterClassW(&class) };
         let style = ws::CHILD | ws::VISIBLE;
-        let window = Window::create(CLASS, "Acciones", style, (0, 0), owner, 0);
+        let window = Window::create(
+            CLASS,
+            either!("Acciones", "Actions"),
+            style,
+            (0, 0),
+            owner,
+            0,
+        );
         state.window.set(window);
         Self(state)
     }
@@ -101,7 +109,7 @@ impl State {
             canvas.text(text, area, self.font.get(), color, paint::ONE_LINE);
         };
         fill(canvas.0, row(0), FACE);
-        text("Acciones", row(0), 8, paint::BLACK);
+        text(either!("Acciones", "Actions"), row(0), 8, paint::BLACK);
         for (at, line) in self.lines.borrow().iter().enumerate() {
             let area = row(at + 1);
             match line {

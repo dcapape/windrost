@@ -3,6 +3,7 @@
 use crate::icons;
 use crate::native::*;
 use crate::rows::View;
+use ordenes::either;
 use ordenes::registry::wide;
 
 const INSERT: u32 = 0x1132;
@@ -77,7 +78,7 @@ impl Tree {
         let inbound = insert(top, View::Inbound.title(), icons::INBOUND);
         let outbound = insert(top, View::Outbound.title(), icons::OUTBOUND);
         // It has nothing of its own: it shows the first one.
-        let watch = insert(top, "Supervisión", icons::WATCH);
+        let watch = insert(top, either!("Supervisión", "Monitoring"), icons::WATCH);
         let connections = insert(watch, View::Connections.title(), icons::CONNECTIONS);
         let blocked = insert(watch, View::Blocked.title(), icons::BLOCKS);
         for parent in [top, watch] {

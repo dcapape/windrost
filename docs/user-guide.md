@@ -374,8 +374,8 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. The texts of mi-os itself, such as those of the commands and the messages, are
-only in Spanish.
+Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of mi-os itself, such as those of the commands and the buttons of the messages,
+are only in Spanish.
 
 ### Keyboard
 
@@ -574,7 +574,8 @@ Nothing on the network can reach the programs of mi-os unless a rule allows it. 
 does come back, and they can connect to each other inside the computer. The only rules at the start answer
 `ping`, and only to the computers on the same network.
 
-`firewall`, also in Start, shows and changes it:
+`firewall`, also in Start, shows and changes it. It is in Spanish and in English, depending on the
+[languages you have chosen](#language-of-the-programs); here are its Spanish names:
 
 - **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions.
 - **Reglas de entrada** and **Reglas de salida:** what can come in and go out. Each rule allows or blocks, and

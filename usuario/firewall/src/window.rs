@@ -8,6 +8,7 @@ use crate::rows::{self, Thing, View, file_name};
 use crate::table::{self, Table};
 use crate::tree::{self, Tree};
 use crate::{CLASS, TITLE, dialogs, icons, windows};
+use ordenes::either;
 use ordenes::registry::wide;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -48,82 +49,150 @@ const VIEWS: [View; 5] = [
 
 use Entry::{Command, Line, Menu};
 
-const MENU: &[Entry] = &[
-    Menu(
-        "&Archivo",
-        &[
-            Command("&Exportar lista…", id::EXPORT),
-            Line,
-            Command("&Salir\tAlt+F4", id::EXIT),
-        ],
-    ),
-    Menu(
-        "A&cción",
-        &[
-            Command("Nueva regla de &entrada…", id::NEW_INBOUND),
-            Command("Nueva regla de &salida…", id::NEW_OUTBOUND),
-            Line,
-            Command("&Propiedades…\tEntrar", id::PROPERTIES),
-            Command("&Habilitar o deshabilitar\tCtrl+H", id::TOGGLE),
-            Command("&Duplicar…", id::DUPLICATE),
-            Command("E&liminar\tSupr", id::DELETE),
-            Command("&Crear una regla con lo elegido…", id::RULE_FOR_THIS),
-            Line,
-            Command("&Restaurar las reglas iniciales…", id::RESET),
-        ],
-    ),
-    Menu(
-        "&Ver",
-        &[
-            Command("&Resumen\tCtrl+1", id::VIEW),
-            Command("Reglas de &entrada\tCtrl+2", id::VIEW + 1),
-            Command("Reglas de &salida\tCtrl+3", id::VIEW + 2),
-            Command("&Conexiones\tCtrl+4", id::VIEW + 3),
-            Command("&Bloqueos\tCtrl+5", id::VIEW + 4),
-            Line,
-            Command("&Actualizar\tF5", id::REFRESH),
-        ],
-    ),
-    Menu("A&yuda", &[Command("&Acerca de", id::ABOUT)]),
-];
+const fn said<const E: bool>(spanish: &'static str, english: &'static str) -> &'static str {
+    if E { english } else { spanish }
+}
 
-const RULE_MENU: &[Entry] = &[
-    Command("&Propiedades…", id::PROPERTIES),
-    Command("&Habilitar o deshabilitar", id::TOGGLE),
-    Command("&Duplicar…", id::DUPLICATE),
-    Line,
-    Command("E&liminar", id::DELETE),
-];
+/// The menus, in English or in Spanish.
+struct Menus<const E: bool>;
 
-const RULES_MENU: &[Entry] = &[
-    Command("&Nueva regla…", id::NEW),
-    Line,
-    Command("&Exportar lista…", id::EXPORT),
-    Command("&Actualizar", id::REFRESH),
-];
+impl<const E: bool> Menus<E> {
+    const MENU: &'static [Entry] = &[
+        Menu(
+            said::<E>("&Archivo", "&File"),
+            &[
+                Command(said::<E>("&Exportar lista…", "&Export list…"), id::EXPORT),
+                Line,
+                Command(said::<E>("&Salir\tAlt+F4", "E&xit\tAlt+F4"), id::EXIT),
+            ],
+        ),
+        Menu(
+            said::<E>("A&cción", "&Action"),
+            &[
+                Command(
+                    said::<E>("Nueva regla de &entrada…", "New &inbound rule…"),
+                    id::NEW_INBOUND,
+                ),
+                Command(
+                    said::<E>("Nueva regla de &salida…", "New &outbound rule…"),
+                    id::NEW_OUTBOUND,
+                ),
+                Line,
+                Command(
+                    said::<E>("&Propiedades…\tEntrar", "&Properties…\tEnter"),
+                    id::PROPERTIES,
+                ),
+                Command(
+                    said::<E>(
+                        "&Habilitar o deshabilitar\tCtrl+H",
+                        "&Enable or disable\tCtrl+H",
+                    ),
+                    id::TOGGLE,
+                ),
+                Command(said::<E>("&Duplicar…", "D&uplicate…"), id::DUPLICATE),
+                Command(said::<E>("E&liminar\tSupr", "&Delete\tDel"), id::DELETE),
+                Command(
+                    said::<E>(
+                        "&Crear una regla con lo elegido…",
+                        "&Create a rule from the selection…",
+                    ),
+                    id::RULE_FOR_THIS,
+                ),
+                Line,
+                Command(
+                    said::<E>(
+                        "&Restaurar las reglas iniciales…",
+                        "&Restore the initial rules…",
+                    ),
+                    id::RESET,
+                ),
+            ],
+        ),
+        Menu(
+            said::<E>("&Ver", "&View"),
+            &[
+                Command(said::<E>("&Resumen\tCtrl+1", "&Overview\tCtrl+1"), id::VIEW),
+                Command(
+                    said::<E>("Reglas de &entrada\tCtrl+2", "&Inbound rules\tCtrl+2"),
+                    id::VIEW + 1,
+                ),
+                Command(
+                    said::<E>("Reglas de &salida\tCtrl+3", "Ou&tbound rules\tCtrl+3"),
+                    id::VIEW + 2,
+                ),
+                Command(
+                    said::<E>("&Conexiones\tCtrl+4", "&Connections\tCtrl+4"),
+                    id::VIEW + 3,
+                ),
+                Command(
+                    said::<E>("&Bloqueos\tCtrl+5", "&Blocked\tCtrl+5"),
+                    id::VIEW + 4,
+                ),
+                Line,
+                Command(said::<E>("&Actualizar\tF5", "&Refresh\tF5"), id::REFRESH),
+            ],
+        ),
+        Menu(
+            said::<E>("A&yuda", "&Help"),
+            &[Command(said::<E>("&Acerca de", "&About"), id::ABOUT)],
+        ),
+    ];
 
-const WATCHED_MENU: &[Entry] = &[
-    Command("&Crear una regla…", id::RULE_FOR_THIS),
-    Line,
-    Command("&Exportar lista…", id::EXPORT),
-    Command("&Actualizar", id::REFRESH),
-];
+    const RULE_MENU: &'static [Entry] = &[
+        Command(said::<E>("&Propiedades…", "&Properties…"), id::PROPERTIES),
+        Command(
+            said::<E>("&Habilitar o deshabilitar", "&Enable or disable"),
+            id::TOGGLE,
+        ),
+        Command(said::<E>("&Duplicar…", "D&uplicate…"), id::DUPLICATE),
+        Line,
+        Command(said::<E>("E&liminar", "&Delete"), id::DELETE),
+    ];
 
-const VIEW_MENU: &[Entry] = &[
-    Command("&Exportar lista…", id::EXPORT),
-    Command("&Actualizar", id::REFRESH),
-];
+    const RULES_MENU: &'static [Entry] = &[
+        Command(said::<E>("&Nueva regla…", "&New rule…"), id::NEW),
+        Line,
+        Command(said::<E>("&Exportar lista…", "&Export list…"), id::EXPORT),
+        Command(said::<E>("&Actualizar", "Re&fresh"), id::REFRESH),
+    ];
 
-const TOP_MENU: &[Entry] = &[
-    Command("&Restaurar las reglas iniciales…", id::RESET),
-    Line,
-    Command("A&ctualizar", id::REFRESH),
-];
+    const WATCHED_MENU: &'static [Entry] = &[
+        Command(
+            said::<E>("&Crear una regla…", "&Create a rule…"),
+            id::RULE_FOR_THIS,
+        ),
+        Line,
+        Command(said::<E>("&Exportar lista…", "&Export list…"), id::EXPORT),
+        Command(said::<E>("&Actualizar", "Re&fresh"), id::REFRESH),
+    ];
 
-const TEXTS: (&str, &str) = (
-    "Texto con tabulaciones (*.txt)\0*.txt\0Todos los archivos\0*.*\0",
-    "txt",
-);
+    const VIEW_MENU: &'static [Entry] = &[
+        Command(said::<E>("&Exportar lista…", "&Export list…"), id::EXPORT),
+        Command(said::<E>("&Actualizar", "Re&fresh"), id::REFRESH),
+    ];
+
+    const TOP_MENU: &'static [Entry] = &[
+        Command(
+            said::<E>(
+                "&Restaurar las reglas iniciales…",
+                "&Restore the initial rules…",
+            ),
+            id::RESET,
+        ),
+        Line,
+        Command(said::<E>("A&ctualizar", "Re&fresh"), id::REFRESH),
+    ];
+}
+
+fn list_files() -> (&'static str, &'static str) {
+    (
+        either!(
+            "Texto con tabulaciones (*.txt)\0*.txt\0Todos los archivos\0*.*\0",
+            "Text with tabs (*.txt)\0*.txt\0All files\0*.*\0"
+        ),
+        "txt",
+    )
+}
 
 const TITLE_HEIGHT: i32 = 24;
 const TREE_WIDTH: i32 = 200;
@@ -132,7 +201,12 @@ const GAP: i32 = 4;
 const MARGIN: i32 = 18;
 
 /// On mi-os, when it has been opened with `runas /trustlevel`.
-const LIMITED: &str = "Este programa se ha abierto con menos derechos: solo se puede mirar.";
+fn limited() -> &'static str {
+    either!(
+        "Este programa se ha abierto con menos derechos: solo se puede mirar.",
+        "This program has been opened with fewer rights: it can only look."
+    )
+}
 
 struct App {
     window: Window,
@@ -186,7 +260,8 @@ pub fn run() {
     let (width, height) = work_area();
     let size = ((width * 19 / 20).min(1320), (height * 19 / 20).min(720));
     let style = ws::OVERLAPPED | ws::CLIP_CHILDREN;
-    let window = Window::create(CLASS, TITLE, style, size, Window(0), menu_bar(MENU));
+    let menu = either!(Menus::<false>::MENU, Menus::<true>::MENU);
+    let window = Window::create(CLASS, TITLE, style, size, Window(0), menu_bar(menu));
     let app: &'static App = Box::leak(Box::new(App::new(window, images, system, policy)));
     APP.with(|cell| cell.set(app).ok());
     app.arrange();
@@ -214,8 +289,11 @@ unsafe extern "system" fn procedure(window: usize, message: u32, w: usize, l: is
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-/// `de dominio`, `privada`.
+/// `de dominio`, `privada`. In English it goes first: `Domain`.
 fn kind(profile: &Profile) -> String {
+    if ordenes::language::is_english() {
+        return profile.name.into();
+    }
     let name = profile.name.to_lowercase();
     match name.as_str() {
         "dominio" => format!("de {name}"),
@@ -225,8 +303,8 @@ fn kind(profile: &Profile) -> String {
 
 fn switch_text(profile: &Profile) -> &'static str {
     match profile.is_on {
-        true => "Desactivar el firewall",
-        false => "Activar el firewall",
+        true => either!("Desactivar el firewall", "Turn the firewall off"),
+        false => either!("Activar el firewall", "Turn the firewall on"),
     }
 }
 
@@ -252,12 +330,18 @@ impl App {
                 button(PUSH_BUTTON, "", id::SWITCH + at),
                 button(
                     CHECK_BOX,
-                    "Bloquear las conexiones de entrada que no permita ninguna regla",
+                    either!(
+                        "Bloquear las conexiones de entrada que no permita ninguna regla",
+                        "Block inbound connections that no rule allows"
+                    ),
                     id::BLOCK_INBOUND + at,
                 ),
                 button(
                     CHECK_BOX,
-                    "Bloquear las conexiones de salida que no permita ninguna regla",
+                    either!(
+                        "Bloquear las conexiones de salida que no permita ninguna regla",
+                        "Block outbound connections that no rule allows"
+                    ),
                     id::BLOCK_OUTBOUND + at,
                 ),
             ]
@@ -540,23 +624,45 @@ impl App {
         let problem = self.problem.borrow();
         let mut used = policy.profiles.iter().filter(|one| one.is_in_use);
         let (title, color, what) = if !problem.is_empty() {
-            ("No se puede leer el firewall", paint::RED, problem.as_str())
+            (
+                either!(
+                    "No se puede leer el firewall",
+                    "The firewall cannot be read"
+                ),
+                paint::RED,
+                problem.as_str(),
+            )
         } else if used.clone().any(|one| !one.is_on) {
             (
-                "El firewall está desactivado",
+                either!("El firewall está desactivado", "The firewall is off"),
                 paint::RED,
-                "Las reglas no se aplican: se puede conectar cualquiera a los programas que esperan \
-                 conexiones.",
+                either!(
+                    "Las reglas no se aplican: se puede conectar cualquiera a los programas que \
+                     esperan conexiones.",
+                    "The rules are not applied: anyone can connect to the programs that wait for \
+                     connections."
+                ),
             )
         } else {
             let what = match used.all(|one| one.blocks_inbound) {
                 true => {
-                    "Solo entra lo que permite una regla y las respuestas a lo que piden los \
-                     programas."
+                    either!(
+                        "Solo entra lo que permite una regla y las respuestas a lo que piden los \
+                         programas.",
+                        "Only what a rule allows comes in, and the replies to what the programs \
+                         ask for."
+                    )
                 }
-                false => "Entra todo lo que no bloquee una regla.",
+                false => either!(
+                    "Entra todo lo que no bloquee una regla.",
+                    "Everything that no rule blocks comes in."
+                ),
             };
-            ("El firewall está activado", paint::GREEN, what)
+            (
+                either!("El firewall está activado", "The firewall is on"),
+                paint::GREEN,
+                what,
+            )
         };
         canvas.icon(self.images, icons::SHIELD, left, middle.top + 20);
         let title_area = area(left + 26, 12, 44);
@@ -568,18 +674,28 @@ impl App {
             let top = self.place_of(at).0;
             let state = match profile.is_on {
                 _ if profile.blocks_everything && profile.is_on => {
-                    "activado, y bloquea toda la entrada, también la que permiten las reglas"
+                    either!(
+                        "activado, y bloquea toda la entrada, también la que permiten las reglas",
+                        "on, and it blocks everything inbound, even what the rules allow"
+                    )
                 }
-                true => "activado",
-                false => "desactivado",
+                true => either!("activado", "on"),
+                false => either!("desactivado", "off"),
             };
-            let use_ = if profile.is_in_use { ", en uso" } else { "" };
+            let use_ = if profile.is_in_use {
+                either!(", en uso", ", in use")
+            } else {
+                ""
+            };
             let color = match (profile.is_on, profile.is_in_use) {
                 (false, _) => paint::RED,
                 (_, true) => paint::GREEN,
                 _ => paint::BLACK,
             };
-            let text = format!("Red {}{use_}: {state}", kind(profile));
+            let text = either!(
+                format!("Red {}{use_}: {state}", kind(profile)),
+                format!("{} network{use_}: {state}", kind(profile))
+            );
             let place = area(left, top, top + 20);
             canvas.text(&text, place, self.font, color, paint::ONE_LINE);
         }
@@ -588,15 +704,28 @@ impl App {
             let mine = |rule: &&Rule| rule.is_enabled && rule.is_outbound == outbound;
             rules.iter().filter(mine).count()
         };
-        let mut summary = format!(
-            "Habilitadas: {} y {}.\r\n",
-            count(used(false), "regla de entrada", "reglas de entrada"),
-            count(used(true), "de salida", "de salida"),
+        let mut summary = either!(
+            format!(
+                "Habilitadas: {} y {}.\r\n",
+                count(used(false), "regla de entrada", "reglas de entrada"),
+                count(used(true), "de salida", "de salida"),
+            ),
+            format!(
+                "Enabled: {} and {}.\r\n",
+                count(used(false), "inbound rule", "inbound rules"),
+                count(used(true), "outbound", "outbound"),
+            )
         );
         if self.system.is_quick() {
-            summary += &format!(
-                "Desde que se encendió el equipo se ha bloqueado: {}.\r\n",
-                count(self.blocked.get() as usize, "intento", "intentos"),
+            summary += &either!(
+                format!(
+                    "Desde que se encendió el equipo se ha bloqueado: {}.\r\n",
+                    count(self.blocked.get() as usize, "intento", "intentos"),
+                ),
+                format!(
+                    "Blocked since the computer was turned on: {}.\r\n",
+                    count(self.blocked.get() as usize, "attempt", "attempts"),
+                )
             );
         }
         for warning in [policy.warning, self.warning()] {
@@ -604,8 +733,12 @@ impl App {
                 summary += &format!("\r\n{warning}\r\n");
             }
         }
-        summary += "\r\nSi una regla bloquea y otra permite lo mismo, gana la que bloquea. Los \
-                    programas de este equipo siempre pueden conectarse entre ellos.";
+        summary += either!(
+            "\r\nSi una regla bloquea y otra permite lo mismo, gana la que bloquea. Los programas \
+             de este equipo siempre pueden conectarse entre ellos.",
+            "\r\nIf one rule blocks something and another allows it, the one that blocks wins. \
+             The programs on this computer can always connect to each other."
+        );
         let (top, button, boxes) = self.place_of(self.settings.len() - 1);
         let top = top + button.max(boxes + 20) + 44;
         let place = area(left, top, top + 160);
@@ -615,8 +748,11 @@ impl App {
     fn warning(&self) -> &'static str {
         match self.system.can_change() {
             true => "",
-            false if !self.system.can_elevate() => LIMITED,
-            false => "Sin ser administrador solo se puede mirar.",
+            false if !self.system.can_elevate() => limited(),
+            false => either!(
+                "Sin ser administrador solo se puede mirar.",
+                "Without being an administrator, you can only look."
+            ),
         }
     }
 
@@ -629,56 +765,76 @@ impl App {
         match view {
             View::Overview => {
                 lines.extend([
-                    Action("Nueva regla de entrada…", id::NEW_INBOUND),
-                    Action("Nueva regla de salida…", id::NEW_OUTBOUND),
+                    Action(
+                        either!("Nueva regla de entrada…", "New inbound rule…"),
+                        id::NEW_INBOUND,
+                    ),
+                    Action(
+                        either!("Nueva regla de salida…", "New outbound rule…"),
+                        id::NEW_OUTBOUND,
+                    ),
                 ]);
                 // With several, each one has its own button.
                 if let [only] = &self.policy.borrow().profiles[..] {
                     lines.push(Action(switch_text(only), id::SWITCH));
                 }
-                lines.push(Action("Restaurar…", id::RESET));
+                lines.push(Action(either!("Restaurar…", "Restore…"), id::RESET));
             }
-            View::Inbound | View::Outbound => lines.push(Action("Nueva regla…", id::NEW)),
+            View::Inbound | View::Outbound => {
+                lines.push(Action(either!("Nueva regla…", "New rule…"), id::NEW))
+            }
             _ => {}
         }
-        lines.push(Action("Actualizar", id::REFRESH));
+        lines.push(Action(either!("Actualizar", "Refresh"), id::REFRESH));
         if view != View::Overview {
-            lines.push(Action("Exportar lista…", id::EXPORT));
+            lines.push(Action(
+                either!("Exportar lista…", "Export list…"),
+                id::EXPORT,
+            ));
         }
         if !self.system.can_change() && self.system.can_elevate() {
-            lines.push(Action("Abrir como administrador", id::ELEVATE));
+            lines.push(Action(
+                either!("Abrir como administrador", "Open as administrator"),
+                id::ELEVATE,
+            ));
         }
         let name = match &chosen[..] {
             [] => None,
             [Thing::Rule(rule)] => Some(rule.name.clone()),
             [Thing::Connection(_, path)] => Some(file_name(path).to_owned()),
             [Thing::Blocked(one)] => Some(file_name(&one.program).to_owned()),
-            several => Some(format!("{} elegidas", several.len())),
+            several => Some(either!(
+                format!("{} elegidas", several.len()),
+                format!("{} selected", several.len())
+            )),
         };
         if let Some(name) = name {
             lines.push(Heading(if name.is_empty() {
-                "Sistema".into()
+                either!("Sistema", "System").into()
             } else {
                 name
             }));
             let is_single = chosen.len() == 1;
             if view.has_rules() {
                 let toggle = match self.would_enable(&chosen) {
-                    true => "Habilitar",
-                    false => "Deshabilitar",
+                    true => either!("Habilitar", "Enable"),
+                    false => either!("Deshabilitar", "Disable"),
                 };
                 lines.push(Action(toggle, id::TOGGLE));
                 if is_single {
-                    lines.push(Action("Duplicar…", id::DUPLICATE));
+                    lines.push(Action(either!("Duplicar…", "Duplicate…"), id::DUPLICATE));
                 }
-                lines.push(Action("Eliminar", id::DELETE));
+                lines.push(Action(either!("Eliminar", "Delete"), id::DELETE));
                 if is_single {
-                    lines.push(Action("Propiedades…", id::PROPERTIES));
+                    lines.push(Action(
+                        either!("Propiedades…", "Properties…"),
+                        id::PROPERTIES,
+                    ));
                 }
             } else if is_single {
                 let what = match view {
-                    View::Blocked => "Permitir…",
-                    _ => "Crear una regla…",
+                    View::Blocked => either!("Permitir…", "Allow…"),
+                    _ => either!("Crear una regla…", "Create a rule…"),
                 };
                 lines.push(Action(what, id::RULE_FOR_THIS));
             }
@@ -783,19 +939,33 @@ impl App {
         if from == self.tree.window {
             if by_keyboard || self.tree.select_under_mouse() {
                 let menu = match self.view.get() {
-                    View::Overview => TOP_MENU,
-                    view if view.has_rules() => RULES_MENU,
-                    _ => VIEW_MENU,
+                    View::Overview => either!(Menus::<false>::TOP_MENU, Menus::<true>::TOP_MENU),
+                    view if view.has_rules() => {
+                        either!(Menus::<false>::RULES_MENU, Menus::<true>::RULES_MENU)
+                    }
+                    _ => either!(Menus::<false>::VIEW_MENU, Menus::<true>::VIEW_MENU),
                 };
                 pop_up(self.window, menu, at, None);
             }
         } else if from == self.table.window {
             let is_empty = self.table.chosen().is_empty();
             let (menu, bold) = match (view.has_rules(), is_empty) {
-                (true, true) => (RULES_MENU, None),
-                (true, false) => (RULE_MENU, Some(id::PROPERTIES)),
-                (false, true) => (VIEW_MENU, None),
-                (false, false) => (WATCHED_MENU, Some(id::RULE_FOR_THIS)),
+                (true, true) => (
+                    either!(Menus::<false>::RULES_MENU, Menus::<true>::RULES_MENU),
+                    None,
+                ),
+                (true, false) => (
+                    either!(Menus::<false>::RULE_MENU, Menus::<true>::RULE_MENU),
+                    Some(id::PROPERTIES),
+                ),
+                (false, true) => (
+                    either!(Menus::<false>::VIEW_MENU, Menus::<true>::VIEW_MENU),
+                    None,
+                ),
+                (false, false) => (
+                    either!(Menus::<false>::WATCHED_MENU, Menus::<true>::WATCHED_MENU),
+                    Some(id::RULE_FOR_THIS),
+                ),
             };
             pop_up(self.window, menu, at, bold);
         }
@@ -820,10 +990,12 @@ impl App {
                 let command = command - id::SWITCH;
                 self.change_setting(command / 10, (command % 10).into());
             }
-            id::ABOUT => self.window.inform(
+            id::ABOUT => self.window.inform(either!(
                 "Firewall, de mi-os\r\n\r\nMuestra y cambia las reglas del sistema en el que está \
                  abierto. También se pueden cambiar con «netsh advfirewall».",
-            ),
+                "Firewall, from mi-os\r\n\r\nIt shows and changes the rules of the system it is \
+                 open on. They can also be changed with “netsh advfirewall”."
+            )),
             _ => {
                 let view = command.checked_sub(id::VIEW);
                 if let Some(view) = view.and_then(|at| VIEWS.get(at as usize)) {
@@ -843,11 +1015,15 @@ impl App {
 
     /// Can something be changed? If it takes being an administrator, it offers it.
     fn can_change(&self) -> bool {
-        let question = "Para cambiar el firewall hay que ser administrador.\r\n\r\n¿Quieres volver a \
-             abrir esta ventana como administrador?";
+        let question = either!(
+            "Para cambiar el firewall hay que ser administrador.\r\n\r\n¿Quieres volver a abrir \
+             esta ventana como administrador?",
+            "Changing the firewall takes an administrator.\r\n\r\nDo you want to open this window \
+             again as an administrator?"
+        );
         let can = self.system.can_change();
         if !can && !self.system.can_elevate() {
-            self.window.error(LIMITED);
+            self.window.error(limited());
         } else if !can && self.window.ask(question) {
             self.elevate();
         }
@@ -874,8 +1050,12 @@ impl App {
             1 => (Setting::BlocksInbound, !profile.blocks_inbound),
             _ => (Setting::BlocksOutbound, !profile.blocks_outbound),
         };
-        let question = "Sin el firewall, cualquiera de la red puede conectarse a los programas que \
-             esperan conexiones.\r\n\r\n¿Quieres desactivarlo?";
+        let question = either!(
+            "Sin el firewall, cualquiera de la red puede conectarse a los programas que esperan \
+             conexiones.\r\n\r\n¿Quieres desactivarlo?",
+            "Without the firewall, anyone on the network can connect to the programs that wait \
+             for connections.\r\n\r\nDo you want to turn it off?"
+        );
         let is_off = matches!(setting, Setting::IsOn) && !value;
         if self.can_change() && (!is_off || self.window.ask(question)) {
             self.finish(self.system.set(profile.bit, setting, value));
@@ -885,14 +1065,24 @@ impl App {
     fn reset(&self) {
         let question = match self.settings.len() {
             1 => {
-                "Se eliminarán todas las reglas, y quedarán solo las que trae mi-os.\r\n\r\n¿Quieres \
-                 seguir?"
+                either!(
+                    "Se eliminarán todas las reglas, y quedarán solo las que trae \
+                     mi-os.\r\n\r\n¿Quieres seguir?",
+                    "All the rules will be deleted, and only those that come with mi-os will be \
+                     left.\r\n\r\nDo you want to go on?"
+                )
             }
             _ => {
-                "Se eliminarán todas las reglas que habéis añadido tú y tus programas, y el firewall de \
-                 Windows quedará como recién instalado. Algunos programas pueden dejar de recibir \
-                 conexiones.\r\n\r\nAntes se puede guardar una copia con «netsh advfirewall export \
-                 archivo.wfw».\r\n\r\n¿Quieres seguir?"
+                either!(
+                    "Se eliminarán todas las reglas que habéis añadido tú y tus programas, y el \
+                     firewall de Windows quedará como recién instalado. Algunos programas pueden \
+                     dejar de recibir conexiones.\r\n\r\nAntes se puede guardar una copia con \
+                     «netsh advfirewall export archivo.wfw».\r\n\r\n¿Quieres seguir?",
+                    "All the rules that you and your programs have added will be deleted, and the \
+                     Windows firewall will be as if just installed. Some programs may stop \
+                     receiving connections.\r\n\r\nYou can save a copy before with “netsh \
+                     advfirewall export file.wfw”.\r\n\r\nDo you want to go on?"
+                )
             }
         };
         if self.can_change() && self.window.ask(question) {
@@ -970,7 +1160,7 @@ impl App {
     fn duplicate(&self) {
         if let [rule] = &self.chosen_rules()[..] {
             let mut copy = rule.clone();
-            copy.name += " (copia)";
+            copy.name += either!(" (copia)", " (copy)");
             self.add(&copy);
         }
     }
@@ -996,8 +1186,14 @@ impl App {
         let chosen = self.chosen_rules();
         let question = match &chosen[..] {
             [] => return,
-            [rule] => format!("¿Quieres eliminar la regla «{}»?", rule.name),
-            several => format!("¿Quieres eliminar {} reglas?", several.len()),
+            [rule] => either!(
+                format!("¿Quieres eliminar la regla «{}»?", rule.name),
+                format!("Do you want to delete the rule “{}”?", rule.name)
+            ),
+            several => either!(
+                format!("¿Quieres eliminar {} reglas?", several.len()),
+                format!("Do you want to delete {} rules?", several.len())
+            ),
         };
         if self.can_change() && self.window.ask(&question) {
             self.finish(self.system.remove(&chosen));
@@ -1023,10 +1219,12 @@ impl App {
         let is_blocked = self.view.get() == View::Blocked;
         let blocks_outbound = self.policy.borrow().blocks_outbound();
         if is_blocked && is_outbound && !blocks_outbound {
-            self.window.inform(
-                "Lo ha bloqueado una regla de salida, y las que bloquean ganan a las que permiten. \
-                 Para permitirlo, cambia o deshabilita esa regla.",
-            );
+            self.window.inform(either!(
+                "Lo ha bloqueado una regla de salida, y las que bloquean ganan a las que \
+                 permiten. Para permitirlo, cambia o deshabilita esa regla.",
+                "An outbound rule has blocked it, and those that block win over those that allow. \
+                 To allow it, change or disable that rule."
+            ));
             self.go_to(View::Outbound);
             return;
         }
@@ -1050,17 +1248,22 @@ impl App {
     fn export(&self) {
         let view = self.view.get();
         if view == View::Overview {
-            self.window
-                .inform("Elige antes, a la izquierda, la lista que quieres exportar.");
+            self.window.inform(either!(
+                "Elige antes, a la izquierda, la lista que quieres exportar.",
+                "First choose, on the left, the list you want to export."
+            ));
             return;
         }
         let text = self.table.export();
-        if let Some(file) = self.window.ask_file("Exportar lista", TEXTS, true)
+        let title = either!("Exportar lista", "Export list");
+        if let Some(file) = self.window.ask_file(title, list_files(), true)
             // With its mark, so that the accents are understood everywhere.
             && let Err(problem) = std::fs::write(&file, format!("\u{FEFF}{text}"))
         {
-            self.window
-                .error(&format!("No se puede guardar {file}:\r\n{problem}"));
+            self.window.error(&either!(
+                format!("No se puede guardar {file}:\r\n{problem}"),
+                format!("{file} cannot be saved:\r\n{problem}")
+            ));
         }
     }
 }

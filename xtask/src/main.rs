@@ -1967,6 +1967,8 @@ const SCENARIOS: [Scenario; 128] = [
             "anotado: true",
             "sin la regla se prohíbe: false",
             "quitar: Reglas eliminadas: 1.",
+            "en-US, es-ES: Turn the firewall off",
+            "es-ES, en-US: Desactivar el firewall",
             "firewall cerrado: exit code: 0",
             "Nombre de regla:                      Juego",
             "Puerto local:                         7777",

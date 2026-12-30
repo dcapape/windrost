@@ -1,12 +1,13 @@
 //! Firewall test. Only on mi-os: it changes its rules, and on Windows they would be the user's.
 //!
-//! With no arguments it checks the rules with `netsh`, and opens `firewall.exe` for
+//! With no arguments it checks the rules with `netsh` and the languages of the window, and opens `firewall.exe` for
 //! `cargo xtask test` to make one with the keyboard. With `servir <port>` it waits for connections
 //! and greets them, for testing from outside.
 
 use std::io::{self, Read, Write};
+use std::mem::transmute;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::process::{Command, ExitCode};
+use std::process::{Child, Command, ExitCode};
 use std::ptr::null;
 use std::time::Duration;
 use std::{env, thread};
@@ -18,12 +19,25 @@ const NOBODY: &str = "192.0.2.1:9";
 #[link(name = "user32")]
 unsafe extern "system" {
     fn FindWindowW(class: *const u16, title: *const u16) -> usize;
+    fn FindWindowExW(parent: usize, after: usize, class: *const u16, title: *const u16) -> usize;
+    fn GetWindowTextW(window: usize, text: *mut u16, size: i32) -> i32;
+    fn PostMessageW(window: usize, message: u32, w: usize, l: isize) -> i32;
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleA(name: *const u8) -> usize;
     fn GetProcAddress(module: usize, name: *const u8) -> usize;
+    fn GetUserPreferredUILanguages(
+        flags: u32,
+        count: *mut u32,
+        names: *mut u16,
+        size: *mut u32,
+    ) -> i32;
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
 }
 
 /// Is there a firewall of ours to change?
@@ -75,18 +89,60 @@ fn rules() -> io::Result<()> {
     Ok(())
 }
 
-fn window() -> io::Result<()> {
+/// Opens `firewall.exe` and waits for its window.
+fn open() -> io::Result<(Child, usize)> {
     let mut program = Command::new(FIREWALL).spawn()?;
-    let class: Vec<u16> = "MiOsFirewall\0".encode_utf16().collect();
-    // SAFETY: the name ends in a null.
-    while unsafe { FindWindowW(class.as_ptr(), null()) } == 0 {
+    let class = wide("MiOsFirewall");
+    let window = loop {
+        // SAFETY: the name ends in a null.
+        let window = unsafe { FindWindowW(class.as_ptr(), null()) };
+        if window != 0 {
+            break window;
+        }
         if let Some(status) = program.try_wait()? {
-            println!("el firewall se ha cerrado: {status}");
-            return Ok(());
+            let why = format!("el firewall se ha cerrado: {status}");
+            return Err(io::Error::other(why));
         }
         thread::sleep(Duration::from_millis(20));
-    }
+    };
     thread::sleep(Duration::from_millis(500));
+    Ok((program, window))
+}
+
+/// Which text its button has, depending on the languages of the user.
+fn languages() -> io::Result<()> {
+    const BY_NAME: u32 = 8;
+    const CLOSE: u32 = 0x10;
+    // SAFETY: the names end in a null, and the sizes are those of the texts.
+    unsafe {
+        let library = GetModuleHandleA(c"kernel32.dll".as_ptr().cast());
+        let choose = GetProcAddress(library, c"MiosSetUserLanguages".as_ptr().cast());
+        assert!(choose != 0);
+        let choose: extern "system" fn(*const u16) -> i32 = transmute(choose);
+        let (mut own, mut count, mut size) = ([0; 512], 0, 512);
+        let done = GetUserPreferredUILanguages(BY_NAME, &mut count, own.as_mut_ptr(), &mut size);
+        assert!(done != 0);
+        for names in ["en-US\0es-ES\0", "es-ES\0en-US\0"] {
+            assert!(choose(wide(names).as_ptr()) != 0);
+            let (mut program, window) = open()?;
+            let button = FindWindowExW(window, 0, wide("Button").as_ptr(), null());
+            let mut text = [0; 64];
+            let size = GetWindowTextW(button, text.as_mut_ptr(), text.len() as i32);
+            let text = String::from_utf16_lossy(&text[..size as usize]);
+            println!(
+                "{}: {text}",
+                names.trim_end_matches('\0').replace('\0', ", ")
+            );
+            PostMessageW(window, CLOSE, 0, 0);
+            program.wait()?;
+        }
+        assert!(choose(own.as_ptr()) != 0);
+    }
+    Ok(())
+}
+
+fn window() -> io::Result<()> {
+    let (mut program, _) = open()?;
     println!("firewall abierto");
     println!("firewall cerrado: {}", program.wait()?);
     println!("{}", netsh("firewall show rule name=Juego")?);
@@ -114,7 +170,7 @@ fn main() -> ExitCode {
     }
     let arguments: Vec<String> = env::args().skip(1).collect();
     let result = match &arguments[..] {
-        [] => rules().and_then(|()| window()),
+        [] => rules().and_then(|()| languages()).and_then(|()| window()),
         [order, port] if order == "servir" => serve(port),
         _ => return ExitCode::from(2),
     };
