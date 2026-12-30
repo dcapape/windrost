@@ -27,9 +27,10 @@ type Result<T = ()> = core::result::Result<T, Status>;
 
 /// Above the network and the programs: a delay is heard.
 const PRIORITY: u8 = 24;
-/// How far ahead of what is being heard it is mixed: 40 ms. A tick lasts ten, and VirtualBox reads
-/// the buffer in bites.
-const AHEAD: u64 = RATE as u64 / 25;
+/// How far ahead of what is being heard it is mixed: 50 ms. A tick lasts ten, and VirtualBox reads
+/// the buffer in bites of a page, 21 ms, and two in a row when it is late. After one, `LEAST` has to
+/// be left, so that a program has time to queue more.
+const AHEAD: u64 = RATE as u64 / 20;
 /// With less than this ahead, 20 ms, a program that has run out is no longer waited for.
 const LEAST: u64 = RATE as u64 / 50;
 /// Rounds with nothing to sound after which the card stops.
@@ -138,23 +139,27 @@ impl Engine {
                 return false;
             }
         }
-        if self.is_playing {
-            self.advance();
-        } else {
-            self.base = self.written;
-            self.played = self.written;
-            self.is_playing = true;
-            self.fill(&streams);
-            return match self.card.play() {
-                Ok(()) => true,
-                Err(_) => {
-                    self.is_playing = false;
-                    false
-                }
-            };
+        if !self.is_playing && self.start().is_err() {
+            return false;
         }
+        self.advance();
         self.fill(&streams);
         true
+    }
+
+    /// Starts the card with silence for as far ahead as it is mixed. It takes several milliseconds
+    /// to start, and by then it has already taken its first bite: if that were of a program's sound,
+    /// one with a short buffer would have no time to queue more.
+    fn start(&mut self) -> core::result::Result<(), Failure> {
+        for index in 0..AHEAD as usize {
+            self.card.put(index, [0; 2]);
+        }
+        self.card.play()?;
+        self.base = self.written;
+        self.played = self.written;
+        self.written += AHEAD;
+        self.is_playing = true;
+        Ok(())
     }
 
     /// Looks at what has been heard since the last time.

@@ -309,7 +309,7 @@ behind them, and say so with the error that Windows gives in that case:
 ### Multimedia and printing
 
 - Sound comes out through Intel HD Audio cards, tested only with the one VirtualBox emulates. All
-  the programs are mixed at 48 kHz, with 16 bits and two channels, and are heard about 40 ms later.
+  the programs are mixed at 48 kHz, with 16 bits and two channels, and are heard about 50 ms later.
 - `winmm` plays sound with `waveOut` and `PlaySound`, in any PCM or floating-point format of up to
   eight channels. There are no system sounds, `mciSendString` or MIDI. Its timers have a resolution of
   10 milliseconds.

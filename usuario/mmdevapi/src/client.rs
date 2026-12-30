@@ -48,9 +48,11 @@ const SECOND: i64 = 10_000_000;
 /// Every how long the mixer takes some of the sound.
 const PERIOD: i64 = SECOND / 100;
 /// What the mixer is ahead of what is heard.
-const LATENCY: i64 = SECOND / 25;
-/// The smallest buffer that is given, in periods: with less, any delay would be heard.
-const FEWEST_PERIODS: i64 = 3;
+const LATENCY: i64 = SECOND / 20;
+/// The smallest buffer that is given, in periods. The program fills it once in each one, and in one
+/// the card can take 43 ms: when VirtualBox is late, it catches up with two pages at a time. With
+/// less, the sound would run out.
+const FEWEST_PERIODS: i64 = 5;
 const LONGEST: i64 = 2 * SECOND;
 
 const SHARED: u32 = 0;
