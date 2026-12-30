@@ -4,7 +4,7 @@
 
 use crate::{
     BOOT_TIMEOUT, DIRECT3D, Installed, MEMORY_MEGABYTES, OPENGL, PROGRAMS_DONE, Result, Scenario,
-    build_all, graphics, read, root, run_temporary, vbox::Firmware, vbox::Vm,
+    build_all, read, root, run_temporary, vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -67,8 +67,8 @@ pub fn run(folder: &str, command: &str, steps: &[&str]) -> Result {
     let folder = Path::new(folder);
     let mut build = build_all()?;
     add(&mut build.files, folder, r"C:\Pruebas\try")?;
-    build.files.extend(graphics(DIRECT3D)?);
-    build.files.extend(graphics(OPENGL)?);
+    build.add_graphics(DIRECT3D)?;
+    build.add_graphics(OPENGL)?;
     let command = format!(r"C:\Pruebas\try\{command}");
     let line = format!("run={command}");
     let scenario = Scenario {

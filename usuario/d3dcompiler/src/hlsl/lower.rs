@@ -7,6 +7,7 @@
 use super::ast::*;
 use super::code::*;
 use super::layout::{self, Block, Member, Packing, Resource};
+use super::rootsig::RootSignature;
 use super::{At, Problem, Result, Stage, Target, flag};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -29,7 +30,11 @@ pub enum Storage {
     Array(u32),
     /// A member of a block, and the byte where it starts.
     Block(u32, u32),
+    /// An array of `ConstantBuffer`.
+    Blocks(u32),
     Shared(u32),
+    /// A texture, a sampler, a buffer or an array of them.
+    Resource(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +104,7 @@ pub struct Lowerer<'a> {
     pub guard: Option<Operand>,
     frames: Vec<Frame>,
     written: BTreeMap<*const Function, Rc<BTreeSet<String>>>,
+    uneven: BTreeSet<String>,
     /// What to write in each output when finishing.
     pub exits: Vec<super::signature::Exit>,
     /// And in those of each stream, in a geometry shader.
@@ -130,6 +136,7 @@ pub fn lower(unit: &Unit, entry: &str, target: Target, flags: u32) -> Result<Pro
             threads: [1; 3],
             geometry: None,
             is_early: false,
+            root: None,
         },
         flags,
         is_mutable: Vec::new(),
@@ -138,6 +145,7 @@ pub fn lower(unit: &Unit, entry: &str, target: Target, flags: u32) -> Result<Pro
         guard: None,
         frames: Vec::new(),
         written: BTreeMap::new(),
+        uneven: uneven_names(unit),
         exits: Vec::new(),
         streams: Vec::new(),
         at: function.at,
@@ -227,6 +235,74 @@ fn visit_value<'a>(value: &'a Expr, see: &mut dyn FnMut(Item<'a>)) {
             all.iter().for_each(|one| visit_value(one, see));
         }
     }
+}
+
+const UNEVEN: &str = "NonUniformResourceIndex";
+
+/// Does it have a `NonUniformResourceIndex`, or something in `names` that comes from one?
+fn comes_from(value: &Expr, names: &BTreeSet<String>) -> bool {
+    let mut found = false;
+    visit_value(value, &mut |item| {
+        found |= matches!(item, Item::Expr(Expr { kind: Node::Name(name) | Node::Call(name, _), .. })
+            if names.contains(name));
+    });
+    found
+}
+
+/// `NonUniformResourceIndex`, and the variables and functions with a value that comes from it. They
+/// are taken by name, without looking at where each one is: saying it of more than needed changes
+/// nothing in the result.
+fn uneven_names(unit: &Unit) -> BTreeSet<String> {
+    let mut names = BTreeSet::from([UNEVEN.to_string()]);
+    let mut is_mentioned = false;
+    for one in &unit.functions {
+        visit(&one.body, &mut |item| {
+            is_mentioned |= matches!(item, Item::Expr(Expr { kind: Node::Call(name, _), .. })
+                if name == UNEVEN);
+        });
+    }
+    // Each turn goes one variable further.
+    let mut before = 0;
+    while is_mentioned && names.len() != before {
+        before = names.len();
+        for function in &unit.functions {
+            visit(&function.body, &mut |item| match item {
+                Item::Statement(Statement { kind, .. }) => match kind {
+                    Action::Declare(all) => {
+                        for one in all {
+                            let value = one.value.as_ref();
+                            if value.is_some_and(|value| comes_from(value, &names)) {
+                                names.insert(one.name.clone());
+                            }
+                        }
+                    }
+                    Action::Return(Some(value)) if comes_from(value, &names) => {
+                        names.insert(function.name.clone());
+                    }
+                    _ => {}
+                },
+                Item::Expr(Expr { kind, .. }) => match kind {
+                    Node::Assign(_, target, value) if comes_from(value, &names) => {
+                        names.extend(root(target).map(String::from));
+                    }
+                    Node::Call(name, given) => {
+                        let called = unit.functions.iter().filter(|one| one.name == *name);
+                        for (one, given) in called.flat_map(|one| one.parameters.iter().zip(given))
+                        {
+                            if comes_from(given, &names) {
+                                names.insert(one.name.clone());
+                            }
+                            if one.qualifiers.is_out && names.contains(&one.name) {
+                                names.extend(root(given).map(String::from));
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+            });
+        }
+    }
+    names
 }
 
 /// The variables that a `for` declares and that are still used after it are declared before it.
@@ -365,6 +441,11 @@ impl Lowerer<'_> {
         found
     }
 
+    /// Can it be another one in each vertex or pixel of the same group?
+    pub fn is_uneven(&self, value: &Expr) -> bool {
+        comes_from(value, &self.uneven)
+    }
+
     // Registers and instructions.
 
     pub fn fresh(&mut self) -> u32 {
@@ -484,10 +565,7 @@ impl Lowerer<'_> {
         let number = self.program.blocks.len() as u32;
         self.at = buffer.at;
         let mut block = new_block(&buffer.name, buffer.is_texture);
-        block.asked = buffer
-            .register
-            .filter(|one| one.class != 'c')
-            .map(|one| one.index);
+        ask(&mut block, buffer.register);
         self.program.blocks.push(block);
         for member in &buffer.members {
             self.at = member.at;
@@ -527,7 +605,9 @@ impl Lowerer<'_> {
         // In Direct3D 9 the places are given out at the end, to those that are used.
         let asked = match one.register {
             _ if packing == Packing::Rows => None,
-            Some(Register { class: 'c', index }) => Some(index * 16),
+            Some(Register {
+                class: 'c', index, ..
+            }) => Some(index * 16),
             _ => one.offset.map(|offset| offset * 4),
         };
         let offset = asked.unwrap_or_else(|| layout::align(end, &one.ty, packing));
@@ -551,6 +631,11 @@ impl Lowerer<'_> {
 
     fn declare_global(&mut self, one: &Variable, written: &BTreeSet<String>) -> Result {
         if one.ty.has_object() {
+            // Another name for one that is already declared, or for one of an array.
+            if let (true, Some(value)) = (one.qualifiers.is_static, &one.value) {
+                let value = self.initial(value, &one.ty)?;
+                return self.add_static(one, value, false);
+            }
             return self.declare_object(one);
         }
         if one.qualifiers.is_shared {
@@ -614,7 +699,22 @@ impl Lowerer<'_> {
             let message = "textures and samplers inside structures are not supported";
             return self.error("X3000", message);
         };
+        // Only the outermost one can be left without a size.
+        let is_endless = sizes.first() == Some(&0);
+        if is_endless && self.program.target.has_ranges() && self.flags & flag::UNBOUNDED == 0 {
+            let message = "unbounded size descriptor tables are disabled by default; they are \
+                enabled with /enable_unbounded_descriptor_tables";
+            return self.error("X3596", message);
+        }
+        if sizes.iter().skip(1).any(|size| *size == 0) {
+            return self.error("X3000", "only the first dimension can be unbounded");
+        }
         let count = sizes.iter().product();
+        if let Kind::Constants { is_texture } = object.kind {
+            let mut block = new_block(&one.name, is_texture);
+            (block.count, block.is_template) = (count, true);
+            return self.declare_constants(one, block, &object.element, !sizes.is_empty());
+        }
         let resource = Resource {
             name: one.name.clone(),
             object,
@@ -622,6 +722,8 @@ impl Lowerer<'_> {
             sizes,
             asked: one.register,
             register: 0,
+            space: one.register.map_or(0, |one| one.space),
+            id: 0,
             used: 0,
             is_coherent: one.qualifiers.is_coherent,
             has_counter: false,
@@ -629,18 +731,51 @@ impl Lowerer<'_> {
         };
         let number = self.program.resources.len() as u32;
         self.program.resources.push(resource);
-        // Each one of an array is another row of the same resource.
-        let row = |row| Operand {
-            row,
-            ..Operand::new(File::Resource(number))
-        };
         let local = Local {
             ty: one.ty.clone(),
-            storage: Storage::Value(Value::new(one.ty.clone(), (0..count).map(row).collect())),
+            storage: Storage::Resource(number),
             guard: None,
             is_const: true,
         };
         self.globals.insert(one.name.clone(), local);
+        Ok(())
+    }
+
+    /// `ConstantBuffer<T>` and `TextureBuffer<T>`: a block with a single member, which has its name.
+    fn declare_constants(
+        &mut self,
+        one: &Variable,
+        mut block: Block,
+        element: &Type,
+        is_array: bool,
+    ) -> Result {
+        let number = self.program.blocks.len() as u32;
+        let element = element.clone();
+        ask(&mut block, one.register);
+        self.program.blocks.push(block);
+        let member = Variable {
+            ty: element.clone(),
+            register: None,
+            value: None,
+            ..one.clone()
+        };
+        self.add_member(number, &member)?;
+        if is_array {
+            let mut ty = &one.ty;
+            let mut sizes = Vec::new();
+            while let Type::Array(inner, size) = ty {
+                sizes.push(*size);
+                ty = inner;
+            }
+            let wrap = |ty, size| Type::Array(Rc::new(ty), size);
+            let local = Local {
+                ty: sizes.into_iter().rev().fold(element, wrap),
+                storage: Storage::Blocks(number),
+                guard: None,
+                is_const: true,
+            };
+            self.globals.insert(one.name.clone(), local);
+        }
         Ok(())
     }
 
@@ -701,6 +836,18 @@ impl Lowerer<'_> {
                 "maxvertexcount" => self.geometry().most = known(0).unwrap_or(1),
                 "instance" => self.geometry().instances = known(0).unwrap_or(1),
                 "earlydepthstencil" => self.program.is_early = true,
+                "rootsignature" => {
+                    // What is not a text is only a warning for Microsoft's.
+                    let Some((at, text)) = &attribute.text else {
+                        continue;
+                    };
+                    self.at = *at;
+                    if self.program.target.major < 5 {
+                        let message = "RootSignature is allowed only for 5.0+ targets";
+                        return self.error("X4615", message);
+                    }
+                    self.program.root = Some(RootSignature::parse(text, *at, false)?);
+                }
                 _ => {}
             }
         }
@@ -1406,6 +1553,9 @@ impl Lowerer<'_> {
 
     /// Does the variable choose a texture? The bytecode needs to know which one.
     fn chooses_objects(&self, body: &[Statement], name: &str) -> bool {
+        if self.program.target.has_ranges() {
+            return false;
+        }
         let mut found = false;
         visit(body, &mut |item| {
             if let Item::Expr(Expr {
@@ -1884,7 +2034,7 @@ impl Lowerer<'_> {
 }
 
 /// Marks what is used and gives it its registers.
-pub fn finish(program: &mut Program) {
+pub fn finish(program: &mut Program) -> Result {
     let packing = match program.target.is_legacy() {
         true => Packing::Rows,
         false => Packing::Registers,
@@ -1893,21 +2043,21 @@ pub fn finish(program: &mut Program) {
         let to = instruction
             .to
             .iter()
-            .map(|slot| (slot.file, slot.row, slot.dynamic, 0));
+            .map(|slot| (slot.file, slot.row, slot.dynamic.is_some(), 0));
         let from = instruction.from.iter().map(|one| {
             (
                 one.file,
                 one.row,
-                one.dynamic,
+                one.indices().next().is_some(),
                 super::clean::lanes_read(instruction, one),
             )
         });
-        for (file, row, dynamic, lanes) in to.chain(from) {
+        for (file, row, is_dynamic, lanes) in to.chain(from) {
             match file {
                 File::Block(number) => {
                     let block = &mut program.blocks[number as usize];
                     block.is_used = true;
-                    block.is_dynamic |= dynamic.is_some();
+                    block.is_dynamic |= is_dynamic;
                     for member in &mut block.members {
                         let end = member.offset + layout::size(&member.ty, packing);
                         let mut read = (0..4).filter(|lane| lanes & 1 << lane != 0);
@@ -1935,8 +2085,26 @@ pub fn finish(program: &mut Program) {
         &mut program.blocks,
         &mut program.resources,
         first,
-        program.target.is_legacy(),
-    );
+        program.target,
+    )?;
+    let ordered = program.resources.iter();
+    let mut ordered = ordered.filter(|one| one.is_used() && one.object.is_ordered);
+    if (program.target.stage, program.target.major) != (Stage::Pixel, 5) && ordered.next().is_some()
+    {
+        let message = "RasterizerOrdered objects are only allowed in 5.0+ pixel shaders";
+        return Err(Problem::new(Default::default(), "X4611", message));
+    }
+    match &program.root {
+        Some(root) => root.verify(program),
+        None => Ok(()),
+    }
+}
+
+/// The place a block asks for.
+fn ask(block: &mut Block, register: Option<Register>) {
+    if let Some(one) = register.filter(|one| one.class != 'c') {
+        (block.asked, block.space) = (Some(one.index), one.space);
+    }
 }
 
 const ZERO: Expr = Expr {
@@ -1955,6 +2123,10 @@ pub fn new_block(name: &str, is_texture: bool) -> Block {
         members: Vec::new(),
         asked: None,
         register: 0,
+        space: 0,
+        count: 1,
+        is_template: false,
+        id: 0,
         is_used: false,
         is_dynamic: false,
     }

@@ -1,9 +1,11 @@
-//! The bytecode of Direct3D 10 and 11: the program and the container it goes in.
+//! The bytecode of Direct3D 10, 11 and, with the model 5.1, 12: the program and the container it goes
+//! in.
 //!
 //! The container and the chunks come from `d3dcompiler/container.rs`, `chunks.rs` and `sm4.rs` of
 //! WIE, changed: resource descriptions have the records Direct3D expects, declarations say what a
 //! driver needs, and the container is signed. The format is documented in `d3d10tokenizedprogramformat.hpp`
-//! and `d3d11tokenizedprogramformat.hpp`, from the Windows SDK.
+//! and `d3d11tokenizedprogramformat.hpp`, from the Windows SDK, and what 5.1 changes, in
+//! <https://learn.microsoft.com/windows/win32/direct3dhlsl/bytecode-changes-in-sm5-1>.
 
 use super::ast::*;
 use super::code::*;
@@ -22,7 +24,7 @@ pub fn emit(program: &Program, flags: u32) -> Result<Vec<u8>> {
         .iter()
         .for_each(|word| bytes.extend(word.to_le_bytes()));
     let has_streams = is_new && program.target.stage == Stage::Geometry;
-    let chunks = [
+    let mut chunks = Vec::from([
         (*b"RDEF", resources(program, flags)),
         (*b"ISGN", signature(&program.inputs, false, false)),
         (
@@ -30,10 +32,33 @@ pub fn emit(program: &Program, flags: u32) -> Result<Vec<u8>> {
             signature(&program.outputs, true, has_streams),
         ),
         (if is_new { *b"SHEX" } else { *b"SHDR" }, bytes),
-        (*b"STAT", statistics(program)),
-    ];
+    ]);
+    let needs = needs(program);
+    if needs != 0 {
+        chunks.push((*b"SFI0", needs.to_le_bytes().to_vec()));
+    }
+    chunks.push((*b"STAT", statistics(program)));
+    if let Some(root) = &program.root {
+        chunks.push((*b"RTS0", root.bytes()));
+    }
     let list: Vec<([u8; 4], &[u8])> = chunks.iter().map(|(tag, data)| (*tag, &data[..])).collect();
     Ok(container(&list))
+}
+
+/// `SFI0`: what not all cards can do.
+fn needs(program: &Program) -> u64 {
+    const STENCIL: u64 = 0x200;
+    const ORDERED: u64 = 0x1000;
+    let is_stencil = |one: &Element| one.special == Some(Special::Stencil);
+    let is_ordered = |one: &Resource| one.is_used() && one.object.is_ordered;
+    let mut needs = 0;
+    if program.outputs.iter().any(is_stencil) {
+        needs |= STENCIL;
+    }
+    if program.resources.iter().any(is_ordered) {
+        needs |= ORDERED;
+    }
+    needs
 }
 
 /// Puts the chunks in a container and signs it.
@@ -250,25 +275,60 @@ fn dimension(one: Dimension) -> (u32, u32) {
     }
 }
 
+/// What the program binds in the registers of textures, samplers and what can be written.
+enum Bound<'a> {
+    Resource(&'a Resource),
+    /// A `tbuffer`.
+    Block(&'a Block),
+}
+
+impl Bound<'_> {
+    /// Samplers, textures and what can be written, in this order.
+    fn order(&self) -> (bool, bool, u32, u32) {
+        match self {
+            Self::Resource(one) => {
+                let class = one.class();
+                (class != 's', class != 't', one.space, one.register)
+            }
+            Self::Block(one) => (true, false, one.space, one.register),
+        }
+    }
+}
+
+/// Those that are used, sorted.
+fn bound(program: &Program) -> Vec<Bound<'_>> {
+    let resources = program.resources.iter().filter(|one| one.is_used());
+    let blocks = program.blocks.iter();
+    let blocks = blocks.filter(|one| one.is_used && one.is_texture);
+    let all = resources
+        .map(Bound::Resource)
+        .chain(blocks.map(Bound::Block));
+    let mut all: Vec<Bound> = all.collect();
+    all.sort_by_key(Bound::order);
+    all
+}
+
 /// `RDEF`: what the program has to bind, with its names, for whoever asks for them.
 fn resources(program: &Program, flags: u32) -> Vec<u8> {
     let is_new = program.target.major >= 5;
+    let has_ranges = program.target.has_ranges();
     let blocks: Vec<&Block> = program.blocks.iter().filter(|one| one.is_used).collect();
-    let used: Vec<&Resource> = program
-        .resources
-        .iter()
-        .filter(|one| one.is_used())
-        .collect();
     let mut chunk = Chunk::default();
-    let mut list = used.clone();
-    // Samplers, textures and what can be written, in this order.
-    list.sort_by_key(|one| (one.class() != 's', one.class() != 't', one.register));
+    let all = bound(program);
+    let list = all.iter().filter_map(|one| match one {
+        Bound::Resource(one) => Some(*one),
+        Bound::Block(_) => None,
+    });
+    let list: Vec<&Resource> = list.collect();
     let structured = list
         .iter()
         .filter(|one| matches!(one.object.kind, Kind::Structured(_)));
     let structured: Vec<&&Resource> = structured.collect();
     // Each one goes with its name, its first register and how many it takes.
-    let bound = |one: &Resource| -> Vec<(String, u32, u32)> {
+    let places = |one: &Resource| -> Vec<(String, u32, u32)> {
+        if has_ranges {
+            return Vec::from([(one.name.clone(), one.register, one.count)]);
+        }
         // In Direct3D 11 those of an array are no longer together.
         if !is_new {
             return Vec::from([(one.name.clone(), one.register, one.reach())]);
@@ -289,27 +349,51 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
         })
         .collect()
     };
-    let bindings: u32 = list.iter().map(|one| bound(one).len() as u32).sum();
+    let bindings: u32 = list.iter().map(|one| places(one).len() as u32).sum();
     chunk.word((blocks.len() + structured.len()) as u32);
     chunk.word(0);
     chunk.word(bindings + blocks.len() as u32);
     chunk.word(0);
     chunk.word(version(program));
-    chunk.word(flags | 0x100);
+    chunk.word(flags | if has_ranges { 0x500 } else { 0x100 });
     chunk.text("mi-os HLSL Shader Compiler");
     if is_new {
         chunk.word(u32::from_le_bytes(*b"RD11"));
         // The size of each record.
-        for size in [60, 24, 32, 40, 36, 12, 0] {
+        let binding = if has_ranges { 40 } else { 32 };
+        for size in [60, 24, binding, 40, 36, 12, 0] {
             chunk.word(size);
         }
     }
     let at = chunk.bytes.len() as u32;
     chunk.patch(12, at);
-    for one in &list {
+    let block = |chunk: &mut Chunk, one: &Block| {
+        chunk.text(&one.name);
+        let kind = one.is_texture as u32;
+        let is_asked = one.asked.is_some() && !one.is_template;
+        for word in [kind, 0, 0, 0, one.register, one.count, is_asked as u32] {
+            chunk.word(word);
+        }
+        if has_ranges {
+            chunk.word(one.space);
+            chunk.word(one.id);
+        }
+    };
+    for one in &all {
+        let one = match one {
+            Bound::Resource(one) => one,
+            Bound::Block(one) => {
+                block(&mut chunk, one);
+                continue;
+            }
+        };
         let object = &one.object;
         let (kind, mut returned, mut shape, mut samples) = match object.kind {
-            Kind::Sampler(_) | Kind::Comparison | Kind::Texture | Kind::Stream(_) => (3, 0, 0, 0),
+            Kind::Sampler(_)
+            | Kind::Comparison
+            | Kind::Texture
+            | Kind::Stream(_)
+            | Kind::Constants { .. } => (3, 0, 0, 0),
             Kind::Typed(shape) => {
                 let kind = if object.is_writable { 4 } else { 2 };
                 (kind, return_type(&object.element), dimension(shape).0, !0)
@@ -343,31 +427,40 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
             }
             _ => {}
         }
-        if one.asked.is_some() {
+        if one.asked.is_some() && !has_ranges {
             flags |= 1;
         }
         if kind == 3 {
             (returned, shape) = (0, 0);
         }
-        for (name, register, count) in bound(one) {
+        for (name, register, count) in places(one) {
             chunk.text(&name);
             for word in [kind, returned, shape, samples, register, count, flags] {
                 chunk.word(word);
             }
+            if has_ranges {
+                chunk.word(one.space);
+                chunk.word(one.id);
+            }
         }
     }
-    for one in &blocks {
-        chunk.text(&one.name);
-        let kind = one.is_texture as u32;
-        for word in [kind, 0, 0, 0, one.register, 1, one.asked.is_some() as u32] {
-            chunk.word(word);
-        }
+    let mut sorted: Vec<&Block> = blocks.clone();
+    sorted.retain(|one| !one.is_texture);
+    if has_ranges {
+        sorted.sort_by_key(|one| one.id);
+    }
+    for one in &sorted {
+        block(&mut chunk, one);
     }
     let at = chunk.bytes.len() as u32;
     chunk.patch(4, at);
     let mut firsts = Vec::new();
     for one in &blocks {
-        chunk.text(&one.name);
+        match one.is_texture && one.is_template {
+            // The one with the name is its variable.
+            true => chunk.text(&alloc::format!("$${}", one.name)),
+            false => chunk.text(&one.name),
+        }
         chunk.word(one.members.len() as u32);
         firsts.push(chunk.bytes.len());
         for word in [0, one.size(), 0, one.is_texture as u32] {
@@ -375,7 +468,9 @@ fn resources(program: &Program, flags: u32) -> Vec<u8> {
         }
     }
     for one in &structured {
-        chunk.text(&one.name);
+        // Of an array, the one that describes them all is the first one.
+        let first = if has_ranges { one.sizes.len() } else { 0 };
+        chunk.text(&alloc::format!("{}{}", one.name, "[0]".repeat(first)));
         chunk.word(1);
         firsts.push(chunk.bytes.len());
         for word in [0, layout::size(&one.object.element, Packing::Tight), 0, 3] {
@@ -577,6 +672,9 @@ fn topology(one: Topology) -> u32 {
     }
 }
 
+/// An index of an operand: a known number and, to add to it, the lane of a register.
+type Index = (u32, Option<(u32, u8)>);
+
 /// How the lanes of an operand are said.
 #[derive(Clone, Copy, PartialEq)]
 enum Lanes {
@@ -657,12 +755,11 @@ impl<'a> Writer<'a> {
                 .extend([53 | 3 << 11, program.table.len() as u32 * 4 + 2]);
             self.words.extend(program.table.iter().flatten());
         }
-        for (number, block) in program
-            .blocks
-            .iter()
-            .enumerate()
-            .filter(|(_, one)| one.is_used)
-        {
+        let blocks = program.blocks.iter().enumerate();
+        let blocks = blocks.filter(|(_, one)| one.is_used && !one.is_texture);
+        let mut blocks: Vec<_> = blocks.collect();
+        blocks.sort_by_key(|(_, one)| one.id);
+        for (number, block) in blocks {
             let from = program.code.iter().flat_map(|one| &one.from);
             let rows = from.filter(|from| from.file == File::Block(number as u32));
             let most = rows.map(|from| from.row + 1).max().unwrap_or(1);
@@ -674,17 +771,26 @@ impl<'a> Writer<'a> {
                 let message = "a constant buffer cannot be larger than 64 KB";
                 return Err(Problem::new(Default::default(), "X4595", message));
             }
-            self.instruction(89 | kind, |this| {
-                this.words.extend([0x0020_8E46, block.register, size]);
+            self.instruction(89 | kind, |this| match target.has_ranges() {
+                true => {
+                    this.range(0x0020_8E46, block.id, block.register, block.count);
+                    this.words.extend([size, block.space]);
+                }
+                false => this.words.extend([0x0020_8E46, block.register, size]),
             });
         }
-        let mut sorted: Vec<&Resource> = program
-            .resources
-            .iter()
-            .filter(|one| one.is_used())
-            .collect();
-        sorted.sort_by_key(|one| (one.class() != 's', one.class() != 't', one.register));
-        for one in sorted {
+        for one in bound(program) {
+            let one = match one {
+                Bound::Resource(one) => one,
+                Bound::Block(one) => {
+                    self.declare_texture(one);
+                    continue;
+                }
+            };
+            if target.has_ranges() {
+                self.declare_resource(one, one.register);
+                continue;
+            }
             for index in (0..one.count).filter(|index| one.uses(*index)) {
                 self.declare_resource(one, one.register + index);
             }
@@ -739,14 +845,52 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
+    /// The operand of a declaration with ranges, from that of one without them: its number, its
+    /// first register and its last one.
+    fn range(&mut self, operand: u32, id: u32, first: u32, count: u32) {
+        let last = match count {
+            0 => !0,
+            count => first + (count - 1),
+        };
+        let operand = operand & !(3 << 20) | 3 << 20;
+        self.words.extend([operand, id, first, last]);
+    }
+
+    /// A `tbuffer`: a buffer where each row is of any type.
+    fn declare_texture(&mut self, one: &Block) {
+        const READABLE: u32 = 0x0010_7000;
+        const MIXED: u32 = 0x6666;
+        let has_ranges = self.program.target.has_ranges();
+        let shape = dimension(Dimension::Buffer).1 << 11;
+        self.instruction(88 | shape, |this| {
+            match has_ranges {
+                true => this.range(READABLE | 0xE46, one.id, one.register, one.count),
+                false => this.words.extend([READABLE, one.register]),
+            }
+            this.words.push(MIXED);
+            this.words.extend(has_ranges.then_some(one.space));
+        });
+    }
+
     fn declare_resource(&mut self, one: &Resource, register: u32) {
         let object = &one.object;
-        let coherent = (one.is_coherent as u32) << 16;
+        // What goes after the operand, and the register space at the end.
+        let has_ranges = self.program.target.has_ranges();
+        let write = |this: &mut Self, operand: u32, more: Option<u32>| {
+            // The lanes are also said in 5.1.
+            match has_ranges {
+                true => this.range(operand | 0xE46, one.id, register, one.count),
+                false => this.words.extend([operand, register]),
+            }
+            this.words.extend(more);
+            this.words.extend(has_ranges.then_some(one.space));
+        };
+        let coherent = (one.is_coherent as u32) << 16 | (object.is_ordered as u32) << 17;
         let (writable, readable) = (0x0011_E000, 0x0010_7000);
         match object.kind {
             Kind::Sampler(_) | Kind::Comparison => {
                 let mode = ((object.kind == Kind::Comparison) as u32) << 11;
-                self.instruction(90 | mode, |this| this.words.extend([0x0010_6000, register]));
+                self.instruction(90 | mode, |this| write(this, 0x0010_6000, None));
             }
             Kind::Typed(shape) => {
                 let returned = return_type(&object.element) * 0x1111;
@@ -755,16 +899,12 @@ impl<'a> Writer<'a> {
                     true => (156 | shape | coherent, writable),
                     false => (88 | shape, readable),
                 };
-                self.instruction(token, |this| {
-                    this.words.extend([operand, register, returned])
-                });
+                self.instruction(token, |this| write(this, operand, Some(returned)));
             }
             Kind::Raw if object.is_writable => {
-                self.instruction(157 | coherent, |this| {
-                    this.words.extend([writable, register])
-                });
+                self.instruction(157 | coherent, |this| write(this, writable, None));
             }
-            Kind::Raw => self.instruction(161, |this| this.words.extend([readable, register])),
+            Kind::Raw => self.instruction(161, |this| write(this, readable, None)),
             Kind::Structured(counter) => {
                 let stride = layout::size(&object.element, Packing::Tight);
                 let has_counter = one.has_counter && counter == Counter::None;
@@ -772,9 +912,9 @@ impl<'a> Writer<'a> {
                     true => (158 | coherent | (has_counter as u32) << 23, writable),
                     false => (162, readable),
                 };
-                self.instruction(token, |this| this.words.extend([operand, register, stride]));
+                self.instruction(token, |this| write(this, operand, Some(stride)));
             }
-            Kind::Stream(_) | Kind::Texture => {}
+            Kind::Stream(_) | Kind::Texture | Kind::Constants { .. } => {}
         }
     }
 
@@ -895,6 +1035,7 @@ impl<'a> Writer<'a> {
                 let to = Operand {
                     row: slot.row,
                     dynamic: slot.dynamic,
+                    is_uneven: slot.is_uneven,
                     ..Operand::new(slot.file)
                 };
                 this.operand(&to, lanes, 0);
@@ -982,19 +1123,27 @@ impl<'a> Writer<'a> {
             }
         };
         let program = self.program;
-        // The type and its indices; only the last one can change when running.
-        let (kind, fixed, last): (u32, Option<u32>, Option<u32>) = match one.file {
-            File::Temp(register) => (0, None, Some(register)),
-            File::Input(register) => (1, None, Some(register)),
-            File::Vertex(register) => (1, Some(one.row), Some(register)),
-            File::Output(register) => (2, None, Some(register)),
-            File::Array(number) => (3, Some(number), Some(one.row)),
-            File::Block(number) => (
-                8,
-                Some(program.blocks[number as usize].register),
-                Some(one.row),
-            ),
-            File::Table => (9, None, Some(one.row)),
+        let has_ranges = program.target.has_ranges();
+        // The type and its indices.
+        let row: Index = (one.row, one.dynamic);
+        let (kind, indices): (u32, [Option<Index>; 3]) = match one.file {
+            File::Temp(register) => (0, [Some((register, None)), None, None]),
+            File::Input(register) => (1, [Some((register, None)), None, None]),
+            File::Vertex(register) => (1, [Some(row), Some((register, None)), None]),
+            File::Output(register) => (2, [Some((register, None)), None, None]),
+            File::Array(number) => (3, [Some((number, None)), Some(row), None]),
+            File::Block(number) => {
+                let block = &program.blocks[number as usize];
+                let register = (block.register.wrapping_add(one.instance), one.chooser);
+                let id = (block.id, None);
+                match (block.is_texture, has_ranges) {
+                    (true, true) => (7, [Some(id), Some(register), None]),
+                    (true, false) => (7, [Some(register), None, None]),
+                    (false, true) => (8, [Some(id), Some(register), Some(row)]),
+                    (false, false) => (8, [Some(register), Some(row), None]),
+                }
+            }
+            File::Table => (9, [Some(row), None, None]),
             File::Resource(number) => {
                 let resource = &program.resources[number as usize];
                 let kind = match resource.class() {
@@ -1002,40 +1151,42 @@ impl<'a> Writer<'a> {
                     't' => 7,
                     _ => 30,
                 };
-                (kind, None, Some(resource.register + one.row))
+                // Counting from the start of the space, not from that of the range.
+                let register = (resource.register.wrapping_add(one.row), one.dynamic);
+                let indices = match has_ranges {
+                    true => [Some((resource.id, None)), Some(register), None],
+                    false => [Some(register), None, None],
+                };
+                (kind, indices)
             }
-            File::Shared(number) => (31, None, Some(number)),
-            File::Special(special) => (special_token(special) >> 12, None, None),
-            File::Stream(number) => (16, None, Some(number)),
-            File::Null | File::Immediate(_) => (13, None, None),
+            File::Shared(number) => (31, [Some((number, None)), None, None]),
+            File::Special(special) => (special_token(special) >> 12, [None; 3]),
+            File::Stream(number) => (16, [Some((number, None)), None, None]),
+            File::Null | File::Immediate(_) => (13, [None; 3]),
         };
+        let indices = indices.into_iter().flatten();
         token |= kind << 12;
-        let count = fixed.is_some() as u32 + last.is_some() as u32;
-        token |= count << 20;
-        let is_vertex = matches!(one.file, File::Vertex(_));
-        if one.dynamic.is_some() {
-            // The row is a register plus a known number.
-            let number = if is_vertex || fixed.is_none() { 0 } else { 1 };
-            token |= 3 << (22 + number * 3);
+        token |= (indices.clone().count() as u32) << 20;
+        for (number, (_, dynamic)) in indices.clone().enumerate() {
+            if dynamic.is_some() {
+                // A register plus a known number.
+                token |= 3 << (22 + number * 3);
+            }
         }
-        if one.has_modifier() {
+        let modifier = one.is_negative as u32 | (one.is_absolute as u32) << 1;
+        let modifier = modifier << 6 | (one.is_uneven as u32) << 17;
+        if modifier != 0 {
             token |= 1 << 31;
         }
         self.words.push(token);
-        if one.has_modifier() {
-            let modifier = one.is_negative as u32 | (one.is_absolute as u32) << 1;
-            self.words.push(1 | modifier << 6);
+        if modifier != 0 {
+            self.words.push(1 | modifier);
         }
-        let relative = one
-            .dynamic
-            .map(|(register, lane)| [0x0010_000A | (lane as u32) << 4, register]);
-        for (index, is_dynamic) in [(fixed, is_vertex), (last, !is_vertex)] {
-            let Some(index) = index else {
-                continue;
-            };
-            self.words.push(index);
-            if let (true, Some(relative)) = (is_dynamic, relative) {
-                self.words.extend(relative);
+        for (number, dynamic) in indices {
+            self.words.push(number);
+            if let Some((register, lane)) = dynamic {
+                self.words
+                    .extend([0x0010_000A | (lane as u32) << 4, register]);
             }
         }
     }
@@ -1047,6 +1198,7 @@ fn special_token(special: Special) -> u32 {
         Special::Depth => 12 << 12 | 1,
         Special::DepthGreater => 38 << 12 | 1,
         Special::DepthLess => 39 << 12 | 1,
+        Special::Stencil => 41 << 12 | 1,
         Special::Mask => 15 << 12 | 1,
         Special::Coverage => 35 << 12 | 1,
         Special::Primitive => 11 << 12 | 1,

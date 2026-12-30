@@ -10,6 +10,7 @@ mod desktop;
 mod display;
 mod exception;
 mod fs;
+mod host;
 mod information;
 mod input;
 mod job;
@@ -120,6 +121,7 @@ extern "C" fn kmain() -> ! {
     display::restore();
     layouts::restore();
     kept::init();
+    host::init();
 
     match net::init() {
         Ok(Some([a, b, c, d, e, f])) => {

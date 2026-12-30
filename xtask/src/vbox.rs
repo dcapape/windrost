@@ -543,7 +543,7 @@ impl Vm<'_> {
 
     /// Types a text with the Spanish layout. Characterless keys and mouse
     /// actions go between angle brackets, as does `<foto nombre>`, which saves the
-    /// screen in the machine's folder.
+    /// screen in the machine's folder, and `<pausa ms>`, which stops the machine for a while.
     pub fn type_keys(&self, text: &str) -> Result {
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
@@ -562,6 +562,14 @@ impl Vm<'_> {
             if let Some(ms) = key.strip_prefix("<esperar ") {
                 let ms = ms.trim_end_matches('>').parse()?;
                 std::thread::sleep(std::time::Duration::from_millis(ms));
+                continue;
+            }
+            if let Some(ms) = key.strip_prefix("<pausa ") {
+                // The whole machine, as when the computer sleeps.
+                let ms = ms.trim_end_matches('>').parse()?;
+                manage(&["controlvm", self.name, "pause"])?;
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                manage(&["controlvm", self.name, "resume"])?;
                 continue;
             }
             if let Some(ms) = key.strip_prefix("<mantener ") {

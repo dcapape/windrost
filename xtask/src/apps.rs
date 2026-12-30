@@ -3,9 +3,8 @@
 //! again; to start from scratch, just delete that folder.
 
 use crate::{
-    BOOT_TIMEOUT, Build, GESTOR, Installed, MANAGER, MEMORY_MEGABYTES, PROFILE, PROGRAMS_DONE,
-    Result, Scenario, TESTS, build_complete, programs_dir, read, root, run_temporary,
-    vbox::Firmware, vbox::Vm,
+    BOOT_TIMEOUT, Build, GESTOR, Installed, MANAGER, PROFILE, PROGRAMS_DONE, Result, Scenario,
+    TESTS, build_complete, programs_dir, read, root, run_temporary, vbox::Firmware, vbox::Vm,
 };
 use std::path::Path;
 use std::process::Command;
@@ -15,6 +14,9 @@ use std::{fs, thread};
 
 /// Machines at once: they use more memory than those of `test`.
 const PARALLEL: usize = 3;
+/// The image, which is loaded whole, takes more than half of 1 GB, and what is left is not enough for
+/// miro, which draws with Direct3D 12.
+const APP_MEMORY_MEGABYTES: u32 = 1536;
 /// The largest ones take up tens of megabytes.
 const TIMEOUT: Duration = Duration::from_secs(150);
 /// How long to wait for an interactive app to draw its screen.
@@ -267,7 +269,7 @@ fn try_app(app: &App, build: &Build, folder: &Path, disk: &Path) -> Result {
         &scenario,
         build,
         folder,
-        MEMORY_MEGABYTES,
+        APP_MEMORY_MEGABYTES,
         Some(disk),
         |vm| watch(vm, app),
     )

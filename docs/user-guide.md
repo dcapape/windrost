@@ -454,7 +454,9 @@ they appear shifted by that difference.
 ### Internet time
 
 mi-os keeps the time of the computer's clock, and does not ask the Internet for it unless you choose
-it in `configuracion hora`, when it starts or at that moment. From the command line:
+it in `configuracion hora`, when it starts or at that moment. In VirtualBox, if the computer sleeps or
+the machine is paused, the clock recovers the time it missed a few seconds after coming back, also if
+you have chosen another time. From the command line:
 
 | Command | What it does |
 |---|---|

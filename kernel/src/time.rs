@@ -104,13 +104,23 @@ pub fn now() -> i64 {
 
 /// Sets the time and returns the one there was. `None` if the machine's clock cannot keep it.
 pub fn set(new: i64) -> Option<i64> {
+    change(|_| new)
+}
+
+/// Moves it that much, forwards or backwards.
+pub fn shift(units: i64) {
+    change(|before| before + units);
+}
+
+fn change(choose: impl FnOnce(i64) -> i64) -> Option<i64> {
     static SETTING: SpinLock<()> = SpinLock::new(());
+    let _guard = SETTING.lock();
+    let before = now();
+    let new = choose(before);
     let date = Date::from_units(new);
     if !(2000..2100).contains(&date.year) {
         return None;
     }
-    let _guard = SETTING.lock();
-    let before = now();
     BOOT_TIME.fetch_add(new - before, Ordering::Relaxed);
     write_clock(date);
     Some(before)

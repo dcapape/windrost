@@ -119,7 +119,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 126] = [
+const PROGRAMS: [(&str, &str); 127] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -212,6 +212,7 @@ const PROGRAMS: [(&str, &str); 126] = [
     ("settings_keyboard.exe", TESTS),
     ("settings_language.exe", TESTS),
     ("settings_taskbar.exe", TESTS),
+    ("clock_after_pause.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -438,7 +439,7 @@ const HOST_FROM_VM: &str = "10.0.2.2";
 const DIRECT3D: &str = "direct3d";
 /// Direct3D 12 has its own, translated to Vulkan by others.
 const DIRECT3D12: &str = "direct3d12";
-/// What it gives in memory, with both kinds of shaders.
+/// What it gives in memory, with every kind of shader.
 const DIRECT3D12_OUTPUT: &str = include_str!("direct3d12.txt");
 /// Signing in with NTLM, Negotiate and Kerberos, with both sides in the same program.
 const SIGN_IN_TEST: &str = "sign-in";
@@ -1535,7 +1536,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 93] = [
+const SCENARIOS: [Scenario; 94] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2950,6 +2951,23 @@ const SCENARIOS: [Scenario; 93] = [
         ],
         expected: &[
             "triángulos dibujados",
+            // Calculated by the card, with constants from a `tbuffer`.
+            "17.13 50.10 4294967000 -3",
+            // The ranges of the model 5.1, one of each kind.
+            "dcl_constantbuffer CB1[2:4][4], dynamicIndexed, space=1",
+            "dcl_sampler S1[0:2047], mode_comparison, space=1",
+            "dcl_resource_texture2d (float,float,float,float) T1[5:8], space=3",
+            "dcl_uav_structured U1[1:4], 4, space=7",
+            // What few use.
+            "ps_5_0, firma: true",
+            "dcl_resource_buffer (mixed,mixed,mixed,mixed) t2",
+            "dcl_uav_typed_texture2d_rov (float,float,float,float) u1",
+            "dcl_output oStencilRef",
+            "dcl_resource_buffer (mixed,mixed,mixed,mixed) T0[2:2], space=0",
+            "con espacios:  X3721",
+            "sin final:  X3596",
+            "fuera de la firma:  X4614",
+            "firma a medias:  X4612",
             "sombreadores compilados",
             "por trozos: 10 de 10 en pantalla",
             "ventana cerrada",
@@ -2959,7 +2977,7 @@ const SCENARIOS: [Scenario; 93] = [
     Scenario {
         name: DIRECT3D12,
         firmware: Firmware::Bios,
-        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
+        command_line: r"run=C:\Pruebas\direct3d12.exe;C:\Pruebas\direct3d12.exe model51;C:\Pruebas\direct3d12.exe model6;C:\Pruebas\direct3d12.exe window",
         disk: true,
         network: false,
         keys: &[
@@ -3116,6 +3134,22 @@ const SCENARIOS: [Scenario; 93] = [
             "tras reiniciar: 2031-3-14 9:",
             "| Al encender: sí | Última vez: 14/03/2031 10:2",
             "Apagando.",
+        ],
+    },
+    Scenario {
+        name: "clock-after-pause",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\clock_after_pause.exe",
+        disk: true,
+        network: false,
+        keys: &[("para la máquina", "<pausa 20000>")],
+        expected: &[
+            "sin parar: true",
+            "a mano: 1",
+            "lo que ha estado parada: true",
+            "otra vez: false",
+            "sigue la elegida: true",
+            PROGRAMS_DONE,
         ],
     },
     Scenario {
@@ -4148,7 +4182,11 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         )?;
     }
     if scenario.name == DIRECT3D12 {
-        for line in ["direct3d12.exe", "direct3d12.exe model6"] {
+        for line in [
+            "direct3d12.exe",
+            "direct3d12.exe model51",
+            "direct3d12.exe model6",
+        ] {
             compare_saved(folder, DIRECT3D12, line, DIRECT3D12_OUTPUT)?;
         }
     } else if draws && scenario.name != VIDEO_TEXTURES {
