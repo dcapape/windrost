@@ -107,6 +107,9 @@ unsafe extern "system" {
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GlobalAlloc(flags: u32, size: usize) -> usize;
+    fn LoadLibraryW(name: *const u16) -> usize;
+    fn LoadLibraryExW(name: *const u16, file: usize, flags: u32) -> usize;
+    fn GetProcAddress(module: usize, name: *const u8) -> Option<extern "system" fn() -> u32>;
 }
 
 #[link(name = "shlwapi", kind = "raw-dylib")]
@@ -727,7 +730,48 @@ fn links(folder: &Path) {
     println!("enlaces: bien");
 }
 
+/// There while a copy of this program is loaded inside this one.
+pub const LOADING: &str = "SUELTAS_CARGANDO";
+
+/// `vkd3d-proton` loads the program that opened its own, to read it. Its entry point must not run,
+/// nor that of a DLL loaded as data, which can still be loaded for real afterwards.
+fn loaded_to_be_read(folder: &Path) {
+    const AS_DATA: u32 = 2;
+    // SAFETY: there are no other threads looking at the environment.
+    unsafe { std::env::set_var(LOADING, "1") };
+    for (name, flags) in [("entero.exe", None), ("datos.exe", Some(AS_DATA))] {
+        let copy = folder.join(name);
+        std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+        let path = wide(copy.to_str().unwrap());
+        // SAFETY: the text ends in a null, and the image starts with its headers.
+        unsafe {
+            let module = match flags {
+                Some(flags) => LoadLibraryExW(path.as_ptr(), 0, flags),
+                None => LoadLibraryW(path.as_ptr()),
+            };
+            assert_ne!(module, 0, "{name}: {}", crate::error());
+            // The handles of data have the lowest bits set on Windows.
+            let start = (module & !3) as *const [u8; 2];
+            assert_eq!(&*start, b"MZ");
+        }
+        std::fs::remove_file(copy).unwrap();
+    }
+    // SAFETY: as before.
+    unsafe { std::env::remove_var(LOADING) };
+
+    let library = wide("winmm.dll");
+    // SAFETY: the texts end in a null, and the function takes nothing.
+    unsafe {
+        assert_ne!(LoadLibraryExW(library.as_ptr(), 0, AS_DATA), 0);
+        let module = LoadLibraryW(library.as_ptr());
+        let time = GetProcAddress(module, c"timeGetTime".as_ptr().cast()).unwrap();
+        assert_ne!(time(), 0);
+    }
+    println!("programas cargados para leerlos: bien");
+}
+
 pub fn run(folder: &Path) {
+    loaded_to_be_read(folder);
     links(folder);
     clipboard();
     mouse();

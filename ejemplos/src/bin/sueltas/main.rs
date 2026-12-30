@@ -42,6 +42,10 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn main() {
+    if std::env::var_os(propias::LOADING).is_some() {
+        println!("ha arrancado dentro de otro programa");
+        std::process::exit(1);
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let [command, file] = &arguments[..]
         && command == "signature"

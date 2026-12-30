@@ -45,13 +45,7 @@ pub unsafe extern "system" fn GetModuleHandleA(name: *const u8) -> u64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadLibraryW(name: *const u16) -> u64 {
-    if name.is_null() {
-        fail(error::INVALID_PARAMETER);
-        return 0;
-    }
-    let (none, mut base) = (core::ptr::null(), 0);
-    let status = unsafe { LdrLoadDll(none, core::ptr::null(), &unicode(name), &mut base) };
-    module_or_zero(status, base)
+    unsafe { LoadLibraryExW(name, 0, 0) }
 }
 
 #[unsafe(no_mangle)]
@@ -60,13 +54,32 @@ pub unsafe extern "system" fn LoadLibraryA(name: *const u8) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn LoadLibraryExW(name: *const u16, _file: u64, _flags: u32) -> u64 {
-    unsafe { LoadLibraryW(name) }
+pub unsafe extern "system" fn LoadLibraryExW(name: *const u16, _file: u64, flags: u32) -> u64 {
+    const DONT_RESOLVE_DLL_REFERENCES: u32 = 1;
+    const AS_DATAFILE: u32 = 2;
+    const AS_IMAGE_RESOURCE: u32 = 0x20;
+    const AS_DATAFILE_EXCLUSIVE: u32 = 0x40;
+    /// What `ntdll` calls loading something without running any of its code.
+    const AS_A_PROGRAM: u32 = 2;
+    if name.is_null() {
+        fail(error::INVALID_PARAMETER);
+        return 0;
+    }
+    let only_to_read =
+        DONT_RESOLVE_DLL_REFERENCES | AS_DATAFILE | AS_IMAGE_RESOURCE | AS_DATAFILE_EXCLUSIVE;
+    let kind = if flags & only_to_read != 0 {
+        AS_A_PROGRAM
+    } else {
+        0
+    };
+    let (none, mut base) = (core::ptr::null(), 0);
+    let status = unsafe { LdrLoadDll(none, &kind, &unicode(name), &mut base) };
+    module_or_zero(status, base)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn LoadLibraryExA(name: *const u8, _file: u64, _flags: u32) -> u64 {
-    unsafe { LoadLibraryA(name) }
+pub unsafe extern "system" fn LoadLibraryExA(name: *const u8, file: u64, flags: u32) -> u64 {
+    unsafe { LoadLibraryExW(pointer(&to_wide(name)), file, flags) }
 }
 
 const FROM_ADDRESS: u32 = 4;
