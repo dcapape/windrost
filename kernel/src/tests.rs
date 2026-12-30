@@ -43,6 +43,9 @@ pub fn run(command: &str) {
             run_all(&DISK);
         }
         crate::usb::tests::COMMAND => run_all(&[("unidad de discos USB", crate::usb::tests::disc)]),
+        crate::touchpad::tests::COMMAND => {
+            run_all(&[("panel táctil", crate::touchpad::tests::pointer)]);
+        }
         "prueba=corte" => power_cuts(),
         "prueba=esfuerzo" => run_all(&stress::TESTS),
         "prueba=rendimiento" => crate::benchmark::run(),

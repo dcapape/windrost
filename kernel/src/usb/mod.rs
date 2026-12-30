@@ -14,9 +14,13 @@ use crate::input;
 use crate::limine;
 use crate::scheduler::{self, TICKS_PER_SECOND, WaitFor, ticks};
 use crate::sync::Mutex;
+use crate::{println, report};
 use ::bluetooth::hid::{self, Input, Keyboard};
+use alloc::format;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use radio::Radio;
 use storage::Storage;
 use xhci::{Controller, Endpoint, Failure, Pipe};
@@ -42,8 +46,17 @@ enum Use {
     Storage(Storage),
 }
 
+/// Everything that was plugged in at power-on has already been looked at.
+static HAS_LOOKED: AtomicBool = AtomicBool::new(false);
+
+/// The last of the stages of a device.
+const USING: &str = "uso";
+
 struct Plugged {
     port: u8,
+    /// For the report: what it is, and what was being done with it if it fails.
+    about: String,
+    stage: &'static str,
     slot: Option<u8>,
     uses: Vec<Use>,
 }
@@ -68,14 +81,36 @@ pub fn init() -> usize {
     if count > 0 || serial.is_some() {
         // Without memory for it, it is as if there were nothing.
         _ = scheduler::spawn("usb", PRIORITY, move || serve(found, serial));
+    } else {
+        HAS_LOOKED.store(true, Ordering::Relaxed);
     }
     count
+}
+
+pub fn has_looked() -> bool {
+    HAS_LOOKED.load(Ordering::Relaxed)
+}
+
+/// Starts a controller and, in the report, says how it has gone.
+fn start(device: Pci, number: u64) -> Option<Controller> {
+    let mut stage = "";
+    if report::is_on() {
+        println!("USB {number}: en {}, arrancando", device.place());
+    }
+    let result = Controller::start(device, number, &mut stage);
+    if report::is_on() {
+        match &result {
+            Ok(controller) => println!("USB {number}: {} puertos", controller.port_count),
+            Err(error) => println!("USB {number}: no arranca, falla en «{stage}»: {error:?}"),
+        }
+    }
+    result.ok()
 }
 
 fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
     let each = found.into_iter().enumerate();
     let start = |(number, device)| {
-        let controller = Controller::start(device, number as u64).ok()?;
+        let controller = start(device, number as u64)?;
         Some(Arc::new(Mutex::new(Bus {
             controller,
             plugged: Vec::new(),
@@ -95,11 +130,11 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
         if let Some(port) = &mut serial {
             port.serve();
         }
-        for shared in &all {
+        for (number, shared) in all.iter().enumerate() {
             let mut bus = shared.lock();
             bus.controller.poll();
             if core::mem::take(&mut bus.controller.has_changes) {
-                bus.look();
+                bus.look(number);
             }
             for at in 0..bus.plugged.len() {
                 is_busy |= bus.attend(at);
@@ -110,6 +145,7 @@ fn serve(found: Vec<Pci>, mut serial: Option<bluetooth::Port>) {
                 storage::start(shared, id, units);
             }
         }
+        HAS_LOOKED.store(true, Ordering::Relaxed);
         all.retain(|bus| {
             let mut bus = bus.lock();
             let is_alive = bus.controller.is_alive();
@@ -150,8 +186,8 @@ impl Plugged {
 }
 
 impl Bus {
-    /// Sees what has been plugged in and what is no longer there.
-    fn look(&mut self) {
+    /// Sees what has been plugged in and what is no longer there. The number is that of the bus.
+    fn look(&mut self, number: usize) {
         for port in 1..=self.controller.port_count {
             let (is_there, has_changed) = self.controller.look(port);
             let known = self.plugged.iter().position(|one| one.port == port);
@@ -165,18 +201,39 @@ impl Bus {
             if is_there && (known.is_none() || has_changed) {
                 let mut one = Plugged {
                     port,
+                    about: String::new(),
+                    stage: "",
                     slot: None,
                     uses: Vec::new(),
                 };
-                for can_retry in [true, false] {
-                    let result = self.meet(&mut one, can_retry);
+                /// The first time, some do not answer.
+                const TRIES: u32 = 3;
+                let mut can_restart = true;
+                for turn in 1..=TRIES {
+                    one.about.clear();
+                    let result = self.meet(&mut one, can_restart);
                     if result.is_err()
                         && let Some(slot) = one.slot.take()
                     {
                         let is_free = self.controller.close(slot);
                         one.leave(is_free);
                     }
-                    if !matches!(result, Err(Failure::Restarted)) {
+                    let is_again = match result {
+                        Ok(()) => false,
+                        Err(Failure::Restarted) => core::mem::take(&mut can_restart),
+                        // What it is already known how to use has its own ways of trying again.
+                        Err(_) => turn < TRIES && one.stage != USING,
+                    };
+                    if report::is_on() {
+                        let (about, stage) = (&one.about, one.stage);
+                        match result {
+                            Ok(()) => println!("USB {number}, puerto {port}: {about}"),
+                            Err(error) => println!(
+                                "USB {number}, puerto {port}: {about}, falla en «{stage}»: {error:?}"
+                            ),
+                        }
+                    }
+                    if !is_again {
                         break;
                     }
                 }
@@ -187,17 +244,33 @@ impl Bus {
         }
     }
 
-    /// With `can_retry`, a device may ask to be met again.
-    fn meet(&mut self, plugged: &mut Plugged, can_retry: bool) -> Result {
+    /// With `can_restart`, a device may ask to be met again.
+    fn meet(&mut self, plugged: &mut Plugged, can_restart: bool) -> Result {
         const SET_CONFIGURATION: [u8; 2] = [0x00, 9];
         // What it takes for it to be well plugged in.
+        plugged.stage = "reinicio";
         scheduler::sleep_ms(100);
         let speed = self.controller.reset(plugged.port)?;
+        plugged.stage = "dirección";
         let slot = self.controller.open(plugged.port, speed)?;
         plugged.slot = Some(slot);
+        plugged.stage = "descripción";
+        if report::is_on() {
+            let (vendor, product) = identify(&mut self.controller, slot)?;
+            plugged.about = format!("{vendor:04x}:{product:04x} {speed:?}");
+        }
         let configuration = describe(&mut self.controller, slot)?;
         let (number, interfaces) = parse(&configuration).ok_or(Failure::Nonsense)?;
         let kinds: Vec<_> = interfaces.iter().map(Interface::kind).collect();
+        if report::is_on() {
+            for (one, kind) in interfaces.iter().zip(&kinds) {
+                let [a, b, c] = one.class;
+                plugged.about += &format!(" {a:02x}.{b:02x}.{c:02x}");
+                if let Some(kind) = kind {
+                    plugged.about += &format!("={kind:?}");
+                }
+            }
+        }
         if kinds.iter().all(Option::is_none) {
             return Ok(());
         }
@@ -206,6 +279,7 @@ impl Bus {
             .zip(&kinds)
             .filter(|(_, kind)| kind.is_some());
         let endpoints: Vec<Endpoint> = used.flat_map(|(one, _)| one.used()).collect();
+        plugged.stage = "configuración";
         let [a, b] = SET_CONFIGURATION;
         self.controller
             .control(slot, [a, b, number, 0, 0, 0, 0, 0], &mut [])?;
@@ -229,10 +303,11 @@ impl Bus {
                 },
             });
         }
+        plugged.stage = USING;
         for one in &mut plugged.uses {
             let (pipe, interface) = match one {
                 Use::Radio(radio) => {
-                    radio.start(&mut self.controller, can_retry)?;
+                    radio.start(&mut self.controller, can_restart)?;
                     continue;
                 }
                 Use::Keyboard {
@@ -394,7 +469,10 @@ impl Interface {
             // The first one: the second one is that of the voice, which has no data endpoints.
             [0xE0, 1, 1] => Kind::Radio,
             // The one it has started from is one of them.
-            [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) => Kind::Storage,
+            // For the report they are looked at, but only the one for records is used.
+            [STORAGE, 6, 0x50] if !limine::has(limine::IN_MEMORY) || report::is_on() => {
+                Kind::Storage
+            }
             _ => return None,
         };
         let count = match kind {

@@ -533,10 +533,29 @@ cargo xtask disk C:\folder\disk.vhd
 `cargo xtask build --memory` generates `target/mi-os-memory.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
-- mi-os does not look for the disks of the computer nor write on them. USB sticks do not appear either,
-  not even the one that it starts from.
+- mi-os does not look for the disks of the computer nor write on them.
+- Of the USB sticks, it only opens the volume `REGISTROS` that the image itself brings, of 64 MB. It
+  reads the first sectors of any other one to know that it is not that, and leaves it alone.
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
+- The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
+  processor. It works as a plain mouse, without gestures.
+
+Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices, and
+Bluetooth. It stays there so that you can take a photo, until you press Enter or three minutes go by.
+With Esc the computer turns off instead. No mouse is needed: from the desktop, the Windows key opens the
+Start menu, and `poweroff` in the command line turns it off.
+If it hangs before that, the last line that starts with `Ahora:` says what it was doing.
+
+Everything that the kernel says, from power-on until you turn it off, is also kept in the volume
+`REGISTROS`, in `registro-1.txt`, `registro-2.txt` and so on, one for each time. Unless it has stopped
+before finding the stick, you can read it in Windows afterwards. In mi-os that volume is usually `D:`,
+and you can keep other files there too. Writing the image to the stick again erases it.
+
+Take the stick out only once the computer is off. If you take it out before, mi-os says so and goes on,
+but that file may be left unfinished.
+
+Neither the photo nor the file shows names or whole addresses of the devices around.
 
 > [!WARNING]
 > It has only been tested in VirtualBox. The ISO of `cargo xtask build` is not for a real computer: it does

@@ -758,6 +758,9 @@ fn main() {
         move_pointer();
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("pointer") {
+        return move_pointer();
+    }
     if std::env::args().nth(1).as_deref() == Some("taskbar") {
         return taskbar();
     }

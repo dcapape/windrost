@@ -8,6 +8,7 @@ members = [
     "firmware",
     "kernel",
     "programas",
+    "touchpad",
     "usuario/combase",
     "usuario/consola",
     "usuario/codepages",
@@ -172,6 +173,9 @@ opt-level = 3
 
 [profile.dev.package.firmware]
 opt-level = 3
+
+[profile.dev.package.touchpad]
+opt-level = 1
 
 # Para los programas y las DLL de Windows.
 [profile.usuario]

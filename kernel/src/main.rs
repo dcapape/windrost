@@ -31,6 +31,7 @@ mod pipe;
 mod port;
 mod power;
 mod process;
+mod report;
 mod scheduler;
 mod section;
 mod security;
@@ -43,6 +44,7 @@ mod syscall;
 mod terminal;
 mod tests;
 mod time;
+mod touchpad;
 mod usb;
 mod virtio;
 mod wait;
@@ -74,12 +76,14 @@ extern "C" fn kmain() -> ! {
         None => println!("mi-os: sin framebuffer: solo hay salida por el puerto serie"),
     }
 
+    report::step("memoria");
     // SAFETY: it runs only once, in this order and without interrupts.
     unsafe {
         interrupts::init();
         memory::init();
         arch::syscall::init();
     }
+    report::step("temporizador");
     let (free, total) = frames::stats();
     let mib = |frames: usize| (frames as u64 * PAGE_SIZE) >> 20;
     println!("Memoria: {} MiB libres de {} MiB", mib(free), mib(total));
@@ -95,13 +99,17 @@ extern "C" fn kmain() -> ! {
     // SAFETY: the IDT is loaded and no locks are held.
     unsafe { cpu::enable_interrupts() };
 
+    report::step("reloj");
     time::init();
+    report::step("procesadores");
     match processor::start_others() {
         1 => println!("Procesadores: 1"),
         count => println!("Procesadores: {count}, todos en marcha"),
     }
+    report::step("teclado y ratón PS/2");
     desktop::init().expect("sin memoria para el escritorio");
     input::init().expect("sin memoria para la entrada");
+    report::step("archivos");
     match fs::init() {
         Ok(size) => {
             println!("Disco: C:, {} MiB", size >> 20);
@@ -132,25 +140,33 @@ extern "C" fn kmain() -> ! {
     host::init();
     power::init().expect("sin memoria para el apagado");
 
+    report::step("red");
     match net::init() {
+        // The report may be shared: only who has made it.
+        Ok(Some([a, b, c, ..])) if report::is_on() => println!("Red: {a:02x}:{b:02x}:{c:02x}…"),
         Ok(Some([a, b, c, d, e, f])) => {
             println!("Red: {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
         }
         Ok(None) => println!("Red: no hay"),
         Err(_) => println!("Red: no hay memoria"),
     }
+    report::step("sonido");
     match sound::init() {
         Ok(Some(name)) => println!("Sonido: {name}"),
         Ok(None) => println!("Sonido: no hay"),
         Err(error) => println!("Sonido: {error}"),
     }
 
+    report::step("USB y Bluetooth");
     bluetooth::init();
     match usb::init() {
         0 => println!("USB: no hay"),
         1 => println!("USB: xHCI"),
         count => println!("USB: xHCI, {count} controladores"),
     }
+    report::step("panel táctil");
+    touchpad::init().expect("sin memoria para el panel táctil");
+    report::show();
 
     let command = limine::command_line();
     if command.starts_with("prueba=") {

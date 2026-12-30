@@ -8,10 +8,10 @@ mod pseudo;
 
 use crate::arch::{cpu, processor};
 use crate::limine::Framebuffer;
-use crate::serial;
 use crate::sync::{Mutex, MutexGuard};
 use crate::terminal::Input;
 use crate::{desktop, display, letters, process, window};
+use crate::{report, serial};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -385,6 +385,11 @@ pub fn init(fb: &Framebuffer) {
         }
     }
     console.ready = screen.cols > 0 && screen.rows > 0;
+}
+
+/// How many characters fit in a line of the main one.
+pub fn columns() -> usize {
+    MAIN.output.lock().screen.cols
 }
 
 pub fn is_ready() -> bool {
@@ -1011,6 +1016,7 @@ pub fn print(args: fmt::Arguments) {
     let mut output = MAIN.output.lock();
     // `write_str` nunca falla.
     let _ = output.write_fmt(args);
+    report::keep(args);
     MAIN.show(output);
 }
 

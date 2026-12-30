@@ -4,7 +4,7 @@
 use super::disk::{Disk, Drive};
 use super::{Files, OpenOptions, Result, Volume, WRITE_ACCESS, shared};
 use crate::sync::Mutex;
-use crate::{println, window};
+use crate::{limine, println, window};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -35,6 +35,13 @@ pub fn all() -> Vec<Arc<Local>> {
 pub fn find(letter: char) -> Option<Arc<Local>> {
     let locals = LOCALS.lock();
     locals.iter().find(|local| local.letter == letter).cloned()
+}
+
+/// The drive for records. With `C:` in memory no other one is opened.
+pub fn records() -> Option<char> {
+    let locals = LOCALS.lock();
+    let first = locals.first().filter(|local| local.can_write)?;
+    limine::has(limine::IN_MEMORY).then_some(first.letter)
 }
 
 impl Local {
@@ -83,7 +90,17 @@ impl Local {
 /// letter.
 pub fn plug(drive: Box<dyn Drive>, is_removable: bool, can_write: bool) -> Result<char> {
     static NEXT_NUMBER: AtomicU32 = AtomicU32::new(2);
-    let mut volume = Volume::open(Disk::plugged(drive))?;
+    let disk = Disk::plugged(drive);
+    let mut volume = match limine::has(limine::IN_MEMORY) {
+        true => {
+            let serial = limine::option(limine::RECORDS);
+            let serial = serial.and_then(|serial| u32::from_str_radix(serial, 16).ok());
+            // With another stick with the same image, only the first one.
+            let serial = serial.filter(|_| records().is_none());
+            Volume::open_records(disk, serial.ok_or(Status::UNRECOGNIZED_VOLUME)?)?
+        }
+        false => Volume::open(disk)?,
+    };
     let (serial, label) = volume.identity()?;
     let letters = LETTERS.lock();
     let is_free = |&letter: &char| find(letter).is_none() && shared::drive(letter).is_none();

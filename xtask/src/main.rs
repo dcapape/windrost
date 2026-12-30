@@ -550,6 +550,12 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
 
 /// The option of the kernel that keeps `C:` in memory. It goes before what to run.
 const IN_MEMORY: &str = "memory";
+/// The one that shows what it finds in the computer, and keeps it in the image itself.
+const SHOW_REPORT: &str = "report";
+/// Starts from a stick with the image for real computers.
+const REPORT: &str = "report";
+/// The same, but the stick is taken out, put back, and the computer turned off with the keyboard.
+const REPORT_UNPLUGGED: &str = "report-unplugged";
 /// With a disk that mi-os would format and a stick, neither of which it may touch then.
 const MEMORY_UNTOUCHED: &str = "memory-untouched";
 
@@ -558,7 +564,9 @@ const MEMORY_UNTOUCHED: &str = "memory-untouched";
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 17] = [
+const PARTS: [(&str, &[Part]); 19] = [
+    (REPORT_UNPLUGGED, &[Part::Disk(Storage::Nvme)]),
+    (REPORT, &[Part::Disk(Storage::Nvme)]),
     (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
     (FOREIGN_DISKS[1], &[Part::Disk(Storage::Sata)]),
     (FOREIGN_DISKS[2], &[Part::Disk(Storage::Nvme)]),
@@ -736,7 +744,8 @@ Usage: cargo xtask <command>
   build         builds the kernel and generates target/mi-os.iso
   build --memory
                 generates target/mi-os-memory.iso, which keeps «C:» in memory and
-                does not touch any disk: for a real computer
+                does not touch any disk, except to record in its own stick what
+                it finds: for a real computer
   run [--efi] [program.exe [arguments]]
                 starts the «mi-os» virtual machine, with that program if given.
                 Otherwise it opens brush, as soon as it has been installed with the manager
@@ -1563,12 +1572,34 @@ fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
 
+/// What it is built from. With a `+` if there is something that is not in the commit.
+fn commit() -> Result<String> {
+    let git = |arguments: &[&str]| -> Result<String> {
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(root())
+            .output()?;
+        match output.status.success() {
+            true => Ok(String::from_utf8(output.stdout)?.trim().into()),
+            false => Err("git does not say which commit this is".into()),
+        }
+    };
+    let changes = git(&["status", "--porcelain", "--untracked-files=no"])?;
+    let mark = if changes.is_empty() { "" } else { "+" };
+    Ok(git(&["rev-parse", "--short", "HEAD"])? + mark)
+}
+
 /// Generates the ISO that does not touch any disk.
 fn build_in_memory() -> Result<PathBuf> {
     let mut build = build_complete()?;
     build.remove_tests();
     let iso = root().join("target/mi-os-memory.iso");
-    write_iso(&iso, &build, IN_MEMORY)?;
+    let commit = commit()?;
+    let options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
+    write_iso(&iso, &build, &options)?;
+    let records = stick::shape_of(&read(&iso)?);
+    let (start, total) = (records.start, records.total());
+    println!("The volume for records: {total} sectors, from {start}, up to the end");
     Ok(iso)
 }
 
@@ -1660,6 +1691,16 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     if !limine.exists() {
         return Err("missing Limine: run «cargo xtask components prepare»".into());
     }
+    // Different in each image, so that each one only writes in its own volume.
+    let records = command_line
+        .split(' ')
+        .any(|option| option == SHOW_REPORT)
+        .then(|| std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) as u32);
+    let mut command_line = command_line.to_owned();
+    if let Some(serial) = records {
+        let with_records = format!("{SHOW_REPORT} records={serial:08x}");
+        command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
+    }
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
     let mut image = iso::Iso::new();
     if !command_line.is_empty() {
@@ -1679,10 +1720,13 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     ] {
         image.add(&format!("boot/limine/{file}"), read(&limine.join(file))?);
     }
-    let bytes = image.build(
+    let mut bytes = image.build(
         "boot/limine/limine-bios-cd.bin",
         "boot/limine/limine-uefi-cd.bin",
     );
+    if let Some(serial) = records {
+        stick::add_records(&mut bytes, serial)?;
+    }
     fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
 }
 
@@ -1814,7 +1858,46 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 129] = [
+const SCENARIOS: [Scenario; 132] = [
+    Scenario {
+        name: REPORT_UNPLUGGED,
+        firmware: Firmware::Efi,
+        command_line: "memory report commit=probando",
+        disk: true,
+        network: false,
+        keys: &[
+            ("HAZ UNA FOTO", "<sacar>"),
+            (
+                "Registros: ya no está la memoria USB",
+                "<meter report-unplugged-stick>",
+            ),
+            (r"D:\registro-2.txt", "<esperar 2000><esc>"),
+        ],
+        expected: &[
+            r"Registros: se guardan en D:\registro-1.txt",
+            "USB: D: ya no está",
+            r"Registros: se guardan en D:\registro-2.txt",
+            "Se apaga porque has pulsado Esc",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: REPORT,
+        firmware: Firmware::Efi,
+        command_line: r"memory report commit=probando run=C:\Pruebas\hola.exe",
+        disk: true,
+        network: false,
+        keys: &[("HAZ UNA FOTO", "a<foto report-screen><intro>")],
+        expected: &[
+            "mi-os probando",
+            "PCI: ",
+            r"Registros: se guardan en D:\registro-1.txt",
+            "Registros: guardados",
+            "Teclado PS/2: funciona",
+            "[código de salida: 0x0]",
+            "[ok] programas completados",
+        ],
+    },
     Scenario {
         name: MEMORY_UNTOUCHED,
         firmware: Firmware::Bios,
@@ -3915,6 +3998,19 @@ const SCENARIOS: [Scenario; 129] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
+        name: "touchpad",
+        firmware: Firmware::Bios,
+        command_line: "prueba=touchpad",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Panel táctil: 0001:0002, avisa",
+            "movido: [1, 1]",
+            "[ok] pruebas completadas",
+        ],
+    },
+    Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\shared_folders.exe usb",
@@ -4807,6 +4903,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == MEMORY_UNTOUCHED {
         return test_untouched(scenario, build, folder);
     }
+    if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+        return test_report(scenario, build, folder);
+    }
     let server = match scenario.command_line.contains(SERVER) {
         true => Some(LocalServer::start()?),
         false => None,
@@ -5155,6 +5254,77 @@ fn test_untouched(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     })
 }
 
+/// Starts from a stick with the image and looks from here at what it has left written. There is also a
+/// disk that mi-os would format and, in one of them, another stick: it must not touch either.
+fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    /// Several times what it takes to save what is pending.
+    const MARGIN: Duration = Duration::from_secs(4);
+    let is_unplugged = scenario.name == REPORT_UNPLUGGED;
+    let other = stick::BESIDE.path(folder);
+    let mut before = Vec::new();
+    if !is_unplugged {
+        let files = [("suyo.txt", b"no se toca".to_vec())];
+        stick::make(&stick::BESIDE, folder, &files)?;
+        before = read(&other)?;
+    }
+    let memory = 2 * TEST_MEMORY_MEGABYTES;
+    let file = |end: &str| folder.join(format!("{}{end}", scenario.name));
+    let (iso, stick) = (file(".iso"), file("-stick.vhd"));
+    run_temporary(scenario, build, folder, memory, None, None, |vm| {
+        wait_output(vm, scenario, None)?;
+        // The other one turns itself off.
+        if !is_unplugged {
+            std::thread::sleep(MARGIN);
+            vm.power_off()?;
+        }
+        wait_off(vm)?;
+        if !is_unplugged && read(&other)? != before {
+            return Err("the other stick has changed".into());
+        }
+        if !disk::is_unused(&file(".vhd"))? {
+            return Err("the disk has changed".into());
+        }
+        let shape = stick::shape_of(&read(&iso)?);
+        // From the first thing it says to the last one.
+        let kept: &[(&str, &[&str])] = match is_unplugged {
+            false => &[(
+                "registro-1.txt",
+                &[
+                    "Pantalla: ",
+                    "mi-os probando",
+                    "PCI: ",
+                    "Teclado PS/2: funciona",
+                ],
+            )],
+            true => &[
+                ("registro-1.txt", &["Pantalla: ", "PCI: "]),
+                (
+                    "registro-2.txt",
+                    &[
+                        "Pantalla: ",
+                        "ya no está",
+                        "Se apaga porque has pulsado Esc",
+                    ],
+                ),
+            ],
+        };
+        for (name, texts) in kept {
+            let kept = String::from_utf8(stick::look_at(&shape, &stick, name)?)?;
+            fs::write(file(&format!("-{name}")), &kept)?;
+            if let Some(text) = texts.iter().find(|&&text| !kept.contains(text)) {
+                return Err(format!("{name} does not have «{text}»").into());
+            }
+        }
+        // Nothing but the volume for records has changed in the stick.
+        let (image, stick) = (read(&iso)?, read(&stick)?);
+        let end = shape.start as usize * 512;
+        match image[..end] == stick[..end] {
+            true => Ok(()),
+            false => Err("the image has changed in the stick".into()),
+        }
+    })
+}
+
 /// Runs `COMPARED` in mi-os and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
@@ -5334,6 +5504,17 @@ fn run_temporary(
             vm.plug_usb()?;
             vm.add_sticks()?;
             vm.plug_stick("0", Some(&stick::ALONE.path(folder)))?;
+        }
+        if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+            vm.plug_usb()?;
+            vm.add_sticks()?;
+            let stick = folder.join(format!("{}-stick.vhd", scenario.name));
+            stick::from_image(&iso, &stick)?;
+            vm.plug_stick("0", Some(&stick))?;
+            if scenario.name == REPORT {
+                vm.plug_stick("1", Some(&stick::BESIDE.path(folder)))?;
+            }
+            vm.take_disc_out()?;
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;
