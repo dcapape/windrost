@@ -485,6 +485,8 @@ cargo xtask disk C:\folder\disk.vhd
   reads the first sectors of any other one to know that it is not that, and leaves it alone.
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
+- The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
+  processor. It works as a plain mouse, without gestures.
 
 Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices, and
 Bluetooth. It stays there so that you can take a photo, until you press Enter or three minutes go by.

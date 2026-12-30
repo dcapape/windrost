@@ -244,8 +244,36 @@ pub fn clock_port() -> Option<u16> {
 
 pub const CLOCK_HZ: u64 = 3_579_545;
 
+/// The code of the firmware, which describes what the computer has: `DSDT` and each `SSDT`.
+pub fn tables_with_code() -> impl Iterator<Item = &'static [u8]> {
+    let first = hardware().and_then(described);
+    let others = root()
+        .into_iter()
+        .flat_map(|(root, size)| root.children(size));
+    first
+        .into_iter()
+        .chain(others.filter(|table| table.is(b"SSDT")))
+        .map(|table| table.0)
+}
+
 /// The table that describes the fixed hardware: `FADT`.
 fn hardware() -> Option<Table> {
+    let (root, size) = root()?;
+    root.children(size).find(|table| table.is(b"FACP"))
+}
+
+/// The `DSDT`, which the one of the hardware points to.
+fn described(hardware: Table) -> Option<Table> {
+    let address = match hardware.number(140, 8) {
+        0 => hardware.number(40, 4),
+        long => long,
+    };
+    // SAFETY: it is the address of the `DSDT`.
+    (address != 0).then(|| unsafe { Table::at(address) })
+}
+
+/// The main table, and how many bytes each address takes up in it.
+fn root() -> Option<(Table, usize)> {
     let pointer = limine::acpi()?;
     // SAFETY: Limine provides it. From revision 2 on it is 36 bytes long.
     let (short, long) = unsafe {
@@ -264,8 +292,7 @@ fn hardware() -> Option<Table> {
         return None;
     }
     // SAFETY: it is the main table.
-    let root = unsafe { Table::at(address) };
-    root.children(size).find(|table| table.is(b"FACP"))
+    Some((unsafe { Table::at(address) }, size))
 }
 
 /// Values that power the machine off, one for each control register. They are in the `_S5_`
@@ -274,15 +301,7 @@ fn off_types(hardware: Table) -> Option<[u16; 2]> {
     const NAME: u8 = 0x08;
     const PACKAGE: u8 = 0x12;
     const BYTE: u8 = 0x0A;
-    let address = match hardware.number(140, 8) {
-        0 => hardware.number(40, 4),
-        long => long,
-    };
-    if address == 0 {
-        return None;
-    }
-    // SAFETY: it is the address of the `DSDT`.
-    let code = unsafe { Table::at(address) }.0;
+    let code = described(hardware)?.0;
     let mut places = code.windows(4).enumerate().filter(|(_, w)| *w == b"_S5_");
     places.find_map(|(at, _)| {
         // The name may be preceded by the root backslash.

@@ -78,6 +78,7 @@ Other folders:
 | `comun/` | NT constants and structures shared by the kernel and the libraries |
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
 | `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
+| `touchpad/` | The touchpads that are connected through I2C: how they are found in the ACPI tables, their controller and what they say. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p touchpad` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -140,6 +141,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `settings-bluetooth` | Bluetooth pages of the settings window, with the made-up radio |
 | `bluetooth` | The functions of Bluetooth, pairing with a keyboard, a loudspeaker, a phone and two mice, and what they do then, also after a restart. The made-up radio is on the second serial port of the machine: the one of your computer is not used |
 | `taskbar-bluetooth` | The Bluetooth icon of the taskbar and its menu, with the made-up radio |
+| `touchpad` | A made-up touchpad moves the pointer in front of a program. The virtual machines do not have any |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |

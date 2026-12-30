@@ -44,6 +44,7 @@ mod syscall;
 mod terminal;
 mod tests;
 mod time;
+mod touchpad;
 mod usb;
 mod virtio;
 mod wait;
@@ -163,6 +164,8 @@ extern "C" fn kmain() -> ! {
         1 => println!("USB: xHCI"),
         count => println!("USB: xHCI, {count} controladores"),
     }
+    report::step("panel táctil");
+    touchpad::init().expect("sin memoria para el panel táctil");
     report::show();
 
     let command = limine::command_line();

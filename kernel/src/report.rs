@@ -230,7 +230,10 @@ fn wait_for_enter() {
         (input::KEYS, "Teclado PS/2: funciona"),
         (input::MOUSE, "Ratón PS/2: funciona"),
         (input::OTHER_KEYS, "Teclado USB o Bluetooth: funciona"),
-        (input::OTHER_MOUSE, "Ratón USB o Bluetooth: funciona"),
+        (
+            input::OTHER_MOUSE,
+            "Ratón USB o Bluetooth, o panel táctil: funciona",
+        ),
     ];
     input::forget_seen();
     println!("Pulsa una letra, mueve el ratón si lo hay y HAZ UNA FOTO.");
