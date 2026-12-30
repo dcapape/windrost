@@ -21,12 +21,14 @@ use crate::port::Link;
 use crate::println;
 use crate::scheduler;
 use crate::section::Body;
+use crate::security;
 use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use comun::nt::{
-    DiskInformation, DriveMap, Status, VOLUME_DEVICE, VolumeSizeInformation, file, link, notify,
+    DiskInformation, DriveMap, Status, VOLUME_DEVICE, VolumeSizeInformation, file, integrity, link,
+    notify,
 };
 use core::sync::atomic::{AtomicU64, Ordering};
 use disk::Disk;
@@ -36,7 +38,7 @@ use fat::Volume;
 pub use fat::{Entry, FOLDER_LINK, LINK};
 pub use memory::taken as frames_of_disk;
 use plugged::Local;
-pub use plugged::{plug, save, unplug};
+pub use plugged::{plug, records, save, unplug};
 pub use setup::{create_folders, install};
 pub use shared::share;
 use watch::{Ended, Watch};
@@ -289,6 +291,12 @@ fn expand_access(access: u32) -> u32 {
     expanded
 }
 
+/// Whether opening something like this is for changing it, if it already exists.
+fn changes(access: u32, disposition: u32) -> bool {
+    access & (WRITE_ACCESS | file::WRITE_ATTRIBUTES | file::DELETE) != 0
+        || !matches!(disposition, file::OPEN | file::OPEN_IF | file::CREATE)
+}
+
 /// Does `share` allow someone else to have the file open with these permissions?
 fn allows(share: u32, access: u32) -> bool {
     (access & READ_ACCESS == 0 || share & file::SHARE_READ != 0)
@@ -462,6 +470,10 @@ impl Files {
             name,
             slash,
         } = self.look_up(path, request.options & file::OPEN_REPARSE_POINT == 0)?;
+        let creates = existing.is_none() && request.disposition != file::OPEN;
+        if creates || changes(access, request.disposition) {
+            security::may_change(self.letter, &path)?;
+        }
         let Some(entry) = existing else {
             return match request.disposition {
                 file::OPEN | file::OVERWRITE => Err(Status::OBJECT_NAME_NOT_FOUND),
@@ -641,6 +653,7 @@ impl Files {
             return Err(Status::ACCESS_DENIED);
         }
         let found = self.look_up(target, false)?;
+        security::may_change(self.letter, &found.path)?;
         let name = found.name.as_str();
         if name.is_empty() {
             return Err(Status::OBJECT_NAME_INVALID);
@@ -796,12 +809,7 @@ pub fn open(path: &str, options: &OpenOptions) -> Result<(OpenFile, u64)> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         return Ok((new(id, access, Some(Arc::new(file)), None), information));
     }
-    let changes = access & (WRITE_ACCESS | file::DELETE) != 0
-        || !matches!(
-            options.disposition,
-            file::OPEN | file::OPEN_IF | file::CREATE
-        );
-    if changes {
+    if changes(access, options.disposition) {
         let follow = options.options & file::OPEN_REPARSE_POINT == 0;
         detach_images(path, follow, access & file::DELETE != 0);
     }
@@ -865,7 +873,9 @@ impl OpenFile {
             return Err(Status::NOT_SAME_DEVICE);
         }
         if let Some(outside) = &self.outside {
-            return outside.rename(&split_rest(rest)?.0, replace);
+            let parts = split_rest(rest)?.0;
+            security::may_change(letter, &alloc::format!("\\{}", parts.join("\\")))?;
+            return outside.rename(&parts, replace);
         }
         if replace && self.local.is_none() {
             detach_images(target, false, false);
@@ -1027,6 +1037,8 @@ impl OpenFile {
     /// Turns an empty file into a link, or an empty folder into a link to another one.
     pub fn set_link(&self, data: &[u8]) -> Result {
         self.require(file::WRITE_DATA | file::WRITE_ATTRIBUTES)?;
+        // A link sends whoever follows it, who may be of a higher level, somewhere else.
+        security::require(integrity::HIGH).map_err(|_| Status::PRIVILEGE_NOT_HELD)?;
         link_target(data)?;
         // Other systems would not understand it.
         if self.can_leave() {

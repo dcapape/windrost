@@ -56,6 +56,7 @@ mod nations;
 mod native;
 mod other;
 mod overlapped;
+mod pages;
 mod paths;
 mod pipe;
 mod pool;
@@ -147,6 +148,7 @@ pub extern "system" fn inicio_kernel32(_module: u64, reason: u32, _reserved: u64
     const PROCESS_ATTACH: u32 = 1;
     if reason == PROCESS_ATTACH {
         console::start();
+        environment::start();
     }
     TRUE
 }

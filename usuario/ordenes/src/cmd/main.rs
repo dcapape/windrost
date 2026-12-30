@@ -9,16 +9,19 @@
 //! 3. When running each command, the letters of the `for` are replaced and, with `/v:on`, `!VARIABLE!`.
 
 mod arithmetic;
+mod assoc;
 mod batch;
 mod expand;
 mod inside;
 mod launch;
+mod links;
 mod loops;
 mod parse;
 
 use batch::{Batch, INTERRUPTED};
 use expand::{Values, letters};
 use launch::{Child, Redirected};
+use ordenes::pages;
 use parse::{Error, Node, Redirection, Test, is_separator};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +36,7 @@ unsafe extern "system" {
 
 /// Writes a message where the errors go.
 fn complain(text: &str) {
-    let _ = write!(io::stderr(), "{text}\r\n");
+    let _ = pages::write(&mut io::stderr(), &format!("{text}\r\n"));
 }
 
 /// Writes without a line break.
@@ -216,6 +219,11 @@ impl Shell {
         let text = text.trim_start_matches(is_separator);
         if text.is_empty() {
             return 0;
+        }
+        // The only thing of these that gets here.
+        if let "if /?" | "for /?" = text {
+            ordenes::help::show(text.trim_end_matches(" /?"));
+            return self.set(0);
         }
         if let Some((name, rest)) = inside::split(text) {
             return self.inside(name, rest);
@@ -566,6 +574,13 @@ extern "system" fn ignore(_event: u32) -> i32 {
 
 fn main() {
     let line = command_line();
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "/?")
+    {
+        ordenes::help::show("cmd");
+        return;
+    }
     let options = Options::parse(&line);
     // The ones `cmd` sets if nobody has set them. SAFETY: there is only one thread.
     unsafe {

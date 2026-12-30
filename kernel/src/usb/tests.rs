@@ -12,7 +12,7 @@ const DISC: [u8; 3] = [8, 6, 0x50];
 
 pub fn disc() {
     let device = pci::devices().find(|device| device.class() == CLASS);
-    let mut controller = Controller::start(device.expect("no hay xHCI"), 0).unwrap();
+    let mut controller = Controller::start(device.expect("no hay xHCI"), 0, &mut "").unwrap();
     scheduler::sleep_ms(200);
     controller.poll();
     assert!(controller.has_changes);

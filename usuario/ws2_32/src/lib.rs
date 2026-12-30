@@ -33,6 +33,7 @@ mod error {
     pub const OPERATION_ABORTED: i32 = 995;
     pub const INCOMPLETE: i32 = 996;
     pub const PENDING: i32 = 997;
+    pub const ACCESS_DENIED: i32 = 10013;
     pub const FAULT: i32 = 10014;
     pub const INVALID: i32 = 10022;
     pub const WOULD_BLOCK: i32 = 10035;
@@ -139,6 +140,8 @@ fn code(status: Status) -> i32 {
         Status::TIMEOUT => error::WOULD_BLOCK,
         Status::IO_TIMEOUT => error::TIMED_OUT,
         Status::INVALID_HANDLE | Status::OBJECT_TYPE_MISMATCH => error::NOT_SOCKET,
+        // The firewall does not let it through.
+        Status::ACCESS_DENIED => error::ACCESS_DENIED,
         Status::ACCESS_VIOLATION => error::FAULT,
         Status::INVALID_BUFFER_SIZE | Status::BUFFER_OVERFLOW => error::MESSAGE_SIZE,
         Status::INVALID_ADDRESS_COMPONENT => error::ADDRESS_NOT_AVAILABLE,

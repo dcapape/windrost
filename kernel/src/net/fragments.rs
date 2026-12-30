@@ -1,9 +1,11 @@
 //! The packets that do not fit in a frame: they are split on sending (RFC 791 and RFC 8200), and
 //! those that arrive in pieces are joined.
 
+use super::counters;
 use super::packet::{HOP_BY_HOP, LONG_HEADER, checksum, u16_at, u32_at};
 use crate::scheduler::{TICKS_PER_SECOND, ticks};
 use alloc::vec::Vec;
+use comun::nt::counter;
 
 /// How long to wait for the missing pieces.
 const PATIENCE: u64 = 60 * TICKS_PER_SECOND;
@@ -184,10 +186,19 @@ impl Fragments {
             return Added::Other;
         };
         let now = ticks();
-        self.0.retain(|partial| partial.until > now);
+        let is_long = data[0] >> 4 == 6;
+        let lose = || counters::add_long(is_long, counter::NOT_JOINED);
+        self.0.retain(|partial| {
+            let is_in_time = partial.until > now;
+            if !is_in_time {
+                lose();
+            }
+            is_in_time
+        });
         let known = self.0.iter().position(|one| one.key == piece.key);
         let at = known.unwrap_or_else(|| {
             if self.0.len() == MOST {
+                lose();
                 self.0.remove(0);
             }
             self.0.push(Partial {
@@ -200,6 +211,7 @@ impl Fragments {
             self.0.len() - 1
         });
         if !self.0[at].add(&piece) {
+            lose();
             self.0.remove(at);
             return Added::Waiting;
         }

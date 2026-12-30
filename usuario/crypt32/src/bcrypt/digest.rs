@@ -81,6 +81,13 @@ impl Kind {
     }
 }
 
+/// The hash of some consecutive pieces.
+pub fn plain(kind: Kind, parts: &[&[u8]]) -> Vec<u8> {
+    let mut state = kind.start();
+    parts.iter().for_each(|part| state.update(part));
+    state.finalize().into_vec()
+}
+
 /// What is behind a `BCRYPT_HASH_HANDLE`.
 #[derive(Clone)]
 pub struct Hash {

@@ -41,9 +41,6 @@ const CLIENT_AUTH: &CStr = c"1.3.6.1.5.5.7.3.2";
 const CACHE_ONLY: u32 = 0x4;
 const CHECK_REVOKED: u32 = 0x9000_0000;
 
-const UNTRUSTED_ROOT: u32 = 0x20;
-const INVALID_BASIC_CONSTRAINTS: u32 = 0x400;
-
 const IGNORE_TIME: u32 = 0x1;
 const ALLOW_UNKNOWN_CA: u32 = 0x10;
 const IGNORE_USAGE: u32 = 0x20;
@@ -378,11 +375,7 @@ impl Case<'_> {
                 0 => "vale",
                 _ => "NO vale",
             };
-            // In an authority that signs itself, mi-os also sees that it cannot be a server.
-            let mut errors = (*chain).errors;
-            if errors & UNTRUSTED_ROOT != 0 {
-                errors &= !INVALID_BASIC_CONSTRAINTS;
-            }
+            let errors = (*chain).errors;
             println!(
                 "{}: {verdict} {error:#x}, sin nombre {base:#x}, cadena {errors:#x}",
                 self.text,

@@ -1,5 +1,8 @@
 //! `netsh.exe`: changes the address, whom to ask for names, the name of the card and whether it is
-//! on, with the words of the Windows one. Of the rest of what that one does there is nothing.
+//! on, and the firewall, with the words of the Windows one. Of the rest of what that one does there is
+//! nothing.
+
+mod advfirewall;
 
 mod wlan;
 
@@ -30,6 +33,7 @@ const USAGE: &str = r#"Cambia la configuración de la red.
   netsh interface ipv6 delete route ::/0 "Ethernet"
   netsh interface ipv6 set|add|delete dnsservers, como en ipv4
 
+  netsh advfirewall, para el firewall
   netsh wlan, para las redes wifi"#;
 
 /// What comes after the words, by its position or as `name=value`.
@@ -368,8 +372,10 @@ fn run(arguments: &[String]) -> Result {
         }
         _ => {}
     }
-    if word(arguments.first(), &["interface", "wlan"])? == "wlan" {
-        return wlan::run(&arguments[1..]);
+    match word(arguments.first(), &["interface", "advfirewall", "wlan"])? {
+        "advfirewall" => return advfirewall::run(&arguments[1..]),
+        "wlan" => return wlan::run(&arguments[1..]),
+        _ => {}
     }
     let family = arguments.get(1).map(|word| word.to_lowercase());
     let (is_long, rest) = match family.as_deref() {

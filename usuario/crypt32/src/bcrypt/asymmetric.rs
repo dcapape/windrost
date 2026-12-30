@@ -308,6 +308,47 @@ impl Pair {
         Ok(Self(keys, exchanges))
     }
 
+    /// A curve key from its private number, of `size` bytes.
+    pub fn from_secret(secret: &[u8], size: usize, exchanges: bool) -> Result<Self> {
+        let first = secret.iter().position(|&byte| byte != 0);
+        let secret = &secret[first.unwrap_or(secret.len())..];
+        let mut whole = alloc::vec![0; size.checked_sub(secret.len()).ok_or(BAD_DATA)?];
+        whole.extend(secret);
+        macro_rules! read {
+            ($curve:ident, $variant:ident) => {{
+                let key = $curve::ecdsa::SigningKey::from_slice(&whole).map_err(|_| BAD_DATA)?;
+                Keys::$variant {
+                    public: *key.verifying_key(),
+                    private: Some(key),
+                }
+            }};
+        }
+        let keys = match size {
+            32 => read!(p256, P256),
+            48 => read!(p384, P384),
+            _ => return Err(NOT_SUPPORTED),
+        };
+        Ok(Self(keys, exchanges))
+    }
+
+    /// Whether both have the same public part, whatever they are for.
+    pub fn is_of(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Keys::Rsa { public: one, .. }, Keys::Rsa { public: other, .. }) => one == other,
+            (Keys::P256 { public: one, .. }, Keys::P256 { public: other, .. }) => one == other,
+            (Keys::P384 { public: one, .. }, Keys::P384 { public: other, .. }) => one == other,
+            _ => false,
+        }
+    }
+
+    pub fn has_private(&self) -> bool {
+        match &self.0 {
+            Keys::Rsa { private, .. } => private.is_some(),
+            Keys::P256 { private, .. } => private.is_some(),
+            Keys::P384 { private, .. } => private.is_some(),
+        }
+    }
+
     /// What a private key and the other party's public one agree on: the coordinate of the point.
     pub fn agree(&self, other: &Self) -> Result<Vec<u8>> {
         if !self.1 || !other.1 {

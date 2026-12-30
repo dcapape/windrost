@@ -457,6 +457,7 @@ fn press(key: u16, scan: u16, flags: u32) -> bool {
         (scan as u32 & 0x7F, 0)
     } else {
         let Some((scan, extended)) = scan_of(key) else {
+            set_error(error::INVALID_PARAMETER);
             return false;
         };
         flags |= if extended { EXTENDED } else { 0 };
@@ -480,17 +481,14 @@ pub unsafe extern "system" fn SendInput(count: u32, inputs: *const Input, size: 
     for input in unsafe { core::slice::from_raw_parts(inputs, count as usize) } {
         let [first, second, third] = input.values;
         accepted += match input.kind {
-            MOUSE => {
-                mouse_event(input.flags, first, second, third, 0);
-                1
-            }
+            MOUSE => point(input.flags, first, second, third) as u32,
             // The keyboard structure is shorter: the options go after the key.
             KEYBOARD => press(first as u16, (first >> 16) as u16, second as u32) as u32,
-            _ => 0,
+            _ => {
+                set_error(error::INVALID_PARAMETER);
+                0
+            }
         };
-    }
-    if accepted < count {
-        set_error(error::INVALID_PARAMETER);
     }
     accepted
 }
@@ -508,7 +506,12 @@ pub extern "system" fn keybd_event(key: u8, scan: u8, flags: u32, _extra: u64) {
 /// Acts as if the mouse had been moved or pressed. It does not keep track of `_extra`.
 #[unsafe(no_mangle)]
 pub extern "system" fn mouse_event(flags: u32, x: i32, y: i32, data: i32, _extra: u64) {
+    point(flags, x, y, data);
+}
+
+/// Whether it has been accepted: whoever has fewer rights cannot act in the name of the user.
+fn point(flags: u32, x: i32, y: i32, data: i32) -> bool {
     let place = [x as u32 as u64, y as u32 as u64];
     let asked = [flags as u64, place[0], place[1], data as u32 as u64];
-    let _ = request(operation::MOUSE, 0, asked);
+    request(operation::MOUSE, 0, asked).is_ok()
 }

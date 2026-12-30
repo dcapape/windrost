@@ -61,14 +61,20 @@ fn write_clock(date: Date) {
 fn read_clock() -> Date {
     // Seconds, minutes, hours, day, month and year.
     let read_all = || {
-        while read_cmos(0x0A) & 0x80 != 0 {
+        /// It lasts two milliseconds at most, and each look takes about one microsecond: one that takes
+        /// this much is not going to end.
+        const LONGEST: u32 = 100_000;
+        for _ in 0..LONGEST {
+            if read_cmos(0x0A) & 0x80 == 0 {
+                break;
+            }
             core::hint::spin_loop();
         }
         [0, 2, 4, 7, 8, 9].map(read_cmos)
     };
     // Dos lecturas iguales: no ha cambiado a medias.
     let mut fields = read_all();
-    loop {
+    for _ in 0..10 {
         let again = read_all();
         if again == fields {
             break;

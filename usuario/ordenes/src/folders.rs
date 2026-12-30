@@ -2,8 +2,10 @@
 
 use crate::words::{self, HIDDEN, SYSTEM, Words, matches, split};
 use crate::{Result, ask, failure, say};
+use std::ffi::c_void;
 use std::fs::{self, Metadata};
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr;
 
@@ -14,6 +16,12 @@ const LINK: u32 = 0x400;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GetFileInformationByHandleEx(
+        file: *mut c_void,
+        kind: u32,
+        data: *mut c_void,
+        size: u32,
+    ) -> i32;
     fn FileTimeToLocalFileTime(time: *const u64, local: *mut u64) -> i32;
     fn FileTimeToSystemTime(time: *const u64, parts: *mut [u16; 8]) -> i32;
     fn GetDiskFreeSpaceExW(
@@ -75,12 +83,10 @@ fn free_space(folder: &str) -> u64 {
     available
 }
 
-/// The first two lines of `dir`: the name of the disk and its number.
-pub fn show_volume(folder: &str) {
+/// The name of the disk of a path, which may be empty, and its number.
+pub fn volume(folder: &str) -> Option<(String, String)> {
     // Network ones (`\\\\equipo`) have no letter.
-    let Some((drive, _)) = folder.split_once(':') else {
-        return;
-    };
+    let (drive, _) = folder.split_once(':')?;
     let root: Vec<u16> = format!("{drive}:\\\0").encode_utf16().collect();
     let (mut name, mut serial) = ([0; 261], 0);
     // SAFETY: the pointers are valid during the call, and the ones of no interest, null.
@@ -96,24 +102,55 @@ pub fn show_volume(folder: &str) {
             0,
         )
     };
-    if done == 0 {
-        return;
-    }
     let end = name.iter().position(|&c| c == 0).unwrap_or(0);
-    match end {
-        0 => say!(" El volumen de la unidad {drive} no tiene etiqueta."),
-        _ => {
-            let name = String::from_utf16_lossy(&name[..end]);
-            say!(" El volumen de la unidad {drive} es {name}");
-        }
-    }
     let (high, low) = (serial >> 16, serial & 0xFFFF);
-    say!(" El número de serie del volumen es: {high:04X}-{low:04X}");
+    let name = String::from_utf16_lossy(&name[..end]);
+    (done != 0).then(|| (name, format!("{high:04X}-{low:04X}")))
+}
+
+/// The first two lines of `dir`.
+pub fn show_volume(folder: &str) {
+    let Some((name, number)) = volume(folder) else {
+        return;
+    };
+    let drive = folder.split(':').next().unwrap_or_default();
+    match name.is_empty() {
+        true => say!(" El volumen de la unidad {drive} no tiene etiqueta."),
+        false => say!(" El volumen de la unidad {drive} es {name}"),
+    }
+    say!(" El número de serie del volumen es: {number}");
 }
 
 struct Entry {
     name: String,
     data: Metadata,
+}
+
+/// Whether a link is a junction, and where it leads.
+fn link(path: &str) -> Option<(bool, String)> {
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const BACKUP: u32 = 0x0200_0000;
+    const ATTRIBUTE_TAG: u32 = 9;
+    const MOUNT_POINT: u32 = 0xA000_0003;
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP)
+        .open(path)
+        .ok()?;
+    let mut data = [0_u32; 2];
+    // SAFETY: the handle is open, and it gives two numbers: the attributes and the tag.
+    let done = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            ATTRIBUTE_TAG,
+            data.as_mut_ptr().cast(),
+            size_of_val(&data) as u32,
+        )
+    };
+    let target = fs::read_link(path).ok()?;
+    let target = target.to_string_lossy();
+    let target = target.strip_prefix(r"\\?\").unwrap_or(&target).to_owned();
+    (done != 0).then_some((data[1] == MOUNT_POINT, target))
 }
 
 impl Entry {
@@ -246,12 +283,24 @@ impl Listing {
                     line.clear();
                 }
             } else {
-                let size = match (is_folder, data.file_attributes() & LINK != 0) {
-                    (true, false) => "    <DIR>         ".into(),
-                    (true, true) => "    <JUNCTION>    ".into(),
-                    (false, _) => format!("{:>18}", grouped(data.len())),
+                let path = format!("{}\\{name}", place.trim_end_matches('\\'));
+                let link = match data.file_attributes() & LINK {
+                    0 => None,
+                    _ => link(&path),
                 };
-                say!("{}{size} {name}", date(data.last_write_time()));
+                let (size, target) = match link {
+                    Some((is_junction, target)) => {
+                        let kind = match (is_folder, is_junction) {
+                            (_, true) => "<JUNCTION>",
+                            (true, false) => "<SYMLINKD>",
+                            (false, false) => "<SYMLINK>",
+                        };
+                        (format!("    {kind:<14}"), format!(" [{target}]"))
+                    }
+                    None if is_folder => ("    <DIR>         ".into(), String::new()),
+                    None => (format!("{:>18}", grouped(data.len())), String::new()),
+                };
+                say!("{}{size} {name}{target}", date(data.last_write_time()));
             }
         }
         if !bare && !entries.is_empty() {

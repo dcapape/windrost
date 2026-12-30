@@ -27,7 +27,11 @@ impl Registers {
         let Some(region) = device.memory(bar) else {
             return Ok(None);
         };
-        let start = region + offset;
+        Self::map_at(region + offset, size).map(Some)
+    }
+
+    /// Maps those of a device that is always in the same place. It is for good.
+    pub fn map_at(start: u64, size: u64) -> Result<Self, OutOfMemory> {
         let within = start % PAGE_SIZE;
         let length = (within + size).next_multiple_of(PAGE_SIZE);
         let place = NEXT.fetch_add(length, Ordering::Relaxed);
@@ -39,7 +43,7 @@ impl Registers {
                 WRITE | NO_EXECUTE | NO_CACHE,
             )?;
         }
-        Ok(Some(Self(place + within)))
+        Ok(Self(place + within))
     }
 
     /// Those that start further on.

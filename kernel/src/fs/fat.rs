@@ -43,6 +43,9 @@ const MAX_DIRECTORY: usize = 65_536 * ENTRY;
 const FREE_STEP: usize = 256;
 /// Who formatted it: it goes in the boot sector.
 const MAKER: &[u8; 8] = b"MI-OS   ";
+/// And that of the volume for records, which `cargo xtask` puts in the image for real computers. It is
+/// another one because that disk has no room for our journal.
+const RECORDS: &[u8; 8] = b"MI-OSLOG";
 
 /// Where a file's entry is: the first cluster of its folder and the position. It identifies it as
 /// long as it exists.
@@ -326,6 +329,22 @@ impl Volume {
     /// Opens the volume of a disk of anyone's, without ever formatting it.
     pub fn open(disk: Disk) -> Result<Self> {
         Self::open_if(disk, false)
+    }
+
+    /// Opens it only if it is the one for records, with that serial number. Of any other, only what it
+    /// takes to know it is read.
+    pub fn open_records(mut disk: Disk, serial: u32) -> Result<Self> {
+        disk.limit(Bounds::default());
+        let place = find_place(&mut disk).map_err(|error| match error {
+            Status::FILE_CORRUPT => Status::UNRECOGNIZED_VOLUME,
+            other => other,
+        })?;
+        let mut boot = [0; SECTOR];
+        disk.read(place.start, &mut boot)?;
+        if boot[3..11] != *RECORDS || u32_at(&boot, 67) != serial {
+            return Err(Status::UNRECOGNIZED_VOLUME);
+        }
+        Self::open(disk)
     }
 
     fn open_if(mut disk: Disk, only_ours: bool) -> Result<Self> {

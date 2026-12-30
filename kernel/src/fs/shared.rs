@@ -6,7 +6,7 @@ use super::{Entry, OpenOptions, READ_ACCESS, Result, SHARED_ACCESS, WRITE_ACCESS
 use crate::host::folders::{self, Info, Outcome, Space, flag};
 use crate::section::Body;
 use crate::sync::Mutex;
-use crate::{println, scheduler, window};
+use crate::{println, scheduler, security, window};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
@@ -223,6 +223,9 @@ pub fn open(
         request.disposition,
         file::OPEN | file::OPEN_IF | file::CREATE
     );
+    if access & changes != 0 || truncates || !exists && request.disposition != file::OPEN {
+        security::may_change(drive.letter, &path)?;
+    }
     let creates = !matches!(request.disposition, file::OPEN | file::OVERWRITE);
     if exists {
         if request.disposition == file::CREATE {

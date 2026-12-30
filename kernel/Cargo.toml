@@ -8,6 +8,7 @@ license.workspace = true
 bluetooth = { path = "../bluetooth" }
 comun = { path = "../comun" }
 firmware = { path = "../firmware" }
+touchpad = { path = "../touchpad" }
 wifi = { path = "../wifi" }
 wifi-mediatek = { path = "../wifi/mediatek" }
 

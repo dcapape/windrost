@@ -6,20 +6,29 @@
 
 pub mod authors;
 mod files;
+pub mod firewall;
 pub mod folders;
+pub mod help;
+pub mod language;
+pub mod line;
 pub mod network;
+pub mod pages;
 mod processes;
 pub mod regfile;
 pub mod registry;
+mod runas;
+pub mod secret;
 pub mod winget;
 pub mod wlan;
 pub mod words;
 
+pub use processes::version;
+
 use std::fmt;
 use std::fs::File;
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read};
 use std::mem::ManuallyDrop;
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle};
 use std::process::Command;
 
 #[link(name = "kernel32")]
@@ -37,13 +46,16 @@ macro_rules! say {
 }
 
 pub fn print(text: fmt::Arguments) {
-    let mut output = io::stdout();
-    if output
-        .write_all(text.to_string().as_bytes())
-        .and_then(|()| output.flush())
-        .is_err()
-    {
+    if pages::write(&mut io::stdout(), &text.to_string()).is_err() {
         std::process::exit(1);
+    }
+}
+
+/// The output for bytes, which a console understands according to its code page.
+pub fn raw_output() -> File {
+    match io::stdout().as_handle().try_clone_to_owned() {
+        Ok(handle) => handle.into(),
+        Err(_) => std::process::exit(1),
     }
 }
 
@@ -97,8 +109,8 @@ pub fn read_line() -> Option<String> {
     let mut line = Vec::new();
     if input.is_terminal() {
         let mut text = String::new();
-        input.read_line(&mut text).ok()?;
-        line = text.into_bytes();
+        input.read_line(&mut text).ok().filter(|&count| count > 0)?;
+        return Some(text.trim_end_matches(['\r', '\n']).to_owned());
     } else {
         // SAFETY: it is the input of the process, which is not closed at the end.
         let mut file = ManuallyDrop::new(unsafe { File::from_raw_handle(input.as_raw_handle()) });
@@ -110,7 +122,7 @@ pub fn read_line() -> Option<String> {
     if line.is_empty() {
         return None;
     }
-    let line = String::from_utf8_lossy(&line);
+    let line = pages::decode(&line);
     Some(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
@@ -152,6 +164,9 @@ fn open(name: &str, apps: &[(&str, &str)], arguments: &[String]) -> Result<u8> {
 
 /// Runs a command and returns its code.
 pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
+    if arguments.iter().any(|argument| argument == "/?") && help::show(order) {
+        return Ok(0);
+    }
     match order {
         "autoria" => authors::list(arguments)?,
         // To a file, Windows writes a form feed.
@@ -171,6 +186,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
         }
         "rd" | "rmdir" => folders::remove(arguments)?,
         "ren" | "rename" => files::rename(arguments)?,
+        "runas" => runas::run(arguments)?,
         "taskkill" => processes::kill(arguments)?,
         "tasklist" => processes::list(arguments)?,
         "taskmgr" => {
@@ -202,7 +218,7 @@ pub fn run(order: &str, arguments: &[String]) -> Result<u8> {
 pub fn report(result: Result<u8>) -> u8 {
     result.unwrap_or_else(|failure| {
         if !failure.text.is_empty() {
-            let _ = write!(io::stderr(), "{}\r\n", failure.text);
+            let _ = pages::write(&mut io::stderr(), &format!("{}\r\n", failure.text));
         }
         failure.code
     })

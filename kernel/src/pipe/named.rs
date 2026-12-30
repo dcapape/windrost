@@ -7,6 +7,7 @@
 use super::{Access, CLIENT, Connection, Ended, Outcome, PipeEnd, Request, SERVER, Started};
 use crate::process::UserThread;
 use crate::scheduler::{self, WaitFor};
+use crate::security;
 use crate::sync::Mutex;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -29,6 +30,8 @@ struct Family {
     maximum: u32,
     /// Timeout of `WaitNamedPipe` if no other is given, in milliseconds.
     timeout: u64,
+    /// That of whoever created the first one, see `security`.
+    level: u32,
     instances: Mutex<Vec<Arc<Instance>>>,
     /// It changes with each instance that becomes free or is closed.
     changes: AtomicUsize,
@@ -75,6 +78,7 @@ impl Family {
             messages: creation.messages,
             maximum: creation.maximum,
             timeout: creation.timeout,
+            level: security::level(),
             instances: Mutex::new(Vec::new()),
             changes: AtomicUsize::new(0),
         })
@@ -131,6 +135,8 @@ pub fn create(name: &str, creation: &Creation) -> Result<PipeEnd, Status> {
         if creation.first || creation.configuration != family.configuration {
             return Err(Status::ACCESS_DENIED);
         }
+        // Nobody can pass itself off as a server that is trusted more.
+        security::require(family.level)?;
         return family.add(creation);
     }
     let family = Family::new(creation);
@@ -176,6 +182,9 @@ pub fn open(name: &str, access: Access, disposition: u32, process: u64) -> Resul
     let family = family.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
     if matches!(disposition, file::SUPERSEDE | file::OVERWRITE) {
         return Err(Status::INVALID_PARAMETER);
+    }
+    if access.writes || access.changes {
+        security::require(family.level)?;
     }
     let instances = family.instances.lock().clone();
     for instance in instances {

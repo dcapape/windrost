@@ -10,6 +10,7 @@ How to use mi-os once it is running. To build and start it, see
 - [Installing software](#installing-software)
 - [Settings](#settings)
 - [Registry](#registry)
+- [Programs with fewer rights](#programs-with-fewer-rights)
 - [Disk](#disk)
 - [Time zone](#time-zone)
 - [Copying files over SSH](#copying-files-over-ssh)
@@ -138,19 +139,71 @@ return the same exit codes.
 | `md`, `rd` | Create and delete folders; `rd /s /q` deletes their contents too |
 | `type`, `where`, `ver` | Show a file, find a program and show the version |
 | `tasklist`, `taskkill` | List and end processes: `/fo`, `/fi`, `/im`, `/pid`, `/t`. `tasklist /m` shows the DLLs each one has loaded, and `tasklist /m d3d11.dll`, which ones use that DLL |
+| `findstr` | Search text in files, also with regular expressions: `/s`, `/i`, `/n`, `/r`, `/c:`… |
+| `fc` | Compare two files, as text or with `/b` |
+| `xcopy`, `robocopy` | Copy whole folders. `robocopy /mir` leaves the second one the same as the first |
+| `attrib`, `tree`, `forfiles` | Change attributes, draw a folder tree and run a command for each file |
+| `tar` | Create and extract `.tar`, `.zip`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.lzma`, `.tar.zst` and `.7z`. It asks for the password of a `.zip` or a `.7z` that has one, or takes it from `--passphrase`; `--options zip:encryption=aes256` makes a `.zip` with it. A `.7z` cannot be changed with `-r` or `-u` |
+| `certutil` | Digest of a file (`-hashfile`), Base64 and hexadecimal (`-encode`, `-decode`, `-encodehex`, `-decodehex`), certificates and private keys; see [Certificates](#certificates) |
+| `clip`, `choice`, `chcp`, `help` | Copy to the clipboard, ask in a `.bat`, show and change the code page of the console (65001, UTF-8, at the start) and list the commands |
+| `systeminfo` | Show the system, the processor, the memory and the network cards |
+| `setx` | Save an environment variable for the programs that are opened later |
+| `rundll32`, `regsvr32` | Call a function of a DLL, and register one |
+| `runas` | Open a program with fewer rights; see [Programs with fewer rights](#programs-with-fewer-rights) |
 | `reg` | Read and change the registry: `query`, `add`, `delete`, `copy`, `compare`, `export`, `import` |
 | `autoria` | Show who created and changed a registry entry. Specific to mi-os; see [Registry](#registry) |
 | `ipconfig` | Show the network cards, and ask for the address again; see [Network](#network) |
-| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
+| `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network). It also changes the [firewall](#firewall) |
+| `ping`, `tracert` | Find out whether another computer answers, and the way to it |
+| `nslookup` | Ask a DNS server |
+| `netstat`, `arp` | Show the connections and the computers nearby. `netstat -s` counts what has been sent and received |
+| `route` | Show and change the routes: `print`, `add`, `delete`, `change`. With `-p`, they are kept after restarting |
+| `curl` | Download and send files; it is [rsurl](https://github.com/KarpelesLab/rsurl), with the most common options of curl |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
 | `playforge` | Open the video and music player; see [Video and music](#video-and-music) |
 | `taskmgr` | Open the task manager, [taskman](https://github.com/aufkrawall/taskman) |
 
-`ping`, `findstr` and `xcopy` are not available.
+Each one shows its options with `/?`, or with `--help` in the case of `curl` and `tar`. `sort`, `find`
+and `timeout` are also there, but only inside `cmd`: see below.
+
+PowerShell, `wmic`, `sc`, `schtasks`, `icacls`, `takeown`, `chkdsk`, `diskpart`, `sfc`, `dism` and
+`bcdedit` are not available.
 
 The task manager lists, ends and suspends processes, and shows processor, memory, disk and network
 usage. It does not show the graphics card or the disk and network usage of each program.
+
+### Certificates
+
+`certutil` shows certificates (`.cer`, `.der`, `.pem` and `.p7b`), checks them, and changes the stores
+that programs use:
+
+```
+certutil server.cer
+certutil -verify server.cer intermediate.cer
+certutil -addstore Root company.cer
+certutil -store Root "My company"
+certutil -delstore Root "My company"
+certutil -user -importpfx mine.pfx
+certutil -user -exportpfx "My name" copy.pfx
+```
+
+- The stores belong to the computer, or to the user with `-user`. `-enumstore` lists them.
+- A certificate in `Root` is trusted from then on by the programs that check certificates through
+  Windows, also for signed programs, and one in `Disallowed` never is. Only add those of someone you trust.
+  When a program is going to add one to the user's `Root`, or delete it, mi-os asks you first and shows
+  its name and its digest. It does not ask about the computer's, as in Windows.
+- Mozilla's root certificates are also in `Root`, and cannot be deleted. To stop trusting one, add it to
+  `Disallowed`.
+- `curl`, the package manager and the browsers bring their own root certificates, and do not look at
+  these.
+- `-verify` also asks whether the certificates have been revoked, and says so if there is no way to know.
+- `-importpfx` adds the certificates of a `.pfx` or `.p12` file and keeps their private keys, and
+  `-exportpfx` makes one of those files. They ask for the password, or take it from `-p`. With
+  `NoExport` at the end, an imported key cannot be exported again. RSA and the P-256 and P-384 curves
+  are supported.
+- `-key` lists the private keys, and `-delkey` deletes one. Deleting a certificate leaves its key.
+  They are encrypted on the disk, but **any program of mi-os can use them**.
 
 ### `cmd.exe`
 
@@ -161,9 +214,17 @@ mi-os has its own `cmd.exe`, written from scratch, because many Windows programs
 - `if`, and `for` with `/d`, `/r`, `/l` and `/f`.
 - `set /a`, `set /p`, `%VARIABLE:~2,3%`, `%~nxi` and, with `/v:on`, `!VARIABLE!`.
 - `.bat` and `.cmd` files, with `%1`, `%~dp0`, `goto`, `call`, `shift`, `exit /b` and `setlocal`.
-  Save them as UTF-8 if they contain accented characters.
+  Save them as UTF-8 if they contain accented characters, or put `chcp` with their code page before
+  the lines that have them, such as `chcp 850`. UTF-7 (65000) cannot be used in the console.
 
-Not supported: `assoc`, `ftype`, `mklink` and the `/?` help. `date` and `time` show the date and time
+- `assoc` and `ftype`, to see and change with which program each kind of file is opened.
+- `mklink`, with `/d` and `/j`. There are no hard links (`/h`), because the disk does not have them.
+- `/?`, with the help of each command.
+
+`sort`, `find` and `timeout` are the Windows ones inside `cmd` and in `.bat` files, and the Unix ones
+everywhere else. They are in `C:\Windows\System32\cmd-only`.
+
+`date` and `time` show the date and time
 but cannot change them. `copy one+two three` does not add the final character 26 that Windows adds
 without `/b`.
 
@@ -307,7 +368,8 @@ msiexec                                 list installed products
   `INSTALLFOLDER` or `INSTALLDIR`.
 - It does not run custom actions written as DLLs or scripts, and it does not register services, fonts
   or COM objects. If the package contains any, it tells you which ones at the end.
-- Environment variables are saved in the registry, but new programs do not receive them yet.
+- Environment variables are saved in the registry. Programs opened afterwards from the desktop receive
+  them; the consoles that were already open do not, as on Windows.
 - The package itself is not kept, so you need the `.msi` file to install it again.
 
 ## Settings
@@ -388,8 +450,8 @@ devices. `configuracion barra` can hide the icon.
 ### Language of the programs
 
 Each program uses the first of your languages that it has, when it is opened again. The desktop has
-Spanish, English and Turkish. The texts of mi-os itself, such as those of the commands and the messages, are
-only in Spanish.
+Spanish, English and Turkish. `firewall.exe` has Spanish and English, and uses English if you have neither. The rest of the texts of mi-os itself, such as those of the commands and the buttons of the messages,
+are only in Spanish.
 
 ### Keyboard
 
@@ -429,6 +491,24 @@ that change. A power cut can lose the last second, except for what a program sav
 `RegFlushKey`. To empty the registry, delete those files while no program is open.
 
 Not supported: permissions on keys, links between keys, `HKEY_CURRENT_CONFIG` and performance data.
+
+## Programs with fewer rights
+
+Programs can do anything unless you open them with fewer rights:
+
+```
+runas /trustlevel:0x20000 program.exe
+runas /trustlevel:0x10000 "program.exe with arguments"
+```
+
+- `0x20000`, basic user: it cannot change Windows, the installed programs, the root of `C:` or the
+  registry. It can change your files.
+- `0x10000`, confined: it can only write in `AppData\LocalLow` and in its temporary folder,
+  `AppData\Local\Temp\Low`. Many programs do not expect this and fail to save their settings.
+
+Both open in a console of their own if they need one. What they open has the same limits, and they
+cannot touch the programs that have more rights nor change the firewall. They can still read all your files and use the
+network. `runas /showtrustlevels` lists the levels. There is only one user, so `/user` does not work.
 
 ## Disk
 
@@ -476,10 +556,29 @@ cargo xtask disk C:\folder\disk.vhd
 `cargo xtask build --memory` generates `target/mi-os-memory.iso`, meant for a real computer. With it:
 
 - `C:` is in memory, up to 4 GB. **Everything that you do is lost when you turn it off.**
-- mi-os does not look for the disks of the computer nor write on them. USB sticks do not appear either,
-  not even the one that it starts from.
+- mi-os does not look for the disks of the computer nor write on them.
+- Of the USB sticks, it only opens the volume `REGISTROS` that the image itself brings, of 64 MB. It
+  reads the first sectors of any other one to know that it is not that, and leaves it alone.
 - Setting the time does not change the clock of the computer. mi-os reads it as universal time, and Windows
   keeps local time there: until you set it, the time is wrong by that difference.
+- The touchpad moves the pointer and clicks, if it is of the kind that is connected through I2C to an AMD
+  processor. It works as a plain mouse, without gestures.
+
+Before the desktop, it shows what it has found in the computer: screen, memory, PCI and USB devices,
+Bluetooth, and the wifi card with how many access points it hears. It stays there so that you can take a
+photo, until you press Enter or three minutes go by. With Esc the computer turns off instead. No mouse is needed: from the desktop, the Windows key opens the
+Start menu, and `poweroff` in the command line turns it off.
+If it hangs before that, the last line that starts with `Ahora:` says what it was doing.
+
+Everything that the kernel says, from power-on until you turn it off, is also kept in the volume
+`REGISTROS`, in `registro-1.txt`, `registro-2.txt` and so on, one for each time. Unless it has stopped
+before finding the stick, you can read it in Windows afterwards. In mi-os that volume is usually `D:`,
+and you can keep other files there too. Writing the image to the stick again erases it.
+
+Take the stick out only once the computer is off. If you take it out before, mi-os says so and goes on,
+but that file may be left unfinished.
+
+Neither the photo nor the file shows names or whole addresses of the devices around.
 
 > [!WARNING]
 > It has only been tested in VirtualBox. The ISO of `cargo xtask build` is not for a real computer: it does
@@ -563,6 +662,54 @@ servers.
 
 The proxy is used by the programs that ask Windows for it, as in Windows. mi-os does not detect it by
 itself and does not run configuration scripts (`.pac`).
+
+### Firewall
+
+Nothing on the network can reach the programs of mi-os unless a rule allows it. What the programs ask for
+does come back, and they can connect to each other inside the computer. The only rules at the start answer
+`ping`, and only to the computers on the same network.
+
+`firewall`, also in Start, shows and changes it. It is in Spanish and in English, depending on the
+[languages you have chosen](#language-of-the-programs); here are its Spanish names:
+
+- **Firewall de este equipo:** turns it on and off, and chooses what is done with what no rule mentions.
+- **Reglas de entrada** and **Reglas de salida:** what can come in and go out. Each rule allows or blocks, and
+  can be for one program, protocol, ports and addresses. If one allows something and another blocks it, the
+  one that blocks wins.
+- **Conexiones:** which programs are connected or waiting. A rule can be made from any of them.
+- **Bloqueos:** what has not been let through since the computer started. To let a program receive
+  connections, open it, connect from the other computer, select it here and choose **Permitir…**
+
+The actions are on the right, in the menus and with the right button. `Ctrl+1` to `Ctrl+5` change what is
+shown, `Ctrl+N` makes a rule, `Ctrl+H` enables or disables it, and `Supr` deletes it.
+
+Changes take effect at once, also for the connections that are already open, and are kept after restarting.
+
+| Command | What it does |
+|---|---|
+| `netsh advfirewall show allprofiles` | Whether it is on, and what it does without a rule |
+| `netsh advfirewall set allprofiles state off` | Turn it off. With `on`, turn it on |
+| `netsh advfirewall show blocked` | What it has blocked. It is specific to mi-os |
+| `netsh advfirewall firewall show rule name=all` | The rules |
+| `netsh advfirewall firewall add rule name="Web" dir=in action=allow protocol=tcp localport=80,443` | Add one. It also takes `program`, `remoteip`, `remoteport` and `enable` |
+| `netsh advfirewall firewall set rule name="Web" new enable=no` | Change it |
+| `netsh advfirewall firewall delete rule name="Web"` | Delete it |
+| `netsh advfirewall reset` | Go back to the rules at the start |
+
+#### The same program on Windows
+
+`firewall.exe` can be copied to Windows 11, where it shows and changes the firewall of Windows. There:
+
+- Each kind of network (domain, private and public) is turned on and off separately, and each rule says in
+  which ones it applies.
+- What a rule asks for that cannot be changed here, such as a service, is shown in **Además** and kept.
+- Looking at the rules is allowed to anyone. Changing them, and seeing **Bloqueos**, needs an administrator:
+  the program offers to open again as one.
+- Rules made by others are not seen until **Actualizar** (`F5`).
+- **Restaurar** also deletes the rules that other programs have added. Save a copy before with
+  `netsh advfirewall export file.wfw`.
+
+It has only been tested with a simulated Windows firewall, not on a real Windows.
 
 ## Copying files over SSH
 

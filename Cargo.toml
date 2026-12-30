@@ -8,11 +8,14 @@ members = [
     "firmware",
     "kernel",
     "programas",
+    "touchpad",
     "usuario/combase",
     "usuario/consola",
+    "usuario/codepages",
     "usuario/comctl32",
     "usuario/comdlg32",
     "usuario/crypt32",
+    "usuario/curl",
     "usuario/d2d1",
     "usuario/d3dcompiler",
     "usuario/d3d12",
@@ -33,6 +36,7 @@ members = [
     "usuario/msvcp140",
     "usuario/msvcrt",
     "usuario/ntdll",
+    "usuario/ntfind",
     "usuario/oleacc",
     "usuario/oleaut32",
     "usuario/ordenes",
@@ -40,18 +44,22 @@ members = [
     "usuario/explorer",
     "usuario/player",
     "usuario/regedit",
+    "usuario/firewall",
     "usuario/rpcrt4",
     "usuario/scp",
     "usuario/secur32",
     "usuario/sspi_rs",
     "usuario/mfcodecs",
     "usuario/mfplat",
+    "usuario/sevenzip",
     "usuario/shell32",
     "usuario/shutdown",
+    "usuario/tar",
     "usuario/tzutil",
     "usuario/user32",
     "usuario/usp10",
     "usuario/dwrite",
+    "usuario/utiles",
     "usuario/uxtheme",
     "usuario/version",
     "usuario/vulkan",
@@ -73,7 +81,7 @@ edition = "2024"
 # Con el permiso adicional de EXCEPTION.md.
 license = "GPL-3.0-or-later"
 
-# Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `msvcrt.dll` y `msvcp140.dll`, `puressh` trae `scp.exe`, `ash` es de
+# Bibliotecas externas: `fontdue` dibuja las letras, `ttf-parser` es de `dwrite.dll` y `gdi32.dll`, `libm` es de `gdi32.dll`, `msvcrt.dll` y `msvcp140.dll`, `puressh` trae `scp.exe`, `rsurl`, `curl.exe`, `tar`, `flate2` y `zip` son de `tar.exe`, `windows-sys` es de `find.exe`, `ash` es de
 # `vulkan.exe`, `unicode-normalization` es de `kernel32.dll`, `tokio` es de `tuberias_tokio.exe`, `md-5`, `sha1` y `sha2` son también de `kernel32.dll`,
 # `miniz_oxide`, `weezl` y `zune-jpeg`, de las DLL que abren imágenes (`user32.dll`, `oleaut32.dll` y `gdiplus.dll`; la primera, también de `gdi32.dll`, para los PDF), `tiny-skia`, de `d2d1.dll`, `harfrust`, `unicode-bidi`, `unicode-linebreak` y `unicode-script`, de `dwrite.dll` (`unicode-bidi`, también de `usp10.dll`), y las demás son de `gestor.exe` y `crypt32.dll`. La versión es exacta: se cambia con `cargo xtask components update`, que pasa las pruebas antes de aceptarla.
 [workspace.dependencies]
@@ -81,6 +89,9 @@ aes = { version = "=0.9.4", default-features = false }
 ash = { version = "=0.38.0", default-features = false, features = ["std"] }
 cab = { version = "=0.6.0" }
 compcol = { version = "=0.8.3", default-features = false, features = ["bcj", "bcj2", "lzma2"] }
+des = { version = "=0.9.0", default-features = false }
+encoding_rs = { version = "=0.8.44", default-features = false, features = ["alloc"] }
+flate2 = { version = "=1.2.0", default-features = false, features = ["rust_backend"] }
 fontdue = { version = "=0.9.5", default-features = false }
 getrandom = { version = "=0.4.4", default-features = false }
 ghash = { version = "=0.6.0", default-features = false }
@@ -96,6 +107,7 @@ p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 puressh = { version = "=0.2.10", default-features = false, features = ["client", "compress"] }
 rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+rc2 = { version = "=0.9.0", default-features = false }
 rsa = { version = "=0.10.0", default-features = false }
 # Con lo que da de la configuración de cada vídeo, que no está en lo de siempre.
 rust_h264 = { version = "=0.6.1", features = ["dev-internals"] }
@@ -103,6 +115,7 @@ rust_h265 = { version = "=0.5.0" }
 rustls = { version = "=0.23.49", default-features = false }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["alloc"] }
+rsurl = { version = "=0.1.26", default-features = false, features = ["idn", "purecrypto-tls", "ssh"] }
 rusty-opus = { version = "=1.2.4" }
 rusty_aac = { version = "=2.3.1" }
 rusty_vp9 = { version = "=0.4.0" }
@@ -110,6 +123,7 @@ schannel = { version = "=0.1.31" }
 secrecy = { version = "=0.10.3" }
 sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
+tar = { version = "=0.4.47", default-features = false }
 tar-no-std = { version = "=0.6.0", default-features = false }
 # Sin su `aws-lc-rs`, que está en C, ni lo que busca servidores por HTTP.
 sspi = { version = "=0.24.0", default-features = false }
@@ -123,6 +137,7 @@ unicode-linebreak = { version = "=0.1.5" }
 unicode-normalization = { version = "=0.1.26", default-features = false }
 unicode-script = { version = "=0.5.9", default-features = false }
 vp8-decoder = { version = "=0.1.3" }
+webpki-root-certs = { version = "=1.0.12" }
 webpki-roots = { version = "=1.0.12" }
 weezl = { version = "=0.2.1", default-features = false, features = ["alloc"] }
 windows = { version = "=0.62.2", features = [
@@ -139,6 +154,16 @@ windows = { version = "=0.62.2", features = [
 ] }
 # Lo que pide `windows` para hacer objetos COM.
 windows-core = { version = "=0.62.2" }
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Environment",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+zip = { version = "=9.10.1", default-features = false, features = ["aes-crypto", "deflate-flate2", "deflate64"] }
 zune-core = { version = "=0.5.6", default-features = false }
 zune-jpeg = { version = "=0.5.19", default-features = false }
 
@@ -155,6 +180,9 @@ opt-level = 3
 
 [profile.dev.package.firmware]
 opt-level = 3
+
+[profile.dev.package.touchpad]
+opt-level = 1
 
 # Para los programas y las DLL de Windows.
 [profile.usuario]

@@ -315,6 +315,7 @@ fn main() {
     // Without waiting for any: the last one is the one that stays.
     let mut bursts = 0;
     for last in 0..PAGES.len() {
+        println!("ráfaga hasta {}", PAGES[last].0);
         for step in 1..=PAGES.len() {
             let to = (last + 5 * step) % PAGES.len();
             press(open, at, to);

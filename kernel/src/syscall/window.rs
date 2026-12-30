@@ -2,10 +2,10 @@
 
 use super::{Call, Result};
 use crate::object::Object;
-use crate::{display, input, layouts, power, scheduler, window};
+use crate::{display, input, layouts, power, process, scheduler, security, window};
 use alloc::vec::Vec;
 use comun::keyboard::{Chosen, KeyboardOptions, OPTIONS};
-use comun::nt::{Status, job};
+use comun::nt::{Status, integrity, job};
 use comun::window::operation::*;
 use comun::window::{DisplayColors, NewWindow, Placement, Present, Rect};
 
@@ -26,6 +26,9 @@ impl Call<'_> {
         match operation {
             CREATE => {
                 let new: NewWindow = self.read(a)?;
+                for other in [new.parent, new.owner] {
+                    self.check_window(other as u32)?;
+                }
                 let creation = window::Creation {
                     class: self.units(new.class as u64, new.class_length as usize)?,
                     title: self.units(new.title as u64, new.title_length as usize)?,
@@ -42,7 +45,10 @@ impl Call<'_> {
             DESTROY => window::destroy(thread, window)?,
             INFO => self.write(a, window::info(window)?)?,
             SET_STYLE => window::set_style(thread, window, a as u32, b as u32)?,
-            SET_TITLE => window::set_title(window, self.units(a, b as u32 as usize)?)?,
+            SET_TITLE => {
+                self.check_window(window)?;
+                window::set_title(window, self.units(a, b as u32 as usize)?)?;
+            }
             GET_TEXT => {
                 let text = window::text(window, d as u32 != 0)?;
                 self.write_many(a, &text[..text.len().min(b as u32 as usize)])?;
@@ -61,17 +67,44 @@ impl Call<'_> {
                     b as u32 != 0,
                 )?;
             }
-            INVALIDATE => window::invalidate(window, self.optional_rect(a)?, b as u32 != 0)?,
-            REPAINT => window::repaint(window)?,
-            VALIDATE => window::validate(window, self.optional_rect(a)?)?,
+            INVALIDATE => {
+                self.check_window(window)?;
+                window::invalidate(window, self.optional_rect(a)?, b as u32 != 0)?;
+            }
+            REPAINT => {
+                self.check_window(window)?;
+                window::repaint(window)?;
+            }
+            VALIDATE => {
+                self.check_window(window)?;
+                window::validate(window, self.optional_rect(a)?)?;
+            }
             GET_MESSAGE => {
                 let range = (b as u32, c as u32);
                 let found = window::get_message(thread, handle, range, d as u32)?;
                 self.write(a, found)?;
             }
-            POST => window::post(window, a as u32, b, c)?,
-            POST_THREAD => window::post_thread(a as u32 as u64, b as u32, c, d)?,
+            POST if window == window::BROADCAST => {
+                for window in window::children(0)? {
+                    if self.check_message(window, a as u32).is_ok() {
+                        // It may no longer be there.
+                        let _ = window::post(window, a as u32, b, c);
+                    }
+                }
+            }
+            POST => {
+                self.check_message(window, a as u32)?;
+                window::post(window, a as u32, b, c)?;
+            }
+            POST_THREAD => {
+                let target = a as u32 as u64;
+                if let Some(target) = scheduler::find(target) {
+                    security::check_process(&target.process)?;
+                }
+                window::post_thread(target, b as u32, c, d)?;
+            }
             SEND => {
+                self.check_message(window, a as u32)?;
                 let id = window::send(thread, window, a as u32, b, c)?;
                 self.write(d, id)?;
             }
@@ -90,7 +123,19 @@ impl Call<'_> {
             }
             SET_CAPTURE => window::set_capture(thread, window)?,
             STATE => self.write(a, window::state(thread))?,
-            KEYS => self.write(a, window::keys(thread, b as u32 != 0))?,
+            KEYS => {
+                let now = b as u32 != 0;
+                // What is typed for someone of a higher level is not for this one.
+                let keys = match now
+                    && self
+                        .check_window(window::state(thread).foreground as u32)
+                        .is_err()
+                {
+                    true => [0; 256],
+                    false => window::keys(thread, now),
+                };
+                self.write(a, keys)?;
+            }
             SET_CURSOR => window::set_cursor(a as u32),
             MOVE_CURSOR => window::move_cursor(a as i32, b as i32),
             CHILDREN => {
@@ -109,7 +154,10 @@ impl Call<'_> {
             TRACK => window::track(thread, window, a as u32 != 0)?,
             SET_LAYER => window::set_layer(thread, window, a as u32, b as u32, c as u32)?,
             QUIT => window::quit(thread, a),
-            SET_PARENT => window::set_parent(thread, window, a as u32)?,
+            SET_PARENT => {
+                self.check_window(a as u32)?;
+                window::set_parent(thread, window, a as u32)?;
+            }
             SET_CLIPBOARD => {
                 self.check_job(comun::nt::job::NO_WRITE_CLIPBOARD)?;
                 let length = c as usize;
@@ -135,21 +183,36 @@ impl Call<'_> {
             }
             SET_MARGIN => window::set_margin(thread, window, a as i32)?,
             CLIPBOARD_VIEWER => {
+                self.check_window(window::clipboard_viewer_now())?;
                 let old = window::clipboard_viewer((b as u32 != 0).then_some(window))?;
                 self.write(a, old as u64)?;
             }
-            MOUSE => input::pretend_mouse(thread.id, a as u32, (b as i32, c as i32), d as i32),
+            // It could reach anyone, because the window in the foreground can change on the way.
+            MOUSE => {
+                security::require(integrity::HIGH)?;
+                input::pretend_mouse(thread.id, a as u32, (b as i32, c as i32), d as i32);
+            }
             IS_HUNG => self.write(a, window::is_hung(window)? as u32)?,
-            KEY => input::pretend_key(thread.id, a as u8, b as u16, c as u32),
+            KEY => {
+                security::require(integrity::HIGH)?;
+                input::pretend_key(thread.id, a as u8, b as u16, c as u32);
+            }
             WORK_AREA => {
                 let new = if b as u32 != 0 {
+                    security::require(integrity::MEDIUM)?;
                     Some(self.read(a)?)
                 } else {
                     None
                 };
                 self.write(a, window::work_area(thread, new))?;
             }
-            LOW_HOOK => window::set_low_hook(thread, a as u32, b as u32 != 0)?,
+            LOW_HOOK => {
+                // They see what is typed for everyone.
+                if b as u32 != 0 {
+                    security::require(integrity::HIGH)?;
+                }
+                window::set_low_hook(thread, a as u32, b as u32 != 0)?;
+            }
             CURSOR_IMAGE => {
                 let (width, height) = (b as u32 as i32, (b >> 32) as i32);
                 let allowed = 1..=window::LARGEST_CURSOR;
@@ -185,7 +248,11 @@ impl Call<'_> {
                 };
                 window::set_region(thread, window, region)?;
             }
-            ADD_HOT_KEY => window::add_hot_key(thread, window, a as u32, b as u32, c as u16)?,
+            ADD_HOT_KEY => {
+                // With one for each key, it would find out what is typed.
+                security::require(integrity::MEDIUM)?;
+                window::add_hot_key(thread, window, a as u32, b as u32, c as u16)?;
+            }
             REMOVE_HOT_KEY => window::remove_hot_key(thread, window, a as u32)?,
             DISPLAY_MODES => {
                 let (mode, sizes) = display::modes();
@@ -194,6 +261,7 @@ impl Call<'_> {
                 self.write(d, sizes.len() as u32)?;
             }
             SET_DISPLAY_MODE => {
+                security::require(integrity::MEDIUM)?;
                 let mode = match a {
                     0 => None,
                     _ => Some(self.read(a)?),
@@ -201,12 +269,18 @@ impl Call<'_> {
                 display::set_mode(self.process.id, mode, b as u32)?;
             }
             DISPLAY_COLORS => self.write(a, display::colors())?,
-            SET_DISPLAY_COLORS => display::set_colors(self.read::<DisplayColors>(a)?)?,
+            SET_DISPLAY_COLORS => {
+                security::require(integrity::MEDIUM)?;
+                display::set_colors(self.read::<DisplayColors>(a)?)?;
+            }
             DISPLAY_RAMP => {
                 let ramp = display::ramp().ok_or(Status::NOT_FOUND)?;
                 self.write_many(a, &ramp)?;
             }
-            SET_DISPLAY_RAMP => display::set_ramp(self.read_many(a, 3 * 256)?),
+            SET_DISPLAY_RAMP => {
+                security::require(integrity::MEDIUM)?;
+                display::set_ramp(self.read_many(a, 3 * 256)?);
+            }
             KEYBOARDS => {
                 let (all, used) = layouts::list();
                 self.write_many(a, &all[..all.len().min(b as u32 as usize)])?;
@@ -214,6 +288,7 @@ impl Call<'_> {
                 self.write(d, used as u32)?;
             }
             SET_KEYBOARDS => {
+                security::require(integrity::MEDIUM)?;
                 const MOST: usize = 256;
                 let count = (b as u32 as usize).min(MOST);
                 layouts::set(&self.read_many::<Chosen>(a, count)?, c as u32 as usize)?;
@@ -226,18 +301,41 @@ impl Call<'_> {
             USE_KEYBOARD => layouts::switch(a as u32)?,
             KEYBOARD_OPTIONS => self.write_many(a, &layouts::options().numbers())?,
             SET_KEYBOARD_OPTIONS => {
+                security::require(integrity::MEDIUM)?;
                 let numbers = self.read_many(a, OPTIONS)?;
                 let numbers = *numbers.first_chunk().ok_or(Status::INVALID_PARAMETER)?;
                 layouts::set_options(KeyboardOptions::from_numbers(numbers))?;
             }
             END => {
                 self.check_job(job::NO_EXIT_WINDOWS)?;
+                security::require(integrity::MEDIUM)?;
                 power::order(a as u32, b as u32 != 0)?;
             }
             QUEUE_STATUS => self.write(a, window::queue_status(thread))?,
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(Status::SUCCESS)
+    }
+
+    /// Fails if that window belongs to a process of a higher level.
+    fn check_window(&self, window: u32) -> Result {
+        if self.thread.level() >= integrity::HIGH || window == 0 {
+            return Ok(());
+        }
+        let owner = window::info(window)?.process as u64;
+        match process::find(owner) {
+            Some(owner) => security::check_process(&owner),
+            None => Ok(()),
+        }
+    }
+
+    /// The same, for giving it a message. The one that does nothing always arrives: it is used to
+    /// find out whether someone answers.
+    fn check_message(&self, window: u32, message: u32) -> Result {
+        match message {
+            0 => Ok(()),
+            _ => self.check_window(window),
+        }
     }
 
     fn units(&self, address: u64, count: usize) -> Result<Vec<u16>> {

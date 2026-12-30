@@ -106,7 +106,7 @@ unsupported! {
     SetComputerNameExW
     GetSystemFirmwareTable
     GetProcessInformation GetProcessDEPPolicy GetProcessMitigationPolicy
-    SetTokenInformation ImpersonateAnonymousToken
+    ImpersonateAnonymousToken
 }
 
 #[unsafe(no_mangle)]

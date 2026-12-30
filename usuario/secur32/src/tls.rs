@@ -64,6 +64,8 @@ pub struct Options {
     /// Otherwise, the program checks it.
     pub checks_certificate: bool,
     pub ignored: u32,
+    /// What is looked at to know whether they have been revoked.
+    pub revocation: u32,
 }
 
 /// Checks the certificate, if due, and records what is wrong with it.
@@ -72,6 +74,7 @@ struct Verifier {
     provider: Arc<CryptoProvider>,
     checks: bool,
     ignored: u32,
+    revocation: u32,
     name: String,
     problem: Arc<AtomicU32>,
 }
@@ -90,7 +93,7 @@ impl ServerCertVerifier for Verifier {
                 .chain(others)
                 .map(|der| der.to_vec())
                 .collect();
-            let problem = trust::check(&chain, &self.name, self.ignored);
+            let problem = trust::check(&chain, &self.name, self.ignored, self.revocation);
             if problem != 0 {
                 self.problem.store(problem, Relaxed);
                 return Err(CertificateError::ApplicationVerificationFailure.into());
@@ -198,6 +201,7 @@ impl Channel {
             checks: options.checks_certificate,
             // Without a name there is nothing to compare it with.
             ignored: options.ignored | if name.is_empty() { IGNORE_NAME } else { 0 },
+            revocation: options.revocation,
             name: name.into(),
             problem: problem.clone(),
         };

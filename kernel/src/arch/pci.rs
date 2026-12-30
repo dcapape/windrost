@@ -39,6 +39,13 @@ impl Device {
         }
     }
 
+    /// Bus, device and function, as they are usually written.
+    pub fn place(self) -> impl core::fmt::Display {
+        let Self(place) = self;
+        let (bus, device, function) = (place >> 16 & 0xFF, place >> 11 & 0x1F, place >> 8 & 7);
+        core::fmt::from_fn(move |f| write!(f, "{bus:02x}:{device:02x}.{function}"))
+    }
+
     /// Vendor and model.
     pub fn id(self) -> (u16, u16) {
         let id = self.read(0);

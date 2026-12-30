@@ -6,6 +6,7 @@
 use crate::expand::current_folder;
 use crate::parse::{self, Error, Node, is_separator};
 use crate::{Shell, complain, inside, put};
+use ordenes::pages;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
@@ -123,6 +124,9 @@ fn read_line(file: &mut impl BufRead, at: &mut u64) -> io::Result<Option<String>
         line.pop();
     }
     let line = &line[start..];
+    if pages::other().is_some() {
+        return Ok(Some(pages::decode(line).into_owned()));
+    }
     let text = std::str::from_utf8(line).map(str::to_owned);
     // What is not UTF-8 usually comes from a Windows in Spanish.
     Ok(Some(text.unwrap_or_else(|_| {

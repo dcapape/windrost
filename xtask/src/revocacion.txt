@@ -1,0 +1,25 @@
+sin preguntar: cadena 0x0, 0x0, sin exigir saberlo 0x0 []
+bueno, sin red: cadena 0x1000040, 0x80092013, sin exigir saberlo 0x0 []
+bueno: cadena 0x0, 0x0, sin exigir saberlo 0x0 [/intermedio.crl]
+bueno, toda la cadena: cadena 0x0, 0x0, sin exigir saberlo 0x0 [/raiz.crl]
+bueno, otra vez sin red: cadena 0x0, 0x0, sin exigir saberlo 0x0 []
+revocado: cadena 0x4, 0x80092010, sin exigir saberlo 0x80092010 []
+revocado, firmado antes: cadena 0x0, 0x0, sin exigir saberlo 0x0 []
+sin lista: cadena 0x40, 0x80092012, sin exigir saberlo 0x0 []
+lista falsa: cadena 0x40, 0x80092012, sin exigir saberlo 0x0 [/falsa.crl]
+lista vieja: cadena 0x40, 0x80092012, sin exigir saberlo 0x0 [/vieja.crl]
+lista perdida: cadena 0x1000040, 0x80092013, sin exigir saberlo 0x0 [/no-esta.crl]
+lista perdida, enseguida: cadena 0x1000040, 0x80092013, sin exigir saberlo 0x0 []
+sin servidor: cadena 0x1000040, 0x80092013, sin exigir saberlo 0x0 []
+lista de una parte: cadena 0x0, 0x0, sin exigir saberlo 0x0 [/parte.crl]
+lista de otra parte: cadena 0x40, 0x80092012, sin exigir saberlo 0x0 [/parte-de-otro.crl]
+de una autoridad retirada: cadena 0x44, 0x80092010, sin exigir saberlo 0x80092010 [/intermedio.crl]
+sin su raíz: cadena 0x10040 []
+preguntar por bueno: 0, el 1, 0x80092012, motivo 0
+preguntar por revocado: 0, el 0, 0x80092010, motivo 1
+preguntar por retirado: 0, el 0, 0x80092010, motivo 1
+preguntar por sin quien lo firma: 0, el 0, 0x80092012, motivo 0
+confianza de lo de Microsoft: 0x0
+confianza de lo cambiado: 0x80096010
+confianza de lo que no tiene fecha: 0x800b0101
+confianza de lo de una raíz desconocida: 0x800b0109

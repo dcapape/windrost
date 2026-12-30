@@ -1,7 +1,7 @@
 //! `copy`, `move`, `del`, `ren`, `type` and `where`.
 
 use crate::words::{self, Words, expand, has_wildcards, matches, split};
-use crate::{Result, ask, failure, say};
+use crate::{Result, ask, failure, raw_output, say};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -330,7 +330,8 @@ pub fn show(arguments: &[String]) -> Result {
                 eprintln!("\n{}\n\n", file.display());
             }
             let mut input = File::open(&file).map_err(|error| format!("{path}: {error}"))?;
-            io::copy(&mut input, &mut io::stdout())?;
+            // The bytes as they are: the console knows in which page they are.
+            io::copy(&mut input, &mut raw_output())?;
         }
     }
     io::stdout().flush()?;

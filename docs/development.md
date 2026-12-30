@@ -42,7 +42,7 @@ your computer, see [Getting started](../README.md#getting-started).
 | `console.rs`, `terminal.rs`, `letters.rs` | Text consoles |
 | `device.rs`, `virtio.rs` | What the drivers of the devices have in common |
 | `fs/` | IDE, SATA, NVMe and VirtIO disks, FAT32, journal, open files, change notifications, USB sticks and shared folders as drives |
-| `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP and `\Device\Afd` |
+| `net/` | Intel e1000, AMD PCnet and VirtIO cards, IPv4, IPv6, UDP, TCP, DHCP, the firewall and `\Device\Afd` |
 | `wifi/`, `second.rs` | The wifi card and what goes through it, and the second serial port, where the tests put made-up adapters. The passwords are not here, but in the service |
 | `power.rs` | Shutdown and restart, through ACPI, after asking the programs; the power button |
 | `host.rs`, `host/` | VirtualBox: pointer, size of the window, clock, shared clipboard and shared folders |
@@ -59,9 +59,14 @@ registry, which is implemented in `usuario/kernel32/src/registry/`.
 | Folder | Program |
 |---|---|
 | `gestor/` | Package manager, its catalog and the launcher used for commands |
-| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir` |
+| `ordenes/` | `cmd.exe`, `reg.exe` and Windows commands such as `dir`. The `/?` texts of all of them are in `src/help.txt` |
+| `utiles/` | The rest of the Windows commands: `utiles.exe` has those of files, text and system, and `redes.exe` those of the network. Also `rundll32.exe` and `regsvr32.exe` |
+| `ntfind/` | The `find` of DOS, by Microsoft. Only `main.rs` is ours: do not change the rest |
+| `curl/`, `tar/` | `curl.exe`, which is the program of `rsurl` with another name (`build.rs`), and `tar.exe` |
+| `sevenzip/` | A library that reads and writes `.7z` files, for the manager and `tar.exe` |
 | `consola/` | Console window |
 | `regedit/` | Registry editor |
+| `firewall/` | Rules of the firewall, that of mi-os (`mios.rs`) or that of Windows (`windows.rs`). It shares `native.rs` and `form.rs` with `regedit/` |
 | `explorer/` | File window |
 | `player/` | Plays `.wav` files |
 | `msiexec/` | `.msi` installer |
@@ -80,6 +85,7 @@ Other folders:
 | `bluetooth/` | The Bluetooth protocols, from the radio up, without any input or output of their own. The kernel uses them, and so do their tests, which run on this Windows: `cargo test -p bluetooth`. It also has a made-up radio with devices around it |
 | `firmware/` | Where the files that adapters need each time they are turned on are kept, and how they are compressed. `cargo xtask components prepare` downloads them, `xtask` puts them in the image with their licenses, and the kernel reads them. They never go inside the kernel: their licenses do not allow it to be under the GPL |
 | `wifi/` | The wifi protocols, like `bluetooth/`: frames, networks and coming into one. The passwords and the keys of WPA2 and WPA3 are apart, in `wifi/keys`, because they need libraries, and the kernel has none. `cargo test -p wifi -p wifi-keys` tests them with the examples of the standard and a made-up access point. The drivers of the real cards are libraries too, and do not know how they are plugged in: `wifi/mediatek` is that of the MT7921 and MT7922, and `cargo test -p wifi-mediatek` tests it with a made-up chip, by USB and by PCI Express. The kernel gives it the first one in `kernel/src/usb/wireless.rs` and the second one in `kernel/src/wifi/slot.rs` |
+| `touchpad/` | The touchpads that are connected through I2C: how they are found in the ACPI tables, their controller and what they say. The kernel uses it, and so do its tests, with a made-up laptop: `cargo test -p touchpad` |
 | `programas/`, `ejemplos/` | Test programs. Those in `ejemplos/` are linked like any Rust program. `ejemplos/videos/` has the clips of `video.exe`, made with FFmpeg |
 | `cortes/` | Simulates power cuts on a disk in memory, using the kernel's file system code |
 | `xtask/` | Generates the ISO, controls VirtualBox, runs the tests and manages components |
@@ -124,6 +130,8 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `system-dlls` | Libraries without which many programs do not start. It needs the Internet |
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
+| `windows-commands` | The Windows commands that are programs, called from `cmd`. Some write in the registry, so it is not compared with Windows |
+| `firewall` | Rules of the firewall with `netsh` and with its window, only inside mi-os |
 | `virtualbox-window`, `shared-clipboard`, `power-button` | What is done from the window of VirtualBox. The clipboard is one for the test, not yours |
 | `shared-folders` | The folders that VirtualBox shares, made for the test, as drives |
 | `saved-state`, `saved-state-sata`, `saved-state-nvme`, `saved-state-virtio` | Saving the state of the machine with sound, network and files in use, and going on, with each set of devices |
@@ -143,6 +151,7 @@ UEFI ones also have twice the memory, because the firmware keeps a part and the 
 | `wifi` | Going into the networks of a made-up card, on the second serial port, with WPA2, with WPA3, open and hidden, and `netsh wlan`. Also after a restart. What goes through the air is left in `wifi.radio.txt` |
 | `settings-wifi` | Wifi page of the settings window, with the same card |
 | `taskbar-bluetooth` | The Bluetooth icon of the taskbar and its menu, with the made-up radio |
+| `touchpad` | A made-up touchpad moves the pointer in front of a program. The virtual machines do not have any |
 | `usb-kernel`, `usb-input` | The USB controller, with a disc drive, a keyboard and a mouse of VirtualBox |
 | `usb-stick` | Two USB sticks made by the test, one of them plugged in and out while it is used, and what is in it afterwards, read from Windows |
 | `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |

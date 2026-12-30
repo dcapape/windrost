@@ -115,6 +115,12 @@ const NARROWEST: i32 = 80;
 const SETTINGS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit";
 const LAST_KEY: &str = "LastKey";
 
+/// Those that it asks for, and how they end.
+const FILES: (&str, &str) = (
+    "Archivos de registro (*.reg)\0*.reg\0Todos los archivos\0*.*\0",
+    "reg",
+);
+
 struct App {
     window: Window,
     address: Window,
@@ -804,7 +810,9 @@ impl App {
     }
 
     fn import(&self) {
-        if let Some(file) = self.window.ask_file("Importar archivo del registro", false)
+        if let Some(file) = self
+            .window
+            .ask_file("Importar archivo del registro", FILES, false)
             && crate::import_asking(self.window, &file)
         {
             self.command(id::REFRESH);
@@ -813,7 +821,10 @@ impl App {
 
     fn export(&self) {
         let path = self.path.borrow().clone();
-        if let Some(file) = self.window.ask_file("Exportar archivo del registro", true) {
+        if let Some(file) = self
+            .window
+            .ask_file("Exportar archivo del registro", FILES, true)
+        {
             set_cursor(cursor::WAIT);
             let result = crate::export(&file, path.as_ref());
             set_cursor(cursor::ARROW);

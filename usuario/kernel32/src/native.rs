@@ -284,6 +284,7 @@ unsafe extern "system" {
         attributes: u32,
         options: u32,
     ) -> Status;
+    pub fn NtTokenControl(operation: u32, object: u64, a: u64, b: u64) -> Status;
     pub fn NtSetHandleInherit(handle: u64, inherit: u32, now: *mut u32) -> Status;
     pub fn NtCreateProcessFromRequest(request: *mut NewProcess) -> Status;
     pub fn NtCreateAnonymousPipe(reader: *mut u64, writer: *mut u64, inherit: u32) -> Status;

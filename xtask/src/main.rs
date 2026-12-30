@@ -51,7 +51,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 43] = [
+const PACKAGES: [&str; 44] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -59,6 +59,7 @@ const PACKAGES: [&str; 43] = [
     "gdi32",
     "msimg32",
     "user32",
+    "codepages",
     "comctl32",
     "msftedit",
     "ws2_32",
@@ -105,8 +106,15 @@ const SCP: &str = "scp";
 const ORDERS: &str = "ordenes";
 /// The one that knows the passwords of the wifi networks.
 const WIFI_SERVICE: &str = "wlansvc";
+/// The rest of the Windows commands: those of files, text and system (`utiles.exe`), those of the
+/// network (`redes.exe`), `rundll32.exe` and `regsvr32.exe`.
+const TOOLS: &str = "utiles";
+/// `curl.exe`, `tar.exe` and the `find.exe` of DOS.
+const OTHER_TOOLS: [&str; 3] = ["curl", "tar-mios", "ntfind"];
 /// And the registry editor, which on Windows is not in `System32`.
 const EDITOR: &str = "regedit";
+/// The rules of the firewall.
+const FIREWALL: &str = "firewall";
 /// The folders window, which is with it.
 const EXPLORER: &str = "explorer";
 /// What `.wav` files are opened with.
@@ -129,7 +137,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 134] = [
+const PROGRAMS: [(&str, &str); 146] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -139,6 +147,7 @@ const PROGRAMS: [(&str, &str); 134] = [
     ("gdi32.dll", SYSTEM),
     ("msimg32.dll", SYSTEM),
     ("user32.dll", SYSTEM),
+    ("codepages.dll", SYSTEM),
     ("comctl32.dll", SYSTEM),
     ("comdlg32.dll", SYSTEM),
     ("msftedit.dll", SYSTEM),
@@ -192,6 +201,7 @@ const PROGRAMS: [(&str, &str); 134] = [
     ("wlansvc.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),
     ("regedit.exe", WINDOWS_FOLDER),
+    ("firewall.exe", SYSTEM),
     ("explorer.exe", WINDOWS_FOLDER),
     ("player.exe", SYSTEM),
     ("msiexec.exe", SYSTEM),
@@ -237,6 +247,7 @@ const PROGRAMS: [(&str, &str); 134] = [
     ("apagado.exe", TESTS),
     ("extras.exe", TESTS),
     ("registro.exe", TESTS),
+    ("cortafuegos.exe", TESTS),
     ("paquetes.exe", TESTS),
     ("permisos.exe", TESTS),
     ("nombres.exe", TESTS),
@@ -248,6 +259,8 @@ const PROGRAMS: [(&str, &str); 134] = [
     ("msvcp.exe", TESTS),
     ("avx.exe", TESTS),
     ("trabajos.exe", TESTS),
+    ("confinado.exe", TESTS),
+    ("revocacion.exe", TESTS),
     ("vigilancia.exe", TESTS),
     ("tzutil.exe", SYSTEM),
     ("zona.exe", TESTS),
@@ -264,6 +277,13 @@ const PROGRAMS: [(&str, &str); 134] = [
     ("wifi.exe", TESTS),
     ("settings_bluetooth.exe", TESTS),
     ("settings_wifi.exe", TESTS),
+    ("utiles.exe", SYSTEM),
+    ("redes.exe", SYSTEM),
+    ("rundll32.exe", SYSTEM),
+    ("regsvr32.exe", SYSTEM),
+    ("curl.exe", SYSTEM),
+    ("tar.exe", SYSTEM),
+    ("windows_commands.exe", TESTS),
 ];
 /// Other names of `shutdown.exe`, which looks at which name it was called by.
 const POWER: &str = "shutdown.exe";
@@ -272,11 +292,37 @@ const POWER_NAMES: [&str; 3] = ["halt.exe", "poweroff.exe", "reboot.exe"];
 const VULKAN_LIBRARY: (&str, &str) = ("vulkan_1.dll", "vulkan-1.dll");
 /// The commands of `ordenes.exe`. They are called as on Windows, except `autoria`, `clear` and
 /// `limpiar`.
-/// Missing are those that mean something else on Unix and coreutils already provides, such as `sort` or `mkdir`.
-const ORDER_NAMES: [&str; 21] = [
+/// `mkdir` and `rmdir`, which coreutils provides, are missing; inside `cmd` they are the Windows
+/// ones.
+const ORDER_NAMES: [&str; 22] = [
     "autoria", "clear", "cls", "copy", "del", "dir", "erase", "limpiar", "md", "move", "notepad",
-    "rd", "ren", "rename", "taskkill", "tasklist", "taskmgr", "type", "ver", "where", "winget",
+    "rd", "ren", "rename", "runas", "taskkill", "tasklist", "taskmgr", "type", "ver", "where",
+    "winget",
 ];
+
+/// The commands of `utiles.exe` and those of `redes.exe`.
+const TOOL_NAMES: [&str; 14] = [
+    "attrib",
+    "certutil",
+    "chcp",
+    "choice",
+    "clip",
+    "fc",
+    "findstr",
+    "forfiles",
+    "help",
+    "robocopy",
+    "setx",
+    "systeminfo",
+    "tree",
+    "xcopy",
+];
+const NETWORK_NAMES: [&str; 6] = ["arp", "netstat", "nslookup", "ping", "route", "tracert"];
+/// Those of `utiles.exe` that mean something else on Unix, which coreutils provides. They are where
+/// only `cmd` looks (see `usuario/ordenes/src/cmd/launch.rs`), and so is `ntfind.exe`, which there
+/// is called `find.exe`.
+const ONLY_CMD: &str = r"C:\Windows\System32\cmd-only";
+const ONLY_CMD_NAMES: [&str; 2] = ["sort", "timeout"];
 
 /// The coreutils commands and the third-party programs. It is one of the last folders in the `PATH`:
 /// if the manager installs another version, its own takes precedence.
@@ -359,6 +405,12 @@ const TYPES_OUTPUT: &str = include_str!("tipos.txt");
 /// The jobs (`CreateJobObject`), compared with what Windows answered.
 const JOBS: &str = "jobs";
 const JOBS_OUTPUT: &str = include_str!("trabajos.txt");
+/// What the programs with fewer rights can and cannot do.
+const CONFINED: &str = "confined";
+const CONFINED_OUTPUT: &str = include_str!("confinado.txt");
+/// Certificates that have been withdrawn and signed programs.
+const REVOKED: &str = "revoked";
+const REVOKED_OUTPUT: &str = include_str!("revocacion.txt");
 /// `ITextDocument`, compared with what Windows answered.
 const MODEL: &str = "model";
 const MODEL_OUTPUT: &str = include_str!("modelo.txt");
@@ -508,6 +560,12 @@ const HEARD: [(&str, &[sound::Tone], sound::Limits); 7] = [
 
 /// The option of the kernel that keeps `C:` in memory. It goes before what to run.
 const IN_MEMORY: &str = "memory";
+/// The one that shows what it finds in the computer, and keeps it in the image itself.
+const SHOW_REPORT: &str = "report";
+/// Starts from a stick with the image for real computers.
+const REPORT: &str = "report";
+/// The same, but the stick is taken out, put back, and the computer turned off with the keyboard.
+const REPORT_UNPLUGGED: &str = "report-unplugged";
 /// With a disk that mi-os would format and a stick, neither of which it may touch then.
 const MEMORY_UNTOUCHED: &str = "memory-untouched";
 
@@ -516,7 +574,9 @@ const MEMORY_UNTOUCHED: &str = "memory-untouched";
 const FOREIGN_DISKS: [&str; 3] = ["foreign-disks", "foreign-disks-sata", "foreign-disks-nvme"];
 
 /// The tests in machines like those made by hand, with other devices.
-const PARTS: [(&str, &[Part]); 17] = [
+const PARTS: [(&str, &[Part]); 19] = [
+    (REPORT_UNPLUGGED, &[Part::Disk(Storage::Nvme)]),
+    (REPORT, &[Part::Disk(Storage::Nvme)]),
     (MEMORY_UNTOUCHED, &[Part::Disk(Storage::Nvme)]),
     (FOREIGN_DISKS[1], &[Part::Disk(Storage::Sata)]),
     (FOREIGN_DISKS[2], &[Part::Disk(Storage::Nvme)]),
@@ -678,7 +738,7 @@ const RUN_MEMORY_MEGABYTES: u32 = 2048;
 /// startup the whole image has to fit.
 const MEMORY_MEGABYTES: u32 = 1024;
 /// In the tests, so several machines fit at once.
-const TEST_MEMORY_MEGABYTES: u32 = 256;
+const TEST_MEMORY_MEGABYTES: u32 = 320;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
 /// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
@@ -694,7 +754,8 @@ Usage: cargo xtask <command>
   build         builds the kernel and generates target/mi-os.iso
   build --memory
                 generates target/mi-os-memory.iso, which keeps «C:» in memory and
-                does not touch any disk: for a real computer
+                does not touch any disk, except to record in its own stick what
+                it finds: for a real computer
   run [--efi] [program.exe [arguments]]
                 starts the «mi-os» virtual machine, with that program if given.
                 Otherwise it opens brush, as soon as it has been installed with the manager
@@ -966,7 +1027,9 @@ fn build_programs() -> Result<Vec<Installed>> {
         EXAMPLES, SCP, EXPLORER, PLAYER, INSTALLER, SIGN_IN, VIDEO[0], VIDEO[1],
     ];
     build(&ordinary, &with_startup, "unwind")?.map_err(failed)?;
-    build(&[ORDERS, EDITOR, WIFI_SERVICE], &[], "unwind")?.map_err(failed)?;
+    let mut commands = vec![ORDERS, EDITOR, WIFI_SERVICE, FIREWALL, TOOLS];
+    commands.extend(OTHER_TOOLS);
+    build(&commands, &[], "unwind")?.map_err(failed)?;
     let install = |(name, folder): &(&str, &str)| {
         Ok(Installed {
             destination: format!("{folder}\\{name}"),
@@ -991,14 +1054,27 @@ fn build_programs() -> Result<Vec<Installed>> {
         data: read(&programs_dir().join(VULKAN_LIBRARY.0))?,
     })];
     let launcher = read(&programs_dir().join("lanzador.exe"))?;
-    let orders = ORDER_NAMES.map(|name| {
-        let program = format!("{SYSTEM}\\{ORDERS}.exe");
-        let argument = Some(name.into());
-        Ok(Installed {
-            destination: format!("{SYSTEM}\\{name}.exe"),
-            data: shortcut::create(&launcher, &shortcut::Target { program, argument }),
+    let lists: [(&str, &str, &[&str]); 4] = [
+        (ORDERS, SYSTEM, &ORDER_NAMES),
+        (TOOLS, SYSTEM, &TOOL_NAMES),
+        ("redes", SYSTEM, &NETWORK_NAMES),
+        (TOOLS, ONLY_CMD, &ONLY_CMD_NAMES),
+    ];
+    let orders = lists.into_iter().flat_map(|(program, folder, names)| {
+        let launcher = &launcher;
+        names.iter().map(move |name| {
+            let program = format!("{SYSTEM}\\{program}.exe");
+            let argument = Some((*name).into());
+            Ok(Installed {
+                destination: format!("{folder}\\{name}.exe"),
+                data: shortcut::create(launcher, &shortcut::Target { program, argument }),
+            })
         })
     });
+    let find = Installed {
+        destination: format!("{ONLY_CMD}\\find.exe"),
+        data: read(&programs_dir().join("ntfind.exe"))?,
+    };
     let zones = zones::list().map(|list| Installed {
         destination: comun::zone::FILE.into(),
         data: list.into_bytes(),
@@ -1027,7 +1103,7 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages, keyboards, Ok(sample)]);
+        .chain([zones, nations, languages, keyboards, Ok(sample), Ok(find)]);
     files.collect()
 }
 
@@ -1369,7 +1445,7 @@ fn sanderling() -> Result<Vec<Installed>> {
 
 /// What the Start menu shows of the programs that come with mi-os, besides the media player and the
 /// web browser. The names are those that the desktop gives them, so that they do not appear twice.
-const START_PROGRAMS: [(&str, &str); 7] = [
+const START_PROGRAMS: [(&str, &str); 8] = [
     ("Archivos", r"C:\Windows\explorer.exe"),
     ("Terminal", r"C:\Windows\System32\consola.exe"),
     ("Bloc de notas", r"C:\Windows\System32\notepad.exe"),
@@ -1379,6 +1455,7 @@ const START_PROGRAMS: [(&str, &str); 7] = [
         r"C:\Windows\System32\taskmgr.exe",
     ),
     ("Editor del registro", r"C:\Windows\regedit.exe"),
+    ("Firewall", r"C:\Windows\System32\firewall.exe"),
     ("Rustyard", r"C:\Program Files\Rustyard\rustyard.exe"),
 ];
 
@@ -1505,12 +1582,34 @@ fn build() -> Result<PathBuf> {
     build_iso(&[])
 }
 
+/// What it is built from. With a `+` if there is something that is not in the commit.
+fn commit() -> Result<String> {
+    let git = |arguments: &[&str]| -> Result<String> {
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(root())
+            .output()?;
+        match output.status.success() {
+            true => Ok(String::from_utf8(output.stdout)?.trim().into()),
+            false => Err("git does not say which commit this is".into()),
+        }
+    };
+    let changes = git(&["status", "--porcelain", "--untracked-files=no"])?;
+    let mark = if changes.is_empty() { "" } else { "+" };
+    Ok(git(&["rev-parse", "--short", "HEAD"])? + mark)
+}
+
 /// Generates the ISO that does not touch any disk.
 fn build_in_memory() -> Result<PathBuf> {
     let mut build = build_complete()?;
     build.remove_tests();
     let iso = root().join("target/mi-os-memory.iso");
-    write_iso(&iso, &build, IN_MEMORY)?;
+    let commit = commit()?;
+    let options = format!("{IN_MEMORY} {SHOW_REPORT} commit={commit}");
+    write_iso(&iso, &build, &options)?;
+    let records = stick::shape_of(&read(&iso)?);
+    let (start, total) = (records.start, records.total());
+    println!("The volume for records: {total} sectors, from {start}, up to the end");
     Ok(iso)
 }
 
@@ -1602,6 +1701,16 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     if !limine.exists() {
         return Err("missing Limine: run «cargo xtask components prepare»".into());
     }
+    // Different in each image, so that each one only writes in its own volume.
+    let records = command_line
+        .split(' ')
+        .any(|option| option == SHOW_REPORT)
+        .then(|| std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) as u32);
+    let mut command_line = command_line.to_owned();
+    if let Some(serial) = records {
+        let with_records = format!("{SHOW_REPORT} records={serial:08x}");
+        command_line = command_line.replacen(SHOW_REPORT, &with_records, 1);
+    }
     let mut config = String::from_utf8(read(&root().join("limine.conf"))?)?;
     let mut image = iso::Iso::new();
     if !command_line.is_empty() {
@@ -1621,10 +1730,13 @@ fn write_iso(iso: &Path, build: &Build, command_line: &str) -> Result {
     ] {
         image.add(&format!("boot/limine/{file}"), read(&limine.join(file))?);
     }
-    let bytes = image.build(
+    let mut bytes = image.build(
         "boot/limine/limine-bios-cd.bin",
         "boot/limine/limine-uefi-cd.bin",
     );
+    if let Some(serial) = records {
+        stick::add_records(&mut bytes, serial)?;
+    }
     fs::write(iso, bytes).map_err(|e| format!("could not write {}: {e}", iso.display()).into())
 }
 
@@ -1756,7 +1868,46 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 127] = [
+const SCENARIOS: [Scenario; 134] = [
+    Scenario {
+        name: REPORT_UNPLUGGED,
+        firmware: Firmware::Efi,
+        command_line: "memory report commit=probando",
+        disk: true,
+        network: false,
+        keys: &[
+            ("HAZ UNA FOTO", "<sacar>"),
+            (
+                "Registros: ya no está la memoria USB",
+                "<meter report-unplugged-stick>",
+            ),
+            (r"D:\registro-2.txt", "<esperar 2000><esc>"),
+        ],
+        expected: &[
+            r"Registros: se guardan en D:\registro-1.txt",
+            "USB: D: ya no está",
+            r"Registros: se guardan en D:\registro-2.txt",
+            "Se apaga porque has pulsado Esc",
+            "Apagando.",
+        ],
+    },
+    Scenario {
+        name: REPORT,
+        firmware: Firmware::Efi,
+        command_line: r"memory report commit=probando run=C:\Pruebas\hola.exe",
+        disk: true,
+        network: false,
+        keys: &[("HAZ UNA FOTO", "a<foto report-screen><intro>")],
+        expected: &[
+            "mi-os probando",
+            "PCI: ",
+            r"Registros: se guardan en D:\registro-1.txt",
+            "Registros: guardados",
+            "Teclado PS/2: funciona",
+            "[código de salida: 0x0]",
+            "[ok] programas completados",
+        ],
+    },
     Scenario {
         name: MEMORY_UNTOUCHED,
         firmware: Firmware::Bios,
@@ -1875,6 +2026,26 @@ const SCENARIOS: [Scenario; 127] = [
         expected: &["frenado: true", PROGRAMS_DONE],
     },
     Scenario {
+        name: CONFINED,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\confinado.exe",
+        disk: true,
+        network: false,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["-- fin", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: REVOKED,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\revocacion.exe",
+        disk: true,
+        network: true,
+        keys: &[],
+        // The rest is checked by `compare_saved`.
+        expected: &["confianza de lo de Microsoft: 0x0", PROGRAMS_DONE],
+    },
+    Scenario {
         name: MODEL,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\enriquecido.exe compare modelo;C:\Pruebas\enriquecido.exe compare modelo2;C:\Pruebas\enriquecido.exe compare servicios",
@@ -1923,6 +2094,31 @@ const SCENARIOS: [Scenario; 127] = [
             "mi-os-regedit\\Omega\n| creación: <2026> C:\\Pruebas\\registro.exe  MI-OS\\usuario\n| último cambio: <2026> C:\\Windows\\regedit.exe",
             r#"de vuelta: (["Beta", "Delta", "Omega"], 259) ([("Bytes", 3, 4), ("Nombre", 1, 18), ("Número", 4, 4), ("Varios", 7, 18)], 259)"#,
             r#"importado: ["Beta", "Delta", "Omega"]"#,
+            PROGRAMS_DONE,
+        ],
+    },
+    Scenario {
+        name: "firewall",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\cortafuegos.exe",
+        disk: true,
+        network: true,
+        keys: &[(
+            "firewall abierto",
+            "<foto firewall-abierto><ctrl+n>Juego<alt+l>7777<foto firewall-nueva><intro><foto firewall-reglas><alt+f4>",
+        )],
+        expected: &[
+            "propio: None",
+            "añadir: Aceptar",
+            "prohibido: Some(10013)",
+            "anotado: true",
+            "sin la regla se prohíbe: false",
+            "quitar: Reglas eliminadas: 1.",
+            "en-US, es-ES: Turn the firewall off",
+            "es-ES, en-US: Desactivar el firewall",
+            "firewall cerrado: exit code: 0",
+            "Nombre de regla:                      Juego",
+            "Puerto local:                         7777",
             PROGRAMS_DONE,
         ],
     },
@@ -2593,6 +2789,16 @@ const SCENARIOS: [Scenario; 127] = [
         network: true,
         keys: &[],
         expected: &[PROGRAMS_DONE],
+    },
+    // It writes in the registry: it cannot be compared with Windows.
+    Scenario {
+        name: "windows-commands",
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\windows_commands.exe network",
+        disk: true,
+        network: true,
+        keys: &[],
+        expected: &["lines, 0 wrong", PROGRAMS_DONE],
     },
     Scenario {
         name: "extras",
@@ -3802,6 +4008,19 @@ const SCENARIOS: [Scenario; 127] = [
         expected: &["[ok] pruebas completadas"],
     },
     Scenario {
+        name: "touchpad",
+        firmware: Firmware::Bios,
+        command_line: "prueba=touchpad",
+        disk: true,
+        network: false,
+        keys: &[],
+        expected: &[
+            "Panel táctil: 0001:0002, avisa",
+            "movido: [1, 1]",
+            "[ok] pruebas completadas",
+        ],
+    },
+    Scenario {
         name: USB_STICK,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\shared_folders.exe usb",
@@ -4751,6 +4970,9 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if scenario.name == MEMORY_UNTOUCHED {
         return test_untouched(scenario, build, folder);
     }
+    if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+        return test_report(scenario, build, folder);
+    }
     let server = match scenario.command_line.contains(SERVER) {
         true => Some(LocalServer::start()?),
         false => None,
@@ -4895,6 +5117,12 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     }
     if scenario.name == JOBS {
         compare_saved(folder, JOBS, "trabajos.exe", JOBS_OUTPUT)?;
+    }
+    if scenario.name == CONFINED {
+        compare_saved(folder, CONFINED, "confinado.exe", CONFINED_OUTPUT)?;
+    }
+    if scenario.name == REVOKED {
+        compare_saved(folder, REVOKED, "revocacion.exe", REVOKED_OUTPUT)?;
     }
     if scenario.name == MODEL {
         compare_saved(
@@ -5098,6 +5326,77 @@ fn test_untouched(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     })
 }
 
+/// Starts from a stick with the image and looks from here at what it has left written. There is also a
+/// disk that mi-os would format and, in one of them, another stick: it must not touch either.
+fn test_report(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
+    /// Several times what it takes to save what is pending.
+    const MARGIN: Duration = Duration::from_secs(4);
+    let is_unplugged = scenario.name == REPORT_UNPLUGGED;
+    let other = stick::BESIDE.path(folder);
+    let mut before = Vec::new();
+    if !is_unplugged {
+        let files = [("suyo.txt", b"no se toca".to_vec())];
+        stick::make(&stick::BESIDE, folder, &files)?;
+        before = read(&other)?;
+    }
+    let memory = 2 * TEST_MEMORY_MEGABYTES;
+    let file = |end: &str| folder.join(format!("{}{end}", scenario.name));
+    let (iso, stick) = (file(".iso"), file("-stick.vhd"));
+    run_temporary(scenario, build, folder, memory, None, None, |vm| {
+        wait_output(vm, scenario, None)?;
+        // The other one turns itself off.
+        if !is_unplugged {
+            std::thread::sleep(MARGIN);
+            vm.power_off()?;
+        }
+        wait_off(vm)?;
+        if !is_unplugged && read(&other)? != before {
+            return Err("the other stick has changed".into());
+        }
+        if !disk::is_unused(&file(".vhd"))? {
+            return Err("the disk has changed".into());
+        }
+        let shape = stick::shape_of(&read(&iso)?);
+        // From the first thing it says to the last one.
+        let kept: &[(&str, &[&str])] = match is_unplugged {
+            false => &[(
+                "registro-1.txt",
+                &[
+                    "Pantalla: ",
+                    "mi-os probando",
+                    "PCI: ",
+                    "Teclado PS/2: funciona",
+                ],
+            )],
+            true => &[
+                ("registro-1.txt", &["Pantalla: ", "PCI: "]),
+                (
+                    "registro-2.txt",
+                    &[
+                        "Pantalla: ",
+                        "ya no está",
+                        "Se apaga porque has pulsado Esc",
+                    ],
+                ),
+            ],
+        };
+        for (name, texts) in kept {
+            let kept = String::from_utf8(stick::look_at(&shape, &stick, name)?)?;
+            fs::write(file(&format!("-{name}")), &kept)?;
+            if let Some(text) = texts.iter().find(|&&text| !kept.contains(text)) {
+                return Err(format!("{name} does not have «{text}»").into());
+            }
+        }
+        // Nothing but the volume for records has changed in the stick.
+        let (image, stick) = (read(&iso)?, read(&stick)?);
+        let end = shape.start as usize * 512;
+        match image[..end] == stick[..end] {
+            true => Ok(()),
+            false => Err("the image has changed in the stick".into()),
+        }
+    })
+}
+
 /// Runs `COMPARED` in mi-os and afterwards here.
 fn test_compared(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let server = LocalServer::start()?;
@@ -5277,6 +5576,17 @@ fn run_temporary(
             vm.plug_usb()?;
             vm.add_sticks()?;
             vm.plug_stick("0", Some(&stick::ALONE.path(folder)))?;
+        }
+        if [REPORT, REPORT_UNPLUGGED].contains(&scenario.name) {
+            vm.plug_usb()?;
+            vm.add_sticks()?;
+            let stick = folder.join(format!("{}-stick.vhd", scenario.name));
+            stick::from_image(&iso, &stick)?;
+            vm.plug_stick("0", Some(&stick))?;
+            if scenario.name == REPORT {
+                vm.plug_stick("1", Some(&stick::BESIDE.path(folder)))?;
+            }
+            vm.take_disc_out()?;
         }
         if let Some(radio) = radio {
             vm.plug_radio(radio.port)?;

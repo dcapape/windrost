@@ -47,17 +47,22 @@ behind them, and say so with the error that Windows gives in that case:
 **`advapi32`**
 - There is no credential store (`CredWriteW` fails), no services and no event log. ETW events are
   accepted, but nothing listens to them.
-- Access control lists can be created and read, but mi-os does not enforce them.
+- Access control lists can be created and read, but mi-os does not enforce them. Integrity levels are
+  enforced; see [System limitations](#system-limitations).
 - The old cryptography functions (`Crypt*`) provide hashes and random numbers, but no keys.
 - Loading or saving part of the registry as a file (`RegLoadKeyW`, `RegSaveKeyW`) and
   `InitiateShutdownW` fail with a missing-privilege error.
-- `CreateRestrictedToken` **always fails**. mi-os cannot confine a program, and claiming otherwise
+- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
+  when asked to disable or restrict identifiers: mi-os cannot enforce that, and claiming otherwise
   would be misleading.
 
 **`kernel32`**
 - Job objects group processes, limit their memory, processor time and number, and end them together.
 - Memory can be shared between programs, by name or through a file (`CreateFileMapping`).
 - Pseudoconsoles (`CreatePseudoConsole`) are supported.
+- Text is converted from and to 38 code pages. The tables of all but the usual ones are in
+  `codepages.dll`, which is specific to mi-os.
+  54936 and 51932 follow the current standards, which differ from Windows in a few characters.
 - Global atoms are shared by all programs, but they only last while a program that uses them is open. There is
   no DDE.
 - Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
@@ -82,7 +87,7 @@ behind them, and say so with the error that Windows gives in that case:
 - Gives more priority to the threads that ask for it, but does not reserve processor time for them.
 
 **`authz`**
-- Like `AccessCheck`, it grants everything: mi-os does not enforce permissions.
+- Like `AccessCheck`, it grants everything: mi-os does not enforce access control lists.
 
 **`rpcrt4`**
 - Creates and converts identifiers (`UuidCreate`) and the texts of the addresses
@@ -262,10 +267,15 @@ behind them, and say so with the error that Windows gives in that case:
 **`iphlpapi`**
 - Lists the cards, addresses, routes and connections, and says when they change (`NotifyAddrChange`,
   `NotifyIpInterfaceChange` and the others).
+- `GetIpNetTable` and `GetIpNetTable2` give the last 16 computers of the network that have answered.
+  `GetIpStatistics`, `GetTcpStatistics` and the others count since mi-os started. What mi-os does not
+  measure is zero.
+- `CreateIpForwardEntry`, `DeleteIpForwardEntry`, `SetIpForwardEntry` and their modern versions change
+  the routes. Those of `route -p` are in the registry, where Windows has them.
 - The DNS servers can be chosen with `SetInterfaceDnsSettings`, and the DHCP address asked for or given
-  back. Functions that create addresses or routes one by one are not supported: that is done with
-  `netsh`, which only has `interface`, with addresses, DNS servers, routes to everywhere, name and
-  state, and `wlan`.
+  back. Functions that create addresses one by one are not supported: that is done with
+  `netsh`, which only has `advfirewall`, `wlan` and `interface`, the latter with addresses, DNS servers,
+  routes to everywhere, name and state.
 
 **`wininet` and `winhttp`**
 - They use the proxy the user has chosen or the one of the program, also for encrypted connections
@@ -277,21 +287,43 @@ behind them, and say so with the error that Windows gives in that case:
   drive belongs to this computer, and `WNetAddConnection` that nobody handles that path.
 
 **`crypt32`, `bcrypt` and `wintrust`**
-- Server certificates are validated against Mozilla's root certificates: signature, dates, usage and
-  name. Revocation is not checked, and programs that ask are told so.
-- The `ROOT` store cannot be opened, and there is nowhere to keep private keys, so `.pfx` files cannot
-  be imported.
+- Server certificates are validated against Mozilla's root certificates and those added to the `ROOT`
+  store: signature, dates, usage and name.
+- Whether a certificate has been revoked is looked up, if the program asks, in the list that the
+  certificate points to (its CRL). It is downloaded over HTTP, is only believed if whoever issued the
+  certificate has signed it, and is kept until it expires. OCSP is not used, so for the certificates that
+  only offer that, the answer is that it is not known.
+- `wininet` always looks it up, and `winhttp` and Schannel only if the program asks. The three
+  reject a revoked certificate and accept one of which it is not known, as browsers do. Schannel does so
+  even if the program did not ask for that.
+- The system stores are kept in the registry, in the format of Windows, for the user and for the
+  machine. Those of services, group policy and Active Directory are empty.
+- Before changing the user's `ROOT`, a window asks. Without an answer nothing changes, and the function
+  fails with `ERROR_CANCELLED`. Any program can press its buttons, as in Windows.
+- `.pfx` files are imported with their keys, which `ncrypt` keeps, and exported with AES-256. Those
+  without a digest of their content, or protected for a group of a domain, are not opened. Certificates
+  and messages are not signed or decrypted with those keys: `CertCreateSelfSignCertificate`,
+  `CryptSignMessage` and the like fail.
+- An authority with name constraints is not accepted when what is checked is another authority.
 - `CryptProtectData` uses a key stored in the user's folder. It protects an encrypted file that is
   copied elsewhere, but not from other programs on mi-os.
 - `bcrypt` provides hashes, AES, RSA and elliptic curves.
-- `WinVerifyTrust` distinguishes unsigned, modified and intact programs, but **never reports a
-  signature as trusted**, because mi-os does not have the root certificates used for signing software.
+- `WinVerifyTrust` trusts a program if its signature is intact and leads to one of the authorities that
+  Microsoft accepts for signing software, whose list comes from the .NET SDK, or to one added to `ROOT`. An expired certificate
+  is accepted if a trusted authority vouches that it was signed before. Not trusted: signatures or dates
+  with SHA-1 or MD5, and RSA-PSS. Signatures in a separate catalog, which is how most of the files of
+  Windows are signed, are not looked at. It does not know which authorities Microsoft has stopped
+  accepting only from a certain date.
+- It is the program that asks who decides what to do with the answer: mi-os opens unsigned programs
+  without warning.
 
 **`ncrypt`**
-- RSA and elliptic curve keys that last as long as the program: creating, importing, exporting,
-  signing, encrypting and agreeing on a key.
-- Keys cannot be saved with a name, because there is nowhere safe to keep them. There is no TPM and
-  there are no smart cards.
+- RSA and elliptic curve keys: creating, importing, exporting, signing, encrypting and agreeing on a
+  key.
+- Those created or imported with a name are kept, for the user or for the machine, encrypted as
+  `CryptProtectData` does. That protects them when the disk is copied, but not from other programs on
+  mi-os, which can also ask for those that cannot be exported to sign. There is no TPM and there are
+  no smart cards, and a key never asks for a password (`NCRYPT_UI_POLICY`).
 
 **`secur32`**
 - TLS through Schannel, only as a client.
@@ -530,11 +562,39 @@ The [README](../README.md#application-compatibility) has the summary of results.
   emulates. They are checked one hundred times per second, without interrupts.
 - IPv6 addresses come from the router or from DHCPv6. The VirtualBox network has no IPv6, so outside the
   computer itself it has only been tested in the kernel, between two simulated computers.
-- There is no firewall: anyone on the network can reach a program that listens outside `127.0.0.1` and
-  `::1`.
+- The firewall belongs to the kernel and starts on: nothing comes in without a rule, except the replies to
+  what was asked for and what comes from the computer itself. `firewall.exe` and `netsh advfirewall` change
+  it. Compared with the one in Windows:
+  - There is a single network, without domain, private and public profiles.
+  - It does not ask when a program starts listening: what it blocks is in its list, and can be allowed from
+    there.
+  - Rules cannot mention services, interfaces, local addresses, ICMP types or IPsec.
+  - What arrives at raw sockets, such as the echoes of `ping`, is not filtered. What they send is.
+  - Any program can change the rules, except those opened with
+    [fewer rights](user-guide.md#programs-with-fewer-rights), which can only read them.
+  - The programming interfaces that installers use, such as `INetFwPolicy2`, are not there.
+- `firewall.exe` also runs on Windows, where it uses `INetFwPolicy2` and the events of the Windows Filtering
+  Platform. This has only been tested on Wine, with libraries that imitate them.
 
 **Security**
-- There are no user permissions. Running as administrator is the same as running normally.
+- There is a single user, who is an administrator, and no passwords. FAT32 cannot store the owner or
+  the permissions of a file, so access control lists are not enforced.
+- Programs do have integrity levels, as on Windows, and the kernel enforces them. **All of them run at
+  the high level, without limits, unless they are opened with less**: with
+  [`runas /trustlevel`](user-guide.md#programs-with-fewer-rights) or with a token that has a lower one.
+  What they open inherits the level, which can never go back up.
+  - At the medium level, a program cannot change `C:\Windows`, `C:\Program Files`, the root of `C:` nor
+    the registry. It can still change the files of the user, including programs that the user may
+    open later without limits, so it protects from mistakes rather than from malicious programs.
+  - At the low level, it can only write in `AppData\LocalLow` and `AppData\Local\Temp\Low`. It can
+    still **read** every file and use the network, as on Windows.
+  - Neither of them can change the processes, named objects, pipes or windows of a program of a higher
+    level, read its memory, simulate keys, listen to the keyboard of the others or change the time,
+    the network, the firewall or the screen. They cannot open raw sockets either.
+- Handles keep the access that was requested, and each operation checks it.
+- Programs and libraries that allow it are loaded at a random address, which changes each time. The
+  kernel is always at the same one.
+- Nobody has audited any of this. There may be ways around it.
 
 **Consoles**
 - Console windows have no menu of their own and a fixed font size.

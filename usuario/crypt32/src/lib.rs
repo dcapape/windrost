@@ -7,10 +7,11 @@
 //!
 //! It also opens signed content, such as program signatures, and acts as `wintrust.dll`.
 //!
-//! It also acts as `bcrypt.dll`, which is what programs use for encryption.
+//! It also acts as `bcrypt.dll`, which is what programs use for encryption, and as `ncrypt.dll`,
+//! which keeps their private keys.
 //!
-//! It does not know whether a certificate has been revoked: whoever asks is told that it is not
-//! known.
+//! Whether a certificate has been revoked is looked up in the list of whoever issued it, if the
+//! program asks for it.
 
 #![no_std]
 #![allow(non_snake_case)]
@@ -34,16 +35,22 @@ mod functions;
 mod hash;
 mod keys;
 mod layout;
+#[path = "../../combase/src/lazy.rs"]
+mod lazy;
 mod memory;
 mod message;
 mod more;
 mod names;
 mod oids;
 mod personal;
+mod pfx;
 mod property;
 mod protect;
+mod publisher;
+mod revoked;
 mod signed;
 mod store;
+mod system;
 mod text;
 mod trust;
 

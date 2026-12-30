@@ -2,8 +2,8 @@
 //! International`.
 
 use super::store::with;
-use super::tree::{Change, USER, Value};
-use super::{MULTI_SZ, Result, SZ, create, set_value, to_bytes, units};
+use super::tree::{Change, MACHINE, USER, Value};
+use super::{EXPAND_SZ, MULTI_SZ, Result, SZ, create, set_value, to_bytes, units};
 use crate::file::Handle;
 use crate::time;
 use alloc::string::String;
@@ -61,6 +61,34 @@ pub fn save_formats(values: &[(&str, Option<&str>)]) -> Result {
             }
         }
         Ok(())
+    })
+}
+
+/// An environment variable saved in the registry.
+pub struct Variable {
+    pub name: Vec<u16>,
+    pub value: Vec<u16>,
+    /// That it mentions others.
+    pub expands: bool,
+}
+
+/// Those of the computer and those of the user.
+pub fn read_environment() -> [Vec<Variable>; 2] {
+    const COMPUTER: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+    let places = [(MACHINE, COMPUTER), (USER, "Environment")];
+    places.map(|(root, path)| {
+        let read = with(|store| {
+            let places = super::find(&store.tree, &[root], &wide(path))?;
+            let values = super::values(&store.tree, &places).into_iter();
+            let texts = values.filter(|value| [SZ, EXPAND_SZ].contains(&value.kind));
+            let variable = |value: &Value| Variable {
+                name: value.name.clone(),
+                value: until_null(&units(&value.data)).to_vec(),
+                expands: value.kind == EXPAND_SZ,
+            };
+            Ok(texts.map(variable).collect())
+        });
+        read.unwrap_or_default()
     })
 }
 

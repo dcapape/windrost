@@ -6,12 +6,21 @@ use crate::arch::pci::{self, Device};
 use crate::device::{Registers, Shared};
 use crate::memory::OutOfMemory;
 use crate::{println, scheduler};
-use core::sync::atomic::{Ordering, fence};
+use core::sync::atomic::{AtomicUsize, Ordering, fence};
 use wifi_mediatek::Clock;
 use wifi_mediatek::pci::{MEMORY, Pci, REGISTERS, Slot, is_one};
 
 /// What they say that they are: something of a network that is not Ethernet.
 const CLASS: u16 = 0x0280;
+
+/// How many are being started.
+static STARTING: AtomicUsize = AtomicUsize::new(0);
+
+/// All those that there were at power-on have started or failed and, with `C:` in memory, have looked
+/// around.
+pub fn has_looked() -> bool {
+    STARTING.load(Ordering::Relaxed) == 0
+}
 
 struct Board {
     registers: Registers,
@@ -98,13 +107,18 @@ pub fn init() {
             println!("Wifi: la tarjeta {vendor:04x}:{product:04x} no se admite todavía");
             continue;
         }
-        // Without memory for it, it is as if it were not there.
-        _ = scheduler::spawn("wifi PCI", scheduler::NORMAL, move || {
+        STARTING.fetch_add(1, Ordering::Relaxed);
+        let start = scheduler::spawn("wifi PCI", scheduler::NORMAL, move || {
             match Board::new(device) {
                 Ok(Some(board)) => mediatek::attend(Pci::new(board), None),
                 Ok(None) => println!("Wifi: la tarjeta no dice dónde están sus registros"),
                 Err(_) => println!("Wifi: no hay memoria para la tarjeta"),
             }
+            STARTING.fetch_sub(1, Ordering::Relaxed);
         });
+        // Without memory for it, it is as if it were not there.
+        if start.is_err() {
+            STARTING.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }

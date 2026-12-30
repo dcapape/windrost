@@ -687,6 +687,11 @@ impl Vm<'_> {
         manage(&[&["storageattach", self.name][..], &place, &disc].concat()).map(drop)
     }
 
+    /// Leaves it without the disc, so that it starts from something else.
+    pub fn take_disc_out(&self) -> Result {
+        self.attach("1", "dvddrive", "none")
+    }
+
     /// Gives it a place for USB sticks.
     pub fn add_sticks(&self) -> Result {
         manage(&["storagectl", self.name, "--name", "USB", "--add", "usb"]).map(drop)
@@ -966,6 +971,12 @@ impl Vm<'_> {
                 self.share(shared::LATER, &folder, "", true)?;
             }
             "enchufar" => self.plug_stick("1", Some(&stick::USUAL.path(self.folder)))?,
+            // The one it has started from.
+            "sacar" => self.plug_stick("0", None)?,
+            "meter" => {
+                let stick = self.folder.join(format!("{arguments}.vhd"));
+                self.plug_stick("0", Some(&stick))?;
+            }
             "desenchufar" => {
                 self.plug_stick("1", None)?;
                 let (name, text) = arguments.split_once('=').ok_or("the text is missing")?;

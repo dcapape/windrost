@@ -105,6 +105,9 @@ pub mod syscall {
     pub const FLUSH_VIRTUAL_MEMORY: u32 = 91;
     pub const SET_SYSTEM_TIME: u32 = 92;
     pub const SET_NETWORK: u32 = 93;
+    // The firewall. On Windows, requests to a service.
+    pub const QUERY_FIREWALL: u32 = 120;
+    pub const SET_FIREWALL: u32 = 121;
 
     // Sound. On Windows these are requests to the drivers and to the audio service.
     pub const CREATE_SOUND: u32 = 94;
@@ -115,16 +118,20 @@ pub mod syscall {
     pub const CREATE_RECORDING: u32 = 102;
     pub const READ_SOUND: u32 = 103;
 
+    pub const NETWORK_COUNTERS: u32 = 122;
+
     // Bluetooth. On Windows, also requests to its driver.
     pub const CONTROL_BLUETOOTH: u32 = 99;
     pub const QUERY_BLUETOOTH: u32 = 100;
     pub const LIST_BLUETOOTH: u32 = 101;
 
     // Wifi. On Windows, also requests to its driver.
-    pub const CONTROL_WIFI: u32 = 104;
-    pub const QUERY_WIFI: u32 = 105;
-    pub const LIST_WIFI: u32 = 106;
-    pub const WAIT_WIFI: u32 = 107;
+    pub const CONTROL_WIFI: u32 = 105;
+    pub const QUERY_WIFI: u32 = 106;
+    pub const LIST_WIFI: u32 = 107;
+    pub const WAIT_WIFI: u32 = 108;
+
+    pub const TOKEN_CONTROL: u32 = 104;
 
     // Ventanas.
     pub const WINDOW_CONTROL: u32 = 70;
@@ -182,6 +189,8 @@ impl Status {
     pub const INVALID_DEVICE_REQUEST: Self = Self(0xC000_0010);
     pub const ILLEGAL_INSTRUCTION: Self = Self(0xC000_001D);
     pub const ACCESS_DENIED: Self = Self(0xC000_0022);
+    pub const PRIVILEGE_NOT_HELD: Self = Self(0xC000_0061);
+    pub const NO_TOKEN: Self = Self(0xC000_007C);
     pub const QUOTA_EXCEEDED: Self = Self(0xC000_0044);
     pub const COMMITMENT_LIMIT: Self = Self(0xC000_012D);
     pub const PROCESS_NOT_IN_JOB: Self = Self(0x0000_0123);
@@ -294,6 +303,100 @@ pub mod object {
     pub const SECTION: u32 = 5;
     /// Attribute of `ObjectAttributes`: child processes receive it.
     pub const INHERIT: u32 = 2;
+}
+
+/// Integrity levels, the last number of their `S-1-16-…`.
+pub mod integrity {
+    pub const LOW: u32 = 0x1000;
+    pub const MEDIUM: u32 = 0x2000;
+    pub const HIGH: u32 = 0x3000;
+    pub const SYSTEM: u32 = 0x4000;
+}
+
+/// What a handle lets its owner do.
+pub mod rights {
+    pub const READ_CONTROL: u32 = 0x2_0000;
+    pub const SYNCHRONIZE: u32 = 0x10_0000;
+    pub const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    pub const GENERIC_ALL: u32 = 1 << 28;
+    pub const GENERIC_EXECUTE: u32 = 1 << 29;
+    pub const GENERIC_WRITE: u32 = 1 << 30;
+    pub const GENERIC_READ: u32 = 1 << 31;
+    pub const GENERIC: u32 = 0xF << 28;
+    /// Those of whoever creates an object.
+    pub const EVERYTHING: u32 = u32::MAX;
+
+    pub mod process {
+        pub const TERMINATE: u32 = 1;
+        pub const MEMORY: u32 = 8;
+        pub const READ_MEMORY: u32 = 0x10;
+        pub const WRITE_MEMORY: u32 = 0x20;
+        pub const DUPLICATE_HANDLES: u32 = 0x40;
+        pub const CREATE_PROCESS: u32 = 0x80;
+        pub const SET_QUOTA: u32 = 0x100;
+        pub const SET: u32 = 0x200;
+        pub const QUERY: u32 = 0x400;
+        pub const SUSPEND: u32 = 0x800;
+        pub const QUERY_LIMITED: u32 = 0x1000;
+        pub const SET_LIMITED: u32 = 0x2000;
+    }
+
+    pub mod thread {
+        pub const TERMINATE: u32 = 1;
+        pub const SUSPEND: u32 = 2;
+        pub const GET_CONTEXT: u32 = 8;
+        pub const SET_CONTEXT: u32 = 0x10;
+        pub const SET: u32 = 0x20;
+        pub const QUERY: u32 = 0x40;
+        pub const SET_TOKEN: u32 = 0x80;
+        pub const SET_LIMITED: u32 = 0x400;
+        pub const QUERY_LIMITED: u32 = 0x800;
+    }
+
+    pub mod token {
+        pub const ASSIGN: u32 = 1;
+        pub const DUPLICATE: u32 = 2;
+        pub const IMPERSONATE: u32 = 4;
+        pub const QUERY: u32 = 8;
+        pub const ADJUST_DEFAULT: u32 = 0x80;
+    }
+
+    pub mod job {
+        pub const ASSIGN: u32 = 1;
+        pub const SET: u32 = 2;
+        pub const QUERY: u32 = 4;
+        pub const TERMINATE: u32 = 8;
+    }
+
+    /// Changing the state of an event, of a semaphore or of a timer.
+    pub const MODIFY: u32 = 2;
+
+    pub mod section {
+        pub const WRITE: u32 = 2;
+        pub const READ: u32 = 4;
+    }
+}
+
+/// Operations of `TOKEN_CONTROL`, specific to mi-os. The first argument is the operation, and the
+/// second, the object.
+pub mod token {
+    /// (process, access, *token)
+    pub const OPEN_PROCESS: u32 = 0;
+    /// (thread, access, *token). Fails if the thread has not taken any.
+    pub const OPEN_THREAD: u32 = 1;
+    /// (token, access, *copy)
+    pub const DUPLICATE: u32 = 2;
+    /// (token, *level)
+    pub const GET_LEVEL: u32 = 3;
+    /// (token, level). It can only go down.
+    pub const SET_LEVEL: u32 = 4;
+    /// (thread, token or zero for that of its process)
+    pub const SET_THREAD: u32 = 5;
+
+    /// Handles that nobody has to open.
+    pub const OF_PROCESS: u64 = -4_i64 as u64;
+    pub const OF_THREAD: u64 = -5_i64 as u64;
+    pub const IN_USE: u64 = -6_i64 as u64;
 }
 
 /// What a sound stream is told, or the card if there is no handle.
@@ -725,6 +828,14 @@ pub mod network {
     pub const RENEW: u32 = 1;
     /// Gives back the address it had given, and does not ask for another one until told to.
     pub const RELEASE: u32 = 2;
+    // Of these, a `StaticRoute` goes with them.
+    pub const ADD_ROUTE: u32 = 3;
+    /// The same, with one that was saved: its router may not be within reach yet.
+    pub const KEEP_ROUTE: u32 = 4;
+    /// Those to that network. Without a router, whichever it is.
+    pub const REMOVE_ROUTE: u32 = 5;
+    /// Changes the metric.
+    pub const CHANGE_ROUTE: u32 = 6;
 
     pub const TCP: u32 = 1;
     pub const UDP: u32 = 2;
@@ -844,6 +955,94 @@ impl Default for Arrival {
     }
 }
 
+/// The variable that the programs opened by the kernel have, and that `kernel32` removes. The
+/// kernel knows nothing about the registry, so there they still lack the variables saved in it.
+pub const FIRST_PROGRAM: &str = "MI_OS_FIRST";
+
+/// A computer of this network and its card.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Neighbor {
+    pub address: [u8; 16],
+    /// `Endpoint::V4`, with only the first four bytes, or `Endpoint::V6`. Zero if there is none.
+    pub family: u16,
+    pub mac: [u8; 6],
+}
+
+/// How many the kernel remembers.
+pub const NEIGHBORS: usize = 16;
+
+/// A route that someone has added.
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct StaticRoute {
+    pub to: [u8; 16],
+    /// The router, or zeros if those machines are on this network.
+    pub through: [u8; 16],
+    /// `Endpoint::V4`, with only the first four bytes, or `Endpoint::V6`. Zero if there is none.
+    pub family: u16,
+    /// How many bits have to be equal.
+    pub length: u16,
+    /// The lowest one is preferred.
+    pub metric: u32,
+}
+
+/// How many can be added.
+pub const ROUTES: usize = 32;
+
+/// What is counted for each version of the protocol.
+pub mod counter {
+    // IP packets.
+    pub const RECEIVED: usize = 0;
+    pub const BAD_HEADER: usize = 1;
+    /// They were not for this machine.
+    pub const FOREIGN: usize = 2;
+    pub const UNKNOWN_PROTOCOL: usize = 3;
+    pub const DELIVERED: usize = 4;
+    pub const SENT: usize = 5;
+    /// There was no room to keep them until knowing where the neighbor is.
+    pub const DROPPED: usize = 6;
+    pub const NO_ROUTE: usize = 7;
+    /// Pieces that have arrived, packets that have been joined and those that could not be.
+    pub const PIECES: usize = 8;
+    pub const JOINED: usize = 9;
+    pub const NOT_JOINED: usize = 10;
+    /// Packets that have been split, those that could not be, and into how many pieces.
+    pub const SPLIT: usize = 11;
+    pub const NOT_SPLIT: usize = 12;
+    pub const PIECES_MADE: usize = 13;
+    // TCP.
+    pub const OPENED: usize = 14;
+    pub const ACCEPTED: usize = 15;
+    pub const FAILED: usize = 16;
+    pub const CUT: usize = 17;
+    pub const SEGMENTS: usize = 18;
+    /// With the repeated ones.
+    pub const SEGMENTS_SENT: usize = 19;
+    pub const REPEATED: usize = 20;
+    pub const BAD_SEGMENTS: usize = 21;
+    pub const REFUSALS: usize = 22;
+    // UDP.
+    pub const DATAGRAMS: usize = 23;
+    pub const NO_PORT: usize = 24;
+    pub const BAD_DATAGRAMS: usize = 25;
+    pub const DATAGRAMS_SENT: usize = 26;
+    /// ICMP messages with a bad checksum.
+    pub const BAD_MESSAGES: usize = 27;
+
+    pub const COUNT: usize = 28;
+}
+
+/// What each protocol has handled since boot.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NetworkCounters {
+    /// IPv4 and IPv6.
+    pub all: [[u64; counter::COUNT]; 2],
+    /// The ICMP messages received and sent, by type.
+    pub messages: [[[u32; 256]; 2]; 2],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct NetworkInformation {
@@ -863,6 +1062,8 @@ pub struct NetworkInformation {
     /// How many times the DHCP server has given or extended the address.
     pub leases: u32,
     pub settings: NetworkSettings,
+    pub neighbors: [Neighbor; NEIGHBORS],
+    pub routes: [StaticRoute; ROUTES],
 }
 
 /// What someone has chosen for the card. What is left at zero is asked of the network.
@@ -1998,6 +2199,8 @@ pub struct NewProcess {
     /// The jobs it is born in, besides those of its creator.
     pub jobs: *const u64,
     pub job_count: u64,
+    /// The credentials it runs with, or zero for those of its creator.
+    pub token: u64,
 }
 
 impl NewProcess {
@@ -2074,6 +2277,51 @@ pub mod console {
     pub const READ_PSEUDO: u32 = 28;
     /// Ends it. With a one, not until all its programs exit: (wait)
     pub const CLOSE_PSEUDO: u32 = 29;
+    /// The code pages of what is read and what is written: (*two numbers)
+    pub const GET_PAGES: u32 = 30;
+    /// Changes one of them: (`FOR_INPUT` or `FOR_OUTPUT`, page, table, how many units it has). The
+    /// table gives the letter of each byte and, after them, that of each pair whose first one is
+    /// `LEAD`. Then can come those of three bytes, by the two that follow `FIRST_OF_THREE`, or the
+    /// first `FOUR_LETTERS` of four, which are those of `four_bytes`. UTF-8 has none.
+    pub const SET_PAGE: u32 = 31;
+    /// Writes text in UTF-8, whatever the page: (source, how many bytes)
+    pub const WRITE: u32 = 32;
+
+    // For `SET_PAGE`.
+    pub const FOR_INPUT: u32 = 0;
+    pub const FOR_OUTPUT: u32 = 1;
+
+    /// In the table of a page, the first byte of a pair.
+    pub const LEAD: u16 = 0xFFFF;
+    pub const FIRST_OF_THREE: u8 = 0x8F;
+    /// The letters of GB18030 that take four bytes and one unit. Those of two units are in order
+    /// from `FOUR_FAR`.
+    pub const FOUR_LETTERS: usize = 39_420;
+    pub const FOUR_FAR: u32 = 189_000;
+    /// The most that a table has.
+    pub const LONG_TABLE: usize = 2 << 16;
+
+    /// The place of four bytes. The second one says that there are four: in the pairs it is higher.
+    pub fn four_place(bytes: [u8; 4]) -> Option<u32> {
+        const STARTS: [u8; 4] = [0x81, 0x30, 0x81, 0x30];
+        const COUNTS: [u32; 4] = [126, 10, 126, 10];
+        let mut place = 0;
+        for at in 0..4 {
+            let digit = bytes[at].checked_sub(STARTS[at])? as u32;
+            if digit >= COUNTS[at] {
+                return None;
+            }
+            place = place * COUNTS[at] + digit;
+        }
+        Some(place)
+    }
+
+    pub fn four_bytes(place: u32) -> [u8; 4] {
+        let [first, second] = [place / 12_600, place / 1260 % 10].map(|digit| digit as u8);
+        let [third, fourth] = [place / 10 % 126, place % 10].map(|digit| digit as u8);
+        [0x81 + first, 0x30 + second, 0x81 + third, 0x30 + fourth]
+    }
+    pub const UTF8: u32 = 65001;
 
     // For `ATTACH`. To that of another process, which with `PARENT` is the one that created this
     // one.

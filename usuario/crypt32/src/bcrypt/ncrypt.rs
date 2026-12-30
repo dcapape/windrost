@@ -1,10 +1,14 @@
-//! `ncrypt.dll`: the keys that Windows keeps for programs. The ones that only last as long as the
-//! program are real, with the same algorithms as `bcrypt.dll`. None is kept: there is nowhere safe
-//! to do it, neither a TPM nor a smart card.
+//! `ncrypt.dll`: the keys that Windows keeps for programs, with the same algorithms as
+//! `bcrypt.dll`. The ones with a name are kept, as `saved` says; the others last as long as the
+//! program. There is neither a TPM nor a smart card.
 
 use super::derive::Parameters;
+use super::saved::{self, Place, Saved};
 use super::*;
+use crate::layout::Layout;
 use crate::memory::{LocalAlloc, LocalFree};
+use crate::pfx;
+use alloc::string::String;
 
 /// `SECURITY_STATUS`.
 type Code = i32;
@@ -14,6 +18,7 @@ const OK: Code = 0;
 mod error {
     pub const BAD_SIGNATURE: i32 = 0x8009_0006_u32 as i32;
     pub const BAD_KEY_STATE: i32 = 0x8009_000B_u32 as i32;
+    pub const EXISTS: i32 = 0x8009_000F_u32 as i32;
     pub const NOT_FOUND: i32 = 0x8009_0011_u32 as i32;
     pub const NO_KEY_SET: i32 = 0x8009_0016_u32 as i32;
     pub const NO_PROVIDER: i32 = 0x8009_0013_u32 as i32;
@@ -42,6 +47,20 @@ fn code(status: Status) -> Code {
     }
 }
 
+/// Those of the files of the keys.
+fn code_of_file(error: u32) -> Code {
+    const PATH_NOT_FOUND: u32 = 3;
+    const FILE_EXISTS: u32 = 80;
+    const ALREADY_EXISTS: u32 = 183;
+    match error {
+        crate::error::FILE_NOT_FOUND | PATH_NOT_FOUND => error::NO_KEY_SET,
+        FILE_EXISTS | ALREADY_EXISTS => error::EXISTS,
+        crate::error::KEY_NOT_SUPPORTED => error::NOT_SUPPORTED,
+        crate::error::INVALID_DATA => error::BAD_DATA,
+        _ => error::FAILED,
+    }
+}
+
 fn answer(result: core::result::Result<(), Code>) -> Code {
     result.err().unwrap_or(OK)
 }
@@ -55,6 +74,9 @@ const WITH_DEVICE: [&str; 2] = [
 
 /// Until it is finished, the size and the rest can be changed.
 struct Stored {
+    is_finished: bool,
+    /// Where it is kept, if it has a name, and whether it can take the place of another.
+    place: Option<(Place, bool)>,
     algorithm: Algorithm,
     name: &'static str,
     bits: u32,
@@ -112,11 +134,17 @@ unsafe fn key<'a>(handle: u64) -> core::result::Result<&'a mut Stored, Code> {
     }
 }
 
-/// One that is already finished.
+/// One that is already finished, and what is known of it.
+unsafe fn finished<'a>(handle: u64) -> core::result::Result<(&'a Stored, &'a Pair), Code> {
+    // SAFETY: the caller guarantees it.
+    let key: &Stored = unsafe { key(handle)? };
+    let pair = key.pair.as_ref().filter(|_| key.is_finished);
+    Ok((key, pair.ok_or(error::BAD_KEY_STATE)?))
+}
+
 unsafe fn pair<'a>(handle: u64) -> core::result::Result<&'a Pair, Code> {
     // SAFETY: the caller guarantees it.
-    let key = unsafe { key(handle)? };
-    key.pair.as_ref().ok_or(error::BAD_KEY_STATE)
+    unsafe { finished(handle) }.map(|(_, pair)| pair)
 }
 
 unsafe fn give_bytes(
@@ -297,25 +325,52 @@ pub unsafe extern "system" fn NCryptIsAlgSupported(
     }
 }
 
-/// None is kept.
+/// One at a time. `place` remembers which one is next, and is released with `NCryptFreeBuffer`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NCryptEnumKeys(
     handle: u64,
     _scope: *const u16,
     target: *mut *mut u8,
-    _place: *mut *mut u8,
-    _flags: u32,
+    place: *mut *mut u8,
+    flags: u32,
 ) -> Code {
+    if target.is_null() || place.is_null() {
+        return error::INVALID_PARAMETER;
+    }
     // SAFETY: the caller guarantees it.
     unsafe {
+        *target = ptr::null_mut();
         if let Err(error) = provider(handle) {
             return error;
         }
-        if !target.is_null() {
-            *target = ptr::null_mut();
+        if (*place).is_null() {
+            *place = block(&0u64.to_le_bytes());
         }
+        let Some(next) = (*place).cast::<u64>().as_mut() else {
+            return error::FAILED;
+        };
+        let Some(found) = saved::all(flags & MACHINE != 0)
+            .into_iter()
+            .nth(*next as usize)
+        else {
+            return error::NO_MORE_ITEMS;
+        };
+        *next += 1;
+        // `NCryptKeyName`: the name, the algorithm, which of the old two and the options.
+        let mut layout = Layout::default();
+        let at = layout.reserve(24);
+        layout.wide(at, &found.name);
+        layout.wide(at + 8, &found.algorithm);
+        layout.number(at + 20, flags & MACHINE);
+        let size = layout.size();
+        let start = LocalAlloc(0, size);
+        if start.is_null() {
+            return error::FAILED;
+        }
+        start.copy_from_nonoverlapping(layout.place(start).as_ptr(), size);
+        *target = start;
     }
-    error::NO_MORE_ITEMS
+    OK
 }
 
 #[unsafe(no_mangle)]
@@ -354,25 +409,140 @@ pub unsafe extern "system" fn NCryptIsKeyHandle(handle: u64) -> i32 {
 
 // --- Keys ---
 
+/// It is of the machine and not of the user.
+const MACHINE: u32 = 0x20;
+const OVERWRITE: u32 = 0x80;
+
+/// Where a key with that name goes. Without a name, nowhere.
+fn place_of(name: &[u16], flags: u32) -> Option<Place> {
+    (!name.is_empty()).then(|| Place {
+        name: String::from_utf16_lossy(name),
+        of_machine: flags & MACHINE != 0,
+    })
+}
+
+/// Opens one that is kept. The program releases it with `NCryptFreeObject`.
+pub fn open_saved(name: &str, of_machine: bool) -> core::result::Result<u64, Code> {
+    let place = Place {
+        name: name.into(),
+        of_machine,
+    };
+    let saved = place.load().map_err(code_of_file)?;
+    let mut algorithms = algorithms();
+    let known = algorithms.find(|(known, _)| *known == saved.algorithm);
+    let (name, algorithm) = known.ok_or(error::BAD_DATA)?;
+    Ok(hand_over(Thing::Key(Stored {
+        is_finished: true,
+        place: Some((place, false)),
+        algorithm,
+        name,
+        bits: bits(&saved.pair),
+        exports: saved.exports,
+        uses: saved.uses,
+        pair: Some(saved.pair),
+    })))
+}
+
+fn bits(pair: &Pair) -> u32 {
+    let name: Vec<u16> = "KeyLength".encode_utf16().collect();
+    let bits = pair.property(&name).and_then(|bits| bits.try_into().ok());
+    bits.map_or(0, u32::from_le_bytes)
+}
+
+fn algorithm_of(pair: &Pair) -> Option<(&'static str, Algorithm)> {
+    let name: Vec<u16> = "AlgorithmName".encode_utf16().collect();
+    let name = pair.property(&name)?;
+    algorithms().find(|(known, _)| text(known) == name)
+}
+
+/// A key that comes from somewhere else. With `name`, it is kept.
+pub fn bring(
+    pair: Pair,
+    name: Option<&str>,
+    of_machine: bool,
+    exports: u32,
+) -> core::result::Result<u64, Code> {
+    let (known, algorithm) = algorithm_of(&pair).ok_or(error::NOT_SUPPORTED)?;
+    let mut key = Stored {
+        is_finished: false,
+        place: name.map(|name| {
+            let name = name.into();
+            (Place { name, of_machine }, false)
+        }),
+        algorithm,
+        name: known,
+        bits: bits(&pair),
+        exports,
+        uses: ALL_USES,
+        pair: Some(pair),
+    };
+    key.finish()?;
+    Ok(hand_over(Thing::Key(key)))
+}
+
+/// Its private part, for a file with a password. Only if it can leave.
+pub unsafe fn take_out(handle: u64) -> core::result::Result<Vec<u8>, Code> {
+    // SAFETY: the caller guarantees it.
+    let (key, pair) = unsafe { finished(handle)? };
+    if key.exports & (ALLOW_EXPORT | ALLOW_PLAIN_EXPORT) == 0 {
+        return Err(error::BAD_KEY_STATE);
+    }
+    pair.to_pkcs8().map_err(code)
+}
+
+/// The one kept that goes with a public one, and whether it is of the machine.
+pub fn find_saved(public: &Pair) -> Option<(String, bool)> {
+    let mut all = [false, true].into_iter().flat_map(|machine| {
+        saved::all(machine)
+            .into_iter()
+            .map(move |one| (one, machine))
+    });
+    let (found, machine) = all.find(|(one, _)| one.pair.is_of(public))?;
+    Some((found.name, machine))
+}
+
+impl Stored {
+    /// From now on it can be used, and it is kept if it has a name.
+    fn finish(&mut self) -> core::result::Result<(), Code> {
+        if let (Some((place, replaces)), Some(pair)) = (&self.place, &self.pair) {
+            let saved = Saved {
+                name: place.name.clone(),
+                algorithm: self.name.into(),
+                exports: self.exports,
+                uses: self.uses,
+                pair: pair.clone(),
+            };
+            let done = saved.save(place.of_machine, *replaces);
+            done.map_err(code_of_file)?;
+        }
+        self.is_finished = true;
+        Ok(())
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NCryptOpenKey(
     handle: u64,
     target: *mut u64,
-    _name: *const u16,
+    name: *const u16,
     _kind: u32,
-    _flags: u32,
+    flags: u32,
 ) -> Code {
-    // SAFETY: the caller guarantees it.
-    unsafe {
-        if target.is_null() {
-            return error::INVALID_PARAMETER;
-        }
-        *target = 0;
-        provider(handle).err().unwrap_or(error::NO_KEY_SET)
+    if target.is_null() {
+        return error::INVALID_PARAMETER;
     }
+    // SAFETY: the caller guarantees it.
+    answer(unsafe {
+        *target = 0;
+        provider(handle).and_then(|()| {
+            let place = place_of(wide(name), flags).ok_or(error::INVALID_PARAMETER)?;
+            *target = open_saved(&place.name, place.of_machine)?;
+            Ok(())
+        })
+    })
 }
 
-/// With a name it would have to be there the next time, and it would not.
+/// It is kept when it is finished. Without a name, it only lasts as long as the program.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NCryptCreatePersistedKey(
     handle: u64,
@@ -380,7 +550,7 @@ pub unsafe extern "system" fn NCryptCreatePersistedKey(
     algorithm: *const u16,
     name: *const u16,
     _kind: u32,
-    _flags: u32,
+    flags: u32,
 ) -> Code {
     if target.is_null() {
         return error::INVALID_PARAMETER;
@@ -394,14 +564,18 @@ pub unsafe extern "system" fn NCryptCreatePersistedKey(
         let Some((known, algorithm)) = algorithm_named(wide(algorithm)) else {
             return error::NOT_SUPPORTED;
         };
-        if !wide(name).is_empty() {
-            return error::NOT_SUPPORTED;
+        let place = place_of(wide(name), flags);
+        let replaces = flags & OVERWRITE != 0;
+        if !replaces && place.as_ref().is_some_and(Place::exists) {
+            return error::EXISTS;
         }
         let bits = match algorithm {
             Algorithm::Curve(size) | Algorithm::Exchange(size) => size * 8,
             _ => 2048,
         };
         *target = hand_over(Thing::Key(Stored {
+            is_finished: false,
+            place: place.map(|place| (place, replaces)),
             algorithm,
             name: known,
             bits,
@@ -419,8 +593,12 @@ const ALL_USES: u32 = 0x00FF_FFFF;
 pub unsafe extern "system" fn NCryptFinalizeKey(handle: u64, _flags: u32) -> Code {
     // SAFETY: the caller guarantees it.
     answer(unsafe { key(handle) }.and_then(|key| {
-        if key.pair.is_some() {
+        if key.is_finished {
             return Err(error::BAD_KEY_STATE);
+        }
+        // One brought from elsewhere already has it.
+        if key.pair.is_some() {
+            return key.finish();
         }
         let made = match key.algorithm {
             Algorithm::Rsa { can_encrypt } => Pair::new_rsa(key.bits, can_encrypt),
@@ -429,17 +607,23 @@ pub unsafe extern "system" fn NCryptFinalizeKey(handle: u64, _flags: u32) -> Cod
             _ => Err(super::NOT_SUPPORTED),
         };
         key.pair = Some(made.map_err(code)?);
-        Ok(())
+        key.finish()
     }))
 }
 
-/// It is not kept anywhere else.
+/// If it is kept, it is no longer there.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn NCryptDeleteKey(handle: u64, _flags: u32) -> Code {
     // SAFETY: the caller guarantees it.
     unsafe {
         match key(handle) {
-            Ok(_) => free(handle),
+            Ok(key) => match &key.place {
+                Some((place, _)) if key.is_finished => match place.delete() {
+                    Ok(()) => free(handle),
+                    Err(error) => code_of_file(error),
+                },
+                _ => free(handle),
+            },
             Err(error) => error,
         }
     }
@@ -447,6 +631,18 @@ pub unsafe extern "system" fn NCryptDeleteKey(handle: u64, _flags: u32) -> Code 
 
 const ALLOW_EXPORT: u32 = 1;
 const ALLOW_PLAIN_EXPORT: u32 = 2;
+
+const PKCS8: &str = "PKCS8_PRIVATEKEY";
+/// `NCRYPTBUFFER_PKCS_SECRET`: the password of what comes in or goes out.
+const PASSWORD: u32 = 46;
+
+/// Texts come with their null.
+fn text_of(units: &[u8]) -> String {
+    let (units, _) = units.as_chunks();
+    let units = units.iter().map(|&unit| u16::from_le_bytes(unit));
+    let units: Vec<u16> = units.take_while(|&unit| unit != 0).collect();
+    String::from_utf16_lossy(&units)
+}
 
 /// Imported keys say in their first bytes whether they are for signing or for agreeing.
 fn import(kind: &[u16], blob: &[u8]) -> Result<Pair> {
@@ -466,47 +662,60 @@ pub unsafe extern "system" fn NCryptImportKey(
     target: *mut u64,
     blob: *const u8,
     size: u32,
-    _flags: u32,
+    flags: u32,
 ) -> Code {
     /// `NCRYPTBUFFER_PKCS_KEY_NAME`: under what name to keep it.
     const NAME: u32 = 45;
+    const DO_NOT_FINALIZE: u32 = 0x400;
     if target.is_null() {
         return error::INVALID_PARAMETER;
     }
     // SAFETY: the caller guarantees it.
-    unsafe {
+    answer(unsafe {
         *target = 0;
-        if let Err(error) = provider(handle) {
-            return error;
-        }
-        let has_name = parameters
-            .as_ref()
-            .is_some_and(|parameters| parameters.find(NAME).is_some());
-        // Encrypted with another key.
-        if import_key != 0 || has_name {
-            return error::NOT_SUPPORTED;
-        }
-        let pair = match import(wide(kind), bytes(blob, size)) {
-            Ok(pair) => pair,
-            Err(status) => return code(status),
-        };
-        let own = |name: &str| pair.property(&name.encode_utf16().collect::<Vec<_>>());
-        let name = own("AlgorithmName").unwrap_or_default();
-        let known = algorithms().find(|(known, _)| text(known) == name);
-        let Some((name, algorithm)) = known else {
-            return error::NOT_SUPPORTED;
-        };
-        let bits = own("KeyLength").and_then(|bits| bits.try_into().ok());
-        *target = hand_over(Thing::Key(Stored {
-            algorithm,
-            name,
-            bits: bits.map_or(0, u32::from_le_bytes),
-            exports: 0,
-            uses: ALL_USES,
-            pair: Some(pair),
-        }));
-    }
-    OK
+        provider(handle).and_then(|()| {
+            // Encrypted with another key.
+            if import_key != 0 {
+                return Err(error::NOT_SUPPORTED);
+            }
+            let find = |kind| parameters.as_ref()?.find(kind);
+            let (kind, blob) = (wide(kind), bytes(blob, size));
+            let pair = match (same(kind, PKCS8), find(PASSWORD)) {
+                (true, Some(password)) => {
+                    let plain = pfx::open_key(blob, &text_of(password));
+                    Pair::from_pkcs8(&plain.ok_or(error::BAD_DATA)?, false)
+                }
+                (true, None) => Pair::from_pkcs8(blob, false),
+                _ => import(kind, blob),
+            };
+            let pair = pair.map_err(code)?;
+            let (name, algorithm) = algorithm_of(&pair).ok_or(error::NOT_SUPPORTED)?;
+            let place = place_of(
+                &find(NAME).map_or(Vec::new(), |name| {
+                    text_of(name).encode_utf16().collect::<Vec<_>>()
+                }),
+                flags,
+            );
+            if place.is_some() && !pair.has_private() {
+                return Err(error::NOT_SUPPORTED);
+            }
+            let mut key = Stored {
+                is_finished: false,
+                place: place.map(|place| (place, flags & OVERWRITE != 0)),
+                algorithm,
+                name,
+                bits: bits(&pair),
+                exports: 0,
+                uses: ALL_USES,
+                pair: Some(pair),
+            };
+            if flags & DO_NOT_FINALIZE == 0 {
+                key.finish()?;
+            }
+            *target = hand_over(Thing::Key(key));
+            Ok(())
+        })
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -514,7 +723,7 @@ pub unsafe extern "system" fn NCryptExportKey(
     handle: u64,
     export_key: u64,
     kind: *const u16,
-    _parameters: *const Parameters,
+    parameters: *const Parameters,
     target: *mut u8,
     room: u32,
     size: *mut u32,
@@ -522,20 +731,39 @@ pub unsafe extern "system" fn NCryptExportKey(
 ) -> Code {
     // SAFETY: the caller guarantees it.
     answer(unsafe {
-        key(handle).and_then(|key| {
-            let pair = key.pair.as_ref().ok_or(error::BAD_KEY_STATE)?;
+        finished(handle).and_then(|(key, pair)| {
             let kind = wide(kind);
-            let is_private = ["RSAPRIVATEBLOB", "RSAFULLPRIVATEBLOB", "ECCPRIVATEBLOB"]
-                .iter()
-                .any(|known| same(kind, known));
-            if is_private && key.exports & ALLOW_PLAIN_EXPORT == 0 {
-                return Err(error::PERMISSION);
-            }
+            let password = parameters.as_ref().and_then(|all| all.find(PASSWORD));
             if export_key != 0 {
                 return Err(error::NOT_SUPPORTED);
             }
-            let blob = pair.export(kind).map_err(code)?;
-            give_bytes(&blob, target, room, size)
+            if same(kind, PKCS8)
+                && let Some(password) = password
+            {
+                if key.exports & (ALLOW_EXPORT | ALLOW_PLAIN_EXPORT) == 0 {
+                    return Err(error::PERMISSION);
+                }
+                let plain = pair.to_pkcs8().map_err(code)?;
+                // With what is safe today, whatever is asked for: it says itself what it is.
+                let whole = pfx::close_key(&plain, &text_of(password));
+                return give_bytes(&whole, target, room, size);
+            }
+            let is_private = [
+                PKCS8,
+                "RSAPRIVATEBLOB",
+                "RSAFULLPRIVATEBLOB",
+                "ECCPRIVATEBLOB",
+            ]
+            .iter()
+            .any(|known| same(kind, known));
+            if is_private && key.exports & ALLOW_PLAIN_EXPORT == 0 {
+                return Err(error::PERMISSION);
+            }
+            let blob = match same(kind, PKCS8) {
+                true => pair.to_pkcs8(),
+                false => pair.export(kind),
+            };
+            give_bytes(&blob.map_err(code)?, target, room, size)
         })
     })
 }
@@ -561,7 +789,12 @@ fn property(thing: &Thing, name: &[u16]) -> Option<Vec<u8>> {
             _ if is("Length") => numbers(&[key.bits]),
             _ if is("Export Policy") => numbers(&[key.exports]),
             _ if is("Key Usage") => numbers(&[key.uses]),
-            _ if is("Key Type") => numbers(&[0]),
+            _ if is("Key Type") => {
+                let of_machine = key.place.as_ref().is_some_and(|one| one.0.of_machine);
+                numbers(&[if of_machine { MACHINE } else { 0 }])
+            }
+            _ if is("Name") => text(&key.place.as_ref()?.0.name),
+            _ if is("Unique Name") => text(&key.place.as_ref()?.0.file()),
             _ if is("Block Length") => numbers(&[key.bits.div_ceil(8)]),
             _ if is("SignatureLength") => numbers(&[key.pair.as_ref()?.empty().len() as u32]),
             // For whoever does not know it yet.
@@ -613,9 +846,9 @@ pub unsafe extern "system" fn NCryptSetProperty(
             let number = bytes(value, size).first_chunk().copied();
             let number = number.map(u32::from_le_bytes);
             let number = number.ok_or(error::INVALID_PARAMETER)?;
-            let is_new = key.pair.is_none();
+            let is_new = !key.is_finished;
             match () {
-                _ if same(name, "Length") && is_new => {
+                _ if same(name, "Length") && key.pair.is_none() => {
                     // Curves have only one.
                     let accepts = match key.algorithm {
                         Algorithm::Rsa { .. } => {

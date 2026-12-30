@@ -1,12 +1,14 @@
 //! What is common to all the protocols: integers in network order, checksums and the sending of IP
 //! packets over Ethernet, with ARP. Neighbors in IPv6 are handled by `discovery`.
 
+use super::counters;
 use super::discovery::{self, Discovery};
 use super::fragments::{seal, split};
+use super::routes::Routes;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use comun::nt::{NetworkSettings, Status, Traffic};
+use comun::nt::{Endpoint, NEIGHBORS, Neighbor, NetworkSettings, Status, Traffic, counter};
 use comun::random;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -59,8 +61,6 @@ impl Way {
     }
 }
 
-/// Neighbors whose address is remembered.
-const NEIGHBORS: usize = 16;
 /// Packets waiting for the address of their neighbor to be known.
 const WAITING: usize = 64;
 
@@ -283,6 +283,7 @@ pub struct Link {
     pub config: Config,
     given: Config,
     pub settings: NetworkSettings,
+    pub routes: Routes,
     pub discovery: Discovery,
     neighbors: Vec<(IpAddr, Mac)>,
     waiting: Vec<(IpAddr, Vec<u8>)>,
@@ -313,6 +314,7 @@ impl Link {
             config: Config::NONE,
             given: Config::NONE,
             settings: NetworkSettings::NONE,
+            routes: Vec::new(),
             discovery: Discovery::new(),
             neighbors: Vec::new(),
             waiting: Vec::new(),
@@ -355,8 +357,10 @@ impl Link {
             _ if to.is_loopback() => Ok(true),
             (_, None) => Err(Status::NETWORK_UNREACHABLE),
             _ if self.is_off() || !self.is_up() => Err(Status::NETWORK_UNREACHABLE),
-            (IpAddr::V4(_), _) => Ok(self.config.is_ready()),
-            (IpAddr::V6(to), _) => self.discovery.reaches(to),
+            (IpAddr::V4(_), _) if !self.config.is_ready() => Ok(false),
+            (IpAddr::V4(_), _) if self.hop(to).is_none() => Err(Status::NETWORK_UNREACHABLE),
+            (IpAddr::V4(_), _) => Ok(true),
+            (IpAddr::V6(to), _) => self.discovery.reaches(to, self.hop(to.into()).is_some()),
         }
     }
 
@@ -434,6 +438,11 @@ impl Link {
         for part in parts {
             packet.extend_from_slice(part);
         }
+        if let ICMP | ICMP6 = protocol
+            && let Some(&kind) = parts.concat().first()
+        {
+            counters::add_message(to, true, kind);
+        }
         self.send_packet(to, packet, way);
     }
 
@@ -471,6 +480,7 @@ impl Link {
     }
 
     fn send_packet(&mut self, to: IpAddr, packet: Vec<u8>, way: Way) {
+        counters::add(to, counter::SENT);
         if self.is_here(to) {
             return self.local.push_back(packet);
         }
@@ -485,10 +495,13 @@ impl Link {
             return self.forward(to, packet);
         }
         // Whoever does not want it split has already received an error, or will repeat it shorter.
-        if !way.whole {
-            for piece in split(&packet, largest, random::next() as u32) {
-                self.forward(to, piece);
-            }
+        if way.whole {
+            return counters::add(to, counter::NOT_SPLIT);
+        }
+        counters::add(to, counter::SPLIT);
+        for piece in split(&packet, largest, random::next() as u32) {
+            counters::add(to, counter::PIECES_MADE);
+            self.forward(to, piece);
         }
     }
 
@@ -524,12 +537,13 @@ impl Link {
         let hop = match self.hop(to) {
             Some(Hop::Many(mac)) => return self.transmit_packet(mac, &packet),
             Some(Hop::One(hop)) => hop,
-            None => return,
+            None => return counters::add(to, counter::NO_ROUTE),
         };
         match self.neighbors.iter().find(|(address, _)| *address == hop) {
             Some(&(_, mac)) => self.transmit_packet(mac, &packet),
             None => {
                 if self.waiting.len() == WAITING {
+                    counters::add(to, counter::DROPPED);
                     self.waiting.remove(0);
                 }
                 self.waiting.push((hop, packet));
@@ -541,7 +555,37 @@ impl Link {
         }
     }
 
-    /// Outside the local network, everything goes through the gateway.
+    /// How many bits of its address are equal, if that machine is on the network of this one.
+    pub fn beside(&self, to: IpAddr) -> Option<u8> {
+        match to {
+            IpAddr::V4(to) => {
+                let mask = self.config.mask;
+                let is_local = to & mask == self.config.address & mask;
+                (self.config.is_ready() && is_local).then(|| mask.to_bits().leading_ones() as u8)
+            }
+            IpAddr::V6(to) => self.discovery.beside(to),
+        }
+    }
+
+    /// The router for everything else.
+    pub fn gateway(&self, is_short: bool) -> Option<IpAddr> {
+        match is_short {
+            true if self.config.gateway.is_unspecified() => None,
+            true => Some(self.config.gateway.into()),
+            false => self.discovery.gateway().map(Into::into),
+        }
+    }
+
+    /// Until the network says it again, or someone chooses another one.
+    pub fn forget_gateway(&mut self, is_short: bool) {
+        match is_short {
+            true => self.config.gateway = Ipv4Addr::UNSPECIFIED,
+            false => self.discovery.forget_gateway(),
+        }
+    }
+
+    /// Outside the local network, everything goes through the gateway, except what has a route of
+    /// its own.
     fn hop(&self, to: IpAddr) -> Option<Hop> {
         Some(match to {
             IpAddr::V4(to) if to.is_broadcast() || to == self.config.broadcast() => {
@@ -551,16 +595,29 @@ impl Link {
                 let [_, b, c, d] = to.octets();
                 Hop::Many([1, 0, 0x5E, b & 0x7F, c, d])
             }
-            IpAddr::V4(to) => {
-                let local = to & self.config.mask == self.config.address & self.config.mask;
-                Hop::One(if local { to } else { self.config.gateway }.into())
-            }
             IpAddr::V6(to) if to.is_multicast() => {
                 let [.., a, b, c, d] = to.octets();
                 Hop::Many([0x33, 0x33, a, b, c, d])
             }
-            IpAddr::V6(to) => Hop::One(self.discovery.hop(to)?.into()),
+            _ => {
+                let beside = self.beside(to);
+                let gateway = self.gateway(to.is_ipv4());
+                let normal = beside.or(gateway.map(|_| 0));
+                match self.added_hop(to, normal) {
+                    Some(hop) => Hop::One(hop),
+                    None if beside.is_some() => Hop::One(to),
+                    None => Hop::One(gateway?),
+                }
+            }
         })
+    }
+
+    /// Which machine receives what goes to that other one.
+    pub fn hop_address(&self, to: IpAddr) -> Option<IpAddr> {
+        match self.hop(to)? {
+            Hop::One(hop) => Some(hop),
+            Hop::Many(_) => None,
+        }
     }
 
     pub fn send_udp(&mut self, from_port: u16, to: SocketAddr, way: Way, data: &[u8]) {
@@ -577,6 +634,7 @@ impl Link {
             sum => sum,
         };
         header[6..].copy_from_slice(&sum.to_be_bytes());
+        counters::add(to.ip(), counter::DATAGRAMS_SENT);
         self.send(from, to.ip(), UDP, way, &[&header, data]);
     }
 
@@ -604,6 +662,24 @@ impl Link {
             self.send_arp(2, mac, mac, from);
         }
         self.learn(from.into(), mac);
+    }
+
+    pub fn known_neighbors(&self) -> [Neighbor; NEIGHBORS] {
+        let mut all = [Neighbor::default(); NEIGHBORS];
+        for (place, (address, mac)) in all.iter_mut().zip(&self.neighbors) {
+            place.mac = *mac;
+            match address {
+                IpAddr::V4(address) => {
+                    place.family = Endpoint::V4;
+                    place.address[..4].copy_from_slice(&address.octets());
+                }
+                IpAddr::V6(address) => {
+                    place.family = Endpoint::V6;
+                    place.address = address.octets();
+                }
+            }
+        }
+        all
     }
 
     /// Remembers where a neighbor is and sends it what was waiting to know that.
