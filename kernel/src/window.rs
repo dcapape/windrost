@@ -5,6 +5,8 @@
 
 use crate::console::Shared;
 use crate::desktop::{self, Canvas, Pointer};
+use crate::keyboard::Switch;
+use crate::layouts;
 use crate::process::UserThread;
 use crate::scheduler;
 use crate::sync::Mutex;
@@ -43,6 +45,8 @@ mod key {
     pub const SPACE: u16 = 0x20;
     pub const F4: u16 = 0x73;
     pub const F10: u16 = 0x79;
+    pub const LEFT_WINDOWS: u16 = 0x5B;
+    pub const RIGHT_WINDOWS: u16 = 0x5C;
     /// The ones for each side: left and, adding one, right.
     pub const LEFT_SHIFT: usize = 0xA0;
     pub const LEFT_CONTROL: usize = 0xA2;
@@ -222,6 +226,8 @@ struct Desktop {
     keys: [u8; 256],
     /// Order of the windows when Alt+Tab started being pressed, and which one it is at.
     switching: Option<(Vec<u32>, usize)>,
+    /// The Alt that is pressed is also Control.
+    has_alt_gr: bool,
     clipboard: Vec<(u32, Vec<u8>)>,
     clipboard_changes: u32,
     /// The window that is told about the changes.
@@ -250,6 +256,7 @@ static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     next_step: u64::MAX,
     keys: [0; 256],
     switching: None,
+    has_alt_gr: false,
     clipboard: Vec::new(),
     clipboard_changes: 0,
     clipboard_viewer: 0,
@@ -772,7 +779,14 @@ impl Desktop {
             self.set_key(side, down);
         }
         // Windows reports it as left Control and right Alt, on press and on release.
-        let is_alt_gr = record.key == key::MENU && right;
+        // On release, whatever it was when it was pressed.
+        let is_alt_gr = record.key == key::MENU
+            && right
+            && match down {
+                true => layouts::has_alt_gr(),
+                false => core::mem::take(&mut self.has_alt_gr),
+            };
+        self.has_alt_gr |= is_alt_gr && down;
         if is_alt_gr {
             for key in [key::CONTROL as usize, key::LEFT_CONTROL] {
                 self.set_key(key, down);
@@ -1229,13 +1243,35 @@ impl Queue {
 /// Handles a key. Returns the console that must receive it, if it was not for a window. `by` is the
 /// thread that fakes it, or zero.
 pub fn key(record: &InputRecord, by: u64) -> Option<Shared> {
-    if !IN_USE.load(Relaxed) && !HAS_HOT_KEYS.load(Relaxed) {
-        return Some(Shared::MAIN);
-    }
-    if HOOKED.load(Relaxed) && ask_about_key(record, by) {
+    let has_desktop = IN_USE.load(Relaxed) || HAS_HOT_KEYS.load(Relaxed);
+    if has_desktop && HOOKED.load(Relaxed) && ask_about_key(record, by) {
         return None;
     }
+    if is_for_keyboards(record) {
+        return None;
+    }
+    if !has_desktop {
+        return Some(Shared::MAIN);
+    }
     DESKTOP.lock().key(record)
+}
+
+/// Alt with Shift and Windows with the space bar change the keyboard. Returns whether nobody else
+/// has to see the key. Only the input thread calls it.
+fn is_for_keyboards(record: &InputRecord) -> bool {
+    static SWITCH: Mutex<(Switch, u32)> = Mutex::new((Switch::new(), 0));
+    let mut switch = SWITCH.lock();
+    let (switch, windows) = &mut *switch;
+    let side = match record.key {
+        key::LEFT_WINDOWS => 1,
+        key::RIGHT_WINDOWS => 2,
+        _ => 0,
+    };
+    match record.down != 0 {
+        true => *windows |= side,
+        false => *windows &= !side,
+    }
+    switch.watch(record, *windows != 0)
 }
 
 /// Shows a key to the hooks. Returns whether any of them keeps it.

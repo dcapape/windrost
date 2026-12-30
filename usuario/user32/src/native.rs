@@ -198,6 +198,8 @@ pub mod wm {
     pub const ERASE_BACKGROUND: u32 = 0x0014;
     pub const SHOW_WINDOW: u32 = 0x0018;
     pub const SETTING_CHANGE: u32 = 0x001A;
+    pub const INPUT_LANGUAGE_REQUEST: u32 = 0x0050;
+    pub const INPUT_LANGUAGE_CHANGE: u32 = 0x0051;
     pub const DISPLAY_CHANGE: u32 = 0x007E;
     pub const ACTIVATE_APP: u32 = 0x001C;
     pub const SET_CURSOR: u32 = 0x0020;

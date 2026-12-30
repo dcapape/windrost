@@ -11,6 +11,7 @@ mod folder;
 #[path = "../../usuario/gestor/src/icons.rs"]
 mod icons;
 mod iso;
+mod keyboards;
 mod languages;
 #[path = "../../usuario/gestor/src/link.rs"]
 mod link;
@@ -24,6 +25,7 @@ mod zones;
 
 use components::Graphics;
 use link::START_MENU;
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -41,7 +43,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 const WINDOWS: &str = "x86_64-pc-windows-gnu";
 /// The DLLs and the programs that only use them.
-const PACKAGES: [&str; 42] = [
+const PACKAGES: [&str; 43] = [
     "ntdll",
     "kernel32",
     "msvcrt",
@@ -66,6 +68,7 @@ const PACKAGES: [&str; 42] = [
     "comdlg32",
     "version",
     "imm32",
+    "input",
     "dwmapi",
     "uxtheme",
     "dwrite",
@@ -116,7 +119,7 @@ const PROGRAM_FILES: &str = r"C:\Program Files";
 const RUSTYARD: &str = r"C:\Program Files\Rustyard";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
-const PROGRAMS: [(&str, &str); 122] = [
+const PROGRAMS: [(&str, &str); 126] = [
     ("consola.exe", SYSTEM),
     ("ntdll.dll", SYSTEM),
     ("kernel32.dll", SYSTEM),
@@ -140,6 +143,7 @@ const PROGRAMS: [(&str, &str); 122] = [
     ("shell32.dll", SYSTEM),
     ("version.dll", SYSTEM),
     ("imm32.dll", SYSTEM),
+    ("input.dll", SYSTEM),
     ("dwmapi.dll", SYSTEM),
     ("uxtheme.dll", SYSTEM),
     ("dwrite.dll", SYSTEM),
@@ -205,6 +209,9 @@ const PROGRAMS: [(&str, &str); 122] = [
     ("ajustes.exe", TESTS),
     ("settings_display.exe", TESTS),
     ("settings_network.exe", TESTS),
+    ("settings_keyboard.exe", TESTS),
+    ("settings_language.exe", TESTS),
+    ("settings_taskbar.exe", TESTS),
     ("settings_sound.exe", TESTS),
     ("settings_tree.exe", TESTS),
     ("direct3d.exe", TESTS),
@@ -283,6 +290,10 @@ const SETTINGS_NETWORK: &str = "settings-network";
 const SETTINGS_TREE: &str = "settings-tree";
 const SETTINGS_SOUND: &str = "settings-sound";
 const SETTINGS_DISPLAY: &str = "settings-display";
+const SETTINGS_KEYBOARD: &str = "settings-keyboard";
+const SETTINGS_LANGUAGE: &str = "settings-language";
+const TASKBAR_KEYBOARD: &str = "taskbar-keyboard";
+const SETTINGS_TASKBAR: &str = "settings-taskbar";
 const VOLUME_SLIDER: &str = "volume-slider";
 /// And so is using the address that has been chosen for the card.
 const NETWORK_STARTUP: &str = "network-startup";
@@ -470,7 +481,7 @@ fn sound_folder(folder: &Path, name: &str) -> PathBuf {
 const STRESS: [&str; 2] = ["bios-stress", "efi-stress"];
 
 /// Tests in which mi-os restarts and then shuts itself down.
-const SHUTDOWN: [&str; 8] = [
+const SHUTDOWN: [&str; 10] = [
     OLD_DISK,
     "bios-shutdown",
     "efi-shutdown",
@@ -479,6 +490,8 @@ const SHUTDOWN: [&str; 8] = [
     TIME_SYNC,
     SETTINGS_SOUND,
     SETTINGS_DISPLAY,
+    SETTINGS_KEYBOARD,
+    SETTINGS_LANGUAGE,
 ];
 const SHUTDOWN_EXPECTED: &[&str] = &[
     "hay un temporal: true",
@@ -515,6 +528,8 @@ const MEMORY_MEGABYTES: u32 = 1024;
 const TEST_MEMORY_MEGABYTES: u32 = 256;
 /// The ones that draw with the Mesa DLLs, which are twice: in the ISO and in the program.
 const DRAWING_MEMORY_MEGABYTES: u32 = 512;
+/// The UEFI ones: the firmware keeps a part, and Limine needs room for the whole image.
+const EFI_MEMORY_MEGABYTES: u32 = 512;
 /// Test machines on at the same time.
 const PARALLEL_VMS: usize = 6;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -826,8 +841,12 @@ fn build_programs() -> Result<Vec<Installed>> {
         destination: comun::nation::FILE.into(),
         data: list.into_bytes(),
     });
-    let font = read(&components::interface_font())?;
-    let languages = languages::list(&font).map(|list| Installed {
+    let letters = drawn_letters()?;
+    let keyboards = keyboards::list(&letters).map(|data| Installed {
+        destination: comun::keyboard::FILE.into(),
+        data,
+    });
+    let languages = languages::list(&letters).map(|list| Installed {
         destination: comun::language::FILE.into(),
         data: list.into_bytes(),
     });
@@ -842,8 +861,19 @@ fn build_programs() -> Result<Vec<Installed>> {
         .chain(orders)
         .chain(fonts)
         .chain(icon_font()?.map(Ok))
-        .chain([zones, nations, languages, Ok(sample)]);
+        .chain([zones, nations, languages, keyboards, Ok(sample)]);
     files.collect()
+}
+
+/// Those of the font of the windows and those of the fixed-width one, which `gdi32` uses for what the
+/// first one does not have.
+fn drawn_letters() -> Result<HashSet<char>> {
+    let fonts = [components::interface_font(), components::fixed_font()];
+    let mut all = HashSet::new();
+    for font in fonts {
+        all.extend(languages::letters(&read(&font)?).ok_or("a font cannot be read")?);
+    }
+    Ok(all)
 }
 
 /// The icon font, with the codes they have on Windows, and its licence.
@@ -1505,7 +1535,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 89] = [
+const SCENARIOS: [Scenario; 93] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2187,23 +2217,13 @@ const SCENARIOS: [Scenario; 89] = [
                 r"C:\>",
                 "echo la primera<intro><esperar 1000><win><esperar 1500>terminal<esperar 1000><intro><esperar 3000>echo la segunda<intro>",
             ),
-            // The task manager, each option of its menu and the four sides of the
-            // screen.
+            // The task manager, from the menu of the taskbar and with the keys, and the settings.
             (
                 "\nla segunda",
-                r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><abajo><derecha><esperar 400><abajo><abajo><foto barra-buscar><intro><esperar 1500><foto barra-etiqueta><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><foto barra-lados><intro><esperar 1500><foto barra-arriba><win><esperar 1500><foto barra-arriba-inicio><esc><esperar 1000><ir 200,24><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-izquierda><win><esperar 1500><foto barra-izquierda-inicio><esc><esperar 1000><ir 35,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><foto barra-derecha><ir 989,735><clic><esperar 1500><foto barra-derecha-calendario><ir 500,650><clic><esperar 1000><ir 989,150><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><derecha><esperar 400><intro><esperar 1500><ir 200,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-alineada><ir 600,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><abajo><derecha><esperar 400><intro><esperar 1500><foto barra-etiquetas><ir 705,744><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><derecha><esperar 400><abajo><foto barra-tamano><intro><esperar 1500><foto barra-pequena><ir 705,751><derecho><esperar 1000><abajo><abajo><derecha><esperar 400><abajo><abajo><intro><esperar 1500><foto barra-bandeja><ir 705,751><derecho><esperar 1000><abajo><abajo><abajo><derecha><esperar 400><abajo><abajo><abajo><intro><esperar 1500><ir 600,650><clic><esperar 2500><foto barra-escondida><ir 600,767><esperar 1500><foto barra-asomada><ir 400,300><clic><esperar 500>type %LOCALAPPDATA%\RustShell\settings.json<intro>",
+                r"<foto barra-dos><ir 559,744><clic><esperar 1000><foto barra-elegir><ir 200,744><derecho><esperar 1000><foto barra-menu><arriba><arriba><intro><esperar 8000><foto barra-tareas><ir 400,300><ctrl+mayús+esc><esperar 2500><foto barra-tareas-otra><alt+f4><esperar 2000><win><esperar 1500>administrador<esperar 1000><foto barra-tareas-buscar><intro><esperar 8000><foto barra-tareas-inicio><alt+f4><esperar 2000><win><esperar 1500>bloc<esperar 1000><intro><esperar 5000><foto barra-notas><alt+f4><esperar 2000><ir 200,744><derecho><esperar 1000><arriba><intro><esperar 2500><foto barra-ajustes><alt+f4><esperar 1500><ir 400,300><clic><esperar 500>reg query HKCU\Software\RustShell\Taskbar<intro>",
             ),
         ],
-        expected: &[
-            "\nla segunda",
-            "\"side\": \"Bottom\"",
-            "\"search\": \"Label\"",
-            "\"left\": true",
-            "\"small\": true",
-            "\"hide\": true",
-            "\"combine\": \"Never\"",
-            "\"hidden_icons\": false",
-        ],
+        expected: &["\nla segunda", "Side", "ShowHiddenIcons"],
     },
     Scenario {
         name: TRAY,
@@ -3311,31 +3331,28 @@ const SCENARIOS: [Scenario; 89] = [
         disk: true,
         network: true,
         keys: &[
-            ("pulsa fila 1.", "<ir 110,111><clic>"),
-            ("pulsa fila 2.", "<ir 110,143><clic>"),
-            ("pulsa fila 3.", "<ir 110,175><clic>"),
-            ("pulsa fila 4.", "<ir 110,207><clic>"),
-            ("pulsa fila 5.", "<ir 110,239><clic>"),
-            ("pulsa fila 6.", "<ir 110,271><clic>"),
-            ("pulsa fila 7.", "<ir 110,303><clic>"),
-            ("pulsa fila 8.", "<ir 110,335><clic>"),
-            ("pulsa fila 9.", "<ir 110,367><clic>"),
-            ("pulsa fila 10.", "<ir 110,399><clic>"),
-            ("pulsa fila 11.", "<ir 110,431><clic>"),
-            ("pulsa fila 12.", "<ir 110,463><clic>"),
-            ("pulsa fila 13.", "<ir 110,495><clic>"),
-            ("pulsa fila 3 otra vez.", "<ir 110,175><clic>"),
-            ("pulsa plegar.", "<foto settings-tree><ir 44,111><clic>"),
+            // The rows go every 32 pixels, and the others close when one opens.
+            ("pulsa Sonido.", "<ir 110,271><clic>"),
+            ("pulsa Programas.", "<ir 110,303><clic>"),
+            ("pulsa Red.", "<foto settings-tree><ir 110,175><clic>"),
+            ("pulsa Proxy.", "<ir 110,271><clic>"),
+            ("pulsa Región.", "<ir 110,111><clic>"),
+            ("pulsa Moneda.", "<ir 110,175><clic>"),
+            ("pulsa plegar.", "<ir 44,111><clic>"),
             ("pulsa desplegar.", "<foto settings-tree-closed><clic>"),
+            ("pulsa la marca de Teclado.", "<ir 44,367><clic>"),
             ("pulsa tres abajo.", "<abajo><abajo><abajo>"),
             ("pulsa dos arriba.", "<arriba><arriba>"),
+            ("pulsa doble en Teclado.", "<ir 110,335><doble>"),
+            ("pulsa Fecha y hora.", "<ir 110,79><clic>"),
+            ("pulsa Idioma.", "<ir 110,143><clic>"),
             ("cerrar", "<alt+f4>"),
         ],
         expected: &[
             "empieza bien: true",
-            "árbol: 18 pasos, 0 fallos",
-            "saltos: 182 de 182",
-            "ráfagas: 14 de 14",
+            "árbol: 14 pasos, 0 fallos",
+            "saltos: 342 de 342",
+            "ráfagas: 19 de 19",
             "cerrada: Ok(Some(0))",
             PROGRAMS_DONE,
         ],
@@ -3383,6 +3400,195 @@ const SCENARIOS: [Scenario; 89] = [
             "se guarda solo: true",
             "Reiniciando.",
             "tras reiniciar: [37, 37], silenciado: true, mono: true",
+            "Apagando.",
+        ],
+    },
+    // The keyboards, also from the settings window. The keys go by their codes: what each one types
+    // is what is being tested.
+    Scenario {
+        name: SETTINGS_KEYBOARD,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_keyboard.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("escribe en español.", "<tab><tab><tab>ñ´a@´´Y"),
+            ("mantén pulsada.", "<códigos 2d><esperar 1500><códigos ad>"),
+            (
+                "mantén otra vez.",
+                "<tab><códigos 11><esperar 2200><códigos 91>",
+            ),
+            ("foto del teclado.", "<foto settings-keyboard>"),
+            (
+                "foto de las distribuciones.",
+                "<foto settings-keyboard-layouts>",
+            ),
+            (
+                "cambia con Windows.",
+                "<tab><tab><tab><win+ ><códigos 15 95 2c ac><win+ ><códigos 1e 9e 2c ac>",
+            ),
+            (
+                "cambia con Alt.",
+                "<códigos 38 2a aa b8 15 95><códigos 2a 38 b8 aa 15 95><códigos 38 2a b8 aa 1e 9e>",
+            ),
+            ("vuelve.", "<códigos 38 2a aa b8 15 95>"),
+            (
+                "de una en una.",
+                "<tab><tab><tab><códigos 2a aa 1e 9e 1e 9e><códigos 2a aa 2a aa 1e 9e 1e 9e><códigos 2a aa 1e 9e><códigos e0 38 e0 b8 10 90>",
+            ),
+            ("dos a la vez.", "<códigos 2a 1e 9e aa 1e 9e>"),
+            ("foto de la accesibilidad.", "<foto settings-keyboard-aids>"),
+            (
+                "dos veces seguidas.",
+                "<tab><esperar 1300><tab><esperar 1300><tab><códigos 1e 9e 1e 9e 30 b0>",
+            ),
+            (
+                "corta y larga.",
+                "<códigos 0f><esperar 900><códigos 8f><códigos 0f><esperar 900><códigos 8f><códigos 0f><esperar 900><códigos 8f><códigos 1e 9e><códigos 30><esperar 900><códigos b0>",
+            ),
+            ("cierra la ventana.", "<alt+f4>"),
+            (
+                "escribe en la consola: ",
+                "<códigos 15 95 2c ac 0d 8d 12 92><intro>",
+            ),
+        ],
+        expected: &[
+            "al empezar: 0000040A [\"040A0C0A\"]",
+            "siguen: 0000040A 8",
+            "no hay: 0",
+            "quedan: 0000040A [\"040A0C0A\"]",
+            "se repite: 1 31",
+            "distribución: Español",
+            "retraso: 500 ms",
+            "velocidad: 30 por segundo",
+            "escrito: \"ñá@´´Y\"",
+            "más despacio: 3 0, 1000 ms, 2 por segundo",
+            "repetidas: true",
+            "la segunda acaba: true",
+            "hay para añadir: true",
+            "al principio: [\"Español\"]",
+            "añadidas: [\"Español\", \"Alemán\", \"Griego\"] [\"040A0C0A\", \"04070407\", \"04080408\"]",
+            "en uso: 0000040A",
+            "con Windows y espacio: \"zyαζ\"",
+            "se ve: true",
+            "con Alt y Mayús: \"zyαζyzα\"",
+            "la primera otra vez: \"zyαζyzαy\" 0000040A",
+            "predeterminada: true 00000407",
+            "quitada: true [\"04070407\", \"040A0C0A\"]",
+            "teclas especiales: 183",
+            "de una en una: \"AaAAa@\"",
+            "dos a la vez: \"AaAAa@Aa\" 182",
+            "filtro: 3 0 true, bloqueo: 3",
+            "dos veces seguidas: \"ab\"",
+            "solo uno: true 0",
+            "corta y larga: \"b\"",
+            "cerrada: Some(0)",
+            "Reiniciando.",
+            "tras reiniciar: 00000407 [\"04070407\", \"040A0C0A\"]",
+            "se repite: 3 0",
+            "ayudas: 182 3 2",
+            "en la consola: \"zyé\"",
+            "Apagando.",
+        ],
+    },
+    // The options of the taskbar, that it follows at once.
+    Scenario {
+        name: SETTINGS_TASKBAR,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_taskbar.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto arriba.", "<foto settings-taskbar-top>"),
+            ("foto izquierda.", "<foto settings-taskbar-left>"),
+            ("foto derecha.", "<foto settings-taskbar-right>"),
+            ("foto etiquetas.", "<foto settings-taskbar-labels>"),
+            ("foto pequeña.", "<foto settings-taskbar-small>"),
+            (
+                "foto escondida.",
+                "<esperar 1500><foto settings-taskbar-hidden>",
+            ),
+            (
+                "foto asomada.",
+                "<ir 500,767><esperar 1500><foto settings-taskbar-shown>",
+            ),
+            (
+                "pulsa el menú.",
+                "<ir 500,767><esperar 1500><derecho><esperar 1000><foto settings-taskbar-menu><arriba><intro>",
+            ),
+        ],
+        expected: &[
+            "antes: - - - - - - - - - -",
+            "de antes: 1 1 0 3 0 1 0 1 0 1 true",
+            "se ve: Arriba, En el centro, Normal, Cuadro de búsqueda, Siempre, sin etiquetas, Cuando se llene la barra | [false, true, false, true]",
+            "izquierda: true",
+            "al principio: true true",
+            "derecha: true",
+            "abajo: true",
+            "a la izquierda: true",
+            "cambiado: true",
+            "pequeña: true",
+            "sin red: true",
+            "escondida: true",
+            "se ve: Abajo, A la izquierda, Pequeño, Oculta, Nunca, Siempre | [true, false, true, false]",
+            "queda: 0 0 1 0 2 0 1 0 1 0",
+            "otra vez: 0 0 1 0 2 0 1 0 1 0 true",
+            "desde el menú: true",
+            PROGRAMS_DONE,
+        ],
+    },
+    // The layout in use, in the taskbar.
+    Scenario {
+        name: TASKBAR_KEYBOARD,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_keyboard.exe taskbar",
+        disk: true,
+        network: false,
+        keys: &[
+            (
+                "pulsa la barra.",
+                "<foto taskbar-keyboard><ir 856,744><clic>",
+            ),
+            ("otra vez.", "<foto taskbar-keyboard-changed><clic>"),
+        ],
+        expected: &["con un clic: true true", "con otro: true", PROGRAMS_DONE],
+    },
+    // The language of the programs: the texts of each one and those that are apart, also chosen from
+    // the settings window. It restarts at the end.
+    Scenario {
+        name: SETTINGS_LANGUAGE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\settings_language.exe",
+        disk: true,
+        network: false,
+        keys: &[
+            ("foto del idioma.", "<foto settings-language>"),
+            ("cierra la ventana.", "<alt+f4>"),
+        ],
+        expected: &[
+            "del usuario: 11 2 es-ES.en-US..",
+            "con números: 11 2 0C0A.0409..",
+            "del hilo: 11 4 es-ES.es.en-US.en..",
+            "del programa: 11 0 ..",
+            "números: c0a c0a c0a",
+            "textos: árbol, house, Wort, aparte, alone",
+            "el programa, en francés: 2 arbre",
+            "el hilo, en alemán: 1 Baum",
+            "todos: 11 8 de.fr-CA.fr.de-DE.es-ES.es.en-US.en..",
+            "otro hilo: arbre",
+            "de otra manera: 40c arbre",
+            "como antes: árbol",
+            "los que hay: [0, 0, 0, 1815, 1815, 0]",
+            "al principio: [\"Español (España)\", \"Inglés (Estados Unidos)\"]",
+            "    11 2 es-ES.en-US.. | árbol, house, Wort, aparte, alone",
+            "preferido: true [\"Francés (Francia)\", \"Español (España)\", \"Inglés (Estados Unidos)\"]",
+            "    11 3 fr-FR.es-ES.en-US.. | arbre, house, Wort, à part, alone",
+            "quitado: true [\"Francés (Francia)\", \"Inglés (Estados Unidos)\"]",
+            "alemán: true",
+            "    11 3 de-DE.fr-FR.en-US.. | Baum, Haus, Wort, à part, alone",
+            "cerrada: Some(0)",
+            "Reiniciando.",
+            "tras reiniciar:",
             "Apagando.",
         ],
     },
@@ -3777,6 +3983,8 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         DESKTOP,
         DESKTOP_SETTINGS,
         SETTINGS_DISPLAY,
+        TASKBAR_KEYBOARD,
+        SETTINGS_TASKBAR,
         TIME_STARTUP,
         NETWORK_STARTUP,
         TASKBAR,
@@ -3795,6 +4003,10 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
         SETTINGS_TREE,
         SETTINGS_SOUND,
         SETTINGS_DISPLAY,
+        SETTINGS_KEYBOARD,
+        SETTINGS_LANGUAGE,
+        TASKBAR_KEYBOARD,
+        SETTINGS_TASKBAR,
         DESKTOP_SETTINGS,
         VOLUME_SLIDER,
     ]
@@ -3830,6 +4042,7 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     let memory = match (plays || scenario.name == OLD_DISK, draws) {
         (true, _) => MEMORY_MEGABYTES,
         (false, true) => DRAWING_MEMORY_MEGABYTES,
+        (false, false) if matches!(scenario.firmware, Firmware::Efi) => EFI_MEMORY_MEGABYTES,
         (false, false) => TEST_MEMORY_MEGABYTES,
     };
     run_temporary(scenario, &build, folder, memory, None, |vm| {

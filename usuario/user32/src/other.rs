@@ -46,41 +46,6 @@ pub unsafe extern "system" fn GetCursorInfo(target: *mut CursorInfo) -> Bool {
     TRUE
 }
 
-// Keyboards: there is only the Spanish one.
-
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn GetKeyboardLayoutList(count: i32, target: *mut u64) -> i32 {
-    if count > 0 && !target.is_null() {
-        // SAFETY: at least one fits.
-        unsafe { *target = input::GetKeyboardLayout(0) };
-    }
-    1
-}
-
-/// With another one it gives the current one, as Windows does when it does not have it.
-#[unsafe(no_mangle)]
-pub extern "system" fn LoadKeyboardLayoutW(_name: *const u16, _flags: u32) -> u64 {
-    input::GetKeyboardLayout(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn ActivateKeyboardLayout(layout: u64, _flags: u32) -> u64 {
-    /// The next and the previous one, which are the same.
-    const RELATIVE: [u64; 2] = [0, 1];
-    let own = input::GetKeyboardLayout(0);
-    if layout == own || RELATIVE.contains(&layout) {
-        return own;
-    }
-    set_error(error::INVALID_PARAMETER);
-    0
-}
-
-/// The last one cannot be removed.
-#[unsafe(no_mangle)]
-pub extern "system" fn UnloadKeyboardLayout(_layout: u64) -> Bool {
-    FALSE
-}
-
 // Pantallas.
 
 /// `DISPLAY_DEVICEW`.

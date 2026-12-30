@@ -3,7 +3,7 @@
 
 use super::store::with;
 use super::tree::{Change, USER, Value};
-use super::{Result, SZ, create, set_value, to_bytes, units};
+use super::{MULTI_SZ, Result, SZ, create, set_value, to_bytes, units};
 use crate::file::Handle;
 use crate::time;
 use alloc::string::String;
@@ -61,5 +61,36 @@ pub fn save_formats(values: &[(&str, Option<&str>)]) -> Result {
             }
         }
         Ok(())
+    })
+}
+
+const DESKTOP: &str = r"Control Panel\Desktop";
+const LANGUAGES: &str = "PreferredUILanguages";
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// The languages in which the user wants to see the programs. They are where Windows has them.
+pub fn read_languages() -> Vec<String> {
+    let read = with(|store| {
+        let places = super::find(&store.tree, &[USER], &wide(DESKTOP))?;
+        let key = places.first().and_then(|&place| store.tree.get(place));
+        let value = key.and_then(|key| key.value(&wide(LANGUAGES)));
+        let all = value.filter(|value| value.kind == MULTI_SZ);
+        Ok(all.map(|value| units(&value.data)).unwrap_or_default())
+    });
+    let all = read.unwrap_or_default();
+    let texts = all.split(|&unit| unit == 0).filter(|text| !text.is_empty());
+    texts.map(String::from_utf16_lossy).collect()
+}
+
+pub fn save_languages(names: &[String]) -> Result {
+    let ended = names.iter().map(|name| alloc::format!("{name}\0"));
+    let text = ended.collect::<String>() + "\0";
+    with(|store| {
+        let (places, _) = create(store, alloc::vec![USER], &wide(DESKTOP), &[], false)?;
+        let value = Value::new(wide(LANGUAGES), MULTI_SZ, to_bytes(&wide(&text)));
+        set_value(store, &places, value)
     })
 }

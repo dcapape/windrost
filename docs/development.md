@@ -95,6 +95,7 @@ minute. `--final` uses the optimised one of the ISO, which is worth running befo
 names it is always the optimised one.
 
 UEFI machines use a single processor and BIOS ones up to four, so that both cases are always tested.
+UEFI ones also have twice the memory, because the firmware keeps a part and the whole image has to fit.
 
 | Scenario | What it tests |
 |---|---|
@@ -117,9 +118,13 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `types`, `model`, `jobs` | Type libraries, text object model and job objects |
 | `registry`, `reg`, `regedit` | Registry, only inside mi-os |
 | `settings` | Settings window: time zone, country, and date, number and money formats |
-| `settings-tree` | Tree of the settings window: each row opens its page, pressed with the mouse |
+| `settings-tree` | Tree of the settings window: each row opens its page, and only its branch, pressed with the mouse |
 | `settings-network` | Network pages of the settings window, typed as a person would |
 | `settings-sound` | Sound pages of the settings window, and the volume after a restart |
+| `settings-keyboard` | Keyboard layouts, their accents and how to change them, the repetition, and the sticky, filter and toggle keys, also after a restart |
+| `settings-taskbar` | The options of the taskbar in the settings window, which it follows at once, and those kept by earlier versions |
+| `taskbar-keyboard` | The layout in use, in the taskbar, and changing it with a click |
+| `settings-language` | Which of the texts of a program is given, those that are apart in `.mui` files, and changing the language from the settings window |
 | `settings-display` | Modes and colors of the screen, from programs and from the settings window, with the desktop open, and after a restart |
 | `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
 | `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes |
@@ -191,16 +196,22 @@ one in `components.txt`.
 
 The settings window is ours, in
 [windrost-settings](https://github.com/dcapape/windrost-settings), because it is also for Windows 10
-and 11. It only talks to mi-os through Windows functions and two of `kernel32.dll` that Windows does
-not have: `MiosVersion`, which it also uses to know where it is, and `MiosSetUserLocale`, which chooses
-the language of the formats. The clock of the taskbar and Internet time have no functions in Windows:
-the window writes the same registry values as Windows, which RustShell and `w32tm` read.
+and 11. It only talks to mi-os through Windows functions and three of `kernel32.dll` that Windows does
+not have: `MiosVersion`, which it also uses to know where it is, `MiosSetUserLocale`, which chooses
+the language of the formats, and `MiosSetUserLanguages`, which chooses those of the programs. The list
+of all the keyboard layouts comes from `MiosListKeyboards`, in `user32.dll`. The taskbar and Internet time have no
+functions in Windows: the window writes registry values, which RustShell and `w32tm` read. They are the
+same as in Windows for the clock, the alignment, the grouping of windows and Internet time. The rest of
+the taskbar is in `HKCU\Software\RustShell\Taskbar`; `src/options.rs`, in RustShell, says what each
+number means.
 The network is changed on both with `netsh` and `ipconfig`, and the proxy with `wininet.dll`. To change
 the window, push the change there, update its commit in `components.txt` and run
 `cargo xtask components prepare`.
 
 The languages of the formats, like the time zones and the countries, are not in the repository:
-`xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`).
+`xtask` extracts them from the Windows where mi-os is built (`xtask/src/languages.rs`). So are the
+keyboard layouts (`xtask/src/keyboards.rs`), from the `kbd*.dll` files; `comun/src/keyboard.rs` explains
+their format.
 
 These other forks are unmodified copies, kept to take useful parts from. So far mi-os has wie's shader
 compiler, in `usuario/d3dcompiler`, Redox's Intel HD Audio driver, in `kernel/src/sound`, and sspi-rs, in

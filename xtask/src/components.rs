@@ -532,6 +532,11 @@ pub fn interface_font() -> PathBuf {
     font_folder("selawik").join("selawk.ttf")
 }
 
+/// The one of the console, and the one with the letters that the first one does not have.
+pub fn fixed_font() -> PathBuf {
+    font_folder("cousine").join("Cousine-Regular.ttf")
+}
+
 /// `rust-shell.exe`, its license and where it comes from.
 pub fn desktop() -> Result<([PathBuf; 2], String)> {
     let (version, files) = built_here(DESKTOP_NAME, DESKTOP_FILES)?;

@@ -1,7 +1,6 @@
 //! Functions for old programs, and others that only combine what the rest already say.
 
 use crate::class::GetClassLongPtrW;
-use crate::input::VkKeyScanW;
 use crate::native::*;
 use crate::{Bool, FALSE, TRUE};
 
@@ -68,12 +67,6 @@ pub unsafe extern "system" fn CharToOemBuffW(
         }
     }
     TRUE
-}
-
-/// There is only one keyboard layout.
-#[unsafe(no_mangle)]
-pub extern "system" fn VkKeyScanExW(unit: u16, _layout: u64) -> i16 {
-    VkKeyScanW(unit)
 }
 
 /// `WINDOWINFO`.

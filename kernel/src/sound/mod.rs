@@ -326,6 +326,29 @@ pub fn sessions() -> Vec<SoundSession> {
     sessions.collect()
 }
 
+/// A short tone. Whoever asks for it does not wait for it.
+pub fn beep(frequency: u32) {
+    const LENGTH: usize = RATE as usize / 10;
+    const LOUD: i32 = 6000;
+    static LAST: Mutex<Option<Arc<Stream>>> = Mutex::new(None);
+    const NOBODY: u64 = 0;
+    // Without a card there is nothing to hear.
+    let Ok(stream) = Stream::open(NOBODY, LENGTH) else {
+        return;
+    };
+    let period = (RATE / frequency) as i32;
+    stream.write((0..LENGTH).map(|at| {
+        // A triangle wave, which fades at both ends so as not to click.
+        let phase = at as i32 % period;
+        let wave = (4 * phase - 2 * period).abs() - period;
+        let edge = at.min(LENGTH - 1 - at).min(256) as i32;
+        [(wave * LOUD / period * edge / 256) as i16; 2]
+    }));
+    _ = stream.control(sound::START, 0);
+    // It sounds for as long as someone has it.
+    *LAST.lock() = Some(stream);
+}
+
 impl Stream {
     pub fn open(owner: u64, frames: usize) -> Result<Arc<Self>> {
         if !(1..=LARGEST).contains(&frames) {

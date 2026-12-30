@@ -63,6 +63,8 @@ behind them, and say so with the error that Windows gives in that case:
 - Programs can use the AVX and AVX2 instructions if the processor has them. Exceptions and
   `GetThreadContext` give their registers (`LocateXStateFeature`). AVX-512 is not available, and
   `SetThreadContext` fails.
+- Texts and other resources are given in the languages the user prefers, also those in `.mui` files. Listing
+  the resources of a program does not include those of its `.mui` files.
 - Timers (`SetWaitableTimer`) can also call a function in the program. Their resolution is 10
   milliseconds.
 
@@ -113,6 +115,12 @@ behind them, and say so with the error that Windows gives in that case:
 - Programs can register global hotkeys (`RegisterHotKey`) and use their own mouse pointers, including
   animated ones. The only system-wide hooks are the low-level keyboard and mouse ones.
 - `Edit` only undoes the last change and does not support right-to-left text.
+- Keyboard layouts are those of Windows, with their accents (`ToUnicodeEx`, `LoadKeyboardLayout`). The
+  layout in use is the same for all programs, and there are no input methods.
+- `SystemParametersInfo` changes the repetition of the keyboard, the sticky keys, the filter keys and
+  the toggle keys. The other accessibility options are not available.
+- Messages with texts between programs carry only those of `WM_GETTEXT`, `WM_SETTEXT` and
+  `WM_COPYDATA`, not those of the lists.
 - If a program stops responding, its window cannot be moved.
 
 **`gdiplus`**

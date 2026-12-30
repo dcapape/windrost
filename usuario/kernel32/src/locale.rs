@@ -70,7 +70,7 @@ impl Language {
     }
 
     /// By its name, or only by the language, without the country.
-    fn by_name(name: &str) -> Option<Self> {
+    pub fn by_name(name: &str) -> Option<Self> {
         if let Some(found) = Self::all().find(|own| own.name().eq_ignore_ascii_case(name)) {
             return Some(found);
         }

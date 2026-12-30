@@ -167,3 +167,13 @@ pub fn rows(name: &str) -> isize {
     const COUNT: u32 = 0x146;
     unsafe { SendMessageW(after(name, 1).0, COUNT, 0, 0) }
 }
+
+/// The row of a list that says that. It stays selected, but the window does not know yet.
+pub fn row_of(name: &str, text: &str) -> Option<usize> {
+    const SELECT: u32 = 0x14E;
+    let list = after(name, 1).0;
+    (0..rows(name).max(0) as usize).find(|&row| {
+        unsafe { SendMessageW(list, SELECT, row, 0) };
+        after(name, 1).1 == text
+    })
+}

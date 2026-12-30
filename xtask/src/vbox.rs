@@ -207,6 +207,13 @@ fn scancodes(key: &str) -> Option<Vec<u8>> {
             |(row, first): (&str, u8)| Some(first + row.chars().position(|k| k == c)? as u8);
         ROWS.into_iter().find_map(place)
     };
+    // By their codes: `<códigos 38 2a aa b8>`.
+    if let Some(codes) = key.strip_prefix("<códigos ") {
+        let codes = codes.trim_end_matches('>').split(' ');
+        return codes
+            .map(|code| u8::from_str_radix(code, 16).ok())
+            .collect();
+    }
     // With another key held down: `<mayús+fin>`, `<ctrl+v>`.
     let combined = key.strip_prefix('<').and_then(|key| key.strip_suffix('>'));
     if let Some((modifier, key)) = combined.and_then(|key| key.split_once('+')) {

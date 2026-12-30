@@ -21,6 +21,7 @@ members = [
     "usuario/gdiplus",
     "usuario/gestor",
     "usuario/imm32",
+    "usuario/input",
     "usuario/iphlpapi",
     "usuario/kernel32",
     "usuario/mmdevapi",

@@ -15,6 +15,7 @@ mod input;
 mod job;
 mod kept;
 mod keyboard;
+mod layouts;
 mod letters;
 mod limine;
 mod memory;
@@ -117,6 +118,7 @@ extern "C" fn kmain() -> ! {
     }
 
     display::restore();
+    layouts::restore();
     kept::init();
 
     match net::init() {

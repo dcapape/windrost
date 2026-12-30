@@ -88,6 +88,7 @@ mod thread;
 mod time;
 mod topology;
 mod traces;
+mod ui_languages;
 mod unusual;
 mod usb;
 mod volume;
