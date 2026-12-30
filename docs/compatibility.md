@@ -19,7 +19,7 @@ that feature would return, so that programs can continue without it.
 | C and C++ runtime | `msvcrt`, `ucrtbase`, `VCRUNTIME140`, `VCRUNTIME140_1`, `MSVCP140`, `MSVCP140_1`, `MSVCP140_2`, `MSVCP140_ATOMIC_WAIT`, `MSVCP140_CODECVT_IDS` |
 | Windows and drawing | `user32`, `gdi32`, `gdiplus`, `msimg32`, `d2d1`, `d3dcompiler_47`, `dwrite`, `usp10`, `uxtheme`, `dwmapi`, `imm32`, `oleacc` |
 | Controls and dialogs | `comctl32`, `comdlg32`, `msftedit` |
-| Shell and COM | `shell32`, `shlwapi`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
+| Shell and COM | `shell32`, `shlwapi`, `shcore`, `combase`, `ole32`, `oleaut32`, `propsys`, `oledlg` |
 | Network and security | `ws2_32`, `wsock32`, `dnsapi`, `mpr`, `iphlpapi`, `dhcpcsvc`, `wininet`, `winhttp`, `wldap32`, `secur32`, `crypt32`, `bcrypt`, `ncrypt`, `cryptui`, `credui`, `cryptsp`, `wintrust` |
 | 3D graphics | `d3d8`, `d3d9`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `vulkan-1`, `opengl32` |
 | Multimedia | `winmm`, `mmdevapi`, `dsound`, `xaudio2_9`, `mf`, `mfplat`, `mfplay`, `mfreadwrite`, `evr`, `dxva2`, `msacm32` |
@@ -32,7 +32,8 @@ behind them, and say so with the error that Windows gives in that case:
 
 - Devices: `hid`, `winusb`, `bthprops.cpl` and `bluetoothapis` (Bluetooth), `winscard` (smart
   cards), `winbio` (fingerprints), `tbs` (security chip), `dinput8` and `newdev` (drivers).
-- Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32` and `avifil32`.
+- Sound, video and graphics: `dcomp`, `dxva2`, `msacm32`, `msvfw32`, `avifil32` and `avicap32`
+  (cameras).
 - Network: `mpr` (shared folders), `wldap32`, `httpapi`, `fwpuclnt`, `ndfapi` and `nci`.
 - Services: `wevtapi` and `tdh` (event log), `cldapi` (files in the cloud), `ktmw32` (transactions),
   `rstrtmgr`, `dbgeng` and `sas`.
@@ -190,8 +191,8 @@ behind them, and say so with the error that Windows gives in that case:
   target of a shortcut moves, mi-os does not search for it.
 - `ShellExecute` opens programs, scripts, shortcuts and documents with the program registered in
   `HKEY_CLASSES_ROOT`. For unknown types, it asks which program to use. Folders open in `explorer`, unless
-  another file manager is registered. `.wav` files open in `player`. It does not open Internet
-  addresses.
+  another file manager is registered. Video and sound files open in PlayForge or, without it, `.wav`
+  ones in `player`. It does not open Internet addresses.
 - `IShellFolder` lists, names, opens and renames the contents of folders. Its view (`IShellView`,
   `IFolderView2`) sorts and groups by any column, and programs can place it in their own windows with
   `ExplorerBrowser`. The columns are name, size, type and date.

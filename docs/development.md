@@ -120,6 +120,7 @@ UEFI machines use a single processor and BIOS ones up to four, so that both case
 | `volume-slider` | Volume slider of the taskbar: it must not go back to the previous volume |
 | `sound`, `game-sound` | What is really heard with `waveOut`, WASAPI, DirectSound and XAudio2, in a recording that VirtualBox makes |
 | `sound-file` | The same, with the test sound that comes with mi-os, opened with a double click |
+| `playforge`, `playforge-file` | A video and that same sound, in the media player that comes with mi-os |
 | `network-settings`, `network-startup` | Choosing the address, the DNS servers and the proxy, and keeping them after a restart |
 | `packages` | `.msi` packages |
 | `direct3d`, `vulkan`, `opengl` | 3D graphics |

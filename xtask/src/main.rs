@@ -108,6 +108,8 @@ const SYSTEM: &str = r"C:\Windows\System32";
 /// The test programs, and the one given to `run`.
 const TESTS: &str = r"C:\Pruebas";
 const D3D12: &str = "d3d12.dll";
+/// Where the Start menu looks for shortcuts.
+const START_MENU: &str = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
 const MANAGER: &str = r"C:\Windows\System32\gestor.exe";
 /// Name and destination folder.
 const PROGRAMS: [(&str, &str); 120] = [
@@ -427,15 +429,23 @@ const VIDEO_TEXTURES: &str = "video-textures";
 const GAME_SOUND: &str = "game-sound";
 /// The one that comes with mi-os, opened with a double click.
 const SOUND_FILE: &str = "sound-file";
+/// A video, in the media player that comes with mi-os.
+const PLAYFORGE: &str = "playforge";
+/// And the sound that comes with mi-os, opened with it with a double click.
+const PLAYFORGE_FILE: &str = "playforge-file";
+/// That video, one of those of `video.exe`.
+const CLIP: &str = r"C:\Pruebas\h264.mp4";
 const VULKAN: &str = "vulkan";
 const OPENGL: &str = "opengl";
 
 /// Those tests, what has to be heard in each one, and how much it can be off.
-const HEARD: [(&str, &[sound::Tone], sound::Limits); 4] = [
+const HEARD: [(&str, &[sound::Tone], sound::Limits); 6] = [
     (SOUND, sound::TONES, sound::EXACT),
     (VIDEO_TEST, sound::VIDEO_TONES, sound::COMPRESSED),
     (GAME_SOUND, sound::GAME_TONES, sound::EXACT),
     (SOUND_FILE, sound::SAMPLE_TONES, sound::EXACT),
+    (PLAYFORGE, sound::VIDEO_TONES, sound::COMPRESSED),
+    (PLAYFORGE_FILE, sound::SAMPLE_TONES, sound::EXACT),
 ];
 
 /// Where the test `name` leaves what is heard.
@@ -856,6 +866,7 @@ fn build_complete() -> Result<Build> {
     let mut build = build_all()?;
     build.files.extend(coreutils()?);
     build.files.extend(separate()?);
+    build.files.extend(playforge()?);
     build.files.extend(desktop()?);
     build.files.extend(settings()?);
     build.add_graphics(DIRECT3D)?;
@@ -961,6 +972,81 @@ fn separate() -> Result<Vec<Installed>> {
     let all = notepad.into_iter().chain(tasks);
     let rustyard = bundled("Rustyard", "rustyard", components::rustyard()?)?;
     Ok(all.chain(pinget).chain(rustyard).collect())
+}
+
+/// The settings of the media player, which the kernel only installs if there are none.
+const PLAYFORGE_SETTINGS: &str = r"C:\Users\usuario\AppData\Roaming\PlayForge\PlayForge.json";
+/// The processor decodes and draws. With those of PlayForge, which are meant for a graphics card, it
+/// skips almost half of the images of a film at 1280 x 720; with these, none once it has started.
+/// With "gpu" as "vo", it does skip some, and the sound is cut off at the start.
+const PLAYFORGE_LIGHT: &str = r#"{
+  "vo": "gpu-next",
+  "gpu_api": "d3d11",
+  "hwdec": "no",
+  "scale": "bilinear",
+  "hdr_peak_detect": false
+}
+"#;
+
+/// The media player, which is not in the tests that do not use it: it takes up 125 MB.
+fn playforge() -> Result<Vec<Installed>> {
+    const FOLDER: &str = r"C:\Windows\PlayForge";
+    let (files, origin) = components::playforge()?;
+    let [program, _, license, ..] = &files;
+    let bundle = ([program.clone(), license.clone()], origin);
+    let mut all = bundled("PlayForge", "playforge", bundle)?;
+    for (name, path) in components::PLAYFORGE_FILES.iter().zip(&files) {
+        if ![program, license].contains(&path) {
+            all.push(Installed {
+                destination: format!("{FOLDER}\\{}", name.replace('/', "\\")),
+                data: read(path)?,
+            });
+        }
+    }
+    all.push(Installed {
+        destination: PLAYFORGE_SETTINGS.into(),
+        data: PLAYFORGE_LIGHT.into(),
+    });
+    all.push(Installed {
+        destination: format!(r"{START_MENU}\PlayForge.lnk"),
+        data: start_link(&format!(r"{FOLDER}\playforge.exe")),
+    });
+    Ok(all)
+}
+
+/// A shortcut to a program, as described by Microsoft in [MS-SHLLINK].
+fn start_link(program: &str) -> Vec<u8> {
+    /// The size of the header, and `CLSID_ShellLink`.
+    const START: [u8; 20] = [
+        0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
+    ];
+    const HEADER: usize = 0x4C;
+    /// It has a place on a disk, and its texts are in Unicode.
+    const FLAGS: u32 = 2 | 0x80;
+    const SHOW_NORMAL: u32 = 1;
+    const SHOW_AT: usize = 0x3C;
+    let mut link = Vec::from(START);
+    link.extend(FLAGS.to_le_bytes());
+    link.resize(HEADER, 0);
+    link[SHOW_AT..SHOW_AT + 4].copy_from_slice(&SHOW_NORMAL.to_le_bytes());
+    /// The disk: its size, that it is a fixed one, its number and where its name is, which is empty.
+    const DRIVE: [u32; 4] = [0x11, 3, 0, 0x10];
+    const SIZES: u32 = 0x1C;
+    const LOCAL: u32 = 1;
+    let path = SIZES + DRIVE[0];
+    let suffix = path + program.len() as u32 + 1;
+    let place = [suffix + 1, SIZES, LOCAL, SIZES, path, 0, suffix];
+    link.extend(
+        place
+            .iter()
+            .chain(&DRIVE)
+            .flat_map(|number| number.to_le_bytes()),
+    );
+    link.push(0);
+    link.extend(program.as_bytes());
+    // The end of the path, the suffix, which is empty, and that nothing else follows.
+    link.extend([0; 2 + 4]);
+    link
 }
 
 /// The desktop, which the kernel opens at startup if present.
@@ -1257,7 +1343,7 @@ struct Scenario<'a> {
     expected: &'static [&'static str],
 }
 
-const SCENARIOS: [Scenario; 85] = [
+const SCENARIOS: [Scenario; 87] = [
     // What Windows answers. The machine has the registers if this computer does.
     Scenario {
         name: "avx",
@@ -2642,6 +2728,30 @@ const SCENARIOS: [Scenario; 85] = [
         expected: &["Sonido: Intel HD Audio", PROGRAMS_DONE],
     },
     Scenario {
+        name: PLAYFORGE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\hola.exe;C:\Windows\Unix\playforge.exe C:\Pruebas\h264.mp4",
+        disk: true,
+        network: false,
+        keys: &[(
+            "Sonido: Intel HD Audio",
+            "<esperar 12000><foto playforge-video><alt+f4>",
+        )],
+        expected: &["Sonido: Intel HD Audio", PROGRAMS_DONE],
+    },
+    Scenario {
+        name: PLAYFORGE_FILE,
+        firmware: Firmware::Bios,
+        command_line: r"run=C:\Pruebas\hola.exe;C:\Windows\explorer.exe C:\Users\usuario\Music",
+        disk: true,
+        network: false,
+        keys: &[(
+            "Sonido: Intel HD Audio",
+            "<esperar 6000><ir 200,120><doble><esperar 5000><foto playforge-file-playing><esperar 6000><foto playforge-file-after><alt+f4><esperar 1000><alt+f4>",
+        )],
+        expected: &["Sonido: Intel HD Audio", PROGRAMS_DONE],
+    },
+    Scenario {
         name: DIRECT3D,
         firmware: Firmware::Bios,
         command_line: r"run=C:\Pruebas\direct3d.exe compare <nul;C:\Pruebas\direct3d.exe compile <nul;C:\Pruebas\direct3d.exe surface;C:\Pruebas\direct3d.exe parts;C:\Pruebas\direct3d.exe",
@@ -3440,15 +3550,26 @@ fn test_scenario(scenario: &Scenario, build: &Build, folder: &Path) -> Result {
     if draws {
         build.add_graphics(scenario.name)?;
     }
+    let plays = [PLAYFORGE, PLAYFORGE_FILE].contains(&scenario.name);
+    if plays {
+        build.files.extend(playforge()?);
+        build.files.push(Installed {
+            destination: CLIP.into(),
+            data: read(&root().join("ejemplos/videos/h264.mp4"))?,
+        });
+        build.add_graphics(DIRECT3D)?;
+        build.add_graphics(OPENGL)?;
+    }
     if scenario.name == STARTUP {
         build.files.push(Installed {
             destination: SHELL.into(),
             data: read(&programs_dir().join("arranque.exe"))?,
         });
     }
-    let memory = match draws {
-        true => DRAWING_MEMORY_MEGABYTES,
-        false => TEST_MEMORY_MEGABYTES,
+    let memory = match (plays, draws) {
+        (true, _) => MEMORY_MEGABYTES,
+        (false, true) => DRAWING_MEMORY_MEGABYTES,
+        (false, false) => TEST_MEMORY_MEGABYTES,
     };
     run_temporary(scenario, &build, folder, memory, None, |vm| {
         wait_output(vm, scenario)?;

@@ -1020,6 +1020,9 @@ pub fn create_folders(path: &str) -> Result {
 const UPDATED_PROGRAM: &str = r"C:\Windows\Rustyard\rustyard.exe";
 const UPDATED_ORIGIN: &str = r"C:\Windows\Rustyard\ORIGEN.txt";
 
+/// The settings the media player starts with. From then on they belong to the user.
+const FIRST_SETTINGS: &str = r"C:\Users\usuario\AppData\Roaming\PlayForge\PlayForge.json";
+
 /// Deletes from the root the programs of previous versions, which now go in another folder. Only
 /// the first time: whatever is put there later does not belong to mi-os.
 fn clean_root() {
@@ -1086,7 +1089,8 @@ pub fn install(files: impl Iterator<Item = (&'static str, &'static [u8])>) -> Re
     let mut written = 0;
     for (path, data) in files {
         let updated = same_version && path == UPDATED_PROGRAM && exists(path);
-        if updated || holds(path, data).unwrap_or(false) {
+        let chosen = path == FIRST_SETTINGS && exists(path);
+        if updated || chosen || holds(path, data).unwrap_or(false) {
             continue;
         }
         let nt_path = alloc::format!(r"\??\{path}");

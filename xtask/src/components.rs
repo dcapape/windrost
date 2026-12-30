@@ -68,6 +68,21 @@ const ICONS_FILES: [&str; 2] = ["FluentSystemIcons-Regular.ttf", "LICENSE"];
 const RUSTYARD: &str = "https://github.com/dcapape/rustyard";
 const RUSTYARD_SOURCE: &str = "https://github.com/rustyardorg/rustyard";
 const RUSTYARD_FILES: [&str; 2] = ["rustyard.exe", "LICENSE"];
+/// The media player, with the library that plays, which is also separate for them.
+const PLAYFORGE: &str = "https://github.com/zheerkhalid/playforge";
+const LIBMPV: &str = "https://github.com/mpv-player/mpv";
+pub const PLAYFORGE_FILES: [&str; 10] = [
+    "PlayForge.exe",
+    "libmpv-2.dll",
+    "LICENSE.txt",
+    "LICENSE.libmpv.txt",
+    "NOTICE.txt",
+    "shaders/grayscale.glsl",
+    "shaders/night-warm.glsl",
+    "shaders/sharpen.glsl",
+    "shaders/vibrance.glsl",
+    "shaders/vignette.glsl",
+];
 /// Next to each font and third-party program, the version that was downloaded.
 const FONT_VERSION: &str = "version.txt";
 const SELAWIK: &str = "https://github.com/microsoft/Selawik";
@@ -101,8 +116,8 @@ Usage: cargo xtask components [order]
   (no order)    regenerates COMPONENTS.md with everything that is used
   check         fails if COMPONENTS.md is not up to date
   prepare       downloads Limine, the fonts, coreutils, notepad0, taskman, Pinget,
-                Rustyard, the desktop, the settings, Mesa, lavapipe, DXVK and
-                vkd3d-proton, if not already there
+                Rustyard, PlayForge, the desktop, the settings, Mesa, lavapipe,
+                DXVK and vkd3d-proton, if not already there
   news          shows which components have a new version
   update [name [version]]
                 changes that component, runs all the tests and, if any fails,
@@ -406,11 +421,12 @@ fn pinned_files() -> impl Iterator<Item = (&'static str, &'static [&'static str]
     let tasks: (_, &'static [_]) = ("taskman", &TASKS_FILES);
     let pinget: (_, &'static [_]) = ("pinget", &PINGET_FILES);
     let rustyard: (_, &'static [_]) = ("rustyard", &RUSTYARD_FILES);
+    let playforge: (_, &'static [_]) = ("playforge", &PLAYFORGE_FILES);
     let desktop: (_, &'static [_]) = (DESKTOP_NAME, &DESKTOP_FILES);
     let settings: (_, &'static [_]) = (SETTINGS_NAME, &SETTINGS_FILES);
     let icons: (_, &'static [_]) = (ICONS_NAME, &ICONS_FILES);
     let programs = [
-        coreutils, notepad, tasks, pinget, rustyard, desktop, settings,
+        coreutils, notepad, tasks, pinget, rustyard, playforge, desktop, settings,
     ];
     FONTS
         .into_iter()
@@ -544,6 +560,21 @@ pub fn rustyard() -> Result<([PathBuf; 2], String)> {
         "Rustyard {version}, with changes for mi-os, and under the MIT license (LICENSE.txt).\r\n\
          Its source code: {RUSTYARD_SOURCE}/tree/v{official}\r\n\
          The changes, and how it is built: {RUSTYARD}/tree/v{version}\r\n"
+    );
+    Ok((files, origin))
+}
+
+/// The media player: where its files are, in the order of `PLAYFORGE_FILES`, and where they come from.
+pub fn playforge() -> Result<([PathBuf; 10], String)> {
+    let version = tool("playforge")?.version;
+    let files = PLAYFORGE_FILES.map(|file| font_folder("playforge").join(file));
+    let origin = format!(
+        "PlayForge {version}, unchanged, under the MIT license (LICENSE.txt).\r\n\
+         Its source code: {PLAYFORGE}/tree/v{version}\r\n\
+         libmpv-2.dll is a separate library, also unchanged, under the LGPL, version 2.1 or later \
+         (LICENSE.libmpv.txt). It can be replaced by another one. NOTICE.txt says which version it is \
+         and what it contains.\r\n\
+         Its source code: {LIBMPV}\r\n"
     );
     Ok((files, origin))
 }
@@ -767,6 +798,7 @@ fn latest(name: &str) -> Result<String> {
         "taskman" => Ok(latest_release(TASKS)?.trim_start_matches('v').into()),
         "pinget" => Ok(latest_release(PINGET)?.trim_start_matches('v').into()),
         "rustyard" => Ok(latest_release(RUSTYARD)?.trim_start_matches('v').into()),
+        "playforge" => Ok(latest_release(PLAYFORGE)?.trim_start_matches('v').into()),
         "mesa" | "lavapipe" => latest_release(MESA),
         VKD3D_NAME => Ok(latest_release(VKD3D)?.trim_start_matches('v').into()),
         "dxvk" => Ok(latest_release(DXVK)?.trim_start_matches('v').into()),
@@ -1018,7 +1050,11 @@ fn install(name: &str, from: &Path) -> Result {
     let files = font.map_or(&LIMINE_FILES[..], |font| font.1);
     // The version, last: if anything fails before, it is downloaded again.
     for file in files.iter().chain(font.map(|_| &FONT_VERSION)) {
-        fs::write(folder.join(file), read(&from.join(file))?)?;
+        let target = folder.join(file);
+        if let Some(inside) = target.parent() {
+            fs::create_dir_all(inside)?;
+        }
+        fs::write(target, read(&from.join(file))?)?;
     }
     Ok(())
 }
@@ -1228,6 +1264,18 @@ fn download(name: &str, version: &str) -> Result<PathBuf> {
             for name in RUSTYARD_FILES {
                 fs::rename(folder.join(&inner).join(name), folder.join(name))?;
             }
+        }
+        "playforge" => {
+            let tag = format!("v{version}");
+            let file = format!("PlayForge-{version}-portable-x64.zip");
+            let archive = folder.join(&file);
+            save(
+                &format!("{PLAYFORGE}/releases/download/{tag}/{file}"),
+                &archive,
+            )?;
+            check_published(&archive, PLAYFORGE, &tag, &file)?;
+            // Without `PlayForge.portable`, each user has their own settings.
+            extract_only(&archive, &folder, &PLAYFORGE_FILES)?;
         }
         "cousine" | "notosanssymbols" | "notosanssymbols2" => {
             for (_, files) in FONTS.iter().filter(|font| font.0 == name) {

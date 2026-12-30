@@ -85,11 +85,21 @@ explorer C:\folder                 open a folder
 explorer /select,C:\folder\file    open its folder with the file selected
 ```
 
+### Video and music
+
+Video and sound files open with [PlayForge](https://github.com/zheerkhalid/playforge), which is also in
+the Start menu and can be opened with `playforge`. To use another program, choose **Open with**.
+
+- The processor decodes and draws the video, so large ones may skip images. In a virtual machine with four
+  processors, a film at 1280 × 720 and 30 images per second only skips some at the start. mi-os
+  starts PlayForge with fast drawing settings, which you can change in **View > Options**.
+- Its settings are in `C:\Users\usuario\AppData\Roaming\PlayForge`.
+
 ### Sound
 
 To find out whether the sound is heard, open `Prueba de sonido.wav`, in the Music folder of the user:
-a note on the left, another one on the right, and four on both sides. `.wav` files open with
-`player`, which shows a box to stop them.
+a note on the left, another one on the right, and four on both sides. Without
+PlayForge, `.wav` files open with `player`, which shows a box to stop them.
 
 ## Console windows
 
@@ -124,6 +134,7 @@ return the same exit codes.
 | `netsh` | Change the address, the DNS servers and the name of a card; see [Network](#network) |
 | `winget` | Install programs from the Windows catalog; see [winget](#winget) |
 | `notepad` | Open the text editor, [notepad0](https://github.com/claudehenchoz/notepad0) |
+| `playforge` | Open the video and music player; see [Video and music](#video-and-music) |
 | `taskmgr` | Open the task manager, [taskman](https://github.com/aufkrawall/taskman) |
 
 `ping`, `findstr` and `xcopy` are not available.

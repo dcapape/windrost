@@ -1,5 +1,6 @@
 //! `msacm32`, `msvfw32` and `avifil32`: the codecs of old, for sound and video, and AVI files.
-//! None are installed. `dinput8` is also here: game controllers with force feedback.
+//! None are installed. `dinput8` is also here, game controllers with force feedback, and `avicap32`,
+//! the old way of using cameras, of which there are none.
 
 /// `ACMERR_NOTPOSSIBLE`: no codec knows how to do it.
 const NOT_POSSIBLE: u32 = 512;
@@ -51,6 +52,9 @@ answers! {
         DrawDibClose DrawDibBegin DrawDibDraw DrawDibEnd DrawDibRealize DrawDibSetPalette
         DrawDibStart DrawDibStop
     }
+    // `avicap32`: no camera to name, and no window to show it in.
+    0 => i32 { capGetDriverDescriptionA capGetDriverDescriptionW }
+    0 => u64 { capCreateCaptureWindowA capCreateCaptureWindowW }
     // `avifil32`, whose first and last functions give nothing.
     0 => u32 { AVIFileInit AVIFileExit AVIFileRelease AVIStreamRelease }
     NO_AVI => i32 {

@@ -105,7 +105,8 @@ fn join<T: Unit>(parts: [&[T]; 4]) -> Vec<T> {
 macro_rules! family {
     ($unit:ty, $mkdir:ident $rmdir:ident $chdir:ident $getcwd:ident $getdcwd:ident $fullpath:ident
      $splitpath:ident $splitpath_s:ident $makepath:ident $makepath_s:ident
-     $searchenv:ident $mktemp:ident $mktemp_s:ident $tempnam:ident $tmpnam:ident) => {
+     $searchenv:ident $mktemp:ident $mktemp_s:ident $tempnam:ident $tmpnam:ident
+     $tmpnam_s:ident) => {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mkdir(name: *const $unit) -> i32 {
             check(unsafe { CreateDirectoryW(path(name).as_ptr(), 0) })
@@ -318,14 +319,33 @@ macro_rules! family {
             let name = unused_name(&temporary_folder(), &[b's' as u16]);
             unsafe { give(&<$unit>::from_wide(&name), target, usize::MAX) }
         }
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $tmpnam_s(target: *mut $unit, size: usize) -> i32 {
+            if target.is_null() {
+                errno::set(EINVAL);
+                return EINVAL;
+            }
+            let name = <$unit>::from_wide(&unused_name(&temporary_folder(), &[b's' as u16]));
+            if name.len() >= size {
+                if size > 0 {
+                    unsafe { *target = 0 };
+                }
+                errno::set(ERANGE);
+                return ERANGE;
+            }
+            unsafe { put(target, &name) };
+            0
+        }
     };
 }
 
 family!(u8, _mkdir _rmdir _chdir _getcwd _getdcwd _fullpath
-    _splitpath _splitpath_s _makepath _makepath_s _searchenv _mktemp _mktemp_s _tempnam tmpnam);
+    _splitpath _splitpath_s _makepath _makepath_s _searchenv _mktemp _mktemp_s _tempnam tmpnam
+    tmpnam_s);
 family!(u16, _wmkdir _wrmdir _wchdir _wgetcwd _wgetdcwd _wfullpath
     _wsplitpath _wsplitpath_s _wmakepath _wmakepath_s _wsearchenv _wmktemp _wmktemp_s _wtempnam
-    _wtmpnam);
+    _wtmpnam _wtmpnam_s);
 
 fn temporary_folder() -> Vec<u16> {
     // SAFETY: the buffer given by `read_text` has the size it says.

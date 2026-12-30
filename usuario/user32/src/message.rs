@@ -26,6 +26,7 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     match message {
         notice::PLACE => return window::place_packed(window, wparam, lparam) as u64,
         notice::SHOW => return window::ShowWindow(window, wparam as i32) as u64,
+        notice::DESTROY => return window::destroy_with_parent(window) as u64,
         _ => {}
     }
     let procedure = with(window, |window| window.procedure).unwrap_or(0);
@@ -41,7 +42,7 @@ fn deliver(window: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
 pub fn deliver_sent(window: u64, message: u32, wparam: u64, lparam: u64, is_foreign: bool) -> u64 {
     let go = || deliver(window, message, wparam, lparam);
     match message {
-        notice::PLACE | notice::SHOW => go(),
+        notice::PLACE | notice::SHOW | notice::DESTROY => go(),
         _ => hooks::sent(window, (message, wparam, lparam), is_foreign, go),
     }
 }

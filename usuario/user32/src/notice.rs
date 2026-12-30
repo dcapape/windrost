@@ -10,6 +10,8 @@ use crate::{Bool, FALSE, TRUE};
 /// that they also work between processes. `LOW_KEY` and `LOW_MOUSE` go between the two.
 pub const PLACE: u32 = 0x0001_0001;
 pub const SHOW: u32 = 0x0001_0004;
+/// For the owner thread to destroy a window whose parent, from another thread, is being destroyed.
+pub const DESTROY: u32 = 0x0001_0006;
 /// A `WM_COPYDATA` from another process, with its section in `lparam`.
 pub const COPY_DATA: u32 = 0x0001_0005;
 

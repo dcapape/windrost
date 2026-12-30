@@ -60,6 +60,7 @@ mod properties;
 mod property_sheet;
 mod results;
 mod routes;
+mod scale;
 mod settings;
 mod sheet;
 mod shortcut;
@@ -138,7 +139,7 @@ const fn folder(id: u128, old: i32, base: Base, path: &'static str) -> Folder {
     }
 }
 
-const FOLDERS: [Folder; 20] = [
+const FOLDERS: [Folder; 27] = [
     folder(0x5E6C858F_0E22_4760_9AFE_EA3317B67173, 0x28, Profile, ""),
     folder(
         0x3EB685DB_65F9_4CF6_A03A_E3EF65729F3D,
@@ -253,6 +254,48 @@ const FOLDERS: [Folder; 20] = [
         0x14,
         Drive,
         r"Windows\Fonts",
+    ),
+    folder(
+        0x625B53C3_AB48_4EC1_BA1F_A1EF4146FC19,
+        0x0B,
+        Profile,
+        r"AppData\Roaming\Microsoft\Windows\Start Menu",
+    ),
+    folder(
+        0xA77F5D77_2E2B_44C3_A6A2_ABA601054A51,
+        0x02,
+        Profile,
+        r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs",
+    ),
+    folder(
+        0xB97D20BB_F46A_4C97_BA10_5E3608430854,
+        0x07,
+        Profile,
+        r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
+    ),
+    folder(
+        0xA4115719_D62E_491D_AA7C_E74B8BE3B067,
+        0x16,
+        Drive,
+        r"ProgramData\Microsoft\Windows\Start Menu",
+    ),
+    folder(
+        0x0139D44E_6AFE_49F2_8690_3DAFCAE6FFB8,
+        0x17,
+        Drive,
+        r"ProgramData\Microsoft\Windows\Start Menu\Programs",
+    ),
+    folder(
+        0x82A5EA35_D9CD_47C5_9629_E15D2F714E6E,
+        0x18,
+        Drive,
+        r"ProgramData\Microsoft\Windows\Start Menu\Programs\Startup",
+    ),
+    folder(
+        0xC4AA340D_F20F_4863_AFEF_F87EF2E6BA25,
+        0x19,
+        Drive,
+        r"Users\Public\Desktop",
     ),
 ];
 

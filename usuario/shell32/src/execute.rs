@@ -1,7 +1,7 @@
 //! Opening things like the explorer (`ShellExecute`): programs, command files and documents, with
 //! the program the registry says or, if they are text, with the notepad.
 
-use crate::associations::notepad;
+use crate::associations::{is_media, media_player, notepad};
 use crate::explorer::choose_program;
 use crate::items::{COMPUTER_NAME, Place, resolve};
 use crate::more::open_folder;
@@ -239,6 +239,11 @@ pub fn associated(extension: &[u16]) -> Option<Vec<u16>> {
         }
         if same(extension, &wide(".msi")) {
             return Some(wide(r#""C:\Windows\System32\msiexec.exe" /i "%1""#));
+        }
+        if is_media(extension)
+            && let Some(player) = media_player()
+        {
+            return Some([&[QUOTE], &player[..], &wide("\" \"%1\"")].concat());
         }
         if same(extension, &wide(".wav")) {
             return Some(wide(r#""C:\Windows\System32\player.exe" "%1""#));

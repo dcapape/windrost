@@ -2,7 +2,7 @@
 
 use crate::class::{self, Class};
 use crate::dialog::Dialog;
-use crate::message::{SendMessageA, SendMessageW, call, post, send};
+use crate::message::{SendMessageA, SendMessageW, call, exchange, post, send};
 use crate::narrow;
 use crate::native::*;
 use crate::scroll::Bar;
@@ -429,8 +429,17 @@ fn discard(window: u64) {
     let _ = request(operation::DESTROY, window, [0; 4]);
 }
 
+/// Whether the window belongs to this thread.
+fn is_own(window: u64) -> bool {
+    with(window, |window| window.thread) == Some(thread_id())
+}
+
+/// The children of other threads are not marked: those threads can still destroy them, and may be
+/// asked to while their parent receives `WM_DESTROY`, as video players do.
 fn mark_dying(window: u64) {
-    with(window, |window| window.dying = true);
+    if is_own(window) {
+        with(window, |window| window.dying = true);
+    }
     children(window).into_iter().for_each(mark_dying);
 }
 
@@ -438,8 +447,12 @@ fn destroy_tree(window: u64) {
     let is_child = info(window).is_some_and(|info| info.parent != 0);
     send(window, wm::DESTROY, 0, 0);
     for child in children(window) {
-        if with(child, |child| child.thread) == Some(thread_id()) {
+        if is_own(child) {
             destroy_tree(child);
+        } else {
+            // If its thread does not attend to its messages, the kernel removes it with the parent.
+            const PATIENCE: u32 = 1000;
+            let _ = exchange(child, notice::DESTROY, 0, 0, PATIENCE);
         }
     }
     let menu = with(window, |window| window.id).filter(|&menu| menu != 0 && !is_child);
@@ -448,6 +461,16 @@ fn destroy_tree(window: u64) {
         menu::DestroyMenu(menu);
     }
     discard(window);
+}
+
+/// Destroys a window because its parent, which belongs to another thread, is being destroyed.
+pub fn destroy_with_parent(window: u64) -> bool {
+    if !is_own(window) || with(window, |window| window.dying) != Some(false) {
+        return false;
+    }
+    mark_dying(window);
+    destroy_tree(window);
+    true
 }
 
 /// Which one the keyboard moves to when the active one is closed or hidden: its owner or the next

@@ -101,3 +101,7 @@ arke-escritorio | gestor install arke ;; orden C:\Windows\RustShell\rust-shell.e
   tras rust-shell.exe | <esperar 8000><win><esperar 1500>archivos<esperar 1500><intro><esperar 1000><foto arke-abre><esperar 1000><foto arke-abre-luego><esperar 3000><win><esperar 1500>documentos<esperar 1500><intro><esperar 4000><ir 518,744><clic><esperar 1500><foto barra-cambia><clic><esperar 1500><foto barra-minimiza><clic><esperar 1500><foto barra-vuelve><ir 1022,744><clic><esperar 2000><foto barra-escritorio>
 rustyard-escritorio | gestor info coreutils ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
   tras rust-shell.exe | <esperar 8000><win><esperar 1500><foto inicio-anclados>rustyard<esperar 1500><intro><esperar 9000><foto rustyard-abierto>
+playforge | gestor install playforge ;; orden C:\Apps\playforge\PlayForge.exe "C:\Users\usuario\Music\Prueba de sonido.wav" | pantalla
+  tras Prueba de sonido.wav | <esperar 9000><foto playforge-instalado>
+playforge-escritorio | gestor info coreutils ;; orden C:\Windows\RustShell\rust-shell.exe | pantalla
+  tras rust-shell.exe | <esperar 8000><win><esperar 1500><foto playforge-inicio>playforge<esperar 1500><foto playforge-buscado><intro><esperar 9000><foto playforge-abierto>

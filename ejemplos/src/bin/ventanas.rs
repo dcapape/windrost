@@ -5,7 +5,10 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::null;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::channel;
+use std::thread::JoinHandle;
 
 type Handle = u64;
 type Procedure = unsafe extern "system" fn(Handle, u32, u64, u64) -> u64;
@@ -431,6 +434,7 @@ fn main() {
             children();
             own_title();
             threads();
+            children_of_threads();
             menus();
             repeated_items();
             changed_items();
@@ -778,6 +782,88 @@ unsafe fn threads() {
             "{}",
             UnregisterClassW(wide("prueba").as_ptr(), GetModuleHandleW(null()))
         );
+    }
+}
+
+/// The thread that the parent waits for when it is destroyed, and the window of that thread.
+static CHILD_THREAD: Mutex<Option<(JoinHandle<()>, Handle)>> = Mutex::new(None);
+
+/// As video players do: when it is destroyed, it asks another thread to destroy its own window, and
+/// waits for it to end.
+unsafe extern "system" fn waiting_parent(window: Handle, message: u32, w: u64, l: u64) -> u64 {
+    if message == DESTROY {
+        println!("madre: WM_DESTROY");
+        let child = CHILD_THREAD.lock().unwrap().take();
+        if let Some((thread, child)) = child {
+            unsafe { PostMessageW(child, USER, 0, 0) };
+            println!("madre: el hilo termina, {}", thread.join().is_ok());
+        }
+    }
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+unsafe extern "system" fn child_of_thread(window: Handle, message: u32, w: u64, l: u64) -> u64 {
+    unsafe {
+        match message {
+            USER => println!("hija: DestroyWindow {}", DestroyWindow(window)),
+            DESTROY => {
+                println!("hija: WM_DESTROY");
+                PostQuitMessage(0);
+            }
+            _ => {}
+        }
+        DefWindowProcW(window, message, w, l)
+    }
+}
+
+/// Windows inside others that belong to another thread, when the outer one is destroyed.
+unsafe fn children_of_threads() {
+    /// Its creation does not wait for the thread of the parent.
+    const NO_PARENT_NOTIFY: u32 = 4;
+    println!("hijas de otro hilo");
+    register("madre que espera", waiting_parent, 0);
+    register("hija de otro hilo", child_of_thread, 0);
+    for waits in [false, true] {
+        println!("la madre espera: {waits}");
+        let area = [-4000, -3000, 100, 100];
+        let parent = create("madre que espera", "", POPUP, area, 0, 0);
+        let (tell, told) = channel();
+        let thread = std::thread::spawn(move || {
+            let class = wide("hija de otro hilo");
+            // SAFETY: the pointers are valid during each call.
+            unsafe {
+                let window = CreateWindowExW(
+                    NO_PARENT_NOTIFY,
+                    class.as_ptr(),
+                    null(),
+                    CHILD,
+                    0,
+                    0,
+                    50,
+                    50,
+                    parent,
+                    0,
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+                let _ = tell.send(window);
+                let mut message = Message::default();
+                while GetMessageW(&mut message, 0, 0, 0) > 0 {
+                    DispatchMessageW(&message);
+                }
+            }
+        });
+        let child = told.recv().unwrap();
+        let mut thread = Some(thread);
+        if waits {
+            *CHILD_THREAD.lock().unwrap() = thread.take().map(|thread| (thread, child));
+        }
+        // SAFETY: they are windows of this program.
+        unsafe {
+            println!("{}", DestroyWindow(parent));
+            let ended = thread.is_none_or(|thread| thread.join().is_ok());
+            println!("{ended} {} {}", IsWindow(parent), IsWindow(child));
+        }
     }
 }
 

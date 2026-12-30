@@ -2,7 +2,7 @@
 
 **An NT-style operating system written from scratch in Rust that runs unmodified 64-bit Windows programs.**
 
-mi-os has its own kernel, [36 system libraries of its own](#libraries), such as `ntdll.dll`,
+mi-os has its own kernel, [37 system libraries of its own](#libraries), such as `ntdll.dll`,
 `kernel32.dll` and `user32.dll`, and a desktop with a taskbar and a Start menu. It boots on BIOS and
 UEFI and is developed and tested on VirtualBox.
 
@@ -128,11 +128,11 @@ mi-os runs 64-bit programs whose functions are provided by its libraries. That i
 programs, C++ programs with exceptions, and many published Windows applications. If a program calls a
 missing function, mi-os shows its name on screen.
 
-Of the 51 applications tested on December 29, 2026:
+Of the 52 applications tested up to December 30, 2026:
 
 | Result | Count | Applications |
 |---|:---:|---|
-| Do their job | 39 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, miniserve, nushell, ouch, pinget, procs, rage, resvg, ripgrep, sd, sed, skim, starship, trippy, turso, typst, viu, wasmi, xan, xh, zoxide |
+| Do their job | 40 | bat, boa, brush, choose, coreutils, dfdu, difftastic, diffutils, dust, eza, fd, fend, findutils, grep, hexyl, hyperfine, jaq, just, lsd, miniserve, nushell, ouch, pinget, PlayForge, procs, rage, resvg, ripgrep, sd, sed, skim, starship, trippy, turso, typst, viu, wasmi, xan, xh, zoxide |
 | Display their interface | 11 | arke, bottom, edit, helix, kibi, miro, notepad0, Rustyard, SumatraPDF, taskman, yazi (without its icons) |
 | Tested in part | 1 | zellij: its commands work, but opening a session has not been tested again since it stopped responding |
 
@@ -140,7 +140,7 @@ See [Compatibility](docs/compatibility.md) for what each library supports and wh
 
 ## Libraries
 
-mi-os has 36 system libraries of its own, written in Rust. Windows splits the same functions among
+mi-os has 37 system libraries of its own, written in Rust. Windows splits the same functions among
 more files, so some of them also answer to other names: a program that asks for `advapi32.dll` gets
 `kernel32.dll`. The `api-ms-win-*` and `ext-ms-win-*` names are resolved in the same way.
 
@@ -176,7 +176,7 @@ missing.
 | `comdlg32` | Open, save, color, font, find, replace and print dialogs | |
 | `msftedit` | The rich text control | |
 | **Shell and COM** | | |
-| `shell32` | Folders, shortcuts, file operations; also HTTP downloads | `shlwapi`, `urlmon`, `wininet`, `winhttp` |
+| `shell32` | Folders, shortcuts, file operations; also HTTP downloads | `shlwapi`, `shcore`, `urlmon`, `wininet`, `winhttp` |
 | `combase` | COM, the clipboard, drag and drop, compound documents | `ole32`, `oledlg`¹ |
 | `oleaut32` | `BSTR`, `VARIANT`, `SAFEARRAY` and type libraries | `propsys` |
 | **Network and security** | | |
@@ -187,7 +187,7 @@ missing.
 | `secur32` | TLS through Schannel | `sspicli`, `security` |
 | `wldap32`¹ | LDAP directories | |
 | **Sound, video and 3D** | | |
-| `winmm` | Timers, and playing sound with `waveOut` and `PlaySound` | `dinput8`¹, `dxva2`¹, `msacm32`¹, `msvfw32`¹, `avifil32`¹ |
+| `winmm` | Timers, and playing sound with `waveOut` and `PlaySound` | `dinput8`¹, `dxva2`¹, `msacm32`¹, `msvfw32`¹, `avifil32`¹, `avicap32`¹ |
 | `mmdevapi` | Sound devices and WASAPI | |
 | `mfplat` | Media Foundation: playing video and sound files | `mf`, `mfplay`, `mfreadwrite`, `evr` |
 | `dsound` | DirectSound | |
@@ -295,6 +295,8 @@ mi-os builds on the work of other open-source projects, including
 [uutils coreutils](https://github.com/uutils/coreutils),
 [Pinget](https://github.com/Devolutions/pinget),
 [Rustyard](https://github.com/rustyardorg/rustyard),
+[PlayForge](https://github.com/zheerkhalid/playforge),
+[mpv](https://github.com/mpv-player/mpv),
 [taskman](https://github.com/aufkrawall/taskman) and
 [notepad0](https://github.com/claudehenchoz/notepad0).
 [COMPONENTS.md](COMPONENTS.md) lists all of them with their versions and licenses.

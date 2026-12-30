@@ -169,6 +169,22 @@ pub fn notepad() -> Option<Vec<u16>> {
     known.iter().find_map(|name| search(None, name)).map(real)
 }
 
+/// The player that comes with mi-os or, if there is one, the version that the user has installed.
+pub fn media_player() -> Option<Vec<u16>> {
+    search(None, &wide("playforge")).map(real)
+}
+
+/// Whether it is a type of video or sound, or a list of them.
+pub fn is_media(extension: &[u16]) -> bool {
+    const KINDS: [&str; 37] = [
+        ".3gp", ".aac", ".ac3", ".aif", ".aiff", ".amr", ".ape", ".asf", ".avi", ".divx", ".flac",
+        ".flv", ".m2ts", ".m3u", ".m3u8", ".m4a", ".m4b", ".m4v", ".mka", ".mkv", ".mov", ".mp2",
+        ".mp3", ".mp4", ".mpeg", ".mpg", ".mts", ".oga", ".ogg", ".ogv", ".opus", ".pls", ".vob",
+        ".wav", ".webm", ".wma", ".wmv",
+    ];
+    KINDS.iter().any(|kind| same(extension, &wide(kind)))
+}
+
 /// Those the user has installed and that have windows.
 fn installed() -> Vec<Vec<u16>> {
     const NOT_FOUND: u64 = u64::MAX;
