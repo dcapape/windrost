@@ -8,6 +8,7 @@ use crate::bluetooth;
 use crate::console::{self, Pseudo, Shared, pages::Page};
 use crate::fs::{self, OpenFile, OpenOptions};
 use crate::job;
+use crate::memory::swap;
 use crate::memory::user;
 use crate::memory::user::bytes_of;
 use crate::net::{self, Afd, Socket};
@@ -118,6 +119,7 @@ impl Call<'_> {
             }
             syscall::QUERY_SYSTEM_TIME => self.system_time(),
             syscall::SET_SYSTEM_TIME => self.set_system_time(),
+            syscall::CREATE_PAGING_FILE => self.create_paging_file(),
             syscall::QUERY_PERFORMANCE_COUNTER => self.performance_counter(),
             syscall::CLOSE => self.close(),
             syscall::ALLOCATE_VIRTUAL_MEMORY => self.allocate_memory(),
@@ -924,6 +926,15 @@ impl Call<'_> {
                 _ => Status::SUCCESS,
             },
         )
+    }
+
+    // NtCreatePagingFile(*path, *smallest, *largest, priority). With two zeros, the system chooses.
+    fn create_paging_file(&self) -> Result<Status> {
+        security::require(integrity::HIGH)?;
+        let path = self.read_string(self.arg(0)?)?;
+        let (smallest, largest): (u64, u64) = (self.read(self.arg(1)?)?, self.read(self.arg(2)?)?);
+        swap::create(&path, smallest, largest)?;
+        Ok(Status::SUCCESS)
     }
 
     // NtSetSystemTime(*nueva, *anterior)

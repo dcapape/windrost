@@ -15,8 +15,8 @@ use alloc::vec::Vec;
 use comun::nt::{
     self, DriveMap, IDLE_PROCESS, IoCounters, Peb, ProcessBasicInformation, ProcessParameters,
     SESSION, STILL_ACTIVE, SYSTEM_PROCESS, Status, SystemBasicInformation,
-    SystemPerformanceInformation, SystemProcessInformation, SystemThreadInformation,
-    SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
+    SystemPageFileInformation, SystemPerformanceInformation, SystemProcessInformation,
+    SystemThreadInformation, SystemTimeOfDayInformation, UnicodeString, VmCounters, system,
 };
 use core::mem::{offset_of, size_of};
 
@@ -42,6 +42,7 @@ pub fn system(class: u32, at: u64) -> Result<Vec<u8>, Status> {
             let all = scheduler::processor_usage();
             all.iter().flat_map(bytes_of).copied().collect()
         }
+        system::PAGE_FILE => page_file(at),
         system::DISK => bytes_of(&fs::disk_usage()).to_vec(),
         system::CONNECTIONS => {
             let all = net::connections();
@@ -66,6 +67,28 @@ fn basic() -> SystemBasicInformation {
         processors: processor::count() as u64,
         ..SystemBasicInformation::default()
     }
+}
+
+/// Nothing if there is none.
+fn page_file(at: u64) -> Vec<u8> {
+    const SIZE: usize = size_of::<SystemPageFileInformation>();
+    let Some(state) = swap::state() else {
+        return Vec::new();
+    };
+    let name = state.path.encode_utf16().chain([0]);
+    let name: Vec<u8> = name.flat_map(u16::to_le_bytes).collect();
+    let information = SystemPageFileInformation {
+        next: 0,
+        total: state.total as u32,
+        used: state.used as u32,
+        peak: state.peak as u32,
+        name: UnicodeString {
+            length: name.len() as u16 - 2,
+            maximum_length: name.len() as u16,
+            buffer: (at + SIZE as u64) as *mut u16,
+        },
+    };
+    [bytes_of(&information), &name].concat()
 }
 
 fn performance() -> SystemPerformanceInformation {

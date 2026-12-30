@@ -203,6 +203,7 @@ const PROGRAMS: [(&str, &str); 154] = [
     ("cmd.exe", SYSTEM),
     ("reg.exe", SYSTEM),
     ("w32tm.exe", SYSTEM),
+    ("smss.exe", SYSTEM),
     ("netsh.exe", SYSTEM),
     ("wlansvc.exe", SYSTEM),
     ("ipconfig.exe", SYSTEM),

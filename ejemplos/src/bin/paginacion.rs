@@ -145,7 +145,48 @@ fn wake(value: &AtomicU32) {
     unsafe { WakeByAddressAll(value.as_ptr()) };
 }
 
+/// Asks for the page file as any program would.
+fn listed() -> Vec<(String, u64)> {
+    #[repr(C)]
+    struct PageFile {
+        size: [u32; 2],
+        total: u64,
+        others: [u64; 2],
+    }
+    type Visitor = extern "system" fn(*mut Vec<(String, u64)>, &PageFile, *const u16) -> i32;
+    #[link(name = "psapi", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn EnumPageFilesW(visit: Visitor, context: *mut Vec<(String, u64)>) -> i32;
+    }
+    extern "system" fn visit(
+        all: *mut Vec<(String, u64)>,
+        file: &PageFile,
+        name: *const u16,
+    ) -> i32 {
+        // SAFETY: the name ends in a null.
+        let units = (0..).map(|at| unsafe { *name.add(at) });
+        let name: Vec<u16> = units.take_while(|&unit| unit != 0).collect();
+        // SAFETY: it is the list below, which nobody else uses in the meantime.
+        unsafe { &mut *all }.push((String::from_utf16_lossy(&name), file.total * 4096 >> 20));
+        1
+    }
+    let mut all = Vec::new();
+    // SAFETY: it is only used during the call.
+    assert!(unsafe { EnumPageFilesW(visit, &mut all) } != 0);
+    all
+}
+
 fn main() {
+    if env::args().nth(1).as_deref() == Some("como") {
+        let memory = memory();
+        let most = memory.limit.saturating_sub(2 * memory.total) / MIB;
+        println!("archivos: {:?}, como mucho {most} MiB", listed());
+        println!(
+            "está en el disco: {}",
+            fs::exists(r"C:\pagefile.sys").unwrap()
+        );
+        return;
+    }
     if let Some(size) = env::args().nth(1) {
         // One of the two that are in each other's way.
         let mut parts = size.split(',').map(|part| part.parse::<usize>().unwrap());

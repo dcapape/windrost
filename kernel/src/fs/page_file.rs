@@ -1,12 +1,11 @@
-//! `C:\pagefile.sys`: where the memory that programs have gone longest without using goes when there
+//! The page file, `C:\pagefile.sys`: where the memory that programs have gone longest without using goes when there
 //! is not enough. As in Windows, nobody else can open it while the system is running.
 
-use super::{OpenFile, OpenOptions, Result, WRITE_ACCESS, open, with_files};
+use super::{OpenFile, OpenOptions, Result, WRITE_ACCESS, open, split_drive, with_files};
 use crate::limine;
 use alloc::vec::Vec;
 use comun::nt::{Status, file};
 
-const PATH: &str = r"\??\C:\pagefile.sys";
 const HIDDEN_AND_SYSTEM: u32 = 0x06;
 
 pub struct PageFile {
@@ -18,8 +17,10 @@ pub struct PageFile {
 
 impl PageFile {
     /// It starts empty: what it had was from before powering off.
-    pub fn create() -> Result<Self> {
-        if limine::has(limine::IN_MEMORY) {
+    pub fn create(path: &str) -> Result<Self> {
+        let (letter, _) = split_drive(path)?;
+        // Another drive may be unplugged at any time.
+        if letter != 'C' || limine::has(limine::IN_MEMORY) {
             return Err(Status::NOT_SUPPORTED);
         }
         let options = OpenOptions {
@@ -29,7 +30,7 @@ impl PageFile {
             options: file::NON_DIRECTORY_FILE,
             attributes: HIDDEN_AND_SYSTEM,
         };
-        let (file, _) = open(PATH, &options)?;
+        let (file, _) = open(path, &options)?;
         file.set_size(0)?;
         Ok(Self {
             file,

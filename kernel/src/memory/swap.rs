@@ -9,7 +9,8 @@
 use super::{PAGE_SIZE, frames, phys_to_virt};
 use crate::fs::PageFile;
 use crate::sync::{Mutex, SpinLock};
-use crate::{println, process, scheduler};
+use crate::{process, scheduler};
+use alloc::string::String;
 use alloc::vec::Vec;
 use comun::nt::Status;
 use core::ops::Range;
@@ -22,10 +23,12 @@ pub const TOGETHER: usize = 32;
 const FEW: usize = 4 * frames::KERNEL_RESERVE;
 const ENOUGH: usize = 6 * frames::KERNEL_RESERVE;
 /// The file grows by this much, in pages, when less than half of that is left.
-const STEP: u64 = (64 << 20) / PAGE_SIZE;
+const STEP: u64 = 64 * PER_MIB;
+const PER_MIB: u64 = (1 << 20) / PAGE_SIZE;
 
 struct Store {
     file: PageFile,
+    path: String,
     /// To write several pages at once. There is no memory to ask for when it is needed.
     buffer: Vec<u8>,
 }
@@ -37,6 +40,8 @@ struct Slots {
     used: Vec<u64>,
     count: u64,
     free: u64,
+    /// The most that have been in use at once.
+    peak: u64,
     /// Where to start looking.
     next: u64,
 }
@@ -45,10 +50,12 @@ static SLOTS: SpinLock<Slots> = SpinLock::new(Slots {
     used: Vec::new(),
     count: 0,
     free: 0,
+    peak: 0,
     next: 0,
 });
 
-/// The most pages that the file will have.
+/// The pages that the file has from the beginning, and the most that it will have.
+static SMALLEST: AtomicU64 = AtomicU64::new(0);
 static MOST: AtomicU64 = AtomicU64::new(0);
 /// It cannot grow any more.
 static IS_FULL: AtomicBool = AtomicBool::new(true);
@@ -89,6 +96,7 @@ impl Slots {
             self.used[slot as usize / 64] |= 1 << (slot % 64);
         }
         self.free -= count;
+        self.peak = self.peak.max(self.count - self.free);
         self.next = (first + count) % self.count;
         Some((first, count))
     }
@@ -170,7 +178,8 @@ fn is_short() -> bool {
 fn wants_to_grow() -> bool {
     let most = MOST.load(Ordering::Relaxed);
     let slots = SLOTS.lock();
-    !IS_FULL.load(Ordering::Relaxed) && slots.count < most && slots.free < STEP / 2
+    let is_short = slots.count < SMALLEST.load(Ordering::Relaxed) || slots.free < STEP / 2;
+    !IS_FULL.load(Ordering::Relaxed) && slots.count < most && is_short
 }
 
 /// Notifies the thread if memory is running out.
@@ -180,46 +189,104 @@ pub(super) fn hurry() {
     }
 }
 
-/// Prepares the page file. Without it everything works the same, but with less memory.
-pub fn init() {
-    let start = || {
-        if let Err(error) = prepare() {
-            println!("Archivo de paginación: no hay ({:#x})", error.0);
-            return;
+/// The size of the page file, in pages.
+struct Size {
+    smallest: u64,
+    largest: u64,
+}
+
+impl Size {
+    /// What fits in a file, whole megabytes.
+    const LIMIT: u64 = (4 << 30) / PAGE_SIZE - PER_MIB;
+
+    /// It starts small and grows if needed, without filling the disk of the user.
+    fn chosen_by_the_system(room: u64) -> Self {
+        const PART: u64 = 4;
+        let largest = (room / PART).min(frames::stats().1 as u64).min(Self::LIMIT);
+        Self {
+            smallest: STEP.min(largest),
+            largest: largest / PER_MIB * PER_MIB,
         }
-        keep_room();
-    };
-    if scheduler::spawn("paginación", scheduler::NORMAL + 1, start).is_err() {
-        println!("Archivo de paginación: no hay memoria");
     }
 }
 
-fn prepare() -> Result<(), Status> {
-    /// So as not to fill the disk of the user.
-    const PART: u64 = 4;
-    /// What fits in a file.
-    const LARGEST: u64 = (4 << 30) / PAGE_SIZE - STEP;
-    let file = PageFile::create()?;
-    let most = (PageFile::room()? / PAGE_SIZE / PART)
-        .min(frames::stats().1 as u64)
-        .min(LARGEST);
-    let most = most / STEP * STEP;
-    if most == 0 {
-        return Err(Status::DISK_FULL);
+/// Uses that file from now on, with a size in bytes between those two. With two zeros, the system
+/// chooses them. If there is already one it can only grow, as in Windows.
+pub fn create(path: &str, smallest: u64, largest: u64) -> Result<(), Status> {
+    static CREATING: Mutex<()> = Mutex::new(());
+    /// That of Windows.
+    const LEAST: u64 = 16 * PER_MIB;
+    let _only_one = CREATING.lock();
+    let is_automatic = (smallest, largest) == (0, 0);
+    let mut wanted = Size {
+        smallest: smallest / PAGE_SIZE / PER_MIB * PER_MIB,
+        largest: largest / PAGE_SIZE / PER_MIB * PER_MIB,
+    };
+    if !is_automatic && !(LEAST..=wanted.largest).contains(&wanted.smallest) {
+        return Err(Status::INVALID_PARAMETER);
     }
-    *FILE.lock() = Some(Store {
-        file,
-        buffer: alloc::vec![0; TOGETHER * PAGE_SIZE as usize],
-    });
-    // Asking for it later, when memory is short, might be too late.
-    SLOTS.lock().used = alloc::vec![0; (most as usize).div_ceil(64)];
+    wanted.largest = wanted.largest.min(Size::LIMIT);
+    wanted.smallest = wanted.smallest.min(wanted.largest);
+    let mut guard = FILE.lock();
+    if let Some(store) = guard.as_ref() {
+        let is_same = store.path.eq_ignore_ascii_case(path);
+        if !is_same || is_automatic || wanted.largest < MOST.load(Ordering::Relaxed) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+    } else {
+        let file = PageFile::create(path)?;
+        let room = PageFile::room()? / PAGE_SIZE;
+        if is_automatic {
+            wanted = Size::chosen_by_the_system(room);
+        }
+        if wanted.smallest < LEAST || wanted.smallest > room {
+            return Err(Status::DISK_FULL);
+        }
+        // Asking for it later, when memory is short, might be too late.
+        let used = alloc::vec![0; (Size::LIMIT as usize).div_ceil(64)];
+        SLOTS.lock().used = used;
+        *guard = Some(Store {
+            file,
+            path: path.into(),
+            buffer: alloc::vec![0; TOGETHER * PAGE_SIZE as usize],
+        });
+        scheduler::spawn("paginación", scheduler::NORMAL + 1, || keep_room())
+            .map_err(|_| Status::NO_MEMORY)?;
+    }
+    drop(guard);
+    SMALLEST.store(wanted.smallest, Ordering::Relaxed);
+    MOST.store(wanted.largest, Ordering::Relaxed);
     IS_FULL.store(false, Ordering::Relaxed);
-    MOST.store(most, Ordering::Relaxed);
+    scheduler::wake(key());
     Ok(())
 }
 
+/// How it is, with the sizes in pages.
+pub struct State {
+    pub path: String,
+    pub total: u64,
+    pub used: u64,
+    pub peak: u64,
+}
+
+pub fn state() -> Option<State> {
+    let path = FILE.lock().as_ref()?.path.clone();
+    let slots = SLOTS.lock();
+    Some(State {
+        path,
+        total: slots.count,
+        used: slots.count - slots.free,
+        peak: slots.peak,
+    })
+}
+
 fn grow() {
-    let count = SLOTS.lock().count + STEP;
+    let before = SLOTS.lock().count;
+    let next = match SMALLEST.load(Ordering::Relaxed) {
+        smallest if before < smallest => smallest.min(before + STEP),
+        _ => before + STEP,
+    };
+    let count = next.min(MOST.load(Ordering::Relaxed)).max(before);
     let result = match FILE.lock().as_mut() {
         Some(store) => store.file.grow(count * PAGE_SIZE),
         None => return,
@@ -228,7 +295,7 @@ fn grow() {
         Ok(()) => {
             let mut slots = SLOTS.lock();
             slots.count = count;
-            slots.free += STEP;
+            slots.free += count - before;
         }
         // The disk has filled up.
         Err(_) => IS_FULL.store(true, Ordering::Relaxed),

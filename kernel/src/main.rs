@@ -138,10 +138,6 @@ extern "C" fn kmain() -> ! {
         Err(_) => println!("Disco: ninguno vale para C:"),
     }
 
-    // The kernel tests count the free memory, and mount the disk again.
-    if !limine::command_line().starts_with("prueba=") {
-        memory::swap::init();
-    }
     display::restore();
     layouts::restore();
     pointer::restore();
@@ -188,6 +184,7 @@ extern "C" fn kmain() -> ! {
     if command.starts_with("prueba=") {
         tests::run(command);
     } else {
+        start_page_file();
         let programs = command.strip_prefix("run=");
         if programs.is_none() {
             // What has been chosen for the card is in the registry, and the clock waits for the
@@ -238,6 +235,23 @@ const DESKTOP: &str = r"C:\Windows\RustShell\rust-shell.exe";
 
 /// It uses the address that has been chosen for the card, if there is one.
 const NETWORK: &str = r"C:\Windows\System32\netsh.exe";
+
+/// It reads in the registry what page file there has to be, and asks the kernel for it.
+const SESSION: &str = r"C:\Windows\System32\smss.exe";
+
+/// Before any other program, because they may need it. The kernel tests do without it: they count
+/// the free memory, and mount the disk again.
+fn start_page_file() {
+    if limine::has(limine::IN_MEMORY) || fs::flush().is_err() {
+        return;
+    }
+    if is_installed(SESSION) && process::run(SESSION, "", false).is_ok() {
+        return;
+    }
+    if let Err(error) = memory::swap::create(r"\??\C:\pagefile.sys", 0, 0) {
+        println!("Archivo de paginación: no hay ({:#x})", error.0);
+    }
+}
 
 /// It sets the time over the network, if the user has asked for it.
 const CLOCK: &str = r"C:\Windows\System32\w32tm.exe";
